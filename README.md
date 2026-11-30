@@ -34,7 +34,7 @@ linters, the pinned tool versions — so that lives here too, as
 [`@blinkbitcoin/app-tooling`](packages/app-tooling). The workflows are React
 Native and Expo specific; the package is not, and any repo can install it.
 Under `expo/` it also holds the configuration every Expo app runs — Jest,
-ESLint, Biome, Metro, Playwright, lefthook, fingerprint, TypeScript,
+oxlint, Biome, Metro, Playwright, lefthook, fingerprint, TypeScript,
 commitlint — as presets (`@blinkbitcoin/app-tooling/expo/<preset>`), so an
 app's own config files keep only its paths and scopes. It also carries the
 programs an app's Makefile calls rather than keeping its own copy: the
@@ -220,7 +220,7 @@ same sha, which is how a release refuses to build on a red `main`.
 | `scripts/lib/`         | Shared bash: common helpers, env building and validation, the marker-delimited body section, git cleanliness, versions |
 | `scripts/self/`        | This repo's own upkeep: version agreement, the major tag, the local smoke, the release-PR dispatch, the adoption-doc table, the store notes dry run's section check, the self-CI change classifier, the app-tooling pack the release attests |
 | `test/`                | <!--count:bats-files-->170<!--/count-->+ bats files, <!--count:tests-->2100<!--/count-->+ tests, plus `fixtures/consumer-min/` and `fixtures/consumer-bare/` — the callers the docs are held to |
-| `packages/app-tooling/` | `@blinkbitcoin/app-tooling` — the pinned tool table, the contract a consumer is checked against, the repository guards, the badge renderer, the store notes generator, the security scanners, the store lanes (`fastlane/`), the shared app suites, the programs an app's Makefile calls (ports, prebuild check, script tests, doctor), the Maestro suite runners for a laptop and the web preview server; under `expo/`, the presets an Expo app extends: Jest, ESLint, Biome, Metro, Playwright, lefthook, fingerprint, TypeScript, commitlint |
+| `packages/app-tooling/` | `@blinkbitcoin/app-tooling` — the pinned tool table, the contract a consumer is checked against, the repository guards, the badge renderer, the store notes generator, the security scanners, the store lanes (`fastlane/`), the shared app suites, the programs an app's Makefile calls (ports, prebuild check, script tests, doctor), the Maestro suite runners for a laptop and the web preview server; under `expo/`, the presets an Expo app extends: Jest, oxlint, Biome, Metro, Playwright, lefthook, fingerprint, TypeScript, commitlint |
 | `plugins/store-release/` | The Claude Code plugin an app installs for store setup: four skills (consoles, credentials, metadata, setup), each with its offline tests; `.claude-plugin/` at the root is the marketplace that offers it |
 | `deploy/ota/`          | A Docker Compose deployment of the self-hosted OTA update server, only needed when OTA is on                              |
 | `docs/`                | The consumer guide, the adoption page, the release runbook, OTA and security pages, the decision records, and the three explainers ([index](docs/README.md)) |

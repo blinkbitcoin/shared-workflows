@@ -102,8 +102,8 @@ for test in tests:
 # scripts/native/expo/prebuild.sh -> test/native-expo-prebuild.bats). A Node
 # script's own test is a node:test file; a package's program, module or Expo
 # preset has its test at the package root, because bin/, lib/ and expo/ are
-# what the package publishes (packages/app-tooling/expo/eslint.mjs ->
-# packages/app-tooling/eslint.test.mjs, and a Jest runtime file one directory
+# what the package publishes (packages/app-tooling/expo/oxlint.mjs ->
+# packages/app-tooling/oxlint.test.mjs, and a Jest runtime file one directory
 # deeper, packages/app-tooling/expo/jest/mocks/expo-updates.cjs ->
 # packages/app-tooling/expo-updates.test.mjs).
 own_tests() {
@@ -192,8 +192,8 @@ or a device runs against fakes of them on PATH (see test/app-launch.bats)."
   [ "$out" = "test/prebuild.bats test/native-prebuild.bats test/native-bare-prebuild.bats " ] || fail "a script one directory deeper: $out"
   out="$(own_tests scripts/self/lib/x.mjs | tr '\n' ' ')"
   [ "$out" = "test/x.test.mjs test/self-x.test.mjs test/self-lib-x.test.mjs " ] || fail "a Node script one directory deeper: $out"
-  out="$(own_tests packages/app-tooling/expo/eslint.mjs)"
-  [ "$out" = "packages/app-tooling/eslint.test.mjs" ] || fail "an Expo preset: $out"
+  out="$(own_tests packages/app-tooling/expo/oxlint.mjs)"
+  [ "$out" = "packages/app-tooling/oxlint.test.mjs" ] || fail "an Expo preset: $out"
   out="$(own_tests packages/app-tooling/expo/jest/console.cjs)"
   [ "$out" = "packages/app-tooling/console.test.mjs" ] || fail "a Jest runtime file: $out"
   out="$(own_tests packages/app-tooling/expo/jest/mocks/expo-updates.cjs)"
@@ -220,7 +220,7 @@ scripts/ci/d.sh	test/ci-d.bats"
 @test "a node:test file runs what it imports dynamically, query string or not" {
   local executed
   executed="$(executed_by)"
-  grep -qxF 'packages/app-tooling/expo/eslint.mjs	packages/app-tooling/eslint.test.mjs' <<< "$executed" \
+  grep -qxF 'packages/app-tooling/expo/oxlint.mjs	packages/app-tooling/oxlint.test.mjs' <<< "$executed" \
     || fail "a module imported with import('./expo/x.mjs') was not counted as run by its test"
   grep -qxF 'packages/app-tooling/expo/jest/mocks/expo-updates.cjs	packages/app-tooling/expo-updates.test.mjs' <<< "$executed" \
     || fail "a CommonJS Jest stand-in imported by its test was not counted as run"

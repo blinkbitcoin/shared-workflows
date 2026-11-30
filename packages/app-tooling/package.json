@@ -1,7 +1,7 @@
 {
   "name": "@blinkbitcoin/app-tooling",
   "version": "0.12.0",
-  "description": "The shared app tooling: the pinned tool table, the checks that enforce it, the contract checker, the CI badge renderer and the store notes generator, and under expo/ the Jest, ESLint, Biome, Metro, Playwright, lefthook, fingerprint, TypeScript and commitlint presets an Expo app extends.",
+  "description": "The shared app tooling: the pinned tool table, the checks that enforce it, the contract checker, the CI badge renderer and the store notes generator, and under expo/ the Jest, oxlint, Biome, Metro, Playwright, lefthook, fingerprint, TypeScript and commitlint presets an Expo app extends.",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -76,9 +76,9 @@
       "types": "./expo/jest/mocks/expo-updates.d.cts",
       "default": "./expo/jest/mocks/expo-updates.cjs"
     },
-    "./expo/eslint": {
-      "types": "./expo/eslint.d.mts",
-      "default": "./expo/eslint.mjs"
+    "./expo/oxlint": {
+      "types": "./expo/oxlint.d.mts",
+      "default": "./expo/oxlint.mjs"
     },
     "./expo/metro": {
       "types": "./expo/metro.d.mts",
@@ -143,12 +143,11 @@
     "@commitlint/config-conventional": ">=21.0.0",
     "@expo/fingerprint": ">=0.20.0",
     "@playwright/test": ">=1.62.0",
-    "eslint": ">=9.22.0",
-    "eslint-config-expo": ">=57.0.0",
-    "globals": ">=17.0.0",
+    "eslint-plugin-expo": ">=1.1.0",
     "jest": ">=30.0.0",
     "jest-expo": ">=57.0.0",
     "lefthook": ">=2.0.0",
+    "oxlint": ">=1.95.0",
     "typescript": ">=5.0.0"
   },
   "peerDependenciesMeta": {
@@ -164,13 +163,7 @@
     "@playwright/test": {
       "optional": true
     },
-    "eslint": {
-      "optional": true
-    },
-    "eslint-config-expo": {
-      "optional": true
-    },
-    "globals": {
+    "eslint-plugin-expo": {
       "optional": true
     },
     "jest": {
@@ -180,6 +173,9 @@
       "optional": true
     },
     "lefthook": {
+      "optional": true
+    },
+    "oxlint": {
       "optional": true
     },
     "typescript": {

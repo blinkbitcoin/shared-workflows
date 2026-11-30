@@ -20,6 +20,8 @@ udid = "udid"
 UDID = "UDID"
 # Ruby's File::WRONLY (write only), in the lanes the package ships.
 WRONLY = "WRONLY"
+# Core Audio Format, an asset extension React Native loads with require(), in the oxlint preset.
+caf = "caf"
 
 [default.extend-identifiers]
 # typos splits this on the case change (PN + Gs) and flags "PN"; treat the

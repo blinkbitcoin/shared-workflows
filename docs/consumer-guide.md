@@ -3329,6 +3329,7 @@ whole tree:
 | Tool | Where |
 | --- | --- |
 | Biome | `biome.json` → `files.includes` (or the older `ignore`) with `!**/.workflows` |
+| oxlint | `oxlint.config.mts` → `ignorePatterns`, `.workflows/**`. `createOxlintConfig` from the Expo preset below adds it |
 | ESLint | `eslint.config.mjs` → the flat-config `ignores` array, `.workflows/**` |
 | tsconfig | `tsconfig.json` → `exclude`, add `.workflows` |
 | knip | `knip.json` → `ignore` (or `project`/`entry` globs that don't reach into it) |
@@ -3340,15 +3341,18 @@ whole tree:
   local `.workflows/` checkout is ignored by every clone, not just CI's |
 
 The template carries all eight: `biome.json` (`files.includes` →
-`"!**/.workflows"`), `eslint.config.mjs` (`ignores` → `'.workflows/**'`),
+`"!**/.workflows"`), its lint configuration (`oxlint.config.mts` through the
+Expo preset below; `eslint.config.mjs`'s `ignores` → `'.workflows/**'`
+until it moves to oxlint),
 `tsconfig.json` (`exclude` → `".workflows"`), `knip.json` (**the second
 answer**: its `project` and `entry` globs are all rooted — `src/**`,
 `plugins/**`, `scripts/**/*.mjs` — so none of them reaches into a sibling
 directory and there is nothing to exclude), `typos.toml`
 (`[files] extend-exclude` → `".workflows/"`),
 `jest.config.ts` and `metro.config.js` (both through the Expo presets below; the
-contract check accepts a `biome.json`, `eslint.config.mjs` or `jest.config.ts` that
-extends or calls its preset) and
+contract check accepts a `biome.json`, `oxlint.config.mts`, `jest.config.ts` or
+`eslint.config.mjs` that extends or calls its preset, the last for the ESLint
+preset app-tooling shipped before oxlint) and
 `.gitignore` (`/.workflows`). Copy that set when bootstrapping a new consumer —
 [`test/fixtures/consumer-min/`](../test/fixtures/consumer-min) carries it along
 with every contract script as a no-op, which makes it the smallest repository
@@ -3374,13 +3378,15 @@ nothing is bundled. Below is what each of the template's configuration files
 becomes. Each file shown is `packages/app-tooling/fixtures/template/<tool>/future.*`,
 and that preset's test evaluates it next to a byte-for-byte copy of the
 template's file as it was (`today.*`) and compares what the two produce, so the
-switch is behaviour-neutral by test, not by reading. `package.test.mjs` fails
+switch is behaviour-neutral by test, not by reading. oxlint replaces a tool
+rather than moving one, so its test holds the preset to the rules the
+template's ESLint configuration enabled instead ([oxlint](#oxlint) below). `package.test.mjs` fails
 when an example here stops being the tested file.
 
 | Template file | Becomes | What changed |
 | --- | --- | --- |
 | `jest.config.ts` | `createJestConfig({ ... })` with the app's paths | Also deletes `src/test/console.ts`, its test, `src/test/setup.plugins.ts` and `src/test/mocks/` |
-| `eslint.config.mjs` | `createEslintConfig({ ignores, nodeFiles })` | Nothing else |
+| `eslint.config.mjs` | `oxlint.config.mts`: `defineConfig(createOxlintConfig({ ignores }))` | `eslint`, `eslint-config-expo` and `globals` give way to `oxlint` and `eslint-plugin-expo` |
 | `biome.json` | `extends` the base, keeps its restricted imports and own overrides | Nothing else |
 | `metro.config.js` | `withSharedMetroConfig(getDefaultConfig(__dirname))` | Nothing else |
 | `playwright.config.ts` | `defineConfig(createPlaywrightConfig())` | Nothing else |
@@ -3394,8 +3400,8 @@ well as by the tests: with every file below in place, the Jest suite passed at
 100% coverage in both projects, the console guard failed a noisy test in each
 project and `allowConsole` still allowed a line, `tsc --showConfig` printed the
 same configuration and file list, `biome check` read the same files with the
-same findings, `eslint --print-config` gave the same rules for an app file, a
-Node file and the mock server, `commitlint --print-config` the same rules,
+same findings, oxlint found nothing in the template, as ESLint had not (and
+matched ESLint elsewhere: [oxlint](#oxlint) below), `commitlint --print-config` the same rules,
 `playwright test --list` the same tests, and `@expo/fingerprint` the same hash.
 
 ### Jest
@@ -3457,22 +3463,73 @@ a `queueMicrotask` callback is never held back for `jest.runAllTicks()` or
 outside a test. jest-expo and msw are read from the working directory, where
 Jest and jest-expo run; `appRoot` names another directory.
 
-### ESLint
+### oxlint
 
-```js
-// ESLint owns only React and Expo semantic rules; Biome owns the rest. The
+```ts
+// oxlint owns only React and Expo semantic rules; Biome owns the rest. The
 // preset holds the split (see docs/quality.md); this file holds this app's paths.
-import { createEslintConfig } from '@blinkbitcoin/app-tooling/expo/eslint';
+import { createOxlintConfig } from '@blinkbitcoin/app-tooling/expo/oxlint';
+import { defineConfig } from 'oxlint';
 
-export default createEslintConfig({
-  ignores: ['src/graphql/generated/**', 'src/i18n/locales/**/messages.ts'],
-  nodeFiles: ['mocks/server.ts'],
-});
+export default defineConfig(
+  createOxlintConfig({
+    ignores: ['src/graphql/generated/**', 'src/i18n/locales/**/messages.ts'],
+  }),
+);
 ```
 
-The preset imports `eslint/config`, `eslint-config-expo/flat.js` and `globals`
-itself; they resolve to the app's copies. Ignore globs are order-free (none is
-negated), and the blocks carry names for `eslint --inspect-config`.
+oxlint runs the React and Expo rules in place of ESLint, and Biome keeps the
+rest, as before. The app installs `oxlint` and `eslint-plugin-expo`, each
+pinned exactly (Expo's rules run through oxlint's JavaScript plugin support,
+which is still in alpha, and oxlint's port of the React Compiler's rules is
+new), and drops `eslint`, `eslint-config-expo` and `globals`; pnpm still
+installs an `eslint` underneath `eslint-plugin-expo`, which the plugin needs
+for itself. Its lint gate runs `oxlint --deny-warnings`, as the shared commit
+hook does. The file is `.mts` because Node loads one as an ES module whatever
+`package.json` says, without the warning an untyped `.ts` gets; oxlint finds
+either. The preset imports nothing: oxlint resolves `eslint-plugin-expo` from
+the app's file, and `defineConfig` is oxlint's own.
+
+The preset carries 38 of the 46 rules the template's ESLint configuration
+enabled. Its `NOT_CARRIED` lists the other eight with the reason for each:
+`import/no-unresolved` and `import/export` (`tsc` reports both problems),
+`react/jsx-uses-react` and `react/jsx-uses-vars` (which only fed ESLint's
+unused-variable rule), `react/no-deprecated` (type-aware in oxlint),
+`react/require-render-return` (experimental in oxlint, class components only),
+and `react-hooks/config` and `react-hooks/gating` (they check the React
+Compiler's own options, which no app of the family sets). oxlint's default
+`correctness` category is off, so nothing outside those rules runs. The
+preset's test holds both lists to the rules `eslint --print-config` printed
+for the template (`fixtures/template/oxlint/eslint-rules.txt`). An app's
+`nodeFiles` has nowhere to go: no rule the preset enables reads globals.
+
+Before the switch, oxlint 1.95.0 was run beside ESLint 9.39.5 with
+eslint-plugin-react-hooks 7.1.1:
+
+| Run | Result |
+| --- | --- |
+| One deliberate violation per rule | The same findings for every rule, except that `react/display-name` misses an anonymous `export default memo(() => ...)` (it flags the same component assigned to a name) |
+| blink-mobile's app code, 1,337 files | 263 of the 295 flagged lines the same (89%), in 3 s against ESLint's 22 s |
+| The template | Nothing found by either |
+
+Of the lines that differed in blink-mobile:
+
+- ESLint treats an object with a property named `ref` as a ref and flags every
+  read of it (11 lines in one screen); oxlint does not. ESLint's reading is the
+  one Babel's React Compiler makes, which matters only to an app that turns the
+  compiler on in its build; such an app keeps ESLint's compiler rules beside
+  oxlint.
+- oxlint finds two impure `new Date()` calls during render that ESLint misses,
+  and does not take a parameter named `use` for React's `use()`, as ESLint
+  did.
+- ESLint alone reports `exhaustive-deps`' "this function makes the
+  dependencies change on every render", and oxlint once reported a variable
+  used before it was initialised when it was not.
+
+oxlint honours `eslint-disable` comments, but one on a line where oxlint
+reports a problem differently stops applying (once in blink-mobile);
+`npx @oxlint/migrate --replace-eslint-comments` rewrites them as
+`oxlint-disable` comments.
 
 ### Biome
 
@@ -3746,7 +3803,7 @@ losing the resolver lines), and `knip.json`, which names `jest.config.ts`.
 
 The contract check reads these files as text, before anything is installed.
 `@blinkbitcoin/app-tooling`'s `check-ignored-directories` goes further for a
-consumer's own `make check`: it asks Jest, Metro and ESLint themselves, through
+consumer's own `make check`: it asks Jest, Metro, ESLint and oxlint themselves, through
 the consumer's configuration and node_modules, whether they skip `.workflows/`
 and `.claude/worktrees/` (Claude Code's checkouts of the repository), and holds
 Biome, tsc, knip, typos, git, Semgrep and CodeQL to the same pair. See

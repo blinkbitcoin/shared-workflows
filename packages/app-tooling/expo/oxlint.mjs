@@ -1,0 +1,139 @@
+// The oxlint configuration for an Expo app of this family. oxlint owns ONLY
+// the React and Expo semantic rules (the React hooks rules, the React
+// Compiler's rules, and Expo's environment-variable rules) plus the handful of
+// generic rules Expo's ESLint preset enabled that Biome has no rule for; Biome
+// owns formatting, import order and the rest of generic lint. Nothing is
+// enabled in both: oxlint's default `correctness` category is switched off, so
+// only the rules listed here run.
+//
+// The rule set is what the template's ESLint configuration (eslint-config-expo
+// with every rule Biome owns switched off) enabled, carried rule for rule;
+// NOT_CARRIED names each rule it does not carry and why, and the preset's test
+// holds the two lists to the template's own `eslint --print-config` output.
+//
+// oxlint and eslint-plugin-expo are peer dependencies: the app installs them,
+// and oxlint resolves the plugin by name from the app's configuration file.
+// Nothing here is imported, so the app's oxlint.config.mts wraps the result in
+// oxlint's own defineConfig.
+
+/** Paths no oxlint run reads: build output, other checkouts, fixtures. */
+export const IGNORES = [
+  'ios/**',
+  'android/**',
+  '.expo/**',
+  'dist/**',
+  'coverage/**',
+  'vendor/bundle/**', // Ruby gems installed by `bundle install` (fastlane, cocoapods)
+  '.workflows/**', // shared-workflows, checked out by CI into the workspace
+  '.claude/worktrees/**', // other checkouts of this repository
+  'rules/**', // Semgrep fixtures: deliberately vulnerable code, scanned by semgrep --test, not oxlint
+];
+
+/**
+ * The rules for every file. The levels are Expo's: a warning fails the commit
+ * hook and the lint gate alike (`--deny-warnings`), so the split only says how
+ * sure Expo is.
+ */
+export const RULES = {
+  // React's hooks rules and the React Compiler's rules (eslint-plugin-react-hooks 7).
+  // Biome's useExhaustiveDependencies and useHookAtTopLevel are off in the Biome
+  // base, so these are the only copies.
+  'react/rules-of-hooks': 'error',
+  'react/exhaustive-deps': 'warn',
+  'react/error-boundaries': 'error',
+  'react/globals': 'error',
+  'react/immutability': 'error',
+  'react/incompatible-library': 'warn',
+  'react/preserve-manual-memoization': 'error',
+  'react/purity': 'error',
+  'react/refs': 'error',
+  'react/set-state-in-effect': 'error',
+  'react/set-state-in-render': 'error',
+  'react/static-components': 'error',
+  'react/unsupported-syntax': 'warn',
+  'react/use-memo': 'error',
+
+  // eslint-plugin-react, as eslint-config-expo enables it.
+  'react/display-name': 'error',
+  'react/jsx-no-undef': 'error',
+  'react/no-direct-mutation-state': 'error',
+  'react/no-find-dom-node': 'error',
+  'react/no-is-mounted': 'error',
+  'react/no-string-refs': 'error',
+  'react/no-this-in-sfc': 'warn',
+  'react/no-unescaped-entities': 'error',
+  // The JSX unknown-attribute check (class versus className). Biome's
+  // correctness/noUnknownProperty validates CSS property names only and cannot
+  // fire on JSX, so there is no overlap.
+  'react/no-unknown-property': 'warn',
+
+  // Expo's own rules, through eslint-plugin-expo as an oxlint JS plugin.
+  'expo/no-dynamic-env-var': 'error',
+  'expo/no-env-var-destructuring': 'error',
+  'expo/use-dom-exports': 'error',
+
+  // eslint-plugin-import, as eslint-config-expo enables it.
+  'import/namespace': 'error',
+  'import/no-named-as-default': 'warn',
+  'import/no-named-as-default-member': 'warn',
+
+  // ESLint's core rules that eslint-config-expo enables and Biome has no rule for.
+  'no-empty-character-class': 'warn',
+  'no-extend-native': 'warn',
+  'no-extra-bind': 'warn',
+  'no-unused-expressions': ['warn', { allowShortCircuit: true, enforceForJSX: true }],
+  'no-var': 'error',
+  'unicode-bom': ['warn', 'never'],
+};
+
+/** The TypeScript rules, which eslint-config-expo applies to TypeScript files only. */
+export const TYPESCRIPT_RULES = {
+  'typescript/array-type': ['warn', { default: 'array' }],
+  'typescript/consistent-type-assertions': ['warn', { assertionStyle: 'as', objectLiteralTypeAssertions: 'allow' }],
+  // A require() of an asset Metro bundles is how React Native loads one.
+  'typescript/no-require-imports': [
+    'warn',
+    {
+      allow: [
+        '\\.(aac|aiff|avif|bmp|caf|db|gif|heic|html|jpeg|jpg|json|m4a|m4v|mov|mp3|mp4|mpeg|mpg|otf|pdf|png|psd|svg|ttf|wav|webm|webp|xml|yaml|yml|zip)$',
+      ],
+    },
+  ],
+};
+
+/** The files TYPESCRIPT_RULES apply to. */
+export const TYPESCRIPT_FILES = ['**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts'];
+
+/**
+ * The rules the template's ESLint configuration enabled that this preset does
+ * not carry, each with the reason. Every other rule it enabled is carried
+ * under oxlint's name for it (react-hooks/x is react/x, @typescript-eslint/x
+ * is typescript/x).
+ */
+export const NOT_CARRIED = {
+  'import/no-unresolved': 'oxlint has no such rule; `tsc` reports an import it cannot resolve',
+  'import/export': 'experimental in oxlint (nursery); `tsc` reports a duplicate export',
+  'react/jsx-uses-react': "only marks React as used for ESLint's no-unused-vars; the JSX transform needs no import",
+  'react/jsx-uses-vars': "only marks JSX names as used for ESLint's no-unused-vars; Biome's noUnusedVariables reads JSX itself",
+  'react/no-deprecated': 'type-aware in oxlint (needs oxlint-tsgolint), which the lint gate does not run',
+  'react/require-render-return': 'experimental in oxlint (nursery), and only about class components',
+  'react-hooks/config': "validates the React Compiler's own options; no app of the family configures the compiler",
+  'react-hooks/gating': "validates the React Compiler's gating option; no app of the family configures the compiler",
+};
+
+/**
+ * The effective oxlint configuration.
+ *
+ * @param {object} [options]
+ * @param {string[]} [options.ignores] appended to the generic ignores (generated code, say)
+ */
+export function createOxlintConfig({ ignores = [] } = {}) {
+  return {
+    plugins: ['import', 'react', 'typescript'],
+    jsPlugins: ['eslint-plugin-expo'],
+    categories: { correctness: 'off' },
+    ignorePatterns: [...IGNORES, ...ignores],
+    rules: RULES,
+    overrides: [{ files: TYPESCRIPT_FILES, rules: TYPESCRIPT_RULES }],
+  };
+}

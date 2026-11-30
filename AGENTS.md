@@ -5,7 +5,7 @@ workflows, composite actions and bash scripts for building, testing and
 releasing React Native apps, Expo or bare; and the one package a repo installs,
 `packages/app-tooling`, published as `@blinkbitcoin/app-tooling`: the
 developer tooling that is not React Native specific at its top level, and
-under `expo/` the Jest, ESLint, Biome, Metro, Playwright, lefthook,
+under `expo/` the Jest, oxlint, Biome, Metro, Playwright, lefthook,
 fingerprint, TypeScript and commitlint presets an Expo app extends. Consumers
 pin `@v0` and call the workflows; nothing here is copied into their repos. The published
 contract is [`docs/consumer-guide.md`](docs/consumer-guide.md) — a change to an

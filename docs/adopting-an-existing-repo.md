@@ -108,6 +108,7 @@ is a warning in the report, not a failure. See
 | no `scripts/setup`, `scripts/doctor.mjs` or `scripts/doctor.test.mjs` | required | the machine setup (setup/*.sh) and the doctor (bin/doctor.mjs, doctor.requirements.json) @blinkbitcoin/app-tooling ships; a copy in your repository is compared with them by nothing and drifts |
 | `biome.json` | optional — a fallback runs | your own lint gate, which walks the whole tree |
 | `eslint.config.mjs` | optional — a fallback runs | your own lint gate, which walks the whole tree |
+| `oxlint.config.mts` | optional — a fallback runs | your own lint gate, which walks the whole tree |
 | `tsconfig.json` | optional — a fallback runs | your own type check gate |
 | `knip.json` | optional — a fallback runs | your own unused-code gate |
 | `typos.toml` | optional — a fallback runs | your own spell gate |

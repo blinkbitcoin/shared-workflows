@@ -9,7 +9,7 @@
 // checkouts of the repository, node_modules included, under
 // `.claude/worktrees/`. A tool that walks into either lints, type-checks and
 // tests files nobody changed: Jest fails with "Invalid hook call" (a second
-// React), ESLint with errors from another checkout. `.git/info/exclude` is per
+// React), a linter with errors from another checkout. `.git/info/exclude` is per
 // clone and not every tool reads it, so each configuration names the
 // directories itself. --directory replaces the default pair.
 //
@@ -23,6 +23,13 @@
 //           absolute path and the root-relative one Expo's crawler asks about,
 //           and blocks neither this checkout nor a sibling that shares a prefix.
 //   ESLint  eslint.config.*: the installed ESLint answers isPathIgnored.
+//   oxlint  oxlint.config.(m)ts or .oxlintrc.json(c): the installed oxlint prints
+//           the configuration it resolved (--print-config), and its
+//           ignorePatterns skip each directory and nothing of this checkout's.
+//           oxlint has nothing like isPathIgnored, and a path it ignores and a
+//           path that does not exist look the same to it, so the patterns are
+//           matched here: a pattern that matches a path or one of its parent
+//           directories ignores it, as a gitignore-style pattern does.
 //   Biome   biome.json(c): a negated files.includes entry (`!` or `!!`), its
 //           own or one an `extends` file holds (a shared preset).
 //   tsc     tsconfig.json: exclude names it, or every include is rooted.
@@ -42,9 +49,9 @@
 // Jest and Metro match absolute paths, and a worktree's own root is itself
 // under --worktrees (default `.claude/worktrees`), so their patterns for that
 // directory must be anchored to the root: an unanchored one ignores every test,
-// or the whole app, when run from a worktree. Those two and ESLint are asked
-// by behaviour, loading the configuration in a child process from the
-// repository's own node_modules, so install dependencies first.
+// or the whole app, when run from a worktree. Those two, ESLint and oxlint
+// load the configuration in a child process from the repository's own
+// node_modules, so install dependencies first.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -224,6 +231,28 @@ const loaded = await import(pathToFileURL(createRequire(root + '/package.json').
 const eslint = new (loaded.ESLint ?? loaded.default.ESLint)({ cwd: root });
 console.log(JSON.stringify(await Promise.all(files.map((file) => eslint.isPathIgnored(file)))));`;
 
+// The ignorePatterns oxlint resolved from the configuration file it is given,
+// the preset and any `extends` applied, relative to that file's directory.
+const OXLINT_CHILD = `
+const { execFileSync } = await import('node:child_process');
+const { createRequire } = await import('node:module');
+const path = await import('node:path');
+const [root, file] = process.argv.slice(1);
+const bin = path.join(path.dirname(createRequire(root + '/package.json').resolve('oxlint/package.json')), 'bin', 'oxlint');
+const config = JSON.parse(execFileSync(process.execPath, [bin, '--config', file, '--print-config'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+console.log(JSON.stringify(config.ignorePatterns ?? []));`;
+
+/**
+ * Whether oxlint's `patterns` ignore `file`, a path relative to the
+ * configuration's directory: a pattern ignores a path when it matches the path
+ * or one of its parent directories. A negated pattern (`!...`) matches
+ * nothing here; the Expo preset holds none.
+ */
+export function oxlintIgnores(patterns, file) {
+  const parts = file.split('/');
+  return parts.some((_, index) => patterns.some((pattern) => path.matchesGlob(parts.slice(0, index + 1).join('/'), pattern)));
+}
+
 /**
  * Runs `code` in a child node in `root` and returns what it printed, as JSON.
  * Coverage collection is off in the child: what it loads is the repository's
@@ -379,6 +408,20 @@ export function main(
       directories.forEach((dir, index) => {
         if (!ignored[index + 1]) problems.push(`ESLint (${eslintFile}) does not ignore ${dir}: add '${dir}/**' to the ignores`);
       });
+    }
+  }
+
+  const oxlintFile = firstOf(root, ['oxlint.config.mts', 'oxlint.config.ts', '.oxlintrc.json', '.oxlintrc.jsonc'], exists);
+  if (oxlintFile !== null) {
+    checked.push('oxlint');
+    const patterns = load('oxlint', oxlintFile, () => run(OXLINT_CHILD, [root, oxlintFile], root));
+    if (patterns !== null) {
+      if (['probe.mjs', 'src/probe.tsx'].some((file) => oxlintIgnores(patterns, file))) {
+        problems.push(`oxlint (${oxlintFile}) ignores this checkout's own files`);
+      }
+      for (const dir of directories) {
+        if (!oxlintIgnores(patterns, `${dir}/probe/probe.mjs`)) problems.push(`oxlint (${oxlintFile}) does not ignore ${dir}: add '${dir}/**' to ignorePatterns`);
+      }
     }
   }
 

@@ -17,6 +17,12 @@ from their own series, without the prefix.
 
 | ADR | Decision | Date |
 |---|---|---|
+| [0001](0001-oxlint-for-react-and-expo-rules.md) | oxlint runs the React, React Compiler and Expo rules in place of ESLint; Biome keeps the rest,<br>and the preset carries exactly the rules ESLint enabled, eight named with the reason they are not | 2026-11-30 |
+
+The records moved from the template:
+
+| ADR | Decision | Date |
+|---|---|---|
 | [0007](app-0007-mise-not-nix.md) | `mise` pins the toolchain for humans and CI, not Nix | 2026-09-05 |
 | [0008](app-0008-release-please-and-store-notes.md) | release-please in manifest mode owns versioning; store notes are generated prose | 2026-09-05 |
 | [0009](app-0009-e2e-launch-by-deep-link.md) | E2E foregrounds the dev client by deep link; the launcher's Bonjour discovery never works | 2026-09-06 |

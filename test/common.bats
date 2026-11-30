@@ -414,7 +414,7 @@ SH
 
 # package_json_has: present 0, absent 1, no package.json 1, a broken one dies.
 @test "package_json_has finds a script, in the directory named or the current one" {
-  printf '{"scripts":{"check:lint":"eslint ."}}\n' > "$BATS_TEST_TMPDIR/package.json"
+  printf '{"scripts":{"check:lint": "oxlint ."}}\n' > "$BATS_TEST_TMPDIR/package.json"
   run package_json_has scripts check:lint "$BATS_TEST_TMPDIR"
   [ "$status" -eq 0 ] || fail "a present script must return 0; status $status: $output"
   cd "$BATS_TEST_TMPDIR"
@@ -446,7 +446,7 @@ SH
   [ -z "$output" ] || fail "absent must be silent: $output"
 }
 @test "package_json_has dies naming the file and the parse error for a package.json that does not parse" {
-  printf '{"scripts":{"check:lint":"eslint ."},}\n' > "$BATS_TEST_TMPDIR/package.json"
+  printf '{"scripts":{"check:lint": "oxlint ."},}\n' > "$BATS_TEST_TMPDIR/package.json"
   run package_json_has scripts check:lint "$BATS_TEST_TMPDIR"
   [ "$status" -eq 1 ] || fail "a broken package.json must die; status $status: $output"
   contains "$output" "::error::$BATS_TEST_TMPDIR/package.json is not valid JSON: " || fail "no file or cause: $output"

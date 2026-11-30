@@ -686,11 +686,17 @@ export function activeProfiles(contract, uses, override) {
 // The checks
 // ---------------------------------------------------------------------------
 
-/** The Expo presets that exclude the `.workflows` checkout, by the config that extends or calls them. */
+/**
+ * The Expo presets that exclude the `.workflows` checkout, by the config that
+ * extends or calls them. expo/eslint is the ESLint preset app-tooling shipped
+ * up to 0.12, before oxlint replaced it: an app still on that version keeps
+ * passing while it moves.
+ */
 export const WORKFLOWS_PRESETS = {
   'biome.json': 'expo/biome',
   'eslint.config.mjs': 'expo/eslint',
   'jest.config.ts': 'expo/jest',
+  'oxlint.config.mts': 'expo/oxlint',
 };
 
 /** Whether `file` exists under the consumer's app directory. */

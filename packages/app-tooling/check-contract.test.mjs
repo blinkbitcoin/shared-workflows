@@ -585,6 +585,14 @@ test('a config that takes the exclusion from the shared Expo preset is satisfied
     via('eslint.config.mjs', 'ignores-workflows.eslint-configuration', "import { createEslintConfig } from '@blinkbitcoin/app-tooling/expo/eslint';").status,
     'ok',
   );
+  const oxlint = via(
+    'oxlint.config.mts',
+    'ignores-workflows.oxlint-configuration',
+    "import { createOxlintConfig } from '@blinkbitcoin/app-tooling/expo/oxlint';",
+  );
+  assert.deepEqual([oxlint.status, oxlint.detail], ['ok', 'through expo/oxlint']);
+  assert.equal(via('oxlint.config.mts', 'ignores-workflows.oxlint-configuration', 'export default { ignorePatterns: [] };').status, 'missing');
+  assert.equal(via('oxlint.config.mts', 'ignores-workflows.oxlint-configuration', "export default { ignorePatterns: ['.workflows/**'] };").status, 'ok');
   assert.equal(
     via('jest.config.ts', 'ignores-workflows.jest-configuration', "import { createJestConfig } from '@blinkbitcoin/app-tooling/expo/jest';").status,
     'ok',

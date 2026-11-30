@@ -305,8 +305,12 @@ resolve-code-scanning-config --out FILE     # the CodeQL configuration: the fami
 - `check-ignored-directories` asks each tool that walks the tree whether it
   skips `.workflows/` (every CI job's checkout of this repository) and
   `.claude/worktrees/` (Claude Code's whole checkouts of the repository):
-  - Jest, Metro and ESLint by behaviour, loading the repository's own
-    configuration and ESLint from its node_modules, so install first.
+  - Jest, Metro, ESLint and oxlint through the tools themselves, loading the
+    repository's own configuration and ESLint and oxlint from its node_modules,
+    so install first. oxlint has no way to say whether it ignores a path, so it
+    prints the configuration it resolved (`--print-config`) and its
+    `ignorePatterns` are matched here, a pattern that matches a parent
+    directory ignoring what is under it.
   - Biome, tsc, knip, typos, `.gitignore`, `.semgrepignore` and the CodeQL
     configuration by what their files say. For Biome that includes every file
     its `extends` names, so an app extending the Expo preset passes on the
@@ -570,7 +574,7 @@ come back.
 
 ## Expo presets
 
-The configuration every Expo app of this family runs — Jest, ESLint, Biome,
+The configuration every Expo app of this family runs — Jest, oxlint, Biome,
 Metro, Playwright, lefthook, fingerprint, TypeScript and commitlint — as
 presets an app extends, under `expo/`. The app's own files shrink to the
 handful of lines that are genuinely its own: its paths, its generated code, its
@@ -581,7 +585,7 @@ scope list.
 | `@blinkbitcoin/app-tooling/expo/jest` | `createJestConfig(options)`: the app and plugins projects, the ignored directories,<br>transforms, the console guard, the Expo stand-ins, what msw 3 needs, 100% thresholds, `json-summary` | setup files, aliases, generated and zero-statement paths |
 | `@blinkbitcoin/app-tooling/expo/jest/console` | `allowConsole`, and the recorder behind the silent-tests guard | nothing |
 | `@blinkbitcoin/app-tooling/expo/jest/mocks/*` | stand-ins for `expo-secure-store`, `expo-sqlite/kv-store`, `expo-updates`,<br>mapped by the Jest preset | nothing |
-| `@blinkbitcoin/app-tooling/expo/eslint` | `createEslintConfig(options)`: generic ignores, Expo's preset, every rule Biome owns<br>switched off, Node globals | generated paths, extra Node files |
+| `@blinkbitcoin/app-tooling/expo/oxlint` | `createOxlintConfig(options)`: generic ignores, the React, React Compiler and Expo rules<br>Expo's ESLint preset enabled that Biome has no rule for, oxlint's default category off | generated paths, the `defineConfig` call |
 | `@blinkbitcoin/app-tooling/expo/biome` | a Biome base to `extends`: formatter, recommended rules, generic excludes,<br>`noConsole` off for tooling paths | restricted imports, overrides for its own files, generated excludes |
 | `@blinkbitcoin/app-tooling/expo/metro` | `withSharedMetroConfig(config, { web })`: the worktree and `.workflows` blocks, and the<br>web `tslib` and `wasm` fixes | the `getDefaultConfig(__dirname)` call |
 | `@blinkbitcoin/app-tooling/expo/playwright` | `createPlaywrightConfig(options)`: ports and base path from the environment,<br>the mock API and preview servers | the `defineConfig` call |
@@ -600,29 +604,33 @@ each tool merges a base with the app's file.
 ### Peer dependencies, nothing bundled
 
 `dependencies` is empty. Every tool a preset names is the app's: `jest`,
-`jest-expo`, `eslint`, `eslint-config-expo`, `globals`, `@biomejs/biome`,
+`jest-expo`, `oxlint`, `eslint-plugin-expo`, `@biomejs/biome`,
 `@playwright/test`, `lefthook`, `@expo/fingerprint`, `typescript` and
 `@commitlint/config-conventional` are optional peer dependencies, so an app
 installs the ones for the presets it uses and pnpm links them to this package;
-a repository that uses none of the presets installs none of them. Two presets
-import a peer themselves (ESLint's imports `eslint/config`,
-`eslint-config-expo` and `globals`; commitlint's base extends
-`@commitlint/config-conventional`); Jest's reads two packages as the app has
+a repository that uses none of the presets installs none of them. One preset
+imports a peer itself (commitlint's base extends
+`@commitlint/config-conventional`), and oxlint's names one for oxlint to load
+from the app (`eslint-plugin-expo`, as a JavaScript plugin); Jest's reads two packages as the app has
 them installed, from the working directory, and needs neither (jest-expo's
 script transform, which it extends with one Babel plugin, and the layout of
 msw's interceptors, which says whether msw 3's `fetch` needs mapping); the
-rest are plain data or take what the app passes in. The lower bounds are a real floor where one exists (`eslint`
-9.22 for `eslint/config`, TypeScript 5.0 for an `extends` array, lefthook 2.0
-for the hooks file) and otherwise the version the template runs today.
+rest are plain data or take what the app passes in. The lower bounds are a real floor where one exists (TypeScript
+5.0 for an `extends` array, lefthook 2.0 for the hooks file, oxlint 1.95 for the
+React Compiler rules and `oxlint.config.mts`) and otherwise the version the
+template runs today.
 
 ### Tests
 
 `make test-package` at the repository root, 100% lines, branches and
 functions, like every other module here. Each preset's test sits at the
-package root beside the others (`expo/eslint.mjs` has `eslint.test.mjs`) and
+package root beside the others (`expo/oxlint.mjs` has `oxlint.test.mjs`) and
 evaluates the template's configuration file as it is today
 (`fixtures/template/<tool>/today.*`, a byte-for-byte copy) and the file it
-becomes (`future.*`), and compares what the two produce. The peers are not
+becomes (`future.*`), and compares what the two produce. oxlint replaces
+ESLint rather than reshaping a file, so its test holds the preset to the
+rules the template's ESLint configuration enabled
+(`fixtures/template/oxlint/eslint-rules.txt`) instead of to a `today.*`. The peers are not
 installed here, so `fixtures/stubs/` stands in for them, the same stand-ins
 for both files; lefthook is the real one, through `lefthook dump`. The
 consumer guide shows each `future.*` file, and `package.test.mjs` holds the

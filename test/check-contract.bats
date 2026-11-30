@@ -28,7 +28,7 @@ write_passing_consumer() { # <directory>
 {
   "name": "app",
   "scripts": {
-    "check:types": "tsc", "check:lint": "eslint .", "check:format": "biome check",
+    "check:types": "tsc", "check:lint": "oxlint .", "check:format": "biome check",
     "check:unused": "knip", "check:spell": "typos", "check:docs": "true", "check:licenses": "true"
   },
   "devDependencies": { "knip": "^6", "@commitlint/cli": "^19" }

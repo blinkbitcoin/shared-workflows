@@ -653,6 +653,18 @@
       "guide": "workflows-ignore-list-for-consumers"
     },
     {
+      "id": "ignores-workflows.oxlint-configuration",
+      "kind": "ignores-workflows",
+      "target": "oxlint.config.mts",
+      "profile": "checks",
+      "neededBy": "your own lint gate, which walks the whole tree",
+      "toggle": "check.yml:lint",
+      "defaultOn": true,
+      "severity": "degrades",
+      "fix": "Build oxlint.config.mts with createOxlintConfig from @blinkbitcoin/app-tooling/expo/oxlint, or add '.workflows/**' to its ignorePatterns.",
+      "guide": "workflows-ignore-list-for-consumers"
+    },
+    {
       "id": "ignores-workflows.tsconfig-json",
       "kind": "ignores-workflows",
       "target": "tsconfig.json",

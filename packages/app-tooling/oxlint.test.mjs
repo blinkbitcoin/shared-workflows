@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { stubModules } from './fixtures/stubs/register.mjs';
+
+// oxlint is the app's; here its defineConfig is a stand-in that, like the real
+// one, returns the configuration it is given.
+stubModules({ oxlint: 'oxlint.mjs' });
+
+const { createOxlintConfig, IGNORES, NOT_CARRIED, RULES, TYPESCRIPT_FILES, TYPESCRIPT_RULES } = await import('./expo/oxlint.mjs');
+const { default: future } = await import('./fixtures/template/oxlint/future.mts');
+
+// What the template's ESLint configuration enabled before the switch: the
+// rule names `eslint --print-config` printed for an app file, every rule Biome
+// owns already switched off. The preset carries each of them or says why not.
+const ESLINT_RULES = readFileSync(new URL('./fixtures/template/oxlint/eslint-rules.txt', import.meta.url), 'utf8')
+  .split('\n')
+  .filter(Boolean);
+
+/** oxlint's name for an ESLint rule. */
+const oxlintName = (rule) => rule.replace(/^react-hooks\//, 'react/').replace(/^@typescript-eslint\//, 'typescript/');
+const carried = new Set([...Object.keys(RULES), ...Object.keys(TYPESCRIPT_RULES)]);
+
+test("the template's future oxlint.config.mts is the preset with the app's own ignores", () => {
+  assert.deepStrictEqual(future, createOxlintConfig({ ignores: ['src/graphql/generated/**', 'src/i18n/locales/**/messages.ts'] }));
+});
+
+test('every rule the ESLint configuration enabled is carried, or named with the reason it is not', () => {
+  assert.equal(ESLINT_RULES.length, 46, 'the recorded ESLint rule list');
+  for (const rule of ESLINT_RULES) {
+    const isCarried = carried.has(oxlintName(rule));
+    const reason = NOT_CARRIED[rule];
+    assert.ok(isCarried !== Boolean(reason), `${rule}: ${isCarried ? 'carried and also listed as not carried' : 'neither carried nor explained'}`);
+  }
+  for (const rule of Object.keys(NOT_CARRIED)) assert.ok(ESLINT_RULES.includes(rule), `${rule} is not one ESLint enabled`);
+});
+
+test('nothing is enabled that the ESLint configuration did not enable, so Biome still owns the rest', () => {
+  const enabled = new Set(ESLINT_RULES.map(oxlintName));
+  for (const rule of carried) assert.ok(enabled.has(rule), `${rule} was not enabled under ESLint`);
+  assert.deepEqual(createOxlintConfig().categories, { correctness: 'off' }, "oxlint's default category is off");
+});
+
+test('with no options the configuration is the generic one', () => {
+  assert.deepStrictEqual(createOxlintConfig(), {
+    plugins: ['import', 'react', 'typescript'],
+    jsPlugins: ['eslint-plugin-expo'],
+    categories: { correctness: 'off' },
+    ignorePatterns: IGNORES,
+    rules: RULES,
+    overrides: [{ files: TYPESCRIPT_FILES, rules: TYPESCRIPT_RULES }],
+  });
+});
+
+test("an app's ignores are appended to the generic ones, and none is negated", () => {
+  const config = createOxlintConfig({ ignores: ['generated/**'] });
+  assert.deepEqual(config.ignorePatterns, [...IGNORES, 'generated/**']);
+  for (const glob of config.ignorePatterns) assert.ok(!glob.startsWith('!'), glob);
+  for (const dir of ['.workflows', '.claude/worktrees']) assert.ok(IGNORES.includes(`${dir}/**`), dir);
+});
+
+test('every rule names a plugin the configuration loads, and the TypeScript rules apply to TypeScript files only', () => {
+  const config = createOxlintConfig();
+  for (const rule of carried) {
+    const plugin = rule.includes('/') ? rule.split('/')[0] : null;
+    if (plugin === 'expo') assert.ok(config.jsPlugins.includes('eslint-plugin-expo'), rule);
+    else if (plugin) assert.ok(config.plugins.includes(plugin), rule);
+  }
+  for (const rule of Object.keys(RULES)) assert.ok(!rule.startsWith('typescript/'), `${rule} would run on JavaScript files`);
+  for (const rule of Object.keys(TYPESCRIPT_RULES)) assert.ok(rule.startsWith('typescript/'), rule);
+  for (const glob of TYPESCRIPT_FILES) assert.match(glob, /^\*\*\/\*\.[mc]?tsx?$/);
+});

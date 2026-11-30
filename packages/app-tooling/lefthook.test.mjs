@@ -43,14 +43,14 @@ test("the shared file wins over an app's key, and an app can still add one or sw
         '  - node_modules/@blinkbitcoin/app-tooling/expo/lefthook.yml',
         'pre-commit:',
         '  commands:',
-        '    eslint:',
+        '    oxlint:',
         "      glob: 'app/**'",
         '      skip: true',
         '',
       ].join('\n'),
     ),
   );
-  const { eslint } = config['pre-commit'].commands;
-  assert.deepEqual(eslint.glob, ['src/**/*.{ts,tsx}'], 'the shared glob wins');
-  assert.equal(eslint.skip, true, "the app's skip is kept");
+  const { oxlint } = config['pre-commit'].commands;
+  assert.deepEqual(oxlint.glob, ['src/**/*.{ts,tsx}'], 'the shared glob wins');
+  assert.equal(oxlint.skip, true, "the app's skip is kept");
 });
