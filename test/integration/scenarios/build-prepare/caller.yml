@@ -1,0 +1,22 @@
+# build-prepare.yml against the fixture consumer with reserve-tag on: the build
+# tag v<version>-build.<number> is created through the fake GitHub, and the
+# build-info artifact is uploaded. The fixture sits one commit past the
+# template's v0.10.2 (the pinning commit consumer.sh adds), so the version is the
+# patch bump 0.10.3 and the build number is its 272 first-parent commits plus
+# the offset 1000. No green gate: nothing ran for this commit.
+on: push
+permissions:
+  contents: write
+  actions: read
+jobs:
+  prepare:
+    uses: ./.github/workflows/build-prepare.yml
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main
+      stage: internal
+      reserve-tag: true
+      require-green-workflow: ''
+      build-number-offset: 1000
+      environment-variables: >-
+        {"APP_VARIANT":"production","EXPO_PUBLIC_API_URL":"https://api.example.com/graphql","EXPO_PUBLIC_APP_NAME":"RN Mobile Template","EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE":"false"}

@@ -1,0 +1,11 @@
+{
+  "jobs": {
+    "caller/build-android": "success",
+    "caller/android": "success",
+    "caller/build-ios": "skipped",
+    "caller/ios": "skipped"
+  },
+  "set": "slow",
+  "needs": ["kvm"],
+  "timeoutSeconds": 3600
+}
