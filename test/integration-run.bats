@@ -52,7 +52,11 @@
 # made from (WORKFLOWS_INTEGRATION_CONSUMER, on WORKFLOWS_INTEGRATION_UPSTREAM).
 # Also covered: every ref of upload-artifact and download-artifact the
 # snapshot names handed to act as the mirrored v4.6.2 / v4.3.0, checked out
-# from the mirror, and a mirror without those tags a setup error; a replay
+# from the mirror, and a mirror without those tags a setup error; every other
+# action of actions.txt handed to act as a checkout of its commit, kept across
+# runs, so act's go-git fetch, whose half-written refs a parallel job can
+# read empty, is never made, and a checkout that cannot be made a setup
+# error; a replay
 # whose recorded sigstore TUF timestamp has expired stopped with exit 2 before
 # any cell, while a live one and --record go on; and declared-jobs.json, the
 # jobs of the caller and its local called workflows, nested, which fails a
@@ -551,6 +555,67 @@ BODY
   chmod 0700 "$actions/blinkbitcoin-shared-workflows.git/objects"
   [ "$status" -eq 2 ] || fail "status $status: $output"
   contains "$output" "could not seed the action cache $actions/blinkbitcoin-shared-workflows.git from " || fail "the cache is not named: $output"
+}
+
+@test "every action actions.txt names is handed act as a checkout of its commit, so act's go-git fetch is never made" {
+  local upstream="$BATS_TEST_TMPDIR/upstream" commit checkouts act
+  upstream_action org/tool v1
+  commit="$(git -C "$upstream/org/tool" rev-parse HEAD)"
+  mkdir -p "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows"
+  printf 'jobs:\n  a:\n    steps:\n      - uses: org/tool@v1\n      - uses: actions/upload-artifact@v4.6.2\n' \
+    > "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows/uses-tool.yml"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  checkouts="$XDG_CACHE_HOME/shared-workflows-integration/actions"
+  cmp -s "$checkouts/org/tool/$commit/action.yml" <(git -C "$upstream/org/tool" show "$commit:action.yml") ||
+    fail "org/tool is not checked out at $commit: $(ls -R "$checkouts")"
+  [ ! -e "$checkouts/org/tool/$commit/.git" ] || fail "the checkout carries a .git act would copy into the job"
+  [ -z "$(find "$checkouts" -name '*.partial.*')" ] || fail "a partial checkout was left: $(ls -R "$checkouts")"
+  act="$(docker_calls "run --rm --name $(cell_network hello)-act")"
+  contains "$act" "-v $checkouts:/integration/actions:ro" || fail "the checkouts are not mounted: $act"
+  contains "$act" "--local-repository org/tool@v1=/integration/actions/org/tool/$commit " || fail "org/tool@v1 is left to act's fetch: $act"
+  contains "$act" "--local-repository actions/download-artifact@v4.3.0=/integration/actions/actions/download-artifact/" ||
+    fail "an action only actions.txt names is left to act's fetch: $act"
+  # A ref the artifact substitutes answer is theirs alone.
+  [ "$(grep -o -- '--local-repository actions/upload-artifact@v4.6.2=[^ ]*' <<< "$act")" = \
+    "--local-repository actions/upload-artifact@v4.6.2=/integration/substitutes/upload-artifact" ] ||
+    fail "the substituted ref is given twice or not at all: $act"
+}
+
+@test "a warm run keeps each action's checkout, and an empty ref or a half-made checkout an earlier run left changes nothing" {
+  local upstream="$BATS_TEST_TMPDIR/upstream" commit checkout act actions
+  upstream_action org/tool v1
+  commit="$(git -C "$upstream/org/tool" rev-parse HEAD)"
+  mkdir -p "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows"
+  printf 'jobs:\n  a:\n    steps:\n      - uses: org/tool@v1\n' > "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows/uses-tool.yml"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "first run, status $status: $output"
+  checkout="$XDG_CACHE_HOME/shared-workflows-integration/actions/org/tool/$commit"
+  printf 'kept\n' > "$checkout/marker"
+  mkdir "$checkout.partial.abcdef"
+  # What act 0.2.99's go-git fetch leaves while it writes a branch: the ref
+  # file opened truncated, not yet written. The run hands act the checkout, so
+  # nothing reads it.
+  actions="$XDG_CACHE_HOME/shared-workflows-integration/actcache/hello/actions"
+  mkdir -p "$actions/org-tool.git/refs/heads"
+  : > "$actions/org-tool.git/refs/heads/0123456789abcdef01234567"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "warm run, status $status: $output"
+  [ "$(cat "$checkout/marker")" = kept ] || fail "the warm run made the checkout again"
+  act="$(docker_calls "run --rm --name" | grep -F -- '-act ' | tail -n 1)"
+  contains "$act" "--local-repository org/tool@v1=/integration/actions/org/tool/$commit " || fail "the warm run left org/tool to act's fetch: $act"
+}
+
+@test "an action that cannot be checked out is a setup error naming it, before any network" {
+  local upstream="$BATS_TEST_TMPDIR/upstream"
+  upstream_action org/tool v1
+  mkdir -p "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows" "$XDG_CACHE_HOME/shared-workflows-integration/actions"
+  printf 'jobs:\n  a:\n    steps:\n      - uses: org/tool@v1\n' > "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows/uses-tool.yml"
+  printf 'not a directory\n' > "$XDG_CACHE_HOME/shared-workflows-integration/actions/org"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "could not make $XDG_CACHE_HOME/shared-workflows-integration/actions/org/tool" || fail "the checkout is not named: $output"
+  [ -z "$(docker_calls 'network create --internal')" ] || fail "a network was created"
 }
 
 @test "the act caches outlive the run, and --refresh-cache empties only the scenarios it runs" {

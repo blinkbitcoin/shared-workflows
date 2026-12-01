@@ -128,7 +128,14 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
 
 ## Alternatives
 
-- **`--local-repository` stand-ins for `actions/checkout`:** not needed; the
-  mirror served by the fake works for act and for the action.
+- **act fetching each action from the mirror the fake serves:** it works, but
+  not in parallel. act 0.2.99's go-git fetch writes a branch of its own into
+  the action cache on every fetch, the ref file opened truncated before it is
+  written, while it lists every ref of the repository; two jobs of one act
+  process fetching one action at once let one read the other's ref empty
+  ("ref file is empty") and run without the action. The run instead hands act
+  every `owner/repository@ref` of `actions.txt` as a checkout of its commit
+  (`--local-repository`), so the fetch is never made. The mirror still serves
+  the jobs' own clones (`actions/checkout` of the snapshot and the consumer).
 - **act on the host with `--github-instance`:** not needed, and it would
   differ between macOS and Linux hosts.

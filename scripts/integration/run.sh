@@ -29,6 +29,18 @@
 # empty go-git repository together, and one reads it half written ("failed to
 # read 'action.yml' from action ... with path ''"). Seeded, act's fetch finds
 # every object there and writes none.
+# act does not fetch the actions at all: every `owner/repository@ref`
+# actions.txt names is handed to it as a checkout of that commit
+# (--local-repository, action_resolutions), kept in the user's cache under
+# ~/.cache/shared-workflows-integration/actions/<owner>/<repository>/<commit>.
+# act 0.2.99's go-git fetch writes a branch of its own into the action cache
+# on every fetch, opening the ref file truncated before writing it, and lists
+# every ref of that repository while fetching; two jobs that fetch one action
+# at once (check's five jobs and jdx/mise-action) let one read the other's
+# ref while it is still empty, "GoGitActionCache failed to fetch ... ref file
+# is empty", and that job runs without the action. Nothing written before act
+# starts can stop that, so the fetch is not made; the seeded cache stays for an
+# action the list does not name.
 #
 # Exit: 0 every scenario passed; 1 one failed; 2 a usage or setup error.
 #
@@ -479,6 +491,44 @@ for substitute in upload-artifact@v4.6.2 download-artifact@v4.3.0; do
     setup_error "could not check out actions/$substitute from the mirror into $substitutes_dir"
 done
 
+# Every action of actions.txt checked out at its commit, once, under the
+# user's cache: a commit's checkout never changes, so it is made in a
+# directory of its own and moved into place whole, and a later run, or a
+# checkout an earlier run left half made, finds it there or not at all.
+action_checkouts="$cache/actions"
+group "Check out the actions"
+while read -r ref commit; do
+  [ -n "$ref" ] || continue
+  owner_repository="${ref%@*}"
+  checkout="$action_checkouts/$owner_repository/$commit"
+  [ ! -d "$checkout" ] || continue
+  mkdir -p "${checkout%/*}" || setup_error "could not make $action_checkouts/$owner_repository"
+  partial="$(mktemp -d "$checkout.partial.XXXXXX")" || setup_error "could not make a directory to check out $ref in"
+  env GIT_INDEX_FILE="$partial.index" git --git-dir="$cache/mirror/$owner_repository.git" --work-tree="$partial" \
+    checkout -q -f "$commit" -- . ||
+    setup_error "could not check out $ref ($commit) from $cache/mirror/$owner_repository.git into $partial"
+  rm -f "$partial.index"
+  mv "$partial" "$checkout" || setup_error "could not move the checkout of $ref into $checkout"
+done < "$run_dir/actions.txt"
+endgroup
+
+# action_resolutions SUBSTITUTIONS - act's --local-repository flags, one word
+# a line, giving every `owner/repository@ref` of actions.txt its checkout of
+# that ref's commit, so act's LocalRepositoryCache answers each `uses:` and
+# act's go-git fetch is never made (see the header). A ref the artifact
+# SUBSTITUTIONS (artifact_substitutions' words) already hand act is left to
+# them.
+action_resolutions() {
+  local substitutions="$1" ref commit
+  while read -r ref commit; do
+    [ -n "$ref" ] || continue
+    case $'\n'"$substitutions" in
+      *$'\n'"$ref="*) continue ;;
+    esac
+    printf -- '--local-repository\n%s=/integration/actions/%s/%s\n' "$ref" "${ref%@*}" "$commit"
+  done < "$run_dir/actions.txt"
+}
+
 # artifact_substitutions WORKDIR - act's --local-repository flags, one word a
 # line, for every ref of actions/upload-artifact and actions/download-artifact
 # that WORKDIR's workflows and composite actions name: act matches a
@@ -904,7 +954,7 @@ seed_action_cache() {
 run_cell() {
   local index="$1" scenario="$2" dir="$scenarios_dir/$2" out="$run_dir/$2"
   local started act_status=0 verdict=0 seconds limit seed="" event needs repository act_pid act_started timed_out=""
-  local files=() devices="" substitutions=() word words ceiling set_of cold="" cell_consumer="$consumer_commit"
+  local files=() devices="" substitutions=() word words resolutions ceiling set_of cold="" cell_consumer="$consumer_commit"
   network="${cell_networks[$index]}"
   fakes_dir="$out/fakes"
   started="$(date +%s)"
@@ -945,6 +995,8 @@ run_cell() {
   [ ! -f "$dir/github.json" ] || seed="$dir/github.json"
   start_fakes "$out/repos" "$seed"
   words="$(artifact_substitutions "$out/work")"
+  resolutions="$(action_resolutions "$words")"
+  words="$words"$'\n'"$resolutions"
   while IFS= read -r word; do
     [ -z "$word" ] || substitutions+=("$word")
   done <<< "$words"
@@ -957,6 +1009,7 @@ run_cell() {
     -v "$out:/integration/out" \
     -v "$dir:/integration/scenario:ro" \
     -v "$substitutes_dir:/integration/substitutes:ro" \
+    -v "$action_checkouts:/integration/actions:ro" \
     -v "$actcache/$scenario:/integration/actcache" \
     "$act_image" bash -c 'address="$(hostname -i)" && exec act "$@" --artifact-server-addr "${address%% *}" --cache-server-addr "${address%% *}"' act \
     "$event" \
