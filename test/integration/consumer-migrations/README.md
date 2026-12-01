@@ -23,3 +23,10 @@ change to its test when it adopts this tooling, and run `biome format --write .`
 over its own Markdown and YAML, which `biome check` otherwise fails on.
 
 Delete a patch when the template's main carries its changes.
+
+`0003-fill-store-listing-copy.patch` replaces the template's "Replace this text"
+prose in `fastlane/metadata/ios/en-US/description.txt` and
+`fastlane/metadata/android/en-US/full_description.txt` with plain sample copy.
+It stands in for what a real app writes before its first production release:
+the lanes' placeholder gate (`assert_metadata_ready!`) stops on that text, as it
+should, so the production and store listing scenarios would never get past it.

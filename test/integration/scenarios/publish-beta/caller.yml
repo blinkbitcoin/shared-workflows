@@ -24,6 +24,7 @@ jobs:
       green-workflow: ''
       store-uploads-enabled: true
       dry-run: true
+      testflight-external-group: Fake Beta Testers
       ota-enabled: false
       environment-variables: >-
         {"APP_VARIANT":"production","EXPO_PUBLIC_API_URL":"https://api.example.com/graphql","EXPO_PUBLIC_APP_NAME":"RN Mobile Template","EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE":"false"}

@@ -4,7 +4,8 @@
       "id": 1, "repository": "blinkbitcoin/react-native-mobile-template", "tag_name": "v0.10.3-build.1272", "name": "v0.10.3 build 1272", "body": "", "draft": false, "prerelease": true,
       "assets": [
         { "id": 11, "name": "app-release.aab", "size": 8, "data": "ZmFrZSBhYWI=" },
-        { "id": 12, "name": "build-info.json", "size": 74, "data": "eyJzdGFnZSI6ImludGVybmFsIiwidmVyc2lvbiI6IjAuMTAuMyIsImJ1aWxkTnVtYmVyIjoiMTI3MiIsImFydGlmYWN0cyI6e319" }
+        { "id": 12, "name": "build-info.json", "size": 74, "data": "eyJzdGFnZSI6ImludGVybmFsIiwidmVyc2lvbiI6IjAuMTAuMyIsImJ1aWxkTnVtYmVyIjoiMTI3MiIsImFydGlmYWN0cyI6e319" },
+        { "id": 13, "name": "store-notes.txt", "size": 36, "data": "RmFrZSBzdG9yZSBub3RlcyBmb3IgdGhlIHRlc3QgYnVpbGQu" }
       ]
     }
   ]
