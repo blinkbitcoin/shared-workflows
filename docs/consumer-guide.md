@@ -363,9 +363,10 @@ pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-t
   ESLint configuration imports it, and the run names that file. A script that
   still runs `eslint` would fail once it is gone (and knip reports the binary
   unlisted), so it is rewritten: a script with a shared command takes it
-  (`check:lint` becomes `biome lint . && oxlint --deny-warnings .`), and any
-  other loses its `eslint` commands, the `&&`, `||` and `;` between the rest
-  kept (`biome check --write . && eslint . --fix` becomes
+  (`check:lint` becomes `biome lint . && oxlint --deny-warnings .`, and
+  `fix:lint` becomes `biome check --write . && oxlint --fix --deny-warnings .`),
+  and any other loses its `eslint` commands, the `&&`, `||` and `;` between the
+  rest kept (`biome check --write . && eslint . --fix` becomes
   `biome check --write .`), or is deleted when it ran nothing else. `--check`
   and the doctor name each before a run removes or rewrites it, so carry the app's own rules
   to `oxlint.config.mts` or `biome.json` first (see
@@ -3409,7 +3410,13 @@ The bundle scan is not a `check.yml` gate: `check-security.yml`'s `bundle` job
 owns it. The template's other scripts (`fix:lint`, `fix:format`,
 `test:e2e:ios`, `test:e2e:android`, ...) are local conveniences no workflow
 here calls; the two E2E ones run the package's copies of the suite runners
-([Running the suite on a laptop](#running-the-suite-on-a-laptop)).
+([Running the suite on a laptop](#running-the-suite-on-a-laptop)). `fix:lint`
+has a shared command all the same, which fixes with both linters the way
+`check:lint` checks with both, on the same paths and with the same flags:
+`biome check --write . && oxlint --fix --deny-warnings .` (oxlint's `--fix`
+applies what it can fix and reports the rest). sync-tooling gives it to an app
+whose own `fix:lint` ran ESLint (`SHARED_FIX_SCRIPTS` in
+`lib/sync-scripts.mjs`), and leaves any other `fix:lint` alone.
 
 ## The web build / E2E contract
 

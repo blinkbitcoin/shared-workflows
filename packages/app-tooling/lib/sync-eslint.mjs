@@ -10,7 +10,7 @@
 // `globals` stays when a file other than the ESLint configuration imports it.
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
-import { SHARED_SCRIPTS } from './sync-scripts.mjs';
+import { sharedCommand } from './sync-scripts.mjs';
 
 /** The names ESLint reads a flat configuration from. */
 export const ESLINT_CONFIGURATIONS = ['eslint.config.js', 'eslint.config.mjs', 'eslint.config.cjs', 'eslint.config.ts', 'eslint.config.mts', 'eslint.config.cts'];
@@ -74,13 +74,14 @@ export function withoutEslintCalls(command) {
 
 /**
  * The app's scripts that run ESLint, as `{ name, have, want }`: `want` is the
- * shared command for that name (lib/sync-scripts.mjs), else the script without
- * its ESLint commands, or null when it runs nothing else and goes.
+ * shared command for that name (lib/sync-scripts.mjs: a required script's, or
+ * fix:lint's), else the script without its ESLint commands, or null when it
+ * runs nothing else and goes.
  */
 export function eslintScripts(scripts = {}) {
   return Object.entries(scripts)
     .filter(([, command]) => command.split(SEPARATOR).some((part) => CALLS_ESLINT.test(part)))
-    .map(([name, have]) => ({ name, have, want: SHARED_SCRIPTS[name] ?? (withoutEslintCalls(have) || null) }));
+    .map(([name, have]) => ({ name, have, want: sharedCommand(name) ?? (withoutEslintCalls(have) || null) }));
 }
 
 /** `scripts` with each of `changed` (eslintScripts) set to what it wants, or removed when that is null. */

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { readDevDependencies } from './lib/sync-dependencies.mjs';
-import { SHARED_SCRIPTS } from './lib/sync-scripts.mjs';
+import { SHARED_FIX_SCRIPTS, SHARED_SCRIPTS, sharedCommand } from './lib/sync-scripts.mjs';
 
 const contract = JSON.parse(readFileSync(new URL('./contract.json', import.meta.url), 'utf8'));
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
@@ -30,7 +30,7 @@ test('every shared command runs something an app has: a program of this package,
     'pnpm',
     'make',
   ]);
-  for (const [name, command] of Object.entries(SHARED_SCRIPTS)) {
+  for (const [name, command] of Object.entries({ ...SHARED_SCRIPTS, ...SHARED_FIX_SCRIPTS })) {
     for (const part of command.split('&&').map((p) => p.trim().split(/\s+/))) {
       if (part[0] === 'node') {
         // A pinned package's program run by path: the TypeScript 7 alias, whose
@@ -47,4 +47,21 @@ test('every shared command runs something an app has: a program of this package,
     }
   }
   assert.ok(Object.keys(devDependencies.pins).includes('@playwright/test') && Object.keys(devDependencies.pins).includes('jest'));
+});
+
+test('fix:lint fixes with the two linters check:lint checks with, on the same paths and with the same flags', () => {
+  const linters = (command) => command.split('&&').map((part) => part.trim().split(/\s+/));
+  const [biomeCheck, oxlintCheck] = linters(SHARED_SCRIPTS['check:lint']);
+  const [biomeFix, oxlintFix] = linters(SHARED_FIX_SCRIPTS['fix:lint']);
+  assert.deepEqual(biomeFix, ['biome', 'check', '--write', '.'], 'Biome lints, formats and orders imports, and writes its safe fixes');
+  assert.equal(biomeFix.at(-1), biomeCheck.at(-1), 'Biome runs over the same path');
+  assert.deepEqual(oxlintFix, [oxlintCheck[0], '--fix', ...oxlintCheck.slice(1)], "oxlint is check:lint's, with --fix");
+  assert.equal(SHARED_FIX_SCRIPTS['check:lint'], undefined, 'a required script has its command in SHARED_SCRIPTS alone');
+});
+
+test('the shared command of a script comes from either table, and a name in neither has none', () => {
+  assert.equal(sharedCommand('check:lint'), SHARED_SCRIPTS['check:lint']);
+  assert.equal(sharedCommand('fix:lint'), SHARED_FIX_SCRIPTS['fix:lint']);
+  assert.equal(sharedCommand('lint:report'), undefined);
+  assert.equal(sharedCommand('constructor'), undefined, 'an Object property is no script');
 });

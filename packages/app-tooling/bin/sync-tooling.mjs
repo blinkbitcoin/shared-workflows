@@ -73,7 +73,7 @@ import {
   wantedFiles,
 } from '../lib/sync-files.mjs';
 import { applyDevDependencies, describeDevDependencyDrift, devDependencyDrift, readDevDependencies, wantedDevDependencies, wantedExpoPackages } from '../lib/sync-dependencies.mjs';
-import { SHARED_SCRIPTS } from '../lib/sync-scripts.mjs';
+import { SHARED_SCRIPTS, sharedCommand } from '../lib/sync-scripts.mjs';
 import { migratedPackage, migrationNotes, migrationPlan, workspaceYaml } from '../lib/sync-package-manager.mjs';
 import { platformFilesPlan } from '../lib/sync-platform-files.mjs';
 import { tsconfigManual } from '../lib/sync-tsconfig.mjs';
@@ -215,7 +215,7 @@ const looping = ({ name, have }) => `the "${name}" script runs "${have}", which 
 function describeEslintScript({ name, have, want }) {
   const runs = `the "${name}" script runs ESLint ("${have}"), which oxlint and Biome replace`;
   if (want === null) return `${runs}: sync-tooling deletes it, as it runs nothing else`;
-  if (want === SHARED_SCRIPTS[name]) return `${runs}: sync-tooling sets it to the shared "${want}"`;
+  if (want === sharedCommand(name)) return `${runs}: sync-tooling sets it to the shared "${want}"`;
   return `${runs}: sync-tooling removes the ESLint command, leaving "${want}"`;
 }
 

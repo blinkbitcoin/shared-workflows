@@ -30,3 +30,22 @@ export const SHARED_SCRIPTS = {
   'build:web': 'build-web',
   'test:e2e:web': 'playwright test',
 };
+
+/**
+ * The shared command of a script no workflow calls, which sync-tooling's ESLint
+ * rewrite (lib/sync-eslint.mjs) gives an app whose own copy ran ESLint.
+ * fix:lint fixes with both linters as check:lint checks with both, with the
+ * same paths and flags: Biome's `check --write` applies its safe fixes, the
+ * formatting and the import order, and oxlint's `--fix` "fixes as many issues
+ * as possible; only unfixed issues are reported" (`oxlint --help`, 1.95.0).
+ */
+export const SHARED_FIX_SCRIPTS = {
+  'fix:lint': 'biome check --write . && oxlint --fix --deny-warnings .',
+};
+
+/** The shared command for the script `name`, from either table, or undefined. */
+export function sharedCommand(name) {
+  if (Object.hasOwn(SHARED_SCRIPTS, name)) return SHARED_SCRIPTS[name];
+  if (Object.hasOwn(SHARED_FIX_SCRIPTS, name)) return SHARED_FIX_SCRIPTS[name];
+  return undefined;
+}

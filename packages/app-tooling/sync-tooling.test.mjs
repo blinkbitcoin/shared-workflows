@@ -9,7 +9,7 @@ import { defaultIo, readConsumer, readContract } from './bin/check-contract.mjs'
 import { main, parseArgs, plan, syncFindings } from './bin/sync-tooling.mjs';
 import { PLATFORMS } from './lib/platforms.mjs';
 import { readDevDependencies } from './lib/sync-dependencies.mjs';
-import { SHARED_SCRIPTS } from './lib/sync-scripts.mjs';
+import { SHARED_FIX_SCRIPTS, SHARED_SCRIPTS } from './lib/sync-scripts.mjs';
 
 const BIN = fileURLToPath(new URL('./bin/sync-tooling.mjs', import.meta.url));
 const scratch = mkdtempSync(path.join(tmpdir(), 'sync-tooling-'));
@@ -395,6 +395,7 @@ test('a script that still runs ESLint takes the shared command, or loses its esl
     'check:lint': 'biome lint . && eslint . --max-warnings=0',
     'check:format': 'eslint .',
     'fix:lint': 'biome check --write . && eslint . --fix',
+    'fix:imports': 'biome check --write . && eslint . --fix',
     'lint:report': 'eslint . -f json -o eslint.json',
     start: 'expo start',
   };
@@ -403,7 +404,8 @@ test('a script that still runs ESLint takes the shared command, or loses its esl
   const expected = [
     `${runs('check:lint')}: sync-tooling sets it to the shared "${SHARED_SCRIPTS['check:lint']}"`,
     `${runs('check:format')}: sync-tooling sets it to the shared "${SHARED_SCRIPTS['check:format']}"`,
-    `${runs('fix:lint')}: sync-tooling removes the ESLint command, leaving "biome check --write ."`,
+    `${runs('fix:lint')}: sync-tooling sets it to the shared "${SHARED_FIX_SCRIPTS['fix:lint']}"`,
+    `${runs('fix:imports')}: sync-tooling removes the ESLint command, leaving "biome check --write ."`,
     `${runs('lint:report')}: sync-tooling deletes it, as it runs nothing else`,
   ];
   const checked = run(['--check'], dir);
@@ -419,11 +421,13 @@ test('a script that still runs ESLint takes the shared command, or loses its esl
   const pkg = read(dir);
   assert.equal(pkg.scripts['check:lint'], SHARED_SCRIPTS['check:lint']);
   assert.equal(pkg.scripts['check:format'], SHARED_SCRIPTS['check:format']);
-  assert.equal(pkg.scripts['fix:lint'], 'biome check --write .');
+  assert.equal(pkg.scripts['fix:lint'], SHARED_FIX_SCRIPTS['fix:lint'], 'fix:lint fixes with oxlint where it fixed with ESLint');
+  assert.equal(pkg.scripts['fix:imports'], 'biome check --write .');
   assert.equal(pkg.scripts['lint:report'], undefined);
   assert.equal(pkg.scripts.start, 'expo start', 'a script that does not run ESLint is left alone');
   assert.ok(log.includes(`the "check:lint" script: "${scripts['check:lint']}" -> "${SHARED_SCRIPTS['check:lint']}": oxlint and Biome replace ESLint`));
-  assert.ok(log.includes('the "fix:lint" script: "biome check --write . && eslint . --fix" -> "biome check --write .": oxlint and Biome replace ESLint'));
+  assert.ok(log.includes(`the "fix:lint" script: "biome check --write . && eslint . --fix" -> "${SHARED_FIX_SCRIPTS['fix:lint']}": oxlint and Biome replace ESLint`));
+  assert.ok(log.includes('the "fix:imports" script: "biome check --write . && eslint . --fix" -> "biome check --write .": oxlint and Biome replace ESLint'));
   assert.ok(log.includes('deleted the "lint:report" script ("eslint . -f json -o eslint.json"): it ran only ESLint'));
   const after = syncFindings(dir, { io });
   for (const line of expected) assert.ok(!after.problems.includes(line), `fixed: ${line}`);

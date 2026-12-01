@@ -14,7 +14,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { defaultIo } from './bin/check-contract.mjs';
 import { ESLINT_CONFIGURATIONS, eslintPlan, eslintScripts, isEslintOnly, sourceFiles, withEslintScripts, withoutEslint, withoutEslintCalls } from './lib/sync-eslint.mjs';
-import { SHARED_SCRIPTS } from './lib/sync-scripts.mjs';
+import { SHARED_FIX_SCRIPTS, SHARED_SCRIPTS } from './lib/sync-scripts.mjs';
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'sync-eslint-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -115,10 +115,11 @@ test('a command loses the commands that run eslint, and keeps the separators of 
   for (const [command, want] of Object.entries(cases)) assert.equal(withoutEslintCalls(command), want, command);
 });
 
-test('the scripts that run eslint: the shared command for the name, else the rest, else deleted; others not listed', () => {
+test('the scripts that run eslint: the shared command for the name (fix:lint too), else the rest, else deleted; others not listed', () => {
   const scripts = {
     'check:lint': 'eslint .',
     'fix:lint': 'biome check --write . && eslint . --fix',
+    'fix:imports': 'biome check --write . && eslint . --fix',
     'lint:report': 'eslint . -f json',
     'lint:plugins': 'echo eslint-plugin-expo',
     start: 'expo start',
@@ -126,13 +127,15 @@ test('the scripts that run eslint: the shared command for the name, else the res
   const changed = eslintScripts(scripts);
   assert.deepEqual(changed, [
     { name: 'check:lint', have: 'eslint .', want: SHARED_SCRIPTS['check:lint'] },
-    { name: 'fix:lint', have: 'biome check --write . && eslint . --fix', want: 'biome check --write .' },
+    { name: 'fix:lint', have: 'biome check --write . && eslint . --fix', want: SHARED_FIX_SCRIPTS['fix:lint'] },
+    { name: 'fix:imports', have: 'biome check --write . && eslint . --fix', want: 'biome check --write .' },
     { name: 'lint:report', have: 'eslint . -f json', want: null },
   ]);
   assert.deepEqual(eslintPlan({ scripts }, app(), defaultIo).scripts, changed, 'the plan carries them');
   assert.deepEqual(withEslintScripts(scripts, changed), {
     'check:lint': SHARED_SCRIPTS['check:lint'],
-    'fix:lint': 'biome check --write .',
+    'fix:lint': SHARED_FIX_SCRIPTS['fix:lint'],
+    'fix:imports': 'biome check --write .',
     'lint:plugins': 'echo eslint-plugin-expo',
     start: 'expo start',
   });
