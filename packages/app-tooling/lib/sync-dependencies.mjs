@@ -48,7 +48,7 @@ const FIELDS = ['devDependencies', 'dependencies'];
  * Each wanted package the app has at another version or not at all, as
  * `{ name, have, want, field }`: `have` is null when it is missing, and `field`
  * is where it is, devDependencies when nowhere. The versions are compared as
- * written, so `^2.6.4` is not 2.6.4: an app takes the exact version.
+ * written, so `^2.6.9` is not 2.6.9: an app takes the exact version.
  */
 export function devDependencyDrift(pkg, wanted) {
   return wanted.flatMap(({ name, version }) => {

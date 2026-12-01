@@ -289,13 +289,13 @@ const machineOk = {
 test('each difference sync-tooling finds is a FAIL it fixes, a script of the app is a note, and check-contract is named', () => {
   const syncFindings = (root) => {
     assert.equal(root, '/app');
-    return { problems: ['oxlint is missing; the shared version is 1.95.0', 'knip is ^6; the shared version is 6.44.1'], notes: ['the "check:lint" script is the app\'s own ("eslint ."); the shared one is "oxlint ."'] };
+    return { problems: ['oxlint is missing; the shared version is 1.95.0', 'knip is ^6; the shared version is 6.48.0'], notes: ['the "check:lint" script is the app\'s own ("eslint ."); the shared one is "oxlint ."'] };
   };
   const { code, lines } = doctor({ ...machineOk, root: '/app', syncFindings });
   assert.equal(code, 1);
   assert.deepEqual(lines.slice(-8), [
     'FAIL  oxlint is missing; the shared version is 1.95.0. Fix: pnpm exec sync-tooling',
-    'FAIL  knip is ^6; the shared version is 6.44.1. Fix: pnpm exec sync-tooling',
+    'FAIL  knip is ^6; the shared version is 6.48.0. Fix: pnpm exec sync-tooling',
     'note  the "check:lint" script is the app\'s own ("eslint ."); the shared one is "oxlint ."',
     '',
     'Everything else CI holds this repository to: pnpm exec check-contract',

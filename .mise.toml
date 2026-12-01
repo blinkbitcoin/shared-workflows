@@ -45,5 +45,5 @@ ruby = "3.3"
 # app (sync-files.test.mjs), so they are already in the shape the app's own `biome check`
 # wants. The `@biomejs/biome` pin in sync/dev-dependencies/package.json is the version
 # apps run; the two pins move together, and sync-files.test.mjs fails when they differ.
-"npm:@biomejs/biome" = "2.6.4"
+"npm:@biomejs/biome" = "2.6.9"
 # versions:end
