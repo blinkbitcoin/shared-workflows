@@ -22,6 +22,8 @@ UDID = "UDID"
 WRONLY = "WRONLY"
 # Core Audio Format, an asset extension React Native loads with require(), in the oxlint preset.
 caf = "caf"
+# Python's certificate authority bundle package, which the integration runner image installs.
+certifi = "certifi"
 
 [default.extend-identifiers]
 # typos splits this on the case change (PN + Gs) and flags "PN"; treat the
