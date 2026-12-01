@@ -3,12 +3,14 @@
 // app that still holds an ESLint configuration and ESLint's packages lints
 // with nothing that reads them, and knip reports the packages unused. This
 // module is what sync-tooling reads to remove them: the configuration files,
-// and the packages only ESLint uses.
+// the packages only ESLint uses, and the app's scripts that still run eslint,
+// which would fail once it is gone (and knip reports its binary unlisted).
 //
 // eslint-plugin-expo stays: the oxlint preset loads it as a JavaScript plugin.
 // `globals` stays when a file other than the ESLint configuration imports it.
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
+import { SHARED_SCRIPTS } from './sync-scripts.mjs';
 
 /** The names ESLint reads a flat configuration from. */
 export const ESLINT_CONFIGURATIONS = ['eslint.config.js', 'eslint.config.mjs', 'eslint.config.cjs', 'eslint.config.ts', 'eslint.config.mts', 'eslint.config.cts'];
@@ -50,12 +52,54 @@ const hasPackage = (pkg, name) => ['dependencies', 'devDependencies'].some((fiel
 
 const IMPORTS_GLOBALS = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)['"]globals['"]/m;
 
+/** A command that runs ESLint: `eslint` as a word, alone or at the end of a path. */
+const CALLS_ESLINT = /(?:^|[\s/])eslint(?=\s|$)/;
+/** What separates the commands of a script, captured so the rest keep theirs. */
+const SEPARATOR = /(\s*(?:&&|\|\||;)\s*)/;
+
 /**
- * What to remove, as `{ files, packages, globalsKeptFor }`: the ESLint
+ * `command` without the commands in it that run ESLint, the rest joined by the
+ * separator (`&&`, `||` or `;`) each had before it; '' when nothing else is left.
+ */
+export function withoutEslintCalls(command) {
+  const parts = command.split(SEPARATOR);
+  const kept = [];
+  for (let index = 0; index < parts.length; index += 2) {
+    if (CALLS_ESLINT.test(parts[index])) continue;
+    if (kept.length > 0) kept.push(parts[index - 1]);
+    kept.push(parts[index]);
+  }
+  return kept.join('').trim();
+}
+
+/**
+ * The app's scripts that run ESLint, as `{ name, have, want }`: `want` is the
+ * shared command for that name (lib/sync-scripts.mjs), else the script without
+ * its ESLint commands, or null when it runs nothing else and goes.
+ */
+export function eslintScripts(scripts = {}) {
+  return Object.entries(scripts)
+    .filter(([, command]) => command.split(SEPARATOR).some((part) => CALLS_ESLINT.test(part)))
+    .map(([name, have]) => ({ name, have, want: SHARED_SCRIPTS[name] ?? (withoutEslintCalls(have) || null) }));
+}
+
+/** `scripts` with each of `changed` (eslintScripts) set to what it wants, or removed when that is null. */
+export function withEslintScripts(scripts, changed) {
+  const out = { ...scripts };
+  for (const { name, want } of changed) {
+    if (want === null) delete out[name];
+    else out[name] = want;
+  }
+  return out;
+}
+
+/**
+ * What to remove, as `{ files, packages, globalsKeptFor, scripts }`: the ESLint
  * configuration files the app holds, each ESLint-only package with the
- * package.json field it is in (`{ name, field }`), and the files outside the
+ * package.json field it is in (`{ name, field }`), the files outside the
  * ESLint configuration that import `globals`, which keep it (empty when none
- * do). `list(root)` names the app's source files.
+ * do), and the scripts that run ESLint (eslintScripts). `list(root)` names the
+ * app's source files.
  */
 export function eslintPlan(pkg, root, io, list = sourceFiles) {
   const files = ESLINT_CONFIGURATIONS.filter((name) => io.exists(path.join(root, name)));
@@ -73,7 +117,7 @@ export function eslintPlan(pkg, root, io, list = sourceFiles) {
       packages.push({ name, field });
     }
   }
-  return { files, packages, globalsKeptFor };
+  return { files, packages, globalsKeptFor, scripts: eslintScripts(pkg.scripts) };
 }
 
 /** `pkg` without the packages `plan.packages` names. */

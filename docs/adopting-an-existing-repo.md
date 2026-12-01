@@ -260,7 +260,9 @@ oxlint and Biome replace ESLint in this family
 preset carries the rules Expo's ESLint preset enabled that Biome has no rule
 for, and Biome keeps the rest. `pnpm exec sync-tooling` deletes an
 `eslint.config.*` and drops `eslint`, `eslint-config-expo`, `globals` and the
-other ESLint-only packages, and the contract's `no-copy.eslint-configuration`
+other ESLint-only packages, rewrites each script that still runs `eslint` (the
+shared command of its name, or the script without its `eslint` commands), and
+the contract's `no-copy.eslint-configuration`
 row fails while a configuration is there. `sync-tooling --check` names each of
 them first, so move any rule of your own before you run it:
 

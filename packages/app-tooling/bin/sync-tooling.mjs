@@ -41,7 +41,9 @@
 // oxlint and Biome replace ESLint, so an ESLint configuration
 // (eslint.config.*) is deleted and the packages only ESLint uses dropped from
 // package.json; eslint-plugin-expo stays for the oxlint preset, and globals
-// stays while another file imports it (lib/sync-eslint.mjs).
+// stays while another file imports it (lib/sync-eslint.mjs). A script that
+// still runs eslint takes the shared command of its name, or loses its eslint
+// commands when there is none.
 //
 // --check changes nothing and exits 1 on anything it would change; a script
 // that differs is a note, not a failure. The doctor reports the same findings
@@ -75,7 +77,7 @@ import { SHARED_SCRIPTS } from '../lib/sync-scripts.mjs';
 import { migratedPackage, migrationNotes, migrationPlan, workspaceYaml } from '../lib/sync-package-manager.mjs';
 import { platformFilesPlan } from '../lib/sync-platform-files.mjs';
 import { tsconfigManual } from '../lib/sync-tsconfig.mjs';
-import { eslintPlan, withoutEslint } from '../lib/sync-eslint.mjs';
+import { eslintPlan, withEslintScripts, withoutEslint } from '../lib/sync-eslint.mjs';
 import { isCommit, refFromRemote, SHARED, sharedDeps, specFor } from '../lib/pin.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 
@@ -117,8 +119,8 @@ export function parseArgs(argv, cwd) {
  * to pnpm (null when it is on pnpm), whether it lacks this package, and the
  * platform versions in its own files (`{ edits, manual }`,
  * lib/sync-platform-files.mjs), and each step TypeScript 7 needs in its
- * tsconfig.json (lib/sync-tsconfig.mjs), and the ESLint configuration and
- * packages to remove (lib/sync-eslint.mjs).
+ * tsconfig.json (lib/sync-tsconfig.mjs), and the ESLint configuration,
+ * packages and scripts to remove or rewrite (lib/sync-eslint.mjs).
  *
  * The CI callers it would create are counted as there already: they decide the
  * profiles, so a fresh app gets what its new callers need in the same run. A
@@ -164,8 +166,11 @@ export function plan(given, contract, devDependencies) {
   // loops once the Makefile includes sync/app.mk. The shared command replaces
   // it; a script with none (want null) is the app's to fix.
   const loops = (makefile.foreign ? [] : loopingScripts(consumer.scripts)).map((name) => ({ name, have: consumer.scripts[name], want: SHARED_SCRIPTS[name] ?? null }));
+  const eslint = eslintPlan(consumer.pkg, consumer.root, consumer.io);
+  // A script that runs ESLint is rewritten, not noted as the app's own.
   const differing = Object.entries(SHARED_SCRIPTS)
     .filter(([name, command]) => consumer.scripts[name] !== undefined && consumer.scripts[name] !== command && !loops.some((loop) => loop.name === name))
+    .filter(([name]) => !eslint.scripts.some((script) => script.name === name))
     .map(([name, command]) => ({ name, have: consumer.scripts[name], want: command }));
   return {
     missingScripts,
@@ -189,7 +194,7 @@ export function plan(given, contract, devDependencies) {
     appToolingMissing: consumer.deps[PACKAGE] === undefined,
     platformFiles: platformFilesPlan(consumer.stack.stack, consumer.root, consumer.io),
     tsconfig: tsconfigManual(consumer.root, consumer.io),
-    eslint: eslintPlan(consumer.pkg, consumer.root, consumer.io),
+    eslint,
   };
 }
 
@@ -205,6 +210,14 @@ function installedVersion(consumer, name) {
 }
 
 const looping = ({ name, have }) => `the "${name}" script runs "${have}", which sync/app.mk runs back as pnpm ${name}`;
+
+/** A script that runs ESLint, and what sync-tooling does with it, in words. */
+function describeEslintScript({ name, have, want }) {
+  const runs = `the "${name}" script runs ESLint ("${have}"), which oxlint and Biome replace`;
+  if (want === null) return `${runs}: sync-tooling deletes it, as it runs nothing else`;
+  if (want === SHARED_SCRIPTS[name]) return `${runs}: sync-tooling sets it to the shared "${want}"`;
+  return `${runs}: sync-tooling removes the ESLint command, leaving "${want}"`;
+}
 
 /**
  * What is out of sync, in words, as `{ problems, manual, notes }`: each
@@ -241,6 +254,7 @@ export function describePlan(changes) {
       ...changes.platformFiles.edits.map((edit) => `${edit.path} is below the platform versions: sync-tooling raises ${edit.change}`),
       ...changes.eslint.files.map((file) => `${file} is an ESLint configuration, which oxlint and Biome replace: sync-tooling deletes it; carry the app's own rules to oxlint.config.mts or biome.json first`),
       ...changes.eslint.packages.map(({ name, field }) => `${name} is only for ESLint, which oxlint and Biome replace: sync-tooling drops it from ${field}`),
+      ...changes.eslint.scripts.map(describeEslintScript),
     ],
     notes: [
       ...changes.differing.map(({ name, have, want }) => `the "${name}" script is the app's own ("${have}"); the shared one is "${want}"`),
@@ -459,15 +473,18 @@ export function main(
   }
 
   for (const line of manual) error(line);
-  const changed = added.length > 0 || unlooped.length > 0 || changes.drift.length > 0 || changes.eslint.packages.length > 0;
+  const changed = added.length > 0 || unlooped.length > 0 || changes.drift.length > 0 || changes.eslint.packages.length > 0 || changes.eslint.scripts.length > 0;
   if (changed) {
     const pkg = withoutEslint(applyDevDependencies(consumer.pkg, changes.drift), changes.eslint);
-    pkg.scripts = { ...consumer.scripts, ...changes.missingScripts, ...Object.fromEntries(unlooped.map((loop) => [loop.name, loop.want])) };
+    pkg.scripts = withEslintScripts({ ...consumer.scripts, ...changes.missingScripts, ...Object.fromEntries(unlooped.map((loop) => [loop.name, loop.want])) }, changes.eslint.scripts);
     write(path.join(consumer.root, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`);
     for (const name of added) log(`added the "${name}" script`);
     for (const loop of unlooped) log(`set the "${loop.name}" script to the shared "${loop.want}": "${loop.have}" looped through sync/app.mk`);
     for (const entry of changes.drift) log(`${entry.name} ${entry.have === null ? 'added at' : `${entry.have} ->`} ${entry.want}`);
     for (const { name, field } of changes.eslint.packages) log(`dropped ${name} from ${field}: oxlint and Biome replace ESLint`);
+    for (const { name, have, want } of changes.eslint.scripts) {
+      log(want === null ? `deleted the "${name}" script ("${have}"): it ran only ESLint` : `the "${name}" script: "${have}" -> "${want}": oxlint and Biome replace ESLint`);
+    }
   }
   for (const file of changes.eslint.files) {
     rmSync(path.join(consumer.root, file), { force: true });

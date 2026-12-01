@@ -707,7 +707,8 @@ sync-tooling [--root DIR] [--stack expo|bare] [--ref REF] [--check] [--no-instal
   ESLint, so it deletes an `eslint.config.*` and drops `eslint`,
   `eslint-config-expo`, `globals` and the other ESLint-only packages, keeping
   `eslint-plugin-expo` for the oxlint preset and `globals` while another file
-  imports it (`lib/sync-eslint.mjs`).
+  imports it, and rewrites a script that still runs `eslint`: the shared command
+  of its name, or the script without its `eslint` commands (`lib/sync-eslint.mjs`).
   `fix-tooling-pin` runs it after the install, from the package just installed,
   so a pin bump brings the versions with it; the contract's
   `dev-dependency-pins.package-json` row holds the versions. See

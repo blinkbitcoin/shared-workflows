@@ -360,8 +360,14 @@ pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-t
   `eslint-plugin-*` and every `@eslint/*` package dropped from `dependencies`
   and `devDependencies`. `eslint-plugin-expo` stays: the oxlint preset loads it
   as a JavaScript plugin. `globals` stays too while a file other than the
-  ESLint configuration imports it, and the run names that file. `--check` and
-  the doctor name each before a run removes it, so carry the app's own rules
+  ESLint configuration imports it, and the run names that file. A script that
+  still runs `eslint` would fail once it is gone (and knip reports the binary
+  unlisted), so it is rewritten: a script with a shared command takes it
+  (`check:lint` becomes `biome lint . && oxlint --deny-warnings .`), and any
+  other loses its `eslint` commands, the `&&`, `||` and `;` between the rest
+  kept (`biome check --write . && eslint . --fix` becomes
+  `biome check --write .`), or is deleted when it ran nothing else. `--check`
+  and the doctor name each before a run removes or rewrites it, so carry the app's own rules
   to `oxlint.config.mts` or `biome.json` first (see
   [Adopting an existing repository](adopting-an-existing-repo.md#an-apps-own-eslint-rules)).
   The contract's `no-copy.eslint-configuration` row keeps a configuration from

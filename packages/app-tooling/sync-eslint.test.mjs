@@ -4,14 +4,17 @@
 // the configuration imports it, kept for each import form elsewhere, and the
 // tree not read without it; the source walk's skipped directories, dot
 // directories, other files and a missing root; an unreadable listed file; and
-// withoutEslint leaving every other package.
+// withoutEslint leaving every other package; the scripts that run eslint,
+// each separator kept, a script left with nothing deleted, and a script that
+// only names eslint in another word left alone.
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { defaultIo } from './bin/check-contract.mjs';
-import { ESLINT_CONFIGURATIONS, eslintPlan, isEslintOnly, sourceFiles, withoutEslint } from './lib/sync-eslint.mjs';
+import { ESLINT_CONFIGURATIONS, eslintPlan, eslintScripts, isEslintOnly, sourceFiles, withEslintScripts, withoutEslint, withoutEslintCalls } from './lib/sync-eslint.mjs';
+import { SHARED_SCRIPTS } from './lib/sync-scripts.mjs';
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'sync-eslint-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
@@ -35,7 +38,7 @@ test('the packages only ESLint uses, and eslint-plugin-expo kept for the oxlint 
 test('every flat configuration name ESLint reads is found and removed', () => {
   const root = app(Object.fromEntries(ESLINT_CONFIGURATIONS.map((name) => [name, ''])));
   assert.deepEqual(eslintPlan({}, root, defaultIo).files, ESLINT_CONFIGURATIONS);
-  assert.deepEqual(eslintPlan({}, app(), defaultIo), { files: [], packages: [], globalsKeptFor: [] });
+  assert.deepEqual(eslintPlan({}, app(), defaultIo), { files: [], packages: [], globalsKeptFor: [], scripts: [] });
 });
 
 test('ESLint packages are dropped from either field, every other package kept', () => {
@@ -96,4 +99,43 @@ test('the source walk reads source files only, outside installed, native, output
   });
   assert.deepEqual(sourceFiles(root).sort(), ['App.tsx', 'src/a/b.cjs']);
   assert.deepEqual(sourceFiles(path.join(root, 'missing')), []);
+});
+
+test('a command loses the commands that run eslint, and keeps the separators of the rest', () => {
+  const cases = {
+    'eslint .': '',
+    'biome lint . && eslint .': 'biome lint .',
+    'eslint . --fix && tsc --noEmit': 'tsc --noEmit',
+    'prettier --check .; eslint . --max-warnings=0; jest': 'prettier --check .; jest',
+    'node_modules/.bin/eslint src || echo failed': 'echo failed',
+    'pnpm exec eslint . && biome format .': 'biome format .',
+    'a;eslint .;': 'a;',
+    'biome lint . && eslint-config-check': 'biome lint . && eslint-config-check',
+  };
+  for (const [command, want] of Object.entries(cases)) assert.equal(withoutEslintCalls(command), want, command);
+});
+
+test('the scripts that run eslint: the shared command for the name, else the rest, else deleted; others not listed', () => {
+  const scripts = {
+    'check:lint': 'eslint .',
+    'fix:lint': 'biome check --write . && eslint . --fix',
+    'lint:report': 'eslint . -f json',
+    'lint:plugins': 'echo eslint-plugin-expo',
+    start: 'expo start',
+  };
+  const changed = eslintScripts(scripts);
+  assert.deepEqual(changed, [
+    { name: 'check:lint', have: 'eslint .', want: SHARED_SCRIPTS['check:lint'] },
+    { name: 'fix:lint', have: 'biome check --write . && eslint . --fix', want: 'biome check --write .' },
+    { name: 'lint:report', have: 'eslint . -f json', want: null },
+  ]);
+  assert.deepEqual(eslintPlan({ scripts }, app(), defaultIo).scripts, changed, 'the plan carries them');
+  assert.deepEqual(withEslintScripts(scripts, changed), {
+    'check:lint': SHARED_SCRIPTS['check:lint'],
+    'fix:lint': 'biome check --write .',
+    'lint:plugins': 'echo eslint-plugin-expo',
+    start: 'expo start',
+  });
+  assert.equal(scripts['lint:report'], 'eslint . -f json', 'the given scripts are left as they were');
+  assert.deepEqual(eslintScripts(), []);
 });

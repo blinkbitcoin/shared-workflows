@@ -131,12 +131,12 @@ test('--check on a fresh app names every difference, changes nothing, and fails'
 });
 
 test("an app's own script is kept and noted, a version written another way is set, and a dependency stays where it is", () => {
-  const dir = app({ ...BARE, scripts: { 'check:lint': 'eslint .' }, dependencies: { ...BARE.dependencies, oxlint: '^1.0.0' }, devDependencies: { knip: devDependencies.pins.knip } });
+  const dir = app({ ...BARE, scripts: { 'check:lint': 'biome lint src' }, dependencies: { ...BARE.dependencies, oxlint: '^1.0.0' }, devDependencies: { knip: devDependencies.pins.knip } });
   const { code, log } = run([], dir);
   assert.equal(code, 0);
   const pkg = read(dir);
-  assert.equal(pkg.scripts['check:lint'], 'eslint .');
-  assert.ok(log.includes(`note: the "check:lint" script is the app's own ("eslint ."); the shared one is "${SHARED_SCRIPTS['check:lint']}"`));
+  assert.equal(pkg.scripts['check:lint'], 'biome lint src');
+  assert.ok(log.includes(`note: the "check:lint" script is the app's own ("biome lint src"); the shared one is "${SHARED_SCRIPTS['check:lint']}"`));
   assert.equal(pkg.dependencies.oxlint, devDependencies.pins.oxlint);
   assert.equal(pkg.devDependencies.oxlint, undefined);
   assert.ok(log.includes(`oxlint ^1.0.0 -> ${devDependencies.pins.oxlint}`));
@@ -257,7 +257,7 @@ test('plan is what main applies: nothing for an app that has it all', () => {
     appToolingMissing: false,
     platformFiles: { edits: [], manual: [] },
     tsconfig: [],
-    eslint: { files: [], packages: [], globalsKeptFor: [] },
+    eslint: { files: [], packages: [], globalsKeptFor: [], scripts: [] },
   });
 });
 
@@ -389,6 +389,46 @@ test('an ESLint configuration is deleted and the packages only ESLint uses dropp
   for (const line of expected) assert.ok(!syncFindings(dir, { io }).problems.includes(line), `fixed: ${line}`);
 });
 
+test('a script that still runs ESLint takes the shared command, or loses its eslint; --check and the doctor name each first', () => {
+  const io = { ...defaultIo, tracked: () => false };
+  const scripts = {
+    'check:lint': 'biome lint . && eslint . --max-warnings=0',
+    'check:format': 'eslint .',
+    'fix:lint': 'biome check --write . && eslint . --fix',
+    'lint:report': 'eslint . -f json -o eslint.json',
+    start: 'expo start',
+  };
+  const dir = app({ ...BARE, scripts });
+  const runs = (name) => `the "${name}" script runs ESLint ("${scripts[name]}"), which oxlint and Biome replace`;
+  const expected = [
+    `${runs('check:lint')}: sync-tooling sets it to the shared "${SHARED_SCRIPTS['check:lint']}"`,
+    `${runs('check:format')}: sync-tooling sets it to the shared "${SHARED_SCRIPTS['check:format']}"`,
+    `${runs('fix:lint')}: sync-tooling removes the ESLint command, leaving "biome check --write ."`,
+    `${runs('lint:report')}: sync-tooling deletes it, as it runs nothing else`,
+  ];
+  const checked = run(['--check'], dir);
+  assert.equal(checked.code, 1);
+  for (const line of expected) assert.ok(checked.error.includes(line), line);
+  const findings = syncFindings(dir, { io });
+  for (const line of expected) assert.ok(findings.problems.includes(line), `the doctor: ${line}`);
+  assert.ok(!findings.notes.some((note) => note.includes('"check:lint"')), 'a script that runs ESLint is not noted as the app\'s own');
+  assert.deepEqual(read(dir).scripts, scripts, '--check changes nothing');
+
+  const { code, log } = run([], dir);
+  assert.equal(code, 0);
+  const pkg = read(dir);
+  assert.equal(pkg.scripts['check:lint'], SHARED_SCRIPTS['check:lint']);
+  assert.equal(pkg.scripts['check:format'], SHARED_SCRIPTS['check:format']);
+  assert.equal(pkg.scripts['fix:lint'], 'biome check --write .');
+  assert.equal(pkg.scripts['lint:report'], undefined);
+  assert.equal(pkg.scripts.start, 'expo start', 'a script that does not run ESLint is left alone');
+  assert.ok(log.includes(`the "check:lint" script: "${scripts['check:lint']}" -> "${SHARED_SCRIPTS['check:lint']}": oxlint and Biome replace ESLint`));
+  assert.ok(log.includes('the "fix:lint" script: "biome check --write . && eslint . --fix" -> "biome check --write .": oxlint and Biome replace ESLint'));
+  assert.ok(log.includes('deleted the "lint:report" script ("eslint . -f json -o eslint.json"): it ran only ESLint'));
+  const after = syncFindings(dir, { io });
+  for (const line of expected) assert.ok(!after.problems.includes(line), `fixed: ${line}`);
+});
+
 test('an ESLint configuration alone is deleted, and globals stays while another file imports it', () => {
   const dir = app({ ...BARE, devDependencies: { globals: '^16.0.0' } });
   writeFileSync(path.join(dir, 'eslint.config.js'), "module.exports = require('globals');\n");
@@ -406,10 +446,10 @@ test('an ESLint configuration alone is deleted, and globals stays while another 
 test('syncFindings is what --check reports, for the doctor: problems, notes, or nothing without a package.json', () => {
   const io = { ...defaultIo, tracked: () => false };
   assert.equal(syncFindings(app(null), { io }), null);
-  const dir = app({ ...BARE, scripts: { 'check:lint': 'eslint .' } });
+  const dir = app({ ...BARE, scripts: { 'check:lint': 'biome lint src' } });
   const before = syncFindings(dir, { io });
   assert.ok(before.problems.includes(`oxlint is missing; the shared version is ${devDependencies.pins.oxlint}`));
-  assert.deepEqual(before.notes, [`the "check:lint" script is the app's own ("eslint ."); the shared one is "${SHARED_SCRIPTS['check:lint']}"`]);
+  assert.deepEqual(before.notes, [`the "check:lint" script is the app's own ("biome lint src"); the shared one is "${SHARED_SCRIPTS['check:lint']}"`]);
   const checked = run(['--check'], dir);
   assert.deepEqual(checked.error.slice(0, -1), before.problems, '--check prints the same lines');
   run([], dir);
