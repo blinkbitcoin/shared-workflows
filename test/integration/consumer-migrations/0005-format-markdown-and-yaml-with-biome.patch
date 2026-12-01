@@ -2329,3 +2329,104 @@ index 9d77f92..d956d9c 100644
  
  `forensics-ios` also carries `ios-unified.log`, the simulator's unified log
  filtered to SpringBoard's alert lifecycle, FrontBoard's scene actions and any
+diff --git a/scripts/init.manifest.json b/scripts/init.manifest.json
+index 21eb288..f1a5255 100644
+--- a/scripts/init.manifest.json
++++ b/scripts/init.manifest.json
+@@ -188,8 +188,8 @@
+         "path": "docs/quality.md",
+         "optional": true,
+         "replace": [
+-          ["| `docs` | `e2e` | `web` | |", "| `docs` | `e2e` | | |"],
+-          ["| `knip`, with the ports exported |", "| `knip` |"]
++          ["| `docs`   | `e2e`     | `web`    |", "| `docs`   | `e2e`     |          |"],
++          ["`knip`, with the ports exported", "`knip`"]
+         ],
+         "paragraphs": ["^The script exports the ports before it calls knip:\n"]
+       },
+@@ -212,7 +212,7 @@
+         "path": ".github/dependabot.yml",
+         "replace": [
+           [
+-            "\n      - dependency-name: react-dom\n        update-types:\n          ['version-update:semver-major', 'version-update:semver-minor']",
++            "\n      - dependency-name: react-dom\n        update-types: ['version-update:semver-major', 'version-update:semver-minor']",
+             ""
+           ]
+         ]
+@@ -234,8 +234,8 @@
+         "lines": ["^\\| `WEB_PREVIEW_PORT` \\|"],
+         "replace": [
+           [
+-            "three *outputs*, and so does the `check:unused` script, because knip loads\n`playwright.config.ts`.",
+-            "three *outputs*."
++            "three _outputs_, and so does the `check:unused` script, because knip loads\n`playwright.config.ts`.",
++            "three _outputs_."
+           ]
+         ]
+       },
+@@ -263,13 +263,10 @@
+         "optional": true,
+         "replace": [
+           [
+-            "| `.maestro/`, `e2e/` | Maestro flows for device E2E, Playwright specs for web                               |",
+-            "| `.maestro/`         | Maestro flows for device E2E                                                         |"
++            "| `.maestro/`, `e2e/` | Maestro flows for device E2E, Playwright specs for web",
++            "| `.maestro/` | Maestro flows for device E2E"
+           ],
+-          [
+-            "dispatches beta and web at a cut release           |",
+-            "dispatches beta at a cut release                   |"
+-          ]
++          ["dispatches beta and web at a cut release", "dispatches beta at a cut release"]
+         ]
+       },
+       {
+@@ -317,8 +314,8 @@
+           ],
+           ["rollout lanes, latest, OTA, web)", "rollout lanes, latest, OTA)"],
+           [
+-            "on `release` the store jobs wait for `security`, and `web` redeploys Pages<br>with the same `base-url` as `ci-web.yml` |",
+-            "on `release` the store jobs wait for `security` |"
++            "on `release` the store jobs wait for `security`, and `web` redeploys Pages<br>with the same `base-url` as `ci-web.yml`",
++            "on `release` the store jobs wait for `security`"
+           ],
+           [
+             "Two script-contract details are load-bearing:",
+@@ -339,11 +336,11 @@
+             "runs the suite. Two consequences\nfollow:"
+           ],
+           [
+-            "On a cut release, dispatches `cd-beta.yml` and `ci-web.yml` at the tag |",
+-            "On a cut release, dispatches `cd-beta.yml` at the tag |"
++            "On a cut release, dispatches `cd-beta.yml` and `ci-web.yml` at the tag",
++            "On a cut release, dispatches `cd-beta.yml` at the tag"
+           ],
+           [
+-            "**Coexistence with the web target.** `ci-web.yml` deploys the web export to GitHub\nPages through `actions/deploy-pages`, which is an *artifact* deploy and does not\nread any branch. The badges live on a `gh-pages` branch and are served from\n`raw.githubusercontent.com`, not from the Pages site, so the two do not collide\n— **as long as the repo's Pages source stays \"GitHub Actions\"**. Switching it to\n\"Deploy from a branch → gh-pages\" would make every web deploy fight the badge\ncommits and publish the badge directory as the site. Two repo settings go with\nthis: keep that Pages source, and exempt `gh-pages` from the PR-approval ruleset\nso the default `GITHUB_TOKEN` can push to it.",
++            "**Coexistence with the web target.** `ci-web.yml` deploys the web export to GitHub\nPages through `actions/deploy-pages`, which is an _artifact_ deploy and does not\nread any branch. The badges live on a `gh-pages` branch and are served from\n`raw.githubusercontent.com`, not from the Pages site, so the two do not collide\n— **as long as the repo's Pages source stays \"GitHub Actions\"**. Switching it to\n\"Deploy from a branch → gh-pages\" would make every web deploy fight the badge\ncommits and publish the badge directory as the site. Two repo settings go with\nthis: keep that Pages source, and exempt `gh-pages` from the PR-approval ruleset\nso the default `GITHUB_TOKEN` can push to it.",
+             "**The badge branch needs one repository setting.** The badges live on a\n`gh-pages` branch and are served from `raw.githubusercontent.com`. Exempt\n`gh-pages` from the PR-approval ruleset so the default `GITHUB_TOKEN` can push\nto it."
+           ]
+         ],
+diff --git a/scripts/port-pins.test.mjs b/scripts/port-pins.test.mjs
+index 62ae226..f0bf843 100644
+--- a/scripts/port-pins.test.mjs
++++ b/scripts/port-pins.test.mjs
+@@ -55,14 +55,16 @@ test('.mise.toml exports the base and never a derived port', () => {
+ // sees the actual numbers. It is on the guard's ALLOWED list for exactly that
+ // reason, so pin it here instead - strictly stronger than the grep, which only
+ // ever asked "is there a literal", not "is it the right literal".
++// Biome pads every Markdown table column to its widest cell, so a cell may be
++// followed by more than one space.
+ test("docs/local-dev.md's port table matches the table", () => {
+   const doc = read('docs/local-dev.md');
+   const ports = resolvePorts({});
+-  assert.match(doc, new RegExp(`\\| \`${BASE_VAR}\` \\| \`${BASE_DEFAULT}\` \\|`));
++  assert.match(doc, new RegExp(`\\| \`${BASE_VAR}\` +\\| \`${BASE_DEFAULT}\` +\\|`));
+   for (const [key, { offset, env: name }] of Object.entries(SERVICES)) {
+     assert.match(
+       doc,
+-      new RegExp(`\\| \`${name}\` \\| \`${ports[key]}\` \\| \\+${offset} \\|`),
++      new RegExp(`\\| \`${name}\` +\\| \`${ports[key]}\` +\\| \\+${offset} +\\|`),
+       `docs/local-dev.md must document ${name} as ${ports[key]} (base+${offset})`,
+     );
+   }
