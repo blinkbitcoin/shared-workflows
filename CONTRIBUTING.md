@@ -332,10 +332,13 @@ make watch-integration ARGS='--run .integration/<run>'  # a given run, finished 
 ```
 
 Each scenario is one line: its **name**; its **state** (`queued` before its
-`act.jsonl` has a line, `running`, then `PASS`, `FAIL` or `timeout` from its
-`verdict.json`); the **time** since its first log line against its ceiling
-(`142s/300s`); and the **job and step** it is in now, or, for a failed one,
-the first failing job and step. The header counts passed, failed, running and
+`act.jsonl` has a line, `running`, then `PASS`, `FAIL`, `ERROR` for a setup
+error, or `timeout`, from the `result` file its cell writes when it ends); the
+**time**, elapsed while it runs and the cell's duration once it ends, with
+`/limit` when the cell's `limit` file says how long it may take
+(`142s/300s`); and the **detail**, the job and step it is in while running or,
+for one that did not pass, the first failing job and step and the reason in
+its `result`. The header counts passed, failed, running and
 queued scenarios. Without a terminal it prints plain frames. For a
 container-level view (the cells' networks and containers),
 [lazydocker](https://github.com/jesseduffield/lazydocker) is an optional extra.

@@ -18,13 +18,14 @@ function workspace(t) {
   return root;
 }
 
-function scenario(runDir, name, { lines, verdict, ceiling } = {}) {
+// result is the line run.sh writes when a cell ends: STATUS SECONDS [REASON].
+function scenario(runDir, name, { lines, result, limit } = {}) {
   const dir = path.join(runDir, name);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'declared-jobs.json'), '[]');
   if (lines) fs.writeFileSync(path.join(dir, 'act.jsonl'), `${lines.join('\n')}\n`);
-  if (verdict !== undefined) fs.writeFileSync(path.join(dir, 'verdict.json'), typeof verdict === 'string' ? verdict : JSON.stringify(verdict));
-  if (ceiling) fs.writeFileSync(path.join(dir, 'ceiling-seconds'), `${ceiling}\n`);
+  if (result !== undefined) fs.writeFileSync(path.join(dir, 'result'), `${result}\n`);
+  if (limit) fs.writeFileSync(path.join(dir, 'limit'), `${limit}\n`);
   return dir;
 }
 
@@ -57,44 +58,48 @@ test('one frame shows queued, running, passed, failed and timed-out scenarios', 
   const root = workspace(t);
   const runDir = makeRun(root);
   scenario(runDir, 'a-queued');
-  scenario(runDir, 'b-running', { lines: [step(5, 'build', 'Set up job'), step(20, 'build', 'Install'), JSON.stringify({ time: at(21), msg: 'no step here' })], ceiling: 1200 });
-  scenario(runDir, 'c-passed', { lines: [step(1, 'prepare', 'Main'), JSON.stringify({ time: at(40), jobID: 'prepare', jobResult: 'success' })], verdict: { status: 'pass', ceilingSeconds: 300 } });
+  scenario(runDir, 'b-running', { lines: [step(5, 'build', 'Set up job'), step(20, 'build', 'Install'), JSON.stringify({ time: at(21), msg: 'no step here' })], limit: 1200 });
+  scenario(runDir, 'c-passed', { lines: [step(1, 'prepare', 'Main'), JSON.stringify({ time: at(40), jobID: 'prepare', jobResult: 'success' })], result: '0 39', limit: 300 });
   scenario(runDir, 'd-failed', {
     lines: [step(2, 'check', 'Lint'), step(10, 'check', 'Test', { stepResult: 'failure' }), step(12, 'check', 'After', { stepResult: 'failure' })],
-    verdict: { status: 'fail' },
+    result: '1 10 the app-tooling job never ran; a request nothing served (act exited 1, its log: /integration/out/act.jsonl)',
   });
-  scenario(runDir, 'e-timeout', { lines: [step(0, 'e2e', 'Boot')], verdict: { result: 'TIMEOUT', ceilingSeconds: 5 } });
-  scenario(runDir, 'f-jobfail', { lines: [JSON.stringify({ time: at(3), job: 'wf/x', jobResult: 'failure', msg: 'boom' })], verdict: { timedOut: false } });
+  scenario(runDir, 'e-timeout', { lines: [step(0, 'e2e', 'Boot')], result: 'timeout 5 timeout: act still running after 5s, its container stopped (its log: /integration/out/act.jsonl)', limit: 5 });
+  scenario(runDir, 'g-error', { result: '2 4 could not start the fakes' });
+  scenario(runDir, 'f-jobfail', { lines: [JSON.stringify({ time: at(3), job: 'wf/x', jobResult: 'failure', msg: 'boom' })], result: '1 3' });
   const fake = io(root, { env: { WORKFLOWS_INTEGRATION_RUNS: path.join(root, '.integration') } });
   const code = await main(['--once'], fake);
   assert.equal(code, 1);
   const frame = fake.out.join('');
-  assert.match(frame, /^integration run 20261201T100000Z, elapsed 1m00s: 1 passed, 3 failed, 1 running, 1 queued\n/);
+  assert.match(frame, /^integration run 20261201T100000Z, elapsed 1m00s: 1 passed, 4 failed, 1 running, 1 queued\n/);
   assert.match(frame, /a-queued +queued +- *\n/);
   assert.match(frame, /b-running +running +55s\/1200s +build \/ Install\n/);
   assert.match(frame, /c-passed +PASS +39s\/300s\n/);
-  assert.match(frame, /d-failed +FAIL +10s\/300s +failed at check \/ Test\n/);
-  assert.match(frame, /e-timeout +timeout +0s\/5s +stopped at e2e \/ Boot\n/);
-  assert.match(frame, /f-jobfail +FAIL +0s\/300s +failed at wf\/x \/ boom\n/);
+  assert.match(frame, /d-failed +FAIL +10s +failed at check \/ Test: the app-tooling job never ran; a request nothing served\n/);
+  assert.match(frame, /e-timeout +timeout +5s\/5s +timeout: act still running after 5s, its container stopped\n/);
+  assert.match(frame, /g-error +ERROR +4s +could not start the fakes\n/);
+  assert.match(frame, /f-jobfail +FAIL +3s +failed at wf\/x \/ boom\n/);
   assert.doesNotMatch(frame, /\x1b/);
 });
 
-test('a failed scenario without any step has no detail, and an unreadable verdict counts as not yet written', async (t) => {
+test('a failed scenario without a step or a reason has no detail, and a half-written result is not yet a result', async (t) => {
   const root = workspace(t);
   const runDir = makeRun(root);
-  scenario(runDir, 'bare', { lines: [JSON.stringify({ time: at(1), msg: 'x' })], verdict: { status: 'fail' } });
-  scenario(runDir, 'half', { lines: [step(1, 'j', 's')], verdict: '{"status": ' });
+  scenario(runDir, 'bare', { lines: [JSON.stringify({ time: at(1), msg: 'x' })], result: '1 1' });
+  scenario(runDir, 'half', { lines: [step(1, 'j', 's')], result: '' });
+  scenario(runDir, 'strange', { result: '7 soon' });
   const fake = io(root);
   assert.equal(await main(['--once'], fake), 1);
   const frame = fake.out.join('');
-  assert.match(frame, /bare +FAIL +0s\/300s\n/);
-  assert.match(frame, /half +running +59s\/300s +j \/ s\n/);
+  assert.match(frame, /bare +FAIL +1s\n/);
+  assert.match(frame, /half +running +59s +j \/ s\n/);
+  assert.match(frame, /strange +FAIL +\?s\n/);
 });
 
 test('all scenarios passed exits 0 and stops without --once', async (t) => {
   const root = workspace(t);
   const runDir = makeRun(root);
-  scenario(runDir, 'one', { lines: [step(0, 'a', 'b'), step(30, 'a', 'c')], verdict: { status: 'passed' } });
+  scenario(runDir, 'one', { lines: [step(0, 'a', 'b'), step(30, 'a', 'c')], result: '0 30' });
   const fake = io(root, { sleep: async () => assert.fail('must not sleep once finished') });
   assert.equal(await main([], fake), 0);
   assert.match(fake.out.join(''), /elapsed 30s: 1 passed, 0 failed, 0 running, 0 queued/);
@@ -116,10 +121,10 @@ test('it follows a run as it grows, reading only what was added, and ignores a t
       fake.now = () => now;
       const log = path.join(dir, 'act.jsonl');
       if (sleeps.length === 1) fs.appendFileSync(log, 'p":"second"}\n');
-      if (sleeps.length === 2) fs.writeFileSync(path.join(dir, 'verdict.json'), '{"status":"pass"}');
+      if (sleeps.length === 2) fs.writeFileSync(path.join(dir, 'result'), '0 11\n');
       if (sleeps.length === 3) {
         fs.writeFileSync(path.join(runDir, 'wait', 'act.jsonl'), `${step(11, 'w', 'go')}\n`);
-        fs.writeFileSync(path.join(runDir, 'wait', 'verdict.json'), '{"status":"pass"}');
+        fs.writeFileSync(path.join(runDir, 'wait', 'result'), '0 1\n');
       }
     },
   });
@@ -127,8 +132,8 @@ test('it follows a run as it grows, reading only what was added, and ignores a t
   assert.deepEqual(sleeps, [1000, 1000, 1000]);
   const frames = fake.out;
   assert.equal(frames.length, 4);
-  assert.match(frames[0], /grow +running +10s\/300s +a \/ first\n/);
-  assert.match(frames[1], /grow +running +11s\/300s +a \/ second\n/);
+  assert.match(frames[0], /grow +running +10s +a \/ first\n/);
+  assert.match(frames[1], /grow +running +11s +a \/ second\n/);
   assert.match(frames[3], /2 passed, 0 failed, 0 running, 0 queued/);
 });
 
@@ -204,7 +209,7 @@ test('no run found, a missing --run directory and bad flags exit 2 with a messag
 test('as a program: --once prints a frame and the exit status follows the verdicts', (t) => {
   const root = workspace(t);
   const runDir = makeRun(root);
-  scenario(runDir, 'one', { lines: [step(0, 'a', 'b')], verdict: { status: 'fail' } });
+  scenario(runDir, 'one', { lines: [step(0, 'a', 'b')], result: '1 2' });
   const result = spawnSync(process.execPath, [SCRIPT, '--once'], { cwd: root, encoding: 'utf8', env: { ...process.env, WORKFLOWS_INTEGRATION_RUNS: '' } });
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stdout, /one +FAIL/);
@@ -223,16 +228,16 @@ test('odd log lines are read as far as they go', async (t) => {
       JSON.stringify({ time: at(2), job: 'wf/j', stepResult: 'failure', step: 'Named' }),
       JSON.stringify({ time: at(3), jobResult: 'failure' }),
     ],
-    verdict: { status: 'fail' },
+    result: '1 2',
   });
-  scenario(runDir, 'mute', { lines: [JSON.stringify({ time: at(1), jobResult: 'failure' })], verdict: { status: 'fail' } });
-  scenario(runDir, 'noted', { lines: [JSON.stringify({ time: at(1), step: 'S' })], verdict: { status: 'weird' } });
+  scenario(runDir, 'mute', { lines: [JSON.stringify({ time: at(1), jobResult: 'failure' })], result: '1 1' });
+  scenario(runDir, 'noted', { lines: [JSON.stringify({ time: at(1), step: 'S' })], result: '1 5 a very long reason ' + 'x'.repeat(120) });
   const fake = io(root);
   assert.equal(await main(['--once'], fake), 1);
   const frame = fake.out.join('');
-  assert.match(frame, /odd +FAIL +2s\/300s +failed at \? \/ Lonely\n/);
-  assert.match(frame, /mute +FAIL +0s\/300s +failed at \? \/ job\n/);
-  assert.match(frame, /noted +FAIL +0s\/300s +stopped at \? \/ S\n/);
+  assert.match(frame, /odd +FAIL +2s +failed at \? \/ Lonely\n/);
+  assert.match(frame, /mute +FAIL +1s +failed at \? \/ job\n/);
+  assert.match(frame, /noted +FAIL +5s +a very long reason x+\.\.\.\n/);
 });
 
 test('as a program, Ctrl-C ends a watch of an unfinished run', async (t) => {
@@ -253,23 +258,23 @@ test('as a program, Ctrl-C ends a watch of an unfinished run', async (t) => {
   assert.match(output, /slow +running/);
 });
 
-test('a scenario with a verdict and no log at all shows its verdict and no time', async (t) => {
+test('a scenario with a result and no log at all shows its result', async (t) => {
   const root = workspace(t);
-  scenario(makeRun(root), 'silent', { verdict: { status: 'pass' } });
+  scenario(makeRun(root), 'silent', { result: '0 4' });
   const fake = io(root, { now: START + 90_000 });
   assert.equal(await main(['--once'], fake), 0);
-  assert.match(fake.out.join(''), /elapsed 1m30s: 1 passed[^\n]*\nsilent +PASS +-\n/);
+  assert.match(fake.out.join(''), /elapsed 1m30s: 1 passed[^\n]*\nsilent +PASS +4s\n/);
 });
 
-test('a log with only half a line is still queued, and timedOut in a verdict is a timeout', async (t) => {
+test('a log with only half a line is still queued, and a result of timeout is a timeout', async (t) => {
   const root = workspace(t);
   const runDir = makeRun(root);
   const half = scenario(runDir, 'half');
   fs.writeFileSync(path.join(half, 'act.jsonl'), '{"time": "2026-12-01T10:00:');
-  scenario(runDir, 'late', { verdict: { timedOut: true } });
+  scenario(runDir, 'late', { result: 'timeout 300 timeout: act still running after 300s' });
   const fake = io(root);
   assert.equal(await main(['--once'], fake), 1);
-  assert.match(fake.out.join(''), /half +queued +-\nlate +timeout +-\n/);
+  assert.match(fake.out.join(''), /half +queued +-\nlate +timeout +300s +timeout: act still running after 300s\n/);
 });
 
 test('a directory with only an act.jsonl is a scenario too', async (t) => {
