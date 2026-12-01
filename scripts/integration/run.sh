@@ -240,6 +240,8 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 run_id="$(date -u +%Y%m%dT%H%M%SZ)"
+# The whole run is timed, setup included: the default set must end within 600 seconds.
+run_started="$(date +%s)"
 runs="${WORKFLOWS_INTEGRATION_RUNS:-$root/.integration}"
 run_dir="$runs/$run_id"
 fakes_dir="$run_dir/fakes"
@@ -674,7 +676,6 @@ run_cell() {
 for scenario in "${scenarios_wanted[@]}"; do
   cell_networks+=("integration-$run_id-$scenario-$checkout_id")
 done
-run_started="$(date +%s)"
 log "integration: ${#scenarios_wanted[@]} scenario cells, run in parallel"
 index=0
 for scenario in "${scenarios_wanted[@]}"; do
