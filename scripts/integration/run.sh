@@ -4,14 +4,24 @@
 # local fake or the resolver sink
 # (docs/decisions/0027-integration-tests-sealed-network.md).
 #
-# Usage: run.sh [--record] [SCENARIO...]
+# Usage: run.sh [--record] [--refresh-cache] [SCENARIO...]
 #
 # A SCENARIO is a directory under test/integration/scenarios holding caller.yml
 # (the workflow act runs; no top-level `name:`, see below), event.json and
 # expect.json, and optionally sink-allowed: hosts, one per line, the scenario
 # reaches on purpose (hello's seal probe). No SCENARIO runs every one.
 # --record refreshes the recorded downloads instead of replaying them, and
-# fetches the tags and branches of the mirrored actions again.
+# fetches the tags and branches of the mirrored actions again, and starts from
+# empty act caches (below), so what it records is what a cold run asks for.
+# --refresh-cache empties the act caches of the scenarios it runs, and nothing else.
+#
+# Each scenario keeps one act cache of its own across runs,
+# ~/.cache/shared-workflows-integration/actcache/<scenario>: act's cache
+# server (what actions/cache, setup-node's and mise-action's caches talk to)
+# stores there, mounted into the cell's act container, so a second run finds
+# the pnpm store, mise's tools and Gradle's caches warm, as CI's cache is. One
+# per scenario, never shared: act 0.2.99's cache server keeps its index in a
+# single bbolt database (bolt.db), which one process at a time holds locked.
 #
 # Exit: 0 every scenario passed; 1 one failed; 2 a usage or setup error.
 #
@@ -60,7 +70,7 @@ set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-usage="usage: run.sh [--record] [SCENARIO...]"
+usage="usage: run.sh [--record] [--refresh-cache] [SCENARIO...]"
 
 # setup_error MESSAGE - a usage or setup error: exit 2, which a failed
 # scenario's 1 never is.
@@ -70,10 +80,15 @@ setup_error() {
 }
 
 downloads=replay
+refresh_cache=""
 scenarios_wanted=()
 for arg in "$@"; do
   case "$arg" in
-    --record) downloads=record ;;
+    --record)
+      downloads=record
+      refresh_cache=1
+      ;;
+    --refresh-cache) refresh_cache=1 ;;
     -*) setup_error "unknown option: $arg ($usage)" ;;
     *) scenarios_wanted+=("$arg") ;;
   esac
@@ -84,8 +99,15 @@ require_cmd docker cksum yq git node
 # SET picks the scenarios a run with none named takes: default, or slow for
 # those whose expect.json says "set": "slow". A scenario named runs whatever its set.
 scenario_set="${SET:-default}"
-# A default-set scenario without timeoutSeconds is stopped after this many seconds.
-default_ceiling=600
+# A scenario is stopped after its set's ceiling, in seconds, or its
+# expect.json's timeoutSeconds when that is lower. The ceilings are for a warm
+# act cache, one a run of the scenario has filled to its end (the cell writes
+# .filled into it when act ended before its limit); a cold one (the first
+# run, or after --refresh-cache or --record) gets the slow set's, since a job
+# stopped at its limit never reaches the post steps that fill the cache, and
+# the next run would be just as cold.
+default_ceiling=300
+slow_ceiling=1200
 case "$scenario_set" in
   default | slow) ;;
   *) setup_error "SET=$scenario_set: the sets are default and slow" ;;
@@ -271,6 +293,7 @@ cache="${XDG_CACHE_HOME:-$HOME/.cache}/shared-workflows-integration"
 # One number per checkout: it names the run lock and ends every network name.
 checkout_id="$(printf '%s' "$root" | cksum | cut -d' ' -f1)"
 lock="$cache/$checkout_id.lock"
+actcache="$cache/actcache"
 mkdir -p "$cache"
 
 # remove_network NAME - every container on NAME, with the volumes act names
@@ -307,7 +330,11 @@ fi
 # run removes it before it starts and after it ends: what a job finds there was
 # put by a job of a run still in flight, never by one long gone (a run killed
 # outright, make test-smoke-local). Docker refuses while another checkout's job
-# is using it, and that run removes it when it ends.
+# is using it, and that run removes it when it ends. It is not kept per
+# scenario like the act cache: act fixes its name and mounts it itself (a
+# second mount at /opt/hostedtoolcache collides with act's), and CI keeps
+# nothing there between jobs either; what CI carries over is actions/cache's,
+# which the act cache holds.
 remove_toolcache() { docker volume rm act-toolcache > /dev/null 2>&1 || true; }
 
 network=""
@@ -462,12 +489,20 @@ done
 
 remove_toolcache
 
+# The act caches outlive the run; --refresh-cache and --record empty the run's.
+for scenario in "${scenarios_wanted[@]}"; do
+  if [ -n "$refresh_cache" ]; then
+    rm -rf "${actcache:?}/$scenario" || setup_error "could not empty the act cache $actcache/$scenario - remove it by hand"
+  fi
+  mkdir -p "$actcache/$scenario" || setup_error "could not make the act cache $actcache/$scenario"
+done
+
 case "$(uname -m)" in
   arm64 | aarch64) platform=linux/arm64 ;;
   *) platform=linux/amd64 ;;
 esac
 
-log "integration run $run_id: ${scenarios_wanted[*]} on $platform, downloads: $downloads, written to $run_dir"
+log "integration run $run_id: ${scenarios_wanted[*]} on $platform, downloads: $downloads, act caches: ${refresh_cache:+emptied, }$actcache, written to $run_dir"
 
 group "Create the network"
 docker network create --internal "integration-$run_id-$checkout_id" > /dev/null ||
@@ -783,18 +818,29 @@ copy_repositories() {
 run_cell() {
   local index="$1" scenario="$2" dir="$scenarios_dir/$2" out="$run_dir/$2"
   local started act_status=0 verdict=0 seconds limit seed="" event needs repository act_pid act_started timed_out=""
-  local files=() devices="" substitutions=() word words
+  local files=() devices="" substitutions=() word words ceiling set_of cold=""
   network="${cell_networks[$index]}"
   fakes_dir="$out/fakes"
   started="$(date +%s)"
-  printf 'integration: %s started on %s (its log: %s/cell.log)\n' "$scenario" "$network" "$out" >&3
+  # The ceiling is the scenario's own set's, whichever set the run took.
+  set_of="$(scenario_set_of "$dir")" || exit 2
+  ceiling="$default_ceiling"
+  [ "$set_of" != slow ] || ceiling="$slow_ceiling"
+  if [ ! -f "$actcache/$scenario/.filled" ]; then
+    cold=", its act cache cold"
+    ceiling="$slow_ceiling"
+  fi
+  limit="$(yq -p json -o json -r '.timeoutSeconds // ""' "$dir/expect.json")" || setup_error "could not read $dir/expect.json"
+  [[ "$limit" =~ ^[0-9]*$ ]] || setup_error "scenario $scenario: $dir/expect.json's timeoutSeconds is $limit, not a whole number of seconds"
+  if [ -z "$limit" ] || [ "$limit" -gt "$ceiling" ]; then
+    limit="$ceiling"
+  fi
+  printf 'integration: %s started on %s, stopped after %ss%s (its log: %s/cell.log)\n' "$scenario" "$network" "$limit" "$cold" "$out" >&3
   event="$(caller_event "$scenario")" || exit 2
   needs="$(scenario_needs "$scenario")" || exit 2
   [ -z "$needs" ] || devices=" --device /dev/kvm"
   repository="$(yq -p json -o json -r '.repository // ""' "$dir/expect.json")" || setup_error "could not read $dir/expect.json"
   [ -n "$repository" ] || repository="$consumer_repository"
-  limit="$(yq -p json -o json -r '.timeoutSeconds // ""' "$dir/expect.json")" || setup_error "could not read $dir/expect.json"
-  [ -n "$limit" ] || [ "$scenario_set" != default ] || limit="$default_ceiling"
   # The scenario's secrets and variables go to act as files, never on a command line.
   [ ! -f "$dir/secrets.env" ] || files+=(--secret-file /integration/scenario/secrets.env)
   [ ! -f "$dir/vars.env" ] || files+=(--var-file /integration/scenario/vars.env)
@@ -815,6 +861,7 @@ run_cell() {
     -v "$out:/integration/out" \
     -v "$dir:/integration/scenario:ro" \
     -v "$substitutes_dir:/integration/substitutes:ro" \
+    -v "$actcache/$scenario:/integration/actcache" \
     "$act_image" bash -c 'address="$(hostname -i)" && exec act "$@" --artifact-server-addr "${address%% *}" --cache-server-addr "${address%% *}"' act \
     "$event" \
     -W "/integration/work/.github/workflows/$scenario-$run_id-$checkout_id.yml" \
@@ -829,6 +876,7 @@ run_cell() {
     --artifact-server-path /integration/out/artifacts \
     --artifact-server-port 34567 \
     --cache-server-port 34568 \
+    --cache-server-path /integration/actcache \
     -s GITHUB_TOKEN=integration-fake-token \
     ${files[@]+"${files[@]}"} \
     ${substitutions[@]+"${substitutions[@]}"} \
@@ -838,7 +886,7 @@ run_cell() {
   # At its limit the act container is removed, which ends act and its jobs.
   act_started=$SECONDS
   while kill -0 "$act_pid" 2> /dev/null; do
-    if [ -n "$limit" ] && [ $((SECONDS - act_started)) -ge "$limit" ]; then
+    if [ $((SECONDS - act_started)) -ge "$limit" ]; then
       timed_out=1
       docker rm -f "$network-act" > /dev/null 2>&1 || warn "could not stop $network-act"
       break
@@ -847,6 +895,7 @@ run_cell() {
   done
   wait "$act_pid" || act_status=$?
   log "integration: act exited $act_status (its log: $out/act.jsonl)"
+  [ -n "$timed_out" ] || touch "$actcache/$scenario/.filled" || warn "could not mark the act cache $actcache/$scenario filled"
 
   # Every line in the cell's fakes' logs is the scenario's own.
   : > "$out/requests.jsonl"

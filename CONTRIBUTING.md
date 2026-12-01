@@ -319,7 +319,8 @@ in containers, on a Docker network with no route out
 make test-integration                  # the default set: every scenario under test/integration/scenarios but the slow ones
 make test-integration SET=slow         # the slow set: the scenarios whose expect.json says "set": "slow"
 make test-integration SCENARIO=hello   # one, whatever its set
-make test-integration ARGS=--record    # refresh the recorded downloads
+make test-integration ARGS=--record    # refresh the recorded downloads, from empty act caches
+make test-integration ARGS=--refresh-cache  # empty the act caches of the scenarios run, then run them
 ```
 
 It needs Docker running and nothing else: no pushed branch, no secret, and no
@@ -361,9 +362,30 @@ each cell starts and ends. When every cell has ended, the run prints a table of
 scenario, result and seconds, and the whole run's seconds. **A replay of the
 default set must finish within 600 seconds**: a run over it fails, naming the
 three slowest scenarios. A `--record` run waits on the real registries, so over
-600 seconds it only warns (`::warning::`), naming the same three. The slow set has no such limit; a scenario's `expect.json` may give
-its own, `"timeoutSeconds": N`, which fails it when it takes longer. The
-slow set builds Android once: `publish-internal` calls `build-android.yml`
+600 seconds it only warns (`::warning::`), naming the same three. The slow
+set has no whole-run limit. **Each scenario is stopped at its set's ceiling,
+300 seconds in the default set and 1200 in the slow one**, or at its
+`expect.json`'s `"timeoutSeconds": N` when that is lower, and fails as
+`timeout`; the line that says a cell started names its limit. These ceilings
+are for a warm act cache (below), one a run of the scenario filled to its end:
+a cell whose act ended before its limit writes `.filled` into it. A cold one,
+on the first run, after `--refresh-cache` or `--record`, or after a run
+stopped at its limit, gets the slow set's 1200 seconds, since a job stopped at
+its limit never reaches the post steps that save the cache. Judge the times
+on a warm replay.
+
+**Each scenario keeps an act cache of its own** across runs, in
+`~/.cache/shared-workflows-integration/actcache/<scenario>/`, mounted into
+its cell's act container and given to act as `--cache-server-path`. It is
+what `actions/cache`, mise-action's and setup-node's caches talk to, so the
+second run finds the pnpm store, mise's tools and Gradle's caches warm, as
+CI's GitHub Actions cache is, and the first run on a machine, or after
+`--refresh-cache`, is cold. It is one per scenario, never shared, because act
+0.2.99's cache server keeps its index in one bbolt database (`bolt.db`) that
+one process at a time holds locked. A run's cleanup leaves the caches;
+`ARGS=--refresh-cache` empties those of the scenarios it runs, and
+`ARGS=--record` does the same, so what it records is everything a cold run
+asks for. The slow set builds Android once: `publish-internal` calls `build-android.yml`
 itself and asserts its artifacts, so there is no scenario of its own for it.
 
 What act runs is this working tree as it is on disk, uncommitted and
@@ -499,7 +521,11 @@ whose name act 0.2.99 fixes: each run removes it before it starts and after
 it ends, and Docker refuses while another run's job is using it. A job
 therefore starts with that tool cache empty or holding what a job of a run
 still in flight put there, never anything older. `make test-smoke-local` uses
-the same volume, so its jobs find it empty after an integration run.
+the same volume, so its jobs find it empty after an integration run. It is not
+kept per scenario like the act cache: act fixes its name and mounts it at
+`/opt/hostedtoolcache` itself, so a second mount there collides with act's,
+and CI keeps nothing in the tool cache between jobs either; what CI carries
+over is the `actions/cache` content the act cache holds.
 
 ## What a change usually needs
 

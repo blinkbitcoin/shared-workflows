@@ -395,13 +395,117 @@ BODY
   docker_calls "rm -f $(cell_network stuck)-act" | grep -q . || fail "the act container was not stopped: $(stub_calls docker)"
 }
 
-@test "a default-set scenario without timeoutSeconds is stopped at the default ceiling" {
-  run grep -E '^default_ceiling=[0-9]+$' "$SCRIPT"
-  [ "$status" -eq 0 ] || fail "no default ceiling in run.sh"
+@test "with a warm act cache, a scenario is stopped at its set's ceiling, 300s in the default set and 1200s in the slow one, or at a lower timeoutSeconds" {
   scenario quick
+  scenario capped
+  printf '{"timeoutSeconds": 900, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/capped/expect.json"
+  scenario tight
+  printf '{"timeoutSeconds": 120, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/tight/expect.json"
+  scenario long
+  printf '{"set": "slow", "timeoutSeconds": 3600, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/long/expect.json"
+  scenario shorter
+  printf '{"set": "slow", "timeoutSeconds": 700, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/shorter/expect.json"
+  for name in quick capped tight long shorter; do
+    mkdir -p "$XDG_CACHE_HOME/shared-workflows-integration/actcache/$name"
+    touch "$XDG_CACHE_HOME/shared-workflows-integration/actcache/$name/.filled"
+  done
+  run bash "$SCRIPT" quick capped tight long shorter
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "quick started on $(cell_network quick), stopped after 300s" || fail "quick's ceiling: $output"
+  contains "$output" "capped started on $(cell_network capped), stopped after 300s" || fail "a higher timeoutSeconds passed the default ceiling: $output"
+  contains "$output" "tight started on $(cell_network tight), stopped after 120s" || fail "a lower timeoutSeconds was not kept: $output"
+  contains "$output" "long started on $(cell_network long), stopped after 1200s" || fail "a slow scenario passed the slow ceiling: $output"
+  contains "$output" "shorter started on $(cell_network shorter), stopped after 700s" || fail "a lower slow timeoutSeconds was not kept: $output"
+  [ -z "$(docker_calls 'rm -f integration-')" ] || fail "a scenario within its limit was stopped: $(docker_calls 'rm -f')"
+}
+
+@test "a cold act cache gets the slow ceiling, and is marked filled only by a run that ended before its limit" {
+  scenario quick
+  scenario stuck
+  printf '{"timeoutSeconds": 1, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/stuck/expect.json"
+  actcache="$XDG_CACHE_HOME/shared-workflows-integration/actcache"
   run bash "$SCRIPT" quick
   [ "$status" -eq 0 ] || fail "status $status: $output"
-  [ -z "$(docker_calls 'rm -f integration-')" ] || fail "a scenario within its limit was stopped: $(docker_calls 'rm -f')"
+  contains "$output" "quick started on $(cell_network quick), stopped after 1200s, its act cache cold" || fail "a cold cache kept the default ceiling: $output"
+  [ -f "$actcache/quick/.filled" ] || fail "a run that ended was not marked filled"
+  run bash "$SCRIPT" quick
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  grep -qE "quick started on [^ ]+, stopped after 300s \(its log" <<< "$output" || fail "a filled cache is not held to the default ceiling: $output"
+  FAKE_ACT_BLOCK=1 run bash "$SCRIPT" stuck
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "stuck started on $(cell_network stuck), stopped after 1s, its act cache cold" || fail "a lower timeoutSeconds was not kept on a cold cache: $output"
+  [ ! -e "$actcache/stuck/.filled" ] || fail "a run stopped at its limit was marked filled"
+}
+
+@test "a timeoutSeconds that is not a whole number is a setup error naming the scenario" {
+  scenario odd
+  printf '{"timeoutSeconds": "soon", "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/odd/expect.json"
+  run bash "$SCRIPT" odd
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "scenario odd: " || fail "the scenario is not named: $output"
+  contains "$output" "timeoutSeconds is soon" || fail "the value is not named: $output"
+}
+
+@test "each scenario's act cache is its own directory under the harness cache, mounted into its act container as the cache server's path" {
+  scenario other
+  run bash "$SCRIPT" hello other
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  for name in hello other; do
+    act="$(docker_calls "run --rm --name $(cell_network "$name")-act")"
+    contains "$act" "-v $XDG_CACHE_HOME/shared-workflows-integration/actcache/$name:/integration/actcache " ||
+      fail "$name's act cache is not mounted: $act"
+    contains "$act" "--cache-server-path /integration/actcache " || fail "$name's cache server is not given the mount: $act"
+  done
+}
+
+@test "the act caches outlive the run, and --refresh-cache empties only the scenarios it runs" {
+  scenario other
+  run bash "$SCRIPT" hello other
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  actcache="$XDG_CACHE_HOME/shared-workflows-integration/actcache"
+  [ -d "$actcache/hello" ] || fail "hello's act cache was not kept: $(ls -R "$XDG_CACHE_HOME")"
+  printf 'cached\n' > "$actcache/hello/bolt.db"
+  printf 'cached\n' > "$actcache/other/bolt.db"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ -f "$actcache/hello/bolt.db" ] || fail "a run without --refresh-cache emptied the act cache"
+  not_contains "$output" "act caches: emptied" || fail "a replay says it emptied the caches: $output"
+  run bash "$SCRIPT" --refresh-cache hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "act caches: emptied, $actcache" || fail "the opening line does not say so: $output"
+  [ -d "$actcache/hello" ] || fail "hello's act cache was not made again"
+  [ ! -e "$actcache/hello/bolt.db" ] || fail "--refresh-cache did not empty hello's act cache"
+  [ -f "$actcache/other/bolt.db" ] || fail "--refresh-cache emptied the cache of a scenario it did not run"
+}
+
+@test "--record starts from empty act caches, so what it records is what a cold run asks for" {
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  actcache="$XDG_CACHE_HOME/shared-workflows-integration/actcache"
+  printf 'cached\n' > "$actcache/hello/bolt.db"
+  run bash "$SCRIPT" --record hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ ! -e "$actcache/hello/bolt.db" ] || fail "--record ran on a warm act cache"
+}
+
+@test "an act cache that cannot be emptied is a setup error naming it" {
+  actcache="$XDG_CACHE_HOME/shared-workflows-integration/actcache"
+  mkdir -p "$actcache/hello/locked"
+  touch "$actcache/hello/locked/entry"
+  chmod 0500 "$actcache/hello/locked"
+  run bash "$SCRIPT" --refresh-cache hello
+  chmod 0700 "$actcache/hello/locked"
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "could not empty the act cache $actcache/hello" || fail "the cache is not named: $output"
+}
+
+@test "an act cache directory that cannot be made is a setup error naming it, before any network" {
+  mkdir -p "$XDG_CACHE_HOME/shared-workflows-integration"
+  printf 'not a directory\n' > "$XDG_CACHE_HOME/shared-workflows-integration/actcache"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "could not make the act cache $XDG_CACHE_HOME/shared-workflows-integration/actcache/hello" || fail "the cache is not named: $output"
+  [ -z "$(docker_calls 'network create')" ] || fail "a network was created: $(stub_calls docker)"
 }
 
 @test "secrets.env and vars.env reach act as --secret-file and --var-file, and their values are never printed" {
