@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { test } from 'node:test';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -113,6 +113,13 @@ function declaredModules() {
 const modules = Object.entries(pkg.exports)
   .filter(([name]) => !isPreset(name) && !name.endsWith('.json'))
   .map(([name, target]) => [name, typeof target === 'string' ? target : target.default]);
+
+test('every program in the bin map is executable, so linking the package changes no file mode', () => {
+  for (const file of Object.values(pkg.bin)) {
+    const mode = statSync(new URL(file, import.meta.url)).mode;
+    assert.ok((mode & 0o111) !== 0, `${file} is not executable: chmod +x it and commit the mode`);
+  }
+});
 
 test('no program is an import: each one is run, from the bin map', () => {
   for (const [name, file] of modules) assert.ok(!file.startsWith('./bin/'), `${name} -> ${file}`);
