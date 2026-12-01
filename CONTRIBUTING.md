@@ -519,7 +519,12 @@ inside the cell) and checks the scenario's directory against its
 `expect.json`: the jobs' results, the artifacts, the GitHub state and the
 request counts, where the sink (beyond `sink-allowed`), the stores sink, and
 the proxy's and the fake GitHub's `missed`, `denied`, `undeclared`, `error`
-and `upstream-error` lines all default to 0. So a scenario that expects a job
+and `upstream-error` lines all default to 0. An answer upstream cut short
+partway through its body (an `upstream-error` with a status below 500 and a
+`reason`) is not counted when a later line for the same method, host and path
+in that cell was answered (`recorded`, `recorded-earlier`, `replayed` or
+`served`): the client retried and got it. A cut with no such retry, a 5xx and
+an unreachable upstream still count. So a scenario that expects a job
 to fail passes when it fails; the result line still names act's exit status
 beside any failure.
 

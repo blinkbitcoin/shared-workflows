@@ -167,7 +167,7 @@ describe('assertRun', () => {
     assert.deepEqual(result.failures, [
       'github.refs.tags/v1: expected "b", got "a"',
       'github.refs.tags/v2: expected "<any>", got none',
-      'github.releases[0]: expected {"tag":"v1","assets":["app.aab"]}, got none',
+      'github.releases[0]: expected {"tag":"v1","assets":["app.aab"]}, got {"tag":"v1","assets":["x"]}',
       'github.pushes[0]: expected {"ref":"refs/heads/gh-pages"}, got none',
     ]);
   });
@@ -216,6 +216,33 @@ describe('assertRun', () => {
       'requests.upstream-error: expected 0, got 1: (no host)',
       'requests.sink: expected 0, got 2: GET evil.test /; (no host)',
     ]);
+  });
+
+  test('an answer cut short counts as an upstream-error unless a later request for the same thing was answered', () => {
+    const at = (method, outcome, extra = {}) => ({ ...proxy(outcome), method, path: '/@graphql-tools%2Fdelegate', ...extra });
+    const cut = (method = 'GET', extra = {}) => at(method, 'upstream-error', { reason: 'aborted', ...extra });
+    // publish-badges in run 10: npm closed the connection mid-body, pnpm retried, and the retry was recorded.
+    for (const outcome of ['recorded', 'recorded-earlier', 'replayed', 'served']) {
+      const { runDir } = fixture({ run: run({ 'requests.jsonl': lines([at('HEAD', 'recorded'), cut(), at('GET', outcome)]) }) });
+      const result = assertRun(runDir, { jobs: {} }, []);
+      assert.deepEqual(result.failures, [], outcome);
+      assert.equal(result.requests['upstream-error'], 0, outcome);
+    }
+    const counted = (entries) => assertRun(fixture({ run: run({ 'requests.jsonl': lines(entries) }) }).runDir, { jobs: {} }, []);
+    const one = ['requests.upstream-error: expected 0, got 1: GET registry.npmjs.org /@graphql-tools%2Fdelegate'];
+    assert.deepEqual(counted([cut()]).failures, one, 'no retry at all');
+    assert.deepEqual(counted([at('GET', 'recorded'), cut()]).failures, one, 'answered before the cut, not after');
+    assert.deepEqual(counted([cut(), cut()]).failures, [one[0].replace('got 1', 'got 2')], 'the retry was cut short too');
+    assert.deepEqual(counted([cut(), at('HEAD', 'recorded')]).failures, one, 'a HEAD is not a retry of a GET');
+    assert.deepEqual(counted([cut(), at('GET', 'recorded', { path: '/other' })]).failures, one, 'another path');
+    assert.deepEqual(counted([cut(), at('GET', 'recorded', { host: 'registry.yarnpkg.com' })]).failures, one, 'another host');
+    assert.deepEqual(counted([cut(), at('GET', 'missed')]).failures.length, 2, 'a retry that missed got no answer');
+    const failedUpstream = [
+      cut('GET', { status: 502, reason: 'ECONNREFUSED after 3 tries' }),
+      at('GET', 'upstream-error', { status: 503, from: 'https://registry.npmjs.org/x' }),
+      at('GET', 'recorded'),
+    ];
+    assert.equal(counted(failedUpstream).requests['upstream-error'], 2, 'a 5xx or an unreachable upstream counts even when a retry got through');
   });
 
   test('a requests count compares with a number or >=N, and a missing file counts zero', () => {

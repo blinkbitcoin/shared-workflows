@@ -42,7 +42,14 @@
 //              fields it gives.
 //   requests   { "<service>": N | ">=N" }. A service counts its lines;
 //              `denied`, `missed` and `undeclared` count lines with that
-//              outcome across services (`error` and `upstream-error` too);
+//              outcome across services (`error` and `upstream-error` too).
+//              `upstream-error` leaves out an answer cut short (a status
+//              below 500 with a `reason`: upstream closed the connection
+//              partway through the body) that a later line of the same
+//              service, method, host and path shows the client's retry got:
+//              `recorded`, `recorded-earlier`, `replayed` or `served`. A cut
+//              with no such retry, and every 5xx or unreachable upstream,
+//              still counts;
 //              `sink` counts the sink lines whose
 //              host sink-allowed does not list. `stores`, `undeclared`,
 //              `denied`, `missed`, `error`, `upstream-error` and `sink`
@@ -185,12 +192,33 @@ function checkJob(name, expected, { results, pathsById }) {
   return `jobs.${name}: expected ${expected}, got ${got ?? 'none'}${ids}`;
 }
 
-/** The lines of `requests.jsonl`, as a function from a key to the entries it counts. */
+/** The outcomes of a request that got its answer: stored, or answered from a store. */
+const ANSWERED = ['recorded', 'recorded-earlier', 'replayed', 'served'];
+
+/** Whether ENTRY is an answer cut short partway through its body: a status below 500 with a reason. */
+const cutShort = (entry) => entry.outcome === 'upstream-error' && typeof entry.reason === 'string' && entry.status < 500;
+
+/** The request ENTRY was for, to tell a retry of it. */
+const requestKey = (entry) => JSON.stringify([entry.service, entry.method, entry.host, entry.path]);
+
+/**
+ * The lines of `requests.jsonl`, as a function from a key to the entries it
+ * counts. A cut-short answer that a later request for the same thing got is
+ * not an `upstream-error`: the client retried, and the retry was answered.
+ */
 function requestCounter(runDir, allowedHosts) {
   const entries = readLines(path.join(runDir, 'requests.jsonl'));
+  const retried = new Set();
+  const answeredLater = new Set();
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (cutShort(entry) && answeredLater.has(requestKey(entry))) retried.add(entry);
+    if (ANSWERED.includes(entry.outcome)) answeredLater.add(requestKey(entry));
+  }
   return (key) =>
     entries.filter((entry) => {
       if (key === 'sink') return entry.service === 'sink' && !allowedHosts.includes(entry.host);
+      if (key === 'upstream-error') return entry.outcome === key && !retried.has(entry);
       if (OUTCOME_COUNTS.includes(key)) return entry.outcome === key;
       return entry.service === key;
     });
