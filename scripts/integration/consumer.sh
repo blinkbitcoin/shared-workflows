@@ -38,6 +38,24 @@
 # `add -A` that follows. A patch that does not apply fails with exit 2, naming
 # it; no patches means no change.
 #
+# The pin takes minutes (pnpm installs the template's every package through the
+# proxy), so its result is kept in CACHE_DIR/pinned/<key>, a bare repository
+# whose main is the pinned commit, and the snapshot it was pinned to in a file
+# beside it. The key is a hash of everything the pin reads: the template's
+# repository and sha, every patch's name and content, the snapshot's release
+# version and its packages/app-tooling tree, this checkout's packages/app-tooling
+# as it is on disk (the pin program runs from it), and the runner image's tag
+# (which names its content). The snapshot commit is not in it: the snapshot is
+# the whole working tree, so any edit moves it while the pin's inputs stay. A
+# hit pushes the kept commit with that one commit swapped: every file naming the
+# kept snapshot names this one, and pnpm-lock.yaml's integrity for the
+# snapshot's tarball is the hash of the tarball the fake GitHub serves for it
+# now (one request, in the runner image). The commit is then the one a full pin
+# gives. An entry is written under a temporary name and renamed when whole, so a
+# partial one is never read; one without its snapshot file or commit is a miss.
+# WORKFLOWS_INTEGRATION_CONSUMER_REFRESH, set non-empty, pins again regardless
+# and replaces the entry (for a --record run, whose pin must reach the network).
+#
 # Prints only the commit on stdout, so a caller reads it with $(...); the pin
 # program's output goes to stderr. It opens no log group of its own.
 set -euo pipefail
@@ -86,14 +104,130 @@ fi
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/consumer.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
+
+migrations="${WORKFLOWS_INTEGRATION_MIGRATIONS:-$root/test/integration/consumer-migrations}"
+# Listed into a variable first: a failure inside `< <(...)` would not stop the loop.
+patches="$(find "$migrations" -maxdepth 1 -name '*.patch' -type f 2> /dev/null | env LC_ALL=C sort)" || die "could not list $migrations"
+
+export GIT_AUTHOR_NAME="integration consumer" GIT_AUTHOR_EMAIL="integration@example.invalid"
+export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+export GIT_AUTHOR_DATE="2000-01-01T00:00:00Z" GIT_COMMITTER_DATE="2000-01-01T00:00:00Z"
+message="test: pin @blinkbitcoin/app-tooling to the snapshot"
+target="$repos/$repository.git"
+
+# publish COMMIT FROM - make $target a bare repository whose main is COMMIT,
+# read from the repository FROM, and print COMMIT.
+publish() {
+  rm -rf "$target"
+  mkdir -p "${target%/*}"
+  git init -q --bare --initial-branch=main "$target" || die "could not create $target"
+  git -C "$2" push -q --no-verify "$target" "$1:refs/heads/main" || die "could not push the consumer into $target"
+  printf '%s\n' "$1"
+}
+
+# app_tooling_on_disk - the tree of this checkout's packages/app-tooling as it
+# is on disk, hashed through a temporary index and object directory, so the
+# checkout's own are untouched.
+app_tooling_on_disk() {
+  local common index
+  common="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)" || return
+  index="$(git -C "$root" rev-parse --path-format=absolute --git-path index)" || return
+  mkdir -p "$scratch/root-objects" || return
+  if [ -f "$index" ]; then cp "$index" "$scratch/root-index" || return; fi
+  GIT_INDEX_FILE="$scratch/root-index" GIT_OBJECT_DIRECTORY="$scratch/root-objects" \
+    GIT_ALTERNATE_OBJECT_DIRECTORIES="$common/objects" git -C "$root" add -A -- packages/app-tooling || return
+  GIT_INDEX_FILE="$scratch/root-index" GIT_OBJECT_DIRECTORY="$scratch/root-objects" \
+    GIT_ALTERNATE_OBJECT_DIRECTORIES="$common/objects" git -C "$root" write-tree --prefix=packages/app-tooling/
+}
+
+# The key: one line per input the pin reads, hashed.
+on_disk="$(app_tooling_on_disk)" || die "could not hash $root/packages/app-tooling"
+in_snapshot="$(git -C "$snapshot_repository" rev-parse --verify --quiet "$snapshot:packages/app-tooling" || true)"
+{
+  printf 'format 1\nconsumer %s %s\nversion %s\n' "$repository" "$sha" "$version"
+  printf 'snapshot packages/app-tooling %s\n' "${in_snapshot:-none}"
+  printf 'checkout packages/app-tooling %s\n' "$on_disk"
+  printf 'runner image %s\n' "$WORKFLOWS_INTEGRATION_RUNNER_IMAGE"
+} > "$scratch/key"
+while IFS= read -r patch; do
+  [ -n "$patch" ] || continue
+  blob="$(git hash-object "$patch")" || die "could not read $patch"
+  printf 'patch %s %s\n' "${patch##*/}" "$blob" >> "$scratch/key"
+done <<< "$patches"
+key="$(git hash-object "$scratch/key")" || die "could not hash the pin's inputs"
+entry="$cache/pinned/$key"
+
+# snapshot_integrity - the snapshot tarball's integrity as pnpm records it:
+# sha512 of what the fake GitHub serves, fetched in the runner image on the
+# run's network.
+snapshot_integrity() {
+  # shellcheck disable=SC2016 # expanded by the container's bash
+  docker run --rm --network "$WORKFLOWS_INTEGRATION_NETWORK" \
+    --add-host "codeload.github.com:$WORKFLOWS_INTEGRATION_GITHUB_ADDRESS" \
+    "$WORKFLOWS_INTEGRATION_RUNNER_IMAGE" \
+    bash -c 'set -o pipefail; curl -fsS "$0" | node -e "$1"' \
+    "https://codeload.github.com/blinkbitcoin/shared-workflows/tar.gz/$snapshot" \
+    'const h = require("crypto").createHash("sha512"); process.stdin.on("data", (d) => h.update(d)).on("end", () => console.log("sha512-" + h.digest("base64")))'
+}
+
+kept=""
+kept_commit=""
+if [ -z "${WORKFLOWS_INTEGRATION_CONSUMER_REFRESH:-}" ] && [ -d "$entry" ]; then
+  if [ -f "$entry/snapshot" ]; then kept="$(cat "$entry/snapshot")" || kept=""; fi
+  kept_commit="$(git -C "$entry" rev-parse --verify --quiet 'main^{commit}' || true)"
+  if ! [[ "$kept" =~ ^[0-9a-f]{40}$ ]] || [ -z "$kept_commit" ]; then
+    log "consumer: the kept pin $entry is not whole; pinning again"
+    kept=""
+  fi
+fi
+if [ -n "$kept" ]; then
+  log "consumer: reusing the pin of $repository at $sha kept in $entry"
+  if [ "$kept" = "$snapshot" ]; then
+    publish "$kept_commit" "$entry"
+    exit 0
+  fi
+  # The kept commit with every mention of the kept snapshot swapped, built
+  # through a temporary index: nothing is checked out.
+  swap="$scratch/swap.git"
+  git init -q --bare "$swap" || die "could not create $swap"
+  printf '%s/objects\n' "$entry" > "$swap/objects/info/alternates"
+  export GIT_INDEX_FILE="$scratch/swap-index"
+  git -C "$swap" read-tree "$kept_commit" || die "could not read the kept commit $kept_commit"
+  files="$(git -C "$swap" grep -l -F "$kept" "$kept_commit" --)" || files=""
+  lockfile="$(git -C "$swap" show "$kept_commit:pnpm-lock.yaml" 2> /dev/null)" || lockfile=""
+  old_integrity="$(sed -n -E "s|.*integrity: (sha512-[A-Za-z0-9+/=]+).*tarball: https://codeload\.github\.com/blinkbitcoin/shared-workflows/tar\.gz/$kept.*|\1|p" <<< "$lockfile")"
+  old_integrity="${old_integrity%%$'\n'*}"
+  integrity_swap=()
+  if [ -n "$old_integrity" ]; then
+    log "consumer: hashing the snapshot's tarball for pnpm-lock.yaml"
+    new_integrity="$(snapshot_integrity)" || die "could not fetch the snapshot's tarball from the fake GitHub to hash it for pnpm-lock.yaml"
+    [[ "$new_integrity" =~ ^sha512-[A-Za-z0-9+/=]+$ ]] || die "the snapshot's tarball hashed to no integrity: $new_integrity"
+    integrity_swap=(-e "s|$old_integrity|$new_integrity|g")
+  fi
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    path="${file#"$kept_commit":}"
+    mode="$(git -C "$swap" ls-tree "$kept_commit" -- "$path")" || die "could not read the mode of $path"
+    mode="${mode%% *}"
+    git -C "$swap" show "$kept_commit:$path" > "$scratch/file" || die "could not read $path"
+    sed -e "s|$kept|$snapshot|g" ${integrity_swap[@]+"${integrity_swap[@]}"} "$scratch/file" > "$scratch/swapped" ||
+      die "could not swap the snapshot in $path"
+    blob="$(git -C "$swap" hash-object -w "$scratch/swapped")" || die "could not store $path"
+    git -C "$swap" update-index --cacheinfo "$mode,$blob,$path" || die "could not stage $path"
+  done <<< "$files"
+  tree="$(git -C "$swap" write-tree)" || die "could not write the swapped tree"
+  commit="$(git -C "$swap" commit-tree --no-gpg-sign -p "$sha" -m "$message $snapshot" "$tree")" ||
+    die "could not commit the swapped consumer"
+  unset GIT_INDEX_FILE
+  publish "$commit" "$swap"
+  exit 0
+fi
+
 work="$scratch/work"
 git init -q --initial-branch=main "$work" || die "could not create $work"
 git -C "$work" fetch -q --no-tags "$mirror" "refs/pins/$sha" || die "could not read $sha from $mirror"
 git -C "$work" checkout -q -B main "$sha" || die "could not check out $sha in $work"
 
-migrations="${WORKFLOWS_INTEGRATION_MIGRATIONS:-$root/test/integration/consumer-migrations}"
-# Listed into a variable first: a failure inside `< <(...)` would not stop the loop.
-patches="$(find "$migrations" -maxdepth 1 -name '*.patch' -type f 2> /dev/null | env LC_ALL=C sort)" || die "could not list $migrations"
 while IFS= read -r patch; do
   [ -n "$patch" ] || continue
   log "consumer: applying ${patch##*/}"
@@ -132,16 +266,20 @@ if ! docker run --rm --network "$WORKFLOWS_INTEGRATION_NETWORK" \
   die "the pin program could not refresh pnpm-lock.yaml at $snapshot - see its output above, and the package proxy's log $WORKFLOWS_INTEGRATION_PROXY_LOG for a request it missed or refused"
 fi
 
-export GIT_AUTHOR_NAME="integration consumer" GIT_AUTHOR_EMAIL="integration@example.invalid"
-export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
-export GIT_AUTHOR_DATE="2000-01-01T00:00:00Z" GIT_COMMITTER_DATE="2000-01-01T00:00:00Z"
 git -C "$work" add -A || die "could not stage the pinned consumer"
-git -C "$work" commit -q --no-verify --no-gpg-sign -m "test: pin @blinkbitcoin/app-tooling to the snapshot $snapshot" ||
+git -C "$work" commit -q --no-verify --no-gpg-sign -m "$message $snapshot" ||
   die "could not commit the pinned consumer"
+commit="$(git -C "$work" rev-parse HEAD)" || die "could not read the pinned commit"
 
-target="$repos/$repository.git"
-rm -rf "$target"
-mkdir -p "${target%/*}"
-git init -q --bare --initial-branch=main "$target" || die "could not create $target"
-git -C "$work" push -q --no-verify "$target" main:refs/heads/main || die "could not push the consumer into $target"
-git -C "$work" rev-parse HEAD
+# Kept for the next run: written whole under a temporary name, then renamed.
+partial="$cache/pinned/.$key.$$"
+rm -rf "$partial"
+mkdir -p "$cache/pinned"
+git init -q --bare --initial-branch=main "$partial" || die "could not create $partial"
+printf '%s/objects\n' "$mirror" > "$partial/objects/info/alternates"
+git -C "$work" push -q --no-verify "$partial" main:refs/heads/main || die "could not keep the pinned consumer in $partial"
+printf '%s\n' "$snapshot" > "$partial/snapshot"
+rm -rf "$entry"
+mv "$partial" "$entry" || die "could not keep the pinned consumer as $entry"
+
+publish "$commit" "$work"

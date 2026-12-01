@@ -26,7 +26,14 @@
 # have, a consumer.json without a full sha, a snapshot commit the snapshot does
 # not hold and a template that calls no shared workflow, each failing and
 # naming it; the environment it needs, each variable named; and the usage
-# errors.
+# errors. The kept pin: a miss keeping its commit and snapshot, a hit at the
+# same snapshot running nothing, a hit at another snapshot swapping it in (the
+# lockfile's tarball integrity hashed from the fake GitHub's tarball, or left
+# when there is none) to the commit a full pin gives, an unserved tarball
+# failing; each key input (consumer sha, a patch added or changed, the
+# snapshot's version and packages/app-tooling, the runner image) missing; an
+# entry without its snapshot or commit pinned again; a failed pin keeping
+# nothing; and WORKFLOWS_INTEGRATION_CONSUMER_REFRESH pinning again.
 
 bats_require_minimum_version 1.5.0
 load test_helper
@@ -108,10 +115,23 @@ case "$1" in
     commit="$(sed -n 's/.*shared-workflows#\([0-9a-f]\{40\}\)&path.*/\1/p' package.json)"
     printf 'lockfileVersion: new\nimporters:\n  .:\n    devDependencies:\n      %s:\n        version: https://codeload.github.com/blinkbitcoin/shared-workflows/tar.gz/%s#path:/packages/app-tooling\n' \
       "'@blinkbitcoin/app-tooling'" "$commit" > pnpm-lock.yaml
+    # The tarball's integrity, as the fake curl's tarball hashes to.
+    if [ -z "${FAKE_PNPM_NO_INTEGRITY:-}" ]; then
+      tarball="https://codeload.github.com/blinkbitcoin/shared-workflows/tar.gz/$commit"
+      integrity="$(printf 'tarball of %s' "$tarball" | node -e "$HASH_JS")"
+      printf 'packages:\n  x:\n    resolution: {gitHosted: true, integrity: %s, path: /packages/app-tooling, tarball: %s}\n' "$integrity" "$tarball" >> pnpm-lock.yaml
+    fi
     ;;
 esac
 exit 0
 BODY
+  # The fake GitHub's tarball of a ref, as `curl -fsS URL` fetches it;
+  # FAKE_CURL_FAIL makes it fail as an unanswered request.
+  stub_cmd curl - <<'BODY'
+[ -z "${FAKE_CURL_FAIL:-}" ] || { echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
+printf 'tarball of %s' "$2"
+BODY
+  export HASH_JS='const h = require("crypto").createHash("sha512"); process.stdin.on("data", (d) => h.update(d)).on("end", () => console.log("sha512-" + h.digest("base64")))'
 }
 
 # in_repository DIR ARG... - git in DIR, with an identity of its own.
@@ -281,4 +301,176 @@ write_patch() {
   local changed
   changed="$(git -C "$TARGET" diff --name-only "$CONSUMER_SHA" main | sort | tr '\n' ' ')"
   [ "$changed" = ".github/workflows/cd.yaml .github/workflows/ci.yml package.json pnpm-lock.yaml " ] || fail "files changed: $changed"
+}
+
+# new_snapshot PATH CONTENT - commit CONTENT as PATH on the snapshot, push it to
+# the snapshot repository and print the new commit.
+new_snapshot() {
+  local snapshot="$BATS_TEST_TMPDIR/snapshot"
+  mkdir -p "$(dirname "$snapshot/$1")"
+  printf '%s\n' "$2" > "$snapshot/$1"
+  in_repository "$snapshot" add -A
+  in_repository "$snapshot" commit -q -m "$1"
+  git -C "$snapshot" push -q "$REPOS/blinkbitcoin/shared-workflows.git" HEAD:refs/heads/main
+  git -C "$snapshot" rev-parse HEAD
+}
+
+# kept - the cache entries the script keeps, one per line.
+kept() { find "$CACHE/pinned" -mindepth 1 -maxdepth 1 2> /dev/null | env LC_ALL=C sort; }
+
+# pins - how many times the pin program's container ran.
+pins() { stub_calls docker | grep -c 'fix-tooling-pin' || true; }
+
+@test "a miss pins and keeps the pinned commit, with its snapshot, for the next run" {
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
+  local entries
+  entries="$(kept)"
+  [ "$(grep -c . <<< "$entries")" -eq 1 ] || fail "kept: $entries"
+  [ "$(cat "$entries/snapshot")" = "$SNAPSHOT" ] || fail "kept snapshot: $(cat "$entries/snapshot")"
+  [ "$(git -C "$entries" rev-parse main)" = "$output" ] || fail "kept commit: $(git -C "$entries" rev-parse main)"
+  [ "$(pins)" -eq 1 ] || fail "pins: $(stub_calls docker)"
+}
+
+@test "a hit at the same snapshot runs nothing and gives the same commit" {
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "first run: $status $output $stderr"
+  local first="$output"
+  rm -rf "$TARGET"
+  : > "$(stub_log docker)"
+  FAKE_PNPM_FAIL=1 run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "second run: $status $output $stderr"
+  [ "$output" = "$first" ] || fail "the hit gave $output, the pin $first"
+  [ "$(git -C "$TARGET" rev-parse main)" = "$first" ] || fail "main is not the kept commit"
+  [ -z "$(stub_calls docker)" ] || fail "docker ran on a hit: $(stub_calls docker)"
+  contains "$stderr" "reusing the pin" || fail "the hit is not said: $stderr"
+}
+
+@test "a hit at another snapshot swaps it in, integrity included, and gives the commit a full pin gives" {
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "first run: $status $output $stderr"
+  local second
+  second="$(new_snapshot README.md "another edit")"
+  : > "$(stub_log docker)"
+  FAKE_PNPM_FAIL=1 run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$second"
+  [ "$status" -eq 0 ] || fail "the hit: $status $output $stderr"
+  local hit="$output"
+  [ "$(pins)" -eq 0 ] || fail "the pin program ran on a hit: $(stub_calls docker)"
+  [ "$(stub_calls docker | grep -c 'tar.gz/'"$second")" -eq 1 ] || fail "the tarball was not hashed once: $(stub_calls docker)"
+  ! at_main pnpm-lock.yaml | grep -q "$SNAPSHOT" || fail "the kept snapshot is left: $(at_main pnpm-lock.yaml)"
+  contains "$(at_main .github/workflows/ci.yml)" "check.yml@$second # v9.8.7" || fail "ci.yml: $(at_main .github/workflows/ci.yml)"
+  # A full pin at the new snapshot, in a cache of its own, gives the same commit.
+  run --separate-stderr bash "$SCRIPT" "$BATS_TEST_TMPDIR/cold" "$REPOS" "$second"
+  [ "$status" -eq 0 ] || fail "the full pin: $status $output $stderr"
+  [ "$output" = "$hit" ] || fail "the hit gave $hit, a full pin $output: $(git -C "$TARGET" show main -- pnpm-lock.yaml)"
+}
+
+@test "a kept lockfile with no integrity for the tarball swaps the commit only, fetching nothing" {
+  FAKE_PNPM_NO_INTEGRITY=1 run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "first run: $status $output $stderr"
+  local second
+  second="$(new_snapshot README.md "another edit")"
+  : > "$(stub_log docker)"
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$second"
+  [ "$status" -eq 0 ] || fail "the hit: $status $output $stderr"
+  [ -z "$(stub_calls docker)" ] || fail "docker ran: $(stub_calls docker)"
+  contains "$(at_main pnpm-lock.yaml)" "tar.gz/$second#path" || fail "lockfile: $(at_main pnpm-lock.yaml)"
+}
+
+@test "a hit whose tarball the fake GitHub does not serve fails, naming it" {
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "first run: $status $output $stderr"
+  local second
+  second="$(new_snapshot README.md "another edit")"
+  FAKE_CURL_FAIL=1 run bash "$SCRIPT" "$CACHE" "$REPOS" "$second"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "could not fetch the snapshot's tarball from the fake GitHub" || fail "the reason is not given: $output"
+}
+
+# misses_after SETUP... - pin once, run SETUP, pin again: the second must pin
+# (the program runs) and keep a second entry.
+misses_after() {
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "first run: $status $output $stderr"
+  "$@"
+  : > "$(stub_log docker)"
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "second run: $status $output $stderr"
+  [ "$(pins)" -eq 1 ] || fail "the pin program did not run after $*: $(stub_calls docker)"
+  [ "$(kept | grep -c .)" -eq 2 ] || fail "kept after $*: $(kept)"
+}
+
+another_consumer_sha() {
+  printf 'more\n' > "$UPSTREAM/more.txt"
+  in_repository "$UPSTREAM" add -A
+  in_repository "$UPSTREAM" commit -q -m more
+  consumer_json "$TEMPLATE" "$(git -C "$UPSTREAM" rev-parse HEAD)"
+}
+# new_file_patch NAME CONTENT - a patch in the migrations directory creating
+# added.txt holding CONTENT, made by git itself.
+new_file_patch() {
+  local dir="$BATS_TEST_TMPDIR/patch-work"
+  rm -rf "$dir"
+  git init -q "$dir"
+  printf '%s\n' "$2" > "$dir/added.txt"
+  git -C "$dir" add -N added.txt
+  git -C "$dir" diff > "$MIGRATIONS/$1"
+}
+another_patch() { new_file_patch 0001-added.patch added; }
+another_version() { SNAPSHOT="$(new_snapshot .release-please-manifest.json '{ ".": "9.8.8" }')"; }
+another_package() { SNAPSHOT="$(new_snapshot packages/app-tooling/package.json '{ "version": "1.2.4" }')"; }
+another_image() { export WORKFLOWS_INTEGRATION_RUNNER_IMAGE=integration-runner:other; }
+
+@test "another consumer sha misses" { misses_after another_consumer_sha; }
+@test "another patch misses" { misses_after another_patch; }
+@test "another version of the snapshot misses" { misses_after another_version; }
+@test "another packages/app-tooling in the snapshot misses" { misses_after another_package; }
+@test "another runner image misses" { misses_after another_image; }
+
+@test "a patch whose content changes misses" {
+  new_file_patch 0001-added.patch added
+  misses_after new_file_patch 0001-added.patch "added, then changed"
+}
+
+@test "an entry without its snapshot is not a hit, and is pinned again" {
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "first run: $status $output $stderr"
+  local entry
+  entry="$(kept)"
+  rm "$entry/snapshot"
+  : > "$(stub_log docker)"
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "second run: $status $output $stderr"
+  [ "$(pins)" -eq 1 ] || fail "the pin program did not run: $(stub_calls docker)"
+  contains "$stderr" "is not whole" || fail "the partial entry is not named: $stderr"
+  [ "$(cat "$entry/snapshot")" = "$SNAPSHOT" ] || fail "the entry was not written again"
+}
+
+@test "an entry whose commit is missing is not a hit" {
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "first run: $status $output $stderr"
+  local entry
+  entry="$(kept)"
+  git -C "$entry" update-ref -d refs/heads/main
+  : > "$(stub_log docker)"
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "second run: $status $output $stderr"
+  [ "$(pins)" -eq 1 ] || fail "the pin program did not run: $(stub_calls docker)"
+}
+
+@test "a failed pin keeps nothing" {
+  FAKE_PNPM_FAIL=1 run bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  [ -z "$(kept)" ] || fail "kept: $(kept)"
+}
+
+@test "WORKFLOWS_INTEGRATION_CONSUMER_REFRESH pins again and replaces the entry" {
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "first run: $status $output $stderr"
+  : > "$(stub_log docker)"
+  WORKFLOWS_INTEGRATION_CONSUMER_REFRESH=1 run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "refresh: $status $output $stderr"
+  [ "$(pins)" -eq 1 ] || fail "the pin program did not run: $(stub_calls docker)"
+  [ "$(kept | grep -c .)" -eq 1 ] || fail "kept: $(kept)"
+  ! contains "$stderr" "reusing the pin" || fail "a refresh reused the pin: $stderr"
 }
