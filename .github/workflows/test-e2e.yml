@@ -80,7 +80,7 @@ on:
         type: string
         default: ''
       android-api-level:
-        description: Android system image for the emulator, as Google names it (37.0), google_apis (kept equal to scripts/lib/versions.sh ANDROID_API_LEVEL)
+        description: Android system image for the emulator, as Google names it (37.0), default (kept equal to scripts/lib/versions.sh ANDROID_API_LEVEL)
         type: string
         default: '37.0'
       maestro-version:
@@ -632,7 +632,7 @@ jobs:
           # that bumping native-cache-version invalidates *every* native cache.
           # With `v1` baked in, someone chasing a stale-AVD failure bumped it,
           # these two caches stayed warm, and the failure survived the fix.
-          key: sysimg-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-google_apis-x86_64
+          key: sysimg-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-default-x86_64
       - name: Restore AVD
         id: avd
         uses: actions/cache/restore@v6
@@ -640,14 +640,14 @@ jobs:
           path: |
             ~/.android/avd/*
             ~/.android/adb*
-          key: avd-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-x86_64-google_apis-hidedialogs
+          key: avd-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-x86_64-default-hidedialogs
       - name: Bake AVD snapshot
         if: ${{ steps.avd.outputs.cache-hit != 'true' }}
         timeout-minutes: 20
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
           api-level: ${{ inputs.android-api-level }}
-          target: google_apis
+          target: default
           arch: x86_64
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
@@ -663,7 +663,7 @@ jobs:
           MAESTRO_DRIVER_STARTUP_TIMEOUT: '300000'
         with:
           api-level: ${{ inputs.android-api-level }}
-          target: google_apis
+          target: default
           arch: x86_64
           force-avd-creation: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
@@ -676,7 +676,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ${{ env.ANDROID_SDK_DIR || env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}/system-images/android-${{ inputs.android-api-level }}
-          key: sysimg-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-google_apis-x86_64
+          key: sysimg-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-default-x86_64
       - name: Save AVD
         if: ${{ steps.avd.outputs.cache-hit != 'true' && github.ref == inputs.default-branch }}
         uses: actions/cache/save@v6
@@ -684,7 +684,7 @@ jobs:
           path: |
             ~/.android/avd/*
             ~/.android/adb*
-          key: avd-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-x86_64-google_apis-hidedialogs
+          key: avd-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-x86_64-default-hidedialogs
       - name: E2E teardown script
         if: ${{ always() && inputs.e2e-teardown-script != '' }}
         env:

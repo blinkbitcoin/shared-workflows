@@ -59,7 +59,7 @@ ndk/27.1.12297006
 ndk/27.0.12077973
 build-tools/35.0.0
 cmake/3.22.1
-system-images/android-37.0/google_apis/arm64-v8a"
+system-images/android-37.0/default/arm64-v8a"
 
 @test "a blank machine gets the SDK, every build package and the emulator" {
   android --yes
@@ -72,7 +72,7 @@ system-images/android-37.0/google_apis/arm64-v8a"
   # Every install opts out of the CLI's default-on usage metrics.
   [ -z "$(calls android | grep -v '^android --no-metrics sdk install --sdk=')" ] || fail "calls: $(calls android)"
   # avdmanager wants the semicolon form of the image path.
-  contains "$(calls avdmanager)" "create avd --name Pixel_10_API_37 --package system-images;android-37.0;google_apis;arm64-v8a -d pixel_10" \
+  contains "$(calls avdmanager)" "create avd --name Pixel_10_API_37 --package system-images;android-37.0;default;arm64-v8a -d pixel_10" \
     || fail "avdmanager: $(calls avdmanager)"
   [ "$(cat "$APP/.env.local")" = "ANDROID_HOME=$SDK" ] || fail ".env.local: $(cat "$APP/.env.local")"
   contains "$output" "Android is ready." || fail "output: $output"
@@ -189,7 +189,7 @@ ANDROID_HOME=$SDK" ] || fail ".env.local: $(cat "$APP/.env.local")"
   FAKE_OS=Linux FAKE_ARCH=x86_64 android --yes
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$(calls curl)" "commandlinetools-linux-" || fail "curl: $(calls curl)"
-  contains "$(installs)" "system-images/android-37.0/google_apis/x86_64" || fail "installs: $(installs)"
+  contains "$(installs)" "system-images/android-37.0/default/x86_64" || fail "installs: $(installs)"
   [ -d "$HOME/Android/Sdk/platform-tools" ] || fail "not in ~/Android/Sdk"
 }
 
@@ -197,14 +197,14 @@ ANDROID_HOME=$SDK" ] || fail ".env.local: $(cat "$APP/.env.local")"
   FAKE_OS=Linux FAKE_ARCH=aarch64 android --yes
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$(calls curl)" "commandlinetools-linux-" || fail "curl: $(calls curl)"
-  contains "$(installs)" "system-images/android-37.0/google_apis/arm64-v8a" || fail "installs: $(installs)"
+  contains "$(installs)" "system-images/android-37.0/default/arm64-v8a" || fail "installs: $(installs)"
 }
 
 @test "an Intel Mac gets the x86_64 archive and image" {
   FAKE_ARCH=x86_64 android --yes
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$(calls curl)" "commandlinetools-mac_x86_64-" || fail "curl: $(calls curl)"
-  contains "$(installs)" "system-images/android-37.0/google_apis/x86_64" || fail "installs: $(installs)"
+  contains "$(installs)" "system-images/android-37.0/default/x86_64" || fail "installs: $(installs)"
 }
 
 @test "without node_modules it names the script that installs them" {

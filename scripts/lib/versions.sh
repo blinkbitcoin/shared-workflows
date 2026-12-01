@@ -50,7 +50,7 @@ export ANDROID_CMDLINE_TOOLS_SHA1_LINUX="e025545c62a8e64c7559119566a569fb1dec5f6
 # ten minutes in, so they are installed up front, with retries.
 export ANDROID_AGP_DEFAULT_PACKAGES="ndk/27.0.12077973 build-tools/35.0.0 cmake/3.22.1"
 # The emulator a laptop's local E2E suite runs on, which setup creates on
-# ANDROID_API_LEVEL, CI's system image. google_apis (not playstore) boots
+# ANDROID_API_LEVEL, CI's system image. default (not playstore) boots
 # faster and needs no account.
 export SETUP_ANDROID_AVD_NAME="Pixel_10_API_37"
 export SETUP_ANDROID_AVD_DEVICE="pixel_10"

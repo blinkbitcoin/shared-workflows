@@ -1226,7 +1226,7 @@ No outputs. Secrets: `consumer-token` (optional).
 | `ios` | `false` | Run the iOS build + simulator suite. Default is off because macOS bills at 10x on a private repo; on a public repo it is free, so turn it on |
 | `android` | `true` | Run the Android build + emulator suite |
 | `xcode-version` | `''` | Xcode version to select; empty takes the pinned one ([Platform versions](#platform-versions)), never the runner's default (folded into the iOS cache key) |
-| `android-api-level` | `'37.0'` | Emulator system image, `google_apis`, as Google names it ([Platform versions](#platform-versions)) |
+| `android-api-level` | `'37.0'` | Emulator system image, `default`, as Google names it ([Platform versions](#platform-versions)) |
 | `maestro-version` | `2.12.0` | Maestro CLI version (kept equal to `scripts/lib/versions.sh`) |
 | `maestro-sha256` | `''` | SHA-256 of `maestro-version`'s release archive. Empty for the pinned version, whose checksum `scripts/lib/versions.sh` holds; required for any other, because the install refuses bytes it cannot verify |
 | `flows` | `.maestro` | Flows directory, consumer-relative |
@@ -3550,7 +3550,7 @@ and every part reads them from there:
 | `ios.deploymentTarget` | `27.0` | `withPlatformVersions` (Expo), the Podfile and Xcode project (bare); `verify-ios` (`MinimumOSVersion`) |
 | `android.compileSdk`, `android.targetSdk` | `37` | `withPlatformVersions` (Expo), `android/build.gradle` (bare); `verify-android` (the APK's badging) |
 | `android.compileSdkPlatform`, `android.buildTools` | `37.0`, `37.0.0` | `setup/android.sh` installs them; `withPlatformVersions` sets the build-tools |
-| `android.emulatorApiLevel` | `37.0` | The E2E emulator (`google_apis`, x86_64) and the one `setup/android.sh` creates |
+| `android.emulatorApiLevel` | `37.0` | The E2E emulator (`default`, x86_64) and the one `setup/android.sh` creates |
 
 A release build below any of these fails `verify-ios` or `verify-android`
 before it reaches a store. A build with a newer value passes: each check is a

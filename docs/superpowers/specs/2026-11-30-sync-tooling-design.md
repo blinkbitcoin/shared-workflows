@@ -264,6 +264,7 @@ app's own minSdk.
 - Android API 37 is published as `android-37.0`, and only as `google_apis`
   (no `default` image), so the E2E emulator target and its cache keys changed
   with it, and `android-api-level` became a string.
+  Correction (2026-12-01): that premise was wrong; `android-37.0;default` exists for x86_64 (866 MB) and arm64-v8a, and the emulator uses `default`.
 - Laptops: setup/ios.sh requires the pinned Xcode and runtime, setup/android.sh
   installs the pinned platform and build-tools besides React Native's, and the
   doctor's Xcode minimum is the pin.

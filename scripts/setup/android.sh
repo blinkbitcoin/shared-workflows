@@ -48,7 +48,7 @@ case "$(uname -m)" in
 esac
 # Package names are SDK paths ("build-tools/36.0.0"); avdmanager still wants
 # the old semicolon form for the image, so both spellings are kept.
-SYSTEM_IMAGE="system-images/android-${ANDROID_API_LEVEL}/google_apis/${ABI}"
+SYSTEM_IMAGE="system-images/android-${ANDROID_API_LEVEL}/default/${ABI}"
 SYSTEM_IMAGE_ID="${SYSTEM_IMAGE//\//;}"
 
 step "Android SDK in $SDK"
