@@ -1,9 +1,15 @@
-# build-prepare.yml against the fixture consumer with reserve-tag on: the build
-# tag v<version>-build.<number> is created through the fake GitHub, and the
-# build-info artifact is uploaded. The fixture sits one commit past the
-# template's v0.10.2 (the pinning commit consumer.sh adds), so the version is the
-# patch bump 0.10.3 and the build number is its 272 first-parent commits plus
-# the offset 1000. No green gate: nothing ran for this commit.
+# build-prepare.yml against the fixture consumer: the version resolves from the
+# template's tags and the build-info artifact is uploaded. The fixture sits one
+# commit past the template's v0.10.2 (the pinning commit consumer.sh adds), so
+# the version is the patch bump 0.10.3 and the build number is its 272
+# first-parent commits plus the offset 1000. No green gate: nothing ran for
+# this commit.
+#
+# reserve-tag is off until a product bug is fixed (README.md): with no
+# release-tag, target-sha.sh takes GITHUB_SHA, the caller's commit, even when
+# the `repository` input checks out another repository. Here that is this
+# repository's snapshot, so the tag would name a commit the consumer does not
+# have, and GitHub (and the fake) answer 422.
 on: push
 permissions:
   contents: write
@@ -15,7 +21,7 @@ jobs:
       repository: blinkbitcoin/react-native-mobile-template
       ref: main
       stage: internal
-      reserve-tag: true
+      reserve-tag: false
       require-green-workflow: ''
       build-number-offset: 1000
       environment-variables: >-
