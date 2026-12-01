@@ -44,19 +44,16 @@ with 0001 to 0004 applied: no lint errors (Biome still warns 15 times on
 `biome lint .` does not fail on).
 
 `0005-format-markdown-and-yaml-with-biome.patch` is `biome format --write .`
-(Biome 2.6.9, the preset) over the template with 0001 to 0004 applied: 24
+(Biome 2.6.9, the preset) over the template with 0001 to 0004 applied: 23
 Markdown and YAML files, with tables padded to their widest cell, `*emphasis*`
 written as `_emphasis_`, list bullets as `-`, YAML strings single-quoted and the
 code blocks inside Markdown formatted. Without it the check scenario's `code` /
 Format job fails on every one of them. The template must run the same command
-over its own files when it adopts this tooling. Two of the changes are not ones
-the template should take as they are. Biome formats `SKILL.md`'s YAML front
-matter as Markdown: it adds a blank line after the opening `---` and turns each
-`*` in `allowed-tools` into `_`, so `Bash(make setup:*)` becomes
-`Bash(make setup:_)`, which no longer matches the commands. It also reformats
-`CHANGELOG.md`, which release-please writes with `*` bullets and blank lines
-that Biome removes, so every release PR would fail the format check again. Both
-need an exclusion in the Biome preset. Until the preset has one, the patch holds
-the files exactly as Biome writes them, so the run gets past Format to the jobs
-after it. 0002's own addition to `scripts/init.test.mjs` is Biome-formatted too
-(one `assert.match` on a single line), which Format otherwise fails on.
+over its own files when it adopts this tooling. The preset reads front matter
+as YAML (`markdown.parser.frontmatter`), so the patch pads the tables in the
+body of `.claude/skills/native-setup/SKILL.md` and leaves its front matter, and
+the `Bash(make setup:*)` patterns in `allowed-tools`, as they are. It does not
+touch `CHANGELOG.md`: the preset does not format a release-please changelog,
+which is rewritten on every release. 0002's own addition to
+`scripts/init.test.mjs` is Biome-formatted too (one `assert.match` on a single
+line), which Format otherwise fails on.
