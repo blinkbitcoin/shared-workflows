@@ -759,6 +759,13 @@ copy_repositories() {
     repository="${repository#./}"
     git clone -q --mirror "$repos_dir/$repository" "$1/$repository" ||
       setup_error "could not copy $repos_dir/$repository into $1"
+    # With --local-repository given (the artifact substitutes), act fetches
+    # every other action by its exact commit through go-git, which the fake
+    # GitHub's upload-pack refuses ("server does not support exact SHA1
+    # refspec") unless it advertises allow-*-sha1-in-want; act then skips the
+    # step without failing it.
+    git -C "$1/$repository" config uploadpack.allowAnySHA1InWant true ||
+      setup_error "could not let $1/$repository serve a commit by its name"
   done
 }
 

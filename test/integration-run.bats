@@ -1125,6 +1125,8 @@ upstream_action() {
   [ "$status" -eq 0 ] || fail "status $status: $output"
   grep -qx "actions/upload-artifact@v4.6.2 $(git -C "$upstream/actions/upload-artifact" rev-parse HEAD)" "$(the_run)/actions.txt" || fail "upload v4 not mirrored: $(cat "$(the_run)/actions.txt")"
   grep -qx "actions/download-artifact@v4.3.0 $(git -C "$upstream/actions/download-artifact" rev-parse HEAD)" "$(the_run)/actions.txt" || fail "download v4 not mirrored: $(cat "$(the_run)/actions.txt")"
+  [ "$(git -C "$(the_run)/hello/repos/actions/upload-artifact.git" config uploadpack.allowAnySHA1InWant)" = true ] ||
+    fail "the cell's repositories do not serve a commit by its name, which act's fetch by sha needs once --local-repository is given"
   [ "$(git -C "$(the_run)/substitutes/upload-artifact" rev-parse HEAD)" = "$(git -C "$upstream/actions/upload-artifact" rev-parse v4.6.2)" ] || fail "upload-artifact is not checked out at v4.6.2"
   [ "$(git -C "$(the_run)/substitutes/download-artifact" remote get-url origin)" = "$XDG_CACHE_HOME/shared-workflows-integration/mirror/actions/download-artifact.git" ] ||
     fail "download-artifact is not checked out from the mirror: $(git -C "$(the_run)/substitutes/download-artifact" remote get-url origin)"
