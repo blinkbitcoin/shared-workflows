@@ -133,6 +133,7 @@ case "$1" in
   run)
     case " $* " in
       *fix-tooling-pin.mjs*)
+        printf '%s\n' "${WORKFLOWS_INTEGRATION_CONSUMER_REFRESH-unset}" > "$FAKE_STATE/consumer-refresh"
         if [ -n "${FAKE_PIN_MISSED:-}" ]; then
           for dir in "$WORKFLOWS_INTEGRATION_RUNS"/*/fakes; do
             printf '{"service":"proxy","host":"registry.npmjs.org","method":"GET","path":"/pnpm","status":599,"outcome":"missed"}\n' >> "$dir/proxy.jsonl"
@@ -590,6 +591,18 @@ BODY
   [ "$status" -eq 2 ] || fail "status $status: $output"
   contains "$output" "no scenario in the slow set" || fail "the empty set is not named: $output"
   [ -z "$(docker_calls 'network create')" ] || fail "a network was created: $(stub_calls docker)"
+}
+
+@test "--record has consumer.sh refresh its cache of the pinned consumer, and a replay does not" {
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ "$(cat "$FAKE_STATE/consumer-refresh")" = unset ] || fail "a replay refreshed the consumer: $(cat "$FAKE_STATE/consumer-refresh")"
+  WORKFLOWS_INTEGRATION_CONSUMER_REFRESH=1 run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ "$(cat "$FAKE_STATE/consumer-refresh")" = unset ] || fail "the caller's environment decided the refresh: $(cat "$FAKE_STATE/consumer-refresh")"
+  run bash "$SCRIPT" --record hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ "$(cat "$FAKE_STATE/consumer-refresh")" = 1 ] || fail "--record did not refresh the consumer: $(cat "$FAKE_STATE/consumer-refresh")"
 }
 
 @test "--record is accepted and named in the run's opening line" {

@@ -601,7 +601,12 @@ explain_unserved() {
 group "Pin the fixture consumer"
 mark_requests > "$run_dir/.marks"
 consumer_status=0
-consumer_commit="$(WORKFLOWS_INTEGRATION_NETWORK="$network" WORKFLOWS_INTEGRATION_RUNNER_IMAGE="$runner_image" \
+# --record has consumer.sh pin the consumer again instead of reusing its cache;
+# otherwise the variable is unset, whatever the caller's environment holds.
+consumer_refresh=()
+[ "$downloads" != record ] || consumer_refresh=(WORKFLOWS_INTEGRATION_CONSUMER_REFRESH=1)
+consumer_commit="$(env -u WORKFLOWS_INTEGRATION_CONSUMER_REFRESH ${consumer_refresh[@]+"${consumer_refresh[@]}"} \
+  WORKFLOWS_INTEGRATION_NETWORK="$network" WORKFLOWS_INTEGRATION_RUNNER_IMAGE="$runner_image" \
   WORKFLOWS_INTEGRATION_PROXY_ADDRESS="$proxy_address" WORKFLOWS_INTEGRATION_GITHUB_ADDRESS="$github_address" \
   WORKFLOWS_INTEGRATION_PROXY_LOG="$fakes_dir/proxy.jsonl" \
   bash "$root/scripts/integration/consumer.sh" "$cache/consumer" "$repos_dir" "$snapshot")" || consumer_status=$?
