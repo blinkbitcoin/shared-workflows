@@ -753,6 +753,23 @@ explain_unserved() {
   return 0
 }
 
+# kill_reason ACT_LOG - set killed_reason to `killed (out of memory?)`, and the
+# jobs it happened in, when ACT_LOG shows a process the kernel killed: bash's
+# `682 Killed  pnpm install ...` job report, act's `exitcode '137'` for a step
+# killed outright, or pnpm-install.sh's own `(exit 137)`. Exit 137 is SIGKILL,
+# which in a cell is almost always the Docker VM out of memory; named, it is
+# not read as a lockfile or a workflow failing. Empty when nothing was killed.
+kill_reason() {
+  local lines jobs
+  killed_reason=""
+  lines="$(grep -E -e '[0-9] Killed ' -e "exitcode '137'" -e 'exit status 137' -e '\(exit 137\)' "$1")" || {
+    [ $? -eq 1 ] || setup_error "could not read $1"
+    return 0
+  }
+  jobs="$(printf '%s\n' "$lines" | sed -n 's/.*"jobID":"\([^"]*\)".*/\1/p' | env LC_ALL=C sort -u | paste -sd, - | sed 's/,/, /g')"
+  killed_reason="killed (out of memory?)${jobs:+ in $jobs}"
+}
+
 # The fixture consumer, once the fake GitHub serves the snapshot's tarball its
 # lockfile refresh needs. A request of its pin step nothing served is named
 # here, as a scenario's would be: beside the failure when the step failed,
@@ -964,6 +981,8 @@ run_cell() {
     printf '0 %s\n' "$seconds" > "$out/result"
   else
     reason="$(sed 's/^assert-run: //' "$out/verdict.log" | paste -sd '|' - | sed 's/|/; /g')"
+    kill_reason "$out/act.jsonl"
+    reason="${killed_reason:+$killed_reason; }$reason"
     printf '%s %s %s (act exited %s, its log: %s/act.jsonl)\n' "$verdict" "$seconds" "$reason" "$act_status" "$out" > "$out/result"
   fi
   printf 'integration: %s ended in %ss\n' "$scenario" "$seconds" >&3
@@ -996,23 +1015,41 @@ for scenario in ${runnable[@]+"${runnable[@]}"}; do
   cell_networks+=("integration-$run_id-$scenario-$checkout_id")
 done
 
-# At most INTEGRATION_JOBS cells run at once, by default a quarter of
-# Docker's CPUs (at least one), the fastest measured on 18 CPUs: 4 at once took
+# At most INTEGRATION_JOBS cells run at once, by default the smaller of a
+# quarter of Docker's CPUs and Docker's memory over cell_memory_mib, at least
+# one. A quarter of the CPUs was the fastest measured on 18 CPUs: 4 at once took
 # 441 s, 6 took 542 s, with container creates at 20-25 s and volume deletes
-# timing out. 19 cells on 18 CPUs starved test-unit's Jest past its 5-second
-# test timeout. A cell over the cap queues until one ends; its
-# timeout counts from its own start. Unread, the CPU count caps nothing.
+# timing out; 19 cells on 18 CPUs starved test-unit's Jest past its 5-second
+# test timeout. Memory caps it too, because 4 at once in Docker's 16 GB had the
+# check cell's pnpm install killed by the out-of-memory killer (exit 137). The
+# heaviest cell, check, runs five jobs that each install the consumer's ~1,260
+# packages at the same time (code, docs, dependencies, secrets and ci), at about
+# 1.5 GiB each: 7.5 GiB a cell, so 16 GB holds two. A cell over the cap queues
+# until one ends; its timeout counts from its own start. A count Docker does
+# not give caps nothing: either one alone caps by itself, and with neither
+# every cell runs at once.
+cell_memory_mib=7680
 if [ -n "${INTEGRATION_JOBS:-}" ]; then
   [[ "$INTEGRATION_JOBS" =~ ^[1-9][0-9]*$ ]] ||
     setup_error "INTEGRATION_JOBS=$INTEGRATION_JOBS: the most cells to run at once, a whole number from 1"
   jobs="$INTEGRATION_JOBS"
 else
+  jobs=""
   cpus="$(docker info --format '{{.NCPU}}' 2> /dev/null)" || cpus=""
   if [[ "$cpus" =~ ^[1-9][0-9]*$ ]]; then
     jobs=$((cpus / 4))
-    [ "$jobs" -ge 1 ] || jobs=1
-  else
+  fi
+  memory="$(docker info --format '{{.MemTotal}}' 2> /dev/null)" || memory=""
+  if [[ "$memory" =~ ^[1-9][0-9]*$ ]]; then
+    by_memory=$((memory / 1048576 / cell_memory_mib))
+    if [ -z "$jobs" ] || [ "$by_memory" -lt "$jobs" ]; then
+      jobs="$by_memory"
+    fi
+  fi
+  if [ -z "$jobs" ]; then
     jobs="${#runnable[@]}"
+  elif [ "$jobs" -lt 1 ]; then
+    jobs=1
   fi
 fi
 # running_cells - how many of the cells started so far have not ended.

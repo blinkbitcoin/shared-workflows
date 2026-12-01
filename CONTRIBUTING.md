@@ -356,11 +356,17 @@ its own resolver sink, package proxy, fake GitHub, LLM fake and stores sink:
 - the **setup cell** (sink, proxy and fake GitHub only) pins the fixture
   consumer once per run, before any scenario starts, and is removed;
 - each scenario then runs in a **cell** of its own, **in parallel**, at most
-  `INTEGRATION_JOBS` at a time (by default a quarter of Docker's CPUs, at least
-  one: on 18 CPUs the whole default set took 441 s at 4 at once and 542 s at 6,
-  where container creates slowed to 20-25 s and volume deletes timed out;
+  `INTEGRATION_JOBS` at a time (by default the smaller of a quarter of Docker's
+  CPUs and Docker's memory over 7.5 GiB a cell, at least one. On 18 CPUs the
+  whole default set took 441 s at 4 at once and 542 s at 6, where container
+  creates slowed to 20-25 s and volume deletes timed out; and 4 at once in
+  16 GB had the `check` cell's `pnpm install` killed by the out-of-memory
+  killer, since that cell runs five jobs that each install the consumer at the
+  same time, about 1.5 GiB each. So 16 GB and 18 CPUs run 2 at once.
   `INTEGRATION_JOBS` overrides it; a cell over the cap queues and says so, and its timeout counts from its
-  own start):
+  own start. A job the kernel killed, a `Killed` line or exit 137 in act's
+  log, fails its cell as `killed (out of memory?)` with the job named, in the
+  watcher and the summary alike):
   its own copy of the run's repositories (`git clone --mirror`, objects
   hardlinked) with the pinned consumer, the snapshot and the action mirrors,
   seeded from the scenario's `github.json` when it has one, and its

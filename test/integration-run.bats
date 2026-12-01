@@ -100,7 +100,8 @@ setup() {
   mkdir -p "$FAKE_STATE"
   # The fake Docker. `network ls` lists $FAKE_STATE/networks; `ps` lists
   # $FAKE_STATE/containers; a fake container's state is $FAKE_STATE/fake-state
-  # (default running); `info --format` answers FAKE_NCPU; the act container waits for $FAKE_STATE/release when
+  # (default running); `info --format` answers FAKE_NCPU for {{.NCPU}} and
+  # FAKE_MEMTOTAL (bytes) for {{.MemTotal}}; the act container waits for $FAKE_STATE/release when
   # FAKE_ACT_BLOCK is set, after touching $FAKE_STATE/act-started. Creating a
   # network that is not internal fails when FAKE_EGRESS_DOWN is set, and
   # `network connect` when FAKE_CONNECT_DOWN is. The fixture consumer's pin
@@ -111,8 +112,14 @@ setup() {
 case "$1" in
   info)
     [ -z "${FAKE_DOCKER_DOWN:-}" ] || exit 1
-    # FAKE_NCPU is the CPU count `info --format` gives; unset, it gives none.
-    [ "${2:-}" != --format ] || printf '%s\n' "${FAKE_NCPU:-}"
+    # FAKE_NCPU and FAKE_MEMTOTAL are the CPU count and the memory in bytes
+    # `info --format` gives; unset, it gives none.
+    if [ "${2:-}" = --format ]; then
+      case "${3:-}" in
+        *NCPU*) printf '%s\n' "${FAKE_NCPU:-}" ;;
+        *MemTotal*) printf '%s\n' "${FAKE_MEMTOTAL:-}" ;;
+      esac
+    fi
     ;;
   network)
     case "$2" in
@@ -188,6 +195,8 @@ case "$1" in
           printf '{"service":"sink","host":"%s.sink.invalid","method":"DNS","path":"A","status":0}\n' "${out##*/}" >> "$out/fakes/sink.jsonl"
         echo '{"level":"info","msg":"act ran"}'
         [ -z "${FAKE_ACT_JOBS:-}" ] || cat "$FAKE_ACT_JOBS"
+        # FAKE_ACT_LOG_UNREADABLE: the cell cannot read act's log back.
+        [ -z "${FAKE_ACT_LOG_UNREADABLE:-}" ] || chmod 000 "$out/act.jsonl"
         exit "${FAKE_ACT_STATUS:-0}"
         ;;
     esac
@@ -274,9 +283,50 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   contains "$output" "FAIL broken" || fail "no FAIL line: $output"
   contains "$output" "jobs.build: expected success, got failure" || fail "the job is not named: $output"
   contains "$output" "act exited 1" || fail "the failure does not say act failed: $output"
+  ! contains "$output" "killed (out of memory?)" || fail "an ordinary failure was named a kill: $output"
   docker_calls "network rm $(the_network)" | grep -q . || fail "the setup cell's network not removed: $(stub_calls docker)"
   docker_calls "network rm $(cell_network broken)" | grep -q . || fail "the cell's network not removed: $(stub_calls docker)"
   [ ! -e "$LOCK" ] || fail "the lock is still there"
+}
+
+@test "a job the kernel killed is named killed (out of memory?), with its job, in the result the watcher and the summary read" {
+  scenario oom $'on: workflow_dispatch\njobs:\n  ci:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo'
+  printf '{"jobs": {"ci": "success"}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/oom/expect.json"
+  # bash's job report for the killed pnpm, as the check cell's act log had it.
+  local killed='{"job":"caller/Checks/CI","jobID":"ci","msg":"pnpm-install.sh: line 19:   682 Killed                     pnpm install --frozen-lockfile\n","raw_output":true}'
+  FAKE_ACT_STATUS=1 FAKE_ACT_JOBS="$(act_jobs "$killed" '{"job":"caller/Checks/CI","jobID":"ci","jobResult":"failure"}')" run bash "$SCRIPT" oom
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "FAIL oom" || fail "no FAIL line: $output"
+  contains "$output" "killed (out of memory?) in ci; jobs.ci: expected success, got failure" || fail "the kill is not named: $output"
+  grep -qF "killed (out of memory?) in ci" "$(the_run)/oom/result" || fail "the result the watcher reads does not name it: $(cat "$(the_run)/oom/result")"
+}
+
+@test "act's exitcode '137' and pnpm-install.sh's (exit 137) are kills too, each job named once" {
+  scenario oom $'on: workflow_dispatch\njobs:\n  ci:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo'
+  printf '{"jobs": {"ci": "success"}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/oom/expect.json"
+  FAKE_ACT_STATUS=1 FAKE_ACT_JOBS="$(act_jobs \
+    '{"jobID":"docs","msg":"exitcode '"'137'"': failure"}' \
+    '{"jobID":"code","msg":"pnpm install --frozen-lockfile in /w was killed by signal 9 (exit 137); the lockfile is not the cause"}' \
+    '{"jobID":"code","msg":"exitcode '"'1'"': failure"}' \
+    '{"jobID":"ci","jobResult":"failure"}')" run bash "$SCRIPT" oom
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "killed (out of memory?) in code, docs; jobs.ci" || fail "the killed jobs are not named once each: $output"
+}
+
+@test "a kill with no job on its line is still named, with no job" {
+  scenario oom $'on: workflow_dispatch\njobs:\n  ci:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo'
+  printf '{"jobs": {"ci": "success"}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/oom/expect.json"
+  FAKE_ACT_STATUS=1 FAKE_ACT_JOBS="$(act_jobs '{"msg":"exit status 137"}' '{"jobID":"ci","jobResult":"failure"}')" run bash "$SCRIPT" oom
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "killed (out of memory?); jobs.ci" || fail "the kill is not named: $output"
+}
+
+@test "an act log the cell cannot read back is a setup error, exit 2" {
+  scenario oom $'on: workflow_dispatch\njobs:\n  ci:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo'
+  printf '{"jobs": {"ci": "success"}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/oom/expect.json"
+  FAKE_ACT_STATUS=1 FAKE_ACT_LOG_UNREADABLE=1 run bash "$SCRIPT" oom
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "could not read $(the_run)/oom/act.jsonl" || fail "the log is not named: $output"
 }
 
 @test "assert-run.mjs decides, not act: a job expected to fail passes the scenario though act exits 1" {
@@ -868,6 +918,31 @@ BODY
     [ "$status" -eq 2 ] || fail "INTEGRATION_JOBS=$bad: status $status: $output"
     contains "$output" "INTEGRATION_JOBS=$bad: the most cells to run at once" || fail "INTEGRATION_JOBS=$bad not named: $output"
   done
+}
+
+@test "the cap is the smaller of a quarter of Docker's CPUs and its memory over 7.5 GiB a cell, at least one; INTEGRATION_JOBS overrides both" {
+  scenario hello
+  local pair cpus memory want
+  # CPUs, memory in bytes as `docker info` gives it, and the cap.
+  for pair in \
+    "18 16816517120 2" \
+    "18 68719476736 4" \
+    "32 34359738368 4" \
+    "8 8589934592 1" \
+    "2 68719476736 1" \
+    "18 4294967296 1" \
+    "- 16816517120 2" \
+    "- 4294967296 1" \
+    "18 lots 4"; do
+    read -r cpus memory want <<< "$pair"
+    [ "$cpus" != - ] || cpus=""
+    FAKE_NCPU="$cpus" FAKE_MEMTOTAL="$memory" run bash "$SCRIPT" hello
+    [ "$status" -eq 0 ] || fail "$pair: status $status: $output"
+    contains "$output" "1 scenario cells, at most $want at a time" || fail "$cpus CPUs, $memory bytes: not $want: $output"
+  done
+  INTEGRATION_JOBS=5 FAKE_NCPU=4 FAKE_MEMTOTAL=4294967296 run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "1 scenario cells, at most 5 at a time" || fail "INTEGRATION_JOBS did not override: $output"
 }
 
 @test "a cell that would share an act job container with an earlier cell starts only once that one has ended; the others at once" {
