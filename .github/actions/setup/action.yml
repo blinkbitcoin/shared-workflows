@@ -13,6 +13,9 @@ inputs:
   skip-tools:
     description: Space-separated tools from the consumer's .mise.toml that this job does not use, such as `java ruby`; mise leaves them out, and its cache key says so
     default: ''
+  security-tools:
+    description: Install the security scanners from the consumer's .mise.toml (osv-scanner, mobsfscan, semgrep), for a job that runs one; off, mise leaves them out, and its cache key says so
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -28,14 +31,17 @@ runs:
     # Most jobs run only node and pnpm, so Java and Ruby were a download on
     # every cache miss (a Ruby compile on macOS) and dead weight in every
     # restore; and where ruby-enabled is on, setup-ruby's Ruby is the one on
-    # PATH. MISE_DISABLE_TOOLS goes into the job's environment, so mise-action
-    # and every later `mise x` leave the same tools out.
+    # PATH. The security scanners are opt-in the same way: only check-security's
+    # jobs run them, and semgrep's pip install alone cost every other job about
+    # 40 seconds. MISE_DISABLE_TOOLS goes into the job's environment, so
+    # mise-action and every later `mise x` leave the same tools out.
     - name: Choose the mise tools to skip
       id: skip
       shell: bash
       env:
         SKIP_TOOLS: ${{ inputs.skip-tools }}
         RUBY_ENABLED: ${{ inputs.ruby-enabled }}
+        SECURITY_TOOLS: ${{ inputs.security-tools }}
       run: bash "${{ github.action_path }}/../../../scripts/ci/mise-skip-tools.sh"
     - name: Install mise-managed tools
       uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0

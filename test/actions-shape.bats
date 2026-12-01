@@ -85,9 +85,23 @@ setup() {
     || fail "the skip step does not read the skip-tools input"
   [ "$(yq -r '.runs.steps[] | select(.id == "skip") | .env.RUBY_ENABLED' "$a")" = '${{ inputs.ruby-enabled }}' ] \
     || fail "the skip step does not read the ruby-enabled input"
+  [ "$(yq -r '.runs.steps[] | select(.id == "skip") | .env.SECURITY_TOOLS' "$a")" = '${{ inputs.security-tools }}' ] \
+    || fail "the skip step does not read the security-tools input"
   key="$(yq -r ".runs.steps[$mise_at].with.cache_key" "$a")"
   [ "$key" = '{{default}}${{ steps.skip.outputs.cache-key-suffix }}' ] || fail "unexpected mise cache key: $key"
   [ "$(yq -r '.inputs."skip-tools".default' "$a")" = "" ] || fail "skip-tools must default to nothing skipped"
+}
+
+# The security scanners are opt-in: semgrep's pip install alone cost every job
+# that never scans about 40 seconds. Off by default, so a new job that forgets
+# the input pays nothing, and only a scanning job asks (workflow-shape.bats
+# holds which jobs those are).
+@test "setup leaves the security scanners out unless security-tools asks for them" {
+  a="$REPO_ROOT/.github/actions/setup/action.yml"
+  [ "$(yq -r '.inputs."security-tools".default' "$a")" = "false" ] \
+    || fail "security-tools must default to 'false', the scanners left out"
+  contains "$(yq -r '.inputs."security-tools".description' "$a")" "cache key" \
+    || fail "the security-tools description does not say the cache key follows it"
 }
 
 # Dependabot's `directory: /` reads .github/workflows/ and a root action.yml

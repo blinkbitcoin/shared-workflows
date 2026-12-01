@@ -1583,7 +1583,12 @@ failure in the contract check.
 `.workflows/` checkout and need only node, but the `Bundle` and `Mobile`
 scanners call your `expo` (or, on a bare React Native app, your `react-native`)
 out of `node_modules`, and one job shape for all of
-them keeps the node every job resolves the settings with the same.
+them keeps the node every job resolves the settings with the same. **Every job
+here, and only these, installs the scanners** from your `.mise.toml`
+(`osv-scanner`, `semgrep`, `"pypi:mobsfscan"`): every other workflow's jobs leave
+them out, which saves about 40 seconds of setup in each check job and over 90 in
+`pr-title.yml` and `pr-store-notes.yml`. Key them in `[tools]` by exactly those
+names; under another name (`"pipx:semgrep"`) every job installs them again.
 
 **What decides whether a scanner runs.** Two things, together. The input below is
 what this *stage* allows, and `security-settings.json` in your repository is what
@@ -2064,7 +2069,7 @@ flowchart TD
   shared -->|"this repo at job.workflow_sha, under .workflows/"| require
   require -->|"APP_VERSION, APP_BUILD_NUMBER, IOS_BUNDLE_ID, IOS_SCHEME, ANDROID_PACKAGE all set"| envpub
   envpub -->|"WORKFLOWS_OUT and the four output directories, into GITHUB_ENV"| setup
-  setup -->|"mise tools, Ruby from setup-ruby with bundler-cache when ruby is true (mise skips its own), WORKFLOWS_DIR"| download
+  setup -->|"mise tools but the security scanners, Ruby from setup-ruby with bundler-cache when ruby is true (mise skips its own), WORKFLOWS_DIR"| download
   download -->|"pattern from artifacts, merge-multiple, one flat directory"| assets
   download --> releaseassets
   releaseassets -->|"the named assets of release-tag"| assets
@@ -3651,7 +3656,9 @@ Both stacks need pnpm and mise: the workflows install the toolchain from your
 `.mise.toml` and read `pnpm-lock.yaml` before any install. Each job installs
 only the tools it uses: Java only where Android is built or tested, Maestro runs
 or `apksigner` reads a release APK, and Ruby from ruby/setup-ruby where a lane
-or CocoaPods needs it, never mise's copy. Keep both pinned in `.mise.toml`
+or CocoaPods needs it, never mise's copy; and the security scanners
+(`osv-scanner`, `semgrep` and `"pypi:mobsfscan"`, keyed exactly so in `[tools]`)
+only in the `check-security.yml` jobs that run them. Keep both pinned in `.mise.toml`
 anyway: the Ruby version is read from it. The lanes run from a
 root `fastlane/` by default; a Fastfile elsewhere is the `fastlane-directory`
 input, which `build-ios.yml`, `build-android.yml`, `publish-store.yml`,

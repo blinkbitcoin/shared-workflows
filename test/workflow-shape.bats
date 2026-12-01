@@ -2115,3 +2115,29 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
     [[ "$seen " == *" $id "* ]] || fail "$id is listed here but has no Setup step"
   done
 }
+
+# The security scanners (osv-scanner, mobsfscan, semgrep) are installed only
+# where they run: semgrep's pip install alone cost every other job about 40
+# seconds, and pr-title's and pr-store-notes' over 90. Every check-security job
+# asks for all three, so no scan is ever short of a scanner; any other job that
+# asks is installing them for nothing.
+@test "only check-security's jobs install the security scanners, and every one of them does" {
+  require_cmd yq
+  scanning=0
+  for f in "${WORKFLOWS[@]}"; do
+    base="$(basename "$f")"
+    calls="$(yq -r '.jobs | to_entries[] | .key as $job | .value.steps[]? | select((.uses // "") | test("workflows/.github/actions/setup$")) | [$job, (.with."security-tools" // "")] | join("|")' "$f")"
+    [ -n "$calls" ] || continue
+    while IFS='|' read -r job security; do
+      [ -n "$job" ] || continue
+      if [ "$base" = "check-security.yml" ]; then
+        [ "$security" = "true" ] || fail "check-security.yml:$job does not ask for the security scanners (security-tools: '$security')"
+        scanning=$((scanning + 1))
+      else
+        [ -z "$security" ] || [ "$security" = "false" ] \
+          || fail "$base:$job installs the security scanners, which only check-security's jobs run (security-tools: '$security')"
+      fi
+    done <<<"$calls"
+  done
+  [ "$scanning" -gt 0 ] || fail "found no Setup step in check-security.yml"
+}
