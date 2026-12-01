@@ -4115,6 +4115,19 @@ is where its accessible label belongs, so a `<title>` in the file itself is not
 what a screen reader is given. The rule still holds for an `<svg>` written in a
 component. The base pins no `$schema`; the app's file does.
 
+Biome's Playwright rules apply only to Playwright tests. Biome turns its
+`playwright` domain on by itself once `package.json` depends on
+`@playwright/test` ([Linter domains](https://biomejs.dev/linter/domains/)), and
+then holds every file to it, so a `node:test` file with an `async` `describe`
+fails `usePlaywrightValidDescribeCallback`. The base sets
+`"playwright": "none"` in `linter.domains` and turns the domain back on
+(`"recommended"`) in a third override for `e2e/web/**`, the directory the
+Playwright preset's `testDir` defaults to; an override's `linter.domains`
+applies over the top level's to the files it includes
+([`overrides`](https://biomejs.dev/reference/configuration/#overrides)). An app
+that keeps its Playwright tests elsewhere adds its own override for that
+directory with the same `linter.domains`.
+
 Biome 2.6 made 59 nursery rules stable (its CHANGELOG, "Promoted 59 nursery
 rules to stable groups"), nine of them React or React Native rules. The base
 holds them to the split oxlint's section describes, React semantics in oxlint

@@ -35,7 +35,7 @@
   },
   "linter": {
     "enabled": true,
-    "domains": { "react": "recommended", "test": "recommended" },
+    "domains": { "react": "recommended", "test": "recommended", "playwright": "none" },
     "rules": {
       "preset": "recommended",
       "suspicious": { "noConsole": "error", "noReactStringRefs": "off" },
@@ -61,6 +61,10 @@
     {
       "includes": ["**/*.svg"],
       "linter": { "rules": { "a11y": { "noSvgWithoutTitle": "off" } } }
+    },
+    {
+      "includes": ["e2e/web/**"],
+      "linter": { "domains": { "playwright": "recommended" } }
     }
   ]
 }

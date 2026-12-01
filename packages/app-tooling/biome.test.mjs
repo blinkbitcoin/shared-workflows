@@ -37,6 +37,19 @@ const TOOLING = ['scripts/**', 'plugins/**', 'mocks/**', '*.config.*', 'codegen.
 // template's file, so the comparison expects it after the tooling override.
 const SVG = { includes: ['**/*.svg'], linter: { rules: { a11y: { noSvgWithoutTitle: 'off' } } } };
 
+// Biome turns its Playwright domain on by itself when package.json depends on
+// @playwright/test (https://biomejs.dev/linter/domains/), and then holds every
+// file to it: a node:test file with an async `describe` broke
+// usePlaywrightValidDescribeCallback. The base turns the domain off in
+// `linter.domains` and back on in an override for the directory the family's
+// Playwright preset tests (expo/playwright.mjs); an override's `linter.domains`
+// applies over the top level's to the files it includes
+// (https://biomejs.dev/reference/configuration/#overrides). Measured with Biome
+// 2.6.9 on the template: an async describe in e2e/web/ is still reported, the
+// same file under src/ is not.
+const PLAYWRIGHT_TESTS = 'e2e/web';
+const PLAYWRIGHT = { includes: [`${PLAYWRIGHT_TESTS}/**`], linter: { domains: { playwright: 'recommended' } } };
+
 // Biome 2.6 formats Markdown and YAML, on by default (2.6.2, biomejs/biome#11394
 // and #11451). The base says so itself, so a later default cannot switch it off
 // unnoticed: Markdown keeps the line breaks it is written with, and YAML takes
@@ -58,7 +71,8 @@ function expectedFromToday() {
   const tooling = expected.overrides.findIndex((override) => override.includes.join() === TOOLING.join());
   assert.notEqual(tooling, -1, "today's file has the tooling override");
   expected.overrides.unshift(...expected.overrides.splice(tooling, 1));
-  expected.overrides.splice(1, 0, SVG);
+  expected.overrides.splice(1, 0, SVG, PLAYWRIGHT);
+  expected.linter.domains.playwright = 'none';
   expected.markdown = MARKDOWN;
   expected.yaml = YAML;
   // Biome 2.6's React rules, which today's file (written for 2.5) predates.
@@ -151,9 +165,19 @@ test("the template's future biome.json, merged over this base, is today's", () =
 
 test("moving the tooling override first changes nothing: no other override's files are tooling files", () => {
   assert.deepStrictEqual(effective.overrides[1], SVG, 'the SVG override follows the tooling one');
-  const others = effective.overrides.slice(2).flatMap((override) => override.includes);
+  assert.deepStrictEqual(effective.overrides[2], PLAYWRIGHT, 'the Playwright override follows the SVG one');
+  const others = effective.overrides.slice(3).flatMap((override) => override.includes);
   assert.ok(others.length > 0);
   for (const glob of others) assert.ok(glob.startsWith('src/'), `${glob} could overlap the tooling paths`);
+});
+
+test("the base holds Biome's Playwright rules to the Playwright preset's test directory", async () => {
+  const { createPlaywrightConfig } = await import('./expo/playwright.mjs');
+  const { testDir } = createPlaywrightConfig({ env: { WEB_PREVIEW_PORT: '1', EXPO_PUBLIC_API_URL: 'http://localhost:2' } });
+  assert.equal(testDir, PLAYWRIGHT_TESTS, "the override names the preset's default test directory");
+  assert.equal(base.linter.domains.playwright, 'none', 'off everywhere else, even with @playwright/test installed');
+  const playwright = base.overrides.filter((override) => override.linter.domains?.playwright !== undefined);
+  assert.deepStrictEqual(playwright, [PLAYWRIGHT]);
 });
 
 test('the base switches noSvgWithoutTitle off for SVG files and nothing else', () => {
