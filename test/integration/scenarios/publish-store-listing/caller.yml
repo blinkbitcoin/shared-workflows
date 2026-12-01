@@ -1,0 +1,21 @@
+# publish-store-listing.yml pushing the consumer's store metadata in a dry run,
+# on Linux: both platforms' sync_metadata lanes run through publish-store.yml
+# with DRY_RUN=1, resolve their credentials (fake values, secrets.env), and stop
+# short of the store call, so no store host is reached.
+on: push
+permissions:
+  contents: read
+jobs:
+  listing:
+    uses: ./.github/workflows/publish-store-listing.yml
+    secrets: inherit
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main
+      ios-bundle-id: com.example.rnmt
+      ios-scheme: RNMobileTemplate
+      android-package: com.example.rnmt
+      direction: push
+      platforms: both
+      dry-run: true
+      store-metadata-sync-enabled: true

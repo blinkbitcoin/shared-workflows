@@ -1,0 +1,24 @@
+# publish-internal.yml against the fixture consumer: prepare reserves the build
+# tag, both platforms build unsigned, and the pre-release carries their
+# artifacts. store-uploads-enabled is off: publish-internal has no dry-run input
+# (the brief's dry-run: true does not exist here), so turning uploads on would
+# send the two upload jobs to the real stores. OTA is off (fixed last). No green
+# gate: nothing ran for this commit. Slow: the Android build is about 25 minutes.
+on: push
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    uses: ./.github/workflows/publish-internal.yml
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main
+      ios-bundle-id: com.example.rnmt
+      ios-scheme: RNMobileTemplate
+      android-package: com.example.rnmt
+      green-workflow: ''
+      store-uploads-enabled: false
+      ota-enabled: false
+      environment-variables: >-
+        {"APP_VARIANT":"production","EXPO_PUBLIC_API_URL":"https://api.example.com/graphql","EXPO_PUBLIC_APP_NAME":"RN Mobile Template","EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE":"false"}

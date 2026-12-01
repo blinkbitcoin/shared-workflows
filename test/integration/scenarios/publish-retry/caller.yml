@@ -1,0 +1,14 @@
+# publish-retry.yml: the failed run of cd-beta.yml for one commit, seeded in
+# github.json, is re-run with only its failed jobs. The workflow checks out no
+# consumer; the repository input names where the run lives.
+on: push
+permissions:
+  contents: read
+  actions: write
+jobs:
+  retry:
+    uses: ./.github/workflows/publish-retry.yml
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      workflow: cd-beta.yml
+      head-sha: 1111111111111111111111111111111111111111

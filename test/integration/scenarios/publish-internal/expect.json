@@ -1,0 +1,25 @@
+{
+  "jobs": {
+    "publish/prepare/prepare": "success",
+    "publish/build-ios/build": "success",
+    "publish/build-android/build": "success",
+    "publish/github-prerelease/release": "success"
+  },
+  "github": {
+    "refs": {
+      "tags/v0.10.3-build.1272": "<any>"
+    },
+    "releases": [
+      {
+        "tag": "v0.10.3-build.1272",
+        "prerelease": true,
+        "assets": [
+          "build-info.json",
+          "SHA256SUMS"
+        ]
+      }
+    ]
+  },
+  "set": "slow",
+  "timeoutSeconds": 3000
+}

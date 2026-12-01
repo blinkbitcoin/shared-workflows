@@ -1,0 +1,27 @@
+# publish-production.yml against the fixture consumer, on Linux: action
+# release for the v0.10.3 tag (seeded in github.json with its beta assets),
+# store uploads off so neither release job runs (the macOS one could not, and no
+# store is called), the security scan off (check-security has its own scenario),
+# the GitHub release made latest with the build-info artifact attached, and the
+# production stage note appended. Web and OTA off (OTA is fixed last).
+on: push
+permissions:
+  contents: write
+  actions: write
+  security-events: write
+jobs:
+  publish:
+    uses: ./.github/workflows/publish-production.yml
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main
+      tag: v0.10.3
+      ios-bundle-id: com.example.rnmt
+      ios-scheme: RNMobileTemplate
+      android-package: com.example.rnmt
+      store-uploads-enabled: false
+      security-enabled: false
+      web: false
+      ota-enabled: false
+      environment-variables: >-
+        {"APP_VARIANT":"production","EXPO_PUBLIC_API_URL":"https://api.example.com/graphql","EXPO_PUBLIC_APP_NAME":"RN Mobile Template","EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE":"false"}
