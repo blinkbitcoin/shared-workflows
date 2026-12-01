@@ -62,11 +62,6 @@ RUN set -eu; \
     printf 'install: --conservative\n' > /etc/integration/gemrc
 ENV GEMRC=/etc/integration/gemrc
 
-# Node reads neither the system store nor the bundle by default, and Python's
-# requests reads certifi's bundle, never the system store: Semgrep fetches its
-# registry packs (--config p/...) with it, and without REQUESTS_CA_BUNDLE every
-# fetch failed its TLS handshake with the proxy, retried for about 97 seconds
-# and exited 2.
+# Node reads neither the system store nor the bundle by default.
 ENV NODE_EXTRA_CA_CERTS=/etc/integration/ca.pem \
-    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
-    REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
