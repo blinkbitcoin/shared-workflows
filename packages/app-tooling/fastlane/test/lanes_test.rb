@@ -2417,7 +2417,18 @@ class LaneBehaviourTest < Minitest::Test
         platform, lane_name = lane.split(':')
         assert_includes output, "fastlane #{platform} #{lane_name}", "fastlane does not list #{lane}:\n#{output}"
       end
+      # opt_out_usage's own message: loading the Fastfile opted out of usage
+      # analytics, with no FASTLANE_OPT_OUT_USAGE in the environment.
+      assert_includes output, 'Disabled upload of used actions', "loading the Fastfile did not opt out:\n#{output}"
     end
+  end
+
+  # The opt-out comes before anything fastlane records as a launch: an
+  # `import` is one, so the opt-out is the first statement of the Fastfile.
+  def test_the_package_fastfile_opts_out_of_usage_analytics_before_anything_else
+    fastfile = File.expand_path('../Fastfile', __dir__)
+    statements = File.readlines(fastfile).map(&:strip).reject { |line| line.empty? || line.start_with?('#') }
+    assert_equal 'opt_out_usage', statements.first, "the Fastfile's first statement is #{statements.first.inspect}"
   end
 
   # ---------- arguments vs. the real fastlane action definitions ----------
