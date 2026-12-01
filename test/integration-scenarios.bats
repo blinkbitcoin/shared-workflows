@@ -56,9 +56,33 @@ HARNESS_ONLY=(hello)
   done
 }
 
-@test "every reusable workflow except the listed ones is named by a scenario" {
+# The workflows a scenario exercises: the ones its caller names, and, through
+# local `uses: ./.github/workflows/<x>.yml` lines, every workflow those call,
+# transitively. Prints one file name per line.
+covered_workflows() {
+  local queue seen="" name called
+  queue="$(yq -r '.jobs[].uses // ""' "$SCENARIOS"/*/caller.yml |
+    sed -nE 's#^\./\.github/workflows/([^/]+\.yml)$#\1#p')"
+  while [[ -n "$queue" ]]; do
+    name="${queue%%$'\n'*}"
+    if [[ "$queue" == *$'\n'* ]]; then queue="${queue#*$'\n'}"; else queue=""; fi
+    if [[ $'\n'"$seen"$'\n' == *$'\n'"$name"$'\n'* ]]; then continue; fi
+    seen+="$name"$'\n'
+    [[ -f "$WORKFLOWS/$name" ]] || continue
+    called="$(yq -r '.jobs[].uses // ""' "$WORKFLOWS/$name" |
+      sed -nE 's#^\./\.github/workflows/([^/]+\.yml)$#\1#p')"
+    if [[ -n "$called" ]]; then queue+=$'\n'"$called"; fi
+  done
+  printf '%s' "$seen"
+}
+
+# An excepted workflow is one no scenario exercises for real. Calling it
+# transitively does not count: build-ios.yml runs under act as skipped (macOS
+# only), so it stays excepted even when a covered workflow calls it.
+@test "every reusable workflow except the listed ones is named by a scenario or called by one that is" {
   require_cmd yq
-  local workflow name skip missing=()
+  local workflow name entry skip covered missing=()
+  covered="$(covered_workflows)"
   for workflow in "$WORKFLOWS"/*.yml; do
     name="$(basename "$workflow")"
     if [[ "$name" == self-* ]]; then continue; fi
@@ -68,10 +92,16 @@ HARNESS_ONLY=(hello)
     done
     $skip && continue
     yq -e '.on.workflow_call' "$workflow" > /dev/null 2>&1 || continue
-    grep -qE "uses: \./\.github/workflows/$name\$" "$SCENARIOS"/*/caller.yml ||
-      missing+=("$name")
+    [[ $'\n'"$covered" == *$'\n'"$name"$'\n'* ]] || missing+=("$name")
   done
-  [[ ${#missing[@]} -eq 0 ]] || fail "no integration scenario names: ${missing[*]}"
+  [[ ${#missing[@]} -eq 0 ]] || fail "no integration scenario names or reaches: ${missing[*]}"
+}
+
+@test "build-android.yml is covered through publish-internal, not a scenario of its own" {
+  require_cmd yq
+  [[ ! -d "$SCENARIOS/build-android" ]] || fail "build-android scenario builds Android a second time"
+  [[ $'\n'"$(covered_workflows)" == *$'\nbuild-android.yml\n'* ]] ||
+    fail "build-android.yml is not reached by any scenario"
 }
 
 @test "the uncovered list names only workflows that exist" {

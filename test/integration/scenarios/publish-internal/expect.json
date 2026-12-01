@@ -7,6 +7,11 @@
     "Upload Android/Publish store/Store": "success",
     "release": "skipped"
   },
+  "artifacts": [
+    "build-info",
+    "android-apk",
+    "android-aab"
+  ],
   "github": {
     "refs": {
       "tags/v0.10.3-build.1272": "<any>"

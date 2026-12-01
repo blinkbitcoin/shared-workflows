@@ -355,7 +355,9 @@ each cell starts and ends. When every cell has ended, the run prints a table of
 scenario, result and seconds, and the whole run's seconds. **The default set
 must finish within 600 seconds**: a run over it fails, naming the three slowest
 scenarios. The slow set has no such limit; a scenario's `expect.json` may give
-its own, `"timeoutSeconds": N`, which fails it when it takes longer.
+its own, `"timeoutSeconds": N`, which fails it when it takes longer. The
+slow set builds Android once: `publish-internal` calls `build-android.yml`
+itself and asserts its artifacts, so there is no scenario of its own for it.
 
 What act runs is this working tree as it is on disk, uncommitted and
 untracked files included, ignored ones left out:
