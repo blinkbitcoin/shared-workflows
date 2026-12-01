@@ -11,10 +11,21 @@
 // the scenario reaches on purpose). A file that is missing counts as empty.
 //
 // expect.json, every field but jobs optional:
-//   jobs       { "<job>": "success|failure|skipped" }. A job is named by the
-//              id act reports (`prepare`), or, for a job of a called workflow,
-//              by the path of its act `job` field after the caller's file name
-//              (`caller/called` for `<file>.yml/caller/called`).
+//   jobs       { "<job>": "success|failure|skipped|cancelled" }. A job is named
+//              by its act jobID: the job's own id in the workflow that defines
+//              it (`prepare`, also for a job of a called workflow). When one
+//              jobID ran under two act `job` paths (the same called workflow
+//              used twice), the bare id fails naming both paths, and the job
+//              is named by its path instead: act's `job` field, each segment
+//              trimmed, joined by "/" (`Push iOS listing/Publish store/Store`).
+//              A job's result is its `jobResult`; a job act skipped (a
+//              "Skipping job" or "Skipping unsupported platform" line) is
+//              `skipped`; a job act wrote no result for is `none`. `skipped`
+//              is also met by `none`: act writes the skip of an `if:` that is
+//              false at debug level only, so in an info log such a job, like
+//              one whose needs failed (skipped on GitHub too), has no line. A
+//              key that names no job fails listing the run's job ids (ten at
+//              most).
 //   artifacts  names that must be present under artifacts/.
 //   github     matched against github-state.json, the fake GitHub's flat view of
 //              one repository: refs {"tags/v1.2.3": sha, "heads/gh-pages":
@@ -48,6 +59,7 @@ const HARNESS_FIELDS = ['set', 'timeoutSeconds', 'needs', 'repository'];
 const OUTCOME_COUNTS = ['denied', 'missed', 'undeclared', 'error', 'upstream-error'];
 const DEFAULT_REQUESTS = { stores: 0, undeclared: 0, denied: 0, missed: 0, error: 0, 'upstream-error': 0, sink: 0 };
 const NAMED_REQUESTS = 5;
+const NAMED_JOB_IDS = 10;
 const RECORD_HINT = 'run make test-integration ARGS=--record';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -89,20 +101,60 @@ function matches(expected, actual) {
   return actual === expected;
 }
 
+/** act's line for a job it did not run: an `if:` that is false, or a runner label with no image. */
+const SKIP_MESSAGE = /Skipping (job '|unsupported platform)/;
+
+/** act's `job` field with each segment trimmed: act pads job names with spaces. */
+const trimPath = (job) => job.split('/').map((segment) => segment.trim()).join('/');
+
 /**
- * Each job's result by its path after the caller's file name, and the paths
- * each job id act reports belongs to.
+ * Each job's result by its trimmed act path, and the paths each act jobID ran
+ * under, in the order act first wrote them.
  */
 function jobResults(runDir) {
   const results = {};
-  const byId = {};
+  const pathsById = new Map();
   for (const entry of readLines(path.join(runDir, 'act.jsonl'))) {
-    if (typeof entry.jobResult !== 'string') continue;
-    const jobPath = String(entry.job).split('/').slice(1).join('/');
-    results[jobPath] = entry.jobResult;
-    byId[entry.jobID] = [...(byId[entry.jobID] ?? []), jobPath];
+    if (typeof entry.jobID !== 'string' || entry.jobID === '' || typeof entry.job !== 'string') continue;
+    const jobPath = trimPath(entry.job);
+    const paths = pathsById.get(entry.jobID) ?? [];
+    if (!paths.includes(jobPath)) pathsById.set(entry.jobID, [...paths, jobPath]);
+    if (typeof entry.jobResult === 'string') results[jobPath] = entry.jobResult;
+    else if (SKIP_MESSAGE.test(String(entry.msg)) && !(jobPath in results)) results[jobPath] = 'skipped';
   }
-  return { results, byId };
+  return { results, pathsById };
+}
+
+/** The verdict's view of the jobs: by jobID, or by path for an id that ran under two. */
+function jobsSeen({ results, pathsById }) {
+  const jobs = {};
+  for (const [id, paths] of pathsById) {
+    if (paths.length === 1) jobs[id] = results[paths[0]] ?? 'none';
+    else for (const jobPath of paths) jobs[jobPath] = results[jobPath] ?? 'none';
+  }
+  return jobs;
+}
+
+/** The job ids of the run, ten at most and how many more, for a key that matched none. */
+function describeIds(pathsById) {
+  const ids = [...pathsById.keys()];
+  if (ids.length === 0) return 'the run has no jobs';
+  const named = ids.slice(0, NAMED_JOB_IDS);
+  if (ids.length > NAMED_JOB_IDS) named.push(`and ${ids.length - NAMED_JOB_IDS} more`);
+  return `the run's job ids: ${named.join(', ')}`;
+}
+
+/** The failure of one job expectation, or undefined when it held. */
+function checkJob(name, expected, { results, pathsById }) {
+  const paths = pathsById.get(name) ?? [];
+  if (paths.length > 1) {
+    return `jobs.${name}: act ran job id ${name} as ${paths.join(' and ')}; name the job by one of those paths`;
+  }
+  const known = paths.length === 1 || [...pathsById.values()].some((each) => each.includes(name));
+  const got = results[paths[0] ?? name];
+  if (got === expected || (got === undefined && expected === 'skipped')) return undefined;
+  const ids = known ? '' : ` (${describeIds(pathsById)})`;
+  return `jobs.${name}: expected ${expected}, got ${got ?? 'none'}${ids}`;
 }
 
 /** The lines of `requests.jsonl`, as a function from a key to the entries it counts. */
@@ -135,16 +187,12 @@ const meets = (expected, count) => (typeof expected === 'number' ? count === exp
  */
 export function assertRun(runDir, expect, allowedHosts) {
   const failures = [];
-  const { results: jobs, byId } = jobResults(runDir);
+  const ran = jobResults(runDir);
   for (const [name, expected] of Object.entries(expect.jobs)) {
-    const paths = byId[name] ?? [];
-    if (!(name in jobs) && paths.length > 1) {
-      failures.push(`jobs.${name}: act reports this job id for ${paths.join(', ')}; name the job by its path`);
-      continue;
-    }
-    const got = name in jobs ? jobs[name] : jobs[paths[0]];
-    if (got !== expected) failures.push(`jobs.${name}: expected ${expected}, got ${got ?? 'none'}`);
+    const failure = checkJob(name, expected, ran);
+    if (failure) failures.push(failure);
   }
+  const jobs = jobsSeen(ran);
 
   const artifactsDir = path.join(runDir, 'artifacts');
   const artifacts = existsSync(artifactsDir) ? readdirSync(artifactsDir) : [];

@@ -67,21 +67,67 @@ describe('assertRun', () => {
     const result = assertRun(runDir, { jobs: { prepare: 'failure', build: 'success' } }, []);
     assert.deepEqual(result.failures, [
       'jobs.prepare: expected failure, got success',
-      'jobs.build: expected success, got none',
+      "jobs.build: expected success, got none (the run's job ids: prepare)",
     ]);
   });
 
-  test('a job of a called workflow is named caller/called, by what act reports', () => {
+  test('a job of a called workflow is named by its act jobID, its padded path trimmed', () => {
     const { runDir } = fixture({
-      run: { 'act.jsonl': lines([{ job: 'caller-1.yml/build/compile', jobID: 'compile', jobResult: 'success' }, { msg: 'no result' }]) },
+      run: {
+        'act.jsonl': lines([
+          { job: 'Prepare/Build prepare/Prepare  ', jobID: 'prepare', msg: 'step' },
+          { job: 'Prepare/Build prepare/Prepare  ', jobID: 'prepare', jobResult: 'success' },
+          { msg: 'no job' },
+          { job: 'x', jobID: '', jobResult: 'success' },
+          { job: null, jobID: 'y', jobResult: 'success' },
+        ]),
+      },
     });
-    assert.equal(assertRun(runDir, { jobs: { 'build/compile': 'success', compile: 'success' } }, []).ok, true);
+    const result = assertRun(runDir, { jobs: { prepare: 'success', 'Prepare/Build prepare/Prepare': 'success' } }, []);
+    assert.deepEqual(result.failures, []);
+    assert.deepEqual(result.jobs, { prepare: 'success' });
+  });
+
+  test('a job act skipped is skipped; one it started without a result is none', () => {
+    const { runDir } = fixture({
+      run: {
+        'act.jsonl': lines([
+          { job: 'c/W/Deploy', jobID: 'deploy', level: 'debug', msg: "Skipping job 'Deploy' due to 'false'" },
+          { job: 'c/W/iOS', jobID: 'ios', msg: '🚧  Skipping unsupported platform -- Try running with `-P macos-15=...`' },
+          { job: 'c/W/Done', jobID: 'done', jobResult: 'skipped', msg: "Skipping job 'Done' due to 'false'" },
+          { job: 'c/W/Done', jobID: 'done', msg: "Skipping job 'Done' due to 'false'" },
+          { job: 'c/W/Slow', jobID: 'slow', msg: 'still running' },
+        ]),
+      },
+    });
+    const result = assertRun(runDir, { jobs: { deploy: 'skipped', ios: 'skipped', done: 'skipped', slow: 'success' } }, []);
+    assert.deepEqual(result.failures, ['jobs.slow: expected success, got none']);
+    assert.deepEqual(result.jobs, { deploy: 'skipped', ios: 'skipped', done: 'skipped', slow: 'none' });
+  });
+
+  test('skipped is met by a job act wrote no line for: an if that is false logs at debug only', () => {
+    const { runDir } = fixture({ run: run() });
+    assert.equal(assertRun(runDir, { jobs: { generated: 'skipped' } }, []).ok, true);
+  });
+
+  test('a key that names no job lists the run job ids, ten at most', () => {
+    const many = Array.from({ length: 12 }, (_, index) => job('c', `j${index}`, 'success'));
+    const { runDir } = fixture({ run: { 'act.jsonl': lines(many) } });
+    assert.deepEqual(assertRun(runDir, { jobs: { 'caller/j0': 'success' } }, []).failures, [
+      "jobs.caller/j0: expected success, got none (the run's job ids: j0, j1, j2, j3, j4, j5, j6, j7, j8, j9, and 2 more)",
+    ]);
+    const two = fixture({ run: { 'act.jsonl': lines([job('c', 'a', 'success'), job('c', 'b', 'failure')]) } });
+    assert.deepEqual(assertRun(two.runDir, { jobs: { c: 'failure' } }, []).failures, [
+      "jobs.c: expected failure, got none (the run's job ids: a, b)",
+    ]);
   });
 
   test('act.jsonl lines that are blank or not JSON are skipped, and a missing file means no jobs', () => {
     const text = `\nnot json\n${JSON.stringify(job('c', 'a', 'success'))}\n`;
     assert.equal(assertRun(fixture({ run: { 'act.jsonl': text } }).runDir, { jobs: { a: 'success' } }, []).ok, true);
-    assert.deepEqual(assertRun(fixture().runDir, { jobs: { a: 'success' } }, []).failures, ['jobs.a: expected success, got none']);
+    assert.deepEqual(assertRun(fixture().runDir, { jobs: { a: 'success' } }, []).failures, [
+      'jobs.a: expected success, got none (the run has no jobs)',
+    ]);
   });
 
   test('a missing artifact fails; a missing artifacts directory is empty', () => {
@@ -177,19 +223,27 @@ describe('naming requests and jobs', () => {
     ]);
   });
 
-  test('a job id act reports twice is ambiguous unless the expectation names its path', () => {
+  test('a job id act ran under two paths is ambiguous unless the expectation names its trimmed path', () => {
     const { runDir } = fixture({
       run: {
         'act.jsonl': lines([
-          { job: 'f.yml/a/build', jobID: 'build', jobResult: 'success' },
-          { job: 'f.yml/b/build', jobID: 'build', jobResult: 'failure' },
+          { job: 'Push iOS listing/Publish store/Store ', jobID: 'lane', jobResult: 'success' },
+          { job: 'Push Android listing/Publish store/Store', jobID: 'lane', msg: 'started' },
         ]),
       },
     });
-    assert.deepEqual(assertRun(runDir, { jobs: { build: 'success' } }, []).failures, [
-      'jobs.build: act reports this job id for a/build, b/build; name the job by its path',
+    const result = assertRun(runDir, { jobs: { lane: 'success' } }, []);
+    assert.deepEqual(result.failures, [
+      'jobs.lane: act ran job id lane as Push iOS listing/Publish store/Store and Push Android listing/Publish store/Store; name the job by one of those paths',
     ]);
-    assert.equal(assertRun(runDir, { jobs: { 'a/build': 'success', 'b/build': 'failure' } }, []).ok, true);
+    assert.deepEqual(result.jobs, {
+      'Push iOS listing/Publish store/Store': 'success',
+      'Push Android listing/Publish store/Store': 'none',
+    });
+    const named = { 'Push iOS listing/Publish store/Store': 'success', 'Push Android listing/Publish store/Store': 'failure' };
+    assert.deepEqual(assertRun(runDir, { jobs: named }, []).failures, [
+      'jobs.Push Android listing/Publish store/Store: expected failure, got none',
+    ]);
   });
 });
 
