@@ -39,6 +39,29 @@ RUN set -eu; \
     rm -rf "$asset" "$sums" "gh_${GH_VERSION}_linux_${arch}"; \
     gh --version
 
+# Ruby RUBY_VERSION in the toolcache, as ruby/setup-ruby lays it out
+# (Ruby/<version>/<arch> and its .complete marker), with Bundler
+# BUNDLER_VERSION installed (integration.ruby and integration.bundler), and
+# `gem install` made --conservative through GEMRC. act mounts one act-toolcache
+# volume at /opt/hostedtoolcache in every job (Docker fills it from this image),
+# and setup-ruby runs `gem install bundler -v X` in each, which removes and
+# rewrites the gem's directory: two lane jobs at once once broke each other's
+# `bundle` with a LoadError. With the Ruby here and the Bundler installed,
+# setup-ruby downloads nothing and the install is a no-op.
+ARG RUBY_VERSION
+ARG BUNDLER_VERSION
+RUN set -eu; \
+    case "$(uname -m)" in aarch64 | arm64) arch=arm64 ;; x86_64) arch=x64 ;; *) echo "no Ruby build for $(uname -m)" >&2; exit 1 ;; esac; \
+    . /etc/os-release; \
+    parent="/opt/hostedtoolcache/Ruby/${RUBY_VERSION}"; \
+    mkdir -p "$parent"; \
+    curl -fsSL "https://github.com/ruby/ruby-builder/releases/download/ruby-${RUBY_VERSION}/ruby-${RUBY_VERSION}-ubuntu-${VERSION_ID}-${arch}.tar.gz" \
+      | tar -xz -C "$parent"; \
+    "$parent/$arch/bin/gem" install bundler -v "$BUNDLER_VERSION" --no-document; \
+    touch "$parent/$arch.complete"; \
+    printf 'install: --conservative\n' > /etc/integration/gemrc
+ENV GEMRC=/etc/integration/gemrc
+
 # Node reads neither the system store nor the bundle by default.
 ENV NODE_EXTRA_CA_CERTS=/etc/integration/ca.pem \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt

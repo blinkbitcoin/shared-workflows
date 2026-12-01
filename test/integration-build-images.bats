@@ -187,3 +187,42 @@ BODY
   [[ "$output" == *"integration.gh"* ]] || fail "the pin is not named: $output"
   [ -z "$(builds)" ] || fail "built without the pin: $(builds)"
 }
+
+@test "the runner image gets the Ruby and Bundler pins, and another of either gives another runner tag and keeps the act tag" {
+  local copy="$BATS_TEST_TMPDIR/repo" first second third ruby bundler
+  ruby="$(yq -r '.integration.ruby' "$TABLE")"
+  bundler="$(yq -r '.integration.bundler' "$TABLE")"
+  [[ "$ruby" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "integration.ruby is not a version: $ruby"
+  [[ "$bundler" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "integration.bundler is not a version: $bundler"
+  run bash "$SCRIPT" "$CA"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  builds | grep -qF -- "--build-arg RUBY_VERSION=$ruby --build-arg BUNDLER_VERSION=$bundler" || fail "no runner build with RUBY_VERSION=$ruby and BUNDLER_VERSION=$bundler: $(builds)"
+  mkdir -p "$copy/scripts/integration" "$copy/scripts/lib" "$copy/packages/app-tooling" "$copy/test/integration"
+  cp "$SCRIPT" "$copy/scripts/integration/"
+  cp "$REPO_ROOT/scripts/lib/common.sh" "$copy/scripts/lib/"
+  cp -R "$REPO_ROOT/test/integration/images" "$copy/test/integration/"
+  cp "$TABLE" "$copy/packages/app-tooling/versions.json"
+  first="$(bash "$copy/scripts/integration/build-images.sh" "$CA" 2>/dev/null)"
+  yq -o=json -i '.integration.ruby = "0.0.1"' "$copy/packages/app-tooling/versions.json"
+  second="$(bash "$copy/scripts/integration/build-images.sh" "$CA" 2>/dev/null)"
+  yq -o=json -i '.integration.bundler = "0.0.1"' "$copy/packages/app-tooling/versions.json"
+  third="$(bash "$copy/scripts/integration/build-images.sh" "$CA" 2>/dev/null)"
+  [ "$(sed -n 1p <<< "$second")" != "$(sed -n 1p <<< "$first")" ] || fail "the runner tag did not follow the Ruby version"
+  [ "$(sed -n 1p <<< "$third")" != "$(sed -n 1p <<< "$second")" ] || fail "the runner tag did not follow the Bundler version"
+  [ "$(sed -n 2p <<< "$third")" = "$(sed -n 2p <<< "$first")" ] || fail "the act tag moved with the Ruby or Bundler version"
+}
+
+@test "a versions.json without the Ruby or the Bundler pin is refused, naming it" {
+  local copy="$BATS_TEST_TMPDIR/repo" pin
+  mkdir -p "$copy/scripts/integration" "$copy/scripts/lib" "$copy/packages/app-tooling" "$copy/test/integration"
+  cp "$SCRIPT" "$copy/scripts/integration/"
+  cp "$REPO_ROOT/scripts/lib/common.sh" "$copy/scripts/lib/"
+  cp -R "$REPO_ROOT/test/integration/images" "$copy/test/integration/"
+  for pin in ruby bundler; do
+    yq -o=json "del(.integration.$pin)" "$TABLE" > "$copy/packages/app-tooling/versions.json"
+    run bash "$copy/scripts/integration/build-images.sh" "$CA"
+    [ "$status" -ne 0 ] || fail "a missing $pin pin was accepted"
+    [[ "$output" == *"integration.$pin"* ]] || fail "the $pin pin is not named: $output"
+  done
+  [ -z "$(builds)" ] || fail "built without the pin: $(builds)"
+}

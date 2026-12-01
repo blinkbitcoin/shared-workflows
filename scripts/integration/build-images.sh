@@ -28,23 +28,32 @@ runner_base="$(yq -r '.integration.runnerImage' "$table")"
 act_base="$(yq -r '.integration.actImage' "$table")"
 act_version="$(yq -r '.mise[] | select(.tool == "act") | .version' "$table")"
 gh_version="$(yq -r '.integration.gh' "$table")"
-for pin in "$runner_base" "$act_base" "$act_version" "$gh_version"; do
-  [ -n "$pin" ] && [ "$pin" != null ] || die "$table lacks a pin the integration images need (integration.runnerImage, integration.actImage, integration.gh or the act version)"
+ruby_version="$(yq -r '.integration.ruby' "$table")"
+bundler_version="$(yq -r '.integration.bundler' "$table")"
+for pin in "$runner_base" "$act_base" "$act_version" "$gh_version" "$ruby_version" "$bundler_version"; do
+  [ -n "$pin" ] && [ "$pin" != null ] || die "$table lacks a pin the integration images need (integration.runnerImage, integration.actImage, integration.gh, integration.ruby, integration.bundler or the act version)"
 done
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 # hash_of DOCKERFILE BASE [EXTRA] - the checksum an image's tag carries.
+# hash_of DOCKERFILE PIN... - the checksum a tag carries: the Dockerfile, each pin on a line, the authority.
 hash_of() {
-  { cat "$1"; printf '%s\n' "$2" "${3:-}"; cat "$ca_pem"; } | cksum | cut -d' ' -f1
+  { cat "$1"; shift; printf '%s\n' "$@"; cat "$ca_pem"; } | cksum | cut -d' ' -f1
 }
 
 # build_image NAME TAG DOCKERFILE BASE [ACT_VERSION] - build TAG unless it exists.
 # build_image NAME TAG DOCKERFILE BASE VERSION_ARG VERSION - build TAG unless it
 # exists, with BASE and the build argument VERSION_ARG set to VERSION.
+# build_image NAME TAG DOCKERFILE BASE BUILD_ARG... - each BUILD_ARG a NAME=VALUE for --build-arg.
 build_image() {
-  local name="$1" tag="$2" dockerfile="$3" base="$4" version_arg="$5" version="$6" context
+  local name="$1" tag="$2" dockerfile="$3" base="$4" context argument
+  local arguments=()
+  shift 4
+  for argument in "$@"; do
+    arguments+=(--build-arg "$argument")
+  done
   if docker image inspect "$tag" > /dev/null 2>&1; then
     printf 'integration image %s exists\n' "$tag" >&2
     return 0
@@ -53,16 +62,17 @@ build_image() {
   mkdir -p "$context"
   cp "$dockerfile" "$context/Dockerfile"
   cp "$ca_pem" "$context/ca.pem"
-  docker build --build-arg "BASE=$base" --build-arg "$version_arg=$version" -t "$tag" "$context" >&2 \
+  docker build --build-arg "BASE=$base" "${arguments[@]}" -t "$tag" "$context" >&2 \
     || die "building the integration $name image $tag failed"
 }
 
-runner_tag="integration-runner:$(hash_of "$images/runner.Dockerfile" "$runner_base" "$gh_version")"
+runner_tag="integration-runner:$(hash_of "$images/runner.Dockerfile" "$runner_base" "$gh_version" "$ruby_version" "$bundler_version")"
 act_tag="integration-act:$(hash_of "$images/act.Dockerfile" "$act_base" "$act_version")"
 
 group "Build integration images" >&2
-build_image runner "$runner_tag" "$images/runner.Dockerfile" "$runner_base" GH_VERSION "$gh_version"
-build_image act "$act_tag" "$images/act.Dockerfile" "$act_base" ACT_VERSION "$act_version"
+build_image runner "$runner_tag" "$images/runner.Dockerfile" "$runner_base" \
+  "GH_VERSION=$gh_version" "RUBY_VERSION=$ruby_version" "BUNDLER_VERSION=$bundler_version"
+build_image act "$act_tag" "$images/act.Dockerfile" "$act_base" "ACT_VERSION=$act_version"
 endgroup >&2
 
 printf '%s\n%s\n' "$runner_tag" "$act_tag"

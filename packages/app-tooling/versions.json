@@ -22,10 +22,12 @@
     "android": { "compileSdk": "37", "targetSdk": "37", "compileSdkPlatform": "37.0", "buildTools": "37.0.0", "emulatorApiLevel": "37.0" }
   },
   "integration": {
-    "$comment": "The base images of the isolated integration tests (docs/decisions/0027-integration-tests-sealed-network.md), by digest: scripts/integration/build-images.sh builds the runner image the jobs run in and the image act itself runs in on top of them, and names them by a checksum of the Dockerfile, this digest and the test authority. runnerImage is catthehacker/ubuntu act-latest (Ubuntu 26.04.1, Node 24.22.3, git 2.56.1) as of 2026-12-01; actImage is docker:29-cli, which brings the Docker CLI. Moved by hand, with a new digest, when a run needs a newer toolchain; neither is read by anything else. gh is the GitHub CLI release the runner image adds, as GitHub's ubuntu runners ship it (the catthehacker image does not), checked against that release's checksums file.",
+    "$comment": "The base images of the isolated integration tests (docs/decisions/0027-integration-tests-sealed-network.md), by digest: scripts/integration/build-images.sh builds the runner image the jobs run in and the image act itself runs in on top of them, and names them by a checksum of the Dockerfile, this digest and the test authority. runnerImage is catthehacker/ubuntu act-latest (Ubuntu 26.04.1, Node 24.22.3, git 2.56.1) as of 2026-12-01; actImage is docker:29-cli, which brings the Docker CLI. Moved by hand, with a new digest, when a run needs a newer toolchain; neither is read by anything else. gh is the GitHub CLI release the runner image adds, as GitHub's ubuntu runners ship it (the catthehacker image does not), checked against that release's checksums file. ruby and bundler are the Ruby the fixture consumer's .mise.toml pins and the Bundler its Gemfile.lock was BUNDLED WITH: the runner image puts both in the toolcache, so ruby/setup-ruby neither downloads Ruby nor reinstalls Bundler into the toolcache volume every job of a run shares. Moved with the fixture consumer's pin.",
     "runnerImage": "catthehacker/ubuntu@sha256:91d0b023de715ceed915c2a5db13508ad89d5549c5543cc73e1028a4e50f26a8",
     "actImage": "docker@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25",
-    "gh": "2.105.0"
+    "gh": "2.105.0",
+    "ruby": "3.3.14",
+    "bundler": "2.5.22"
   },
   "mise": [
     { "tool": "shellcheck" },
