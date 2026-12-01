@@ -3904,6 +3904,29 @@ hook does, over every staged JS/TS file the configuration covers. The file is `.
 either. The preset imports nothing: oxlint resolves `eslint-plugin-expo` from
 the app's file, and `defineConfig` is oxlint's own.
 
+The app's own lint choices live in that same file, in two optional options:
+`rules`, merged over the preset's (the app's setting for a rule wins), and
+`overrides`, appended after the preset's own TypeScript override so they win
+where they overlap. Both the commit hook and the lint gate read this file, so
+a choice made here applies to both; it is what the Biome base's `rules` and
+`overrides` do in `biome.json`. A `rules` that is not an object, an
+`overrides` that is not an array, or an override without a `files` array and a
+`rules` object throws a `TypeError`.
+
+```ts
+import { createOxlintConfig } from '@blinkbitcoin/app-tooling/presets/oxlint';
+import { defineConfig } from 'oxlint';
+
+export default defineConfig(
+  createOxlintConfig({
+    // Merged over the preset's rules: this setting wins, other rules stay.
+    rules: { 'no-unused-expressions': 'off' },
+    // Appended after the preset's TypeScript override; wins where it overlaps.
+    overrides: [{ files: ['**/*.test.tsx'], rules: { 'react/display-name': 'off' } }],
+  }),
+);
+```
+
 The preset carries 38 of the 46 rules the template's ESLint configuration
 enabled. Its `ESLINT_RULES_NOT_CARRIED` lists the other eight with the reason for each:
 `import/no-unresolved` and `import/export` (`tsc` reports both problems),

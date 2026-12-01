@@ -121,6 +121,19 @@ export const ESLINT_RULES_NOT_CARRIED = {
   'react-hooks/gating': "validates the React Compiler's gating option; no app of the family configures the compiler",
 };
 
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Throws a TypeError naming what is wrong with the app's `rules` and `overrides`. */
+function validateAppRules(rules, overrides) {
+  if (!isObject(rules)) throw new TypeError('createOxlintConfig: `rules` must be an object of rule name to setting');
+  if (!Array.isArray(overrides)) throw new TypeError('createOxlintConfig: `overrides` must be an array of { files, rules }');
+  overrides.forEach((override, index) => {
+    if (!isObject(override)) throw new TypeError(`createOxlintConfig: overrides[${index}] must be an object with \`files\` and \`rules\``);
+    if (!Array.isArray(override.files)) throw new TypeError(`createOxlintConfig: overrides[${index}].files must be an array of glob patterns`);
+    if (!isObject(override.rules)) throw new TypeError(`createOxlintConfig: overrides[${index}].rules must be an object of rule name to setting`);
+  });
+}
+
 /**
  * The effective oxlint configuration.
  *
@@ -129,15 +142,22 @@ export const ESLINT_RULES_NOT_CARRIED = {
  * @param {'expo' | 'bare'} [options.stack] the app's native stack: a bare
  *   React Native app gets no eslint-plugin-expo, so none of Expo's rules, and
  *   nothing to install for them
+ * @param {Record<string, unknown>} [options.rules] this app's rules, merged over
+ *   the preset's: the app's setting for a rule wins
+ * @param {{ files: string[], rules: Record<string, unknown> }[]} [options.overrides]
+ *   this app's overrides, appended after the preset's own TypeScript override,
+ *   so they win where they overlap
  */
-export function createOxlintConfig({ ignores = [], stack = 'expo' } = {}) {
+export function createOxlintConfig({ ignores = [], stack = 'expo', rules = {}, overrides = [] } = {}) {
+  validateAppRules(rules, overrides);
   const expo = stack === 'expo';
+  const presetRules = expo ? RULES : Object.fromEntries(Object.entries(RULES).filter(([name]) => !name.startsWith('expo/')));
   return {
     plugins: ['import', 'react', 'typescript'],
     jsPlugins: expo ? ['eslint-plugin-expo'] : [],
     categories: { correctness: 'off' },
     ignorePatterns: [...IGNORES, ...ignores],
-    rules: expo ? RULES : Object.fromEntries(Object.entries(RULES).filter(([name]) => !name.startsWith('expo/'))),
-    overrides: [{ files: TYPESCRIPT_FILES, rules: TYPESCRIPT_RULES }],
+    rules: { ...presetRules, ...rules },
+    overrides: [{ files: TYPESCRIPT_FILES, rules: TYPESCRIPT_RULES }, ...overrides.map((override) => ({ files: [...override.files], rules: { ...override.rules } }))],
   };
 }

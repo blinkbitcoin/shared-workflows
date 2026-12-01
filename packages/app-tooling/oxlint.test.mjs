@@ -80,3 +80,58 @@ test("a bare app's configuration is the same without eslint-plugin-expo and Expo
   assert.ok(Object.keys(bare.rules).every((name) => expo.rules[name] === bare.rules[name]));
   assert.deepEqual({ ...bare, jsPlugins: expo.jsPlugins, rules: expo.rules }, expo, 'nothing else differs');
 });
+
+test('with neither rules nor overrides the result is the preset as it was', () => {
+  const config = createOxlintConfig();
+  assert.deepStrictEqual(config.rules, RULES);
+  assert.deepStrictEqual(config.overrides, [{ files: TYPESCRIPT_FILES, rules: TYPESCRIPT_RULES }]);
+  assert.deepStrictEqual(createOxlintConfig({ rules: {}, overrides: [] }), config);
+});
+
+test("an app's rule wins over the preset's, a new rule is added, and the other rules are untouched", () => {
+  const { rules } = createOxlintConfig({ rules: { 'no-var': 'off', 'no-console': ['warn', { allow: ['error'] }] } });
+  assert.equal(rules['no-var'], 'off');
+  assert.deepStrictEqual(rules['no-console'], ['warn', { allow: ['error'] }]);
+  const { 'no-var': _replaced, ...others } = RULES;
+  for (const [name, setting] of Object.entries(others)) assert.deepStrictEqual(rules[name], setting, name);
+  assert.equal(RULES['no-var'], 'error');
+});
+
+test("an app's overrides come after the preset's TypeScript override, which is unchanged", () => {
+  const mine = { files: ['**/*.test.tsx'], rules: { 'no-unused-expressions': 'off' } };
+  const { overrides } = createOxlintConfig({ overrides: [mine] });
+  assert.equal(overrides.length, 2);
+  assert.deepStrictEqual(overrides[0], { files: TYPESCRIPT_FILES, rules: TYPESCRIPT_RULES });
+  assert.deepStrictEqual(overrides[1], mine);
+});
+
+test('the options are not mutated, and the result shares nothing with them', () => {
+  const rules = { 'no-var': 'off' };
+  const overrides = [{ files: ['a/**'], rules: { 'no-var': 'off' } }];
+  const before = structuredClone({ rules, overrides });
+  const config = createOxlintConfig({ rules, overrides });
+  assert.deepStrictEqual({ rules, overrides }, before);
+  config.overrides[1].files.push('b/**');
+  config.overrides[1].rules['x'] = 'off';
+  assert.deepStrictEqual(overrides, before.overrides);
+  assert.equal(RULES['no-var'], 'error');
+});
+
+test('options that are not what they should be throw a TypeError that names the problem', () => {
+  const bad = (options, message) => assert.throws(() => createOxlintConfig(options), { name: 'TypeError', message });
+  bad({ rules: null }, /`rules` must be an object/);
+  bad({ rules: [] }, /`rules` must be an object/);
+  bad({ rules: 'off' }, /`rules` must be an object/);
+  bad({ overrides: {} }, /`overrides` must be an array/);
+  bad({ overrides: [null] }, /overrides\[0\] must be an object/);
+  bad({ overrides: [{ rules: {} }] }, /overrides\[0\]\.files must be an array/);
+  bad({ overrides: [{ files: 'a', rules: {} }] }, /overrides\[0\]\.files must be an array/);
+  bad({ overrides: [{ files: ['a'], rules: {} }, { files: ['a'] }] }, /overrides\[1\]\.rules must be an object/);
+  bad({ overrides: [{ files: ['a'], rules: [] }] }, /overrides\[0\]\.rules must be an object/);
+});
+
+test('a bare app keeps no expo rule, and its own rules still apply', () => {
+  const { rules } = createOxlintConfig({ stack: 'bare', rules: { 'no-var': 'off' } });
+  assert.equal(rules['no-var'], 'off');
+  assert.ok(!Object.keys(rules).some((name) => name.startsWith('expo/')));
+});
