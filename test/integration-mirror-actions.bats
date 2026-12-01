@@ -1,0 +1,258 @@
+#!/usr/bin/env bats
+# Every assertion ends in `|| fail "..."` - see test_helper.bash.
+#
+# scripts/integration/mirror-actions.sh: a mirror of every action the workflows
+# use, kept in a cache, and a bare copy of each in the run's repositories for
+# the fake GitHub to serve.
+#
+# git is a fake. A repository it was asked to create is a directory holding
+# `refs`, one "SHA REFNAME" line per ref; the real GitHub it stands in for is
+# $FAKE_REMOTE/<owner>/<repository>/: `refs` (what ls-remote lists),
+# `files/<sha>/<path>` (what `git show` reads at a commit, which a fetch of a
+# sha must find) and `resolves` ("WANTED ACTUAL" lines: a sha fetched as WANTED
+# arrives as ACTUAL).
+#
+# Covered: each unique owner/repository@ref fetched once, shallow, whatever path
+# or quoting the uses: carries, and copied once per repository into the run's
+# repositories; a tag mirrored as a tag and a branch as a branch; a sha pin
+# fetched as itself, and one that resolves to another commit failing, naming
+# the file and line; a mirror already holding the ref fetching nothing; a local
+# use, the shared workflows and a docker:// image never mirrored, the image
+# named on stderr; an action's own uses mirrored too, recursively, each once,
+# through action.yml or action.yaml, and an action with neither failing; a ref
+# that is no tag or branch, a failed fetch and a use with no ref each failing,
+# naming the file and line; the run's copy given a main branch for its HEAD;
+# and the usage error.
+
+bats_require_minimum_version 1.5.0
+load test_helper
+
+SCRIPT="$REPO_ROOT/scripts/integration/mirror-actions.sh"
+
+setup() {
+  export CACHE="$BATS_TEST_TMPDIR/cache"
+  export REPOS="$BATS_TEST_TMPDIR/repos"
+  export FAKE_REMOTE="$BATS_TEST_TMPDIR/remote"
+  export WORKFLOWS_INTEGRATION_REPOSITORY="$BATS_TEST_TMPDIR/source"
+  mkdir -p "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows" "$FAKE_REMOTE"
+  stub_cmd git - <<'BODY'
+dir=""
+if [ "$1" = -C ]; then dir="$2"; shift 2; fi
+for last; do :; done
+# The owner/repository a cache or run repository directory stands for.
+key() { local d="${1%.git}"; d="${d#"$CACHE"/}"; printf '%s' "${d#"$REPOS"/}"; }
+case "$1" in
+  init) mkdir -p "$last" && : > "$last/refs" ;;
+  for-each-ref)
+    shift 2
+    for want; do awk -v r="$want" '$2 == r { print $2 }' "$dir/refs"; done
+    ;;
+  ls-remote)
+    remote="$FAKE_REMOTE/${2#https://github.com/}"
+    shift 2
+    for want; do awk -v r="$want" '$2 == r { print $1 "\t" $2 }' "$remote/refs" 2>/dev/null; done
+    ;;
+  fetch)
+    url="${*: -2:1}"
+    remote="$FAKE_REMOTE/${url#https://github.com/}"
+    spec="${last#+}"
+    src="${spec%%:*}"
+    sha="$(awk -v r="$src" '$2 == r { print $1 }' "$remote/refs" 2>/dev/null)"
+    if [ -z "$sha" ]; then
+      sha="$(awk -v r="$src" '$1 == r { print $2 }' "$remote/resolves" 2>/dev/null)"
+      [ -n "$sha" ] || sha="$src"
+    fi
+    [ -d "$remote/files/$sha" ] || { echo "fatal: remote error: upload-pack: not our ref $src" >&2; exit 128; }
+    printf '%s %s\n' "$sha" "${spec#*:}" >> "$dir/refs"
+    ;;
+  rev-parse)
+    sha="$(awk -v r="${last%"^{commit}"}" '$2 == r { print $1; exit }' "$dir/refs")"
+    [ -n "$sha" ] || exit 1
+    printf '%s\n' "$sha"
+    ;;
+  show)
+    cat "$FAKE_REMOTE/$(key "$dir")/files/${2%%:*}/${2#*:}" 2>/dev/null || { echo "fatal: path '${2#*:}' does not exist" >&2; exit 128; }
+    ;;
+  clone) mkdir -p "$last" && cp "${*: -2:1}/refs" "$last/refs" ;;
+  update-ref) printf '%s %s\n' "$3" "$2" >> "$dir/refs" ;;
+esac
+exit 0
+BODY
+}
+
+# sha N - a 40-character commit name made of N.
+sha() { printf '%040d\n' "$1"; }
+
+# remote OWNER/REPOSITORY SHA [REFNAME] - the real GitHub has that commit, under
+# REFNAME when given.
+remote() {
+  mkdir -p "$FAKE_REMOTE/$1/files/$2"
+  [ -z "${3:-}" ] || printf '%s %s\n' "$2" "$3" >> "$FAKE_REMOTE/$1/refs"
+}
+
+# action OWNER/REPOSITORY SHA PATH [TEXT] - the file PATH at that commit; TEXT
+# defaults to an action with no uses.
+action() {
+  local text='runs: {using: node24, main: index.js}'
+  [ -z "${4:-}" ] || text="$4"
+  mkdir -p "$(dirname "$FAKE_REMOTE/$1/files/$2/$3")"
+  printf '%s\n' "$text" > "$FAKE_REMOTE/$1/files/$2/$3"
+}
+
+# workflow NAME TEXT - a workflow of the source.
+workflow() { printf '%s\n' "$2" > "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows/$1"; }
+
+# git_calls WORDS - the fake git's calls that contain WORDS.
+git_calls() { stub_calls git | grep -F -- "$1" || true; }
+
+# count TEXT - its non-empty lines.
+count() { grep -c . <<< "$1" || true; }
+
+@test "each unique owner/repository@ref is fetched once, shallow, and copied once into the run's repositories" {
+  remote actions/checkout "$(sha 1)" refs/tags/v7
+  action actions/checkout "$(sha 1)" action.yml
+  remote actions/cache "$(sha 2)" refs/tags/v6
+  action actions/cache "$(sha 2)" save/action.yml
+  action actions/cache "$(sha 2)" restore/action.yml
+  workflow a.yml $'jobs:\n  a:\n    steps:\n      - uses: actions/checkout@v7\n      - uses: actions/cache/save@v6'
+  workflow b.yml $'jobs:\n  b:\n    steps:\n      - uses: "actions/checkout@v7" # the same\n      - name: Restore\n        uses: \'actions/cache/restore@v6\''
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
+  [ "$(printf '%s\n' "${lines[@]}" | env LC_ALL=C sort | paste -sd' ' -)" = "actions/cache@v6 actions/checkout@v7" ] || fail "the list: $output"
+  [ "$(count "$(git_calls "fetch -q --no-tags --depth 1 https://github.com/actions/checkout")")" -eq 1 ] || fail "checkout fetched: $(stub_calls git)"
+  [ "$(count "$(git_calls "fetch -q --no-tags --depth 1 https://github.com/actions/cache +refs/tags/v6:refs/tags/v6")")" -eq 1 ] || fail "cache fetched: $(stub_calls git)"
+  [ "$(count "$(git_calls "clone -q --mirror $CACHE/actions/cache.git $REPOS/actions/cache.git")")" -eq 1 ] || fail "cache copied: $(stub_calls git)"
+  [ "$(count "$(git_calls "clone -q --mirror $CACHE/actions/checkout.git $REPOS/actions/checkout.git")")" -eq 1 ] || fail "checkout copied: $(stub_calls git)"
+  grep -qF "$(sha 1) refs/tags/v7" "$REPOS/actions/checkout.git/refs" || fail "the run's copy does not hold v7"
+}
+
+@test "a branch is mirrored as a branch" {
+  remote ruby/setup-ruby "$(sha 3)" refs/heads/v1
+  action ruby/setup-ruby "$(sha 3)" action.yml
+  workflow a.yml '      - uses: ruby/setup-ruby@v1'
+  run bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  git_calls "fetch" | grep -qF "+refs/heads/v1:refs/heads/v1" || fail "not fetched as a branch: $(stub_calls git)"
+}
+
+@test "a sha pin is fetched as itself, and kept under refs/pins" {
+  local pin
+  pin="$(sha 7)"
+  remote actions/checkout "$pin"
+  action actions/checkout "$pin" action.yml
+  workflow a.yml "      - uses: actions/checkout@$pin # v7.0.1"
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
+  git_calls fetch | grep -qF "https://github.com/actions/checkout +$pin:refs/pins/$pin" || fail "the pin's fetch: $(stub_calls git)"
+  [ -z "$(git_calls ls-remote)" ] || fail "a pin was looked up by name: $(stub_calls git)"
+  [ "$output" = "actions/checkout@$pin" ] || fail "the list: $output"
+}
+
+@test "a sha pin that resolves to another commit fails, naming the file and line" {
+  local pin other
+  pin="$(sha 8)"
+  other="$(sha 9)"
+  remote actions/checkout "$other"
+  printf '%s %s\n' "$pin" "$other" > "$FAKE_REMOTE/actions/checkout/resolves"
+  workflow a.yml $'jobs:\n  a:\n    steps:\n      - uses: actions/checkout@'"$pin"
+  run bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" ".github/workflows/a.yml:4" || fail "the file and line are not named: $output"
+  contains "$output" "$other" || fail "the commit it resolved to is not named: $output"
+  [ ! -e "$REPOS/actions/checkout.git" ] || fail "the wrong commit was copied for the run"
+}
+
+@test "a mirror already holding the ref fetches nothing, and is still copied for the run" {
+  remote actions/checkout "$(sha 1)"
+  action actions/checkout "$(sha 1)" action.yml
+  mkdir -p "$CACHE/actions/checkout.git"
+  printf '%s refs/tags/v7\n' "$(sha 1)" > "$CACHE/actions/checkout.git/refs"
+  workflow a.yml '      - uses: actions/checkout@v7'
+  run bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ -z "$(git_calls fetch)$(git_calls ls-remote)$(git_calls init)" ] || fail "the cache was refreshed: $(stub_calls git)"
+  [ -d "$REPOS/actions/checkout.git" ] || fail "not copied for the run"
+}
+
+@test "a local use, the shared workflows and a docker image are never mirrored; the image is named on stderr" {
+  workflow a.yml $'jobs:\n  a:\n    uses: ./.github/workflows/b.yml\n  c:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0\n  d:\n    steps:\n      - uses: ./.workflows/.github/actions/setup\n      - uses: docker://alpine:3.21'
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
+  [ -z "$output" ] || fail "something was mirrored: $output"
+  [ -z "$(stub_calls git)" ] || fail "git was called: $(stub_calls git)"
+  contains "$stderr" "docker://alpine:3.21" || fail "the image is not named: $stderr"
+  contains "$stderr" ".github/workflows/a.yml:9" || fail "its file and line are not named: $stderr"
+}
+
+@test "a composite action's own uses are mirrored too, recursively, each once" {
+  remote org/outer "$(sha 11)" refs/tags/v1
+  action org/outer "$(sha 11)" action.yml $'runs:\n  using: composite\n  steps:\n    - uses: org/inner/sub@v2\n    - uses: docker://busybox:1\n    - uses: ./local'
+  remote org/inner "$(sha 12)" refs/tags/v2
+  action org/inner "$(sha 12)" sub/action.yml $'runs:\n  steps:\n    - uses: org/outer@v1\n    - uses: org/leaf@v3'
+  remote org/leaf "$(sha 13)" refs/tags/v3
+  action org/leaf "$(sha 13)" action.yaml
+  printf '%s\n' '      - uses: org/outer@v1' > "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows/a.yml"
+  mkdir -p "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/actions/setup"
+  printf '%s\n' '    - uses: org/inner/sub@v2' > "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/actions/setup/action.yml"
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
+  [ "$(printf '%s\n' "${lines[@]}" | env LC_ALL=C sort | paste -sd' ' -)" = "org/inner@v2 org/leaf@v3 org/outer@v1" ] || fail "the list: $output"
+  local repository
+  for repository in outer inner leaf; do
+    [ "$(count "$(git_calls "fetch -q --no-tags --depth 1 https://github.com/org/$repository ")")" -eq 1 ] || fail "$repository fetched: $(stub_calls git)"
+  done
+  contains "$stderr" "org/outer@v1:action.yml:5" || fail "the nested image is not named with its file and line: $stderr"
+}
+
+@test "an action with neither action.yml nor action.yaml fails, naming it and where it is used" {
+  remote org/empty "$(sha 14)" refs/tags/v1
+  workflow a.yml '      - uses: org/empty/sub@v1'
+  run bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "org/empty/sub@v1" || fail "the action is not named: $output"
+  contains "$output" "sub/action.yml" || fail "the file looked for is not named: $output"
+  contains "$output" ".github/workflows/a.yml:1" || fail "the use is not named: $output"
+}
+
+@test "a ref that is no tag or branch fails, naming the use, the file and the line" {
+  remote actions/checkout "$(sha 1)" refs/tags/v7
+  workflow a.yml $'\n      - uses: actions/checkout@v99'
+  run bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "actions/checkout@v99" || fail "the use is not named: $output"
+  contains "$output" ".github/workflows/a.yml:2" || fail "the file and line are not named: $output"
+}
+
+@test "a fetch that fails, fails the run, naming the use, the file and the line" {
+  local pin
+  pin="$(sha 15)"
+  workflow a.yml "      - uses: actions/checkout@$pin"
+  run bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "could not fetch actions/checkout@$pin" || fail "the fetch is not named: $output"
+  contains "$output" ".github/workflows/a.yml:1" || fail "the file and line are not named: $output"
+}
+
+@test "a use with no ref fails, naming the file and line" {
+  workflow a.yml '      - uses: actions/checkout'
+  run bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" ".github/workflows/a.yml:1" || fail "the file and line are not named: $output"
+  contains "$output" "actions/checkout" || fail "the use is not named: $output"
+}
+
+@test "the run's copy gets a main branch for its HEAD when the mirror has none" {
+  remote actions/checkout "$(sha 1)" refs/tags/v7
+  action actions/checkout "$(sha 1)" action.yml
+  workflow a.yml '      - uses: actions/checkout@v7'
+  run bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  git_calls "-C $REPOS/actions/checkout.git update-ref refs/heads/main $(sha 1)" | grep -q . || fail "no main: $(stub_calls git)"
+  git_calls "-C $REPOS/actions/checkout.git symbolic-ref HEAD refs/heads/main" | grep -q . || fail "HEAD not on main: $(stub_calls git)"
+}
+
+@test "no arguments exits 2 with the usage" {
+  run bash "$SCRIPT" "$CACHE"
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "usage: mirror-actions.sh CACHE_DIR REPOS_DIR" || fail "no usage: $output"
+}

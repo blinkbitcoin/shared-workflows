@@ -28,8 +28,14 @@
 # proxy line it denied or had not recorded failing the scenario, naming the
 # request, the miss with the command that records it, beside act's exit when
 # the job failed too, while recorded and replayed lines do not); and the
-# traced groups. The real run is the task
-# report's.
+# traced groups; the working tree snapshotted and each scenario run in a
+# clone of the snapshot (origin github.com/blinkbitcoin/shared-workflows, HEAD
+# the snapshot, untracked files included, the caller copied in, the source
+# left as it was), the actions mirrored into the run's repositories from a
+# local upstream before the network exists, and a snapshot or a mirror that
+# fails being a setup error before any network. git is real: the source is a
+# small repository of the test's own (WORKFLOWS_INTEGRATION_REPOSITORY). The
+# real run is the task report's.
 
 bats_require_minimum_version 1.5.0
 load test_helper
@@ -37,7 +43,11 @@ load test_helper
 SCRIPT="$REPO_ROOT/scripts/integration/run.sh"
 
 setup() {
-  require_cmd yq
+  require_cmd yq git
+  # The working tree the run snapshots: a small repository of the test's own.
+  export WORKFLOWS_INTEGRATION_REPOSITORY="$BATS_TEST_TMPDIR/repository"
+  git init -q "$WORKFLOWS_INTEGRATION_REPOSITORY"
+  printf 'the source\n' > "$WORKFLOWS_INTEGRATION_REPOSITORY/README.md"
   export XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
   export WORKFLOWS_INTEGRATION_RUNS="$BATS_TEST_TMPDIR/runs"
   CHECKOUT_ID="$(printf '%s' "$REPO_ROOT" | cksum | cut -d' ' -f1)"
@@ -309,7 +319,6 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
 }
 
 @test "a job with services: in a workflow the caller calls, directly or not, is refused with exit 2, naming it" {
-  export WORKFLOWS_INTEGRATION_REPOSITORY="$BATS_TEST_TMPDIR/repository"
   local workflows="$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows"
   mkdir -p "$workflows"
   printf 'on: workflow_call\njobs:\n  next:\n    uses: ./.github/workflows/deep.yml\n' > "$workflows/middle.yml"
@@ -321,12 +330,11 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   : > "$(stub_log docker)"
   run bash "$SCRIPT" chained
   [ "$status" -eq 2 ] || fail "status $status: $output"
-  contains "$output" "$workflows/deep.yml" || fail "the workflow is not named: $output"
+  contains "$output" "/chained/work/.github/workflows/deep.yml" || fail "the workflow, in the scenario's clone, is not named: $output"
   [ -z "$(docker_calls 'network')" ] || fail "docker was asked for a network"
 }
 
 @test "a caller that calls a local workflow that does not exist is refused with exit 2, naming it" {
-  export WORKFLOWS_INTEGRATION_REPOSITORY="$BATS_TEST_TMPDIR/repository"
   scenario dangling $'on: workflow_dispatch\njobs:\n  call:\n    uses: ./.github/workflows/missing.yml'
   run bash "$SCRIPT" dangling
   [ "$status" -eq 2 ] || fail "status $status: $output"
@@ -352,7 +360,7 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   contains "$act" "--container-options --dns 10.0.0.2" || fail "the jobs' resolver: $act"
   contains "$act" "--container-daemon-socket -" || fail "the jobs get the Docker socket: $act"
   contains "$act" "--network $network --container-daemon-socket" || fail "the jobs' network: $act"
-  contains "$act" "-W /integration/out/hello-" || fail "the caller is not run under a name of its own: $act"
+  contains "$act" "-W /integration/work/.github/workflows/hello-" || fail "the caller is not run under a name of its own, in the clone: $act"
   contains "$act" "ACT_DISABLE_VERSION_CHECK=1" || fail "act still asks for its notices: $act"
   local sink
   sink="$(docker_calls 'run -d')"
@@ -372,7 +380,7 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   run bash "$SCRIPT" hello
   [ "$status" -eq 0 ] || fail "status $status: $output"
   local name
-  for name in "Make the test authority" "Start the fakes" "Run hello" "Remove the network"; do
+  for name in "Snapshot the working tree" "Mirror the actions" "Make the test authority" "Start the fakes" "Run hello" "Remove the network"; do
     traced "$output" "$name" || fail "not traced: $name in $output"
   done
 }
@@ -508,4 +516,63 @@ proxy_lines() {
   FAKE_ACT_SINK_LINES="$lines" run bash "$SCRIPT" fetches
   [ "$status" -eq 0 ] || fail "status $status: $output"
   [ "$(grep -c '"service":"proxy"' "$(the_run)/fetches/requests.jsonl")" -eq 3 ] || fail "requests.jsonl: $(cat "$(the_run)/fetches/requests.jsonl")"
+}
+
+@test "each scenario runs in a clone of the snapshot: origin github.com, HEAD the snapshot, the caller copied in, the source untouched" {
+  local source="$WORKFLOWS_INTEGRATION_REPOSITORY" before
+  git -C "$source" add README.md
+  printf 'untracked\n' > "$source/untracked.txt"
+  before="$(git --no-optional-locks -C "$source" status --porcelain=v1 --untracked-files=all)"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local work snapshot
+  work="$(the_run)/hello/work"
+  snapshot="$(git -C "$(the_run)/repos/blinkbitcoin/shared-workflows.git" rev-parse main)"
+  [ "$(git -C "$work" remote get-url origin)" = https://github.com/blinkbitcoin/shared-workflows ] || fail "origin: $(git -C "$work" remote get-url origin)"
+  [ "$(git -C "$work" rev-parse HEAD)" = "$snapshot" ] || fail "HEAD is not the snapshot"
+  [ -f "$work/untracked.txt" ] || fail "the untracked file is not in the clone"
+  ls "$work/.github/workflows/" | grep -qE "^hello-[0-9]{8}T[0-9]{6}Z-$CHECKOUT_ID\.yml$" || fail "the caller copy: $(ls "$work/.github/workflows/")"
+  [ -z "$(git -C "$(the_run)/repos/blinkbitcoin/shared-workflows.git" ls-tree -r --name-only main -- .github)" ] || fail "the caller entered the snapshot"
+  [ "$(git --no-optional-locks -C "$source" status --porcelain=v1 --untracked-files=all)" = "$before" ] || fail "the source changed"
+  contains "$(docker_calls 'run --rm')" "-v $work:/integration/work -w /integration/work" || fail "act does not run in the clone: $(docker_calls 'run --rm')"
+}
+
+@test "the actions the workflows use are mirrored into the run's repositories before the network exists" {
+  local upstream="$BATS_TEST_TMPDIR/upstream"
+  git init -q "$upstream/org/tool"
+  printf 'runs: {using: node24, main: index.js}\n' > "$upstream/org/tool/action.yml"
+  git -C "$upstream/org/tool" add action.yml
+  git -C "$upstream/org/tool" -c user.name=test -c user.email=test@example.invalid commit -q -m tool
+  git -C "$upstream/org/tool" tag v1
+  mkdir -p "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows"
+  printf 'jobs:\n  a:\n    steps:\n      - uses: org/tool@v1\n' > "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows/uses-tool.yml"
+  WORKFLOWS_INTEGRATION_UPSTREAM="file://$upstream" run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ "$(cat "$(the_run)/actions.txt")" = org/tool@v1 ] || fail "the list: $(cat "$(the_run)/actions.txt")"
+  [ "$(git -C "$(the_run)/repos/org/tool.git" rev-parse 'v1^{commit}')" = "$(git -C "$upstream/org/tool" rev-parse HEAD)" ] || fail "the run's copy does not hold v1"
+  [ -d "$XDG_CACHE_HOME/shared-workflows-integration/mirror/org/tool.git" ] || fail "the mirror is not in the user's cache"
+  contains "$output" "1 actions mirrored" || fail "the count is not logged: $output"
+  local mirrored network
+  mirrored="$(grep -n '^::group::Mirror the actions$' <<< "$output" | cut -d: -f1)"
+  network="$(grep -n '^::group::Create the network$' <<< "$output" | cut -d: -f1)"
+  [ "$mirrored" -lt "$network" ] || fail "mirrored after the network was created: $output"
+}
+
+@test "a working tree that cannot be snapshotted is a setup error, before any network" {
+  rm -rf "$WORKFLOWS_INTEGRATION_REPOSITORY/.git"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "could not snapshot the working tree $WORKFLOWS_INTEGRATION_REPOSITORY" || fail "the snapshot is not named: $output"
+  [ -z "$(docker_calls 'network')" ] || fail "docker was asked for a network"
+  [ ! -e "$LOCK" ] || fail "the lock is still there"
+}
+
+@test "an action that cannot be mirrored is a setup error, before any network" {
+  mkdir -p "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows"
+  printf 'jobs:\n  a:\n    steps:\n      - uses: org/missing@v1\n' > "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows/uses-missing.yml"
+  WORKFLOWS_INTEGRATION_UPSTREAM="file://$BATS_TEST_TMPDIR/nowhere" run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "org/missing@v1" || fail "the action is not named: $output"
+  contains "$output" "could not mirror the actions" || fail "the phase is not named: $output"
+  [ -z "$(docker_calls 'network')" ] || fail "docker was asked for a network"
 }

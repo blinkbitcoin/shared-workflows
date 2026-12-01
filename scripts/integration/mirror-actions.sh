@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# A mirror of every action the workflows use, for the fake GitHub to serve
+# (docs/decisions/0027): act clones each action it runs from github.com, and
+# inside the sealed network github.com is the fake.
+#
+# Usage: mirror-actions.sh CACHE_DIR REPOS_DIR
+#
+# Reads every `uses: owner/repository[/path]@ref` in .github/workflows/*.yml
+# (and .yaml) and .github/actions/*/action.yml (and .yaml) of this checkout, or
+# of WORKFLOWS_INTEGRATION_REPOSITORY when set, and of each action it reaches:
+# an action's own action.yml (or action.yaml, or the workflow file a path ending
+# in .yml names) at its ref is read the same way, recursively, each use once.
+# For each owner/repository@ref it makes sure CACHE_DIR/owner/repository.git, a
+# bare mirror, holds that ref - a tag as the tag, a branch as the branch, a
+# 40-character sha under refs/pins/<sha> - fetching it, shallow, from the real
+# GitHub (WORKFLOWS_INTEGRATION_UPSTREAM, for the tests) only when it does not.
+# A sha must resolve to exactly that commit, or the run fails naming the file
+# and line of the use. Then each mirrored repository is cloned bare into
+# REPOS_DIR/owner/repository.git, with a main branch for HEAD (at the first ref
+# mirrored, when the mirror has none: a clone asks for HEAD, which nothing
+# here mirrors).
+#
+# Not mirrored: a local use (./...), which the checkout serves; a use of
+# blinkbitcoin/shared-workflows, which the snapshot serves; and a docker://
+# image, which is no repository - each of those is named on stderr.
+#
+# The fetches use plain https and no token, outside the sealed run. Prints each
+# owner/repository@ref mirrored, one per line, on stdout; progress and notes go
+# to stderr. It opens no log group of its own (the caller's group times it).
+set -euo pipefail
+source "$(dirname "$0")/../lib/common.sh"
+
+usage="usage: mirror-actions.sh CACHE_DIR REPOS_DIR"
+if [ "$#" -ne 2 ]; then
+  printf '::error::%s\n' "$usage" >&2
+  exit 2
+fi
+cache="$1"
+repos="$2"
+require_cmd git awk
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+source_dir="${WORKFLOWS_INTEGRATION_REPOSITORY:-$root}"
+upstream="${WORKFLOWS_INTEGRATION_UPSTREAM:-https://github.com}"
+
+# uses_in LABEL - every `uses:` line of the YAML on stdin, as "LABEL:LINE<TAB>VALUE",
+# the value without quotes or a trailing comment.
+uses_in() {
+  awk -v label="$1" -v quote="'" '
+    /^[[:space:]]*(-[[:space:]]+)?uses:/ {
+      value = $0
+      sub(/^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*/, "", value)
+      sub(/[[:space:]]+#.*$/, "", value)
+      sub(/[[:space:]]+$/, "", value)
+      gsub(/"/, "", value)
+      gsub(quote, "", value)
+      printf "%s:%d\t%s\n", label, NR, value
+    }'
+}
+
+# source_uses - the uses of the checkout's workflows and composite actions.
+source_uses() {
+  local file
+  for file in "$source_dir"/.github/workflows/*.yml "$source_dir"/.github/workflows/*.yaml \
+    "$source_dir"/.github/actions/*/action.yml "$source_dir"/.github/actions/*/action.yaml; do
+    [ -f "$file" ] || continue
+    uses_in "${file#"$source_dir"/}" < "$file" || return
+  done
+}
+
+is_sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+
+# mirror_ref REPOSITORY REF WHERE - make sure the cache's mirror of REPOSITORY
+# holds REF, fetching it when it does not; sets `mirror` and `commit`.
+mirror_ref() {
+  local repository="$1" ref="$2" where="$3" held="" refname listing source
+  mirror="$cache/$repository.git"
+  if [ -d "$mirror" ]; then
+    held="$(git -C "$mirror" for-each-ref --format='%(refname)' "refs/pins/$ref" "refs/tags/$ref" "refs/heads/$ref")" ||
+      die "could not read the refs of $mirror"
+  else
+    mkdir -p "${mirror%/*}"
+    git init -q --bare --initial-branch=main "$mirror" || die "could not create $mirror"
+  fi
+  refname="${held%%$'\n'*}"
+  if [ -z "$refname" ]; then
+    if is_sha "$ref"; then
+      refname="refs/pins/$ref"
+      source="$ref"
+    else
+      listing="$(git ls-remote "$upstream/$repository" "refs/tags/$ref" "refs/heads/$ref")" ||
+        die "$where: could not list the refs of $upstream/$repository for $repository@$ref"
+      if [ -n "$(awk -v r="refs/tags/$ref" '$2 == r' <<< "$listing")" ]; then
+        refname="refs/tags/$ref"
+      elif [ -n "$(awk -v r="refs/heads/$ref" '$2 == r' <<< "$listing")" ]; then
+        refname="refs/heads/$ref"
+      else
+        die "$where: $repository@$ref is no tag or branch of $upstream/$repository"
+      fi
+      source="$refname"
+    fi
+    log "mirror-actions: fetching $repository@$ref"
+    git -C "$mirror" fetch -q --no-tags --depth 1 "$upstream/$repository" "+$source:$refname" ||
+      die "$where: could not fetch $repository@$ref from $upstream/$repository"
+  fi
+  commit="$(git -C "$mirror" rev-parse "$refname^{commit}")" ||
+    die "$where: $refname of $mirror is not a commit"
+  if is_sha "$ref" && [ "$commit" != "$ref" ]; then
+    die "$where: $repository@$ref resolves to the commit $commit, not to $ref - pin the commit itself (the sha of a tag is not one)"
+  fi
+}
+
+found="$(source_uses)"
+queue=()
+while IFS= read -r line; do
+  [ -z "$line" ] || queue+=("$line")
+done <<< "$found"
+
+seen=" "
+mirrored=" "
+copies=$'\n'
+i=0
+while [ "$i" -lt "${#queue[@]}" ]; do
+  item="${queue[$i]}"
+  i=$((i + 1))
+  where="${item%%$'\t'*}"
+  use="${item#*$'\t'}"
+  case "$use" in
+    ./*) continue ;;
+    docker://*)
+      log "mirror-actions: $where uses $use, an image and no repository: not mirrored"
+      continue
+      ;;
+    blinkbitcoin/shared-workflows@* | blinkbitcoin/shared-workflows/*) continue ;;
+    */*@*) ;;
+    *) die "$where: uses: $use names no owner/repository@ref" ;;
+  esac
+  case "$seen" in *" $use "*) continue ;; esac
+  seen="$seen$use "
+
+  name="${use%@*}"
+  ref="${use##*@}"
+  owner="${name%%/*}"
+  rest="${name#*/}"
+  repository="$owner/${rest%%/*}"
+  path=""
+  [ "$rest" = "${rest%%/*}" ] || path="${rest#*/}"
+  [ -n "$owner" ] && [ -n "${rest%%/*}" ] && [ -n "$ref" ] || die "$where: uses: $use names no owner/repository@ref"
+
+  mirror_ref "$repository" "$ref" "$where"
+  case "$mirrored" in
+    *" $repository@$ref "*) ;;
+    *)
+      mirrored="$mirrored$repository@$ref "
+      printf '%s\n' "$repository@$ref"
+      ;;
+  esac
+  case "$copies" in
+    *$'\n'"$repository "*) ;;
+    *) copies="$copies$repository $commit"$'\n' ;;
+  esac
+
+  case "$path" in
+    *.yml | *.yaml) candidates=("$path") ;;
+    "") candidates=(action.yml action.yaml) ;;
+    *) candidates=("$path/action.yml" "$path/action.yaml") ;;
+  esac
+  file=""
+  for candidate in "${candidates[@]}"; do
+    if text="$(git -C "$mirror" show "$commit:$candidate" 2> /dev/null)"; then
+      file="$candidate"
+      break
+    fi
+  done
+  if [ -z "$file" ]; then
+    wanted="$(printf '%s or ' "${candidates[@]}")"
+    die "$where: $use has no ${wanted% or } at $commit"
+  fi
+  nested="$(uses_in "$repository@$ref:$file" <<< "$text")"
+  while IFS= read -r line; do
+    [ -z "$line" ] || queue+=("$line")
+  done <<< "$nested"
+done
+
+while read -r repository first; do
+  [ -n "$repository" ] || continue
+  target="$repos/$repository.git"
+  rm -rf "$target"
+  mkdir -p "${target%/*}"
+  git clone -q --mirror "$cache/$repository.git" "$target" || die "could not copy $cache/$repository.git into $target"
+  if ! git -C "$target" rev-parse -q --verify refs/heads/main > /dev/null; then
+    git -C "$target" update-ref refs/heads/main "$first" || die "could not give $target a main branch"
+  fi
+  git -C "$target" symbolic-ref HEAD refs/heads/main || die "could not point the HEAD of $target at main"
+done <<< "$copies"

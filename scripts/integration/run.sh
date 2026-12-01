@@ -14,6 +14,16 @@
 #
 # Exit: 0 every scenario passed; 1 one failed; 2 a usage or setup error.
 #
+# What act runs is this working tree as it is on disk: snapshot.sh commits it
+# (untracked files that are not ignored included) into the run's repositories,
+# .integration/<run>/repos/, and each scenario runs in its own clone of that
+# commit, whose origin is https://github.com/blinkbitcoin/shared-workflows, so
+# act gives the jobs that repository and that commit as github.repository and
+# github.sha. The caller is copied into the clone, never into the snapshot.
+# mirror-actions.sh adds a bare mirror of every action the workflows use, kept
+# in the user's cache (~/.cache/shared-workflows-integration/mirror) and fetched
+# from the real GitHub only for a ref it does not hold.
+#
 # Each run writes .integration/<UTC run id>/ (gitignored): fakes/<name>.jsonl,
 # one JSON line per request each fake saw, and per scenario <scenario>/ with
 # act.jsonl (act --json), artifacts/ (act's artifact server) and
@@ -27,8 +37,10 @@
 #
 # Env (for the tests): WORKFLOWS_INTEGRATION_SCENARIOS - the scenarios
 # directory; WORKFLOWS_INTEGRATION_RUNS - where runs are written;
-# WORKFLOWS_INTEGRATION_REPOSITORY - the repository whose .github/workflows a
-# caller's local `uses:` names (default: this checkout).
+# WORKFLOWS_INTEGRATION_REPOSITORY - the working tree snapshotted, whose
+# .github/workflows a caller's local `uses:` names (default: this checkout);
+# WORKFLOWS_INTEGRATION_UPSTREAM - where the action mirrors are fetched from
+# (default: https://github.com).
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 
@@ -71,10 +83,11 @@ for scenario in "${scenarios_wanted[@]}"; do
   fi
 done
 
-require_cmd docker cksum yq
+require_cmd docker cksum yq git
 
-# refuse_services CALLER - a setup error when CALLER, or a workflow under the
-# repository's .github/workflows it calls with a local `uses:` (directly or
+# refuse_services CALLER - a setup error when CALLER, or a workflow under
+# $repository's .github/workflows (the scenario's clone of the snapshot, where
+# act resolves them too) it calls with a local `uses:` (directly or
 # through another), has a job with `services:`. act 0.2.99 runs such a job on
 # a network of its own, an ordinary bridge with a route out, ignoring
 # --network: the job would leave the seal (docs/decisions/0027).
@@ -99,11 +112,8 @@ refuse_services() {
     done
   done
 }
-# The repository whose .github/workflows a caller's local `uses:` names.
-repository="${WORKFLOWS_INTEGRATION_REPOSITORY:-$root}"
-for scenario in "${scenarios_wanted[@]}"; do
-  refuse_services "$scenarios_dir/$scenario/caller.yml"
-done
+# The working tree the run snapshots.
+source_dir="${WORKFLOWS_INTEGRATION_REPOSITORY:-$root}"
 docker info > /dev/null 2>&1 || setup_error "Docker is not running - the integration run needs a Docker daemon"
 
 # The hosts the run's TLS fakes answer for, all on one server certificate.
@@ -184,6 +194,49 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
+run_id="$(date -u +%Y%m%dT%H%M%SZ)"
+runs="${WORKFLOWS_INTEGRATION_RUNS:-$root/.integration}"
+run_dir="$runs/$run_id"
+fakes_dir="$run_dir/fakes"
+repos_dir="$run_dir/repos"
+mkdir -p "$fakes_dir"
+
+group "Snapshot the working tree"
+snapshot="$(WORKFLOWS_INTEGRATION_REPOSITORY="$source_dir" bash "$root/scripts/integration/snapshot.sh" "$repos_dir")" ||
+  setup_error "could not snapshot the working tree $source_dir"
+log "integration: the snapshot of $source_dir is $snapshot"
+endgroup
+
+# act_workdir OUT - set workdir to OUT/work, a clone of the snapshot: the
+# repository act runs in, whose origin and HEAD act gives the jobs as
+# github.repository and github.sha (act 0.2.99 leaves job.workflow_repository
+# and job.workflow_sha empty, and actions/checkout falls back to those).
+act_workdir() {
+  workdir="$1/work"
+  rm -rf "$workdir"
+  git clone -q "$repos_dir/blinkbitcoin/shared-workflows.git" "$workdir" ||
+    setup_error "could not clone the snapshot into $workdir"
+  git -C "$workdir" remote set-url origin https://github.com/blinkbitcoin/shared-workflows ||
+    setup_error "could not point the origin of $workdir at github.com"
+}
+
+# Each scenario's clone, with its caller copied in under a file name of its
+# own, and the services check over the same tree act will read.
+for scenario in "${scenarios_wanted[@]}"; do
+  act_workdir "$run_dir/$scenario"
+  mkdir -p "$workdir/.github/workflows"
+  cp "$scenarios_dir/$scenario/caller.yml" "$workdir/.github/workflows/$scenario-$run_id-$checkout_id.yml"
+  repository="$workdir"
+  refuse_services "$scenarios_dir/$scenario/caller.yml"
+done
+
+group "Mirror the actions"
+WORKFLOWS_INTEGRATION_REPOSITORY="$source_dir" bash "$root/scripts/integration/mirror-actions.sh" \
+  "$cache/mirror" "$repos_dir" > "$run_dir/actions.txt" ||
+  setup_error "could not mirror the actions the workflows use (the list so far: $run_dir/actions.txt)"
+log "integration: $(grep -c . "$run_dir/actions.txt" || true) actions mirrored into $repos_dir (the list: $run_dir/actions.txt)"
+endgroup
+
 stale="$(docker network ls --filter name=integration- --format '{{.Name}}')" || stale=""
 for name in $stale; do
   case "$name" in
@@ -195,12 +248,6 @@ for name in $stale; do
 done
 
 remove_toolcache
-
-run_id="$(date -u +%Y%m%dT%H%M%SZ)"
-runs="${WORKFLOWS_INTEGRATION_RUNS:-$root/.integration}"
-run_dir="$runs/$run_id"
-fakes_dir="$run_dir/fakes"
-mkdir -p "$fakes_dir"
 
 case "$(uname -m)" in
   arm64 | aarch64) platform=linux/arm64 ;;
@@ -315,14 +362,6 @@ if [ -n "$egress" ]; then
 fi
 endgroup
 
-# act_workdir SCENARIO OUT - set workdir to the directory act runs in, the
-# repository a job's checkout of `github.repository` stands for. For now an
-# empty directory: act warns that it is not a git repository and runs anyway.
-act_workdir() {
-  workdir="$2/work"
-  mkdir -p "$workdir"
-}
-
 # mark_requests - one `file count` line per fake's log: how far each has got.
 # requests_since MARKS OUT - write to OUT every line each fake logged after
 # MARKS was taken. The scenarios run one at a time, so those are its own.
@@ -388,9 +427,8 @@ for scenario in "${scenarios_wanted[@]}"; do
   dir="$scenarios_dir/$scenario"
   out="$run_dir/$scenario"
   mkdir -p "$out/artifacts"
-  act_workdir "$scenario" "$out"
+  workdir="$out/work"
   workflow="$scenario-$run_id-$checkout_id.yml"
-  cp "$dir/caller.yml" "$out/$workflow"
   mark_requests > "$out/.marks"
   started=$SECONDS
 
@@ -407,7 +445,7 @@ for scenario in "${scenarios_wanted[@]}"; do
     -v "$dir:/integration/scenario:ro" \
     "$act_image" bash -c 'address="$(hostname -i)" && exec act "$@" --artifact-server-addr "${address%% *}" --cache-server-addr "${address%% *}"' act \
     workflow_dispatch \
-    -W "/integration/out/$workflow" \
+    -W "/integration/work/.github/workflows/$workflow" \
     -e /integration/scenario/event.json \
     -P "ubuntu-latest=$runner_image" \
     --container-architecture "$platform" \

@@ -178,7 +178,7 @@ A count in a doc — how many scripts, how many tests — is marked so a test ca
 check it:
 
 ```markdown
-<sub><!--count:scripts-->160<!--/count-->+ scripts · <!--count:tests-->2200<!--/count-->+ tests</sub>
+<sub><!--count:scripts-->160<!--/count-->+ scripts · <!--count:tests-->2300<!--/count-->+ tests</sub>
 ```
 
 `test/docs-facts.bats` derives each one from the repository and fails when they
@@ -322,14 +322,37 @@ make test-integration ARGS=--record    # refresh the recorded downloads
 ```
 
 It needs Docker running and nothing else: no pushed branch, no secret, and no
-network once the images are built. `scripts/integration/run.sh` creates an
-`--internal` network for the run, makes the test authority (once per machine,
-under `~/.cache/shared-workflows-integration/ca`, valid 30 days), builds the
-runner and act images when their tags are missing (the first run takes a
+network once the images are built and the actions mirrored.
+`scripts/integration/run.sh` creates an `--internal` network for the run,
+makes the test authority (once per machine, under
+`~/.cache/shared-workflows-integration/ca`, valid 30 days), builds the runner
+and act images when their tags are missing (the first run takes a
 minute or two; a warm `hello` run takes about two seconds), starts the fakes,
 then runs each scenario's `caller.yml` under act, inside the act image, on the
 same network. Every job container gets that network, no Docker socket, and
 the resolver sink as its DNS server.
+
+What act runs is this working tree as it is on disk, uncommitted and
+untracked files included, ignored ones left out:
+`scripts/integration/snapshot.sh` commits it, through a temporary index and
+object directory so the checkout's own index, refs, stash and files are never
+touched, into
+`.integration/<run>/repos/blinkbitcoin/shared-workflows.git`, and each
+scenario runs in a clone of that commit whose origin is
+`https://github.com/blinkbitcoin/shared-workflows`, so act hands its jobs that
+repository and that commit as `github.repository` and `github.sha`. The
+caller is copied into the clone, never into the snapshot.
+`scripts/integration/mirror-actions.sh` mirrors every action the workflows
+use, and every action those actions use, into
+`~/.cache/shared-workflows-integration/mirror/`: a shallow fetch over plain
+https, the first time a ref is seen, and nothing after (about 40 MB for the
+25 refs today). A sha pin must resolve to exactly that commit. Each run gets a
+bare copy of each mirror beside the snapshot. `scripts/integration/consumer.sh`
+derives the fixture consumer, the template at `test/integration/consumer.json`'s
+commit with `@blinkbitcoin/app-tooling` pinned to the snapshot by the package's
+own `fix-tooling-pin`, run in the runner image so its lockfile refresh goes
+through the package proxy; the run does not call it yet, since that refresh
+needs the snapshot's tarball from a fake GitHub.
 
 A host no fake stands in for resolves to the **resolver sink**
 (`scripts/integration/resolver-sink.mjs`), which logs it and closes the
