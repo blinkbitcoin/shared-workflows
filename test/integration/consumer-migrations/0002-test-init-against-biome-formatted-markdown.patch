@@ -1,0 +1,139 @@
+diff --git a/scripts/init.test.mjs b/scripts/init.test.mjs
+index 7e3655c..198af54 100644
+--- a/scripts/init.test.mjs
++++ b/scripts/init.test.mjs
+@@ -526,13 +526,50 @@ function copyRepo({ git = false } = {}) {
+ const gitStatus = (root) =>
+   spawnSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).stdout;
+ 
++/**
++ * `text` as init's last step leaves it: init ends with `biome format --write .`
++ * when Biome is installed, so this runs the same Biome, with this repository's
++ * biome.json, over the file `rel` names, and gives `text` back unchanged when
++ * Biome is not installed, as init then does.
++ */
++function formatted(rel, text) {
++  const biome = path.join(REPO, 'node_modules/.bin/biome');
++  if (!existsSync(biome)) return text;
++  const result = spawnSync(biome, ['format', `--stdin-file-path=${rel}`], {
++    cwd: REPO,
++    input: text,
++    encoding: 'utf8',
++  });
++  assert.equal(result.status, 0, result.stderr);
++  return result.stdout;
++}
++
++/**
++ * A Markdown table row by its cells. Biome pads every column to its widest
++ * cell, so a row's padding moves whenever init drops the widest row; this
++ * writes each row back the way the template does, one space either side of a
++ * cell and one space for an empty one, and keeps every cell's text exactly as
++ * written. An escaped `\|` is part of its cell.
++ */
++const unpadded = (text) =>
++  text.replace(/^\|.*\|$/gm, (row) => {
++    const cells = row.split(/(?<!\\)\|/).slice(1, -1);
++    return `|${cells.map((cell) => (cell.trim() ? ` ${cell.trim()} ` : ' ')).join('|')}|`;
++  });
++
++/** The Markdown file `rel` under `root`, its tables unpadded. */
++const markdown = (root, rel) => unpadded(readFileSync(path.join(root, rel), 'utf8'));
++
+ /**
+  * The non-blank lines `before` has that `after` does not, in order. Blank lines
+- * are ignored because reflowing around a removal shifts them harmlessly.
++ * are ignored because reflowing around a removal shifts them harmlessly. The
++ * template's own file is formatted first, as init formats its copy, and both
++ * sides' tables are unpadded, so a line counts as removed only when its text is.
+  */
+ function removedLines(beforeRoot, afterRoot, rel) {
+-  const before = readFileSync(path.join(beforeRoot, rel), 'utf8').split('\n');
+-  const after = readFileSync(path.join(afterRoot, rel), 'utf8').split('\n');
++  const source = readFileSync(path.join(beforeRoot, rel), 'utf8');
++  const before = unpadded(formatted(rel, source)).split('\n');
++  const after = markdown(afterRoot, rel).split('\n');
+   const remaining = new Map();
+   for (const line of after) remaining.set(line, (remaining.get(line) ?? 0) + 1);
+   const gone = [];
+@@ -731,7 +768,7 @@ describe('init --yes --no-web', async () => {
+     ]) {
+       assert.doesNotMatch(readFileSync(path.join(root, rel), 'utf8'), /docs e2e web`/, rel);
+     }
+-    const quality = readFileSync(path.join(root, 'docs/quality.md'), 'utf8');
++    const quality = markdown(root, 'docs/quality.md');
+     assert.doesNotMatch(quality, /\| `web` \|/);
+     // The neighbours in that table cell survive.
+     assert.match(quality, /\| `docs` \| `e2e` \| \| \|/);
+@@ -846,7 +883,7 @@ describe('init --yes --no-web', async () => {
+   test('drops the web-only baseUrl from experiments and keeps typedRoutes', () => {
+     const config = readFileSync(path.join(root, 'app.config.ts'), 'utf8');
+     assert.doesNotMatch(config, /baseUrl|EXPO_PUBLIC_BASE_URL|GitHub Pages|ci-web/);
+-    assert.match(config, /\n {2}experiments: \{\n {4}typedRoutes: true,\n {2}\},\n/);
++    assert.match(config, /\n {4}experiments: \{\n {6}typedRoutes: true,\n {4}\},\n/);
+   });
+ 
+   // The paragraph is mostly about the Pages deploy, but its last sentence is a
+@@ -863,7 +900,7 @@ describe('init --yes --no-web', async () => {
+   // The github-pages environment exists only for the web deploy, so its row in
+   // the runbook's environments table goes, and the other three stay.
+   test("drops the github-pages row from the runbook's environments table", () => {
+-    const runbook = readFileSync(path.join(root, 'docs/release-runbook.md'), 'utf8');
++    const runbook = markdown(root, 'docs/release-runbook.md');
+     assert.doesNotMatch(runbook, /github-pages/);
+     for (const environment of ['internal', 'beta', 'production']) {
+       assert.match(runbook, new RegExp(`^\\| \`${environment}\` \\|`, 'm'), environment);
+@@ -873,7 +910,7 @@ describe('init --yes --no-web', async () => {
+   // The cd-production.yml row names the web job and ci-web.yml; the rest of
+   // the row describes the release actions, which stay.
+   test("drops the web redeploy from docs/ci.md's cd-production.yml row and keeps the row", () => {
+-    const ci = readFileSync(path.join(root, 'docs/ci.md'), 'utf8');
++    const ci = markdown(root, 'docs/ci.md');
+     const row = ci.split('\n').find((line) => line.startsWith('| `cd-production.yml` |'));
+     assert.ok(row, 'the cd-production.yml row is gone');
+     assert.doesNotMatch(row, /build-web|redeploys Pages|base-url/);
+@@ -932,14 +969,11 @@ describe('init --yes --no-web', async () => {
+   });
+ 
+   test('drops the web deploy dispatch from the docs that describe the release hop', () => {
+-    const ci = readFileSync(path.join(root, 'docs/ci.md'), 'utf8');
++    const ci = markdown(root, 'docs/ci.md');
+     const row = ci.split('\n').find((line) => line.startsWith('| `cd-release.yml` |'));
+     assert.match(row, /On a cut release, dispatches `cd-beta\.yml` at the tag \|$/);
+-    const readme = readFileSync(path.join(root, 'README.md'), 'utf8');
+-    assert.match(
+-      readme,
+-      /drafts the store notes into it; dispatches beta at a cut release {19}\|$/m,
+-    );
++    const readme = markdown(root, 'README.md');
++    assert.match(readme, /drafts the store notes into it; dispatches beta at a cut release \|$/m);
+     for (const [rel, text] of [
+       ['docs/ci.md cd-release.yml row', row],
+       ['README.md', readme],
+@@ -1084,7 +1118,7 @@ describe('init --yes --web', async () => {
+     assert.match(config, /^\s*web: \{/m);
+     assert.match(
+       config,
+-      /typedRoutes: true,\n {4}\/\/ Web only\.[\s\S]*?\.\.\.\(process\.env\.EXPO_PUBLIC_BASE_URL \? \{ baseUrl: process\.env\.EXPO_PUBLIC_BASE_URL \} : \{\}\),\n {2}\},/,
++      /typedRoutes: true,\n {6}\/\/ Web only\.[\s\S]*?\.\.\.\(process\.env\.EXPO_PUBLIC_BASE_URL \? \{ baseUrl: process\.env\.EXPO_PUBLIC_BASE_URL \} : \{\}\),\n {4}\},/,
+     );
+     // The line itself, straight after the beta dispatch, with no gap where the
+     // marker lines were.
+@@ -1100,7 +1134,7 @@ describe('init --yes --web', async () => {
+       /\*\*Coexistence with the web target\.\*\* `ci-web\.yml` deploys the web export/,
+     );
+     assert.match(
+-      readFileSync(path.join(root, 'docs/release-runbook.md'), 'utf8'),
++      markdown(root, 'docs/release-runbook.md'),
+       /^\| `github-pages` \|/m,
+     );
+     assert.match(
+@@ -1114,7 +1148,7 @@ describe('init --yes --web', async () => {
+   });
+ 
+   test('keeps the web-files.txt doc row, reworded now that make init is gone', () => {
+-    const index = readFileSync(path.join(root, 'docs/README.md'), 'utf8');
++    const index = markdown(root, 'docs/README.md');
+     assert.match(index, /\| \[web-files\.txt\]\(web-files\.txt\) \| The list of web-only files\./);
+     assert.doesNotMatch(index, /make init/);
+   });
