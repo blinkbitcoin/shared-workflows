@@ -50,14 +50,21 @@ scripts/integration/ the isolated integration tests' own parts: run (the harness
                     resolver-sink (the answer to every host no fake serves), package-proxy (the
                     package registries, recorded once with --record and replayed after), fake-github
                     (github.com, codeload, the API and uploads: git over smart HTTP, tarballs,
-                    release downloads through the proxy, 501 for anything undeclared), test-ca
+                    release downloads through the proxy, 501 for anything undeclared) with
+                    fake-github-api (the calls the workflows make: refs, releases, pull
+                    requests, dispatches, uploads, answered from the fake's own state),
+                    llm-stub (the AI provider, one fixed answer) and stores-sink (the app
+                    stores, every request refused and logged), assert-run (the verdict:
+                    each run's requests and the fake GitHub's state against the scenario's
+                    expectations), test-ca
                     (the authority and server certificate, kept per checkout), build-images (the
                     runner and act images, from test/integration/images), snapshot (the working
                     tree as one commit, never touching the checkout's index or refs),
                     mirror-actions (every action the workflows and callers use, kept in the
                     user's cache; a tag or branch moves only with --record) and consumer (the template at test/integration/consumer.json,
-                    pinned to the snapshot by the package's fix-tooling-pin, once the fake GitHub
-                    runs); the scenarios are
+                    migrated by the patches in test/integration/consumer-migrations/ until the
+                    template's main carries them, then pinned to the snapshot by the package's
+                    fix-tooling-pin, once the fake GitHub runs); the scenarios are
                     test/integration/scenarios/<name>/
 scripts/lib/        sourced bash helpers (common, versions, *-env, expo-config, changed-files,
                     body-section, git-clean, verify-common) and native-stack, the dispatch

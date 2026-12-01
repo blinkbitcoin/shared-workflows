@@ -97,6 +97,30 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   removed with it; a replay has none. The proxy resolves upstream names
   through a public resolver (`1.1.1.1` by default), never Docker's, which
   would answer its own aliases with itself.
+- The AI provider and the app stores are answered by two more fakes of the
+  same shape as the fake GitHub: `llm-stub.mjs` (a fixed answer that passes
+  the security review and the store notes validators) and `stores-sink.mjs`
+  (every request refused with 403 and logged, so any store request fails the
+  scenario naming the host). The Huawei AppGallery plugin
+  (fastlane-plugin-huawei_appgallery_connect 1.1.3) uses the single fixed host
+  `connect-api.cloud.huawei.com`; upload targets come back from the API at run
+  time, so behind a 403 they are never reached.
+- The OTA command-line tool, eoas (3.2.8 read; no version is pinned anywhere in
+  this family), sends to the app's `updates.url` minus a trailing `/manifest`,
+  or to `--serverUrl` when given. A local server is therefore reached with no
+  change to `publish-ota.yml`: the scenario's app config sets `updates.url`.
+- **The OTA fake is deferred.** The image `deploy/ota` names,
+  `ghcr.io/expo-open-ota/expo-open-ota:v2.0.0`, is denied; the project moved to
+  `ghcr.io/mercuretechnologies/xprem`, which exits on start with `deploy/ota`'s
+  `EOO_*` variables (it wants `JWT_SECRET` and un-prefixed names). And
+  `scripts/ota/publish.sh` does not match eoas 3.2.8's flags: no `--input-dir`
+  or `--skip-bundler`, `--rollout-percentage` takes 1 to 99 only, and the flag
+  is spelled `--nonInteractive`. Both are for a separate change; until then
+  `publish-ota` is untested by the harness.
+- The fixture template is migrated by a local patch,
+  `test/integration/consumer-migrations/0001-take-app-tooling-platform-versions.patch`,
+  applied with `git apply --index` before the pin, until the template's `main`
+  carries those changes; the patch is then deleted.
 
 ## Alternatives
 
