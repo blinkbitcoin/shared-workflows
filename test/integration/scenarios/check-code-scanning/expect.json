@@ -1,4 +1,5 @@
 {
+  "repository": "blinkbitcoin/shared-workflows",
   "jobs": {
     "changes": "success",
     "code-scanning": "success"
@@ -6,7 +7,7 @@
   "github": {
     "sarifs": [
       {
-        "repository": "<any>"
+        "id": "<any>"
       }
     ]
   }

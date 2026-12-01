@@ -138,6 +138,20 @@ describe('assertRun', () => {
     assert.equal(assertRun(fixture().runDir, { jobs: {}, artifacts: [] }, []).ok, true);
   });
 
+  test('an artifact under a run id directory is present', () => {
+    const { runDir } = fixture({ run: run({ 'artifacts/1/build-info/build-info.zip': 'x', 'artifacts/loose': 'x' }) });
+    assert.equal(assertRun(runDir, { jobs: {}, artifacts: ['build-info', 'loose'] }, []).ok, true);
+  });
+
+  test('a list expectation that finds no match says what the list holds', () => {
+    const entries = [1, 2, 3, 4, 5].map((n) => ({ id: n }));
+    const { runDir } = fixture({ run: run({ 'github-state.json': JSON.stringify({ runs: entries, pulls: entries.slice(0, 2) }) }) });
+    assert.deepEqual(assertRun(runDir, { jobs: {}, github: { runs: [{ id: 9 }], pulls: [{ id: 9 }] } }, []).failures, [
+      'github.runs[0]: expected {"id":9}, got {"id":1}, {"id":2}, {"id":3} and 2 more',
+      'github.pulls[0]: expected {"id":9}, got {"id":1}, {"id":2}',
+    ]);
+  });
+
   test('github expectations: a missing ref, release, push and asset fail', () => {
     const { runDir } = fixture({
       run: run({ 'github-state.json': JSON.stringify({ refs: { 'tags/v1': 'a' }, releases: [{ tag: 'v1', assets: ['x'] }], pushes: [] }) }),

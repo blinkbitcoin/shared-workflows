@@ -215,6 +215,23 @@ function describeRequests(entries) {
 /** Whether `count` meets a number or `>=N`. */
 const meets = (expected, count) => (typeof expected === 'number' ? count === expected : count >= Number(expected.slice(2)));
 
+/** The artifact names under DIR: the directories of DIR and those one level down (a run id's). */
+function artifactNames(dir) {
+  const names = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    names.push(entry.name);
+    if (entry.isDirectory()) names.push(...readdirSync(path.join(dir, entry.name)));
+  }
+  return names;
+}
+
+/** What a list holds, for a failure: `none` when empty, else up to three entries and how many more. */
+function holds(list) {
+  if (list.length === 0) return 'none';
+  const more = list.length > 3 ? ` and ${list.length - 3} more` : '';
+  return `${list.slice(0, 3).map((entry) => JSON.stringify(entry)).join(', ')}${more}`;
+}
+
 /**
  * The failures of the run in `runDir` against `expect`, and what was seen.
  * `allowedHosts` are the sink hosts the scenario reaches on purpose.
@@ -230,7 +247,8 @@ export function assertRun(runDir, expect, allowedHosts) {
   const jobs = jobsSeen(ran);
 
   const artifactsDir = path.join(runDir, 'artifacts');
-  const artifacts = existsSync(artifactsDir) ? readdirSync(artifactsDir) : [];
+  // act's artifact server keeps each upload under artifacts/<run id>/<name>/.
+  const artifacts = existsSync(artifactsDir) ? artifactNames(artifactsDir) : [];
   for (const name of expect.artifacts ?? []) {
     if (!artifacts.includes(name)) failures.push(`artifacts.${name}: expected present, got missing`);
   }
@@ -247,7 +265,7 @@ export function assertRun(runDir, expect, allowedHosts) {
     const actual = Array.isArray(state[field]) ? state[field] : [];
     expected.forEach((entry, index) => {
       if (!actual.some((candidate) => matches(entry, candidate))) {
-        failures.push(`github.${field}[${index}]: expected ${show(entry)}, got none`);
+        failures.push(`github.${field}[${index}]: expected ${show(entry)}, got ${holds(actual)}`);
       }
     });
   }

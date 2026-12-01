@@ -11,4 +11,4 @@ jobs:
     with:
       repository: blinkbitcoin/react-native-mobile-template
       workflow: cd-beta.yml
-      head-sha: 1111111111111111111111111111111111111111
+      head-sha: "1111111111111111111111111111111111111111"
