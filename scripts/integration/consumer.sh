@@ -95,7 +95,8 @@ for file in "$work"/.github/workflows/*.yml "$work"/.github/workflows/*.yaml; do
 done
 [ -n "$callers" ] || die "$repository at $sha calls no shared workflow, so there is nothing to pin to the snapshot"
 
-mkdir -p "$scratch/home"
+# corepack enable installs its shims into $HOME/bin, which must exist.
+mkdir -p "$scratch/home/bin"
 log "consumer: pinning @blinkbitcoin/app-tooling to $snapshot in$callers"
 if ! docker run --rm --network "$WORKFLOWS_INTEGRATION_NETWORK" \
   --user "$(id -u):$(id -g)" \

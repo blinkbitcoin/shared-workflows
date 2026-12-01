@@ -24,6 +24,19 @@ const MOST_META_BYTES = 64 * 1024;
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
+/**
+ * The paths a host on the allow list is answered for, when not all of them:
+ * github.com only for its release downloads, which the fake GitHub forwards
+ * here (scripts/integration/fake-github.mjs). Any other github.com path is the
+ * fake GitHub's to answer, never a recording's.
+ */
+export const ALLOWED_PATHS = new Map([['github.com', /^\/[^/]+\/[^/]+\/releases\/download\//]]);
+
+/** Whether ALLOWED, the hosts on the allow list, holds HOST, and ALLOWED_PATHS lets TARGET through. */
+function allowedRequest(allowed, host, target) {
+  return allowed.has(host) && (ALLOWED_PATHS.get(host)?.test(target) ?? true);
+}
+
 const HOP_BY_HOP = ['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer'];
 
 /** Response headers a recording drops: the hop-by-hop ones and those that differ on every answer. */
@@ -108,8 +121,9 @@ async function readEntry(file) {
 /**
  * The request handler of the package proxy.
  *
- * - ALLOW: the hosts it answers for; any other host, asked directly or reached
- *   by a redirect, gets 403 and is logged `denied`.
+ * - ALLOW: the hosts it answers for, each on the paths ALLOWED_PATHS gives
+ *   it (all of them, for a host it does not name); any other host or path,
+ *   asked directly or reached by a redirect, gets 403 and is logged `denied`.
  * - Each answer is kept under `cacheKey`: the method, the host, the path with
  *   its query string, and the request's Accept (`normalAccept`).
  * - MODE `replay`: answers from CACHEDIR only, the status, headers and body as
@@ -130,14 +144,15 @@ async function readEntry(file) {
  */
 export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl }) {
   const allowed = new Set(allow.map((host) => host.toLowerCase()));
+  const answered = [...allowed].map((host) => (ALLOWED_PATHS.has(host) ? `${host} (release downloads alone)` : host)).join(', ');
 
   return (req, res) => {
     const host = hostOf(req.headers.host);
     const note = (status, outcome, where = { host, target: req.url }, extra = {}) => {
       log({ service: 'proxy', host: where.host, method: req.method, path: where.target, status, outcome, ...extra });
     };
-    if (!allowed.has(host)) {
-      reply(res, 403, `not allowed: ${host}${req.url} - the package proxy answers for ${[...allowed].join(', ')}`);
+    if (!allowedRequest(allowed, host, req.url)) {
+      reply(res, 403, `not allowed: ${host}${req.url} - the package proxy answers for ${answered}`);
       note(403, 'denied');
       return;
     }
@@ -201,7 +216,7 @@ async function record(req, res, { host, file, note, allowed, fetchImpl }) {
       return;
     }
     const target = `${next.pathname}${next.search}`;
-    if (!allowed.has(next.hostname)) {
+    if (!allowedRequest(allowed, next.hostname, target)) {
       reply(res, 403, `not allowed: ${next.hostname}${target} (a redirect from ${url})`);
       note(403, 'denied', { host: next.hostname, target });
       return;

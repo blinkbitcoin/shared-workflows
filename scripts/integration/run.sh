@@ -27,13 +27,23 @@
 # with --record, for every tag and branch: a moving ref is frozen at its last
 # recording until the next --record. actions.txt names each ref's commit.
 #
+# The fake GitHub (fake-github.mjs) serves those repositories as github.com,
+# codeload.github.com, api.github.com and uploads.github.com, and forwards
+# release downloads to the package proxy. Once it runs, consumer.sh derives the
+# fixture consumer, the template at test/integration/consumer.json's commit
+# with @blinkbitcoin/app-tooling pinned to the snapshot, into the same
+# repositories (the template kept in the user's cache,
+# ~/.cache/shared-workflows-integration/consumer); act gives the jobs its
+# commit as vars.INTEGRATION_CONSUMER_SHA.
+#
 # Each run writes .integration/<UTC run id>/ (gitignored): fakes/<name>.jsonl,
 # one JSON line per request each fake saw, and per scenario <scenario>/ with
 # act.jsonl (act --json), artifacts/ (act's artifact server) and
 # requests.jsonl (the fakes' lines from that scenario's run). Until the
-# expectations are checked (assert-run), a scenario passes when act exits 0
-# and no line in its requests.jsonl is the resolver sink's for a host its
-# sink-allowed does not list.
+# expectations are checked (assert-run), a scenario passes when act exits 0,
+# no line in its requests.jsonl is the resolver sink's for a host its
+# sink-allowed does not list, the package proxy missed and refused nothing,
+# and the fake GitHub was asked nothing it does not declare.
 #
 # A caller, or a workflow it calls locally, with a job that declares
 # `services:` is refused (exit 2): act would run that job off the sealed network.
@@ -42,8 +52,10 @@
 # directory; WORKFLOWS_INTEGRATION_RUNS - where runs are written;
 # WORKFLOWS_INTEGRATION_REPOSITORY - the working tree snapshotted, whose
 # .github/workflows a caller's local `uses:` names (default: this checkout);
-# WORKFLOWS_INTEGRATION_UPSTREAM - where the action mirrors are fetched from
-# (default: https://github.com).
+# WORKFLOWS_INTEGRATION_UPSTREAM - where the action mirrors and the fixture
+# consumer's template are fetched from (default: https://github.com);
+# WORKFLOWS_INTEGRATION_CONSUMER - the consumer.json the fixture consumer is
+# made from.
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 
@@ -352,19 +364,29 @@ start_fake() {
     setup_error "the fake $name did not say ready within 60s: $(docker logs --tail 20 "$container" 2>&1 | tr '\n' ' ')"
 }
 
+# fake_address NAME - set address to the address of the fake NAME on the
+# network, or fail the run naming it.
+fake_address() {
+  address="$(docker inspect --format "{{(index .NetworkSettings.Networks \"$network\").IPAddress}}" "$network-$1")" ||
+    setup_error "could not read the address of the fake $1"
+  [ -n "$address" ] || setup_error "the fake $1 has no address on $network"
+}
+
 group "Start the fakes"
 start_fake sink "$runner_image" -- node /integration/scripts/resolver-sink.mjs --log /integration/log/sink.jsonl
-sink_address="$(docker inspect --format "{{(index .NetworkSettings.Networks \"$network\").IPAddress}}" "$network-sink")" ||
-  setup_error "could not read the address of the sink"
-[ -n "$sink_address" ] || setup_error "the sink has no address on $network"
+fake_address sink
+sink_address="$address"
 
 # The package proxy answers as every package host: from the downloads recorded
 # under the user's cache, or, with --record, from the real hosts as it records
 # them (scripts/integration/package-proxy.mjs). Its upstream lookups go to a
 # public resolver, never Docker's, which would answer with the proxy itself.
+# github.com is on its allow list but not among its names: the fake GitHub
+# answers as github.com and forwards the release downloads to it, the only
+# github.com paths the proxy answers.
 proxy_cache="$cache/proxy"
 mkdir -p "$proxy_cache"
-allow=()
+allow=(--allow github.com)
 for host in "${package_hosts[@]}"; do
   allow+=(--allow "$host")
 done
@@ -380,6 +402,19 @@ if [ -n "$egress" ]; then
   docker network connect "$egress" "$network-proxy" > /dev/null ||
     setup_error "could not connect the package proxy to $egress, the network it records through"
 fi
+fake_address proxy
+proxy_address="$address"
+
+# The fake GitHub serves the run's repositories (scripts/integration/fake-github.mjs).
+start_fake github "$runner_image" \
+  --volume "$repos_dir:/integration/repos" \
+  --volume "$ca_dir/server.pem:/integration/tls/server.pem:ro" \
+  --volume "$ca_dir/server-key.pem:/integration/tls/server-key.pem:ro" \
+  "${github_hosts[@]}" -- \
+  node /integration/scripts/fake-github.mjs --repos /integration/repos --proxy "https://$proxy_address" \
+  --log /integration/log/github.jsonl --cert /integration/tls/server.pem --key /integration/tls/server-key.pem
+fake_address github
+github_address="$address"
 endgroup
 
 # mark_requests - one `file count` line per fake's log: how far each has got.
@@ -407,13 +442,14 @@ requests_since() {
 # served, sorted and unique: `host NAME` for each line the resolver sink wrote
 # whose host the file ALLOWED does not list, and `missed METHOD HOSTPATH` or
 # `denied METHOD HOSTPATH` for each request the package proxy had not recorded
-# or refused. Every sink line counts: a host that is empty, missing or not a
-# plain string is named `(no host)` and is never allowed, so it fails the
-# scenario like any other. assert-run replaces it.
+# or refused, and `undeclared METHOD HOSTPATH` for each request the fake
+# GitHub does not declare. Every sink line counts: a host that is empty,
+# missing or not a plain string is named `(no host)` and is never allowed, so
+# it fails the scenario like any other. assert-run replaces it.
 unserved() {
   local line host method target
   local host_pattern='"host":"([^"]+)"' method_pattern='"method":"([^"]*)"' path_pattern='"path":"([^"]*)"'
-  local outcome_pattern='"outcome":"(missed|denied)"'
+  local outcome_pattern='"outcome":"(missed|denied|undeclared)"'
   while IFS= read -r line || [ -n "$line" ]; do
     host='(no host)'
     if [[ "$line" =~ $host_pattern ]]; then host="${BASH_REMATCH[1]}"; fi
@@ -422,7 +458,7 @@ unserved() {
         if [ "$host" != '(no host)' ] && [ -f "$2" ] && grep -qxF -- "$host" "$2"; then continue; fi
         printf 'host %s\n' "$host"
         ;;
-      *'"service":"proxy"'*)
+      *'"service":"proxy"'* | *'"service":"github"'*)
         [[ "$line" =~ $outcome_pattern ]] || continue
         outcome="${BASH_REMATCH[1]}"
         method=''
@@ -440,6 +476,51 @@ unserved() {
 listed() {
   sed -n "s/^$1 //p" <<< "$found" | paste -sd, - | sed 's/,/, /g'
 }
+
+# explain_unserved REQUESTS ALLOWED - set unserved_reasons to one reason for
+# each kind of request in REQUESTS nothing served (see unserved), naming each.
+explain_unserved() {
+  local leaked missed denied undeclared
+  found="$(unserved "$1" "$2")"
+  unserved_reasons=()
+  leaked="$(listed host)"
+  [ -z "$leaked" ] || unserved_reasons+=("reached hosts nothing serves: $leaked")
+  missed="$(listed missed)"
+  [ -z "$missed" ] || unserved_reasons+=("the package proxy has not recorded $missed - run make test-integration ARGS=--record")
+  denied="$(listed denied)"
+  [ -z "$denied" ] || unserved_reasons+=("the package proxy refused $denied: no package host it answers for")
+  undeclared="$(listed undeclared)"
+  [ -z "$undeclared" ] || unserved_reasons+=("the fake GitHub does not declare $undeclared")
+  return 0
+}
+
+# The fixture consumer, once the fake GitHub serves the snapshot's tarball its
+# lockfile refresh needs. A request of its pin step nothing served is named
+# here, as a scenario's would be: beside the failure when the step failed,
+# and as a warning when it went on without the answer (pnpm's supply-chain
+# check does not ask for the same attestations on every run, and goes on
+# past one it cannot fetch).
+group "Pin the fixture consumer"
+mark_requests > "$run_dir/.marks"
+consumer_status=0
+consumer_commit="$(WORKFLOWS_INTEGRATION_NETWORK="$network" WORKFLOWS_INTEGRATION_RUNNER_IMAGE="$runner_image" \
+  WORKFLOWS_INTEGRATION_PROXY_ADDRESS="$proxy_address" WORKFLOWS_INTEGRATION_GITHUB_ADDRESS="$github_address" \
+  WORKFLOWS_INTEGRATION_PROXY_LOG="$fakes_dir/proxy.jsonl" \
+  bash "$root/scripts/integration/consumer.sh" "$cache/consumer" "$repos_dir" "$snapshot")" || consumer_status=$?
+requests_since "$run_dir/.marks" "$run_dir/consumer-requests.jsonl"
+rm -f "$run_dir/.marks"
+explain_unserved "$run_dir/consumer-requests.jsonl" /dev/null
+reason=""
+if [ "${#unserved_reasons[@]}" -gt 0 ]; then
+  reason="$(printf '%s; ' "${unserved_reasons[@]}")"
+  reason="${reason%; }"
+fi
+if [ "$consumer_status" -ne 0 ]; then
+  setup_error "could not pin the fixture consumer to the snapshot $snapshot (consumer.sh exited $consumer_status, its output above)${reason:+: $reason} (its requests: $run_dir/consumer-requests.jsonl)"
+fi
+[ -z "$reason" ] || warn "the pin step went on past requests nothing served: $reason (its requests: $run_dir/consumer-requests.jsonl)"
+log "integration: the fixture consumer is $consumer_commit"
+endgroup
 
 failed=0
 results=()
@@ -478,21 +559,15 @@ for scenario in "${scenarios_wanted[@]}"; do
     --artifact-server-port 34567 \
     --cache-server-port 34568 \
     -s GITHUB_TOKEN=integration-fake-token \
+    --var "INTEGRATION_CONSUMER_SHA=$consumer_commit" \
     --json > "$out/act.jsonl" 2>&1 || act_status=$?
   endgroup
 
   requests_since "$out/.marks" "$out/requests.jsonl"
   rm -f "$out/.marks"
-  found="$(unserved "$out/requests.jsonl" "$dir/sink-allowed")"
   # A miss or a refusal usually fails the job as well, so each is named beside
   # act's exit: the cause, not only the effect.
-  unserved_reasons=()
-  leaked="$(listed host)"
-  [ -z "$leaked" ] || unserved_reasons+=("reached hosts nothing serves: $leaked")
-  missed="$(listed missed)"
-  [ -z "$missed" ] || unserved_reasons+=("the package proxy has not recorded $missed - run make test-integration ARGS=--record")
-  denied="$(listed denied)"
-  [ -z "$denied" ] || unserved_reasons+=("the package proxy refused $denied: no package host it answers for")
+  explain_unserved "$out/requests.jsonl" "$dir/sink-allowed"
   reasons=()
   [ "$act_status" -eq 0 ] || reasons+=("act exited $act_status (its log: $out/act.jsonl)")
   if [ "${#unserved_reasons[@]}" -gt 0 ]; then

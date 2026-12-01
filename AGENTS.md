@@ -48,13 +48,16 @@ scripts/self/       this repo's own upkeep (check-version-pins, render-versions,
 scripts/integration/ the isolated integration tests' own parts: run (the harness behind
                     make test-integration: the sealed network, the fakes, act per scenario),
                     resolver-sink (the answer to every host no fake serves), package-proxy (the
-                    package registries, recorded once with --record and replayed after), test-ca
+                    package registries, recorded once with --record and replayed after), fake-github
+                    (github.com, codeload, the API and uploads: git over smart HTTP, tarballs,
+                    release downloads through the proxy, 501 for anything undeclared), test-ca
                     (the authority and server certificate, kept per checkout), build-images (the
                     runner and act images, from test/integration/images), snapshot (the working
                     tree as one commit, never touching the checkout's index or refs),
                     mirror-actions (every action the workflows and callers use, kept in the
                     user's cache; a tag or branch moves only with --record) and consumer (the template at test/integration/consumer.json,
-                    pinned to the snapshot by the package's fix-tooling-pin); the scenarios are
+                    pinned to the snapshot by the package's fix-tooling-pin, once the fake GitHub
+                    runs); the scenarios are
                     test/integration/scenarios/<name>/
 scripts/lib/        sourced bash helpers (common, versions, *-env, expo-config, changed-files,
                     body-section, git-clean, verify-common) and native-stack, the dispatch
@@ -498,7 +501,7 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 | The store-release plugin: marketplace and manifest shape, the skills' paths through `${CLAUDE_PLUGIN_ROOT}`, and each skill's offline suite | `test/store-release-plugin.bats`, `plugins/store-release/skills/*/tests/run.sh` | `make test-unit` |
 | Workflow and action shape (inputs, permissions, step names) | `test/workflow-shape.bats`, `test/actions-shape.bats` | `make test-unit` |
 | The Linux release jobs, executed for real (Prepare, Android) | `.github/workflows/self-smoke-local.yml` via act | `make test-smoke-local` |
-| The integration harness: the sealed network, the run lock, the fakes' start, the package proxy's recording network and the check of what no fake served, against a fake Docker; the resolver sink over real sockets; the package proxy's record and replay, over real sockets and TLS; the snapshot of the working tree against a real repository, its state byte-identical after; the action mirror against a fake git; and the fixture consumer's pin, through the real fix-tooling-pin with pnpm faked | `test/integration-run.bats`, `test/integration-resolver-sink.test.mjs`, `test/package-proxy.test.mjs`, `test/integration-snapshot.bats`, `test/integration-mirror-actions.bats`, `test/integration-consumer.bats` | `make test-unit`, `make test-scripts` |
+| The integration harness: the sealed network, the run lock, the fakes' start, the package proxy's recording network, the fixture consumer's pin and the check of what no fake served or declared, against a fake Docker; the resolver sink over real sockets; the package proxy's record and replay, over real sockets and TLS; the fake GitHub against real bare repositories and the real git, over TLS; the snapshot of the working tree against a real repository, its state byte-identical after; the action mirror against a fake git; and the fixture consumer's pin, through the real fix-tooling-pin with pnpm faked | `test/integration-run.bats`, `test/integration-resolver-sink.test.mjs`, `test/package-proxy.test.mjs`, `test/fake-github.test.mjs`, `test/integration-snapshot.bats`, `test/integration-mirror-actions.bats`, `test/integration-consumer.bats` | `make test-unit`, `make test-scripts` |
 | The workflow scenarios, executed for real under act on a sealed network | `test/integration/scenarios/<name>/` via `scripts/integration/run.sh` | `make test-integration` |
 | The consumer contract: guide ↔ fixtures ↔ `contract.json` ↔ the workflows | `test/consumer-contract.bats`, `test/contract-program.bats` | `make test-unit` |
 | The app-tooling programs and modules at 100% lines, branches and functions: the contract checker's rules (including a consumer's make-ci gate set against CI and the lane secret names), `contract.json` against `contract.schema.json` and its profiles against the workflow files, the tool-version check, the store notes generator and its LLM adapters, and each program's flags, messages and exit codes | `packages/app-tooling/*.test.mjs` | `make test-package` |

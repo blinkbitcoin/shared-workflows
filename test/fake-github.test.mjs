@@ -1,0 +1,554 @@
+// scripts/integration/fake-github.mjs: the fake GitHub of an integration run,
+// which answers as github.com, codeload.github.com, api.github.com and
+// uploads.github.com inside the sealed network.
+//
+// Covered here, against real bare repositories and the real git, through an
+// in-process HTTPS server with a certificate from the run's own test
+// authority: a clone over smart HTTP (protocol v2, with and without `.git` in
+// the URL) and a request with a gzip body; the status git http-backend gives
+// passed on; a push landing in the bare
+// repository and recorded in the state's pushes, a deletion recorded with
+// the zero sha, and a refused push not recorded; a repository that is not
+// there (404, not-found); the codeload tarball of a branch and of a commit,
+// unpacking to the commit's tree under `<repository>-<sha>/`, its headers for
+// a HEAD, and a ref that is not there (404); a release download forwarded to the package proxy with
+// its path, method and Host unchanged and its answer passed back, and a proxy
+// that cannot be reached (502); the two API routes actions/checkout asks
+// before it clones (the repository, with its default branch from the bare
+// repository's HEAD, and its hash algorithm), and a repository the API does
+// not know; everything else on every host, and an unknown host, a 501 logged
+// as undeclared; GET /__state; git failing (500, logged as an error, with the
+// reason). Then every way out of main (usage errors, an unreadable
+// certificate, a port it cannot bind, a clean stop), and the program run as a
+// program and stopped with SIGTERM.
+import assert from 'node:assert/strict';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import https from 'node:https';
+import net from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { gzipSync } from 'node:zlib';
+import { USAGE, ZERO_SHA, createFakeGitHub, main, pushedRefs } from '../scripts/integration/fake-github.mjs';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SCRIPT = path.join(ROOT, 'scripts/integration/fake-github.mjs');
+const TEST_CA = path.join(ROOT, 'scripts/integration/test-ca.sh');
+
+const scratch = mkdtempSync(path.join(tmpdir(), 'fake-github-'));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+const HOSTS = ['github.com', 'api.github.com', 'codeload.github.com', 'uploads.github.com'];
+const caDir = path.join(scratch, 'ca');
+let tlsFiles;
+let caFile;
+
+/** Git with a fixed identity, in DIR, quietly; returns its output, trimmed. */
+function git(dir, ...args) {
+  return execFileSync('git', ['-C', dir, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+}
+
+/**
+ * A bare repository OWNER/NAME under REPOS, whose BRANCH (its HEAD) holds one
+ * commit with FILES; resolves to that commit.
+ */
+function bareRepository(repos, owner, name, { branch = 'main', files = { 'README.md': 'hello\n' } } = {}) {
+  const work = mkdtempSync(path.join(scratch, 'work-'));
+  execFileSync('git', ['init', '-q', `--initial-branch=${branch}`, work]);
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(work, file)), { recursive: true });
+    writeFileSync(path.join(work, file), text);
+  }
+  git(work, 'add', '-A');
+  git(work, 'commit', '-q', '-m', 'first');
+  const bare = path.join(repos, owner, `${name}.git`);
+  execFileSync('git', ['clone', '-q', '--bare', work, bare]);
+  return git(bare, 'rev-parse', 'HEAD');
+}
+
+/** The JSON lines in FILE, parsed. */
+function lines(file) {
+  return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+}
+
+/** A writable stream stand-in that keeps what was written. */
+function sink() {
+  return { text: '', write(chunk) { this.text += chunk; } };
+}
+
+/** Poll until CHECK returns true, for at most 10 s. */
+async function until(check, what) {
+  const deadline = Date.now() + 10_000;
+  while (!check()) {
+    if (Date.now() > deadline) assert.fail(`gave up waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+/** A fresh directory of repositories, with x/y in it. */
+let made = 0;
+function repositories() {
+  made += 1;
+  const repos = path.join(scratch, `repos-${made}`);
+  const commit = bareRepository(repos, 'x', 'y', { files: { 'README.md': 'hello\n', 'src/a.txt': 'a\n' } });
+  return { repos, commit };
+}
+
+/**
+ * The fake GitHub over HTTPS on loopback, with the test authority's server
+ * certificate, logging into an array. OPTIONS go to createFakeGitHub.
+ */
+async function fake(options) {
+  const entries = [];
+  const state = { pushes: [] };
+  const handler = createFakeGitHub({ log: (entry) => entries.push(entry), state, proxyCa: tlsFiles.ca, ...options });
+  const server = https.createServer({ cert: tlsFiles.cert, key: tlsFiles.key }, handler);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const close = () => new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
+  return { port: server.address().port, entries, state, close };
+}
+
+/**
+ * Send a request to PORT as HOST asks for it, over TLS (SERVERNAME, by default
+ * HOST, is the name the certificate is checked against); resolves to
+ * `{ status, headers, body }`, or `{ error }` when the connection breaks.
+ */
+function send(port, host, target, { method = 'GET', headers = {}, body, servername = host } = {}) {
+  return new Promise((resolve) => {
+    const request = https.request(
+      { host: '127.0.0.1', port, path: target, method, headers: { host, ...headers }, agent: false, ca: tlsFiles.ca, servername },
+      (response) => {
+        const chunks = [];
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks) }));
+      },
+    );
+    request.on('error', (error) => resolve({ error }));
+    request.end(body);
+  });
+}
+
+/**
+ * Git as a client of the fake on PORT: github.com resolves to it, and the test
+ * authority is trusted. Asynchronous, since the fake answers in this process.
+ */
+function client(port, dir, ...args) {
+  return promisify(execFile)('git', ['-c', `http.curloptResolve=github.com:${port}:127.0.0.1`, '-C', dir, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, GIT_SSL_CAINFO: caFile, GIT_TERMINAL_PROMPT: '0' },
+  });
+}
+
+/** A git that runs the real one, except that ARGUMENT as its first argument fails. */
+function failingGit(argument) {
+  const file = path.join(scratch, `git-failing-${argument}`);
+  writeFileSync(file, `#!/bin/sh\n[ "$1" = "${argument}" ] && { echo "${argument} broke" >&2; exit 3; }\nexec git "$@"\n`);
+  chmodSync(file, 0o755);
+  return file;
+}
+
+before(() => {
+  execFileSync('bash', [TEST_CA, caDir, ...HOSTS], { stdio: 'pipe' });
+  caFile = path.join(caDir, 'ca.pem');
+  tlsFiles = {
+    ca: readFileSync(caFile),
+    cert: readFileSync(path.join(caDir, 'server.pem')),
+    key: readFileSync(path.join(caDir, 'server-key.pem')),
+  };
+});
+
+test('git clones a repository over smart HTTP, with protocol v2 and with or without .git in the URL', async () => {
+  const { repos, commit } = repositories();
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
+  const into = mkdtempSync(path.join(scratch, 'clone-'));
+  await client(github.port, into, '-c', 'protocol.version=2', 'clone', '-q', `https://github.com:${github.port}/x/y`, 'plain');
+  await client(github.port, into, 'clone', '-q', '--depth=1', `https://github.com:${github.port}/x/y.git`, 'suffixed');
+  await github.close();
+  for (const clone of ['plain', 'suffixed']) {
+    assert.equal(git(path.join(into, clone), 'rev-parse', 'HEAD'), commit, clone);
+    assert.equal(readFileSync(path.join(into, clone, 'src/a.txt'), 'utf8'), 'a\n', clone);
+  }
+  assert.deepEqual(
+    [...new Set(github.entries.map((entry) => `${entry.method} ${entry.host}${entry.path.replace(/\?.*/, '')} ${entry.status} ${entry.outcome}`))].sort(),
+    [
+      'GET github.com/x/y.git/info/refs 200 served',
+      'GET github.com/x/y/info/refs 200 served',
+      'POST github.com/x/y.git/git-upload-pack 200 served',
+      'POST github.com/x/y/git-upload-pack 200 served',
+    ],
+  );
+  assert.ok(github.entries.every((entry) => entry.service === 'github'));
+});
+
+test('a request with a gzip body is read, and the Git-Protocol header reaches git as GIT_PROTOCOL', async () => {
+  const { repos, commit } = repositories();
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
+  const request = '0014command=ls-refs\n00010009peel\n0000';
+  const answer = await send(github.port, 'github.com', '/x/y.git/git-upload-pack', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/x-git-upload-pack-request',
+      'content-encoding': 'gzip',
+      'git-protocol': 'version=2',
+    },
+    body: gzipSync(request),
+  });
+  await github.close();
+  assert.equal(answer.status, 200, JSON.stringify(github.entries));
+  assert.equal(answer.headers['content-type'], 'application/x-git-upload-pack-result');
+  assert.match(answer.body.toString(), new RegExp(`${commit} refs/heads/main`));
+});
+
+test('the status git http-backend gives is passed on: a GET of git-upload-pack, which wants a POST', async () => {
+  const { repos } = repositories();
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
+  const answer = await send(github.port, 'github.com', '/x/y/git-upload-pack');
+  await github.close();
+  assert.equal(answer.status, 400);
+  assert.deepEqual(github.entries.map((entry) => [entry.path, entry.status, entry.outcome]), [['/x/y/git-upload-pack', 400, 'served']]);
+});
+
+test('a push lands in the bare repository and is recorded; a deletion is recorded with the zero sha; a refused push is not', async () => {
+  const { repos, commit } = repositories();
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
+  const into = mkdtempSync(path.join(scratch, 'push-'));
+  const url = `https://github.com:${github.port}/x/y`;
+  await client(github.port, into, 'clone', '-q', url, 'work');
+  const work = path.join(into, 'work');
+  writeFileSync(path.join(work, 'b.txt'), 'b\n');
+  git(work, 'add', 'b.txt');
+  git(work, 'commit', '-q', '-m', 'second');
+  const pushed = git(work, 'rev-parse', 'HEAD');
+  await client(github.port, work, 'push', '-q', 'origin', 'HEAD:refs/heads/main', 'HEAD:refs/heads/topic');
+  await client(github.port, work, 'push', '-q', 'origin', ':refs/heads/topic');
+  // The server refuses this one: its pre-receive hook says no.
+  const hook = path.join(repos, 'x/y.git/hooks/pre-receive');
+  writeFileSync(hook, '#!/bin/sh\necho "refused by the test" >&2\nexit 1\n');
+  chmodSync(hook, 0o755);
+  git(work, 'reset', '-q', '--hard', commit);
+  git(work, 'commit', '-q', '--allow-empty', '-m', 'diverged');
+  await assert.rejects(client(github.port, work, 'push', '--force', 'origin', 'HEAD:refs/heads/main'), /refused by the test/);
+  const state = await send(github.port, 'github.com', '/__state');
+  await github.close();
+  assert.equal(git(path.join(repos, 'x/y.git'), 'rev-parse', 'main'), pushed);
+  assert.deepEqual(github.state.pushes, [
+    { repository: 'x/y', ref: 'refs/heads/main', sha: pushed },
+    { repository: 'x/y', ref: 'refs/heads/topic', sha: pushed },
+    { repository: 'x/y', ref: 'refs/heads/topic', sha: ZERO_SHA },
+  ]);
+  assert.deepEqual(JSON.parse(state.body.toString()), github.state);
+  assert.ok(github.entries.some((entry) => entry.path === '/x/y/git-receive-pack' && entry.outcome === 'served'));
+});
+
+test('pushedRefs reads the commands of a receive-pack request and stops at the flush or at anything that is not one', () => {
+  const pkt = (text) => `${(text.length + 4).toString(16).padStart(4, '0')}${text}`;
+  const a = 'a'.repeat(40);
+  const b = 'b'.repeat(40);
+  const body = Buffer.from(
+    pkt(`shallow ${a}\n`) + pkt(`${a} ${b} refs/heads/main\0report-status side-band-64k\n`) + pkt(`${ZERO_SHA} ${a} refs/tags/v1\n`) + '0000PACK',
+  );
+  assert.deepEqual(pushedRefs(body), [
+    { ref: 'refs/heads/main', sha: b },
+    { ref: 'refs/tags/v1', sha: a },
+  ]);
+  assert.deepEqual(pushedRefs(Buffer.from('zzzz')), []);
+  assert.deepEqual(pushedRefs(Buffer.alloc(0)), []);
+});
+
+test('a repository that is not there is a 404, logged as not-found, on github.com and on codeload', async () => {
+  const { repos } = repositories();
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
+  const refs = await send(github.port, 'github.com', '/x/missing/info/refs?service=git-upload-pack');
+  const tarball = await send(github.port, 'codeload.github.com', '/x/missing/tar.gz/main');
+  await github.close();
+  assert.equal(refs.status, 404);
+  assert.equal(tarball.status, 404);
+  assert.deepEqual(github.entries.map((entry) => [entry.host, entry.status, entry.outcome]), [
+    ['github.com', 404, 'not-found'],
+    ['codeload.github.com', 404, 'not-found'],
+  ]);
+});
+
+test('the codeload tarball of a branch or a commit unpacks to the commit tree under <repository>-<sha>/, and a HEAD gets its headers', async () => {
+  const { repos, commit } = repositories();
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
+  const byBranch = await send(github.port, 'codeload.github.com', '/x/y/tar.gz/main');
+  const byCommit = await send(github.port, 'codeload.github.com', `/x/y/tar.gz/${commit}`);
+  const unknown = await send(github.port, 'codeload.github.com', '/x/y/tar.gz/no-such-ref');
+  const head = await send(github.port, 'codeload.github.com', '/x/y/tar.gz/main', { method: 'HEAD' });
+  await github.close();
+  assert.equal(head.status, 200, 'pnpm asks with a HEAD before it fetches');
+  assert.equal(head.headers['content-length'], String(byBranch.body.length));
+  assert.equal(head.body.length, 0);
+  for (const [what, answer] of [['branch', byBranch], ['commit', byCommit]]) {
+    assert.equal(answer.status, 200, what);
+    assert.equal(answer.headers['content-type'], 'application/x-gzip', what);
+    assert.equal(answer.headers['content-disposition'], `attachment; filename=y-${commit}.tar.gz`, what);
+    const into = mkdtempSync(path.join(scratch, 'tarball-'));
+    writeFileSync(path.join(into, 'y.tar.gz'), answer.body);
+    execFileSync('tar', ['-xzf', 'y.tar.gz'], { cwd: into });
+    assert.equal(readFileSync(path.join(into, `y-${commit}`, 'src/a.txt'), 'utf8'), 'a\n', what);
+    assert.equal(readFileSync(path.join(into, `y-${commit}`, 'README.md'), 'utf8'), 'hello\n', what);
+  }
+  assert.deepEqual(byBranch.body, byCommit.body, 'one commit is one tarball');
+  assert.equal(unknown.status, 404);
+  assert.deepEqual(github.entries.map((entry) => entry.outcome), ['served', 'served', 'not-found', 'served']);
+});
+
+/**
+ * A stand-in package proxy over HTTPS, answering every request with ANSWER
+ * and keeping each one it took.
+ */
+async function standInProxy(answer) {
+  const taken = [];
+  const server = https.createServer({ cert: tlsFiles.cert, key: tlsFiles.key }, (req, res) => {
+    taken.push({ method: req.method, url: req.url, host: req.headers.host, servername: req.socket.servername });
+    res.writeHead(answer.status, answer.headers);
+    res.end(answer.body);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const close = () => new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
+  return { url: `https://127.0.0.1:${server.address().port}`, taken, close };
+}
+
+test('a release download is forwarded to the package proxy with its path, method and Host unchanged, and its answer passed back', async () => {
+  const { repos } = repositories();
+  const proxy = await standInProxy({ status: 200, headers: { 'content-type': 'application/octet-stream', 'x-from': 'proxy' }, body: 'the asset' });
+  const github = await fake({ reposDir: repos, proxyUrl: proxy.url });
+  const download = '/org/tool/releases/download/v1.2.3/tool-linux.tar.gz?x=1';
+  const answer = await send(github.port, 'github.com', download);
+  const head = await send(github.port, 'github.com', download, { method: 'HEAD' });
+  await github.close();
+  await proxy.close();
+  assert.equal(answer.status, 200);
+  assert.equal(answer.body.toString(), 'the asset');
+  assert.equal(answer.headers['x-from'], 'proxy');
+  assert.equal(head.status, 200);
+  assert.deepEqual(proxy.taken, [
+    { method: 'GET', url: download, host: 'github.com', servername: 'github.com' },
+    { method: 'HEAD', url: download, host: 'github.com', servername: 'github.com' },
+  ]);
+  assert.deepEqual(github.entries, [
+    { service: 'github', host: 'github.com', method: 'GET', path: download, status: 200, outcome: 'forwarded' },
+    { service: 'github', host: 'github.com', method: 'HEAD', path: download, status: 200, outcome: 'forwarded' },
+  ]);
+});
+
+test('a release download the package proxy cannot answer is a 502, logged as an error with the reason', async () => {
+  const { repos } = repositories();
+  const closed = net.createServer();
+  await new Promise((resolve) => closed.listen(0, '127.0.0.1', resolve));
+  const port = closed.address().port;
+  await new Promise((resolve) => closed.close(resolve));
+  const github = await fake({ reposDir: repos, proxyUrl: `https://127.0.0.1:${port}` });
+  const answer = await send(github.port, 'github.com', '/org/tool/releases/download/v1/a.tgz');
+  await github.close();
+  assert.equal(answer.status, 502);
+  assert.match(answer.body.toString(), /could not reach the package proxy/);
+  assert.equal(github.entries[0].outcome, 'error');
+  assert.equal(github.entries[0].status, 502);
+  assert.match(github.entries[0].reason, /ECONNREFUSED/);
+});
+
+test('the API answers the repository, its default branch from HEAD, and its hash algorithm, as actions/checkout asks them', async () => {
+  const { repos } = repositories();
+  bareRepository(repos, 'x', 'trunk', { branch: 'trunk' });
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
+  const repository = await send(github.port, 'api.github.com', '/repos/x/y');
+  const trunk = await send(github.port, 'api.github.com', '/repos/x/trunk');
+  const hash = await send(github.port, 'api.github.com', '/repos/x/y/hash-algorithm');
+  const missing = await send(github.port, 'api.github.com', '/repos/x/missing');
+  const missingHash = await send(github.port, 'api.github.com', '/repos/x/missing/hash-algorithm');
+  await github.close();
+  assert.equal(repository.status, 200);
+  assert.equal(repository.headers['content-type'], 'application/json; charset=utf-8');
+  assert.deepEqual(JSON.parse(repository.body.toString()), { full_name: 'x/y', default_branch: 'main', private: false });
+  assert.deepEqual(JSON.parse(trunk.body.toString()), { full_name: 'x/trunk', default_branch: 'trunk', private: false });
+  assert.deepEqual(JSON.parse(hash.body.toString()), { hash_algorithm: 'sha1' });
+  assert.equal(missing.status, 404);
+  assert.deepEqual(JSON.parse(missing.body.toString()), { message: 'Not Found' });
+  assert.equal(missingHash.status, 404);
+  assert.deepEqual(github.entries.map((entry) => [entry.path, entry.status, entry.outcome]), [
+    ['/repos/x/y', 200, 'served'],
+    ['/repos/x/trunk', 200, 'served'],
+    ['/repos/x/y/hash-algorithm', 200, 'served'],
+    ['/repos/x/missing', 404, 'not-found'],
+    ['/repos/x/missing/hash-algorithm', 404, 'not-found'],
+  ]);
+});
+
+test('everything else is a 501, logged as undeclared: other paths and methods on every host, and an unknown host', async () => {
+  const { repos } = repositories();
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
+  const asked = [
+    ['GET', 'github.com', '/x/y/issues'],
+    ['GET', 'github.com', '/x/y'],
+    ['GET', 'github.com', '/.hidden/y/info/refs'],
+    ['GET', 'codeload.github.com', '/x/y/zip/main'],
+    ['POST', 'codeload.github.com', '/x/y/tar.gz/main'],
+    ['GET', 'codeload.github.com', '/x/y/tar.gz/-bad'],
+    ['POST', 'api.github.com', '/repos/x/y'],
+    ['GET', 'api.github.com', '/repos/x/y/pulls'],
+    ['POST', 'api.github.com', '/graphql'],
+    ['POST', 'uploads.github.com', '/repos/x/y/releases/1/assets?name=a'],
+    ['GET', 'example.com', '/'],
+  ];
+  const answers = [];
+  for (const [method, host, target] of asked) answers.push(await send(github.port, host, target, { method, servername: 'github.com' }));
+  await github.close();
+  for (const [index, answer] of answers.entries()) {
+    assert.equal(answer.status, 501, asked[index].join(' '));
+    assert.match(answer.body.toString(), /not declared: /, asked[index].join(' '));
+  }
+  assert.deepEqual(
+    github.entries.map((entry) => [entry.method, entry.host, entry.path, entry.status, entry.outcome]),
+    asked.map(([method, host, target]) => [method, host, target, 501, 'undeclared']),
+  );
+});
+
+test('a request without a Host header is undeclared, logged with an empty host', async () => {
+  const { repos } = repositories();
+  const entries = [];
+  const handler = createFakeGitHub({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9', log: (entry) => entries.push(entry), state: { pushes: [] } });
+  const answer = await new Promise((resolve) => {
+    const res = {
+      writeHead(status, headers) { this.status = status; this.headers = headers; },
+      end(body) { resolve({ status: this.status, body }); },
+    };
+    handler({ method: 'GET', url: '/x', headers: {} }, res);
+  });
+  assert.equal(answer.status, 501);
+  assert.deepEqual(entries, [{ service: 'github', host: '', method: 'GET', path: '/x', status: 501, outcome: 'undeclared' }]);
+});
+
+test('git failing is a 500, logged as an error with the reason, on every route that runs it', async () => {
+  const { repos, commit } = repositories();
+  const missing = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9', git: path.join(scratch, 'no-such-git') });
+  const spawnFailed = await send(missing.port, 'github.com', '/x/y/info/refs?service=git-upload-pack');
+  await missing.close();
+  assert.equal(spawnFailed.status, 500);
+  assert.match(missing.entries[0].reason, /ENOENT/);
+
+  const backend = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9', git: failingGit('http-backend') });
+  const backendFailed = await send(backend.port, 'github.com', '/x/y/info/refs?service=git-upload-pack');
+  await backend.close();
+  assert.equal(backendFailed.status, 500);
+  assert.match(backend.entries[0].reason, /http-backend broke/);
+
+  const archive = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9', git: failingGit('archive') });
+  const archiveFailed = await send(archive.port, 'codeload.github.com', `/x/y/tar.gz/${commit}`);
+  await archive.close();
+  assert.equal(archiveFailed.status, 500);
+  assert.match(archive.entries[0].reason, /archive broke/);
+
+  const symbolic = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9', git: failingGit('symbolic-ref') });
+  const symbolicFailed = await send(symbolic.port, 'api.github.com', '/repos/x/y');
+  await symbolic.close();
+  assert.equal(symbolicFailed.status, 500);
+  assert.deepEqual(symbolic.entries.map((entry) => [entry.status, entry.outcome]), [[500, 'error']]);
+
+  const silent = path.join(scratch, 'git-silent');
+  writeFileSync(silent, '#!/bin/sh\n[ "$1" = http-backend ] && { cat > /dev/null; printf "no head"; exit 0; }\nexec git "$@"\n');
+  chmodSync(silent, 0o755);
+  const headless = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9', git: silent });
+  const headlessFailed = await send(headless.port, 'github.com', '/x/y/info/refs?service=git-upload-pack');
+  await headless.close();
+  assert.equal(headlessFailed.status, 500);
+  assert.match(headless.entries[0].reason, /no CGI header/);
+});
+
+test('a client that goes away before its request body is read is not answered or logged', async () => {
+  const { repos } = repositories();
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
+  const tls = await import('node:tls');
+  const socket = tls.connect({ port: github.port, host: '127.0.0.1', ca: tlsFiles.ca, servername: 'github.com' });
+  await new Promise((resolve) => socket.once('secureConnect', resolve));
+  socket.write('POST /x/y/git-upload-pack HTTP/1.1\r\nhost: github.com\r\ncontent-length: 100\r\n\r\nshort');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  socket.destroy();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await github.close();
+  assert.deepEqual(github.entries, []);
+});
+
+/** The flags main needs, with the repositories REPOS and the log LOG. */
+function flags(repos, log) {
+  return [
+    '--repos', repos, '--proxy', 'https://127.0.0.1:9', '--log', log,
+    '--cert', path.join(caDir, 'server.pem'), '--key', path.join(caDir, 'server-key.pem'),
+  ];
+}
+
+test('main refuses an unknown flag, a missing flag, a port that is not one and a proxy that is not a URL, with exit 2', async () => {
+  const good = flags(scratch, path.join(scratch, 'unused.jsonl'));
+  const cases = [
+    [...good, '--fast'],
+    [],
+    good.filter((word, index, all) => word !== '--repos' && all[index - 1] !== '--repos'),
+    [...good, '--port', 'many'],
+    [...good, '--port', '70000'],
+    good.map((word) => (word === 'https://127.0.0.1:9' ? 'not a url' : word)),
+    [...good, 'extra'],
+  ];
+  for (const argv of cases) {
+    const stderr = sink();
+    assert.equal(await main(argv, { stderr, stdout: sink() }), 2, argv.join(' '));
+    assert.match(stderr.text, /usage: fake-github\.mjs/);
+  }
+  assert.match(USAGE, /--repos DIR --proxy URL/);
+});
+
+test('main exits 1 when the certificate cannot be read, or the port cannot be listened on', async () => {
+  const stderr = sink();
+  const argv = flags(scratch, path.join(scratch, 'unused.jsonl')).map((word) => (word.endsWith('server.pem') ? path.join(scratch, 'missing.pem') : word));
+  assert.equal(await main([...argv, '--port', '0'], { stderr, stdout: sink() }), 1);
+  assert.match(stderr.text, /fake-github: .*missing\.pem/);
+  const taken = net.createServer();
+  await new Promise((resolve) => taken.listen(0, '0.0.0.0', resolve));
+  try {
+    const busy = sink();
+    assert.equal(await main([...flags(scratch, path.join(scratch, 'unused.jsonl')), '--port', String(taken.address().port)], { stderr: busy, stdout: sink() }), 1);
+    assert.match(busy.text, new RegExp(`could not listen on port ${taken.address().port}`));
+  } finally {
+    taken.close();
+  }
+});
+
+test('main serves until it is stopped, logging to its file, with the state it keeps at /__state', async () => {
+  const { repos } = repositories();
+  const log = path.join(scratch, 'main.jsonl');
+  const stdout = sink();
+  let stop;
+  const stopped = new Promise((resolve) => { stop = resolve; });
+  const done = main([...flags(repos, log), '--port', '0'], { stdout, stderr: sink(), stopped });
+  await until(() => stdout.text.startsWith('ready'), 'ready');
+  const port = Number(/port=(\d+)/.exec(stdout.text)[1]);
+  const state = await send(port, 'github.com', '/__state');
+  const repository = await send(port, 'api.github.com', '/repos/x/y');
+  stop();
+  assert.equal(await done, 0);
+  assert.deepEqual(JSON.parse(state.body.toString()), { pushes: [] });
+  assert.equal(repository.status, 200);
+  assert.deepEqual(lines(log).map((entry) => [entry.path, entry.outcome]), [['/__state', 'served'], ['/repos/x/y', 'served']]);
+});
+
+test('run as a program, it says ready, answers, and exits 0 on SIGTERM', async () => {
+  const { repos } = repositories();
+  const log = path.join(scratch, 'program.jsonl');
+  const child = spawn(process.execPath, [SCRIPT, ...flags(repos, log), '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let out = '';
+  child.stdout.on('data', (chunk) => { out += chunk; });
+  const exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
+  await until(() => out.startsWith('ready'), 'the program to say ready');
+  const answer = await send(Number(/port=(\d+)/.exec(out)[1]), 'uploads.github.com', '/x');
+  child.kill('SIGTERM');
+  assert.equal(await exited, 0);
+  assert.equal(answer.status, 501);
+  assert.equal(lines(log)[0].outcome, 'undeclared');
+});

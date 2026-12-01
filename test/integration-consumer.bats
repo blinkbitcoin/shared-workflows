@@ -85,7 +85,11 @@ done
 shift
 exec "$@"
 BODY
-  stub_cmd corepack
+  # corepack enable fails, as the real one does, on an install directory that
+  # does not exist.
+  stub_cmd corepack - <<'BODY'
+[ "$1" = enable ] && [ "$2" = --install-directory ] && [ -d "$3" ] || { echo "corepack: no install directory $3" >&2; exit 1; }
+BODY
   # pnpm install writes the importer line a real install writes for the
   # package.json's spec; FAKE_PNPM_FAIL makes it fail as an unanswered fetch.
   stub_cmd pnpm - <<'BODY'

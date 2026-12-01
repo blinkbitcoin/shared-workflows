@@ -1,0 +1,419 @@
+#!/usr/bin/env node
+// The fake GitHub of an integration run (scripts/integration/run.sh): the
+// answer to github.com, codeload.github.com, api.github.com and
+// uploads.github.com inside the sealed network (docs/decisions/0027).
+//
+//   fake-github.mjs --repos DIR --proxy URL --log FILE --cert FILE --key FILE [--port N]
+//
+// It serves the bare repositories under DIR, DIR/<owner>/<repository>.git: the
+// snapshot of this working tree (snapshot.sh), the fixture consumer
+// (consumer.sh) and the action mirrors (mirror-actions.sh). Routed by the Host
+// header:
+//
+// - github.com/<owner>/<repository>[.git]/info/refs, /git-upload-pack and
+//   /git-receive-pack: git's smart HTTP, answered by `git http-backend`
+//   (GIT_PROJECT_ROOT=DIR, GIT_HTTP_EXPORT_ALL, the Git-Protocol header as
+//   GIT_PROTOCOL, so protocol v2 works, and http.receivepack on, so an
+//   anonymous push does). A push is recorded in the state's `pushes`, one
+//   `{ repository, ref, sha }` for each ref it moved, the zero sha for a ref it
+//   deleted.
+// - github.com/<owner>/<repository>/releases/download/...: forwarded to the
+//   package proxy at URL, the path, the method and the Host header unchanged,
+//   which records or replays it like any download (package-proxy.mjs).
+// - codeload.github.com/<owner>/<repository>/tar.gz/<ref>: `git archive` of the
+//   ref's commit, under `<repository>-<sha>/`, as codeload serves it (a HEAD
+//   gets its headers).
+// - api.github.com/repos/<owner>/<repository> and .../hash-algorithm: the two
+//   REST routes actions/checkout asks before it clones (see the API section
+//   below).
+// - GET /__state, on any host: the state, as JSON.
+//
+// A repository that is not under DIR, or a ref it does not hold, is a 404
+// (`not-found`). Anything else on any host is a 501 (`undeclared`), which
+// fails the scenario (run.sh): a request a workflow makes that nothing here
+// declares is never answered by accident. Git failing is a 500 (`error`).
+//
+// Every request is one JSON line appended to FILE, in the shape every fake
+// logs: `{service: 'github', host, method, path, status, outcome}`, with a
+// `reason` beside an error. The outcomes are served, not-found, forwarded,
+// undeclared and error.
+//
+// Once it listens it prints `ready port=N` on stdout (run.sh waits for it),
+// and it stops on SIGTERM or SIGINT, exiting 0. Exit 2 is a usage error, 1 a
+// certificate it cannot read or a port it cannot listen on.
+import { spawn } from 'node:child_process';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import https from 'node:https';
+import path from 'node:path';
+import { pipeline } from 'node:stream';
+import { buffer } from 'node:stream/consumers';
+import { parseArgs } from 'node:util';
+
+export const USAGE = 'usage: fake-github.mjs --repos DIR --proxy URL --log FILE --cert FILE --key FILE [--port N]';
+
+/** The sha git names a ref that is not there with: a deletion's new value. */
+export const ZERO_SHA = '0'.repeat(40);
+
+/** An owner or repository name: no path separator, and no leading dot or dash. */
+const NAME = '[A-Za-z0-9_][A-Za-z0-9_.-]*?';
+
+const GIT_SERVICE = new RegExp(`^/(${NAME})/(${NAME})(?:\\.git)?/(info/refs|git-upload-pack|git-receive-pack)$`);
+const RELEASE_DOWNLOAD = new RegExp(`^/${NAME}/${NAME}/releases/download/`);
+const CODELOAD_TARBALL = new RegExp(`^/(${NAME})/(${NAME})/tar\\.gz/([A-Za-z0-9_][A-Za-z0-9_./-]*)$`);
+
+/** Does nothing; a stream callback or error listener whose outcome is handled elsewhere. */
+function ignore() {}
+
+/** The host a Host header names, without its port, in lower case; empty when there is none. */
+function hostOf(header = '') {
+  return header.replace(/:\d+$/, '').toLowerCase();
+}
+
+/** Answer RES with STATUS and the text BODY. */
+function reply(res, status, body) {
+  res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', 'content-length': Buffer.byteLength(body) });
+  res.end(body);
+}
+
+/** Answer RES with STATUS and VALUE as JSON. */
+function replyJson(res, status, value) {
+  const body = JSON.stringify(value);
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(body) });
+  res.end(body);
+}
+
+/**
+ * Run GIT with ARGS in CWD, INPUT on its stdin; resolves to `{ code, stdout,
+ * stderr }`, stdout a Buffer, once it has exited, and rejects only when it
+ * cannot be started.
+ */
+function runGit(git, args, { cwd, env = process.env, input = Buffer.alloc(0) }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(git, args, { cwd, env });
+    const out = [];
+    const err = [];
+    child.stdout.on('data', (chunk) => out.push(chunk));
+    child.stderr.on('data', (chunk) => err.push(chunk));
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout: Buffer.concat(out), stderr: Buffer.concat(err).toString().trim() }));
+    child.stdin.on('error', ignore);
+    child.stdin.end(input);
+  });
+}
+
+/** RESULT's stdout as trimmed text; throws, naming the command and what git said, when it failed. */
+function succeeded(result, what) {
+  if (result.code !== 0) throw new Error(`git ${what} exited ${result.code}: ${result.stderr}`);
+  return result.stdout.toString().trim();
+}
+
+/**
+ * The commands of a receive-pack request BODY: `{ ref, sha }` for each
+ * `<old> <new> <ref>` pkt-line before the flush, sha being the new value. A
+ * `shallow` line is skipped; anything that is not a pkt-line ends the list.
+ * git sends a push uncompressed, so BODY is read as it came.
+ */
+export function pushedRefs(body) {
+  const commands = [];
+  let offset = 0;
+  while (offset + 4 <= body.length) {
+    const size = Number.parseInt(body.toString('latin1', offset, offset + 4), 16);
+    if (!(size > 4)) break;
+    const line = body.toString('latin1', offset + 4, offset + size).split('\0')[0];
+    const command = /^[0-9a-f]{40} ([0-9a-f]{40}) (\S+)/.exec(line);
+    if (command) commands.push({ ref: command[2], sha: command[1] });
+    offset += size;
+  }
+  return commands;
+}
+
+/**
+ * The output of a CGI program, OUTPUT, as `{ status, headers, body }`: the
+ * header lines up to the blank line, a `Status:` among them giving the status
+ * (200 without one). Throws when there is no blank line.
+ */
+function cgiAnswer(output) {
+  const end = output.indexOf('\r\n\r\n');
+  if (end < 0) throw new Error(`git http-backend wrote no CGI header: ${output.toString('latin1', 0, 200)}`);
+  const headers = {};
+  let status = 200;
+  for (const line of output.toString('latin1', 0, end).split('\r\n')) {
+    const colon = line.indexOf(':');
+    const name = line.slice(0, colon).trim().toLowerCase();
+    const value = line.slice(colon + 1).trim();
+    if (name === 'status') status = Number.parseInt(value, 10);
+    else headers[name] = value;
+  }
+  return { status, headers, body: output.subarray(end + 4) };
+}
+
+/**
+ * The request handler of the fake GitHub.
+ *
+ * - REPOSDIR: the bare repositories, REPOSDIR/<owner>/<repository>.git.
+ * - PROXYURL: the package proxy, `https://<address>[:port]`, which release
+ *   downloads are forwarded to; PROXYCA replaces the authorities trusted for
+ *   it when given (the tests' own; in a run, NODE_EXTRA_CA_CERTS holds the
+ *   test authority).
+ * - LOG gets one entry per request; STATE is kept here and answered at
+ *   /__state, `pushes` growing with each push.
+ * - GIT: the git it runs (the tests' stand-ins).
+ */
+export function createFakeGitHub({ reposDir, proxyUrl, proxyCa, log, state, git = 'git' }) {
+  const repository = (owner, name) => {
+    const dir = path.join(reposDir, owner, `${name}.git`);
+    return existsSync(dir) ? dir : null;
+  };
+
+  return (req, res) => {
+    const host = hostOf(req.headers.host);
+    const queryAt = req.url.indexOf('?');
+    const pathname = queryAt < 0 ? req.url : req.url.slice(0, queryAt);
+    const query = queryAt < 0 ? '' : req.url.slice(queryAt + 1);
+    const note = (status, outcome, extra = {}) => {
+      log({ service: 'github', host, method: req.method, path: req.url, status, outcome, ...extra });
+    };
+    const notFound = (message) => {
+      reply(res, 404, message);
+      note(404, 'not-found');
+    };
+    const route = { req, res, note, notFound, pathname, query, repository, reposDir, git, state };
+    let handled;
+    if (req.method === 'GET' && pathname === '/__state') {
+      replyJson(res, 200, state);
+      note(200, 'served');
+      handled = Promise.resolve(true);
+    } else if (host === 'github.com') {
+      handled = github(route, proxyUrl, proxyCa);
+    } else if (host === 'codeload.github.com') {
+      handled = codeload(route);
+    } else if (host === 'api.github.com') {
+      handled = checkoutApi(route);
+    }
+    (handled ?? Promise.resolve(false)).then(
+      (answered) => {
+        if (answered === false) {
+          reply(res, 501, `not declared: ${req.method} ${host}${req.url} - the fake GitHub answers git, codeload, release downloads and the routes in scripts/integration/fake-github.mjs`);
+          note(501, 'undeclared');
+        }
+      },
+      (error) => {
+        reply(res, 500, `the fake GitHub failed: ${error.message}`);
+        note(500, 'error', { reason: error.message });
+      },
+    );
+  };
+}
+
+/** github.com: git's smart HTTP and the release downloads; false for anything else. */
+async function github(route, proxyUrl, proxyCa) {
+  const { req, pathname } = route;
+  if (RELEASE_DOWNLOAD.test(pathname)) {
+    forward(route, proxyUrl, proxyCa);
+    return true;
+  }
+  const match = GIT_SERVICE.exec(pathname);
+  if (!match) return false;
+  const [, owner, name, service] = match;
+  const dir = route.repository(owner, name);
+  if (!dir) {
+    route.notFound(`Repository not found: ${owner}/${name}`);
+    return true;
+  }
+  let body;
+  try {
+    body = await buffer(req);
+  } catch {
+    return true;
+  }
+  const env = {
+    ...process.env,
+    GIT_PROJECT_ROOT: route.reposDir,
+    GIT_HTTP_EXPORT_ALL: '1',
+    PATH_INFO: `/${owner}/${name}.git/${service}`,
+    QUERY_STRING: route.query,
+    REQUEST_METHOD: req.method,
+    CONTENT_TYPE: req.headers['content-type'] ?? '',
+    CONTENT_LENGTH: String(body.length),
+    HTTP_CONTENT_ENCODING: req.headers['content-encoding'] ?? '',
+    GIT_PROTOCOL: req.headers['git-protocol'] ?? '',
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'http.receivepack',
+    GIT_CONFIG_VALUE_0: 'true',
+  };
+  const result = await runGit(route.git, ['http-backend'], { cwd: dir, env, input: body });
+  succeeded(result, 'http-backend');
+  const answer = cgiAnswer(result.stdout);
+  if (service === 'git-receive-pack') await recordPushes(route, dir, `${owner}/${name}`, pushedRefs(body));
+  route.res.writeHead(answer.status, { ...answer.headers, 'content-length': answer.body.length });
+  route.res.end(answer.body);
+  route.note(answer.status, 'served');
+  return true;
+}
+
+/**
+ * Add to the state's pushes each of COMMANDS the repository in DIR now holds:
+ * a ref at its new sha, or gone for a deletion. A command the repository
+ * refused (a hook, a rule) left the ref where it was, and is not a push.
+ */
+async function recordPushes(route, dir, repository, commands) {
+  const listing = succeeded(await runGit(route.git, ['for-each-ref', '--format=%(objectname) %(refname)'], { cwd: dir }), 'for-each-ref');
+  const refs = new Map(listing.split('\n').filter(Boolean).map((line) => line.split(' ').reverse()));
+  for (const { ref, sha } of commands) {
+    if ((refs.get(ref) ?? ZERO_SHA) === sha) route.state.pushes.push({ repository, ref, sha });
+  }
+}
+
+/** Forward the request to the package proxy, the path, method and Host unchanged, and pass its answer back. */
+function forward({ req, res, note }, proxyUrl, proxyCa) {
+  const failed = (error) => {
+    reply(res, 502, `could not reach the package proxy at ${proxyUrl}: ${error.message}`);
+    note(502, 'error', { reason: error.message });
+  };
+  const upstream = https.request(
+    new URL(req.url, proxyUrl),
+    { method: req.method, headers: req.headers, ca: proxyCa, servername: hostOf(req.headers.host) },
+    (answer) => {
+      upstream.off('error', failed).on('error', ignore);
+      res.writeHead(answer.statusCode, answer.headers);
+      pipeline(answer, res, ignore);
+      note(answer.statusCode, 'forwarded');
+    },
+  );
+  upstream.on('error', failed);
+  pipeline(req, upstream, ignore);
+}
+
+/**
+ * codeload.github.com: the tarball of a ref, or for a HEAD (pnpm asks one
+ * before it fetches) its headers alone; false for anything else.
+ */
+async function codeload(route) {
+  const match = CODELOAD_TARBALL.exec(route.pathname);
+  if (!['GET', 'HEAD'].includes(route.req.method) || !match) return false;
+  const [, owner, name, ref] = match;
+  const dir = route.repository(owner, name);
+  const resolved = dir && (await runGit(route.git, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd: dir }));
+  if (!resolved || resolved.code !== 0) {
+    route.notFound(`not found: ${owner}/${name} at ${ref}`);
+    return true;
+  }
+  const commit = resolved.stdout.toString().trim();
+  const archive = await runGit(route.git, ['archive', '--format=tar.gz', `--prefix=${name}-${commit}/`, commit], { cwd: dir });
+  succeeded(archive, 'archive');
+  route.res.writeHead(200, {
+    'content-type': 'application/x-gzip',
+    'content-disposition': `attachment; filename=${name}-${commit}.tar.gz`,
+    'content-length': archive.stdout.length,
+  });
+  route.res.end(archive.stdout);
+  route.note(200, 'served');
+  return true;
+}
+
+// The API: only what actions/checkout asks before it clones. A checkout with
+// no `ref` asks the repository for its default branch, and a checkout of a
+// repository other than the workflow's own (whose commit it does not know)
+// asks for its hash algorithm; the answers come from the bare repository.
+// The REST and GraphQL handlers of the fake GitHub's state take this place.
+const API_REPOSITORY = new RegExp(`^/repos/(${NAME})/(${NAME})(/hash-algorithm)?$`);
+
+/** api.github.com: the repository and its hash algorithm; false for anything else. */
+async function checkoutApi(route) {
+  const match = API_REPOSITORY.exec(route.pathname);
+  if (route.req.method !== 'GET' || !match) return false;
+  const [, owner, name, hashAlgorithm] = match;
+  const dir = route.repository(owner, name);
+  if (!dir) {
+    replyJson(route.res, 404, { message: 'Not Found' });
+    route.note(404, 'not-found');
+    return true;
+  }
+  const answer = hashAlgorithm
+    ? { hash_algorithm: succeeded(await runGit(route.git, ['rev-parse', '--show-object-format'], { cwd: dir }), 'rev-parse') }
+    : {
+        full_name: `${owner}/${name}`,
+        default_branch: succeeded(await runGit(route.git, ['symbolic-ref', '--short', 'HEAD'], { cwd: dir }), 'symbolic-ref'),
+        private: false,
+      };
+  replyJson(route.res, 200, answer);
+  route.note(200, 'served');
+  return true;
+}
+
+/** A promise that resolves on the first SIGTERM or SIGINT. */
+function whenSignalled() {
+  return new Promise((resolve) => {
+    process.once('SIGTERM', resolve);
+    process.once('SIGINT', resolve);
+  });
+}
+
+/** A port number from the command line, or null for one that is not. */
+function port(value) {
+  const number = /^\d+$/.test(value) ? Number(value) : -1;
+  return number >= 0 && number <= 65535 ? number : null;
+}
+
+/**
+ * The whole program, resolving to its exit code once it stops. Its streams,
+ * the log writer and the stop signal arrive through the second argument, so
+ * the tests reach every path in-process.
+ */
+export async function main(argv, { stdout = process.stdout, stderr = process.stderr, append = appendFileSync, stopped } = {}) {
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args: argv,
+      options: {
+        repos: { type: 'string' },
+        proxy: { type: 'string' },
+        log: { type: 'string' },
+        cert: { type: 'string' },
+        key: { type: 'string' },
+        port: { type: 'string', default: '443' },
+      },
+    }));
+  } catch (error) {
+    stderr.write(`${error.message}\n${USAGE}\n`);
+    return 2;
+  }
+  const listenPort = port(values.port);
+  const complete = values.repos && values.proxy && values.log && values.cert && values.key;
+  if (!complete || listenPort === null || !URL.canParse(values.proxy)) {
+    stderr.write(`${USAGE}\n`);
+    return 2;
+  }
+  const file = values.log;
+  let server;
+  try {
+    const handler = createFakeGitHub({
+      reposDir: values.repos,
+      proxyUrl: values.proxy,
+      log: (entry) => append(file, `${JSON.stringify(entry)}\n`),
+      state: { pushes: [] },
+    });
+    server = https.createServer({ cert: readFileSync(values.cert), key: readFileSync(values.key) }, handler);
+  } catch (error) {
+    stderr.write(`fake-github: ${error.message}\n`);
+    return 1;
+  }
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(listenPort, '0.0.0.0', resolve);
+    });
+  } catch (error) {
+    stderr.write(`fake-github: could not listen on port ${listenPort}: ${error.message}\n`);
+    return 1;
+  }
+  stdout.write(`ready port=${server.address().port}\n`);
+  await (stopped ?? whenSignalled());
+  await new Promise((resolve) => {
+    server.close(() => resolve());
+    server.closeAllConnections();
+  });
+  return 0;
+}
+
+if (import.meta.main) process.exitCode = await main(process.argv.slice(2));

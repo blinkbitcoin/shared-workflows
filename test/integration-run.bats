@@ -33,9 +33,17 @@
 # the snapshot, untracked files included, the caller copied in, the source
 # left as it was), the actions mirrored into the run's repositories from a
 # local upstream before the network exists, and a snapshot or a mirror that
-# fails being a setup error before any network. git is real: the source is a
-# small repository of the test's own (WORKFLOWS_INTEGRATION_REPOSITORY). The
-# real run is the task report's.
+# fails being a setup error before any network; the fake GitHub (under exactly
+# the GitHub hosts' names, serving the run's repositories, forwarding release
+# downloads to the proxy, which allows github.com for them); the fixture
+# consumer pinned to the snapshot after the fakes start, from the user's
+# cache, its commit handed to act, and a pin that fails being a setup error
+# naming the request the proxy missed; and a request the fake GitHub does not
+# declare failing the scenario, naming it, while served and forwarded ones do
+# not. git is real: the source is a small repository of the test's own
+# (WORKFLOWS_INTEGRATION_REPOSITORY), and so is the template the consumer is
+# made from (WORKFLOWS_INTEGRATION_CONSUMER, on WORKFLOWS_INTEGRATION_UPSTREAM).
+# The real run is the task report's.
 
 bats_require_minimum_version 1.5.0
 load test_helper
@@ -48,6 +56,21 @@ setup() {
   export WORKFLOWS_INTEGRATION_REPOSITORY="$BATS_TEST_TMPDIR/repository"
   git init -q "$WORKFLOWS_INTEGRATION_REPOSITORY"
   printf 'the source\n' > "$WORKFLOWS_INTEGRATION_REPOSITORY/README.md"
+  printf '{ ".": "9.8.7" }\n' > "$WORKFLOWS_INTEGRATION_REPOSITORY/.release-please-manifest.json"
+  # The template the fixture consumer is made from, on a local stand-in for the
+  # real GitHub that the action mirrors are fetched from too.
+  export WORKFLOWS_INTEGRATION_UPSTREAM="file://$BATS_TEST_TMPDIR/upstream"
+  local template="$BATS_TEST_TMPDIR/upstream/blinkbitcoin/react-native-mobile-template"
+  git init -q --initial-branch=main "$template"
+  mkdir -p "$template/.github/workflows"
+  printf 'jobs:\n  check:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0\n' > "$template/.github/workflows/ci.yml"
+  git -C "$template" add -A
+  git -C "$template" -c user.name=test -c user.email=test@example.invalid commit -q -m template
+  export WORKFLOWS_INTEGRATION_CONSUMER="$BATS_TEST_TMPDIR/consumer.json"
+  printf '{ "repository": "blinkbitcoin/react-native-mobile-template", "sha": "%s" }\n' "$(git -C "$template" rev-parse HEAD)" > "$WORKFLOWS_INTEGRATION_CONSUMER"
+  # A hello of the test's own, which uses no action: the real one checks out
+  # the fixture consumer, which only a real run serves.
+  scenario hello
   export XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
   export WORKFLOWS_INTEGRATION_RUNS="$BATS_TEST_TMPDIR/runs"
   CHECKOUT_ID="$(printf '%s' "$REPO_ROOT" | cksum | cut -d' ' -f1)"
@@ -59,7 +82,10 @@ setup() {
   # (default running); the act container waits for $FAKE_STATE/release when
   # FAKE_ACT_BLOCK is set, after touching $FAKE_STATE/act-started. Creating a
   # network that is not internal fails when FAKE_EGRESS_DOWN is set, and
-  # `network connect` when FAKE_CONNECT_DOWN is.
+  # `network connect` when FAKE_CONNECT_DOWN is. The fixture consumer's pin
+  # step (consumer.sh's container) succeeds; FAKE_PIN_MISSED makes it log a
+  # request the package proxy had not recorded, and FAKE_PIN_BROKEN makes it
+  # fail, as pnpm would.
   stub_cmd docker - <<'BODY'
 case "$1" in
   info) [ -z "${FAKE_DOCKER_DOWN:-}" ] || exit 1 ;;
@@ -81,6 +107,15 @@ case "$1" in
   logs) echo "ready dns=53 http=80 https=443 address=10.0.0.2" ;;
   run)
     case " $* " in
+      *fix-tooling-pin.mjs*)
+        if [ -n "${FAKE_PIN_MISSED:-}" ]; then
+          for dir in "$WORKFLOWS_INTEGRATION_RUNS"/*/fakes; do
+            printf '{"service":"proxy","host":"registry.npmjs.org","method":"GET","path":"/pnpm","status":599,"outcome":"missed"}\n' >> "$dir/proxy.jsonl"
+          done
+        fi
+        [ -z "${FAKE_PIN_BROKEN:-}" ] || { echo "ERR_PNPM_FETCH_599 GET https://registry.npmjs.org/pnpm" >&2; exit 1; }
+        exit 0
+        ;;
       *" -d "*) echo fake-container-id ;;
       *)
         if [ -n "${FAKE_ACT_BLOCK:-}" ]; then
@@ -196,7 +231,7 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   contains "$output" "sink" || fail "the fake is not named: $output"
   contains "$output" "exited" || fail "its state is not given: $output"
   docker_calls "network rm $(the_network)" | grep -q . || fail "network not removed: $(stub_calls docker)"
-  [ -z "$(docker_calls 'run --rm')" ] || fail "a scenario ran without its fakes"
+  [ -z "$(docker_calls 'run --rm')" ] || fail "a scenario or the pin step ran without its fakes"
 }
 
 @test "a second run from the same checkout is refused while the first is alive" {
@@ -355,7 +390,7 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   [ "$status" -eq 0 ] || fail "status $status: $output"
   local network act
   network="$(the_network)"
-  act="$(docker_calls 'run --rm')"
+  act="$(docker_calls 'run --rm --name')"
   contains "$act" "--network $network --dns 10.0.0.2" || fail "the act container: $act"
   contains "$act" "--container-options --dns 10.0.0.2" || fail "the jobs' resolver: $act"
   contains "$act" "--container-daemon-socket -" || fail "the jobs get the Docker socket: $act"
@@ -380,7 +415,7 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   run bash "$SCRIPT" hello
   [ "$status" -eq 0 ] || fail "status $status: $output"
   local name
-  for name in "Snapshot the working tree" "Mirror the actions" "Make the test authority" "Start the fakes" "Run hello" "Remove the network"; do
+  for name in "Snapshot the working tree" "Mirror the actions" "Make the test authority" "Start the fakes" "Pin the fixture consumer" "Run hello" "Remove the network"; do
     traced "$output" "$name" || fail "not traced: $name in $output"
   done
 }
@@ -423,13 +458,16 @@ proxy_lines() {
   [ -d "$XDG_CACHE_HOME/shared-workflows-integration/proxy" ] || fail "the cache directory was not made"
   contains "$proxy" "/integration/tls/server.pem:ro" || fail "the server certificate: $proxy"
   contains "$proxy" "--log /integration/log/proxy.jsonl" || fail "the log: $proxy"
-  # Exactly the plan's hosts, as aliases and on the allow list: no more, no fewer.
-  local want aliases allowed
+  # Exactly the plan's hosts as aliases, no more, no fewer; the allow list adds
+  # github.com, for the release downloads the fake GitHub forwards (the proxy
+  # itself refuses any other github.com path).
+  local want aliases allowed want_allowed
   want="$(printf '%s\n' "${PACKAGE_HOSTS[@]}" | env LC_ALL=C sort)"
+  want_allowed="$(printf '%s\n' "${PACKAGE_HOSTS[@]}" github.com | env LC_ALL=C sort)"
   aliases="$(words_after --network-alias "$proxy")"
   allowed="$(words_after --allow "$proxy")"
   [ "$aliases" = "$want" ] || fail "the proxy's aliases: $(diff <(printf '%s\n' "$want") <(printf '%s\n' "$aliases"))"
-  [ "$allowed" = "$want" ] || fail "the proxy's allow list: $(diff <(printf '%s\n' "$want") <(printf '%s\n' "$allowed"))"
+  [ "$allowed" = "$want_allowed" ] || fail "the proxy's allow list: $(diff <(printf '%s\n' "$want_allowed") <(printf '%s\n' "$allowed"))"
   for host in "${PACKAGE_HOSTS[@]}"; do
     grep -qxF "$host" "$XDG_CACHE_HOME/shared-workflows-integration/ca/server-hosts" || fail "the certificate does not name $host"
   done
@@ -463,7 +501,7 @@ proxy_lines() {
   local egress
   egress="$(docker_calls 'network create integration-egress-' | awk '{ print $NF }')"
   docker_calls "network rm $egress" | grep -q . || fail "the egress network was not removed: $(stub_calls docker)"
-  [ -z "$(docker_calls 'run --rm')" ] || fail "a scenario ran"
+  [ -z "$(docker_calls 'run --rm --name')" ] || fail "a scenario ran"
 }
 
 @test "a request the proxy has not recorded fails the scenario, naming it and the command that records it" {
@@ -534,7 +572,7 @@ proxy_lines() {
   ls "$work/.github/workflows/" | grep -qE "^hello-[0-9]{8}T[0-9]{6}Z-$CHECKOUT_ID\.yml$" || fail "the caller copy: $(ls "$work/.github/workflows/")"
   [ -z "$(git -C "$(the_run)/repos/blinkbitcoin/shared-workflows.git" ls-tree -r --name-only main -- .github)" ] || fail "the caller entered the snapshot"
   [ "$(git --no-optional-locks -C "$source" status --porcelain=v1 --untracked-files=all)" = "$before" ] || fail "the source changed"
-  contains "$(docker_calls 'run --rm')" "-v $work:/integration/work -w /integration/work" || fail "act does not run in the clone: $(docker_calls 'run --rm')"
+  contains "$(docker_calls 'run --rm --name')" "-v $work:/integration/work -w /integration/work" || fail "act does not run in the clone: $(docker_calls 'run --rm --name')"
 }
 
 # upstream_action OWNER/NAME TAG - a local stand-in for the real GitHub, at
@@ -626,4 +664,84 @@ upstream_action() {
   [ "$status" -eq 0 ] || fail "record: $status $output"
   [ "$(cat "$(the_run)/actions.txt")" = "org/tool@v1 $new" ] || fail "--record kept the old commit: $(cat "$(the_run)/actions.txt")"
   [ "$(git -C "$(the_run)/repos/org/tool.git" rev-parse 'v1^{commit}')" = "$new" ] || fail "the run's copy is not at the new commit"
+}
+
+@test "the fake GitHub answers as the GitHub hosts, serving the run's repositories and forwarding release downloads to the proxy" {
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local network github host want aliases
+  network="$(the_network)"
+  github="$(docker_calls "run -d --name $network-github")"
+  [ -n "$github" ] || fail "no fake GitHub started: $(stub_calls docker)"
+  contains "$github" "--network $network" || fail "its network: $github"
+  contains "$github" "--dns 10.0.0.2" || fail "it does not resolve through the sink: $github"
+  contains "$github" "-v $(the_run)/repos:/integration/repos " || fail "the run's repositories: $github"
+  contains "$github" "fake-github.mjs --repos /integration/repos --proxy https://10.0.0.2 " || fail "the program, its repositories or the proxy: $github"
+  contains "$github" "--log /integration/log/github.jsonl" || fail "the log: $github"
+  contains "$github" "/integration/tls/server.pem:ro" || fail "the server certificate: $github"
+  want="$(printf '%s\n' github.com api.github.com codeload.github.com uploads.github.com | env LC_ALL=C sort)"
+  aliases="$(words_after --network-alias "$github")"
+  [ "$aliases" = "$want" ] || fail "the fake GitHub's aliases: $aliases"
+  for host in github.com api.github.com codeload.github.com uploads.github.com; do
+    grep -qxF "$host" "$XDG_CACHE_HOME/shared-workflows-integration/ca/server-hosts" || fail "the certificate does not name $host"
+  done
+}
+
+@test "the fixture consumer is pinned to the snapshot once the fake GitHub runs, from the user's cache, and act is given its commit" {
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local network consumer snapshot pin
+  network="$(the_network)"
+  consumer="$(git -C "$(the_run)/repos/blinkbitcoin/react-native-mobile-template.git" rev-parse main)" || fail "no fixture consumer in the run's repositories"
+  snapshot="$(git -C "$(the_run)/repos/blinkbitcoin/shared-workflows.git" rev-parse main)"
+  contains "$(git -C "$(the_run)/repos/blinkbitcoin/react-native-mobile-template.git" show main:.github/workflows/ci.yml)" "check.yml@$snapshot # v9.8.7" ||
+    fail "the consumer does not call the snapshot"
+  [ -d "$XDG_CACHE_HOME/shared-workflows-integration/consumer/blinkbitcoin/react-native-mobile-template.git" ] || fail "the template is not in the user's cache"
+  pin="$(docker_calls 'fix-tooling-pin.mjs')"
+  contains "$pin" "run --rm --network $network" || fail "the pin step's network: $pin"
+  contains "$pin" "--add-host github.com:10.0.0.2" || fail "the pin step does not reach the fake GitHub: $pin"
+  contains "$(docker_calls 'run --rm --name')" "--var INTEGRATION_CONSUMER_SHA=$consumer" || fail "act is not given the consumer's commit: $(docker_calls 'run --rm --name')"
+  local fakes pinned
+  fakes="$(grep -n '^trace: Start the fakes ' <<< "$output" | cut -d: -f1)"
+  pinned="$(grep -n '^::group::Pin the fixture consumer$' <<< "$output" | cut -d: -f1)"
+  [ -n "$fakes" ] && [ -n "$pinned" ] && [ "$pinned" -gt "$fakes" ] || fail "not pinned after the fakes started: $output"
+  contains "$output" "integration: the fixture consumer is $consumer" || fail "the commit is not logged: $output"
+}
+
+@test "a fixture consumer that cannot be pinned is a setup error naming the request the proxy missed, and no scenario runs" {
+  FAKE_PIN_MISSED=1 FAKE_PIN_BROKEN=1 run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "could not pin the fixture consumer to the snapshot" || fail "the phase is not named: $output"
+  contains "$output" "the package proxy has not recorded GET registry.npmjs.org/pnpm - run make test-integration ARGS=--record" || fail "the miss is not named: $output"
+  contains "$output" "$(the_run)/consumer-requests.jsonl" || fail "its requests are not named: $output"
+  [ -z "$(docker_calls 'run --rm --name')" ] || fail "a scenario ran"
+  docker_calls "network rm $(the_network)" | grep -q . || fail "network not removed: $(stub_calls docker)"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  FAKE_PIN_BROKEN=1 run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "(consumer.sh exited 1, its output above) (its requests: " || fail "a failure with nothing missed: $output"
+}
+
+@test "a request the fake GitHub does not declare fails the scenario, naming it, and its served requests do not" {
+  scenario asks
+  local lines
+  lines="$(proxy_lines \
+    '{"service":"github","host":"api.github.com","method":"POST","path":"/graphql","status":501,"outcome":"undeclared"}' \
+    '{"service":"github","host":"github.com","method":"GET","path":"/x/y/info/refs?service=git-upload-pack","status":200,"outcome":"served"}' \
+    '{"service":"github","host":"github.com","method":"GET","path":"/o/r/releases/download/v1/a","status":200,"outcome":"forwarded"}')"
+  FAKE_ACT_SINK_LINES="$lines" run bash "$SCRIPT" asks
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  local result
+  result="$(grep '^FAIL asks' <<< "$output")"
+  contains "$result" "the fake GitHub does not declare POST api.github.com/graphql" || fail "the request is not named: $result"
+  not_contains "$result" "info/refs" || fail "a served request is named: $result"
+  not_contains "$result" "releases/download" || fail "a forwarded request is named: $result"
+}
+
+@test "a request the pin step went on past without an answer is a warning naming it, and the run goes on" {
+  FAKE_PIN_MISSED=1 run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "the pin step went on past requests nothing served: the package proxy has not recorded GET registry.npmjs.org/pnpm" ||
+    fail "the miss is not named: $output"
+  contains "$output" "PASS hello" || fail "the scenario did not run: $output"
 }

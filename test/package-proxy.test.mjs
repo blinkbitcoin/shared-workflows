@@ -11,7 +11,10 @@
 // content-length the stored body's size; a HEAD answer; a 404 recorded and
 // replayed; a recording refreshing an older one; a replay miss (599, naming
 // the request and the command that records it); a host off the allow list
-// (403, denied, in both modes, upstream never asked); an upstream 5xx passed
+// (403, denied, in both modes, upstream never asked); github.com answered for
+// its release downloads alone (followed to the asset host and stored under the
+// first key), any other github.com path denied, asked or reached by a
+// redirect, in both modes; an upstream 5xx passed
 // through with its status and body and not stored; an upstream that cannot be
 // reached (502); an answer cut short (no entry, no temporary file); a client
 // that goes away before its request is read; a redirect followed to an allowed
@@ -372,6 +375,50 @@ test('a host off the allow list gets 403, logged as denied, in either mode, and 
       { service: 'proxy', host: 'evil.example.org', method: 'GET', path: '/x', status: 403, outcome: 'denied' },
       { service: 'proxy', host: '', method: 'GET', path: '/y', status: 403, outcome: 'denied' },
     ]);
+  }
+});
+
+test('github.com is answered for its release downloads alone: followed to the asset host, stored under the first key, replayed', async () => {
+  const dir = cacheDir();
+  const allow = [...ALLOW, 'github.com', 'release-assets.githubusercontent.com'];
+  const download = '/org/tool/releases/download/v1.2.3/tool-linux.tar.gz';
+  const remote = upstream({
+    [`https://github.com${download}`]: { status: 302, headers: { location: 'https://release-assets.githubusercontent.com/asset/1?sig=2' } },
+    'https://release-assets.githubusercontent.com/asset/1?sig=2': { headers: { 'content-type': 'application/octet-stream' }, body: BINARY },
+  });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl, allow });
+  const live = await send(recording.port, 'github.com', download);
+  await recording.close();
+  assert.equal(live.status, 200);
+  assert.deepEqual(live.body, BINARY);
+  assert.deepEqual(readdirSync(dir), [cacheKey('GET', 'github.com', download)]);
+  assert.deepEqual(recording.entries, [
+    { service: 'proxy', host: 'github.com', method: 'GET', path: download, status: 200, outcome: 'recorded' },
+  ]);
+  const replaying = await proxy('replay', { dir, allow });
+  const replayed = await send(replaying.port, 'github.com', download);
+  await replaying.close();
+  assert.deepEqual(replayed.body, BINARY);
+});
+
+test('any other github.com path is denied, asked or reached by a redirect, in either mode, and upstream is never asked for it', async () => {
+  const allow = [...ALLOW, 'github.com'];
+  for (const mode of ['record', 'replay']) {
+    const remote = upstream({ 'https://nodejs.org/to-github': { status: 302, headers: { location: 'https://github.com/org/tool/archive/main.tar.gz' } } });
+    const running = await proxy(mode, { fetchImpl: remote.fetchImpl, allow });
+    const asked = await send(running.port, 'github.com', '/org/tool/archive/main.tar.gz');
+    const page = await send(running.port, 'github.com', '/org/tool/releases');
+    await send(running.port, 'nodejs.org', '/to-github');
+    await running.close();
+    assert.equal(asked.status, 403, mode);
+    assert.match(asked.body.toString(), /not allowed: github\.com\/org\/tool\/archive\/main\.tar\.gz - .*github\.com \(release downloads alone\)/);
+    assert.equal(page.status, 403, mode);
+    assert.deepEqual(remote.calls.map((call) => call.url).filter((url) => url.startsWith('https://github.com')), [], mode);
+    assert.deepEqual(running.entries.filter((entry) => entry.host === 'github.com').map((entry) => [entry.path, entry.status, entry.outcome]), [
+      ['/org/tool/archive/main.tar.gz', 403, 'denied'],
+      ['/org/tool/releases', 403, 'denied'],
+      ...(mode === 'record' ? [['/org/tool/archive/main.tar.gz', 403, 'denied']] : []),
+    ], mode);
   }
 });
 

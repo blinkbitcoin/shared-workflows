@@ -322,12 +322,14 @@ make test-integration ARGS=--record    # refresh the recorded downloads
 ```
 
 It needs Docker running and nothing else: no pushed branch, no secret, and no
-network once the images are built and the actions mirrored.
+network once the images are built, the actions mirrored and the fixture
+consumer's template fetched.
 `scripts/integration/run.sh` creates an `--internal` network for the run,
 makes the test authority (once per machine, under
 `~/.cache/shared-workflows-integration/ca`, valid 30 days), builds the runner
 and act images when their tags are missing (the first run takes a
-minute or two; a warm `hello` run takes about two seconds), starts the fakes,
+minute or two; a warm `hello` run takes under a minute, most of it the
+fixture consumer's lockfile refresh), starts the fakes,
 then runs each scenario's `caller.yml` under act, inside the act image, on the
 same network. Every job container gets that network, no Docker socket, and
 the resolver sink as its DNS server.
@@ -350,12 +352,38 @@ the 25 refs today). A sha pin must resolve to exactly that commit, and is never
 fetched again. A tag or branch (`actions/checkout@v7`) is frozen at the commit
 it was last fetched at: only `ARGS=--record` asks GitHub again and moves it.
 Each run lists every ref and its commit in `.integration/<run>/actions.txt`
-and in its log, and gets a bare copy of each mirror beside the snapshot. `scripts/integration/consumer.sh`
-derives the fixture consumer, the template at `test/integration/consumer.json`'s
-commit with `@blinkbitcoin/app-tooling` pinned to the snapshot by the package's
-own `fix-tooling-pin`, run in the runner image so its lockfile refresh goes
-through the package proxy; the run does not call it yet, since that refresh
-needs the snapshot's tarball from a fake GitHub.
+and in its log, and gets a bare copy of each mirror beside the snapshot.
+
+The **fake GitHub** (`scripts/integration/fake-github.mjs`) joins the network as
+`github.com`, `codeload.github.com`, `api.github.com` and `uploads.github.com`,
+and serves those repositories: git over smart HTTP through `git http-backend`
+(protocol v2, and pushes, each recorded in its state, which `GET /__state`
+returns), `codeload.github.com/<owner>/<repository>/tar.gz/<ref>` as
+`git archive` under `<repository>-<sha>/`, and the two API routes
+`actions/checkout` asks before it clones: the repository, with its default
+branch from the bare repository's `HEAD`, and its hash algorithm. A release
+download (`github.com/<owner>/<repository>/releases/download/...`) is forwarded
+to the package proxy, which records and replays it like any download; the
+proxy answers `github.com` for those paths alone. Anything else, on any of its
+hosts, is a `501` logged as `undeclared`, and fails the scenario, naming it:
+
+```text
+FAIL release 1s: the fake GitHub does not declare POST api.github.com/graphql (its requests: ...)
+```
+
+Once it runs, `scripts/integration/consumer.sh` derives the **fixture
+consumer**, the template at `test/integration/consumer.json`'s commit (kept in
+`~/.cache/shared-workflows-integration/consumer/`) with
+`@blinkbitcoin/app-tooling` pinned to the snapshot by the package's own
+`fix-tooling-pin`, run in the runner image so its lockfile refresh goes
+through the package proxy and fetches the snapshot's tarball from the fake
+GitHub. The fake GitHub serves it as
+`blinkbitcoin/react-native-mobile-template`, and act gives the jobs its commit
+as `vars.INTEGRATION_CONSUMER_SHA`: `hello` checks it out with
+`actions/checkout` at the commit the workflows pin and proves both pins. A pin
+that fails is a setup error naming any request nothing served; one that went
+on past such a request (pnpm's supply-chain check does not ask for the same
+attestations on every run) is a warning naming it.
 
 A host no fake stands in for resolves to the **resolver sink**
 (`scripts/integration/resolver-sink.mjs`), which logs it and closes the
@@ -393,14 +421,17 @@ FAIL npm 1s: act exited 1 (its log: ...); the package proxy has not recorded GET
 
 Recording asks the registries for every body unencoded, so the cache holds
 it as any client can read it. Until each scenario's `expect.json` is checked,
-a scenario passes when act exits 0, the sink saw nothing else and the proxy
-missed and refused nothing.
+a scenario passes when act exits 0, the sink saw nothing else, the proxy
+missed and refused nothing, and the fake GitHub was asked nothing it does not
+declare.
 
 Each run writes `.integration/<UTC run id>/` (gitignored): `fakes/<name>.jsonl`
 with every request each fake saw, and per scenario `act.jsonl` (act's `--json`
 log), `artifacts/` and `requests.jsonl`, the fakes' lines from that scenario
 alone (the proxy's carry an `outcome`: `recorded`, `replayed`, `denied`,
-`missed` or `upstream-error`). The script exits 0 when every scenario passed, 1 when one failed and 2
+`missed` or `upstream-error`; the fake GitHub's `served`, `not-found`,
+`forwarded`, `undeclared` or `error`), and `consumer-requests.jsonl`, the
+lines from the fixture consumer's pin. The script exits 0 when every scenario passed, 1 when one failed and 2
 on a usage or setup error (an unknown scenario, Docker not running, a fake
 that did not start). A caller, or a workflow it calls locally, with a job that
 declares `services:` is such an error: act runs that job on a network of its

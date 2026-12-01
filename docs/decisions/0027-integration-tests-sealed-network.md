@@ -80,7 +80,11 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   Docker socket into every job, which could start a container off the network.
 - `actions/checkout@v7` with no `ref` asks for the default branch; a `501`
   failed the step after three tries and 27 seconds. Its
-  `GET /repos/{owner}/{repository}/hash-algorithm` gets a tolerated `501`.
+  `GET /repos/{owner}/{repository}/hash-algorithm` gets a tolerated `501`;
+  the fake GitHub of task 6 answers it instead, `{"hash_algorithm": "sha1"}`
+  from the bare repository, which `actions/checkout` v7.0.1 takes, so no
+  request of a checkout is undeclared. act's go-git clones the shallow action
+  mirrors, sha pins under `refs/pins/`, tags and branches alike.
 - act creates an `act-toolcache` volume under that fixed name; teardown
   removes it. A script reading `job.workflow_sha` itself would get it empty
   under act; none does, and a test should hold that.
