@@ -19,6 +19,9 @@
 # checkout with the callers already at the snapshot; the pin step run in the
 # runner image on the run's network with the package proxy and the fake GitHub
 # as its hosts; a failed lockfile refresh failing, naming the proxy's log; a
+# the patches in the migrations directory applied in name order, after the
+# callers are pinned and before the pin program runs, one that does not apply
+# failing with exit 2 naming it, and an empty directory changing nothing; a
 # template the cache holds not fetched again; a consumer sha upstream does not
 # have, a consumer.json without a full sha, a snapshot commit the snapshot does
 # not hold and a template that calls no shared workflow, each failing and
@@ -45,6 +48,9 @@ setup() {
   export WORKFLOWS_INTEGRATION_PROXY_ADDRESS=10.0.0.3
   export WORKFLOWS_INTEGRATION_GITHUB_ADDRESS=10.0.0.4
   export WORKFLOWS_INTEGRATION_PROXY_LOG="$BATS_TEST_TMPDIR/fakes/proxy.jsonl"
+  MIGRATIONS="$BATS_TEST_TMPDIR/migrations"
+  mkdir -p "$MIGRATIONS"
+  export WORKFLOWS_INTEGRATION_MIGRATIONS="$MIGRATIONS"
 
   # The template upstream, calling the shared workflows at an older commit.
   git init -q --initial-branch=main "$UPSTREAM"
@@ -228,4 +234,51 @@ at_main() { git -C "$TARGET" show "main:$1"; }
   run bash "$SCRIPT" "$CACHE" "$REPOS" main
   [ "$status" -eq 2 ] || fail "status $status: $output"
   contains "$output" "usage: consumer.sh CACHE_DIR REPOS_DIR SNAPSHOT_SHA" || fail "no usage: $output"
+}
+
+# write_patch NAME BEFORE AFTER - a patch in the migrations directory turning
+# notes.txt from BEFORE into AFTER (printf formats), made by git itself.
+write_patch() {
+  local dir="$BATS_TEST_TMPDIR/patch-work"
+  rm -rf "$dir"
+  git init -q "$dir"
+  # shellcheck disable=SC2059
+  printf "$2" > "$dir/notes.txt"
+  in_repository "$dir" add -A
+  in_repository "$dir" commit -q -m before
+  # shellcheck disable=SC2059
+  printf "$3" > "$dir/notes.txt"
+  git -C "$dir" diff > "$MIGRATIONS/$1"
+}
+
+@test "every patch in the migrations directory is applied in name order, before the pin program runs" {
+  printf 'first\n' > "$UPSTREAM/notes.txt"
+  in_repository "$UPSTREAM" add -A
+  in_repository "$UPSTREAM" commit -q -m notes
+  consumer_json "$TEMPLATE" "$(git -C "$UPSTREAM" rev-parse HEAD)"
+  # 0002 starts from what 0001 leaves, so it only applies after it.
+  write_patch 0002-third.patch 'first\nsecond\n' 'first\nsecond\nthird\n'
+  write_patch 0001-second.patch 'first\n' 'first\nsecond\n'
+  stub_cmd node "cat \"\$3/notes.txt\" > '$BATS_TEST_TMPDIR/notes-at-call'"
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
+  [ "$(cat "$BATS_TEST_TMPDIR/notes-at-call")" = "$(printf 'first\nsecond\nthird')" ] || fail "at the pin program: $(cat "$BATS_TEST_TMPDIR/notes-at-call")"
+  [ "$(at_main notes.txt)" = "$(printf 'first\nsecond\nthird')" ] || fail "at main: $(at_main notes.txt)"
+}
+
+@test "a patch that does not apply exits 2, naming it, and the pin program does not run" {
+  printf 'not a patch\n' > "$MIGRATIONS/0001-broken.patch"
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 2 ] || fail "status $status: $output $stderr"
+  contains "$stderr" "0001-broken.patch" || fail "the patch is not named: $stderr"
+  [ -z "$(stub_calls docker)" ] || fail "the pin program ran"
+  [ ! -e "$TARGET" ] || fail "a consumer was written"
+}
+
+@test "an empty migrations directory changes nothing" {
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
+  local changed
+  changed="$(git -C "$TARGET" diff --name-only "$CONSUMER_SHA" main | sort | tr '\n' ' ')"
+  [ "$changed" = ".github/workflows/cd.yaml .github/workflows/ci.yml package.json pnpm-lock.yaml " ] || fail "files changed: $changed"
 }

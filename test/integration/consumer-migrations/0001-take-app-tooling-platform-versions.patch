@@ -1,0 +1,70 @@
+diff --git a/app.config.ts b/app.config.ts
+index 236b084..3f8885b 100644
+--- a/app.config.ts
++++ b/app.config.ts
+@@ -1,4 +1,5 @@
+ import type { ConfigContext, ExpoConfig } from 'expo/config';
++import { withPlatformVersions } from '@blinkbitcoin/app-tooling/expo/platform-versions';
+ 
+ const variant = process.env.APP_VARIANT === 'production' ? 'production' : 'development';
+ const isDev = variant === 'development';
+@@ -15,7 +16,8 @@ const otaEnabled = process.env.OTA_ENABLED === 'true';
+ const buildStamp = `${variant}-${process.env.GITHUB_SHA?.slice(0, 7) ?? 'local'}-${new Date().toISOString().slice(0, 10)}`;
+ const webDomain = process.env.EXPO_PUBLIC_WEB_DOMAIN;
+ 
+-export default ({ config }: ConfigContext): ExpoConfig => ({
++export default ({ config }: ConfigContext): ExpoConfig =>
++  withPlatformVersions({
+   ...config,
+   name: isDev ? 'RN Mobile Template (dev)' : 'RN Mobile Template',
+   slug: 'react-native-mobile-template',
+@@ -103,4 +105,4 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
+     ],
+     ['expo-font', { fonts: ['./assets/fonts/Inter-Variable.ttf'] }],
+   ],
+-});
++}));
+diff --git a/package.json b/package.json
+index e55327f..79ac7ed 100644
+--- a/package.json
++++ b/package.json
+@@ -23,6 +23,7 @@
+     "@lingui/core": "^6.8.0",
+     "@lingui/react": "^6.8.0",
+     "expo": "~57.0.25",
++    "expo-build-properties": "~57.0.24",
+     "expo-constants": "~57.0.19",
+     "expo-dev-client": "~57.0.19",
+     "expo-font": "~57.0.4",
+diff --git a/pnpm-workspace.yaml b/pnpm-workspace.yaml
+index 544cd3c..b3e8a07 100644
+--- a/pnpm-workspace.yaml
++++ b/pnpm-workspace.yaml
+@@ -82,6 +82,13 @@ trustPolicyExclude:
+   # 0.7.29/0.8.0/1.0.0, which are unpublished entirely - `pnpm audit` finds
+   # nothing against 1.0.41.
+   - 'ua-parser-js@1.0.41'
++  # SDK 57 backports published after the SDK 58 line gained provenance
++  # (expo-build-properties@58.0.9, @expo/schema-utils@58.0.1, 2026-09-29), so
++  # the cross-major date comparison reads them as a trust downgrade. Neither
++  # 57.x release has provenance; they are Expo's own, pulled in by
++  # expo-build-properties, which the platform versions preset requires.
++  - 'expo-build-properties@57.0.24'
++  - '@expo/schema-utils@57.0.3'
+ onlyBuiltDependencies:
+   - '@biomejs/biome'
+   - esbuild
+diff --git a/tsconfig.json b/tsconfig.json
+index 55c9f0c..e943a7d 100644
+--- a/tsconfig.json
++++ b/tsconfig.json
+@@ -2,8 +2,7 @@
+   "extends": ["expo/tsconfig.base", "@blinkbitcoin/app-tooling/expo/tsconfig.base.json"],
+   "compilerOptions": {
+     "ignoreDeprecations": "6.0",
+-    "baseUrl": ".",
+-    "paths": { "@/*": ["src/*"] }
++    "paths": { "@/*": ["./src/*"] }
+   },
+   "include": [
+     "**/*.ts",

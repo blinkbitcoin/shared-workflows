@@ -30,6 +30,14 @@
 #                                         when the lockfile refresh fails
 # WORKFLOWS_INTEGRATION_CONSUMER names another consumer.json (the tests').
 #
+# Before the pin, every *.patch in test/integration/consumer-migrations/ (or
+# WORKFLOWS_INTEGRATION_MIGRATIONS, for the tests) is applied to the template,
+# in name order, with `git apply --index`: the changes the template needs to
+# take this repository's app-tooling, until its own main carries them. A plain
+# apply needs no committer identity, and the index holds the change for the
+# `add -A` that follows. A patch that does not apply fails with exit 2, naming
+# it; no patches means no change.
+#
 # Prints only the commit on stdout, so a caller reads it with $(...); the pin
 # program's output goes to stderr. It opens no log group of its own.
 set -euo pipefail
@@ -82,6 +90,18 @@ work="$scratch/work"
 git init -q --initial-branch=main "$work" || die "could not create $work"
 git -C "$work" fetch -q --no-tags "$mirror" "refs/pins/$sha" || die "could not read $sha from $mirror"
 git -C "$work" checkout -q -B main "$sha" || die "could not check out $sha in $work"
+
+migrations="${WORKFLOWS_INTEGRATION_MIGRATIONS:-$root/test/integration/consumer-migrations}"
+# Listed into a variable first: a failure inside `< <(...)` would not stop the loop.
+patches="$(find "$migrations" -maxdepth 1 -name '*.patch' -type f 2> /dev/null | env LC_ALL=C sort)" || die "could not list $migrations"
+while IFS= read -r patch; do
+  [ -n "$patch" ] || continue
+  log "consumer: applying ${patch##*/}"
+  if ! git -C "$work" apply --index "$patch" >&2; then
+    printf '::error::the migration %s does not apply to %s at %s; regenerate it or delete it once the template carries it\n' "$patch" "$repository" "$sha" >&2
+    exit 2
+  fi
+done <<< "$patches"
 
 # Every call of a shared workflow, at the snapshot.
 callers=""
