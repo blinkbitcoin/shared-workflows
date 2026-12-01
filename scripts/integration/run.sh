@@ -958,9 +958,11 @@ for scenario in ${runnable[@]+"${runnable[@]}"}; do
   cell_networks+=("integration-$run_id-$scenario-$checkout_id")
 done
 
-# At most INTEGRATION_JOBS cells run at once, by default a third of Docker's
-# CPUs (at least one): 19 cells on 18 CPUs starved test-unit's Jest past its
-# 5-second test timeout. A cell over the cap queues until one ends; its
+# At most INTEGRATION_JOBS cells run at once, by default a quarter of
+# Docker's CPUs (at least one), the fastest measured on 18 CPUs: 4 at once took
+# 441 s, 6 took 542 s, with container creates at 20-25 s and volume deletes
+# timing out. 19 cells on 18 CPUs starved test-unit's Jest past its 5-second
+# test timeout. A cell over the cap queues until one ends; its
 # timeout counts from its own start. Unread, the CPU count caps nothing.
 if [ -n "${INTEGRATION_JOBS:-}" ]; then
   [[ "$INTEGRATION_JOBS" =~ ^[1-9][0-9]*$ ]] ||
@@ -969,7 +971,7 @@ if [ -n "${INTEGRATION_JOBS:-}" ]; then
 else
   cpus="$(docker info --format '{{.NCPU}}' 2> /dev/null)" || cpus=""
   if [[ "$cpus" =~ ^[1-9][0-9]*$ ]]; then
-    jobs=$((cpus / 3))
+    jobs=$((cpus / 4))
     [ "$jobs" -ge 1 ] || jobs=1
   else
     jobs="${#runnable[@]}"

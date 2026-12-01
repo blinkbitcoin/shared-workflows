@@ -356,8 +356,10 @@ its own resolver sink, package proxy, fake GitHub, LLM fake and stores sink:
 - the **setup cell** (sink, proxy and fake GitHub only) pins the fixture
   consumer once per run, before any scenario starts, and is removed;
 - each scenario then runs in a **cell** of its own, **in parallel**, at most
-  `INTEGRATION_JOBS` at a time (by default a third of Docker's CPUs, at least
-  one; a cell over the cap queues and says so, and its timeout counts from its
+  `INTEGRATION_JOBS` at a time (by default a quarter of Docker's CPUs, at least
+  one: on 18 CPUs the whole default set took 441 s at 4 at once and 542 s at 6,
+  where container creates slowed to 20-25 s and volume deletes timed out;
+  `INTEGRATION_JOBS` overrides it; a cell over the cap queues and says so, and its timeout counts from its
   own start):
   its own copy of the run's repositories (`git clone --mirror`, objects
   hardlinked) with the pinned consumer, the snapshot and the action mirrors,

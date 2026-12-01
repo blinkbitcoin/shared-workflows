@@ -845,11 +845,15 @@ BODY
   contains "$output" "PASS three" || fail "three did not pass: $output"
 }
 
-@test "the cap defaults to a third of Docker's CPUs, at least one, and none when Docker gives no count; a bad INTEGRATION_JOBS is a setup error" {
+@test "the cap defaults to a quarter of Docker's CPUs, at least one, and none when Docker gives no count; a bad INTEGRATION_JOBS is a setup error" {
   scenario hello
   FAKE_NCPU=18 run bash "$SCRIPT" hello
   [ "$status" -eq 0 ] || fail "status $status: $output"
-  contains "$output" "1 scenario cells, at most 6 at a time" || fail "not a third of 18: $output"
+  contains "$output" "1 scenario cells, at most 4 at a time" || fail "not a quarter of 18: $output"
+  FAKE_NCPU=8 run bash "$SCRIPT" hello
+  contains "$output" "1 scenario cells, at most 2 at a time" || fail "not a quarter of 8: $output"
+  FAKE_NCPU=3 run bash "$SCRIPT" hello
+  contains "$output" "1 scenario cells, at most 1 at a time" || fail "not at least one at 3: $output"
   FAKE_NCPU=2 run bash "$SCRIPT" hello
   contains "$output" "1 scenario cells, at most 1 at a time" || fail "not at least one: $output"
   FAKE_NCPU=many run bash "$SCRIPT" hello
