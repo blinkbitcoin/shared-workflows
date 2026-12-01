@@ -10,10 +10,12 @@
 // escape (400), repositoryView, releases and
 // their assets (upload on uploads.github.com, download, the --clobber delete),
 // workflow runs (act's own run, the current one), reruns, cancels, workflow
-// lookups and dispatches, gh's
+// lookups by file name or id and dispatches, the release list (fastlane's
+// update check reads fastlane/fastlane's, a fixed answer), gh's
 // GraphQL operations for pull requests, their project items, the search
 // types, a release by its tag and the release list (an unknown
-// operation is undeclared), the App installation token, SARIF uploads, the two
+// operation is undeclared), the App installation token, SARIF uploads
+// (upload-sarif's and codeql-action analyze's) and its status reports, the two
 // routes actions/checkout asks, release-please's calls (its pull requests,
 // tags, commit files, branches, trees, blobs, the tree, commit and forced ref
 // update of a release pull request, and its two GraphQL queries), and every
@@ -26,7 +28,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { ACT_RUN_ID, ACT_WORKFLOW, createApi, graphqlDetail, initialState, operationName, QUERY_EXCERPT, refName, repositoryView, treeBytes, workflowId } from '../scripts/integration/fake-github-api.mjs';
+import { ACT_RUN_ID, ACT_WORKFLOW, createApi, FASTLANE_VERSION, graphqlDetail, initialState, operationName, QUERY_EXCERPT, refName, repositoryView, treeBytes, workflowId } from '../scripts/integration/fake-github-api.mjs';
 
 const SHA = 'a'.repeat(40);
 const scratch = mkdtempSync(path.join(tmpdir(), 'fake-github-api-'));
@@ -257,6 +259,45 @@ test('the App installation and its token, and SARIF uploads with their processin
   assert.deepEqual(state.sarifs, [{ repository: 'o/r', id: 'sarif-1', commit_sha: SHA, ref: 'refs/heads/main', tool_names: ['semgrep'] }]);
   assert.equal((await call('GET', '/repos/o/r/code-scanning/sarifs/sarif-1')).body.processing_status, 'complete');
   assert.equal((await call('GET', '/repos/o/other/code-scanning/sarifs/sarif-1')).status, 404);
+});
+
+test('a workflow by its id: one gh was given by file name, or the workflow of a seeded run; any other id is a 404', async () => {
+  const { call } = api({ runs: [{ id: 4242, repository: 'o/r', workflow: 'cd-beta.yml', head_sha: SHA, status: 'completed', conclusion: 'failure' }] });
+  const seeded = await call('GET', `/repos/o/r/actions/workflows/${workflowId('cd-beta.yml')}`);
+  assert.deepEqual([seeded.status, seeded.body], [200, { id: workflowId('cd-beta.yml'), name: 'cd-beta.yml', path: '.github/workflows/cd-beta.yml', state: 'active' }]);
+  assert.equal((await call('GET', `/repos/o/r/actions/workflows/${workflowId('ci.yml')}`)).status, 404, 'never given, no run');
+  await call('GET', '/repos/o/r/actions/workflows/ci.yml');
+  assert.equal((await call('GET', `/repos/o/r/actions/workflows/${workflowId('ci.yml')}`)).body.name, 'ci.yml');
+  assert.equal((await call('GET', `/repos/o/other/actions/workflows/${workflowId('cd-beta.yml')}`)).status, 404, "another repository's run");
+});
+
+test('the release list: newest first from the state, a repository not there is a 404, and fastlane/fastlane a fixed list of the pinned version', async () => {
+  const { options } = repositories();
+  const { call } = api(
+    { releases: [{ id: 1, repository: 'o/r', tag_name: 'v1' }, { id: 2, repository: 'o/other', tag_name: 'v9' }, { id: 3, repository: 'o/r', tag_name: 'v2' }] },
+    options,
+  );
+  assert.deepEqual((await call('GET', '/repos/o/r/releases?per_page=100')).body.map((release) => release.tag_name), ['v2', 'v1']);
+  assert.equal((await call('GET', '/repos/o/missing/releases')).status, 404);
+  const fastlane = await call('GET', '/repos/fastlane/fastlane/releases');
+  assert.deepEqual([fastlane.status, fastlane.body.map((release) => release.tag_name)], [200, [FASTLANE_VERSION]]);
+  assert.match(FASTLANE_VERSION, /^\d+\.\d+\.\d+$/);
+});
+
+test("codeql-action's status reports and analyze's upload: the upload lands in sarifs and its status reads complete; a repository not there is a 404", async () => {
+  const { options } = repositories();
+  const { state, call } = api({}, options);
+  const report = await call('PUT', '/repos/o/r/code-scanning/analysis/status', { body: { status: 'starting', action_name: 'init' } });
+  assert.deepEqual([report.status, report.body], [200, {}]);
+  const upload = await call('PUT', '/repos/o/r/code-scanning/analysis', {
+    body: { commit_oid: SHA, ref: 'refs/heads/main', analysis_key: '.github/workflows/act.yml:code-scanning', sarif: 'H4sI', tool_names: ['CodeQL'] },
+  });
+  assert.deepEqual([upload.status, upload.body], [202, { id: 'sarif-1', url: 'https://api.github.com/repos/o/r/code-scanning/sarifs/sarif-1' }]);
+  assert.deepEqual(state.sarifs, [{ repository: 'o/r', id: 'sarif-1', commit_sha: SHA, ref: 'refs/heads/main', tool_names: ['CodeQL'] }]);
+  assert.equal((await call('GET', '/repos/o/r/code-scanning/sarifs/sarif-1')).body.processing_status, 'complete');
+  assert.equal((await call('PUT', '/repos/o/missing/code-scanning/analysis/status', { body: {} })).status, 404);
+  assert.equal((await call('PUT', '/repos/o/missing/code-scanning/analysis', { body: {} })).status, 404);
+  assert.equal(state.sarifs.length, 1);
 });
 
 test('the routes actions/checkout asks are answered from the bare repository, a repository not there is a 404, and git failing throws', async () => {

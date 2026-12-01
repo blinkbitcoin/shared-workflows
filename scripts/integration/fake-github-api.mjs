@@ -41,6 +41,14 @@ const REPO = `^/repos/(${NAME})/(${NAME})`;
 export const ACT_RUN_ID = 1;
 export const ACT_WORKFLOW = 'act.yml';
 
+/**
+ * The fastlane the lanes run: the fixture consumer's Gemfile.lock pins
+ * `fastlane (2.239.0)` (blinkbitcoin/react-native-mobile-template at
+ * test/integration/consumer.json's commit 3ca933f, Gemfile.lock:122). Move it
+ * with that pin: a release newer than it prints fastlane's changelog.
+ */
+export const FASTLANE_VERSION = '2.239.0';
+
 /** The state a run starts from: every collection empty, then SEED's over them. */
 export function initialState(seed = {}) {
   return { releases: [], runs: [], dispatches: [], pulls: [], pushes: [], sarifs: [], ...seed };
@@ -379,6 +387,17 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
     // scripts/security/binaries-fetch.sh:27, :34,
     // scripts/release/release-assets-fetch.sh:29, scripts/ota/baseline.sh:38.
     const releaseIn = (match, test) => state.releases.find((item) => item.repository === full(match) && test(item));
+    // The release list, newest first. fastlane asks it of fastlane/fastlane,
+    // not a seeded repository, when rubygems names a newer fastlane than the
+    // one running (fastlane 2.241.2, fastlane_core/lib/fastlane_core/update_checker/changelog.rb:28,
+    // Changelog.releases, from update_checker.rb:69), and prints each release
+    // whose tag_name is newer than it. A small fixed answer serves it: one
+    // release, the pinned version, so there is nothing newer to print.
+    if ((route = on('GET', '/releases'))) {
+      if (full(route) === 'fastlane/fastlane') return answer(200, [{ id: 1, tag_name: FASTLANE_VERSION, name: FASTLANE_VERSION, body: '', draft: false, prerelease: false }]);
+      if (!repository(route[1], route[2])) return notFound();
+      return answer(200, state.releases.filter((item) => item.repository === full(route)).toReversed().map(releaseView));
+    }
     if ((route = on('GET', '/releases/tags/(.+)'))) {
       let tag;
       try {
@@ -496,6 +515,18 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
       workflows.set(workflowId(file), file);
       return answer(200, { id: workflowId(file), name: file, path: `.github/workflows/${file}`, state: 'active' });
     }
+    // A workflow by its id: gh run rerun (scripts/release/retry.sh:39) reads
+    // the run, then its workflow for the name (cli/cli v2.105.0,
+    // pkg/cmd/run/shared/shared.go GetRun, through
+    // pkg/cmd/workflow/shared/shared.go GetWorkflow,
+    // `repos/{owner}/{repo}/actions/workflows/{id}`), and the rerun fails when
+    // it cannot ("failed to get run: HTTP 501" in publish-retry's run). The id
+    // is one gh was given by file name, or the workflow of a seeded run.
+    if ((route = on('GET', '/actions/workflows/(\\d+)'))) {
+      const id = Number(route[3]);
+      const file = workflows.get(id) ?? runsIn(route).find((run) => workflowId(run.workflow) === id)?.workflow;
+      return file ? answer(200, { id, name: file, path: `.github/workflows/${file}`, state: 'active' }) : notFound();
+    }
     // gh run list --workflow --commit: scripts/release/require-green-run.sh:83,
     // scripts/release/retry.sh:29.
     if ((route = on('GET', '/actions/workflows/(\\d+)/runs'))) {
@@ -537,6 +568,25 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
       const { commit_sha, ref, tool_names } = json(body);
       const id = `sarif-${state.sarifs.length + 1}`;
       state.sarifs.push({ repository: full(route), id, commit_sha, ref, tool_names });
+      return answer(202, { id, url: `https://api.github.com/repos/${full(route)}/code-scanning/sarifs/${id}` });
+    }
+    // codeql-action's own two routes, in lib/entry-points.js of v4 in the
+    // mirror (bf58c2a). Its status report, `PUT
+    // /repos/:owner/:repo/code-scanning/analysis/status` (:181193,
+    // sendStatusReport), sent at each step's start and end; a failure is only
+    // a warning. And analyze's upload, `PUT /repos/:owner/:repo/code-scanning/analysis`
+    // (:182144, CodeScanning.target): uploadPayload (:189784) sends
+    // buildPayload's object (:189967; `commit_oid`, `ref`, `tool_names` among
+    // it) as the body and reads `response.data.id`, whose processing status it
+    // then polls through the sarifs route below (:190166). The upload lands in
+    // `sarifs` beside upload-sarif's, its commit as `commit_sha`, which is
+    // what check-code-scanning's `sarifs[0]` expectation reads.
+    if ((route = on('PUT', '/code-scanning/analysis/status'))) return repository(route[1], route[2]) ? answer(200, {}) : notFound();
+    if ((route = on('PUT', '/code-scanning/analysis'))) {
+      if (!repository(route[1], route[2])) return notFound();
+      const { commit_oid, ref, tool_names } = json(body);
+      const id = `sarif-${state.sarifs.length + 1}`;
+      state.sarifs.push({ repository: full(route), id, commit_sha: commit_oid, ref, tool_names });
       return answer(202, { id, url: `https://api.github.com/repos/${full(route)}/code-scanning/sarifs/${id}` });
     }
     if ((route = on('GET', '/code-scanning/sarifs/([^/]+)'))) {
