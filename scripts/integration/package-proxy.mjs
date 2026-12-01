@@ -37,6 +37,26 @@ function allowedRequest(allowed, host, target) {
   return allowed.has(host) && (ALLOWED_PATHS.get(host)?.test(target) ?? true);
 }
 
+/**
+ * Whether TARGET, a request's path and query, is already the form a URL gives
+ * it. The allow check reads the target as it came, while the upstream fetch
+ * goes to the URL it makes, so a target the URL would rewrite (a dot segment,
+ * plain or `%2e`, or a backslash) could pass the check and fetch another path:
+ * `/a/b/releases/download/../../../evil/x` is `https://github.com/a/evil/x`.
+ */
+function normalTarget(target) {
+  const url = URL.parse(target, 'https://h');
+  return url !== null && `${url.pathname}${url.search}` === target;
+}
+
+/** A `.` or `..` segment, plain or with its dots as `%2e`, in a path. */
+const DOT_SEGMENT = /(?:^|[/\\])(?:\.|%2e){1,2}(?=[/\\]|$)/i;
+
+/** Whether the path of LOCATION, a redirect's Location as sent, has a dot segment; its query and fragment are not looked at. */
+function dotSegments(location) {
+  return DOT_SEGMENT.test(location.split(/[?#]/, 1)[0]);
+}
+
 const HOP_BY_HOP = ['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer'];
 
 /** Response headers a recording drops: the hop-by-hop ones and those that differ on every answer. */
@@ -124,6 +144,9 @@ async function readEntry(file) {
  * - ALLOW: the hosts it answers for, each on the paths ALLOWED_PATHS gives
  *   it (all of them, for a host it does not name); any other host or path,
  *   asked directly or reached by a redirect, gets 403 and is logged `denied`.
+ *   So does, for every host, a target with dot segments (plain or `%2e`) or
+ *   anything else a URL would rewrite, and a redirect whose Location's path
+ *   carries a dot segment: what is checked is always what is fetched.
  * - Each answer is kept under `cacheKey`: the method, the host, the path with
  *   its query string, and the request's Accept (`normalAccept`).
  * - MODE `replay`: answers from CACHEDIR only, the status, headers and body as
@@ -151,6 +174,11 @@ export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl }) {
     const note = (status, outcome, where = { host, target: req.url }, extra = {}) => {
       log({ service: 'proxy', host: where.host, method: req.method, path: where.target, status, outcome, ...extra });
     };
+    if (!normalTarget(req.url)) {
+      reply(res, 403, `not allowed: ${host}${req.url} - a request path with dot segments, or one a URL would rewrite, is never forwarded`);
+      note(403, 'denied');
+      return;
+    }
     if (!allowedRequest(allowed, host, req.url)) {
       reply(res, 403, `not allowed: ${host}${req.url} - the package proxy answers for ${answered}`);
       note(403, 'denied');
@@ -210,6 +238,11 @@ async function record(req, res, { host, file, note, allowed, fetchImpl }) {
       return;
     }
     answer.body.resume();
+    if (dotSegments(location)) {
+      reply(res, 403, `not allowed: a redirect from ${url} to a location with dot segments, ${location}`);
+      note(403, 'denied');
+      return;
+    }
     const next = URL.parse(location, url);
     if (!next) {
       upstreamError(`${url} redirects to ${location}, which is not a URL`);

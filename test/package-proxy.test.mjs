@@ -14,7 +14,10 @@
 // (403, denied, in both modes, upstream never asked); github.com answered for
 // its release downloads alone (followed to the asset host and stored under the
 // first key), any other github.com path denied, asked or reached by a
-// redirect, in both modes; an upstream 5xx passed
+// redirect, in both modes; a target with dot segments, plain or encoded, or
+// one a URL would rewrite, denied for every host in both modes, and a redirect
+// whose Location's path carries them denied (one whose query or fragment does,
+// followed); an upstream 5xx passed
 // through with its status and body and not stored; an upstream that cannot be
 // reached (502); an answer cut short (no entry, no temporary file); a client
 // that goes away before its request is read; a redirect followed to an allowed
@@ -420,6 +423,63 @@ test('any other github.com path is denied, asked or reached by a redirect, in ei
       ...(mode === 'record' ? [['/org/tool/archive/main.tar.gz', 403, 'denied']] : []),
     ], mode);
   }
+});
+
+test('a target with dot segments, plain or encoded, or one a URL would rewrite, is denied for every host in either mode, and upstream is never asked', async () => {
+  const allow = [...ALLOW, 'github.com'];
+  const targets = [
+    ['github.com', '/a/b/releases/download/../../../evil/x'],
+    ['github.com', '/a/b/releases/download/%2e%2e/%2E%2e/.%2e/evil/x'],
+    ['github.com', '/a/b/releases/download/./x'],
+    ['registry.npmjs.org', '/left-pad/../evil'],
+    ['registry.npmjs.org', '/left-pad\\..\\evil'],
+    ['registry.npmjs.org', '//'],
+  ];
+  for (const mode of ['record', 'replay']) {
+    const remote = upstream();
+    const running = await proxy(mode, { fetchImpl: remote.fetchImpl, allow });
+    const answers = [];
+    for (const [host, target] of targets) answers.push(await send(running.port, host, target));
+    await running.close();
+    assert.deepEqual(answers.map((answer) => answer.status), targets.map(() => 403), mode);
+    assert.match(answers[0].body.toString(), /not allowed: github\.com\/a\/b\/releases\/download\/\.\.\/\.\.\/\.\.\/evil\/x - a request path with dot segments/);
+    assert.deepEqual(remote.calls, [], mode);
+    assert.deepEqual(running.entries.map((entry) => [entry.host, entry.path, entry.status, entry.outcome]),
+      targets.map(([host, target]) => [host, target, 403, 'denied']), mode);
+  }
+});
+
+test('a redirect whose Location carries dot segments, plain or encoded, is denied and not followed', async () => {
+  const allow = [...ALLOW, 'github.com'];
+  const download = '/org/tool/releases/download/v1/tool.tgz';
+  const locations = [
+    'https://github.com/org/tool/releases/download/../../../evil/x',
+    'https://github.com/org/tool/releases/download/%2e%2e/%2E%2E/%2e%2e/evil/x',
+    '../../../evil/x',
+  ];
+  for (const location of locations) {
+    const remote = upstream({ [`https://github.com${download}`]: { status: 302, headers: { location } } });
+    const running = await proxy('record', { fetchImpl: remote.fetchImpl, allow });
+    const answer = await send(running.port, 'github.com', download);
+    await running.close();
+    assert.equal(answer.status, 403, location);
+    assert.match(answer.body.toString(), /a redirect from https:\/\/github\.com\/org\/tool\/releases\/download\/v1\/tool\.tgz to a location with dot segments/, location);
+    assert.deepEqual(remote.calls.map((call) => call.url), [`https://github.com${download}`], location);
+    assert.deepEqual(running.entries.map((entry) => entry.outcome), ['denied'], location);
+    assert.deepEqual(readdirSync(running.dir), [], location);
+  }
+});
+
+test('dot segments in the query or fragment of a redirect are not path segments: the redirect is followed', async () => {
+  const remote = upstream({
+    'https://nodejs.org/a': { status: 302, headers: { location: '/b?next=/../c#/../d' } },
+    'https://nodejs.org/b?next=/../c#/../d': { status: 200, body: 'b' },
+  });
+  const running = await proxy('record', { fetchImpl: remote.fetchImpl });
+  const answer = await send(running.port, 'nodejs.org', '/a');
+  await running.close();
+  assert.equal(answer.status, 200);
+  assert.equal(answer.body.toString(), 'b');
 });
 
 test('in record mode an upstream 5xx is passed through with its status and body, logged, and not stored', async () => {
