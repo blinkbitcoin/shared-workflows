@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -339,4 +340,34 @@ test('the consumer guide shows every starter as it is', () => {
     if (from === 'common/lefthook.yml' || from.includes('/workflows/') || from.startsWith('../')) continue;
     assert.ok(blocks.includes(starter(from)), `the guide does not show sync/files/${from} as it is`);
   }
+});
+
+// An app runs `biome check` over what sync-tooling copies in, so a starter has
+// to be in the shape the shared preset formats to, or every app inherits a
+// formatting failure on its first sync. Biome runs at the version the package
+// pins for apps, through npx (fetched once, then from npm's cache), over each
+// file on standard input, so no copy of a starter is made and `biome.json`
+// among them is not mistaken for this test's configuration.
+test('every starter Biome covers is in the shape the shared preset formats to', () => {
+  const configuration = path.join(scratch, 'biome-shape');
+  mkdirSync(configuration, { recursive: true });
+  writeFileSync(
+    path.join(configuration, 'biome.json'),
+    JSON.stringify({ extends: [fileURLToPath(new URL('./presets/biome.json', import.meta.url))], vcs: { enabled: false } }),
+  );
+  const root = fileURLToPath(new URL('./sync/files/', import.meta.url));
+  const covered = readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && /\.(json|mjs|mts|ts|yml)$/.test(entry.name))
+    .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'));
+  assert.ok(covered.length > 10, 'the starters Biome covers were found');
+  const unformatted = covered.filter((file) => {
+    const original = readFileSync(path.join(root, file), 'utf8');
+    const formatted = execFileSync(
+      'npx',
+      ['--yes', `@biomejs/biome@${readDevDependencies().pins['@biomejs/biome']}`, 'format', `--config-path=${configuration}`, `--stdin-file-path=${file}`],
+      { input: original, encoding: 'utf8' },
+    );
+    return formatted !== original;
+  });
+  assert.deepEqual(unformatted, [], `not in Biome's shape (run biome format on them): ${unformatted.join(', ')}`);
 });

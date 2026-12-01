@@ -589,7 +589,10 @@ export default defineConfig(createOxlintConfig({ stack: 'bare' }));
 
 ```json
 {
-  "extends": ["@react-native/typescript-config", "@blinkbitcoin/app-tooling/presets/tsconfig.base.json"],
+  "extends": [
+    "@react-native/typescript-config",
+    "@blinkbitcoin/app-tooling/presets/tsconfig.base.json"
+  ],
   "exclude": ["node_modules", "ios", "android", ".workflows", ".claude/worktrees"]
 }
 ```
