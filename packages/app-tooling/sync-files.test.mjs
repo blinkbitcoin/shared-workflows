@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -344,10 +344,18 @@ test('the consumer guide shows every starter as it is', () => {
 
 // An app runs `biome check` over what sync-tooling copies in, so a starter has
 // to be in the shape the shared preset formats to, or every app inherits a
-// formatting failure on its first sync. Biome runs at the version the package
-// pins for apps, through npx (fetched once, then from npm's cache), over each
-// file on standard input, so no copy of a starter is made and `biome.json`
-// among them is not mistaken for this test's configuration.
+// formatting failure on its first sync. Biome is the version versions.json
+// pins (apps run the one in sync/dev-dependencies/package.json, and the two
+// are held equal), run from PATH over each file on standard input, so no copy
+// of a starter is made and `biome.json` among them is not mistaken for this
+// test's configuration.
+const BIOME = /\.(json|jsonc|js|mjs|cjs|jsx|ts|mts|cts|tsx|css|graphql|html|md|yml|yaml)$/;
+
+test("the Biome the starters' format test runs is the one apps run", () => {
+  const pinned = versions.mise.find((entry) => entry.tool === 'npm:@biomejs/biome')?.version;
+  assert.equal(pinned, readDevDependencies().pins['@biomejs/biome'], 'versions.json mise npm:@biomejs/biome and sync/dev-dependencies/package.json @biomejs/biome move together: set both to the same version');
+});
+
 test('every starter Biome covers is in the shape the shared preset formats to', () => {
   const configuration = path.join(scratch, 'biome-shape');
   mkdirSync(configuration, { recursive: true });
@@ -357,17 +365,15 @@ test('every starter Biome covers is in the shape the shared preset formats to', 
   );
   const root = fileURLToPath(new URL('./sync/files/', import.meta.url));
   const covered = readdirSync(root, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile() && /\.(json|mjs|mts|ts|yml)$/.test(entry.name))
+    .filter((entry) => entry.isFile() && BIOME.test(entry.name))
     .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'));
   assert.ok(covered.length > 10, 'the starters Biome covers were found');
   const unformatted = covered.filter((file) => {
     const original = readFileSync(path.join(root, file), 'utf8');
-    const formatted = execFileSync(
-      'npx',
-      ['--yes', `@biomejs/biome@${readDevDependencies().pins['@biomejs/biome']}`, 'format', `--config-path=${configuration}`, `--stdin-file-path=${file}`],
-      { input: original, encoding: 'utf8' },
-    );
-    return formatted !== original;
+    const biome = spawnSync('biome', ['format', `--config-path=${configuration}`, `--stdin-file-path=${file}`], { input: original, encoding: 'utf8' });
+    assert.equal(biome.error, undefined, `could not run biome (${biome.error?.message}): it is pinned in .mise.toml; run mise install, then make test-package`);
+    assert.equal(biome.status, 0, `biome refused ${file}:\n${biome.stderr}`);
+    return biome.stdout !== original;
   });
   assert.deepEqual(unformatted, [], `not in Biome's shape (run biome format on them): ${unformatted.join(', ')}`);
 });
