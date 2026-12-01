@@ -95,12 +95,13 @@
     },
     {
       "tool": "npm:typescript",
-      "version": "6.0.3",
+      "version": "7.1.0-beta",
       "comment": [
         "`make test-package` type-checks the package's declarations (the .d.mts files)",
         "the way an app's tsc reads them: platform-versions.test.mjs compiles an",
-        "app.config.ts fixture against them. The TypeScript 6 the template keeps as",
-        "`typescript`."
+        "app.config.ts fixture against them with the TypeScript 7 apps run, the",
+        "`@typescript/native` alias in sync/dev-dependencies/package.json. The two pins",
+        "move together, and platform-versions.test.mjs fails when they differ."
       ],
       "release": { "repository": "microsoft/TypeScript", "tagPrefix": "v" }
     }

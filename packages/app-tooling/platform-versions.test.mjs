@@ -62,6 +62,16 @@ test('every app value below a shared version is refused, naming its versions.jso
   assert.throws(() => withPlatformVersions(plugin({ android: { buildToolsVersion: '36.0.0' } }), VERSIONS), /android\.buildToolsVersion 36\.0\.0 is older than 37\.0\.0,.*platforms\.android\.buildTools\)/);
 });
 
+// The type test's compiler is the one apps run: the TypeScript versions.json
+// pins in .mise.toml is the `@typescript/native` alias sync-tooling writes into
+// an app's devDependencies, so the fixture cannot pass on a TypeScript the apps
+// do not use.
+test("the TypeScript the type test runs is the @typescript/native apps run", () => {
+  const appDevDependencies = JSON.parse(readFileSync(new URL('./sync/dev-dependencies/package.json', import.meta.url), 'utf8')).devDependencies;
+  const pinned = TABLE.mise.find((entry) => entry.tool === 'npm:typescript')?.version;
+  assert.equal(`npm:typescript@${pinned}`, appDevDependencies['@typescript/native'], 'versions.json mise npm:typescript and sync/dev-dependencies/package.json @typescript/native move together: set both to the same version');
+});
+
 // The declarations, read the way an app's tsc reads them: the guide's
 // app.config.ts, typed against ExpoConfig (a copy of Expo's own types, since
 // this repository installs no Expo), must compile. A constraint ExpoConfig's

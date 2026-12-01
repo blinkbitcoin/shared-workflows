@@ -37,7 +37,8 @@ semgrep = "1.187.0"
 ruby = "3.3"
 # `make test-package` type-checks the package's declarations (the .d.mts files)
 # the way an app's tsc reads them: platform-versions.test.mjs compiles an
-# app.config.ts fixture against them. The TypeScript 6 the template keeps as
-# `typescript`.
-"npm:typescript" = "6.0.3"
+# app.config.ts fixture against them with the TypeScript 7 apps run, the
+# `@typescript/native` alias in sync/dev-dependencies/package.json. The two pins
+# move together, and platform-versions.test.mjs fails when they differ.
+"npm:typescript" = "7.1.0-beta"
 # versions:end
