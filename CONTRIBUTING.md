@@ -508,7 +508,14 @@ network under each of their names. A run replays: the proxy answers from
 byte for byte, keyed on the method, the host, the path with its query
 string and the request's `Accept` (lower case, without the spaces around `,`
 and `;`), since npm serves one URL as an abbreviated or a full document by
-`Accept`; nothing in the run has a route out. `ARGS=--record` gives the
+`Accept`. pnpm asks one package abbreviated in one run and in full in
+another, by what its restored metadata cache holds, so a replayed abbreviated
+`registry.npmjs.org` request with no entry of its own is answered from the
+full document of the same URL, a superset of it (never the other way round),
+and so is a `*/*` request, which the registry answers with that document.
+Each `recorded`, `recorded-earlier` and `missed` line of `requests.jsonl`
+carries the `accept` and the `key` it was keyed on, so a miss can be set
+beside its recording. Nothing in the run has a route out. `ARGS=--record` gives the
 proxy alone a second, ordinary network for the run, through which it asks
 the real hosts and stores every answer below 500 (a 404 included, since
 Gradle and Maven probe for files that are not there), following redirects to

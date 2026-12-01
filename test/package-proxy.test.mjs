@@ -6,7 +6,10 @@
 // Covered here: the cache key (the method, the host, the path with its query
 // string and the Accept, lower-cased and without the whitespace around commas
 // and semicolons, so npm's abbreviated and full documents are kept apart and a
-// respelled Accept hits the same entry); a recorded answer replayed byte for byte, with its status and
+// respelled Accept hits the same entry); an abbreviated or `*/*` registry.npmjs.org
+// metadata request recorded only in full replayed from the full document, by
+// GET or HEAD, never the other way round nor for another host; the Accept and
+// the key on every recorded, recorded-earlier and missed log line; a recorded answer replayed byte for byte, with its status and
 // headers but without `date`, `set-cookie` or hop-by-hop headers, and its
 // content-length the stored body's size; a HEAD answer; a 404 recorded and
 // replayed; a recording refreshing an older one; one recording asking upstream once
@@ -61,6 +64,8 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import {
+  ABBREVIATED_METADATA,
+  FULL_METADATA,
   LOOKUP_TTL_MS,
   MAX_REDIRECTS,
   RETRY_DELAYS_MS,
@@ -566,6 +571,82 @@ test('answers to one URL under different Accept values are recorded and replayed
   assert.equal(none.status, 599, 'no Accept is an Accept of its own');
 });
 
+test('the normal Accept values the metadata fallback names are what pnpm sends, as normalAccept keeps them', () => {
+  assert.equal(normalAccept('application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*'), ABBREVIATED_METADATA);
+  assert.deepEqual(FULL_METADATA, [normalAccept('application/json; q=1.0, */*'), normalAccept('application/json')]);
+});
+
+test('an abbreviated or */* npm metadata request recorded only in full replays the full document, by GET or HEAD, in FULL_METADATA order', async () => {
+  const dir = cacheDir();
+  const ABBREVIATED = 'application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*';
+  const remote = upstream({
+    'https://registry.npmjs.org/both': (request) => ({ headers: { 'content-type': 'application/json' }, body: `{"full":"${request.headers.accept}"}` }),
+    'https://registry.npmjs.org/plain': { headers: { 'content-type': 'application/json' }, body: '{"full":"plain"}' },
+    'https://registry.npmjs.org/own': (request) => ({ body: request.headers.accept === ABBREVIATED ? 'abbreviated' : 'full' }),
+    'https://nodejs.org/x': { body: 'full elsewhere' },
+  });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
+  await send(recording.port, 'registry.npmjs.org', '/both', { headers: { accept: 'application/json' } });
+  await send(recording.port, 'registry.npmjs.org', '/both', { headers: { accept: 'application/json; q=1.0, */*' } });
+  await send(recording.port, 'registry.npmjs.org', '/plain', { headers: { accept: 'application/json' } });
+  await send(recording.port, 'registry.npmjs.org', '/own', { headers: { accept: 'application/json' } });
+  await send(recording.port, 'registry.npmjs.org', '/own', { headers: { accept: ABBREVIATED } });
+  await send(recording.port, 'nodejs.org', '/x', { headers: { accept: 'application/json' } });
+  await recording.close();
+
+  const replaying = await proxy('replay', { dir });
+  const both = await send(replaying.port, 'registry.npmjs.org', '/both', { headers: { accept: ABBREVIATED } });
+  const plain = await send(replaying.port, 'registry.npmjs.org', '/plain', { headers: { accept: ABBREVIATED } });
+  const head = await send(replaying.port, 'registry.npmjs.org', '/plain', { method: 'HEAD', headers: { accept: ABBREVIATED } });
+  const own = await send(replaying.port, 'registry.npmjs.org', '/own', { headers: { accept: ABBREVIATED } });
+  const elsewhere = await send(replaying.port, 'nodejs.org', '/x', { headers: { accept: ABBREVIATED } });
+  const fullOfAbbreviated = await send(replaying.port, 'registry.npmjs.org', '/own', { headers: { accept: 'application/json; q=1.0, */*' } });
+  const any = await send(replaying.port, 'registry.npmjs.org', '/plain', { method: 'HEAD', headers: { accept: '*/*' } });
+  const other = await send(replaying.port, 'registry.npmjs.org', '/plain', { headers: { accept: 'text/html' } });
+  await replaying.close();
+  assert.equal(any.status, 200, 'a */* HEAD falls back to the full GET too');
+  assert.equal(any.headers['content-length'], String('{"full":"plain"}'.length));
+  assert.equal(other.status, 599, 'any other Accept does not');
+  assert.equal(both.body.toString(), '{"full":"application/json; q=1.0, */*"}', 'the first of FULL_METADATA that is recorded');
+  assert.equal(plain.status, 200);
+  assert.equal(plain.body.toString(), '{"full":"plain"}');
+  assert.equal(plain.headers['content-type'], 'application/json', 'the full document keeps its own Content-Type');
+  assert.equal(plain.headers['content-length'], String('{"full":"plain"}'.length));
+  assert.equal(head.status, 200);
+  assert.equal(head.headers['content-length'], String('{"full":"plain"}'.length), 'a HEAD falls back to the full GET');
+  assert.equal(head.body.length, 0);
+  assert.equal(own.body.toString(), 'abbreviated', 'an abbreviated entry of its own comes first');
+  assert.equal(elsewhere.status, 599, 'only registry.npmjs.org metadata falls back');
+  assert.equal(fullOfAbbreviated.status, 599, 'an abbreviated document never answers a full request');
+  assert.deepEqual(replaying.entries.map((entry) => entry.outcome), ['replayed', 'replayed', 'replayed', 'replayed', 'missed', 'missed', 'replayed', 'missed']);
+});
+
+test('a recorded, a recorded-earlier and a missed line name the Accept and the key, so a miss shows what its key differs on', async () => {
+  const dir = cacheDir();
+  const FULL = 'application/json; q=1.0, */*';
+  const remote = upstream({ 'https://registry.npmjs.org/x': { headers: { 'content-type': 'application/json' }, body: '{}' } });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
+  await send(recording.port, 'registry.npmjs.org', '/x', { headers: { accept: FULL } });
+  await send(recording.port, 'registry.npmjs.org', '/x', { headers: { accept: FULL } });
+  await recording.close();
+  const recordedKey = cacheKey('GET', 'registry.npmjs.org', '/x', 'application/json;q=1.0,*/*');
+  assert.deepEqual(recording.entries.map(({ outcome, accept, key }) => ({ outcome, accept, key })), [
+    { outcome: 'recorded', accept: 'application/json;q=1.0,*/*', key: recordedKey },
+    { outcome: 'recorded-earlier', accept: 'application/json;q=1.0,*/*', key: recordedKey },
+  ]);
+  const replaying = await proxy('replay', { dir });
+  await send(replaying.port, 'registry.npmjs.org', '/x', { headers: { accept: FULL } });
+  await send(replaying.port, 'registry.npmjs.org', '/x', { headers: { accept: 'application/json' } });
+  await replaying.close();
+  assert.deepEqual(replaying.entries, [
+    { service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/x', status: 200, outcome: 'replayed' },
+    {
+      service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/x', status: 599, outcome: 'missed',
+      accept: 'application/json', key: cacheKey('GET', 'registry.npmjs.org', '/x', 'application/json'),
+    },
+  ]);
+});
+
 test('a recorded answer is stored and logged, and replay answers it byte for byte', async () => {
   const dir = cacheDir();
   const remote = upstream({
@@ -588,7 +669,7 @@ test('a recorded answer is stored and logged, and replay answers it byte for byt
   assert.equal(live.status, 200);
   assert.deepEqual(live.body, BINARY);
   assert.deepEqual(recording.entries, [
-    { service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/is-number?write=1', status: 200, outcome: 'recorded' },
+    { service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/is-number?write=1', status: 200, outcome: 'recorded', accept: '', key: cacheKey('GET', 'registry.npmjs.org', '/is-number?write=1') },
   ]);
   assert.deepEqual(readdirSync(dir), [cacheKey('GET', 'registry.npmjs.org', '/is-number?write=1')]);
 
@@ -1011,7 +1092,7 @@ test('a replay miss answers 599 naming the request and the command that records 
   assert.equal(missed.status, 599);
   assert.equal(missed.body.toString(), MISS('GET', 'registry.npmjs.org/left-pad?x=1'));
   assert.deepEqual(replaying.entries, [
-    { service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/left-pad?x=1', status: 599, outcome: 'missed' },
+    { service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/left-pad?x=1', status: 599, outcome: 'missed', accept: '', key: cacheKey('GET', 'registry.npmjs.org', '/left-pad?x=1') },
   ]);
 });
 
@@ -1048,7 +1129,7 @@ test('github.com is answered for its release downloads alone: followed to the as
   assert.deepEqual(live.body, BINARY);
   assert.deepEqual(readdirSync(dir), [cacheKey('GET', 'github.com', download)]);
   assert.deepEqual(recording.entries, [
-    { service: 'proxy', host: 'github.com', method: 'GET', path: download, status: 200, outcome: 'recorded' },
+    { service: 'proxy', host: 'github.com', method: 'GET', path: download, status: 200, outcome: 'recorded', accept: '', key: cacheKey('GET', 'github.com', download) },
   ]);
   const replaying = await proxy('replay', { dir, allow });
   const replayed = await send(replaying.port, 'github.com', download);
@@ -1320,7 +1401,7 @@ test('a redirect to an allowed host is followed, and the final answer stored und
     'https://nodejs.org/dist/latest', 'https://nodejs.org/dist/v1/', 'https://registry.npmjs.org/final?q=1',
   ]);
   assert.deepEqual(recording.entries, [
-    { service: 'proxy', host: 'nodejs.org', method: 'GET', path: '/dist/latest', status: 200, outcome: 'recorded' },
+    { service: 'proxy', host: 'nodejs.org', method: 'GET', path: '/dist/latest', status: 200, outcome: 'recorded', accept: '', key: cacheKey('GET', 'nodejs.org', '/dist/latest') },
   ]);
   assert.deepEqual(readdirSync(dir), [cacheKey('GET', 'nodejs.org', '/dist/latest')]);
   const replaying = await proxy('replay', { dir });
@@ -1730,7 +1811,7 @@ test('main records over TLS through the fetch it is given, logs to its file, and
   assert.equal(await running.done, 0);
   assert.equal(answer.body.toString(), '{"name":"is-number"}');
   assert.deepEqual(lines(log), [
-    { service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/is-number', status: 200, outcome: 'recorded' },
+    { service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/is-number', status: 200, outcome: 'recorded', accept: '', key: cacheKey('GET', 'registry.npmjs.org', '/is-number') },
   ]);
   assert.equal(readdirSync(path.join(scratch, 'main-cache-record')).length, 1);
 });

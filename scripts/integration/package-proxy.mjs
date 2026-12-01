@@ -107,6 +107,14 @@ const DROPPED_REQUEST = new Set([
   'if-none-match', 'if-modified-since', 'if-match', 'if-unmodified-since', 'if-range',
 ]);
 
+/**
+ * The outcomes whose log line names the cache key's parts, the request's
+ * normal Accept and the key itself: a replay `missed` beside the `recorded`
+ * (or `recorded-earlier`) line of the same method and path says whether the
+ * two differ by Accept or by something the log does not show.
+ */
+const KEYED_OUTCOMES = new Set(['recorded', 'recorded-earlier', 'missed']);
+
 /** Does nothing; a stream callback or error listener whose outcome is handled elsewhere. */
 function ignore() {}
 
@@ -373,7 +381,9 @@ export async function recordedTufExpiry(cacheDir) {
  * - LOG gets one entry per request: `{ service: 'proxy', host, method, path,
  *   status, outcome }`, and for a method with a body `body`, the sha256 of the
  *   body as it came, and `canonical`, that of the body keyed on, where the two
- *   differ (`canonicalBody`).
+ *   differ (`canonicalBody`). A `recorded`, `recorded-earlier` or `missed`
+ *   entry also carries `accept`, the normal Accept keyed on, and `key`, the
+ *   cache key (KEYED_OUTCOMES).
  * - FETCHIMPL is `({ method, url, headers, body }) -> Promise<{ status,
  *   headers, body }>`, body a Buffer going up and a readable stream of the
  *   bytes as they came over the wire coming back; it follows no redirect.
@@ -426,8 +436,11 @@ async function answer(req, res, { host, note: noteRequest, mode, cacheDir, allow
     shaped = canonicalBody(host, req.url, body, req.headers['content-encoding'], snapshotCommit);
     hashes = { body: sha256(body), ...(shaped.key.equals(body) ? {} : { canonical: sha256(shaped.key) }) };
   }
-  const note = (status, outcome, where, extra = {}) => noteRequest(status, outcome, where, { ...hashes, ...extra });
-  const file = path.join(cacheDir, cacheKey(req.method, host, req.url, normalAccept(req.headers.accept), shaped.key));
+  const accept = normalAccept(req.headers.accept);
+  const key = cacheKey(req.method, host, req.url, accept, shaped.key);
+  const keyed = (outcome) => (KEYED_OUTCOMES.has(outcome) ? { accept, key } : {});
+  const note = (status, outcome, where, extra = {}) => noteRequest(status, outcome, where, { ...hashes, ...keyed(outcome), ...extra });
+  const file = path.join(cacheDir, key);
   if (mode === 'replay') {
     const keep = missedDir && body.length > 0 ? () => keepMissedBody(missedDir, shaped.key) : null;
     await replay(req, res, { host, file, note, order: shaped.order, keep });
@@ -517,22 +530,57 @@ async function keepMissedBody(dir, key) {
   return { missedBody: path.join(path.basename(dir), name) };
 }
 
+/** The npm registry's abbreviated metadata Accept, as `normalAccept` keeps it (npm, npx, corepack and pnpm). */
+export const ABBREVIATED_METADATA = 'application/vnd.npm.install-v1+json;q=1.0,application/json;q=0.8,*/*';
+
 /**
- * Answer REQ from the entry in FILE, or with 599 when there is none. A HEAD
- * with no entry of its own is answered from the GET of the same URL and
- * Accept, headers only: a client whose cache was cold when it was recorded
- * GETs what it later, warm, only HEADs (pnpm with a restored store). Resolves
+ * The Accept values the full metadata document answers: the abbreviated one,
+ * whose document is a subset of it, and `*\/*`, which registry.npmjs.org
+ * answers with the full document itself (the same ETag).
+ */
+const SERVED_FULL = new Set([ABBREVIATED_METADATA, '*/*']);
+
+/** The Accept values, as `normalAccept` keeps them, that pnpm asks the full metadata document with. */
+export const FULL_METADATA = ['application/json;q=1.0,*/*', 'application/json'];
+
+/**
+ * The entry REQ is answered from, the file it is in, and whether it is a GET's
+ * answering a HEAD: KEYED, the request's own entry, when there is one, else
+ * the first of these that is recorded. A HEAD's GET of the same URL and Accept
+ * (headers only: a client whose cache was cold when it was recorded GETs what
+ * it later, warm, only HEADs, pnpm with a restored store). And for an
+ * abbreviated metadata request to registry.npmjs.org, the full document of the
+ * same URL (FULL_METADATA), a superset of the abbreviated one, and the same for
+ * a `*\/*` request (SERVED_FULL): pnpm 12 asks one package's metadata
+ * abbreviated in one run and in full in another, by what its metadata cache
+ * holds, and HEADs it with `*\/*` in some runs alone, and a replay must not
+ * miss a package its recording asked for only in full. `entry` is null when none is recorded.
+ */
+async function recordedEntry(req, host, keyed) {
+  const accept = normalAccept(req.headers.accept);
+  const accepts = [accept];
+  if (host === 'registry.npmjs.org' && SERVED_FULL.has(accept) && BODILESS.has(req.method)) accepts.push(...FULL_METADATA);
+  const candidates = accepts.flatMap((each) => [
+    { method: req.method, accept: each },
+    ...(req.method === 'HEAD' ? [{ method: 'GET', accept: each }] : []),
+  ]);
+  for (const { method, accept: each } of candidates) {
+    const file = method === req.method && each === accept ? keyed : path.join(path.dirname(keyed), cacheKey(method, host, req.url, each));
+    const entry = await readEntry(file);
+    if (entry) return { entry, file, fromGet: method !== req.method };
+  }
+  return { entry: null, file: keyed, fromGet: false };
+}
+
+/**
+ * Answer REQ from its recorded entry (`recordedEntry`), or with 599 when there
+ * is none. Resolves
  * to whether there was an entry; with ANSWERMISS false, a miss is left
  * unanswered and unlogged, for the caller to ask upstream. KEEP, when given,
  * keeps a missed body and resolves to the log fields naming it.
  */
-async function replay(req, res, { host, file, note, order, answerMiss = true, keep = null }) {
-  let entry = await readEntry(file);
-  let fromGet = false;
-  if (!entry && req.method === 'HEAD') {
-    entry = await readEntry(path.join(path.dirname(file), cacheKey('GET', host, req.url, normalAccept(req.headers.accept))));
-    fromGet = entry !== null;
-  }
+async function replay(req, res, { host, file: keyed, note, order, answerMiss = true, keep = null }) {
+  const { entry, file, fromGet } = await recordedEntry(req, host, keyed);
   if (!entry) {
     if (!answerMiss) return false;
     const kept = keep ? await keep() : {};
