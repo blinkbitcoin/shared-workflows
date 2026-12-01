@@ -21,7 +21,7 @@
 # as its hosts; a failed lockfile refresh failing, naming the proxy's log; a
 # the patches in the migrations directory applied in name order, after the
 # callers are pinned and before the pin program runs, one that does not apply
-# failing with exit 2 naming it, and an empty directory changing nothing; a
+# failing with exit 2 naming it, one the template already carries failing with exit 2 naming it and the sha, and an empty directory changing nothing; a
 # template the cache holds not fetched again; the template's tags the consumer
 # sha contains published with it (annotated ones as tag objects), a later one
 # not, none when it has none, and a cache from before tags were fetched
@@ -333,6 +333,20 @@ write_patch() {
   contains "$stderr" "0001-broken.patch" || fail "the patch is not named: $stderr"
   [ -z "$(stub_calls docker)" ] || fail "the pin program ran"
   [ ! -e "$TARGET" ] || fail "a consumer was written"
+}
+
+@test "a patch the template already carries exits 2, naming the patch and the sha, and the pin program does not run" {
+  printf 'first\nsecond\n' > "$UPSTREAM/notes.txt"
+  in_repository "$UPSTREAM" add -A
+  in_repository "$UPSTREAM" commit -q -m notes
+  consumer_json "$TEMPLATE" "$(git -C "$UPSTREAM" rev-parse HEAD)"
+  write_patch 0001-second.patch 'first\n' 'first\nsecond\n'
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 2 ] || fail "status $status: $output $stderr"
+  contains "$stderr" "already carries 0001-second.patch" || fail "the patch is not named: $stderr"
+  contains "$stderr" "$(git -C "$UPSTREAM" rev-parse HEAD)" || fail "the sha is not named: $stderr"
+  contains "$stderr" "delete it from test/integration/consumer-migrations/ and its README row" || fail "no fix: $stderr"
+  [ -z "$(stub_calls docker)" ] || fail "the pin program ran"
 }
 
 @test "an empty migrations directory changes nothing" {

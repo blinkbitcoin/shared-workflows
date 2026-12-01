@@ -57,3 +57,5 @@ touch `CHANGELOG.md`: the preset does not format a release-please changelog,
 which is rewritten on every release. 0002's own addition to
 `scripts/init.test.mjs` is Biome-formatted too (one `assert.match` on a single
 line), which Format otherwise fails on.
+
+The harness stops with exit 2 when the template already carries a patch (`git apply --reverse --check` succeeds on the checkout), naming the patch to delete here, with its README row.

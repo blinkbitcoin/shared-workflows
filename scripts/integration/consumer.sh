@@ -247,6 +247,10 @@ git -C "$work" checkout -q -B main "$sha" || die "could not check out $sha in $w
 while IFS= read -r patch; do
   [ -n "$patch" ] || continue
   log "consumer: applying ${patch##*/}"
+  if git -C "$work" apply --reverse --check "$patch" > /dev/null 2>&1; then
+    printf '::error::the template at %s already carries %s; delete it from test/integration/consumer-migrations/ and its README row\n' "$sha" "${patch##*/}" >&2
+    exit 2
+  fi
   if ! git -C "$work" apply --index "$patch" >&2; then
     printf '::error::the migration %s does not apply to %s at %s; regenerate it or delete it once the template carries it\n' "$patch" "$repository" "$sha" >&2
     exit 2
