@@ -692,6 +692,7 @@ test('GET /__state?repository= serves that repository flat, its refs from git; a
     runs: [{ id: 1, workflow: 'ci.yml', head_sha: commit, status: 'completed' }],
     pulls: [],
     sarifs: [],
+    databases: [],
   });
   for (const answer of [missing, traversal, bare]) assert.equal(answer.status, 404);
 });

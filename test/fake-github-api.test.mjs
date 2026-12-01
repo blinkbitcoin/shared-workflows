@@ -90,7 +90,7 @@ function api(seed = {}, options) {
 }
 
 test('initialState gives every collection, seeded over; workflowId is stable and positive', () => {
-  assert.deepEqual(initialState(), { releases: [], runs: [], dispatches: [], pulls: [], pushes: [], sarifs: [] });
+  assert.deepEqual(initialState(), { releases: [], runs: [], dispatches: [], pulls: [], pushes: [], sarifs: [], databases: [] });
   assert.deepEqual(initialState({ pulls: [{ number: 1 }] }).pulls, [{ number: 1 }]);
   assert.equal(workflowId('ci.yml'), workflowId('ci.yml'));
   assert.notEqual(workflowId('ci.yml'), workflowId('cd.yml'));
@@ -300,6 +300,41 @@ test("codeql-action's status reports and analyze's upload: the upload lands in s
   assert.equal(state.sarifs.length, 1);
 });
 
+test("codeql-action's database upload on uploads.github.com: answered 201 as GitHub lists it, one per language, replaced by the next; no name is a 422, a repository not there a 404", async () => {
+  const { options } = repositories();
+  const { state, call } = api({}, options);
+  const url = (language, query) => `/repos/o/r/code-scanning/codeql/databases/${language}${query}`;
+  const upload = (language, query, body, headers) => call('POST', url(language, query), { host: 'uploads.github.com', body, headers });
+  const first = await upload('javascript', `?name=javascript-database&commit_oid=${SHA}`, 'PK-zip', { host: 'uploads.github.com', 'content-type': 'application/zip' });
+  assert.deepEqual([first.status, first.body], [
+    201,
+    {
+      id: 1,
+      name: 'javascript-database',
+      language: 'javascript',
+      uploader: { login: 'github-actions[bot]' },
+      content_type: 'application/zip',
+      size: 6,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+      url: 'https://api.github.com/repos/o/r/code-scanning/codeql/databases/javascript',
+      commit_oid: SHA,
+    },
+  ]);
+  const second = await upload('javascript', '?name=javascript-database', 'zip');
+  assert.deepEqual([second.status, second.body.id, second.body.commit_oid, second.body.content_type], [201, 2, '', 'application/zip'], 'no commit_oid and no content type');
+  await upload('python', `?name=python-database&commit_oid=${SHA}`, 'z');
+  assert.deepEqual(
+    state.databases.map(({ language, id, size }) => [language, id, size]),
+    [['javascript', 2, 3], ['python', 3, 1]],
+    "the second javascript upload replaced the first",
+  );
+  assert.deepEqual([(await upload('javascript', '', 'x')).status, state.databases.length], [422, 2]);
+  assert.equal((await call('POST', `/repos/o/missing/code-scanning/codeql/databases/javascript?name=x`, { host: 'uploads.github.com', body: 'x' })).status, 404);
+  assert.equal((await call('POST', url('javascript', '?name=x'), { body: 'x' })).handled, false, 'on api.github.com it is not declared');
+  assert.equal((await call('GET', url('javascript', ''), { host: 'uploads.github.com' })).handled, false);
+});
+
 test('the routes actions/checkout asks are answered from the bare repository, a repository not there is a 404, and git failing throws', async () => {
   const { options } = repositories();
   const { call } = api({}, options);
@@ -320,6 +355,7 @@ test('repositoryView gives one repository flat: refs as given, releases by tag w
     ],
     pushes: [{ repository: 'o/r', ref: 'refs/heads/main', sha: SHA }, { repository: 'o/other', ref: 'refs/heads/main', sha: SHA }],
     dispatches: [{ repository: 'o/r', workflow: 'ci.yml', ref: 'main', inputs: {} }],
+    databases: [{ repository: 'o/other', id: 1, language: 'javascript', name: 'javascript-database', commit_oid: SHA, size: 1 }],
   });
   assert.deepEqual(repositoryView(state, 'o/r', { 'tags/v1': SHA }), {
     refs: { 'tags/v1': SHA },
@@ -332,6 +368,7 @@ test('repositoryView gives one repository flat: refs as given, releases by tag w
     runs: [],
     pulls: [],
     sarifs: [],
+    databases: [],
   });
 });
 

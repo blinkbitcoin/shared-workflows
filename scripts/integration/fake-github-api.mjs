@@ -13,7 +13,8 @@
 //     pulls: [{ repository, number, title, body, state, labels: [names],
 //               headRefName, baseRefName }],
 //     pushes: [...] (fake-github.mjs records them), sarifs: [{ repository,
-//              id, commit_sha, ref, tool_name }] }
+//              id, commit_sha, ref, tool_name }],
+//     databases: [{ repository, id, language, name, commit_oid, size }] }
 //
 // Refs are not state: they live in the bare repositories, as on GitHub, where
 // the refs API, a push and a release's tag share one namespace. So a tag that
@@ -51,7 +52,7 @@ export const FASTLANE_VERSION = '2.239.0';
 
 /** The state a run starts from: every collection empty, then SEED's over them. */
 export function initialState(seed = {}) {
-  return { releases: [], runs: [], dispatches: [], pulls: [], pushes: [], sarifs: [], ...seed };
+  return { releases: [], runs: [], dispatches: [], pulls: [], pushes: [], sarifs: [], databases: [], ...seed };
 }
 
 /** A stable positive number for a workflow file name: the id the API gives it. */
@@ -106,7 +107,7 @@ function belonging(list, repository) {
  * One repository's flat view of STATE, what assert-run.mjs reads: REFS (its
  * refs, from the bare repository, without the leading `refs/`), its releases
  * as `{ tag, name, draft, prerelease, assets: [names] }`, and its pushes,
- * dispatches, runs, pulls and SARIF uploads.
+ * dispatches, runs, pulls, SARIF uploads and CodeQL databases.
  */
 export function repositoryView(state, repository, refs) {
   return {
@@ -123,6 +124,7 @@ export function repositoryView(state, repository, refs) {
     runs: belonging(state.runs, repository),
     pulls: belonging(state.pulls, repository),
     sarifs: belonging(state.sarifs, repository),
+    databases: belonging(state.databases, repository),
   };
 }
 
@@ -328,6 +330,37 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
         const asset = { id: nextId(state.releases.flatMap((item) => item.assets ?? [])), name, size: body.length, data: body.toString('base64') };
         release.assets.push(asset);
         return answer(201, releaseView(release).assets.at(-1));
+      }
+      // github/codeql-action/analyze@v4 (bf58c2a, .github/workflows/check-code-scanning.yml),
+      // lib/entry-points.js of v4 in the mirror: on the default branch,
+      // cleanupAndUploadDatabases (:188042, called at :190582) sends each
+      // language's zipped database through uploadBundledDatabase (:188171),
+      // `POST /repos/:owner/:repo/code-scanning/codeql/databases/:language?name=:name&commit_oid=:commit_oid`
+      // (:188183) on uploads.<host>, retrying four times with a backoff of
+      // 15 s and up when it fails. GitHub keeps one database per language, so
+      // an upload replaces the language's last, and answers it as its
+      // databases API lists it.
+      if ((route = on('POST', '/code-scanning/codeql/databases/([^/]+)'))) {
+        if (!repository(route[1], route[2])) return notFound();
+        const name = parameters.get('name');
+        if (!name) return answer(422, { message: 'Validation Failed: name is required' });
+        const language = route[3];
+        const repositoryName = `${route[1]}/${route[2]}`;
+        const kept = state.databases.filter((item) => !(item.repository === repositoryName && item.language === language));
+        const database = { repository: repositoryName, id: nextId(state.databases), language, name, commit_oid: parameters.get('commit_oid') ?? '', size: body.length };
+        state.databases = [...kept, database];
+        return answer(201, {
+          id: database.id,
+          name,
+          language,
+          uploader: { login: 'github-actions[bot]' },
+          content_type: req.headers['content-type'] ?? 'application/zip',
+          size: database.size,
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:00Z',
+          url: `https://api.github.com/repos/${repositoryName}/code-scanning/codeql/databases/${language}`,
+          commit_oid: database.commit_oid,
+        });
       }
       return false;
     }
