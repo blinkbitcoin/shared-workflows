@@ -1,5 +1,5 @@
 diff --git a/docs/security.md b/docs/security.md
-index 56d6ca7..395d851 100644
+index 56d6ca7..99dc0ae 100644
 --- a/docs/security.md
 +++ b/docs/security.md
 @@ -14,14 +14,14 @@ This page holds only what is this app's own choice.
@@ -24,7 +24,7 @@ index 56d6ca7..395d851 100644
  
  In CI the same scanners run through the reusable `check-security.yml`, at the
  same commit as the package: the `security` job in `ci.yml` on every change and
-@@ -43,43 +43,25 @@ to hide one finding: that hides the next one too.
+@@ -43,43 +43,14 @@ to hide one finding: that hides the next one too.
  ### Advisories currently accepted
  
  These osv-scanner advisories are suppressed in `osv-scanner.toml` today, each
@@ -54,25 +54,19 @@ index 56d6ca7..395d851 100644
 -  codegen process exit, on a developer machine or CI runner, over patterns from
 -  the repository's own configuration.
 -- **`@graphql-tools/utils@11.2.2`** (GHSA-7mx3-vvmw-hjmv, high) - declared as
-+with no clean upgrade available. The ones `auditConfig.ignoreGhsas` in
-+`pnpm-workspace.yaml` also lists carry the same reasons there.
-+
-+- **`@graphql-tools/utils@11.2.2`** (GHSA-7mx3-vvmw-hjmv and GHSA-c4qx-w738-7hr3,
-+  both high) - declared as
-   `^11` by `graphql-yoga` (the mock API), the GraphQL codegen packages and
-   `@graphql-tools/url-loader`'s `delegate` and `wrap`, all devDependencies.
-   The 11.x line has no fixed release; the 12.x copies are on the fixed 12.0.3.
-   Unreachable: the only `mergeDeep` caller is `@graphql-tools/delegate`, under
-   `url-loader`, which codegen never uses (its schema is a local file), and the
+-  `^11` by `graphql-yoga` (the mock API), the GraphQL codegen packages and
+-  `@graphql-tools/url-loader`'s `delegate` and `wrap`, all devDependencies.
+-  The 11.x line has no fixed release; the 12.x copies are on the fixed 12.0.3.
+-  Unreachable: the only `mergeDeep` caller is `@graphql-tools/delegate`, under
+-  `url-loader`, which codegen never uses (its schema is a local file), and the
 -  mock API stitches nothing.
 -- **`sprintf-js@1.0.3`** (GHSA-hp3w-g68c-fv3c, CVSS 5.3 medium) - pulled in
 -  through Jest coverage's `@istanbuljs/load-nyc-config` > `js-yaml@3` >
 -  `argparse@1`. No fixed release exists. Unreachable: only js-yaml's own
 -  command-line binary loads `argparse`, nothing here runs it, and `argparse`
 -  formats only its own templates.
-+  mock API stitches nothing. The only `mergeIncrementalResult` caller is
-+  `@graphql-tools/executor-http`, under the same `url-loader`, and the mock API
-+  never sends incremental (`@defer`/`@stream`) results.
++with no clean upgrade available. The ones `auditConfig.ignoreGhsas` in
++`pnpm-workspace.yaml` also lists carry the same reasons there.
 +
 +- **`cross-spawn@7.0.6`** (GHSA-ghv9-86vm-4v8m, critical) - a Windows-only
 +  command injection, through react-native's debugger-shell and
@@ -82,7 +76,7 @@ index 56d6ca7..395d851 100644
  
  ### Accepted findings in the other scanners
  
-@@ -121,7 +103,8 @@ generic convention.** `rules/app-storage-wrapper.test.tsx` is deliberately
+@@ -121,7 +92,8 @@ generic convention.** `rules/app-storage-wrapper.test.tsx` is deliberately
  uninstantiable snippet code in Semgrep's `<rule-id>.test.tsx` fixture
  convention. Four tools exclude `rules/` for that reason, each with a comment:
  `tsconfig.json`'s `exclude`, `biome.json`'s `files.includes` (`!rules`),
@@ -93,16 +87,18 @@ index 56d6ca7..395d851 100644
  adopter's own `src/rules/` stays linted and tested. A new tool that walks the
  repository by convention needs the same one-line, root-anchored entry.
 diff --git a/osv-scanner.toml b/osv-scanner.toml
-index 66cb3cf..1fa87c0 100644
+index 66cb3cf..c22ad62 100644
 --- a/osv-scanner.toml
 +++ b/osv-scanner.toml
-@@ -4,33 +4,14 @@
+@@ -4,33 +4,6 @@
  # correctly"). These mirror auditConfig.ignoreGhsas in pnpm-workspace.yaml.
  
  [[IgnoredVulns]]
 -id = "GHSA-w3rx-r6r6-pgpr"
 -reason = "image-size <=2.0.2 ICNS infinite loop. Reached only by metro at bundle time, over assets already in this repo; the app binary does not ship metro. Blocked from patching by minimumReleaseAge and by metro's ^1.0.2 range. Re-evaluate when an Expo SDK bump moves metro off image-size 1.x."
--
++id = "GHSA-ghv9-86vm-4v8m"
++reason = "cross-spawn@7.0.6, critical: command injection on Windows when spawning a batch file. Path: react-native's debugger-shell and @expo/spawn-async declare ^7.0.6; 7.0.6 is the newest 7.0.x and the fix is not backported. The fixed 7.1.0 was published 2026-11-28, and a minor release waits 7 days here. Unreachable: the code path is Windows-only, every runner and machine this app builds on is macOS or Linux, and none of it ships in the app. Mirrored in auditConfig.ignoreGhsas. Re-evaluate on or after 2026-12-05: run `pnpm update --depth 100 cross-spawn` and delete this entry."
+ 
 -[[IgnoredVulns]]
 -id = "GHSA-5p2g-fcmc-qvqq"
 -reason = "image-size <=2.0.2 JXL/HEIF infinite loop. Same single caller, same reachability argument and same blockers as GHSA-w3rx-r6r6-pgpr; listed separately so a fix for one cannot keep the other suppressed."
@@ -118,26 +114,20 @@ index 66cb3cf..1fa87c0 100644
 -[[IgnoredVulns]]
 -id = "GHSA-86w9-cpqp-85rv"
 -reason = "node-forge <=1.4.0, CVE-2026-85393, high, CWE-347: RSA PKCS#1 v1.5 verification accepts extra elements nested in the DigestAlgorithm, so a signature can be forged against a low-exponent key. No fixed release exists (1.4.0 is the newest published). Path: expo > @expo/cli, directly and through @expo/code-signing-certificates@0.0.6; nothing else depends on it. Unreachable from the app: only the Expo CLI loads node-forge, on a developer machine or CI runner, and it verifies only what it produced itself (signStringRSASHA256AndVerify checks its own fresh signature) or a certificate the developer configured. The shipped app checks update signatures with platform crypto in expo-updates' native code, so no attacker-supplied signature reaches node-forge's verify(). Mirrored in auditConfig.ignoreGhsas. Re-evaluate when node-forge publishes a fix past 1.4.0, or if the app starts verifying signatures in JavaScript."
-+id = "GHSA-7mx3-vvmw-hjmv"
-+reason = "@graphql-tools/utils@11.2.2, CVE-2026-104852, high, CWE-1321: mergeDeep recursed through inherited properties, so response keys aliased to __proto__ or constructor while merging results from two subschemas overwrite Function.prototype - a denial of service for a stitching or federation gateway. Fixed in 12.0.1, and every 12.x copy in the lockfile is on 12.0.3; the 11.x line has no fixed release (11.2.2 is its newest). Path: graphql-yoga@5.24.1 (the mock API), @graphql-codegen/cli, client-preset, core, plugin-helpers and their siblings, graphql-config, and @graphql-tools/delegate, wrap, executor-http and batch-execute under @graphql-tools/url-loader all declare ^11; every one of them is a devDependency, and `pnpm audit --prod` does not report it. Unreachable from the app: none of it ships in the app binary. The only mergeDeep caller in the tree is @graphql-tools/delegate, reached through url-loader, which codegen.ts never uses because its schema is the local file mocks/schema.graphql; the mock API serves one schema built by makeExecutableSchema, with nothing stitched or merged. Mirrored in auditConfig.ignoreGhsas. Re-evaluate when graphql-yoga and the codegen packages move to ^12.0.1 (@graphql-codegen/cli 7.4.5 already has), or if this repository starts stitching or federating schemas."
- 
- [[IgnoredVulns]]
+-
+-[[IgnoredVulns]]
 -id = "GHSA-vfj7-8cjw-p6xm"
 -reason = "braces@3.0.3, CVE-2026-93687, CVSS 7.5 high, CWE-674: the recursive brace-pattern parser has no depth guard, so a deeply nested pattern under the length limit exhausts the call stack and the Node.js process dies with an uncaught RangeError - a denial of service, not code execution or data disclosure. No fixed release exists: 3.0.3 is the newest braces published and the advisory covers <=3.0.3. Path: braces < micromatch@4.0.8, whose dependents in the lockfile are all build, test and code generation tooling: @expo/metro-file-map and metro-file-map (Metro), @jest/transform, jest-haste-map and jest-message-util (Jest), @graphql-codegen/cli and @graphql-tools/git-loader (GraphQL codegen), @lingui/cli, and fast-glob. None of it is imported by the app's own code and none of it ships in the app binary; it runs on a developer machine or CI runner, over patterns from the repository's own configuration. The worst outcome is a tool process that exits, which a developer or CI job sees at once. Re-evaluate when braces publishes a release past 3.0.3, or if the app starts expanding brace patterns it received from outside at runtime."
-+id = "GHSA-c4qx-w738-7hr3"
-+reason = "@graphql-tools/utils@11.2.2, CVE-2026-114604, high: mergeIncrementalResult pollutes Object.prototype through a non-primitive path segment in an incremental (@defer/@stream) response. Fixed in 12.0.2, and every 12.x copy in the lockfile is on 12.0.3; the 11.x line has no fixed release. Path: the same ^11 copy as GHSA-7mx3-vvmw-hjmv, every dependent a devDependency. Unreachable from the app: none of it ships in the app binary; the only mergeIncrementalResult caller is @graphql-tools/executor-http under url-loader, which codegen.ts never uses because its schema is the local file mocks/schema.graphql, and the mock API never sends incremental results. Mirrored in auditConfig.ignoreGhsas. Re-evaluate with GHSA-7mx3-vvmw-hjmv, when graphql-yoga and the codegen packages move to ^12, or if this repository starts loading a remote schema or serving @defer/@stream."
- 
- [[IgnoredVulns]]
+-
+-[[IgnoredVulns]]
 -id = "GHSA-7mx3-vvmw-hjmv"
 -reason = "@graphql-tools/utils@11.2.2, CVE-2026-104852, high, CWE-1321: mergeDeep recursed through inherited properties, so response keys aliased to __proto__ or constructor while merging results from two subschemas overwrite Function.prototype - a denial of service for a stitching or federation gateway. Fixed in 12.0.1, and every 12.x copy in the lockfile is on 12.0.3; the 11.x line has no fixed release (11.2.2 is its newest). Path: graphql-yoga@5.24.1 (the mock API), @graphql-codegen/cli, client-preset, core, plugin-helpers and their siblings, graphql-config, and @graphql-tools/delegate, wrap, executor-http and batch-execute under @graphql-tools/url-loader all declare ^11; every one of them is a devDependency, and `pnpm audit --prod` does not report it. Unreachable from the app: none of it ships in the app binary. The only mergeDeep caller in the tree is @graphql-tools/delegate, reached through url-loader, which codegen.ts never uses because its schema is the local file mocks/schema.graphql; the mock API serves one schema built by makeExecutableSchema, with nothing stitched or merged. Mirrored in auditConfig.ignoreGhsas. Re-evaluate when graphql-yoga and the codegen packages move to ^12.0.1 (@graphql-codegen/cli 7.4.5 already has), or if this repository starts stitching or federating schemas."
-+id = "GHSA-ghv9-86vm-4v8m"
-+reason = "cross-spawn@7.0.6, critical: command injection on Windows when spawning a batch file. Path: react-native's debugger-shell and @expo/spawn-async declare ^7.0.6; 7.0.6 is the newest 7.0.x and the fix is not backported. The fixed 7.1.0 was published 2026-11-28, and a minor release waits 7 days here. Unreachable: the code path is Windows-only, every runner and machine this app builds on is macOS or Linux, and none of it ships in the app. Mirrored in auditConfig.ignoreGhsas. Re-evaluate on or after 2026-12-05: run `pnpm update --depth 100 cross-spawn` and delete this entry."
- 
+-
 -[[IgnoredVulns]]
 -id = "GHSA-hp3w-g68c-fv3c"
 -reason = "sprintf-js@1.0.3, CVE-2026-97058, CVSS 5.3 medium, CWE-1284: an attacker-controlled format string with a precision past ECMAScript's limits makes toFixed, toExponential or toPrecision throw an uncaught RangeError - a denial of service. No fixed release exists: the advisory covers <=1.1.3 and 1.1.3 is the newest sprintf-js published. Path: babel-plugin-istanbul (Jest coverage) > @istanbuljs/load-nyc-config@1.1.0 > js-yaml@3.15.2 > argparse@1.0.10 > sprintf-js@1.0.3; argparse is its only dependent. Unreachable: js-yaml loads argparse only from its own command-line entry, bin/js-yaml.js, which nothing here runs - load-nyc-config imports the library, not the binary - and even there argparse passes sprintf its own help and error templates, never input from outside. Test tooling on a developer machine or CI runner; none of it ships in the app binary. Moderate, so `pnpm audit --audit-level=high` does not fail on it and it has no auditConfig.ignoreGhsas entry. Re-evaluate when sprintf-js publishes a fix past 1.1.3, or when load-nyc-config moves off js-yaml 3."
 diff --git a/pnpm-workspace.yaml b/pnpm-workspace.yaml
-index 544cd3c..69e314e 100644
+index 544cd3c..4ea71f1 100644
 --- a/pnpm-workspace.yaml
 +++ b/pnpm-workspace.yaml
 @@ -44,9 +44,8 @@ minimumReleaseAgeExclude:
@@ -152,7 +142,7 @@ index 544cd3c..69e314e 100644
  # much exposure to accept; an exclude is a decision to stop checking.
  strictDepBuilds: true
  # Refuses an install where a package's provenance is weaker than the version
-@@ -104,107 +103,7 @@ auditConfig:
+@@ -104,128 +103,19 @@ auditConfig:
    # shorten. Keep each run of comment lines under 32 - pnpm's YAML parser
    # rejects more ("too many consecutive comments"), and that is a parse error.
    #
@@ -257,33 +247,27 @@ index 544cd3c..69e314e 100644
 -    # expanding brace patterns it received from outside at runtime.
 -    - GHSA-vfj7-8cjw-p6xm
 -    #
-     # GHSA-7mx3-vvmw-hjmv (CVE-2026-104852, high, CWE-1321) -
-     # @graphql-tools/utils <=12.0.0: mergeDeep recursed through inherited
-     # properties, so response keys aliased to __proto__ or constructor while
-@@ -226,6 +125,38 @@ auditConfig:
-     # (codegen 7.4.5 already has), or if this repository starts stitching or
-     # federating schemas.
-     - GHSA-7mx3-vvmw-hjmv
-+    #
-+    # GHSA-c4qx-w738-7hr3 (CVE-2026-114604, high) - @graphql-tools/utils
-+    # >=10.10.1 <=12.0.1: mergeIncrementalResult walks a path from an
-+    # incremental (@defer/@stream) response, and a non-primitive path segment
-+    # pollutes Object.prototype. Fixed in 12.0.2, and the 12.x copies here are
-+    # on 12.0.3; the 11.x line has no fixed release.
-+    #
-+    # Path: the same ^11 copy as GHSA-7mx3-vvmw-hjmv above, every dependent a
-+    # devDependency; `pnpm audit --prod` does not report it.
-+    #
-+    # Unreachable from the app: none of it ships in the app binary. The only
-+    # mergeIncrementalResult caller in the tree is @graphql-tools/executor-http,
-+    # reached through url-loader, which codegen.ts never uses (its schema is a
-+    # local file), and the mock API never sends incremental results.
-+    #
-+    # Re-evaluate: with GHSA-7mx3-vvmw-hjmv, when graphql-yoga and the codegen
-+    # packages move to ^12, or if this repository starts loading a remote
-+    # schema or serving @defer/@stream.
-+    - GHSA-c4qx-w738-7hr3
-+    #
+-    # GHSA-7mx3-vvmw-hjmv (CVE-2026-104852, high, CWE-1321) -
+-    # @graphql-tools/utils <=12.0.0: mergeDeep recursed through inherited
+-    # properties, so response keys aliased to __proto__ or constructor while
+-    # merging results from two subschemas overwrite Function.prototype. Fixed
+-    # in 12.0.1, and the 12.x copies here are on 12.0.3; the 11.x line has no
+-    # fixed release, and 11.2.2 is its newest.
+-    #
+-    # Path: graphql-yoga (the mock API) and the GraphQL codegen packages still
+-    # declare ^11, and so do @graphql-tools/delegate and wrap under url-loader.
+-    # All are devDependencies, and `pnpm audit --prod` does not report it.
+-    #
+-    # Unreachable from the app: none of it ships in the app binary. The only
+-    # mergeDeep caller in the tree is @graphql-tools/delegate, reached through
+-    # url-loader, which codegen.ts never uses (its schema is a local file),
+-    # and the mock API serves one schema built by makeExecutableSchema, with
+-    # nothing stitched or merged.
+-    #
+-    # Re-evaluate: when graphql-yoga and the codegen packages move to ^12.0.1
+-    # (codegen 7.4.5 already has), or if this repository starts stitching or
+-    # federating schemas.
+-    - GHSA-7mx3-vvmw-hjmv
 +    # GHSA-ghv9-86vm-4v8m (critical) - cross-spawn >=7.0.0 <7.1.0: command
 +    # injection on Windows when spawning a batch file. Path: react-native's
 +    # debugger-shell and @expo/spawn-async declare ^7.0.6, so 7.1.x is in

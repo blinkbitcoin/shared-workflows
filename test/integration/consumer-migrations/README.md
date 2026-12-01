@@ -6,7 +6,7 @@ before it pins `@blinkbitcoin/app-tooling` to the snapshot, in name order, with
 
 They take the template at the commit `test/integration/consumer.json` names
 (3ca933f, Expo SDK 57) to the template's adoption branch,
-`feat/adopt-app-tooling-next` at 53c6400: Expo SDK 58 and React Native 0.88,
+`feat/adopt-app-tooling-next` at 829d6ec: Expo SDK 58 and React Native 0.88,
 the advisories accounted for, Markdown and YAML formatted with the Biome preset,
 and the tests, anchors and configuration that go with it. They leave out what
 the pin step itself does, so the harness still tests it:
@@ -23,14 +23,14 @@ the pin step itself does, so the harness still tests it:
 
 `package.json` keeps each of those devDependencies at the range the template
 had before 2c88079 (its fec8903), and `pnpm-lock.yaml` is the template's
-53c6400 lockfile relocked (`pnpm install --lockfile-only`) for that
+829d6ec lockfile relocked (`pnpm install --lockfile-only`) for that
 `package.json`. `oxlint.config.mts` is in the patches: `sync-tooling` creates it
 only when it is missing, and the template's copy carries its own ignores.
 
 Each patch holds its own set of paths, so the five apply in any order; together
-they are the template's 53c6400 less the above. Measured by applying them to
+they are the template's 829d6ec less the above. Measured by applying them to
 3ca933f, then linking the package and running `sync-tooling`, as the pin step
-does: the tree matches 53c6400 apart from the link's path in `package.json` and
+does: the tree matches 829d6ec apart from the link's path in `package.json` and
 `pnpm-lock.yaml`'s importer, and eslint-plugin-expo's `@typescript-eslint`
 packages (8.74.0 where the template locked 8.69.0, with minimatch 11.0.10 and
 `@isaacs/nonrecursive-glob-match` 1.1.0 under them, and `@typescript/native` as
@@ -41,8 +41,8 @@ dependencies afresh. `biome format .` (2.6.9) is clean and
 
 | Patch | Paths | Stands in for the template's |
 | --- | --- | --- |
-| `0001-move-to-expo-sdk-58-and-its-dependencies.patch` | `package.json`, `pnpm-lock.yaml`, `app.config.ts`, `tsconfig.json`, `src/` | 671418f and 9309cf9 (dependency upgrades), 3758449 (the platform versions preset, `expo-build-properties`, TypeScript 7's `paths`), 235a95e (ws and terser), 5ed13b2 (Expo SDK 58, React Native 0.88 and the source and tests it changes), 53c6400 (metro-config 0.88.1, expo-dev-client 58.0.21), and the `src/` parts of fec8903 and c977735 |
-| `0002-account-for-the-advisories.patch` | `pnpm-workspace.yaml`, `osv-scanner.toml`, `docs/security.md` | 671418f, 3758449 (`trustPolicyExclude`), 235a95e (cross-spawn accepted until 2026-12-05), 5ed13b2 and 7f22fdb (the zod and decode-uri-component acceptances SDK 58 ends), with 389b615's and aa8cdbf's lines of `docs/security.md` |
+| `0001-move-to-expo-sdk-58-and-its-dependencies.patch` | `package.json`, `pnpm-lock.yaml`, `app.config.ts`, `tsconfig.json`, `src/` | 671418f and 9309cf9 (dependency upgrades), 3758449 (the platform versions preset, `expo-build-properties`, TypeScript 7's `paths`), 235a95e (ws and terser), 5ed13b2 (Expo SDK 58, React Native 0.88 and the source and tests it changes), 53c6400 (metro-config 0.88.1, expo-dev-client 58.0.21), 829d6ec (GraphQL codegen and yoga), and the `src/` parts of fec8903 and c977735 |
+| `0002-account-for-the-advisories.patch` | `pnpm-workspace.yaml`, `osv-scanner.toml`, `docs/security.md` | 671418f, 3758449 (`trustPolicyExclude`), 235a95e (cross-spawn accepted until 2026-12-05), 5ed13b2 and 7f22fdb (the zod and decode-uri-component acceptances SDK 58 ends), 829d6ec (the two `@graphql-tools/utils` acceptances it ends), with 389b615's and aa8cdbf's lines of `docs/security.md` |
 | `0003-configure-biome-knip-oxlint-and-ci.patch` | `biome.json`, `knip.json`, `oxlint.config.mts`, `.mise.toml`, `Makefile`, `.github/` | fec8903 (Biome 2.6, knip 6.45), 83685e3 (skip `AppText` in the raw-text rule), c977735 (what the presets carry, oxlint's ignores), 389b615 (YAML formatting), 389c9cd and aa8cdbf (oxlint named in the Makefile, `.mise.toml` and Dependabot), 5ed13b2 (knip), 5e9623f (the `xcode-27` iOS runner) |
 | `0004-anchor-init-and-port-pins-on-formatted-markdown.patch` | `scripts/` | fb30bfa (init's tests on Biome-formatted Markdown), 5ca93ed (init's anchors and the port pins), fec8903 and c977735 (their `scripts/` parts) |
 | `0005-format-markdown-and-yaml-and-name-oxlint.patch` | every other Markdown file, `.claude/` | 389b615 (`biome format --write .`), 389c9cd and aa8cdbf (oxlint where ESLint was), the `docs/` parts of fec8903, 83685e3, c977735, 5ed13b2 and 5e9623f |
