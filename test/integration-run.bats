@@ -20,7 +20,10 @@
 # in the scenario's sink-allowed does not, each scenario's requests.jsonl holds
 # its own lines only, a sink line whose host is empty or missing fails even
 # beside an allowed host); a job with services: refused, in the caller or in a
-# workflow it calls; the flags that seal the run; act-toolcache removed; the
+# workflow it calls; a cell that would share an act job container name with an
+# earlier cell (a called workflow's job reached through a same-named calling
+# job) waiting for it, the others not, and those names as job_containers reads
+# them; the flags that seal the run; act-toolcache removed; the
 # package proxy (started under exactly the plan's package hosts as its names
 # and its allow list, which the server certificate names too, replaying from the cache directory with no route out;
 # with --record, recording through a second, ordinary network of its own that
@@ -672,6 +675,47 @@ BODY
   [ -z "$(docker_calls 'network')" ] || fail "docker was asked for a network"
 }
 
+@test "a cell that would share an act job container with an earlier cell starts only once that one has ended; the others at once" {
+  local workflows="$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows"
+  mkdir -p "$workflows"
+  printf 'name: Deep\non: workflow_call\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n' > "$workflows/deep.yml"
+  printf 'on: workflow_call\njobs:\n  prepare:\n    uses: ./.github/workflows/deep.yml\n' > "$workflows/middle.yml"
+  # first and second reach deep.yml's build through a job called prepare, one
+  # straight from the caller and one through middle.yml; third through another key.
+  scenario first $'on: workflow_dispatch\njobs:\n  prepare:\n    uses: ./.github/workflows/deep.yml'
+  scenario second $'on: workflow_dispatch\njobs:\n  publish:\n    uses: ./.github/workflows/middle.yml'
+  scenario third $'on: workflow_dispatch\njobs:\n  other:\n    uses: ./.github/workflows/deep.yml'
+  FAKE_ACT_BLOCK=1 bash "$SCRIPT" first second third > "$BATS_TEST_TMPDIR/out" 2>&1 &
+  local runner=$!
+  wait_for 60 "first and third to start together" \
+    test -f "$FAKE_STATE/act-started-first" -a -f "$FAKE_STATE/act-started-third"
+  wait_for 60 "second to say it waits for first" grep -qF "integration: second waits for first, whose act job containers it shares (prepare/Deep/build)" "$BATS_TEST_TMPDIR/out"
+  [ ! -f "$FAKE_STATE/act-started-second" ] || fail "second started beside first: $(cat "$BATS_TEST_TMPDIR/out")"
+  touch "$FAKE_STATE/release"
+  local status=0
+  wait "$runner" || status=$?
+  local output
+  output="$(cat "$BATS_TEST_TMPDIR/out")"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ -f "$FAKE_STATE/act-started-second" ] || fail "second never ran: $output"
+  [ "$(cat "$(the_run)/first/job-containers")" = "prepare/Deep/build" ] || fail "first: $(cat "$(the_run)/first/job-containers")"
+  [ "$(cat "$(the_run)/second/job-containers")" = "prepare/Deep/build" ] || fail "second: $(cat "$(the_run)/second/job-containers")"
+  [ "$(cat "$(the_run)/third/job-containers")" = "other/Deep/build" ] || fail "third: $(cat "$(the_run)/third/job-containers")"
+  not_contains "$output" "third waits" || fail "third waited: $output"
+  contains "$output" "PASS second" || fail "second did not pass: $output"
+}
+
+@test "a called workflow without a name is named by its file in the job containers, and the caller's own jobs are left out" {
+  local workflows="$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows"
+  mkdir -p "$workflows"
+  printf 'on: workflow_call\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n' > "$workflows/plain.yml"
+  scenario named $'on: workflow_dispatch\njobs:\n  own:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n  call:\n    uses: ./.github/workflows/plain.yml\n  again:\n    uses: ./.github/workflows/plain.yml'
+  run bash "$SCRIPT" named
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ "$(cat "$(the_run)/named/job-containers")" = $'again/plain.yml/build\nagain/plain.yml/lint\ncall/plain.yml/build\ncall/plain.yml/lint' ] ||
+    fail "job containers: $(cat "$(the_run)/named/job-containers")"
+}
+
 @test "a caller that calls a local workflow that does not exist is refused with exit 2, naming it" {
   scenario dangling $'on: workflow_dispatch\njobs:\n  call:\n    uses: ./.github/workflows/missing.yml'
   run bash "$SCRIPT" dangling
@@ -728,7 +772,7 @@ PACKAGE_HOSTS=(
   registry.npmjs.org rubygems.org index.rubygems.org repo.maven.apache.org repo1.maven.org
   dl.google.com maven.google.com plugins.gradle.org services.gradle.org downloads.gradle.org
   objects.githubusercontent.com release-assets.githubusercontent.com nodejs.org mise.jdx.dev
-  semgrep.dev pypi.org files.pythonhosted.org
+  semgrep.dev pypi.org files.pythonhosted.org tuf-repo-cdn.sigstore.dev mise-versions.jdx.dev
 )
 
 # words_after FLAG CALL - every word that follows FLAG in the recorded CALL, sorted.

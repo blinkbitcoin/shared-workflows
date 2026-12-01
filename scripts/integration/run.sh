@@ -178,6 +178,41 @@ refuse_services() {
     done
   done
 }
+
+# job_containers CALLER - one line for each job, in a workflow CALLER calls
+# with a local `uses:` (directly or through another), that runs in a container:
+# CALLING-JOB/WORKFLOW-NAME/JOB, sorted. That is all act 0.2.99 names a called
+# job's container after (RunContext.String: the calling job's key, not the
+# caller's file), so two cells that reach the same job through same-named
+# calling jobs, such as build-prepare's `prepare` straight from its caller and
+# through publish-production.yml, share one container name on the one Docker
+# daemon, and the second to start removes the first's container under it
+# ("RWLayer of container ... is unexpectedly nil"). The caller's own jobs are
+# left out: their names hold the caller's file name, which is the cell's own.
+job_containers() {
+  local queue=("$1|") seen=" " item file via name entries key uses lines=()
+  while [ "${#queue[@]}" -gt 0 ]; do
+    item="${queue[0]}"
+    queue=("${queue[@]:1}")
+    case "$seen" in *" $item "*) continue ;; esac
+    seen="$seen$item "
+    file="${item%%|*}"
+    via="${item#*|}"
+    name="$(yq -r '.name // ""' "$file")" || setup_error "could not read the name of $file"
+    [ -n "$name" ] || name="${file##*/}"
+    entries="$(yq -r '.jobs // {} | to_entries | .[] | .key + " " + (.value.uses // "")' "$file")" ||
+      setup_error "could not read the jobs of $file"
+    while read -r key uses; do
+      [ -n "$key" ] || continue
+      case "$uses" in
+        ./.github/workflows/*) queue+=("$repository/${uses#./}|$key") ;;
+        *) [ -z "$via" ] || lines+=("$via/$name/$key") ;;
+      esac
+    done <<< "$entries"
+  done
+  [ "${#lines[@]}" -eq 0 ] || printf '%s\n' "${lines[@]}" | env LC_ALL=C sort -u
+}
+
 # The working tree the run snapshots.
 source_dir="${WORKFLOWS_INTEGRATION_REPOSITORY:-$root}"
 docker info > /dev/null 2>&1 || setup_error "Docker is not running - the integration run needs a Docker daemon"
@@ -185,11 +220,15 @@ docker info > /dev/null 2>&1 || setup_error "Docker is not running - the integra
 # The hosts the run's TLS fakes answer for, all on one server certificate.
 # Each fake joins the network under its own names as it starts.
 github_hosts=(github.com api.github.com codeload.github.com uploads.github.com)
+# tuf-repo-cdn.sigstore.dev serves the TUF metadata (the sigstore trusted root)
+# that mise refreshes before it verifies a release's sigstore bundle.
+# mise-versions.jdx.dev is mise's own copy of the GitHub release listings it
+# reads before it falls back to api.github.com.
 package_hosts=(
   registry.npmjs.org rubygems.org index.rubygems.org repo.maven.apache.org repo1.maven.org
   dl.google.com maven.google.com plugins.gradle.org services.gradle.org downloads.gradle.org
   objects.githubusercontent.com release-assets.githubusercontent.com nodejs.org mise.jdx.dev
-  semgrep.dev pypi.org files.pythonhosted.org
+  semgrep.dev pypi.org files.pythonhosted.org tuf-repo-cdn.sigstore.dev mise-versions.jdx.dev
 )
 llm_hosts=(api.openai.com api.anthropic.com)
 store_hosts=(
@@ -327,6 +366,7 @@ for scenario in "${scenarios_wanted[@]}"; do
   fi
   repository="$workdir"
   refuse_services "$scenarios_dir/$scenario/caller.yml"
+  job_containers "$caller_copy" > "$run_dir/$scenario/job-containers"
 done
 
 # Every action what act runs uses: the clone's workflows and composite
@@ -771,9 +811,32 @@ done
 log "integration: ${#runnable[@]} scenario cells, run in parallel"
 index=0
 for scenario in ${runnable[@]+"${runnable[@]}"}; do
+  # A cell that shares a job container name with an earlier one (job_containers)
+  # starts once that one has ended, and every other cell at once.
+  waits=()
+  waited=()
+  shared=""
+  for ((other = 0; other < index; other++)); do
+    common="$(env LC_ALL=C comm -12 "$run_dir/${runnable[$other]}/job-containers" "$run_dir/$scenario/job-containers")" ||
+      setup_error "could not compare the job containers of ${runnable[$other]} and $scenario"
+    [ -n "$common" ] || continue
+    waits+=("${cell_pids[$other]}")
+    waited+=("${runnable[$other]}")
+    shared="${common%%$'\n'*}"
+  done
   # The cell's own output goes to its cell.log; its progress lines to the run's stderr.
   (
-    trap - EXIT INT TERM HUP
+    trap 'touch "$run_dir/$scenario/cell-ended"' EXIT
+    trap - INT TERM HUP
+    if [ "${#waits[@]}" -gt 0 ]; then
+      printf 'integration: %s waits for %s, whose act job containers it shares (%s)\n' \
+        "$scenario" "$(printf '%s\n' "${waited[@]}" | paste -sd, -)" "$shared" >&3
+      for other in "${!waits[@]}"; do
+        until [ -f "$run_dir/${waited[$other]}/cell-ended" ] || ! kill -0 "${waits[$other]}" 2> /dev/null; do
+          sleep 1
+        done
+      done
+    fi
     run_cell "$index" "$scenario"
   ) 3>&2 > "$run_dir/$scenario/cell.log" 2>&1 &
   cell_pids+=("$!")

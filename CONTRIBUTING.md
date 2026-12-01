@@ -340,6 +340,14 @@ its own resolver sink, package proxy, fake GitHub, LLM fake and stores sink:
   `caller.yml` run under act, inside the act image, on the cell's network.
   Every job container gets that network, no Docker socket, and the cell's
   resolver sink as its DNS server.
+  One exception to "in parallel": act 0.2.99 names a called workflow's job
+  container after the calling job's key, the workflow's name and the job's key
+  alone, so two cells that reach the same job through same-named calling jobs
+  (build-prepare's `prepare` from its own caller and from
+  `publish-production.yml`) would share a container, and the later one would
+  remove it under the earlier. Such a cell waits for the earlier one to end,
+  and says so (`integration: X waits for Y, whose act job containers it
+  shares`).
 
 The package proxies share the one on-disk cache, whose writes are atomic. Each
 cell's act output goes to its own `act.jsonl`, and the run prints a line as
@@ -421,8 +429,9 @@ per line: `hello` does, for the probe that proves the seal from inside its
 job.
 
 The package registries and release downloads (`registry.npmjs.org`,
-`rubygems.org`, the Maven and Gradle hosts, `nodejs.org`, `pypi.org` and the
-rest of the list in `scripts/integration/run.sh`) are answered by the
+`rubygems.org`, the Maven and Gradle hosts, `nodejs.org`, `pypi.org`,
+`tuf-repo-cdn.sigstore.dev` (the sigstore trusted root mise-action refreshes
+before it verifies mise's bundle) and the rest of the list in `scripts/integration/run.sh`) are answered by the
 **package proxy** (`scripts/integration/package-proxy.mjs`), which joins the
 network under each of their names. A run replays: the proxy answers from
 `~/.cache/shared-workflows-integration/proxy/`, the status, headers and body
