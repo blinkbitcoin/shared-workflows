@@ -316,23 +316,38 @@ in containers, on a Docker network with no route out
 ([decision 0027](docs/decisions/0027-integration-tests-sealed-network.md)):
 
 ```sh
-make test-integration                  # every scenario under test/integration/scenarios
-make test-integration SCENARIO=hello   # one
+make test-integration                  # the default set: every scenario under test/integration/scenarios but the slow ones
+make test-integration SET=slow         # the slow set: the scenarios whose expect.json says "set": "slow"
+make test-integration SCENARIO=hello   # one, whatever its set
 make test-integration ARGS=--record    # refresh the recorded downloads
 ```
 
 It needs Docker running and nothing else: no pushed branch, no secret, and no
 network once the images are built, the actions mirrored and the fixture
 consumer's template fetched.
-`scripts/integration/run.sh` creates an `--internal` network for the run,
-makes the test authority (once per machine, under
-`~/.cache/shared-workflows-integration/ca`, valid 30 days), builds the runner
-and act images when their tags are missing (the first run takes a
-minute or two; a warm `hello` run takes under a minute, most of it the
-fixture consumer's lockfile refresh), starts the fakes,
-then runs each scenario's `caller.yml` under act, inside the act image, on the
-same network. Every job container gets that network, no Docker socket, and
-the resolver sink as its DNS server.
+`scripts/integration/run.sh` makes the test authority (once per machine, under
+`~/.cache/shared-workflows-integration/ca`, valid 30 days) and builds the runner
+and act images when their tags are missing (the first run takes a minute or
+two). It then works in **cells**, each an `--internal` network of its own with
+its own resolver sink, package proxy, fake GitHub, LLM fake and stores sink:
+
+- the **setup cell** (sink, proxy and fake GitHub only) pins the fixture
+  consumer once per run, before any scenario starts, and is removed;
+- each scenario then runs in a **cell** of its own, all of them **in parallel**:
+  its own copy of the run's repositories (`git clone --mirror`, objects
+  hardlinked) with the pinned consumer, the snapshot and the action mirrors,
+  seeded from the scenario's `github.json` when it has one, and its
+  `caller.yml` run under act, inside the act image, on the cell's network.
+  Every job container gets that network, no Docker socket, and the cell's
+  resolver sink as its DNS server.
+
+The package proxies share the one on-disk cache, whose writes are atomic. Each
+cell's act output goes to its own `act.jsonl`, and the run prints a line as
+each cell starts and ends. When every cell has ended, the run prints a table of
+scenario, result and seconds, and the whole run's seconds. **The default set
+must finish within 600 seconds**: a run over it fails, naming the three slowest
+scenarios. The slow set has no such limit; a scenario's `expect.json` may give
+its own, `"timeoutSeconds": N`, which fails it when it takes longer.
 
 What act runs is this working tree as it is on disk, uncommitted and
 untracked files included, ignored ones left out:
@@ -368,8 +383,14 @@ proxy answers `github.com` for those paths alone. Anything else, on any of its
 hosts, is a `501` logged as `undeclared`, and fails the scenario, naming it:
 
 ```text
-FAIL release 1s: the fake GitHub does not declare POST api.github.com/graphql (its requests: ...)
+FAIL release 1s: requests.undeclared: expected 0, got 1: POST api.github.com /graphql (act exited 1, its log: ...)
 ```
+
+A scenario's `github.json` seeds its cell's fake GitHub: `releases`, `runs`,
+`dispatches`, `pulls`, `pushes` and `sarifs` start its state, and `refs`,
+`{"<owner>/<repository>": {"tags/v1.2.3": "<sha, ref or HEAD>"}}`, are written
+into the cell's copies of those repositories (`check-ref-format`, then
+`update-ref`) before the fake says it is ready.
 
 Once it runs, `scripts/integration/consumer.sh` derives the **fixture
 consumer**, the template at `test/integration/consumer.json`'s commit (kept in
@@ -392,7 +413,7 @@ hanging. Any sink line fails the scenario, naming the host (`(no host)` when
 the line names none):
 
 ```text
-FAIL leak 1s: reached hosts nothing serves: registry.example.org (its requests: .integration/<run>/leak/requests.jsonl)
+FAIL leak 1s: requests.sink: expected 0, got 1: DNS registry.example.org A (act exited 1, its log: ...)
 ```
 
 A scenario that reaches a host on purpose lists it in its `sink-allowed`, one
@@ -416,31 +437,43 @@ hosts on its list. A request it has not recorded, or one for a host off its
 list, fails the scenario, naming it:
 
 ```text
-FAIL npm 1s: act exited 1 (its log: ...); the package proxy has not recorded GET registry.npmjs.org/is-number - run make test-integration ARGS=--record (its requests: ...)
+FAIL npm 1s: requests.missed: expected 0, got 1: GET registry.npmjs.org /is-number (run make test-integration ARGS=--record) (act exited 1, its log: ...)
 ```
 
 Recording asks the registries for every body unencoded, so the cache holds
-it as any client can read it. Until each scenario's `expect.json` is checked,
-a scenario passes when act exits 0, the sink saw nothing else, the proxy
-missed and refused nothing, and the fake GitHub was asked nothing it does not
-declare.
+it as any client can read it.
+
+**The verdict is `scripts/integration/assert-run.mjs`'s, not act's exit
+status.** Once act ends, the run writes the cell's `github-state.json` (the
+fake GitHub's `GET /__state?repository=<consumer repository>`, read from
+inside the cell) and checks the scenario's directory against its
+`expect.json`: the jobs' results, the artifacts, the GitHub state and the
+request counts, where the sink (beyond `sink-allowed`), the stores sink, and
+the proxy's and the fake GitHub's `missed`, `denied`, `undeclared`, `error`
+and `upstream-error` lines all default to 0. So a scenario that expects a job
+to fail passes when it fails; the result line still names act's exit status
+beside any failure.
 
 Each run writes `.integration/<UTC run id>/` (gitignored): `fakes/<name>.jsonl`
-with every request each fake saw, and per scenario `act.jsonl` (act's `--json`
-log), `artifacts/` and `requests.jsonl`, the fakes' lines from that scenario
-alone (the proxy's carry an `outcome`: `recorded`, `replayed`, `denied`,
+with every request the setup cell's fakes saw, and per scenario its cell's
+`fakes/`, `repos/`, `cell.log` (everything the cell printed), `act.jsonl`
+(act's `--json` log), `artifacts/`, `github-state.json`, `verdict.json`
+(assert-run's) and `requests.jsonl`, its own cell's fakes' lines (the proxy's carry an `outcome`: `recorded`, `replayed`, `denied`,
 `missed` or `upstream-error`; the fake GitHub's `served`, `not-found`,
 `forwarded`, `undeclared` or `error`), and `consumer-requests.jsonl`, the
-lines from the fixture consumer's pin. The script exits 0 when every scenario passed, 1 when one failed and 2
-on a usage or setup error (an unknown scenario, Docker not running, a fake
-that did not start). A caller, or a workflow it calls locally, with a job that
+lines from the fixture consumer's pin. The script exits 0 when every scenario passed, 1 when one failed (or the
+default set went over 600 seconds) and 2 on a usage or setup error (an unknown
+scenario, an unknown `SET`, Docker not running, a fake that did not start, an
+`expect.json` assert-run cannot read). A caller, or a workflow it calls locally, with a job that
 declares `services:` is such an error: act runs that job on a network of its
 own, with a route out, so it cannot be sealed.
 
 One run per checkout at a time: a second is refused while the first is alive,
 and a run killed outright leaves a lock the next run clears, removing the
-network and containers it left. Runs from different checkouts can overlap.
-The network ends in a number derived from the checkout's path, and each
+networks and containers it left. The run removes every cell's containers and
+network when it ends, passes, fails or is stopped with Ctrl-C. Runs from
+different checkouts can overlap. Every network ends in a number derived from
+the checkout's path (a cell's is `integration-<run>-<scenario>-<number>`), and each
 scenario's caller runs under a file name of its own, since act names its job
 containers after the workflow (so a caller has no top-level `name:`; the
 script refuses one). The one thing they share is the `act-toolcache` volume,

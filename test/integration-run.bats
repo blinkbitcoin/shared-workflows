@@ -100,6 +100,10 @@ case "$1" in
     esac
     ;;
   ps) cat "$FAKE_STATE/containers" 2>/dev/null || true ;;
+  exec)
+    [ -z "${FAKE_STATE_DOWN:-}" ] || exit 22
+    cat "$FAKE_STATE/github-state" 2>/dev/null || echo '{}'
+    ;;
   inspect)
     case "$*" in
       *State.Status*) cat "$FAKE_STATE/fake-state" 2>/dev/null || echo running ;;
@@ -121,21 +125,27 @@ case "$1" in
         ;;
       *" -d "*) echo fake-container-id ;;
       *)
+        # The act container: its cell's run directory is the one mounted at /integration/out.
+        out=""
+        previous=""
+        for word; do
+          if [ "$previous" = -v ]; then
+            case "$word" in *:/integration/out) out="${word%:/integration/out}" ;; esac
+          fi
+          previous="$word"
+        done
         if [ -n "${FAKE_ACT_BLOCK:-}" ]; then
-          touch "$FAKE_STATE/act-started"
+          touch "$FAKE_STATE/act-started" "$FAKE_STATE/act-started-${out##*/}"
           until [ -f "$FAKE_STATE/release" ]; do sleep 0.1; done
         fi
         for host in ${FAKE_ACT_SINK_HOSTS:-}; do
-          for dir in "$WORKFLOWS_INTEGRATION_RUNS"/*/fakes; do
-            printf '{"service":"sink","host":"%s","method":"DNS","path":"A","status":0}\n' "$host" >> "$dir/sink.jsonl"
-          done
+          printf '{"service":"sink","host":"%s","method":"DNS","path":"A","status":0}\n' "$host" >> "$out/fakes/sink.jsonl"
         done
-        if [ -n "${FAKE_ACT_SINK_LINES:-}" ]; then
-          for dir in "$WORKFLOWS_INTEGRATION_RUNS"/*/fakes; do
-            cat "$FAKE_ACT_SINK_LINES" >> "$dir/sink.jsonl"
-          done
-        fi
+        [ -z "${FAKE_ACT_SINK_LINES:-}" ] || cat "$FAKE_ACT_SINK_LINES" >> "$out/fakes/sink.jsonl"
+        [ -z "${FAKE_ACT_SINK_OWN:-}" ] ||
+          printf '{"service":"sink","host":"%s.sink.invalid","method":"DNS","path":"A","status":0}\n' "${out##*/}" >> "$out/fakes/sink.jsonl"
         echo '{"level":"info","msg":"act ran"}'
+        [ -z "${FAKE_ACT_JOBS:-}" ] || cat "$FAKE_ACT_JOBS"
         exit "${FAKE_ACT_STATUS:-0}"
         ;;
     esac
@@ -171,8 +181,18 @@ scenario() {
 # docker_calls WORDS - the fake docker's calls that start with WORDS.
 docker_calls() { stub_calls docker | grep -F -- "$1" || true; }
 
-# the_network - the internal network the run created.
-the_network() { docker_calls 'network create --internal' | awk '{ print $NF }'; }
+# the_network - the setup cell's internal network, the first the run created.
+the_network() { docker_calls 'network create --internal' | awk '{ print $NF }' | sed -n 1p; }
+
+# cell_network NAME - the internal network of scenario NAME's cell.
+cell_network() { docker_calls 'network create --internal' | awk '{ print $NF }' | grep -F -- "Z-$1-" || true; }
+
+# act_jobs LINE... - a file of act --json job lines, for FAKE_ACT_JOBS.
+act_jobs() {
+  local file="$BATS_TEST_TMPDIR/act-jobs"
+  printf '%s\n' "$@" > "$file"
+  printf '%s\n' "$file"
+}
 
 # the_run - the run directory the run wrote.
 the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; }
@@ -190,16 +210,135 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   [ -f "$(the_run)/hello/act.jsonl" ] || fail "no act.jsonl in $(the_run)/hello"
   [ -d "$(the_run)/hello/artifacts" ] || fail "no artifacts directory"
   [ -f "$(the_run)/hello/requests.jsonl" ] || fail "no requests.jsonl"
+  local cell
+  cell="$(cell_network hello)"
+  [[ "$cell" =~ ^integration-[0-9]{8}T[0-9]{6}Z-hello-$CHECKOUT_ID$ ]] || fail "the cell's network: $cell"
+  docker_calls "network rm $cell" | grep -q . || fail "the cell's network not removed: $(stub_calls docker)"
+  [ -f "$(the_run)/hello/github-state.json" ] || fail "no github-state.json"
+  [ -f "$(the_run)/hello/verdict.json" ] || fail "assert-run.mjs wrote no verdict"
+  contains "$(docker_calls 'exec')" "exec $cell-github curl" || fail "the state is not read from the cell's fake GitHub: $(docker_calls exec)"
+  contains "$(docker_calls 'exec')" "https://github.com/__state?repository=blinkbitcoin/react-native-mobile-template" ||
+    fail "the state is not the consumer's: $(docker_calls exec)"
+  contains "$output" "scenario" || fail "no table: $output"
+  grep -qE '^hello +PASS +[0-9]+$' <<< "$output" || fail "no table row for hello: $output"
+  grep -qE '^\(the whole run\) +[0-9]+$' <<< "$output" || fail "no total: $output"
 }
 
-@test "a failing scenario exits 1, and the network is still removed" {
+@test "a scenario whose job does not end as expected exits 1, naming the job beside act's exit, and every network is still removed" {
   scenario broken
-  FAKE_ACT_STATUS=1 run bash "$SCRIPT" broken
+  printf '{"jobs": {"build": "success"}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/broken/expect.json"
+  FAKE_ACT_STATUS=1 FAKE_ACT_JOBS="$(act_jobs '{"job":"broken.yml/build","jobID":"build","jobResult":"failure"}')" run bash "$SCRIPT" broken
   [ "$status" -eq 1 ] || fail "status $status: $output"
   contains "$output" "FAIL broken" || fail "no FAIL line: $output"
+  contains "$output" "jobs.build: expected success, got failure" || fail "the job is not named: $output"
   contains "$output" "act exited 1" || fail "the failure does not say act failed: $output"
-  docker_calls "network rm $(the_network)" | grep -q . || fail "network not removed: $(stub_calls docker)"
+  docker_calls "network rm $(the_network)" | grep -q . || fail "the setup cell's network not removed: $(stub_calls docker)"
+  docker_calls "network rm $(cell_network broken)" | grep -q . || fail "the cell's network not removed: $(stub_calls docker)"
   [ ! -e "$LOCK" ] || fail "the lock is still there"
+}
+
+@test "assert-run.mjs decides, not act: a job expected to fail passes the scenario though act exits 1" {
+  scenario fails-on-purpose
+  printf '{"jobs": {"build": "failure"}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/fails-on-purpose/expect.json"
+  FAKE_ACT_STATUS=1 FAKE_ACT_JOBS="$(act_jobs '{"job":"fails-on-purpose.yml/build","jobID":"build","jobResult":"failure"}')" run bash "$SCRIPT" fails-on-purpose
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "PASS fails-on-purpose" || fail "no PASS line: $output"
+}
+
+@test "an expect.json assert-run.mjs cannot read, or a state the fake GitHub does not give, is a setup error, exit 2" {
+  scenario unreadable
+  printf 'not json\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/unreadable/expect.json"
+  run bash "$SCRIPT" unreadable
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "FAIL unreadable" || fail "no FAIL line: $output"
+  contains "$output" "setup error" || fail "not a setup error: $output"
+  docker_calls "network rm $(cell_network unreadable)" | grep -q . || fail "the cell's network not removed: $(stub_calls docker)"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  FAKE_STATE_DOWN=1 run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "could not read the state of blinkbitcoin/react-native-mobile-template" || fail "the state is not named: $output"
+}
+
+@test "two scenarios run at once, each in a cell of its own: its own network, fakes, repositories and requests" {
+  scenario one
+  scenario two
+  FAKE_ACT_BLOCK=1 FAKE_ACT_SINK_OWN=1 bash "$SCRIPT" one two > "$BATS_TEST_TMPDIR/out" 2>&1 &
+  local runner=$!
+  wait_for 60 "both act containers to start before either ends" \
+    test -f "$FAKE_STATE/act-started-one" -a -f "$FAKE_STATE/act-started-two"
+  touch "$FAKE_STATE/release"
+  local status=0
+  wait "$runner" || status=$?
+  local output
+  output="$(cat "$BATS_TEST_TMPDIR/out")"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  local one two name
+  one="$(cell_network one)"
+  two="$(cell_network two)"
+  [ -n "$one" ] && [ -n "$two" ] && [ "$one" != "$two" ] || fail "the cells' networks: $one, $two"
+  for name in one two; do
+    local network
+    network="$(cell_network "$name")"
+    contains "$(docker_calls "run -d --name $network-github")" "-v $(the_run)/$name/repos:/integration/repos " ||
+      fail "$name's fake GitHub does not serve its own repositories: $(docker_calls 'run -d')"
+    for fake in sink proxy llm stores; do
+      docker_calls "run -d --name $network-$fake --network $network" | grep -q . || fail "$name has no $fake: $(docker_calls 'run -d')"
+    done
+    [ -d "$(the_run)/$name/repos/blinkbitcoin/shared-workflows.git" ] || fail "$name has no copy of the snapshot"
+    grep -qF "$name.sink.invalid" "$(the_run)/$name/requests.jsonl" || fail "$name's requests.jsonl lacks its own line"
+    docker_calls "network rm $network" | grep -q . || fail "$name's network not removed: $(stub_calls docker)"
+  done
+  not_contains "$(cat "$(the_run)/one/requests.jsonl")" "two.sink.invalid" || fail "one's requests.jsonl holds two's line"
+  not_contains "$(cat "$(the_run)/two/requests.jsonl")" "one.sink.invalid" || fail "two's requests.jsonl holds one's line"
+  contains "$output" "integration: one started" || fail "no progress line for one: $output"
+  contains "$output" "integration: two ended in" || fail "no progress line for two: $output"
+}
+
+@test "a default set over 600 seconds fails, naming the three slowest scenarios; the slow set has only each scenario's timeoutSeconds" {
+  # A clock that moves 700 seconds at each reading.
+  printf '1000\n' > "$FAKE_STATE/clock"
+  stub_cmd date - <<'BODY'
+if [ "${1:-}" = +%s ]; then
+  now="$(cat "$FAKE_STATE/clock")"
+  printf '%s\n' "$((now + 700))" > "$FAKE_STATE/clock"
+  printf '%s\n' "$now"
+  exit 0
+fi
+exec /bin/date "$@"
+BODY
+  scenario a
+  scenario b
+  scenario c
+  scenario d
+  run bash "$SCRIPT" a b c d
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "over the 600s limit; the slowest: " || fail "the limit is not named: $output"
+  [ "$(grep 'the slowest:' <<< "$output" | grep -o '([0-9]*s)' | wc -l | tr -d ' ')" -eq 3 ] || fail "not three named: $output"
+  contains "$output" "PASS a" || fail "a scenario itself failed: $output"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  printf '{"set": "slow", "timeoutSeconds": 100, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/a/expect.json"
+  printf '{"set": "slow", "timeoutSeconds": 5000, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/b/expect.json"
+  SET=slow run bash "$SCRIPT"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  not_contains "$output" "600s limit" || fail "the slow set was held to 600s: $output"
+  contains "$output" "FAIL a" || fail "a passed past its timeoutSeconds: $output"
+  contains "$output" "over its timeoutSeconds 100" || fail "the limit is not named: $output"
+  contains "$output" "PASS b" || fail "b failed within its timeoutSeconds: $output"
+}
+
+@test "a scenario's github.json seeds its own cell's fake GitHub, and no other" {
+  scenario seeded
+  scenario plain
+  printf '{"refs": {"blinkbitcoin/shared-workflows": {"tags/v1.2.3": "HEAD"}}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/seeded/github.json"
+  run bash "$SCRIPT" seeded plain
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local seeded plain
+  seeded="$(docker_calls "run -d --name $(cell_network seeded)-github")"
+  plain="$(docker_calls "run -d --name $(cell_network plain)-github")"
+  contains "$seeded" "-v $WORKFLOWS_INTEGRATION_SCENARIOS/seeded/github.json:/integration/seed.json:ro" || fail "the seed is not mounted: $seeded"
+  contains "$seeded" "--seed /integration/seed.json" || fail "the seed is not passed: $seeded"
+  not_contains "$plain" "--seed" || fail "a scenario without github.json is seeded: $plain"
+  not_contains "$(docker_calls "run -d --name $(the_network)-github")" "--seed" || fail "the setup cell is seeded"
 }
 
 @test "SIGINT stops the run, removes the network and the lock, and exits 130" {
@@ -224,6 +363,7 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   wait "$launcher" || status=$?
   [ "$status" -eq 130 ] || fail "status $status: $(cat "$BATS_TEST_TMPDIR/out")"
   docker_calls "network rm $(the_network)" | grep -q . || fail "network not removed: $(stub_calls docker)"
+  docker_calls "network rm $(cell_network slow)" | grep -q . || fail "the cell's network not removed: $(stub_calls docker)"
   [ ! -e "$LOCK" ] || fail "the lock is still there"
 }
 
@@ -366,7 +506,7 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   printf '%s\n' '{"service":"sink","host":"","method":"GET","path":"/","status":0}' > "$sink_lines"
   FAKE_ACT_SINK_HOSTS="example.com" FAKE_ACT_SINK_LINES="$sink_lines" run bash "$SCRIPT" probe
   [ "$status" -eq 1 ] || fail "an empty host passed: $status $output"
-  contains "$output" "reached hosts nothing serves: (no host)" || fail "the empty host is not named: $output"
+  contains "$output" "requests.sink: expected 0, got 1: GET /" || fail "the empty host is not named: $output"
   rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
   printf '%s\n' '{"service":"sink","host":null,"method":"TLS","path":"","status":0}' > "$sink_lines"
   FAKE_ACT_SINK_LINES="$sink_lines" run bash "$SCRIPT" probe
@@ -419,7 +559,7 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   run bash "$SCRIPT" hello
   [ "$status" -eq 0 ] || fail "status $status: $output"
   local network act
-  network="$(the_network)"
+  network="$(cell_network hello)"
   act="$(docker_calls 'run --rm --name')"
   contains "$act" "--network $network --dns 10.0.0.2" || fail "the act container: $act"
   contains "$act" "--container-options --dns 10.0.0.2" || fail "the jobs' resolver: $act"
@@ -437,7 +577,7 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   run bash "$SCRIPT" hello
   [ "$status" -eq 0 ] || fail "status $status: $output"
   [ "$(docker_calls "volume rm act-toolcache" | wc -l | tr -d ' ')" -eq 2 ] || fail "not removed twice: $(stub_calls docker)"
-  stub_calls docker | head -n "$(stub_calls docker | grep -n 'network create' | cut -d: -f1)" | grep -qF "volume rm act-toolcache" ||
+  stub_calls docker | head -n "$(stub_calls docker | grep -n -m1 'network create' | cut -d: -f1)" | grep -qF "volume rm act-toolcache" ||
     fail "not removed before the run: $(stub_calls docker)"
 }
 
@@ -445,7 +585,7 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   run bash "$SCRIPT" hello
   [ "$status" -eq 0 ] || fail "status $status: $output"
   local name
-  for name in "Snapshot the working tree" "Mirror the actions" "Make the test authority" "Start the fakes" "Pin the fixture consumer" "Run hello" "Remove the network"; do
+  for name in "Snapshot the working tree" "Mirror the actions" "Make the test authority" "Start the setup cell" "Pin the fixture consumer" "Remove the setup cell" "Remove the networks"; do
     traced "$output" "$name" || fail "not traced: $name in $output"
   done
 }
@@ -501,7 +641,9 @@ proxy_lines() {
   for host in "${PACKAGE_HOSTS[@]}"; do
     grep -qxF "$host" "$XDG_CACHE_HOME/shared-workflows-integration/ca/server-hosts" || fail "the certificate does not name $host"
   done
-  [ "$(docker_calls 'network create' | wc -l | tr -d ' ')" -eq 1 ] || fail "a second network: $(docker_calls 'network create')"
+  [ -z "$(docker_calls 'network create' | grep -v -- --internal)" ] || fail "a network with a route out: $(docker_calls 'network create')"
+  contains "$(docker_calls "run -d --name $(cell_network hello)-proxy")" "-v $XDG_CACHE_HOME/shared-workflows-integration/proxy:/integration/cache " ||
+    fail "the cell's proxy does not share the cache: $(docker_calls 'run -d')"
   [ -z "$(docker_calls 'network connect')" ] || fail "the proxy was given a route out: $(docker_calls 'network connect')"
 }
 
@@ -514,7 +656,8 @@ proxy_lines() {
   [[ "$egress" =~ ^integration-egress-[0-9]{8}T[0-9]{6}Z-$CHECKOUT_ID$ ]] || fail "the egress network: $(docker_calls 'network create')"
   not_contains "$(docker_calls "network create $egress")" "--internal" || fail "the egress network has no route out"
   contains "$(docker_calls "run -d --name $network-proxy")" "--mode record" || fail "not recording: $(docker_calls 'run -d')"
-  [ "$(docker_calls 'network connect')" = "network connect $egress $network-proxy" ] || fail "connected: $(docker_calls 'network connect')"
+  [ "$(docker_calls 'network connect')" = "$(printf 'network connect %s %s-proxy\n' "$egress" "$network" "$egress" "$(cell_network hello)")" ] ||
+    fail "connected: $(docker_calls 'network connect')"
   docker_calls "network rm $egress" | grep -q . || fail "the egress network was not removed: $(stub_calls docker)"
   docker_calls "network rm $network" | grep -q . || fail "the network was not removed: $(stub_calls docker)"
 }
@@ -543,10 +686,10 @@ proxy_lines() {
   FAKE_ACT_SINK_LINES="$lines" run bash "$SCRIPT" fetches
   [ "$status" -eq 1 ] || fail "status $status: $output"
   contains "$output" "FAIL fetches" || fail "no FAIL line: $output"
-  contains "$output" "the package proxy has not recorded GET registry.npmjs.org/is-number - run make test-integration ARGS=--record" ||
+  contains "$output" "requests.missed: expected 0, got 1: GET registry.npmjs.org /is-number (run make test-integration ARGS=--record)" ||
     fail "the miss is not named: $output"
   not_contains "$(grep FAIL <<< "$output")" "is-odd" || fail "a replayed request is named: $output"
-  not_contains "$(grep FAIL <<< "$output")" "reached hosts" || fail "the miss is reported as a sink host: $output"
+  not_contains "$(grep FAIL <<< "$output")" "requests.sink" || fail "the miss is reported as a sink host: $output"
 }
 
 @test "a miss that also fails the job is named beside act's exit, the usual case" {
@@ -558,7 +701,7 @@ proxy_lines() {
   local result
   result="$(grep '^FAIL fetches' <<< "$output")"
   contains "$result" "act exited 1" || fail "act's exit is not named: $result"
-  contains "$result" "the package proxy has not recorded GET registry.npmjs.org/is-number - run make test-integration ARGS=--record" ||
+  contains "$result" "requests.missed: expected 0, got 1: GET registry.npmjs.org /is-number (run make test-integration ARGS=--record)" ||
     fail "the miss is not named: $result"
 }
 
@@ -570,20 +713,25 @@ proxy_lines() {
     '{"service":"sink","host":"leak.example.org","method":"DNS","path":"A","status":0}')"
   FAKE_ACT_SINK_LINES="$lines" run bash "$SCRIPT" fetches
   [ "$status" -eq 1 ] || fail "status $status: $output"
-  contains "$output" "the package proxy refused GET cdn.example.net/file" || fail "the denied request is not named: $output"
-  contains "$output" "reached hosts nothing serves: leak.example.org" || fail "the sink host is not named: $output"
+  contains "$output" "requests.denied: expected 0, got 1: GET cdn.example.net /file" || fail "the denied request is not named: $output"
+  contains "$output" "requests.sink: expected 0, got 1: DNS leak.example.org A" || fail "the sink host is not named: $output"
 }
 
-@test "recorded, replayed and upstream-error proxy lines alone pass the scenario" {
+@test "recorded and replayed proxy lines alone pass the scenario; an upstream-error passes only when expect.json allows it" {
   scenario fetches
-  local lines
-  lines="$(proxy_lines \
+  local requests
+  requests="$(proxy_lines \
     '{"service":"proxy","host":"registry.npmjs.org","method":"GET","path":"/a","status":200,"outcome":"recorded"}' \
     '{"service":"proxy","host":"registry.npmjs.org","method":"GET","path":"/b","status":200,"outcome":"replayed"}' \
     '{"service":"proxy","host":"registry.npmjs.org","method":"GET","path":"/c","status":503,"outcome":"upstream-error"}')"
-  FAKE_ACT_SINK_LINES="$lines" run bash "$SCRIPT" fetches
-  [ "$status" -eq 0 ] || fail "status $status: $output"
+  FAKE_ACT_SINK_LINES="$requests" run bash "$SCRIPT" fetches
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "requests.upstream-error: expected 0, got 1: GET registry.npmjs.org /c" || fail "the upstream error is not named: $output"
   [ "$(grep -c '"service":"proxy"' "$(the_run)/fetches/requests.jsonl")" -eq 3 ] || fail "requests.jsonl: $(cat "$(the_run)/fetches/requests.jsonl")"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  printf '{"jobs": {}, "requests": {"upstream-error": 1}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/fetches/expect.json"
+  FAKE_ACT_SINK_LINES="$requests" run bash "$SCRIPT" fetches
+  [ "$status" -eq 0 ] || fail "status $status: $output"
 }
 
 @test "each scenario runs in a clone of the snapshot: origin github.com, HEAD the snapshot, the caller copied in, the source untouched" {
@@ -732,7 +880,7 @@ upstream_action() {
   contains "$pin" "--add-host github.com:10.0.0.2" || fail "the pin step does not reach the fake GitHub: $pin"
   contains "$(docker_calls 'run --rm --name')" "--var INTEGRATION_CONSUMER_SHA=$consumer" || fail "act is not given the consumer's commit: $(docker_calls 'run --rm --name')"
   local fakes pinned
-  fakes="$(grep -n '^trace: Start the fakes ' <<< "$output" | cut -d: -f1)"
+  fakes="$(grep -n '^trace: Start the setup cell ' <<< "$output" | cut -d: -f1)"
   pinned="$(grep -n '^::group::Pin the fixture consumer$' <<< "$output" | cut -d: -f1)"
   [ -n "$fakes" ] && [ -n "$pinned" ] && [ "$pinned" -gt "$fakes" ] || fail "not pinned after the fakes started: $output"
   contains "$output" "integration: the fixture consumer is $consumer" || fail "the commit is not logged: $output"
@@ -763,7 +911,7 @@ upstream_action() {
   [ "$status" -eq 1 ] || fail "status $status: $output"
   local result
   result="$(grep '^FAIL asks' <<< "$output")"
-  contains "$result" "the fake GitHub does not declare POST api.github.com/graphql" || fail "the request is not named: $result"
+  contains "$result" "requests.undeclared: expected 0, got 1: POST api.github.com /graphql" || fail "the request is not named: $result"
   not_contains "$result" "info/refs" || fail "a served request is named: $result"
   not_contains "$result" "releases/download" || fail "a forwarded request is named: $result"
 }

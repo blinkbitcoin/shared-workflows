@@ -79,7 +79,7 @@ for arg in "$@"; do
   esac
 done
 
-require_cmd docker cksum yq git
+require_cmd docker cksum yq git node
 
 # SET picks the scenarios a run with none named takes: default, or slow for
 # those whose expect.json says "set": "slow". A scenario named runs whatever its set.
@@ -91,7 +91,7 @@ esac
 scenario_set_of() {
   local expect="$1/expect.json"
   [ -f "$expect" ] || { printf 'default\n'; return 0; }
-  yq -p json -r '.set // "default"' "$expect" || setup_error "could not read the set of $expect"
+  yq -p json -o json -r '.set // "default"' "$expect" || setup_error "could not read the set of $expect"
 }
 scenarios_dir="${WORKFLOWS_INTEGRATION_SCENARIOS:-$root/test/integration/scenarios}"
 if [ "${#scenarios_wanted[@]}" -eq 0 ]; then
@@ -206,11 +206,26 @@ remove_toolcache() { docker volume rm act-toolcache > /dev/null 2>&1 || true; }
 
 network=""
 egress=""
+# The scenario cells: each one's network, and the pid of the subshell running it.
+cell_networks=()
+cell_pids=()
 # shellcheck disable=SC2329  # invoked by the EXIT trap below
 cleanup() {
-  if [ -n "$network" ]; then
-    group "Remove the network"
-    remove_network "$network"
+  local pid cell
+  # A background cell ignores SIGINT (bash gives asynchronous commands that),
+  # so the run stops each one itself before it removes their networks.
+  for pid in ${cell_pids[@]+"${cell_pids[@]}"}; do
+    kill "$pid" 2> /dev/null || true
+  done
+  for pid in ${cell_pids[@]+"${cell_pids[@]}"}; do
+    wait "$pid" 2> /dev/null || true
+  done
+  if [ -n "$network" ] || [ "${#cell_networks[@]}" -gt 0 ]; then
+    group "Remove the networks"
+    [ -z "$network" ] || remove_network "$network"
+    for cell in ${cell_networks[@]+"${cell_networks[@]}"}; do
+      remove_network "$cell"
+    done
     [ -z "$egress" ] || remove_network "$egress"
     remove_toolcache
     endgroup
@@ -218,8 +233,8 @@ cleanup() {
   rm -f "$lock"
 }
 trap cleanup EXIT
-# Ctrl-C reaches the act container too (docker run passes signals on); it
-# stops its jobs and returns, and only then does this exit, through the trap.
+# Ctrl-C reaches the act containers too (docker run passes signals on); they
+# stop their jobs and return, and only then does this exit, through the trap.
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
@@ -387,11 +402,6 @@ fake_address() {
   [ -n "$address" ] || setup_error "the fake $1 has no address on $network"
 }
 
-group "Start the fakes"
-start_fake sink "$runner_image" -- node /integration/scripts/resolver-sink.mjs --log /integration/log/sink.jsonl
-fake_address sink
-sink_address="$address"
-
 # The package proxy answers as every package host: from the downloads recorded
 # under the user's cache, or, with --record, from the real hosts as it records
 # them (scripts/integration/package-proxy.mjs). Its upstream lookups go to a
@@ -405,36 +415,65 @@ allow=(--allow github.com)
 for host in "${package_hosts[@]}"; do
   allow+=(--allow "$host")
 done
-start_fake proxy "$runner_image" \
-  --volume "$proxy_cache:/integration/cache" \
-  --volume "$ca_dir/server.pem:/integration/tls/server.pem:ro" \
-  --volume "$ca_dir/server-key.pem:/integration/tls/server-key.pem:ro" \
-  "${package_hosts[@]}" -- \
-  node /integration/scripts/package-proxy.mjs --mode "$downloads" --cache /integration/cache \
-  --log /integration/log/proxy.jsonl --cert /integration/tls/server.pem --key /integration/tls/server-key.pem \
-  "${allow[@]}"
-if [ -n "$egress" ]; then
-  docker network connect "$egress" "$network-proxy" > /dev/null ||
-    setup_error "could not connect the package proxy to $egress, the network it records through"
-fi
-fake_address proxy
-proxy_address="$address"
+tls_volumes=(
+  --volume "$ca_dir/server.pem:/integration/tls/server.pem:ro"
+  --volume "$ca_dir/server-key.pem:/integration/tls/server-key.pem:ro"
+)
+tls_flags=(--cert /integration/tls/server.pem --key /integration/tls/server-key.pem)
+# llm-stub.mjs and stores-sink.mjs import ../../packages/app-tooling/lib/openai-stub.mjs.
+openai_stub_volume=(--volume "$root/packages/app-tooling/lib/openai-stub.mjs:/packages/app-tooling/lib/openai-stub.mjs:ro")
 
-# The fake GitHub serves the run's repositories (scripts/integration/fake-github.mjs).
-start_fake github "$runner_image" \
-  --volume "$repos_dir:/integration/repos" \
-  --volume "$ca_dir/server.pem:/integration/tls/server.pem:ro" \
-  --volume "$ca_dir/server-key.pem:/integration/tls/server-key.pem:ro" \
-  "${github_hosts[@]}" -- \
-  node /integration/scripts/fake-github.mjs --repos /integration/repos --proxy "https://$proxy_address" \
-  --log /integration/log/github.jsonl --cert /integration/tls/server.pem --key /integration/tls/server-key.pem
-fake_address github
-github_address="$address"
+# start_fakes REPOSITORIES [SEED] - on $network, logging into $fakes_dir: the
+# resolver sink, the package proxy (every cell shares the one on-disk cache,
+# whose writes are atomic) and the fake GitHub serving REPOSITORIES, with
+# --seed SEED when SEED is not empty. A scenario cell, which passes SEED even
+# empty, also gets the LLM fake and the stores sink.
+start_fakes() {
+  local repositories="$1" seed_volume=() seed_flag=()
+  sink_address=""
+  start_fake sink "$runner_image" -- node /integration/scripts/resolver-sink.mjs --log /integration/log/sink.jsonl
+  fake_address sink
+  sink_address="$address"
+
+  start_fake proxy "$runner_image" --volume "$proxy_cache:/integration/cache" "${tls_volumes[@]}" \
+    "${package_hosts[@]}" -- \
+    node /integration/scripts/package-proxy.mjs --mode "$downloads" --cache /integration/cache \
+    --log /integration/log/proxy.jsonl "${tls_flags[@]}" "${allow[@]}"
+  if [ -n "$egress" ]; then
+    docker network connect "$egress" "$network-proxy" > /dev/null ||
+      setup_error "could not connect the package proxy to $egress, the network it records through"
+  fi
+  fake_address proxy
+  proxy_address="$address"
+
+  if [ -n "${2:-}" ]; then
+    seed_volume=(--volume "$2:/integration/seed.json:ro")
+    seed_flag=(--seed /integration/seed.json)
+  fi
+  # The fake GitHub serves REPOSITORIES (scripts/integration/fake-github.mjs);
+  # the test authority is there for the run to read its state over HTTPS.
+  start_fake github "$runner_image" --volume "$repositories:/integration/repos" "${tls_volumes[@]}" \
+    --volume "$ca_dir/ca.pem:/integration/tls/ca.pem:ro" ${seed_volume[@]+"${seed_volume[@]}"} "${github_hosts[@]}" -- \
+    node /integration/scripts/fake-github.mjs --repos /integration/repos --proxy "https://$proxy_address" \
+    --log /integration/log/github.jsonl "${tls_flags[@]}" ${seed_flag[@]+"${seed_flag[@]}"}
+  fake_address github
+  github_address="$address"
+
+  [ "$#" -ge 2 ] || return 0
+  start_fake llm "$runner_image" "${tls_volumes[@]}" "${openai_stub_volume[@]}" "${llm_hosts[@]}" -- \
+    node /integration/scripts/llm-stub.mjs --log /integration/log/llm.jsonl "${tls_flags[@]}"
+  start_fake stores "$runner_image" "${tls_volumes[@]}" "${openai_stub_volume[@]}" "${store_hosts[@]}" -- \
+    node /integration/scripts/stores-sink.mjs --log /integration/log/stores.jsonl "${tls_flags[@]}"
+}
+
+# The setup cell: the fakes the pin step needs, on the run's own network.
+group "Start the setup cell"
+start_fakes "$repos_dir"
 endgroup
 
 # mark_requests - one `file count` line per fake's log: how far each has got.
 # requests_since MARKS OUT - write to OUT every line each fake logged after
-# MARKS was taken. The scenarios run one at a time, so those are its own.
+# MARKS was taken: the setup cell's, for the pin step.
 mark_requests() {
   local file count
   for file in "$fakes_dir"/*.jsonl; do
@@ -537,31 +576,57 @@ fi
 log "integration: the fixture consumer is $consumer_commit"
 endgroup
 
-failed=0
-results=()
-for scenario in "${scenarios_wanted[@]}"; do
-  dir="$scenarios_dir/$scenario"
-  out="$run_dir/$scenario"
-  mkdir -p "$out/artifacts"
-  workdir="$out/work"
-  workflow="$scenario-$run_id-$checkout_id.yml"
-  mark_requests > "$out/.marks"
-  started=$SECONDS
+consumer_json="${WORKFLOWS_INTEGRATION_CONSUMER:-$root/test/integration/consumer.json}"
+consumer_repository="$(yq -p json -o json -r '.repository // ""' "$consumer_json")" || setup_error "could not read $consumer_json"
+[ -n "$consumer_repository" ] || setup_error "$consumer_json names no repository"
 
-  group "Run $scenario"
-  act_status=0
-  # act's artifact and cache servers listen on, and hand the jobs, the act
-  # container's own address on the network (the first, should it have several).
-  # shellcheck disable=SC2016 # the single quotes hold the act container's script
-  docker run --rm --name "$network-act-$scenario" --network "$network" --dns "$sink_address" \
+group "Remove the setup cell"
+remove_network "$network"
+network=""
+endgroup
+
+# copy_repositories TARGET - TARGET/<owner>/<repository>.git, a mirror of each
+# repository of the run (the pinned consumer, the snapshot, the actions),
+# its objects hardlinked by git, so a cell's pushes and seeded refs stay its own.
+copy_repositories() {
+  local list repository
+  list="$(cd "$repos_dir" && find . -mindepth 2 -maxdepth 2 -name '*.git' -type d)" ||
+    setup_error "could not list the repositories in $repos_dir"
+  for repository in $list; do
+    repository="${repository#./}"
+    git clone -q --mirror "$repos_dir/$repository" "$1/$repository" ||
+      setup_error "could not copy $repos_dir/$repository into $1"
+  done
+}
+
+# run_cell INDEX SCENARIO - SCENARIO on a network of its own with fakes of its
+# own: act's output in its act.jsonl, the fakes' lines in its requests.jsonl,
+# the fake GitHub's state in its github-state.json, and assert-run.mjs's
+# verdict, not act's exit status, deciding. Writes `STATUS SECONDS [REASON]`
+# to its result file (STATUS 0 passed, 1 failed, 2 setup error); its progress
+# lines go to descriptor 3.
+run_cell() {
+  local index="$1" scenario="$2" dir="$scenarios_dir/$2" out="$run_dir/$2"
+  local started act_status=0 verdict=0 seconds limit seed=""
+  network="${cell_networks[$index]}"
+  fakes_dir="$out/fakes"
+  started="$(date +%s)"
+  printf 'integration: %s started on %s (its log: %s/cell.log)\n' "$scenario" "$network" "$out" >&3
+  mkdir -p "$out/artifacts" "$fakes_dir" "$out/repos" "$out/expected"
+  copy_repositories "$out/repos"
+  docker network create --internal "$network" > /dev/null || setup_error "could not create the network $network"
+  [ ! -f "$dir/github.json" ] || seed="$dir/github.json"
+  start_fakes "$out/repos" "$seed"
+
+  docker run --rm --name "$network-act" --network "$network" --dns "$sink_address" \
     -e ACT_DISABLE_VERSION_CHECK=1 \
     -v /var/run/docker.sock:/var/run/docker.sock \
-    -v "$workdir:/integration/work" -w /integration/work \
+    -v "$out/work:/integration/work" -w /integration/work \
     -v "$out:/integration/out" \
     -v "$dir:/integration/scenario:ro" \
     "$act_image" bash -c 'address="$(hostname -i)" && exec act "$@" --artifact-server-addr "${address%% *}" --cache-server-addr "${address%% *}"' act \
     workflow_dispatch \
-    -W "/integration/work/.github/workflows/$workflow" \
+    -W "/integration/work/.github/workflows/$scenario-$run_id-$checkout_id.yml" \
     -e /integration/scenario/event.json \
     -P "ubuntu-latest=$runner_image" \
     --container-architecture "$platform" \
@@ -576,32 +641,99 @@ for scenario in "${scenarios_wanted[@]}"; do
     -s GITHUB_TOKEN=integration-fake-token \
     --var "INTEGRATION_CONSUMER_SHA=$consumer_commit" \
     --json > "$out/act.jsonl" 2>&1 || act_status=$?
-  endgroup
+  log "integration: act exited $act_status (its log: $out/act.jsonl)"
 
-  requests_since "$out/.marks" "$out/requests.jsonl"
-  rm -f "$out/.marks"
-  # A miss or a refusal usually fails the job as well, so each is named beside
-  # act's exit: the cause, not only the effect.
-  explain_unserved "$out/requests.jsonl" "$dir/sink-allowed"
-  reasons=()
-  [ "$act_status" -eq 0 ] || reasons+=("act exited $act_status (its log: $out/act.jsonl)")
-  if [ "${#unserved_reasons[@]}" -gt 0 ]; then
-    reason="$(printf '%s; ' "${unserved_reasons[@]}")"
-    reasons+=("${reason%; } (its requests: $out/requests.jsonl)")
-  fi
-  seconds=$((SECONDS - started))
-  if [ "${#reasons[@]}" -gt 0 ]; then
-    reason="$(printf '%s; ' "${reasons[@]}")"
-    results+=("FAIL $scenario ${seconds}s: ${reason%; }")
-    failed=1
+  # Every line in the cell's fakes' logs is the scenario's own.
+  : > "$out/requests.jsonl"
+  for file in "$fakes_dir"/*.jsonl; do
+    [ ! -f "$file" ] || cat "$file" >> "$out/requests.jsonl"
+  done
+  docker exec "$network-github" curl -sS --fail --cacert /integration/tls/ca.pem \
+    --resolve github.com:443:127.0.0.1 "https://github.com/__state?repository=$consumer_repository" \
+    > "$out/github-state.json" ||
+    setup_error "could not read the state of $consumer_repository from the fake GitHub on $network"
+
+  # assert-run.mjs knows its own fields only; the set and the time limit are the run's.
+  yq -p json -o json 'del(.set) | del(.timeoutSeconds)' "$dir/expect.json" > "$out/expected/expect.json" ||
+    setup_error "could not read $dir/expect.json"
+  [ ! -f "$dir/sink-allowed" ] || cp "$dir/sink-allowed" "$out/expected/sink-allowed"
+  node "$root/scripts/integration/assert-run.mjs" "$out" "$out/expected" > "$out/verdict.log" 2>&1 || verdict=$?
+  seconds=$(($(date +%s) - started))
+  limit="$(yq -p json -o json -r '.timeoutSeconds // ""' "$dir/expect.json")" || setup_error "could not read $dir/expect.json"
+  if [ "$verdict" -eq 0 ] && [ -n "$limit" ] && [ "$seconds" -gt "$limit" ]; then
+    printf '1 %s took %ss, over its timeoutSeconds %s\n' "$seconds" "$seconds" "$limit" > "$out/result"
+  elif [ "$verdict" -eq 0 ]; then
+    printf '0 %s\n' "$seconds" > "$out/result"
   else
-    results+=("PASS $scenario ${seconds}s")
+    reason="$(sed 's/^assert-run: //' "$out/verdict.log" | paste -sd '|' - | sed 's/|/; /g')"
+    printf '%s %s %s (act exited %s, its log: %s/act.jsonl)\n' "$verdict" "$seconds" "$reason" "$act_status" "$out" > "$out/result"
   fi
-  if [ "$act_status" -ne 0 ]; then
-    log "the end of $out/act.jsonl:"
-    tail -n 30 "$out/act.jsonl" >&2
+  printf 'integration: %s ended in %ss\n' "$scenario" "$seconds" >&3
+}
+
+for scenario in "${scenarios_wanted[@]}"; do
+  cell_networks+=("integration-$run_id-$scenario-$checkout_id")
+done
+run_started="$(date +%s)"
+log "integration: ${#scenarios_wanted[@]} scenario cells, run in parallel"
+index=0
+for scenario in "${scenarios_wanted[@]}"; do
+  # The cell's own output goes to its cell.log; its progress lines to the run's stderr.
+  (
+    trap - EXIT INT TERM HUP
+    run_cell "$index" "$scenario"
+  ) 3>&2 > "$run_dir/$scenario/cell.log" 2>&1 &
+  cell_pids+=("$!")
+  index=$((index + 1))
+done
+for pid in "${cell_pids[@]}"; do
+  wait "$pid" || true
+done
+cell_pids=()
+run_seconds=$(($(date +%s) - run_started))
+
+failed=0
+results=()
+table=()
+for scenario in "${scenarios_wanted[@]}"; do
+  out="$run_dir/$scenario"
+  status=2
+  seconds=0
+  reason="the cell stopped before it decided"
+  if [ -f "$out/result" ]; then
+    read -r status seconds reason < "$out/result" || true
   fi
+  case "$status" in
+    0) results+=("PASS $scenario ${seconds}s") ;;
+    1)
+      results+=("FAIL $scenario ${seconds}s: $reason")
+      [ "$failed" -eq 2 ] || failed=1
+      ;;
+    *)
+      results+=("FAIL $scenario ${seconds}s: setup error: ${reason:-assert-run.mjs exited $status} (its log: $out/cell.log)")
+      log "the end of $out/cell.log:"
+      tail -n 20 "$out/cell.log" >&2 || true
+      failed=2
+      ;;
+  esac
+  result=PASS
+  [ "$status" = 0 ] || result=FAIL
+  table+=("$seconds $scenario $result")
 done
 
 printf '%s\n' "${results[@]}"
+printf '%-40s %-6s %s\n' scenario result seconds
+for row in "${table[@]}"; do
+  read -r seconds scenario result <<< "$row"
+  printf '%-40s %-6s %s\n' "$scenario" "$result" "$seconds"
+done
+printf '%-40s %-6s %s\n' "(the whole run)" "" "$run_seconds"
+
+# The default set must stay under ten minutes; the slow set has only each
+# scenario's own timeoutSeconds.
+if [ "$scenario_set" = default ] && [ "$run_seconds" -gt 600 ]; then
+  slowest="$(printf '%s\n' "${table[@]}" | env LC_ALL=C sort -rn | sed -n '1,3p' | awk '{ printf "%s%s (%ss)", (NR > 1 ? ", " : ""), $2, $1 }')"
+  printf '::error::the default set took %ss, over the 600s limit; the slowest: %s\n' "$run_seconds" "$slowest" >&2
+  [ "$failed" -eq 2 ] || failed=1
+fi
 exit "$failed"
