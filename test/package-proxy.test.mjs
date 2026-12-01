@@ -53,7 +53,8 @@ import https from 'node:https';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
+import { buffer } from 'node:stream/consumers';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -631,6 +632,135 @@ test('one recording asks upstream once per entry: a request while it records wai
     assert.equal(answer.headers['content-type'], 'application/json');
   }
   assert.deepEqual(recording.entries.map((entry) => entry.outcome).sort(), ['recorded', 'recorded-earlier', 'recorded-earlier']);
+});
+
+/**
+ * A request for HANDLER called directly, with no server between: REQ a
+ * bodiless request for TARGET as HOST asks it, RES a stream standing in for
+ * the response, and DONE resolving to `{ status, body }`, or `{ error,
+ * status }` once RES is destroyed. Two of them handed over in one tick reach
+ * the proxy in the same turn of the event loop, which no pair of sockets can
+ * promise.
+ */
+function exchange(host, target) {
+  const req = Object.assign(Readable.from([]), { method: 'GET', url: target, headers: { host } });
+  const res = new PassThrough();
+  res.writeHead = (status) => {
+    res.status = status;
+    return res;
+  };
+  const done = buffer(res).then((body) => ({ status: res.status, body }), (error) => ({ error, status: res.status }));
+  return { req, res, done };
+}
+
+/** A proxy handler in record mode over FETCHIMPL, logging into `entries`. */
+function recordingHandler(fetchImpl) {
+  const entries = [];
+  const handler = createPackageProxy({ allow: ALLOW, mode: 'record', cacheDir: cacheDir(), log: (entry) => entries.push(entry), fetchImpl, retryDelays: [] });
+  return { handler, entries };
+}
+
+test('two requests for one entry in the same tick make one upstream fetch, both get the body, and none is left in flight', async () => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const remote = upstream({ 'https://registry.npmjs.org/rpds': async () => { await held; return { body: 'rpds' }; } });
+  const { handler, entries } = recordingHandler(remote.fetchImpl);
+  const both = [exchange('registry.npmjs.org', '/rpds'), exchange('registry.npmjs.org', '/rpds')];
+  for (const { req, res } of both) handler(req, res);
+  await until(() => remote.calls.length > 0, 'the first fetch');
+  release();
+  const answers = await Promise.all(both.map(({ done }) => done));
+  await until(() => entries.length === 2, 'both requests to be logged');
+  assert.equal(remote.calls.length, 1, 'upstream asked once');
+  for (const answer of answers) {
+    assert.equal(answer.status, 200);
+    assert.equal(answer.body.toString(), 'rpds');
+  }
+  assert.deepEqual(entries.map((entry) => entry.outcome), ['recorded', 'recorded-earlier']);
+  assert.equal(handler.inFlight.size, 0);
+});
+
+test('a fetch that fails fails the request waiting for it the same way, without asking upstream again', async () => {
+  const cases = [
+    { what: 'an upstream 5xx', route: () => ({ status: 503, body: 'busy' }), status: 503, outcome: 'upstream-error', body: 'upstream error: https://registry.npmjs.org/x answered 503' },
+    {
+      what: 'an upstream that cannot be reached',
+      route: () => { throw Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }); },
+      status: 502,
+      outcome: 'upstream-error',
+      body: 'upstream error: https://registry.npmjs.org/x: getaddrinfo ENOTFOUND',
+    },
+    { what: 'a redirect off the allow list', route: () => ({ status: 302, headers: { location: 'https://evil.example/x' } }), status: 403, outcome: 'denied', body: 'not allowed: evil.example/x (a redirect from https://registry.npmjs.org/x)' },
+  ];
+  for (const { what, route, status, outcome, body } of cases) {
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const remote = upstream({ 'https://registry.npmjs.org/x': async () => { await held; return route(); } });
+    const { handler, entries } = recordingHandler(remote.fetchImpl);
+    const both = [exchange('registry.npmjs.org', '/x'), exchange('registry.npmjs.org', '/x')];
+    for (const { req, res } of both) handler(req, res);
+    await until(() => remote.calls.length > 0, `the fetch of ${what}`);
+    release();
+    const [, waiter] = await Promise.all(both.map(({ done }) => done));
+    await until(() => entries.length === 2, `both requests for ${what} to be logged`);
+    assert.equal(remote.calls.length, 1, `${what}: upstream asked once`);
+    assert.equal(waiter.status, status, what);
+    assert.equal(waiter.body.toString(), body, what);
+    assert.deepEqual(entries.map((entry) => [entry.status, entry.outcome]), [[status, outcome], [status, outcome]], what);
+    assert.equal(entries[1].path, '/x', what);
+    assert.equal(handler.inFlight.size, 0, what);
+  }
+});
+
+test('an answer cut short breaks the connection of the request waiting for it too', async () => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const broken = () => new Readable({ read() { this.push('part'); this.destroy(new Error('socket hang up')); } });
+  const remote = upstream({ 'https://registry.npmjs.org/cut': async () => { await held; return { body: broken() }; } });
+  const { handler, entries } = recordingHandler(remote.fetchImpl);
+  const both = [exchange('registry.npmjs.org', '/cut'), exchange('registry.npmjs.org', '/cut')];
+  for (const { req, res } of both) handler(req, res);
+  await until(() => remote.calls.length > 0, 'the fetch');
+  release();
+  const answers = await Promise.all(both.map(({ done }) => done));
+  await until(() => entries.length === 2, 'both requests to be logged');
+  assert.equal(remote.calls.length, 1);
+  for (const answer of answers) assert.ok(answer.error, 'the connection broken');
+  assert.deepEqual(entries.map((entry) => [entry.outcome, entry.reason]), [['upstream-error', 'socket hang up'], ['upstream-error', 'socket hang up']]);
+  assert.equal(handler.inFlight.size, 0);
+});
+
+test('a waiting request whose client goes away first, or a recording one whose client does, leaves nothing in flight', async () => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const remote = upstream({ 'https://registry.npmjs.org/gone': async () => { await held; return { body: 'gone' }; } });
+  const { handler, entries } = recordingHandler(remote.fetchImpl);
+  const [recorder, waiter, other] = [1, 2, 3].map(() => exchange('registry.npmjs.org', '/gone'));
+  for (const { req, res } of [recorder, waiter]) handler(req, res);
+  await until(() => remote.calls.length > 0, 'the fetch');
+  waiter.res.destroy();
+  assert.ok((await waiter.done).error, 'the waiter is gone');
+  assert.equal(handler.inFlight.size, 1, 'the recording still in flight');
+  release();
+  assert.equal((await recorder.done).body.toString(), 'gone');
+  await until(() => entries.length === 2, 'both requests to be logged');
+  assert.equal(handler.inFlight.size, 0);
+
+  // The recorder's own client gone: the entry is still stored and released.
+  let releaseSecond;
+  const heldSecond = new Promise((resolve) => { releaseSecond = resolve; });
+  const second = upstream({ 'https://registry.npmjs.org/left': async () => { await heldSecond; return { body: 'left' }; } });
+  const proxied = recordingHandler(second.fetchImpl);
+  const [leaving, staying] = [1, 2].map(() => exchange('registry.npmjs.org', '/left'));
+  for (const { req, res } of [leaving, staying]) proxied.handler(req, res);
+  await until(() => second.calls.length > 0, 'the second fetch');
+  leaving.res.destroy();
+  releaseSecond();
+  assert.equal((await staying.done).body.toString(), 'left');
+  await until(() => proxied.entries.length === 2, 'both requests to be logged');
+  assert.equal(second.calls.length, 1);
+  assert.deepEqual(proxied.entries.map((entry) => entry.outcome), ['recorded', 'recorded-earlier']);
+  assert.equal(proxied.handler.inFlight.size, 0);
 });
 
 test('a recording that stored nothing leaves the next request to ask upstream again', async () => {

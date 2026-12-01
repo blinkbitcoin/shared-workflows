@@ -324,10 +324,12 @@ export async function recordedTufExpiry(cacheDir) {
  * - MODE `replay`: answers from CACHEDIR only, the status, headers and body as
  *   recorded; a request never recorded gets 599, logged `missed`.
  * - MODE `record`: asks upstream through FETCHIMPL once per entry and proxy:
- *   a request for an entry being recorded waits for that recording, and one
- *   for an entry this proxy has recorded is answered from it, logged
- *   `recorded-earlier` (a failed recording leaves the next request to ask
- *   upstream again). It follows redirects to allowed hosts, and streams the final answer to the client and
+ *   a request for an entry being recorded waits for that recording and is
+ *   then answered from it, as is one for an entry this proxy has recorded,
+ *   logged `recorded-earlier`. A recording that fails fails the requests
+ *   waiting for it the same way (its status, message and outcome, or a
+ *   broken connection for an answer cut short); a later request asks
+ *   upstream again. It follows redirects to allowed hosts, and streams the final answer to the client and
  *   into CACHEDIR at once (a temporary file renamed into place, so two
  *   recordings of one key leave one whole entry). An answer below 500 is
  *   stored and logged `recorded`; a 5xx is passed through and not stored, and
@@ -350,10 +352,11 @@ export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl, retr
   const allowed = new Set(allow.map((host) => host.toLowerCase()));
   const answered = [...allowed].map((host) => (ALLOWED_PATHS.has(host) ? `${host} (${ALLOWED_PATHS.get(host).what} alone)` : host)).join(', ');
   // Record mode's own memory: the entries this proxy has stored, and those it
-  // is storing now, each with the promise of its outcome.
-  const session = { stored: new Set(), storing: new Map() };
+  // is fetching from upstream now, each with the promise of its outcome
+  // (`record`). The handler carries the second as `inFlight`, for the tests.
+  const session = { stored: new Set(), inFlight: new Map() };
 
-  return (req, res) => {
+  const handler = (req, res) => {
     const host = hostOf(req.headers.host);
     const note = (status, outcome, where = { host, target: req.url }, extra = {}) => {
       log({ service: 'proxy', host: where.host, method: req.method, path: where.target, status, outcome, ...extra });
@@ -370,6 +373,8 @@ export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl, retr
     }
     answer(req, res, { host, note, mode, cacheDir, allowed, fetchImpl, retryDelays, session });
   };
+  handler.inFlight = session.inFlight;
+  return handler;
 }
 
 /**
@@ -402,16 +407,40 @@ async function answer(req, res, { host, note: noteRequest, mode, cacheDir, allow
   // documents (over a gigabyte, unencoded); asked upstream once per job, they
   // filled the line, and pnpm gave up on 30 MB tarballs after its 60 s
   // request timeout ("error decoding response body", ERR_PNPM_META_FETCH_FAIL).
-  await session.storing.get(file);
+  // The look-up and the claim below have no await between them, so two
+  // requests that arrive together cannot both find the entry unclaimed.
+  const earlier = (status, outcome, where, extra) => note(status, outcome === 'replayed' ? 'recorded-earlier' : outcome, where, extra);
+  const running = session.inFlight.get(file);
+  if (running) {
+    // A failed fetch fails its waiters the same way, never by asking again.
+    const outcome = await running;
+    if (outcome.stored) await replay(req, res, { host, file, note: earlier, order: shaped.order });
+    else failAgain(res, note, outcome);
+    return;
+  }
   if (session.stored.has(file)) {
-    const earlier = (status, outcome, where, extra) => note(status, outcome === 'replayed' ? 'recorded-earlier' : outcome, where, extra);
     await replay(req, res, { host, file, note: earlier, order: shaped.order });
     return;
   }
   const recording = record(req, res, { host, file, note, allowed, fetchImpl, retryDelays, body: shaped.upstream, order: shaped.order, rewritten: shaped.upstream !== body });
-  session.storing.set(file, recording);
-  if (await recording) session.stored.add(file);
-  session.storing.delete(file);
+  session.inFlight.set(file, recording);
+  try {
+    if ((await recording).stored) session.stored.add(file);
+  } finally {
+    session.inFlight.delete(file);
+  }
+}
+
+/**
+ * Answer RES, a request that waited for another one's fetch of the same entry,
+ * as that fetch failed (FAILURE, as `record` resolves to it): the same status,
+ * message and log outcome, or the connection broken when the answer was cut
+ * short after its status went out.
+ */
+function failAgain(res, note, { status, outcome, message, where, extra, cut }) {
+  if (cut) res.destroy();
+  else reply(res, status, message);
+  note(status, outcome, where, extra);
 }
 
 /**
@@ -444,22 +473,27 @@ async function replay(req, res, { host, file, note, order }) {
   res.writeHead(entry.meta.status, headers);
   note(entry.meta.status, 'replayed');
   if (req.method === 'HEAD') res.end();
-  else pipeline(createReadStream(file, { start: entry.offset }), res, ignore);
+  // A client gone while it waited for a recording has nothing to pipe into.
+  else if (!res.destroyed) pipeline(createReadStream(file, { start: entry.offset }), res, ignore);
 }
 
 /**
  * Ask upstream for REQ, following redirects to allowed hosts, and answer with
- * what comes back; resolves to whether the answer was stored in FILE.
+ * what comes back. Resolves to `{ stored: true }` when the answer was stored
+ * in FILE, else to how it failed, for `failAgain`: `{ stored: false, status,
+ * outcome, message, where, extra }`, with `cut` for an answer cut short.
  */
 async function record(req, res, { host, file, note, allowed, fetchImpl, retryDelays, body, order, rewritten }) {
   const first = `https://${host}${req.url}`;
   const headers = { ...without(req.headers, DROPPED_REQUEST), 'accept-encoding': 'identity' };
   // A body rewritten into its canonical form goes up as plain JSON.
   if (rewritten) delete headers['content-encoding'];
-  const upstreamError = (reason) => {
-    reply(res, 502, `upstream error: ${reason}`);
-    note(502, 'upstream-error', undefined, { reason });
+  const fail = (status, outcome, message, where, extra) => {
+    reply(res, status, message);
+    note(status, outcome, where, extra);
+    return { stored: false, status, outcome, message, where, extra };
   };
+  const upstreamError = (reason) => fail(502, 'upstream-error', `upstream error: ${reason}`, undefined, { reason });
   let method = req.method;
   let url = first;
   for (let hops = 0; hops <= MAX_REDIRECTS; hops += 1) {
@@ -467,27 +501,19 @@ async function record(req, res, { host, file, note, allowed, fetchImpl, retryDel
     try {
       answer = await fetchWithRetries(fetchImpl, { method, url, headers, body }, retryDelays);
     } catch (error) {
-      upstreamError(`${url}: ${error.message}${error.tries > 1 ? ` (after ${error.tries} tries)` : ''}`);
-      return;
+      return upstreamError(`${url}: ${error.message}${error.tries > 1 ? ` (after ${error.tries} tries)` : ''}`);
     }
     const location = REDIRECTS.has(answer.status) ? answer.headers.location : undefined;
     if (!location) return keep(req, res, { answer, file, note, first, url, order });
     answer.body.resume();
     if (dotSegments(location)) {
-      reply(res, 403, `not allowed: a redirect from ${url} to a location with dot segments, ${location}`);
-      note(403, 'denied');
-      return;
+      return fail(403, 'denied', `not allowed: a redirect from ${url} to a location with dot segments, ${location}`);
     }
     const next = URL.parse(location, url);
-    if (!next) {
-      upstreamError(`${url} redirects to ${location}, which is not a URL`);
-      return;
-    }
+    if (!next) return upstreamError(`${url} redirects to ${location}, which is not a URL`);
     const target = `${next.pathname}${next.search}`;
     if (!allowedRequest(allowed, next.hostname, target)) {
-      reply(res, 403, `not allowed: ${next.hostname}${target} (a redirect from ${url})`);
-      note(403, 'denied', { host: next.hostname, target });
-      return;
+      return fail(403, 'denied', `not allowed: ${next.hostname}${target} (a redirect from ${url})`, { host: next.hostname, target });
     }
     if (answer.status === 303) {
       method = 'GET';
@@ -495,7 +521,7 @@ async function record(req, res, { host, file, note, allowed, fetchImpl, retryDel
     }
     url = next.href;
   }
-  upstreamError(`more than ${MAX_REDIRECTS} redirects from ${first}`);
+  return upstreamError(`more than ${MAX_REDIRECTS} redirects from ${first}`);
 }
 
 /**
@@ -529,8 +555,8 @@ export async function fetchWithRetries(fetchImpl, request, delays) {
 /**
  * Pass ANSWER on to RES. Below 500 it is also written to a temporary file
  * beside FILE, as its meta line and then the body as it came, and renamed onto
- * FILE once whole, then logged; a 5xx is passed through only. Resolves to
- * whether FILE now holds the answer.
+ * FILE once whole, then logged; a 5xx is passed through only. Resolves as
+ * `record` does.
  */
 async function keep(req, res, { answer, file, note, first, url, order }) {
   const headers = without(answer.headers, DROPPED_RESPONSE);
@@ -540,7 +566,7 @@ async function keep(req, res, { answer, file, note, first, url, order }) {
   if (answer.status >= 500) {
     pipeline(answer.body, res, ignore);
     note(answer.status, 'upstream-error', undefined, { from: url });
-    return false;
+    return { stored: false, status: answer.status, outcome: 'upstream-error', message: `upstream error: ${url} answered ${answer.status}`, extra: { from: url } };
   }
   const temporary = `${file}.${randomUUID()}.tmp`;
   const out = createWriteStream(temporary);
@@ -551,14 +577,20 @@ async function keep(req, res, { answer, file, note, first, url, order }) {
     await Promise.all([finished(answer.body), finished(out)]);
     await rename(temporary, file);
     note(answer.status, 'recorded');
-    return true;
+    return { stored: true };
   } catch (error) {
     out.destroy();
     res.destroy();
     await rm(temporary, { force: true });
-    note(answer.status, 'upstream-error', undefined, { reason: error.message });
-    return false;
+    return cutShort(note, answer.status, error);
   }
+}
+
+/** Log an answer with STATUS cut short by ERROR, and resolve as `record` does for it. */
+function cutShort(note, status, error) {
+  const extra = { reason: error.message };
+  note(status, 'upstream-error', undefined, extra);
+  return { stored: false, status, outcome: 'upstream-error', extra, cut: true };
 }
 
 /**
@@ -573,8 +605,7 @@ async function keepReordered(res, { answer, file, note, headers, meta, order }) 
     body = await buffer(answer.body);
   } catch (error) {
     res.destroy();
-    note(answer.status, 'upstream-error', undefined, { reason: error.message });
-    return false;
+    return cutShort(note, answer.status, error);
   }
   const temporary = `${file}.${randomUUID()}.tmp`;
   await writeFile(temporary, Buffer.concat([Buffer.from(meta), body]));
@@ -583,7 +614,7 @@ async function keepReordered(res, { answer, file, note, headers, meta, order }) 
   const live = inLiveOrder(body, order);
   res.writeHead(answer.status, { ...headers, 'content-length': String(live.length) });
   res.end(live);
-  return true;
+  return { stored: true };
 }
 
 /**
