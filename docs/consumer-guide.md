@@ -4122,6 +4122,24 @@ is where its accessible label belongs, so a `<title>` in the file itself is not
 what a screen reader is given. The rule still holds for an `<svg>` written in a
 component. The base pins no `$schema`; the app's file does.
 
+Two kinds of Markdown file need more than the formatter's defaults, and the
+base handles both:
+
+- **Front matter.** A skill's `SKILL.md`, and the agent and command files under
+  `.claude/`, open with a YAML block between `---` lines. Biome reads that block
+  as Markdown unless `markdown.parser.frontmatter` is on (opt-in since 2.6.2,
+  when the Markdown parser arrived), and then turns the two `*` in
+  `allowed-tools: Bash(make setup:*), Bash(make doctor:*)` into emphasis,
+  `Bash(make setup:_)`, which no longer matches a command. The base turns the
+  option on, so the block is formatted as YAML (single quotes, nothing else) and
+  the Markdown under it as Markdown.
+- **Generated changelogs.** release-please writes `CHANGELOG.md` with `*`
+  bullets and no blank line before each `###` heading, and rewrites it on every
+  release, so the base's last override turns the formatter off for
+  `**/CHANGELOG.md`. Biome still lints it.
+
+`biome.test.mjs` runs the pinned Biome over both kinds of file.
+
 Biome's Playwright rules apply only to Playwright tests. Biome turns its
 `playwright` domain on by itself once `package.json` depends on
 `@playwright/test` ([Linter domains](https://biomejs.dev/linter/domains/)), and

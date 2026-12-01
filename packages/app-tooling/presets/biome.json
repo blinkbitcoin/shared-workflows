@@ -24,6 +24,7 @@
     "formatter": { "quoteStyle": "single", "semicolons": "always", "trailingCommas": "all" }
   },
   "markdown": {
+    "parser": { "frontmatter": true },
     "formatter": { "enabled": true, "proseWrap": "preserve" }
   },
   "yaml": {
@@ -65,6 +66,10 @@
     {
       "includes": ["e2e/web/**"],
       "linter": { "domains": { "playwright": "recommended" } }
+    },
+    {
+      "includes": ["**/CHANGELOG.md"],
+      "formatter": { "enabled": false }
     }
   ]
 }

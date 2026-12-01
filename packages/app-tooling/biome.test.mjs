@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const json = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
 const base = json('./presets/biome.json');
@@ -55,7 +59,18 @@ const PLAYWRIGHT = { includes: [`${PLAYWRIGHT_TESTS}/**`], linter: { domains: { 
 // unnoticed: Markdown keeps the line breaks it is written with, and YAML takes
 // single quotes, the style the template's YAML and every app's JavaScript use.
 // There is no option for table alignment: Biome pads every column to its widest cell.
-const MARKDOWN = { formatter: { enabled: true, proseWrap: 'preserve' } };
+// `parser.frontmatter` (opt-in, added with the Markdown parser in 2.6.2: "The parser
+// comes with an opt-in option to enable frontmatter parsing" in Biome's CHANGELOG)
+// reads a leading `---` block as YAML front matter. Without it Biome reads the
+// block as Markdown, a thematic break and a paragraph, and rewrites a skill's
+// `allowed-tools: Bash(make setup:*), Bash(make doctor:*)` to `Bash(make setup:_)`,
+// so Claude Code's permission patterns stop matching.
+const MARKDOWN = { parser: { frontmatter: true }, formatter: { enabled: true, proseWrap: 'preserve' } };
+
+// release-please writes CHANGELOG.md with `*` bullets and no blank line before
+// each `###` heading, and rewrites it on every release, so formatting it would
+// fail every release pull request's Format job. Biome still lints it.
+const CHANGELOG = { includes: ['**/CHANGELOG.md'], formatter: { enabled: false } };
 const YAML = { formatter: { enabled: true, quoteStyle: 'single' } };
 
 // The template's switch deletes three files an override named (the console
@@ -71,7 +86,7 @@ function expectedFromToday() {
   const tooling = expected.overrides.findIndex((override) => override.includes.join() === TOOLING.join());
   assert.notEqual(tooling, -1, "today's file has the tooling override");
   expected.overrides.unshift(...expected.overrides.splice(tooling, 1));
-  expected.overrides.splice(1, 0, SVG, PLAYWRIGHT);
+  expected.overrides.splice(1, 0, SVG, PLAYWRIGHT, CHANGELOG);
   expected.linter.domains.playwright = 'none';
   expected.markdown = MARKDOWN;
   expected.yaml = YAML;
@@ -166,7 +181,8 @@ test("the template's future biome.json, merged over this base, is today's", () =
 test("moving the tooling override first changes nothing: no other override's files are tooling files", () => {
   assert.deepStrictEqual(effective.overrides[1], SVG, 'the SVG override follows the tooling one');
   assert.deepStrictEqual(effective.overrides[2], PLAYWRIGHT, 'the Playwright override follows the SVG one');
-  const others = effective.overrides.slice(3).flatMap((override) => override.includes);
+  assert.deepStrictEqual(effective.overrides[3], CHANGELOG, 'the changelog override follows the Playwright one');
+  const others = effective.overrides.slice(4).flatMap((override) => override.includes);
   assert.ok(others.length > 0);
   for (const glob of others) assert.ok(glob.startsWith('src/'), `${glob} could overlap the tooling paths`);
 });
@@ -176,7 +192,7 @@ test("the base holds Biome's Playwright rules to the Playwright preset's test di
   const { testDir } = createPlaywrightConfig({ env: { WEB_PREVIEW_PORT: '1', EXPO_PUBLIC_API_URL: 'http://localhost:2' } });
   assert.equal(testDir, PLAYWRIGHT_TESTS, "the override names the preset's default test directory");
   assert.equal(base.linter.domains.playwright, 'none', 'off everywhere else, even with @playwright/test installed');
-  const playwright = base.overrides.filter((override) => override.linter.domains?.playwright !== undefined);
+  const playwright = base.overrides.filter((override) => override.linter?.domains?.playwright !== undefined);
   assert.deepStrictEqual(playwright, [PLAYWRIGHT]);
 });
 
@@ -193,6 +209,62 @@ test('the base formats Markdown and YAML, saying so rather than leaning on the d
   for (const glob of base.files.includes.slice(1)) {
     assert.doesNotMatch(glob, /\.(md|ya?ml)\b/, `${glob} would take a Markdown or YAML file out of Biome`);
   }
+});
+
+// Runs the pinned Biome (versions.json, on PATH through mise) over a scratch
+// app whose biome.json extends the base, or the base with `overrides` applied.
+function formatScratchApp(files, overrides = {}) {
+  const root = mkdtempSync(path.join(tmpdir(), 'biome-preset-'));
+  try {
+    const preset = overrides.markdown ? path.join(root, 'preset.json') : fileURLToPath(new URL('./presets/biome.json', import.meta.url));
+    if (overrides.markdown) writeFileSync(preset, JSON.stringify({ ...base, markdown: overrides.markdown }));
+    writeFileSync(path.join(root, 'biome.json'), JSON.stringify({ extends: [preset], vcs: { enabled: false }, files: { includes: ['**', '!preset.json'] } }));
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+      writeFileSync(path.join(root, name), text);
+    }
+    const biome = spawnSync('biome', ['format', '--write', '.'], { cwd: root, encoding: 'utf8' });
+    assert.equal(biome.error, undefined, `could not run biome (${biome.error?.message}): it is pinned in .mise.toml; run mise install, then make test-package`);
+    assert.equal(biome.status, 0, `biome failed:\n${biome.stdout}${biome.stderr}`);
+    return Object.fromEntries(Object.keys(files).map((name) => [name, readFileSync(path.join(root, name), 'utf8')]));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const FRONT_MATTER = '---\nname: native-setup\nallowed-tools: Bash(make setup:*), Bash(make doctor:*), Read\n---\n';
+const SKILL = `${FRONT_MATTER}\n# Native setup\n\n* Run *make setup*\n`;
+const RELEASE_PLEASE = '# Changelog\n\n## [1.1.0](https://example.com) (2026-12-01)\n### Features\n\n* **app:** add a screen ([#2](https://example.com/2))\n';
+
+test('the pinned Biome keeps front matter as written and formats the Markdown under it', () => {
+  const formatted = formatScratchApp({
+    '.claude/skills/native-setup/SKILL.md': SKILL,
+    '.claude/agents/reviewer.md': SKILL,
+    '.claude/commands/setup.md': SKILL,
+    'plugins/store-release/skills/notes/SKILL.md': SKILL,
+  });
+  for (const [name, text] of Object.entries(formatted)) {
+    assert.ok(text.startsWith(FRONT_MATTER), `${name}: the front matter is unchanged:\n${text}`);
+    assert.match(text, /^- Run _make setup_$/m, `${name}: the Markdown below it is still formatted`);
+  }
+});
+
+test('without parser.frontmatter the pinned Biome rewrites a permission pattern, which is why the base sets it', () => {
+  const { 'SKILL.md': text } = formatScratchApp({ 'SKILL.md': SKILL }, { markdown: { formatter: MARKDOWN.formatter } });
+  assert.match(text, /Bash\(make setup:_\)/, `Biome now keeps front matter without the option; the option and this test can go:\n${text}`);
+});
+
+test("the pinned Biome leaves release-please's CHANGELOG.md as written, and formats the same text elsewhere", () => {
+  const formatted = formatScratchApp({ 'CHANGELOG.md': RELEASE_PLEASE, 'packages/app/CHANGELOG.md': RELEASE_PLEASE, 'docs/notes.md': RELEASE_PLEASE });
+  assert.equal(formatted['CHANGELOG.md'], RELEASE_PLEASE);
+  assert.equal(formatted['packages/app/CHANGELOG.md'], RELEASE_PLEASE);
+  assert.notEqual(formatted['docs/notes.md'], RELEASE_PLEASE, 'any other Markdown file is formatted');
+});
+
+test('the base turns the formatter off for changelogs and nothing else, and leaves them to the linter', () => {
+  const off = base.overrides.filter((override) => override.formatter !== undefined);
+  assert.deepStrictEqual(off, [CHANGELOG]);
+  assert.equal(CHANGELOG.linter, undefined);
 });
 
 test('files.includes: the base starts with the catch-all, the app only adds exclusions', () => {
