@@ -42,6 +42,9 @@ export const USAGE = 'usage: assert-run.mjs RUN_DIR SCENARIO_DIR';
 
 const RESULTS = ['success', 'failure', 'skipped', 'cancelled'];
 const FIELDS = ['jobs', 'artifacts', 'github', 'requests'];
+// The harness's own fields: run.sh reads them (the settings, the timeout, the
+// scenarios it needs, the repository), so this program accepts and ignores them.
+const HARNESS_FIELDS = ['set', 'timeoutSeconds', 'needs', 'repository'];
 const OUTCOME_COUNTS = ['denied', 'missed', 'undeclared', 'error', 'upstream-error'];
 const DEFAULT_REQUESTS = { stores: 0, undeclared: 0, denied: 0, missed: 0, error: 0, 'upstream-error': 0, sink: 0 };
 const NAMED_REQUESTS = 5;
@@ -190,7 +193,7 @@ function readExpect(file) {
   }
   const bad = (why) => new Error(`${file}: ${why}`);
   if (!isObject(expect)) throw bad('must be a JSON object');
-  const unknown = Object.keys(expect).filter((key) => !FIELDS.includes(key));
+  const unknown = Object.keys(expect).filter((key) => !FIELDS.includes(key) && !HARNESS_FIELDS.includes(key));
   if (unknown.length > 0) throw bad(`unknown field ${unknown.join(', ')} (fields: ${FIELDS.join(', ')})`);
   if (!isObject(expect.jobs)) throw bad('"jobs" is required and must be an object');
   for (const [name, result] of Object.entries(expect.jobs)) {

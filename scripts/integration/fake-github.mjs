@@ -57,6 +57,7 @@ import { createApi, initialState, repositoryView } from './fake-github-api.mjs';
 export const USAGE = 'usage: fake-github.mjs --repos DIR --proxy URL --log FILE --cert FILE --key FILE [--seed FILE] [--port N]';
 // --seed FILE: the scenario's github.json; `refs` (see seedRefs) is written
 // into the repositories before the fake says ready, every other key is state.
+// A seeded run's head_sha of HEAD or a ref name becomes that commit (seedRuns).
 
 /** The sha git names a ref that is not there with: a deletion's new value. */
 export const ZERO_SHA = '0'.repeat(40);
@@ -371,6 +372,30 @@ export async function seedRefs(reposDir, refs, git = 'git') {
   }
 }
 
+/**
+ * RUNS with each head_sha that is not a hexadecimal commit (HEAD, a branch or
+ * a tag name) replaced by the commit it resolves to in the run's repository
+ * under REPOSDIR, so a check that matches a run to the consumer's commit finds
+ * it. Throws, naming the run and the value, on one that does not resolve.
+ */
+export async function seedRuns(reposDir, runs, git = 'git') {
+  const resolved = [];
+  for (const run of runs) {
+    const named = STATE_REPOSITORY.exec(String(run.repository));
+    const dir = named && path.join(reposDir, named[1], `${named[2]}.git`);
+    if (typeof run.head_sha !== 'string' || /^[0-9a-f]{7,64}$/i.test(run.head_sha)) {
+      resolved.push(run);
+      continue;
+    }
+    const found = dir && existsSync(dir)
+      ? await runGit(git, ['rev-parse', '--verify', '--quiet', `${run.head_sha}^{commit}`], { cwd: dir })
+      : { code: 1 };
+    if (found.code !== 0) throw new Error(`the seed's run ${run.id} has head_sha ${run.head_sha}, which does not resolve in ${run.repository}`);
+    resolved.push({ ...run, head_sha: found.stdout.toString().trim() });
+  }
+  return resolved;
+}
+
 /** A promise that resolves on the first SIGTERM or SIGINT. */
 function whenSignalled() {
   return new Promise((resolve) => {
@@ -420,6 +445,7 @@ export async function main(argv, { stdout = process.stdout, stderr = process.std
   try {
     const { refs = {}, ...collections } = values.seed ? JSON.parse(readFileSync(values.seed, 'utf8')) : {};
     await seedRefs(values.repos, refs);
+    if (Array.isArray(collections.runs)) collections.runs = await seedRuns(values.repos, collections.runs);
     const handler = createFakeGitHub({
       reposDir: values.repos,
       proxyUrl: values.proxy,

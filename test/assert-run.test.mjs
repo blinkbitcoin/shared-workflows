@@ -267,6 +267,17 @@ describe('main', () => {
     }
   });
 
+  test('the harness\'s own fields are accepted and ignored, and any other unknown field is still rejected', () => {
+    const harness = { set: { A: '1' }, timeoutSeconds: 60, needs: ['x'], repository: 'x/y' };
+    const ok = fixture({ run: run(), scenario: scenarioFiles({ jobs: {}, ...harness }) });
+    const { out, io: fakes } = io();
+    assert.equal(main([ok.runDir, ok.scenarioDir], fakes), 0, out.stderr);
+    const bad = fixture({ run: run(), scenario: scenarioFiles({ jobs: {}, ...harness, extra: 1 }) });
+    const { out: failed, io: other } = io();
+    assert.equal(main([bad.runDir, bad.scenarioDir], other), 2);
+    assert.match(failed.stderr, /unknown field extra \(fields: /);
+  });
+
   test('run as a program, the exit status is the verdict', () => {
     const { runDir, scenarioDir } = fixture({ run: run(), scenario: scenarioFiles({ jobs: { prepare: 'failure' } }) });
     const program = path.join(import.meta.dirname, '..', 'scripts', 'integration', 'assert-run.mjs');

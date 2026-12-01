@@ -397,7 +397,7 @@ test('everything else is a 501, logged as undeclared: other paths and methods on
     ['POST', 'codeload.github.com', '/x/y/tar.gz/main'],
     ['GET', 'codeload.github.com', '/x/y/tar.gz/-bad'],
     ['POST', 'api.github.com', '/repos/x/y'],
-    ['GET', 'api.github.com', '/repos/x/y/pulls'],
+    ['GET', 'api.github.com', '/repos/x/y/issues'],
     ['POST', 'api.github.com', '/graphql'],
     ['PUT', 'uploads.github.com', '/repos/x/y/releases/1/assets?name=a'],
     ['GET', 'example.com', '/'],
@@ -590,6 +590,33 @@ test('main writes the seed\'s refs into the repositories before it is ready, and
     const stderr = sink();
     assert.equal(await main([...flags(repos, path.join(scratch, 'refs.jsonl')), '--seed', seed, '--port', '0'], { stdout: sink(), stderr }), 1);
     assert.match(stderr.text, message);
+  }
+});
+
+test('main resolves a seeded run\'s head_sha of HEAD or a ref name to that repository\'s commit, and leaves a commit alone', async () => {
+  const { repos, commit } = repositories();
+  const seed = path.join(scratch, 'runs.json');
+  const sha = 'a'.repeat(40);
+  const runs = [
+    { id: 1, repository: 'x/y', head_sha: 'HEAD' },
+    { id: 2, repository: 'x/y', head_sha: sha },
+    { id: 3, repository: 'x/y' },
+  ];
+  writeFileSync(seed, JSON.stringify({ runs }));
+  const stdout = sink();
+  let stop;
+  const stopped = new Promise((resolve) => { stop = resolve; });
+  const done = main([...flags(repos, path.join(scratch, 'runs.jsonl')), '--seed', seed, '--port', '0'], { stdout, stderr: sink(), stopped });
+  await until(() => stdout.text.startsWith('ready'), 'ready');
+  const state = await send(Number(/port=(\d+)/.exec(stdout.text)[1]), 'github.com', '/__state?repository=x/y');
+  stop();
+  assert.equal(await done, 0);
+  assert.deepEqual(JSON.parse(state.body.toString()).runs.map((run) => run.head_sha), [commit, sha, undefined]);
+  for (const bad of [{ id: 4, repository: 'x/y', head_sha: 'no-such-ref' }, { id: 5, repository: 'x/none', head_sha: 'HEAD' }, { id: 6, head_sha: 'HEAD' }]) {
+    writeFileSync(seed, JSON.stringify({ runs: [bad] }));
+    const stderr = sink();
+    assert.equal(await main([...flags(repos, path.join(scratch, 'runs.jsonl')), '--seed', seed, '--port', '0'], { stdout: sink(), stderr }), 1);
+    assert.match(stderr.text, new RegExp(`run ${bad.id} has head_sha ${bad.head_sha}, which does not resolve in`));
   }
 });
 
