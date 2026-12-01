@@ -108,6 +108,16 @@ on:
         description: Whether the store jobs run. Off, the pipeline still builds, verifies and publishes its artifacts, so a repository with no store credentials works
         type: boolean
         default: false
+      dry-run:
+        description: >-
+          Run every store job without touching a store. Each publish-store.yml
+          call gets it as its own dry-run input, which sets DRY_RUN=1 for the
+          lane: the package's store_action (fastlane/lanes/shared.rb) logs every
+          App Store Connect, Google Play and AppGallery call and returns canned
+          data instead of making it. The store jobs still run only when
+          store-uploads-enabled is on; off, a release behaves exactly as without it
+        type: boolean
+        default: false
       huawei-uploads-enabled:
         description: Whether the Huawei AppGallery job runs, on top of store-uploads-enabled. A repository shipping only to Apple and Google must not acquire a third submission by turning store uploads on
         type: boolean
@@ -302,6 +312,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: ios
       lane: upload_internal
+      dry-run: ${{ inputs.dry-run }}
       # Transporter only ships on macOS, so this lane cannot run on ubuntu.
       macos-enabled: true
       environment: ${{ inputs.stage-environment }}
@@ -341,6 +352,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: android
       lane: upload_internal
+      dry-run: ${{ inputs.dry-run }}
       environment: ${{ inputs.stage-environment }}
       artifacts: "*"
       environment-variables: ${{ format('{{"APP_VARIANT":{0},"PLAY_UPDATE_PRIORITY":{1},"PLAY_RELEASE_STATUS":{2}}}', toJSON(inputs.app-variant), toJSON(inputs.play-update-priority), toJSON(inputs.play-release-status)) }}
@@ -381,6 +393,7 @@ jobs:
       # the same submission as the others with the testing flag set and manual
       # review skipped: automated review, hours, up to 100 testers.
       lane: upload_huawei_internal
+      dry-run: ${{ inputs.dry-run }}
       environment: ${{ inputs.stage-environment }}
       artifacts: "*"
       environment-variables: ${{ inputs.huawei-environment-variables }}

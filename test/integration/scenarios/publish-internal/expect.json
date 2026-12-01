@@ -3,7 +3,9 @@
     "publish/prepare/prepare": "success",
     "publish/build-ios/build": "success",
     "publish/build-android/build": "success",
-    "publish/github-prerelease/release": "success"
+    "publish/github-prerelease/release": "success",
+    "publish/upload-ios/lane": "success",
+    "publish/upload-android/lane": "success"
   },
   "github": {
     "refs": {
@@ -19,6 +21,9 @@
         ]
       }
     ]
+  },
+  "requests": {
+    "stores": 0
   },
   "set": "slow",
   "timeoutSeconds": 3000

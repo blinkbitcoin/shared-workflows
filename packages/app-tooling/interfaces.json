@@ -1086,6 +1086,10 @@
           "type": "boolean",
           "required": false
         },
+        "dry-run": {
+          "type": "boolean",
+          "required": false
+        },
         "huawei-uploads-enabled": {
           "type": "boolean",
           "required": false
@@ -1337,6 +1341,10 @@
           "type": "boolean",
           "required": false
         },
+        "dry-run": {
+          "type": "boolean",
+          "required": false
+        },
         "huawei-uploads-enabled": {
           "type": "boolean",
           "required": false
@@ -1575,6 +1583,10 @@
           "required": false
         },
         "store-uploads-enabled": {
+          "type": "boolean",
+          "required": false
+        },
+        "dry-run": {
           "type": "boolean",
           "required": false
         },

@@ -90,6 +90,16 @@ on:
         description: Whether the store promotion jobs run. Off, no store is touched, and the pipeline still moves the GitHub release onto the tag, publishes its store notes and, with ota-enabled on, the OTA update, so a repository with no store credentials works
         type: boolean
         default: false
+      dry-run:
+        description: >-
+          Run every store job without touching a store. Each publish-store.yml
+          call gets it as its own dry-run input, which sets DRY_RUN=1 for the
+          lane: the package's store_action (fastlane/lanes/shared.rb) logs every
+          App Store Connect, Google Play and AppGallery call and returns canned
+          data instead of making it. The store jobs still run only when
+          store-uploads-enabled is on; off, a release behaves exactly as without it
+        type: boolean
+        default: false
       huawei-uploads-enabled:
         description: Whether the Huawei AppGallery job runs, on top of store-uploads-enabled. A repository shipping only to Apple and Google must not acquire a third submission by turning store uploads on
         type: boolean
@@ -211,6 +221,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: ios
       lane: promote_beta
+      dry-run: ${{ inputs.dry-run }}
       # Promotion is an App Store Connect API call: no Xcode, so no macOS runner.
       environment: ${{ inputs.stage-environment }}
       artifacts: build-info
@@ -250,6 +261,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: android
       lane: promote_beta
+      dry-run: ${{ inputs.dry-run }}
       environment: ${{ inputs.stage-environment }}
       artifacts: build-info
       environment-variables: ${{ format('{{"APP_VARIANT":{0}}}', toJSON(inputs.app-variant)) }}
@@ -324,6 +336,7 @@ jobs:
       # from the tag and submits it as an open test version, which is the same
       # submission with manual review left on.
       lane: promote_huawei_beta
+      dry-run: ${{ inputs.dry-run }}
       environment: ${{ inputs.stage-environment }}
       # The build info and the store notes from build-info, and the bundle from
       # the release the job above moved the assets onto.

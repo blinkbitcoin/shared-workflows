@@ -1,9 +1,11 @@
 # publish-production.yml against the fixture consumer, on Linux: action
 # release for the v0.10.3 tag (seeded in github.json with its beta assets),
-# store uploads off so neither release job runs (the macOS one could not, and no
-# store is called), the security scan off (check-security has its own scenario),
-# the GitHub release made latest with the build-info artifact attached, and the
-# production stage note appended. Web and OTA off (OTA is fixed last).
+# both release jobs running their release_production lanes in a dry run
+# (dry-run: true sets DRY_RUN=1, the store credentials are fake values in
+# secrets.env, and no store is called), the security scan off (check-security
+# has its own scenario), the GitHub release made latest with the build-info
+# artifact attached, and the production stage note appended. Huawei, web and
+# OTA off (OTA is fixed last).
 on: push
 permissions:
   contents: write
@@ -12,6 +14,7 @@ permissions:
 jobs:
   publish:
     uses: ./.github/workflows/publish-production.yml
+    secrets: inherit
     with:
       repository: blinkbitcoin/react-native-mobile-template
       ref: main
@@ -19,7 +22,8 @@ jobs:
       ios-bundle-id: com.example.rnmt
       ios-scheme: RNMobileTemplate
       android-package: com.example.rnmt
-      store-uploads-enabled: false
+      store-uploads-enabled: true
+      dry-run: true
       security-enabled: false
       web: false
       ota-enabled: false

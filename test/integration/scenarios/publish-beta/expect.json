@@ -2,9 +2,24 @@
   "jobs": {
     "publish/prepare/prepare": "success",
     "publish/github-release/release": "success",
-    "publish/store-notes/release": "success"
+    "publish/store-notes/release": "success",
+    "publish/promote-ios/lane": "success",
+    "publish/promote-android/lane": "success"
   },
   "github": {
-    "releases": [{ "tag": "v0.10.3", "prerelease": false, "assets": ["app-release.aab", "build-info.json", "SHA256SUMS"] }]
+    "releases": [
+      {
+        "tag": "v0.10.3",
+        "prerelease": false,
+        "assets": [
+          "app-release.aab",
+          "build-info.json",
+          "SHA256SUMS"
+        ]
+      }
+    ]
+  },
+  "requests": {
+    "stores": 0
   }
 }

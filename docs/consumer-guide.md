@@ -3015,6 +3015,7 @@ it up.
 | `play-release-status` | `''` | Release status of the internal Play upload: `completed` or `draft`. A Play app that has never been published only accepts `draft`, so set `draft` until the first release is live; empty means `completed` |
 | `store-uploads-enabled` | `false` | Whether the store jobs run. Off, the pipeline still builds, verifies and publishes its artifacts, so a repository with no store credentials works |
 | `huawei-uploads-enabled` | `false` | Whether the Huawei AppGallery job runs, on top of store-uploads-enabled. A repository shipping only to Apple and Google must not acquire a third submission by turning store uploads on |
+| `dry-run` | `false` | Run every store job without touching a store: each passes it to `publish-store.yml`, whose lane then logs every store call and changes nothing - see [Dry-running a lane](#dry-running-a-lane). The store jobs still run only with `store-uploads-enabled` on |
 | `huawei-environment-variables` | `{}` | JSON object of the non-secret variables the Huawei lane reads (HUAWEI_APP_ID, HUAWEI_UPLOADS_ENABLED, HUAWEI_SUBMIT_DELAY_SECONDS, HUAWEI_FEEDBACK_EMAIL, HUAWEI_TEST_DAYS), with APP_VARIANT |
 | `ota-enabled` | `false` | Whether the OTA publish job runs |
 | `ota-cli-version` | `''` | Exact `eoas` version for the OTA publish. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI), so pin a version whenever `ota-enabled` is on |
@@ -3100,6 +3101,7 @@ body and uploads nothing.
 | `testflight-external-group` | `''` | TestFlight external testing group the build is promoted to |
 | `store-uploads-enabled` | `false` | Whether the store promotion jobs run. Off, no store is touched, and the pipeline still moves the GitHub release onto the tag, publishes its store notes and, with `ota-enabled` on, the OTA update, so a repository with no store credentials works |
 | `huawei-uploads-enabled` | `false` | Whether the Huawei AppGallery job runs, on top of store-uploads-enabled. A repository shipping only to Apple and Google must not acquire a third submission by turning store uploads on |
+| `dry-run` | `false` | Run every store job without touching a store: each passes it to `publish-store.yml`, whose lane then logs every store call and changes nothing - see [Dry-running a lane](#dry-running-a-lane). The store jobs still run only with `store-uploads-enabled` on |
 | `huawei-environment-variables` | `{}` | JSON object of the non-secret variables the Huawei lane reads (HUAWEI_APP_ID, HUAWEI_UPLOADS_ENABLED, HUAWEI_SUBMIT_DELAY_SECONDS, HUAWEI_FEEDBACK_EMAIL, HUAWEI_TEST_DAYS), with APP_VARIANT |
 | `ota-enabled` | `false` | Whether the OTA publish job runs |
 | `ota-cli-version` | `''` | Exact `eoas` version for the OTA publish. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI), so pin a version whenever `ota-enabled` is on |
@@ -3186,6 +3188,7 @@ secrets.
 | `web-base-url` | `''` | Base path the web export is built for, `/<repo>` for a project Pages site and empty for a custom domain; use the same value as the CI web deploy |
 | `store-uploads-enabled` | `false` | Whether the store jobs run. Off, no store is touched, and the security scan, the GitHub release, the stage record, OTA and the web deploy still run as their own inputs ask, so a repository with no store credentials works |
 | `huawei-uploads-enabled` | `false` | Whether the Huawei AppGallery job runs, on top of store-uploads-enabled. A repository shipping only to Apple and Google must not acquire a third submission by turning store uploads on |
+| `dry-run` | `false` | Run every store job without touching a store: each passes it to `publish-store.yml`, whose lane then logs every store call and changes nothing - see [Dry-running a lane](#dry-running-a-lane). The store jobs still run only with `store-uploads-enabled` on |
 | `huawei-environment-variables` | `{}` | JSON object of the non-secret variables the Huawei lane reads (HUAWEI_APP_ID, HUAWEI_UPLOADS_ENABLED, HUAWEI_SUBMIT_DELAY_SECONDS, HUAWEI_FEEDBACK_EMAIL, HUAWEI_TEST_DAYS), with APP_VARIANT |
 | `ota-enabled` | `false` | Whether the OTA publish job runs |
 | `ota-cli-version` | `''` | Exact `eoas` version for the OTA publish. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI), so pin a version whenever `ota-enabled` is on |

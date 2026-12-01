@@ -789,6 +789,32 @@ lane_step_count() {
     || fail "the Fastlane lane step's DRY_RUN ignores an env-json-supplied value, which would disarm publish-store-listing.yml's dry-run forwarding: $expr"
 }
 
+# The three release pipelines reach every store through publish-store.yml, so
+# their own `dry-run` is that workflow's input, passed through job by job, and
+# publish-store.yml turns it into DRY_RUN (the test above). The default false
+# keeps a real release exactly as it was; a store job that drops the
+# pass-through would make a real upload in a run its caller asked to be dry,
+# and a job with steps of its own could reach a store without DRY_RUN at all.
+@test "publish-internal, publish-beta and publish-production declare dry-run (boolean, default false) and pass it to every store job" {
+  require_cmd yq
+  for w in publish-internal publish-beta publish-production; do
+    f="$REPO_ROOT/.github/workflows/$w.yml"
+    [ "$(yq -r '.on.workflow_call.inputs."dry-run".type' "$f")" = "boolean" ] \
+      || fail "$w: dry-run is not declared as a boolean input"
+    [ "$(yq -r '.on.workflow_call.inputs."dry-run".default' "$f")" = "false" ] \
+      || fail "$w: dry-run does not default to false, which would change behaviour for every existing caller"
+    direct=$(yq -r '.jobs | to_entries[] | select(.value.steps != null) | .key' "$f")
+    [ -z "$direct" ] \
+      || fail "$w: job(s) with steps of their own, which no dry-run reaches: $direct"
+    jobs=$(yq -r '.jobs | to_entries[] | select(.value.uses == "./.github/workflows/publish-store.yml") | .key' "$f")
+    [ -n "$jobs" ] || fail "$w: no job calls publish-store.yml"
+    for job in $jobs; do
+      [ "$(yq -r ".jobs.\"$job\".with.\"dry-run\"" "$f")" = '${{ inputs.dry-run }}' ] \
+        || fail "$w: store job $job does not pass the dry-run input to publish-store.yml"
+    done
+  done
+}
+
 # build-prepare's green gate needs `actions: read`, and `actions: write` when
 # `require-green-dispatch` is on. A static job-level block cannot express
 # "read, or write when asked", and a called job may never request more than

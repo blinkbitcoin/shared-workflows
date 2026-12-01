@@ -115,6 +115,16 @@ on:
         description: Whether the store jobs run. Off, no store is touched, and the security scan, the GitHub release, the stage record, OTA and the web deploy still run as their own inputs ask, so a repository with no store credentials works
         type: boolean
         default: false
+      dry-run:
+        description: >-
+          Run every store job without touching a store. Each publish-store.yml
+          call gets it as its own dry-run input, which sets DRY_RUN=1 for the
+          lane: the package's store_action (fastlane/lanes/shared.rb) logs every
+          App Store Connect, Google Play and AppGallery call and returns canned
+          data instead of making it. The store jobs still run only when
+          store-uploads-enabled is on; off, a release behaves exactly as without it
+        type: boolean
+        default: false
       huawei-uploads-enabled:
         description: Whether the Huawei AppGallery job runs, on top of store-uploads-enabled. A repository shipping only to Apple and Google must not acquire a third submission by turning store uploads on
         type: boolean
@@ -261,6 +271,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: ios
       lane: release_production
+      dry-run: ${{ inputs.dry-run }}
       environment: ${{ inputs.stage-environment }}
       artifacts: build-info
       environment-variables: ${{ format('{{"APP_VARIANT":{0},"IOS_PHASED_RELEASE":{1}}}', toJSON(inputs.app-variant), toJSON(format('{0}', inputs.ios-phased-release))) }}
@@ -300,6 +311,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: android
       lane: release_production
+      dry-run: ${{ inputs.dry-run }}
       environment: ${{ inputs.stage-environment }}
       artifacts: build-info
       environment-variables: ${{ format('{{"APP_VARIANT":{0},"PLAY_ROLLOUT":{1},"PLAY_UPDATE_PRIORITY":{2}}}', toJSON(inputs.app-variant), toJSON(inputs.play-rollout-percent), toJSON(inputs.play-update-priority)) }}
@@ -336,6 +348,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: android
       lane: upload_huawei
+      dry-run: ${{ inputs.dry-run }}
       environment: ${{ inputs.stage-environment }}
       # The build info and the store notes from build-info, and the bundle from
       # the release on the tag; both land in the same assets directory.
@@ -374,6 +387,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: ios
       lane: phased
+      dry-run: ${{ inputs.dry-run }}
       lane-arguments: action:${{ inputs.action == 'halt' && 'pause' || inputs.action }}
       environment: ${{ inputs.stage-environment }}
       artifacts: build-info
@@ -406,6 +420,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: android
       lane: rollout
+      dry-run: ${{ inputs.dry-run }}
       lane-arguments: percent:${{ inputs.action == 'complete' && '100' || inputs.play-rollout-percent }}
       environment: ${{ inputs.stage-environment }}
       artifacts: build-info
@@ -436,6 +451,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: android
       lane: halt
+      dry-run: ${{ inputs.dry-run }}
       environment: ${{ inputs.stage-environment }}
       artifacts: build-info
       environment-variables: ${{ format('{{"APP_VARIANT":{0}}}', toJSON(inputs.app-variant)) }}
