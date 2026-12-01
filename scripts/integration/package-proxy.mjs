@@ -8,10 +8,11 @@ import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { finished } from 'node:stream/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
 export const USAGE =
-  'usage: package-proxy.mjs --mode record|replay --cache DIR --log FILE --cert FILE --key FILE [--allow HOST]... [--port N] [--upstream-dns ADDRESS]\n' +
+  'usage: package-proxy.mjs --mode record|replay --cache DIR --log FILE --cert FILE --key FILE [--allow HOST]... [--port N] [--upstream-dns ADDRESS]...\n' +
   '       package-proxy.mjs --mode tuf-expiry --cache DIR';
 
 /** How many redirects one request may follow before it is an upstream error. */
@@ -26,16 +27,47 @@ const MOST_META_BYTES = 64 * 1024;
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 
 /**
- * The paths a host on the allow list is answered for, when not all of them:
- * github.com only for its release downloads, which the fake GitHub forwards
- * here (scripts/integration/fake-github.mjs). Any other github.com path is the
- * fake GitHub's to answer, never a recording's.
+ * How long to wait before each further try of an upstream that failed in a
+ * way that passes (RETRIED_CODES, RETRIED_STATUSES): three more tries over
+ * about seven seconds, then the failure is the answer. In record mode every
+ * cell's proxy asks upstream at once, and one public resolver or registry edge
+ * that drops a burst of them must not fail a scenario.
  */
-export const ALLOWED_PATHS = new Map([['github.com', /^\/[^/]+\/[^/]+\/releases\/download\//]]);
+export const RETRY_DELAYS_MS = [500, 1500, 5000];
+
+/**
+ * Errors that come before a request reached upstream at all, so any method may
+ * be tried again: a lookup that timed out or found no server to answer it, and
+ * a connection refused.
+ */
+const RETRIED_BEFORE_SENDING = new Set(['ETIMEOUT', 'EAI_AGAIN', 'ESERVFAIL', 'ECONNREFUSED']);
+
+/** Errors after a request may have reached upstream: tried again for a GET or a HEAD alone. */
+const RETRIED_IF_SAFE = new Set(['ECONNRESET', 'ETIMEDOUT', 'EPIPE']);
+
+/** Upstream answers that say "not now": tried again for a GET or a HEAD alone. */
+const RETRIED_STATUSES = new Set([502, 503, 504]);
+
+/** How long an upstream lookup's addresses are reused before the resolver is asked again. */
+export const LOOKUP_TTL_MS = 5 * 60_000;
+
+/**
+ * The paths a host on the allow list is answered for, when not all of them,
+ * each with what they are: github.com only for its release downloads, which
+ * the fake GitHub forwards here (scripts/integration/fake-github.mjs), any
+ * other github.com path being the fake GitHub's to answer, never a
+ * recording's; and storage.googleapis.com only for Chrome for Testing, where
+ * puppeteer downloads the chrome-headless-shell mermaid-cli renders with, not
+ * for every bucket on Google's storage.
+ */
+export const ALLOWED_PATHS = new Map([
+  ['github.com', { paths: /^\/[^/]+\/[^/]+\/releases\/download\//, what: 'release downloads' }],
+  ['storage.googleapis.com', { paths: /^\/chrome-for-testing-public\//, what: 'Chrome for Testing downloads' }],
+]);
 
 /** Whether ALLOWED, the hosts on the allow list, holds HOST, and ALLOWED_PATHS lets TARGET through. */
 function allowedRequest(allowed, host, target) {
-  return allowed.has(host) && (ALLOWED_PATHS.get(host)?.test(target) ?? true);
+  return allowed.has(host) && (ALLOWED_PATHS.get(host)?.paths.test(target) ?? true);
 }
 
 /**
@@ -183,6 +215,10 @@ export async function recordedTufExpiry(cacheDir) {
  *   stored and logged `recorded`; a 5xx is passed through and not stored, and
  *   it, an upstream that cannot be reached (502) or an answer cut short is
  *   logged `upstream-error`, with a `reason` where there is one.
+ * - A transient upstream failure (a lookup timeout, a refused or reset
+ *   connection, a 502, 503 or 504) is tried again after each of RETRYDELAYS
+ *   milliseconds (`fetchWithRetries`); only the last failure is answered and
+ *   logged, its reason saying how many tries it took.
  * - LOG gets one entry per request: `{ service: 'proxy', host, method, path,
  *   status, outcome }`.
  * - FETCHIMPL is `({ method, url, headers, body }) -> Promise<{ status,
@@ -190,9 +226,9 @@ export async function recordedTufExpiry(cacheDir) {
  *   bytes as they came over the wire coming back; it follows no redirect.
  *   `upstreamFetch` is the real one.
  */
-export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl }) {
+export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl, retryDelays = RETRY_DELAYS_MS }) {
   const allowed = new Set(allow.map((host) => host.toLowerCase()));
-  const answered = [...allowed].map((host) => (ALLOWED_PATHS.has(host) ? `${host} (release downloads alone)` : host)).join(', ');
+  const answered = [...allowed].map((host) => (ALLOWED_PATHS.has(host) ? `${host} (${ALLOWED_PATHS.get(host).what} alone)` : host)).join(', ');
 
   return (req, res) => {
     const host = hostOf(req.headers.host);
@@ -214,7 +250,7 @@ export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl }) {
       replay(req, res, { host, file, note });
       return;
     }
-    record(req, res, { host, file, note, allowed, fetchImpl });
+    record(req, res, { host, file, note, allowed, fetchImpl, retryDelays });
   };
 }
 
@@ -245,7 +281,7 @@ async function replay(req, res, { host, file, note }) {
 }
 
 /** Ask upstream for REQ, following redirects to allowed hosts, and answer with what comes back. */
-async function record(req, res, { host, file, note, allowed, fetchImpl }) {
+async function record(req, res, { host, file, note, allowed, fetchImpl, retryDelays }) {
   let body;
   try {
     body = await buffer(req);
@@ -263,9 +299,9 @@ async function record(req, res, { host, file, note, allowed, fetchImpl }) {
   for (let hops = 0; hops <= MAX_REDIRECTS; hops += 1) {
     let answer;
     try {
-      answer = await fetchImpl({ method, url, headers, body });
+      answer = await fetchWithRetries(fetchImpl, { method, url, headers, body }, retryDelays);
     } catch (error) {
-      upstreamError(`${url}: ${error.message}`);
+      upstreamError(`${url}: ${error.message}${error.tries > 1 ? ` (after ${error.tries} tries)` : ''}`);
       return;
     }
     const location = REDIRECTS.has(answer.status) ? answer.headers.location : undefined;
@@ -297,6 +333,34 @@ async function record(req, res, { host, file, note, allowed, fetchImpl }) {
     url = next.href;
   }
   upstreamError(`more than ${MAX_REDIRECTS} redirects from ${first}`);
+}
+
+/**
+ * FETCHIMPL's answer to REQUEST, asked again after each of DELAYS milliseconds
+ * while it fails in a way that passes: an error in RETRIED_BEFORE_SENDING for
+ * any method, and for a GET or a HEAD, which asking twice cannot change, an
+ * error in RETRIED_IF_SAFE or an answer in RETRIED_STATUSES (whose body is
+ * drained before the next try). The last failure is what it resolves to, or
+ * rejects with, an error carrying `tries`.
+ */
+export async function fetchWithRetries(fetchImpl, request, delays) {
+  const safe = request.method === 'GET' || request.method === 'HEAD';
+  for (let attempt = 0; attempt < delays.length; attempt += 1) {
+    try {
+      const answer = await fetchImpl(request);
+      if (!safe || !RETRIED_STATUSES.has(answer.status)) return answer;
+      answer.body.resume();
+    } catch (error) {
+      const passing = RETRIED_BEFORE_SENDING.has(error.code) || (safe && RETRIED_IF_SAFE.has(error.code));
+      if (!passing) throw Object.assign(error, { tries: attempt + 1 });
+    }
+    await sleep(delays[attempt]);
+  }
+  try {
+    return await fetchImpl(request);
+  } catch (error) {
+    throw Object.assign(error, { tries: delays.length + 1 });
+  }
 }
 
 /**
@@ -334,10 +398,27 @@ async function keep(req, res, { answer, file, note, first, url }) {
  * `resolve4`, such as a `node:dns/promises` Resolver) instead of the system
  * resolver: inside a run, the system resolver is Docker's, which answers the
  * proxy's own aliases with the proxy itself.
+ *
+ * Each host is asked once per TTL milliseconds (NOW reads the clock): lookups
+ * of a host already being asked wait for that answer, and later ones reuse it.
+ * A recording asks one registry thousands of times, from every cell at once,
+ * and asking the public resolver each time once timed out 249 requests. A
+ * failed lookup is not kept, so the next one asks again.
  */
-export function resolverLookup(resolver) {
+export function resolverLookup(resolver, { ttl = LOOKUP_TTL_MS, now = Date.now } = {}) {
+  const known = new Map();
+  const addressesOf = (hostname) => {
+    const kept = known.get(hostname);
+    if (kept && kept.expires > now()) return kept.addresses;
+    const entry = { expires: now() + ttl, addresses: resolver.resolve4(hostname) };
+    known.set(hostname, entry);
+    entry.addresses.catch(() => {
+      if (known.get(hostname) === entry) known.delete(hostname);
+    });
+    return entry.addresses;
+  };
   return (hostname, options, callback) => {
-    resolver.resolve4(hostname).then(
+    addressesOf(hostname).then(
       (addresses) => {
         if (options.all) callback(null, addresses.map((address) => ({ address, family: 4 })));
         else callback(null, addresses[0], 4);
@@ -402,7 +483,7 @@ export async function main(
         cert: { type: 'string' },
         key: { type: 'string' },
         port: { type: 'string', default: '443' },
-        'upstream-dns': { type: 'string', default: '1.1.1.1' },
+        'upstream-dns': { type: 'string', multiple: true, default: ['1.1.1.1', '8.8.8.8'] },
       },
     }));
   } catch (error) {
@@ -421,9 +502,9 @@ export async function main(
   }
   const resolver = new Resolver({ timeout: 5000, tries: 2 });
   try {
-    resolver.setServers([values['upstream-dns']]);
+    resolver.setServers(values['upstream-dns']);
   } catch (error) {
-    stderr.write(`package-proxy: --upstream-dns ${values['upstream-dns']}: ${error.message}\n${USAGE}\n`);
+    stderr.write(`package-proxy: --upstream-dns ${values['upstream-dns'].join(' ')}: ${error.message}\n${USAGE}\n`);
     return 2;
   }
   const file = values.log;

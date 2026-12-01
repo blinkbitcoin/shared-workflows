@@ -14,7 +14,8 @@
 // (403, denied, in both modes, upstream never asked); github.com answered for
 // its release downloads alone (followed to the asset host and stored under the
 // first key), any other github.com path denied, asked or reached by a
-// redirect, in both modes; a target with dot segments, plain or encoded, or
+// redirect, in both modes; storage.googleapis.com answered for Chrome for
+// Testing alone; a target with dot segments, plain or encoded, or
 // one a URL would rewrite, denied for every host in both modes, and a redirect
 // whose Location's path carries them denied (one whose query or fragment does,
 // followed); an upstream 5xx passed
@@ -26,10 +27,14 @@
 // URL, a redirect without a location kept as it is, and too many redirects;
 // the request headers forwarded (the client's own, minus hop-by-hop,
 // conditional and range headers, asking for the body unencoded) and a POST
-// body; a corrupt or unreadable entry counted as a miss; two recordings of
+// body; a transient upstream failure tried again (a lookup timeout, a refused
+// connection, for any method; a reset and a 502, 503 or 504 for a GET or a
+// HEAD alone), its last failure answered and naming the tries, and a lasting
+// one (ENOTFOUND) never retried; a corrupt or unreadable entry counted as a miss; two recordings of
 // one key at once leaving one whole entry. Then the upstream side: the
 // resolver lookup (one address and all of them, against the resolver sink's
-// DNS, and a failed lookup), and the HTTPS fetch against a real TLS server
+// DNS, and a failed lookup; each host asked once per TTL, a failure never
+// kept), and the HTTPS fetch against a real TLS server
 // (the server name sent, the body as it came over the wire, a POST body, a
 // refused connection, an upstream that never answers). And every way out of
 // main (usage errors, a bad --upstream-dns, an unreadable certificate, a port
@@ -50,7 +55,9 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import {
+  LOOKUP_TTL_MS,
   MAX_REDIRECTS,
+  RETRY_DELAYS_MS,
   USAGE,
   cacheKey,
   createPackageProxy,
@@ -132,14 +139,14 @@ function upstream(routes = {}) {
 }
 
 /**
- * A proxy in MODE over plain HTTP on loopback, logging into an array. A client
+ * A proxy in MODE over plain HTTP (retrying nothing unless RETRYDELAYS says so) on loopback, logging into an array. A client
  * told the length of an answer has it all before the proxy has stored and
  * logged it, so `close` first waits until every request it took is logged
  * (`settle: false` for a request that is never logged).
  */
-async function proxy(mode, { dir = cacheDir(), fetchImpl = upstream().fetchImpl, allow = ALLOW } = {}) {
+async function proxy(mode, { dir = cacheDir(), fetchImpl = upstream().fetchImpl, allow = ALLOW, retryDelays = [] } = {}) {
   const entries = [];
-  const handler = createPackageProxy({ allow, mode, cacheDir: dir, log: (entry) => entries.push(entry), fetchImpl });
+  const handler = createPackageProxy({ allow, mode, cacheDir: dir, log: (entry) => entries.push(entry), fetchImpl, retryDelays });
   let taken = 0;
   const server = http.createServer((req, res) => {
     taken += 1;
@@ -444,6 +451,25 @@ test('any other github.com path is denied, asked or reached by a redirect, in ei
   }
 });
 
+test('storage.googleapis.com is answered for Chrome for Testing alone: its downloads recorded and replayed, any other bucket denied', async () => {
+  const allow = [...ALLOW, 'storage.googleapis.com'];
+  const shell = '/chrome-for-testing-public/158.0.8127.88/linux64/chrome-headless-shell-linux64.zip';
+  const dir = cacheDir();
+  const remote = upstream({ [`https://storage.googleapis.com${shell}`]: { body: 'zip' } });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl, allow });
+  const recorded = await send(recording.port, 'storage.googleapis.com', shell);
+  const other = await send(recording.port, 'storage.googleapis.com', '/some-bucket/secret.txt');
+  await recording.close();
+  assert.equal(recorded.status, 200);
+  assert.equal(other.status, 403);
+  assert.match(other.body.toString(), /storage\.googleapis\.com \(Chrome for Testing downloads alone\)/);
+  assert.deepEqual(remote.calls.map((call) => call.url), [`https://storage.googleapis.com${shell}`]);
+  const replaying = await proxy('replay', { dir, allow });
+  const again = await send(replaying.port, 'storage.googleapis.com', shell);
+  await replaying.close();
+  assert.equal(again.body.toString(), 'zip');
+});
+
 test('a target with dot segments, plain or encoded, or one a URL would rewrite, is denied for every host in either mode, and upstream is never asked', async () => {
   const allow = [...ALLOW, 'github.com'];
   const targets = [
@@ -529,6 +555,93 @@ test('an upstream that cannot be reached gives 502, logged with the reason', asy
   assert.equal(recording.entries[0].outcome, 'upstream-error');
   assert.equal(recording.entries[0].status, 502);
   assert.match(recording.entries[0].reason, /ENOTFOUND/);
+});
+
+/** An error as node gives it for CODE. */
+function failure(code) {
+  return Object.assign(new Error(`queryA ${code} registry.npmjs.org`), { code });
+}
+
+/** An upstream that fails with each of FAILURES in turn (an error code, or a status to answer), then answers 200 'ok'. */
+function flaky(...failures) {
+  let calls = 0;
+  const fetchImpl = async () => {
+    const next = failures[calls];
+    calls += 1;
+    if (typeof next === 'string') throw failure(next);
+    const status = next ?? 200;
+    return { status, headers: {}, body: Readable.from([Buffer.from(status === 200 ? 'ok' : 'busy')]) };
+  };
+  return { fetchImpl, calls: () => calls };
+}
+
+test('the retry delays are bounded: a few tries over seconds, not minutes', () => {
+  assert.ok(RETRY_DELAYS_MS.length >= 2 && RETRY_DELAYS_MS.length <= 4, String(RETRY_DELAYS_MS));
+  assert.ok(RETRY_DELAYS_MS.reduce((sum, delay) => sum + delay, 0) <= 10_000, String(RETRY_DELAYS_MS));
+});
+
+test('a lookup timeout, a refused connection or a server failure is tried again for any method, and the answer recorded once', async () => {
+  for (const [code, method] of [['ETIMEOUT', 'GET'], ['EAI_AGAIN', 'POST'], ['ECONNREFUSED', 'PUT'], ['ESERVFAIL', 'GET']]) {
+    const remote = flaky(code, code);
+    const recording = await proxy('record', { fetchImpl: remote.fetchImpl, retryDelays: [1, 1, 1] });
+    const answer = await send(recording.port, 'registry.npmjs.org', '/is-number', { method, body: method === 'GET' ? undefined : 'x' });
+    await recording.close();
+    assert.equal(answer.status, 200, code);
+    assert.equal(remote.calls(), 3, code);
+    assert.deepEqual(recording.entries.map((entry) => entry.outcome), ['recorded'], code);
+  }
+});
+
+test('a transient failure that outlasts every retry is answered 502, its reason naming the tries', async () => {
+  const remote = flaky('ETIMEOUT', 'ETIMEOUT', 'ETIMEOUT');
+  const recording = await proxy('record', { fetchImpl: remote.fetchImpl, retryDelays: [1, 1] });
+  const answer = await send(recording.port, 'registry.npmjs.org', '/pnpm');
+  await recording.close();
+  assert.equal(answer.status, 502);
+  assert.equal(remote.calls(), 3);
+  assert.equal(recording.entries.length, 1);
+  assert.equal(recording.entries[0].outcome, 'upstream-error');
+  assert.match(recording.entries[0].reason, /queryA ETIMEOUT registry\.npmjs\.org \(after 3 tries\)$/);
+});
+
+test('a reset connection and a 502, 503 or 504 are tried again for a GET or a HEAD, never for a POST', async () => {
+  for (const [failing, method] of [['ECONNRESET', 'GET'], ['ETIMEDOUT', 'HEAD'], [502, 'GET'], [503, 'HEAD'], [504, 'GET']]) {
+    const remote = flaky(failing);
+    const recording = await proxy('record', { fetchImpl: remote.fetchImpl, retryDelays: [1] });
+    const answer = await send(recording.port, 'registry.npmjs.org', '/x', { method });
+    await recording.close();
+    assert.equal(answer.status, 200, `${failing} ${method}`);
+    assert.equal(remote.calls(), 2, `${failing} ${method}`);
+  }
+  for (const failing of ['ECONNRESET', 503]) {
+    const remote = flaky(failing);
+    const recording = await proxy('record', { fetchImpl: remote.fetchImpl, retryDelays: [1] });
+    const answer = await send(recording.port, 'registry.npmjs.org', '/-/npm/v1/security/audits', { method: 'POST', body: '{}' });
+    await recording.close();
+    assert.equal(answer.status, failing === 503 ? 503 : 502, String(failing));
+    assert.equal(remote.calls(), 1, String(failing));
+  }
+});
+
+test('a 503 that outlasts every retry is passed through as the last answer', async () => {
+  const remote = flaky(503, 503);
+  const recording = await proxy('record', { fetchImpl: remote.fetchImpl, retryDelays: [1] });
+  const answer = await send(recording.port, 'registry.npmjs.org', '/busy');
+  await recording.close();
+  assert.equal(answer.status, 503);
+  assert.equal(answer.body.toString(), 'busy');
+  assert.equal(remote.calls(), 2);
+  assert.equal(recording.entries[0].outcome, 'upstream-error');
+});
+
+test('a failure that does not pass, such as a name that does not exist, is not tried again', async () => {
+  const remote = flaky('ENOTFOUND');
+  const recording = await proxy('record', { fetchImpl: remote.fetchImpl, retryDelays: [1, 1] });
+  const answer = await send(recording.port, 'registry.npmjs.org', '/gone');
+  await recording.close();
+  assert.equal(answer.status, 502);
+  assert.equal(remote.calls(), 1);
+  assert.doesNotMatch(recording.entries[0].reason, /tries/);
 });
 
 test('an answer cut short breaks the client connection and leaves no entry and no temporary file', async () => {
@@ -764,6 +877,62 @@ test('resolverLookup passes a failed lookup on', async () => {
   assert.equal(error, failure);
 });
 
+/** RESOLVER's resolve4, counting its calls; each call takes the next of ANSWERS (an address list, or an Error to reject with, or a promise). */
+function countingResolver(...answers) {
+  const asked = [];
+  return {
+    asked,
+    resolve4: (hostname) => {
+      const answer = answers[asked.length];
+      asked.push(hostname);
+      if (answer instanceof Promise) return answer;
+      return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+    },
+  };
+}
+
+/** Look HOSTNAME up through LOOKUP; resolves to the callback's arguments. */
+function lookUp(lookup, hostname) {
+  return new Promise((resolve) => lookup(hostname, {}, (...result) => resolve(result)));
+}
+
+test('resolverLookup asks once per host and TTL: lookups at once share the answer, later ones reuse it, and an expired one asks again', async () => {
+  let clock = 1000;
+  const resolver = countingResolver(['10.0.0.1'], ['10.0.0.2'], ['10.0.0.3']);
+  const lookup = resolverLookup(resolver, { ttl: 100, now: () => clock });
+  const together = await Promise.all([lookUp(lookup, 'registry.npmjs.org'), lookUp(lookup, 'registry.npmjs.org')]);
+  assert.deepEqual(together, [[null, '10.0.0.1', 4], [null, '10.0.0.1', 4]]);
+  clock += 99;
+  assert.deepEqual(await lookUp(lookup, 'registry.npmjs.org'), [null, '10.0.0.1', 4]);
+  assert.deepEqual(await lookUp(lookup, 'nodejs.org'), [null, '10.0.0.2', 4]);
+  clock += 1;
+  assert.deepEqual(await lookUp(lookup, 'registry.npmjs.org'), [null, '10.0.0.3', 4]);
+  assert.deepEqual(resolver.asked, ['registry.npmjs.org', 'nodejs.org', 'registry.npmjs.org']);
+  assert.ok(LOOKUP_TTL_MS >= 60_000, 'a lookup is kept for at least a minute');
+});
+
+test('resolverLookup keeps no failed lookup: the next asks again, and a late failure leaves a newer answer alone', async () => {
+  const timeout = failure('ETIMEOUT');
+  const resolver = countingResolver(timeout, ['10.0.0.1']);
+  const lookup = resolverLookup(resolver);
+  assert.deepEqual(await lookUp(lookup, 'registry.npmjs.org'), [timeout]);
+  assert.deepEqual(await lookUp(lookup, 'registry.npmjs.org'), [null, '10.0.0.1', 4]);
+  assert.equal(resolver.asked.length, 2);
+
+  let fail;
+  const slow = new Promise((resolve, reject) => { fail = reject; });
+  let clock = 0;
+  const racing = countingResolver(slow, ['10.0.0.9']);
+  const expiring = resolverLookup(racing, { ttl: 10, now: () => clock });
+  const first = lookUp(expiring, 'nodejs.org');
+  clock = 20;
+  assert.deepEqual(await lookUp(expiring, 'nodejs.org'), [null, '10.0.0.9', 4]);
+  fail(timeout);
+  assert.deepEqual(await first, [timeout]);
+  assert.deepEqual(await lookUp(expiring, 'nodejs.org'), [null, '10.0.0.9', 4]);
+  assert.equal(racing.asked.length, 2);
+});
+
 /** A TLS server with the test certificate on loopback; HANDLER answers, SERVERNAMES collects SNI. */
 async function tlsServer(handler) {
   const servernames = [];
@@ -882,6 +1051,15 @@ test('main refuses an --upstream-dns that is not an address with exit 2', async 
   const stderr = sink();
   assert.equal(await main([...flags('record'), '--upstream-dns', 'dns.example'], { stderr, stdout: sink() }), 2);
   assert.match(stderr.text, /--upstream-dns dns\.example/);
+  const both = sink();
+  assert.equal(await main([...flags('record'), '--upstream-dns', '1.1.1.1', '--upstream-dns', 'dns.example'], { stderr: both, stdout: sink() }), 2);
+  assert.match(both.text, /--upstream-dns 1\.1\.1\.1 dns\.example/);
+});
+
+test('main takes more than one --upstream-dns, a second resolver for when the first does not answer', async () => {
+  const running = await started([...flags('replay'), '--port', '0', '--upstream-dns', '1.1.1.1', '--upstream-dns', '8.8.8.8:53']);
+  running.stop();
+  assert.equal(await running.done, 0);
 });
 
 test('main exits 1 naming the file when the certificate cannot be read or used', async () => {
