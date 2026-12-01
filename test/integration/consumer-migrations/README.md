@@ -56,6 +56,12 @@ the `Bash(make setup:*)` patterns in `allowed-tools`, as they are. It does not
 touch `CHANGELOG.md`: the preset does not format a release-please changelog,
 which is rewritten on every release. 0002's own addition to
 `scripts/init.test.mjs` is Biome-formatted too (one `assert.match` on a single
-line), which Format otherwise fails on.
+line), which Format otherwise fails on. It also carries the template's
+5ca93ed: the formatting moves nine of `scripts/init.manifest.json`'s anchors
+(padded tables, `_emphasis_`, `dependabot.yml`'s one-line `update-types`), so
+each anchor matches the formatted text, and `scripts/port-pins.test.mjs` reads
+`docs/local-dev.md`'s port table with any padding after a cell. Without it the
+test-unit scenario's Scripts tests fail 32 times (31 in `init.test.mjs`, one in
+`port-pins.test.mjs`). The template must make the same change.
 
 The harness stops with exit 2 when the template already carries a patch (`git apply --reverse --check` succeeds on the checkout), naming the patch to delete here, with its README row.
