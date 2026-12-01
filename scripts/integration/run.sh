@@ -22,6 +22,13 @@
 # the pnpm store, mise's tools and Gradle's caches warm, as CI's cache is. One
 # per scenario, never shared: act 0.2.99's cache server keeps its index in a
 # single bbolt database (bolt.db), which one process at a time holds locked.
+# Its actions/ is act's action cache (--action-cache-path), seeded before act
+# starts with every repository the cell's fake GitHub serves
+# (seed_action_cache): two jobs of one cell that run at once (the iOS and
+# Android store listing jobs) otherwise fetch the same action into the one
+# empty go-git repository together, and one reads it half written ("failed to
+# read 'action.yml' from action ... with path ''"). Seeded, act's fetch finds
+# every object there and writes none.
 #
 # Exit: 0 every scenario passed; 1 one failed; 2 a usage or setup error.
 #
@@ -871,6 +878,23 @@ overlay_consumer_files() {
   git -C "$work" rev-parse HEAD || setup_error "scenario $scenario: could not read the commit in $work"
 }
 
+# seed_action_cache REPOSITORIES DIR - DIR, act's action cache, holding every
+# object of each REPOSITORIES/<owner>/<repository>.git under the name act's
+# go-git cache gives it, DIR/<owner>-<repository>.git, its refs under
+# refs/seed/. A warm cache fetches only what is new (the snapshot's commit).
+seed_action_cache() {
+  local repositories="$1" dir="$2" list repository bare
+  list="$(cd "$repositories" && find . -mindepth 2 -maxdepth 2 -name '*.git' -type d)" ||
+    setup_error "could not list the repositories in $repositories"
+  for repository in $list; do
+    repository="${repository#./}"
+    bare="$dir/${repository//\//-}"
+    [ -d "$bare" ] || git init -q --bare "$bare" || setup_error "could not make the action cache $bare"
+    git -C "$bare" fetch -q --no-tags "$repositories/$repository" '+refs/*:refs/seed/*' ||
+      setup_error "could not seed the action cache $bare from $repositories/$repository"
+  done
+}
+
 # run_cell INDEX SCENARIO - SCENARIO on a network of its own with fakes of its
 # own: act's output in its act.jsonl, the fakes' lines in its requests.jsonl,
 # the fake GitHub's state in its github-state.json, and assert-run.mjs's
@@ -916,6 +940,7 @@ run_cell() {
     cell_consumer="$(overlay_consumer_files "$scenario" "$dir/consumer-files" "$out/repos" "$out/consumer")" || exit 2
     log "integration: $scenario's consumer is $cell_consumer, $consumer_commit with its consumer-files"
   fi
+  seed_action_cache "$out/repos" "$actcache/$scenario/actions"
   docker network create --internal "$network" > /dev/null || setup_error "could not create the network $network"
   [ ! -f "$dir/github.json" ] || seed="$dir/github.json"
   start_fakes "$out/repos" "$seed"
@@ -948,6 +973,7 @@ run_cell() {
     --artifact-server-port 34567 \
     --cache-server-port 34568 \
     --cache-server-path /integration/actcache \
+    --action-cache-path /integration/actcache/actions \
     -s GITHUB_TOKEN=integration-fake-token \
     --env GH_TELEMETRY=false --env DO_NOT_TRACK=1 \
     ${files[@]+"${files[@]}"} \

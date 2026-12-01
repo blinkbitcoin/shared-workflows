@@ -517,6 +517,42 @@ BODY
   done
 }
 
+@test "each scenario's act gets its own action cache, under its act cache, seeded with every repository the cell's fake GitHub serves" {
+  scenario other
+  run bash "$SCRIPT" hello other
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local name act repos repository bare commit
+  for name in hello other; do
+    act="$(docker_calls "run --rm --name $(cell_network "$name")-act")"
+    contains "$act" "--action-cache-path /integration/actcache/actions " || fail "$name's act is not given its action cache: $act"
+    repos="$(the_run)/$name/repos"
+    [ -n "$(find "$repos" -mindepth 2 -maxdepth 2 -name '*.git')" ] || fail "no repositories in $repos"
+    for repository in "$repos"/*/*.git; do
+      bare="$XDG_CACHE_HOME/shared-workflows-integration/actcache/$name/actions/$(basename "$(dirname "$repository")")-$(basename "$repository")"
+      [ -d "$bare" ] || fail "$name's action cache has no $bare: $(ls "${bare%/*}")"
+      for commit in $(git -C "$repository" for-each-ref --format='%(objectname)'); do
+        git -C "$bare" cat-file -e "$commit" || fail "$bare does not hold $commit of $repository"
+      done
+    done
+  done
+}
+
+@test "an action cache that cannot be made or seeded is a setup error naming it" {
+  local actions="$XDG_CACHE_HOME/shared-workflows-integration/actcache/hello/actions"
+  mkdir -p "$actions"
+  printf 'not a directory\n' > "$actions/blinkbitcoin-shared-workflows.git"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "could not make the action cache $actions/blinkbitcoin-shared-workflows.git" || fail "the cache is not named: $output"
+  rm "$actions/blinkbitcoin-shared-workflows.git"
+  git init -q --bare "$actions/blinkbitcoin-shared-workflows.git"
+  chmod 0500 "$actions/blinkbitcoin-shared-workflows.git/objects"
+  run bash "$SCRIPT" hello
+  chmod 0700 "$actions/blinkbitcoin-shared-workflows.git/objects"
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "could not seed the action cache $actions/blinkbitcoin-shared-workflows.git from " || fail "the cache is not named: $output"
+}
+
 @test "the act caches outlive the run, and --refresh-cache empties only the scenarios it runs" {
   scenario other
   run bash "$SCRIPT" hello other
