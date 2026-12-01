@@ -93,7 +93,7 @@ const MISS = (method, where) => `not recorded: ${method} ${where} - run make tes
 const caDir = path.join(scratch, 'ca');
 let tlsFiles;
 before(() => {
-  execFileSync('bash', [TEST_CA, caDir, 'registry.npmjs.org', 'nodejs.org'], { stdio: 'pipe' });
+  execFileSync('bash', [TEST_CA, caDir, 'registry.npmjs.org', 'nodejs.org', 'api.osv.dev'], { stdio: 'pipe' });
   tlsFiles = {
     ca: readFileSync(path.join(caDir, 'ca.pem')),
     cert: readFileSync(path.join(caDir, 'server.pem')),
@@ -153,9 +153,9 @@ function upstream(routes = {}) {
  * logged it, so `close` first waits until every request it took is logged
  * (`settle: false` for a request that is never logged).
  */
-async function proxy(mode, { dir = cacheDir(), fetchImpl = upstream().fetchImpl, allow = ALLOW, retryDelays = [] } = {}) {
+async function proxy(mode, { dir = cacheDir(), fetchImpl = upstream().fetchImpl, allow = ALLOW, retryDelays = [], missedDir, snapshotCommit } = {}) {
   const entries = [];
-  const handler = createPackageProxy({ allow, mode, cacheDir: dir, log: (entry) => entries.push(entry), fetchImpl, retryDelays });
+  const handler = createPackageProxy({ allow, mode, cacheDir: dir, log: (entry) => entries.push(entry), fetchImpl, retryDelays, missedDir, snapshotCommit });
   let taken = 0;
   const server = http.createServer((req, res) => {
     taken += 1;
@@ -330,31 +330,29 @@ test('canonicalBody sorts osv querybatch\'s queries for the key and upstream, an
   }
 });
 
-// The version osv-scanner reads for @blinkbitcoin/app-tooling from a pinned
-// pnpm lockfile: the tarball of the harness's snapshot commit.
+// osv-scanner asks about the @blinkbitcoin/app-tooling the consumer's lockfile
+// pins to the harness's snapshot commit by that commit alone, as it did in the
+// recorded check-security run: `{"commit":"<sha>"}` among ~1,000 package queries.
 const SNAPSHOT_A = 'a'.repeat(40);
 const SNAPSHOT_B = '0123456789abcdef0123456789abcdef01234567';
-const tooling = (sha, name = '@blinkbitcoin/app-tooling') => ({
-  package: { name, ecosystem: 'npm' },
-  version: `https://codeload.github.com/blinkbitcoin/shared-workflows/tar.gz/${sha}#path:/packages/app-tooling`,
-});
+const tooling = (sha) => ({ commit: sha });
 
-test('canonicalBody keys osv querybatch\'s @blinkbitcoin/app-tooling query without its snapshot commit, and sends that commit upstream', () => {
+test('canonicalBody keys osv querybatch\'s query about the snapshot commit without it, and sends that commit upstream', () => {
   const plain = (name, version = '1.0.0') => ({ package: { name, ecosystem: 'npm' }, version });
   const batch = (...queries) => Buffer.from(JSON.stringify({ queries }));
-  const one = canonicalBody('api.osv.dev', '/v1/querybatch', batch(plain('z'), tooling(SNAPSHOT_A), plain('a')));
-  const two = canonicalBody('api.osv.dev', '/v1/querybatch', batch(plain('z'), tooling(SNAPSHOT_B), plain('a')));
+  const one = canonicalBody('api.osv.dev', '/v1/querybatch', batch(tooling(SNAPSHOT_A), plain('z'), plain('a')), '', SNAPSHOT_A);
+  const two = canonicalBody('api.osv.dev', '/v1/querybatch', batch(tooling(SNAPSHOT_B), plain('z'), plain('a')), '', SNAPSHOT_B);
   assert.deepEqual(two.key, one.key, 'two snapshots of this repository are one key');
   assert.deepEqual(two.order, one.order, 'and sort the same, so a recorded answer maps back');
   assert.equal(one.key.includes(SNAPSHOT_A), false, 'the key holds no snapshot commit');
-  assert.equal(JSON.parse(one.upstream).queries[one.order.indexOf(1)].version, tooling(SNAPSHOT_A).version, 'upstream asks about the real commit');
-  assert.equal(JSON.parse(two.upstream).queries[two.order.indexOf(1)].version, tooling(SNAPSHOT_B).version);
-  const keyOf = (...queries) => canonicalBody('api.osv.dev', '/v1/querybatch', batch(...queries)).key;
-  assert.notDeepEqual(keyOf(plain('z'), tooling(SNAPSHOT_A, '@blinkbitcoin/other'), plain('a')), keyOf(plain('z'), tooling(SNAPSHOT_B, '@blinkbitcoin/other'), plain('a')), 'another package keeps its commit in the key');
-  assert.notDeepEqual(keyOf(plain('z'), plain('@blinkbitcoin/app-tooling', '0.12.0')), keyOf(plain('z'), plain('@blinkbitcoin/app-tooling', '0.13.0')), 'another version of the package is another key');
-  assert.notDeepEqual(keyOf(plain('z'), tooling(SNAPSHOT_A)), keyOf(plain('y'), tooling(SNAPSHOT_A)), 'another package beside it is another key');
-  const unversioned = { package: { name: '@blinkbitcoin/app-tooling', ecosystem: 'npm' } };
-  assert.deepEqual(JSON.parse(keyOf(unversioned, { commit: SNAPSHOT_A })).queries, [{ commit: SNAPSHOT_A }, unversioned], 'a query without a version, or by commit alone, is keyed as it came');
+  assert.deepEqual(JSON.parse(one.key).queries.find((query) => 'commit' in query), { commit: 'snapshot' });
+  assert.deepEqual(JSON.parse(one.upstream).queries[one.order.indexOf(0)], tooling(SNAPSHOT_A), 'upstream asks about the real commit');
+  assert.deepEqual(JSON.parse(two.upstream).queries[two.order.indexOf(0)], tooling(SNAPSHOT_B));
+  const keyOf = (snapshot, ...queries) => canonicalBody('api.osv.dev', '/v1/querybatch', batch(...queries), '', snapshot).key;
+  assert.notDeepEqual(keyOf(SNAPSHOT_A, tooling(SNAPSHOT_B), plain('a')), keyOf(SNAPSHOT_A, tooling('c'.repeat(40)), plain('a')), 'a commit other than the snapshot\'s keeps its commit');
+  assert.notDeepEqual(keyOf('', tooling(SNAPSHOT_A), plain('a')), keyOf('', tooling(SNAPSHOT_B), plain('a')), 'with no snapshot named, every commit is keyed as it came');
+  assert.notDeepEqual(keyOf(SNAPSHOT_A, tooling(SNAPSHOT_A), plain('z')), keyOf(SNAPSHOT_A, tooling(SNAPSHOT_A), plain('y')), 'another package beside it is another key');
+  assert.deepEqual(JSON.parse(keyOf(SNAPSHOT_A, plain('a'), null)).queries, [null, plain('a')], 'a query that is no object is keyed as it came');
 });
 
 test('inLiveOrder puts the results back where each query stood, and passes on an answer it cannot', () => {
@@ -439,23 +437,64 @@ test('an osv querybatch goes up sorted and plain, is stored in that order, and i
 test('an osv querybatch recorded at one snapshot of this repository replays at another, its results in the order the client asked', async () => {
   const dir = cacheDir();
   const q = (name) => ({ package: { name, ecosystem: 'npm' }, version: '1.0.0' });
-  const about = (query) => (query.version.includes(SNAPSHOT_A) ? 'tooling' : query.package.name);
+  const about = (query) => (query.commit === SNAPSHOT_A ? 'tooling' : query.package.name);
   const remote = upstream({
     'POST https://api.osv.dev/v1/querybatch': (request) => ({
       body: JSON.stringify({ results: JSON.parse(request.body).queries.map((query) => ({ about: about(query) })) }),
     }),
   });
   const names = (answer) => JSON.parse(answer.body).results.map((result) => result.about);
-  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl, allow: OSV });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl, allow: OSV, snapshotCommit: SNAPSHOT_A });
   await send(recording.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body: JSON.stringify({ queries: [q('c'), tooling(SNAPSHOT_A), q('a')] }) });
   await recording.close();
-  assert.equal(JSON.parse(remote.calls[0].body).queries.filter((query) => query.version.includes(SNAPSHOT_A)).length, 1, 'upstream got the snapshot commit');
-  const replaying = await proxy('replay', { dir, allow: OSV });
+  assert.equal(JSON.parse(remote.calls[0].body).queries.filter((query) => query.commit === SNAPSHOT_A).length, 1, 'upstream got the snapshot commit');
+  const replaying = await proxy('replay', { dir, allow: OSV, snapshotCommit: SNAPSHOT_B });
   const replayed = await send(replaying.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body: JSON.stringify({ queries: [q('a'), q('c'), tooling(SNAPSHOT_B)] }) });
   await replaying.close();
   assert.equal(replayed.status, 200);
   assert.deepEqual(names(replayed), ['a', 'c', 'tooling']);
   assert.deepEqual(replaying.entries.map((entry) => entry.outcome), ['replayed']);
+});
+
+test('a replay keeps a missed body in its canonical form and names it in the log line; a miss with no body keeps nothing', async () => {
+  const run = mkdtempSync(path.join(scratch, 'missed-run-'));
+  const missedDir = path.join(run, 'missed-bodies');
+  const replaying = await proxy('replay', { allow: [...ALLOW, ...OSV], missedDir });
+  const query = (name) => ({ version: '1.0.0', package: { name, ecosystem: 'npm' } });
+  const sent = JSON.stringify({ queries: [query('b'), query('a')] });
+  const json = await send(replaying.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', headers: { 'content-encoding': 'gzip' }, body: gzipSync(sent) });
+  const binary = await send(replaying.port, 'registry.npmjs.org', '/p', { method: 'POST', body: BINARY });
+  const get = await send(replaying.port, 'registry.npmjs.org', '/g');
+  await replaying.close();
+  assert.deepEqual([json.status, binary.status, get.status], [599, 599, 599]);
+  const key = canonicalBody('api.osv.dev', '/v1/querybatch', Buffer.from(sent)).key;
+  const [osv, bin, plain] = replaying.entries;
+  assert.equal(osv.missedBody, `missed-bodies/${sha(key)}.json`, 'named by the hash the log calls canonical');
+  assert.equal(osv.canonical, sha(key));
+  assert.deepEqual(readFileSync(path.join(run, osv.missedBody)), key, 'the body its key was made from, sorted and plain');
+  assert.equal(bin.missedBody, `missed-bodies/${sha(BINARY)}.bin`, 'a body that is not JSON is kept as it came');
+  assert.deepEqual(readFileSync(path.join(run, bin.missedBody)), BINARY);
+  assert.equal('missedBody' in plain, false, 'a GET has no body to keep');
+  assert.deepEqual(readdirSync(missedDir).sort(), [`${sha(BINARY)}.bin`, `${sha(key)}.json`].sort());
+});
+
+test('a missed body that cannot be written is named in missedBodyError, and the miss is still answered', async () => {
+  const blocker = path.join(mkdtempSync(path.join(scratch, 'missed-blocked-')), 'file');
+  writeFileSync(blocker, 'not a directory');
+  const replaying = await proxy('replay', { allow: OSV, missedDir: path.join(blocker, 'missed-bodies') });
+  const missed = await send(replaying.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body: '{"queries":[]}' });
+  await replaying.close();
+  assert.equal(missed.status, 599);
+  assert.match(replaying.entries[0].missedBodyError, /missed-bodies\/[0-9a-f]{64}\.json: /);
+  assert.equal('missedBody' in replaying.entries[0], false);
+});
+
+test('a replay without a directory for missed bodies keeps none', async () => {
+  const replaying = await proxy('replay', { allow: OSV });
+  await send(replaying.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body: '{"queries":[]}' });
+  await replaying.close();
+  assert.equal('missedBody' in replaying.entries[0], false);
+  assert.equal('missedBodyError' in replaying.entries[0], false);
 });
 
 test('an osv querybatch answer cut short breaks the client connection and is not stored, and a 5xx is passed through', async () => {
@@ -938,6 +977,8 @@ test('a proxy reading an entry another proxy is still writing sees no entry unti
   const during = await send(reader.port, 'registry.npmjs.org', '/writing');
   finish();
   assert.equal((await writing.done).body.toString(), 'first-last');
+  // The client has the whole answer before the entry is renamed into place.
+  await until(() => !readdirSync(dir).some((name) => name.endsWith('.tmp')), 'the writer to finish its entry');
   const afterwards = await send(reader.port, 'registry.npmjs.org', '/writing');
   await reader.close();
   assert.equal(during.status, 599, 'no half-written entry is ever answered');
@@ -1702,6 +1743,18 @@ test('main replays from its cache directory, creating it when it is missing', as
   assert.equal(answer.status, 599);
   assert.equal(answer.body.toString(), MISS('GET', 'nodejs.org/dist/index.json'));
   assert.deepEqual(readdirSync(path.join(scratch, 'main-cache-replay')), []);
+});
+
+test('main keeps a missed body under --missed-bodies, keyed without the --snapshot-commit', async () => {
+  const run = mkdtempSync(path.join(scratch, 'main-missed-'));
+  const argv = [...flags('replay'), '--allow', 'api.osv.dev', '--port', '0', '--missed-bodies', path.join(run, 'missed-bodies'), '--snapshot-commit', SNAPSHOT_A];
+  const running = await started(argv);
+  const answer = await send(running.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body: JSON.stringify({ queries: [tooling(SNAPSHOT_A)] }), secure: true });
+  running.stop();
+  assert.equal(await running.done, 0);
+  assert.equal(answer.status, 599);
+  const kept = '{"queries":[{"commit":"snapshot"}]}';
+  assert.deepEqual(readdirSync(path.join(run, 'missed-bodies')), [`${sha(kept)}.json`], 'kept as keyed, without the snapshot commit');
 });
 
 test('run as a program, it says ready, answers a miss, and exits 0 on SIGTERM', async () => {

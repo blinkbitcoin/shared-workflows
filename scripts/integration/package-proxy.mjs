@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
 import { appendFileSync, createReadStream, createWriteStream, mkdirSync, readFileSync } from 'node:fs';
-import { open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import https from 'node:https';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
@@ -13,7 +13,7 @@ import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 
 export const USAGE =
-  'usage: package-proxy.mjs --mode record|replay --cache DIR --log FILE --cert FILE --key FILE [--allow HOST]... [--port N] [--upstream-dns ADDRESS]...\n' +
+  'usage: package-proxy.mjs --mode record|replay --cache DIR --log FILE --cert FILE --key FILE [--allow HOST]... [--port N] [--upstream-dns ADDRESS]... [--missed-bodies DIR] [--snapshot-commit SHA]\n' +
   '       package-proxy.mjs --mode tuf-expiry --cache DIR';
 
 /** How many redirects one request may follow before it is an upstream error. */
@@ -165,8 +165,8 @@ const byCodeUnit = (a, b) => (a > b) - (a < b);
  *   POST /v1/querybatch), so the queries are sorted for the key and for the
  *   request upstream, and the stored answer, in that sorted order, is put
  *   back in the order the client asked in (`inLiveOrder`). osv-scanner builds
- *   the queries from Go maps, whose order changes from run to run. A query
- *   about SNAPSHOT_PACKAGE is keyed and sorted without its commit
+ *   the queries from Go maps, whose order changes from run to run. The query
+ *   about the snapshot's commit is keyed and sorted without it
  *   (`keyedQuery`); upstream still gets the query as it came.
  */
 const BODY_SHAPES = new Map([
@@ -175,24 +175,18 @@ const BODY_SHAPES = new Map([
 ]);
 
 /**
- * The package the harness installs from a snapshot of this repository: the
- * consumer's lockfile pins it to the snapshot commit's tarball
- * (`https://codeload.github.com/.../tar.gz/<commit>#path:...`), and
- * osv-scanner asks osv.dev about it by that version. The snapshot moves with
- * every edit to the working tree, so a key holding its commit would miss on
- * the next snapshot.
+ * QUERY, one query of osv.dev's batch, as its key holds it. The harness
+ * installs @blinkbitcoin/app-tooling from a snapshot of this repository, the
+ * consumer's lockfile pinning it to the snapshot commit's tarball, and
+ * osv-scanner asks about that dependency by its commit alone:
+ * `{"commit":"<SNAPSHOT>"}`, no package and no version. The snapshot moves
+ * with every edit to the working tree, so that query is keyed as
+ * `{"commit":"snapshot"}`; any other query, a commit other than SNAPSHOT's
+ * included, is keyed as it came.
  */
-const SNAPSHOT_PACKAGE = '@blinkbitcoin/app-tooling';
-const COMMIT = /\b[0-9a-f]{40}\b/g;
-
-/**
- * QUERY, one query of osv.dev's batch, as its key holds it: a query about
- * SNAPSHOT_PACKAGE with every commit in its version replaced by `snapshot`,
- * any other query as it came.
- */
-function keyedQuery(query) {
-  if (query?.package?.name !== SNAPSHOT_PACKAGE || typeof query.version !== 'string') return query;
-  return { ...query, version: query.version.replace(COMMIT, 'snapshot') };
+function keyedQuery(query, snapshot) {
+  if (!snapshot || query?.commit !== snapshot) return query;
+  return { ...query, commit: 'snapshot' };
 }
 
 /**
@@ -205,11 +199,11 @@ function keyedQuery(query) {
  *   path of TARGET. Upstream gets BODY as it came, except for a `positional`
  *   endpoint, which gets its queries in the key's order and answers in it;
  *   ORDER then lists, for each query in sorted order, its index in BODY. The
- *   key and the sort see each query as `keyedQuery` keys it, upstream sees
- *   it as it came.
+ *   key and the sort see each query as `keyedQuery` keys it against SNAPSHOT,
+ *   the commit of the snapshot the run installs; upstream sees it as it came.
  * - Any other body (empty, not JSON, another encoding) is keyed on as it came.
  */
-export function canonicalBody(host, target, body, encoding = '') {
+export function canonicalBody(host, target, body, encoding = '', snapshot = '') {
   const raw = { key: body, upstream: body, order: null };
   const coding = encoding.toLowerCase();
   if (body.length === 0 || !['', 'identity', 'gzip'].includes(coding)) return raw;
@@ -221,7 +215,7 @@ export function canonicalBody(host, target, body, encoding = '') {
   }
   const shape = BODY_SHAPES.get(`${host} ${target.split('?', 1)[0]}`);
   if (shape === 'positional' && Array.isArray(json?.queries)) {
-    const keyed = json.queries.map(keyedQuery);
+    const keyed = json.queries.map((query) => keyedQuery(query, snapshot));
     const texts = keyed.map(canonicalJson);
     const order = texts.map((_, index) => index).sort((a, b) => byCodeUnit(texts[a], texts[b]));
     const key = Buffer.from(canonicalJson({ ...json, queries: order.map((index) => keyed[index]) }));
@@ -350,10 +344,16 @@ export async function recordedTufExpiry(cacheDir) {
  *   carries a dot segment: what is checked is always what is fetched.
  * - Each answer is kept under `cacheKey`: the method, the host, the path with
  *   its query string, the request's Accept (`normalAccept`) and, for a method
- *   with a body, the body in its canonical form (`canonicalBody`), which is
+ *   with a body, the body in its canonical form (`canonicalBody`, with
+ *   SNAPSHOTCOMMIT the snapshot whose osv.dev query is keyed without it), which is
  *   read whole before the key is made.
  * - MODE `replay`: answers from CACHEDIR only, the status, headers and body as
- *   recorded; a request never recorded gets 599, logged `missed`.
+ *   recorded; a request never recorded gets 599, logged `missed`. With
+ *   MISSEDDIR, a missed request with a body leaves that body in its canonical
+ *   form, the one its key was made from, in MISSEDDIR/<sha256 of it>.json
+ *   (.bin when it is not JSON), and its log line names the file as
+ *   `missedBody`, relative to MISSEDDIR's parent (`missedBodyError` when it
+ *   could not be written): what a key that no longer matches is diagnosed from.
  * - MODE `record`: asks upstream through FETCHIMPL once per entry and proxy:
  *   a request for an entry being recorded waits for that recording and is
  *   then answered from it, as is one for an entry this proxy has recorded,
@@ -379,7 +379,7 @@ export async function recordedTufExpiry(cacheDir) {
  *   bytes as they came over the wire coming back; it follows no redirect.
  *   `upstreamFetch` is the real one.
  */
-export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl, retryDelays = RETRY_DELAYS_MS }) {
+export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl, retryDelays = RETRY_DELAYS_MS, missedDir = null, snapshotCommit = '' }) {
   const allowed = new Set(allow.map((host) => host.toLowerCase()));
   const answered = [...allowed].map((host) => (ALLOWED_PATHS.has(host) ? `${host} (${ALLOWED_PATHS.get(host).what} alone)` : host)).join(', ');
   // Record mode's own memory: the entries this proxy has stored, and those it
@@ -402,7 +402,7 @@ export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl, retr
       note(403, 'denied');
       return;
     }
-    answer(req, res, { host, note, mode, cacheDir, allowed, fetchImpl, retryDelays, session });
+    answer(req, res, { host, note, mode, cacheDir, allowed, fetchImpl, retryDelays, session, missedDir, snapshotCommit });
   };
   handler.inFlight = session.inFlight;
   return handler;
@@ -413,7 +413,7 @@ export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl, retr
  * MODE `replay` or from upstream in MODE `record`. A request whose body breaks
  * off before its end gets no answer: its client is gone.
  */
-async function answer(req, res, { host, note: noteRequest, mode, cacheDir, allowed, fetchImpl, retryDelays, session }) {
+async function answer(req, res, { host, note: noteRequest, mode, cacheDir, allowed, fetchImpl, retryDelays, session, missedDir, snapshotCommit }) {
   let body;
   try {
     body = await buffer(req);
@@ -423,13 +423,14 @@ async function answer(req, res, { host, note: noteRequest, mode, cacheDir, allow
   let shaped = { key: body, upstream: body, order: null };
   let hashes = {};
   if (!BODILESS.has(req.method)) {
-    shaped = canonicalBody(host, req.url, body, req.headers['content-encoding']);
+    shaped = canonicalBody(host, req.url, body, req.headers['content-encoding'], snapshotCommit);
     hashes = { body: sha256(body), ...(shaped.key.equals(body) ? {} : { canonical: sha256(shaped.key) }) };
   }
   const note = (status, outcome, where, extra = {}) => noteRequest(status, outcome, where, { ...hashes, ...extra });
   const file = path.join(cacheDir, cacheKey(req.method, host, req.url, normalAccept(req.headers.accept), shaped.key));
   if (mode === 'replay') {
-    await replay(req, res, { host, file, note, order: shaped.order });
+    const keep = missedDir && body.length > 0 ? () => keepMissedBody(missedDir, shaped.key) : null;
+    await replay(req, res, { host, file, note, order: shaped.order, keep });
     return;
   }
   // One upstream fetch per entry and recording: a request this proxy is
@@ -494,14 +495,38 @@ function failAgain(res, note, { status, outcome, message, where, extra, cut }) {
 }
 
 /**
+ * Write KEY, a missed request's body as its cache key was made from it, to
+ * DIR/<sha256 of KEY>.json (.bin when KEY is not JSON); resolves to the log
+ * fields that name it, `missedBody` relative to DIR's parent, or to
+ * `missedBodyError` when it could not be written. A miss is answered either way.
+ */
+async function keepMissedBody(dir, key) {
+  let json = true;
+  try {
+    JSON.parse(key.toString('utf8'));
+  } catch {
+    json = false;
+  }
+  const name = `${sha256(key)}.${json ? 'json' : 'bin'}`;
+  try {
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, name), key);
+  } catch (error) {
+    return { missedBodyError: `${path.join(dir, name)}: ${error.message}` };
+  }
+  return { missedBody: path.join(path.basename(dir), name) };
+}
+
+/**
  * Answer REQ from the entry in FILE, or with 599 when there is none. A HEAD
  * with no entry of its own is answered from the GET of the same URL and
  * Accept, headers only: a client whose cache was cold when it was recorded
  * GETs what it later, warm, only HEADs (pnpm with a restored store). Resolves
  * to whether there was an entry; with ANSWERMISS false, a miss is left
- * unanswered and unlogged, for the caller to ask upstream.
+ * unanswered and unlogged, for the caller to ask upstream. KEEP, when given,
+ * keeps a missed body and resolves to the log fields naming it.
  */
-async function replay(req, res, { host, file, note, order, answerMiss = true }) {
+async function replay(req, res, { host, file, note, order, answerMiss = true, keep = null }) {
   let entry = await readEntry(file);
   let fromGet = false;
   if (!entry && req.method === 'HEAD') {
@@ -510,8 +535,9 @@ async function replay(req, res, { host, file, note, order, answerMiss = true }) 
   }
   if (!entry) {
     if (!answerMiss) return false;
+    const kept = keep ? await keep() : {};
     reply(res, 599, `not recorded: ${req.method} ${host}${req.url} - run make test-integration ARGS=--record`);
-    note(599, 'missed');
+    note(599, 'missed', undefined, kept);
     return false;
   }
   const headers = { ...entry.meta.headers };
@@ -764,6 +790,8 @@ export async function main(
         key: { type: 'string' },
         port: { type: 'string', default: '443' },
         'upstream-dns': { type: 'string', multiple: true, default: ['1.1.1.1', '8.8.8.8'] },
+        'missed-bodies': { type: 'string' },
+        'snapshot-commit': { type: 'string', default: '' },
       },
     }));
   } catch (error) {
@@ -797,6 +825,8 @@ export async function main(
       cacheDir: values.cache,
       log: (entry) => append(file, `${JSON.stringify(entry)}\n`),
       fetchImpl: fetchImpl ?? upstreamFetch({ lookup: resolverLookup(resolver) }),
+      missedDir: values['missed-bodies'] ?? null,
+      snapshotCommit: values['snapshot-commit'],
     });
     server = https.createServer({ cert: readFileSync(values.cert), key: readFileSync(values.key) }, handler);
   } catch (error) {

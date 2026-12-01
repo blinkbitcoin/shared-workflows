@@ -1062,6 +1062,31 @@ proxy_lines() {
   printf '%s\n' "$file"
 }
 
+@test "the package proxy keeps the bodies it missed in missed-bodies of each cell's run directory, and of the run's for the setup cell, and is told the snapshot's commit" {
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local run_dir cell setup
+  run_dir="$(the_run)"
+  cell="$(docker_calls "run -d --name $(cell_network hello)-proxy")"
+  setup="$(docker_calls "run -d --name $(the_network)-proxy")"
+  contains "$cell" "-v $run_dir/hello/missed-bodies:/integration/missed-bodies " || fail "the cell's missed bodies: $cell"
+  contains "$setup" "-v $run_dir/missed-bodies:/integration/missed-bodies " || fail "the setup cell's missed bodies: $setup"
+  for proxy in "$cell" "$setup"; do
+    contains "$proxy" "--missed-bodies /integration/missed-bodies " || fail "the proxy is not told where: $proxy"
+    contains "$proxy" "--snapshot-commit $(git -C "$run_dir/repos/blinkbitcoin/shared-workflows.git" rev-parse HEAD) " ||
+      fail "the proxy is not told the snapshot's commit: $proxy"
+  done
+  [ -d "$run_dir/hello/missed-bodies" ] || fail "the cell's directory was not made"
+  [ -d "$run_dir/missed-bodies" ] || fail "the setup cell's directory was not made"
+}
+
+@test "a directory for missed bodies that cannot be made is a setup error naming it" {
+  stub_cmd mkdir 'case "$*" in *missed-bodies) exit 1 ;; esac; exec /bin/mkdir "$@"'
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "missed-bodies, where the package proxy keeps the bodies it missed" || fail "the directory is not named: $output"
+}
+
 @test "the package proxy answers under exactly the package hosts' names, replaying from the cache, with no route out" {
   run bash "$SCRIPT" hello
   [ "$status" -eq 0 ] || fail "status $status: $output"

@@ -53,8 +53,11 @@
 #
 # Each run writes .integration/<UTC run id>/ (gitignored): fakes/<name>.jsonl,
 # one JSON line per request each fake saw, and per scenario <scenario>/ with
-# act.jsonl (act --json), artifacts/ (act's artifact server) and
-# requests.jsonl (the fakes' lines from that scenario's run). Until the
+# act.jsonl (act --json), artifacts/ (act's artifact server),
+# requests.jsonl (the fakes' lines from that scenario's run) and
+# missed-bodies/, each body the package proxy missed in a replay, in the
+# canonical form its key was made from, named by the proxy's line for it
+# (`missedBody`). Until the
 # expectations are checked (assert-run), a scenario passes when act exits 0,
 # no line in its requests.jsonl is the resolver sink's for a host its
 # sink-allowed does not list, the package proxy missed and refused nothing,
@@ -640,10 +643,18 @@ start_fakes() {
   fake_address sink
   sink_address="$address"
 
+  # A replay keeps each body it missed beside the fakes' logs, in
+  # missed-bodies/ of the cell's run directory (the setup cell's, the run's),
+  # each named in its log line, for a key that no longer matches to be read.
+  # osv-scanner asks osv.dev about the snapshot by its commit, which the proxy
+  # keys without (--snapshot-commit), so a new snapshot replays the recording.
+  local missed="${fakes_dir%/*}/missed-bodies"
+  mkdir -p "$missed" || setup_error "could not make $missed, where the package proxy keeps the bodies it missed"
   start_fake proxy "$runner_image" --volume "$proxy_cache:/integration/cache" "${tls_volumes[@]}" \
-    "${package_hosts[@]}" -- \
+    --volume "$missed:/integration/missed-bodies" "${package_hosts[@]}" -- \
     node /integration/scripts/package-proxy.mjs --mode "$downloads" --cache /integration/cache \
-    --log /integration/log/proxy.jsonl "${tls_flags[@]}" "${allow[@]}"
+    --log /integration/log/proxy.jsonl --missed-bodies /integration/missed-bodies \
+    --snapshot-commit "$snapshot" "${tls_flags[@]}" "${allow[@]}"
   if [ -n "$egress" ]; then
     docker network connect "$egress" "$network-proxy" > /dev/null ||
       setup_error "could not connect the package proxy to $egress, the network it records through"
