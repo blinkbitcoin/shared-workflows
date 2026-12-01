@@ -679,9 +679,16 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
   };
 }
 
-/** The operation a GraphQL REQUEST names: its operationName, else the name in its query text. */
+/**
+ * The operation a GraphQL REQUEST names: its operationName, else the name in
+ * its query text. gh sends no operationName, and its query text may open with
+ * the fragments the operation spreads: `gh pr list --label` sends
+ * `fragment pr on PullRequest{...} query PullRequestSearch(...)`
+ * (cli/cli v2.105.0, pkg/cmd/pr/list/http.go:53, searchPullRequests). So the
+ * operation is found at the start or after a fragment's closing brace.
+ */
 export function operationName(request) {
-  return request.operationName ?? /^\s*(?:query|mutation)\s+(\w+)/.exec(request.query ?? '')?.[1];
+  return request.operationName ?? /(?:^|\})\s*(?:query|mutation)\s+(\w+)/.exec(request.query ?? '')?.[1];
 }
 
 /**

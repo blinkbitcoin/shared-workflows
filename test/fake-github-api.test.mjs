@@ -313,6 +313,13 @@ test('GraphQL: gh pr view, gh pr edit, gh pr list --label and gh release list, b
   assert.deepEqual(await search('repo:o/r is:pr label:other'), []);
   assert.deepEqual(await search('repo:o/r is:pr'), [4, 5, 6]);
   assert.deepEqual((await graphql({ operationName: 'PullRequestSearch' })).body.data.search.issueCount, 0);
+  // gh pr list --label as gh sends it (cli/cli v2.105.0, pkg/cmd/pr/list/http.go:53):
+  // no operationName, its fragment before the operation.
+  const fragmentFirst = await graphql({
+    query: 'fragment pr on PullRequest{number,title}\n\t\tquery PullRequestSearch($q: String!, $limit: Int!) { search(query: $q, type: ISSUE, first: $limit) { nodes { ...pr } } }',
+    variables: { q: 'repo:o/r is:pr state:open label:"autorelease: pending"', limit: 30 },
+  });
+  assert.deepEqual(fragmentFirst.body.data.search.nodes.map((node) => node.number), [4]);
 
   const releases = (await graphql({ operationName: 'RepositoryReleaseList', variables: { owner: 'o', name: 'r' } })).body.data.repository.releases.nodes;
   assert.deepEqual(releases.map((node) => [node.tagName, node.name, node.isDraft, node.isPrerelease]), [['v1.1.0', 'One one', true, true], ['v1.0.0', '', false, false]]);
@@ -327,6 +334,8 @@ test('operationName reads the field, else the name in the query text', () => {
   assert.equal(operationName({ operationName: 'A', query: 'query B { x }' }), 'A');
   assert.equal(operationName({ query: '  mutation PullRequestUpdate { x }' }), 'PullRequestUpdate');
   assert.equal(operationName({ query: '{ x }' }), undefined);
+  assert.equal(operationName({ query: 'fragment pr on PullRequest{number}\n\t\tquery PullRequestSearch($q: String!) { x }' }), 'PullRequestSearch');
+  assert.equal(operationName({ query: '{ search(query: $q) { x } }' }), undefined, 'a field argument named query is no operation');
   assert.equal(operationName({}), undefined);
 });
 
