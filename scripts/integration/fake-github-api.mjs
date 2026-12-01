@@ -791,7 +791,7 @@ async function graphql(state, request, answer, { repository, git, commitOf }) {
       const pull = state.pulls.find((item) => pullView(item).id === pullRequestId);
       if (!pull) return answer(200, { data: { updatePullRequest: null }, errors: [{ type: 'NOT_FOUND', message: `Could not resolve to a node with the global id of '${pullRequestId}'` }] });
       for (const key of ['title', 'body', 'baseRefName']) if (key in fields) pull[key] = fields[key];
-      return data({ updatePullRequest: { pullRequest: { id: pullRequestId } } });
+      return data({ updatePullRequest: { __typename: 'UpdatePullRequestPayload' } });
     }
     case 'PullRequestSearch': {
       const search = String(variables.q ?? '');

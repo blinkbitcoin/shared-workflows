@@ -359,7 +359,7 @@ test('GraphQL: gh pr view, gh pr edit, gh pr list --label and gh release list, b
   assert.deepEqual([missing.status, missing.body.errors[0].type], [200, 'NOT_FOUND']);
 
   const updated = await graphql({ query: 'mutation PullRequestUpdate($input: UpdatePullRequestInput!) { x }', variables: { input: { pullRequestId: 'PR_o/r#4', body: 'new', title: 'T' } } });
-  assert.deepEqual(updated.body.data, { updatePullRequest: { pullRequest: { id: 'PR_o/r#4' } } });
+  assert.deepEqual(updated.body.data, { updatePullRequest: { __typename: 'UpdatePullRequestPayload' } });
   assert.deepEqual([state.pulls[0].body, state.pulls[0].title, state.pulls[0].baseRefName], ['new', 'T', undefined]);
   assert.equal((await graphql({ operationName: 'PullRequestUpdate', variables: { input: { pullRequestId: 'PR_o/r#9' } } })).body.errors[0].type, 'NOT_FOUND');
   assert.equal((await graphql({ operationName: 'PullRequestUpdate' })).body.errors[0].type, 'NOT_FOUND');
