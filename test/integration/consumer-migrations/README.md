@@ -24,12 +24,14 @@ over its own Markdown and YAML, which `biome check` otherwise fails on.
 
 Delete a patch when the template's main carries its changes.
 
-`0003-fill-store-listing-copy.patch` replaces the template's "Replace this text"
-prose in `fastlane/metadata/ios/en-US/description.txt` and
-`fastlane/metadata/android/en-US/full_description.txt` with plain sample copy.
-It stands in for what a real app writes before its first production release:
-the lanes' placeholder gate (`assert_metadata_ready!`) stops on that text, as it
-should, so the production and store listing scenarios would never get past it.
+A patch here is for what the template must change to take this tooling, never
+for what the template keeps as a placeholder on purpose. Copy an app writes
+itself, such as the store listing prose the release lanes' placeholder gate
+(`assert_metadata_ready!`) stops on, comes from the scenario that needs it: the
+files under `test/integration/scenarios/<name>/consumer-files/` are committed
+over the consumer's main in that scenario's own cell (`run.sh`,
+`overlay_consumer_files`), and publish-store-listing and publish-production
+supply their `description.txt` and `full_description.txt` that way.
 
 `0004-skip-app-text-in-raw-text-rule.patch` adds `"skip": ["AppText"]` to
 `noReactNativeRawText` in the template's `biome.json`. Biome 2.6 made the rule

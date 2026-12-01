@@ -41,7 +41,11 @@
 # downloads to the proxy, which allows github.com for them); the fixture
 # consumer pinned to the snapshot after the fakes start, from the user's
 # cache, its commit handed to act, and a pin that fails being a setup error
-# naming the request the proxy missed; and a request the fake GitHub does not
+# naming the request the proxy missed; a scenario's consumer-files committed
+# over the consumer's main in its own cell only, with a fixed identity and
+# date, and that commit handed to act, while a scenario without them keeps the
+# pinned consumer, and files that change nothing are a setup error; and a
+# request the fake GitHub does not
 # declare failing the scenario, naming it, while served and forwarded ones do
 # not. git is real: the source is a small repository of the test's own
 # (WORKFLOWS_INTEGRATION_REPOSITORY), and so is the template the consumer is
@@ -1253,6 +1257,67 @@ upstream_action() {
   pinned="$(grep -n '^::group::Pin the fixture consumer$' <<< "$output" | cut -d: -f1)"
   [ -n "$fakes" ] && [ -n "$pinned" ] && [ "$pinned" -gt "$fakes" ] || fail "not pinned after the fakes started: $output"
   contains "$output" "integration: the fixture consumer is $consumer" || fail "the commit is not logged: $output"
+}
+
+# consumer_files SCENARIO - SCENARIO with store copy under its consumer-files/.
+consumer_files() {
+  scenario "$1"
+  local files="$WORKFLOWS_INTEGRATION_SCENARIOS/$1/consumer-files/fastlane/metadata/ios/en-US"
+  mkdir -p "$files"
+  printf 'Copy of %s.\n' "$1" > "$files/description.txt"
+}
+
+@test "a scenario's consumer-files are committed over the consumer's main in its own cell, with a fixed identity and date, and act is given that commit" {
+  consumer_files listing
+  run bash "$SCRIPT" listing
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local pinned cell overlay act
+  pinned="$(git -C "$(the_run)/repos/blinkbitcoin/react-native-mobile-template.git" rev-parse main)" || fail "no pinned consumer"
+  cell="$(the_run)/listing/repos/blinkbitcoin/react-native-mobile-template.git"
+  overlay="$(git -C "$cell" rev-parse main)" || fail "no consumer in the cell's repositories"
+  [ "$overlay" != "$pinned" ] || fail "the cell's main is still the pinned consumer"
+  [ "$(git -C "$cell" rev-parse main^)" = "$pinned" ] || fail "the files are not one commit over the pinned consumer: $(git -C "$cell" log --oneline main)"
+  [ "$(git -C "$cell" show main:fastlane/metadata/ios/en-US/description.txt)" = "Copy of listing." ] || fail "the file is not committed: $(git -C "$cell" show --stat main)"
+  contains "$(git -C "$cell" show main:.github/workflows/ci.yml)" "check.yml@" || fail "the consumer's own files are gone"
+  [ "$(git -C "$cell" log -1 --format='%an <%ae> %aI | %cn <%ce> %cI' main)" = \
+    "integration <integration@example.invalid> 2026-01-01T00:00:00Z | integration <integration@example.invalid> 2026-01-01T00:00:00Z" ] ||
+    fail "the commit is not reproducible: $(git -C "$cell" log -1 --format=fuller main)"
+  act="$(docker_calls "run --rm --name $(cell_network listing)-act")"
+  contains "$act" "--var INTEGRATION_CONSUMER_SHA=$overlay" || fail "act is not given the scenario's commit: $act"
+  not_contains "$act" "INTEGRATION_CONSUMER_SHA=$pinned" || fail "act is given the pinned consumer: $act"
+  contains "$(cat "$(the_run)/listing/cell.log")" "integration: listing's consumer is $overlay, $pinned with its consumer-files" ||
+    fail "the commit is not logged: $(cat "$(the_run)/listing/cell.log")"
+}
+
+@test "a scenario without consumer-files keeps the pinned consumer, and another cell's files do not reach it or the run's repositories" {
+  consumer_files listing
+  scenario plain
+  run bash "$SCRIPT" listing plain
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local pinned repository act
+  pinned="$(git -C "$(the_run)/repos/blinkbitcoin/react-native-mobile-template.git" rev-parse main)" || fail "no pinned consumer"
+  for repository in "$(the_run)/repos" "$(the_run)/plain/repos"; do
+    repository="$repository/blinkbitcoin/react-native-mobile-template.git"
+    [ "$(git -C "$repository" rev-parse main)" = "$pinned" ] || fail "$repository moved off the pinned consumer"
+    git -C "$repository" ls-tree -r --name-only main > "$BATS_TEST_TMPDIR/tree" || fail "could not list $repository"
+    not_contains "$(cat "$BATS_TEST_TMPDIR/tree")" "description.txt" || fail "listing's file reached $repository"
+  done
+  [ "$(git -C "$(the_run)/listing/repos/blinkbitcoin/react-native-mobile-template.git" rev-parse main)" != "$pinned" ] ||
+    fail "listing's cell did not get its files"
+  [ ! -e "$(the_run)/plain/consumer" ] || fail "plain's cell made a consumer clone"
+  act="$(docker_calls "run --rm --name $(cell_network plain)-act")"
+  contains "$act" "--var INTEGRATION_CONSUMER_SHA=$pinned" || fail "plain's act is not given the pinned consumer: $act"
+  not_contains "$(cat "$(the_run)/plain/cell.log")" "consumer-files" || fail "plain's cell logged an overlay: $(cat "$(the_run)/plain/cell.log")"
+}
+
+@test "consumer-files that change nothing in the consumer are a setup error naming the directory, and act does not run" {
+  scenario stale
+  mkdir -p "$WORKFLOWS_INTEGRATION_SCENARIOS/stale/consumer-files"
+  run bash "$SCRIPT" stale
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$(cat "$(the_run)/stale/cell.log")" "scenario stale: $WORKFLOWS_INTEGRATION_SCENARIOS/stale/consumer-files changes nothing in the consumer" ||
+    fail "the directory is not named: $(cat "$(the_run)/stale/cell.log")"
+  [ -z "$(docker_calls 'run --rm --name')" ] || fail "act ran"
 }
 
 @test "a fixture consumer that cannot be pinned is a setup error naming the request the proxy missed, and no scenario runs" {

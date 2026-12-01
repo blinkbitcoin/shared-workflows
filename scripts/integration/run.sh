@@ -44,7 +44,12 @@
 # with @blinkbitcoin/app-tooling pinned to the snapshot, into the same
 # repositories (the template kept in the user's cache,
 # ~/.cache/shared-workflows-integration/consumer); act gives the jobs its
-# commit as vars.INTEGRATION_CONSUMER_SHA.
+# commit as vars.INTEGRATION_CONSUMER_SHA. A scenario with a consumer-files/
+# directory gets those files committed over the consumer's main in its own
+# cell's copy of the repositories (overlay_consumer_files), and that commit as
+# vars.INTEGRATION_CONSUMER_SHA: copy the template keeps as a placeholder on
+# purpose, such as the store listing prose its release lanes stop on, is
+# supplied by the scenarios that reach those lanes, never by a migration.
 #
 # Each run writes .integration/<UTC run id>/ (gitignored): fakes/<name>.jsonl,
 # one JSON line per request each fake saw, and per scenario <scenario>/ with
@@ -811,6 +816,33 @@ copy_repositories() {
   done
 }
 
+# overlay_consumer_files SCENARIO FILES REPOSITORIES WORK - FILES (a
+# scenario's consumer-files/) copied over the main branch of the fixture
+# consumer in REPOSITORIES (a cell's own copy) through a clone at WORK, and
+# committed there as main; prints the commit. The identity, date and message
+# are fixed, so the same consumer and the same files make the same commit, run
+# after run. Files that change nothing are a setup error: the template carries
+# them now, and the directory is to be deleted.
+overlay_consumer_files() {
+  local scenario="$1" files="$2" bare="$3/$consumer_repository.git" work="$4"
+  rm -rf "$work"
+  git clone -q --branch main "$bare" "$work" >&2 ||
+    setup_error "scenario $scenario: could not clone the consumer's main from $bare into $work"
+  cp -R "$files/." "$work/" || setup_error "scenario $scenario: could not copy $files over the consumer in $work"
+  git -C "$work" add -A || setup_error "scenario $scenario: could not stage $files in $work"
+  if git -C "$work" diff --cached --quiet; then
+    setup_error "scenario $scenario: $files changes nothing in the consumer at $consumer_commit; the template carries it now, so delete the directory"
+  fi
+  env GIT_AUTHOR_NAME=integration GIT_AUTHOR_EMAIL=integration@example.invalid \
+    GIT_COMMITTER_NAME=integration GIT_COMMITTER_EMAIL=integration@example.invalid \
+    GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z \
+    git -C "$work" commit -q --no-verify --no-gpg-sign -m "test: the files the $scenario scenario supplies" >&2 ||
+    setup_error "scenario $scenario: could not commit $files in $work"
+  git -C "$work" push -q --no-verify origin HEAD:refs/heads/main >&2 ||
+    setup_error "scenario $scenario: could not push the consumer with its files into $bare"
+  git -C "$work" rev-parse HEAD || setup_error "scenario $scenario: could not read the commit in $work"
+}
+
 # run_cell INDEX SCENARIO - SCENARIO on a network of its own with fakes of its
 # own: act's output in its act.jsonl, the fakes' lines in its requests.jsonl,
 # the fake GitHub's state in its github-state.json, and assert-run.mjs's
@@ -820,7 +852,7 @@ copy_repositories() {
 run_cell() {
   local index="$1" scenario="$2" dir="$scenarios_dir/$2" out="$run_dir/$2"
   local started act_status=0 verdict=0 seconds limit seed="" event needs repository act_pid act_started timed_out=""
-  local files=() devices="" substitutions=() word words ceiling set_of cold=""
+  local files=() devices="" substitutions=() word words ceiling set_of cold="" cell_consumer="$consumer_commit"
   network="${cell_networks[$index]}"
   fakes_dir="$out/fakes"
   started="$(date +%s)"
@@ -850,6 +882,12 @@ run_cell() {
   [ ! -f "$dir/vars.env" ] || files+=(--var-file /integration/scenario/vars.env)
   mkdir -p "$out/artifacts" "$fakes_dir" "$out/repos" "$out/expected"
   copy_repositories "$out/repos"
+  # Before the fake GitHub starts: its seed's refs (HEAD, main) resolve in
+  # these copies, so they name the scenario's own consumer commit.
+  if [ -d "$dir/consumer-files" ]; then
+    cell_consumer="$(overlay_consumer_files "$scenario" "$dir/consumer-files" "$out/repos" "$out/consumer")" || exit 2
+    log "integration: $scenario's consumer is $cell_consumer, $consumer_commit with its consumer-files"
+  fi
   docker network create --internal "$network" > /dev/null || setup_error "could not create the network $network"
   [ ! -f "$dir/github.json" ] || seed="$dir/github.json"
   start_fakes "$out/repos" "$seed"
@@ -886,7 +924,7 @@ run_cell() {
     --env GH_TELEMETRY=false --env DO_NOT_TRACK=1 \
     ${files[@]+"${files[@]}"} \
     ${substitutions[@]+"${substitutions[@]}"} \
-    --var "INTEGRATION_CONSUMER_SHA=$consumer_commit" \
+    --var "INTEGRATION_CONSUMER_SHA=$cell_consumer" \
     --json > "$out/act.jsonl" 2>&1 &
   act_pid=$!
   # At its limit the act container is removed, which ends act and its jobs.

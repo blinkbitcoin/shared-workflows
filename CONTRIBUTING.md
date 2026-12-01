@@ -469,6 +469,15 @@ that fails is a setup error naming any request nothing served; one that went
 on past such a request (pnpm's supply-chain check does not ask for the same
 attestations on every run) is a warning naming it.
 
+A scenario that needs the consumer to carry files the template leaves to an
+app, such as the store listing copy whose placeholder the release lanes stop
+on, puts them under its own `consumer-files/`: the cell commits them over the
+consumer's main in its own copy of the repositories, with a fixed identity and
+date, before its fake GitHub starts, so a seeded `HEAD` names that commit, and
+act gives the jobs that commit as `vars.INTEGRATION_CONSUMER_SHA`. Every other
+cell keeps the pinned consumer as it is. publish-store-listing and
+publish-production do this.
+
 A host no fake stands in for resolves to the **resolver sink**
 (`scripts/integration/resolver-sink.mjs`), which logs it and closes the
 connection at once, so a job reaching for it fails in milliseconds instead of
