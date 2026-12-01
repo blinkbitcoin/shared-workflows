@@ -16,20 +16,25 @@
 //              by the path of its act `job` field after the caller's file name
 //              (`caller/called` for `<file>.yml/caller/called`).
 //   artifacts  names that must be present under artifacts/.
-//   github     matched against github-state.json: `refs` is an object (key to
-//              value), `releases`, `pushes` and the other lists need each
-//              expected entry present, compared by the fields it gives. A
-//              string names an element equal to it or an object with that
-//              `name`.
+//   github     matched against github-state.json, the fake GitHub's flat view of
+//              one repository: refs {"tags/v1.2.3": sha, "heads/gh-pages":
+//              sha} (no leading "refs/"), releases [{tag, name, draft,
+//              prerelease, assets: ["app.aab"]}], pushes [{ref, sha}],
+//              dispatches, runs, pulls, sarifs. `refs` is matched key by key;
+//              every list needs each expected entry present, compared by the
+//              fields it gives.
 //   requests   { "<service>": N | ">=N" }. A service counts its lines;
 //              `denied`, `missed` and `undeclared` count lines with that
-//              outcome across services; `sink` counts the sink lines whose
+//              outcome across services (`error` and `upstream-error` too);
+//              `sink` counts the sink lines whose
 //              host sink-allowed does not list. `stores`, `undeclared`,
-//              `denied`, `missed` and `sink` default to 0.
+//              `denied`, `missed`, `error`, `upstream-error` and `sink`
+//              default to 0. A failed count names the requests (METHOD host
+//              path, five at most).
 //   "<any>" anywhere in a github expectation matches any present value.
 //
 // Exit: 0 every expectation held; 1 one failed; 2 a usage error or an
-// expect.json that is missing or invalid. verdict.json is written for 0 and 1.
+// expect.json or github-state.json that is missing or invalid. verdict.json is written for 0 and 1.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -37,15 +42,22 @@ export const USAGE = 'usage: assert-run.mjs RUN_DIR SCENARIO_DIR';
 
 const RESULTS = ['success', 'failure', 'skipped', 'cancelled'];
 const FIELDS = ['jobs', 'artifacts', 'github', 'requests'];
-const OUTCOME_COUNTS = ['denied', 'missed', 'undeclared'];
-const DEFAULT_REQUESTS = { stores: 0, undeclared: 0, denied: 0, missed: 0, sink: 0 };
+const OUTCOME_COUNTS = ['denied', 'missed', 'undeclared', 'error', 'upstream-error'];
+const DEFAULT_REQUESTS = { stores: 0, undeclared: 0, denied: 0, missed: 0, error: 0, 'upstream-error': 0, sink: 0 };
+const NAMED_REQUESTS = 5;
+const RECORD_HINT = 'run make test-integration ARGS=--record';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const show = (value) => (value === undefined ? 'none' : JSON.stringify(value));
 
 /** The JSON of a file, or the fallback when it is missing. */
 function readJson(file, fallback) {
-  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : fallback;
+  if (!existsSync(file)) return fallback;
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    throw new Error(`cannot read ${file}: ${error.message}`);
+  }
 }
 
 /** The parsed lines of a JSON lines file; blank and unparsable lines are skipped. */
@@ -71,21 +83,26 @@ function matches(expected, actual) {
   if (isObject(expected)) {
     return isObject(actual) && Object.entries(expected).every(([key, value]) => matches(value, actual[key]));
   }
-  return actual === expected || (typeof expected === 'string' && isObject(actual) && actual.name === expected);
+  return actual === expected;
 }
 
-/** Each job's result, by the id act reports and by its path after the file name. */
+/**
+ * Each job's result by its path after the caller's file name, and the paths
+ * each job id act reports belongs to.
+ */
 function jobResults(runDir) {
   const results = {};
+  const byId = {};
   for (const entry of readLines(path.join(runDir, 'act.jsonl'))) {
     if (typeof entry.jobResult !== 'string') continue;
-    results[entry.jobID] = entry.jobResult;
-    results[String(entry.job).split('/').slice(1).join('/')] = entry.jobResult;
+    const jobPath = String(entry.job).split('/').slice(1).join('/');
+    results[jobPath] = entry.jobResult;
+    byId[entry.jobID] = [...(byId[entry.jobID] ?? []), jobPath];
   }
-  return results;
+  return { results, byId };
 }
 
-/** The counter of `requests.jsonl`: key to how many lines it counts. */
+/** The lines of `requests.jsonl`, as a function from a key to the entries it counts. */
 function requestCounter(runDir, allowedHosts) {
   const entries = readLines(path.join(runDir, 'requests.jsonl'));
   return (key) =>
@@ -93,7 +110,17 @@ function requestCounter(runDir, allowedHosts) {
       if (key === 'sink') return entry.service === 'sink' && !allowedHosts.includes(entry.host);
       if (OUTCOME_COUNTS.includes(key)) return entry.outcome === key;
       return entry.service === key;
-    }).length;
+    });
+}
+
+/** `METHOD host path`, distinct, five at most and how many more. */
+function describeRequests(entries) {
+  const distinct = [
+    ...new Set(entries.map((entry) => [entry.method, entry.host ?? '(no host)', entry.path].filter(Boolean).join(' '))),
+  ];
+  const named = distinct.slice(0, NAMED_REQUESTS);
+  if (distinct.length > NAMED_REQUESTS) named.push(`and ${distinct.length - NAMED_REQUESTS} more`);
+  return named.join('; ');
 }
 
 /** Whether `count` meets a number or `>=N`. */
@@ -105,9 +132,15 @@ const meets = (expected, count) => (typeof expected === 'number' ? count === exp
  */
 export function assertRun(runDir, expect, allowedHosts) {
   const failures = [];
-  const jobs = jobResults(runDir);
+  const { results: jobs, byId } = jobResults(runDir);
   for (const [name, expected] of Object.entries(expect.jobs)) {
-    if (jobs[name] !== expected) failures.push(`jobs.${name}: expected ${expected}, got ${jobs[name] ?? 'none'}`);
+    const paths = byId[name] ?? [];
+    if (!(name in jobs) && paths.length > 1) {
+      failures.push(`jobs.${name}: act reports this job id for ${paths.join(', ')}; name the job by its path`);
+      continue;
+    }
+    const got = name in jobs ? jobs[name] : jobs[paths[0]];
+    if (got !== expected) failures.push(`jobs.${name}: expected ${expected}, got ${got ?? 'none'}`);
   }
 
   const artifactsDir = path.join(runDir, 'artifacts');
@@ -137,8 +170,12 @@ export function assertRun(runDir, expect, allowedHosts) {
   const wanted = { ...DEFAULT_REQUESTS, ...expect.requests };
   const requests = {};
   for (const [key, expected] of Object.entries(wanted)) {
-    requests[key] = count(key);
-    if (!meets(expected, requests[key])) failures.push(`requests.${key}: expected ${expected}, got ${requests[key]}`);
+    const seen = count(key);
+    requests[key] = seen.length;
+    if (meets(expected, seen.length)) continue;
+    const named = seen.length > 0 ? `: ${describeRequests(seen)}` : '';
+    const hint = key === 'missed' ? ` (${RECORD_HINT})` : '';
+    failures.push(`requests.${key}: expected ${expected}, got ${seen.length}${named}${hint}`);
   }
   return { ok: failures.length === 0, failures, jobs, requests };
 }
@@ -184,9 +221,15 @@ export function main(argv, { stdout, stderr }) {
   }
   const allowedFile = path.join(scenarioDir, 'sink-allowed');
   const allowedHosts = existsSync(allowedFile)
-    ? readFileSync(allowedFile, 'utf8').split('\n').filter((host) => host !== '')
+    ? readFileSync(allowedFile, 'utf8').split('\n').map((host) => host.trim()).filter((host) => host !== '')
     : [];
-  const verdict = assertRun(runDir, expect, allowedHosts);
+  let verdict;
+  try {
+    verdict = assertRun(runDir, expect, allowedHosts);
+  } catch (error) {
+    stderr.write(`assert-run: ${error.message}\n`);
+    return 2;
+  }
   writeFileSync(path.join(runDir, 'verdict.json'), `${JSON.stringify(verdict, null, 2)}\n`);
   if (verdict.ok) {
     stdout.write(`assert-run: ${runDir} passed\n`);

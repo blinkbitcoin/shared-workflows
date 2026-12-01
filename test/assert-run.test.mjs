@@ -39,7 +39,7 @@ describe('assertRun', () => {
       run: run({
         'github-state.json': JSON.stringify({
           refs: { 'tags/v1.2.3': 'abc' },
-          releases: [{ tag: 'v1.2.3', draft: false, assets: [{ name: 'app.aab' }, 'other'] }],
+          releases: [{ tag: 'v1.2.3', draft: false, prerelease: false, assets: ['app.aab', 'other'] }],
           pushes: [{ ref: 'refs/heads/gh-pages', sha: 'x' }],
         }),
         'artifacts/build-info/file.txt': 'x',
@@ -94,7 +94,7 @@ describe('assertRun', () => {
 
   test('github expectations: a missing ref, release, push and asset fail', () => {
     const { runDir } = fixture({
-      run: run({ 'github-state.json': JSON.stringify({ refs: { 'tags/v1': 'a' }, releases: [{ tag: 'v1', assets: [{ name: 'x' }] }], pushes: [] }) }),
+      run: run({ 'github-state.json': JSON.stringify({ refs: { 'tags/v1': 'a' }, releases: [{ tag: 'v1', assets: ['x'] }], pushes: [] }) }),
     });
     const result = assertRun(runDir, {
       jobs: {},
@@ -139,28 +139,57 @@ describe('assertRun', () => {
           sink('example.com'), sink('evil.test'), { service: 'sink' },
           proxy('denied'), proxy('missed'), proxy('replayed'),
           { service: 'github', outcome: 'undeclared' },
-          { service: 'stores', outcome: 'served' },
+          { service: 'stores', host: 'api.appstoreconnect.apple.com', method: 'POST', path: '/v1', outcome: 'served' },
+          { service: 'proxy', outcome: 'error' },
+          { service: 'proxy', outcome: 'upstream-error' },
         ]) + '\n\nnot json\n',
       }),
     });
     const result = assertRun(runDir, { jobs: {} }, ['example.com']);
     assert.deepEqual(result.failures, [
-      'requests.stores: expected 0, got 1',
-      'requests.undeclared: expected 0, got 1',
-      'requests.denied: expected 0, got 1',
-      'requests.missed: expected 0, got 1',
-      'requests.sink: expected 0, got 2',
+      'requests.stores: expected 0, got 1: POST api.appstoreconnect.apple.com /v1',
+      'requests.undeclared: expected 0, got 1: (no host)',
+      'requests.denied: expected 0, got 1: GET registry.npmjs.org /x',
+      'requests.missed: expected 0, got 1: GET registry.npmjs.org /x (run make test-integration ARGS=--record)',
+      'requests.error: expected 0, got 1: (no host)',
+      'requests.upstream-error: expected 0, got 1: (no host)',
+      'requests.sink: expected 0, got 2: GET evil.test /; (no host)',
     ]);
   });
 
   test('a requests count compares with a number or >=N, and a missing file counts zero', () => {
     const { runDir } = fixture({ run: run({ 'requests.jsonl': lines([proxy('replayed'), proxy('replayed')]) }) });
     assert.deepEqual(assertRun(runDir, { jobs: {}, requests: { proxy: 3, llm: '>=1' } }, []).failures, [
-      'requests.proxy: expected 3, got 2',
+      'requests.proxy: expected 3, got 2: GET registry.npmjs.org /x',
       'requests.llm: expected >=1, got 0',
     ]);
     assert.equal(assertRun(runDir, { jobs: {}, requests: { proxy: '>=2' } }, []).ok, true);
     assert.equal(assertRun(fixture().runDir, { jobs: {} }, []).ok, true);
+  });
+});
+
+describe('naming requests and jobs', () => {
+  test('a count failure names five distinct requests and how many more', () => {
+    const many = Array.from({ length: 8 }, (_, index) => ({ service: 'stores', host: 'h', method: 'GET', path: `/${index % 7}` }));
+    const { runDir } = fixture({ run: run({ 'requests.jsonl': lines(many) }) });
+    assert.deepEqual(assertRun(runDir, { jobs: {} }, []).failures, [
+      'requests.stores: expected 0, got 8: GET h /0; GET h /1; GET h /2; GET h /3; GET h /4; and 2 more',
+    ]);
+  });
+
+  test('a job id act reports twice is ambiguous unless the expectation names its path', () => {
+    const { runDir } = fixture({
+      run: {
+        'act.jsonl': lines([
+          { job: 'f.yml/a/build', jobID: 'build', jobResult: 'success' },
+          { job: 'f.yml/b/build', jobID: 'build', jobResult: 'failure' },
+        ]),
+      },
+    });
+    assert.deepEqual(assertRun(runDir, { jobs: { build: 'success' } }, []).failures, [
+      'jobs.build: act reports this job id for a/build, b/build; name the job by its path',
+    ]);
+    assert.equal(assertRun(runDir, { jobs: { 'a/build': 'success', 'b/build': 'failure' } }, []).ok, true);
   });
 });
 
@@ -174,7 +203,7 @@ describe('main', () => {
   test('a passing scenario exits 0 and writes verdict.json', () => {
     const { runDir, scenarioDir } = fixture({
       run: run({ 'requests.jsonl': lines([sink('example.com')]) }),
-      scenario: scenarioFiles({ jobs: { prepare: 'success' } }, { 'sink-allowed': 'example.com\n\n' }),
+      scenario: scenarioFiles({ jobs: { prepare: 'success' } }, { 'sink-allowed': ' example.com\r\n\n' }),
     });
     const { out, io: fakes } = io();
     assert.equal(main([runDir, scenarioDir], fakes), 0);
@@ -194,6 +223,16 @@ describe('main', () => {
     const verdict = JSON.parse(readFileSync(path.join(runDir, 'verdict.json'), 'utf8'));
     assert.equal(verdict.ok, false);
     assert.equal(verdict.failures.length, 2);
+  });
+
+  test('an unparsable github-state.json exits 2', () => {
+    const { runDir, scenarioDir } = fixture({
+      run: run({ 'github-state.json': '{oops' }),
+      scenario: scenarioFiles({ jobs: {} }),
+    });
+    const { out, io: fakes } = io();
+    assert.equal(main([runDir, scenarioDir], fakes), 2);
+    assert.match(out.stderr, /cannot read .*github-state\.json/);
   });
 
   test('usage errors exit 2', () => {
