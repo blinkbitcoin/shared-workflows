@@ -37,6 +37,10 @@ import path from 'node:path';
 const NAME = '[A-Za-z0-9_][A-Za-z0-9_.-]*?';
 const REPO = `^/repos/(${NAME})/(${NAME})`;
 
+/** The run id act gives every run (GITHUB_RUN_ID), and the workflow file the fake names for it: act's caller is not one it can see. */
+export const ACT_RUN_ID = 1;
+export const ACT_WORKFLOW = 'act.yml';
+
 /** The state a run starts from: every collection empty, then SEED's over them. */
 export function initialState(seed = {}) {
   return { releases: [], runs: [], dispatches: [], pulls: [], pushes: [], sarifs: [], ...seed };
@@ -453,11 +457,22 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
       );
       return answer(200, { total_count: runs.length, workflow_runs: runs.map(runView) });
     }
-    // gh run rerun reads the run first, scripts/release/retry.sh:39.
+    // gh run rerun reads the run first, scripts/release/retry.sh:39. So
+    // does github/codeql-action (v4, bf58c2ac1f8060aa73f1225f461c80391348076a,
+    // lib/entry-points.js:180372, getWorkflowRelativePath) for the run it is
+    // part of, GITHUB_RUN_ID, to make the analysis key of the SARIF it
+    // uploads (.github/workflows/check-code-scanning.yml); with no
+    // workflow_url it takes the run's path (:180378). act runs every job as
+    // run ACT_RUN_ID, which no seed holds, so that run is the current one: in
+    // progress, at the repository's HEAD.
     const runOf = (match) => runsIn(match).find((run) => run.id === Number(match[3]));
     if ((route = on('GET', '/actions/runs/(\\d+)'))) {
       const run = runOf(route);
-      return run ? answer(200, runView(run)) : notFound();
+      if (run) return answer(200, runView(run));
+      const dir = Number(route[3]) === ACT_RUN_ID && repository(route[1], route[2]);
+      if (!dir) return notFound();
+      const head = await gitValue(dir, ['rev-parse', 'HEAD^{commit}']);
+      return answer(200, runView({ id: ACT_RUN_ID, workflow: ACT_WORKFLOW, head_sha: head, status: 'in_progress' }));
     }
     // scripts/ci/cancel-runs.sh:25.
     if ((route = on('POST', '/actions/runs/(\\d+)/cancel'))) {
@@ -691,11 +706,27 @@ export function operationName(request) {
   return request.operationName ?? /(?:^|\})\s*(?:query|mutation)\s+(\w+)/.exec(request.query ?? '')?.[1];
 }
 
+/** The longest stretch of an undeclared query's text a log line carries. */
+export const QUERY_EXCERPT = 200;
+
+/**
+ * What a log line says of a GraphQL request BODY (a Buffer) the fake does not
+ * answer: its operation's name and the start of its query, so a 501 names
+ * the operation to add without a second run. gh names its operations only in
+ * the query text.
+ */
+export function graphqlDetail(body) {
+  const request = json(body);
+  const query = String(request.query ?? '').replace(/\s+/g, ' ').trim();
+  return `operation ${operationName(request) ?? '(unnamed)'}: ${query.slice(0, QUERY_EXCERPT)}`;
+}
+
 /**
  * GraphQL: the operations gh and release-please send, by name; false for any
  * other. CONTEXT carries the repositories: `{ repository, git, commitOf }`.
  */
 async function graphql(state, request, answer, { repository, git, commitOf }) {
+  const repositoryDir = repository;
   const variables = request.variables ?? {};
   const data = (value) => answer(200, { data: value });
   switch (operationName(request)) {
@@ -723,6 +754,36 @@ async function graphql(state, request, answer, { repository, git, commitOf }) {
         .filter((pull) => labels.every((label) => (pull.labels ?? []).includes(label)))
         .map(pullView);
       return data({ search: { issueCount: nodes.length, nodes, pageInfo: { hasNextPage: false, endCursor: null } } });
+    }
+    // gh pr edit's lookup of the pull request's project items, run beside
+    // the PullRequestByNumber find (cli/cli v2.105.0,
+    // api/queries_projects_v2.go:176, called at pkg/cmd/pr/shared/finder.go:289;
+    // scripts/release/pr-store-notes.sh:144). None: the fake keeps no projects.
+    case 'PullRequestProjectItems': {
+      const repository = `${variables.owner}/${variables.name}`;
+      const pull = state.pulls.find((item) => item.repository === repository && item.number === variables.number);
+      if (!pull) return answer(200, { data: { repository: { pullRequest: null } }, errors: [{ type: 'NOT_FOUND', message: `Could not resolve to a PullRequest with the number of ${variables.number}.` }] });
+      return data({ repository: { pullRequest: { projectItems: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } });
+    }
+    // gh pr list --label asks which search types the schema has before it
+    // searches (cli/cli v2.105.0, internal/featuredetection/feature_detection.go:468,
+    // called at pkg/cmd/pr/list/http.go:37; scripts/release/resolve-version.sh:137).
+    // github.com's: ISSUE_ADVANCED is there, so gh opts in to the advanced
+    // syntax PullRequestSearch reads.
+    case 'SearchType_enumValues':
+      return data({ SearchType: { enumValues: ['ISSUE', 'ISSUE_ADVANCED', 'ISSUE_SEMANTIC', 'ISSUE_HYBRID', 'REPOSITORY', 'USER', 'DISCUSSION'].map((name) => ({ name })) } });
+    // gh release view, upload, edit, download and delete look a draft up by
+    // its tag beside the REST lookup (cli/cli v2.105.0,
+    // pkg/cmd/release/shared/fetch.go:255; scripts/release/release-assets.sh:114,
+    // :172, :359): the release with that tag, its database id and whether it
+    // is a draft, null when there is none.
+    case 'RepositoryReleaseByTag': {
+      const repository = `${variables.owner}/${variables.name}`;
+      if (!repositoryDir(variables.owner, variables.name)) {
+        return answer(200, { data: { repository: null }, errors: [{ type: 'NOT_FOUND', message: `Could not resolve to a Repository with the name '${repository}'.` }] });
+      }
+      const release = state.releases.find((item) => item.repository === repository && item.tag_name === variables.tagName);
+      return data({ repository: { release: release ? { databaseId: release.id, isDraft: Boolean(release.draft) } : null } });
     }
     case 'RepositoryReleaseList': {
       const repository = `${variables.owner}/${variables.name}`;

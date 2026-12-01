@@ -47,7 +47,7 @@
 //              host sink-allowed does not list. `stores`, `undeclared`,
 //              `denied`, `missed`, `error`, `upstream-error` and `sink`
 //              default to 0. A failed count names the requests (METHOD host
-//              path, five at most).
+//              path and the fake's detail, five at most).
 //   "<any>" anywhere in a github expectation matches any present value.
 //
 // Exit: 0 every expectation held; 1 one failed; 2 a usage error or an
@@ -196,10 +196,16 @@ function requestCounter(runDir, allowedHosts) {
     });
 }
 
-/** `METHOD host path`, distinct, five at most and how many more. */
+/**
+ * `METHOD host path`, with the fake's `detail` in brackets when it gives one
+ * (an undeclared GraphQL request's operation), distinct, five at most and how
+ * many more.
+ */
 function describeRequests(entries) {
   const distinct = [
-    ...new Set(entries.map((entry) => [entry.method, entry.host ?? '(no host)', entry.path].filter(Boolean).join(' '))),
+    ...new Set(
+      entries.map((entry) => [entry.method, entry.host ?? '(no host)', entry.path, entry.detail && `(${entry.detail})`].filter(Boolean).join(' ')),
+    ),
   ];
   const named = distinct.slice(0, NAMED_REQUESTS);
   if (distinct.length > NAMED_REQUESTS) named.push(`and ${distinct.length - NAMED_REQUESTS} more`);

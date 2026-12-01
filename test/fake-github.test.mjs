@@ -413,6 +413,23 @@ test('everything else is a 501, logged as undeclared: other paths and methods on
     github.entries.map((entry) => [entry.method, entry.host, entry.path, entry.status, entry.outcome]),
     asked.map(([method, host, target]) => [method, host, target, 501, 'undeclared']),
   );
+  assert.deepEqual(
+    github.entries.filter((entry) => 'detail' in entry).map((entry) => entry.detail),
+    ['operation (unnamed): '],
+    'only a GraphQL request carries a detail',
+  );
+});
+
+test('an undeclared GraphQL request is logged with its operation and the start of its query', async () => {
+  const { repos } = repositories();
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
+  const body = JSON.stringify({ query: 'query RepositoryFindRef($owner: String!) { repository(owner: $owner) { id } }', variables: { owner: 'x' } });
+  const answer = await send(github.port, 'api.github.com', '/graphql', { method: 'POST', body, headers: { 'content-type': 'application/json' }, servername: 'github.com' });
+  await github.close();
+  assert.equal(answer.status, 501);
+  assert.deepEqual(github.entries.map((entry) => [entry.path, entry.outcome, entry.detail]), [
+    ['/graphql', 'undeclared', 'operation RepositoryFindRef: query RepositoryFindRef($owner: String!) { repository(owner: $owner) { id } }'],
+  ]);
 });
 
 test('a request without a Host header is undeclared, logged with an empty host', async () => {

@@ -185,6 +185,7 @@ describe('assertRun', () => {
           sink('example.com'), sink('evil.test'), { service: 'sink' },
           proxy('denied'), proxy('missed'), proxy('replayed'),
           { service: 'github', outcome: 'undeclared' },
+          { service: 'github', host: 'api.github.com', method: 'POST', path: '/graphql', outcome: 'undeclared', detail: 'operation RepositoryFindRef: query RepositoryFindRef { x }' },
           { service: 'stores', host: 'api.appstoreconnect.apple.com', method: 'POST', path: '/v1', outcome: 'served' },
           { service: 'proxy', outcome: 'error' },
           { service: 'proxy', outcome: 'upstream-error' },
@@ -194,7 +195,7 @@ describe('assertRun', () => {
     const result = assertRun(runDir, { jobs: {} }, ['example.com']);
     assert.deepEqual(result.failures, [
       'requests.stores: expected 0, got 1: POST api.appstoreconnect.apple.com /v1',
-      'requests.undeclared: expected 0, got 1: (no host)',
+      'requests.undeclared: expected 0, got 2: (no host); POST api.github.com /graphql (operation RepositoryFindRef: query RepositoryFindRef { x })',
       'requests.denied: expected 0, got 1: GET registry.npmjs.org /x',
       'requests.missed: expected 0, got 1: GET registry.npmjs.org /x (run make test-integration ARGS=--record)',
       'requests.error: expected 0, got 1: (no host)',

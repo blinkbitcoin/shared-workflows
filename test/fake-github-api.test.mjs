@@ -9,8 +9,10 @@
 // release, an asset with a duplicate name or none (422), a malformed tag
 // escape (400), repositoryView, releases and
 // their assets (upload on uploads.github.com, download, the --clobber delete),
-// workflow runs, reruns, cancels, workflow lookups and dispatches, gh's
-// GraphQL operations for pull requests and the release list (an unknown
+// workflow runs (act's own run, the current one), reruns, cancels, workflow
+// lookups and dispatches, gh's
+// GraphQL operations for pull requests, their project items, the search
+// types, a release by its tag and the release list (an unknown
 // operation is undeclared), the App installation token, SARIF uploads, the two
 // routes actions/checkout asks, release-please's calls (its pull requests,
 // tags, commit files, branches, trees, blobs, the tree, commit and forced ref
@@ -24,7 +26,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { createApi, initialState, operationName, refName, repositoryView, treeBytes, workflowId } from '../scripts/integration/fake-github-api.mjs';
+import { ACT_RUN_ID, ACT_WORKFLOW, createApi, graphqlDetail, initialState, operationName, QUERY_EXCERPT, refName, repositoryView, treeBytes, workflowId } from '../scripts/integration/fake-github-api.mjs';
 
 const SHA = 'a'.repeat(40);
 const scratch = mkdtempSync(path.join(tmpdir(), 'fake-github-api-'));
@@ -209,6 +211,20 @@ test('runs: list by head_sha and status, read one, cancel, rerun the failed jobs
   assert.equal((await call('POST', '/repos/o/r/actions/runs/9/rerun-failed-jobs')).status, 404);
 });
 
+test("runs: act's own run, which codeql-action reads for its analysis key, is the current run at HEAD; a seeded run of that id wins", async () => {
+  const { options, commit } = repositories();
+  const { call } = api({}, options);
+  const current = await call('GET', `/repos/o/r/actions/runs/${ACT_RUN_ID}?exclude_pull_requests=true`);
+  assert.deepEqual(
+    [current.status, current.body.id, current.body.path, current.body.status, current.body.head_sha, current.body.workflow_url],
+    [200, ACT_RUN_ID, `.github/workflows/${ACT_WORKFLOW}`, 'in_progress', commit, undefined],
+  );
+  assert.equal((await call('GET', `/repos/o/missing/actions/runs/${ACT_RUN_ID}`)).status, 404, 'no such repository');
+  assert.equal((await call('GET', '/repos/o/r/actions/runs/2')).status, 404, 'any other id is only a seeded run');
+  const seeded = api({ runs: [{ id: ACT_RUN_ID, repository: 'o/r', workflow: 'ci.yml', head_sha: SHA, status: 'completed' }] }, options);
+  assert.equal((await seeded.call('GET', `/repos/o/r/actions/runs/${ACT_RUN_ID}`)).body.path, '.github/workflows/ci.yml');
+});
+
 test('workflows: looked up by file name, their runs by commit, and a dispatch recorded; an id never looked up is a 404', async () => {
   const { state, call } = api({
     runs: [
@@ -328,6 +344,49 @@ test('GraphQL: gh pr view, gh pr edit, gh pr list --label and gh release list, b
   assert.equal((await graphql({ query: '{ viewer { login } }' })).handled, false);
   assert.equal((await call('POST', '/graphql', { body: 'not json' })).handled, false);
   assert.equal((await call('POST', '/graphql')).handled, false);
+});
+
+test("GraphQL: gh's lookups beside the commands - a pull request's project items, the search types, a release by its tag", async () => {
+  const { options } = repositories();
+  const { call } = api(
+    {
+      pulls: [{ repository: 'o/r', number: 4 }],
+      releases: [
+        { id: 1, repository: 'o/r', tag_name: 'v1.0.0' },
+        { id: 2, repository: 'o/r', tag_name: 'v1.1.0', draft: true },
+      ],
+    },
+    options,
+  );
+  const graphql = async (operation, variables) => (await call('POST', '/graphql', { body: { query: `query ${operation}($x: String) { x }`, variables } })).body;
+
+  // gh pr edit (cli/cli v2.105.0, api/queries_projects_v2.go:176).
+  const items = await graphql('PullRequestProjectItems', { owner: 'o', name: 'r', number: 4, endCursor: null });
+  assert.deepEqual(items.data.repository.pullRequest.projectItems, { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false, endCursor: null } });
+  const noPull = await graphql('PullRequestProjectItems', { owner: 'o', name: 'r', number: 9 });
+  assert.deepEqual([noPull.data.repository.pullRequest, noPull.errors[0].type], [null, 'NOT_FOUND']);
+
+  // gh pr list --label (internal/featuredetection/feature_detection.go:468):
+  // ISSUE_ADVANCED is there, so gh opts in to the advanced syntax.
+  const types = (await graphql('SearchType_enumValues')).data.SearchType.enumValues.map((value) => value.name);
+  assert.ok(types.includes('ISSUE') && types.includes('ISSUE_ADVANCED'), types.join(' '));
+
+  // gh release view, upload, edit (pkg/cmd/release/shared/fetch.go:255).
+  const byTag = async (tagName, name = 'r') => (await graphql('RepositoryReleaseByTag', { owner: 'o', name, tagName }));
+  assert.deepEqual((await byTag('v1.0.0')).data.repository.release, { databaseId: 1, isDraft: false });
+  assert.deepEqual((await byTag('v1.1.0')).data.repository.release, { databaseId: 2, isDraft: true });
+  assert.deepEqual((await byTag('v9')).data.repository.release, null);
+  const noRepository = await byTag('v1.0.0', 'missing');
+  assert.deepEqual([noRepository.data.repository, noRepository.errors[0].type], [null, 'NOT_FOUND']);
+});
+
+test('graphqlDetail names an undeclared operation and the start of its query, whitespace folded', () => {
+  const long = `query RepositoryFindRef($tagName: String!) {\n\trepository { ref(qualifiedName: $tagName) { id } } ${'x'.repeat(400)} }`;
+  const detail = graphqlDetail(Buffer.from(JSON.stringify({ query: long })));
+  assert.match(detail, /^operation RepositoryFindRef: query RepositoryFindRef\(\$tagName: String!\) \{ repository \{/);
+  assert.equal(detail.length, 'operation RepositoryFindRef: '.length + QUERY_EXCERPT);
+  assert.equal(graphqlDetail(Buffer.from(JSON.stringify({ query: '{ viewer { login } }' }))), 'operation (unnamed): { viewer { login } }');
+  assert.equal(graphqlDetail(Buffer.from('not json')), 'operation (unnamed): ');
 });
 
 test('operationName reads the field, else the name in the query text', () => {

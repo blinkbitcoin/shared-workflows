@@ -39,7 +39,9 @@
 //
 // Every request is one JSON line appended to FILE, in the shape every fake
 // logs: `{service: 'github', host, method, path, status, outcome}`, with a
-// `reason` beside an error. The outcomes are served, not-found, forwarded,
+// `reason` beside an error, and a `detail` beside an undeclared GraphQL
+// request: its operation and the start of its query (graphqlDetail in
+// fake-github-api.mjs). The outcomes are served, not-found, forwarded,
 // undeclared and error.
 //
 // Once it listens it prints `ready port=N` on stdout (run.sh waits for it),
@@ -52,7 +54,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
-import { createApi, initialState, repositoryView } from './fake-github-api.mjs';
+import { createApi, graphqlDetail, initialState, repositoryView } from './fake-github-api.mjs';
 
 export const USAGE = 'usage: fake-github.mjs --repos DIR --proxy URL --log FILE --cert FILE --key FILE [--seed FILE] [--port N]';
 // --seed FILE: the scenario's github.json; `refs` (see seedRefs) is written
@@ -195,13 +197,17 @@ export function createFakeGitHub({ reposDir, proxyUrl, proxyCa, log, state, git 
     } else if (host === 'codeload.github.com') {
       handled = codeload(route);
     } else if (host === 'api.github.com' || host === 'uploads.github.com') {
-      handled = buffer(req).then((body) => api(req, res, body), () => true);
+      handled = buffer(req).then((body) => {
+        route.body = body;
+        return api(req, res, body);
+      }, () => true);
     }
     (handled ?? Promise.resolve(false)).then(
       (answered) => {
         if (answered === false) {
           reply(res, 501, `not declared: ${req.method} ${host}${req.url} - the fake GitHub answers git, codeload, release downloads and the routes in scripts/integration/fake-github-api.mjs`);
-          note(501, 'undeclared');
+          // An undeclared GraphQL request names its operation: every one shares the one path.
+          note(501, 'undeclared', route.body && pathname === '/graphql' ? { detail: graphqlDetail(route.body) } : {});
         }
       },
       (error) => {
