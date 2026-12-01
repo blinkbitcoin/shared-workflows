@@ -60,7 +60,10 @@ import {
   RETRY_DELAYS_MS,
   USAGE,
   cacheKey,
+  canonicalBody,
+  canonicalJson,
   createPackageProxy,
+  inLiveOrder,
   main,
   normalAccept,
   recordedTufExpiry,
@@ -254,6 +257,178 @@ test('POSTs to one URL with different bodies are recorded and replayed apart, an
   assert.equal(again.body.toString(), 'advice on {"left-pad":["1.3.0"]}', 'each body has its own answer');
   assert.equal(other.status, 599, 'a body never recorded is not answered with another body\'s answer');
   assert.deepEqual(replaying.entries.map((entry) => entry.outcome), ['replayed', 'missed']);
+});
+
+const BULK = '/-/npm/v1/security/advisories/bulk';
+const OSV = ['api.osv.dev'];
+const sha = (buffer) => createHash('sha256').update(buffer).digest('hex');
+
+test('canonicalJson sorts every object key, nested ones too, and keeps arrays in their order', () => {
+  assert.equal(canonicalJson({ b: 1, a: { d: [3, 1], c: null } }), '{"a":{"c":null,"d":[3,1]},"b":1}');
+  assert.equal(canonicalJson([{ y: 1, x: 2 }, 'z']), '[{"x":2,"y":1},"z"]');
+  assert.equal(canonicalJson('text'), '"text"');
+});
+
+test('canonicalBody keys any other body as it came: empty, not JSON, not gzip after all, or in another encoding', () => {
+  for (const [body, encoding] of [
+    [Buffer.alloc(0), ''],
+    [Buffer.from('not json'), ''],
+    [Buffer.from('{"a":1}'), 'gzip'],
+    [gzipSync('{"b":1,"a":2}'), 'br'],
+  ]) {
+    const shaped = canonicalBody('api.osv.dev', '/v1/querybatch', body, encoding);
+    assert.equal(shaped.key, body);
+    assert.equal(shaped.upstream, body);
+    assert.equal(shaped.order, null);
+  }
+  assert.equal(canonicalBody('api.osv.dev', '/x', Buffer.from('{}')).order, null, 'the encoding defaults to none');
+});
+
+test('canonicalBody keys a JSON body with sorted keys and arrays as they came, plain, identity or gzip, and sends it upstream as it came', () => {
+  for (const [body, encoding] of [
+    [Buffer.from('{"b":[2,1],"a":1}'), ''],
+    [Buffer.from('{"b":[2,1],"a":1}'), 'identity'],
+    [gzipSync('{"b":[2,1],"a":1}'), 'GZIP'],
+  ]) {
+    const shaped = canonicalBody('api.expo.dev', '/v2/x', body, encoding);
+    assert.equal(shaped.key.toString(), '{"a":1,"b":[2,1]}');
+    assert.equal(shaped.upstream, body);
+    assert.equal(shaped.order, null);
+  }
+});
+
+test('canonicalBody sorts the npm bulk advisory body\'s version lists, which are sets, and keeps it as it came for upstream', () => {
+  const one = Buffer.from('{"left-pad":["1.3.0","1.2.0"],"is-number":["7.0.0"],"odd":"x"}');
+  const two = Buffer.from('{"is-number":["7.0.0"],"odd":"x","left-pad":["1.2.0","1.3.0"]}');
+  const first = canonicalBody('registry.npmjs.org', BULK, one);
+  assert.equal(first.key.toString(), '{"is-number":["7.0.0"],"left-pad":["1.2.0","1.3.0"],"odd":"x"}');
+  assert.deepEqual(canonicalBody('registry.npmjs.org', `${BULK}?x=1`, two).key, first.key, 'the query string does not change the endpoint');
+  assert.equal(first.upstream, one);
+  assert.equal(first.order, null);
+  assert.equal(canonicalBody('registry.npmjs.org', BULK, Buffer.from('[2,1]')).key.toString(), '[2,1]', 'an array body is not the endpoint\'s shape');
+  assert.equal(canonicalBody('registry.npmjs.org', BULK, Buffer.from('null')).key.toString(), 'null');
+  assert.equal(canonicalBody('registry.npmjs.org', '/-/npm/v1/security/audits', Buffer.from('{"a":[2,1]}')).key.toString(), '{"a":[2,1]}', 'another path keeps its arrays');
+});
+
+test('canonicalBody sorts osv querybatch\'s queries for the key and upstream, and says where each stood', () => {
+  const q = (name) => ({ version: '1.0.0', package: { name, ecosystem: 'npm' } });
+  const shaped = canonicalBody('api.osv.dev', '/v1/querybatch', Buffer.from(JSON.stringify({ queries: [q('c'), q('a'), q('b'), q('a')] })));
+  assert.equal(shaped.upstream, shaped.key);
+  assert.deepEqual(JSON.parse(shaped.key).queries.map((query) => query.package.name), ['a', 'a', 'b', 'c']);
+  assert.deepEqual(shaped.order, [1, 3, 2, 0]);
+  const other = canonicalBody('api.osv.dev', '/v1/querybatch', Buffer.from(JSON.stringify({ queries: [q('b'), q('a'), q('c'), q('a')] })));
+  assert.deepEqual(other.key, shaped.key, 'another order is the same key');
+  for (const body of ['{"queries":"x"}', 'null']) {
+    const plain = canonicalBody('api.osv.dev', '/v1/querybatch', Buffer.from(body));
+    assert.equal(plain.order, null, `${body} has no queries to sort`);
+  }
+});
+
+test('inLiveOrder puts the results back where each query stood, and passes on an answer it cannot', () => {
+  const answer = Buffer.from('{"results":[{"r":"a"},{"r":"b"},{"r":"c"}],"x":1}');
+  assert.deepEqual(JSON.parse(inLiveOrder(answer, [2, 0, 1])), { results: [{ r: 'b' }, { r: 'c' }, { r: 'a' }], x: 1 });
+  for (const body of ['not json', 'null', '{"results":[1]}', '{"error":"x"}']) {
+    const passed = Buffer.from(body);
+    assert.equal(inLiveOrder(passed, [1, 0]), passed, body);
+  }
+});
+
+test('an npm bulk audit sent in another order replays the one recording, and the log names the body and the key\'s hashes', async () => {
+  const dir = cacheDir();
+  const remote = upstream({ [`POST https://registry.npmjs.org${BULK}`]: () => ({ body: '{"left-pad":[]}' }) });
+  const one = '{"left-pad":["1.3.0","1.2.0"],"a":["1"]}';
+  const two = '{"left-pad":["1.2.0","1.3.0"],"a":["1"]}';
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
+  await send(recording.port, 'registry.npmjs.org', BULK, { method: 'POST', body: one });
+  await recording.close();
+  assert.equal(remote.calls[0].body.toString(), one, 'upstream gets the body as it came');
+  const replaying = await proxy('replay', { dir });
+  const again = await send(replaying.port, 'registry.npmjs.org', BULK, { method: 'POST', body: two });
+  await replaying.close();
+  assert.equal(again.status, 200);
+  assert.equal(again.body.toString(), '{"left-pad":[]}');
+  const key = canonicalBody('registry.npmjs.org', BULK, Buffer.from(one)).key;
+  assert.equal(recording.entries[0].body, sha(one));
+  assert.equal(recording.entries[0].canonical, sha(key));
+  assert.equal(replaying.entries[0].body, sha(two));
+  assert.equal(replaying.entries[0].canonical, sha(key));
+  assert.equal(replaying.entries[0].outcome, 'replayed');
+});
+
+test('a body already canonical logs its hash alone, and a GET logs none', async () => {
+  const remote = upstream({ 'POST https://registry.npmjs.org/p': { body: 'ok' }, 'https://registry.npmjs.org/g': { body: 'ok' } });
+  const recording = await proxy('record', { fetchImpl: remote.fetchImpl });
+  await send(recording.port, 'registry.npmjs.org', '/p', { method: 'POST', body: '{"a":1}' });
+  await send(recording.port, 'registry.npmjs.org', '/g');
+  await recording.close();
+  const post = recording.entries.find((entry) => entry.method === 'POST');
+  const get = recording.entries.find((entry) => entry.method === 'GET');
+  assert.equal(post.body, sha('{"a":1}'));
+  assert.equal('canonical' in post, false);
+  assert.equal('body' in get, false);
+});
+
+test('an osv querybatch goes up sorted and plain, is stored in that order, and is answered, recorded or replayed, in the order each client asked', async () => {
+  const dir = cacheDir();
+  const q = (name) => ({ package: { name, ecosystem: 'npm' }, version: '1.0.0' });
+  const remote = upstream({
+    'POST https://api.osv.dev/v1/querybatch': (request) => ({
+      headers: { 'content-type': 'application/json', 'content-length': '999' },
+      body: JSON.stringify({ results: JSON.parse(request.body).queries.map((query) => ({ about: query.package.name })) }),
+    }),
+  });
+  const names = (answer) => JSON.parse(answer.body).results.map((result) => result.about);
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl, allow: OSV });
+  const recorded = await send(recording.port, 'api.osv.dev', '/v1/querybatch', {
+    method: 'POST',
+    headers: { 'content-encoding': 'gzip' },
+    body: gzipSync(JSON.stringify({ queries: [q('c'), q('a'), q('b')] })),
+  });
+  await recording.close();
+  assert.deepEqual(names(recorded), ['c', 'a', 'b']);
+  assert.equal(recorded.headers['content-length'], String(recorded.body.length));
+  assert.deepEqual(JSON.parse(remote.calls[0].body).queries.map((query) => query.package.name), ['a', 'b', 'c']);
+  assert.equal(remote.calls[0].headers['content-encoding'], undefined, 'the rewritten body goes up plain');
+  assert.equal(recording.entries[0].outcome, 'recorded');
+  const [file] = readdirSync(dir);
+  assert.deepEqual(JSON.parse(readFileSync(path.join(dir, file), 'utf8').split('\n')[1]).results.map((result) => result.about), ['a', 'b', 'c']);
+  const replaying = await proxy('replay', { dir, allow: OSV });
+  const replayed = await send(replaying.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body: JSON.stringify({ queries: [q('b'), q('c'), q('a')] }) });
+  const missed = await send(replaying.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body: JSON.stringify({ queries: [q('d')] }) });
+  await replaying.close();
+  assert.equal(replayed.status, 200);
+  assert.deepEqual(names(replayed), ['b', 'c', 'a']);
+  assert.equal(replayed.headers['content-length'], String(replayed.body.length));
+  assert.equal(missed.status, 599);
+  assert.deepEqual(replaying.entries.map((entry) => entry.outcome), ['replayed', 'missed']);
+});
+
+test('an osv querybatch answer cut short breaks the client connection and is not stored, and a 5xx is passed through', async () => {
+  const dir = cacheDir();
+  const broken = () => ({
+    body: new Readable({
+      read() {
+        if (this.started) return;
+        this.started = true;
+        this.push(Buffer.from('{"res'));
+        setImmediate(() => this.destroy(new Error('connection reset')));
+      },
+    }),
+  });
+  const body = JSON.stringify({ queries: [{ a: 2 }, { a: 1 }] });
+  let recording = await proxy('record', { dir, fetchImpl: upstream({ 'POST https://api.osv.dev/v1/querybatch': broken }).fetchImpl, allow: OSV });
+  const cut = await send(recording.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body });
+  await recording.close();
+  assert.ok(cut.error, 'the client saw a whole answer');
+  assert.equal(recording.entries[0].outcome, 'upstream-error');
+  assert.equal(recording.entries[0].reason, 'connection reset');
+  assert.deepEqual(readdirSync(dir), []);
+  recording = await proxy('record', { dir, fetchImpl: upstream({ 'POST https://api.osv.dev/v1/querybatch': { status: 503, body: 'busy' } }).fetchImpl, allow: OSV });
+  const busy = await send(recording.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body });
+  await recording.close();
+  assert.equal(busy.status, 503);
+  assert.equal(busy.body.toString(), 'busy');
+  assert.deepEqual(readdirSync(dir), []);
 });
 
 test('normalAccept lowers the Accept and drops the whitespace around commas and semicolons; none is empty', () => {

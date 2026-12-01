@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
 import { appendFileSync, createReadStream, createWriteStream, mkdirSync, readFileSync } from 'node:fs';
-import { open, readFile, rename, rm } from 'node:fs/promises';
+import { open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import https from 'node:https';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
@@ -10,6 +10,7 @@ import { buffer } from 'node:stream/consumers';
 import { finished } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
+import { gunzipSync } from 'node:zlib';
 
 export const USAGE =
   'usage: package-proxy.mjs --mode record|replay --cache DIR --log FILE --cert FILE --key FILE [--allow HOST]... [--port N] [--upstream-dns ADDRESS]...\n' +
@@ -121,12 +122,115 @@ const BODILESS = new Set(['GET', 'HEAD']);
  * For a method with a body (any but GET and HEAD) a newline and the sha256 of
  * BODY follow, an absent body counting as empty: one URL answers each body on
  * its own (osv-scanner's POST /v1/querybatch asks about other packages each
- * time). A GET or a HEAD key is the same as before bodies were keyed, so the
+ * time). BODY is the request's body as `canonicalBody` keys it. A GET or a HEAD key is the same as before bodies were keyed, so the
  * recordings made then still replay.
  */
 export function cacheKey(method, host, target, accept = '', body = Buffer.alloc(0)) {
-  const bodyPart = BODILESS.has(method) ? '' : `\n${createHash('sha256').update(body).digest('hex')}`;
+  const bodyPart = BODILESS.has(method) ? '' : `\n${sha256(body)}`;
   return createHash('sha256').update(`${method} ${host}${target}\n${accept}${bodyPart}`).digest('hex');
+}
+
+/** The sha256 of BUFFER, in hex. */
+function sha256(buffer) {
+  return createHash('sha256').update(buffer).digest('hex');
+}
+
+/**
+ * VALUE as JSON with every object's keys in sorted order, so one value
+ * serialised in two key orders is one string. Arrays keep their order.
+ */
+export function canonicalJson(value) {
+  return JSON.stringify(value, (_, inner) =>
+    inner && typeof inner === 'object' && !Array.isArray(inner)
+      ? Object.fromEntries(Object.keys(inner).sort().map((name) => [name, inner[name]]))
+      : inner,
+  );
+}
+
+/** -1, 0 or 1 as A sorts before, with or after B, by code unit. */
+const byCodeUnit = (a, b) => (a > b) - (a < b);
+
+/**
+ * The POST endpoints whose JSON body has arrays in an order that carries no
+ * meaning, and a client that sends them in a different order each run.
+ *
+ * - `sets`: registry.npmjs.org's bulk advisory endpoint. The body maps each
+ *   package name to the versions installed, and the answer maps each name to
+ *   its advisories, whatever the versions' order: npm's own client builds each
+ *   list from a Set (`prepareBulkData` in @npmcli/arborist's
+ *   lib/audit-report.js, `payload[name] = [...set]`). pnpm sends the same
+ *   body, from a hash map, so in another order each run.
+ * - `positional`: osv.dev's batch query. Its answer is positional, the
+ *   `results` "in the same order as the queries" (osv.dev's API documentation,
+ *   POST /v1/querybatch), so the queries are sorted for the key and for the
+ *   request upstream, and the stored answer, in that sorted order, is put
+ *   back in the order the client asked in (`inLiveOrder`). osv-scanner builds
+ *   the queries from Go maps, whose order changes from run to run.
+ */
+const BODY_SHAPES = new Map([
+  ['registry.npmjs.org /-/npm/v1/security/advisories/bulk', 'sets'],
+  ['api.osv.dev /v1/querybatch', 'positional'],
+]);
+
+/**
+ * The body a request is keyed on, the body sent upstream for it, and the
+ * order its answer is to be put back in.
+ *
+ * - A JSON body (plain, or gzip by its Content-Encoding ENCODING) is keyed on
+ *   `canonicalJson`: object keys sorted, arrays as they came, except where
+ *   BODY_SHAPES says an array's order carries no meaning for HOST and the
+ *   path of TARGET. Upstream gets BODY as it came, except for a `positional`
+ *   endpoint, which gets the key body and answers in its order; ORDER then
+ *   lists, for each query in sorted order, its index in BODY.
+ * - Any other body (empty, not JSON, another encoding) is keyed on as it came.
+ */
+export function canonicalBody(host, target, body, encoding = '') {
+  const raw = { key: body, upstream: body, order: null };
+  const coding = encoding.toLowerCase();
+  if (body.length === 0 || !['', 'identity', 'gzip'].includes(coding)) return raw;
+  let json;
+  try {
+    json = JSON.parse((coding === 'gzip' ? gunzipSync(body) : body).toString('utf8'));
+  } catch {
+    return raw;
+  }
+  const shape = BODY_SHAPES.get(`${host} ${target.split('?', 1)[0]}`);
+  if (shape === 'positional' && Array.isArray(json?.queries)) {
+    const texts = json.queries.map(canonicalJson);
+    const order = texts.map((_, index) => index).sort((a, b) => byCodeUnit(texts[a], texts[b]));
+    const key = Buffer.from(canonicalJson({ ...json, queries: order.map((index) => json.queries[index]) }));
+    return { key, upstream: key, order };
+  }
+  if (shape === 'sets' && json && typeof json === 'object' && !Array.isArray(json)) {
+    json = Object.fromEntries(
+      Object.entries(json).map(([name, list]) => [
+        name,
+        Array.isArray(list) ? [...list].sort((a, b) => byCodeUnit(canonicalJson(a), canonicalJson(b))) : list,
+      ]),
+    );
+  }
+  return { key: Buffer.from(canonicalJson(json)), upstream: body, order: null };
+}
+
+/**
+ * ANSWER, a stored answer to a `positional` request whose queries were sent
+ * in sorted order, with its `results` put back in the order the client asked
+ * in: ORDER[i] is where the i-th sorted query stood. An answer that is not
+ * JSON with one result per query is passed on as it is.
+ */
+export function inLiveOrder(answer, order) {
+  let json;
+  try {
+    json = JSON.parse(answer.toString('utf8'));
+  } catch {
+    return answer;
+  }
+  if (!Array.isArray(json?.results) || json.results.length !== order.length) return answer;
+  const results = [];
+  order.forEach((live, sorted) => {
+    results[live] = json.results[sorted];
+  });
+  return Buffer.from(JSON.stringify({ ...json, results }));
 }
 
 /**
@@ -215,7 +319,8 @@ export async function recordedTufExpiry(cacheDir) {
  *   carries a dot segment: what is checked is always what is fetched.
  * - Each answer is kept under `cacheKey`: the method, the host, the path with
  *   its query string, the request's Accept (`normalAccept`) and, for a method
- *   with a body, the body, which is read whole before the key is made.
+ *   with a body, the body in its canonical form (`canonicalBody`), which is
+ *   read whole before the key is made.
  * - MODE `replay`: answers from CACHEDIR only, the status, headers and body as
  *   recorded; a request never recorded gets 599, logged `missed`.
  * - MODE `record`: asks upstream through FETCHIMPL every time, follows
@@ -230,7 +335,9 @@ export async function recordedTufExpiry(cacheDir) {
  *   milliseconds (`fetchWithRetries`); only the last failure is answered and
  *   logged, its reason saying how many tries it took.
  * - LOG gets one entry per request: `{ service: 'proxy', host, method, path,
- *   status, outcome }`.
+ *   status, outcome }`, and for a method with a body `body`, the sha256 of the
+ *   body as it came, and `canonical`, that of the body keyed on, where the two
+ *   differ (`canonicalBody`).
  * - FETCHIMPL is `({ method, url, headers, body }) -> Promise<{ status,
  *   headers, body }>`, body a Buffer going up and a readable stream of the
  *   bytes as they came over the wire coming back; it follows no redirect.
@@ -264,19 +371,26 @@ export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl, retr
  * MODE `replay` or from upstream in MODE `record`. A request whose body breaks
  * off before its end gets no answer: its client is gone.
  */
-async function answer(req, res, { host, note, mode, cacheDir, allowed, fetchImpl, retryDelays }) {
+async function answer(req, res, { host, note: noteRequest, mode, cacheDir, allowed, fetchImpl, retryDelays }) {
   let body;
   try {
     body = await buffer(req);
   } catch {
     return;
   }
-  const file = path.join(cacheDir, cacheKey(req.method, host, req.url, normalAccept(req.headers.accept), body));
+  let shaped = { key: body, upstream: body, order: null };
+  let hashes = {};
+  if (!BODILESS.has(req.method)) {
+    shaped = canonicalBody(host, req.url, body, req.headers['content-encoding']);
+    hashes = { body: sha256(body), ...(shaped.key.equals(body) ? {} : { canonical: sha256(shaped.key) }) };
+  }
+  const note = (status, outcome, where, extra = {}) => noteRequest(status, outcome, where, { ...hashes, ...extra });
+  const file = path.join(cacheDir, cacheKey(req.method, host, req.url, normalAccept(req.headers.accept), shaped.key));
   if (mode === 'replay') {
-    await replay(req, res, { host, file, note });
+    await replay(req, res, { host, file, note, order: shaped.order });
     return;
   }
-  await record(req, res, { host, file, note, allowed, fetchImpl, retryDelays, body });
+  await record(req, res, { host, file, note, allowed, fetchImpl, retryDelays, body: shaped.upstream, order: shaped.order, rewritten: shaped.upstream !== body });
 }
 
 /**
@@ -285,7 +399,7 @@ async function answer(req, res, { host, note, mode, cacheDir, allowed, fetchImpl
  * Accept, headers only: a client whose cache was cold when it was recorded
  * GETs what it later, warm, only HEADs (pnpm with a restored store).
  */
-async function replay(req, res, { host, file, note }) {
+async function replay(req, res, { host, file, note, order }) {
   let entry = await readEntry(file);
   let fromGet = false;
   if (!entry && req.method === 'HEAD') {
@@ -298,6 +412,13 @@ async function replay(req, res, { host, file, note }) {
     return;
   }
   const headers = { ...entry.meta.headers };
+  if (order) {
+    const live = inLiveOrder((await readFile(file)).subarray(entry.offset), order);
+    res.writeHead(entry.meta.status, { ...headers, 'content-length': String(live.length) });
+    note(entry.meta.status, 'replayed');
+    res.end(live);
+    return;
+  }
   if (req.method !== 'HEAD' || fromGet) headers['content-length'] = String(entry.size);
   res.writeHead(entry.meta.status, headers);
   note(entry.meta.status, 'replayed');
@@ -306,9 +427,11 @@ async function replay(req, res, { host, file, note }) {
 }
 
 /** Ask upstream for REQ, following redirects to allowed hosts, and answer with what comes back. */
-async function record(req, res, { host, file, note, allowed, fetchImpl, retryDelays, body }) {
+async function record(req, res, { host, file, note, allowed, fetchImpl, retryDelays, body, order, rewritten }) {
   const first = `https://${host}${req.url}`;
   const headers = { ...without(req.headers, DROPPED_REQUEST), 'accept-encoding': 'identity' };
+  // A body rewritten into its canonical form goes up as plain JSON.
+  if (rewritten) delete headers['content-encoding'];
   const upstreamError = (reason) => {
     reply(res, 502, `upstream error: ${reason}`);
     note(502, 'upstream-error', undefined, { reason });
@@ -325,7 +448,7 @@ async function record(req, res, { host, file, note, allowed, fetchImpl, retryDel
     }
     const location = REDIRECTS.has(answer.status) ? answer.headers.location : undefined;
     if (!location) {
-      await keep(req, res, { answer, file, note, first, url });
+      await keep(req, res, { answer, file, note, first, url, order });
       return;
     }
     answer.body.resume();
@@ -387,8 +510,13 @@ export async function fetchWithRetries(fetchImpl, request, delays) {
  * beside FILE, as its meta line and then the body as it came, and renamed onto
  * FILE once whole, then logged; a 5xx is passed through only.
  */
-async function keep(req, res, { answer, file, note, first, url }) {
+async function keep(req, res, { answer, file, note, first, url, order }) {
   const headers = without(answer.headers, DROPPED_RESPONSE);
+  const meta = `${JSON.stringify({ status: answer.status, headers, request: `${req.method} ${first}`, from: url })}\n`;
+  if (order && answer.status < 500) {
+    await keepReordered(res, { answer, file, note, headers, meta, order });
+    return;
+  }
   res.writeHead(answer.status, headers);
   if (answer.status >= 500) {
     pipeline(answer.body, res, ignore);
@@ -397,7 +525,7 @@ async function keep(req, res, { answer, file, note, first, url }) {
   }
   const temporary = `${file}.${randomUUID()}.tmp`;
   const out = createWriteStream(temporary);
-  out.write(`${JSON.stringify({ status: answer.status, headers, request: `${req.method} ${first}`, from: url })}\n`);
+  out.write(meta);
   answer.body.pipe(out);
   answer.body.pipe(res);
   try {
@@ -410,6 +538,30 @@ async function keep(req, res, { answer, file, note, first, url }) {
     await rm(temporary, { force: true });
     note(answer.status, 'upstream-error', undefined, { reason: error.message });
   }
+}
+
+/**
+ * Store ANSWER to a `positional` request as it came, in the sorted order its
+ * queries went up in, and pass it on to RES with its results in the order the
+ * client asked in (`inLiveOrder`). An answer cut short breaks the client
+ * connection and is not stored.
+ */
+async function keepReordered(res, { answer, file, note, headers, meta, order }) {
+  let body;
+  try {
+    body = await buffer(answer.body);
+  } catch (error) {
+    res.destroy();
+    note(answer.status, 'upstream-error', undefined, { reason: error.message });
+    return;
+  }
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  await writeFile(temporary, Buffer.concat([Buffer.from(meta), body]));
+  await rename(temporary, file);
+  note(answer.status, 'recorded');
+  const live = inLiveOrder(body, order);
+  res.writeHead(answer.status, { ...headers, 'content-length': String(live.length) });
+  res.end(live);
 }
 
 /**
