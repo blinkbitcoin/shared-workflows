@@ -564,6 +564,35 @@ test('main starts from the state --seed names, and exits 1 on a seed it cannot r
   assert.match(stderr.text, /fake-github: .*JSON/);
 });
 
+test('main writes the seed\'s refs into the repositories before it is ready, and exits 1 naming a seed ref it cannot write', async () => {
+  const { repos, commit } = repositories();
+  const seed = path.join(scratch, 'refs.json');
+  writeFileSync(seed, JSON.stringify({ refs: { 'x/y': { 'tags/v1.2.3': 'HEAD', 'heads/release': commit } }, pulls: [] }));
+  const stdout = sink();
+  let stop;
+  const stopped = new Promise((resolve) => { stop = resolve; });
+  const done = main([...flags(repos, path.join(scratch, 'refs.jsonl')), '--seed', seed, '--port', '0'], { stdout, stderr: sink(), stopped });
+  await until(() => stdout.text.startsWith('ready'), 'ready');
+  const state = await send(Number(/port=(\d+)/.exec(stdout.text)[1]), 'github.com', '/__state?repository=x/y');
+  stop();
+  assert.equal(await done, 0);
+  assert.equal(git(path.join(repos, 'x/y.git'), 'rev-parse', 'refs/tags/v1.2.3'), commit);
+  assert.equal(JSON.parse(state.body.toString()).refs['heads/release'], commit);
+  assert.equal(JSON.parse(state.body.toString()).refs['tags/v1.2.3'], commit);
+  const cases = [
+    [{ 'x/none': { 'tags/a': 'HEAD' } }, /x\/none, which is not a repository under/],
+    [{ 'not a repository': { 'tags/a': 'HEAD' } }, /not a repository, which is not a repository under/],
+    [{ 'x/y': { 'tags/a..b': 'HEAD' } }, /ref tags\/a\.\.b in x\/y is not a ref name/],
+    [{ 'x/y': { 'tags/b': 'no-such-commit' } }, /rev-parse no-such-commit in x\/y exited 1/],
+  ];
+  for (const [refs, message] of cases) {
+    writeFileSync(seed, JSON.stringify({ refs }));
+    const stderr = sink();
+    assert.equal(await main([...flags(repos, path.join(scratch, 'refs.jsonl')), '--seed', seed, '--port', '0'], { stdout: sink(), stderr }), 1);
+    assert.match(stderr.text, message);
+  }
+});
+
 /** The refs git ls-remote sees in x/y on the fake at PORT, as `{ ref: sha }`. */
 async function lsRemote(port, dir) {
   const { stdout } = await client(port, dir, 'ls-remote', `https://github.com:${port}/x/y`);

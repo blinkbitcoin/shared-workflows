@@ -55,6 +55,8 @@ import { parseArgs } from 'node:util';
 import { createApi, initialState, repositoryView } from './fake-github-api.mjs';
 
 export const USAGE = 'usage: fake-github.mjs --repos DIR --proxy URL --log FILE --cert FILE --key FILE [--seed FILE] [--port N]';
+// --seed FILE: the scenario's github.json; `refs` (see seedRefs) is written
+// into the repositories before the fake says ready, every other key is state.
 
 /** The sha git names a ref that is not there with: a deletion's new value. */
 export const ZERO_SHA = '0'.repeat(40);
@@ -345,6 +347,30 @@ async function codeload(route) {
   return true;
 }
 
+/**
+ * Write a seed's REFS into the bare repositories under REPOSDIR: REFS is
+ * `{ "<owner>/<repository>": { "tags/v1.2.3": "<sha, ref or HEAD>" } }`, each
+ * ref name checked with check-ref-format and set with update-ref to the commit
+ * its target resolves to. Throws, naming the repository and the ref, on a
+ * repository that is not there, a name that is not a ref, or a target that
+ * does not resolve.
+ */
+export async function seedRefs(reposDir, refs, git = 'git') {
+  for (const [repository, wanted] of Object.entries(refs)) {
+    const named = STATE_REPOSITORY.exec(repository);
+    const dir = named && path.join(reposDir, named[1], `${named[2]}.git`);
+    if (!dir || !existsSync(dir)) throw new Error(`the seed's refs name ${repository}, which is not a repository under ${reposDir}`);
+    for (const [ref, target] of Object.entries(wanted)) {
+      const full = `refs/${ref}`;
+      if ((await runGit(git, ['check-ref-format', full], { cwd: dir })).code !== 0) {
+        throw new Error(`the seed's ref ${ref} in ${repository} is not a ref name`);
+      }
+      const sha = succeeded(await runGit(git, ['rev-parse', '--verify', '--quiet', `${target}^{commit}`], { cwd: dir }), `rev-parse ${target} in ${repository}`);
+      succeeded(await runGit(git, ['update-ref', full, sha], { cwd: dir }), `update-ref ${full} in ${repository}`);
+    }
+  }
+}
+
 /** A promise that resolves on the first SIGTERM or SIGINT. */
 function whenSignalled() {
   return new Promise((resolve) => {
@@ -392,11 +418,13 @@ export async function main(argv, { stdout = process.stdout, stderr = process.std
   const file = values.log;
   let server;
   try {
+    const { refs = {}, ...collections } = values.seed ? JSON.parse(readFileSync(values.seed, 'utf8')) : {};
+    await seedRefs(values.repos, refs);
     const handler = createFakeGitHub({
       reposDir: values.repos,
       proxyUrl: values.proxy,
       log: (entry) => append(file, `${JSON.stringify(entry)}\n`),
-      state: initialState(values.seed ? JSON.parse(readFileSync(values.seed, 'utf8')) : {}),
+      state: initialState(collections),
     });
     server = https.createServer({ cert: readFileSync(values.cert), key: readFileSync(values.key) }, handler);
   } catch (error) {
