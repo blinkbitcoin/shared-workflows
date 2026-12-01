@@ -101,7 +101,7 @@ covered_workflows() {
   require_cmd yq
   [[ ! -d "$SCENARIOS/build-android" ]] || fail "build-android scenario builds Android a second time"
   local covered
-  covered="$(covered_workflows)"
+  covered="$(covered_workflows)"$'\n'
   if [[ $'\n'"$covered" != *$'\nbuild-android.yml\n'* ]]; then
     fail "build-android.yml is not reached by any scenario"
   fi
