@@ -55,7 +55,10 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   `update-ca-certificates`, and `ENV NODE_EXTRA_CA_CERTS=<that path>
   SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt`. act and git trust the
   system store; Node fails with `SELF_SIGNED_CERT_IN_CHAIN` without
-  `NODE_EXTRA_CA_CERTS`. **The act image** adds the release's
+  `NODE_EXTRA_CA_CERTS`. It adds the GitHub CLI too (`integration.gh` in
+  `versions.json`, checked against the release's checksums file), which
+  GitHub's ubuntu runners ship and the catthehacker image does not.
+  **The act image** adds the release's
   `act_Linux_<arch>.tar.gz` binary, checked against `checksums.txt`, at
   `/usr/local/bin/act`.
 - **Workflow identity:** act 0.2.99 leaves `job.workflow_repository`,

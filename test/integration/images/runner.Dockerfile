@@ -21,6 +21,24 @@ RUN update-ca-certificates \
         -file /etc/integration/ca.pem -keystore "$store" -storepass changeit; \
     done
 
+# The GitHub CLI, which GitHub's ubuntu runners ship and the base image lacks:
+# the release at GH_VERSION (integration.gh) for this architecture, checked
+# against the release's checksums file.
+ARG GH_VERSION
+RUN set -eu; \
+    case "$(uname -m)" in aarch64 | arm64) arch=arm64 ;; x86_64) arch=amd64 ;; *) echo "no gh release for $(uname -m)" >&2; exit 1 ;; esac; \
+    asset="gh_${GH_VERSION}_linux_${arch}.tar.gz"; \
+    sums="gh_${GH_VERSION}_checksums.txt"; \
+    base="https://github.com/cli/cli/releases/download/v${GH_VERSION}"; \
+    cd /tmp; \
+    curl -fsSL -o "$asset" "$base/$asset"; \
+    curl -fsSL -o "$sums" "$base/$sums"; \
+    grep " $asset\$" "$sums" | sha256sum -c -; \
+    tar -xzf "$asset"; \
+    install -m 0755 "gh_${GH_VERSION}_linux_${arch}/bin/gh" /usr/local/bin/gh; \
+    rm -rf "$asset" "$sums" "gh_${GH_VERSION}_linux_${arch}"; \
+    gh --version
+
 # Node reads neither the system store nor the bundle by default.
 ENV NODE_EXTRA_CA_CERTS=/etc/integration/ca.pem \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt

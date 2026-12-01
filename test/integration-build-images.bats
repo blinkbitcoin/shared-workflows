@@ -8,7 +8,8 @@
 # build, a missing tag building with the base digest and the act version from
 # versions.json, the tag following the Dockerfile, the base digest and the
 # authority, a failed build naming its image, a missing or absent authority
-# file, a versions.json without the pins, and the traced group. The
+# file, a versions.json without the pins or the gh pin, the runner tag
+# following the gh pin, and the traced group. The
 # Dockerfiles themselves are built for real once by hand (the task report),
 # since a bats suite does not pull images.
 
@@ -46,16 +47,18 @@ builds() { stub_calls docker | grep '^build ' || true; }
   [ "$(builds | wc -l | tr -d ' ')" -eq 2 ] || fail "builds: $(builds)"
 }
 
-@test "each build gets the base digest from versions.json, the act image the act version too" {
+@test "each build gets the base digest from versions.json, the runner image the gh version, the act image the act version" {
   run bash "$SCRIPT" "$CA"
   [ "$status" -eq 0 ] || fail "status $status: $output"
-  local runner act version
+  local runner act version gh
   runner="$(yq -r '.integration.runnerImage' "$TABLE")"
   act="$(yq -r '.integration.actImage' "$TABLE")"
   version="$(yq -r '.mise[] | select(.tool == "act") | .version' "$TABLE")"
+  gh="$(yq -r '.integration.gh' "$TABLE")"
+  [[ "$gh" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "integration.gh is not a version: $gh"
   [[ "$runner" == *@sha256:* ]] || fail "runnerImage is not a digest: $runner"
   [[ "$act" == *@sha256:* ]] || fail "actImage is not a digest: $act"
-  builds | grep -qF -- "--build-arg BASE=$runner" || fail "no runner build with BASE=$runner: $(builds)"
+  builds | grep -qF -- "--build-arg BASE=$runner --build-arg GH_VERSION=$gh" || fail "no runner build with BASE=$runner and GH_VERSION=$gh: $(builds)"
   builds | grep -qF -- "--build-arg BASE=$act --build-arg ACT_VERSION=$version" || fail "no act build with BASE=$act and ACT_VERSION=$version: $(builds)"
 }
 
@@ -156,4 +159,31 @@ BODY
   run bash "$copy/scripts/integration/build-images.sh" "$CA"
   [ "$status" -ne 0 ] || fail "missing pins were accepted"
   [[ "$output" == *"integration.runnerImage"* ]] || fail "the pin is not named: $output"
+}
+
+@test "another gh version gives another runner tag and keeps the act tag" {
+  local copy="$BATS_TEST_TMPDIR/repo" first second
+  mkdir -p "$copy/scripts/integration" "$copy/scripts/lib" "$copy/packages/app-tooling" "$copy/test/integration"
+  cp "$SCRIPT" "$copy/scripts/integration/"
+  cp "$REPO_ROOT/scripts/lib/common.sh" "$copy/scripts/lib/"
+  cp -R "$REPO_ROOT/test/integration/images" "$copy/test/integration/"
+  cp "$TABLE" "$copy/packages/app-tooling/versions.json"
+  first="$(bash "$copy/scripts/integration/build-images.sh" "$CA" 2>/dev/null)"
+  yq -o=json -i '.integration.gh = "0.0.1"' "$copy/packages/app-tooling/versions.json"
+  second="$(bash "$copy/scripts/integration/build-images.sh" "$CA" 2>/dev/null)"
+  [ "$(sed -n 1p <<< "$second")" != "$(sed -n 1p <<< "$first")" ] || fail "the runner tag did not follow the gh version"
+  [ "$(sed -n 2p <<< "$second")" = "$(sed -n 2p <<< "$first")" ] || fail "the act tag moved with the gh version"
+}
+
+@test "a versions.json without the gh pin is refused, naming it" {
+  local copy="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$copy/scripts/integration" "$copy/scripts/lib" "$copy/packages/app-tooling" "$copy/test/integration"
+  cp "$SCRIPT" "$copy/scripts/integration/"
+  cp "$REPO_ROOT/scripts/lib/common.sh" "$copy/scripts/lib/"
+  cp -R "$REPO_ROOT/test/integration/images" "$copy/test/integration/"
+  yq -o=json 'del(.integration.gh)' "$TABLE" > "$copy/packages/app-tooling/versions.json"
+  run bash "$copy/scripts/integration/build-images.sh" "$CA"
+  [ "$status" -ne 0 ] || fail "a missing gh pin was accepted"
+  [[ "$output" == *"integration.gh"* ]] || fail "the pin is not named: $output"
+  [ -z "$(builds)" ] || fail "built without the pin: $(builds)"
 }
