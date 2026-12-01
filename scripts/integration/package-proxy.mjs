@@ -218,19 +218,30 @@ export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl }) {
   };
 }
 
-/** Answer REQ from the entry in FILE, or with 599 when there is none. */
+/**
+ * Answer REQ from the entry in FILE, or with 599 when there is none. A HEAD
+ * with no entry of its own is answered from the GET of the same URL and
+ * Accept, headers only: a client whose cache was cold when it was recorded
+ * GETs what it later, warm, only HEADs (pnpm with a restored store).
+ */
 async function replay(req, res, { host, file, note }) {
-  const entry = await readEntry(file);
+  let entry = await readEntry(file);
+  let fromGet = false;
+  if (!entry && req.method === 'HEAD') {
+    entry = await readEntry(path.join(path.dirname(file), cacheKey('GET', host, req.url, normalAccept(req.headers.accept))));
+    fromGet = entry !== null;
+  }
   if (!entry) {
     reply(res, 599, `not recorded: ${req.method} ${host}${req.url} - run make test-integration ARGS=--record`);
     note(599, 'missed');
     return;
   }
   const headers = { ...entry.meta.headers };
-  if (req.method !== 'HEAD') headers['content-length'] = String(entry.size);
+  if (req.method !== 'HEAD' || fromGet) headers['content-length'] = String(entry.size);
   res.writeHead(entry.meta.status, headers);
   note(entry.meta.status, 'replayed');
-  pipeline(createReadStream(file, { start: entry.offset }), res, ignore);
+  if (req.method === 'HEAD') res.end();
+  else pipeline(createReadStream(file, { start: entry.offset }), res, ignore);
 }
 
 /** Ask upstream for REQ, following redirects to allowed hosts, and answer with what comes back. */

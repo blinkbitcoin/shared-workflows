@@ -321,6 +321,24 @@ test('a HEAD answer is recorded and replayed with its headers and no body', asyn
   assert.equal(get.status, 599, 'a HEAD answer is not a GET answer');
 });
 
+test('a replayed HEAD with no entry of its own is answered from the recorded GET, headers only; without either it is a miss', async () => {
+  const dir = cacheDir();
+  const remote = upstream({ 'https://registry.npmjs.org/left-pad': { headers: { etag: '"g"' }, body: 'the document' } });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
+  await send(recording.port, 'registry.npmjs.org', '/left-pad');
+  await recording.close();
+  const replaying = await proxy('replay', { dir });
+  const head = await send(replaying.port, 'registry.npmjs.org', '/left-pad', { method: 'HEAD' });
+  const other = await send(replaying.port, 'registry.npmjs.org', '/right-pad', { method: 'HEAD' });
+  await replaying.close();
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.etag, '"g"');
+  assert.equal(head.headers['content-length'], String('the document'.length), 'the GET body\'s length');
+  assert.equal(head.body.length, 0);
+  assert.equal(other.status, 599);
+  assert.deepEqual(replaying.entries.map((entry) => entry.outcome), ['replayed', 'missed']);
+});
+
 test('a 404 is an answer like any other: recorded, then replayed', async () => {
   const dir = cacheDir();
   const recording = await proxy('record', { dir });
