@@ -503,7 +503,12 @@ FAIL npm 1s: requests.missed: expected 0, got 1: GET registry.npmjs.org /is-numb
 ```
 
 Recording asks the registries for every body unencoded, so the cache holds
-it as any client can read it.
+it as any client can read it. Each cell's proxy asks upstream once per entry:
+a request for an entry it is recording waits for that recording, and a later
+one is answered from it and logged `recorded-earlier`. Every job of a cell
+asks for the same ~2,700 full npm documents, over a gigabyte unencoded, and
+asked once per job they filled the line until pnpm gave up on 30 MB tarballs
+after its 60-second request timeout (`error decoding response body`).
 
 **The verdict is `scripts/integration/assert-run.mjs`'s, not act's exit
 status.** Once act ends, the run writes the cell's `github-state.json` (the
@@ -520,7 +525,7 @@ Each run writes `.integration/<UTC run id>/` (gitignored): `fakes/<name>.jsonl`
 with every request the setup cell's fakes saw, and per scenario its cell's
 `fakes/`, `repos/`, `cell.log` (everything the cell printed), `act.jsonl`
 (act's `--json` log), `artifacts/`, `github-state.json`, `verdict.json`
-(assert-run's) and `requests.jsonl`, its own cell's fakes' lines (the proxy's carry an `outcome`: `recorded`, `replayed`, `denied`,
+(assert-run's) and `requests.jsonl`, its own cell's fakes' lines (the proxy's carry an `outcome`: `recorded`, `recorded-earlier`, `replayed`, `denied`,
 `missed` or `upstream-error`; the fake GitHub's `served`, `not-found`,
 `forwarded`, `undeclared` or `error`), and `consumer-requests.jsonl`, the
 lines from the fixture consumer's pin. The script exits 0 when every scenario passed, 1 when one failed (or the

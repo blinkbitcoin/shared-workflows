@@ -9,7 +9,10 @@
 // respelled Accept hits the same entry); a recorded answer replayed byte for byte, with its status and
 // headers but without `date`, `set-cookie` or hop-by-hop headers, and its
 // content-length the stored body's size; a HEAD answer; a 404 recorded and
-// replayed; a recording refreshing an older one; a replay miss (599, naming
+// replayed; a recording refreshing an older one; one recording asking upstream once
+// per entry (a request while it records waits for it, a later one is answered
+// from it and logged `recorded-earlier`, a positional POST in each client's
+// order; one that stored nothing leaves the next to ask again; a lost entry a miss); a replay miss (599, naming
 // the request and the command that records it); a host off the allow list
 // (403, denied, in both modes, upstream never asked); github.com answered for
 // its release downloads alone (followed to the asset host and stored under the
@@ -590,17 +593,91 @@ test('recording again refreshes an entry', async () => {
   const dir = cacheDir();
   let version = 1;
   const remote = upstream({ 'https://registry.npmjs.org/moving': () => ({ body: `version ${version}` }) });
+  const first = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
+  await send(first.port, 'registry.npmjs.org', '/moving');
+  await first.close();
+  version = 2;
   const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
   await send(recording.port, 'registry.npmjs.org', '/moving');
-  version = 2;
-  await send(recording.port, 'registry.npmjs.org', '/moving');
   await recording.close();
-  assert.equal(remote.calls.length, 2, 'recording always asks upstream');
+  assert.equal(remote.calls.length, 2, 'a new recording asks upstream again');
   const replaying = await proxy('replay', { dir });
   const replayed = await send(replaying.port, 'registry.npmjs.org', '/moving');
   await replaying.close();
   assert.equal(replayed.body.toString(), 'version 2');
   assert.equal(readdirSync(dir).length, 1);
+});
+
+test('one recording asks upstream once per entry: a request while it records waits for it, a later one is answered from it', async () => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const remote = upstream({
+    'https://registry.npmjs.org/expo': async () => {
+      await held;
+      return { headers: { 'content-type': 'application/json' }, body: '{"name":"expo"}' };
+    },
+  });
+  const recording = await proxy('record', { fetchImpl: remote.fetchImpl });
+  const asked = [send(recording.port, 'registry.npmjs.org', '/expo'), send(recording.port, 'registry.npmjs.org', '/expo')];
+  await until(() => remote.calls.length === 1, 'the first request to reach upstream');
+  release();
+  const answers = await Promise.all(asked);
+  const later = await send(recording.port, 'registry.npmjs.org', '/expo');
+  await recording.close();
+  assert.equal(remote.calls.length, 1, 'upstream asked once');
+  for (const answer of [...answers, later]) {
+    assert.equal(answer.status, 200);
+    assert.equal(answer.body.toString(), '{"name":"expo"}');
+    assert.equal(answer.headers['content-type'], 'application/json');
+  }
+  assert.deepEqual(recording.entries.map((entry) => entry.outcome).sort(), ['recorded', 'recorded-earlier', 'recorded-earlier']);
+});
+
+test('a recording that stored nothing leaves the next request to ask upstream again', async () => {
+  let status = 503;
+  const remote = upstream({ 'https://registry.npmjs.org/flaky': () => ({ status, body: `status ${status}` }) });
+  const recording = await proxy('record', { fetchImpl: remote.fetchImpl });
+  const failed = await send(recording.port, 'registry.npmjs.org', '/flaky');
+  status = 200;
+  const second = await send(recording.port, 'registry.npmjs.org', '/flaky');
+  const third = await send(recording.port, 'registry.npmjs.org', '/flaky');
+  await recording.close();
+  assert.equal(failed.status, 503);
+  assert.equal(second.body.toString(), 'status 200');
+  assert.equal(third.body.toString(), 'status 200');
+  assert.equal(remote.calls.length, 2);
+  assert.deepEqual(recording.entries.map((entry) => entry.outcome), ['upstream-error', 'recorded', 'recorded-earlier']);
+});
+
+test('an entry this recording stored and then lost is a miss, logged as one', async () => {
+  const remote = upstream({ 'https://registry.npmjs.org/gone': { body: 'here' } });
+  const recording = await proxy('record', { fetchImpl: remote.fetchImpl });
+  await send(recording.port, 'registry.npmjs.org', '/gone');
+  await until(() => recording.entries.length === 1, 'the recording to be stored');
+  rmSync(path.join(recording.dir, cacheKey('GET', 'registry.npmjs.org', '/gone')));
+  const lost = await send(recording.port, 'registry.npmjs.org', '/gone');
+  await recording.close();
+  assert.equal(lost.status, 599);
+  assert.deepEqual(recording.entries.map((entry) => entry.outcome), ['recorded', 'missed']);
+});
+
+test('a positional POST recorded once is answered again in the order each client asks in', async () => {
+  const queries = [{ package: { name: 'b' } }, { package: { name: 'a' } }];
+  const remote = upstream({
+    'POST https://api.osv.dev/v1/querybatch': (request) => {
+      const sent = JSON.parse(request.body.toString());
+      return { headers: { 'content-type': 'application/json' }, body: JSON.stringify({ results: sent.queries.map((query) => ({ for: query.package.name })) }) };
+    },
+  });
+  const recording = await proxy('record', { fetchImpl: remote.fetchImpl, allow: ['api.osv.dev'] });
+  const ask = (list) => send(recording.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ queries: list }) });
+  const first = await ask(queries);
+  const second = await ask([...queries].reverse());
+  await recording.close();
+  assert.equal(remote.calls.length, 1);
+  assert.deepEqual(JSON.parse(first.body).results.map((result) => result.for), ['b', 'a']);
+  assert.deepEqual(JSON.parse(second.body).results.map((result) => result.for), ['a', 'b']);
+  assert.deepEqual(recording.entries.map((entry) => entry.outcome), ['recorded', 'recorded-earlier']);
 });
 
 test('a replay miss answers 599 naming the request and the command that records it, and is logged', async () => {
