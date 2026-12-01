@@ -47,6 +47,22 @@ dependencies afresh. `biome format .` (2.6.9) is clean and
 | `0004-anchor-init-and-port-pins-on-formatted-markdown.patch` | `scripts/` | fb30bfa (init's tests on Biome-formatted Markdown), 5ca93ed (init's anchors and the port pins), fec8903 and c977735 (their `scripts/` parts) |
 | `0005-format-markdown-and-yaml-and-name-oxlint.patch` | every other Markdown file, `.claude/` | 389b615 (`biome format --write .`), 389c9cd and aa8cdbf (oxlint where ESLint was), the `docs/` parts of fec8903, 83685e3, c977735, 5ed13b2 and 5e9623f |
 
+To regenerate the set when the adoption branch moves, in a scratch clone of the
+template at the branch's new head:
+
+1. Undo the pin step's part: restore `eslint.config.mjs` from 3ca933f, delete
+   `.github/workflows/ci-dependency-age.yml`, take 3ca933f's `.mise.toml` with
+   the branch's own edits to it (today one comment line, oxlint for eslint), and
+   in `package.json` put the devDependencies listed above and the `check:lint`
+   and `fix:lint` scripts back as fec8903 had them, with
+   `@blinkbitcoin/app-tooling` at 3ca933f's `github:` specifier.
+2. `pnpm install --lockfile-only --ignore-scripts`, and commit.
+3. `git diff 3ca933f HEAD -- <paths>` for each row of the table, into its patch;
+   a new path goes in the row it belongs to.
+4. Check it: the five patches applied to 3ca933f give the commit's tree; then
+   link the package, `pnpm install` and `pnpm exec sync-tooling --root .`, and
+   compare with the branch's head.
+
 Delete a patch when the template's main carries its changes.
 
 A patch here is for what the template must change to take this tooling, never
