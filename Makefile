@@ -136,6 +136,11 @@ test-smoke-local-android: ## test-smoke-local, then the unsigned Android build
 # CONTRIBUTING.md, "Running the integration tests".
 test-integration: ## Run the isolated integration scenarios in containers (SCENARIO=name for one, SET=slow for the slow set, ARGS=--record to refresh the recorded downloads, ARGS=--refresh-cache to empty the act caches first)
 	SET='$(SET)' $(MISE) bash scripts/integration/run.sh $(ARGS) $(SCENARIO)
+# Not part of `check`: a live view of the newest run under .integration/, for a
+# second terminal while `make test-integration` runs. See CONTRIBUTING.md,
+# "Running the integration tests".
+watch-integration: ## Watch the newest integration run live, one line per scenario (ARGS='--run <dir>' for another run, ARGS=--once for one frame)
+	$(MISE) node scripts/integration/watch.mjs $(ARGS)
 # Where a GitHub Actions run spent its time, read with your own gh login:
 # make report-run-timing RUN=<run URL> [ARGS='--logs --compare <run URL>'].
 # The check is make's own, so an empty RUN names the variable, not just the usage.

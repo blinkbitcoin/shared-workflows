@@ -323,6 +323,23 @@ make test-integration ARGS=--record    # refresh the recorded downloads, from em
 make test-integration ARGS=--refresh-cache  # empty the act caches of the scenarios run, then run them
 ```
 
+Watch a run from a second terminal while it goes:
+
+```sh
+make watch-integration                 # the newest run under .integration/, redrawn each second until every scenario has a verdict
+make watch-integration ARGS=--once     # one frame, then exit (exit status 0 unless a scenario failed)
+make watch-integration ARGS='--run .integration/<run>'  # a given run, finished or not
+```
+
+Each scenario is one line: its **name**; its **state** (`queued` before its
+`act.jsonl` has a line, `running`, then `PASS`, `FAIL` or `timeout` from its
+`verdict.json`); the **time** since its first log line against its ceiling
+(`142s/300s`); and the **job and step** it is in now, or, for a failed one,
+the first failing job and step. The header counts passed, failed, running and
+queued scenarios. Without a terminal it prints plain frames. For a
+container-level view (the cells' networks and containers),
+[lazydocker](https://github.com/jesseduffield/lazydocker) is an optional extra.
+
 It needs Docker running and nothing else: no pushed branch, no secret, and no
 network once the images are built, the actions mirrored and the fixture
 consumer's template fetched.
