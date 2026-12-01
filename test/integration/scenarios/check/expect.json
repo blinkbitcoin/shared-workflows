@@ -1,16 +1,16 @@
 {
   "jobs": {
-    "caller/changes": "success",
-    "caller/contract": "success",
-    "caller/code": "success",
-    "caller/docs": "success",
-    "caller/dependencies": "success",
-    "caller/ci": "success",
-    "caller/secrets": "success",
-    "caller/generated": "skipped",
-    "caller/app-suites": "skipped",
-    "caller/prebuild": "skipped",
-    "caller/release": "skipped",
-    "caller/commits": "skipped"
+    "changes": "success",
+    "contract": "success",
+    "code": "success",
+    "docs": "success",
+    "dependencies": "success",
+    "ci": "success",
+    "secrets": "success",
+    "generated": "skipped",
+    "app-suites": "skipped",
+    "prebuild": "skipped",
+    "release": "skipped",
+    "commits": "skipped"
   }
 }

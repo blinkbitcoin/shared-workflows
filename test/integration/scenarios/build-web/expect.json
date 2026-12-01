@@ -1,9 +1,11 @@
 {
   "jobs": {
-    "caller/changes": "success",
-    "caller/build": "success",
-    "caller/e2e": "skipped",
-    "caller/deploy": "skipped"
+    "changes": "success",
+    "build": "success",
+    "e2e": "skipped",
+    "deploy": "skipped"
   },
-  "artifacts": ["web-dist"]
+  "artifacts": [
+    "web-dist"
+  ]
 }

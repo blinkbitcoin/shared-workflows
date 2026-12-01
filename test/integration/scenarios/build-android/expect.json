@@ -1,6 +1,13 @@
 {
-  "jobs": { "prepare/prepare": "success", "build-android/build": "success" },
-  "artifacts": ["build-info", "android-apk", "android-aab"],
+  "jobs": {
+    "prepare": "success",
+    "build": "success"
+  },
+  "artifacts": [
+    "build-info",
+    "android-apk",
+    "android-aab"
+  ],
   "set": "slow",
   "timeoutSeconds": 2700
 }

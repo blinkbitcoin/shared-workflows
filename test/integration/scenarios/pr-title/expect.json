@@ -1,1 +1,5 @@
-{ "jobs": { "title/title": "success" } }
+{
+  "jobs": {
+    "title": "success"
+  }
+}

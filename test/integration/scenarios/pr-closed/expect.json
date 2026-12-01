@@ -1,8 +1,25 @@
 {
-  "jobs": { "seed": "success", "closed/cancel": "success", "closed/badges-cleanup": "success", "verify": "success" },
+  "jobs": {
+    "seed": "success",
+    "cancel": "success",
+    "badges-cleanup": "success",
+    "verify": "success"
+  },
   "github": {
-    "refs": { "heads/gh-pages": "<any>" },
-    "pushes": [{ "ref": "refs/heads/gh-pages" }],
-    "runs": [{ "id": 101, "status": "completed", "conclusion": "cancelled" }]
+    "refs": {
+      "heads/gh-pages": "<any>"
+    },
+    "pushes": [
+      {
+        "ref": "refs/heads/gh-pages"
+      }
+    ],
+    "runs": [
+      {
+        "id": 101,
+        "status": "completed",
+        "conclusion": "cancelled"
+      }
+    ]
   }
 }

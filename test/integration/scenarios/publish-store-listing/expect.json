@@ -1,1 +1,6 @@
-{ "jobs": { "listing/ios/lane": "success", "listing/android/lane": "success" } }
+{
+  "jobs": {
+    "Push iOS listing/Publish store/Store": "success",
+    "Push Android listing/Publish store/Store": "success"
+  }
+}

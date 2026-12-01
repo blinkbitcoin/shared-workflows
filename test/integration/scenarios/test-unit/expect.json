@@ -1,4 +1,8 @@
 {
-  "jobs": { "caller/unit": "success" },
-  "artifacts": ["coverage"]
+  "jobs": {
+    "unit": "success"
+  },
+  "artifacts": [
+    "coverage"
+  ]
 }

@@ -1,7 +1,15 @@
 {
-  "jobs": { "badges/badges": "success" },
+  "jobs": {
+    "badges": "success"
+  },
   "github": {
-    "refs": { "heads/gh-pages": "<any>" },
-    "pushes": [{ "ref": "refs/heads/gh-pages" }]
+    "refs": {
+      "heads/gh-pages": "<any>"
+    },
+    "pushes": [
+      {
+        "ref": "refs/heads/gh-pages"
+      }
+    ]
   }
 }

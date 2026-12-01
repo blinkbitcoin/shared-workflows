@@ -1,7 +1,9 @@
 {
   "jobs": {
-    "caller/settings": "success",
-    "caller/verdict": "success"
+    "settings": "success",
+    "verdict": "success"
   },
-  "artifacts": ["security-sarif-dependencies"]
+  "artifacts": [
+    "security-sarif-dependencies"
+  ]
 }

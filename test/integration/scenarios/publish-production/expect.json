@@ -1,10 +1,10 @@
 {
   "jobs": {
-    "publish/prepare/prepare": "success",
-    "publish/github-release/release": "success",
-    "publish/stage-append/release": "success",
-    "publish/ios-release/lane": "success",
-    "publish/android-release/lane": "success"
+    "prepare": "success",
+    "Release/Publish GitHub release/Publish": "success",
+    "Attach stage note/Publish GitHub release/Publish": "success",
+    "Release iOS/Publish store/Store": "success",
+    "Release Android/Publish store/Store": "success"
   },
   "github": {
     "releases": [

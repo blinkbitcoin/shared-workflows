@@ -1,7 +1,23 @@
 {
-  "jobs": { "seed": "success", "release/release": "success" },
+  "jobs": {
+    "seed": "success",
+    "release": "success"
+  },
   "github": {
-    "refs": { "tags/v0.10.3-build.1272": "<any>" },
-    "releases": [{ "tag": "v0.10.3-build.1272", "name": "v0.10.3 build 1272", "prerelease": true, "assets": ["app-release.aab", "build-info.json", "SHA256SUMS"] }]
+    "refs": {
+      "tags/v0.10.3-build.1272": "<any>"
+    },
+    "releases": [
+      {
+        "tag": "v0.10.3-build.1272",
+        "name": "v0.10.3 build 1272",
+        "prerelease": true,
+        "assets": [
+          "app-release.aab",
+          "build-info.json",
+          "SHA256SUMS"
+        ]
+      }
+    ]
   }
 }

@@ -1,7 +1,13 @@
 {
   "jobs": {
-    "caller/changes": "success",
-    "caller/code-scanning": "success"
+    "changes": "success",
+    "code-scanning": "success"
   },
-  "github": { "sarifs": [{ "repository": "<any>" }] }
+  "github": {
+    "sarifs": [
+      {
+        "repository": "<any>"
+      }
+    ]
+  }
 }

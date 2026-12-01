@@ -1,1 +1,5 @@
-{ "jobs": { "caller/check": "success" } }
+{
+  "jobs": {
+    "check": "failure"
+  }
+}
