@@ -41,15 +41,17 @@ HARNESS_ONLY=(hello)
   require_cmd yq
   local dir used file
   for dir in "$SCENARIOS"/*/; do
-    [[ " ${HARNESS_ONLY[*]} " == *" $(basename "$dir") "* ]] && continue
+    if [[ " ${HARNESS_ONLY[*]} " == *" $(basename "$dir") "* ]]; then continue; fi
     used="$(yq -r '.jobs[].uses // ""' "$dir/caller.yml")"
     [[ -n "$used" ]] || fail "$(basename "$dir")/caller.yml has no job with uses:"
     while IFS= read -r file; do
-      [[ -z "$file" ]] && continue
-      [[ "$file" == ./.github/workflows/*.yml ]] ||
+      if [[ -z "$file" ]]; then continue; fi
+      if [[ "$file" != ./.github/workflows/*.yml ]]; then
         fail "$(basename "$dir")/caller.yml uses $file, not a local ./.github/workflows/*.yml"
-      [[ -f "$BATS_TEST_DIRNAME/../${file#./}" ]] ||
+      fi
+      if [[ ! -f "$BATS_TEST_DIRNAME/../${file#./}" ]]; then
         fail "$(basename "$dir")/caller.yml uses $file, which does not exist"
+      fi
     done <<< "$used"
   done
 }
@@ -59,10 +61,10 @@ HARNESS_ONLY=(hello)
   local workflow name skip missing=()
   for workflow in "$WORKFLOWS"/*.yml; do
     name="$(basename "$workflow")"
-    [[ "$name" == self-* ]] && continue
+    if [[ "$name" == self-* ]]; then continue; fi
     skip=false
     for entry in "${UNCOVERED[@]}"; do
-      [[ "$entry" == "$name" ]] && skip=true
+      if [[ "$entry" == "$name" ]]; then skip=true; fi
     done
     $skip && continue
     yq -e '.on.workflow_call' "$workflow" > /dev/null 2>&1 || continue
@@ -75,7 +77,7 @@ HARNESS_ONLY=(hello)
 @test "the uncovered list names only workflows that exist" {
   local entry
   for entry in "${UNCOVERED[@]}"; do
-    [[ "$entry" == *.yml ]] || continue
+    if [[ "$entry" != *.yml ]]; then continue; fi
     [[ -f "$WORKFLOWS/$entry" ]] || fail "UNCOVERED lists $entry, which is not in .github/workflows/"
   done
 }
