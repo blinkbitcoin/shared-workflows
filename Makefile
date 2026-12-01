@@ -134,8 +134,8 @@ test-smoke-local-android: ## test-smoke-local, then the unsigned Android build
 # Not part of `check`: it needs Docker, builds two images the first time, and
 # runs each scenario's workflow under act on a network with no route out. See
 # CONTRIBUTING.md, "Running the integration tests".
-test-integration: ## Run the isolated integration scenarios in containers (SCENARIO=name for one, ARGS=--record to refresh the recorded downloads)
-	$(MISE) bash scripts/integration/run.sh $(ARGS) $(SCENARIO)
+test-integration: ## Run the isolated integration scenarios in containers (SCENARIO=name for one, SET=slow for the slow set, ARGS=--record to refresh the recorded downloads)
+	SET='$(SET)' $(MISE) bash scripts/integration/run.sh $(ARGS) $(SCENARIO)
 # Where a GitHub Actions run spent its time, read with your own gh login:
 # make report-run-timing RUN=<run URL> [ARGS='--logs --compare <run URL>'].
 # The check is make's own, so an empty RUN names the variable, not just the usage.

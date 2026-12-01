@@ -79,12 +79,28 @@ for arg in "$@"; do
   esac
 done
 
+require_cmd docker cksum yq git
+
+# SET picks the scenarios a run with none named takes: default, or slow for
+# those whose expect.json says "set": "slow". A scenario named runs whatever its set.
+scenario_set="${SET:-default}"
+case "$scenario_set" in
+  default | slow) ;;
+  *) setup_error "SET=$scenario_set: the sets are default and slow" ;;
+esac
+scenario_set_of() {
+  local expect="$1/expect.json"
+  [ -f "$expect" ] || { printf 'default\n'; return 0; }
+  yq -p json -r '.set // "default"' "$expect" || setup_error "could not read the set of $expect"
+}
 scenarios_dir="${WORKFLOWS_INTEGRATION_SCENARIOS:-$root/test/integration/scenarios}"
 if [ "${#scenarios_wanted[@]}" -eq 0 ]; then
   for dir in "$scenarios_dir"/*/; do
-    [ -f "$dir/caller.yml" ] && scenarios_wanted+=("$(basename "$dir")")
+    [ -f "$dir/caller.yml" ] || continue
+    set_of="$(scenario_set_of "$dir")"
+    [ "$set_of" != "$scenario_set" ] || scenarios_wanted+=("$(basename "$dir")")
   done
-  [ "${#scenarios_wanted[@]}" -gt 0 ] || setup_error "no scenario under $scenarios_dir"
+  [ "${#scenarios_wanted[@]}" -gt 0 ] || setup_error "no scenario in the $scenario_set set under $scenarios_dir"
 fi
 for scenario in "${scenarios_wanted[@]}"; do
   [ -f "$scenarios_dir/$scenario/caller.yml" ] ||
@@ -98,7 +114,6 @@ for scenario in "${scenarios_wanted[@]}"; do
   fi
 done
 
-require_cmd docker cksum yq git
 
 # refuse_services CALLER - a setup error when CALLER, or a workflow under
 # $repository's .github/workflows (the scenario's clone of the snapshot, where

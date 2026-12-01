@@ -68,6 +68,9 @@ setup() {
   git -C "$template" -c user.name=test -c user.email=test@example.invalid commit -q -m template
   export WORKFLOWS_INTEGRATION_CONSUMER="$BATS_TEST_TMPDIR/consumer.json"
   printf '{ "repository": "blinkbitcoin/react-native-mobile-template", "sha": "%s" }\n' "$(git -C "$template" rev-parse HEAD)" > "$WORKFLOWS_INTEGRATION_CONSUMER"
+  # The test's template carries none of the real one's files, so no migration applies to it.
+  export WORKFLOWS_INTEGRATION_MIGRATIONS="$BATS_TEST_TMPDIR/migrations"
+  mkdir -p "$WORKFLOWS_INTEGRATION_MIGRATIONS"
   # A hello of the test's own, which uses no action: the real one checks out
   # the fixture consumer, which only a real run serves.
   scenario hello
@@ -300,6 +303,33 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   [ "$status" -eq 0 ] || fail "status $status: $output"
   contains "$output" "PASS one" || fail "one did not run: $output"
   contains "$output" "PASS two" || fail "two did not run: $output"
+}
+
+@test "with no scenario named, a scenario whose expect.json says set slow is left out, and SET=slow runs only those" {
+  scenario quick
+  scenario long
+  printf '{"set": "slow", "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/long/expect.json"
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "PASS quick" || fail "quick did not run: $output"
+  not_contains "$output" "PASS long" || fail "the slow scenario ran in the default set: $output"
+  SET=slow run bash "$SCRIPT"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "PASS long" || fail "the slow scenario did not run with SET=slow: $output"
+  not_contains "$output" "PASS quick" || fail "a default scenario ran with SET=slow: $output"
+  run bash "$SCRIPT" long
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "PASS long" || fail "a slow scenario named on the command line did not run: $output"
+}
+
+@test "a SET that is neither default nor slow, or a set with no scenario, exits 2 before anything starts" {
+  SET=fast run bash "$SCRIPT"
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "SET=fast" || fail "the set is not named: $output"
+  SET=slow run bash "$SCRIPT"
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "no scenario in the slow set" || fail "the empty set is not named: $output"
+  [ -z "$(docker_calls 'network create')" ] || fail "a network was created: $(stub_calls docker)"
 }
 
 @test "--record is accepted and named in the run's opening line" {
