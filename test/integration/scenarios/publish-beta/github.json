@@ -1,5 +1,5 @@
 {
-  "refs": { "blinkbitcoin/react-native-mobile-template": { "tags/v0.10.3": "HEAD" } },
+  "refs": { "blinkbitcoin/react-native-mobile-template": { "tags/v0.10.3": "HEAD", "tags/v0.10.3-build.1272": "HEAD" } },
   "releases": [
     { "id": 1, "repository": "blinkbitcoin/react-native-mobile-template", "tag_name": "v0.10.3", "name": "v0.10.3", "body": "", "draft": false, "prerelease": true, "assets": [] },
     {
