@@ -7,21 +7,18 @@
 
 The isolated integration tests
 ([design](../superpowers/specs/2026-12-01-isolated-integration-tests-design.md))
-rest on three things no test here had shown: act running in a container with
-its job containers on an internal network and its artifact server reachable;
-`actions/checkout` and act's own action fetch cloning over HTTPS from a fake
-answering as `github.com`; and `job.workflow_repository` / `job.workflow_sha`
-coming from a local clone. A spike on 2026-12-01 (act 0.2.99, Docker Desktop,
-linux/arm64) ran a caller that calls a local reusable workflow: two jobs
-checking out a fixture repository and the workflow repository, uploading an
-artifact, a third job downloading it, all against a fake serving bare
-repositories and mirrors of `actions/checkout` (`v7` and its v7.0.1 SHA),
-`actions/upload-artifact@v4.6.2` and `actions/download-artifact@v4.3.0`.
+rest on three unproven things: act in a container with its jobs on an internal
+network and its artifact server reachable; act and `actions/checkout` cloning
+over HTTPS from a fake `github.com`; and `job.workflow_repository` /
+`job.workflow_sha` coming from a local clone. A spike (act 0.2.99, Docker
+Desktop, linux/arm64) ran a local reusable workflow whose jobs checked out a
+fixture repository and the workflow repository, and passed an artifact between
+jobs, with mirrors of `actions/checkout` (`v7` and its v7.0.1 SHA),
+`upload-artifact@v4.6.2` and `download-artifact@v4.3.0`. All three held, and
+neither fallback is needed. The spike's code was thrown away; task 2 rebuilds
+the authority, the fake and the two images from this record.
 
 ## Decision
-
-All three hold as designed; neither fallback (`--local-repository` stand-ins,
-act on the host with `--github-instance`) is needed. Later tasks use exactly:
 
 ```bash
 docker network create --internal "$network"
@@ -36,50 +33,57 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   -s GITHUB_TOKEN=<any non-empty value>'
 ```
 
-- **Images:** the runner image is
+- **The authority,** made with the runner image's OpenSSL 3 (macOS's LibreSSL
+  lacks these flags):
+  `openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=<name>" -keyout ca.key -out ca.crt -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"`,
+  then the server certificate:
+  `openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=github.com" -keyout server.key -out server.crt -CA ca.crt -CAkey ca.key -addext "subjectAltName=DNS:github.com,DNS:api.github.com,DNS:codeload.github.com" -addext "extendedKeyUsage=serverAuth" -addext "basicConstraints=CA:FALSE"`.
+- **The fake** is a Node HTTPS server on 443, in the runner image, joined to the
+  network with `--network-alias` for each of those three names. It runs as the
+  host user (`--user "$(id -u):$(id -g)"`), or git refuses the bind-mounted
+  repositories as unsafe. Git smart HTTP is `git http-backend` with
+  `GIT_PROJECT_ROOT`, `GIT_HTTP_EXPORT_ALL=1`, `PATH_INFO` mapped to
+  `/<owner>/<repository>.git/...` (with or without `.git` in the request) and
+  the `Git-Protocol` header passed as `GIT_PROTOCOL`. `GET
+  api.github.com/repos/{owner}/{repository}` answers
+  `{"full_name": ..., "default_branch": ...}` from the bare repository's
+  `HEAD`; anything else is `501`.
+- **The runner image** is
   `catthehacker/ubuntu@sha256:91d0b023de715ceed915c2a5db13508ad89d5549c5543cc73e1028a4e50f26a8`
-  (`act-latest` that day: Ubuntu 26.04, Node 24.22.3, git 2.56.1) with the
-  authority copied to `/usr/local/share/ca-certificates/<name>.crt`, then
-  `update-ca-certificates`, and
-  `ENV NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/<name>.crt SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt`.
-  The act image is that image plus the Linux act binary of the pinned version
-  at `/usr/local/bin/act`, from the release's `act_Linux_<arch>.tar.gz`,
-  checked against its `checksums.txt`. act (Go) and git trust the system
-  store; Node does not, and fails with `SELF_SIGNED_CERT_IN_CHAIN` without
-  `NODE_EXTRA_CA_CERTS`.
-- **The authority** is made with the runner image's OpenSSL 3, so it is the
-  same on every host (macOS's LibreSSL lacks the flags).
+  (`act-latest` on 2026-12-01: Ubuntu 26.04.1, Node 24.22.3, git 2.56.1) plus
+  the authority at `/usr/local/share/ca-certificates/<name>.crt`,
+  `update-ca-certificates`, and `ENV NODE_EXTRA_CA_CERTS=<that path>
+  SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt`. act and git trust the
+  system store; Node fails with `SELF_SIGNED_CERT_IN_CHAIN` without
+  `NODE_EXTRA_CA_CERTS`. **The act image** adds the release's
+  `act_Linux_<arch>.tar.gz` binary, checked against `checksums.txt`, at
+  `/usr/local/bin/act`.
 - **Workflow identity:** act 0.2.99 leaves `job.workflow_repository`,
-  `job.workflow_sha` and `github.workflow_sha` empty, in called and top-level
-  jobs alike. Every use in `.github/workflows` is a `repository:` or `ref:`
-  input of `actions/checkout`, which falls back to `github.repository` and
-  `github.sha`. act takes those from the snapshot clone: `origin`'s URL
-  (`https://github.com/<owner>/<repository>`) and `HEAD`. So the snapshot's
-  `origin` must be `https://github.com/blinkbitcoin/shared-workflows` and the
-  fake must serve that clone. The `.workflows` checkout was the clone's `HEAD`.
-- **No `--local-repository`, `--github-instance` or `--container-options`.**
-  The real workflows' upload-artifact v7 and download-artifact v8 still need
-  `smoke-local.sh`'s `--local-repository` substitution to v4, cloned from the
-  mirror. `--container-architecture` follows `uname -m`, as there.
+  `job.workflow_sha` and `github.workflow_sha` empty. Every use in
+  `.github/workflows` is a `repository:` or `ref:` input of `actions/checkout`,
+  which falls back to `github.repository` and `github.sha`; act reads those
+  from the snapshot's `origin` URL and `HEAD`. So the snapshot's `origin` is
+  `https://github.com/blinkbitcoin/shared-workflows` and the fake serves it.
+- **Artifact actions v7 and v8 are not proven.** The real workflows name
+  upload-artifact v7 and download-artifact v8, which act's artifact server
+  rejects; `smoke-local.sh`'s `--local-repository` substitution to v4 is still
+  required. Every mirror carries whatever refs the workflows name.
+  `--container-architecture` follows `uname -m`, as there.
 
 ## Consequences
 
-- A run took 22 seconds with the images built, actions re-cloned from the fake
-  each time (act's action cache lives in the act container).
+- A run took 22 seconds with the images built; act re-clones actions from the
+  fake each run, its cache being inside the act container.
 - `curl https://example.com` in a job fails with exit 6 (cannot resolve) in
-  6 ms; `curl https://1.1.1.1` with exit 7 in 5 ms. Docker's resolver does not
-  forward names from an internal network.
+  6 ms; `curl https://1.1.1.1` with exit 7 in 5 ms.
 - `--container-daemon-socket -` is part of the seal: by default act mounts the
-  Docker socket into every job, and a job could start a container outside the
-  network.
-- `actions/checkout@v7` calls the REST API: `GET /repos/{owner}/{repository}`
-  for the default branch when no `ref` is given (a `501` fails the step after
-  three tries, 27 seconds), and `GET /repos/{owner}/{repository}/hash-algorithm`
-  (a `501` is tolerated). The fake declares both.
-- act creates an `act-toolcache` volume, the same name every run uses;
-  teardown removes it.
-- `job.workflow_sha` read directly by a script is empty under act. None does
-  today; a test should hold that.
+  Docker socket into every job, which could start a container off the network.
+- `actions/checkout@v7` with no `ref` asks for the default branch; a `501`
+  failed the step after three tries and 27 seconds. Its
+  `GET /repos/{owner}/{repository}/hash-algorithm` gets a tolerated `501`.
+- act creates an `act-toolcache` volume under that fixed name; teardown
+  removes it. A script reading `job.workflow_sha` itself would get it empty
+  under act; none does, and a test should hold that.
 
 ## Alternatives
 
