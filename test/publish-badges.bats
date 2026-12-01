@@ -3,8 +3,8 @@
 #
 # Every exit path of the script: a missing git, a missing BRANCH or SHA, a
 # branch name that cannot be a path, a consumer directory that is not there, no
-# rendered badges, a gh-pages worktree that cannot be created, a commit the
-# consumer's hooks refuse, a push that never lands - and the success paths: the
+# rendered badges, a gh-pages worktree that cannot be created, a commit git
+# refuses, a push that never lands - and the success paths: the
 # first publish (an orphan), a later one, an unchanged one, and one that loses a
 # race to another job's publish and re-applies onto the new tip.
 #
@@ -216,21 +216,15 @@ HOOK
   [ -f "$out/badges/main/unit.svg" ] || fail "the recovered publish wrote nothing"
 }
 
-# "Nothing to do" and "the commit failed" must not be the same signal. A linked
-# worktree shares $GIT_COMMON_DIR/hooks with the checkout it hangs off, so any
-# pre-commit hook in the consumer's clone applies to the gh-pages worktree too -
-# the most realistic way for the commit inside the callback to fail. Reporting
-# success here would leave the branch's badge silently stale while CI stayed
-# green, which is the exact class this file exists to rule out.
-@test "a commit the consumer's hooks refuse fails loudly, not silently" {
+# "Nothing to do" and "the commit failed" must not be the same signal. The
+# consumer's hooks are off for gh-pages (test/gh-pages-lib.bats), so the commit
+# is refused by a git that refuses commits. Reporting success here would leave
+# the branch's badge silently stale while CI stayed green, which is the exact
+# class this file exists to rule out.
+@test "a commit git refuses fails loudly, not silently" {
   BRANCH=main bash "$PUBLISH"
   before="$(git -C "$REMOTE" rev-parse gh-pages)"
-  cat > "$CONSUMER/.git/hooks/pre-commit" <<'HOOK'
-#!/bin/sh
-echo "refusing" >&2
-exit 1
-HOOK
-  as_fakes "$CONSUMER/.git/hooks/pre-commit"
+  refuse_git_commits
   render_badges "$CONSUMER" 77%
   BRANCH=main run bash "$PUBLISH"
   [ "$status" -ne 0 ] || fail "publishing nothing reported success: $output"
@@ -250,13 +244,7 @@ HOOK
   arm_race "$rival"
   # Refuses every commit except the first, so the initial apply gets through and
   # only the re-apply on the new tip is rejected.
-  cat > "$CONSUMER/.git/hooks/pre-commit" <<HOOK
-#!/bin/sh
-[ -f "$TMP/commit-seen" ] && { echo "refusing" >&2; exit 1; }
-: > "$TMP/commit-seen"
-exit 0
-HOOK
-  as_fakes "$CONSUMER/.git/hooks/pre-commit"
+  refuse_git_commits 1
   render_badges "$CONSUMER" 77%
   BRANCH=main run bash "$PUBLISH"
   [ "$status" -ne 0 ] || fail "a failed re-apply reported success: $output"

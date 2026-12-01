@@ -5,7 +5,8 @@
 # suite runs scripts against. Covered: a fake that only records, one with a
 # body (output and exit status), one whose body comes from stdin, several calls
 # to one fake, two fakes at once, a fake that replaces an earlier one, and the
-# fakes coming first on PATH, once each, under this test's own directory.
+# fakes coming first on PATH, once each, under this test's own directory; and
+# refuse_git_commits, the git that refuses commits after ALLOWED of them.
 #
 # as_fakes and fake_runner too: every fake is a link to this run's read-only
 # copy of test/fixtures/fake-runner (so no test writes a fresh executable; see
@@ -148,4 +149,34 @@ tag v1" ] || fail "recorded: $(stub_calls git)"
   run as_fakes "$BATS_TEST_TMPDIR/missing"
   [ "$status" -ne 0 ] || fail "accepted a missing file"
   contains "$output" "as_fakes: $BATS_TEST_TMPDIR/missing is not a script the test wrote" || fail "output: $output"
+}
+
+@test "refuse_git_commits refuses every commit by default and hands other commands to git" {
+  require_cmd git
+  repo="$BATS_TEST_TMPDIR/repo"
+  git init -q "$repo"
+  refuse_git_commits
+  run git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m first
+  [ "$status" -eq 1 ] || fail "the commit was not refused: $status $output"
+  contains "$output" "refusing the commit" || fail "no refusal message: $output"
+  run git -C "$repo" rev-parse --is-inside-work-tree
+  [ "$output" = true ] || fail "a command other than commit did not reach git: $output"
+}
+
+@test "refuse_git_commits ALLOWED lets that many commits through, then refuses" {
+  require_cmd git
+  repo="$BATS_TEST_TMPDIR/repo"
+  git init -q "$repo"
+  refuse_git_commits 1
+  git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m first \
+    || fail "the first, allowed commit was refused"
+  run git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m second
+  [ "$status" -eq 1 ] || fail "the second commit was not refused: $status $output"
+  [ "$(git -C "$repo" rev-list --count HEAD)" = 1 ] || fail "the refused commit was made anyway"
+}
+
+@test "refuse_git_commits fails the test when git is not installed" {
+  PATH="$BATS_TEST_TMPDIR/empty" run refuse_git_commits
+  [ "$status" -ne 0 ] || fail "it did not fail without git: $output"
+  contains "$output" "git is not installed" || fail "the missing git is not named: $output"
 }

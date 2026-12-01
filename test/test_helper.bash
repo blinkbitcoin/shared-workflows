@@ -82,6 +82,25 @@ stub_log() { printf '%s\n' "$BATS_TEST_TMPDIR/stub-calls/$1.log"; }
 # stub_calls NAME - every call the fake NAME received, one line each, oldest first.
 stub_calls() { cat "$(stub_log "$1")"; }
 
+# refuse_git_commits [ALLOWED] - put a git first on PATH that lets the first
+# ALLOWED commits through (none by default) and refuses every later one, and
+# hands every other git command to the real git. The way to make a script's
+# own commit fail when the script runs git with the repository's hooks off.
+refuse_git_commits() {
+  local allowed="${1:-0}" real
+  real="$(command -v git)" || { fail "refuse_git_commits: git is not installed"; return 1; }
+  stub_cmd git - <<EOF
+for arg in "\$@"; do
+  [ "\$arg" = commit ] || continue
+  seen="\$(cat "$BATS_TEST_TMPDIR/commits-seen" 2>/dev/null || echo 0)"
+  echo "\$((seen + 1))" > "$BATS_TEST_TMPDIR/commits-seen"
+  [ "\$seen" -lt $allowed ] || { echo "refusing the commit" >&2; exit 1; }
+  break
+done
+exec "$real" "\$@"
+EOF
+}
+
 # as_fakes FILE... - turn each script FILE a test just wrote into a fake that
 # costs no fresh executable: its text moves to .<name>.fake beside it and FILE
 # becomes a link to one runner (test/fixtures/fake-runner), which runs that
