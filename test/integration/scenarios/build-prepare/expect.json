@@ -4,5 +4,6 @@
   },
   "artifacts": [
     "build-info"
-  ]
+  ],
+  "github": { "refs": { "tags/v0.10.3-build.1272": "<any>" } }
 }
