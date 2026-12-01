@@ -1,0 +1,16 @@
+{
+  "pulls": [
+    {
+      "repository": "blinkbitcoin/react-native-mobile-template",
+      "number": 7,
+      "title": "chore(main): release 0.10.3",
+      "body": ":robot: I have created a release *beep* *boop*\n---\n\n\n## [0.10.3](https://github.com/blinkbitcoin/react-native-mobile-template/compare/v0.10.2...v0.10.3) (2026-12-01)\n\n\n### Features\n\n* **home:** pull to refresh on the activity list ([#131](https://github.com/blinkbitcoin/react-native-mobile-template/issues/131))\n\n### Bug Fixes\n\n* **offline:** keep drafts when the network drops mid-save ([#134](https://github.com/blinkbitcoin/react-native-mobile-template/issues/134))\n\n---\nThis PR was generated with [Release Please](https://github.com/googleapis/release-please). See [documentation](https://github.com/googleapis/release-please#release-please).",
+      "state": "OPEN",
+      "labels": [
+        "autorelease: pending"
+      ],
+      "headRefName": "release-please--branches--main",
+      "baseRefName": "main"
+    }
+  ]
+}

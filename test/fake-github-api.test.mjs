@@ -12,7 +12,10 @@
 // workflow runs, reruns, cancels, workflow lookups and dispatches, gh's
 // GraphQL operations for pull requests and the release list (an unknown
 // operation is undeclared), the App installation token, SARIF uploads, the two
-// routes actions/checkout asks, and every route a 404 reaches. The handler
+// routes actions/checkout asks, release-please's calls (its pull requests,
+// tags, commit files, branches, trees, blobs, the tree, commit and forced ref
+// update of a release pull request, and its two GraphQL queries), and every
+// route a 404 reaches. The handler
 // mounted in the HTTPS server, and --seed, are covered in
 // test/fake-github.test.mjs.
 import assert from 'node:assert/strict';
@@ -21,7 +24,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { createApi, initialState, operationName, repositoryView, workflowId } from '../scripts/integration/fake-github-api.mjs';
+import { createApi, initialState, operationName, repositoryView, treeBytes, workflowId } from '../scripts/integration/fake-github-api.mjs';
 
 const SHA = 'a'.repeat(40);
 const scratch = mkdtempSync(path.join(tmpdir(), 'fake-github-api-'));
@@ -330,7 +333,7 @@ test('operationName reads the field, else the name in the query text', () => {
 test('anything else is undeclared: other paths, methods and hosts, and a request with no Host header', async () => {
   const { entries, call } = api();
   for (const [method, url, host] of [
-    ['GET', '/repos/o/r/pulls'],
+    ['GET', '/repos/o/r/issues'],
     ['POST', '/repos/o/r'],
     ['GET', '/repos/o/r/actions/workflows'],
     ['GET', '/repos/o/r/actions/workflows/CI'],
@@ -343,3 +346,224 @@ test('anything else is undeclared: other paths, methods and hosts, and a request
   assert.deepEqual(entries, []);
 });
 
+
+test("release-please's pull requests: listed by state, base and head, opened, read, updated and labelled", async () => {
+  const { state, call } = api({
+    pulls: [
+      { repository: 'o/r', number: 3, title: 'merged', state: 'MERGED', headRefName: 'old', merge_commit_sha: SHA, labels: ['autorelease: tagged'] },
+      { repository: 'o/r', number: 2, state: 'CLOSED' },
+      { repository: 'o/r', number: 1, headRefName: 'seeded' },
+      { repository: 'o/other', number: 7, title: 'elsewhere' },
+    ],
+  });
+  const numbers = async (query) => (await call('GET', `/repos/o/r/pulls${query}`)).body.map((pull) => pull.number);
+  assert.deepEqual(await numbers(''), [1], 'open by default, a pull request without a state is open');
+  assert.deepEqual(await numbers('?state=closed&base=main&sort=updated&direction=desc'), [3, 2]);
+  assert.deepEqual(await numbers('?state=closed&base=other'), []);
+  const merged = (await call('GET', '/repos/o/r/pulls?state=all&head=o:old')).body;
+  assert.deepEqual(merged, [
+    {
+      number: 3,
+      title: 'merged',
+      body: '',
+      state: 'closed',
+      draft: false,
+      html_url: 'https://github.com/o/r/pull/3',
+      head: { ref: 'old', label: 'o:old' },
+      base: { ref: 'main' },
+      labels: [{ name: 'autorelease: tagged' }],
+      merged_at: '2026-01-01T00:00:00Z',
+      merge_commit_sha: SHA,
+    },
+  ]);
+  const bare = (await call('GET', '/repos/o/r/pulls/2')).body;
+  assert.deepEqual([bare.title, bare.head, bare.labels, bare.merged_at, bare.merge_commit_sha], ['', { ref: '', label: 'o:' }, [], null, null]);
+
+  const opened = await call('POST', '/repos/o/r/pulls', { body: { title: 'chore(main): release 1.1.0', head: 'o:release-please--main', base: 'main', body: 'notes' } });
+  assert.equal(opened.status, 201);
+  assert.deepEqual([opened.body.number, opened.body.state, opened.body.head.ref], [4, 'open', 'release-please--main']);
+  assert.deepEqual(state.pulls.at(-1), { repository: 'o/r', number: 4, title: 'chore(main): release 1.1.0', body: 'notes', state: 'OPEN', labels: [], headRefName: 'release-please--main', baseRefName: 'main' });
+  assert.deepEqual(await numbers('?head=o:release-please--main'), [4]);
+  const twice = await call('POST', '/repos/o/r/pulls', { body: { title: 'again', head: 'release-please--main', base: 'main' } });
+  assert.deepEqual([twice.status, twice.body.message], [422, 'Validation Failed: A pull request already exists for release-please--main']);
+  assert.equal((await call('POST', '/repos/o/r/pulls', { body: { title: 'seeded open', head: 'seeded', base: 'main' } })).status, 422);
+  assert.equal((await call('POST', '/repos/o/r/pulls', { body: { title: 'reuses a closed head', head: 'old', base: 'main' } })).body.number, 5);
+  for (const body of [{}, { title: 't', base: 'main' }, { title: 't', head: 'o:', base: 'main' }, { title: 't', head: 'x' }]) {
+    assert.equal((await call('POST', '/repos/o/r/pulls', { body })).status, 422, JSON.stringify(body));
+  }
+  assert.equal((await call('POST', '/repos/o/fresh/pulls', { body: { title: 't', head: 'x', base: 'main' } })).body.number, 1, 'numbered per repository');
+
+  assert.equal((await call('GET', '/repos/o/r/pulls/4')).body.body, 'notes');
+  assert.equal((await call('GET', '/repos/o/r/pulls/7')).status, 404, 'number 7 is another repository');
+  const updated = await call('PATCH', '/repos/o/r/pulls/4', { body: { title: 'chore(main): release 1.2.0', body: 'more', state: 'open', base: 'next' } });
+  assert.deepEqual([updated.status, updated.body.title, updated.body.body, updated.body.state, updated.body.base.ref], [200, 'chore(main): release 1.2.0', 'more', 'open', 'next']);
+  assert.equal((await call('PATCH', '/repos/o/r/pulls/4', { body: { state: 'closed' } })).body.state, 'closed');
+  assert.equal(state.pulls.find((pull) => pull.number === 4).title, 'chore(main): release 1.2.0', 'a field not sent is kept');
+  assert.equal((await call('PATCH', '/repos/o/r/pulls/9', { body: {} })).status, 404);
+
+  const labelled = await call('POST', '/repos/o/r/issues/4/labels', { body: { labels: ['autorelease: pending', 'autorelease: pending'] } });
+  assert.deepEqual([labelled.status, labelled.body], [200, [{ name: 'autorelease: pending' }]]);
+  assert.deepEqual((await call('POST', '/repos/o/r/issues/3/labels', { body: { labels: ['x'] } })).body, [{ name: 'autorelease: tagged' }, { name: 'x' }]);
+  assert.deepEqual((await call('POST', '/repos/o/r/issues/2/labels', { body: {} })).body, [], 'no labels given, none there');
+  assert.equal((await call('POST', '/repos/o/r/issues/9/labels', { body: { labels: ['x'] } })).status, 404);
+});
+
+test("release-please reads the repository: tags, a commit's files, a branch, a commit, trees by sha or branch, and blobs", async () => {
+  const { options, dir, commit } = repositories();
+  const { call } = api({}, options);
+  assert.deepEqual((await call('GET', '/repos/o/r/tags')).body, [], 'no tags yet');
+  git(dir, 'tag', 'light', commit);
+  git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'tag', '-a', '-m', 'annotated', 'v1.0.0', commit);
+  assert.deepEqual((await call('GET', '/repos/o/r/tags?per_page=100')).body, [
+    { name: 'light', commit: { sha: commit } },
+    { name: 'v1.0.0', commit: { sha: commit } },
+  ]);
+  assert.equal((await call('GET', '/repos/o/missing/tags')).status, 404);
+
+  assert.deepEqual((await call('GET', `/repos/o/r/commits/${commit}`)).body, { sha: commit, files: [{ filename: 'a.txt' }] });
+  const tree = git(dir, 'rev-parse', `${commit}^{tree}`);
+  const blob = git(dir, 'rev-parse', `${commit}:a.txt`);
+  assert.equal((await call('GET', `/repos/o/r/commits/${tree}`)).status, 404, 'a tree is not a commit');
+  assert.equal((await call('GET', `/repos/o/missing/commits/${commit}`)).status, 404);
+  assert.equal((await call('GET', '/repos/o/r/commits/main')).handled, false, 'a commit is asked for by its sha');
+
+  assert.deepEqual((await call('GET', '/repos/o/r/branches/main')).body, { name: 'main', commit: { sha: commit }, protected: false });
+  assert.equal((await call('GET', '/repos/o/r/branches/gone')).status, 404);
+  assert.equal((await call('GET', '/repos/o/missing/branches/main')).status, 404);
+
+  assert.deepEqual((await call('GET', `/repos/o/r/git/commits/${commit}`)).body, { sha: commit, tree: { sha: tree }, parents: [] });
+  assert.equal((await call('GET', `/repos/o/r/git/commits/${blob}`)).status, 404);
+  assert.equal((await call('GET', `/repos/o/missing/git/commits/${commit}`)).status, 404);
+
+  const entry = { path: 'a.txt', mode: '100644', type: 'blob', sha: blob };
+  assert.deepEqual((await call('GET', '/repos/o/r/git/trees/main?recursive=true')).body, { sha: tree, tree: [entry], truncated: false });
+  assert.deepEqual((await call('GET', `/repos/o/r/git/trees/${commit}`)).body.tree, [entry]);
+  assert.equal((await call('GET', `/repos/o/r/git/trees/${tree}?recursive=1`)).body.sha, tree);
+  assert.equal((await call('GET', `/repos/o/r/git/trees/${SHA}`)).status, 404, 'an object that is not there');
+  assert.equal((await call('GET', '/repos/o/r/git/trees/gone')).status, 404);
+  assert.equal((await call('GET', '/repos/o/missing/git/trees/main')).status, 404);
+
+  assert.deepEqual((await call('GET', `/repos/o/r/git/blobs/${blob}`)).body, { sha: blob, size: 2, encoding: 'base64', content: Buffer.from('a\n').toString('base64') });
+  assert.equal((await call('GET', `/repos/o/r/git/blobs/${tree}`)).status, 404);
+  assert.equal((await call('GET', `/repos/o/missing/git/blobs/${blob}`)).status, 404);
+});
+
+test("release-please writes a release pull request's commit: a tree over a base, the commit, and the branch forced to it", async () => {
+  const { options, dir, commit } = repositories();
+  const { call } = api({}, options);
+  const base = git(dir, 'rev-parse', `${commit}^{tree}`);
+
+  const fresh = await call('POST', '/repos/o/r/git/trees', { body: { tree: [{ path: 'd/b.txt', mode: '100644', type: 'blob', content: 'b\n' }, { path: 'd/c.txt', mode: '100755', type: 'blob', content: 'c\n' }] } });
+  assert.equal(fresh.status, 201);
+  assert.deepEqual(fresh.body.tree.map((item) => [item.path, item.type]), [['d', 'tree']]);
+  assert.equal(git(dir, 'show', `${fresh.body.sha}:d/c.txt`), 'c');
+  assert.equal(git(dir, 'ls-tree', `${fresh.body.sha}:d`, 'c.txt').split(' ')[0], '100755');
+
+  const nested = await call('POST', '/repos/o/r/git/commits', { body: { message: 'nested', tree: fresh.body.sha } });
+  assert.equal(nested.status, 201);
+  const nestedTree = fresh.body.sha;
+  const blobA = git(dir, 'rev-parse', `${commit}:a.txt`);
+  const changed = await call('POST', '/repos/o/r/git/trees', {
+    body: {
+      base_tree: nestedTree,
+      tree: [
+        { path: 'd/b.txt', mode: '100644', type: 'blob', sha: null },
+        { path: 'CHANGELOG.md', mode: '100644', type: 'blob', content: '# Changelog\n' },
+        { path: 'a.txt', mode: '100644', type: 'blob', sha: blobA },
+      ],
+    },
+  });
+  assert.equal(changed.status, 201);
+  assert.deepEqual(git(dir, 'ls-tree', '-r', '--name-only', changed.body.sha).split('\n'), ['CHANGELOG.md', 'a.txt', 'd/c.txt']);
+
+  const made = await call('POST', '/repos/o/r/git/commits', { body: { message: 'chore(main): release 1.1.0', tree: changed.body.sha, parents: [commit] } });
+  assert.equal(made.status, 201);
+  assert.deepEqual([made.body.message, made.body.tree, made.body.parents], ['chore(main): release 1.1.0', { sha: changed.body.sha }, [{ sha: commit }]]);
+  assert.equal(git(dir, 'log', '-1', '--format=%s %P', made.body.sha), `chore(main): release 1.1.0 ${commit}`);
+  assert.deepEqual((await call('GET', `/repos/o/r/git/commits/${made.body.sha}`)).body.parents, [{ sha: commit }]);
+
+  assert.equal((await call('POST', '/repos/o/r/git/refs', { body: { ref: 'refs/heads/release-please--main', sha: commit } })).status, 201);
+  const moved = await call('PATCH', '/repos/o/r/git/refs/heads/release-please--main', { body: { sha: made.body.sha } });
+  assert.deepEqual([moved.status, moved.body], [200, { ref: 'refs/heads/release-please--main', object: { sha: made.body.sha, type: 'commit' } }]);
+  assert.equal(git(dir, 'rev-parse', 'refs/heads/release-please--main'), made.body.sha);
+  const backwards = await call('PATCH', '/repos/o/r/git/refs/heads/release-please--main', { body: { sha: nested.body.sha } });
+  assert.deepEqual([backwards.status, backwards.body.message], [422, 'Update is not a fast forward']);
+  assert.equal((await call('PATCH', '/repos/o/r/git/refs/heads/release-please--main', { body: { sha: nested.body.sha, force: true } })).status, 200);
+  assert.equal(git(dir, 'rev-parse', 'refs/heads/release-please--main'), nested.body.sha);
+  assert.match((await call('PATCH', '/repos/o/r/git/refs/heads/release-please--main', { body: { sha: SHA, force: true } })).body.message, /Object does not exist/);
+  assert.match((await call('PATCH', '/repos/o/r/git/refs/heads/release-please--main', { body: {} })).body.message, /Invalid request/);
+  assert.match((await call('PATCH', '/repos/o/r/git/refs/heads/gone', { body: { sha: commit } })).body.message, /does not exist/);
+  assert.equal((await call('PATCH', '/repos/o/missing/git/refs/heads/main', { body: { sha: commit } })).status, 422);
+
+  for (const body of [
+    { base_tree: SHA, tree: [] },
+    { base_tree: commit, tree: [] },
+    { tree: 'x' },
+    { tree: [{ mode: '100644', content: 'x' }] },
+    { tree: [{ path: 'x', content: 'x' }] },
+    { tree: [{ path: 'x', mode: '100644' }] },
+    { tree: [{ path: 'x', mode: '100644', sha: 'short' }] },
+  ]) {
+    assert.equal((await call('POST', '/repos/o/r/git/trees', { body })).status, 422, JSON.stringify(body));
+  }
+  const malformed = await call('POST', '/repos/o/r/git/trees', { body: { tree: [{ path: '../x', mode: '100644', content: 'x' }] } });
+  assert.deepEqual([malformed.status, malformed.body.message], [422, 'Validation Failed: the tree names an object that is not there']);
+  assert.equal((await call('POST', '/repos/o/r/git/trees', { body: {} })).status, 201, 'an empty tree');
+  assert.equal((await call('POST', '/repos/o/missing/git/trees', { body: { tree: [] } })).status, 404);
+
+  for (const body of [{ tree: base }, { message: 'm' }, { message: 'm', tree: base, parents: 'x' }, { message: 'm', tree: base, parents: ['short'] }]) {
+    assert.equal((await call('POST', '/repos/o/r/git/commits', { body })).status, 422, JSON.stringify(body));
+  }
+  assert.match((await call('POST', '/repos/o/r/git/commits', { body: { message: 'm', tree: SHA } })).body.message, /^Validation Failed: /);
+  assert.equal((await call('POST', '/repos/o/missing/git/commits', { body: { message: 'm', tree: base } })).status, 404);
+});
+
+test("release-please's GraphQL: releases with their tags' commits, and a branch's history a page at a time", async () => {
+  const { options, dir, commit } = repositories();
+  git(dir, 'tag', 'v1.0.0', commit);
+  const { call } = api(
+    {
+      releases: [
+        { id: 1, repository: 'o/r', tag_name: 'v1.0.0', name: 'v1.0.0', body: 'notes' },
+        { id: 2, repository: 'o/r', tag_name: 'v2.0.0', draft: true },
+        { id: 3, repository: 'o/missing', tag_name: 'v1.0.0' },
+      ],
+    },
+    options,
+  );
+  const graphql = async (query, variables) => (await call('POST', '/graphql', { body: { query, variables } })).body.data;
+  const releases = await graphql('query releases($owner: String!) { x }', { owner: 'o', repo: 'r', num: 25 });
+  assert.deepEqual(releases.repository.releases, {
+    nodes: [
+      { name: '', tag: { name: 'v2.0.0' }, tagCommit: null, url: 'https://github.com/o/r/releases/tag/v2.0.0', description: '', isDraft: true },
+      { name: 'v1.0.0', tag: { name: 'v1.0.0' }, tagCommit: { oid: commit }, url: 'https://github.com/o/r/releases/tag/v1.0.0', description: 'notes', isDraft: false },
+    ],
+    pageInfo: { hasNextPage: false, endCursor: null },
+  });
+  assert.deepEqual((await graphql('query releases { x }', { owner: 'o', repo: 'missing' })).repository.releases.nodes.map((node) => node.tagCommit), [null]);
+
+  const work = path.join(scratch, `history-${made}`);
+  execFileSync('git', ['clone', '-q', dir, work]);
+  for (const message of ['feat: two', 'fix: three\n\nwith a body']) git(work, 'commit', '-q', '--allow-empty', '-m', message);
+  execFileSync('git', ['-C', work, 'push', '-q', 'origin', 'main']);
+
+  const since = 'query pullRequestsSince($owner: String!) { x }';
+  const first = (await graphql(since, { owner: 'o', repo: 'r', num: 2, targetBranch: 'main' })).repository.ref.target.history;
+  assert.deepEqual(first.nodes.map((node) => node.message), ['fix: three\n\nwith a body\n', 'feat: two\n']);
+  assert.deepEqual(first.nodes[0].author, { name: 'test', email: 'test@example.invalid', user: null });
+  assert.deepEqual(first.nodes[0].associatedPullRequests, { nodes: [] });
+  assert.deepEqual(first.pageInfo, { hasNextPage: true, endCursor: '2' });
+  const second = (await graphql(since, { owner: 'o', repo: 'r', num: 2, targetBranch: 'refs/heads/main', cursor: '2' })).repository.ref.target.history;
+  assert.deepEqual([second.nodes.map((node) => node.sha), second.pageInfo], [[commit], { hasNextPage: false, endCursor: '3' }]);
+  assert.equal((await graphql(since, { owner: 'o', repo: 'r', targetBranch: 'main' })).repository.ref.target.history.nodes.length, 3, 'ten a page by default');
+  assert.deepEqual(await graphql(since, { owner: 'o', repo: 'r', targetBranch: 'gone' }), { repository: { ref: null } });
+  assert.deepEqual(await graphql(since, { owner: 'o', repo: 'r' }), { repository: { ref: null } });
+  assert.deepEqual(await graphql(since, { owner: 'o', repo: 'missing', targetBranch: 'main' }), { repository: null });
+});
+
+test('treeBytes orders a tree as git does, a subtree by its name with a slash', () => {
+  const sha = 'b'.repeat(40);
+  const names = (bytes) => [...bytes.toString('latin1').matchAll(/\d+ ([^\0]+)\0/g)].map((match) => match[1]);
+  assert.deepEqual(names(treeBytes([{ name: 'a.b', mode: '100644', sha }, { name: 'a', mode: '40000', sha }, { name: 'a-', mode: '100644', sha }])), ['a-', 'a.b', 'a']);
+  assert.equal(treeBytes([]).length, 0);
+});

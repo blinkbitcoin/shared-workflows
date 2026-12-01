@@ -24,6 +24,14 @@
 //
 // Each route names the line that calls it. A route nothing here calls is not
 // declared: the handler returns false and the caller answers 501.
+// release-please-action is cited as RPA:<line>, a line of the dist/index.js of
+// googleapis/release-please-action@v5 (45996ed1f6d02564a971a2fa1b5860e934307cf7),
+// the version .github/workflows/pr-release.yml:133 runs; its trees, blobs,
+// commits and refs are read from and written into the bare repository.
+
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 
 /** An owner or repository name: no path separator, and no leading dot or dash. */
 const NAME = '[A-Za-z0-9_][A-Za-z0-9_.-]*?';
@@ -135,6 +143,39 @@ function runView(run) {
   };
 }
 
+/** A pull request as the REST API shows it (release-please reads it this way). */
+function pullRest(pull) {
+  const [owner, name] = pull.repository.split('/');
+  const state = pull.state ?? 'OPEN';
+  return {
+    number: pull.number,
+    title: pull.title ?? '',
+    body: pull.body ?? '',
+    state: state === 'OPEN' ? 'open' : 'closed',
+    draft: false,
+    html_url: `https://github.com/${owner}/${name}/pull/${pull.number}`,
+    head: { ref: pull.headRefName ?? '', label: `${owner}:${pull.headRefName ?? ''}` },
+    base: { ref: pull.baseRefName ?? 'main' },
+    labels: (pull.labels ?? []).map((label) => ({ name: label })),
+    merged_at: state === 'MERGED' ? '2026-01-01T00:00:00Z' : null,
+    merge_commit_sha: pull.merge_commit_sha ?? null,
+  };
+}
+
+/** A full object name: the only form the object routes take, so nothing else reaches git as an argument. */
+const OBJECT = /^[0-9a-f]{40}$/;
+
+/**
+ * A tree object's bytes for ENTRIES (`{ name, mode, sha }`), in git's order:
+ * by name, a tree's name as if it ended in a slash.
+ */
+export function treeBytes(entries) {
+  const key = (entry) => Buffer.from(entry.mode === '40000' ? `${entry.name}/` : entry.name);
+  return Buffer.concat(
+    entries.toSorted((a, b) => Buffer.compare(key(a), key(b))).flatMap((entry) => [Buffer.from(`${entry.mode} ${entry.name}\0`), Buffer.from(entry.sha, 'hex')]),
+  );
+}
+
 /** A pull request as gh's GraphQL queries read it. */
 function pullView(pull) {
   const [owner, name] = pull.repository.split('/');
@@ -180,6 +221,55 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
     return found.code === 0 ? found.stdout.toString().trim() : null;
   };
 
+  /** The commit REF (a ref name) peels to in DIR, or null when it is not there or is not a ref name. */
+  const commitOf = async (dir, ref) => {
+    if ((await git(dir, ['check-ref-format', ref])).code !== 0) return null;
+    const found = await git(dir, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+    return found.code === 0 ? found.stdout.toString().trim() : null;
+  };
+  /** Whether the object SHA in DIR is of TYPE. */
+  const isType = async (dir, sha, type) => OBJECT.test(sha) && (await git(dir, ['cat-file', '-t', sha])).stdout.toString().trim() === type;
+  /** Write BYTES as an object of TYPE into DIR, through a file (the runner has no stdin); its sha. */
+  const writeObject = async (dir, type, bytes) => {
+    const scratch = mkdtempSync(path.join(tmpdir(), 'fake-github-object-'));
+    try {
+      const file = path.join(scratch, 'object');
+      writeFileSync(file, bytes);
+      return await gitValue(dir, ['hash-object', '-w', '-t', type, file]);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  };
+  /** Write the tree of FILES (path to `{ mode, sha }`) into DIR, subtrees first; its sha. */
+  const writeTree = async (dir, files) => {
+    const entries = [];
+    const subtrees = new Map();
+    for (const [file, entry] of files) {
+      const slash = file.indexOf('/');
+      if (slash < 0) {
+        entries.push({ name: file, ...entry });
+        continue;
+      }
+      const name = file.slice(0, slash);
+      if (!subtrees.has(name)) subtrees.set(name, new Map());
+      subtrees.get(name).set(file.slice(slash + 1), entry);
+    }
+    for (const [name, sub] of subtrees) entries.push({ name, mode: '40000', sha: await writeTree(dir, sub) });
+    return writeObject(dir, 'tree', treeBytes(entries));
+  };
+  /** The `ls-tree -z` entries of TREE in DIR, every level when RECURSIVE: `{ path, mode, type, sha }`. */
+  const listTree = async (dir, tree, recursive) => {
+    const listing = await gitValue(dir, ['ls-tree', '-z', ...(recursive ? ['-r', '-t'] : []), tree]);
+    return listing
+      .split('\0')
+      .filter(Boolean)
+      .map((line) => {
+        const [meta, file] = line.split('\t');
+        const [mode, type, sha] = meta.split(' ');
+        return { path: file, mode, type, sha };
+      });
+  };
+
   /** Workflow ids gh has been given, back to their file names. */
   const workflows = new Map();
 
@@ -220,7 +310,7 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
     // gh pr view, gh pr edit (scripts/release/pr-store-notes.sh:87, :144),
     // gh pr list (scripts/release/resolve-version.sh:137) and gh release list
     // (scripts/ota/baseline.sh:27) ask GraphQL.
-    if (req.method === 'POST' && pathname === '/graphql') return graphql(state, json(body), answer);
+    if (req.method === 'POST' && pathname === '/graphql') return graphql(state, json(body), answer, { repository, git, commitOf });
 
     // actions/checkout, before it clones: the repository and its hash algorithm.
     if ((route = on('GET', '(/hash-algorithm)?'))) {
@@ -415,6 +505,153 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
       const known = state.sarifs.some((sarif) => sarif.repository === full(route) && sarif.id === route[3]);
       return known ? answer(200, { processing_status: 'complete', errors: null }) : notFound();
     }
+
+    // release-please's pull requests, kept in the state's pulls: listed by
+    // state, base and head (RPA:47228, RPA:18885), opened (RPA:18894), read
+    // (RPA:46943), updated (RPA:46961) and labelled (RPA:18835).
+    const pullsIn = (match) => state.pulls.filter((pull) => pull.repository === full(match));
+    if ((route = on('GET', '/pulls'))) {
+      const wanted = parameters.get('state') ?? 'open';
+      const pulls = pullsIn(route)
+        .map(pullRest)
+        .filter((pull) => wanted === 'all' || pull.state === wanted)
+        .filter((pull) => !parameters.has('base') || pull.base.ref === parameters.get('base'))
+        .filter((pull) => !parameters.has('head') || pull.head.label === parameters.get('head'));
+      return answer(200, pulls);
+    }
+    if ((route = on('POST', '/pulls'))) {
+      const { title, head = '', base, body: text = '' } = json(body);
+      const branch = head.slice(head.indexOf(':') + 1);
+      if (!title || !branch || !base) return answer(422, { message: 'Validation Failed: title, head and base are required' });
+      if (pullsIn(route).some((pull) => (pull.state ?? 'OPEN') === 'OPEN' && pull.headRefName === branch)) {
+        return answer(422, { message: `Validation Failed: A pull request already exists for ${head}` });
+      }
+      const number = pullsIn(route).reduce((top, pull) => Math.max(top, pull.number), 0) + 1;
+      const pull = { repository: full(route), number, title, body: text, state: 'OPEN', labels: [], headRefName: branch, baseRefName: base };
+      state.pulls.push(pull);
+      return answer(201, pullRest(pull));
+    }
+    const pullOf = (match) => pullsIn(match).find((pull) => pull.number === Number(match[3]));
+    if ((route = on('GET', '/pulls/(\\d+)'))) {
+      const pull = pullOf(route);
+      return pull ? answer(200, pullRest(pull)) : notFound();
+    }
+    if ((route = on('PATCH', '/pulls/(\\d+)'))) {
+      const pull = pullOf(route);
+      if (!pull) return notFound();
+      const fields = json(body);
+      for (const key of ['title', 'body']) if (key in fields) pull[key] = fields[key];
+      if ('base' in fields) pull.baseRefName = fields.base;
+      if ('state' in fields) pull.state = fields.state === 'closed' ? 'CLOSED' : 'OPEN';
+      return answer(200, pullRest(pull));
+    }
+    if ((route = on('POST', '/issues/(\\d+)/labels'))) {
+      const pull = pullOf(route);
+      if (!pull) return notFound();
+      const { labels = [] } = json(body);
+      pull.labels = [...new Set([...(pull.labels ?? []), ...labels])];
+      return answer(200, pull.labels.map((label) => ({ name: label })));
+    }
+
+    // What release-please reads from the repository: its tags (RPA:47994),
+    // the files a commit touched (RPA:47608), a branch's head (RPA:18445), a
+    // commit's tree (RPA:18603), and trees and blobs, a tree asked for by its
+    // branch name too (RPA:4338, RPA:4405).
+    if ((route = on('GET', '/tags'))) {
+      const dir = repository(route[1], route[2]);
+      if (!dir) return notFound();
+      const listing = await gitValue(dir, ['for-each-ref', '--format=%(refname:strip=2)%00%(*objectname)%00%(objectname)', 'refs/tags']);
+      const tags = listing
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => {
+          const [name, peeled, sha] = line.split('\0');
+          return { name, commit: { sha: peeled || sha } };
+        });
+      return answer(200, tags);
+    }
+    if ((route = on('GET', '/commits/([0-9a-f]{40})'))) {
+      const dir = repository(route[1], route[2]);
+      if (!dir || !(await isType(dir, route[3], 'commit'))) return notFound();
+      const files = await gitValue(dir, ['diff-tree', '--no-commit-id', '--name-only', '-r', '--root', '-z', route[3]]);
+      return answer(200, { sha: route[3], files: files.split('\0').filter(Boolean).map((filename) => ({ filename })) });
+    }
+    if ((route = on('GET', '/branches/(.+)'))) {
+      const dir = repository(route[1], route[2]);
+      const sha = dir && (await commitOf(dir, `refs/heads/${route[3]}`));
+      return sha ? answer(200, { name: route[3], commit: { sha }, protected: false }) : notFound();
+    }
+    if ((route = on('GET', '/git/commits/([0-9a-f]{40})'))) {
+      const dir = repository(route[1], route[2]);
+      if (!dir || !(await isType(dir, route[3], 'commit'))) return notFound();
+      const [tree, parents] = (await gitValue(dir, ['show', '-s', '--format=%T%n%P', route[3]])).split('\n');
+      return answer(200, { sha: route[3], tree: { sha: tree }, parents: (parents ?? '').split(' ').filter(Boolean).map((sha) => ({ sha })) });
+    }
+    if ((route = on('GET', '/git/trees/(.+)'))) {
+      const dir = repository(route[1], route[2]);
+      const commit = dir && (OBJECT.test(route[3]) ? route[3] : await commitOf(dir, `refs/heads/${route[3]}`));
+      const tree = commit && (await git(dir, ['rev-parse', '--verify', '--quiet', `${commit}^{tree}`]));
+      if (!tree || tree.code !== 0) return notFound();
+      const sha = tree.stdout.toString().trim();
+      return answer(200, { sha, tree: await listTree(dir, sha, ['1', 'true'].includes(parameters.get('recursive'))), truncated: false });
+    }
+    if ((route = on('GET', '/git/blobs/([0-9a-f]{40})'))) {
+      const dir = repository(route[1], route[2]);
+      if (!dir || !(await isType(dir, route[3], 'blob'))) return notFound();
+      const content = (await git(dir, ['cat-file', 'blob', route[3]])).stdout;
+      return answer(200, { sha: route[3], size: content.length, encoding: 'base64', content: content.toString('base64') });
+    }
+
+    // What release-please writes, a release pull request's commit: a tree
+    // over the base commit's (RPA:18610), the commit (RPA:18723) and the
+    // branch moved to it, forced (RPA:18636).
+    if ((route = on('POST', '/git/trees'))) {
+      const dir = repository(route[1], route[2]);
+      if (!dir) return notFound();
+      const { base_tree: base, tree = [] } = json(body);
+      const valid =
+        (base === undefined || (await isType(dir, base, 'tree'))) &&
+        Array.isArray(tree) &&
+        tree.every((entry) => entry.path && entry.mode && (typeof entry.content === 'string' || entry.sha === null || OBJECT.test(entry.sha)));
+      if (!valid) return answer(422, { message: 'Validation Failed: a tree entry or the base tree is not valid' });
+      const files = new Map();
+      if (base) for (const entry of await listTree(dir, base, true)) if (entry.type !== 'tree') files.set(entry.path, { mode: entry.mode, sha: entry.sha });
+      for (const entry of tree) {
+        if (entry.sha === null) files.delete(entry.path);
+        else files.set(entry.path, { mode: entry.mode, sha: typeof entry.content === 'string' ? await writeObject(dir, 'blob', entry.content) : entry.sha });
+      }
+      let sha;
+      try {
+        sha = await writeTree(dir, files);
+      } catch {
+        return answer(422, { message: 'Validation Failed: the tree names an object that is not there' });
+      }
+      return answer(201, { sha, tree: await listTree(dir, sha, false), truncated: false });
+    }
+    if ((route = on('POST', '/git/commits'))) {
+      const dir = repository(route[1], route[2]);
+      if (!dir) return notFound();
+      const { message, tree, parents = [] } = json(body);
+      if (typeof message !== 'string' || !OBJECT.test(tree ?? '') || !Array.isArray(parents) || !parents.every((parent) => OBJECT.test(parent))) {
+        return answer(422, { message: 'Validation Failed: message, tree and parents are required' });
+      }
+      const identity = ['-c', 'user.name=fake-github', '-c', 'user.email=fake-github@example.invalid'];
+      const made = await git(dir, [...identity, 'commit-tree', tree, ...parents.flatMap((parent) => ['-p', parent]), '-m', message]);
+      if (made.code !== 0) return answer(422, { message: `Validation Failed: ${made.stderr}` });
+      const sha = made.stdout.toString().trim();
+      return answer(201, { sha, message, tree: { sha: tree }, parents: parents.map((parent) => ({ sha: parent })) });
+    }
+    if ((route = on('PATCH', '/git/refs/(.+)'))) {
+      const dir = repository(route[1], route[2]);
+      const ref = `refs/${route[3]}`;
+      const current = dir && (await refSha(dir, ref));
+      if (!current) return answer(422, { message: 'Reference does not exist' });
+      const { sha = '', force = false } = json(body);
+      if (!OBJECT.test(sha)) return answer(422, { message: 'Invalid request' });
+      if (!force && (await git(dir, ['merge-base', '--is-ancestor', current, sha])).code !== 0) return answer(422, { message: 'Update is not a fast forward' });
+      if ((await git(dir, ['update-ref', ref, sha])).code !== 0) return answer(422, { message: 'Object does not exist' });
+      return answer(200, { ref, object: { sha, type: 'commit' } });
+    }
     return false;
   };
 }
@@ -424,8 +661,11 @@ export function operationName(request) {
   return request.operationName ?? /^\s*(?:query|mutation)\s+(\w+)/.exec(request.query ?? '')?.[1];
 }
 
-/** GraphQL: the operations gh sends, by name; false for any other. */
-function graphql(state, request, answer) {
+/**
+ * GraphQL: the operations gh and release-please send, by name; false for any
+ * other. CONTEXT carries the repositories: `{ repository, git, commitOf }`.
+ */
+async function graphql(state, request, answer, { repository, git, commitOf }) {
   const variables = request.variables ?? {};
   const data = (value) => answer(200, { data: value });
   switch (operationName(request)) {
@@ -469,6 +709,43 @@ function graphql(state, request, answer) {
           publishedAt: '2026-01-01T00:00:00Z',
         }));
       return data({ repository: { releases: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } });
+    }
+    // release-please's latest releases, RPA:47375: each with its tag's commit,
+    // newest first.
+    case 'releases': {
+      const dir = repository(variables.owner, variables.repo);
+      const nodes = [];
+      for (const release of state.releases.filter((item) => item.repository === `${variables.owner}/${variables.repo}`).toReversed()) {
+        const oid = dir && (await commitOf(dir, `refs/tags/${release.tag_name}`));
+        const view = releaseView(release);
+        nodes.push({ name: view.name, tag: { name: view.tag_name }, tagCommit: oid ? { oid } : null, url: view.html_url, description: view.body, isDraft: view.draft });
+      }
+      return data({ repository: { releases: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } });
+    }
+    // release-please's commits since a release, RPA:47863: a branch's
+    // history from git, a page at a time, the cursor the count already given.
+    // No commit is associated with a pull request.
+    case 'pullRequestsSince': {
+      const dir = repository(variables.owner, variables.repo);
+      if (!dir) return data({ repository: null });
+      const qualified = String(variables.targetBranch ?? '');
+      const head = await commitOf(dir, qualified.startsWith('refs/') ? qualified : `refs/heads/${qualified}`);
+      if (!head) return data({ repository: { ref: null } });
+      const skip = /^\d+$/.test(String(variables.cursor)) ? Number(variables.cursor) : 0;
+      const num = Number(variables.num) || 10;
+      const log = await git(dir, ['log', '--format=%H%x1f%an%x1f%ae%x1f%B%x1e', `--skip=${skip}`, `--max-count=${num + 1}`, head]);
+      const commits = log.stdout
+        .toString()
+        .split('\x1e')
+        .map((record) => record.replace(/^\n/, ''))
+        .filter(Boolean)
+        .map((record) => {
+          const [sha, name, email, message] = record.split('\x1f');
+          return { associatedPullRequests: { nodes: [] }, sha, message, author: { name, email, user: null } };
+        });
+      const nodes = commits.slice(0, num);
+      const pageInfo = { hasNextPage: commits.length > num, endCursor: String(skip + nodes.length) };
+      return data({ repository: { ref: { target: { history: { nodes, pageInfo } } } } });
     }
     default:
       return false;

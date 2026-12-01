@@ -1,0 +1,38 @@
+# pr-store-notes.yml for real, not a dry run: the release pull request #7 of
+# the fixture consumer, seeded in github.json with a release-please body, is
+# read with gh pr view, its store notes are drafted with the LLM pass at the AI
+# provider fake (provider openai, OPENAI_BASE_URL at its address), and the body
+# is written back with gh pr edit. The verify job reads the body again and
+# proves the section is in it, before the release-please footer.
+on: push
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  notes:
+    uses: ./.github/workflows/pr-store-notes.yml
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main
+      pr-number: '7'
+      dry-run: false
+      environment-variables: >-
+        {"STORE_NOTES_LLM_PROVIDER":"openai",
+        "STORE_NOTES_LLM_MODEL":"gpt-5-mini",
+        "OPENAI_BASE_URL":"https://api.openai.com/v1"}
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+  verify:
+    needs: notes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Prove the pull request body carries the store notes section
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr view 7 --repo blinkbitcoin/react-native-mobile-template --json body --jq .body > body.md
+          grep -qx '## Store notes' body.md || { echo "::error::the body has no Store notes section"; cat body.md; exit 1; }
+          section="$(grep -nx '## Store notes' body.md | cut -d: -f1)"
+          footer="$(grep -nx -- '---' body.md | tail -n 1 | cut -d: -f1)"
+          [ "$section" -lt "$footer" ] || { echo "::error::the section is not before the footer"; cat body.md; exit 1; }

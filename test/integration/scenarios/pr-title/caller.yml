@@ -1,0 +1,14 @@
+# pr-title.yml on a pull request whose title is a valid conventional commit:
+# the consumer's own commitlint (its @commitlint/cli devDependency, installed
+# through the package proxy) passes it.
+on:
+  pull_request:
+    types: [edited]
+permissions:
+  contents: read
+jobs:
+  title:
+    uses: ./.github/workflows/pr-title.yml
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main
