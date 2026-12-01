@@ -23,7 +23,8 @@
 //   {"service":"sink","host":"example.com","method":"GET","path":"/x","status":0}
 //
 // status 0 means closed without an answer. A connection that names no host
-// within PATIENCE_MS, or closes first, is logged with the host `(no name)`. Any
+// within PATIENCE_MS, or closes first, and a lookup or request whose name is
+// empty, are logged with the host `(no name)`: no line has an empty host. Any
 // sink line fails the scenario (run.sh), naming the host.
 //
 // Once every port is listening it prints `ready dns=N http=N https=N
@@ -48,6 +49,15 @@ const PATIENCE_MS = 2000;
 const MOST_BYTES = 16 * 1024;
 
 const TYPES = { 1: 'A', 28: 'AAAA', 65: 'HTTPS' };
+
+/**
+ * The log line of one lookup or connection. Every line the sink writes is
+ * made here, so none carries an empty host: a lookup of the root name or an
+ * empty Host header is logged under NO_NAME, and run.sh names it like any other.
+ */
+export function sinkEntry(host, method, path) {
+  return { service: 'sink', host: host || NO_NAME, method, path, status: 0 };
+}
 
 /** A DNS record type's name, or TYPE<n> for one this sink does not name. */
 export function recordType(type) {
@@ -158,7 +168,7 @@ export function httpRequest(chunk) {
   const [method, path] = requestLine.split(' ');
   const host = headers.find((header) => /^host:/i.test(header));
   return {
-    host: host ? host.slice(5).trim().replace(/:\d+$/, '').toLowerCase() : NO_NAME,
+    host: (host ? host.slice(5).trim().replace(/:\d+$/, '').toLowerCase() : '') || NO_NAME,
     method,
     path,
   };
@@ -182,7 +192,7 @@ function catcher(kind, parse, log, patience) {
     const finish = (found) => {
       if (done) return;
       done = true;
-      log({ service: 'sink', host: found?.host ?? NO_NAME, method: found?.method ?? kind, path: found?.path ?? '', status: 0 });
+      log(sinkEntry(found?.host, found?.method ?? kind, found?.path ?? ''));
       socket.destroy();
     };
     socket.setTimeout(patience, () => finish(null));
@@ -233,7 +243,7 @@ export async function startSink({ address, log, ports, bind = '0.0.0.0', patienc
   udp.on('message', (message, peer) => {
     const question = parseQuestion(message);
     if (!question) return;
-    log({ service: 'sink', host: question.name, method: 'DNS', path: recordType(question.type), status: 0 });
+    log(sinkEntry(question.name, 'DNS', recordType(question.type)));
     udp.send(dnsAnswer(message, question, address), peer.port, peer.address);
   });
   const http = net.createServer(catcher('HTTP', httpRequest, log, patience));

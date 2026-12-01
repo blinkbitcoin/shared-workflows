@@ -333,7 +333,8 @@ the resolver sink as its DNS server.
 A host no fake stands in for resolves to the **resolver sink**
 (`scripts/integration/resolver-sink.mjs`), which logs it and closes the
 connection at once, so a job reaching for it fails in milliseconds instead of
-hanging. Any sink line fails the scenario, naming the host:
+hanging. Any sink line fails the scenario, naming the host (`(no host)` when
+the line names none):
 
 ```text
 FAIL leak 1s: reached hosts nothing serves: registry.example.org (its requests: .integration/<run>/leak/requests.jsonl)
@@ -349,7 +350,9 @@ with every request each fake saw, and per scenario `act.jsonl` (act's `--json`
 log), `artifacts/` and `requests.jsonl`, the fakes' lines from that scenario
 alone. The script exits 0 when every scenario passed, 1 when one failed and 2
 on a usage or setup error (an unknown scenario, Docker not running, a fake
-that did not start).
+that did not start). A caller, or a workflow it calls locally, with a job that
+declares `services:` is such an error: act runs that job on a network of its
+own, with a route out, so it cannot be sealed.
 
 One run per checkout at a time: a second is refused while the first is alive,
 and a run killed outright leaves a lock the next run clears, removing the

@@ -84,6 +84,10 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
 - act creates an `act-toolcache` volume under that fixed name; teardown
   removes it. A script reading `job.workflow_sha` itself would get it empty
   under act; none does, and a test should hold that.
+- A job with `services:` cannot be sealed: act 0.2.99 ignores `--network`
+  for it and creates `<job>-<id>-network`, an ordinary bridge with a route
+  out, so `scripts/integration/run.sh` refuses a caller, or a workflow it
+  calls locally, that declares one (no workflow here does).
 
 ## Alternatives
 

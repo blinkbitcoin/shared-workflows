@@ -22,8 +22,13 @@
 # and no line in its requests.jsonl is the resolver sink's for a host its
 # sink-allowed does not list.
 #
+# A caller, or a workflow it calls locally, with a job that declares
+# `services:` is refused (exit 2): act would run that job off the sealed network.
+#
 # Env (for the tests): WORKFLOWS_INTEGRATION_SCENARIOS - the scenarios
-# directory; WORKFLOWS_INTEGRATION_RUNS - where runs are written.
+# directory; WORKFLOWS_INTEGRATION_RUNS - where runs are written;
+# WORKFLOWS_INTEGRATION_REPOSITORY - the repository whose .github/workflows a
+# caller's local `uses:` names (default: this checkout).
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 
@@ -66,7 +71,39 @@ for scenario in "${scenarios_wanted[@]}"; do
   fi
 done
 
-require_cmd docker cksum
+require_cmd docker cksum yq
+
+# refuse_services CALLER - a setup error when CALLER, or a workflow under the
+# repository's .github/workflows it calls with a local `uses:` (directly or
+# through another), has a job with `services:`. act 0.2.99 runs such a job on
+# a network of its own, an ordinary bridge with a route out, ignoring
+# --network: the job would leave the seal (docs/decisions/0027).
+refuse_services() {
+  local queue=("$1") seen=" " file jobs uses use
+  while [ "${#queue[@]}" -gt 0 ]; do
+    file="${queue[0]}"
+    queue=("${queue[@]:1}")
+    case "$seen" in *" $file "*) continue ;; esac
+    seen="$seen$file "
+    [ -f "$file" ] || setup_error "$1 calls $file, which does not exist"
+    jobs="$(yq -r '.jobs // {} | to_entries | .[] | select(.value.services != null) | .key' "$file")" ||
+      setup_error "could not read the jobs of $file"
+    if [ -n "$jobs" ]; then
+      setup_error "$file: job $(printf '%s' "$jobs" | paste -sd, -) declares services:, which act 0.2.99 runs on a network of its own with a route out, so an integration run refuses it (docs/decisions/0027-integration-tests-sealed-network.md)"
+    fi
+    uses="$(yq -r '.jobs // {} | .[] | .uses // ""' "$file")" || setup_error "could not read the jobs of $file"
+    for use in $uses; do
+      case "$use" in
+        ./.github/workflows/*) queue+=("$repository/${use#./}") ;;
+      esac
+    done
+  done
+}
+# The repository whose .github/workflows a caller's local `uses:` names.
+repository="${WORKFLOWS_INTEGRATION_REPOSITORY:-$root}"
+for scenario in "${scenarios_wanted[@]}"; do
+  refuse_services "$scenarios_dir/$scenario/caller.yml"
+done
 docker info > /dev/null 2>&1 || setup_error "Docker is not running - the integration run needs a Docker daemon"
 
 # The hosts the run's TLS fakes answer for, all on one server certificate.
@@ -267,17 +304,20 @@ requests_since() {
   done
 }
 
-# sink_hosts REQUESTS ALLOWED - the hosts in REQUESTS the resolver sink saw,
-# one per line, without those the file ALLOWED lists. assert-run replaces it.
+# sink_hosts REQUESTS ALLOWED - one name for every line of REQUESTS the
+# resolver sink wrote whose host the file ALLOWED does not list, sorted and
+# unique. Every sink line counts: a host that is empty, missing or not a plain
+# string is named `(no host)` and is never allowed, so it fails the scenario
+# like any other. assert-run replaces it.
 sink_hosts() {
-  local hosts
-  hosts="$(sed -n 's/.*"service":"sink","host":"\([^"]*\)".*/\1/p' "$1" | env LC_ALL=C sort -u)"
-  [ -n "$hosts" ] || return 0
-  if [ -s "$2" ]; then
-    grep -vxF -f "$2" <<< "$hosts" || true
-  else
-    printf '%s\n' "$hosts"
-  fi
+  local line host pattern='"host":"([^"]+)"'
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in *'"service":"sink"'*) ;; *) continue ;; esac
+    host='(no host)'
+    if [[ "$line" =~ $pattern ]]; then host="${BASH_REMATCH[1]}"; fi
+    if [ "$host" != '(no host)' ] && [ -f "$2" ] && grep -qxF -- "$host" "$2"; then continue; fi
+    printf '%s\n' "$host"
+  done < "$1" | env LC_ALL=C sort -u
 }
 
 failed=0

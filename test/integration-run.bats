@@ -8,7 +8,8 @@
 # build-images.sh are the real ones, run against those fakes. act runs inside
 # the act container, so the fake `docker run --rm` of that container stands in
 # for act: it exits FAKE_ACT_STATUS and writes a sink line for each host in
-# FAKE_ACT_SINK_HOSTS, as the resolver sink would when a job reaches it.
+# FAKE_ACT_SINK_HOSTS, and the lines of the file FAKE_ACT_SINK_LINES as they
+# are, as the resolver sink would when a job reaches it.
 #
 # Covered: the internal network created and removed on success, on failure, on
 # SIGINT and when a fake does not start; the lock (a live run refused, a stale
@@ -17,7 +18,9 @@
 # name, Docker not running), each exit 2; every scenario run when none is
 # named; the sink check (a sink line fails the scenario naming the host, a host
 # in the scenario's sink-allowed does not, each scenario's requests.jsonl holds
-# its own lines only); the flags that seal the run; act-toolcache removed; and
+# its own lines only, a sink line whose host is empty or missing fails even
+# beside an allowed host); a job with services: refused, in the caller or in a
+# workflow it calls; the flags that seal the run; act-toolcache removed; and
 # the traced groups. The real run is the task report's.
 
 bats_require_minimum_version 1.5.0
@@ -67,6 +70,11 @@ case "$1" in
             printf '{"service":"sink","host":"%s","method":"DNS","path":"A","status":0}\n' "$host" >> "$dir/sink.jsonl"
           done
         done
+        if [ -n "${FAKE_ACT_SINK_LINES:-}" ]; then
+          for dir in "$WORKFLOWS_INTEGRATION_RUNS"/*/fakes; do
+            cat "$FAKE_ACT_SINK_LINES" >> "$dir/sink.jsonl"
+          done
+        fi
         echo '{"level":"info","msg":"act ran"}'
         exit "${FAKE_ACT_STATUS:-0}"
         ;;
@@ -262,6 +270,55 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   [ "$status" -eq 1 ] || fail "status $status: $output"
   contains "$output" "other.example.net" || fail "the other host is not named: $output"
   not_contains "$(grep FAIL <<< "$output")" "example.com," || fail "the allowed host is named: $output"
+}
+
+@test "a sink line with an empty or missing host fails the scenario, even beside an allowed host" {
+  scenario probe
+  printf '%s\n' example.com > "$WORKFLOWS_INTEGRATION_SCENARIOS/probe/sink-allowed"
+  local sink_lines="$BATS_TEST_TMPDIR/sink-lines"
+  printf '%s\n' '{"service":"sink","host":"","method":"GET","path":"/","status":0}' > "$sink_lines"
+  FAKE_ACT_SINK_HOSTS="example.com" FAKE_ACT_SINK_LINES="$sink_lines" run bash "$SCRIPT" probe
+  [ "$status" -eq 1 ] || fail "an empty host passed: $status $output"
+  contains "$output" "reached hosts nothing serves: (no host)" || fail "the empty host is not named: $output"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  printf '%s\n' '{"service":"sink","host":null,"method":"TLS","path":"","status":0}' > "$sink_lines"
+  FAKE_ACT_SINK_LINES="$sink_lines" run bash "$SCRIPT" probe
+  [ "$status" -eq 1 ] || fail "a missing host passed: $status $output"
+  contains "$output" "(no host)" || fail "the missing host is not named: $output"
+}
+
+@test "a caller whose job has services: is refused with exit 2, naming the file, before anything starts" {
+  scenario served $'on: workflow_dispatch\njobs:\n  db:\n    runs-on: ubuntu-latest\n    services:\n      postgres:\n        image: postgres\n    steps:\n      - run: echo'
+  run bash "$SCRIPT" served
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "served/caller.yml" || fail "the caller is not named: $output"
+  contains "$output" "db" || fail "the job is not named: $output"
+  [ -z "$(docker_calls 'network')" ] || fail "docker was asked for a network"
+}
+
+@test "a job with services: in a workflow the caller calls, directly or not, is refused with exit 2, naming it" {
+  export WORKFLOWS_INTEGRATION_REPOSITORY="$BATS_TEST_TMPDIR/repository"
+  local workflows="$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows"
+  mkdir -p "$workflows"
+  printf 'on: workflow_call\njobs:\n  next:\n    uses: ./.github/workflows/deep.yml\n' > "$workflows/middle.yml"
+  printf 'on: workflow_call\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n' > "$workflows/deep.yml"
+  scenario chained $'on: workflow_dispatch\njobs:\n  call:\n    uses: ./.github/workflows/middle.yml\n  again:\n    uses: ./.github/workflows/middle.yml'
+  run bash "$SCRIPT" chained
+  [ "$status" -eq 0 ] || fail "a chain without services was refused: $status $output"
+  printf 'on: workflow_call\njobs:\n  build:\n    runs-on: ubuntu-latest\n    services:\n      redis:\n        image: redis\n    steps:\n      - run: echo\n' > "$workflows/deep.yml"
+  : > "$(stub_log docker)"
+  run bash "$SCRIPT" chained
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "$workflows/deep.yml" || fail "the workflow is not named: $output"
+  [ -z "$(docker_calls 'network')" ] || fail "docker was asked for a network"
+}
+
+@test "a caller that calls a local workflow that does not exist is refused with exit 2, naming it" {
+  export WORKFLOWS_INTEGRATION_REPOSITORY="$BATS_TEST_TMPDIR/repository"
+  scenario dangling $'on: workflow_dispatch\njobs:\n  call:\n    uses: ./.github/workflows/missing.yml'
+  run bash "$SCRIPT" dangling
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "missing.yml" || fail "the workflow is not named: $output"
 }
 
 @test "each scenario's requests.jsonl holds only the lines its own run made" {

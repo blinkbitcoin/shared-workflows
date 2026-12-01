@@ -174,6 +174,8 @@ test('httpRequest reads the method, the path and the Host once the headers are c
   });
   assert.equal(httpRequest(Buffer.from('GET / HTTP/1.1\r\nHost: a\r\n')), null, 'headers not complete');
   assert.deepEqual(httpRequest(Buffer.from('GET / HTTP/1.0\r\n\r\n')), { host: NO_NAME, method: 'GET', path: '/' }, 'no Host');
+  assert.deepEqual(httpRequest(Buffer.from('GET / HTTP/1.1\r\nHost: \r\n\r\n')), { host: NO_NAME, method: 'GET', path: '/' }, 'an empty Host');
+  assert.deepEqual(httpRequest(Buffer.from('GET / HTTP/1.1\r\nHost: :80\r\n\r\n')), { host: NO_NAME, method: 'GET', path: '/' }, 'a Host with only a port');
 });
 
 test('defaultAddress is the first IPv4 address that is not loopback, or null', () => {
@@ -206,6 +208,38 @@ test('a lookup is answered with the sink address and logged; AAAA gets no record
       { service: 'sink', host: 'leak.example.org', method: 'DNS', path: 'AAAA', status: 0 },
       { service: 'sink', host: 'second.example.org', method: 'DNS', path: 'A', status: 0 },
     ]);
+  } finally {
+    await running.close();
+  }
+});
+
+test('a lookup of the root name is answered and logged with no name, never an empty host', async () => {
+  const running = await loopbackSink();
+  try {
+    const root = Buffer.from([0x43, 0x21, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1]);
+    const socket = dgram.createSocket('udp4');
+    const reply = await new Promise((resolve) => {
+      socket.on('message', resolve);
+      socket.send(root, running.ports.dns, '127.0.0.1');
+    });
+    socket.close();
+    assert.equal(reply.readUInt16BE(0), 0x4321);
+    assert.deepEqual(running.entries, [{ service: 'sink', host: NO_NAME, method: 'DNS', path: 'A', status: 0 }]);
+  } finally {
+    await running.close();
+  }
+});
+
+test('an HTTP request with an empty Host is logged with no name, never an empty host', async () => {
+  const running = await loopbackSink();
+  try {
+    await new Promise((resolve) => {
+      const socket = net.connect(running.ports.http, '127.0.0.1', () => socket.write('GET / HTTP/1.1\r\nHost:\r\n\r\n'));
+      socket.on('error', () => {});
+      socket.on('close', resolve);
+    });
+    await until(() => running.entries.length === 1, 'the entry');
+    assert.deepEqual(running.entries, [{ service: 'sink', host: NO_NAME, method: 'GET', path: '/', status: 0 }]);
   } finally {
     await running.close();
   }
