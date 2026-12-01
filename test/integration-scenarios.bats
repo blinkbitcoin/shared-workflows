@@ -68,7 +68,7 @@ covered_workflows() {
     if [[ "$queue" == *$'\n'* ]]; then queue="${queue#*$'\n'}"; else queue=""; fi
     if [[ $'\n'"$seen"$'\n' == *$'\n'"$name"$'\n'* ]]; then continue; fi
     seen+="$name"$'\n'
-    [[ -f "$WORKFLOWS/$name" ]] || continue
+    if [[ ! -f "$WORKFLOWS/$name" ]]; then continue; fi
     called="$(yq -r '.jobs[].uses // ""' "$WORKFLOWS/$name" |
       sed -nE 's#^\./\.github/workflows/([^/]+\.yml)$#\1#p')"
     if [[ -n "$called" ]]; then queue+=$'\n'"$called"; fi
@@ -82,7 +82,7 @@ covered_workflows() {
 @test "every reusable workflow except the listed ones is named by a scenario or called by one that is" {
   require_cmd yq
   local workflow name entry skip covered missing=()
-  covered="$(covered_workflows)"
+  covered="$(covered_workflows)"$'\n'
   for workflow in "$WORKFLOWS"/*.yml; do
     name="$(basename "$workflow")"
     if [[ "$name" == self-* ]]; then continue; fi
@@ -92,7 +92,7 @@ covered_workflows() {
     done
     $skip && continue
     yq -e '.on.workflow_call' "$workflow" > /dev/null 2>&1 || continue
-    [[ $'\n'"$covered" == *$'\n'"$name"$'\n'* ]] || missing+=("$name")
+    if [[ $'\n'"$covered" != *$'\n'"$name"$'\n'* ]]; then missing+=("$name"); fi
   done
   [[ ${#missing[@]} -eq 0 ]] || fail "no integration scenario names or reaches: ${missing[*]}"
 }
@@ -100,8 +100,11 @@ covered_workflows() {
 @test "build-android.yml is covered through publish-internal, not a scenario of its own" {
   require_cmd yq
   [[ ! -d "$SCENARIOS/build-android" ]] || fail "build-android scenario builds Android a second time"
-  [[ $'\n'"$(covered_workflows)" == *$'\nbuild-android.yml\n'* ]] ||
+  local covered
+  covered="$(covered_workflows)"
+  if [[ $'\n'"$covered" != *$'\nbuild-android.yml\n'* ]]; then
     fail "build-android.yml is not reached by any scenario"
+  fi
 }
 
 @test "the uncovered list names only workflows that exist" {
