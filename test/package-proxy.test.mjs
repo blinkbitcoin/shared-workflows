@@ -1,0 +1,780 @@
+// scripts/integration/package-proxy.mjs: the package proxy of an integration
+// run, which answers as the package registries inside the sealed network,
+// recording the real answers once (--mode record) and replaying them
+// afterwards (--mode replay).
+//
+// Covered here: the cache key (the method, the host and the path with its
+// query string); a recorded answer replayed byte for byte, with its status and
+// headers but without `date`, `set-cookie` or hop-by-hop headers, and its
+// content-length the stored body's size; a HEAD answer; a 404 recorded and
+// replayed; a recording refreshing an older one; a replay miss (599, naming
+// the request and the command that records it); a host off the allow list
+// (403, denied, in both modes, upstream never asked); an upstream 5xx passed
+// through with its status and body and not stored; an upstream that cannot be
+// reached (502); an answer cut short (no entry, no temporary file); a client
+// that goes away before its request is read; a redirect followed to an allowed
+// host and stored under the first key, a 303 turning into a GET, a redirect to
+// a host off the list refused and logged under that host, one that is not a
+// URL, a redirect without a location kept as it is, and too many redirects;
+// the request headers forwarded (the client's own, minus hop-by-hop,
+// conditional and range headers, asking for the body unencoded) and a POST
+// body; a corrupt or unreadable entry counted as a miss; two recordings of
+// one key at once leaving one whole entry. Then the upstream side: the
+// resolver lookup (one address and all of them, against the resolver sink's
+// DNS, and a failed lookup), and the HTTPS fetch against a real TLS server
+// (the server name sent, the body as it came over the wire, a POST body, a
+// refused connection, an upstream that never answers). And every way out of
+// main (usage errors, a bad --upstream-dns, an unreadable certificate, a port
+// it cannot bind, a clean stop in replay and in record mode), plus the
+// program run as a program and stopped with SIGTERM.
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { Resolver } from 'node:dns/promises';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+import {
+  MAX_REDIRECTS,
+  USAGE,
+  cacheKey,
+  createPackageProxy,
+  main,
+  resolverLookup,
+  upstreamFetch,
+} from '../scripts/integration/package-proxy.mjs';
+import { startSink } from '../scripts/integration/resolver-sink.mjs';
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SCRIPT = path.join(ROOT, 'scripts/integration/package-proxy.mjs');
+const TEST_CA = path.join(ROOT, 'scripts/integration/test-ca.sh');
+
+const scratch = mkdtempSync(path.join(tmpdir(), 'package-proxy-'));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+const ALLOW = ['registry.npmjs.org', 'nodejs.org', 'repo1.maven.org'];
+const MISS = (method, where) => `not recorded: ${method} ${where} - run make test-integration ARGS=--record`;
+
+// The test authority and a server certificate for the hosts the TLS tests use,
+// made by the run's own script.
+const caDir = path.join(scratch, 'ca');
+let tlsFiles;
+before(() => {
+  execFileSync('bash', [TEST_CA, caDir, 'registry.npmjs.org', 'nodejs.org'], { stdio: 'pipe' });
+  tlsFiles = {
+    ca: readFileSync(path.join(caDir, 'ca.pem')),
+    cert: readFileSync(path.join(caDir, 'server.pem')),
+    key: readFileSync(path.join(caDir, 'server-key.pem')),
+  };
+});
+
+/** A writable stream stand-in that keeps what was written. */
+function sink() {
+  return { text: '', write(chunk) { this.text += chunk; } };
+}
+
+/** Poll until CHECK returns true, for at most 10 s. */
+async function until(check, what) {
+  const deadline = Date.now() + 10_000;
+  while (!check()) {
+    if (Date.now() > deadline) assert.fail(`gave up waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+/** The JSON lines in FILE, parsed. */
+function lines(file) {
+  return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+}
+
+/** A fresh cache directory of its own. */
+let caches = 0;
+function cacheDir() {
+  caches += 1;
+  const dir = path.join(scratch, `cache-${caches}`);
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/**
+ * A stand-in upstream: ROUTES maps `METHOD URL` (or just URL, for any method)
+ * to an answer `{ status, headers, body }`, or to a function of the request
+ * returning one; anything else is a 404. `calls` keeps every request.
+ */
+function upstream(routes = {}) {
+  const calls = [];
+  const fetchImpl = async (request) => {
+    calls.push(request);
+    let route = routes[`${request.method} ${request.url}`] ?? routes[request.url];
+    if (typeof route === 'function') route = await route(request);
+    route ??= { status: 404, headers: { 'content-type': 'text/plain' }, body: 'not found' };
+    const body = route.body instanceof Readable ? route.body : Readable.from([Buffer.from(route.body ?? '')]);
+    return { status: route.status ?? 200, headers: route.headers ?? {}, body };
+  };
+  return { calls, fetchImpl };
+}
+
+/**
+ * A proxy in MODE over plain HTTP on loopback, logging into an array. A client
+ * told the length of an answer has it all before the proxy has stored and
+ * logged it, so `close` first waits until every request it took is logged
+ * (`settle: false` for a request that is never logged).
+ */
+async function proxy(mode, { dir = cacheDir(), fetchImpl = upstream().fetchImpl, allow = ALLOW } = {}) {
+  const entries = [];
+  const handler = createPackageProxy({ allow, mode, cacheDir: dir, log: (entry) => entries.push(entry), fetchImpl });
+  let taken = 0;
+  const server = http.createServer((req, res) => {
+    taken += 1;
+    handler(req, res);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const close = async ({ settle = true } = {}) => {
+    if (settle) await until(() => entries.length >= taken, 'every request to be logged');
+    await new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
+  };
+  return { port: server.address().port, close, entries, dir };
+}
+
+/**
+ * Send a request through PORT as HOST asks for it; resolves to
+ * `{ status, headers, body }`, or `{ error }` when the connection breaks.
+ */
+function send(port, host, target, { method = 'GET', headers = {}, body, secure } = {}) {
+  return new Promise((resolve) => {
+    const options = { host: '127.0.0.1', port, path: target, method, headers: { host, ...headers }, agent: false };
+    const transport = secure ? https : http;
+    if (secure) Object.assign(options, { ca: tlsFiles.ca, servername: host });
+    const request = transport.request(options, (response) => {
+      const chunks = [];
+      response.on('data', (chunk) => chunks.push(chunk));
+      response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks) }));
+      response.on('error', (error) => resolve({ error, status: response.statusCode }));
+    });
+    request.on('error', (error) => resolve({ error }));
+    request.end(body);
+  });
+}
+
+/**
+ * Send an HTTP/1.0 GET of TARGET with no Host header to PORT (HTTP/1.1 makes
+ * node's server refuse it first); resolves to the raw answer.
+ */
+function nameless10(port, target) {
+  return new Promise((resolve) => {
+    const socket = net.connect(port, '127.0.0.1', () => socket.write(`GET ${target} HTTP/1.0\r\n\r\n`));
+    let received = '';
+    socket.on('data', (chunk) => { received += chunk; });
+    socket.on('close', () => resolve(received));
+  });
+}
+
+/** Every byte value, a few times over: a body no text handling survives. */
+const BINARY = Buffer.concat(Array.from({ length: 4 }, () => Buffer.from(Array.from({ length: 256 }, (_, index) => index))));
+
+test('cacheKey is the sha256 of the method, a space, the host and the path with its query', () => {
+  const expected = createHash('sha256').update('GET registry.npmjs.org/is-number?a=1').digest('hex');
+  assert.equal(cacheKey('GET', 'registry.npmjs.org', '/is-number?a=1'), expected);
+  assert.notEqual(cacheKey('GET', 'registry.npmjs.org', '/is-number?a=2'), expected);
+  assert.notEqual(cacheKey('HEAD', 'registry.npmjs.org', '/is-number?a=1'), expected);
+});
+
+test('a recorded answer is stored and logged, and replay answers it byte for byte', async () => {
+  const dir = cacheDir();
+  const remote = upstream({
+    'https://registry.npmjs.org/is-number?write=1': {
+      headers: {
+        'content-type': 'application/octet-stream',
+        'content-length': String(BINARY.length),
+        etag: '"abc"',
+        date: 'Mon, 01 Dec 2026 00:00:00 GMT',
+        'set-cookie': ['a=b'],
+        connection: 'keep-alive',
+        'transfer-encoding': 'identity',
+      },
+      body: BINARY,
+    },
+  });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
+  const live = await send(recording.port, 'registry.npmjs.org', '/is-number?write=1');
+  await recording.close();
+  assert.equal(live.status, 200);
+  assert.deepEqual(live.body, BINARY);
+  assert.deepEqual(recording.entries, [
+    { service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/is-number?write=1', status: 200, outcome: 'recorded' },
+  ]);
+  assert.deepEqual(readdirSync(dir), [cacheKey('GET', 'registry.npmjs.org', '/is-number?write=1')]);
+
+  const replaying = await proxy('replay', { dir });
+  const replayed = await send(replaying.port, 'Registry.npmjs.org:443', '/is-number?write=1');
+  const other = await send(replaying.port, 'registry.npmjs.org', '/is-number?write=2');
+  await replaying.close();
+  assert.equal(replayed.status, 200);
+  assert.deepEqual(replayed.body, BINARY);
+  assert.equal(replayed.headers['content-type'], 'application/octet-stream');
+  assert.equal(replayed.headers.etag, '"abc"');
+  assert.equal(replayed.headers['content-length'], String(BINARY.length));
+  assert.equal(replayed.headers['set-cookie'], undefined);
+  assert.notEqual(replayed.headers.date, 'Mon, 01 Dec 2026 00:00:00 GMT');
+  assert.equal(other.status, 599, 'another query string is another entry');
+  assert.deepEqual(replaying.entries[0], {
+    service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/is-number?write=1', status: 200, outcome: 'replayed',
+  });
+});
+
+test('a gzip body is stored as it came over the wire, its encoding and length with it', async () => {
+  const dir = cacheDir();
+  const zipped = gzipSync(Buffer.from('{"name":"is-number"}'));
+  const remote = upstream({
+    'https://registry.npmjs.org/zipped': {
+      headers: { 'content-encoding': 'gzip', 'content-length': String(zipped.length) },
+      body: zipped,
+    },
+  });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
+  await send(recording.port, 'registry.npmjs.org', '/zipped');
+  await recording.close();
+  const replaying = await proxy('replay', { dir });
+  const replayed = await send(replaying.port, 'registry.npmjs.org', '/zipped');
+  await replaying.close();
+  assert.deepEqual(replayed.body, zipped);
+  assert.equal(replayed.headers['content-encoding'], 'gzip');
+  assert.equal(replayed.headers['content-length'], String(zipped.length));
+});
+
+test('a HEAD answer is recorded and replayed with its headers and no body', async () => {
+  const dir = cacheDir();
+  const remote = upstream({ 'HEAD https://nodejs.org/dist/index.json': { headers: { 'content-length': '1234', etag: '"h"' }, body: '' } });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
+  const live = await send(recording.port, 'nodejs.org', '/dist/index.json', { method: 'HEAD' });
+  await recording.close();
+  assert.equal(live.status, 200);
+  const replaying = await proxy('replay', { dir });
+  const replayed = await send(replaying.port, 'nodejs.org', '/dist/index.json', { method: 'HEAD' });
+  const get = await send(replaying.port, 'nodejs.org', '/dist/index.json');
+  await replaying.close();
+  assert.equal(replayed.status, 200);
+  assert.equal(replayed.headers['content-length'], '1234');
+  assert.equal(replayed.headers.etag, '"h"');
+  assert.equal(replayed.body.length, 0);
+  assert.equal(get.status, 599, 'a HEAD answer is not a GET answer');
+});
+
+test('a 404 is an answer like any other: recorded, then replayed', async () => {
+  const dir = cacheDir();
+  const recording = await proxy('record', { dir });
+  const live = await send(recording.port, 'repo1.maven.org', '/maven2/x/y/1/y-1.pom');
+  await recording.close();
+  assert.equal(live.status, 404);
+  assert.equal(recording.entries[0].outcome, 'recorded');
+  assert.equal(recording.entries[0].status, 404);
+  const replaying = await proxy('replay', { dir });
+  const replayed = await send(replaying.port, 'repo1.maven.org', '/maven2/x/y/1/y-1.pom');
+  await replaying.close();
+  assert.equal(replayed.status, 404);
+  assert.equal(replayed.body.toString(), 'not found');
+});
+
+test('recording again refreshes an entry', async () => {
+  const dir = cacheDir();
+  let version = 1;
+  const remote = upstream({ 'https://registry.npmjs.org/moving': () => ({ body: `version ${version}` }) });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
+  await send(recording.port, 'registry.npmjs.org', '/moving');
+  version = 2;
+  await send(recording.port, 'registry.npmjs.org', '/moving');
+  await recording.close();
+  assert.equal(remote.calls.length, 2, 'recording always asks upstream');
+  const replaying = await proxy('replay', { dir });
+  const replayed = await send(replaying.port, 'registry.npmjs.org', '/moving');
+  await replaying.close();
+  assert.equal(replayed.body.toString(), 'version 2');
+  assert.equal(readdirSync(dir).length, 1);
+});
+
+test('a replay miss answers 599 naming the request and the command that records it, and is logged', async () => {
+  const replaying = await proxy('replay');
+  const missed = await send(replaying.port, 'registry.npmjs.org', '/left-pad?x=1');
+  await replaying.close();
+  assert.equal(missed.status, 599);
+  assert.equal(missed.body.toString(), MISS('GET', 'registry.npmjs.org/left-pad?x=1'));
+  assert.deepEqual(replaying.entries, [
+    { service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/left-pad?x=1', status: 599, outcome: 'missed' },
+  ]);
+});
+
+test('a host off the allow list gets 403, logged as denied, in either mode, and upstream is never asked', async () => {
+  for (const mode of ['record', 'replay']) {
+    const remote = upstream();
+    const running = await proxy(mode, { fetchImpl: remote.fetchImpl });
+    const denied = await send(running.port, 'evil.example.org', '/x');
+    const nameless = await nameless10(running.port, '/y');
+    await running.close();
+    assert.equal(denied.status, 403, mode);
+    assert.match(denied.body.toString(), /not allowed: evil\.example\.org\/x/);
+    assert.match(nameless, /^HTTP\/1\.1 403 /, mode);
+    assert.equal(remote.calls.length, 0, mode);
+    assert.deepEqual(running.entries, [
+      { service: 'proxy', host: 'evil.example.org', method: 'GET', path: '/x', status: 403, outcome: 'denied' },
+      { service: 'proxy', host: '', method: 'GET', path: '/y', status: 403, outcome: 'denied' },
+    ]);
+  }
+});
+
+test('in record mode an upstream 5xx is passed through with its status and body, logged, and not stored', async () => {
+  const dir = cacheDir();
+  const remote = upstream({ 'https://registry.npmjs.org/busy': { status: 503, headers: { 'retry-after': '1' }, body: 'try later' } });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
+  const answer = await send(recording.port, 'registry.npmjs.org', '/busy');
+  await recording.close();
+  assert.equal(answer.status, 503);
+  assert.equal(answer.body.toString(), 'try later');
+  assert.equal(answer.headers['retry-after'], '1');
+  assert.deepEqual(recording.entries, [
+    { service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/busy', status: 503, outcome: 'upstream-error' },
+  ]);
+  assert.deepEqual(readdirSync(dir), []);
+});
+
+test('an upstream that cannot be reached gives 502, logged with the reason', async () => {
+  const fetchImpl = async () => { throw new Error('getaddrinfo ENOTFOUND registry.npmjs.org'); };
+  const recording = await proxy('record', { fetchImpl });
+  const answer = await send(recording.port, 'registry.npmjs.org', '/gone');
+  await recording.close();
+  assert.equal(answer.status, 502);
+  assert.match(answer.body.toString(), /ENOTFOUND/);
+  assert.equal(recording.entries[0].outcome, 'upstream-error');
+  assert.equal(recording.entries[0].status, 502);
+  assert.match(recording.entries[0].reason, /ENOTFOUND/);
+});
+
+test('an answer cut short breaks the client connection and leaves no entry and no temporary file', async () => {
+  const dir = cacheDir();
+  const broken = () => ({
+    headers: { 'content-length': '100' },
+    body: new Readable({
+      read() {
+        this.push(Buffer.from('half'));
+        setImmediate(() => this.destroy(new Error('connection reset')));
+      },
+    }),
+  });
+  const recording = await proxy('record', { dir, fetchImpl: upstream({ 'https://registry.npmjs.org/cut': broken }).fetchImpl });
+  const answer = await send(recording.port, 'registry.npmjs.org', '/cut');
+  await recording.close();
+  assert.ok(answer.error, 'the client saw a whole answer');
+  assert.equal(recording.entries[0].outcome, 'upstream-error');
+  assert.equal(recording.entries[0].reason, 'connection reset');
+  assert.deepEqual(readdirSync(dir), []);
+});
+
+test('a client that goes away before its request is read is not answered or logged', async () => {
+  const remote = upstream();
+  const recording = await proxy('record', { fetchImpl: remote.fetchImpl });
+  const socket = net.connect(recording.port, '127.0.0.1');
+  await new Promise((resolve) => socket.once('connect', resolve));
+  socket.write('POST /-/npm/v1/security/audits HTTP/1.1\r\nhost: registry.npmjs.org\r\ncontent-length: 100\r\n\r\nshort');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  socket.destroy();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await recording.close({ settle: false });
+  assert.equal(remote.calls.length, 0);
+  assert.deepEqual(recording.entries, []);
+});
+
+test('a redirect to an allowed host is followed, and the final answer stored under the first key', async () => {
+  const dir = cacheDir();
+  const remote = upstream({
+    'https://nodejs.org/dist/latest': { status: 302, headers: { location: '/dist/v1/' } },
+    'https://nodejs.org/dist/v1/': { status: 301, headers: { location: 'https://registry.npmjs.org/final?q=1' } },
+    'https://registry.npmjs.org/final?q=1': { headers: { 'content-type': 'text/plain' }, body: 'arrived' },
+  });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
+  const live = await send(recording.port, 'nodejs.org', '/dist/latest');
+  await recording.close();
+  assert.equal(live.status, 200);
+  assert.equal(live.body.toString(), 'arrived');
+  assert.deepEqual(remote.calls.map((call) => call.url), [
+    'https://nodejs.org/dist/latest', 'https://nodejs.org/dist/v1/', 'https://registry.npmjs.org/final?q=1',
+  ]);
+  assert.deepEqual(recording.entries, [
+    { service: 'proxy', host: 'nodejs.org', method: 'GET', path: '/dist/latest', status: 200, outcome: 'recorded' },
+  ]);
+  assert.deepEqual(readdirSync(dir), [cacheKey('GET', 'nodejs.org', '/dist/latest')]);
+  const replaying = await proxy('replay', { dir });
+  const replayed = await send(replaying.port, 'nodejs.org', '/dist/latest');
+  await replaying.close();
+  assert.equal(replayed.body.toString(), 'arrived');
+});
+
+test('a 303 is followed with a GET and no body; other redirects keep the method and the body', async () => {
+  const remote = upstream({
+    'POST https://registry.npmjs.org/-/search': { status: 307, headers: { location: '/-/search2' } },
+    'POST https://registry.npmjs.org/-/search2': { status: 303, headers: { location: '/-/result' } },
+    'GET https://registry.npmjs.org/-/result': { body: 'found' },
+  });
+  const recording = await proxy('record', { fetchImpl: remote.fetchImpl });
+  const live = await send(recording.port, 'registry.npmjs.org', '/-/search', { method: 'POST', body: 'query' });
+  await recording.close();
+  assert.equal(live.body.toString(), 'found');
+  assert.deepEqual(remote.calls.map((call) => [call.method, call.body.toString()]), [['POST', 'query'], ['POST', 'query'], ['GET', '']]);
+});
+
+test('a redirect to a host off the allow list is refused with 403 and logged as denied under that host', async () => {
+  const dir = cacheDir();
+  const remote = upstream({ 'https://nodejs.org/away': { status: 302, headers: { location: 'https://cdn.example.net/file?sig=1' } } });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
+  const answer = await send(recording.port, 'nodejs.org', '/away');
+  await recording.close();
+  assert.equal(answer.status, 403);
+  assert.match(answer.body.toString(), /not allowed: cdn\.example\.net\/file\?sig=1 \(a redirect from https:\/\/nodejs\.org\/away\)/);
+  assert.equal(remote.calls.length, 1);
+  assert.deepEqual(recording.entries, [
+    { service: 'proxy', host: 'cdn.example.net', method: 'GET', path: '/file?sig=1', status: 403, outcome: 'denied' },
+  ]);
+  assert.deepEqual(readdirSync(dir), []);
+});
+
+test('a redirect to something that is not a URL, and one too many, are upstream errors', async () => {
+  const remote = upstream({
+    'https://nodejs.org/bad': { status: 302, headers: { location: 'https://[not-a-host' } },
+    'https://nodejs.org/loop': { status: 302, headers: { location: '/loop' } },
+  });
+  const recording = await proxy('record', { fetchImpl: remote.fetchImpl });
+  const bad = await send(recording.port, 'nodejs.org', '/bad');
+  const loop = await send(recording.port, 'nodejs.org', '/loop');
+  await recording.close();
+  assert.equal(bad.status, 502);
+  assert.match(bad.body.toString(), /redirects to https:\/\/\[not-a-host, which is not a URL/);
+  assert.equal(loop.status, 502);
+  assert.match(loop.body.toString(), new RegExp(`more than ${MAX_REDIRECTS} redirects`));
+  assert.equal(remote.calls.filter((call) => call.url === 'https://nodejs.org/loop').length, MAX_REDIRECTS + 1);
+  assert.deepEqual(recording.entries.map((entry) => [entry.outcome, entry.status]), [['upstream-error', 502], ['upstream-error', 502]]);
+});
+
+test('a redirect without a location is an answer, stored as it is', async () => {
+  const dir = cacheDir();
+  const remote = upstream({ 'https://nodejs.org/nowhere': { status: 302, body: 'no location' } });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
+  const answer = await send(recording.port, 'nodejs.org', '/nowhere');
+  await recording.close();
+  assert.equal(answer.status, 302);
+  assert.equal(recording.entries[0].outcome, 'recorded');
+  assert.equal(readdirSync(dir).length, 1);
+});
+
+test('the client headers go upstream minus hop-by-hop, conditional and range headers, asking for the body unencoded', async () => {
+  const remote = upstream({ 'https://registry.npmjs.org/react': { body: '{}' } });
+  const recording = await proxy('record', { fetchImpl: remote.fetchImpl });
+  await send(recording.port, 'registry.npmjs.org', '/react', {
+    headers: {
+      accept: 'application/vnd.npm.install-v1+json',
+      'user-agent': 'pnpm/10',
+      'accept-encoding': 'gzip, br',
+      'if-none-match': '"old"',
+      'if-modified-since': 'Mon, 01 Dec 2026 00:00:00 GMT',
+      range: 'bytes=0-1',
+      connection: 'keep-alive',
+    },
+  });
+  await recording.close();
+  const [call] = remote.calls;
+  assert.equal(call.method, 'GET');
+  assert.equal(call.url, 'https://registry.npmjs.org/react');
+  assert.deepEqual(call.headers, {
+    accept: 'application/vnd.npm.install-v1+json',
+    'user-agent': 'pnpm/10',
+    'accept-encoding': 'identity',
+  });
+  assert.deepEqual(call.body, Buffer.alloc(0));
+});
+
+test('a corrupt or unreadable entry counts as a miss', async () => {
+  const dir = cacheDir();
+  writeFileSync(path.join(dir, cacheKey('GET', 'registry.npmjs.org', '/no-line')), 'no newline here');
+  writeFileSync(path.join(dir, cacheKey('GET', 'registry.npmjs.org', '/bad-json')), '{not json\nbody');
+  mkdirSync(path.join(dir, cacheKey('GET', 'registry.npmjs.org', '/a-directory')));
+  const replaying = await proxy('replay', { dir });
+  const answers = [];
+  for (const where of ['/no-line', '/bad-json', '/a-directory']) answers.push(await send(replaying.port, 'registry.npmjs.org', where));
+  await replaying.close();
+  assert.deepEqual(answers.map((answer) => answer.status), [599, 599, 599]);
+  assert.deepEqual(replaying.entries.map((entry) => entry.outcome), ['missed', 'missed', 'missed']);
+});
+
+test('two recordings of one key at once leave one whole entry and no temporary file', async () => {
+  const dir = cacheDir();
+  const size = 2 * 1024 * 1024;
+  let turn = 0;
+  const remote = upstream({
+    'https://repo1.maven.org/big.zip': () => {
+      turn += 1;
+      const letter = turn === 1 ? 'a' : 'b';
+      const chunk = Buffer.alloc(64 * 1024, letter);
+      let sent = 0;
+      return {
+        headers: { 'content-length': String(size) },
+        body: new Readable({
+          read() {
+            sent += chunk.length;
+            this.push(chunk);
+            if (sent >= size) this.push(null);
+          },
+        }),
+      };
+    },
+  });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
+  const answers = await Promise.all([send(recording.port, 'repo1.maven.org', '/big.zip'), send(recording.port, 'repo1.maven.org', '/big.zip')]);
+  await recording.close();
+  assert.deepEqual(answers.map((answer) => answer.body.length), [size, size]);
+  assert.deepEqual(readdirSync(dir), [cacheKey('GET', 'repo1.maven.org', '/big.zip')]);
+  const replaying = await proxy('replay', { dir });
+  const replayed = await send(replaying.port, 'repo1.maven.org', '/big.zip');
+  await replaying.close();
+  assert.equal(replayed.body.length, size);
+  const first = replayed.body[0];
+  assert.ok(replayed.body.every((byte) => byte === first), 'the entry mixes two answers');
+});
+
+test('a client that goes away during a replay does not stop the proxy', async () => {
+  const dir = cacheDir();
+  const big = Buffer.alloc(8 * 1024 * 1024, 'z');
+  const recording = await proxy('record', { dir, fetchImpl: upstream({ 'https://repo1.maven.org/huge.zip': { body: big } }).fetchImpl });
+  await send(recording.port, 'repo1.maven.org', '/huge.zip');
+  await recording.close();
+  const replaying = await proxy('replay', { dir });
+  await new Promise((resolve) => {
+    const request = http.request({ host: '127.0.0.1', port: replaying.port, path: '/huge.zip', headers: { host: 'repo1.maven.org' } }, (response) => {
+      response.once('data', () => {
+        request.destroy();
+        resolve();
+      });
+    });
+    request.on('error', () => {});
+    request.end();
+  });
+  const again = await send(replaying.port, 'repo1.maven.org', '/huge.zip');
+  await replaying.close();
+  assert.equal(again.body.length, big.length);
+});
+
+test('resolverLookup answers one address or all of them, from the resolver it is given', async () => {
+  const running = await startSink({ address: '10.20.30.40', bind: '127.0.0.1', ports: { dns: 0, http: 0, https: 0 }, log: () => {} });
+  try {
+    const resolver = new Resolver({ timeout: 2000, tries: 1 });
+    resolver.setServers([`127.0.0.1:${running.ports.dns}`]);
+    const lookup = resolverLookup(resolver);
+    const one = await new Promise((resolve) => lookup('registry.npmjs.org', {}, (...result) => resolve(result)));
+    assert.deepEqual(one, [null, '10.20.30.40', 4]);
+    const all = await new Promise((resolve) => lookup('registry.npmjs.org', { all: true }, (...result) => resolve(result)));
+    assert.deepEqual(all, [null, [{ address: '10.20.30.40', family: 4 }]]);
+  } finally {
+    await running.close();
+  }
+});
+
+test('resolverLookup passes a failed lookup on', async () => {
+  const failure = Object.assign(new Error('queryA ENOTFOUND nowhere'), { code: 'ENOTFOUND' });
+  const lookup = resolverLookup({ resolve4: async () => { throw failure; } });
+  const [error] = await new Promise((resolve) => lookup('nowhere', {}, (...result) => resolve(result)));
+  assert.equal(error, failure);
+});
+
+/** A TLS server with the test certificate on loopback; HANDLER answers, SERVERNAMES collects SNI. */
+async function tlsServer(handler) {
+  const servernames = [];
+  const server = https.createServer({
+    cert: tlsFiles.cert,
+    key: tlsFiles.key,
+    SNICallback: (name, callback) => {
+      servernames.push(name);
+      callback(null, null);
+    },
+  }, handler);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    port: server.address().port,
+    servernames,
+    close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }),
+  };
+}
+
+/** A lookup that answers every name with loopback. */
+const loopback = (hostname, options, callback) => {
+  if (options.all) callback(null, [{ address: '127.0.0.1', family: 4 }]);
+  else callback(null, '127.0.0.1', 4);
+};
+
+test('upstreamFetch asks the real host by name, and returns the status, the headers and the body as sent', async () => {
+  const zipped = gzipSync(Buffer.from('compressed on the wire'));
+  const seen = [];
+  const server = await tlsServer((req, res) => {
+    let received = '';
+    req.on('data', (chunk) => { received += chunk; });
+    req.on('end', () => {
+      seen.push({ method: req.method, url: req.url, host: req.headers.host, accept: req.headers.accept, body: received });
+      res.writeHead(201, { 'content-encoding': 'gzip', 'x-kind': 'test' });
+      res.end(zipped);
+    });
+  });
+  try {
+    const fetchImpl = upstreamFetch({ lookup: loopback, ca: tlsFiles.ca });
+    const answer = await fetchImpl({
+      method: 'POST',
+      url: `https://registry.npmjs.org:${server.port}/-/v1/x?y=1`,
+      headers: { accept: 'application/json' },
+      body: Buffer.from('payload'),
+    });
+    const chunks = [];
+    for await (const chunk of answer.body) chunks.push(chunk);
+    assert.equal(answer.status, 201);
+    assert.equal(answer.headers['x-kind'], 'test');
+    assert.equal(answer.headers['content-encoding'], 'gzip');
+    assert.deepEqual(Buffer.concat(chunks), zipped, 'the body was decoded');
+    const get = await fetchImpl({ method: 'GET', url: `https://nodejs.org:${server.port}/dist/`, headers: {}, body: Buffer.alloc(0) });
+    get.body.resume();
+    assert.deepEqual(server.servernames, ['registry.npmjs.org', 'nodejs.org']);
+    assert.deepEqual(seen, [
+      { method: 'POST', url: '/-/v1/x?y=1', host: `registry.npmjs.org:${server.port}`, accept: 'application/json', body: 'payload' },
+      { method: 'GET', url: '/dist/', host: `nodejs.org:${server.port}`, accept: undefined, body: '' },
+    ]);
+  } finally {
+    await server.close();
+  }
+});
+
+test('upstreamFetch rejects when the host refuses, when the certificate is not trusted, and when it never answers', async () => {
+  const refused = net.createServer();
+  await new Promise((resolve) => refused.listen(0, '127.0.0.1', resolve));
+  const closedPort = refused.address().port;
+  await new Promise((resolve) => refused.close(resolve));
+  const request = { method: 'GET', headers: {}, body: Buffer.alloc(0) };
+  await assert.rejects(upstreamFetch({ lookup: loopback, ca: tlsFiles.ca })({ ...request, url: `https://nodejs.org:${closedPort}/` }), /ECONNREFUSED/);
+
+  const silent = await tlsServer(() => {});
+  try {
+    await assert.rejects(
+      upstreamFetch({ lookup: loopback })({ ...request, url: `https://nodejs.org:${silent.port}/` }),
+      /certificate/,
+    );
+    await assert.rejects(
+      upstreamFetch({ lookup: loopback, ca: tlsFiles.ca, timeout: 100 })({ ...request, url: `https://nodejs.org:${silent.port}/` }),
+      /no answer from nodejs\.org:\d+ in 0\.1s/,
+    );
+  } finally {
+    await silent.close();
+  }
+});
+
+/** The flags main needs, with LOG and CACHE in the scratch directory. */
+function flags(mode, extra = []) {
+  return [
+    '--mode', mode, '--cache', path.join(scratch, `main-cache-${mode}`), '--log', path.join(scratch, `main-${mode}.jsonl`),
+    '--cert', path.join(caDir, 'server.pem'), '--key', path.join(caDir, 'server-key.pem'),
+    '--allow', 'registry.npmjs.org', '--allow', 'nodejs.org', ...extra,
+  ];
+}
+
+test('main refuses an unknown flag, a missing or unknown mode, a missing file flag and a port that is not one, with exit 2', async () => {
+  const cases = [
+    [...flags('replay'), '--fast'],
+    [],
+    flags('mirror'),
+    flags('replay').filter((word, index, all) => word !== '--cache' && all[index - 1] !== '--cache'),
+    [...flags('replay'), '--port', 'many'],
+    [...flags('replay'), '--port', '70000'],
+    [...flags('replay'), 'extra'],
+  ];
+  for (const argv of cases) {
+    const stderr = sink();
+    assert.equal(await main(argv, { stderr, stdout: sink() }), 2, argv.join(' '));
+    assert.match(stderr.text, /usage: package-proxy\.mjs/);
+  }
+  assert.match(USAGE, /--mode record\|replay/);
+});
+
+test('main refuses an --upstream-dns that is not an address with exit 2', async () => {
+  const stderr = sink();
+  assert.equal(await main([...flags('record'), '--upstream-dns', 'dns.example'], { stderr, stdout: sink() }), 2);
+  assert.match(stderr.text, /--upstream-dns dns\.example/);
+});
+
+test('main exits 1 naming the file when the certificate cannot be read or used', async () => {
+  for (const cert of [path.join(scratch, 'missing.pem'), path.join(caDir, 'ca-key.pem')]) {
+    const stderr = sink();
+    const argv = flags('replay').map((word) => (word.endsWith('server.pem') ? cert : word));
+    assert.equal(await main([...argv, '--port', '0'], { stderr, stdout: sink() }), 1, cert);
+    assert.match(stderr.text, /package-proxy: /);
+  }
+});
+
+test('main exits 1 naming the port when it cannot listen', async () => {
+  const taken = net.createServer();
+  await new Promise((resolve) => taken.listen(0, '0.0.0.0', resolve));
+  try {
+    const stderr = sink();
+    assert.equal(await main([...flags('replay'), '--port', String(taken.address().port)], { stderr, stdout: sink() }), 1);
+    assert.match(stderr.text, new RegExp(`could not listen on port ${taken.address().port}`));
+  } finally {
+    taken.close();
+  }
+});
+
+/** Run main with FLAGS until it says ready; resolves to `{ port, stop, done }`. */
+async function started(argv, io = {}) {
+  const stdout = sink();
+  let stop;
+  const stopped = new Promise((resolve) => { stop = resolve; });
+  const done = main(argv, { stdout, stderr: sink(), stopped, ...io });
+  await until(() => stdout.text.startsWith('ready'), 'ready');
+  return { port: Number(/port=(\d+)/.exec(stdout.text)[1]), line: stdout.text, stop, done };
+}
+
+test('main records over TLS through the fetch it is given, logs to its file, and stops cleanly', async () => {
+  const remote = upstream({ 'https://registry.npmjs.org/is-number': { headers: { 'content-type': 'application/json' }, body: '{"name":"is-number"}' } });
+  const running = await started([...flags('record'), '--port', '0'], { fetchImpl: remote.fetchImpl });
+  assert.match(running.line, /mode=record/);
+  const answer = await send(running.port, 'registry.npmjs.org', '/is-number', { secure: true });
+  const log = path.join(scratch, 'main-record.jsonl');
+  await until(() => existsSync(log), 'the log line');
+  running.stop();
+  assert.equal(await running.done, 0);
+  assert.equal(answer.body.toString(), '{"name":"is-number"}');
+  assert.deepEqual(lines(log), [
+    { service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/is-number', status: 200, outcome: 'recorded' },
+  ]);
+  assert.equal(readdirSync(path.join(scratch, 'main-cache-record')).length, 1);
+});
+
+test('main replays from its cache directory, creating it when it is missing', async () => {
+  const running = await started([...flags('replay'), '--port', '0']);
+  const answer = await send(running.port, 'nodejs.org', '/dist/index.json', { secure: true });
+  running.stop();
+  assert.equal(await running.done, 0);
+  assert.equal(answer.status, 599);
+  assert.equal(answer.body.toString(), MISS('GET', 'nodejs.org/dist/index.json'));
+  assert.deepEqual(readdirSync(path.join(scratch, 'main-cache-replay')), []);
+});
+
+test('run as a program, it says ready, answers a miss, and exits 0 on SIGTERM', async () => {
+  const log = path.join(scratch, 'program.jsonl');
+  const argv = flags('replay').map((word) => (word.endsWith('main-replay.jsonl') ? log : word));
+  const child = spawn(process.execPath, [SCRIPT, ...argv, '--port', '0'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let out = '';
+  child.stdout.on('data', (chunk) => { out += chunk; });
+  const exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
+  await until(() => out.startsWith('ready'), 'the program to say ready');
+  const answer = await send(Number(/port=(\d+)/.exec(out)[1]), 'registry.npmjs.org', '/is-number', { secure: true });
+  child.kill('SIGTERM');
+  assert.equal(await exited, 0);
+  assert.equal(answer.status, 599);
+  assert.equal(lines(log)[0].outcome, 'missed');
+});

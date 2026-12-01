@@ -1,0 +1,358 @@
+#!/usr/bin/env node
+import { createHash, randomUUID } from 'node:crypto';
+import { Resolver } from 'node:dns/promises';
+import { appendFileSync, createReadStream, createWriteStream, mkdirSync, readFileSync } from 'node:fs';
+import { open, rename, rm } from 'node:fs/promises';
+import https from 'node:https';
+import path from 'node:path';
+import { pipeline } from 'node:stream';
+import { buffer } from 'node:stream/consumers';
+import { finished } from 'node:stream/promises';
+import { parseArgs } from 'node:util';
+
+export const USAGE =
+  'usage: package-proxy.mjs --mode record|replay --cache DIR --log FILE --cert FILE --key FILE [--allow HOST]... [--port N] [--upstream-dns ADDRESS]';
+
+/** How many redirects one request may follow before it is an upstream error. */
+export const MAX_REDIRECTS = 10;
+
+/** How long an upstream connection may stay silent before it is given up. */
+const UPSTREAM_TIMEOUT_MS = 60_000;
+
+/** The most a cache entry's first line, its status and headers, may take. */
+const MOST_META_BYTES = 64 * 1024;
+
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+
+const HOP_BY_HOP = ['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer'];
+
+/** Response headers a recording drops: the hop-by-hop ones and those that differ on every answer. */
+const DROPPED_RESPONSE = new Set([...HOP_BY_HOP, 'proxy-authenticate', 'date', 'set-cookie']);
+
+/**
+ * Request headers never sent upstream: the hop-by-hop ones, the length (the
+ * forwarded body sets its own), and those that would make the answer depend on
+ * what this client already had: a conditional or partial request would store
+ * a 304 or a 206 under a key every client shares.
+ */
+const DROPPED_REQUEST = new Set([
+  ...HOP_BY_HOP, 'host', 'content-length', 'proxy-authorization', 'accept-encoding', 'range',
+  'if-none-match', 'if-modified-since', 'if-match', 'if-unmodified-since', 'if-range',
+]);
+
+/** Does nothing; a stream callback or error listener whose outcome is handled elsewhere. */
+function ignore() {}
+
+/** The cache key of a request: sha256 of `METHOD HOSTPATH`, the path with its query string. */
+export function cacheKey(method, host, target) {
+  return createHash('sha256').update(`${method} ${host}${target}`).digest('hex');
+}
+
+/** HEADERS without the names in DROPPED. */
+function without(headers, dropped) {
+  return Object.fromEntries(Object.entries(headers).filter(([name]) => !dropped.has(name.toLowerCase())));
+}
+
+/** The host a Host header names, without its port, in lower case; empty when there is none. */
+function hostOf(header = '') {
+  return header.replace(/:\d+$/, '').toLowerCase();
+}
+
+/** Answer RES with STATUS and the text BODY. */
+function reply(res, status, body) {
+  res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8', 'content-length': Buffer.byteLength(body) });
+  res.end(body);
+}
+
+/**
+ * The cache entry in FILE: `{ meta, offset, size }`, meta being the JSON first
+ * line (`{ status, headers }` and where the answer came from), offset where
+ * the body starts and size the body's length; null for an entry that is
+ * missing or cannot be read as one, which a replay counts as a miss.
+ */
+async function readEntry(file) {
+  let handle;
+  let entry = null;
+  try {
+    handle = await open(file);
+    const head = Buffer.alloc(MOST_META_BYTES);
+    const { bytesRead } = await handle.read(head, 0, head.length, 0);
+    const end = head.subarray(0, bytesRead).indexOf(0x0a);
+    if (end >= 0) {
+      const meta = JSON.parse(head.toString('utf8', 0, end));
+      const { size } = await handle.stat();
+      entry = { meta, offset: end + 1, size: size - end - 1 };
+    }
+  } catch {
+    // Missing, a directory, or not JSON: a miss all the same.
+  }
+  await handle?.close();
+  return entry;
+}
+
+/**
+ * The request handler of the package proxy.
+ *
+ * - ALLOW: the hosts it answers for; any other host, asked directly or reached
+ *   by a redirect, gets 403 and is logged `denied`.
+ * - MODE `replay`: answers from CACHEDIR only, the status, headers and body as
+ *   recorded; a request never recorded gets 599, logged `missed`.
+ * - MODE `record`: asks upstream through FETCHIMPL every time, follows
+ *   redirects to allowed hosts, and streams the final answer to the client and
+ *   into CACHEDIR at once (a temporary file renamed into place, so two
+ *   recordings of one key leave one whole entry). An answer below 500 is
+ *   stored and logged `recorded`; a 5xx is passed through and not stored, and
+ *   it, an upstream that cannot be reached (502) or an answer cut short is
+ *   logged `upstream-error`, with a `reason` where there is one.
+ * - LOG gets one entry per request: `{ service: 'proxy', host, method, path,
+ *   status, outcome }`.
+ * - FETCHIMPL is `({ method, url, headers, body }) -> Promise<{ status,
+ *   headers, body }>`, body a Buffer going up and a readable stream of the
+ *   bytes as they came over the wire coming back; it follows no redirect.
+ *   `upstreamFetch` is the real one.
+ */
+export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl }) {
+  const allowed = new Set(allow.map((host) => host.toLowerCase()));
+
+  return (req, res) => {
+    const host = hostOf(req.headers.host);
+    const note = (status, outcome, where = { host, target: req.url }, extra = {}) => {
+      log({ service: 'proxy', host: where.host, method: req.method, path: where.target, status, outcome, ...extra });
+    };
+    if (!allowed.has(host)) {
+      reply(res, 403, `not allowed: ${host}${req.url} - the package proxy answers for ${[...allowed].join(', ')}`);
+      note(403, 'denied');
+      return;
+    }
+    const file = path.join(cacheDir, cacheKey(req.method, host, req.url));
+    if (mode === 'replay') {
+      replay(req, res, { host, file, note });
+      return;
+    }
+    record(req, res, { host, file, note, allowed, fetchImpl });
+  };
+}
+
+/** Answer REQ from the entry in FILE, or with 599 when there is none. */
+async function replay(req, res, { host, file, note }) {
+  const entry = await readEntry(file);
+  if (!entry) {
+    reply(res, 599, `not recorded: ${req.method} ${host}${req.url} - run make test-integration ARGS=--record`);
+    note(599, 'missed');
+    return;
+  }
+  const headers = { ...entry.meta.headers };
+  if (req.method !== 'HEAD') headers['content-length'] = String(entry.size);
+  res.writeHead(entry.meta.status, headers);
+  note(entry.meta.status, 'replayed');
+  pipeline(createReadStream(file, { start: entry.offset }), res, ignore);
+}
+
+/** Ask upstream for REQ, following redirects to allowed hosts, and answer with what comes back. */
+async function record(req, res, { host, file, note, allowed, fetchImpl }) {
+  let body;
+  try {
+    body = await buffer(req);
+  } catch {
+    return;
+  }
+  const first = `https://${host}${req.url}`;
+  const headers = { ...without(req.headers, DROPPED_REQUEST), 'accept-encoding': 'identity' };
+  const upstreamError = (reason) => {
+    reply(res, 502, `upstream error: ${reason}`);
+    note(502, 'upstream-error', undefined, { reason });
+  };
+  let method = req.method;
+  let url = first;
+  for (let hops = 0; hops <= MAX_REDIRECTS; hops += 1) {
+    let answer;
+    try {
+      answer = await fetchImpl({ method, url, headers, body });
+    } catch (error) {
+      upstreamError(`${url}: ${error.message}`);
+      return;
+    }
+    const location = REDIRECTS.has(answer.status) ? answer.headers.location : undefined;
+    if (!location) {
+      await keep(req, res, { answer, file, note, first, url });
+      return;
+    }
+    answer.body.resume();
+    const next = URL.parse(location, url);
+    if (!next) {
+      upstreamError(`${url} redirects to ${location}, which is not a URL`);
+      return;
+    }
+    const target = `${next.pathname}${next.search}`;
+    if (!allowed.has(next.hostname)) {
+      reply(res, 403, `not allowed: ${next.hostname}${target} (a redirect from ${url})`);
+      note(403, 'denied', { host: next.hostname, target });
+      return;
+    }
+    if (answer.status === 303) {
+      method = 'GET';
+      body = Buffer.alloc(0);
+    }
+    url = next.href;
+  }
+  upstreamError(`more than ${MAX_REDIRECTS} redirects from ${first}`);
+}
+
+/**
+ * Pass ANSWER on to RES. Below 500 it is also written to a temporary file
+ * beside FILE, as its meta line and then the body as it came, and renamed onto
+ * FILE once whole, then logged; a 5xx is passed through only.
+ */
+async function keep(req, res, { answer, file, note, first, url }) {
+  const headers = without(answer.headers, DROPPED_RESPONSE);
+  res.writeHead(answer.status, headers);
+  if (answer.status >= 500) {
+    pipeline(answer.body, res, ignore);
+    note(answer.status, 'upstream-error');
+    return;
+  }
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  const out = createWriteStream(temporary);
+  out.write(`${JSON.stringify({ status: answer.status, headers, request: `${req.method} ${first}`, from: url })}\n`);
+  answer.body.pipe(out);
+  answer.body.pipe(res);
+  try {
+    await Promise.all([finished(answer.body), finished(out)]);
+    await rename(temporary, file);
+    note(answer.status, 'recorded');
+  } catch (error) {
+    out.destroy();
+    res.destroy();
+    await rm(temporary, { force: true });
+    note(answer.status, 'upstream-error', undefined, { reason: error.message });
+  }
+}
+
+/**
+ * A `lookup` for node's connections that asks RESOLVER (anything with
+ * `resolve4`, such as a `node:dns/promises` Resolver) instead of the system
+ * resolver: inside a run, the system resolver is Docker's, which answers the
+ * proxy's own aliases with the proxy itself.
+ */
+export function resolverLookup(resolver) {
+  return (hostname, options, callback) => {
+    resolver.resolve4(hostname).then(
+      (addresses) => {
+        if (options.all) callback(null, addresses.map((address) => ({ address, family: 4 })));
+        else callback(null, addresses[0], 4);
+      },
+      (error) => callback(error),
+    );
+  };
+}
+
+/**
+ * The real upstream for createPackageProxy: one HTTPS request with node:https,
+ * which neither follows redirects nor decodes the body. LOOKUP resolves the
+ * host, the TLS server name is the host itself, CA replaces the trusted
+ * authorities when given (the tests' own), and a connection silent for
+ * TIMEOUT milliseconds is given up.
+ */
+export function upstreamFetch({ lookup, ca, timeout = UPSTREAM_TIMEOUT_MS }) {
+  return ({ method, url, headers, body }) => new Promise((resolve, reject) => {
+    const target = new URL(url);
+    const request = https.request(target, { method, headers, lookup, ca, servername: target.hostname, timeout }, (response) => {
+      resolve({ status: response.statusCode, headers: response.headers, body: response });
+    });
+    request.on('timeout', () => request.destroy(new Error(`no answer from ${target.host} in ${timeout / 1000}s`)));
+    request.on('error', reject);
+    if (body.length > 0) request.write(body);
+    request.end();
+  });
+}
+
+/** A promise that resolves on the first SIGTERM or SIGINT. */
+function whenSignalled() {
+  return new Promise((resolve) => {
+    process.once('SIGTERM', resolve);
+    process.once('SIGINT', resolve);
+  });
+}
+
+/** A port number from the command line, or null for one that is not. */
+function port(value) {
+  const number = /^\d+$/.test(value) ? Number(value) : -1;
+  return number >= 0 && number <= 65535 ? number : null;
+}
+
+/**
+ * The whole program, resolving to its exit code once it stops. Its streams,
+ * the log writer, the upstream and the stop signal arrive through the second
+ * argument, so the tests reach every path in-process.
+ */
+export async function main(
+  argv,
+  { stdout = process.stdout, stderr = process.stderr, append = appendFileSync, fetchImpl, stopped } = {},
+) {
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args: argv,
+      options: {
+        allow: { type: 'string', multiple: true, default: [] },
+        mode: { type: 'string' },
+        cache: { type: 'string' },
+        log: { type: 'string' },
+        cert: { type: 'string' },
+        key: { type: 'string' },
+        port: { type: 'string', default: '443' },
+        'upstream-dns': { type: 'string', default: '1.1.1.1' },
+      },
+    }));
+  } catch (error) {
+    stderr.write(`${error.message}\n${USAGE}\n`);
+    return 2;
+  }
+  const listenPort = port(values.port);
+  const complete = values.cache && values.log && values.cert && values.key;
+  if (!['record', 'replay'].includes(values.mode) || !complete || listenPort === null) {
+    stderr.write(`${USAGE}\n`);
+    return 2;
+  }
+  const resolver = new Resolver({ timeout: 5000, tries: 2 });
+  try {
+    resolver.setServers([values['upstream-dns']]);
+  } catch (error) {
+    stderr.write(`package-proxy: --upstream-dns ${values['upstream-dns']}: ${error.message}\n${USAGE}\n`);
+    return 2;
+  }
+  const file = values.log;
+  let server;
+  try {
+    mkdirSync(values.cache, { recursive: true });
+    const handler = createPackageProxy({
+      allow: values.allow,
+      mode: values.mode,
+      cacheDir: values.cache,
+      log: (entry) => append(file, `${JSON.stringify(entry)}\n`),
+      fetchImpl: fetchImpl ?? upstreamFetch({ lookup: resolverLookup(resolver) }),
+    });
+    server = https.createServer({ cert: readFileSync(values.cert), key: readFileSync(values.key) }, handler);
+  } catch (error) {
+    stderr.write(`package-proxy: ${error.message}\n`);
+    return 1;
+  }
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(listenPort, '0.0.0.0', resolve);
+    });
+  } catch (error) {
+    stderr.write(`package-proxy: could not listen on port ${listenPort}: ${error.message}\n`);
+    return 1;
+  }
+  stdout.write(`ready port=${server.address().port} mode=${values.mode} hosts=${values.allow.length}\n`);
+  await (stopped ?? whenSignalled());
+  await new Promise((resolve) => {
+    server.close(() => resolve());
+    server.closeAllConnections();
+  });
+  return 0;
+}
+
+if (import.meta.main) process.exitCode = await main(process.argv.slice(2));

@@ -10,7 +10,10 @@
 # the authority and the server certificate being kept on a second call with
 # the same hosts, a changed host list re-issuing the server certificate under
 # the same authority, an authority or a server certificate within a day of
-# expiry being remade, and a server certificate that no longer verifies.
+# expiry being remade, a server certificate that no longer verifies, and both
+# certificates signed with SHA-256 (LibreSSL, macOS's openssl, signs with SHA-1
+# by default, which Node and OpenSSL 3 clients refuse), a kept SHA-1 one
+# re-issued.
 
 load test_helper
 
@@ -139,6 +142,30 @@ sum() { cksum < "$1"; }
   [ "$status" -eq 0 ] || fail "status $status: $output"
   openssl verify -CAfile "$CA_DIR/ca.pem" "$CA_DIR/server.pem" || fail "server.pem still does not verify"
   [ "$(sum "$CA_DIR/server.pem")" != "$(sum "$other/server.pem")" ] || fail "the foreign certificate was kept"
+}
+
+@test "both certificates are signed with SHA-256, which current TLS clients require" {
+  run bash "$SCRIPT" "$CA_DIR" github.com
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local file text
+  for file in ca.pem server.pem; do
+    text="$(openssl x509 -in "$CA_DIR/$file" -noout -text)"
+    [[ "$text" == *"Signature Algorithm: ecdsa-with-SHA256"* ]] || fail "$file is not signed with SHA-256: $(grep 'Signature Algorithm' <<< "$text")"
+  done
+}
+
+@test "a server certificate signed with SHA-1 is re-issued, though it verifies and names the hosts" {
+  bash "$SCRIPT" "$CA_DIR" github.com
+  printf '[x]\nsubjectAltName=DNS:github.com\n' > "$BATS_TEST_TMPDIR/ext.cnf"
+  openssl req -new -key "$CA_DIR/server-key.pem" -subj "/CN=github.com" -out "$BATS_TEST_TMPDIR/s.csr"
+  openssl x509 -req -sha1 -in "$BATS_TEST_TMPDIR/s.csr" -CA "$CA_DIR/ca.pem" -CAkey "$CA_DIR/ca-key.pem" -CAcreateserial \
+    -days 30 -extfile "$BATS_TEST_TMPDIR/ext.cnf" -extensions x -out "$CA_DIR/server.pem"
+  run bash "$SCRIPT" "$CA_DIR" github.com
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  traced "$output" "Issue the integration server certificate" || fail "the SHA-1 certificate was kept: $output"
+  local text
+  text="$(openssl x509 -in "$CA_DIR/server.pem" -noout -text)"
+  [[ "$text" == *"Signature Algorithm: ecdsa-with-SHA256"* ]] || fail "server.pem is not signed with SHA-256"
 }
 
 @test "an authority file without its key is remade" {

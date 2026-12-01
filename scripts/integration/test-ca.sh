@@ -47,6 +47,15 @@ valid_for_a_day() {
 }
 
 # The sorted, unique host list, one per line: what server-hosts records.
+# LibreSSL, macOS's openssl, signs with SHA-1 unless told otherwise, and Node
+# and OpenSSL 3 clients refuse a server certificate signed that way, so every
+# signature names SHA-256 and a kept certificate is held to it.
+signed_with_sha256() {
+  local text
+  text="$(openssl x509 -in "$1" -noout -text 2> /dev/null)" || return 1
+  [[ "$text" == *"Signature Algorithm: ecdsa-with-SHA256"* ]]
+}
+
 hosts="$(printf '%s\n' "$@" | env LC_ALL=C sort -u)"
 
 mkdir -p "$dir"
@@ -68,7 +77,7 @@ CN = shared-workflows integration test authority
 basicConstraints = critical,CA:TRUE
 keyUsage = critical,keyCertSign,cRLSign
 CNF
-  ossl req -new -x509 -key "$work/ca-key.pem" -days "$days" -config "$work/ca.cnf" -extensions ca -out "$work/ca.pem"
+  ossl req -new -x509 -sha256 -key "$work/ca-key.pem" -days "$days" -config "$work/ca.cnf" -extensions ca -out "$work/ca.pem"
   mv -f "$work/ca-key.pem" "$dir/ca-key.pem"
   mv -f "$work/ca.pem" "$dir/ca.pem"
   chmod 600 "$dir/ca-key.pem"
@@ -79,7 +88,8 @@ fi
 keep_server=""
 if [ -z "$ca_remade" ] && [ -s "$dir/server-key.pem" ] && [ -f "$dir/server-hosts" ] \
   && [ "$(cat "$dir/server-hosts")" = "$hosts" ] && valid_for_a_day "$dir/server.pem" \
-  && openssl verify -CAfile "$dir/ca.pem" "$dir/server.pem" > /dev/null 2>&1; then
+  && openssl verify -CAfile "$dir/ca.pem" "$dir/server.pem" > /dev/null 2>&1 \
+  && signed_with_sha256 "$dir/server.pem"; then
   keep_server=1
 fi
 
@@ -107,7 +117,7 @@ basicConstraints = CA:FALSE
 CNF
   ossl ecparam -name prime256v1 -genkey -noout -out "$work/server-key.pem"
   ossl req -new -key "$work/server-key.pem" -config "$work/server.cnf" -out "$work/server.csr"
-  ossl x509 -req -in "$work/server.csr" -CA "$dir/ca.pem" -CAkey "$dir/ca-key.pem" -CAcreateserial \
+  ossl x509 -req -sha256 -in "$work/server.csr" -CA "$dir/ca.pem" -CAkey "$dir/ca-key.pem" -CAcreateserial \
     -CAserial "$work/ca.srl" -days "$days" -extfile "$work/server.cnf" -extensions server -out "$work/server.pem"
   printf '%s\n' "$hosts" > "$work/server-hosts"
   mv -f "$work/server-key.pem" "$dir/server-key.pem"

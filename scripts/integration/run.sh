@@ -165,11 +165,13 @@ fi
 remove_toolcache() { docker volume rm act-toolcache > /dev/null 2>&1 || true; }
 
 network=""
+egress=""
 # shellcheck disable=SC2329  # invoked by the EXIT trap below
 cleanup() {
   if [ -n "$network" ]; then
     group "Remove the network"
     remove_network "$network"
+    [ -z "$egress" ] || remove_network "$egress"
     remove_toolcache
     endgroup
   fi
@@ -211,6 +213,14 @@ group "Create the network"
 docker network create --internal "integration-$run_id-$checkout_id" > /dev/null ||
   setup_error "could not create the network integration-$run_id-$checkout_id"
 network="integration-$run_id-$checkout_id"
+# Recording needs the real registries, which the sealed network cannot reach,
+# so with --record the package proxy alone also joins an ordinary network of
+# the run's own. A replay has none: nothing in it has a route out.
+if [ "$downloads" = record ]; then
+  docker network create "integration-egress-$run_id-$checkout_id" > /dev/null ||
+    setup_error "could not create the network integration-egress-$run_id-$checkout_id, which the package proxy records through"
+  egress="integration-egress-$run_id-$checkout_id"
+fi
 endgroup
 
 # The authority lives for the checkout's cache, not the run, so the images that
@@ -243,20 +253,27 @@ fake_ready() {
   docker logs "$1" 2> /dev/null | grep -q '^ready'
 }
 
-# start_fake NAME IMAGE [ALIAS...] -- COMMAND [ARGUMENT...] - start the fake
-# NAME on the network under the host names ALIAS, running COMMAND as the host
-# user (git refuses bind-mounted repositories owned by someone else), and wait
-# until it prints `ready`. It sees this repository's scripts/integration at
-# /integration/scripts and logs its requests to /integration/log/NAME.jsonl.
+# start_fake NAME IMAGE [--volume HOST:CONTAINER]... [ALIAS...] -- COMMAND
+# [ARGUMENT...] - start the fake NAME on the network under the host names
+# ALIAS, running COMMAND as the host user (git refuses bind-mounted
+# repositories owned by someone else), and wait until it prints `ready`. It
+# sees this repository's scripts/integration at /integration/scripts, each
+# --volume besides, and logs its requests to /integration/log/NAME.jsonl.
 # Once the sink runs, every fake resolves through it.
 start_fake() {
   local name="$1" image="$2" container="$network-$1" options=()
   shift 2
   while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
-    options+=(--network-alias "$1")
+    case "$1" in
+      --volume)
+        options+=(-v "$2")
+        shift
+        ;;
+      *) options+=(--network-alias "$1") ;;
+    esac
     shift
   done
-  [ "$#" -ge 2 ] || setup_error "start_fake $name: no command (start_fake NAME IMAGE [ALIAS...] -- COMMAND...)"
+  [ "$#" -ge 2 ] || setup_error "start_fake $name: no command (start_fake NAME IMAGE [--volume HOST:CONTAINER]... [ALIAS...] -- COMMAND...)"
   shift
   [ -z "$sink_address" ] || options+=(--dns "$sink_address")
   docker run -d --name "$container" --network "$network" ${options[@]+"${options[@]}"} \
@@ -273,6 +290,29 @@ start_fake sink "$runner_image" -- node /integration/scripts/resolver-sink.mjs -
 sink_address="$(docker inspect --format "{{(index .NetworkSettings.Networks \"$network\").IPAddress}}" "$network-sink")" ||
   setup_error "could not read the address of the sink"
 [ -n "$sink_address" ] || setup_error "the sink has no address on $network"
+
+# The package proxy answers as every package host: from the downloads recorded
+# under the user's cache, or, with --record, from the real hosts as it records
+# them (scripts/integration/package-proxy.mjs). Its upstream lookups go to a
+# public resolver, never Docker's, which would answer with the proxy itself.
+proxy_cache="$cache/proxy"
+mkdir -p "$proxy_cache"
+allow=()
+for host in "${package_hosts[@]}"; do
+  allow+=(--allow "$host")
+done
+start_fake proxy "$runner_image" \
+  --volume "$proxy_cache:/integration/cache" \
+  --volume "$ca_dir/server.pem:/integration/tls/server.pem:ro" \
+  --volume "$ca_dir/server-key.pem:/integration/tls/server-key.pem:ro" \
+  "${package_hosts[@]}" -- \
+  node /integration/scripts/package-proxy.mjs --mode "$downloads" --cache /integration/cache \
+  --log /integration/log/proxy.jsonl --cert /integration/tls/server.pem --key /integration/tls/server-key.pem \
+  "${allow[@]}"
+if [ -n "$egress" ]; then
+  docker network connect "$egress" "$network-proxy" > /dev/null ||
+    setup_error "could not connect the package proxy to $egress, the network it records through"
+fi
 endgroup
 
 # act_workdir SCENARIO OUT - set workdir to the directory act runs in, the
@@ -304,20 +344,42 @@ requests_since() {
   done
 }
 
-# sink_hosts REQUESTS ALLOWED - one name for every line of REQUESTS the
-# resolver sink wrote whose host the file ALLOWED does not list, sorted and
-# unique. Every sink line counts: a host that is empty, missing or not a plain
-# string is named `(no host)` and is never allowed, so it fails the scenario
-# like any other. assert-run replaces it.
-sink_hosts() {
-  local line host pattern='"host":"([^"]+)"'
+# unserved REQUESTS ALLOWED - one line for every request of REQUESTS no fake
+# served, sorted and unique: `host NAME` for each line the resolver sink wrote
+# whose host the file ALLOWED does not list, and `missed METHOD HOSTPATH` or
+# `denied METHOD HOSTPATH` for each request the package proxy had not recorded
+# or refused. Every sink line counts: a host that is empty, missing or not a
+# plain string is named `(no host)` and is never allowed, so it fails the
+# scenario like any other. assert-run replaces it.
+unserved() {
+  local line host method target
+  local host_pattern='"host":"([^"]+)"' method_pattern='"method":"([^"]*)"' path_pattern='"path":"([^"]*)"'
+  local outcome_pattern='"outcome":"(missed|denied)"'
   while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in *'"service":"sink"'*) ;; *) continue ;; esac
     host='(no host)'
-    if [[ "$line" =~ $pattern ]]; then host="${BASH_REMATCH[1]}"; fi
-    if [ "$host" != '(no host)' ] && [ -f "$2" ] && grep -qxF -- "$host" "$2"; then continue; fi
-    printf '%s\n' "$host"
+    if [[ "$line" =~ $host_pattern ]]; then host="${BASH_REMATCH[1]}"; fi
+    case "$line" in
+      *'"service":"sink"'*)
+        if [ "$host" != '(no host)' ] && [ -f "$2" ] && grep -qxF -- "$host" "$2"; then continue; fi
+        printf 'host %s\n' "$host"
+        ;;
+      *'"service":"proxy"'*)
+        [[ "$line" =~ $outcome_pattern ]] || continue
+        outcome="${BASH_REMATCH[1]}"
+        method=''
+        if [[ "$line" =~ $method_pattern ]]; then method="${BASH_REMATCH[1]}"; fi
+        target=''
+        if [[ "$line" =~ $path_pattern ]]; then target="${BASH_REMATCH[1]}"; fi
+        printf '%s %s %s%s\n' "$outcome" "$method" "$host" "$target"
+        ;;
+    esac
   done < "$1" | env LC_ALL=C sort -u
+}
+
+# listed KIND - the lines of $found that start with KIND, without it, joined
+# with commas.
+listed() {
+  sed -n "s/^$1 //p" <<< "$found" | paste -sd, - | sed 's/,/, /g'
 }
 
 failed=0
@@ -363,14 +425,26 @@ for scenario in "${scenarios_wanted[@]}"; do
 
   requests_since "$out/.marks" "$out/requests.jsonl"
   rm -f "$out/.marks"
-  leaked="$(sink_hosts "$out/requests.jsonl" "$dir/sink-allowed")"
-  leaked="$(printf '%s' "$leaked" | paste -sd, - | sed 's/,/, /g')"
+  found="$(unserved "$out/requests.jsonl" "$dir/sink-allowed")"
+  # A miss or a refusal usually fails the job as well, so each is named beside
+  # act's exit: the cause, not only the effect.
+  unserved_reasons=()
+  leaked="$(listed host)"
+  [ -z "$leaked" ] || unserved_reasons+=("reached hosts nothing serves: $leaked")
+  missed="$(listed missed)"
+  [ -z "$missed" ] || unserved_reasons+=("the package proxy has not recorded $missed - run make test-integration ARGS=--record")
+  denied="$(listed denied)"
+  [ -z "$denied" ] || unserved_reasons+=("the package proxy refused $denied: no package host it answers for")
+  reasons=()
+  [ "$act_status" -eq 0 ] || reasons+=("act exited $act_status (its log: $out/act.jsonl)")
+  if [ "${#unserved_reasons[@]}" -gt 0 ]; then
+    reason="$(printf '%s; ' "${unserved_reasons[@]}")"
+    reasons+=("${reason%; } (its requests: $out/requests.jsonl)")
+  fi
   seconds=$((SECONDS - started))
-  if [ "$act_status" -ne 0 ]; then
-    results+=("FAIL $scenario ${seconds}s: act exited $act_status (its log: $out/act.jsonl)")
-    failed=1
-  elif [ -n "$leaked" ]; then
-    results+=("FAIL $scenario ${seconds}s: reached hosts nothing serves: $leaked (its requests: $out/requests.jsonl)")
+  if [ "${#reasons[@]}" -gt 0 ]; then
+    reason="$(printf '%s; ' "${reasons[@]}")"
+    results+=("FAIL $scenario ${seconds}s: ${reason%; }")
     failed=1
   else
     results+=("PASS $scenario ${seconds}s")

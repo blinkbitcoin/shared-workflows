@@ -88,6 +88,11 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   for it and creates `<job>-<id>-network`, an ordinary bridge with a route
   out, so `scripts/integration/run.sh` refuses a caller, or a workflow it
   calls locally, that declares one (no workflow here does).
+- Recording the package registries needs a route out, so `--record` gives
+  the package proxy alone a second, ordinary bridge network for the run,
+  removed with it; a replay has none. The proxy resolves upstream names
+  through a public resolver (`1.1.1.1` by default), never Docker's, which
+  would answer its own aliases with itself.
 
 ## Alternatives
 

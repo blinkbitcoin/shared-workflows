@@ -20,8 +20,16 @@
 # in the scenario's sink-allowed does not, each scenario's requests.jsonl holds
 # its own lines only, a sink line whose host is empty or missing fails even
 # beside an allowed host); a job with services: refused, in the caller or in a
-# workflow it calls; the flags that seal the run; act-toolcache removed; and
-# the traced groups. The real run is the task report's.
+# workflow it calls; the flags that seal the run; act-toolcache removed; the
+# package proxy (started under every package host's name, which the server
+# certificate names too, replaying from the cache directory with no route out;
+# with --record, recording through a second, ordinary network of its own that
+# is removed with the run, and a failure to create or join it an exit 2; a
+# proxy line it denied or had not recorded failing the scenario, naming the
+# request, the miss with the command that records it, beside act's exit when
+# the job failed too, while recorded and replayed lines do not); and the
+# traced groups. The real run is the task
+# report's.
 
 bats_require_minimum_version 1.5.0
 load test_helper
@@ -39,13 +47,17 @@ setup() {
   # The fake Docker. `network ls` lists $FAKE_STATE/networks; `ps` lists
   # $FAKE_STATE/containers; a fake container's state is $FAKE_STATE/fake-state
   # (default running); the act container waits for $FAKE_STATE/release when
-  # FAKE_ACT_BLOCK is set, after touching $FAKE_STATE/act-started.
+  # FAKE_ACT_BLOCK is set, after touching $FAKE_STATE/act-started. Creating a
+  # network that is not internal fails when FAKE_EGRESS_DOWN is set, and
+  # `network connect` when FAKE_CONNECT_DOWN is.
   stub_cmd docker - <<'BODY'
 case "$1" in
   info) [ -z "${FAKE_DOCKER_DOWN:-}" ] || exit 1 ;;
   network)
     case "$2" in
       ls) cat "$FAKE_STATE/networks" 2>/dev/null || true ;;
+      create) case " $* " in *" --internal "*) ;; *) [ -z "${FAKE_EGRESS_DOWN:-}" ] || exit 1 ;; esac ;;
+      connect) [ -z "${FAKE_CONNECT_DOWN:-}" ] || exit 1 ;;
     esac
     ;;
   ps) cat "$FAKE_STATE/containers" 2>/dev/null || true ;;
@@ -111,8 +123,8 @@ scenario() {
 # docker_calls WORDS - the fake docker's calls that start with WORDS.
 docker_calls() { stub_calls docker | grep -F -- "$1" || true; }
 
-# the_network - the network the run created.
-the_network() { docker_calls 'network create' | awk '{ print $NF }'; }
+# the_network - the internal network the run created.
+the_network() { docker_calls 'network create --internal' | awk '{ print $NF }'; }
 
 # the_run - the run directory the run wrote.
 the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; }
@@ -363,4 +375,123 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   for name in "Make the test authority" "Start the fakes" "Run hello" "Remove the network"; do
     traced "$output" "$name" || fail "not traced: $name in $output"
   done
+}
+
+# The package hosts the proxy answers for, as the plan lists them.
+PACKAGE_HOSTS=(
+  registry.npmjs.org rubygems.org index.rubygems.org repo.maven.apache.org repo1.maven.org
+  dl.google.com maven.google.com plugins.gradle.org services.gradle.org downloads.gradle.org
+  objects.githubusercontent.com release-assets.githubusercontent.com nodejs.org mise.jdx.dev
+  semgrep.dev pypi.org files.pythonhosted.org
+)
+
+# proxy_lines LINE... - a file of proxy log lines, for FAKE_ACT_SINK_LINES.
+proxy_lines() {
+  local file="$BATS_TEST_TMPDIR/proxy-lines"
+  printf '%s\n' "$@" > "$file"
+  printf '%s\n' "$file"
+}
+
+@test "the package proxy answers under every package host's name, replaying from the cache, with no route out" {
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local network proxy host
+  network="$(the_network)"
+  proxy="$(docker_calls "run -d --name $network-proxy")"
+  [ -n "$proxy" ] || fail "no proxy started: $(stub_calls docker)"
+  contains "$proxy" "--network $network" || fail "the proxy's network: $proxy"
+  contains "$proxy" "package-proxy.mjs" || fail "the proxy program: $proxy"
+  contains "$proxy" "--mode replay" || fail "not replaying: $proxy"
+  contains "$proxy" "-v $XDG_CACHE_HOME/shared-workflows-integration/proxy:/integration/cache " || fail "the cache directory: $proxy"
+  [ -d "$XDG_CACHE_HOME/shared-workflows-integration/proxy" ] || fail "the cache directory was not made"
+  contains "$proxy" "/integration/tls/server.pem:ro" || fail "the server certificate: $proxy"
+  contains "$proxy" "--log /integration/log/proxy.jsonl" || fail "the log: $proxy"
+  for host in "${PACKAGE_HOSTS[@]}"; do
+    contains "$proxy" "--network-alias $host " || fail "not aliased as $host: $proxy"
+    contains "$proxy" "--allow $host" || fail "$host is not allowed: $proxy"
+    grep -qxF "$host" "$XDG_CACHE_HOME/shared-workflows-integration/ca/server-hosts" || fail "the certificate does not name $host"
+  done
+  [ "$(docker_calls 'network create' | wc -l | tr -d ' ')" -eq 1 ] || fail "a second network: $(docker_calls 'network create')"
+  [ -z "$(docker_calls 'network connect')" ] || fail "the proxy was given a route out: $(docker_calls 'network connect')"
+}
+
+@test "--record gives the proxy alone a second, ordinary network to record through, removed with the run" {
+  run bash "$SCRIPT" --record hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local network egress
+  network="$(the_network)"
+  egress="$(docker_calls 'network create integration-egress-' | awk '{ print $NF }')"
+  [[ "$egress" =~ ^integration-egress-[0-9]{8}T[0-9]{6}Z-$CHECKOUT_ID$ ]] || fail "the egress network: $(docker_calls 'network create')"
+  not_contains "$(docker_calls "network create $egress")" "--internal" || fail "the egress network has no route out"
+  contains "$(docker_calls "run -d --name $network-proxy")" "--mode record" || fail "not recording: $(docker_calls 'run -d')"
+  [ "$(docker_calls 'network connect')" = "network connect $egress $network-proxy" ] || fail "connected: $(docker_calls 'network connect')"
+  docker_calls "network rm $egress" | grep -q . || fail "the egress network was not removed: $(stub_calls docker)"
+  docker_calls "network rm $network" | grep -q . || fail "the network was not removed: $(stub_calls docker)"
+}
+
+@test "a recording network that cannot be created or joined is a setup error, and the networks are still removed" {
+  FAKE_EGRESS_DOWN=1 run bash "$SCRIPT" --record hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "integration-egress-" || fail "the network is not named: $output"
+  docker_calls "network rm $(the_network)" | grep -q . || fail "the network was not removed: $(stub_calls docker)"
+  : > "$(stub_log docker)"
+  FAKE_CONNECT_DOWN=1 run bash "$SCRIPT" --record hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "could not connect the package proxy" || fail "the proxy is not named: $output"
+  local egress
+  egress="$(docker_calls 'network create integration-egress-' | awk '{ print $NF }')"
+  docker_calls "network rm $egress" | grep -q . || fail "the egress network was not removed: $(stub_calls docker)"
+  [ -z "$(docker_calls 'run --rm')" ] || fail "a scenario ran"
+}
+
+@test "a request the proxy has not recorded fails the scenario, naming it and the command that records it" {
+  scenario fetches
+  local lines
+  lines="$(proxy_lines \
+    '{"service":"proxy","host":"registry.npmjs.org","method":"GET","path":"/is-number","status":599,"outcome":"missed"}' \
+    '{"service":"proxy","host":"registry.npmjs.org","method":"GET","path":"/is-odd?x=1","status":200,"outcome":"replayed"}')"
+  FAKE_ACT_SINK_LINES="$lines" run bash "$SCRIPT" fetches
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "FAIL fetches" || fail "no FAIL line: $output"
+  contains "$output" "the package proxy has not recorded GET registry.npmjs.org/is-number - run make test-integration ARGS=--record" ||
+    fail "the miss is not named: $output"
+  not_contains "$(grep FAIL <<< "$output")" "is-odd" || fail "a replayed request is named: $output"
+  not_contains "$(grep FAIL <<< "$output")" "reached hosts" || fail "the miss is reported as a sink host: $output"
+}
+
+@test "a miss that also fails the job is named beside act's exit, the usual case" {
+  scenario fetches
+  local lines
+  lines="$(proxy_lines '{"service":"proxy","host":"registry.npmjs.org","method":"GET","path":"/is-number","status":599,"outcome":"missed"}')"
+  FAKE_ACT_STATUS=1 FAKE_ACT_SINK_LINES="$lines" run bash "$SCRIPT" fetches
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  local result
+  result="$(grep '^FAIL fetches' <<< "$output")"
+  contains "$result" "act exited 1" || fail "act's exit is not named: $result"
+  contains "$result" "the package proxy has not recorded GET registry.npmjs.org/is-number - run make test-integration ARGS=--record" ||
+    fail "the miss is not named: $result"
+}
+
+@test "a request the proxy denied fails the scenario, naming it, beside a sink host" {
+  scenario fetches
+  local lines
+  lines="$(proxy_lines \
+    '{"service":"proxy","host":"cdn.example.net","method":"GET","path":"/file","status":403,"outcome":"denied"}' \
+    '{"service":"sink","host":"leak.example.org","method":"DNS","path":"A","status":0}')"
+  FAKE_ACT_SINK_LINES="$lines" run bash "$SCRIPT" fetches
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "the package proxy refused GET cdn.example.net/file" || fail "the denied request is not named: $output"
+  contains "$output" "reached hosts nothing serves: leak.example.org" || fail "the sink host is not named: $output"
+}
+
+@test "recorded, replayed and upstream-error proxy lines alone pass the scenario" {
+  scenario fetches
+  local lines
+  lines="$(proxy_lines \
+    '{"service":"proxy","host":"registry.npmjs.org","method":"GET","path":"/a","status":200,"outcome":"recorded"}' \
+    '{"service":"proxy","host":"registry.npmjs.org","method":"GET","path":"/b","status":200,"outcome":"replayed"}' \
+    '{"service":"proxy","host":"registry.npmjs.org","method":"GET","path":"/c","status":503,"outcome":"upstream-error"}')"
+  FAKE_ACT_SINK_LINES="$lines" run bash "$SCRIPT" fetches
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ "$(grep -c '"service":"proxy"' "$(the_run)/fetches/requests.jsonl")" -eq 3 ] || fail "requests.jsonl: $(cat "$(the_run)/fetches/requests.jsonl")"
 }

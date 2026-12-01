@@ -318,6 +318,7 @@ in containers, on a Docker network with no route out
 ```sh
 make test-integration                  # every scenario under test/integration/scenarios
 make test-integration SCENARIO=hello   # one
+make test-integration ARGS=--record    # refresh the recorded downloads
 ```
 
 It needs Docker running and nothing else: no pushed branch, no secret, and no
@@ -342,13 +343,36 @@ FAIL leak 1s: reached hosts nothing serves: registry.example.org (its requests: 
 
 A scenario that reaches a host on purpose lists it in its `sink-allowed`, one
 per line: `hello` does, for the probe that proves the seal from inside its
-job. Until each scenario's `expect.json` is checked, a scenario passes when
-act exits 0 and the sink saw nothing else.
+job.
+
+The package registries and release downloads (`registry.npmjs.org`,
+`rubygems.org`, the Maven and Gradle hosts, `nodejs.org`, `pypi.org` and the
+rest of the list in `scripts/integration/run.sh`) are answered by the
+**package proxy** (`scripts/integration/package-proxy.mjs`), which joins the
+network under each of their names. A run replays: the proxy answers from
+`~/.cache/shared-workflows-integration/proxy/`, the status, headers and body
+byte for byte, keyed on the method, the host and the path with its query
+string, and nothing in the run has a route out. `ARGS=--record` gives the
+proxy alone a second, ordinary network for the run, through which it asks
+the real hosts and stores every answer below 500 (a 404 included, since
+Gradle and Maven probe for files that are not there), following redirects to
+hosts on its list. A request it has not recorded, or one for a host off its
+list, fails the scenario, naming it:
+
+```text
+FAIL npm 1s: act exited 1 (its log: ...); the package proxy has not recorded GET registry.npmjs.org/is-number - run make test-integration ARGS=--record (its requests: ...)
+```
+
+Recording asks the registries for every body unencoded, so the cache holds
+it as any client can read it. Until each scenario's `expect.json` is checked,
+a scenario passes when act exits 0, the sink saw nothing else and the proxy
+missed and refused nothing.
 
 Each run writes `.integration/<UTC run id>/` (gitignored): `fakes/<name>.jsonl`
 with every request each fake saw, and per scenario `act.jsonl` (act's `--json`
 log), `artifacts/` and `requests.jsonl`, the fakes' lines from that scenario
-alone. The script exits 0 when every scenario passed, 1 when one failed and 2
+alone (the proxy's carry an `outcome`: `recorded`, `replayed`, `denied`,
+`missed` or `upstream-error`). The script exits 0 when every scenario passed, 1 when one failed and 2
 on a usage or setup error (an unknown scenario, Docker not running, a fake
 that did not start). A caller, or a workflow it calls locally, with a job that
 declares `services:` is such an error: act runs that job on a network of its
