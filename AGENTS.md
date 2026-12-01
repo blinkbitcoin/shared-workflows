@@ -45,6 +45,9 @@ scripts/self/       this repo's own upkeep (check-version-pins, render-versions,
                     render-contract-table, check-store-notes-section, changed-gates, test-fastlane,
                     test-group, which splits the bats suite into CI's three groups, and
                     time-step and timing-report, which time make check)
+scripts/integration/ the isolated integration tests' own parts: test-ca (the authority and server
+                    certificate, kept per checkout) and build-images (the runner and act images,
+                    from test/integration/images)
 scripts/lib/        sourced bash helpers (common, versions, *-env, expo-config, changed-files,
                     body-section, git-clean, verify-common) and native-stack, the dispatch
                     to scripts/native/<stack>/;

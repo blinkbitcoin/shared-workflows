@@ -1,0 +1,159 @@
+#!/usr/bin/env bats
+# Every assertion ends in `|| fail "..."` - see test_helper.bash.
+#
+# scripts/integration/build-images.sh: the two images the integration runs use.
+# docker is a fake that records its calls; versions.json is the real one.
+#
+# Covered: the two tags on stdout and nothing else, an existing tag skipping its
+# build, a missing tag building with the base digest and the act version from
+# versions.json, the tag following the Dockerfile, the base digest and the
+# authority, a failed build naming its image, a missing or absent authority
+# file, a versions.json without the pins, and the traced group. The
+# Dockerfiles themselves are built for real once by hand (the task report),
+# since a bats suite does not pull images.
+
+bats_require_minimum_version 1.5.0
+load test_helper
+
+SCRIPT="$REPO_ROOT/scripts/integration/build-images.sh"
+TABLE="$REPO_ROOT/packages/app-tooling/versions.json"
+
+setup() {
+  require_cmd yq
+  CA="$BATS_TEST_TMPDIR/ca.pem"
+  printf 'authority one\n' > "$CA"
+  # `image inspect TAG` succeeds for a tag listed in $FAKE_DOCKER_EXISTING (a
+  # file); `build` succeeds unless $FAKE_DOCKER_FAIL_BUILD is set.
+  export FAKE_DOCKER_EXISTING="$BATS_TEST_TMPDIR/existing"
+  : > "$FAKE_DOCKER_EXISTING"
+  stub_cmd docker - <<'BODY'
+case "$1 $2" in
+  "image inspect") grep -qxF "$3" "$FAKE_DOCKER_EXISTING" ;;
+  "build "*) [ -z "${FAKE_DOCKER_FAIL_BUILD:-}" ] || { echo "build broke" >&2; exit 1; } ;;
+esac
+BODY
+}
+
+# builds - the `docker build` lines the fake saw.
+builds() { stub_calls docker | grep '^build ' || true; }
+
+@test "builds both images when neither exists, and prints their tags and nothing else" {
+  run --separate-stderr bash "$SCRIPT" "$CA"
+  [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
+  [ "${#lines[@]}" -eq 2 ] || fail "stdout was not two lines: $output"
+  [[ "${lines[0]}" =~ ^integration-runner:[0-9]+$ ]] || fail "runner tag: ${lines[0]}"
+  [[ "${lines[1]}" =~ ^integration-act:[0-9]+$ ]] || fail "act tag: ${lines[1]}"
+  [ "$(builds | wc -l | tr -d ' ')" -eq 2 ] || fail "builds: $(builds)"
+}
+
+@test "each build gets the base digest from versions.json, the act image the act version too" {
+  run bash "$SCRIPT" "$CA"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local runner act version
+  runner="$(yq -r '.integration.runnerImage' "$TABLE")"
+  act="$(yq -r '.integration.actImage' "$TABLE")"
+  version="$(yq -r '.mise[] | select(.tool == "act") | .version' "$TABLE")"
+  [[ "$runner" == *@sha256:* ]] || fail "runnerImage is not a digest: $runner"
+  [[ "$act" == *@sha256:* ]] || fail "actImage is not a digest: $act"
+  builds | grep -qF -- "--build-arg BASE=$runner" || fail "no runner build with BASE=$runner: $(builds)"
+  builds | grep -qF -- "--build-arg BASE=$act --build-arg ACT_VERSION=$version" || fail "no act build with BASE=$act and ACT_VERSION=$version: $(builds)"
+}
+
+@test "an image whose tag exists is not built again" {
+  local tags
+  tags="$(bash "$SCRIPT" "$CA" 2>/dev/null)"
+  : > "$(stub_log docker)"
+  printf '%s\n' "$tags" > "$FAKE_DOCKER_EXISTING"
+  run bash "$SCRIPT" "$CA"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ -z "$(builds)" ] || fail "built again: $(builds)"
+}
+
+@test "only the missing image is built" {
+  local tags
+  tags="$(bash "$SCRIPT" "$CA" 2>/dev/null)"
+  : > "$(stub_log docker)"
+  printf '%s\n' "${tags%%$'\n'*}" > "$FAKE_DOCKER_EXISTING"
+  run bash "$SCRIPT" "$CA"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ "$(builds | wc -l | tr -d ' ')" -eq 1 ] || fail "builds: $(builds)"
+  builds | grep -q 'ACT_VERSION' || fail "the act image was not the one built: $(builds)"
+}
+
+@test "the same inputs give the same tags, and another authority gives other tags" {
+  local first second third
+  first="$(bash "$SCRIPT" "$CA" 2>/dev/null)"
+  second="$(bash "$SCRIPT" "$CA" 2>/dev/null)"
+  [ "$first" = "$second" ] || fail "tags changed with nothing: $first / $second"
+  printf 'authority two\n' > "$CA"
+  third="$(bash "$SCRIPT" "$CA" 2>/dev/null)"
+  [ "$third" != "$first" ] || fail "a new authority kept the tags"
+  [ "$(sed -n 1p <<< "$third")" != "$(sed -n 1p <<< "$first")" ] || fail "the runner tag did not follow the authority"
+  [ "$(sed -n 2p <<< "$third")" != "$(sed -n 2p <<< "$first")" ] || fail "the act tag did not follow the authority"
+}
+
+@test "the build context holds the Dockerfile and the authority" {
+  stub_cmd docker - <<'BODY'
+case "$1 $2" in
+  "image inspect") exit 1 ;;
+  "build "*)
+    context="${@: -1}"
+    { ls "$context"; cat "$context/ca.pem"; } >> "$BATS_TEST_TMPDIR/context.log"
+    ;;
+esac
+BODY
+  run bash "$SCRIPT" "$CA"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  grep -qx Dockerfile "$BATS_TEST_TMPDIR/context.log" || fail "no Dockerfile in the context"
+  grep -qx ca.pem "$BATS_TEST_TMPDIR/context.log" || fail "no ca.pem in the context"
+  grep -qx 'authority one' "$BATS_TEST_TMPDIR/context.log" || fail "the context's authority is not CA_PEM"
+}
+
+@test "a failed build exits non-zero naming the image" {
+  export FAKE_DOCKER_FAIL_BUILD=1
+  run bash "$SCRIPT" "$CA"
+  [ "$status" -ne 0 ] || fail "a failed build was ignored"
+  [[ "$output" == *"integration runner image integration-runner:"* ]] || fail "the image is not named: $output"
+  [[ "$output" == *"build broke"* ]] || fail "docker's own message was lost: $output"
+}
+
+@test "a failed act image build names the act image" {
+  local tags
+  tags="$(bash "$SCRIPT" "$CA" 2>/dev/null)"
+  printf '%s\n' "${tags%%$'\n'*}" > "$FAKE_DOCKER_EXISTING"
+  export FAKE_DOCKER_FAIL_BUILD=1
+  run bash "$SCRIPT" "$CA"
+  [ "$status" -ne 0 ] || fail "a failed build was ignored"
+  [[ "$output" == *"integration act image integration-act:"* ]] || fail "the image is not named: $output"
+}
+
+@test "the build is traced as Build integration images" {
+  run bash "$SCRIPT" "$CA"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  traced "$output" "Build integration images" || fail "not traced: $output"
+}
+
+@test "no argument is a usage error" {
+  run bash "$SCRIPT"
+  [ "$status" -ne 0 ] || fail "no argument was accepted"
+  [[ "$output" == *"usage: build-images.sh CA_PEM"* ]] || fail "no usage line: $output"
+}
+
+@test "a missing authority file says how to make one" {
+  run bash "$SCRIPT" "$BATS_TEST_TMPDIR/absent.pem"
+  [ "$status" -ne 0 ] || fail "a missing authority was accepted"
+  [[ "$output" == *"no such file"* && "$output" == *"test-ca.sh"* ]] || fail "no fix named: $output"
+  [ -z "$(stub_calls docker)" ] || fail "docker ran: $(stub_calls docker)"
+}
+
+@test "a versions.json without the integration pins is refused" {
+  local copy="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$copy/scripts/integration" "$copy/scripts/lib" "$copy/packages/app-tooling" "$copy/test/integration"
+  cp "$SCRIPT" "$copy/scripts/integration/"
+  cp "$REPO_ROOT/scripts/lib/common.sh" "$copy/scripts/lib/"
+  cp -R "$REPO_ROOT/test/integration/images" "$copy/test/integration/"
+  yq -o=json 'del(.integration)' "$TABLE" > "$copy/packages/app-tooling/versions.json"
+  run bash "$copy/scripts/integration/build-images.sh" "$CA"
+  [ "$status" -ne 0 ] || fail "missing pins were accepted"
+  [[ "$output" == *"integration.runnerImage"* ]] || fail "the pin is not named: $output"
+}
