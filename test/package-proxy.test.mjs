@@ -56,6 +56,7 @@ import {
   createPackageProxy,
   main,
   normalAccept,
+  recordedTufExpiry,
   resolverLookup,
   upstreamFetch,
 } from '../scripts/integration/package-proxy.mjs';
@@ -492,7 +493,10 @@ test('in record mode an upstream 5xx is passed through with its status and body,
   assert.equal(answer.body.toString(), 'try later');
   assert.equal(answer.headers['retry-after'], '1');
   assert.deepEqual(recording.entries, [
-    { service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/busy', status: 503, outcome: 'upstream-error' },
+    {
+      service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/busy', status: 503, outcome: 'upstream-error',
+      from: 'https://registry.npmjs.org/busy',
+    },
   ]);
   assert.deepEqual(readdirSync(dir), []);
 });
@@ -846,6 +850,7 @@ test('main refuses an unknown flag, a missing or unknown mode, a missing file fl
     [...flags('replay'), '--port', 'many'],
     [...flags('replay'), '--port', '70000'],
     [...flags('replay'), 'extra'],
+    ['--mode', 'tuf-expiry'],
   ];
   for (const argv of cases) {
     const stderr = sink();
@@ -931,4 +936,40 @@ test('run as a program, it says ready, answers a miss, and exits 0 on SIGTERM', 
   assert.equal(await exited, 0);
   assert.equal(answer.status, 599);
   assert.equal(lines(log)[0].outcome, 'missed');
+});
+
+/** A cache entry for GET tuf-repo-cdn.sigstore.dev/timestamp.json under ACCEPT, with STATUS and BODY. */
+function tufEntry(dir, accept, status, body) {
+  const file = path.join(dir, cacheKey('GET', 'tuf-repo-cdn.sigstore.dev', '/timestamp.json', accept));
+  writeFileSync(file, `${JSON.stringify({ status, headers: {} })}\n${body}`);
+}
+
+test('recordedTufExpiry reads the recorded timestamp.json signed.expires, the earliest of its Accepts, null without one', async () => {
+  const dir = cacheDir();
+  assert.equal(await recordedTufExpiry(dir), null);
+  tufEntry(dir, '*/*', 200, JSON.stringify({ signed: { expires: '2026-12-08T01:33:08Z' } }));
+  assert.equal(await recordedTufExpiry(dir), '2026-12-08T01:33:08Z');
+  tufEntry(dir, '', 200, JSON.stringify({ signed: { expires: '2026-12-02T00:00:00Z' } }));
+  assert.equal(await recordedTufExpiry(dir), '2026-12-02T00:00:00Z');
+  tufEntry(dir, '', 200, JSON.stringify({ signed: { expires: '2027-01-01T00:00:00Z' } }));
+  assert.equal(await recordedTufExpiry(dir), '2026-12-08T01:33:08Z');
+});
+
+test('recordedTufExpiry skips an entry that is not a 200, not JSON, or has no expires string', async () => {
+  for (const [status, body] of [[404, '{"signed":{"expires":"2026-12-08T01:33:08Z"}}'], [200, 'not json'], [200, '{"signed":{"expires":7}}'], [200, '{}']]) {
+    const dir = cacheDir();
+    tufEntry(dir, '*/*', status, body);
+    assert.equal(await recordedTufExpiry(dir), null, body);
+  }
+});
+
+test('main --mode tuf-expiry prints the recorded expiry, or an empty line, and exits 0 without serving', async () => {
+  const dir = cacheDir();
+  let stdout = sink();
+  assert.equal(await main(['--mode', 'tuf-expiry', '--cache', dir], { stdout, stderr: sink() }), 0);
+  assert.equal(stdout.text, '\n');
+  tufEntry(dir, '*/*', 200, JSON.stringify({ signed: { expires: '2026-12-08T01:33:08Z' } }));
+  stdout = sink();
+  assert.equal(await main(['--mode', 'tuf-expiry', '--cache', dir], { stdout, stderr: sink() }), 0);
+  assert.equal(stdout.text, '2026-12-08T01:33:08Z\n');
 });

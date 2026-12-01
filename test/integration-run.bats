@@ -46,6 +46,13 @@
 # not. git is real: the source is a small repository of the test's own
 # (WORKFLOWS_INTEGRATION_REPOSITORY), and so is the template the consumer is
 # made from (WORKFLOWS_INTEGRATION_CONSUMER, on WORKFLOWS_INTEGRATION_UPSTREAM).
+# Also covered: every ref of upload-artifact and download-artifact the
+# snapshot names handed to act as the mirrored v4.6.2 / v4.3.0, checked out
+# from the mirror, and a mirror without those tags a setup error; a replay
+# whose recorded sigstore TUF timestamp has expired stopped with exit 2 before
+# any cell, while a live one and --record go on; and declared-jobs.json, the
+# jobs of the caller and its local called workflows, nested, which fails a
+# jobs key that names none.
 # The real run is the task report's.
 
 bats_require_minimum_version 1.5.0
@@ -71,6 +78,10 @@ setup() {
   git -C "$template" -c user.name=test -c user.email=test@example.invalid commit -q -m template
   export WORKFLOWS_INTEGRATION_CONSUMER="$BATS_TEST_TMPDIR/consumer.json"
   printf '{ "repository": "blinkbitcoin/react-native-mobile-template", "sha": "%s" }\n' "$(git -C "$template" rev-parse HEAD)" > "$WORKFLOWS_INTEGRATION_CONSUMER"
+  # The last v4 artifact actions, which the run mirrors and hands act in place
+  # of the workflows' own.
+  upstream_action actions/upload-artifact v4.6.2
+  upstream_action actions/download-artifact v4.3.0
   # The test's template carries none of the real one's files, so no migration applies to it.
   export WORKFLOWS_INTEGRATION_MIGRATIONS="$BATS_TEST_TMPDIR/migrations"
   mkdir -p "$WORKFLOWS_INTEGRATION_MIGRATIONS"
@@ -248,7 +259,7 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
 }
 
 @test "a scenario whose job does not end as expected exits 1, naming the job beside act's exit, and every network is still removed" {
-  scenario broken
+  scenario broken $'on: workflow_dispatch\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo'
   printf '{"jobs": {"build": "success"}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/broken/expect.json"
   FAKE_ACT_STATUS=1 FAKE_ACT_JOBS="$(act_jobs '{"job":"broken.yml/build","jobID":"build","jobResult":"failure"}')" run bash "$SCRIPT" broken
   [ "$status" -eq 1 ] || fail "status $status: $output"
@@ -261,7 +272,7 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
 }
 
 @test "assert-run.mjs decides, not act: a job expected to fail passes the scenario though act exits 1" {
-  scenario fails-on-purpose
+  scenario fails-on-purpose $'on: workflow_dispatch\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo'
   printf '{"jobs": {"build": "failure"}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/fails-on-purpose/expect.json"
   FAKE_ACT_STATUS=1 FAKE_ACT_JOBS="$(act_jobs '{"job":"fails-on-purpose.yml/build","jobID":"build","jobResult":"failure"}')" run bash "$SCRIPT" fails-on-purpose
   [ "$status" -eq 0 ] || fail "status $status: $output"
@@ -948,11 +959,11 @@ upstream_action() {
   printf 'jobs:\n  a:\n    steps:\n      - uses: org/tool@v1\n' > "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows/uses-tool.yml"
   WORKFLOWS_INTEGRATION_UPSTREAM="file://$upstream" run bash "$SCRIPT" hello
   [ "$status" -eq 0 ] || fail "status $status: $output"
-  [ "$(cat "$(the_run)/actions.txt")" = "org/tool@v1 $(git -C "$upstream/org/tool" rev-parse HEAD)" ] || fail "the list: $(cat "$(the_run)/actions.txt")"
+  [ "$(sed -n 1p "$(the_run)/actions.txt")" = "org/tool@v1 $(git -C "$upstream/org/tool" rev-parse HEAD)" ] || fail "the list: $(cat "$(the_run)/actions.txt")"
   contains "$output" "  org/tool@v1 $(git -C "$upstream/org/tool" rev-parse HEAD)" || fail "the list is not in the log: $output"
   [ "$(git -C "$(the_run)/repos/org/tool.git" rev-parse 'v1^{commit}')" = "$(git -C "$upstream/org/tool" rev-parse HEAD)" ] || fail "the run's copy does not hold v1"
   [ -d "$XDG_CACHE_HOME/shared-workflows-integration/mirror/org/tool.git" ] || fail "the mirror is not in the user's cache"
-  contains "$output" "1 actions mirrored" || fail "the count is not logged: $output"
+  contains "$output" "3 actions mirrored" || fail "the count, the two artifact substitutes with it, is not logged: $output"
   local mirrored network
   mirrored="$(grep -n '^::group::Mirror the actions$' <<< "$output" | cut -d: -f1)"
   network="$(grep -n '^::group::Create the network$' <<< "$output" | cut -d: -f1)"
@@ -1013,11 +1024,11 @@ upstream_action() {
   rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
   run bash "$SCRIPT" uses
   [ "$status" -eq 0 ] || fail "replay: $status $output"
-  [ "$(cat "$(the_run)/actions.txt")" = "org/tool@v1 $old" ] || fail "a replay moved the tag: $(cat "$(the_run)/actions.txt")"
+  [ "$(sed -n 1p "$(the_run)/actions.txt")" = "org/tool@v1 $old" ] || fail "a replay moved the tag: $(cat "$(the_run)/actions.txt")"
   rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
   run bash "$SCRIPT" --record uses
   [ "$status" -eq 0 ] || fail "record: $status $output"
-  [ "$(cat "$(the_run)/actions.txt")" = "org/tool@v1 $new" ] || fail "--record kept the old commit: $(cat "$(the_run)/actions.txt")"
+  [ "$(sed -n 1p "$(the_run)/actions.txt")" = "org/tool@v1 $new" ] || fail "--record kept the old commit: $(cat "$(the_run)/actions.txt")"
   [ "$(git -C "$(the_run)/repos/org/tool.git" rev-parse 'v1^{commit}')" = "$new" ] || fail "the run's copy is not at the new commit"
 }
 
@@ -1099,4 +1110,73 @@ upstream_action() {
   contains "$output" "the pin step went on past requests nothing served: the package proxy has not recorded GET registry.npmjs.org/pnpm" ||
     fail "the miss is not named: $output"
   contains "$output" "PASS hello" || fail "the scenario did not run: $output"
+}
+
+@test "every ref of the artifact actions the snapshot names is run as the mirrored v4, checked out from the mirror" {
+  local upstream="$BATS_TEST_TMPDIR/upstream" pin act
+  pin="$(printf '%040d' 7)"
+  mkdir -p "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows"
+  # The refs act sees, named where the mirror does not read them (it reads
+  # uses: lines alone, and the local upstream has no v7 or v8): the grep
+  # that finds them reads every mention.
+  printf '# actions/upload-artifact@v7\n# actions/upload-artifact@%s\n# actions/download-artifact@v8\n' "$pin" \
+    > "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows/artifacts.yml"
+  WORKFLOWS_INTEGRATION_UPSTREAM="file://$upstream" run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  grep -qx "actions/upload-artifact@v4.6.2 $(git -C "$upstream/actions/upload-artifact" rev-parse HEAD)" "$(the_run)/actions.txt" || fail "upload v4 not mirrored: $(cat "$(the_run)/actions.txt")"
+  grep -qx "actions/download-artifact@v4.3.0 $(git -C "$upstream/actions/download-artifact" rev-parse HEAD)" "$(the_run)/actions.txt" || fail "download v4 not mirrored: $(cat "$(the_run)/actions.txt")"
+  [ "$(git -C "$(the_run)/substitutes/upload-artifact" rev-parse HEAD)" = "$(git -C "$upstream/actions/upload-artifact" rev-parse v4.6.2)" ] || fail "upload-artifact is not checked out at v4.6.2"
+  [ "$(git -C "$(the_run)/substitutes/download-artifact" remote get-url origin)" = "$XDG_CACHE_HOME/shared-workflows-integration/mirror/actions/download-artifact.git" ] ||
+    fail "download-artifact is not checked out from the mirror: $(git -C "$(the_run)/substitutes/download-artifact" remote get-url origin)"
+  act="$(docker_calls 'run --rm --name' | grep -F -- '-act ')"
+  contains "$act" "-v $(the_run)/substitutes:/integration/substitutes:ro" || fail "the substitutes are not mounted: $act"
+  contains "$act" "--local-repository actions/upload-artifact@v7=/integration/substitutes/upload-artifact" || fail "v7 not substituted: $act"
+  contains "$act" "--local-repository actions/upload-artifact@$pin=/integration/substitutes/upload-artifact" || fail "the pin not substituted: $act"
+  contains "$act" "--local-repository actions/download-artifact@v8=/integration/substitutes/download-artifact" || fail "v8 not substituted: $act"
+}
+
+@test "a mirror without the artifact substitutes' tags is a setup error, exit 2, naming the action" {
+  rm -rf "$BATS_TEST_TMPDIR/upstream/actions/download-artifact"
+  upstream_action actions/download-artifact v4.2.0
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "actions/download-artifact@v4.3.0" || fail "the action is not named: $output"
+}
+
+# tuf_timestamp EXPIRES - sigstore's TUF timestamp.json recorded in the proxy
+# cache, signed to expire at EXPIRES, under the key package-proxy.mjs gives
+# GET tuf-repo-cdn.sigstore.dev/timestamp.json with Accept */*.
+tuf_timestamp() {
+  local cache="$XDG_CACHE_HOME/shared-workflows-integration/proxy" key
+  mkdir -p "$cache"
+  key="$(printf 'GET tuf-repo-cdn.sigstore.dev/timestamp.json\n*/*' | shasum -a 256 | cut -d' ' -f1)"
+  printf '{"status":200,"headers":{}}\n{"signed":{"expires":"%s"}}' "$1" > "$cache/$key"
+}
+
+@test "a replay whose recorded sigstore timestamp has expired stops with exit 2 before any cell; a live one and --record go on" {
+  tuf_timestamp 2020-01-02T03:04:05Z
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "recorded sigstore metadata expired on 2020-01-02T03:04:05Z; re-record with ARGS=--record" || fail "no expiry message: $output"
+  [ -z "$(docker_calls 'run --rm --name' | grep -F -- '-act ')" ] || fail "a cell started: $(stub_calls docker)"
+  run bash "$SCRIPT" --record hello
+  [ "$status" -eq 0 ] || fail "--record was stopped: $output"
+  tuf_timestamp 2999-01-01T00:00:00Z
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "a live timestamp was refused: $output"
+}
+
+@test "declared-jobs.json lists the jobs of the caller and of every local workflow it calls, nested; a key naming none fails" {
+  local workflows="$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows"
+  mkdir -p "$workflows"
+  printf 'on: workflow_call\njobs:\n  build:\n    name: Build it\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n' > "$workflows/inner.yml"
+  printf 'name: Outer\non: workflow_call\njobs:\n  deep:\n    uses: ./.github/workflows/inner.yml\n' > "$workflows/outer.yml"
+  scenario nested $'on: workflow_dispatch\njobs:\n  own:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n  call:\n    uses: ./.github/workflows/outer.yml'
+  printf '{"jobs": {"own": "skipped", "build": "skipped", "call/Outer/Build it": "skipped", "buildx": "skipped"}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/nested/expect.json"
+  run bash "$SCRIPT" nested
+  [ "$(cat "$(the_run)/nested/declared-jobs.json")" = '{"ids":["own","call","deep","build"],"names":["own","call","deep","Build it"]}' ] ||
+    fail "declared jobs: $(cat "$(the_run)/nested/declared-jobs.json")"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "jobs.buildx: the caller declares no job buildx; it has: own, call, deep, build" || fail "the misspelled key passed: $output"
+  not_contains "$output" "jobs.own:" || fail "a declared key failed: $output"
 }

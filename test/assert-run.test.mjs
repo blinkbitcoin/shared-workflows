@@ -247,6 +247,36 @@ describe('naming requests and jobs', () => {
   });
 });
 
+describe('declared jobs', () => {
+  const declared = JSON.stringify({ ids: ['prepare', 'lane', 'seed'], names: ['Store', 'prepare', 'lane', 'Seed'] });
+
+  test('a key that names no declared job fails naming the declared ids, even for skipped', () => {
+    const { runDir } = fixture({ run: run({ 'declared-jobs.json': declared }) });
+    assert.deepEqual(assertRun(runDir, { jobs: { preparex: 'skipped', 'A/B/Stor': 'skipped' } }, []).failures, [
+      'jobs.preparex: the caller declares no job preparex; it has: prepare, lane, seed',
+      'jobs.A/B/Stor: the caller declares no job A/B/Stor; it has: prepare, lane, seed',
+    ]);
+  });
+
+  test('a declared id, a path ending in a declared name or id, and an unwritten skip pass', () => {
+    const { runDir } = fixture({ run: run({ 'declared-jobs.json': declared }) });
+    const jobs = { prepare: 'success', seed: 'skipped', 'Push iOS listing/Publish store/Store': 'skipped', 'X/Y/lane': 'skipped' };
+    assert.deepEqual(assertRun(runDir, { jobs }, []).failures, []);
+  });
+
+  test('without declared-jobs.json an unknown skipped key still passes, as before', () => {
+    const { runDir } = fixture({ run: run() });
+    assert.deepEqual(assertRun(runDir, { jobs: { nothing: 'skipped' } }, []).failures, []);
+  });
+
+  test('a declared-jobs.json of the wrong shape is an error', () => {
+    for (const text of ['[]', '{"ids": []}', '{"ids": [], "names": {}}']) {
+      const { runDir } = fixture({ run: run({ 'declared-jobs.json': text }) });
+      assert.throws(() => assertRun(runDir, { jobs: {} }, []), /declared-jobs\.json: must be \{"ids"/);
+    }
+  });
+});
+
 describe('main', () => {
   const io = () => {
     const out = { stdout: '', stderr: '' };

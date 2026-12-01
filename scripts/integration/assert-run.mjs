@@ -25,7 +25,13 @@
 //              false at debug level only, so in an info log such a job, like
 //              one whose needs failed (skipped on GitHub too), has no line. A
 //              key that names no job fails listing the run's job ids (ten at
-//              most).
+//              most). When RUN_DIR holds declared-jobs.json (run.sh writes
+//              it: {"ids": [...], "names": [...]}, every job the caller
+//              graph declares, called workflows included), a key that names
+//              no declared job fails before its result is read, so a
+//              misspelled `skipped` cannot pass on the missing line: a bare
+//              key must be a declared id, and a path's last segment a
+//              declared id or job name.
 //   artifacts  names that must be present under artifacts/.
 //   github     matched against github-state.json, the fake GitHub's flat view of
 //              one repository: refs {"tags/v1.2.3": sha, "heads/gh-pages":
@@ -144,6 +150,28 @@ function describeIds(pathsById) {
   return `the run's job ids: ${named.join(', ')}`;
 }
 
+/**
+ * The failure of a key that names no job the caller graph declares, or
+ * undefined; always undefined without a declared-jobs.json.
+ */
+function checkDeclared(name, declared) {
+  if (!declared) return undefined;
+  const last = name.split('/').at(-1);
+  const known = name.includes('/') ? declared.ids.includes(last) || declared.names.includes(last) : declared.ids.includes(name);
+  if (known) return undefined;
+  return `jobs.${name}: the caller declares no job ${name}; it has: ${declared.ids.join(', ')}`;
+}
+
+/** The declared jobs in RUN_DIR's declared-jobs.json, or null when it has none. */
+function readDeclared(runDir) {
+  const declared = readJson(path.join(runDir, 'declared-jobs.json'), null);
+  if (declared === null) return null;
+  if (!isObject(declared) || !Array.isArray(declared.ids) || !Array.isArray(declared.names)) {
+    throw new Error(`${path.join(runDir, 'declared-jobs.json')}: must be {"ids": [...], "names": [...]}`);
+  }
+  return declared;
+}
+
 /** The failure of one job expectation, or undefined when it held. */
 function checkJob(name, expected, { results, pathsById }) {
   const paths = pathsById.get(name) ?? [];
@@ -188,8 +216,9 @@ const meets = (expected, count) => (typeof expected === 'number' ? count === exp
 export function assertRun(runDir, expect, allowedHosts) {
   const failures = [];
   const ran = jobResults(runDir);
+  const declared = readDeclared(runDir);
   for (const [name, expected] of Object.entries(expect.jobs)) {
-    const failure = checkJob(name, expected, ran);
+    const failure = checkDeclared(name, declared) ?? checkJob(name, expected, ran);
     if (failure) failures.push(failure);
   }
   const jobs = jobsSeen(ran);

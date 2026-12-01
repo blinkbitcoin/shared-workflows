@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
 import { appendFileSync, createReadStream, createWriteStream, mkdirSync, readFileSync } from 'node:fs';
-import { open, rename, rm } from 'node:fs/promises';
+import { open, readFile, rename, rm } from 'node:fs/promises';
 import https from 'node:https';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
@@ -11,7 +11,8 @@ import { finished } from 'node:stream/promises';
 import { parseArgs } from 'node:util';
 
 export const USAGE =
-  'usage: package-proxy.mjs --mode record|replay --cache DIR --log FILE --cert FILE --key FILE [--allow HOST]... [--port N] [--upstream-dns ADDRESS]';
+  'usage: package-proxy.mjs --mode record|replay --cache DIR --log FILE --cert FILE --key FILE [--allow HOST]... [--port N] [--upstream-dns ADDRESS]\n' +
+  '       package-proxy.mjs --mode tuf-expiry --cache DIR';
 
 /** How many redirects one request may follow before it is an upstream error. */
 export const MAX_REDIRECTS = 10;
@@ -136,6 +137,30 @@ async function readEntry(file) {
   }
   await handle?.close();
   return entry;
+}
+
+/**
+ * The `signed.expires` of sigstore's TUF timestamp.json as recorded in
+ * CACHEDIR, the earliest when it is recorded under more than one Accept
+ * (sigstore-js asks with `*\/*`); null when none is recorded or readable.
+ * tuf-js refuses an expired timestamp against the real clock on every
+ * refresh, so a replay past this date fails every job that runs mise's Setup.
+ */
+export async function recordedTufExpiry(cacheDir) {
+  let earliest = null;
+  for (const accept of ['*/*', '']) {
+    const file = path.join(cacheDir, cacheKey('GET', 'tuf-repo-cdn.sigstore.dev', '/timestamp.json', accept));
+    const entry = await readEntry(file);
+    if (entry?.meta.status !== 200) continue;
+    let expires;
+    try {
+      expires = JSON.parse((await readFile(file)).subarray(entry.offset).toString('utf8')).signed.expires;
+    } catch {
+      continue;
+    }
+    if (typeof expires === 'string' && (earliest === null || expires < earliest)) earliest = expires;
+  }
+  return earliest;
 }
 
 /**
@@ -273,7 +298,7 @@ async function keep(req, res, { answer, file, note, first, url }) {
   res.writeHead(answer.status, headers);
   if (answer.status >= 500) {
     pipeline(answer.body, res, ignore);
-    note(answer.status, 'upstream-error');
+    note(answer.status, 'upstream-error', undefined, { from: url });
     return;
   }
   const temporary = `${file}.${randomUUID()}.tmp`;
@@ -372,6 +397,10 @@ export async function main(
   } catch (error) {
     stderr.write(`${error.message}\n${USAGE}\n`);
     return 2;
+  }
+  if (values.mode === 'tuf-expiry' && values.cache) {
+    stdout.write(`${(await recordedTufExpiry(values.cache)) ?? ''}\n`);
+    return 0;
   }
   const listenPort = port(values.port);
   const complete = values.cache && values.log && values.cert && values.key;

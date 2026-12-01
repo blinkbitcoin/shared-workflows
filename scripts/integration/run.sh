@@ -213,6 +213,32 @@ job_containers() {
   [ "${#lines[@]}" -eq 0 ] || printf '%s\n' "${lines[@]}" | env LC_ALL=C sort -u
 }
 
+# declared_jobs CALLER - the jobs CALLER declares, and those of each local
+# workflow it calls, nested, as {"ids": [...], "names": [...]} on stdout: each
+# job's key, and its name: (its key when it has none). act writes no line for
+# a job whose `if:` is false, so assert-run.mjs reads this to refuse a jobs key
+# that names no job at all, which would otherwise pass as `skipped`.
+declared_jobs() {
+  local queue=("$1") seen=" " file ids="" names="" more
+  while [ "${#queue[@]}" -gt 0 ]; do
+    file="${queue[0]}"
+    queue=("${queue[@]:1}")
+    case "$seen" in *" $file "*) continue ;; esac
+    seen="$seen$file "
+    more="$(yq -r '.jobs // {} | keys | .[]' "$file")" || setup_error "could not read the jobs of $file"
+    ids="$ids$more"$'\n'
+    more="$(yq -r '.jobs // {} | to_entries | .[] | (.value.name // .key)' "$file")" || setup_error "could not read the jobs of $file"
+    names="$names$more"$'\n'
+    more="$(yq -r '.jobs // {} | .[] | .uses // "" | select(test("^\\./\\.github/workflows/"))' "$file")" ||
+      setup_error "could not read the jobs of $file"
+    while read -r uses; do
+      [ -z "$uses" ] || queue+=("$repository/${uses#./}")
+    done <<< "$more"
+  done
+  IDS="$ids" NAMES="$names" yq -n -o json -I 0 \
+    '{"ids": (strenv(IDS) | split("\n") | map(select(. != "")) | unique), "names": (strenv(NAMES) | split("\n") | map(select(. != "")) | unique)}'
+}
+
 # The working tree the run snapshots.
 source_dir="${WORKFLOWS_INTEGRATION_REPOSITORY:-$root}"
 docker info > /dev/null 2>&1 || setup_error "Docker is not running - the integration run needs a Docker daemon"
@@ -367,21 +393,57 @@ for scenario in "${scenarios_wanted[@]}"; do
   repository="$workdir"
   refuse_services "$scenarios_dir/$scenario/caller.yml"
   job_containers "$caller_copy" > "$run_dir/$scenario/job-containers"
+  declared_jobs "$caller_copy" > "$run_dir/$scenario/declared-jobs.json"
 done
 
 # Every action what act runs uses: the clone's workflows and composite
 # actions and each scenario's caller. A tag or branch is fetched again only
 # with --record, the run that is allowed the network; otherwise it stays at
 # the commit it was last mirrored at, which the list names.
+# The artifact actions act runs in place of the workflows' (see
+# artifact_substitutions below) are mirrored as the uses of a file of the
+# run's own, so a replay checks them out from the mirror and never the network.
 refresh=()
 [ "$downloads" != record ] || refresh=(--refresh)
+printf 'jobs:\n  substitutes:\n    steps:\n      - uses: actions/upload-artifact@v4.6.2\n      - uses: actions/download-artifact@v4.3.0\n' \
+  > "$run_dir/artifact-substitutes.yml"
 group "Mirror the actions"
 WORKFLOWS_INTEGRATION_REPOSITORY="$first_clone" bash "$root/scripts/integration/mirror-actions.sh" \
-  ${refresh[@]+"${refresh[@]}"} "$cache/mirror" "$repos_dir" ${other_callers[@]+"${other_callers[@]}"} > "$run_dir/actions.txt" ||
+  ${refresh[@]+"${refresh[@]}"} "$cache/mirror" "$repos_dir" ${other_callers[@]+"${other_callers[@]}"} \
+  "$run_dir/artifact-substitutes.yml" > "$run_dir/actions.txt" ||
   setup_error "could not mirror the actions the workflows use (the list so far: $run_dir/actions.txt)"
 log "integration: $(grep -c . "$run_dir/actions.txt" || true) actions mirrored into $repos_dir (the list: $run_dir/actions.txt):"
 sed 's/^/  /' "$run_dir/actions.txt" >&2
 endgroup
+
+# act's artifact server speaks the v4 artifact protocol and rejects the
+# `mime_type` field upload-artifact@v7 sends (nektos/act #6022, #6114; no
+# release carries a fix). The workflows keep v7/v8, what runs on GitHub, and
+# act runs the last v4 of each in their place (artifact_substitutions), from
+# checkouts of the mirror's tags: never the network, in replay too. The same
+# substitution as scripts/self/smoke-local.sh's, duplicated: that one clones
+# from github.com into its own cache, this one from the run's mirror.
+substitutes_dir="$run_dir/substitutes"
+for substitute in upload-artifact@v4.6.2 download-artifact@v4.3.0; do
+  git -c advice.detachedHead=false clone -q --branch "${substitute#*@}" \
+    "$cache/mirror/actions/${substitute%@*}.git" "$substitutes_dir/${substitute%@*}" ||
+    setup_error "could not check out actions/$substitute from the mirror into $substitutes_dir"
+done
+
+# artifact_substitutions WORKDIR - act's --local-repository flags, one word a
+# line, for every ref of actions/upload-artifact and actions/download-artifact
+# that WORKDIR's workflows and composite actions name: act matches a
+# substitute on the exact `owner/repository@ref` a step names, so each ref gets
+# its own, and a bumped pin cannot slip the real v7 past act.
+artifact_substitutions() {
+  local refs ref name
+  refs="$(cat "$1"/.github/workflows/*.yml "$1"/.github/actions/*/action.yml 2> /dev/null |
+    grep -oE 'actions/(upload|download)-artifact@[A-Za-z0-9._-]+' | env LC_ALL=C sort -u || true)"
+  for ref in $refs; do
+    name="${ref#actions/}"
+    printf -- '--local-repository\n%s=/integration/substitutes/%s\n' "$ref" "${name%%@*}"
+  done
+}
 
 stale="$(docker network ls --filter name=integration- --format '{{.Name}}')" || stale=""
 for name in $stale; do
@@ -495,6 +557,18 @@ fake_address() {
 # github.com paths the proxy answers.
 proxy_cache="$cache/proxy"
 mkdir -p "$proxy_cache"
+# A replay answers sigstore's TUF timestamp.json as recorded, and tuf-js
+# refuses it against the real clock once its signed.expires is past (about 7
+# days after it was issued): every job that runs mise's Setup would then fail
+# with "error refreshing TUF metadata". Said once here instead.
+if [ "$downloads" = replay ]; then
+  tuf_expires="$(node "$root/scripts/integration/package-proxy.mjs" --mode tuf-expiry --cache "$proxy_cache")" ||
+    setup_error "could not read the recorded sigstore metadata under $proxy_cache"
+  now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  if [ -n "$tuf_expires" ] && [[ "$tuf_expires" < "$now" ]]; then
+    setup_error "recorded sigstore metadata expired on $tuf_expires; re-record with ARGS=--record"
+  fi
+fi
 allow=(--allow github.com)
 for host in "${package_hosts[@]}"; do
   allow+=(--allow "$host")
@@ -697,7 +771,7 @@ copy_repositories() {
 run_cell() {
   local index="$1" scenario="$2" dir="$scenarios_dir/$2" out="$run_dir/$2"
   local started act_status=0 verdict=0 seconds limit seed="" event needs repository act_pid act_started timed_out=""
-  local files=() devices=""
+  local files=() devices="" substitutions=() word words
   network="${cell_networks[$index]}"
   fakes_dir="$out/fakes"
   started="$(date +%s)"
@@ -717,6 +791,10 @@ run_cell() {
   docker network create --internal "$network" > /dev/null || setup_error "could not create the network $network"
   [ ! -f "$dir/github.json" ] || seed="$dir/github.json"
   start_fakes "$out/repos" "$seed"
+  words="$(artifact_substitutions "$out/work")"
+  while IFS= read -r word; do
+    [ -z "$word" ] || substitutions+=("$word")
+  done <<< "$words"
 
   docker run --rm --name "$network-act" --network "$network" --dns "$sink_address" \
     -e ACT_DISABLE_VERSION_CHECK=1 \
@@ -724,6 +802,7 @@ run_cell() {
     -v "$out/work:/integration/work" -w /integration/work \
     -v "$out:/integration/out" \
     -v "$dir:/integration/scenario:ro" \
+    -v "$substitutes_dir:/integration/substitutes:ro" \
     "$act_image" bash -c 'address="$(hostname -i)" && exec act "$@" --artifact-server-addr "${address%% *}" --cache-server-addr "${address%% *}"' act \
     "$event" \
     -W "/integration/work/.github/workflows/$scenario-$run_id-$checkout_id.yml" \
@@ -740,6 +819,7 @@ run_cell() {
     --cache-server-port 34568 \
     -s GITHUB_TOKEN=integration-fake-token \
     ${files[@]+"${files[@]}"} \
+    ${substitutions[@]+"${substitutions[@]}"} \
     --var "INTEGRATION_CONSUMER_SHA=$consumer_commit" \
     --json > "$out/act.jsonl" 2>&1 &
   act_pid=$!
