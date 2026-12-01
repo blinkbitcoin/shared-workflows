@@ -84,6 +84,8 @@ require_cmd docker cksum yq git node
 # SET picks the scenarios a run with none named takes: default, or slow for
 # those whose expect.json says "set": "slow". A scenario named runs whatever its set.
 scenario_set="${SET:-default}"
+# A default-set scenario without timeoutSeconds is stopped after this many seconds.
+default_ceiling=600
 case "$scenario_set" in
   default | slow) ;;
   *) setup_error "SET=$scenario_set: the sets are default and slow" ;;
@@ -94,6 +96,38 @@ scenario_set_of() {
   yq -p json -o json -r '.set // "default"' "$expect" || setup_error "could not read the set of $expect"
 }
 scenarios_dir="${WORKFLOWS_INTEGRATION_SCENARIOS:-$root/test/integration/scenarios}"
+
+# caller_event SCENARIO - the event act fires: the caller's one trigger, given
+# as `on: push`, `on: [push]` or `on: {push: ...}`; a setup error otherwise.
+caller_event() {
+  local caller="$scenarios_dir/$1/caller.yml" kind count="" event=""
+  kind="$(yq -r '.on | type' "$caller")" || setup_error "could not read the triggers of $caller"
+  case "$kind" in
+    '!!str') event="$(yq -r '.on' "$caller")" || setup_error "could not read the trigger of $caller" ;;
+    '!!seq' | '!!map')
+      count="$(yq -r '.on | length' "$caller")" || setup_error "could not read the triggers of $caller"
+      if [ "$count" = 1 ]; then
+        event="$(yq -r '.on | to_entries | .[0] | (select(.value | type == "!!str") | .value) // .key' "$caller")" ||
+          setup_error "could not read the trigger of $caller"
+      fi
+      ;;
+  esac
+  [ -n "$event" ] ||
+    setup_error "scenario $1: $caller needs exactly one trigger under on: (on: push, on: [push] or on: {push: ...}), the event act fires"
+  printf '%s\n' "$event"
+}
+
+# scenario_needs SCENARIO - what its expect.json's "needs" lists, one per
+# line; kvm is the one need there is, anything else a setup error.
+scenario_needs() {
+  local expect="$scenarios_dir/$1/expect.json" needs need
+  [ -f "$expect" ] || return 0
+  needs="$(yq -p json -o json -r '.needs // [] | .[]' "$expect")" || setup_error "could not read the needs of $expect"
+  for need in $needs; do
+    [ "$need" = kvm ] || setup_error "scenario $1: $expect needs $need, and kvm is the one need a scenario can have"
+  done
+  printf '%s\n' "$needs"
+}
 if [ "${#scenarios_wanted[@]}" -eq 0 ]; then
   for dir in "$scenarios_dir"/*/; do
     [ -f "$dir/caller.yml" ] || continue
@@ -112,6 +146,8 @@ for scenario in "${scenarios_wanted[@]}"; do
   if grep -q '^name:' "$scenarios_dir/$scenario/caller.yml"; then
     setup_error "$scenarios_dir/$scenario/caller.yml has a top-level name: act names its job containers after it, so two runs of the scenario at once would share them - remove it"
   fi
+  event="$(caller_event "$scenario")" || exit 2
+  needs="$(scenario_needs "$scenario")" || exit 2
 done
 
 
@@ -211,7 +247,7 @@ cell_networks=()
 cell_pids=()
 # shellcheck disable=SC2329  # invoked by the EXIT trap below
 cleanup() {
-  local pid cell
+  local pid cell removals
   # A background cell ignores SIGINT (bash gives asynchronous commands that),
   # so the run stops each one itself before it removes their networks.
   for pid in ${cell_pids[@]+"${cell_pids[@]}"}; do
@@ -223,8 +259,14 @@ cleanup() {
   if [ -n "$network" ] || [ "${#cell_networks[@]}" -gt 0 ]; then
     group "Remove the networks"
     [ -z "$network" ] || remove_network "$network"
+    # Each removal takes seconds, so the cells' networks go at the same time.
+    removals=()
     for cell in ${cell_networks[@]+"${cell_networks[@]}"}; do
-      remove_network "$cell"
+      remove_network "$cell" &
+      removals+=("$!")
+    done
+    for pid in ${removals[@]+"${removals[@]}"}; do
+      wait "$pid" || true
     done
     [ -z "$egress" ] || remove_network "$egress"
     remove_toolcache
@@ -609,11 +651,22 @@ copy_repositories() {
 # lines go to descriptor 3.
 run_cell() {
   local index="$1" scenario="$2" dir="$scenarios_dir/$2" out="$run_dir/$2"
-  local started act_status=0 verdict=0 seconds limit seed=""
+  local started act_status=0 verdict=0 seconds limit seed="" event needs repository act_pid act_started timed_out=""
+  local files=() devices=""
   network="${cell_networks[$index]}"
   fakes_dir="$out/fakes"
   started="$(date +%s)"
   printf 'integration: %s started on %s (its log: %s/cell.log)\n' "$scenario" "$network" "$out" >&3
+  event="$(caller_event "$scenario")" || exit 2
+  needs="$(scenario_needs "$scenario")" || exit 2
+  [ -z "$needs" ] || devices=" --device /dev/kvm"
+  repository="$(yq -p json -o json -r '.repository // ""' "$dir/expect.json")" || setup_error "could not read $dir/expect.json"
+  [ -n "$repository" ] || repository="$consumer_repository"
+  limit="$(yq -p json -o json -r '.timeoutSeconds // ""' "$dir/expect.json")" || setup_error "could not read $dir/expect.json"
+  [ -n "$limit" ] || [ "$scenario_set" != default ] || limit="$default_ceiling"
+  # The scenario's secrets and variables go to act as files, never on a command line.
+  [ ! -f "$dir/secrets.env" ] || files+=(--secret-file /integration/scenario/secrets.env)
+  [ ! -f "$dir/vars.env" ] || files+=(--var-file /integration/scenario/vars.env)
   mkdir -p "$out/artifacts" "$fakes_dir" "$out/repos" "$out/expected"
   copy_repositories "$out/repos"
   docker network create --internal "$network" > /dev/null || setup_error "could not create the network $network"
@@ -627,7 +680,7 @@ run_cell() {
     -v "$out:/integration/out" \
     -v "$dir:/integration/scenario:ro" \
     "$act_image" bash -c 'address="$(hostname -i)" && exec act "$@" --artifact-server-addr "${address%% *}" --cache-server-addr "${address%% *}"' act \
-    workflow_dispatch \
+    "$event" \
     -W "/integration/work/.github/workflows/$scenario-$run_id-$checkout_id.yml" \
     -e /integration/scenario/event.json \
     -P "ubuntu-latest=$runner_image" \
@@ -636,13 +689,26 @@ run_cell() {
     --rm \
     --network "$network" \
     --container-daemon-socket - \
-    --container-options "--dns $sink_address" \
+    --container-options "--dns $sink_address$devices" \
     --artifact-server-path /integration/out/artifacts \
     --artifact-server-port 34567 \
     --cache-server-port 34568 \
     -s GITHUB_TOKEN=integration-fake-token \
+    ${files[@]+"${files[@]}"} \
     --var "INTEGRATION_CONSUMER_SHA=$consumer_commit" \
-    --json > "$out/act.jsonl" 2>&1 || act_status=$?
+    --json > "$out/act.jsonl" 2>&1 &
+  act_pid=$!
+  # At its limit the act container is removed, which ends act and its jobs.
+  act_started=$SECONDS
+  while kill -0 "$act_pid" 2> /dev/null; do
+    if [ -n "$limit" ] && [ $((SECONDS - act_started)) -ge "$limit" ]; then
+      timed_out=1
+      docker rm -f "$network-act" > /dev/null 2>&1 || warn "could not stop $network-act"
+      break
+    fi
+    sleep 1
+  done
+  wait "$act_pid" || act_status=$?
   log "integration: act exited $act_status (its log: $out/act.jsonl)"
 
   # Every line in the cell's fakes' logs is the scenario's own.
@@ -651,19 +717,19 @@ run_cell() {
     [ ! -f "$file" ] || cat "$file" >> "$out/requests.jsonl"
   done
   docker exec "$network-github" curl -sS --fail --cacert /integration/tls/ca.pem \
-    --resolve github.com:443:127.0.0.1 "https://github.com/__state?repository=$consumer_repository" \
+    --resolve github.com:443:127.0.0.1 "https://github.com/__state?repository=$repository" \
     > "$out/github-state.json" ||
-    setup_error "could not read the state of $consumer_repository from the fake GitHub on $network"
+    setup_error "could not read the state of $repository from the fake GitHub on $network"
 
-  # assert-run.mjs knows its own fields only; the set and the time limit are the run's.
-  yq -p json -o json 'del(.set) | del(.timeoutSeconds)' "$dir/expect.json" > "$out/expected/expect.json" ||
+  # The run's own fields, which assert-run.mjs did not know at first. Once it
+  # accepts and ignores them, this copy can go and assert-run read $dir itself.
+  yq -p json -o json 'del(.set) | del(.timeoutSeconds) | del(.needs) | del(.repository)' "$dir/expect.json" > "$out/expected/expect.json" ||
     setup_error "could not read $dir/expect.json"
   [ ! -f "$dir/sink-allowed" ] || cp "$dir/sink-allowed" "$out/expected/sink-allowed"
   node "$root/scripts/integration/assert-run.mjs" "$out" "$out/expected" > "$out/verdict.log" 2>&1 || verdict=$?
   seconds=$(($(date +%s) - started))
-  limit="$(yq -p json -o json -r '.timeoutSeconds // ""' "$dir/expect.json")" || setup_error "could not read $dir/expect.json"
-  if [ "$verdict" -eq 0 ] && [ -n "$limit" ] && [ "$seconds" -gt "$limit" ]; then
-    printf '1 %s took %ss, over its timeoutSeconds %s\n' "$seconds" "$seconds" "$limit" > "$out/result"
+  if [ -n "$timed_out" ]; then
+    printf 'timeout %s timeout: act still running after %ss, its container stopped (its log: %s/act.jsonl)\n' "$seconds" "$limit" "$out" > "$out/result"
   elif [ "$verdict" -eq 0 ]; then
     printf '0 %s\n' "$seconds" > "$out/result"
   else
@@ -673,12 +739,33 @@ run_cell() {
   printf 'integration: %s ended in %ss\n' "$scenario" "$seconds" >&3
 }
 
+# A scenario that needs KVM runs only where the Docker host has /dev/kvm, read
+# from a container with no network; elsewhere it is skipped, never passed.
+kvm=""
+skipped=()
+runnable=()
 for scenario in "${scenarios_wanted[@]}"; do
+  needs="$(scenario_needs "$scenario")" || exit 2
+  if [ -n "$needs" ] && [ -z "$kvm" ]; then
+    kvm=absent
+    if docker run --rm --network none -v /dev:/host-dev:ro "$runner_image" test -e /host-dev/kvm > /dev/null 2>&1; then
+      kvm=present
+    fi
+  fi
+  if [ -n "$needs" ] && [ "$kvm" = absent ]; then
+    printf 'skipped %s: needs KVM (absent on this host)\n' "$scenario"
+    skipped+=("$scenario")
+  else
+    runnable+=("$scenario")
+  fi
+done
+
+for scenario in ${runnable[@]+"${runnable[@]}"}; do
   cell_networks+=("integration-$run_id-$scenario-$checkout_id")
 done
-log "integration: ${#scenarios_wanted[@]} scenario cells, run in parallel"
+log "integration: ${#runnable[@]} scenario cells, run in parallel"
 index=0
-for scenario in "${scenarios_wanted[@]}"; do
+for scenario in ${runnable[@]+"${runnable[@]}"}; do
   # The cell's own output goes to its cell.log; its progress lines to the run's stderr.
   (
     trap - EXIT INT TERM HUP
@@ -687,7 +774,7 @@ for scenario in "${scenarios_wanted[@]}"; do
   cell_pids+=("$!")
   index=$((index + 1))
 done
-for pid in "${cell_pids[@]}"; do
+for pid in ${cell_pids[@]+"${cell_pids[@]}"}; do
   wait "$pid" || true
 done
 cell_pids=()
@@ -701,13 +788,23 @@ for scenario in "${scenarios_wanted[@]}"; do
   status=2
   seconds=0
   reason="the cell stopped before it decided"
-  if [ -f "$out/result" ]; then
+  case " ${skipped[*]-} " in *" $scenario "*) status=skipped ;; esac
+  if [ "$status" != skipped ] && [ -f "$out/result" ]; then
     read -r status seconds reason < "$out/result" || true
   fi
+  result=FAIL
   case "$status" in
-    0) results+=("PASS $scenario ${seconds}s") ;;
-    1)
+    0)
+      results+=("PASS $scenario ${seconds}s")
+      result=PASS
+      ;;
+    skipped)
+      results+=("SKIP $scenario: needs KVM (absent on this host)")
+      result=skipped
+      ;;
+    1 | timeout)
       results+=("FAIL $scenario ${seconds}s: $reason")
+      [ "$status" = 1 ] || result=timeout
       [ "$failed" -eq 2 ] || failed=1
       ;;
     *)
@@ -717,8 +814,6 @@ for scenario in "${scenarios_wanted[@]}"; do
       failed=2
       ;;
   esac
-  result=PASS
-  [ "$status" = 0 ] || result=FAIL
   table+=("$seconds $scenario $result")
 done
 

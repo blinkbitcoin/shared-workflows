@@ -97,8 +97,26 @@ case "$1" in
       ls) cat "$FAKE_STATE/networks" 2>/dev/null || true ;;
       create) case " $* " in *" --internal "*) ;; *) [ -z "${FAKE_EGRESS_DOWN:-}" ] || exit 1 ;; esac ;;
       connect) [ -z "${FAKE_CONNECT_DOWN:-}" ] || exit 1 ;;
+      rm)
+        # FAKE_RM_TOGETHER=N: a cell's network is removed only once N cells'
+        # removals have started, so removals one after another fail.
+        case "$3" in
+          *Z-*-*)
+            if [ -n "${FAKE_RM_TOGETHER:-}" ]; then
+              touch "$FAKE_STATE/rm-$3"
+              tries=0
+              until [ "$(find "$FAKE_STATE" -name 'rm-*' | wc -l | tr -d ' ')" -ge "$FAKE_RM_TOGETHER" ]; do
+                tries=$((tries + 1))
+                [ "$tries" -lt 50 ] || exit 1
+                sleep 0.1
+              done
+            fi
+            ;;
+        esac
+        ;;
     esac
     ;;
+  rm) touch "$FAKE_STATE/release" ;;
   ps) cat "$FAKE_STATE/containers" 2>/dev/null || true ;;
   exec)
     [ -z "${FAKE_STATE_DOWN:-}" ] || exit 22
@@ -124,6 +142,7 @@ case "$1" in
         exit 0
         ;;
       *" -d "*) echo fake-container-id ;;
+      *"test -e /host-dev/kvm"*) [ -n "${FAKE_KVM:-}" ] || exit 1 ;;
       *)
         # The act container: its cell's run directory is the one mounted at /integration/out.
         out=""
@@ -245,14 +264,13 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   contains "$output" "PASS fails-on-purpose" || fail "no PASS line: $output"
 }
 
-@test "an expect.json assert-run.mjs cannot read, or a state the fake GitHub does not give, is a setup error, exit 2" {
+@test "an expect.json that cannot be read, or a state the fake GitHub does not give, is a setup error, exit 2" {
   scenario unreadable
   printf 'not json\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/unreadable/expect.json"
   run bash "$SCRIPT" unreadable
   [ "$status" -eq 2 ] || fail "status $status: $output"
-  contains "$output" "FAIL unreadable" || fail "no FAIL line: $output"
-  contains "$output" "setup error" || fail "not a setup error: $output"
-  docker_calls "network rm $(cell_network unreadable)" | grep -q . || fail "the cell's network not removed: $(stub_calls docker)"
+  contains "$output" "could not read the needs of $WORKFLOWS_INTEGRATION_SCENARIOS/unreadable/expect.json" || fail "the file is not named: $output"
+  [ -z "$(docker_calls 'network create')" ] || fail "a network was created before the check: $(docker_calls 'network create')"
   rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
   FAKE_STATE_DOWN=1 run bash "$SCRIPT" hello
   [ "$status" -eq 2 ] || fail "status $status: $output"
@@ -289,12 +307,17 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
     docker_calls "network rm $network" | grep -q . || fail "$name's network not removed: $(stub_calls docker)"
   done
   not_contains "$(cat "$(the_run)/one/requests.jsonl")" "two.sink.invalid" || fail "one's requests.jsonl holds two's line"
+  # Fresh copies: a ref one cell moves is seen neither in the other cell nor in the run's repositories.
+  local copy="blinkbitcoin/shared-workflows.git"
+  git -C "$(the_run)/one/repos/$copy" update-ref refs/heads/moved HEAD || fail "could not move a ref in one's copy"
+  ! git -C "$(the_run)/two/repos/$copy" rev-parse -q --verify refs/heads/moved > /dev/null || fail "two's copy shares one's refs"
+  ! git -C "$(the_run)/repos/$copy" rev-parse -q --verify refs/heads/moved > /dev/null || fail "the run's repositories share one's refs"
   not_contains "$(cat "$(the_run)/two/requests.jsonl")" "one.sink.invalid" || fail "two's requests.jsonl holds one's line"
   contains "$output" "integration: one started" || fail "no progress line for one: $output"
   contains "$output" "integration: two ended in" || fail "no progress line for two: $output"
 }
 
-@test "a default set over 600 seconds fails, naming the three slowest scenarios; the slow set has only each scenario's timeoutSeconds" {
+@test "a default set over 600 seconds fails, naming the three slowest scenarios; the slow set has no such limit" {
   # A clock that moves 700 seconds at each reading.
   printf '1000\n' > "$FAKE_STATE/clock"
   stub_cmd date - <<'BODY'
@@ -316,14 +339,111 @@ BODY
   [ "$(grep 'the slowest:' <<< "$output" | grep -o '([0-9]*s)' | wc -l | tr -d ' ')" -eq 3 ] || fail "not three named: $output"
   contains "$output" "PASS a" || fail "a scenario itself failed: $output"
   rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
-  printf '{"set": "slow", "timeoutSeconds": 100, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/a/expect.json"
-  printf '{"set": "slow", "timeoutSeconds": 5000, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/b/expect.json"
+  printf '{"set": "slow", "timeoutSeconds": 5000, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/a/expect.json"
+  printf '{"set": "slow", "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/b/expect.json"
   SET=slow run bash "$SCRIPT"
-  [ "$status" -eq 1 ] || fail "status $status: $output"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
   not_contains "$output" "600s limit" || fail "the slow set was held to 600s: $output"
-  contains "$output" "FAIL a" || fail "a passed past its timeoutSeconds: $output"
-  contains "$output" "over its timeoutSeconds 100" || fail "the limit is not named: $output"
-  contains "$output" "PASS b" || fail "b failed within its timeoutSeconds: $output"
+}
+
+@test "a scenario still running at its timeoutSeconds has its act container stopped, and fails as timeout" {
+  scenario stuck
+  printf '{"set": "slow", "timeoutSeconds": 1, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/stuck/expect.json"
+  FAKE_ACT_BLOCK=1 FAKE_ACT_STATUS=137 run bash "$SCRIPT" stuck
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "FAIL stuck" || fail "no FAIL line: $output"
+  contains "$output" "timeout: act still running after 1s" || fail "the timeout is not named: $output"
+  grep -qE '^stuck +timeout +[0-9]+$' <<< "$output" || fail "the table does not say timeout: $output"
+  docker_calls "rm -f $(cell_network stuck)-act" | grep -q . || fail "the act container was not stopped: $(stub_calls docker)"
+}
+
+@test "a default-set scenario without timeoutSeconds is stopped at the default ceiling" {
+  run grep -E '^default_ceiling=[0-9]+$' "$SCRIPT"
+  [ "$status" -eq 0 ] || fail "no default ceiling in run.sh"
+  scenario quick
+  run bash "$SCRIPT" quick
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ -z "$(docker_calls 'rm -f integration-')" ] || fail "a scenario within its limit was stopped: $(docker_calls 'rm -f')"
+}
+
+@test "secrets.env and vars.env reach act as --secret-file and --var-file, and their values are never printed" {
+  scenario configured
+  printf 'STORE_TOKEN=secret-value-7731\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/configured/secrets.env"
+  printf 'STORE_TRACK=variable-value-4410\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/configured/vars.env"
+  run bash "$SCRIPT" configured hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local configured plain
+  configured="$(docker_calls "run --rm --name $(cell_network configured)-act")"
+  plain="$(docker_calls "run --rm --name $(cell_network hello)-act")"
+  contains "$configured" "--secret-file /integration/scenario/secrets.env" || fail "no secret file: $configured"
+  contains "$configured" "--var-file /integration/scenario/vars.env" || fail "no variable file: $configured"
+  not_contains "$plain" "--secret-file" || fail "a scenario without secrets.env got one: $plain"
+  not_contains "$plain" "--var-file" || fail "a scenario without vars.env got one: $plain"
+  not_contains "$output" "secret-value-7731" || fail "a secret was printed: $output"
+  not_contains "$output" "variable-value-4410" || fail "a variable was printed: $output"
+  not_contains "$(stub_calls docker)" "secret-value-7731" || fail "a secret was passed on a command line"
+}
+
+@test "a scenario that needs KVM is skipped, never passed, on a host without it, and runs with the device on a host with it" {
+  scenario emulator
+  printf '{"needs": ["kvm"], "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/emulator/expect.json"
+  run bash "$SCRIPT" emulator hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "skipped emulator: needs KVM (absent on this host)" || fail "the skip is not named: $output"
+  not_contains "$output" "PASS emulator" || fail "a skipped scenario passed: $output"
+  grep -qE '^emulator +skipped +0$' <<< "$output" || fail "the table does not say skipped: $output"
+  contains "$output" "PASS hello" || fail "hello did not run: $output"
+  [ -z "$(cell_network emulator)" ] || fail "a skipped scenario got a cell"
+  contains "$(docker_calls 'test -e /host-dev/kvm')" "--network none" || fail "the probe is not sealed: $(docker_calls 'test -e')"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  FAKE_KVM=1 run bash "$SCRIPT" emulator
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "PASS emulator" || fail "emulator did not run with KVM: $output"
+  contains "$(docker_calls 'run --rm --name')" "--container-options --dns 10.0.0.2 --device /dev/kvm" || fail "the jobs do not get /dev/kvm: $(docker_calls 'run --rm --name')"
+  printf '{"needs": ["gpu"], "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/emulator/expect.json"
+  run bash "$SCRIPT" emulator
+  [ "$status" -eq 2 ] || fail "an unknown need was accepted: $status $output"
+  contains "$output" "gpu" || fail "the unknown need is not named: $output"
+}
+
+@test "act's event is the caller's one trigger, as a string, a list of one or a map of one key; any other on: exits 2 naming the scenario" {
+  scenario pushed 'on: push'
+  scenario listed 'on: [pull_request]'
+  scenario mapped "$(printf 'on:\n  pull_request:\n    types: [closed]')"
+  run bash "$SCRIPT" pushed listed mapped
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$(docker_calls "run --rm --name $(cell_network pushed)-act")" " act push -W " || fail "push: $(docker_calls 'run --rm --name')"
+  contains "$(docker_calls "run --rm --name $(cell_network listed)-act")" " act pull_request -W " || fail "list: $(docker_calls 'run --rm --name')"
+  contains "$(docker_calls "run --rm --name $(cell_network mapped)-act")" " act pull_request -W " || fail "map: $(docker_calls 'run --rm --name')"
+  local caller
+  for caller in 'on: [push, pull_request]' "$(printf 'on:\n  push:\n  pull_request:')" 'jobs: {}'; do
+    scenario ambiguous "$caller"
+    run bash "$SCRIPT" ambiguous
+    [ "$status" -eq 2 ] || fail "$caller: status $status: $output"
+    contains "$output" "ambiguous" || fail "$caller: the scenario is not named: $output"
+    contains "$output" "exactly one trigger" || fail "$caller: the rule is not named: $output"
+  done
+}
+
+@test "expect.json's repository names whose state github-state.json holds; the consumer's by default" {
+  scenario released
+  printf '{"repository": "blinkbitcoin/shared-workflows", "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/released/expect.json"
+  run bash "$SCRIPT" released hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$(docker_calls "exec $(cell_network released)-github")" "__state?repository=blinkbitcoin/shared-workflows" ||
+    fail "the named repository's state is not read: $(docker_calls exec)"
+  contains "$(docker_calls "exec $(cell_network hello)-github")" "__state?repository=blinkbitcoin/react-native-mobile-template" ||
+    fail "the consumer's state is not the default: $(docker_calls exec)"
+  contains "$(cat "$(the_run)/released/expected/expect.json")" '"jobs"' || fail "the expectation lost its jobs"
+  not_contains "$(cat "$(the_run)/released/expected/expect.json")" '"repository"' || fail "repository is still passed to assert-run"
+}
+
+@test "the cells' networks are removed at the same time, not one after another" {
+  scenario one
+  scenario two
+  FAKE_RM_TOGETHER=2 run bash "$SCRIPT" one two
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  not_contains "$output" "could not remove the network" || fail "the removals ran one after another: $output"
 }
 
 @test "a scenario's github.json seeds its own cell's fake GitHub, and no other" {
