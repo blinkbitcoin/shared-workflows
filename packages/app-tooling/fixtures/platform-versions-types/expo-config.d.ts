@@ -7,6 +7,22 @@ declare module 'expo/config' {
   export interface ExpoConfig {
     name: string;
     slug: string;
+    scheme?: string | string[];
+    orientation?: 'default' | 'portrait' | 'landscape';
+    userInterfaceStyle?: 'light' | 'dark' | 'automatic';
+    icon?: string;
+    extra?: { [k: string]: any };
+    updates?: {
+      enabled?: boolean;
+      checkAutomatically?: 'ON_ERROR_RECOVERY' | 'ON_LOAD' | 'WIFI_ONLY' | 'NEVER';
+      fallbackToCacheTimeout?: number;
+      url?: string;
+      codeSigningCertificate?: string;
+      codeSigningMetadata?: { alg?: 'rsa-v1_5-sha256'; keyid?: string };
+      requestHeaders?: { [k: string]: any };
+    };
+    web?: { bundler?: 'webpack' | 'metro'; output?: 'single' | 'static' | 'server'; favicon?: string };
+    experiments?: { baseUrl?: string; typedRoutes?: boolean };
     runtimeVersion?: string | {
       policy: 'nativeVersion' | 'sdkVersion' | 'appVersion' | 'fingerprint';
     };
@@ -19,6 +35,8 @@ declare module 'expo/config' {
     bundleIdentifier?: string;
     buildNumber?: string;
     deploymentTarget?: string;
+    supportsTablet?: boolean;
+    associatedDomains?: string[];
     runtimeVersion?: string | {
       policy: 'nativeVersion' | 'sdkVersion' | 'appVersion' | 'fingerprint';
     };
@@ -26,9 +44,27 @@ declare module 'expo/config' {
   export interface Android {
     package?: string;
     versionCode?: number;
+    adaptiveIcon?: {
+      foregroundImage?: string;
+      monochromeImage?: string;
+      backgroundImage?: string;
+      backgroundColor?: string;
+    };
+    predictiveBackGestureEnabled?: boolean;
+    intentFilters?: {
+      autoVerify?: boolean;
+      action: string;
+      data?: AndroidIntentFiltersData | AndroidIntentFiltersData[];
+      category?: string | string[];
+    }[];
     runtimeVersion?: string | {
       policy: 'nativeVersion' | 'sdkVersion' | 'appVersion' | 'fingerprint';
     };
+  }
+  export interface AndroidIntentFiltersData {
+    scheme?: string;
+    host?: string;
+    pathPrefix?: string;
   }
   export type ConfigContext = {
     projectRoot: string;

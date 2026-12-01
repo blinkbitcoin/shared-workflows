@@ -11,5 +11,12 @@
       "@blinkbitcoin/app-tooling/expo/platform-versions": ["../../expo/platform-versions.d.mts"]
     }
   },
-  "files": ["expo-config.d.ts", "app.config.ts"]
+  "files": [
+    "expo-config.d.ts",
+    "process-env.d.ts",
+    "app.config.ts",
+    "template-app.config.ts",
+    "ios-literal.config.ts",
+    "no-ios-no-plugins.config.ts"
+  ]
 }

@@ -17,11 +17,16 @@ export function buildProperties(platforms?: Platforms): BuildProperties;
  * `ExpoConfig`, whose `ios` is an interface, satisfies it; a `Record<string, unknown>`
  * here would refuse it, and `ExpoConfig` would then no longer type the app's object
  * literal (`runtimeVersion: { policy: 'fingerprint' }` widening to string).
+ * `ios` is intersected with `object`, and so is the helper's constraint, because a
+ * type of optional properties alone is a weak type: TypeScript refuses an object
+ * that shares none of its properties, such as an `ios` literal with a
+ * `bundleIdentifier` and no `deploymentTarget`, or a configuration with neither
+ * `ios` nor `plugins`. A `deploymentTarget` of any type but string is still refused.
  */
 export interface PlatformVersionsConfig {
-  ios?: { deploymentTarget?: string };
+  ios?: object & { deploymentTarget?: string };
   plugins?: unknown[];
 }
 
 /** The Expo configuration with the platform versions applied; throws on an app value lower than one of them. */
-export function withPlatformVersions<T extends PlatformVersionsConfig>(config: T, platforms?: Platforms): T;
+export function withPlatformVersions<T extends object & PlatformVersionsConfig>(config: T, platforms?: Platforms): T;

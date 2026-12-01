@@ -72,14 +72,37 @@ test("the TypeScript the type test runs is the @typescript/native apps run", () 
   assert.equal(`npm:typescript@${pinned}`, appDevDependencies['@typescript/native'], 'versions.json mise npm:typescript and sync/dev-dependencies/package.json @typescript/native move together: set both to the same version');
 });
 
-// The declarations, read the way an app's tsc reads them: the guide's
-// app.config.ts, typed against ExpoConfig (a copy of Expo's own types, since
-// this repository installs no Expo), must compile. A constraint ExpoConfig's
-// interfaces do not satisfy stops ExpoConfig from typing the object literal,
-// and `runtimeVersion: { policy: 'fingerprint' }` then widens to string.
-test("an app.config.ts typed as ExpoConfig compiles through withPlatformVersions' declarations", () => {
-  const fixture = fileURLToPath(new URL('./fixtures/platform-versions-types', import.meta.url));
-  const tsc = spawnSync('tsc', ['-p', fixture], { encoding: 'utf8' });
+// The declarations, read the way an app's tsc reads them: app.config.ts files
+// typed against ExpoConfig (a copy of Expo's own types, since this repository
+// installs no Expo) must compile. The cases are the guide's shape (ios spread
+// from config.ios), the template's own file, a fresh ios literal without the
+// spread, and a configuration with neither ios nor plugins. A constraint
+// ExpoConfig's interfaces do not satisfy stops ExpoConfig from typing the object
+// literal, and `runtimeVersion: { policy: 'fingerprint' }` then widens to string;
+// a constraint of optional properties alone is a weak type, which refuses an ios
+// literal that shares none of them.
+const FIXTURE = fileURLToPath(new URL('./fixtures/platform-versions-types', import.meta.url));
+const tscProject = (project) => {
+  const tsc = spawnSync('tsc', ['-p', project], { cwd: FIXTURE, encoding: 'utf8' });
   assert.equal(tsc.error, undefined, `could not run tsc (${tsc.error?.message}): it is pinned in .mise.toml; run mise install, then make test-package`);
+  return tsc;
+};
+
+test("every app.config.ts shape typed as ExpoConfig compiles through withPlatformVersions' declarations", () => {
+  const tsc = tscProject('tsconfig.json');
   assert.equal(tsc.status, 0, `tsc refused the fixture:\n${tsc.stdout}${tsc.stderr}`);
+});
+
+test("a numeric ios.deploymentTarget is refused by withPlatformVersions' declarations", () => {
+  const tsc = tscProject('tsconfig.wrong-type.json');
+  assert.equal(tsc.status, 2, `tsc should fail with its diagnostics exit code, got ${tsc.status}:\n${tsc.stdout}${tsc.stderr}`);
+  assert.match(tsc.stdout, /^wrong-deployment-target\.config\.ts\(6,\d+\): error TS2322: Type 'number' is not assignable to type 'string'\.\n$/);
+});
+
+// The template's file is a copy, pinned to the commit the integration tests run
+// the template at, so it moves with that pin.
+test('the template case is a copy of the template at the commit test/integration/consumer.json pins', () => {
+  const { sha } = JSON.parse(readFileSync(new URL('../../test/integration/consumer.json', import.meta.url), 'utf8'));
+  const copy = readFileSync(`${FIXTURE}/template-app.config.ts`, 'utf8');
+  assert.match(copy, new RegExp(`^// A copy of blinkbitcoin/react-native-mobile-template's app\\.config\\.ts at\\n// ${sha}, `), `template-app.config.ts names a commit other than ${sha}: copy app.config.ts from the template at that commit, with test/integration/consumer-migrations/0001 applied`);
 });
