@@ -61,8 +61,89 @@ function expectedFromToday() {
   expected.overrides.splice(1, 0, SVG);
   expected.markdown = MARKDOWN;
   expected.yaml = YAML;
+  // Biome 2.6's React rules, which today's file (written for 2.5) predates.
+  Object.assign(expected.linter.rules.suspicious, BIOME_26_REACT_SETTINGS.suspicious);
+  Object.assign(expected.linter.rules.correctness, BIOME_26_REACT_SETTINGS.correctness);
   return expected;
 }
+
+// Biome 2.6.0 promoted 59 nursery rules to stable groups (biomejs/biome#12108;
+// the "Promoted 59 nursery rules" entry under 2.6.2 in packages/@biomejs/biome/CHANGELOG.md,
+// the first 2.6 release published). These are the ones in the react and
+// reactNative domains, each decided by the family's split (docs/decisions/0026):
+// oxlint owns the React semantic rules, Biome the generic lint, nothing in both.
+// 2.6.5 to 2.6.9 change none of them. A rule set to `undefined` is left at what
+// the base's `recommended` preset and domains give it.
+const BIOME_26_REACT_RULES = {
+  'correctness/noComponentHookFactories': {
+    setting: 'off',
+    reason:
+      "a React Compiler rule (react-hooks' component-hook-factories), which is oxlint's side; it also flags a deliberate hook factory such as the template's createStyles",
+  },
+  'suspicious/noReactStringRefs': {
+    setting: 'off',
+    reason: "the same check as oxlint's react/no-string-refs, which the oxlint preset enables",
+  },
+  'correctness/noReactNativeRawText': {
+    setting: { level: 'error', options: { skip: ['Trans'] } },
+    reason:
+      "React Native only, and oxlint has no such rule, so it stays on; Trans (react-i18next's and Lingui's) renders its text inside the parent's <Text>",
+  },
+  'correctness/noJsxNamespace': {
+    setting: undefined,
+    reason: 'no oxlint rule in the preset checks JSX namespace names, so Biome keeps it',
+  },
+  'correctness/useReactAsyncServerFunction': {
+    setting: undefined,
+    reason: "server functions have no oxlint rule in the preset; a React Native app has none, so it never fires",
+  },
+  'correctness/useReactNativePlatformComponents': {
+    setting: undefined,
+    reason: 'React Native only, no oxlint counterpart',
+  },
+  'suspicious/noReactNativeDeepImports': {
+    setting: undefined,
+    reason: 'React Native only, no oxlint counterpart',
+  },
+  'suspicious/noJsxLeakedDollar': {
+    setting: undefined,
+    reason: 'not recommended, so off already; a generic template-literal typo, Biome territory if an app wants it',
+  },
+  'style/noReactNativeLiteralColors': {
+    setting: undefined,
+    reason: 'not recommended, so off already; a style choice for the app',
+  },
+};
+
+const BIOME_26_REACT_SETTINGS = {};
+for (const [name, { setting }] of Object.entries(BIOME_26_REACT_RULES)) {
+  const [group, rule] = name.split('/');
+  if (setting !== undefined) (BIOME_26_REACT_SETTINGS[group] ??= {})[rule] = setting;
+}
+
+test("Biome 2.6's React rules: off where oxlint owns them, otherwise as the base's preset gives them", () => {
+  for (const [name, { setting, reason }] of Object.entries(BIOME_26_REACT_RULES)) {
+    const [group, rule] = name.split('/');
+    assert.ok(reason.length > 0, `${name} has a reason`);
+    assert.deepStrictEqual(base.linter.rules[group]?.[rule], setting, `${name}: ${reason}`);
+  }
+});
+
+test("a rule the base turns off as a duplicate is one the oxlint preset enables", async () => {
+  const { RULES } = await import('./presets/oxlint.mjs');
+  assert.equal(RULES['react/no-string-refs'], 'error', 'noReactStringRefs is off because oxlint runs this');
+  assert.equal(RULES['react/static-components'], 'error', 'components defined inside others are oxlint\'s to report');
+});
+
+test("an app's noReactNativeRawText skip list adds to the base's Trans", () => {
+  // Measured with Biome 2.6.9 (and 2.6.4): a base with skip ["Trans"], an app
+  // biome.json extending it with skip ["AppText"]; `<AppText><Trans>x</Trans></AppText>`,
+  // `<AppText>y</AppText>` and `<Trans>z</Trans>` all pass. An option array is
+  // concatenated like any other, so the app names only its own text components.
+  const app = { linter: { rules: { correctness: { noReactNativeRawText: { level: 'error', options: { skip: ['AppText'] } } } } } };
+  const merged = merge(base, app);
+  assert.deepStrictEqual(merged.linter.rules.correctness.noReactNativeRawText.options.skip, ['Trans', 'AppText']);
+});
 
 test("the template's future biome.json, merged over this base, is today's", () => {
   assert.deepStrictEqual(effective, expectedFromToday());

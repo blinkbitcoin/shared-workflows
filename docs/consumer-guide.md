@@ -4087,6 +4087,9 @@ How Biome 2 applies an `extends` from a package, measured with Biome 2.5.11:
 - **Objects merge key by key**, the app's file winning. The app's
   `linter.rules.style.noRestrictedImports` sits beside the base's
   `useImportType` rather than replacing the `style` group.
+- **A rule's option arrays are concatenated too** (measured with Biome 2.6.9):
+  the base's `noReactNativeRawText` skips `Trans`, and an app that adds
+  `"skip": ["AppText"]` skips both.
 
 The base formats Markdown and YAML as well as code. Biome does so by default
 from 2.6.2, and the base turns both on itself so a later default cannot switch
@@ -4105,6 +4108,25 @@ for `**/*.svg`: an icon file is drawn by the component that imports it, which
 is where its accessible label belongs, so a `<title>` in the file itself is not
 what a screen reader is given. The rule still holds for an `<svg>` written in a
 component. The base pins no `$schema`; the app's file does.
+
+Biome 2.6 made 59 nursery rules stable (its CHANGELOG, "Promoted 59 nursery
+rules to stable groups"), nine of them React or React Native rules. The base
+holds them to the split oxlint's section describes, React semantics in oxlint
+and nothing in both, and `biome.test.mjs` gives the reason for each:
+
+- **Off:** `noComponentHookFactories`, a React Compiler rule and so oxlint's
+  side (it also flags a deliberate hook factory such as the template's
+  `createStyles`), and `noReactStringRefs`, the same check as oxlint's
+  `react/no-string-refs`.
+- **On, with `skip: ["Trans"]`:** `noReactNativeRawText`. oxlint has no such
+  rule, and `<Trans>` (react-i18next's and Lingui's) renders its text inside
+  the parent's `<Text>`. The rule cannot see that a component of the app's own
+  renders `<Text>`, so an app adds its text components to `skip` itself; the
+  template adds `AppText`.
+- **As Biome's recommended set gives them:** the rest, which oxlint does not
+  carry (`noJsxNamespace`, `useReactAsyncServerFunction`,
+  `useReactNativePlatformComponents`, `noReactNativeDeepImports`;
+  `noJsxLeakedDollar` and `noReactNativeLiteralColors` are not recommended).
 
 ### Metro
 

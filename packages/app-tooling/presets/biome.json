@@ -38,7 +38,7 @@
     "domains": { "react": "recommended", "test": "recommended" },
     "rules": {
       "preset": "recommended",
-      "suspicious": { "noConsole": "error" },
+      "suspicious": { "noConsole": "error", "noReactStringRefs": "off" },
       "style": {
         "useImportType": "error",
         "noNonNullAssertion": "error"
@@ -47,7 +47,9 @@
         "noUnusedImports": "error",
         "noUnusedVariables": "error",
         "useExhaustiveDependencies": "off",
-        "useHookAtTopLevel": "off"
+        "useHookAtTopLevel": "off",
+        "noComponentHookFactories": "off",
+        "noReactNativeRawText": { "level": "error", "options": { "skip": ["Trans"] } }
       }
     }
   },
