@@ -131,6 +131,11 @@ test-smoke-local: ## Run Prepare against the template with act (the Linux jobs, 
 	$(MISE) bash scripts/self/smoke-local.sh
 test-smoke-local-android: ## test-smoke-local, then the unsigned Android build
 	$(MISE) bash scripts/self/smoke-local.sh --android
+# Not part of `check`: it needs Docker, builds two images the first time, and
+# runs each scenario's workflow under act on a network with no route out. See
+# CONTRIBUTING.md, "Running the integration tests".
+test-integration: ## Run the isolated integration scenarios in containers (SCENARIO=name for one, ARGS=--record to refresh the recorded downloads)
+	$(MISE) bash scripts/integration/run.sh $(ARGS) $(SCENARIO)
 # Where a GitHub Actions run spent its time, read with your own gh login:
 # make report-run-timing RUN=<run URL> [ARGS='--logs --compare <run URL>'].
 # The check is make's own, so an empty RUN names the variable, not just the usage.
@@ -154,4 +159,4 @@ setup-hooks: ## Install the git hooks (lefthook) - affects the whole clone, not 
 	$(MISE) lefthook install
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
-.PHONY: check-ci check-secrets report-timing test test-unit test-package test-scripts test-fastlane check-version-pins check-tool-versions check-spell check test-smoke-local test-smoke-local-android report-run-timing check-dependency-age setup-hooks help
+.PHONY: check-ci check-secrets report-timing test test-unit test-package test-scripts test-fastlane check-version-pins check-tool-versions check-spell check test-smoke-local test-smoke-local-android test-integration report-run-timing check-dependency-age setup-hooks help

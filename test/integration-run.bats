@@ -1,0 +1,309 @@
+#!/usr/bin/env bats
+# Every assertion ends in `|| fail "..."` - see test_helper.bash.
+#
+# scripts/integration/run.sh: the harness that runs the integration scenarios
+# under act on a sealed Docker network.
+#
+# docker and openssl are fakes that record their calls; test-ca.sh and
+# build-images.sh are the real ones, run against those fakes. act runs inside
+# the act container, so the fake `docker run --rm` of that container stands in
+# for act: it exits FAKE_ACT_STATUS and writes a sink line for each host in
+# FAKE_ACT_SINK_HOSTS, as the resolver sink would when a job reaches it.
+#
+# Covered: the internal network created and removed on success, on failure, on
+# SIGINT and when a fake does not start; the lock (a live run refused, a stale
+# one cleared with its networks, another checkout's left alone); the usage
+# errors (an unknown scenario, an unknown option, a caller with a top-level
+# name, Docker not running), each exit 2; every scenario run when none is
+# named; the sink check (a sink line fails the scenario naming the host, a host
+# in the scenario's sink-allowed does not, each scenario's requests.jsonl holds
+# its own lines only); the flags that seal the run; act-toolcache removed; and
+# the traced groups. The real run is the task report's.
+
+bats_require_minimum_version 1.5.0
+load test_helper
+
+SCRIPT="$REPO_ROOT/scripts/integration/run.sh"
+
+setup() {
+  require_cmd yq
+  export XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
+  export WORKFLOWS_INTEGRATION_RUNS="$BATS_TEST_TMPDIR/runs"
+  CHECKOUT_ID="$(printf '%s' "$REPO_ROOT" | cksum | cut -d' ' -f1)"
+  LOCK="$XDG_CACHE_HOME/shared-workflows-integration/$CHECKOUT_ID.lock"
+  export FAKE_STATE="$BATS_TEST_TMPDIR/fake-state"
+  mkdir -p "$FAKE_STATE"
+  # The fake Docker. `network ls` lists $FAKE_STATE/networks; `ps` lists
+  # $FAKE_STATE/containers; a fake container's state is $FAKE_STATE/fake-state
+  # (default running); the act container waits for $FAKE_STATE/release when
+  # FAKE_ACT_BLOCK is set, after touching $FAKE_STATE/act-started.
+  stub_cmd docker - <<'BODY'
+case "$1" in
+  info) [ -z "${FAKE_DOCKER_DOWN:-}" ] || exit 1 ;;
+  network)
+    case "$2" in
+      ls) cat "$FAKE_STATE/networks" 2>/dev/null || true ;;
+    esac
+    ;;
+  ps) cat "$FAKE_STATE/containers" 2>/dev/null || true ;;
+  inspect)
+    case "$*" in
+      *State.Status*) cat "$FAKE_STATE/fake-state" 2>/dev/null || echo running ;;
+      *IPAddress*) echo 10.0.0.2 ;;
+      *) for last; do :; done; echo "/$last" ;;
+    esac
+    ;;
+  logs) echo "ready dns=53 http=80 https=443 address=10.0.0.2" ;;
+  run)
+    case " $* " in
+      *" -d "*) echo fake-container-id ;;
+      *)
+        if [ -n "${FAKE_ACT_BLOCK:-}" ]; then
+          touch "$FAKE_STATE/act-started"
+          until [ -f "$FAKE_STATE/release" ]; do sleep 0.1; done
+        fi
+        for host in ${FAKE_ACT_SINK_HOSTS:-}; do
+          for dir in "$WORKFLOWS_INTEGRATION_RUNS"/*/fakes; do
+            printf '{"service":"sink","host":"%s","method":"DNS","path":"A","status":0}\n' "$host" >> "$dir/sink.jsonl"
+          done
+        done
+        echo '{"level":"info","msg":"act ran"}'
+        exit "${FAKE_ACT_STATUS:-0}"
+        ;;
+    esac
+    ;;
+esac
+exit 0
+BODY
+  # The fake openssl writes a placeholder to every file it is told to write,
+  # and passes every check test-ca.sh asks of it.
+  stub_cmd openssl - <<'BODY'
+while [ "$#" -gt 0 ]; do
+  case "$1" in -out | -keyout) printf 'fake\n' > "$2"; shift ;; esac
+  shift
+done
+exit 0
+BODY
+}
+
+teardown() {
+  # A run a failed assertion left blocked in the background.
+  touch "$FAKE_STATE/release" 2>/dev/null || true
+}
+
+# scenario NAME [CALLER] - a scenario directory under the test's own scenarios.
+scenario() {
+  export WORKFLOWS_INTEGRATION_SCENARIOS="$BATS_TEST_TMPDIR/scenarios"
+  mkdir -p "$WORKFLOWS_INTEGRATION_SCENARIOS/$1"
+  printf '%s\n' "${2:-on: workflow_dispatch}" > "$WORKFLOWS_INTEGRATION_SCENARIOS/$1/caller.yml"
+  printf '{}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/$1/event.json"
+  printf '{"jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/$1/expect.json"
+}
+
+# docker_calls WORDS - the fake docker's calls that start with WORDS.
+docker_calls() { stub_calls docker | grep -F -- "$1" || true; }
+
+# the_network - the network the run created.
+the_network() { docker_calls 'network create' | awk '{ print $NF }'; }
+
+# the_run - the run directory the run wrote.
+the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; }
+
+@test "runs hello on an internal network named for the run and the checkout, then removes it" {
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local network
+  network="$(the_network)"
+  [[ "$network" =~ ^integration-[0-9]{8}T[0-9]{6}Z-$CHECKOUT_ID$ ]] || fail "network name: $network"
+  docker_calls 'network create' | grep -qF -- "--internal" || fail "not internal: $(docker_calls 'network create')"
+  docker_calls "network rm $network" | grep -q . || fail "network not removed: $(stub_calls docker)"
+  contains "$output" "PASS hello" || fail "no PASS line: $output"
+  [ ! -e "$LOCK" ] || fail "the lock is still there"
+  [ -f "$(the_run)/hello/act.jsonl" ] || fail "no act.jsonl in $(the_run)/hello"
+  [ -d "$(the_run)/hello/artifacts" ] || fail "no artifacts directory"
+  [ -f "$(the_run)/hello/requests.jsonl" ] || fail "no requests.jsonl"
+}
+
+@test "a failing scenario exits 1, and the network is still removed" {
+  scenario broken
+  FAKE_ACT_STATUS=1 run bash "$SCRIPT" broken
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "FAIL broken" || fail "no FAIL line: $output"
+  contains "$output" "act exited 1" || fail "the failure does not say act failed: $output"
+  docker_calls "network rm $(the_network)" | grep -q . || fail "network not removed: $(stub_calls docker)"
+  [ ! -e "$LOCK" ] || fail "the lock is still there"
+}
+
+@test "SIGINT stops the run, removes the network and the lock, and exits 130" {
+  require_cmd node
+  scenario slow
+  # bats runs a file's tests side by side with SIGINT ignored, and bash cannot
+  # trap a signal that was ignored when it started, so the script is started
+  # the way a terminal's shell starts it: node's spawn resets every signal to
+  # its default in the child. The launcher exits with the script's status.
+  export PID_FILE="$BATS_TEST_TMPDIR/run.pid"
+  # shellcheck disable=SC2016 # the single quotes hold JavaScript
+  FAKE_ACT_BLOCK=1 node -e '
+    const child = require("node:child_process").spawn(process.argv[1], process.argv.slice(2), { stdio: "inherit" });
+    require("node:fs").writeFileSync(process.env.PID_FILE, String(child.pid));
+    child.on("exit", (code) => process.exit(code ?? 1));' bash "$SCRIPT" slow > "$BATS_TEST_TMPDIR/out" 2>&1 &
+  local launcher=$! pid
+  wait_for 60 "the act container to start" test -f "$FAKE_STATE/act-started"
+  pid="$(cat "$PID_FILE")"
+  kill -INT "$pid"
+  touch "$FAKE_STATE/release"
+  local status=0
+  wait "$launcher" || status=$?
+  [ "$status" -eq 130 ] || fail "status $status: $(cat "$BATS_TEST_TMPDIR/out")"
+  docker_calls "network rm $(the_network)" | grep -q . || fail "network not removed: $(stub_calls docker)"
+  [ ! -e "$LOCK" ] || fail "the lock is still there"
+}
+
+@test "a fake that is not running fails the run with exit 2, naming it, and the network is removed" {
+  echo exited > "$FAKE_STATE/fake-state"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "sink" || fail "the fake is not named: $output"
+  contains "$output" "exited" || fail "its state is not given: $output"
+  docker_calls "network rm $(the_network)" | grep -q . || fail "network not removed: $(stub_calls docker)"
+  [ -z "$(docker_calls 'run --rm')" ] || fail "a scenario ran without its fakes"
+}
+
+@test "a second run from the same checkout is refused while the first is alive" {
+  mkdir -p "${LOCK%/*}"
+  printf '%s\n' "$$" > "$LOCK"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "already running (pid $$)" || fail "the holder is not named: $output"
+  [ -z "$(docker_calls 'network create')" ] || fail "a network was created"
+  [ "$(cat "$LOCK")" = "$$" ] || fail "the live run's lock was taken over"
+}
+
+@test "a stale lock is cleared, with the networks its run left, and another checkout's are left alone" {
+  mkdir -p "${LOCK%/*}"
+  sleep 0 &
+  local dead=$!
+  wait "$dead"
+  printf '%s\n' "$dead" > "$LOCK"
+  printf '%s\n' "integration-20260101T000000Z-$CHECKOUT_ID" "integration-20260101T000000Z-1$CHECKOUT_ID" > "$FAKE_STATE/networks"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  docker_calls "network rm integration-20260101T000000Z-$CHECKOUT_ID" | grep -q . || fail "the stale network was not removed: $(stub_calls docker)"
+  [ -z "$(docker_calls "network rm integration-20260101T000000Z-1$CHECKOUT_ID")" ] || fail "another checkout's network was removed"
+}
+
+@test "the containers left on a network are removed with their volumes before the network" {
+  printf '%s\n' "integration-20260101T000000Z-$CHECKOUT_ID" > "$FAKE_STATE/networks"
+  printf '%s\n' act-job-left > "$FAKE_STATE/containers"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  docker_calls "rm -f -v act-job-left" | grep -q . || fail "container not removed: $(stub_calls docker)"
+  docker_calls "volume rm -f act-job-left act-job-left-env" | grep -q . || fail "its volumes were not removed: $(stub_calls docker)"
+}
+
+@test "an unknown scenario exits 2, naming it, before anything starts" {
+  run bash "$SCRIPT" hello no-such-scenario
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "no-such-scenario" || fail "the scenario is not named: $output"
+  [ -z "$(docker_calls 'network')" ] || fail "docker was asked for a network"
+}
+
+@test "an unknown option exits 2" {
+  run bash "$SCRIPT" --fast hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "--fast" || fail "the option is not named: $output"
+  contains "$output" "usage:" || fail "no usage: $output"
+}
+
+@test "a caller with a top-level name is refused with exit 2, since act names its containers after it" {
+  scenario named $'name: Named\non: workflow_dispatch'
+  run bash "$SCRIPT" named
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "named/caller.yml" || fail "the caller is not named: $output"
+}
+
+@test "Docker not running exits 2" {
+  FAKE_DOCKER_DOWN=1 run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "Docker" || fail "Docker is not named: $output"
+}
+
+@test "with no scenario named, every scenario runs" {
+  scenario one
+  scenario two
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "PASS one" || fail "one did not run: $output"
+  contains "$output" "PASS two" || fail "two did not run: $output"
+}
+
+@test "--record is accepted and named in the run's opening line" {
+  run bash "$SCRIPT" --record hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "downloads: record" || fail "the mode is not named: $output"
+}
+
+@test "a sink entry fails the scenario, naming the host, and lands in its requests.jsonl" {
+  scenario leaky
+  FAKE_ACT_SINK_HOSTS="leak.example.org" run bash "$SCRIPT" leaky
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "FAIL leaky" || fail "no FAIL line: $output"
+  contains "$output" "leak.example.org" || fail "the host is not named: $output"
+  grep -qF '"host":"leak.example.org"' "$(the_run)/leaky/requests.jsonl" || fail "requests.jsonl: $(cat "$(the_run)/leaky/requests.jsonl")"
+}
+
+@test "a host in the scenario's sink-allowed passes, and any other host still fails it" {
+  scenario probe
+  printf '%s\n' example.com > "$WORKFLOWS_INTEGRATION_SCENARIOS/probe/sink-allowed"
+  FAKE_ACT_SINK_HOSTS="example.com" run bash "$SCRIPT" probe
+  [ "$status" -eq 0 ] || fail "an allowed host failed the scenario: $status $output"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  FAKE_ACT_SINK_HOSTS="example.com other.example.net" run bash "$SCRIPT" probe
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "other.example.net" || fail "the other host is not named: $output"
+  not_contains "$(grep FAIL <<< "$output")" "example.com," || fail "the allowed host is named: $output"
+}
+
+@test "each scenario's requests.jsonl holds only the lines its own run made" {
+  scenario first
+  scenario second
+  FAKE_ACT_SINK_HOSTS="a.example.org" run bash "$SCRIPT" first second
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  [ "$(grep -c . "$(the_run)/first/requests.jsonl")" -eq 1 ] || fail "first: $(cat "$(the_run)/first/requests.jsonl")"
+  [ "$(grep -c . "$(the_run)/second/requests.jsonl")" -eq 1 ] || fail "second: $(cat "$(the_run)/second/requests.jsonl")"
+}
+
+@test "the act container and its jobs resolve through the sink, on the network, without the Docker socket" {
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local network act
+  network="$(the_network)"
+  act="$(docker_calls 'run --rm')"
+  contains "$act" "--network $network --dns 10.0.0.2" || fail "the act container: $act"
+  contains "$act" "--container-options --dns 10.0.0.2" || fail "the jobs' resolver: $act"
+  contains "$act" "--container-daemon-socket -" || fail "the jobs get the Docker socket: $act"
+  contains "$act" "--network $network --container-daemon-socket" || fail "the jobs' network: $act"
+  contains "$act" "-W /integration/out/hello-" || fail "the caller is not run under a name of its own: $act"
+  contains "$act" "ACT_DISABLE_VERSION_CHECK=1" || fail "act still asks for its notices: $act"
+  local sink
+  sink="$(docker_calls 'run -d')"
+  contains "$sink" "--name $network-sink --network $network" || fail "the sink: $sink"
+  contains "$sink" "resolver-sink.mjs" || fail "the sink program: $sink"
+}
+
+@test "act-toolcache, which act names the same on every run, is removed before the run and after it" {
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ "$(docker_calls "volume rm act-toolcache" | wc -l | tr -d ' ')" -eq 2 ] || fail "not removed twice: $(stub_calls docker)"
+  stub_calls docker | head -n "$(stub_calls docker | grep -n 'network create' | cut -d: -f1)" | grep -qF "volume rm act-toolcache" ||
+    fail "not removed before the run: $(stub_calls docker)"
+}
+
+@test "the phases are traced" {
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local name
+  for name in "Make the test authority" "Start the fakes" "Run hello" "Remove the network"; do
+    traced "$output" "$name" || fail "not traced: $name in $output"
+  done
+}

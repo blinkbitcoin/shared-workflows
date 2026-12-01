@@ -1,0 +1,25 @@
+# The smallest scenario: one job that only runs commands (no `uses:`: nothing
+# serves git until the fake GitHub does) and proves the seal from inside its
+# container. A name nobody aliases resolves to the resolver sink, which closes
+# the connection unanswered; example.com is listed in sink-allowed as the one
+# host this scenario reaches on purpose. An address has no route at all.
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  hello:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Say ok
+        run: echo ok
+      - name: Prove the seal
+        run: |
+          if curl -sS --max-time 10 https://example.com > /dev/null; then
+            echo "::error::https://example.com answered: the network is not sealed"
+            exit 1
+          fi
+          if curl -sS --max-time 10 https://1.1.1.1 > /dev/null; then
+            echo "::error::https://1.1.1.1 answered: the network has a route out"
+            exit 1
+          fi

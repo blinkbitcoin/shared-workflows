@@ -309,6 +309,61 @@ job" log on GitHub before merging.
 
 [nektos/act]: https://github.com/nektos/act
 
+### Running the integration tests
+
+The integration scenarios run the reusable workflows from this working tree,
+in containers, on a Docker network with no route out
+([decision 0027](docs/decisions/0027-integration-tests-sealed-network.md)):
+
+```sh
+make test-integration                  # every scenario under test/integration/scenarios
+make test-integration SCENARIO=hello   # one
+```
+
+It needs Docker running and nothing else: no pushed branch, no secret, and no
+network once the images are built. `scripts/integration/run.sh` creates an
+`--internal` network for the run, makes the test authority (once per machine,
+under `~/.cache/shared-workflows-integration/ca`, valid 30 days), builds the
+runner and act images when their tags are missing (the first run takes a
+minute or two; a warm `hello` run takes about two seconds), starts the fakes,
+then runs each scenario's `caller.yml` under act, inside the act image, on the
+same network. Every job container gets that network, no Docker socket, and
+the resolver sink as its DNS server.
+
+A host no fake stands in for resolves to the **resolver sink**
+(`scripts/integration/resolver-sink.mjs`), which logs it and closes the
+connection at once, so a job reaching for it fails in milliseconds instead of
+hanging. Any sink line fails the scenario, naming the host:
+
+```text
+FAIL leak 1s: reached hosts nothing serves: registry.example.org (its requests: .integration/<run>/leak/requests.jsonl)
+```
+
+A scenario that reaches a host on purpose lists it in its `sink-allowed`, one
+per line: `hello` does, for the probe that proves the seal from inside its
+job. Until each scenario's `expect.json` is checked, a scenario passes when
+act exits 0 and the sink saw nothing else.
+
+Each run writes `.integration/<UTC run id>/` (gitignored): `fakes/<name>.jsonl`
+with every request each fake saw, and per scenario `act.jsonl` (act's `--json`
+log), `artifacts/` and `requests.jsonl`, the fakes' lines from that scenario
+alone. The script exits 0 when every scenario passed, 1 when one failed and 2
+on a usage or setup error (an unknown scenario, Docker not running, a fake
+that did not start).
+
+One run per checkout at a time: a second is refused while the first is alive,
+and a run killed outright leaves a lock the next run clears, removing the
+network and containers it left. Runs from different checkouts can overlap.
+The network ends in a number derived from the checkout's path, and each
+scenario's caller runs under a file name of its own, since act names its job
+containers after the workflow (so a caller has no top-level `name:`; the
+script refuses one). The one thing they share is the `act-toolcache` volume,
+whose name act 0.2.99 fixes: each run removes it before it starts and after
+it ends, and Docker refuses while another run's job is using it. A job
+therefore starts with that tool cache empty or holding what a job of a run
+still in flight put there, never anything older. `make test-smoke-local` uses
+the same volume, so its jobs find it empty after an integration run.
+
 ## What a change usually needs
 
 - **A script change** needs a case in the script's own test file

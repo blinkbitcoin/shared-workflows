@@ -11,3 +11,6 @@ lefthook-local.yml
 # Each make check or make test run's timings (scripts/self/time-step.mjs) and
 # their report; `make report-timing` reads the newest.
 .timing/
+
+# Each integration run's logs, requests and artifacts (make test-integration).
+.integration/

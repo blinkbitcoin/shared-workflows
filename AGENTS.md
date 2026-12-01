@@ -45,9 +45,12 @@ scripts/self/       this repo's own upkeep (check-version-pins, render-versions,
                     render-contract-table, check-store-notes-section, changed-gates, test-fastlane,
                     test-group, which splits the bats suite into CI's three groups, and
                     time-step and timing-report, which time make check)
-scripts/integration/ the isolated integration tests' own parts: test-ca (the authority and server
-                    certificate, kept per checkout) and build-images (the runner and act images,
-                    from test/integration/images)
+scripts/integration/ the isolated integration tests' own parts: run (the harness behind
+                    make test-integration: the sealed network, the fakes, act per scenario),
+                    resolver-sink (the answer to every host no fake serves), test-ca (the
+                    authority and server certificate, kept per checkout) and build-images (the
+                    runner and act images, from test/integration/images); the scenarios are
+                    test/integration/scenarios/<name>/
 scripts/lib/        sourced bash helpers (common, versions, *-env, expo-config, changed-files,
                     body-section, git-clean, verify-common) and native-stack, the dispatch
                     to scripts/native/<stack>/;
@@ -101,6 +104,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
 | `make check-secrets` | Scan the whole git history for committed secrets (gitleaks) |
 | `make test-smoke-local` | Prepare against the template with nektos/act — Docker and a pushed branch required; not part of `check` (CONTRIBUTING.md, "Running the release pipeline locally") |
 | `make test-smoke-local-android` | `test-smoke-local`, then the unsigned Android build, amd64 with a provisioned Android SDK |
+| `make test-integration` | Run the workflow scenarios under `test/integration/scenarios` with act, in containers on a Docker network with no route out, where every outside host is a local fake (`SCENARIO=<name>` for one, `ARGS=--record` to refresh the recorded downloads); each run's logs in `.integration/<run>/`; Docker required, not part of `check` (CONTRIBUTING.md, "Running the integration tests") |
 | `make report-timing` | Show where the last check or test run spent its time: each target, the 20 slowest tests and suites, from the newest run under `.timing/` |
 | `make report-run-timing` | Show where a GitHub Actions run spent its time - queues, slowest steps, critical path - with `trace-run` and your own `gh` login (`RUN=<run URL>`, `ARGS='--logs --compare <run>'`); not part of `check` |
 | `make check-dependency-age` | Fail when a pinned development dependency (`sync/dev-dependencies/package.json`, app-tooling's own `devDependencies`) or a tool `versions.json` pins is past its age limit, 90 days, while a newer release exists, read from the npm registry and GitHub releases with `check-dependency-age`; needs the network, so not part of `check` (`self-dependency-age.yml` runs it weekly) |
@@ -489,6 +493,8 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 | The store-release plugin: marketplace and manifest shape, the skills' paths through `${CLAUDE_PLUGIN_ROOT}`, and each skill's offline suite | `test/store-release-plugin.bats`, `plugins/store-release/skills/*/tests/run.sh` | `make test-unit` |
 | Workflow and action shape (inputs, permissions, step names) | `test/workflow-shape.bats`, `test/actions-shape.bats` | `make test-unit` |
 | The Linux release jobs, executed for real (Prepare, Android) | `.github/workflows/self-smoke-local.yml` via act | `make test-smoke-local` |
+| The integration harness: the sealed network, the run lock, the fakes' start and the sink check, against a fake Docker; and the resolver sink over real sockets | `test/integration-run.bats`, `test/integration-resolver-sink.test.mjs` | `make test-unit`, `make test-scripts` |
+| The workflow scenarios, executed for real under act on a sealed network | `test/integration/scenarios/<name>/` via `scripts/integration/run.sh` | `make test-integration` |
 | The consumer contract: guide ↔ fixtures ↔ `contract.json` ↔ the workflows | `test/consumer-contract.bats`, `test/contract-program.bats` | `make test-unit` |
 | The app-tooling programs and modules at 100% lines, branches and functions: the contract checker's rules (including a consumer's make-ci gate set against CI and the lane secret names), `contract.json` against `contract.schema.json` and its profiles against the workflow files, the tool-version check, the store notes generator and its LLM adapters, and each program's flags, messages and exit codes | `packages/app-tooling/*.test.mjs` | `make test-package` |
 | Each preset (`presets/`, `expo/`) against the template: the template's file as it is and the file it becomes, evaluated under the same stand-ins and compared (lefthook through the real `lefthook dump`); the guide's examples are those files | `packages/app-tooling/*.test.mjs` | `make test-package` |

@@ -1,0 +1,345 @@
+#!/usr/bin/env bash
+# Run the isolated integration scenarios: each scenario's caller workflow under
+# act, inside a Docker network with no route out, where every outside host is a
+# local fake or the resolver sink
+# (docs/decisions/0027-integration-tests-sealed-network.md).
+#
+# Usage: run.sh [--record] [SCENARIO...]
+#
+# A SCENARIO is a directory under test/integration/scenarios holding caller.yml
+# (the workflow act runs; no top-level `name:`, see below), event.json and
+# expect.json, and optionally sink-allowed: hosts, one per line, the scenario
+# reaches on purpose (hello's seal probe). No SCENARIO runs every one.
+# --record refreshes the recorded downloads instead of replaying them.
+#
+# Exit: 0 every scenario passed; 1 one failed; 2 a usage or setup error.
+#
+# Each run writes .integration/<UTC run id>/ (gitignored): fakes/<name>.jsonl,
+# one JSON line per request each fake saw, and per scenario <scenario>/ with
+# act.jsonl (act --json), artifacts/ (act's artifact server) and
+# requests.jsonl (the fakes' lines from that scenario's run). Until the
+# expectations are checked (assert-run), a scenario passes when act exits 0
+# and no line in its requests.jsonl is the resolver sink's for a host its
+# sink-allowed does not list.
+#
+# Env (for the tests): WORKFLOWS_INTEGRATION_SCENARIOS - the scenarios
+# directory; WORKFLOWS_INTEGRATION_RUNS - where runs are written.
+set -euo pipefail
+source "$(dirname "$0")/../lib/common.sh"
+
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+usage="usage: run.sh [--record] [SCENARIO...]"
+
+# setup_error MESSAGE - a usage or setup error: exit 2, which a failed
+# scenario's 1 never is.
+setup_error() {
+  printf '::error::%s\n' "$*" >&2
+  exit 2
+}
+
+downloads=replay
+scenarios_wanted=()
+for arg in "$@"; do
+  case "$arg" in
+    --record) downloads=record ;;
+    -*) setup_error "unknown option: $arg ($usage)" ;;
+    *) scenarios_wanted+=("$arg") ;;
+  esac
+done
+
+scenarios_dir="${WORKFLOWS_INTEGRATION_SCENARIOS:-$root/test/integration/scenarios}"
+if [ "${#scenarios_wanted[@]}" -eq 0 ]; then
+  for dir in "$scenarios_dir"/*/; do
+    [ -f "$dir/caller.yml" ] && scenarios_wanted+=("$(basename "$dir")")
+  done
+  [ "${#scenarios_wanted[@]}" -gt 0 ] || setup_error "no scenario under $scenarios_dir"
+fi
+for scenario in "${scenarios_wanted[@]}"; do
+  [ -f "$scenarios_dir/$scenario/caller.yml" ] ||
+    setup_error "no scenario $scenario: $scenarios_dir/$scenario/caller.yml does not exist ($usage)"
+  # act names every container after the workflow, and the workflow after its
+  # file when it has no name of its own. The run gives the caller a file name
+  # of its own, so two checkouts running one scenario never share a container;
+  # a top-level name would undo that.
+  if grep -q '^name:' "$scenarios_dir/$scenario/caller.yml"; then
+    setup_error "$scenarios_dir/$scenario/caller.yml has a top-level name: act names its job containers after it, so two runs of the scenario at once would share them - remove it"
+  fi
+done
+
+require_cmd docker cksum
+docker info > /dev/null 2>&1 || setup_error "Docker is not running - the integration run needs a Docker daemon"
+
+# The hosts the run's TLS fakes answer for, all on one server certificate.
+# Each fake joins the network under its own names as it starts.
+github_hosts=(github.com api.github.com codeload.github.com uploads.github.com)
+package_hosts=(
+  registry.npmjs.org rubygems.org index.rubygems.org repo.maven.apache.org repo1.maven.org
+  dl.google.com maven.google.com plugins.gradle.org services.gradle.org downloads.gradle.org
+  objects.githubusercontent.com release-assets.githubusercontent.com nodejs.org mise.jdx.dev
+  semgrep.dev pypi.org files.pythonhosted.org
+)
+llm_hosts=(api.openai.com api.anthropic.com)
+store_hosts=(
+  api.appstoreconnect.apple.com androidpublisher.googleapis.com oauth2.googleapis.com
+  connect-api.cloud.huawei.com connect-drcn.dbankcloud.cn
+)
+
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/shared-workflows-integration"
+# One number per checkout: it names the run lock and ends every network name.
+checkout_id="$(printf '%s' "$root" | cksum | cut -d' ' -f1)"
+lock="$cache/$checkout_id.lock"
+mkdir -p "$cache"
+
+# remove_network NAME - every container on NAME, with the volumes act names
+# after its job containers, then NAME itself.
+remove_network() {
+  local network="$1" ids id name
+  ids="$(docker ps -aq --filter "network=$network")" || ids=""
+  for id in $ids; do
+    name="$(docker inspect --format '{{.Name}}' "$id" 2> /dev/null)" || name=""
+    name="${name#/}"
+    docker rm -f -v "$id" > /dev/null 2>&1 || true
+    [ -z "$name" ] || docker volume rm -f "$name" "$name-env" > /dev/null 2>&1 || true
+  done
+  docker network rm "$network" > /dev/null 2>&1 || warn "could not remove the network $network - docker network rm $network"
+}
+
+# One run per checkout at a time: the network, the run directory and the
+# caller's file name all carry the checkout's number. A lock whose process is
+# gone is stale: its networks are leftovers, removed before this run starts.
+# Another checkout's networks end in another number and are left alone.
+take_lock() { (set -C && printf '%s\n' "$$" > "$lock") 2> /dev/null; }
+if ! take_lock; then
+  holder="$(cat "$lock" 2> /dev/null)" || holder=""
+  if [ -n "$holder" ] && kill -0 "$holder" 2> /dev/null; then
+    setup_error "an integration run from this checkout is already running (pid $holder) - wait for it, or run from another worktree"
+  fi
+  log "integration: clearing the stale lock of pid ${holder:-unknown}"
+  rm -f "$lock"
+  take_lock || setup_error "could not take the run lock $lock"
+fi
+
+# remove_toolcache - act mounts a volume of one fixed name, act-toolcache, into
+# every job of every run (nektos/act 0.2.99 has no option to name it), so each
+# run removes it before it starts and after it ends: what a job finds there was
+# put by a job of a run still in flight, never by one long gone (a run killed
+# outright, make test-smoke-local). Docker refuses while another checkout's job
+# is using it, and that run removes it when it ends.
+remove_toolcache() { docker volume rm act-toolcache > /dev/null 2>&1 || true; }
+
+network=""
+# shellcheck disable=SC2329  # invoked by the EXIT trap below
+cleanup() {
+  if [ -n "$network" ]; then
+    group "Remove the network"
+    remove_network "$network"
+    remove_toolcache
+    endgroup
+  fi
+  rm -f "$lock"
+}
+trap cleanup EXIT
+# Ctrl-C reaches the act container too (docker run passes signals on); it
+# stops its jobs and returns, and only then does this exit, through the trap.
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+stale="$(docker network ls --filter name=integration- --format '{{.Name}}')" || stale=""
+for name in $stale; do
+  case "$name" in
+    integration-*-"$checkout_id")
+      log "integration: removing $name, left by an earlier run"
+      remove_network "$name"
+      ;;
+  esac
+done
+
+remove_toolcache
+
+run_id="$(date -u +%Y%m%dT%H%M%SZ)"
+runs="${WORKFLOWS_INTEGRATION_RUNS:-$root/.integration}"
+run_dir="$runs/$run_id"
+fakes_dir="$run_dir/fakes"
+mkdir -p "$fakes_dir"
+
+case "$(uname -m)" in
+  arm64 | aarch64) platform=linux/arm64 ;;
+  *) platform=linux/amd64 ;;
+esac
+
+log "integration run $run_id: ${scenarios_wanted[*]} on $platform, downloads: $downloads, written to $run_dir"
+
+group "Create the network"
+docker network create --internal "integration-$run_id-$checkout_id" > /dev/null ||
+  setup_error "could not create the network integration-$run_id-$checkout_id"
+network="integration-$run_id-$checkout_id"
+endgroup
+
+# The authority lives for the checkout's cache, not the run, so the images that
+# carry it are built once (test-ca.sh). Its own groups are kept in its log.
+ca_dir="$cache/ca"
+group "Make the test authority"
+bash "$root/scripts/integration/test-ca.sh" "$ca_dir" \
+  "${github_hosts[@]}" "${package_hosts[@]}" "${llm_hosts[@]}" "${store_hosts[@]}" > "$run_dir/test-ca.log" ||
+  setup_error "could not make the test authority in $ca_dir (its log: $run_dir/test-ca.log)"
+endgroup
+
+images="$(bash "$root/scripts/integration/build-images.sh" "$ca_dir/ca.pem")" ||
+  setup_error "could not build the integration images"
+runner_image="$(sed -n 1p <<< "$images")"
+act_image="$(sed -n 2p <<< "$images")"
+[ -n "$runner_image" ] && [ -n "$act_image" ] || setup_error "build-images.sh did not print the two image tags: $images"
+
+user="$(id -u):$(id -g)"
+sink_address=""
+
+# fake_ready CONTAINER - the fake said `ready`; a fake that stopped is a setup
+# error, naming it, with the end of its log.
+# shellcheck disable=SC2329  # invoked through wait_until in start_fake
+fake_ready() {
+  local state
+  state="$(docker inspect --format '{{.State.Status}}' "$1" 2> /dev/null)" || return 1
+  if [ "$state" != running ]; then
+    setup_error "the fake $1 is $state: $(docker logs --tail 20 "$1" 2>&1 | tr '\n' ' ')"
+  fi
+  docker logs "$1" 2> /dev/null | grep -q '^ready'
+}
+
+# start_fake NAME IMAGE [ALIAS...] -- COMMAND [ARGUMENT...] - start the fake
+# NAME on the network under the host names ALIAS, running COMMAND as the host
+# user (git refuses bind-mounted repositories owned by someone else), and wait
+# until it prints `ready`. It sees this repository's scripts/integration at
+# /integration/scripts and logs its requests to /integration/log/NAME.jsonl.
+# Once the sink runs, every fake resolves through it.
+start_fake() {
+  local name="$1" image="$2" container="$network-$1" options=()
+  shift 2
+  while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+    options+=(--network-alias "$1")
+    shift
+  done
+  [ "$#" -ge 2 ] || setup_error "start_fake $name: no command (start_fake NAME IMAGE [ALIAS...] -- COMMAND...)"
+  shift
+  [ -z "$sink_address" ] || options+=(--dns "$sink_address")
+  docker run -d --name "$container" --network "$network" ${options[@]+"${options[@]}"} \
+    --user "$user" \
+    -v "$root/scripts/integration:/integration/scripts:ro" \
+    -v "$fakes_dir:/integration/log" \
+    "$image" "$@" > /dev/null || setup_error "could not start the fake $name from $image"
+  wait_until 60 1 fake_ready "$container" ||
+    setup_error "the fake $name did not say ready within 60s: $(docker logs --tail 20 "$container" 2>&1 | tr '\n' ' ')"
+}
+
+group "Start the fakes"
+start_fake sink "$runner_image" -- node /integration/scripts/resolver-sink.mjs --log /integration/log/sink.jsonl
+sink_address="$(docker inspect --format "{{(index .NetworkSettings.Networks \"$network\").IPAddress}}" "$network-sink")" ||
+  setup_error "could not read the address of the sink"
+[ -n "$sink_address" ] || setup_error "the sink has no address on $network"
+endgroup
+
+# act_workdir SCENARIO OUT - set workdir to the directory act runs in, the
+# repository a job's checkout of `github.repository` stands for. For now an
+# empty directory: act warns that it is not a git repository and runs anyway.
+act_workdir() {
+  workdir="$2/work"
+  mkdir -p "$workdir"
+}
+
+# mark_requests - one `file count` line per fake's log: how far each has got.
+# requests_since MARKS OUT - write to OUT every line each fake logged after
+# MARKS was taken. The scenarios run one at a time, so those are its own.
+mark_requests() {
+  local file count
+  for file in "$fakes_dir"/*.jsonl; do
+    [ -f "$file" ] || continue
+    count="$(wc -l < "$file")"
+    printf '%s %s\n' "${file##*/}" "${count// /}"
+  done
+}
+requests_since() {
+  local marks="$1" out="$2" file before
+  : > "$out"
+  for file in "$fakes_dir"/*.jsonl; do
+    [ -f "$file" ] || continue
+    before="$(awk -v name="${file##*/}" '$1 == name { print $2 }' "$marks")"
+    tail -n "+$((${before:-0} + 1))" "$file" >> "$out"
+  done
+}
+
+# sink_hosts REQUESTS ALLOWED - the hosts in REQUESTS the resolver sink saw,
+# one per line, without those the file ALLOWED lists. assert-run replaces it.
+sink_hosts() {
+  local hosts
+  hosts="$(sed -n 's/.*"service":"sink","host":"\([^"]*\)".*/\1/p' "$1" | env LC_ALL=C sort -u)"
+  [ -n "$hosts" ] || return 0
+  if [ -s "$2" ]; then
+    grep -vxF -f "$2" <<< "$hosts" || true
+  else
+    printf '%s\n' "$hosts"
+  fi
+}
+
+failed=0
+results=()
+for scenario in "${scenarios_wanted[@]}"; do
+  dir="$scenarios_dir/$scenario"
+  out="$run_dir/$scenario"
+  mkdir -p "$out/artifacts"
+  act_workdir "$scenario" "$out"
+  workflow="$scenario-$run_id-$checkout_id.yml"
+  cp "$dir/caller.yml" "$out/$workflow"
+  mark_requests > "$out/.marks"
+  started=$SECONDS
+
+  group "Run $scenario"
+  act_status=0
+  # act's artifact and cache servers listen on, and hand the jobs, the act
+  # container's own address on the network (the first, should it have several).
+  # shellcheck disable=SC2016 # the single quotes hold the act container's script
+  docker run --rm --name "$network-act-$scenario" --network "$network" --dns "$sink_address" \
+    -e ACT_DISABLE_VERSION_CHECK=1 \
+    -v /var/run/docker.sock:/var/run/docker.sock \
+    -v "$workdir:/integration/work" -w /integration/work \
+    -v "$out:/integration/out" \
+    -v "$dir:/integration/scenario:ro" \
+    "$act_image" bash -c 'address="$(hostname -i)" && exec act "$@" --artifact-server-addr "${address%% *}" --cache-server-addr "${address%% *}"' act \
+    workflow_dispatch \
+    -W "/integration/out/$workflow" \
+    -e /integration/scenario/event.json \
+    -P "ubuntu-latest=$runner_image" \
+    --container-architecture "$platform" \
+    --pull=false \
+    --rm \
+    --network "$network" \
+    --container-daemon-socket - \
+    --container-options "--dns $sink_address" \
+    --artifact-server-path /integration/out/artifacts \
+    --artifact-server-port 34567 \
+    --cache-server-port 34568 \
+    -s GITHUB_TOKEN=integration-fake-token \
+    --json > "$out/act.jsonl" 2>&1 || act_status=$?
+  endgroup
+
+  requests_since "$out/.marks" "$out/requests.jsonl"
+  rm -f "$out/.marks"
+  leaked="$(sink_hosts "$out/requests.jsonl" "$dir/sink-allowed")"
+  leaked="$(printf '%s' "$leaked" | paste -sd, - | sed 's/,/, /g')"
+  seconds=$((SECONDS - started))
+  if [ "$act_status" -ne 0 ]; then
+    results+=("FAIL $scenario ${seconds}s: act exited $act_status (its log: $out/act.jsonl)")
+    failed=1
+  elif [ -n "$leaked" ]; then
+    results+=("FAIL $scenario ${seconds}s: reached hosts nothing serves: $leaked (its requests: $out/requests.jsonl)")
+    failed=1
+  else
+    results+=("PASS $scenario ${seconds}s")
+  fi
+  if [ "$act_status" -ne 0 ]; then
+    log "the end of $out/act.jsonl:"
+    tail -n 30 "$out/act.jsonl" >&2
+  fi
+done
+
+printf '%s\n' "${results[@]}"
+exit "$failed"
