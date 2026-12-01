@@ -4085,6 +4085,15 @@ How Biome 2 applies an `extends` from a package, measured with Biome 2.5.11:
   `linter.rules.style.noRestrictedImports` sits beside the base's
   `useImportType` rather than replacing the `style` group.
 
+The base formats Markdown and YAML as well as code. Biome does so by default
+from 2.6.2, and the base turns both on itself so a later default cannot switch
+them off unnoticed: `markdown.formatter` keeps a paragraph's line breaks as
+written (`proseWrap: "preserve"`), and `yaml.formatter` uses single quotes, as
+the JavaScript formatter does. Biome pads every Markdown table column to its
+widest cell and has no option against it, so `biome format --write .` rewrites
+an app's hand-written tables once, and `biome check` fails on a table or YAML
+file that is not in that shape.
+
 The base's tooling override (`noConsole` off for `scripts/**`, `plugins/**`,
 `mocks/**`, `*.config.*`, `codegen.ts`) therefore comes before the app's
 overrides instead of after them, which changes nothing while no app override

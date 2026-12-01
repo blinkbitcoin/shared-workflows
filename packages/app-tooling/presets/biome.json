@@ -23,6 +23,12 @@
   "javascript": {
     "formatter": { "quoteStyle": "single", "semicolons": "always", "trailingCommas": "all" }
   },
+  "markdown": {
+    "formatter": { "enabled": true, "proseWrap": "preserve" }
+  },
+  "yaml": {
+    "formatter": { "enabled": true, "quoteStyle": "single" }
+  },
   "assist": {
     "enabled": true,
     "actions": { "source": { "organizeImports": "on" } }

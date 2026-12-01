@@ -37,6 +37,14 @@ const TOOLING = ['scripts/**', 'plugins/**', 'mocks/**', '*.config.*', 'codegen.
 // template's file, so the comparison expects it after the tooling override.
 const SVG = { includes: ['**/*.svg'], linter: { rules: { a11y: { noSvgWithoutTitle: 'off' } } } };
 
+// Biome 2.6 formats Markdown and YAML, on by default (2.6.2, biomejs/biome#11394
+// and #11451). The base says so itself, so a later default cannot switch it off
+// unnoticed: Markdown keeps the line breaks it is written with, and YAML takes
+// single quotes, the style the template's YAML and every app's JavaScript use.
+// There is no option for table alignment: Biome pads every column to its widest cell.
+const MARKDOWN = { formatter: { enabled: true, proseWrap: 'preserve' } };
+const YAML = { formatter: { enabled: true, quoteStyle: 'single' } };
+
 // The template's switch deletes three files an override named (the console
 // guard, its test, and the Expo stand-ins, all now in this package), and the
 // base's tooling override now comes first rather than last.
@@ -51,6 +59,8 @@ function expectedFromToday() {
   assert.notEqual(tooling, -1, "today's file has the tooling override");
   expected.overrides.unshift(...expected.overrides.splice(tooling, 1));
   expected.overrides.splice(1, 0, SVG);
+  expected.markdown = MARKDOWN;
+  expected.yaml = YAML;
   return expected;
 }
 
@@ -69,6 +79,15 @@ test('the base switches noSvgWithoutTitle off for SVG files and nothing else', (
   const svg = base.overrides.filter((override) => override.includes.some((glob) => glob.endsWith('.svg')));
   assert.deepStrictEqual(svg, [SVG]);
   assert.equal(base.linter.rules.a11y, undefined, 'the rule stays on for an <svg> in a component');
+});
+
+test('the base formats Markdown and YAML, saying so rather than leaning on the default', () => {
+  assert.deepStrictEqual(base.markdown, MARKDOWN);
+  assert.deepStrictEqual(base.yaml, YAML);
+  assert.equal(base.formatter.enabled, true, 'the formatter the languages inherit is on');
+  for (const glob of base.files.includes.slice(1)) {
+    assert.doesNotMatch(glob, /\.(md|ya?ml)\b/, `${glob} would take a Markdown or YAML file out of Biome`);
+  }
 });
 
 test('files.includes: the base starts with the catch-all, the app only adds exclusions', () => {

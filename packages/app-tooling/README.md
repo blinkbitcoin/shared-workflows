@@ -603,7 +603,7 @@ scope list.
 | `@blinkbitcoin/app-tooling/expo/jest/setup-console` | the silent-tests guard as a Jest setup file; the Jest preset already lists it<br>(`consoleGuard: false` leaves it out), so an app names it only in a configuration of its own | nothing |
 | `@blinkbitcoin/app-tooling/expo/jest/mocks/*` | stand-ins for `expo-secure-store`, `expo-sqlite/kv-store`, `expo-updates`,<br>mapped by the Jest preset | nothing |
 | `@blinkbitcoin/app-tooling/presets/oxlint` | `createOxlintConfig(options)`: generic ignores, the React, React Compiler and Expo rules<br>Expo's ESLint preset enabled that Biome has no rule for, oxlint's default category off | generated paths, its own `rules` and `overrides`, the `defineConfig` call |
-| `@blinkbitcoin/app-tooling/presets/biome` | a Biome base to `extends`: formatter, recommended rules, generic excludes,<br>`noConsole` off for tooling paths | restricted imports, overrides for its own files, generated excludes |
+| `@blinkbitcoin/app-tooling/presets/biome` | a Biome base to `extends`: the formatter, for Markdown and YAML as well as code, recommended rules, generic excludes,<br>`noConsole` off for tooling paths | restricted imports, overrides for its own files, generated excludes |
 | `@blinkbitcoin/app-tooling/expo/metro` | `withSharedMetroConfig(config, { web })`: the worktree and `.workflows` blocks, and the<br>web `tslib` and `wasm` fixes | the `getDefaultConfig(__dirname)` call |
 | `@blinkbitcoin/app-tooling/expo/playwright` | `createPlaywrightConfig(options)`: ports and base path from the environment,<br>the mock API and preview servers | the `defineConfig` call |
 | `@blinkbitcoin/app-tooling/presets/lefthook.yml` | the pre-commit, commit-msg and pre-push hooks, for lefthook's `extends:` | hooks of its own |
