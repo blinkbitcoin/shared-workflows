@@ -1,0 +1,238 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { after, describe, test } from 'node:test';
+import { USAGE, assertRun, main } from '../scripts/integration/assert-run.mjs';
+
+const roots = [];
+after(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
+
+const lines = (entries) => entries.map((entry) => JSON.stringify(entry)).join('\n') + '\n';
+const job = (name, jobID, jobResult) => ({ job: `${name}.yml/${jobID}`, jobID, jobResult, level: 'info', msg: 'x' });
+
+/** A run directory and scenario directory; `files` maps a relative path to its text. */
+function fixture({ run = {}, scenario = {} } = {}) {
+  const root = mkdtempSync(path.join(tmpdir(), 'assert-run-'));
+  roots.push(root);
+  const write = (base, files) => {
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(base, name)), { recursive: true });
+      writeFileSync(path.join(base, name), text);
+    }
+  };
+  mkdirSync(path.join(root, 'run'));
+  mkdirSync(path.join(root, 'scenario'));
+  write(path.join(root, 'run'), run);
+  write(path.join(root, 'scenario'), scenario);
+  return { runDir: path.join(root, 'run'), scenarioDir: path.join(root, 'scenario') };
+}
+
+const sink = (host) => ({ service: 'sink', host, method: 'GET', path: '/', status: 200, outcome: 'sunk' });
+const proxy = (outcome) => ({ service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/x', status: 200, outcome });
+const run = (extra = {}) => ({ 'act.jsonl': lines([job('c', 'prepare', 'success')]), ...extra });
+
+describe('assertRun', () => {
+  test('a run that meets every expectation passes', () => {
+    const { runDir } = fixture({
+      run: run({
+        'github-state.json': JSON.stringify({
+          refs: { 'tags/v1.2.3': 'abc' },
+          releases: [{ tag: 'v1.2.3', draft: false, assets: [{ name: 'app.aab' }, 'other'] }],
+          pushes: [{ ref: 'refs/heads/gh-pages', sha: 'x' }],
+        }),
+        'artifacts/build-info/file.txt': 'x',
+        'requests.jsonl': lines([sink('example.com'), proxy('replayed'), { service: 'ota', outcome: 'served' }]),
+      }),
+    });
+    const result = assertRun(runDir, {
+      jobs: { prepare: 'success' },
+      artifacts: ['build-info'],
+      github: {
+        refs: { 'tags/v1.2.3': '<any>' },
+        releases: [{ tag: 'v1.2.3', assets: ['app.aab'] }],
+        pushes: [{ ref: 'refs/heads/gh-pages' }],
+      },
+      requests: { ota: '>=1', proxy: 1, sink: 0 },
+    }, ['example.com']);
+    assert.deepEqual(result.failures, []);
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.jobs, { prepare: 'success' });
+    assert.equal(result.requests.ota, 1);
+  });
+
+  test('a job with the wrong result, and a job that never ran, fail naming both values', () => {
+    const { runDir } = fixture({ run: run() });
+    const result = assertRun(runDir, { jobs: { prepare: 'failure', build: 'success' } }, []);
+    assert.deepEqual(result.failures, [
+      'jobs.prepare: expected failure, got success',
+      'jobs.build: expected success, got none',
+    ]);
+  });
+
+  test('a job of a called workflow is named caller/called, by what act reports', () => {
+    const { runDir } = fixture({
+      run: { 'act.jsonl': lines([{ job: 'caller-1.yml/build/compile', jobID: 'compile', jobResult: 'success' }, { msg: 'no result' }]) },
+    });
+    assert.equal(assertRun(runDir, { jobs: { 'build/compile': 'success', compile: 'success' } }, []).ok, true);
+  });
+
+  test('act.jsonl lines that are blank or not JSON are skipped, and a missing file means no jobs', () => {
+    const text = `\nnot json\n${JSON.stringify(job('c', 'a', 'success'))}\n`;
+    assert.equal(assertRun(fixture({ run: { 'act.jsonl': text } }).runDir, { jobs: { a: 'success' } }, []).ok, true);
+    assert.deepEqual(assertRun(fixture().runDir, { jobs: { a: 'success' } }, []).failures, ['jobs.a: expected success, got none']);
+  });
+
+  test('a missing artifact fails; a missing artifacts directory is empty', () => {
+    const present = fixture({ run: run({ 'artifacts/other/f': 'x' }) });
+    assert.deepEqual(assertRun(present.runDir, { jobs: {}, artifacts: ['build-info'] }, []).failures, [
+      'artifacts.build-info: expected present, got missing',
+    ]);
+    assert.equal(assertRun(fixture().runDir, { jobs: {}, artifacts: [] }, []).ok, true);
+  });
+
+  test('github expectations: a missing ref, release, push and asset fail', () => {
+    const { runDir } = fixture({
+      run: run({ 'github-state.json': JSON.stringify({ refs: { 'tags/v1': 'a' }, releases: [{ tag: 'v1', assets: [{ name: 'x' }] }], pushes: [] }) }),
+    });
+    const result = assertRun(runDir, {
+      jobs: {},
+      github: {
+        refs: { 'tags/v1': 'b', 'tags/v2': '<any>' },
+        releases: [{ tag: 'v1', assets: ['app.aab'] }],
+        pushes: [{ ref: 'refs/heads/gh-pages' }],
+      },
+    }, []);
+    assert.deepEqual(result.failures, [
+      'github.refs.tags/v1: expected "b", got "a"',
+      'github.refs.tags/v2: expected "<any>", got none',
+      'github.releases[0]: expected {"tag":"v1","assets":["app.aab"]}, got none',
+      'github.pushes[0]: expected {"ref":"refs/heads/gh-pages"}, got none',
+    ]);
+  });
+
+  test('a missing github-state.json is empty, not an error', () => {
+    const result = assertRun(fixture({ run: run() }).runDir, { jobs: {}, github: { pushes: [{ ref: 'r' }], refs: { a: '<any>' } } }, []);
+    assert.deepEqual(result.failures, [
+      'github.pushes[0]: expected {"ref":"r"}, got none',
+      'github.refs.a: expected "<any>", got none',
+    ]);
+  });
+
+  test('a number in a github expectation is compared as it is', () => {
+    const { runDir } = fixture({ run: run({ 'github-state.json': JSON.stringify({ refs: { a: { n: 1 }, b: 2 } }) }) });
+    const result = assertRun(runDir, { jobs: {}, github: { refs: { a: 1, b: 2 } } }, []);
+    assert.deepEqual(result.failures, ['github.refs.a: expected 1, got {"n":1}']);
+  });
+
+  test('a github expectation of the wrong kind of value fails', () => {
+    const { runDir } = fixture({ run: run({ 'github-state.json': JSON.stringify({ refs: 'oops', pushes: { a: 1 } }) }) });
+    const result = assertRun(runDir, { jobs: {}, github: { refs: { a: 'x' }, pushes: [{ a: 1 }] } }, []);
+    assert.equal(result.failures.length, 2);
+  });
+
+  test('requests default to zero for stores, undeclared, denied, missed and sink, and name the count', () => {
+    const { runDir } = fixture({
+      run: run({
+        'requests.jsonl': lines([
+          sink('example.com'), sink('evil.test'), { service: 'sink' },
+          proxy('denied'), proxy('missed'), proxy('replayed'),
+          { service: 'github', outcome: 'undeclared' },
+          { service: 'stores', outcome: 'served' },
+        ]) + '\n\nnot json\n',
+      }),
+    });
+    const result = assertRun(runDir, { jobs: {} }, ['example.com']);
+    assert.deepEqual(result.failures, [
+      'requests.stores: expected 0, got 1',
+      'requests.undeclared: expected 0, got 1',
+      'requests.denied: expected 0, got 1',
+      'requests.missed: expected 0, got 1',
+      'requests.sink: expected 0, got 2',
+    ]);
+  });
+
+  test('a requests count compares with a number or >=N, and a missing file counts zero', () => {
+    const { runDir } = fixture({ run: run({ 'requests.jsonl': lines([proxy('replayed'), proxy('replayed')]) }) });
+    assert.deepEqual(assertRun(runDir, { jobs: {}, requests: { proxy: 3, llm: '>=1' } }, []).failures, [
+      'requests.proxy: expected 3, got 2',
+      'requests.llm: expected >=1, got 0',
+    ]);
+    assert.equal(assertRun(runDir, { jobs: {}, requests: { proxy: '>=2' } }, []).ok, true);
+    assert.equal(assertRun(fixture().runDir, { jobs: {} }, []).ok, true);
+  });
+});
+
+describe('main', () => {
+  const io = () => {
+    const out = { stdout: '', stderr: '' };
+    return { out, io: { stdout: { write: (text) => (out.stdout += text) }, stderr: { write: (text) => (out.stderr += text) } } };
+  };
+  const scenarioFiles = (expect, extra = {}) => ({ 'expect.json': JSON.stringify(expect), ...extra });
+
+  test('a passing scenario exits 0 and writes verdict.json', () => {
+    const { runDir, scenarioDir } = fixture({
+      run: run({ 'requests.jsonl': lines([sink('example.com')]) }),
+      scenario: scenarioFiles({ jobs: { prepare: 'success' } }, { 'sink-allowed': 'example.com\n\n' }),
+    });
+    const { out, io: fakes } = io();
+    assert.equal(main([runDir, scenarioDir], fakes), 0);
+    assert.equal(JSON.parse(readFileSync(path.join(runDir, 'verdict.json'), 'utf8')).ok, true);
+    assert.match(out.stdout, /passed/);
+  });
+
+  test('a failed expectation exits 1, prints each failure and writes verdict.json', () => {
+    const { runDir, scenarioDir } = fixture({
+      run: run({ 'requests.jsonl': lines([sink('example.com')]) }),
+      scenario: scenarioFiles({ jobs: { prepare: 'failure' } }),
+    });
+    const { out, io: fakes } = io();
+    assert.equal(main([runDir, scenarioDir], fakes), 1);
+    assert.match(out.stderr, /jobs\.prepare: expected failure, got success/);
+    assert.match(out.stderr, /requests\.sink: expected 0, got 1/);
+    const verdict = JSON.parse(readFileSync(path.join(runDir, 'verdict.json'), 'utf8'));
+    assert.equal(verdict.ok, false);
+    assert.equal(verdict.failures.length, 2);
+  });
+
+  test('usage errors exit 2', () => {
+    const { out, io: fakes } = io();
+    assert.equal(main([], fakes), 2);
+    assert.equal(main(['a', 'b', 'c'], fakes), 2);
+    assert.equal(main(['--nope'], fakes), 2);
+    assert.match(out.stderr, new RegExp(USAGE.slice(0, 20)));
+  });
+
+  test('an unreadable or invalid expect.json exits 2 and writes no verdict', () => {
+    const cases = [
+      undefined,
+      'not json',
+      '[]',
+      '{}',
+      '{"jobs":[]}',
+      '{"jobs":{"a":"flaky"}}',
+      '{"jobs":{},"extra":1}',
+      '{"jobs":{},"artifacts":"x"}',
+      '{"jobs":{},"github":[]}',
+      '{"jobs":{},"requests":{"a":"lots"}}',
+      '{"jobs":{},"requests":{"a":-1}}',
+      '{"jobs":{},"requests":[]}',
+    ];
+    for (const text of cases) {
+      const { runDir, scenarioDir } = fixture({ run: run(), scenario: text === undefined ? {} : { 'expect.json': text } });
+      const { out, io: fakes } = io();
+      assert.equal(main([runDir, scenarioDir], fakes), 2, String(text));
+      assert.match(out.stderr, /assert-run: /);
+      assert.throws(() => readFileSync(path.join(runDir, 'verdict.json')));
+    }
+  });
+
+  test('run as a program, the exit status is the verdict', () => {
+    const { runDir, scenarioDir } = fixture({ run: run(), scenario: scenarioFiles({ jobs: { prepare: 'failure' } }) });
+    const program = path.join(import.meta.dirname, '..', 'scripts', 'integration', 'assert-run.mjs');
+    const result = spawnSync(process.execPath, [program, runDir, scenarioDir], { encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /jobs\.prepare: expected failure, got success/);
+  });
+});
