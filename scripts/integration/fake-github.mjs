@@ -3,7 +3,7 @@
 // answer to github.com, codeload.github.com, api.github.com and
 // uploads.github.com inside the sealed network (docs/decisions/0027).
 //
-//   fake-github.mjs --repos DIR --proxy URL --log FILE --cert FILE --key FILE [--port N]
+//   fake-github.mjs --repos DIR --proxy URL --log FILE --cert FILE --key FILE [--seed FILE] [--port N]
 //
 // It serves the bare repositories under DIR, DIR/<owner>/<repository>.git: the
 // snapshot of this working tree (snapshot.sh), the fixture consumer
@@ -23,9 +23,11 @@
 // - codeload.github.com/<owner>/<repository>/tar.gz/<ref>: `git archive` of the
 //   ref's commit, under `<repository>-<sha>/`, as codeload serves it (a HEAD
 //   gets its headers).
-// - api.github.com/repos/<owner>/<repository> and .../hash-algorithm: the two
-//   REST routes actions/checkout asks before it clones (see the API section
-//   below).
+// - api.github.com and uploads.github.com: the REST and GraphQL calls the
+//   workflows make, answered from the state (fake-github-api.mjs), among them
+//   the two actions/checkout asks before it clones, answered from the bare
+//   repositories. --seed FILE, a scenario's github.json, is the state a run
+//   starts from (initialState in fake-github-api.mjs).
 // - GET /__state, on any host: the state, as JSON.
 //
 // A repository that is not under DIR, or a ref it does not hold, is a 404
@@ -40,7 +42,7 @@
 //
 // Once it listens it prints `ready port=N` on stdout (run.sh waits for it),
 // and it stops on SIGTERM or SIGINT, exiting 0. Exit 2 is a usage error, 1 a
-// certificate it cannot read or a port it cannot listen on.
+// certificate or seed it cannot read or a port it cannot listen on.
 import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import https from 'node:https';
@@ -48,8 +50,9 @@ import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
+import { createApi, initialState } from './fake-github-api.mjs';
 
-export const USAGE = 'usage: fake-github.mjs --repos DIR --proxy URL --log FILE --cert FILE --key FILE [--port N]';
+export const USAGE = 'usage: fake-github.mjs --repos DIR --proxy URL --log FILE --cert FILE --key FILE [--seed FILE] [--port N]';
 
 /** The sha git names a ref that is not there with: a deletion's new value. */
 export const ZERO_SHA = '0'.repeat(40);
@@ -164,6 +167,8 @@ export function createFakeGitHub({ reposDir, proxyUrl, proxyCa, log, state, git 
     const dir = path.join(reposDir, owner, `${name}.git`);
     return existsSync(dir) ? dir : null;
   };
+  const gitValue = async (dir, args, what) => succeeded(await runGit(git, args, { cwd: dir }), what);
+  const api = createApi(state, log, { repository, gitValue });
 
   return (req, res) => {
     const host = hostOf(req.headers.host);
@@ -187,13 +192,13 @@ export function createFakeGitHub({ reposDir, proxyUrl, proxyCa, log, state, git 
       handled = github(route, proxyUrl, proxyCa);
     } else if (host === 'codeload.github.com') {
       handled = codeload(route);
-    } else if (host === 'api.github.com') {
-      handled = checkoutApi(route);
+    } else if (host === 'api.github.com' || host === 'uploads.github.com') {
+      handled = buffer(req).then((body) => api(req, res, body), () => true);
     }
     (handled ?? Promise.resolve(false)).then(
       (answered) => {
         if (answered === false) {
-          reply(res, 501, `not declared: ${req.method} ${host}${req.url} - the fake GitHub answers git, codeload, release downloads and the routes in scripts/integration/fake-github.mjs`);
+          reply(res, 501, `not declared: ${req.method} ${host}${req.url} - the fake GitHub answers git, codeload, release downloads and the routes in scripts/integration/fake-github-api.mjs`);
           note(501, 'undeclared');
         }
       },
@@ -311,36 +316,6 @@ async function codeload(route) {
   return true;
 }
 
-// The API: only what actions/checkout asks before it clones. A checkout with
-// no `ref` asks the repository for its default branch, and a checkout of a
-// repository other than the workflow's own (whose commit it does not know)
-// asks for its hash algorithm; the answers come from the bare repository.
-// The REST and GraphQL handlers of the fake GitHub's state take this place.
-const API_REPOSITORY = new RegExp(`^/repos/(${NAME})/(${NAME})(/hash-algorithm)?$`);
-
-/** api.github.com: the repository and its hash algorithm; false for anything else. */
-async function checkoutApi(route) {
-  const match = API_REPOSITORY.exec(route.pathname);
-  if (route.req.method !== 'GET' || !match) return false;
-  const [, owner, name, hashAlgorithm] = match;
-  const dir = route.repository(owner, name);
-  if (!dir) {
-    replyJson(route.res, 404, { message: 'Not Found' });
-    route.note(404, 'not-found');
-    return true;
-  }
-  const answer = hashAlgorithm
-    ? { hash_algorithm: succeeded(await runGit(route.git, ['rev-parse', '--show-object-format'], { cwd: dir }), 'rev-parse') }
-    : {
-        full_name: `${owner}/${name}`,
-        default_branch: succeeded(await runGit(route.git, ['symbolic-ref', '--short', 'HEAD'], { cwd: dir }), 'symbolic-ref'),
-        private: false,
-      };
-  replyJson(route.res, 200, answer);
-  route.note(200, 'served');
-  return true;
-}
-
 /** A promise that resolves on the first SIGTERM or SIGINT. */
 function whenSignalled() {
   return new Promise((resolve) => {
@@ -371,6 +346,7 @@ export async function main(argv, { stdout = process.stdout, stderr = process.std
         log: { type: 'string' },
         cert: { type: 'string' },
         key: { type: 'string' },
+        seed: { type: 'string' },
         port: { type: 'string', default: '443' },
       },
     }));
@@ -391,7 +367,7 @@ export async function main(argv, { stdout = process.stdout, stderr = process.std
       reposDir: values.repos,
       proxyUrl: values.proxy,
       log: (entry) => append(file, `${JSON.stringify(entry)}\n`),
-      state: { pushes: [] },
+      state: initialState(values.seed ? JSON.parse(readFileSync(values.seed, 'utf8')) : {}),
     });
     server = https.createServer({ cert: readFileSync(values.cert), key: readFileSync(values.key) }, handler);
   } catch (error) {

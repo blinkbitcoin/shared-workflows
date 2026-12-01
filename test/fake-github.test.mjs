@@ -16,10 +16,12 @@
 // that cannot be reached (502); the two API routes actions/checkout asks
 // before it clones (the repository, with its default branch from the bare
 // repository's HEAD, and its hash algorithm), and a repository the API does
-// not know; everything else on every host, and an unknown host, a 501 logged
+// not know, which fake-github-api.mjs answers mounted here (its own routes
+// are covered in test/fake-github-api.test.mjs); everything else on every host, and an unknown host, a 501 logged
 // as undeclared; GET /__state; git failing (500, logged as an error, with the
 // reason). Then every way out of main (usage errors, an unreadable
-// certificate, a port it cannot bind, a clean stop), and the program run as a
+// certificate, a seed it cannot read, a port it cannot bind, a clean stop,
+// a seeded state), and the program run as a
 // program and stopped with SIGTERM.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
@@ -32,6 +34,7 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gzipSync } from 'node:zlib';
+import { initialState } from '../scripts/integration/fake-github-api.mjs';
 import { USAGE, ZERO_SHA, createFakeGitHub, main, pushedRefs } from '../scripts/integration/fake-github.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -106,7 +109,7 @@ function repositories() {
  */
 async function fake(options) {
   const entries = [];
-  const state = { pushes: [] };
+  const state = initialState();
   const handler = createFakeGitHub({ log: (entry) => entries.push(entry), state, proxyCa: tlsFiles.ca, ...options });
   const server = https.createServer({ cert: tlsFiles.cert, key: tlsFiles.key }, handler);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -396,7 +399,7 @@ test('everything else is a 501, logged as undeclared: other paths and methods on
     ['POST', 'api.github.com', '/repos/x/y'],
     ['GET', 'api.github.com', '/repos/x/y/pulls'],
     ['POST', 'api.github.com', '/graphql'],
-    ['POST', 'uploads.github.com', '/repos/x/y/releases/1/assets?name=a'],
+    ['PUT', 'uploads.github.com', '/repos/x/y/releases/1/assets?name=a'],
     ['GET', 'example.com', '/'],
   ];
   const answers = [];
@@ -463,15 +466,19 @@ test('git failing is a 500, logged as an error with the reason, on every route t
   assert.match(headless.entries[0].reason, /no CGI header/);
 });
 
-test('a client that goes away before its request body is read is not answered or logged', async () => {
+test('a client that goes away before its request body is read is not answered or logged, on git and on the API', async () => {
   const { repos } = repositories();
   const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
   const tls = await import('node:tls');
   const socket = tls.connect({ port: github.port, host: '127.0.0.1', ca: tlsFiles.ca, servername: 'github.com' });
   await new Promise((resolve) => socket.once('secureConnect', resolve));
   socket.write('POST /x/y/git-upload-pack HTTP/1.1\r\nhost: github.com\r\ncontent-length: 100\r\n\r\nshort');
+  const api = tls.connect({ port: github.port, host: '127.0.0.1', ca: tlsFiles.ca, servername: 'api.github.com' });
+  await new Promise((resolve) => api.once('secureConnect', resolve));
+  api.write('POST /graphql HTTP/1.1\r\nhost: api.github.com\r\ncontent-length: 100\r\n\r\nshort');
   await new Promise((resolve) => setTimeout(resolve, 50));
   socket.destroy();
+  api.destroy();
   await new Promise((resolve) => setTimeout(resolve, 50));
   await github.close();
   assert.deepEqual(github.entries, []);
@@ -533,9 +540,28 @@ test('main serves until it is stopped, logging to its file, with the state it ke
   const repository = await send(port, 'api.github.com', '/repos/x/y');
   stop();
   assert.equal(await done, 0);
-  assert.deepEqual(JSON.parse(state.body.toString()), { pushes: [] });
+  assert.deepEqual(JSON.parse(state.body.toString()), initialState());
   assert.equal(repository.status, 200);
   assert.deepEqual(lines(log).map((entry) => [entry.path, entry.outcome]), [['/__state', 'served'], ['/repos/x/y', 'served']]);
+});
+
+test('main starts from the state --seed names, and exits 1 on a seed it cannot read', async () => {
+  const { repos } = repositories();
+  const seed = path.join(scratch, 'github.json');
+  writeFileSync(seed, JSON.stringify({ refs: { 'x/y': { 'refs/tags/v1': 'a'.repeat(40) } } }));
+  const stdout = sink();
+  let stop;
+  const stopped = new Promise((resolve) => { stop = resolve; });
+  const done = main([...flags(repos, path.join(scratch, 'seeded.jsonl')), '--seed', seed, '--port', '0'], { stdout, stderr: sink(), stopped });
+  await until(() => stdout.text.startsWith('ready'), 'ready');
+  const ref = await send(Number(/port=(\d+)/.exec(stdout.text)[1]), 'api.github.com', '/repos/x/y/git/ref/tags/v1');
+  stop();
+  assert.equal(await done, 0);
+  assert.deepEqual(JSON.parse(ref.body.toString()).object.sha, 'a'.repeat(40));
+  const stderr = sink();
+  writeFileSync(seed, 'not json');
+  assert.equal(await main([...flags(repos, path.join(scratch, 'seeded.jsonl')), '--seed', seed, '--port', '0'], { stdout: sink(), stderr }), 1);
+  assert.match(stderr.text, /fake-github: .*JSON/);
 });
 
 test('run as a program, it says ready, answers, and exits 0 on SIGTERM', async () => {
