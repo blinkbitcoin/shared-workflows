@@ -51,7 +51,10 @@ pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-t
 Two more programs of the package keep it right afterwards. When the `uses:`
 pins move (Dependabot moves them, and cannot move the package),
 `pnpm exec fix-tooling-pin` moves the package to the same commit and relocks;
-until it runs, the contract check blocks. `pnpm exec doctor` checks that your
+until it runs, the contract check blocks. It then runs `sync-tooling`, which
+names the steps that are yours to make and fails until they are made; the
+consumer guide's "The steps it leaves to you" and "Trust exclusions" show each,
+before and after. `pnpm exec doctor` checks that your
 machine has the toolchain the app needs and that the app is in sync with the
 tooling at the commit it pins, and prints the fix for each thing that is off.
 

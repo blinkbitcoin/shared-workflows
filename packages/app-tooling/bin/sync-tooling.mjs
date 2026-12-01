@@ -75,6 +75,8 @@ import { answerHelp } from '../lib/usage.mjs';
 
 const PACKAGE = '@blinkbitcoin/app-tooling';
 const PACKAGE_DIR = '/packages/app-tooling';
+/** The config plugin withPlatformVersions adds to an Expo app's configuration. */
+const BUILD_PROPERTIES = 'expo-build-properties';
 const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
 
 /** The arguments, as `{ root, nativeStack, ref, checkOnly, install }`, or `{ error }`. */
@@ -350,6 +352,40 @@ function packageRef(consumer, { exec, log }) {
   return null;
 }
 
+/**
+ * Add `name` with pnpm at the version the app's Expo SDK bundles
+ * (node_modules/expo/bundledNativeModules.json), without Expo touching the
+ * app's configuration. True when it is added; false having said why, in one
+ * line naming the package and the fix when pnpm's trust policy refused a
+ * release as a downgrade.
+ */
+function addBundled(consumer, name, { exec, log, error }) {
+  const bundled = JSON.parse(consumer.io.read(path.join(consumer.root, 'node_modules', 'expo', 'bundledNativeModules.json')) ?? '{}')[name] ?? null;
+  if (bundled === null) {
+    error(`sync-tooling: node_modules/expo/bundledNativeModules.json names no version of ${name}: check that pnpm install put expo there, then run sync-tooling again`);
+    return false;
+  }
+  const spec = `${name}@${bundled}`;
+  let output;
+  try {
+    // Captured, so a trust refusal can be named; passed through either way.
+    output = exec('pnpm', ['add', spec], { cwd: consumer.root, encoding: 'utf8', stdio: ['inherit', 'pipe', 'pipe'] });
+  } catch (e) {
+    const said = [e.stdout, e.stderr].join('').trimEnd();
+    if (said !== '') error(said);
+    const refused = /trust\s+downgrade\s+for\s+"([^"]+)"/i.exec(said)?.[1];
+    error(
+      refused === undefined
+        ? `sync-tooling: pnpm add ${spec} failed: see its output above, then run sync-tooling again`
+        : `sync-tooling: pnpm refused ${refused} as a trust downgrade: when the release is sound, add a reasoned '${refused}' entry to trustPolicyExclude in pnpm-workspace.yaml (see "Trust exclusions" in the consumer guide), then run sync-tooling again`,
+    );
+    return false;
+  }
+  if (output) log(output.trimEnd());
+  log(`${name} added at ${bundled}, the version the Expo SDK bundles, with pnpm add: expo install would write it into a configuration that does not apply withPlatformVersions yet`);
+  return true;
+}
+
 /** Command-line entry; returns the exit code. */
 export function main(
   argv = process.argv.slice(2),
@@ -449,9 +485,16 @@ export function main(
   }
   const wrote = changes.files.length > 0 || changes.gitignore.length > 0 || changes.mise !== null || changes.makefile.text !== null || changes.platformFiles.edits.length > 0;
   if (args.install) {
+    // After it installs a package, expo install writes the package's config
+    // plugin into the app's configuration, and fails on a dynamic one
+    // (app.config.ts). withPlatformVersions names expo-build-properties itself,
+    // so while the configuration does not apply it yet, that package is added
+    // with pnpm add instead, and the run ends on the manual step, not Expo's error.
+    const viaPnpm = changes.platformFiles.manual.length > 0 ? changes.missingExpoPackages.filter((name) => name === BUILD_PROPERTIES) : [];
+    const expoInstall = changes.missingExpoPackages.filter((name) => !viaPnpm.includes(name));
     const commands = [];
     if (changed || changes.missingExpoPackages.length > 0 || changes.packagesNotInstalled.length > 0) commands.push(['install']);
-    if (changes.missingExpoPackages.length > 0) commands.push(['exec', 'expo', 'install', ...changes.missingExpoPackages]);
+    if (expoInstall.length > 0) commands.push(['exec', 'expo', 'install', ...expoInstall]);
     for (const command of commands) {
       try {
         exec('pnpm', command, { cwd: consumer.root, stdio: 'inherit' });
@@ -461,6 +504,9 @@ export function main(
         error(`sync-tooling: pnpm ${command.join(' ')} failed: see its output above, then run sync-tooling again`);
         return 1;
       }
+    }
+    for (const name of viaPnpm) {
+      if (!addBundled(consumer, name, effects)) return 1;
     }
   } else if (changes.missingExpoPackages.length > 0) {
     log(`then: pnpm exec expo install ${changes.missingExpoPackages.join(' ')}`);

@@ -431,6 +431,61 @@ pnpm exec sync-tooling --no-install   # write the files, install nothing
 `FAIL` with `pnpm exec sync-tooling` as its fix, so the one command to run
 when something is off says what is out of sync and why.
 
+#### The steps it leaves to you
+
+Some changes are a program or a choice, so `sync-tooling` names them and exits 1
+until they are made; the pull request `fix-tooling-pin` opens fails on them
+the same way. An app taking the release that brought the platform versions and
+TypeScript 7 makes three:
+
+1. Export `app.config.ts` through `withPlatformVersions`
+   ([Platform versions](#platform-versions)):
+
+   ```ts
+   // before
+   export default ({ config }: ConfigContext): ExpoConfig => ({ ...config, name: 'App', slug: 'app' });
+   // after
+   import { withPlatformVersions } from '@blinkbitcoin/app-tooling/expo/platform-versions';
+   export default ({ config }: ConfigContext): ExpoConfig => withPlatformVersions({ ...config, name: 'App', slug: 'app' });
+   ```
+
+2. Delete `baseUrl` from `tsconfig.json`, which TypeScript 7 removed:
+
+   ```jsonc
+   // before
+   "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["src/*"] } }
+   // after
+   "compilerOptions": { "paths": { "@/*": ["./src/*"] } }
+   ```
+
+3. Start every `paths` target with `./`, as in the line above: `"src/*"` becomes
+   `"./src/*"`.
+
+Until the first is done, `sync-tooling` adds `expo-build-properties` with
+`pnpm add` at the version the app's Expo SDK bundles, instead of `expo install`,
+which would try to write the plugin into a dynamic `app.config.ts` and fail.
+Once the configuration applies the preset, `expo install` is back.
+
+#### Trust exclusions
+
+An app with `trustPolicy: no-downgrade` in `pnpm-workspace.yaml` may see the
+install refused: `sync-tooling: pnpm refused expo-build-properties@57.0.24 as a
+trust downgrade`. Expo publishes SDK-57 backports (`expo-build-properties`
+57.0.23 and later, `@expo/schema-utils` 57.0.3) without provenance after its
+58 line gained it, and pnpm compares trust by publish date across majors, so
+the backport reads as a downgrade. Nothing about the release itself is
+suspect. Whether to take it is the app's call: add each refused release,
+name@version, to `trustPolicyExclude` with the reason beside it, then run
+`sync-tooling` again.
+
+```yaml
+trustPolicyExclude:
+  # Expo's SDK-57 backport, published without provenance after the 58 line
+  # gained it; pnpm compares publish dates across majors.
+  - 'expo-build-properties@57.0.24'
+  - '@expo/schema-utils@57.0.3'
+```
+
 #### The files it creates
 
 Each is in `packages/app-tooling/sync/files/`, and `sync-files.test.mjs` holds
