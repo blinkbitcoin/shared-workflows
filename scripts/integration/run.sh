@@ -837,6 +837,8 @@ run_cell() {
   if [ -z "$limit" ] || [ "$limit" -gt "$ceiling" ]; then
     limit="$ceiling"
   fi
+  # The seconds the cell is allowed, for scripts/integration/watch.mjs to show.
+  printf '%s\n' "$limit" > "$out/limit"
   printf 'integration: %s started on %s, stopped after %ss%s (its log: %s/cell.log)\n' "$scenario" "$network" "$limit" "$cold" "$out" >&3
   event="$(caller_event "$scenario")" || exit 2
   needs="$(scenario_needs "$scenario")" || exit 2
@@ -943,6 +945,8 @@ for scenario in "${scenarios_wanted[@]}"; do
   if [ -n "$needs" ] && [ "$kvm" = absent ]; then
     printf 'skipped %s: needs KVM (absent on this host)\n' "$scenario"
     skipped+=("$scenario")
+    # Its result, so scripts/integration/watch.mjs shows it ended, skipped.
+    printf 'skipped 0 needs KVM (absent on this host)\n' > "$run_dir/$scenario/result"
   else
     runnable+=("$scenario")
   fi

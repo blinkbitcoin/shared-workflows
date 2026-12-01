@@ -6,8 +6,8 @@
 // Follows the newest run under .integration/ (WORKFLOWS_INTEGRATION_RUNS moves
 // that directory), or the run directory given with --run, and redraws about
 // once a second until every scenario has a result, or until Ctrl-C. One
-// line per scenario: its name, its state (queued, running, PASS, FAIL, ERROR or
-// timeout), the time since its first act log line against its limit when known, and the
+// line per scenario: its name, its state (queued, running, PASS, FAIL, ERROR,
+// timeout or skipped), the time since its first act log line against its limit when known, and the
 // job and step it is in now (running) or the first failing job and step
 // (failed). --once prints one frame and exits. Without a terminal the frames
 // are plain text with no cursor movement.
@@ -18,7 +18,9 @@
 //   <scenario>/act.jsonl            act's JSON log, one object per line
 //   <scenario>/result               written when the scenario ends, one line:
 //                                   STATUS SECONDS [REASON]; STATUS is 0 (passed),
-//                                   1 (failed), 2 (setup error) or timeout
+//                                   1 (failed), 2 (setup error), timeout, or
+//                                   skipped (a scenario that needs KVM, on a host
+//                                   without it: neither passed nor failed)
 //   <scenario>/limit                optional: the seconds the scenario is allowed;
 //                                   without it only the elapsed time is shown
 // The run is finished when every scenario has a result.
@@ -110,8 +112,8 @@ function absorb(state, line) {
   }
 }
 
-const DONE = ['PASS', 'FAIL', 'ERROR', 'timeout'];
-const STATES = { 0: 'PASS', 1: 'FAIL', 2: 'ERROR', timeout: 'timeout' };
+const DONE = ['PASS', 'FAIL', 'ERROR', 'timeout', 'skipped'];
+const STATES = { 0: 'PASS', 1: 'FAIL', 2: 'ERROR', timeout: 'timeout', skipped: 'skipped' };
 const REASON_WIDTH = 90;
 
 function resultOf(file) {
@@ -167,8 +169,9 @@ function frame(runDir, rows, now) {
   const started = runStartOf(path.basename(runDir));
   const end = finished ? Math.max(...rows.map((row) => row.last ?? 0)) || now : now;
   const elapsed = started === null ? '' : `, elapsed ${duration((end - started) / 1000)}`;
+  const skipped = count('skipped') ? `, ${count('skipped')} skipped` : '';
   const lines = [
-    `integration run ${path.basename(runDir)}${elapsed}: ${count('PASS')} passed, ${count('FAIL', 'ERROR', 'timeout')} failed, ${count('running')} running, ${count('queued')} queued`,
+    `integration run ${path.basename(runDir)}${elapsed}: ${count('PASS')} passed, ${count('FAIL', 'ERROR', 'timeout')} failed, ${count('running')} running, ${count('queued')} queued${skipped}`,
   ];
   const width = Math.max(0, ...rows.map((row) => row.name.length));
   for (const row of rows) {

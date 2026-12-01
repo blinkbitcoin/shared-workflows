@@ -333,7 +333,8 @@ make watch-integration ARGS='--run .integration/<run>'  # a given run, finished 
 
 Each scenario is one line: its **name**; its **state** (`queued` before its
 `act.jsonl` has a line, `running`, then `PASS`, `FAIL`, `ERROR` for a setup
-error, or `timeout`, from the `result` file its cell writes when it ends); the
+error, or `timeout`, from the `result` file its cell writes when it ends, or
+`skipped` for one that needs KVM on a host without it); the
 **time**, elapsed while it runs and the cell's duration once it ends, with
 `/limit` when the cell's `limit` file says how long it may take
 (`142s/300s`); and the **detail**, the job and step it is in while running or,

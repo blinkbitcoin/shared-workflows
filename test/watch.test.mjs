@@ -286,3 +286,15 @@ test('a directory with only an act.jsonl is a scenario too', async (t) => {
   assert.equal(await main(['--once'], fake), 0);
   assert.match(fake.out.join(''), /old +running/);
 });
+
+test('a skipped scenario has ended, neither passed nor failed, and the header counts it', async (t) => {
+  const root = workspace(t);
+  const runDir = makeRun(root);
+  scenario(runDir, 'emulator', { result: 'skipped 0 needs KVM (absent on this host)' });
+  scenario(runDir, 'hello', { lines: [step(0, 'a', 'b'), step(5, 'a', 'c')], result: '0 5' });
+  const fake = io(root);
+  assert.equal(await main([], fake), 0);
+  const frame = fake.out.join('');
+  assert.match(frame, /: 1 passed, 0 failed, 0 running, 0 queued, 1 skipped\n/);
+  assert.match(frame, /emulator +skipped +0s +needs KVM \(absent on this host\)\n/);
+});

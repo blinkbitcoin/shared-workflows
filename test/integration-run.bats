@@ -416,6 +416,10 @@ BODY
   contains "$output" "tight started on $(cell_network tight), stopped after 120s" || fail "a lower timeoutSeconds was not kept: $output"
   contains "$output" "long started on $(cell_network long), stopped after 1200s" || fail "a slow scenario passed the slow ceiling: $output"
   contains "$output" "shorter started on $(cell_network shorter), stopped after 700s" || fail "a lower slow timeoutSeconds was not kept: $output"
+  run_dir="$(the_run)"
+  for pair in quick:300 capped:300 tight:120 long:1200 shorter:700; do
+    [ "$(cat "$run_dir/${pair%%:*}/limit")" = "${pair#*:}" ] || fail "${pair%%:*}'s limit file is not ${pair#*:}: $(cat "$run_dir/${pair%%:*}/limit")"
+  done
   [ -z "$(docker_calls 'rm -f integration-')" ] || fail "a scenario within its limit was stopped: $(docker_calls 'rm -f')"
 }
 
@@ -427,6 +431,7 @@ BODY
   run bash "$SCRIPT" quick
   [ "$status" -eq 0 ] || fail "status $status: $output"
   contains "$output" "quick started on $(cell_network quick), stopped after 1200s, its act cache cold" || fail "a cold cache kept the default ceiling: $output"
+  [ "$(cat "$(the_run)/quick/limit")" = 1200 ] || fail "a cold cache's limit file is not 1200"
   [ -f "$actcache/quick/.filled" ] || fail "a run that ended was not marked filled"
   run bash "$SCRIPT" quick
   [ "$status" -eq 0 ] || fail "status $status: $output"
@@ -534,6 +539,7 @@ BODY
   contains "$output" "skipped emulator: needs KVM (absent on this host)" || fail "the skip is not named: $output"
   not_contains "$output" "PASS emulator" || fail "a skipped scenario passed: $output"
   grep -qE '^emulator +skipped +0$' <<< "$output" || fail "the table does not say skipped: $output"
+  [ "$(cat "$(the_run)/emulator/result")" = "skipped 0 needs KVM (absent on this host)" ] || fail "the skipped scenario has no result file for watch.mjs"
   contains "$output" "PASS hello" || fail "hello did not run: $output"
   [ -z "$(cell_network emulator)" ] || fail "a skipped scenario got a cell"
   contains "$(docker_calls 'test -e /host-dev/kvm')" "--network none" || fail "the probe is not sealed: $(docker_calls 'test -e')"
