@@ -1,5 +1,5 @@
 diff --git a/scripts/init.test.mjs b/scripts/init.test.mjs
-index 7e3655c..198af54 100644
+index 7e3655c..743f4af 100644
 --- a/scripts/init.test.mjs
 +++ b/scripts/init.test.mjs
 @@ -526,13 +526,50 @@ function copyRepo({ git = false } = {}) {
@@ -119,16 +119,19 @@ index 7e3655c..198af54 100644
      );
      // The line itself, straight after the beta dispatch, with no gap where the
      // marker lines were.
-@@ -1100,7 +1134,7 @@ describe('init --yes --web', async () => {
+@@ -1099,10 +1133,7 @@ describe('init --yes --web', async () => {
+       readFileSync(path.join(root, 'docs/ci.md'), 'utf8'),
        /\*\*Coexistence with the web target\.\*\* `ci-web\.yml` deploys the web export/,
      );
-     assert.match(
+-    assert.match(
 -      readFileSync(path.join(root, 'docs/release-runbook.md'), 'utf8'),
-+      markdown(root, 'docs/release-runbook.md'),
-       /^\| `github-pages` \|/m,
-     );
+-      /^\| `github-pages` \|/m,
+-    );
++    assert.match(markdown(root, 'docs/release-runbook.md'), /^\| `github-pages` \|/m);
      assert.match(
-@@ -1114,7 +1148,7 @@ describe('init --yes --web', async () => {
+       readFileSync(path.join(root, 'scripts/ci-suite-gates.test.mjs'), 'utf8'),
+       /\/\/\n\/\/ The web suite gates itself \(scripts\/ci-web-gate\.test\.mjs\)\.\nimport/,
+@@ -1114,7 +1145,7 @@ describe('init --yes --web', async () => {
    });
  
    test('keeps the web-files.txt doc row, reworded now that make init is gone', () => {
