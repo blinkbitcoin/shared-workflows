@@ -747,6 +747,11 @@ world through `store_action`, which under a dry run logs the call with
 credential-shaped arguments redacted and returns canned data, so the whole
 lane still walks end to end
 (see [Rehearsing lanes locally](#rehearsing-lanes-locally-dry_run1)).
+`scripts/release/fastlane.sh`, which every lane step runs through, also sets
+`FASTLANE_OPT_OUT_USAGE=1` and `FASTLANE_SKIP_UPDATE_CHECK=1`, whatever the
+caller passed: fastlane sends no usage analytics from CI and does not ask
+rubygems for a newer fastlane or plugin on every run. A laptop's `bundle exec
+fastlane` sets neither; export the two there to match.
 
 | Variable | Used by | Value / how to obtain |
 | --- | --- | --- |

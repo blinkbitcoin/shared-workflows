@@ -91,6 +91,18 @@ absolutise() {
   done
 }
 
+# By default fastlane reports every action it runs to its analytics service
+# and asks rubygems for a newer fastlane and newer plugins on every run. Neither
+# belongs in a release job: fastlane_core reads FASTLANE_OPT_OUT_USAGE
+# (analytics/analytics_session.rb, analytics_ingester_client.rb) and
+# FASTLANE_SKIP_UPDATE_CHECK (update_checker/update_checker.rb, and
+# fastlane/plugins/plugin_update_manager.rb), each true unless 0, no, false or
+# off. Set, not defaulted: a caller's 0 must not turn the analytics back on
+# (docs/release-runbook.md says so beside the lane environment).
+# Every lane, and every fastlane a lane starts (deliver download_metadata),
+# inherits them from here.
+export FASTLANE_OPT_OUT_USAGE=1 FASTLANE_SKIP_UPDATE_CHECK=1
+
 mkdir -p "$WORKFLOWS_OUTPUT_DIR"
 export WORKFLOWS_OUTPUT_DIR
 absolutise WORKFLOWS_OUTPUT_DIR BUILD_INFO_FILE STORE_NOTES_FILE STORE_NOTES_JSON \
