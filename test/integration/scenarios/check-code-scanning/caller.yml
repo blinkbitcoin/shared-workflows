@@ -1,0 +1,13 @@
+# check-code-scanning.yml on a push to the default branch: CodeQL analyses the
+# fixture consumer and the SARIF reaches the fake GitHub's code scanning API.
+on: push
+permissions:
+  contents: read
+  actions: read
+  security-events: write
+jobs:
+  caller:
+    uses: ./.github/workflows/check-code-scanning.yml
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main

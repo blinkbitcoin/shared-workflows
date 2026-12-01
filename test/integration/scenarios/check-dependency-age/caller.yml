@@ -1,0 +1,12 @@
+# check-dependency-age.yml against the fixture consumer. The program reads the
+# publish times of its dependencies from the npm registry and the pins of
+# versions.json and flake.lock from api.github.com, both served in the cell.
+on: push
+permissions:
+  contents: read
+jobs:
+  caller:
+    uses: ./.github/workflows/check-dependency-age.yml
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main

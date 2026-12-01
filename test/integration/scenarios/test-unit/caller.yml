@@ -1,0 +1,11 @@
+# test-unit.yml against the fixture consumer: its unit tests with coverage, and
+# the coverage artifact.
+on: push
+permissions:
+  contents: read
+jobs:
+  caller:
+    uses: ./.github/workflows/test-unit.yml
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main

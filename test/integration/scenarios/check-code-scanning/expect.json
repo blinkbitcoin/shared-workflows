@@ -1,0 +1,7 @@
+{
+  "jobs": {
+    "caller/changes": "success",
+    "caller/code-scanning": "success"
+  },
+  "github": { "sarifs": [{ "repository": "<any>" }] }
+}
