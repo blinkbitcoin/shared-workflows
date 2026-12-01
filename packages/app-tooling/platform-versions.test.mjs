@@ -4,7 +4,9 @@
 // tuple, and named bare), with values above them kept; and every value below
 // one refused, naming its versions.json key.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { buildProperties, withPlatformVersions } from './expo/platform-versions.mjs';
 
@@ -58,4 +60,16 @@ test('every app value below a shared version is refused, naming its versions.jso
   assert.throws(() => withPlatformVersions(plugin({ android: { compileSdkVersion: 36 } }), VERSIONS), /expo-build-properties android\.compileSdkVersion 36 is older than 37,.*platforms\.android\.compileSdk\)/);
   assert.throws(() => withPlatformVersions(plugin({ android: { targetSdkVersion: 35 } }), VERSIONS), /android\.targetSdkVersion 35 is older than 37,.*platforms\.android\.targetSdk\)/);
   assert.throws(() => withPlatformVersions(plugin({ android: { buildToolsVersion: '36.0.0' } }), VERSIONS), /android\.buildToolsVersion 36\.0\.0 is older than 37\.0\.0,.*platforms\.android\.buildTools\)/);
+});
+
+// The declarations, read the way an app's tsc reads them: the guide's
+// app.config.ts, typed against ExpoConfig (a copy of Expo's own types, since
+// this repository installs no Expo), must compile. A constraint ExpoConfig's
+// interfaces do not satisfy stops ExpoConfig from typing the object literal,
+// and `runtimeVersion: { policy: 'fingerprint' }` then widens to string.
+test("an app.config.ts typed as ExpoConfig compiles through withPlatformVersions' declarations", () => {
+  const fixture = fileURLToPath(new URL('./fixtures/platform-versions-types', import.meta.url));
+  const tsc = spawnSync('tsc', ['-p', fixture], { encoding: 'utf8' });
+  assert.equal(tsc.error, undefined, `could not run tsc (${tsc.error?.message}): it is pinned in .mise.toml; run mise install, then make test-package`);
+  assert.equal(tsc.status, 0, `tsc refused the fixture:\n${tsc.stdout}${tsc.stderr}`);
 });

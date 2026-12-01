@@ -821,7 +821,7 @@ rather than with the change. On a laptop it is `make check-dependency-age`.
   `workspace:` or `github:` source is skipped with a note.
 - **Tools:** `--versions-json FILE` also reads a `versions.json` against GitHub
   release dates, as development: each `tools` entry, each `mise` entry with a
-  version of its own (jq, act, semgrep, Ruby) and each `shell` entry that names
+  version of its own (jq, act, semgrep, Ruby, TypeScript) and each `shell` entry that names
   a `release` (`MAESTRO_VERSION`), through its `release`
   (`{ "repository": "owner/name", "tagPrefix": "v" }`, with `"tagSeparator": "_"`
   for a project whose tags read `v3_3_0`). A pinned version without a `release`

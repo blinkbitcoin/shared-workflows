@@ -1,0 +1,15 @@
+{
+  "extends": "../../presets/tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "target": "es2022",
+    "skipLibCheck": false,
+    "types": [],
+    "paths": {
+      "@blinkbitcoin/app-tooling/expo/platform-versions": ["../../expo/platform-versions.d.mts"]
+    }
+  },
+  "files": ["expo-config.d.ts", "app.config.ts"]
+}

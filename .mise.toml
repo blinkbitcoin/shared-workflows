@@ -35,4 +35,9 @@ semgrep = "1.187.0"
 # The lanes in packages/app-tooling/fastlane are Ruby, and `make test-fastlane` runs
 # their tests. The major and minor the template pins.
 ruby = "3.3"
+# `make test-package` type-checks the package's declarations (the .d.mts files)
+# the way an app's tsc reads them: platform-versions.test.mjs compiles an
+# app.config.ts fixture against them. The TypeScript 6 the template keeps as
+# `typescript`.
+"npm:typescript" = "6.0.3"
 # versions:end

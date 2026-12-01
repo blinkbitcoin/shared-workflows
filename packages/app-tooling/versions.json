@@ -92,6 +92,17 @@
         "their tests. The major and minor the template pins."
       ],
       "release": { "repository": "ruby/ruby", "tagPrefix": "v", "tagSeparator": "_" }
+    },
+    {
+      "tool": "npm:typescript",
+      "version": "6.0.3",
+      "comment": [
+        "`make test-package` type-checks the package's declarations (the .d.mts files)",
+        "the way an app's tsc reads them: platform-versions.test.mjs compiles an",
+        "app.config.ts fixture against them. The TypeScript 6 the template keeps as",
+        "`typescript`."
+      ],
+      "release": { "repository": "microsoft/TypeScript", "tagPrefix": "v" }
     }
   ],
   "shell": [
