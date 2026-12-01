@@ -342,12 +342,15 @@ scenario runs in a clone of that commit whose origin is
 `https://github.com/blinkbitcoin/shared-workflows`, so act hands its jobs that
 repository and that commit as `github.repository` and `github.sha`. The
 caller is copied into the clone, never into the snapshot.
-`scripts/integration/mirror-actions.sh` mirrors every action the workflows
-use, and every action those actions use, into
-`~/.cache/shared-workflows-integration/mirror/`: a shallow fetch over plain
-https, the first time a ref is seen, and nothing after (about 40 MB for the
-25 refs today). A sha pin must resolve to exactly that commit. Each run gets a
-bare copy of each mirror beside the snapshot. `scripts/integration/consumer.sh`
+`scripts/integration/mirror-actions.sh` mirrors every action that commit's
+workflows and each scenario's caller use, and every action those actions use,
+into `~/.cache/shared-workflows-integration/mirror/`: a shallow fetch over
+plain https, the first time a ref is seen, and nothing after (about 40 MB for
+the 25 refs today). A sha pin must resolve to exactly that commit, and is never
+fetched again. A tag or branch (`actions/checkout@v7`) is frozen at the commit
+it was last fetched at: only `ARGS=--record` asks GitHub again and moves it.
+Each run lists every ref and its commit in `.integration/<run>/actions.txt`
+and in its log, and gets a bare copy of each mirror beside the snapshot. `scripts/integration/consumer.sh`
 derives the fixture consumer, the template at `test/integration/consumer.json`'s
 commit with `@blinkbitcoin/app-tooling` pinned to the snapshot by the package's
 own `fix-tooling-pin`, run in the runner image so its lockfile refresh goes

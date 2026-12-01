@@ -10,7 +10,8 @@
 # (the workflow act runs; no top-level `name:`, see below), event.json and
 # expect.json, and optionally sink-allowed: hosts, one per line, the scenario
 # reaches on purpose (hello's seal probe). No SCENARIO runs every one.
-# --record refreshes the recorded downloads instead of replaying them.
+# --record refreshes the recorded downloads instead of replaying them, and
+# fetches the tags and branches of the mirrored actions again.
 #
 # Exit: 0 every scenario passed; 1 one failed; 2 a usage or setup error.
 #
@@ -20,9 +21,11 @@
 # commit, whose origin is https://github.com/blinkbitcoin/shared-workflows, so
 # act gives the jobs that repository and that commit as github.repository and
 # github.sha. The caller is copied into the clone, never into the snapshot.
-# mirror-actions.sh adds a bare mirror of every action the workflows use, kept
-# in the user's cache (~/.cache/shared-workflows-integration/mirror) and fetched
-# from the real GitHub only for a ref it does not hold.
+# mirror-actions.sh adds a bare mirror of every action that commit and the
+# callers use, kept in the user's cache (~/.cache/shared-workflows-integration/
+# mirror) and fetched from the real GitHub only for a ref it does not hold, or,
+# with --record, for every tag and branch: a moving ref is frozen at its last
+# recording until the next --record. actions.txt names each ref's commit.
 #
 # Each run writes .integration/<UTC run id>/ (gitignored): fakes/<name>.jsonl,
 # one JSON line per request each fake saw, and per scenario <scenario>/ with
@@ -221,20 +224,37 @@ act_workdir() {
 }
 
 # Each scenario's clone, with its caller copied in under a file name of its
-# own, and the services check over the same tree act will read.
+# own, and the services check over the same tree act will read. The clones
+# are one commit and differ only in their callers: the first clone, and every
+# other scenario's caller, are what the mirror reads.
+first_clone=""
+other_callers=()
 for scenario in "${scenarios_wanted[@]}"; do
   act_workdir "$run_dir/$scenario"
   mkdir -p "$workdir/.github/workflows"
-  cp "$scenarios_dir/$scenario/caller.yml" "$workdir/.github/workflows/$scenario-$run_id-$checkout_id.yml"
+  caller_copy="$workdir/.github/workflows/$scenario-$run_id-$checkout_id.yml"
+  cp "$scenarios_dir/$scenario/caller.yml" "$caller_copy"
+  if [ -z "$first_clone" ]; then
+    first_clone="$workdir"
+  else
+    other_callers+=("$caller_copy")
+  fi
   repository="$workdir"
   refuse_services "$scenarios_dir/$scenario/caller.yml"
 done
 
+# Every action what act runs uses: the clone's workflows and composite
+# actions and each scenario's caller. A tag or branch is fetched again only
+# with --record, the run that is allowed the network; otherwise it stays at
+# the commit it was last mirrored at, which the list names.
+refresh=()
+[ "$downloads" != record ] || refresh=(--refresh)
 group "Mirror the actions"
-WORKFLOWS_INTEGRATION_REPOSITORY="$source_dir" bash "$root/scripts/integration/mirror-actions.sh" \
-  "$cache/mirror" "$repos_dir" > "$run_dir/actions.txt" ||
+WORKFLOWS_INTEGRATION_REPOSITORY="$first_clone" bash "$root/scripts/integration/mirror-actions.sh" \
+  ${refresh[@]+"${refresh[@]}"} "$cache/mirror" "$repos_dir" ${other_callers[@]+"${other_callers[@]}"} > "$run_dir/actions.txt" ||
   setup_error "could not mirror the actions the workflows use (the list so far: $run_dir/actions.txt)"
-log "integration: $(grep -c . "$run_dir/actions.txt" || true) actions mirrored into $repos_dir (the list: $run_dir/actions.txt)"
+log "integration: $(grep -c . "$run_dir/actions.txt" || true) actions mirrored into $repos_dir (the list: $run_dir/actions.txt):"
+sed 's/^/  /' "$run_dir/actions.txt" >&2
 endgroup
 
 stale="$(docker network ls --filter name=integration- --format '{{.Name}}')" || stale=""

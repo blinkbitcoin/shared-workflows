@@ -3,17 +3,23 @@
 # (docs/decisions/0027): act clones each action it runs from github.com, and
 # inside the sealed network github.com is the fake.
 #
-# Usage: mirror-actions.sh CACHE_DIR REPOS_DIR
+# Usage: mirror-actions.sh [--refresh] CACHE_DIR REPOS_DIR [WORKFLOW...]
 #
 # Reads every `uses: owner/repository[/path]@ref` in .github/workflows/*.yml
 # (and .yaml) and .github/actions/*/action.yml (and .yaml) of this checkout, or
-# of WORKFLOWS_INTEGRATION_REPOSITORY when set, and of each action it reaches:
+# of WORKFLOWS_INTEGRATION_REPOSITORY when set (the run passes a scenario's
+# clone of the snapshot, its caller included), in each WORKFLOW file given
+# (the other scenarios' callers), and of each action it reaches:
 # an action's own action.yml (or action.yaml, or the workflow file a path ending
 # in .yml names) at its ref is read the same way, recursively, each use once.
 # For each owner/repository@ref it makes sure CACHE_DIR/owner/repository.git, a
 # bare mirror, holds that ref - a tag as the tag, a branch as the branch, a
 # 40-character sha under refs/pins/<sha> - fetching it, shallow, from the real
 # GitHub (WORKFLOWS_INTEGRATION_UPSTREAM, for the tests) only when it does not.
+# A tag or a branch moves, but the mirror keeps the commit it last fetched:
+# it is frozen there until --refresh (which `make test-integration
+# ARGS=--record` passes) asks the real GitHub again and moves it. A sha pin
+# never moves, and is never fetched again.
 # A sha must resolve to exactly that commit, or the run fails naming the file
 # and line of the use. Then each mirrored repository is cloned bare into
 # REPOS_DIR/owner/repository.git, with a main branch for HEAD (at the first ref
@@ -25,18 +31,26 @@
 # image, which is no repository - each of those is named on stderr.
 #
 # The fetches use plain https and no token, outside the sealed run. Prints each
-# owner/repository@ref mirrored, one per line, on stdout; progress and notes go
+# owner/repository@ref mirrored and the commit it is at, one
+# `owner/repository@ref COMMIT` per line, on stdout; progress and notes go
 # to stderr. It opens no log group of its own (the caller's group times it).
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 
-usage="usage: mirror-actions.sh CACHE_DIR REPOS_DIR"
-if [ "$#" -ne 2 ]; then
+usage="usage: mirror-actions.sh [--refresh] CACHE_DIR REPOS_DIR [WORKFLOW...]"
+refresh=""
+if [ "${1:-}" = --refresh ]; then
+  refresh=1
+  shift
+fi
+if [ "$#" -lt 2 ]; then
   printf '::error::%s\n' "$usage" >&2
   exit 2
 fi
 cache="$1"
 repos="$2"
+shift 2
+extra=("$@")
 require_cmd git awk
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -58,7 +72,8 @@ uses_in() {
     }'
 }
 
-# source_uses - the uses of the checkout's workflows and composite actions.
+# source_uses - the uses of the checkout's workflows and composite actions,
+# then of each WORKFLOW given.
 source_uses() {
   local file
   for file in "$source_dir"/.github/workflows/*.yml "$source_dir"/.github/workflows/*.yaml \
@@ -66,12 +81,19 @@ source_uses() {
     [ -f "$file" ] || continue
     uses_in "${file#"$source_dir"/}" < "$file" || return
   done
+  for file in ${extra[@]+"${extra[@]}"}; do
+    [ -f "$file" ] || die "no workflow $file to read the uses of"
+    # shellcheck disable=SC2094 # the path is the label, never written to
+    uses_in "$file" < "$file" || return
+  done
 }
 
 is_sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
 
 # mirror_ref REPOSITORY REF WHERE - make sure the cache's mirror of REPOSITORY
-# holds REF, fetching it when it does not; sets `mirror` and `commit`.
+# holds REF, fetching it when it does not, or, with --refresh, when REF is a
+# tag or branch this run has not asked the real GitHub about yet; sets
+# `mirror` and `commit`.
 mirror_ref() {
   local repository="$1" ref="$2" where="$3" held="" refname listing source
   mirror="$cache/$repository.git"
@@ -83,6 +105,15 @@ mirror_ref() {
     git init -q --bare --initial-branch=main "$mirror" || die "could not create $mirror"
   fi
   refname="${held%%$'\n'*}"
+  if [ -n "$refresh" ] && ! is_sha "$ref"; then
+    case "$refreshed" in
+      *" $repository@$ref "*) ;;
+      *)
+        refreshed="$refreshed$repository@$ref "
+        refname=""
+        ;;
+    esac
+  fi
   if [ -z "$refname" ]; then
     if is_sha "$ref"; then
       refname="refs/pins/$ref"
@@ -118,6 +149,7 @@ done <<< "$found"
 
 seen=" "
 mirrored=" "
+refreshed=" "
 copies=$'\n'
 i=0
 while [ "$i" -lt "${#queue[@]}" ]; do
@@ -152,7 +184,7 @@ while [ "$i" -lt "${#queue[@]}" ]; do
     *" $repository@$ref "*) ;;
     *)
       mirrored="$mirrored$repository@$ref "
-      printf '%s\n' "$repository@$ref"
+      printf '%s %s\n' "$repository@$ref" "$commit"
       ;;
   esac
   case "$copies" in

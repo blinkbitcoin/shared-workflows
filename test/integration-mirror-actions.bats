@@ -22,7 +22,11 @@
 # through action.yml or action.yaml, and an action with neither failing; a ref
 # that is no tag or branch, a failed fetch and a use with no ref each failing,
 # naming the file and line; the run's copy given a main branch for its HEAD;
-# and the usage error.
+# the uses of each WORKFLOW given mirrored too, and one that does not exist
+# failing; a moved tag or branch kept at its mirrored commit without
+# --refresh and fetched again, once per run, with it, the list naming the
+# commit either way; a sha pin never fetched again, even with --refresh; and
+# the usage error.
 
 bats_require_minimum_version 1.5.0
 load test_helper
@@ -63,6 +67,7 @@ case "$1" in
       [ -n "$sha" ] || sha="$src"
     fi
     [ -d "$remote/files/$sha" ] || { echo "fatal: remote error: upload-pack: not our ref $src" >&2; exit 128; }
+    awk -v r="${spec#*:}" '$2 != r' "$dir/refs" > "$dir/refs.new" && mv "$dir/refs.new" "$dir/refs"
     printf '%s %s\n' "$sha" "${spec#*:}" >> "$dir/refs"
     ;;
   rev-parse)
@@ -118,7 +123,7 @@ count() { grep -c . <<< "$1" || true; }
   workflow b.yml $'jobs:\n  b:\n    steps:\n      - uses: "actions/checkout@v7" # the same\n      - name: Restore\n        uses: \'actions/cache/restore@v6\''
   run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS"
   [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
-  [ "$(printf '%s\n' "${lines[@]}" | env LC_ALL=C sort | paste -sd' ' -)" = "actions/cache@v6 actions/checkout@v7" ] || fail "the list: $output"
+  [ "$(printf '%s\n' "${lines[@]}" | env LC_ALL=C sort | paste -sd' ' -)" = "actions/cache@v6 $(sha 2) actions/checkout@v7 $(sha 1)" ] || fail "the list: $output"
   [ "$(count "$(git_calls "fetch -q --no-tags --depth 1 https://github.com/actions/checkout")")" -eq 1 ] || fail "checkout fetched: $(stub_calls git)"
   [ "$(count "$(git_calls "fetch -q --no-tags --depth 1 https://github.com/actions/cache +refs/tags/v6:refs/tags/v6")")" -eq 1 ] || fail "cache fetched: $(stub_calls git)"
   [ "$(count "$(git_calls "clone -q --mirror $CACHE/actions/cache.git $REPOS/actions/cache.git")")" -eq 1 ] || fail "cache copied: $(stub_calls git)"
@@ -145,7 +150,7 @@ count() { grep -c . <<< "$1" || true; }
   [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
   git_calls fetch | grep -qF "https://github.com/actions/checkout +$pin:refs/pins/$pin" || fail "the pin's fetch: $(stub_calls git)"
   [ -z "$(git_calls ls-remote)" ] || fail "a pin was looked up by name: $(stub_calls git)"
-  [ "$output" = "actions/checkout@$pin" ] || fail "the list: $output"
+  [ "$output" = "actions/checkout@$pin $pin" ] || fail "the list: $output"
 }
 
 @test "a sha pin that resolves to another commit fails, naming the file and line" {
@@ -196,7 +201,7 @@ count() { grep -c . <<< "$1" || true; }
   printf '%s\n' '    - uses: org/inner/sub@v2' > "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/actions/setup/action.yml"
   run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS"
   [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
-  [ "$(printf '%s\n' "${lines[@]}" | env LC_ALL=C sort | paste -sd' ' -)" = "org/inner@v2 org/leaf@v3 org/outer@v1" ] || fail "the list: $output"
+  [ "$(printf '%s\n' "${lines[@]}" | cut -d' ' -f1 | env LC_ALL=C sort | paste -sd' ' -)" = "org/inner@v2 org/leaf@v3 org/outer@v1" ] || fail "the list: $output"
   local repository
   for repository in outer inner leaf; do
     [ "$(count "$(git_calls "fetch -q --no-tags --depth 1 https://github.com/org/$repository ")")" -eq 1 ] || fail "$repository fetched: $(stub_calls git)"
@@ -254,5 +259,78 @@ count() { grep -c . <<< "$1" || true; }
 @test "no arguments exits 2 with the usage" {
   run bash "$SCRIPT" "$CACHE"
   [ "$status" -eq 2 ] || fail "status $status: $output"
-  contains "$output" "usage: mirror-actions.sh CACHE_DIR REPOS_DIR" || fail "no usage: $output"
+  contains "$output" "usage: mirror-actions.sh [--refresh] CACHE_DIR REPOS_DIR [WORKFLOW...]" || fail "no usage: $output"
+}
+
+# moved REPOSITORY REFNAME SHA - the real GitHub moved REFNAME to SHA.
+moved() {
+  awk -v r="$2" '$2 != r' "$FAKE_REMOTE/$1/refs" > "$FAKE_REMOTE/$1/refs.new"
+  mv "$FAKE_REMOTE/$1/refs.new" "$FAKE_REMOTE/$1/refs"
+  remote "$1" "$3" "$2"
+  action "$1" "$3" save/action.yml
+  action "$1" "$3" restore/action.yml
+}
+
+@test "a moved tag or branch stays at its mirrored commit until --refresh fetches it again, once per run" {
+  remote actions/cache "$(sha 2)" refs/tags/v6
+  action actions/cache "$(sha 2)" save/action.yml
+  action actions/cache "$(sha 2)" restore/action.yml
+  remote ruby/setup-ruby "$(sha 3)" refs/heads/v1
+  action ruby/setup-ruby "$(sha 3)" action.yml
+  workflow a.yml $'      - uses: actions/cache/save@v6\n      - uses: actions/cache/restore@v6\n      - uses: ruby/setup-ruby@v1'
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 0 ] || fail "first run: $status $output $stderr"
+  moved actions/cache refs/tags/v6 "$(sha 4)"
+  moved ruby/setup-ruby refs/heads/v1 "$(sha 5)"
+  action ruby/setup-ruby "$(sha 5)" action.yml
+  : > "$(stub_log git)"
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 0 ] || fail "without --refresh: $status $output $stderr"
+  [ -z "$(git_calls fetch)$(git_calls ls-remote)" ] || fail "fetched without --refresh: $(stub_calls git)"
+  contains "$output" "actions/cache@v6 $(sha 2)" || fail "the kept commit is not listed: $output"
+  contains "$output" "ruby/setup-ruby@v1 $(sha 3)" || fail "the kept branch is not listed: $output"
+  : > "$(stub_log git)"
+  run --separate-stderr bash "$SCRIPT" --refresh "$CACHE" "$REPOS"
+  [ "$status" -eq 0 ] || fail "with --refresh: $status $output $stderr"
+  [ "$(count "$(git_calls "fetch -q --no-tags --depth 1 https://github.com/actions/cache +refs/tags/v6:refs/tags/v6")")" -eq 1 ] || fail "the tag's fetches: $(stub_calls git)"
+  [ "$(count "$(git_calls "+refs/heads/v1:refs/heads/v1")")" -eq 1 ] || fail "the branch's fetches: $(stub_calls git)"
+  contains "$output" "actions/cache@v6 $(sha 4)" || fail "the moved tag is not listed at its new commit: $output"
+  contains "$output" "ruby/setup-ruby@v1 $(sha 5)" || fail "the moved branch is not listed at its new commit: $output"
+  grep -qF "$(sha 4) refs/tags/v6" "$REPOS/actions/cache.git/refs" || fail "the run's copy is not at the new commit"
+}
+
+@test "a sha pin is never fetched again, even with --refresh" {
+  local pin
+  pin="$(sha 7)"
+  remote actions/checkout "$pin"
+  action actions/checkout "$pin" action.yml
+  workflow a.yml "      - uses: actions/checkout@$pin"
+  run bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 0 ] || fail "first run: $status $output"
+  : > "$(stub_log git)"
+  run --separate-stderr bash "$SCRIPT" --refresh "$CACHE" "$REPOS"
+  [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
+  [ -z "$(git_calls fetch)$(git_calls ls-remote)" ] || fail "the pin was fetched again: $(stub_calls git)"
+  [ "$output" = "actions/checkout@$pin $pin" ] || fail "the list: $output"
+}
+
+@test "the uses of each workflow file given are mirrored too, named by its path" {
+  remote org/direct "$(sha 21)" refs/tags/v1
+  action org/direct "$(sha 21)" action.yml
+  local caller="$BATS_TEST_TMPDIR/other/caller.yml"
+  mkdir -p "${caller%/*}"
+  printf 'jobs:\n  a:\n    steps:\n      - uses: org/direct@v1\n' > "$caller"
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$caller"
+  [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
+  [ "$output" = "org/direct@v1 $(sha 21)" ] || fail "the list: $output"
+  printf 'jobs:\n  a:\n    steps:\n      - uses: org/direct@v9\n' > "$caller"
+  run bash "$SCRIPT" "$CACHE" "$REPOS" "$caller"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "$caller:4" || fail "the file and line are not named: $output"
+}
+
+@test "a workflow file given that does not exist fails, naming it" {
+  run bash "$SCRIPT" "$CACHE" "$REPOS" "$BATS_TEST_TMPDIR/missing.yml"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "$BATS_TEST_TMPDIR/missing.yml" || fail "the file is not named: $output"
 }

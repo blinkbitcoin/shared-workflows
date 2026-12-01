@@ -52,8 +52,8 @@ scripts/integration/ the isolated integration tests' own parts: run (the harness
                     (the authority and server certificate, kept per checkout), build-images (the
                     runner and act images, from test/integration/images), snapshot (the working
                     tree as one commit, never touching the checkout's index or refs),
-                    mirror-actions (every action the workflows use, mirrored once into the
-                    user's cache) and consumer (the template at test/integration/consumer.json,
+                    mirror-actions (every action the workflows and callers use, kept in the
+                    user's cache; a tag or branch moves only with --record) and consumer (the template at test/integration/consumer.json,
                     pinned to the snapshot by the package's fix-tooling-pin); the scenarios are
                     test/integration/scenarios/<name>/
 scripts/lib/        sourced bash helpers (common, versions, *-env, expo-config, changed-files,

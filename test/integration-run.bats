@@ -537,18 +537,26 @@ proxy_lines() {
   contains "$(docker_calls 'run --rm')" "-v $work:/integration/work -w /integration/work" || fail "act does not run in the clone: $(docker_calls 'run --rm')"
 }
 
+# upstream_action OWNER/NAME TAG - a local stand-in for the real GitHub, at
+# $BATS_TEST_TMPDIR/upstream, holding an action with a commit tagged TAG.
+upstream_action() {
+  local dir="$BATS_TEST_TMPDIR/upstream/$1"
+  [ -d "$dir/.git" ] || git init -q "$dir"
+  printf 'runs: {using: node24, main: index.js}\n# %s\n' "$RANDOM" > "$dir/action.yml"
+  git -C "$dir" add action.yml
+  git -C "$dir" -c user.name=test -c user.email=test@example.invalid commit -q -m "$2"
+  git -C "$dir" tag -f "$2" > /dev/null
+}
+
 @test "the actions the workflows use are mirrored into the run's repositories before the network exists" {
   local upstream="$BATS_TEST_TMPDIR/upstream"
-  git init -q "$upstream/org/tool"
-  printf 'runs: {using: node24, main: index.js}\n' > "$upstream/org/tool/action.yml"
-  git -C "$upstream/org/tool" add action.yml
-  git -C "$upstream/org/tool" -c user.name=test -c user.email=test@example.invalid commit -q -m tool
-  git -C "$upstream/org/tool" tag v1
+  upstream_action org/tool v1
   mkdir -p "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows"
   printf 'jobs:\n  a:\n    steps:\n      - uses: org/tool@v1\n' > "$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows/uses-tool.yml"
   WORKFLOWS_INTEGRATION_UPSTREAM="file://$upstream" run bash "$SCRIPT" hello
   [ "$status" -eq 0 ] || fail "status $status: $output"
-  [ "$(cat "$(the_run)/actions.txt")" = org/tool@v1 ] || fail "the list: $(cat "$(the_run)/actions.txt")"
+  [ "$(cat "$(the_run)/actions.txt")" = "org/tool@v1 $(git -C "$upstream/org/tool" rev-parse HEAD)" ] || fail "the list: $(cat "$(the_run)/actions.txt")"
+  contains "$output" "  org/tool@v1 $(git -C "$upstream/org/tool" rev-parse HEAD)" || fail "the list is not in the log: $output"
   [ "$(git -C "$(the_run)/repos/org/tool.git" rev-parse 'v1^{commit}')" = "$(git -C "$upstream/org/tool" rev-parse HEAD)" ] || fail "the run's copy does not hold v1"
   [ -d "$XDG_CACHE_HOME/shared-workflows-integration/mirror/org/tool.git" ] || fail "the mirror is not in the user's cache"
   contains "$output" "1 actions mirrored" || fail "the count is not logged: $output"
@@ -575,4 +583,47 @@ proxy_lines() {
   contains "$output" "org/missing@v1" || fail "the action is not named: $output"
   contains "$output" "could not mirror the actions" || fail "the phase is not named: $output"
   [ -z "$(docker_calls 'network')" ] || fail "docker was asked for a network"
+}
+
+@test "an action a scenario's caller uses itself is mirrored, from every scenario, and a bad one names the caller" {
+  export WORKFLOWS_INTEGRATION_UPSTREAM="file://$BATS_TEST_TMPDIR/upstream"
+  upstream_action org/direct v1
+  upstream_action org/second v1
+  scenario first $'on: workflow_dispatch\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: org/direct@v1'
+  scenario second $'on: workflow_dispatch\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: org/second@v1'
+  run bash "$SCRIPT" first second
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  grep -q '^org/direct@v1 [0-9a-f]\{40\}$' "$(the_run)/actions.txt" || fail "the first caller's action: $(cat "$(the_run)/actions.txt")"
+  grep -q '^org/second@v1 [0-9a-f]\{40\}$' "$(the_run)/actions.txt" || fail "the second caller's action: $(cat "$(the_run)/actions.txt")"
+  [ -d "$(the_run)/repos/org/second.git" ] || fail "not copied for the run"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  : > "$(stub_log docker)"
+  scenario first $'on: workflow_dispatch\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: org/direct@v9'
+  run bash "$SCRIPT" first
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" ".github/workflows/first-" || fail "the caller is not named: $output"
+  contains "$output" "org/direct@v9" || fail "the use is not named: $output"
+  [ -z "$(docker_calls 'network create')" ] || fail "a network was created"
+}
+
+@test "a moved tag stays at its mirrored commit in a replay, and --record fetches it again" {
+  export WORKFLOWS_INTEGRATION_UPSTREAM="file://$BATS_TEST_TMPDIR/upstream"
+  local upstream="$BATS_TEST_TMPDIR/upstream/org/tool" old new
+  upstream_action org/tool v1
+  old="$(git -C "$upstream" rev-parse HEAD)"
+  scenario uses $'on: workflow_dispatch\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: org/tool@v1'
+  run bash "$SCRIPT" uses
+  [ "$status" -eq 0 ] || fail "first run: $status $output"
+  upstream_action org/tool v1
+  new="$(git -C "$upstream" rev-parse HEAD)"
+  [ "$new" != "$old" ] || fail "the tag did not move"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  run bash "$SCRIPT" uses
+  [ "$status" -eq 0 ] || fail "replay: $status $output"
+  [ "$(cat "$(the_run)/actions.txt")" = "org/tool@v1 $old" ] || fail "a replay moved the tag: $(cat "$(the_run)/actions.txt")"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  run bash "$SCRIPT" --record uses
+  [ "$status" -eq 0 ] || fail "record: $status $output"
+  [ "$(cat "$(the_run)/actions.txt")" = "org/tool@v1 $new" ] || fail "--record kept the old commit: $(cat "$(the_run)/actions.txt")"
+  [ "$(git -C "$(the_run)/repos/org/tool.git" rev-parse 'v1^{commit}')" = "$new" ] || fail "the run's copy is not at the new commit"
 }
