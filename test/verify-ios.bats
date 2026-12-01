@@ -34,6 +34,9 @@ HERMES_MAGIC='\306\037\274\003\301\003\031\037'
 BINARY_UUID='UUID: 1A2B3C4D-0000-0000-0000-000000000001 (arm64) Fake'
 
 setup() {
+  # The platform pins the build is held to (IOS_XCODE_VERSION, IOS_SDK_VERSION,
+  # IOS_DEPLOYMENT_TARGET).
+  source "$REPO_ROOT/scripts/lib/versions.sh"
   unset CI GITHUB_ACTIONS GITHUB_WORKSPACE WORKING_DIRECTORY APP_VERSION APP_BUILD_NUMBER IOS_BUNDLE_ID \
     OTA_ENABLED OTA_CHANNEL BUILD_INFO_FILE
   local var
@@ -147,10 +150,14 @@ RELEASE=(APP_VERSION=1.2.3 APP_BUILD_NUMBER=42 IOS_BUNDLE_ID=sv.blink.reactnativ
 # defect overrides exactly that one thing, so a FAIL in its output can only be
 # the defect. Keys: version, build, bundle_id, arch, bundle (text|hermes|none),
 # expo (a plist to copy in as Expo.plist), fingerprint, executable, plist (no
-# to leave Info.plist out), at (the directory to put it in). Prints its path.
+# to leave Info.plist out), at (the directory to put it in), xcode (DTXcode,
+# the pinned Xcode by default), sdk (DTPlatformVersion) and minimum
+# (MinimumOSVersion), the pinned ones by default. Prints its path.
 fake_app() {
   local version=1.2.3 build=42 bundle_id=sv.blink.reactnativemobiletemplate arch=arm64 bundle=hermes expo='' \
-    fingerprint='' executable=Fake plist=yes at="$dir" pair
+    fingerprint='' executable=Fake plist=yes at="$dir" xcode sdk="$IOS_SDK_VERSION" minimum="$IOS_DEPLOYMENT_TARGET" pair
+  # 27.2 is DTXcode 2720.
+  xcode="$(printf '%02d%d0' "${IOS_XCODE_VERSION%%.*}" "${IOS_XCODE_VERSION#*.}")"
   for pair in "$@"; do
     # shellcheck disable=SC2163  # the name is the pair's own key
     local "${pair?}"
@@ -164,6 +171,9 @@ fake_app() {
       printf '<key>CFBundleVersion</key><string>%s</string>\n' "$build"
       printf '<key>CFBundleIdentifier</key><string>%s</string>\n' "$bundle_id"
       [ -z "$executable" ] || printf '<key>CFBundleExecutable</key><string>%s</string>\n' "$executable"
+      [ -z "$xcode" ] || printf '<key>DTXcode</key><string>%s</string>\n' "$xcode"
+      [ -z "$sdk" ] || printf '<key>DTPlatformVersion</key><string>%s</string>\n' "$sdk"
+      [ -z "$minimum" ] || printf '<key>MinimumOSVersion</key><string>%s</string>\n' "$minimum"
       printf '</dict></plist>\n'
     } > "$app/Info.plist"
   fi
@@ -238,10 +248,13 @@ PY
   contains "$output" 'ok build-number: 42' || fail "build number: $output"
   contains "$output" 'ok bundle-id: sv.blink.reactnativemobiletemplate' || fail "bundle id: $output"
   contains "$output" 'ok arch: arm64 only' || fail "arch: $output"
+  contains "$output" "ok xcode: Xcode $IOS_XCODE_VERSION (>= $IOS_XCODE_VERSION)" || fail "xcode: $output"
+  contains "$output" "ok ios-sdk: iOS SDK $IOS_SDK_VERSION (>= $IOS_SDK_VERSION)" || fail "ios-sdk: $output"
+  contains "$output" "ok minimum-ios: minimum iOS $IOS_DEPLOYMENT_TARGET (>= $IOS_DEPLOYMENT_TARGET)" || fail "minimum-ios: $output"
   contains "$output" 'ok ota: no updates configuration, matching OTA_ENABLED=false' || fail "ota: $output"
   contains "$output" 'ok hermes: Hermes bytecode' || fail "hermes: $output"
   contains "$output" 'ok dev-server: no development markers' || fail "dev-server: $output"
-  contains "$output" 'iOS artifact verification — 14 checks, 0 failed' || fail "tally: $output"
+  contains "$output" 'iOS artifact verification — 17 checks, 0 failed' || fail "tally: $output"
 }
 
 @test "the .app inside an .xcarchive is found and verified" {
@@ -396,12 +409,12 @@ PY
   verify "${RELEASE[@]}" "$app" --no-signing
   [ "$status" -eq 0 ] || fail "status $status: $output"
   local check
-  for check in version build-number bundle-id; do
+  for check in version build-number bundle-id xcode ios-sdk minimum-ios; do
     contains "$output" "skip $check: requires plutil, which is not on PATH" || fail "$check: $output"
   done
   verify "${RELEASE[@]}" "$app" --no-signing --strict
   [ "$status" -eq 1 ] || fail "--strict: status $status: $output"
-  for check in version build-number bundle-id; do
+  for check in version build-number bundle-id xcode ios-sdk minimum-ios; do
     contains "$output" "FAIL $check: requires plutil, which is not on PATH (--strict)" || fail "$check: $output"
   done
 }
@@ -413,6 +426,37 @@ PY
   verify "${RELEASE[@]}" CI=true "$app" --no-signing
   [ "$status" -eq 1 ] || fail "status $status: $output"
   contains "$output" 'FAIL version: requires plutil, which is not on PATH (--strict)' || fail "$output"
+}
+
+# --- platform ---------------------------------------------------------------
+
+@test "a build made with an older Xcode or SDK, or supporting an older iOS, fails each row" {
+  local app
+  app="$(fake_app xcode=2610 sdk=26.1 minimum=16.4)"
+  verify "${RELEASE[@]}" "$app" --no-signing
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "FAIL xcode: Xcode 26.1 is older than $IOS_XCODE_VERSION, the pinned one: App Store Connect refuses an upload built with less" || fail "$output"
+  contains "$output" "FAIL ios-sdk: iOS SDK 26.1 is older than $IOS_SDK_VERSION, the pinned one" || fail "$output"
+  contains "$output" "FAIL minimum-ios: minimum iOS 16.4 is older than $IOS_DEPLOYMENT_TARGET, the pinned one: the app would install on an iOS without what it uses" || fail "$output"
+}
+
+@test "a newer Xcode, with its patch release, passes" {
+  local app
+  app="$(fake_app xcode=9991 sdk=99.9)"
+  verify "${RELEASE[@]}" "$app" --no-signing
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "ok xcode: Xcode 99.9.1 (>= $IOS_XCODE_VERSION)" || fail "$output"
+  contains "$output" "ok ios-sdk: iOS SDK 99.9 (>= $IOS_SDK_VERSION)" || fail "$output"
+}
+
+@test "a plist without the build's Xcode, SDK or minimum iOS fails each row instead of passing it" {
+  local app
+  app="$(fake_app xcode= sdk= minimum=)"
+  verify "${RELEASE[@]}" "$app" --no-signing
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" 'FAIL xcode: could not read the Xcode (got <empty>)' || fail "$output"
+  contains "$output" 'FAIL ios-sdk: could not read the iOS SDK (got <empty>)' || fail "$output"
+  contains "$output" 'FAIL minimum-ios: could not read the minimum iOS (got <empty>)' || fail "$output"
 }
 
 # --- architecture -----------------------------------------------------------
@@ -465,12 +509,12 @@ PY
 # Past a pipe's buffer, `| head -1` exiting after the first line killed the sed
 # still writing with SIGPIPE, and pipefail ended the gate with 141.
 @test "signing takes the first authority and team out of thousands of lines" {
-  local app i
+  local app
   app="$(fake_app)"
   printf 'profile' > "$app/embedded.mobileprovision"
   {
     printf 'Authority=Apple Distribution: Blink (TEAM123)\nTeamIdentifier=TEAM123\n'
-    for ((i = 0; i < 15000; i++)); do printf 'Authority=Apple Root CA\nTeamIdentifier=OTHER\n'; done
+    awk 'BEGIN { for (i = 0; i < 15000; i++) print "Authority=Apple Root CA\nTeamIdentifier=OTHER" }'
   } > "$BATS_TEST_TMPDIR/details.txt"
   verify "${RELEASE[@]}" CODESIGN_DETAILS_FILE="$BATS_TEST_TMPDIR/details.txt" "$app"
   [ "$status" -eq 0 ] || fail "status $status: $output"

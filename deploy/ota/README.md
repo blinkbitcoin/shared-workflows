@@ -15,7 +15,8 @@ have not been checked against a running server**:
 | Image | `ghcr.io/expo-open-ota/expo-open-ota:v2.0.0` | Upstream release page; pick a real tag, never `latest` |
 | Variables | `EOO_BASE_URL`, `EOO_STORAGE_MODE`, `EOO_PRIVATE_KEY`, `EOO_TOKENS` | Upstream README's configuration table |
 | Health path | `/health` | Upstream README |
-| Publish CLI flags | `eoas publish --branch --rollout-percentage --non-interactive` | `npx eoas@<pinned version> publish --help` |
+| Publish CLI flags | `eoas publish --branch --rollout-percentage --input-dir --skip-bundler --non-interactive` | `npx eoas@<pinned version> publish --help` |
+| Publish token variable | `EXPO_TOKEN`, which `scripts/ota/publish.sh` sets from the `OTA_PUBLISH_TOKEN` secret | `eoas` documentation; a wrong name fails as an auth error |
 
 Upstream: <https://github.com/expo-open-ota/expo-open-ota>
 

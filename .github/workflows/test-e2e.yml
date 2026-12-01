@@ -21,7 +21,7 @@ on:
       macos-runner:
         description: Runner label for the iOS jobs
         type: string
-        default: 'macos-26'
+        default: 'xcode-27'
       default-branch:
         description: >-
           Fully qualified ref of the branch allowed to WRITE the Gradle cache
@@ -76,17 +76,17 @@ on:
         type: boolean
         default: true
       xcode-version:
-        description: Xcode version to select before building (empty uses the runner default); also folded into the iOS cache key
+        description: Xcode version the iOS jobs select (empty takes the pinned one, versions.json platforms.ios.xcode); also folded into the iOS cache key
         type: string
         default: ''
       android-api-level:
-        description: Android API level for the emulator and system image (kept equal to scripts/lib/versions.sh ANDROID_API_LEVEL)
-        type: number
-        default: 34
+        description: Android system image for the emulator, as Google names it (37.0), google_apis (kept equal to scripts/lib/versions.sh ANDROID_API_LEVEL)
+        type: string
+        default: '37.0'
       maestro-version:
         description: Maestro CLI version (kept equal to scripts/lib/versions.sh MAESTRO_VERSION; enforced by scripts/self/check-version-pins.sh)
         type: string
-        default: '2.10.0'
+        default: '2.12.0'
       maestro-sha256:
         description: SHA-256 of maestro-version's release archive; empty for the pinned version, required for any other (the install refuses unverified bytes)
         type: string
@@ -191,7 +191,7 @@ jobs:
       IOS_BUNDLE_ID: ${{ inputs.ios-bundle-id }}
       ANDROID_PACKAGE: ${{ inputs.android-package }}
       IOS_SCHEME: ${{ inputs.ios-scheme }}
-      WORKFLOWS_XCODE: ${{ inputs.xcode-version }}
+      WORKFLOWS_XCODE_VERSION: ${{ inputs.xcode-version }}
       WORKFLOWS_IOS_CONFIGURATION: ${{ inputs.ios-configuration }}
     steps:
       - name: Checkout consumer
@@ -207,6 +207,12 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .workflows
           persist-credentials: false
+      # Before the cache keys and anything that runs xcodebuild, pod or simctl:
+      # the pinned Xcode (versions.json platforms.ios.xcode) unless the caller
+      # asked for another, never the runner image's default (select-xcode.sh).
+      - name: Select Xcode
+        id: xcode
+        run: bash ".workflows/scripts/native/select-xcode.sh"
       # $WORKFLOWS_DIR first, and unconditionally: every later `run:` in this job
       # is `bash "$WORKFLOWS_DIR/..."`, and the Setup action that also publishes
       # it is skipped on a cache hit - which left the pack step running
@@ -224,7 +230,7 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
           native-cache-version: ${{ inputs.native-cache-version }}
           native-extra-globs: ${{ inputs.native-extra-globs }}
-          xcode-version: ${{ inputs.xcode-version }}
+          xcode-version: ${{ steps.xcode.outputs.version }}
           environment-variables: ${{ inputs.environment-variables }}
       # The built .app plus the generated workspace: ios-pack.sh resolves the
       # scheme from ios/*.xcworkspace, and on a cache hit no prebuild has run.
@@ -331,6 +337,7 @@ jobs:
       ANDROID_PACKAGE: ${{ inputs.android-package }}
       IOS_SCHEME: ${{ inputs.ios-scheme }}
       WORKFLOWS_MOCK_API_PORT: ${{ inputs.mock-api-port }}
+      WORKFLOWS_XCODE_VERSION: ${{ inputs.xcode-version }}
       WORKFLOWS_IOS_CONFIGURATION: ${{ inputs.ios-configuration }}
       # A Release build has no dev launcher to deep-link into, so it launches
       # directly whatever `dev-client` says. The non-empty value MUST sit in the
@@ -355,6 +362,10 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .workflows
           persist-credentials: false
+      # The simulator runtime is the selected Xcode's, so the suite runs on the
+      # newest iOS (versions.json platforms.ios.sdk), not the image default's.
+      - name: Select Xcode
+        run: bash ".workflows/scripts/native/select-xcode.sh"
       # Before setup there is no $WORKFLOWS_DIR yet, so these two reach the scripts through
       # the plain checkout path. env-publish puts WORKFLOWS_OUT in $GITHUB_ENV so the
       # download-artifact and forensics `with:` blocks below can interpolate it.
@@ -621,7 +632,7 @@ jobs:
           # that bumping native-cache-version invalidates *every* native cache.
           # With `v1` baked in, someone chasing a stale-AVD failure bumped it,
           # these two caches stayed warm, and the failure survived the fix.
-          key: sysimg-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-default-x86_64
+          key: sysimg-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-google_apis-x86_64
       - name: Restore AVD
         id: avd
         uses: actions/cache/restore@v6
@@ -629,14 +640,14 @@ jobs:
           path: |
             ~/.android/avd/*
             ~/.android/adb*
-          key: avd-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-x86_64-default-hidedialogs
+          key: avd-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-x86_64-google_apis-hidedialogs
       - name: Bake AVD snapshot
         if: ${{ steps.avd.outputs.cache-hit != 'true' }}
         timeout-minutes: 20
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
           api-level: ${{ inputs.android-api-level }}
-          target: default
+          target: google_apis
           arch: x86_64
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
@@ -652,7 +663,7 @@ jobs:
           MAESTRO_DRIVER_STARTUP_TIMEOUT: '300000'
         with:
           api-level: ${{ inputs.android-api-level }}
-          target: default
+          target: google_apis
           arch: x86_64
           force-avd-creation: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
@@ -665,7 +676,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ${{ env.ANDROID_SDK_DIR || env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}/system-images/android-${{ inputs.android-api-level }}
-          key: sysimg-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-default-x86_64
+          key: sysimg-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-google_apis-x86_64
       - name: Save AVD
         if: ${{ steps.avd.outputs.cache-hit != 'true' && github.ref == inputs.default-branch }}
         uses: actions/cache/save@v6
@@ -673,7 +684,7 @@ jobs:
           path: |
             ~/.android/avd/*
             ~/.android/adb*
-          key: avd-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-x86_64-default-hidedialogs
+          key: avd-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-x86_64-google_apis-hidedialogs
       - name: E2E teardown script
         if: ${{ always() && inputs.e2e-teardown-script != '' }}
         env:

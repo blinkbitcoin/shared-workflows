@@ -26,6 +26,28 @@ fail() {
   return 1
 }
 
+# Set the shared npm versions in a consumer's package.json, as sync-tooling would
+# for an app of STACK (bare unless named) running the checks and unit
+# profiles: the contract's
+# dev-dependency-pins row reads them from packages/app-tooling/dev-dependencies,
+# so a consumer meant to pass takes them from there, never written by hand. An
+# Expo app also gets the SDK-tied packages expo install adds.
+with_shared_pins() { # <package.json> [stack]
+  node --input-type=module - "$1" "$REPO_ROOT/packages/app-tooling/lib/sync-dependencies.mjs" "${2:-bare}" <<'NODE'
+import { readFileSync, writeFileSync } from 'node:fs';
+const [file, module, stack] = process.argv.slice(2);
+const { applyDevDependencies, devDependencyDrift, readDevDependencies, wantedExpoPackages, wantedDevDependencies } = await import(module);
+const pkg = JSON.parse(readFileSync(file, 'utf8'));
+const app = { stack, profiles: new Set(['checks', 'unit']) };
+const out = applyDevDependencies(pkg, devDependencyDrift(pkg, wantedDevDependencies(readDevDependencies(), app)));
+// And the SDK-tied packages `expo install` adds, at whatever version it would pick.
+for (const name of wantedExpoPackages(readDevDependencies(), app)) {
+  if (!out.dependencies?.[name] && !out.devDependencies?.[name]) out.dependencies = { ...out.dependencies, [name]: '*' };
+}
+writeFileSync(file, `${JSON.stringify(out, null, 2)}\n`);
+NODE
+}
+
 # stub_cmd NAME [BODY | -] - put a fake NAME first on PATH for this test.
 #
 # The fake appends its arguments, joined by spaces, as one line to its call log

@@ -1,6 +1,6 @@
 # 19. Huawei AppGallery: a binary-only release lane behind its own toggle
 
-- **Status:** Accepted
+- **Status:** Accepted. The lanes and `test/validate_options.rb` it cites ship in shared-workflows' `packages/app-tooling/fastlane/` since #198 (2026-10-02), not in the template's `fastlane/`; the app keeps its own `fastlane/Pluginfile`, and the package's tests have their own. The `huawei-binary` job is gone: the Huawei jobs (`huawei-release` in shared-workflows' `publish-production.yml`) download the `.aab` from the tag themselves; the decision stands.
 - **Date:** 2026-09-20
 
 ## Context

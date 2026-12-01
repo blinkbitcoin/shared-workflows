@@ -99,6 +99,19 @@ setup() {
   printf '%s\n' "$dirs" | grep -qxF '/.github/actions/*' || fail "the composite actions are not watched: $dirs"
 }
 
+@test "dependabot proposes a shared npm patch after 1 day and a minor or major after 7, as fixes that release the package" {
+  cfg="$REPO_ROOT/.github/dependabot.yml"
+  npm='.updates[] | select(.package-ecosystem == "npm")'
+  [ "$(yq -r "[$npm] | length" "$cfg")" -eq 1 ] || fail "not exactly one npm entry"
+  dir="$(yq -r "$npm | .directory" "$cfg")"
+  [ "$dir" = "/packages/app-tooling/sync/dev-dependencies" ] || fail "the npm entry watches $dir"
+  [ -f "$REPO_ROOT$dir/package.json" ] || fail "no package.json at $dir"
+  [ "$(yq -r "$npm | .cooldown.default-days" "$cfg")" = "7" ] || fail "the npm cooldown is not 7 days"
+  [ "$(yq -r "$npm | .cooldown.semver-patch-days" "$cfg")" = "1" ] || fail "the npm patch cooldown is not 1 day"
+  [ "$(yq -r "$npm | .commit-message.prefix" "$cfg")" = "fix(app-tooling)" ] \
+    || fail "an npm bump must be a fix(app-tooling) commit, or release-please never releases it"
+}
+
 @test "maestro restores the CLI everywhere and saves it only when the caller says so" {
   # test-e2e.yml passes save-cache: false off the default branch, whose cache
   # scope its own entries would otherwise crowd; the default keeps every other

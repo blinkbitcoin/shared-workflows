@@ -29,11 +29,18 @@ TIMING_DIR ?= .timing/$(TIMING_RUN)
 export TIMING_RUN TIMING_DIR
 TIMED = $(MISE) node scripts/self/time-step.mjs $@ --
 
+# The cores to spread a gate over: shellcheck's processes, bats' jobs.
+CORES := $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+
 # shellcheck, actionlint and zizmor: the three linters of the CI code, one
 # gate, as `check-ci` is one gate in a consumer.
 #
 # `find`, not `scripts/*/*.sh`: that glob is fixed at depth 2, so a script one
 # directory deeper is skipped silently. Same form as scripts/ci/check-ci.sh.
+# shellcheck runs eight scripts per process, one process per core: over the
+# repository's 170-odd scripts in one process it took 51 s on eighteen cores,
+# and spread out it takes 7. xargs exits non-zero when any process found a
+# problem, after every process has finished, so each finding is printed.
 #
 # The --offline flag of zizmor: the online audits call the GitHub API, and a gate must give
 # the same answer without a network. Policy (tag pins allowed) in
@@ -42,7 +49,7 @@ TIMED = $(MISE) node scripts/self/time-step.mjs $@ --
 # from a worktree nested in another checkout (`.claude/worktrees/<name>/`) it
 # would read that checkout's policy instead of this one's.
 check-ci: ## Lint the scripts (shellcheck), the workflows and actions (actionlint) and audit their security (zizmor)
-	$(TIMED) find scripts plugins -name '*.sh' -exec shellcheck -x {} +
+	$(TIMED) bash -c "set -o pipefail; find scripts plugins -name '*.sh' -print0 | xargs -0 -n 8 -P $(CORES) shellcheck -x"
 	$(TIMED) actionlint -color
 	$(TIMED) zizmor --offline --min-severity medium --config .github/zizmor.yml .github
 # One bats job per core: the suite is about 1,200 cases that each start a
@@ -51,9 +58,22 @@ check-ci: ## Lint the scripts (shellcheck), the workflows and actions (actionlin
 # one case at a time. Every test therefore has to stand alone - its own temp
 # directory, no fixed wait for a background process (poll for it), no path
 # another test writes (see CONTRIBUTING.md).
-BATS_JOBS := $(shell command -v parallel >/dev/null 2>&1 && (getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4) || echo 1)
+BATS_JOBS := $(shell command -v parallel >/dev/null 2>&1 && echo $(CORES) || echo 1)
+#
+# TEST_UNIT_GROUP=<group> runs one of the three groups self-unit.yml's Tests
+# matrix splits the suite into, side by side (scripts/self/test-group.sh says
+# which file is in which); unset, every file. A group the script does not know
+# stops make before bats starts, rather than running nothing and passing.
+ifdef TEST_UNIT_GROUP
+TEST_UNIT_FILES := $(shell bash scripts/self/test-group.sh $(TEST_UNIT_GROUP) || echo FAILED)
+ifneq ($(filter FAILED,$(TEST_UNIT_FILES)),)
+$(error scripts/self/test-group.sh could not list TEST_UNIT_GROUP=$(TEST_UNIT_GROUP))
+endif
+else
+TEST_UNIT_FILES := test/
+endif
 test-unit: ## bats over the scripts, the workflows' shape and the docs' facts, one job per core
-	$(TIMED) bats --jobs $(BATS_JOBS) --timing --report-formatter junit --output $(TIMING_DIR) test/
+	$(TIMED) bats --jobs $(BATS_JOBS) --timing --report-formatter junit --output $(TIMING_DIR) $(TEST_UNIT_FILES)
 # packages/app-tooling/versions.json is the one file a version is edited in;
 # scripts/lib/versions.sh (and its package copy) and the [tools] block of
 # .mise.toml are generated from it. First that nothing generated has drifted
@@ -117,10 +137,21 @@ test-smoke-local-android: ## test-smoke-local, then the unsigned Android build
 report-run-timing: ## Show where a GitHub Actions run spent its time (RUN=<run URL>, ARGS=<more trace-run options>)
 	$(if $(RUN),,$(error RUN is empty: make report-run-timing RUN=<run URL> [ARGS='--logs --compare <run URL>']))
 	$(MISE) node packages/app-tooling/bin/trace-run.mjs $(RUN) $(ARGS)
+# Not part of `check`: it reads the npm registry and GitHub releases, so it
+# needs the network, and its verdict moves with each release upstream rather
+# than with a change here. self-dependency-age.yml runs it weekly. It checks
+# development dependencies only: the npm packages an app takes, this package's
+# own devDependencies (--dev-only: its `dependencies` are not read), and the
+# tools versions.json pins (GITHUB_TOKEN, when set, lifts the GitHub rate limit).
+check-dependency-age: ## Fail when a pinned development dependency or tool is past its age limit (90 days) while a newer release exists - needs the network
+	$(MISE) node packages/app-tooling/bin/check-dependency-age.mjs --dev-only \
+		--package-json packages/app-tooling/sync/dev-dependencies/package.json \
+		--package-json packages/app-tooling/package.json \
+		--versions-json packages/app-tooling/versions.json
 # Clone-wide, not worktree-scoped: a git worktree shares .git/hooks with the
 # main checkout, so this installs the hooks for every worktree of this clone.
 setup-hooks: ## Install the git hooks (lefthook) - affects the whole clone, not just this worktree
 	$(MISE) lefthook install
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
-.PHONY: check-ci check-secrets report-timing test test-unit test-package test-scripts test-fastlane check-version-pins check-tool-versions check-spell check test-smoke-local test-smoke-local-android report-run-timing setup-hooks help
+.PHONY: check-ci check-secrets report-timing test test-unit test-package test-scripts test-fastlane check-version-pins check-tool-versions check-spell check test-smoke-local test-smoke-local-android report-run-timing check-dependency-age setup-hooks help

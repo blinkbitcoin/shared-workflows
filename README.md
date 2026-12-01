@@ -193,11 +193,12 @@ same sha, which is how a release refuses to build on a red `main`.
 
 | Workflow           | Jobs                              | What it does                                                                                   |
 | ------------------ | --------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `self-ci.yml`      | `Changes`<br>`Checks / CI`<br>`Checks / Secrets`<br>`Checks / Versions`<br>`Checks / Spell`<br>`Checks / Commits`<br>`Unit / Tests`<br>`Unit / Package`<br>`Unit / Ruby`<br>`Store notes / Dry run / Draft`<br>`Store notes / Validate` | The gates of `make check`, a job each so a run names the one that failed, and the store notes dry run - this repository only. `Changes` skips CI, Versions and Package when the diff cannot affect them |
+| `self-ci.yml`      | `Changes`<br>`Checks / CI`<br>`Checks / Secrets`<br>`Checks / Versions`<br>`Checks / Spell`<br>`Checks / Commits`<br>`Unit / Tests / Native and release`<br>`Unit / Tests / CI and security`<br>`Unit / Tests / Repository`<br>`Unit / Package`<br>`Unit / Ruby`<br>`Store notes / Dry run / Draft`<br>`Store notes / Validate` | The gates of `make check`, a job each so a run names the one that failed, and the store notes dry run - this repository only. `Changes` skips CI, Versions and Package when the diff cannot affect them |
 | `self-checks.yml`  | `CI`<br>`Secrets`<br>`Versions`<br>`Spell`<br>`Commits` | shellcheck, actionlint and zizmor; gitleaks; version agreement; typos; commitlint. Called by `self-ci.yml` |
-| `self-unit.yml`    | `Tests`<br>`Package`              | The bats suite, and node:test over every package under `packages/`. Called by `self-ci.yml` |
+| `self-unit.yml`    | `Tests / Native and release`<br>`Tests / CI and security`<br>`Tests / Repository`<br>`Package`<br>`Ruby` | The bats suite in three groups (`scripts/self/test-group.sh`), node:test over every package under `packages/`, and the Ruby lanes' unit tests (`make test-fastlane`). Called by `self-ci.yml` |
 | `self-store-notes.yml` | `Dry run`<br>`Validate` | `pr-store-notes.yml` run for real against the template in a dry run, then its `section` output checked. Called by `self-ci.yml` and `self-release.yml` |
 | `self-smoke.yml`   | `Checks`<br>`Unit`<br>`E2E`       | Runs the family against a real consumer repo. Weekly, and on dispatch                          |
+| `self-dependency-age.yml` | `Check` | `make check-dependency-age`: fails when a pinned development dependency or a tool in `versions.json` is past its age limit, 90 days, while a newer release exists. Weekly, and on dispatch |
 | `self-smoke-local.yml` | `Prepare`<br>`Build Android` | The Linux release jobs against the template, run on a laptop with act (`make test-smoke-local`). Dispatch-only, never run on GitHub |
 | `self-release.yml` | `Release PR`<br>`Store notes`<br>`Major tag`<br>`Publish app-tooling` | release-please maintains the version PR; on release, the store notes dry run runs from the release commit, then `v0` and `v0.<minor>` move and the npm package is tested, then packed, attested and published |
 
@@ -205,7 +206,7 @@ same sha, which is how a release refuses to build on a red `main`.
 
 | Path                   | Responsibility                                                                                                            |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `.github/workflows/`   | The <!--count:workflows-->29<!--/count--> workflows above. Thin: a workflow wires inputs and calls a script                                                  |
+| `.github/workflows/`   | The <!--count:workflows-->30<!--/count--> workflows above. Thin: a workflow wires inputs and calls a script                                                  |
 | `.github/actions/`     | <!--count:actions-->5<!--/count--> composite actions — `setup`, `maestro`, `native-key`, `free-disk`, `forensics` — the steps repeated across workflows |
 | `scripts/checks/`      | A gate each: audit, commits, expo-health, generated, secrets; plus the scripts that pick the consumer's over this repo's   |
 | `scripts/ci/`          | Runner plumbing: Android SDK, KVM, disk pressure, pnpm store, badges, cancel-runs, tool versions                          |
@@ -218,7 +219,7 @@ same sha, which is how a release refuses to build on a red `main`.
 | `scripts/web/`         | Expo web export, Playwright install, cache keys, run                                                                      |
 | `scripts/hooks/`       | Git hooks a consumer installs from the package: the reinstall when the lockfile moved                                     |
 | `scripts/lib/`         | Shared bash: common helpers, env building and validation, the marker-delimited body section, git cleanliness, versions |
-| `scripts/self/`        | This repo's own upkeep: version agreement, the major tag, the local smoke, the release-PR dispatch, the adoption-doc table, the store notes dry run's section check, the self-CI change classifier, the app-tooling pack the release attests |
+| `scripts/self/`        | This repo's own upkeep: version agreement and the files `versions.json` generates, the workflow interfaces the contract check reads, the major tag, the local smoke and its Android SDK, the copies the package ships, the adoption-doc table, the store notes dry run's section check, the self-CI change classifier, the bats groups and the Ruby lanes' tests CI runs, the timing of `make check`, the app-tooling pack the release attests |
 | `test/`                | <!--count:bats-files-->170<!--/count-->+ bats files, <!--count:tests-->2100<!--/count-->+ tests, plus `fixtures/consumer-min/` and `fixtures/consumer-bare/` — the callers the docs are held to |
 | `packages/app-tooling/` | `@blinkbitcoin/app-tooling` — the pinned tool table, the contract a consumer is checked against, the repository guards, the badge renderer, the store notes generator, the security scanners, the store lanes (`fastlane/`), the shared app suites, the programs an app's Makefile calls (ports, prebuild check, script tests, doctor), the Maestro suite runners for a laptop and the web preview server; under `expo/`, the presets an Expo app extends: Jest, oxlint, Biome, Metro, Playwright, lefthook, fingerprint, TypeScript, commitlint |
 | `plugins/store-release/` | The Claude Code plugin an app installs for store setup: four skills (consoles, credentials, metadata, setup), each with its offline tests; `.claude-plugin/` at the root is the marketplace that offers it |
@@ -244,11 +245,14 @@ npx --package=@blinkbitcoin/app-tooling check-tool-versions
 npx --package=@blinkbitcoin/app-tooling check-tool-versions typos shellcheck
 ```
 
-`make check-version-pins` binds `versions.json` to `scripts/lib/versions.sh` and
-`.mise.toml` for the seven tools the workflows install themselves (`actionlint`,
-`shellcheck`, `yq`, `typos`, `lefthook`, `zizmor`, `gitleaks`), and one-way for `bats`, `node` and
-`pnpm`. It is not a whole-file check: `act` is pinned in `.mise.toml` alone and
-is checked by nothing.
+`versions.json` is the only file a version is edited in.
+`node scripts/self/render-versions.mjs --write` generates `scripts/lib/versions.sh`
+(and its package copy) and the whole `[tools]` block of `.mise.toml`, between its
+`# versions:start` and `# versions:end` markers, from it: every tool of its `mise`
+list, `act`, `jq`, `semgrep` and `ruby` included. `make check-version-pins`
+first fails on a generated file that is not what `versions.json` makes, then on
+a workflow or action input default, still written by hand, that disagrees with
+the pin it mirrors.
 
 ## Pinning
 
@@ -274,12 +278,20 @@ own secrets.
 Two repo variables are worth setting. `E2E_IOS=true` runs the iOS suite on
 every push to `main` — macOS bills at ten times the Linux rate on a private repo, free on a public one, so it is opt-in
 per repo, and a PR runs it only with an `e2e:ios` label.
-`MACOS_RUNNER` moves iOS off `macos-26` onto another label or a
-self-hosted box.
+`WORKFLOWS_MACOS_RUNNER` moves iOS off `xcode-27` onto another label or a
+self-hosted box, one with the pinned Xcode.
 
-Two optional secrets. `RELEASE_PLEASE_TOKEN`, because a PR opened with
-`github.token` does not trigger CI, and release PRs should be checked before
-merge. And `consumer-token`, only when the smoke target is private.
+A few optional secrets. `pr-release.yml` starts the release PR's CI itself
+(its `ci-workflow` input, through `scripts/release/dispatch-release-pr-ci.sh`),
+because a PR opened with `github.token` gets a `pull_request` run that never
+gets a job. To have release-please open the PR as someone whose PR triggers CI
+like any other, set `RELEASE_TAGGER_APP_ID` and `RELEASE_TAGGER_APP_PRIVATE_KEY`,
+a GitHub App, which is preferred; `RELEASE_PLEASE_TOKEN` is the fallback when
+no App is configured. `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` on
+`check-security.yml` run its two LLM review jobs, which report skipped without
+one; on `pr-store-notes.yml` and `build-prepare.yml` they add the LLM pass to
+the store notes, which are drafted without it otherwise. And `consumer-token`, only when the consumer
+repository a workflow checks out is private.
 
 ## Documentation
 

@@ -17,6 +17,7 @@ rest explain the parts of it that surprise people.
 | Read what a failed (or passing) E2E run left behind, or where a job spent its time | [forensics.md](forensics.md) |
 | Choose a runner label, or understand the macOS bill | [runners.md](runners.md) |
 | Find where a CI run spent its time: queues, slow steps, the critical path | [consumer-guide.md](consumer-guide.md#where-a-run-spends-its-time) |
+| Find the pinned versions left behind a newer release past their age limit | [consumer-guide.md](consumer-guide.md#dependency-age) |
 
 ## One line each
 

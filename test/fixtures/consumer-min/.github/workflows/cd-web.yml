@@ -1,0 +1,23 @@
+name: CD / Web
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cd-web-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  web:
+    name: Deploy
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@v0
+    permissions:
+      contents: read
+      # The called workflow's `deploy` job needs these; a called job can only
+      # narrow the caller's token, never widen it, so they are granted here.
+      pages: write
+      id-token: write
+    with:
+      # The production bundle of a published release, deployed to Pages.
+      deploy: true

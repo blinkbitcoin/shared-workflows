@@ -23,3 +23,30 @@ updates:
           - "*"
     commit-message:
       prefix: "chore(dependencies)"
+  - package-ecosystem: npm
+    # The exact versions sync-tooling writes into every app's devDependencies, and
+    # the contract holds them to. A bump here is the family's upgrade of that
+    # tool: it runs this repository's suites first, and reaches an app with the
+    # shared-workflows pin (fix-tooling-pin runs sync-tooling).
+    directory: /packages/app-tooling/sync/dev-dependencies
+    schedule:
+      interval: weekly
+    # A minor or major release has a week to be yanked before it is proposed
+    # here, as for the actions; a patch has a day. A patch is most often a fix,
+    # so its wait is short, but not none: a hijacked package's bad release is
+    # most often a patch too, and a day is usually enough for it to be pulled.
+    # zizmor's dependabot-cooldown audit wants 7 days on every update, so its
+    # finding is ignored on the patch line alone (decided 2026-12-01), not by
+    # lowering the floor for the whole policy. Security updates are exempt
+    # from the cooldown and still arrive at once. The other limit is a maximum
+    # age: a pin may be at most 90 days old while a newer release exists,
+    # which Dependabot cannot enforce (it only proposes), so
+    # self-dependency-age.yml checks it every week.
+    cooldown:
+      default-days: 7
+      semver-patch-days: 1 # zizmor: ignore[dependabot-cooldown]
+    # One pull request per package: a linter's new version is reviewed on its
+    # own findings. fix, not chore: the bump changes what every app installs,
+    # so release-please releases the package for it.
+    commit-message:
+      prefix: "fix(app-tooling)"

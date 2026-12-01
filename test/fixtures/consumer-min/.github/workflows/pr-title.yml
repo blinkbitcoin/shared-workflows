@@ -1,4 +1,4 @@
-name: CI / PR Title
+name: PR / Title
 on:
   pull_request:
     types: [edited]

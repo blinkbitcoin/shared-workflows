@@ -329,6 +329,24 @@ package_json_has() {
   esac
 }
 require_cmd() { local c; for c in "$@"; do command -v "$c" >/dev/null 2>&1 || die "missing command: $c"; done; }
+# version_at_least HAVE WANT
+#
+# Whether the dotted version HAVE is WANT or newer, compared part by part as
+# numbers (27.10 is newer than 27.2) and a missing part counted as 0 (27 is
+# 27.0). Status 2, never a guess, when either is not dotted digits.
+version_at_least() {
+  local have want part i
+  for part in "$1" "$2"; do
+    case "$part" in '' | .* | *. | *..* | *[!0-9.]*) return 2 ;; *) ;; esac
+  done
+  IFS=. read -ra have <<<"$1"
+  IFS=. read -ra want <<<"$2"
+  for i in 0 1 2 3 4 5; do
+    [ "$((10#${have[i]:-0}))" -gt "$((10#${want[i]:-0}))" ] && return 0
+    [ "$((10#${have[i]:-0}))" -lt "$((10#${want[i]:-0}))" ] && return 1
+  done
+  return 0
+}
 # gh_ref_exists REF
 #
 # Whether the git ref REF (`tags/v1.2.3`, `heads/main`) exists in $GH_REPO.

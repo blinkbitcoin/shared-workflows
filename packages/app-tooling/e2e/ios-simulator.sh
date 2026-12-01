@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # iOS simulator plumbing for the E2E job.
 #   pick             boot a simulator and remember its udid ($WORKFLOWS_OUT/sim-udid,
-#                    $GITHUB_OUTPUT udid, WORKFLOWS_SIM_UDID in $GITHUB_ENV). Runner
-#                    images rotate generations, so no model is hardcoded: an
-#                    already-booted device wins, then the newest iPhone.
+#                    $GITHUB_OUTPUT udid, WORKFLOWS_SIM_UDID in $GITHUB_ENV), on
+#                    the runtime of the pinned iOS SDK (IOS_SDK_VERSION), never
+#                    an older one. Runner images rotate generations, so no
+#                    model is hardcoded: an already-booted device wins, then the
+#                    newest iPhone.
 #   wait             block until the picked device finished booting
 #   install <src>    install the .app (tar from ios-pack.sh, or a .app dir)
 #   record start|stop screen recording to $WORKFLOWS_OUT/ios.mp4
@@ -12,6 +14,8 @@
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 source "$(dirname "$0")/../lib/e2e-env.sh"
+# shellcheck source=scripts/lib/versions.sh
+source "$(dirname "$0")/../lib/versions.sh"
 
 require_cmd xcrun jq
 rec_pid_file="$WORKFLOWS_OUT/ios-record.pid"
@@ -68,7 +72,11 @@ esac
 
 case "${1:-}" in
   pick)
-    devices="$(xcrun simctl list -j devices available)"
+    # Only the pinned iOS SDK's runtime (iOS-27-2, or a patch of it such as
+    # iOS-27-2-1): the suite runs on the iOS the apps are built for.
+    runtime="com.apple.CoreSimulator.SimRuntime.iOS-${IOS_SDK_VERSION//./-}"
+    every_device="$(xcrun simctl list -j devices available)"
+    devices="$(printf '%s' "$every_device" | jq --arg rt "$runtime" '{devices: (.devices | with_entries(select(.key == $rt or (.key | startswith($rt + "-")))))}')"
     # Prefer a device that is already up (a developer Mac, and a warm runner):
     # booting a second one costs a minute and confuses `simctl ... booted`.
     udid="$(printf '%s' "$devices" | jq -r '
@@ -81,7 +89,10 @@ case "${1:-}" in
       udid="$(printf '%s' "$devices" | jq -r '
         [.devices[][] | select(.isAvailable and (.name | startswith("iPhone")))] | .[0].udid // ""')"
     fi
-    [ -n "$udid" ] || { xcrun simctl list devices available >&2; die "no available iPhone simulator on this machine"; }
+    [ -n "$udid" ] || {
+      xcrun simctl list devices available >&2
+      die "no available iPhone simulator on iOS $IOS_SDK_VERSION, the pinned iOS SDK's runtime ($runtime), on this machine. On a runner, the macos-runner input must be $IOS_RUNNER; on a Mac, run: bash node_modules/@blinkbitcoin/app-tooling/setup/ios.sh --boot"
+    }
     name="$(printf '%s' "$devices" | jq -r --arg u "$udid" '[.devices[][] | select(.udid == $u)] | .[0].name')"
     log "Using simulator: $name ($udid)"
     printf '%s\n' "$udid" > "$WORKFLOWS_OUT/sim-udid"

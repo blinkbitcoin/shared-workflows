@@ -90,6 +90,15 @@ jobs:
       # toolchain and targets as self-unit.yml's Package and Ruby jobs: the
       # node:test suites at 100% coverage (package.test.mjs also holds every
       # export to the `files` list), then the fastlane lanes the package ships.
+      #
+      # The mise cache stays on here, by choice, though mise-action's README
+      # advises against restoring caches in a job that publishes. Its key is the
+      # same in every job, and any run on main can save it, so a compromised
+      # dependency in an ordinary CI job (an npm install script, an action whose
+      # tag moved) could plant tampered tools that this job then packs, attests
+      # and publishes to every app. Turning it off (`with: { cache: false }`)
+      # closes that path at the cost of installing the tools afresh on each
+      # package release; do that if this job's exposure ever outweighs the time.
       - name: Set up the toolchain
         uses: jdx/mise-action@v5
 
@@ -101,11 +110,12 @@ jobs:
 
       # registry-url + scope write the .npmrc that routes @blinkbitcoin to
       # GitHub Packages, which is where the org's other @blinkbitcoin packages
-      # live - so this needs github.token and no separate npm credential.
+      # live - so this needs github.token and no separate npm credential. No
+      # node-version: the node mise installed above, from versions.json, is the
+      # one the package was just tested under, and setup-node takes it from PATH.
       - name: Set up Node and the @blinkbitcoin registry
         uses: actions/setup-node@v7
         with:
-          node-version: 24
           registry-url: https://npm.pkg.github.com
           scope: '@blinkbitcoin'
 

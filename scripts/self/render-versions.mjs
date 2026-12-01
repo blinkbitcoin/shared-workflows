@@ -2,7 +2,9 @@
 // Generate this repository's copies of the pinned versions from the one file
 // they are edited in, packages/app-tooling/versions.json:
 //
-//   scripts/lib/versions.sh               from its `shell` list (every line)
+//   scripts/lib/versions.sh               from its `shell` list (every line;
+//                                         an entry's `platform` names a pin
+//                                         under `platforms`)
 //   packages/app-tooling/lib/versions.sh  the package's byte-identical copy
 //   .mise.toml                            from its `mise` list, between the
 //                                         versions:start / versions:end markers
@@ -40,11 +42,28 @@ function commentLines(entry) {
 }
 
 /**
- * The version of one entry: from `tools` when it names a tool there, from its
- * own `own` field (`version` or `value`) otherwise - never both, so a version
- * is written once.
+ * The value at a dotted path under `platforms` (`ios.xcode`), which every app
+ * is built with: a shell line names it with `platform` instead of copying it.
+ */
+function platform(table, entry, own, where) {
+  if (entry[own] !== undefined || entry.tool !== undefined) {
+    throw new Error(`${where} names the platform pin ${entry.platform} and also sets its own ${entry[own] === undefined ? 'tool' : own}; keep one`);
+  }
+  const value = String(entry.platform)
+    .split('.')
+    .reduce((node, key) => (node !== null && typeof node === 'object' ? node[key] : undefined), table.platforms);
+  if (value === undefined) throw new Error(`${where} names the platform pin ${entry.platform}, which is not in platforms`);
+  return value;
+}
+
+/**
+ * The version of one entry: from `platforms` when it names a pin there with
+ * `platform`, from `tools` when it names a tool there, from its own `own`
+ * field (`version` or `value`) otherwise - never two, so a version is written
+ * once.
  */
 function resolve(table, entry, own, where) {
+  if (entry.platform !== undefined) return platform(table, entry, own, where);
   if (entry.tool !== undefined && table.tools?.[entry.tool] !== undefined) {
     if (entry[own] !== undefined) {
       throw new Error(`${where} names the tool ${entry.tool}, whose version is in tools, and also sets its own ${own}; keep one`);

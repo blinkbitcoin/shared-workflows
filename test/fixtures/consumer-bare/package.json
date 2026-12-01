@@ -12,7 +12,7 @@
   "private": true,
   "packageManager": "pnpm@12.3.4",
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "dependencies": {
     "react": "19.1.1",

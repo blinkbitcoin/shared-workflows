@@ -789,3 +789,23 @@ trace: second 0.5s" ] || fail "stderr: $(cat "$BATS_TEST_TMPDIR/err")"
 |---|---|
 | two | 3s |" ] || fail "summary: $(cat "$GITHUB_STEP_SUMMARY")"
 }
+
+@test "version_at_least compares dotted versions part by part, as numbers" {
+  source "$REPO_ROOT/scripts/lib/common.sh"
+  version_at_least 27.2 27.2 || fail "equal is at least"
+  version_at_least 27.10 27.2 || fail "27.10 is newer than 27.2"
+  version_at_least 28 27.2 || fail "a missing part is 0, and a newer major wins"
+  version_at_least 27.2.1 27.2 || fail "a longer newer version"
+  version_at_least 27.0 27 || fail "27.0 is 27"
+  version_at_least 08.1 8.1 || fail "a leading zero is not octal"
+  run version_at_least 27.1 27.2
+  [ "$status" -eq 1 ] || fail "27.1 is older than 27.2: status $status"
+  run version_at_least 26.9.9 27
+  [ "$status" -eq 1 ] || fail "an older major: status $status"
+  for bad in '' 27.x .27 27. 27..2 'Xcode 27'; do
+    run version_at_least "$bad" 27
+    [ "$status" -eq 2 ] || fail "have '$bad' is not a version: status $status"
+    run version_at_least 27 "$bad"
+    [ "$status" -eq 2 ] || fail "want '$bad' is not a version: status $status"
+  done
+}

@@ -2,29 +2,22 @@ name: CI / Web
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-  release:
-    types: [published]
 permissions:
   contents: read
 concurrency:
-  group: web-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-web-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   web:
     name: Export
     uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@v0
     permissions:
       contents: read
-      # The called workflow's `deploy` job needs these; a called job can only
-      # narrow the caller's token, never widen it, so they are granted here.
+      # The called workflow's `deploy` job asks for these even when it is
+      # skipped; a called job can only narrow the caller's token, never widen
+      # it, so they are granted here. cd-web.yml is what deploys.
       pages: write
       id-token: write
     with:
-      # PRs export a dev build (fast smoke); a published release exports the
-      # production bundle that actually gets deployed to Pages.
-      # The non-empty value MUST sit in the `&&` slot: GitHub's `&&` yields the
-      # first falsy operand and `||` the first truthy one, so
-      # `cond && '' || '--dev'` evaluates to '--dev' on BOTH branches (the empty
-      # string is falsy) and would quietly deploy a dev bundle.
-      build-arguments: ${{ github.event_name != 'release' && '--dev' || '' }}
-      deploy: ${{ github.event_name == 'release' }}
+      # A dev build: a fast smoke of the export on every pull request.
+      build-arguments: --dev

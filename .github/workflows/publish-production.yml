@@ -34,7 +34,7 @@ on:
       macos-runner:
         description: Runner label for macOS jobs
         type: string
-        default: 'macos-26'
+        default: 'xcode-27'
       native-cache-version:
         description: Native cache key prefix
         type: string
@@ -112,7 +112,7 @@ on:
         type: string
         default: ''
       store-uploads-enabled:
-        description: Whether the store jobs run. Off, the pipeline still builds, verifies and publishes its artifacts, so a repository with no store credentials works
+        description: Whether the store jobs run. Off, no store is touched, and the security scan, the GitHub release, the stage record, OTA and the web deploy still run as their own inputs ask, so a repository with no store credentials works
         type: boolean
         default: false
       huawei-uploads-enabled:
@@ -128,7 +128,7 @@ on:
         type: boolean
         default: false
       ota-cli-version:
-        description: Pinned OTA CLI version (empty takes publish-ota.yml's default)
+        description: Exact eoas version for the OTA publish. Empty fails the publish (scripts/ota/publish.sh refuses an unpinned CLI), so pin a version whenever ota-enabled is on
         type: string
         default: ''
       manifest-url:

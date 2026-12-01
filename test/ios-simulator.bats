@@ -74,14 +74,16 @@ approval() { # <scheme>
   printf 'simctl spawn SIM-UDID defaults write com.apple.launchservices.schemeapproval com.apple.CoreSimulator.CoreSimulatorBridge-->%s -string com.example.app' "$1"
 }
 
-# A device list in simctl's shape, one runtime, from "udid:name:state" triples.
+# A device list in simctl's shape, from "udid:name:state" triples, all on the
+# pinned iOS SDK's runtime; with RUNTIME set, on that one instead.
 devices() {
-  local entry udid name state rows=""
+  local entry udid name state rows="" pinned
+  pinned="$(. "$REPO_ROOT/scripts/lib/versions.sh" && printf '%s' "${IOS_SDK_VERSION//./-}")"
   for entry in "$@"; do
     IFS=: read -r udid name state <<< "$entry"
     rows="$rows${rows:+,}{\"udid\":\"$udid\",\"name\":\"$name\",\"state\":\"$state\",\"isAvailable\":true}"
   done
-  printf '{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-18-0":[%s]}}' "$rows"
+  printf '{"devices":{"com.apple.CoreSimulator.SimRuntime.%s":[%s]}}' "${RUNTIME:-iOS-$pinned}" "$rows"
 }
 
 # A PATH holding only the named tools, linked from the real PATH, plus any
@@ -156,10 +158,31 @@ only_path() {
   STUB_DEVICES="$(devices "PAD-1:iPad Pro:Booted")"
   run sim pick
   [ "$status" -eq 1 ] || fail "expected exit 1, got $status: $output"
-  contains "$output" "::error::no available iPhone simulator on this machine" || fail "output: $output"
+  contains "$output" "::error::no available iPhone simulator on iOS" || fail "output: $output"
   contains "$output" "the plain device list" || fail "the device list was not shown: $output"
   [ ! -f "$WORKFLOWS_OUT/sim-udid" ] || fail "a udid was recorded: $(cat "$WORKFLOWS_OUT/sim-udid")"
   ! grep -q "simctl boot" "$CALLS" || fail "something was booted: $(cat "$CALLS")"
+}
+
+@test "pick takes only the pinned iOS SDK's runtime: an iPhone booted on an older iOS is passed over" {
+  local pinned older newer
+  pinned="$(. "$REPO_ROOT/scripts/lib/versions.sh" && printf '%s' "${IOS_SDK_VERSION//./-}")"
+  older="$(RUNTIME=iOS-1-0 devices "OLD-1:iPhone 16:Booted")"
+  newer="$(RUNTIME="iOS-$pinned-1" devices "NEW-1:iPhone 16:Shutdown")"
+  export STUB_DEVICES
+  STUB_DEVICES="$(jq -cn --argjson a "$older" --argjson b "$newer" '{devices: ($a.devices + $b.devices)}')"
+  run sim pick
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  contains "$output" "Using simulator: iPhone 16 (NEW-1)" || fail "a patch of the pinned runtime counts, an older one does not: $output"
+}
+
+@test "with iPhones only on an older iOS, pick is refused naming the runtime it needs" {
+  export STUB_DEVICES
+  STUB_DEVICES="$(RUNTIME=iOS-1-0 devices "OLD-1:iPhone 16:Booted")"
+  run sim pick
+  [ "$status" -eq 1 ] || fail "expected exit 1, got $status: $output"
+  contains "$output" "the pinned iOS SDK's runtime (com.apple.CoreSimulator.SimRuntime.iOS-" || fail "output: $output"
+  contains "$output" "setup/ios.sh --boot" || fail "output: $output"
 }
 
 @test "a runner without xcrun is refused before any subcommand runs" {

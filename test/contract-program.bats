@@ -94,6 +94,7 @@ write_caller() {
   "devDependencies": { "knip": "^6", "@commitlint/cli": "^19" }
 }
 JSON
+  with_shared_pins "$TMP/package.json"
   printf '[tools]\nnode = "24"\npnpm = "12"\n' > "$TMP/.mise.toml"
   : > "$TMP/pnpm-lock.yaml"
 

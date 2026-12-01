@@ -1,4 +1,4 @@
-name: CI / CodeQL
+name: CI / Code scanning
 on:
   push:
     branches: [main]
@@ -9,12 +9,12 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: codeql-${{ github.ref }}
+  group: ci-code-scanning-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  codeql:
+  code-scanning:
     name: Analyze
-    # A called workflow can only NARROW the caller's token, so the analyze job's
+    # A called workflow can only NARROW the caller's token, so the code-scanning job's
     # `security-events: write` has to be granted here or the run dies as a
     # startup_failure before any job begins.
     permissions:

@@ -1,0 +1,42 @@
+{
+  "name": "@blinkbitcoin/app-tooling-dev-dependencies",
+  "private": true,
+  "description": "The exact versions sync-tooling writes into an app's devDependencies, and the contract's dev-dependency-pins row holds it to. Dependabot proposes a new patch once it is a day old and a new minor or major once it is 7 days old, and a pin may be at most 90 days old while a newer release exists (self-dependency-age.yml checks it weekly). appTooling.when says which apps take each one (stack, and the contract profile, checks when unset); appTooling.expoInstall lists the packages tied to the Expo SDK, which `expo install` adds at the version that SDK expects; a pin held past that age on purpose is a dependencyAge exception in the repository's app-tooling.json, with its reason.",
+  "devDependencies": {
+    "@biomejs/biome": "2.6.4",
+    "@commitlint/cli": "21.2.4",
+    "@commitlint/config-conventional": "21.2.4",
+    "@playwright/test": "1.64.1",
+    "@testing-library/react-native": "14.1.0",
+    "@typescript/native": "npm:typescript@7.1.0-beta",
+    "eslint-plugin-expo": "1.2.1",
+    "expo-doctor": "1.21.5",
+    "jest": "30.5.2",
+    "knip": "6.44.1",
+    "lefthook": "2.2.4",
+    "oxlint": "1.95.0"
+  },
+  "appTooling": {
+    "when": {
+      "@biomejs/biome": {},
+      "@commitlint/cli": {},
+      "@commitlint/config-conventional": {},
+      "@playwright/test": { "profile": "web" },
+      "@testing-library/react-native": { "stack": "expo", "profile": "unit" },
+      "@typescript/native": {},
+      "eslint-plugin-expo": { "stack": "expo" },
+      "expo-doctor": { "stack": "expo" },
+      "jest": { "stack": "expo", "profile": "unit" },
+      "knip": {},
+      "lefthook": {},
+      "oxlint": {}
+    },
+    "expoInstall": {
+      "@expo/fingerprint": { "profile": "release" },
+      "@types/react": {},
+      "expo-build-properties": {},
+      "jest-expo": { "profile": "unit" },
+      "typescript": {}
+    }
+  }
+}

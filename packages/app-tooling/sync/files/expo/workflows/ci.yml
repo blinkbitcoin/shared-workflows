@@ -1,0 +1,70 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    # No paths-ignore: it would be a second, narrower docs rule that already
+    # disagrees with the classifier's (it misses LICENSE and the issue/PR
+    # templates). check.yml's `changes` job is the single source - it
+    # classifies pushes too, so a docs-only merge still skips unit and e2e.
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+jobs:
+  checks:
+    name: Checks
+    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0
+  unit:
+    name: Unit
+    needs: checks
+    # `!= 'false'`: an output that never arrived runs the suite. A docs-only
+    # change is `false` here too.
+    if: ${{ needs.checks.outputs.unit-changed != 'false' }}
+    uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@v0
+  e2e:
+    name: E2E
+    # `unit` as well as `checks`: a failed unit run then never reaches E2E. A
+    # *skipped* one must not stop it - a change to Maestro flows alone skips
+    # unit and still has to run here - hence `!cancelled()` and the explicit
+    # result check, in place of the implicit success() that `needs` adds.
+    needs: [checks, unit]
+    if: >-
+      !cancelled() &&
+      needs.checks.result == 'success' &&
+      contains(fromJSON('["success", "skipped"]'), needs.unit.result) &&
+      needs.checks.outputs.e2e-changed != 'false'
+    uses: blinkbitcoin/shared-workflows/.github/workflows/test-e2e.yml@v0
+    with:
+      # iOS is opt-in because macOS bills at 10x on a private repo. On a
+      # public repo standard runners are free, macOS included, so set the repo
+      # variable E2E_IOS=true and take the coverage on every push to main. A
+      # PR runs iOS only with the `e2e:ios` label (the `labeled` trigger above
+      # is what makes the label alone start a run), so it waits for Android
+      # alone, a third of the wall-clock. See docs/runners.md.
+      ios: ${{ (github.event_name != 'pull_request' && vars.E2E_IOS == 'true') || contains(github.event.pull_request.labels.*.name, 'e2e:ios') }}
+      macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}
+      dev-client: true
+  badges:
+    name: Badges
+    needs: [checks, unit, e2e]
+    # always(), so a red Unit still gets a red badge. A cancelled upstream job
+    # says nothing about the branch, and a docs-only change never ran the jobs
+    # the badges describe - in both cases the published badges stay as they are.
+    # publish-badges.yml itself also skips release events and fork PRs (no push token).
+    if: >-
+      always() &&
+      needs.checks.result != 'cancelled' &&
+      needs.unit.result != 'cancelled' &&
+      needs.e2e.result != 'cancelled' &&
+      needs.checks.outputs.docs-only != 'true'
+    permissions:
+      contents: write # publish-badges.sh pushes the gh-pages branch
+    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-badges.yml@v0
+    with:
+      unit-result: ${{ needs.unit.result }}
+      e2e-result: ${{ needs.e2e.result }}
+      docs-only: ${{ needs.checks.outputs.docs-only }}

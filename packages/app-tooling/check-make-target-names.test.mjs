@@ -108,6 +108,24 @@ test('main follows include and -include to the fragments that exist, and holds t
   assert.match(err[0], /^check-knip \(knip\) is named after a tool/);
 });
 
+test("the shared sync/app.mk's targets are spared when the Makefile includes it, and an allowance for one is stale", () => {
+  const SHARED = 'include node_modules/@blinkbitcoin/app-tooling/sync/app.mk';
+  const files = { 'app.mk': 'check-expo-health: ## Expo SDK health\n\ttrue\n', 'package.json': JSON.stringify({ dependencies: { expo: '1' } }) };
+  const passed = capture();
+  assert.equal(main([], { ...passed.io, cwd: '/r', read: tree({ ...files, Makefile: `${SHARED}\n` }) }), 0);
+  assert.deepEqual(passed.err, []);
+  const stale = capture();
+  assert.equal(main(['--allow', 'check-expo-health=SDK'], { ...stale.io, cwd: '/r', read: tree({ ...files, Makefile: `${SHARED}\n` }) }), 1);
+  assert.equal(stale.err[0], '--allow check-expo-health is a target of the shared sync/app.mk, which is spared; drop it');
+  // Included under another name it is any fragment, held to the rule.
+  const other = capture();
+  assert.equal(main([], { ...other.io, cwd: '/r', read: tree({ ...files, Makefile: 'include vendor/app.mk\n' }) }), 1);
+  assert.match(other.err[0], /^check-expo-health \(expo\) is named after a tool/);
+  // The include with the package not installed spares nothing.
+  const missing = capture();
+  assert.equal(main([], { ...missing.io, cwd: '/r', read: tree({ 'package.json': files['package.json'], Makefile: `${SHARED}\n${MAKEFILE}` }) }), 0);
+});
+
 test('main works with neither a .mise.toml nor a package.json', () => {
   const { out, io } = capture();
   assert.equal(main([], { ...io, cwd: '/r', read: tree({ Makefile: MAKEFILE }) }), 0);

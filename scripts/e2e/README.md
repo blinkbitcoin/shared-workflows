@@ -35,11 +35,12 @@ pure-bash fallback).
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `WORKFLOWS_PLATFORM` | (none) | `ios` or `android`, used when a script is called without its positional platform argument. |
-| `WORKFLOWS_XCODE` | (none) | Xcode version; `ios-build.sh` runs `sudo xcode-select -s /Applications/Xcode_$WORKFLOWS_XCODE.app` when set. |
+| `WORKFLOWS_XCODE_VERSION` | (none) | Xcode version; `select-xcode.sh` publishes its `DEVELOPER_DIR` (the pinned `IOS_XCODE_VERSION` when empty) for every later step. |
 | `WORKFLOWS_NATIVE_STACK_INPUT` | (detect) | `expo` or `bare`; empty detects the stack (`scripts/lib/native-stack.sh`). |
 | `WORKFLOWS_APP_ID` | the stack's `app-config.sh`: `expo config` → `ios.bundleIdentifier` / `android.package`, or the bare app's `PRODUCT_BUNDLE_IDENTIFIER` / `applicationId` plus its debug `applicationIdSuffix` | Application id under test. The Expo config already carries any variant suffix, so nothing is appended. |
 | `IOS_BUNDLE_ID` / `ANDROID_PACKAGE` / `IOS_SCHEME` | (none) | Both stacks' `app-config.sh` answer these as given, before reading the app: `test-e2e.yml` exports its `ios-bundle-id`, `android-package` and `ios-scheme` inputs under these names. `WORKFLOWS_APP_ID` still wins over both for the app id. |
 | `WORKFLOWS_ANDROID_VARIANT` | `debug` | The bare stack's `android-package`: `debug` appends the debug build type's `applicationIdSuffix` (the id `assembleDebug` installs, which every E2E script wants); `release` answers the bare `applicationId`. Anything else fails. |
+| `WORKFLOWS_IOS_CONFIGURATION` | `Debug` | Xcode configuration of the iOS E2E app (`scripts/lib/e2e-app.sh`), from `test-e2e.yml`'s `ios-configuration` input: `ios-build.sh` builds it and the app lands in `ios/build/Build/Products/<configuration>-iphonesimulator`. `Release` embeds the JS bundle, so `app-launch.sh ios` does not wait for Metro, and the `ios` job neither starts nor waits for it and runs with `WORKFLOWS_DEV_CLIENT=false`. |
 | `WORKFLOWS_DEV_CLIENT` | `true` | Launch through the `expo-development-client` deep link and start Metro with `--dev-client`. Set `false` for a standalone build, and for a bare app (no dev-client launcher). |
 | `WORKFLOWS_MAESTRO_FLOWS` | `.maestro` | Flows directory, consumer-relative. `config.yaml` inside it is passed as `--config` when present. |
 | `WORKFLOWS_MAESTRO_INCLUDE_TAGS` | (none) | Passed as `--include-tags` only when set; the consumer's `config.yaml` normally carries `includeTags` already. |
@@ -72,11 +73,14 @@ iOS:
 
 ```
 prebuild.sh ios (expo prebuild | the committed ios/ checked) → pods.sh → ios-build.sh → ios-pack.sh
-ios-simulator.sh pick → metro-start.sh (expo start | react-native start) → ios-simulator.sh wait
+ios-simulator.sh pick → metro-start.sh (expo start | react-native start) [Debug only] → ios-simulator.sh wait
   → ios-simulator.sh install "$WORKFLOWS_OUT/<scheme>.app.tar"
-  → metro-wait.sh ios → app-launch.sh ios → ios-maestro.sh
+  → metro-wait.sh ios [Debug only] → app-launch.sh ios → ios-maestro.sh
   → collect-forensics.sh ios
 ```
+
+`[Debug only]`: with `WORKFLOWS_IOS_CONFIGURATION=Release` the bundle is in the
+app, so the `ios` job skips its "Start Metro" and "Wait for Metro" steps.
 
 Android (`android-maestro.sh` is the single-line entry for
 `reactivecircus/android-emulator-runner`'s `script:` and does the last five
@@ -92,7 +96,7 @@ metro-start.sh (expo start | react-native start) → metro-wait.sh android
 
 `@blinkbitcoin/app-tooling` ships copies of `ios-maestro.sh`,
 `android-maestro.sh`, `app-launch.sh`, `ios-simulator.sh`,
-`android-emulator.sh`, `collect-forensics.sh`, `maestro-bound.sh` and `maestro-suite.sh` under
+`android-emulator.sh`, `collect-forensics.sh`, `maestro-bound.sh`, `maestro-suite.sh` and `wait-for-http.sh` under
 `e2e/` (with `lib/e2e-env.sh` and the `lib/shared-env.sh` and `lib/e2e-*.sh`
 files it sources, `lib/expo-config.sh`, `lib/native-stack.sh` and
 each stack's `native/<stack>/app-config.sh`), so an app runs the

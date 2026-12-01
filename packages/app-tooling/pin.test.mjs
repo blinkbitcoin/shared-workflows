@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isCommit, locksAt, pinProblems, pinsIn, sharedDeps, specFor, tarballFor, workflowsPin } from './lib/pin.mjs';
+import { isCommit, locksAt, pinProblems, pinsIn, refFromRemote, sharedDeps, specFor, tarballFor, workflowsPin } from './lib/pin.mjs';
 
 const SHA = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
@@ -160,4 +160,26 @@ test('isCommit tells a full SHA from a tag or a short SHA', () => {
   assert.equal(isCommit(SHA), true);
   assert.equal(isCommit('v0'), false);
   assert.equal(isCommit('abc1234'), false);
+});
+
+test('refFromRemote finds the commit of a tag, an annotated tag or a branch, and the newest release tag on it', () => {
+  const C = 'c'.repeat(40);
+  const listing = [
+    `${SHA}\trefs/heads/main`,
+    `${OTHER}\trefs/tags/v0`,
+    `${C}\trefs/tags/v0.30.0`,
+    `${C}\trefs/tags/v0.30.0^{}`,
+    `${OTHER}\trefs/tags/v0.31.0`,
+    `${OTHER}\trefs/tags/v0.9.0`,
+    `${OTHER}\trefs/tags/app-tooling-v0.12.0`,
+    `${'d'.repeat(40)}\trefs/tags/v0.29.0`,
+    `${C}\trefs/tags/v0.29.0^{}`,
+    '',
+  ].join('\n');
+  assert.deepEqual(refFromRemote(listing, 'v0'), { commit: OTHER, version: 'v0.31.0' }, 'the highest of two, by number');
+  assert.deepEqual(refFromRemote(listing, 'v0.29.0'), { commit: C, version: 'v0.30.0' }, 'peeled to its commit');
+  assert.deepEqual(refFromRemote(listing, 'main'), { commit: SHA, version: null });
+  assert.deepEqual(refFromRemote(listing, C), { commit: C, version: 'v0.30.0' }, 'a SHA as it is');
+  assert.deepEqual(refFromRemote(listing, 'e'.repeat(40)), { commit: 'e'.repeat(40), version: null });
+  assert.equal(refFromRemote(listing, 'nope'), null);
 });

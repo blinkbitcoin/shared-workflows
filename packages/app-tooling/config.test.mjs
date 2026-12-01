@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CONFIG_FILE, ConfigError, portTable, PREBUILD_ASSERTIONS, prebuildConfig, readSection, SECTIONS, stringList, stringMap, testScriptsConfig } from './lib/config.mjs';
+import { CONFIG_FILE, ConfigError, dependencyAgeExceptions, portTable, PREBUILD_ASSERTIONS, prebuildConfig, readSection, SECTIONS, stringList, stringMap, testScriptsConfig } from './lib/config.mjs';
 
 const tree = (files) => (file) => files[file] ?? null;
 const at = (text) => tree({ '/r/app-tooling.json': text });
@@ -14,7 +14,33 @@ test('the family has one file, with a section per program', () => {
     ports: ['base', 'services', 'apiPath', 'allow', 'retired'],
     prebuild: ['scenarios', 'exclude', 'command'],
     testScripts: ['sources', 'tests'],
+    dependencyAge: ['exceptions'],
   });
+});
+
+test('dependencyAge exceptions: none when absent, each with a name and a reason, a version and an until day when given', () => {
+  assert.deepEqual(dependencyAgeExceptions(null), []);
+  assert.deepEqual(dependencyAgeExceptions({}), []);
+  const rules = [
+    { name: 'ruby', reason: 'the template pins 3.3', version: '3.3', until: '2027-03-31' },
+    { name: 'expo-*', reason: 'the Expo SDK picks it' },
+  ];
+  assert.deepEqual(dependencyAgeExceptions({ exceptions: rules }), rules);
+  const wrong = [
+    [{ exceptions: { ruby: 'x' } }, /"dependencyAge\.exceptions" must be a list of exceptions/],
+    [{ exceptions: ['ruby'] }, /"dependencyAge\.exceptions\[0\]" must be an object with a name and a reason/],
+    [{ exceptions: [{ name: 'ruby', reason: 'x', why: 'y' }] }, /\[0\]" has an unknown key "why"; an exception takes name, reason, version, until/],
+    [{ exceptions: [{ reason: 'x' }] }, /\[0\]" needs a name: a non-empty string/],
+    [{ exceptions: [{ name: 'ruby', reason: ' ' }] }, /\[0\]" needs a reason: a non-empty string/],
+    [{ exceptions: [{ name: 'ruby', reason: 'x', version: 3.3 }] }, /\[0\]"\.version must be a non-empty string/],
+    [{ exceptions: [{ name: 'ruby', reason: 'x', version: '' }] }, /\[0\]"\.version must be a non-empty string/],
+    [{ exceptions: [{ name: 'ruby', reason: 'x', until: '31/03/2027' }] }, /\[0\]"\.until must be a date, YYYY-MM-DD/],
+    [{ exceptions: [{ name: 'ruby', reason: 'x', until: '2027-02-30' }] }, /\[0\]"\.until must be a date, YYYY-MM-DD/],
+    [{ exceptions: [{ name: 'ruby', reason: 'x', until: '2027-13-01' }] }, /\[0\]"\.until must be a date, YYYY-MM-DD/],
+  ];
+  for (const [section, message] of wrong) {
+    assert.throws(() => dependencyAgeExceptions(section), (e) => e instanceof ConfigError && message.test(e.message) && e.message.startsWith('app-tooling.json: '), JSON.stringify(section));
+  }
 });
 
 test('a section that is there is returned, and a missing file or section reads as none', () => {
@@ -30,7 +56,7 @@ test('a file that is there and wrong is a ConfigError naming the file and the re
     ['{', /^app-tooling\.json: not valid JSON: /],
     ['[]', /^app-tooling\.json: the top level must be an object of sections$/],
     ['null', /the top level must be an object of sections/],
-    ['{"doc":{}}', /^app-tooling\.json: unknown section "doc"; the sections are testSiblings, docs, appSuites, ports, prebuild, testScripts$/],
+    ['{"doc":{}}', /^app-tooling\.json: unknown section "doc"; the sections are testSiblings, docs, appSuites, ports, prebuild, testScripts, dependencyAge$/],
     ['{"docs":[]}', /^app-tooling\.json: "docs" must be an object$/],
     ['{"docs":{"architecture":[],"allow":{}}}', /^app-tooling\.json: unknown key "docs\.allow"; "docs" takes architecture, allowTargetNames$/],
   ]) {

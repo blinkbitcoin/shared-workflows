@@ -48,8 +48,8 @@ resolve() { run bash "$REPO_ROOT/scripts/release/resolve-version.sh" "$REPO"; }
 # Past a pipe's buffer, `| head -1` exiting after the first match killed grep
 # with SIGPIPE under pipefail. Kept under Linux's 128 KiB cap on one variable.
 @test "the first version in a title of thousands of versions wins" {
-  local title='chore(main): release 2.5.0' i
-  for ((i = 0; i < 15000; i++)); do title+=$'\n9.9.9'; done
+  local title
+  title="chore(main): release 2.5.0"$'\n'"$(awk 'BEGIN { for (i = 0; i < 15000; i++) print "9.9.9" }')"
   commit
   RELEASE_PR_TITLE="$title" resolve
   [ "$status" -eq 0 ] || fail "exited $status: $output"

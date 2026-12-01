@@ -163,9 +163,32 @@ describe('Metro', () => {
     assert.deepEqual(metroProblems([], '/r', '.workflows'), ["Metro's resolver.blockList does not block .workflows"]);
   });
 
+  test("a bare app's Metro has no crawler, so a block of the absolute path is enough", () => {
+    assert.deepEqual(metroProblems([['^\\/r\\/\\.workflows\\/', '']], '/r', '.workflows', 'bare'), []);
+    assert.deepEqual(metroProblems([], '/r', '.workflows', 'bare'), ["Metro's resolver.blockList does not block .workflows"]);
+  });
+
   test('a block of only the absolute path misses what the crawler asks about', () => {
     assert.deepEqual(metroProblems([['^\\/r\\/\\.workflows\\/', '']], '/r', '.workflows'), [
       "Metro's resolver.blockList does not block the relative .workflows, which Expo's crawler asks about",
+    ]);
+  });
+
+  test('a block of the whole dot directory the directory sits in passes, sibling and all', () => {
+    // blink-mobile blocks all of .claude/: nothing there is app code.
+    assert.deepEqual(metroProblems([['^(?:\\/r\\/)?\\.claude(?:[\\\\/]|$)', '']], '/r', '.claude/worktrees'), []);
+  });
+
+  test('a sibling sharing the prefix is still named when the parent is not blocked whole, or is no dot directory', () => {
+    assert.deepEqual(metroProblems([['^(?:\\/r\\/)?\\.claude[\\\\/]worktrees', '']], '/r', '.claude/worktrees'), [
+      "Metro's resolver.blockList blocks .claude/worktrees-notes too: end the .claude/worktrees pattern at a separator",
+    ]);
+    // A top-level directory's parent is the checkout itself, never a dot directory.
+    assert.deepEqual(metroProblems([['^(?:\\/r\\/)?\\.workflows', ''], ['^\\/r\\/a\\.ts$', '']], '/r', '.workflows'), [
+      "Metro's resolver.blockList blocks .workflows-notes too: end the .workflows pattern at a separator",
+    ]);
+    assert.deepEqual(metroProblems([['^(?:\\/r\\/)?vendor', '']], '/r', 'vendor/checkouts'), [
+      "Metro's resolver.blockList blocks vendor/checkouts-notes too: end the vendor/checkouts pattern at a separator",
     ]);
   });
 
@@ -201,23 +224,31 @@ describe('zizmor', () => {
   });
 });
 
-test('parseArgs takes the directories, the worktrees directory and the root', () => {
-  assert.deepEqual(parseArgs([], '/w'), { root: '/w', directories: DIRS, worktrees: '.claude/worktrees' });
-  assert.deepEqual(parseArgs(['--root', 'app', '--directory', 'vendor/', '--directory', '.wt', '--worktrees', '.wt'], '/w'), {
-    root: path.resolve('/w', 'app'),
-    directories: ['vendor', '.wt'],
-    worktrees: '.wt',
-  });
-  for (const bad of [['--directory', '/abs'], ['--worktrees', '/abs'], ['--directory'], ['--nope', 'x']]) {
-    assert.throws(() => parseArgs(bad, '/w'), /unexpected .*: pass --root DIR, --directory RELATIVE-DIR and --worktrees RELATIVE-DIR/, bad.join(' '));
+test('parseArgs takes the directories, the worktrees directory, the root and the native stack', () => {
+  assert.deepEqual(parseArgs([], '/w'), { root: '/w', directories: DIRS, worktrees: '.claude/worktrees', stack: '' });
+  assert.deepEqual(
+    parseArgs(['--root', 'app', '--directory', 'vendor/', '--directory', '.wt', '--worktrees', '.wt', '--native-stack', 'bare'], '/w'),
+    { root: path.resolve('/w', 'app'), directories: ['vendor', '.wt'], worktrees: '.wt', stack: 'bare' },
+  );
+  for (const bad of [['--directory', '/abs'], ['--worktrees', '/abs'], ['--directory'], ['--nope', 'x'], ['--native-stack', 'flutter'], ['--native-stack']]) {
+    assert.throws(
+      () => parseArgs(bad, '/w'),
+      /unexpected .*: pass --root DIR, --directory RELATIVE-DIR, --worktrees RELATIVE-DIR and --native-stack expo\|bare/,
+      bad.join(' '),
+    );
   }
 });
 
 /** main over an in-memory tree; `loaded` answers the child processes by kind. */
-function run(files, { argv = [], loaded = {}, calls = [] } = {}) {
+function run(files, { argv = [], loaded = {}, calls = [], stack = 'expo', stacks = [] } = {}) {
   const out = { log: [], error: [] };
   const code = main(argv, {
     cwd: '/r',
+    // The stack lib/native-stack.mjs would detect, or the --native-stack input.
+    stackOf: (root, input) => {
+      stacks.push([root, input]);
+      return input || stack;
+    },
     // A package specifier resolves to its file under node_modules, as Node would.
     resolve: (specifier) => path.join('/r', 'node_modules', `${specifier}.json`),
     read: (file) => {
@@ -460,7 +491,26 @@ test('main names what oxlint gets wrong, and an oxlint that cannot load', () => 
 });
 
 test('main refuses a bad argument', () => {
-  assert.deepEqual(run({}, { argv: ['--nope'] }).error, ['ignored directories: unexpected --nope: pass --root DIR, --directory RELATIVE-DIR and --worktrees RELATIVE-DIR']);
+  assert.deepEqual(run({}, { argv: ['--nope'] }).error, [
+    'ignored directories: unexpected --nope: pass --root DIR, --directory RELATIVE-DIR, --worktrees RELATIVE-DIR and --native-stack expo|bare',
+  ]);
+});
+
+test("main asks Expo's crawler question of an Expo app only, by the detected stack or --native-stack", () => {
+  const files = { 'metro.config.js': '' };
+  const loaded = { metro: [['^\\/r\\/\\.workflows\\/', '']] };
+  const expo = run(files, { argv: ['--directory', '.workflows'], loaded });
+  assert.deepEqual(expo.error, [
+    "Metro's resolver.blockList does not block the relative .workflows, which Expo's crawler asks about",
+    'ignored directories: 1 problem(s)',
+  ]);
+  const stacks = [];
+  const detected = run(files, { argv: ['--directory', '.workflows'], loaded, stack: 'bare', stacks });
+  assert.equal(detected.code, 0, detected.error.join('\n'));
+  assert.deepEqual(stacks, [['/r', '']]);
+  const forced = [];
+  assert.equal(run(files, { argv: ['--directory', '.workflows', '--native-stack', 'bare'], loaded, stacks: forced }).code, 0);
+  assert.deepEqual(forced, [['/r', 'bare']]);
 });
 
 describe('loading the real configurations in a child process', () => {

@@ -35,11 +35,19 @@ backported fixes — a consumer is expected to move its pin forward.
 - **Permissions start at `contents: read`.** A job that needs more declares the
   extra scope and re-declares `contents: read`, because a job-level
   `permissions:` block replaces the top-level one instead of extending it.
-- **Third-party actions are pinned to a major tag** and bumped as a group by
-  Dependabot. That is a deliberate trade: a major tag still moves under us, so
-  the mitigation is that the set is small, first-party or well-known, and
-  reviewed on every bump. A consumer that needs immutability pins this
-  repository by sha rather than `@v0`, which fixes the action set too.
+- **Where the signing keys are, third-party actions are pinned by commit
+  SHA.** `build-ios.yml`, `build-android.yml`, `publish-store.yml` and the
+  `setup` and `native-key` composite actions they call pin every third-party
+  `uses:` to a full 40-character commit SHA with its release beside it, so no
+  one else can change the code that runs beside the keys between two runs;
+  `test/workflow-shape.bats` fails on a tag pin there. Everywhere else a
+  third-party action is pinned to a major tag. That is a deliberate trade: a
+  major tag still moves under us, so the mitigation is that the set is small,
+  first-party or well-known, and reviewed on every bump (`.github/zizmor.yml`
+  says why). Dependabot moves both kinds as a group, a SHA together with its
+  `# vX.Y.Z` comment, the composite actions included. A consumer that needs
+  immutability pins this repository by SHA rather than `@v0`, which fixes the
+  action set too.
 - **The `.workflows/` self-checkout must resolve to this repository.** Every job
   checks itself out via `job.workflow_repository` / `job.workflow_sha`; a
   regression there would run someone else's scripts under the consumer's token,
@@ -62,7 +70,8 @@ backported fixes — a consumer is expected to move its pin forward.
 Dependency exposure on the consumer side is watched by `check.yml`'s audit
 step. This repository's own dependencies are the actions pinned in
 `.github/workflows/` and `.github/actions/`, which Dependabot watches
-(`.github/dependabot.yml`), and the pinned tools in `.mise.toml`,
-`scripts/lib/versions.sh` and `packages/app-tooling/versions.json`, which no bot
-proposes updates for: they are bumped by hand, and `make check-version-pins` and
-`make check-tool-versions` hold the copies together.
+(`.github/dependabot.yml`), and the pinned tools in
+`packages/app-tooling/versions.json`, which no bot proposes updates for: a tool
+is bumped there by hand, `scripts/lib/versions.sh` and the `[tools]` block of
+`.mise.toml` are generated from it, and `make check-version-pins` and
+`make check-tool-versions` hold the copies and the installed tools to it.

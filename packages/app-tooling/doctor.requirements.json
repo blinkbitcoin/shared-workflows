@@ -34,8 +34,8 @@
     {
       "name": "xcodebuild",
       "command": "xcodebuild -version",
-      "minimum": "26.4.0",
-      "hint": "Install Xcode 26.4+ from the App Store, then: sudo xcode-select -s /Applications/Xcode.app",
+      "minimum": "27.2.0",
+      "hint": "Install Xcode 27.2 (the pinned one, versions.json platforms.ios.xcode) from the App Store or with xcodes, then: sudo xcode-select -s /Applications/Xcode.app",
       "platform": "darwin"
     },
     {

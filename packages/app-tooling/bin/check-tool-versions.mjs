@@ -20,8 +20,8 @@ import { answerHelp } from '../lib/usage.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
-/** The table, as `{ tools: { name: { version, args, match } } }`. */
-export function readTable(file = path.join(HERE, '..', 'versions.json')) {
+/** versions.json, as `{ tools: { name: { version, args, match } } }`. */
+export function readVersions(file = path.join(HERE, '..', 'versions.json')) {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
@@ -82,7 +82,7 @@ export function runTool(name, args) {
  */
 export function main(
   argv,
-  { table = readTable(), run = runTool, stdout = process.stdout, stderr = process.stderr } = {},
+  { table = readVersions(), run = runTool, stdout = process.stdout, stderr = process.stderr } = {},
 ) {
   if (answerHelp(argv, import.meta.url, (text) => stdout.write(`${text}\n`))) return 0;
   const wanted = argv.length > 0 ? argv : Object.keys(table.tools);

@@ -1,0 +1,24 @@
+name: CI / Code scanning
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '17 6 * * 1'
+permissions:
+  contents: read
+concurrency:
+  group: ci-code-scanning-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  code-scanning:
+    name: Analyze
+    # A called workflow can only NARROW the caller's token, so the code-scanning job's
+    # `security-events: write` has to be granted here or the run dies as a
+    # startup_failure before any job begins.
+    permissions:
+      contents: read
+      actions: read # workflow metadata for the SARIF upload
+      security-events: write # upload the SARIF results
+    uses: blinkbitcoin/shared-workflows/.github/workflows/check-code-scanning.yml@v0

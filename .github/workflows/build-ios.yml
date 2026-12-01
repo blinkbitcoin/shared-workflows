@@ -21,7 +21,7 @@ on:
       macos-runner:
         description: Runner label for the build job
         type: string
-        default: 'macos-26'
+        default: 'xcode-27'
       native-cache-version:
         description: Native cache key prefix; bump to invalidate every native cache at once
         type: string
@@ -39,7 +39,7 @@ on:
         type: string
         default: ''
       xcode-version:
-        description: Xcode version to build with (empty uses the runner default); sets DEVELOPER_DIR and is folded into the Pods cache key
+        description: Xcode version to build with (empty takes the pinned one, versions.json platforms.ios.xcode); sets DEVELOPER_DIR and is folded into the Pods cache key
         type: string
         default: ''
       environment:
@@ -140,7 +140,7 @@ jobs:
       WORKING_DIRECTORY: ${{ inputs.working-directory }}
       WORKFLOWS_NATIVE_STACK_INPUT: ${{ inputs.native-stack }}
       WORKFLOWS_FASTLANE_DIRECTORY: ${{ inputs.fastlane-directory }}
-      WORKFLOWS_XCODE: ${{ inputs.xcode-version }}
+      WORKFLOWS_XCODE_VERSION: ${{ inputs.xcode-version }}
       WORKFLOWS_STAGE: ${{ inputs.stage }}
       APP_VERSION: ${{ inputs.version }}
       APP_BUILD_NUMBER: ${{ inputs.build-number }}
@@ -150,10 +150,6 @@ jobs:
       # consumer's Fastfile runs require_env! over all five variables in
       # before_all, for every lane on both platforms, and rejects empty ones.
       ANDROID_PACKAGE: ${{ inputs.android-package }}
-      # The non-empty value sits in the `&&` slot on purpose: GitHub's `&&`
-      # yields its first falsy operand, so `cond && '' || X` would return X on
-      # both branches and pin every build to one Xcode.
-      DEVELOPER_DIR: ${{ inputs.xcode-version && format('/Applications/Xcode_{0}.app/Contents/Developer', inputs.xcode-version) || '' }}
     steps:
       - name: Checkout consumer
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -174,6 +170,12 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .workflows
           persist-credentials: false
+      # Before the cache keys and anything that runs xcodebuild, pod or simctl:
+      # the pinned Xcode (versions.json platforms.ios.xcode) unless the caller
+      # asked for another, never the runner image's default (select-xcode.sh).
+      - name: Select Xcode
+        id: xcode
+        run: bash ".workflows/scripts/native/select-xcode.sh"
       # Before anything is installed or built. All five are `required: true`
       # inputs, and that is weaker than it reads: a caller passes them as
       # `${{ vars.X }}`, an unset repository variable is the empty string, and
@@ -190,7 +192,7 @@ jobs:
       # between touches $WORKFLOWS_RELEASE_META_DIR, which lives under
       # $RUNNER_TEMP, outside the checkout.
       - name: Download build-info
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.build-info-artifact }}
           path: ${{ env.WORKFLOWS_RELEASE_META_DIR }}
@@ -201,7 +203,7 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
           native-cache-version: ${{ inputs.native-cache-version }}
           native-extra-globs: ${{ inputs.native-extra-globs }}
-          xcode-version: ${{ inputs.xcode-version }}
+          xcode-version: ${{ steps.xcode.outputs.version }}
       - name: Setup
         uses: ./.workflows/.github/actions/setup
         with:
@@ -304,7 +306,7 @@ jobs:
         # this step's `if-no-files-found: error` would turn that into a red step
         # on a run that did exactly what it was asked to.
         if: ${{ !cancelled() && inputs.ios-signing-enabled }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.ipa-artifact }}
           # build-info.ios.json under its platform name for the reason the
@@ -323,7 +325,7 @@ jobs:
         # `!cancelled()`: symbols are what makes a failed build's crash reports
         # readable, so they upload even when verify failed.
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.dsym-artifact }}
           path: ${{ env.WORKFLOWS_OUTPUT_DIR }}/*.dSYM.zip

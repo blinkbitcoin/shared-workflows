@@ -1,16 +1,25 @@
 {
-  "$comment": "The one pinned tool table for every repo on the baseline, and the only file in shared-workflows a version is edited in. `tools` is what check-tool-versions checks, here and in every consumer: match 'exact' means the whole version must agree; 'major' means only the major, for runtimes pinned loosely on purpose. `mise` and `shell` are shared-workflows' own: scripts/self/render-versions.mjs --write generates the [tools] block of its .mise.toml from `mise`, in order, and scripts/lib/versions.sh (with the package's copy, lib/versions.sh) from `shell`, in order. An entry with `tool` takes that tool's version from `tools`, so it is written once; an entry with `version` (mise) or `value` (shell) pins something only shared-workflows uses. `comment` lines are written above the entry, an empty line as a bare '#'. `make check-version-pins` fails when a generated file has drifted from this one.",
+  "$comment": "The one pinned tool table for every repo on the baseline, and the only file in shared-workflows a tool or platform version is edited in; the npm packages an app takes are pinned in sync/dev-dependencies/package.json, where Dependabot moves them; lefthook is in both, and a test holds the two equal, so Dependabot's bump of the package fails until this file moves with it. `tools` is what check-tool-versions checks, here and in every consumer: match 'exact' means the whole version must agree; 'major' means only the major, for runtimes pinned loosely on purpose. `release` names the GitHub repository a tool is released from and its tag prefix, so check-dependency-age can read each release's date (make check-dependency-age): a pin may lag a newer release by at most 90 days; a 'major' entry has none, as no one release is pinned. `platforms` is what every app is built with and runs on (its own comment). `mise` and `shell` are shared-workflows' own: scripts/self/render-versions.mjs --write generates the [tools] block of its .mise.toml from `mise`, in order, and scripts/lib/versions.sh (with the package's copy, lib/versions.sh) from `shell`, in order. An entry with `tool` takes that tool's version from `tools`, so it is written once; an entry with `platform` (shell) takes its value from `platforms`; an entry with `version` (mise) or `value` (shell) pins something only shared-workflows uses. `comment` lines are written above the entry, an empty line as a bare '#'. `make check-version-pins` fails when a generated file has drifted from this one.",
   "tools": {
-    "actionlint": { "version": "1.7.12", "args": ["-version"], "match": "exact" },
-    "shellcheck": { "version": "0.11.0", "args": ["--version"], "match": "exact" },
-    "typos": { "version": "1.50.1", "args": ["--version"], "match": "exact" },
-    "yq": { "version": "4.53.6", "args": ["--version"], "match": "exact" },
-    "lefthook": { "version": "2.1.14", "args": ["version"], "match": "exact" },
-    "zizmor": { "version": "1.30.1", "args": ["--version"], "match": "exact" },
-    "gitleaks": { "version": "8.30.1", "args": ["version"], "match": "exact" },
-    "bats": { "version": "1.14.0", "args": ["--version"], "match": "exact" },
-    "node": { "version": "24", "args": ["--version"], "match": "major" },
-    "pnpm": { "version": "12", "args": ["--version"], "match": "major" }
+    "actionlint": { "version": "1.7.12", "args": ["-version"], "match": "exact", "release": { "repository": "rhysd/actionlint", "tagPrefix": "v" } },
+    "shellcheck": { "version": "0.11.0", "args": ["--version"], "match": "exact", "release": { "repository": "koalaman/shellcheck", "tagPrefix": "v" } },
+    "typos": { "version": "1.52.2", "args": ["--version"], "match": "exact", "release": { "repository": "crate-ci/typos", "tagPrefix": "v" } },
+    "yq": { "version": "4.54.3", "args": ["--version"], "match": "exact", "release": { "repository": "mikefarah/yq", "tagPrefix": "v" } },
+    "lefthook": { "version": "2.2.4", "args": ["version"], "match": "exact", "release": { "repository": "evilmartians/lefthook", "tagPrefix": "v" } },
+    "zizmor": { "version": "1.33.1", "args": ["--version"], "match": "exact", "release": { "repository": "zizmorcore/zizmor", "tagPrefix": "v" } },
+    "gitleaks": { "version": "8.30.1", "args": ["version"], "match": "exact", "release": { "repository": "gitleaks/gitleaks", "tagPrefix": "v" } },
+    "bats": { "version": "1.14.0", "args": ["--version"], "match": "exact", "release": { "repository": "bats-core/bats-core", "tagPrefix": "v" } },
+    "node": { "version": "26", "args": ["--version"], "match": "major", "release": { "repository": "nodejs/node", "tagPrefix": "v", "nameIncludes": "(LTS)" } },
+    "pnpm": { "version": "12", "args": ["--version"], "match": "major", "release": { "repository": "pnpm/pnpm", "tagPrefix": "v" } }
+  },
+  "platforms": {
+    "$comment": [
+      "What every app is built with and runs on, each the latest stable release: a store refuses an upload built with less (Apple by the Xcode and iOS SDK, Google by the target SDK). Strings, so a shell line can carry them. Moved by hand when Apple or Google ships a stable release (docs/consumer-guide.md, 'Platform versions'), and never edited anywhere else: a shell entry with `platform` (a path such as ios.xcode) takes its value from here.",
+      "ios.runner: the GitHub-hosted label whose image has that Xcode. ios.xcode: the Xcode every iOS build and E2E run selects; a release build made with an older one fails verify-ios. ios.sdk: the iOS SDK it builds against (DTPlatformVersion in a built app). ios.deploymentTarget: the lowest iOS an app supports, the latest major, because the apps use what only it has.",
+      "android.compileSdk and android.targetSdk: the API level an app compiles against and targets; a release build that targets less fails verify-android. android.compileSdkPlatform and android.buildTools: the SDK packages for them, named as Google publishes them (platforms;android-37.0). android.emulatorApiLevel: the system image of the CI and laptop emulators, google_apis (API 37 has no 'default' image). An app keeps its own minSdk."
+    ],
+    "ios": { "runner": "xcode-27", "xcode": "27.2", "sdk": "27.2", "deploymentTarget": "27.0" },
+    "android": { "compileSdk": "37", "targetSdk": "37", "compileSdkPlatform": "37.0", "buildTools": "37.0.0", "emulatorApiLevel": "37.0" }
   },
   "mise": [
     { "tool": "shellcheck" },
@@ -19,11 +28,12 @@
     { "tool": "yq" },
     {
       "tool": "jq",
-      "version": "1.8.1",
+      "version": "1.8.2",
       "comment": [
         "label-sarif.sh and release-pr-read.sh need jq (require_cmd jq), and so does a",
         "workflow-shape test, which fails without it rather than skipping."
-      ]
+      ],
+      "release": { "repository": "jqlang/jq", "tagPrefix": "jq-" }
     },
     { "tool": "node" },
     {
@@ -53,18 +63,20 @@
     { "tool": "lefthook" },
     {
       "tool": "act",
-      "version": "0.2.89",
-      "comment": ["Runs self-smoke-local.yml on a laptop (make test-smoke-local). Needs Docker."]
+      "version": "0.2.99",
+      "comment": ["Runs self-smoke-local.yml on a laptop (make test-smoke-local). Needs Docker."],
+      "release": { "repository": "nektos/act", "tagPrefix": "v" }
     },
     {
       "tool": "semgrep",
-      "version": "1.177.0",
+      "version": "1.187.0",
       "comment": [
         "The Semgrep CLI: test/semgrep-rules.bats runs `semgrep --test` over the rules",
         "check-security ships. It once skipped without it, which on a runner without",
         "it meant the fixtures were never run; it now fails (require_cmd in",
-        "test/test_helper.bash). The version the template pins."
-      ]
+        "test/test_helper.bash). The template pins the same version, and moves with it."
+      ],
+      "release": { "repository": "semgrep/semgrep", "tagPrefix": "v" }
     },
     {
       "tool": "ruby",
@@ -72,21 +84,42 @@
       "comment": [
         "The lanes in packages/app-tooling/fastlane are Ruby, and `make test-fastlane` runs",
         "their tests. The major and minor the template pins."
-      ]
+      ],
+      "release": { "repository": "ruby/ruby", "tagPrefix": "v", "tagSeparator": "_" }
     }
   ],
   "shell": [
-    { "name": "MAESTRO_VERSION", "value": "2.10.0" },
+    {
+      "name": "MAESTRO_VERSION",
+      "value": "2.12.0",
+      "release": { "repository": "mobile-dev-inc/maestro", "tagPrefix": "cli-" }
+    },
     {
       "name": "MAESTRO_SHA256",
-      "value": "29b675e10cc12080e445e9bfb2e2b4e4dfb9c0f2e30d5884120d258b5e1cd991",
+      "value": "a6044a84542f522f434c5dc3d609e60c7446d423f3ed1b2ae513f5c48663ec5e",
       "comment": [
         "SHA-256 of that release's maestro.zip (github.com/mobile-dev-inc/maestro,",
-        "tag cli-2.10.0): scripts/ci/maestro-install.sh refuses any other bytes. The",
+        "tag cli-<MAESTRO_VERSION>): scripts/ci/maestro-install.sh refuses any other bytes. The",
         "same value the consumer template's laptop installer checks."
       ]
     },
-    { "name": "ANDROID_API_LEVEL", "value": "34" },
+    {
+      "name": "ANDROID_API_LEVEL",
+      "platform": "android.emulatorApiLevel",
+      "comment": [
+        "The platform versions (versions.json `platforms`): the system image of the CI",
+        "emulator and of the one machine setup creates, then what every app is built",
+        "with and runs on."
+      ]
+    },
+    { "name": "ANDROID_COMPILE_SDK", "platform": "android.compileSdk" },
+    { "name": "ANDROID_TARGET_SDK", "platform": "android.targetSdk" },
+    { "name": "ANDROID_COMPILE_SDK_PLATFORM", "platform": "android.compileSdkPlatform" },
+    { "name": "ANDROID_BUILD_TOOLS", "platform": "android.buildTools" },
+    { "name": "IOS_RUNNER", "platform": "ios.runner" },
+    { "name": "IOS_XCODE_VERSION", "platform": "ios.xcode" },
+    { "name": "IOS_SDK_VERSION", "platform": "ios.sdk" },
+    { "name": "IOS_DEPLOYMENT_TARGET", "platform": "ios.deploymentTarget" },
     { "name": "ACTIONLINT_VERSION", "tool": "actionlint" },
     { "name": "SHELLCHECK_VERSION", "tool": "shellcheck" },
     { "name": "YQ_VERSION", "tool": "yq" },
@@ -96,7 +129,7 @@
     { "name": "GITLEAKS_VERSION", "tool": "gitleaks" },
     {
       "name": "BUNDLETOOL_VERSION",
-      "value": "1.17.2",
+      "value": "1.18.3",
       "comment": [
         "bundletool derives the universal APK from the .aab in the android build lane;",
         "no runner image ships it, so scripts/ci/bundletool-install.sh downloads this",
@@ -108,11 +141,11 @@
       "value": "16111833",
       "comment": [
         "Machine setup (scripts/setup/*.sh): the pins that take a blank Mac or Linux",
-        "box to one that builds and tests an Expo app. What is NOT here, on purpose:",
-        "compileSdk, build-tools and the NDK that React Native itself builds with.",
-        "scripts/setup/android.sh reads those from the app's",
+        "box to one that builds and tests an app. The compile SDK and build-tools are",
+        "the platform versions above; the NDK React Native builds with is not here, on",
+        "purpose: scripts/setup/android.sh reads it from the app's",
         "node_modules/react-native/gradle/libs.versions.toml, so a React Native upgrade",
-        "moves the SDK with it instead of drifting from a copy here.",
+        "moves it instead of drifting from a copy here.",
         "",
         "Android command-line tools (the `android` CLI, avdmanager). Build number and",
         "SHA-1 come from https://dl.google.com/android/repository/repository2-3.xml",
@@ -133,15 +166,14 @@
       ]
     },
     {
-      "name": "SETUP_ANDROID_API_LEVEL",
-      "value": "36",
+      "name": "SETUP_ANDROID_AVD_NAME",
+      "value": "Pixel_10_API_37",
       "comment": [
-        "The emulator a laptop's local E2E suite runs on, which setup creates. Not",
-        "ANDROID_API_LEVEL above, the CI emulator's: API 36 is React Native 0.86's",
-        "target SDK; google_apis (not playstore) boots faster and needs no account."
+        "The emulator a laptop's local E2E suite runs on, which setup creates on",
+        "ANDROID_API_LEVEL, CI's system image. google_apis (not playstore) boots",
+        "faster and needs no account."
       ]
     },
-    { "name": "SETUP_ANDROID_AVD_NAME", "value": "Pixel_10_API_36" },
     { "name": "SETUP_ANDROID_AVD_DEVICE", "value": "pixel_10" },
     {
       "name": "COCOAPODS_VERSION",

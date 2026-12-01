@@ -11,7 +11,7 @@ import {
   formatResult,
   isProgram,
   main,
-  readTable,
+  readVersions,
   runTool,
   satisfies,
 } from './bin/check-tool-versions.mjs';
@@ -21,18 +21,27 @@ import {
 const REAL_OUTPUT = {
   actionlint: '1.7.12\ninstalled by downloading from release page\n',
   shellcheck: 'ShellCheck - shell script analysis tool\nversion: 0.11.0\nlicense: GNU GPL v3\n',
-  typos: 'typos-cli 1.50.1\n',
-  yq: 'yq (https://github.com/mikefarah/yq/) version v4.53.6\n',
-  lefthook: '2.1.14\n',
-  zizmor: 'zizmor 1.30.1\n',
+  typos: 'typos-cli 1.52.2\n',
+  yq: 'yq (https://github.com/mikefarah/yq/) version v4.54.3\n',
+  lefthook: '2.2.4\n',
+  zizmor: 'zizmor 1.33.1\n',
   gitleaks: '8.30.1\n',
   bats: 'Bats 1.14.0\n',
-  node: 'v24.20.0\n',
+  node: 'v26.13.1\n',
   pnpm: '12.3.4\n',
 };
 
+// A table of its own for the tests that need only *a* pin, so a bump of the
+// real one never touches them; the live table is held to REAL_OUTPUT above.
+const SAMPLE = {
+  tools: {
+    typos: { version: '1.50.1', args: ['--version'], match: 'exact' },
+    node: { version: '24', args: ['--version'], match: 'major' },
+  },
+};
+
 test('every pinned tool is recognised from its real --version output', () => {
-  const table = readTable();
+  const table = readVersions();
   const run = (name) => ({ status: 0, stdout: REAL_OUTPUT[name], stderr: '' });
   const results = checkTools(table, Object.keys(table.tools), run);
   assert.deepEqual(
@@ -42,11 +51,11 @@ test('every pinned tool is recognised from its real --version output', () => {
 });
 
 test('the table covers exactly the tools whose output this test pins', () => {
-  assert.deepEqual(Object.keys(readTable().tools).sort(), Object.keys(REAL_OUTPUT).sort());
+  assert.deepEqual(Object.keys(readVersions().tools).sort(), Object.keys(REAL_OUTPUT).sort());
 });
 
 test('a version leading with a URL is still read correctly', () => {
-  assert.equal(extractVersion(REAL_OUTPUT.yq), '4.53.6');
+  assert.equal(extractVersion(REAL_OUTPUT.yq), '4.54.3');
 });
 
 test('a banner line before the version does not win', () => {
@@ -74,29 +83,28 @@ test('an undefined version never satisfies a pin', () => {
 });
 
 test('a skewed tool is reported as a mismatch, naming both versions', () => {
-  const table = readTable();
   const run = () => ({ status: 0, stdout: 'typos-cli 1.49.0\n', stderr: '' });
-  const [result] = checkTools(table, ['typos'], run);
+  const [result] = checkTools(SAMPLE, ['typos'], run);
   assert.equal(result.status, 'mismatch');
   assert.match(formatResult(result), /MISMATCH typos is 1\.49\.0, baseline pins 1\.50\.1/);
 });
 
 test('a tool that is not installed is missing, not a mismatch', () => {
   const run = () => ({ status: null });
-  const [result] = checkTools(readTable(), ['typos'], run);
+  const [result] = checkTools(readVersions(), ['typos'], run);
   assert.equal(result.status, 'missing');
   assert.match(formatResult(result), /not on PATH/);
 });
 
 test('a tool absent from the table is reported rather than silently passing', () => {
   const run = () => ({ status: 0, stdout: '1.0.0' });
-  const [result] = checkTools(readTable(), ['nonesuch'], run);
+  const [result] = checkTools(readVersions(), ['nonesuch'], run);
   assert.equal(result.status, 'unknown');
 });
 
 test('a subset can be checked, for repos that do not use every tool', () => {
   const run = (name) => ({ status: 0, stdout: REAL_OUTPUT[name], stderr: '' });
-  const results = checkTools(readTable(), ['node', 'shellcheck'], run);
+  const results = checkTools(readVersions(), ['node', 'shellcheck'], run);
   assert.deepEqual(
     results.map((r) => r.name),
     ['node', 'shellcheck'],
@@ -121,7 +129,7 @@ test('a tool with no args of its own is asked --version', () => {
 
 test('a version printed on stderr alone is still read', () => {
   const run = () => ({ status: 0, stderr: 'typos-cli 1.50.1\n' });
-  const [result] = checkTools(readTable(), ['typos'], run);
+  const [result] = checkTools(SAMPLE, ['typos'], run);
   assert.deepEqual(result, { name: 'typos', status: 'ok', want: '1.50.1', found: '1.50.1' });
 });
 
@@ -177,7 +185,7 @@ test('the runner reports a command that never started as status null', () => {
 });
 
 test('with no arguments the program checks every pinned tool and exits 0 when all agree', () => {
-  const table = readTable();
+  const table = readVersions();
   const names = Object.keys(table.tools);
   const { code, stdout, stderr } = runMain([], { table, run: realRun });
   assert.equal(code, 0);
@@ -189,14 +197,14 @@ test('with no arguments the program checks every pinned tool and exits 0 when al
 });
 
 test('named tools are the only ones checked', () => {
-  const { code, stdout } = runMain(['node'], { run: realRun });
+  const { code, stdout } = runMain(['node'], { table: SAMPLE, run: () => ({ status: 0, stdout: 'v24.20.0\n' }) });
   assert.equal(code, 0);
   assert.equal(stdout, '  ok       node 24.20.0\ntool versions ok (1 checked)\n');
 });
 
 test('a disagreeing, missing or unknown tool fails the program, naming each', () => {
   const run = (name) => (name === 'typos' ? { status: 0, stdout: 'typos-cli 1.49.0\n' } : { status: null });
-  const { code, stdout, stderr } = runMain(['typos', 'node', 'nonesuch'], { run });
+  const { code, stdout, stderr } = runMain(['typos', 'node', 'nonesuch'], { table: SAMPLE, run });
   assert.equal(code, 1);
   assert.equal(
     stdout,

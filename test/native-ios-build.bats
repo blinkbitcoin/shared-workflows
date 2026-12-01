@@ -98,11 +98,10 @@ build() { run bash "$REPO_ROOT/scripts/native/ios-build.sh"; }
   contains "$output" "xcodebuild failed with status 65" || fail "output: $output"
 }
 
-@test "WORKFLOWS_XCODE selects that Xcode first" {
-  WORKFLOWS_XCODE=26.1 build
+@test "it leaves the Xcode to the job's select-xcode.sh step: no xcode-select" {
+  WORKFLOWS_XCODE_VERSION=26.1 build
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$(head -1 "$CALLS")" = "sudo xcode-select -s /Applications/Xcode_26.1.app" ] || fail "calls: $(cat "$CALLS")"
-  contains "$output" "selecting Xcode 26.1" || fail "output: $output"
+  ! grep -q "xcode-select" "$CALLS" || fail "calls: $(cat "$CALLS")"
 }
 
 @test "a build that succeeds without the .app is a failure that names it" {

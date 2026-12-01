@@ -7,7 +7,7 @@ import { stubModules } from './fixtures/stubs/register.mjs';
 // one, returns the configuration it is given.
 stubModules({ oxlint: 'oxlint.mjs' });
 
-const { createOxlintConfig, IGNORES, NOT_CARRIED, RULES, TYPESCRIPT_FILES, TYPESCRIPT_RULES } = await import('./expo/oxlint.mjs');
+const { createOxlintConfig, IGNORES, ESLINT_RULES_NOT_CARRIED, RULES, TYPESCRIPT_FILES, TYPESCRIPT_RULES } = await import('./presets/oxlint.mjs');
 const { default: future } = await import('./fixtures/template/oxlint/future.mts');
 
 // What the template's ESLint configuration enabled before the switch: the
@@ -29,10 +29,10 @@ test('every rule the ESLint configuration enabled is carried, or named with the 
   assert.equal(ESLINT_RULES.length, 46, 'the recorded ESLint rule list');
   for (const rule of ESLINT_RULES) {
     const isCarried = carried.has(oxlintName(rule));
-    const reason = NOT_CARRIED[rule];
+    const reason = ESLINT_RULES_NOT_CARRIED[rule];
     assert.ok(isCarried !== Boolean(reason), `${rule}: ${isCarried ? 'carried and also listed as not carried' : 'neither carried nor explained'}`);
   }
-  for (const rule of Object.keys(NOT_CARRIED)) assert.ok(ESLINT_RULES.includes(rule), `${rule} is not one ESLint enabled`);
+  for (const rule of Object.keys(ESLINT_RULES_NOT_CARRIED)) assert.ok(ESLINT_RULES.includes(rule), `${rule} is not one ESLint enabled`);
 });
 
 test('nothing is enabled that the ESLint configuration did not enable, so Biome still owns the rest', () => {
@@ -69,4 +69,14 @@ test('every rule names a plugin the configuration loads, and the TypeScript rule
   for (const rule of Object.keys(RULES)) assert.ok(!rule.startsWith('typescript/'), `${rule} would run on JavaScript files`);
   for (const rule of Object.keys(TYPESCRIPT_RULES)) assert.ok(rule.startsWith('typescript/'), rule);
   for (const glob of TYPESCRIPT_FILES) assert.match(glob, /^\*\*\/\*\.[mc]?tsx?$/);
+});
+
+test("a bare app's configuration is the same without eslint-plugin-expo and Expo's rules", () => {
+  const bare = createOxlintConfig({ stack: 'bare' });
+  const expo = createOxlintConfig();
+  assert.deepEqual(bare.jsPlugins, []);
+  const dropped = Object.keys(expo.rules).filter((name) => !(name in bare.rules));
+  assert.deepEqual(dropped, ['expo/no-dynamic-env-var', 'expo/no-env-var-destructuring', 'expo/use-dom-exports']);
+  assert.ok(Object.keys(bare.rules).every((name) => expo.rules[name] === bare.rules[name]));
+  assert.deepEqual({ ...bare, jsPlugins: expo.jsPlugins, rules: expo.rules }, expo, 'nothing else differs');
 });

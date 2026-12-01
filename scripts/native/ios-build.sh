@@ -16,12 +16,7 @@ require_cmd xcodebuild
 root="$(consumer_root)"
 cd "$root"
 
-# WORKFLOWS_XCODE selects a runner's Xcode before anything reads xcodebuild's version.
-if [ -n "${WORKFLOWS_XCODE:-}" ]; then
-  log "selecting Xcode $WORKFLOWS_XCODE"
-  sudo xcode-select -s "/Applications/Xcode_$WORKFLOWS_XCODE.app"
-fi
-
+# The job's select-xcode.sh step has already chosen the Xcode (DEVELOPER_DIR).
 scheme="$(workflows_ios_scheme)"
 log "Xcode scheme: $scheme"
 

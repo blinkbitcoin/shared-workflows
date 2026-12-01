@@ -1,6 +1,6 @@
 // oxlint owns only React and Expo semantic rules; Biome owns the rest. The
 // preset holds the split (see docs/quality.md); this file holds this app's paths.
-import { createOxlintConfig } from '@blinkbitcoin/app-tooling/expo/oxlint';
+import { createOxlintConfig } from '@blinkbitcoin/app-tooling/presets/oxlint';
 import { defineConfig } from 'oxlint';
 
 export default defineConfig(

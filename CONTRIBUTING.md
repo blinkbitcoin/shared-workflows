@@ -6,7 +6,7 @@ table and the rules CI enforces. This file covers the workflow around a change.
 ## Setup
 
 ```sh
-mise trust && mise install   # node, pnpm, shellcheck, actionlint, zizmor, gitleaks, bats, yq, typos, lefthook, act
+mise trust && mise install   # node, pnpm, ruby, shellcheck, actionlint, zizmor, gitleaks, bats, yq, jq, typos, lefthook, act, semgrep
 make setup-hooks                   # install the git hooks (once per clone, see below)
 make check                   # verify the toolchain by running every gate
 ```
@@ -68,7 +68,7 @@ their pin. Mark breaking changes with `!` (`feat(workflows)!: ...`) or a
 ## Before you push
 
 ```sh
-make check   # check-ci (shellcheck, actionlint, zizmor), test (bats, the packages, the Node scripts), check-version-pins, check-tool-versions, check-spell (typos), check-secrets (gitleaks)
+make check   # check-ci (shellcheck, actionlint, zizmor), test (bats, the packages, the Node scripts, the Ruby lanes), check-version-pins, check-tool-versions, check-spell (typos), check-secrets (gitleaks)
 ```
 
 The `pre-push` hook runs exactly that, and `pre-commit` runs a faster subset on
@@ -91,9 +91,32 @@ last run reported. A gate that fails stops make before its report, and that is
 when you want it: `make report-timing` prints the newest run, and
 `node scripts/self/timing-report.mjs .timing/<run>` any other. In CI every
 self-ci job that runs make writes the same report into its job summary and
-uploads its `.timing/` as the `timing-<job>` artifact, kept 14 days. The report
+uploads its `.timing/` as the `timing-<job>` artifact, kept 14 days; the bats
+suite runs as three jobs side by side (`scripts/self/test-group.sh` puts each
+file in the group of the script it tests), each uploading
+`timing-tests-<group>`, and `TEST_UNIT_GROUP=<group> make test-unit` runs one
+group locally. The report
 is advice, never a gate: it cannot fail `make check`, the pre-push hook or a CI
 job.
+
+### Dependency age
+
+What this repository pins may lag a newer release by at most 90 days: the npm
+packages an app takes (`packages/app-tooling/sync/dev-dependencies/package.json`),
+app-tooling's own `devDependencies`, and the tools in `versions.json` (its
+tools table, node and pnpm by their major, which goes stale once a newer
+major is out, an LTS one for node; the mise tools with a version of their
+own; Maestro), all
+development dependencies (an app also runs the check over its runtime
+`dependencies`, at 30 days). A newer patch counts once it is a day old, and a
+newer minor or major once it is 7 days old: the cooldowns Dependabot keeps. Dependabot only proposes a bump and never moves
+`versions.json`, so `make check-dependency-age` is the enforcement: it reads
+the publish dates from the npm registry and GitHub releases, prints each pin
+past its limit with the newer release, and fails. It needs the network, so it
+is not part of `make check`; `self-dependency-age.yml` runs it weekly and on
+dispatch. A pin held back on purpose is a `dependencyAge` exception in
+`app-tooling.json` at the root, with its reason, and a `version` and an `until`
+day so it cannot outlive the reason (Ruby 3.3 is held there today).
 
 ### A new script needs a test file of its own
 
@@ -107,7 +130,7 @@ each of its exit paths:
 | `packages/app-tooling/lib/env-validate.mjs` | `packages/app-tooling/env-validate.test.mjs` (`make test-package`, 100% gate) |
 | `packages/app-tooling/bin/check-tool-versions.mjs` | `packages/app-tooling/check-tool-versions.test.mjs` |
 | `packages/app-tooling/lib/pin.mjs` | `packages/app-tooling/pin.test.mjs` |
-| `packages/app-tooling/expo/oxlint.mjs` (an Expo preset) | `packages/app-tooling/oxlint.test.mjs` |
+| `packages/app-tooling/presets/oxlint.mjs` (an Expo preset) | `packages/app-tooling/oxlint.test.mjs` |
 | `packages/app-tooling/expo/jest/mocks/expo-updates.cjs` | `packages/app-tooling/expo-updates.test.mjs` |
 | `packages/app-tooling/checks/generated.sh` (a copy) | the original's `test/generated.bats`, plus `test/package-copies.bats` |
 
@@ -309,9 +332,12 @@ job" log on GitHub before merging.
   consumer's own tests compare its copy with this one through `$WORKFLOWS_DIR`,
   so a change here that the consumer's copy does not follow turns the
   consumer's CI red on its next run.
-- **A tool version bump** moves `scripts/lib/versions.sh` *and* the mirrors in
-  `.mise.toml` and the workflow defaults; `make check-version-pins` is what fails
-  otherwise.
+- **A tool version bump** is edited in `packages/app-tooling/versions.json`
+  alone; `node scripts/self/render-versions.mjs --write` then generates
+  `scripts/lib/versions.sh` (and its package copy) and the `[tools]` block of
+  `.mise.toml` from it. Only the workflow input defaults that mirror a pin are
+  moved by hand, in the same change; `make check-version-pins` fails on a
+  generated file that has drifted and on a default that disagrees.
 - **A change to an Expo preset** (`packages/app-tooling/expo/`) keeps its test green: the test
   evaluates the template's file as it was and the file it becomes
   (`packages/app-tooling/fixtures/template/<tool>/`), and the change has to

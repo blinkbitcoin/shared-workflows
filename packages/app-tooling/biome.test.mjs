@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const json = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
-const base = json('./expo/biome.json');
+const base = json('./presets/biome.json');
 const today = json('./fixtures/template/biome/today.json');
 const future = json('./fixtures/template/biome/future.json');
 
@@ -31,6 +31,12 @@ const effective = (() => {
 
 const TOOLING = ['scripts/**', 'plugins/**', 'mocks/**', '*.config.*', 'codegen.ts'];
 
+// An icon file (app/assets/icons/*.svg) is drawn by the component that imports
+// it, which is where its accessible label belongs; a <title> in the file itself
+// is not what a screen reader is given. The base adds this beyond the
+// template's file, so the comparison expects it after the tooling override.
+const SVG = { includes: ['**/*.svg'], linter: { rules: { a11y: { noSvgWithoutTitle: 'off' } } } };
+
 // The template's switch deletes three files an override named (the console
 // guard, its test, and the Expo stand-ins, all now in this package), and the
 // base's tooling override now comes first rather than last.
@@ -44,6 +50,7 @@ function expectedFromToday() {
   const tooling = expected.overrides.findIndex((override) => override.includes.join() === TOOLING.join());
   assert.notEqual(tooling, -1, "today's file has the tooling override");
   expected.overrides.unshift(...expected.overrides.splice(tooling, 1));
+  expected.overrides.splice(1, 0, SVG);
   return expected;
 }
 
@@ -52,9 +59,16 @@ test("the template's future biome.json, merged over this base, is today's", () =
 });
 
 test("moving the tooling override first changes nothing: no other override's files are tooling files", () => {
-  const others = effective.overrides.slice(1).flatMap((override) => override.includes);
+  assert.deepStrictEqual(effective.overrides[1], SVG, 'the SVG override follows the tooling one');
+  const others = effective.overrides.slice(2).flatMap((override) => override.includes);
   assert.ok(others.length > 0);
   for (const glob of others) assert.ok(glob.startsWith('src/'), `${glob} could overlap the tooling paths`);
+});
+
+test('the base switches noSvgWithoutTitle off for SVG files and nothing else', () => {
+  const svg = base.overrides.filter((override) => override.includes.some((glob) => glob.endsWith('.svg')));
+  assert.deepStrictEqual(svg, [SVG]);
+  assert.equal(base.linter.rules.a11y, undefined, 'the rule stays on for an <svg> in a component');
 });
 
 test('files.includes: the base starts with the catch-all, the app only adds exclusions', () => {

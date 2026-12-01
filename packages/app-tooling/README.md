@@ -8,8 +8,10 @@ checker, the repository guards, the security scanners `check-security.yml`
 runs ([Security scanning](#security-scanning)), the CI badge renderer and the
 store notes generator the release workflows run ([`gen-store-notes`](#gen-store-notes)),
 the E2E suite runners and web preview server a laptop runs ([End-to-end suites](#end-to-end-suites)),
-and the report of where a GitHub Actions run spent its time ([`trace-run`](#trace-run)). Under
-`expo/` are the presets an Expo app extends ([Expo presets](#expo-presets)).
+the report of where a GitHub Actions run spent its time ([`trace-run`](#trace-run)),
+and the age limit on pinned versions ([`check-dependency-age`](#check-dependency-age)). Under
+`presets/` are the presets every app extends, and under `expo/` the ones only an
+Expo app does ([Presets](#presets)).
 
 ```sh
 pnpm add -D @blinkbitcoin/app-tooling   # or npm install --save-dev
@@ -36,8 +38,8 @@ sections below show the common calls.
 
 Every program here is run, never imported: `pnpm exec check-contract`, from the
 package's `bin`. An app imports only the modules below, the JSON tables
-(`versions.json`, `contract.json`, `interfaces.json`, `doctor.requirements.json`,
-`security-settings.json`) and the [Expo presets](#expo-presets). Each module
+(`versions.json`, `contract.json` and its `contract.schema.json`, `interfaces.json`,
+`doctor.requirements.json`, `security-settings.json`) and the [presets](#presets). Each module
 exports exactly the names listed. Anything else a file under `bin/` or `lib/`
 exports is there for its own tests, and may change in any release.
 
@@ -75,7 +77,10 @@ else — `.mise.toml` here, a `flake.nix` elsewhere, a workflow input default �
 is checked against it rather than trusted to match. In shared-workflows it is
 also the source `lib/versions.sh` and the `[tools]` block of `.mise.toml` are
 generated from: its `shell` and `mise` lists are that repository's own pins,
-and `check-tool-versions` reads only `tools`.
+and `check-tool-versions` reads only `tools`. Each exact tool, each `mise` entry
+with a version of its own and `MAESTRO_VERSION` also name their `release`, the
+GitHub repository and tag prefix they are released under, which
+[`check-dependency-age`](#check-dependency-age) reads the release dates from.
 
 ## `check-tool-versions`
 
@@ -227,10 +232,10 @@ caller passes `app-suites: true`.
 
 ## Repository guards
 
-Twelve checks for rules a repository on the baseline holds itself to, each a
-program and a module (`@blinkbitcoin/app-tooling/<name>`) whose functions a
-test can import. The template wrote them first; they live here so the template,
-this repository and the next consumer run the same code.
+Checks for rules a repository on the baseline holds itself to, each a program
+run from the package's `bin` (programs are run, never imported: [What an app
+imports](#what-an-app-imports)). The template wrote them first; they live here
+so the template, this repository and the next consumer run the same code.
 
 ```sh
 check-docs-tables [--max 120] [file...]     # a markdown table cell line over the limit
@@ -260,6 +265,10 @@ resolve-code-scanning-config --out FILE     # the CodeQL configuration: the fami
   files it checks the docs changed against `origin/main`; `--all` checks them
   all. A named file that does not exist, or any other flag, fails rather than
   passing. The mermaid CLI version is pinned in the module.
+- `check-make-target-names` and `check-docs`' command table spare the targets
+  of the package's `sync/app.mk` when the Makefile includes it: their names are
+  held to the rule here, and a target added there needs no row in an app's
+  `AGENTS.md`. A row for one is fine; a row naming no target still fails.
 - `check-shell-locale` reads every tracked shell file: scripts, bats files, the
   Makefile and the workflows' `run:` blocks. The prefix makes bash itself
   switch locale, which crashes a forked Homebrew bash on macOS now and then.
@@ -310,7 +319,11 @@ resolve-code-scanning-config --out FILE     # the CodeQL configuration: the fami
     so install first. oxlint has no way to say whether it ignores a path, so it
     prints the configuration it resolved (`--print-config`) and its
     `ignorePatterns` are matched here, a pattern that matches a parent
-    directory ignoring what is under it.
+    directory ignoring what is under it. Metro is also asked about the
+    root-relative directory Expo's crawler prunes, in an Expo app only (the
+    stack is `lib/native-stack.mjs`'s, or `--native-stack expo|bare`'s); and a
+    block of a whole dot directory, all of `.claude/`, is not too broad for
+    also blocking `.claude/worktrees-notes`, since nothing there is app code.
   - Biome, tsc, knip, typos, `.gitignore`, `.semgrepignore` and the CodeQL
     configuration by what their files say. For Biome that includes every file
     its `extends` names, so an app extending the Expo preset passes on the
@@ -335,7 +348,7 @@ resolve-code-scanning-config --out FILE     # the CodeQL configuration: the fami
   3. `check-make-target-names`, each `--allow-target-name TARGET=REASON` passed
      as its `--allow`.
   4. `check-docs-tables`.
-  5. `check-diagrams`, with `--all` under CI.
+  5. `check-diagrams`, with `--all` when `EVENT_NAME` is set (as CI sets it).
 
   The advisory compares a pull request with `origin/$BASE_REF`, a push with
   `HEAD~1` and a laptop with `origin/<--default-branch>` (default `main`), and
@@ -553,7 +566,6 @@ becomes one line:
 | `ports` (a `scripts/ports.mjs` of your own) | `pnpm exec ports [--sh]` |
 | the bare-port-literal guard | `pnpm exec check-ports` |
 | `build:web` (`expo export` and the 404 page) | `pnpm exec build-web [expo export arguments]` |
-
 | `check-prebuild` (`scripts/check-prebuild.sh`) | `pnpm exec check-prebuild` |
 | `test:scripts` (siblings, `node --test`, 100%) and `scripts/coverage-completeness.test.mjs` | `pnpm exec test-scripts` |
 | `check-docs` | `pnpm exec check-docs` |
@@ -572,11 +584,15 @@ becomes one line:
 Each deleted copy then has a `no-copy` row in `contract.json`, so it cannot
 come back.
 
-## Expo presets
+## Presets
 
-The configuration every Expo app of this family runs — Jest, oxlint, Biome,
-Metro, Playwright, lefthook, fingerprint, TypeScript and commitlint — as
-presets an app extends, under `expo/`. The app's own files shrink to the
+The configuration every app of this family runs, as presets an app extends:
+under `presets/` the ones for either stack — oxlint, Biome, lefthook,
+TypeScript and commitlint — and under `expo/` the ones only an Expo app has —
+Jest, Metro, Playwright, fingerprint and the platform versions. The paths
+0.12 published the shared ones under, `expo/biome`, `expo/commitlint`,
+`expo/lefthook.yml` and `expo/tsconfig.base.json`, still resolve to the same
+files, so an app moves at its own pace. The app's own files shrink to the
 handful of lines that are genuinely its own: its paths, its generated code, its
 scope list.
 
@@ -584,18 +600,20 @@ scope list.
 | --- | --- | --- |
 | `@blinkbitcoin/app-tooling/expo/jest` | `createJestConfig(options)`: the app and plugins projects, the ignored directories,<br>transforms, the console guard, the Expo stand-ins, what msw 3 needs, 100% thresholds, `json-summary` | setup files, aliases, generated and zero-statement paths |
 | `@blinkbitcoin/app-tooling/expo/jest/console` | `allowConsole`, and the recorder behind the silent-tests guard | nothing |
+| `@blinkbitcoin/app-tooling/expo/jest/setup-console` | the silent-tests guard as a Jest setup file; the Jest preset already lists it<br>(`consoleGuard: false` leaves it out), so an app names it only in a configuration of its own | nothing |
 | `@blinkbitcoin/app-tooling/expo/jest/mocks/*` | stand-ins for `expo-secure-store`, `expo-sqlite/kv-store`, `expo-updates`,<br>mapped by the Jest preset | nothing |
-| `@blinkbitcoin/app-tooling/expo/oxlint` | `createOxlintConfig(options)`: generic ignores, the React, React Compiler and Expo rules<br>Expo's ESLint preset enabled that Biome has no rule for, oxlint's default category off | generated paths, the `defineConfig` call |
-| `@blinkbitcoin/app-tooling/expo/biome` | a Biome base to `extends`: formatter, recommended rules, generic excludes,<br>`noConsole` off for tooling paths | restricted imports, overrides for its own files, generated excludes |
+| `@blinkbitcoin/app-tooling/presets/oxlint` | `createOxlintConfig(options)`: generic ignores, the React, React Compiler and Expo rules<br>Expo's ESLint preset enabled that Biome has no rule for, oxlint's default category off | generated paths, the `defineConfig` call |
+| `@blinkbitcoin/app-tooling/presets/biome` | a Biome base to `extends`: formatter, recommended rules, generic excludes,<br>`noConsole` off for tooling paths | restricted imports, overrides for its own files, generated excludes |
 | `@blinkbitcoin/app-tooling/expo/metro` | `withSharedMetroConfig(config, { web })`: the worktree and `.workflows` blocks, and the<br>web `tslib` and `wasm` fixes | the `getDefaultConfig(__dirname)` call |
 | `@blinkbitcoin/app-tooling/expo/playwright` | `createPlaywrightConfig(options)`: ports and base path from the environment,<br>the mock API and preview servers | the `defineConfig` call |
-| `@blinkbitcoin/app-tooling/expo/lefthook.yml` | the pre-commit, commit-msg and pre-push hooks, for lefthook's `extends:` | hooks of its own |
+| `@blinkbitcoin/app-tooling/presets/lefthook.yml` | the pre-commit, commit-msg and pre-push hooks, for lefthook's `extends:` | hooks of its own |
 | `@blinkbitcoin/app-tooling/expo/fingerprint` | `createFingerprintConfig(options)`: the source skips and the ignore paths<br>`.fingerprintignore` held | nothing |
-| `@blinkbitcoin/app-tooling/expo/tsconfig.base.json` | the strict compiler flags and `types` | `baseUrl`, `paths`, `include`, `exclude`, `ignoreDeprecations` |
-| `@blinkbitcoin/app-tooling/expo/commitlint` | a commitlint base to `extends`: Conventional Commits, no body or footer line limit | the scope list |
+| `@blinkbitcoin/app-tooling/presets/tsconfig.base.json` | the strict compiler flags and `types` | `paths`, `include`, `exclude`, `ignoreDeprecations` (TypeScript 7 has no `baseUrl`) |
+| `@blinkbitcoin/app-tooling/presets/commitlint` | a commitlint base to `extends`: Conventional Commits, no body or footer line limit | the scope list |
+| `@blinkbitcoin/app-tooling/expo/platform-versions` | `withPlatformVersions(config)`: the latest iOS as the minimum, the latest Android SDK and the iOS scene lifecycle,<br>through `expo-build-properties`, from `versions.json` `platforms` (`buildProperties`) | any value above one of them, its other build properties |
 
 lefthook reads its `extends:` as a path, not a package export:
-`node_modules/@blinkbitcoin/app-tooling/expo/lefthook.yml`.
+`node_modules/@blinkbitcoin/app-tooling/presets/lefthook.yml`.
 
 The exact file each of the template's configuration files becomes is in
 [the consumer guide](../../docs/consumer-guide.md#expo-presets), along with how
@@ -624,7 +642,7 @@ template runs today.
 
 `make test-package` at the repository root, 100% lines, branches and
 functions, like every other module here. Each preset's test sits at the
-package root beside the others (`expo/oxlint.mjs` has `oxlint.test.mjs`) and
+package root beside the others (`presets/oxlint.mjs` has `oxlint.test.mjs`) and
 evaluates the template's configuration file as it is today
 (`fixtures/template/<tool>/today.*`, a byte-for-byte copy) and the file it
 becomes (`future.*`), and compares what the two produce. oxlint replaces
@@ -640,12 +658,14 @@ two byte-identical.
 
 A consumer calls the workflows pinned to a commit SHA and takes this package
 as a git dependency at that same commit. Dependabot moves the `uses:`
-pins and cannot move a git dependency with them, so two programs keep the rest
-in step:
+pins and cannot move a git dependency with them, so three programs keep the
+rest in step:
 
 ```sh
-fix-tooling-pin [--root DIR]    # move every @blinkbitcoin/* git dependency to the workflows pin, then pnpm install
+fix-tooling-pin [--root DIR]    # move every @blinkbitcoin/* git dependency to the workflows pin, pnpm install, then sync-tooling
 check-lockfile [--root DIR]     # every lockfile resolution is the npm registry, or this family at the pin
+sync-tooling [--root DIR] [--stack expo|bare] [--ref REF] [--check] [--no-install]
+                                # the shared npm versions, scripts and configuration files, then install
 ```
 
 - `fix-tooling-pin` refuses to run while the calls pin more than one commit, a
@@ -655,8 +675,39 @@ check-lockfile [--root DIR]     # every lockfile resolution is the npm registry,
   the workflows pin. CI already runs that commit's code, so installing it adds
   no trust. Another repository, path or commit fails, and so does every git
   source when the calls pin no single commit.
-- `check-contract`'s `pin.one-commit` row asserts the same agreement:
+- `check-contract`'s `one-pin.one-commit` row asserts the same agreement:
   every call, and each package in `package.json` and `pnpm-lock.yaml`.
+- `sync-tooling` writes the exact versions `sync/dev-dependencies/package.json` pins
+  (Dependabot moves that table: a patch after a day, a minor or major after
+  7 days) for the app's stack and the profiles its workflows call, adds the packages tied to the Expo SDK with
+  `expo install`, and gives each required script the app lacks the shared
+  command. A script the app has is left as it is and named when it differs.
+  It creates each shared check's configuration the app lacks from
+  `sync/files/` (a few lines over the preset, the app's from then on), adds
+  the `.gitignore` lines for the shared checkouts, and keeps the hooks' mise
+  tools between `# app-tooling:start` and `# app-tooling:end` in
+  `.mise.toml`. It creates the CI callers the app lacks, at the ref its own
+  callers pin, `security-settings.json`, and a Makefile that includes
+  `sync/app.mk`, the shared targets; in a Makefile with that include it keeps
+  `check-code`, `check` and `ci` between the same markers, over the gates CI
+  runs for the app. An app on npm, yarn or bun is moved to pnpm first
+  (`lib/sync-package-manager.mjs`: `pnpm import` keeps the resolved versions), and
+  an app without this package gets it at the commit `--ref` names (`v0` when
+  not), so a new repository needs one command:
+  `pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" sync-tooling`.
+  It also brings the app to the platform versions (`versions.json` `platforms`,
+  `lib/sync-platform-files.mjs`): a bare app's Gradle, Podfile and Xcode project are
+  raised to them, an Expo app gets `expo-build-properties` and is told to apply
+  `withPlatformVersions` in its `app.config`, and a bare app without the iOS scene
+  lifecycle is named. `check:types` runs TypeScript 7, pinned as
+  `@typescript/native` (`npm:typescript@7.1.0-beta`) beside the `typescript` the
+  app keeps for the tools that import its API, so a `baseUrl` or a `paths` target
+  without `./` in the app's `tsconfig.json`, which TypeScript 7 refuses, is named
+  as a step for a human (`lib/sync-tsconfig.mjs`).
+  `fix-tooling-pin` runs it after the install, from the package just installed,
+  so a pin bump brings the versions with it; the contract's
+  `dev-dependency-pins.package-json` row holds the versions. See
+  [the consumer guide](../../docs/consumer-guide.md#sync-tooling).
 
 ## CI badges
 
@@ -703,6 +754,8 @@ trace-run <run URL> --compare <run-id> --json timing.json           # against an
 Where a run spent its time, read through `gh api` with the reader's own
 login: no workflow permission and nothing added to a workflow.
 
+- **Attempt:** `--attempt N` reads that attempt of a re-run run; without it,
+  the latest attempt, or the one a `.../attempts/N` URL names.
 - **Jobs:** each job's queue time (created to started) and run time (started
   to completed), its result and runner, in the order the jobs finished or, with
   `--sort run`, longest first. The run's wall clock is the first job created to
@@ -727,6 +780,95 @@ login: no workflow permission and nothing added to a workflow.
 - **Exit codes:** 2 on a usage error; 1 when `gh` is missing (install it and
   run `gh auth login`) or fails, with its message.
 
+## `check-dependency-age`
+
+```sh
+check-dependency-age                                    # ./package.json: runtime 30 days, dev 90
+check-dependency-age --root apps/wallet --runtime-days 14
+check-dependency-age --dev-only --package-json tools/package.json --versions-json versions.json
+```
+
+Fails when a pinned version is older than its limit while a newer release
+exists. A pin past its limit is fine while it is still the newest release: the
+limit is how long a pin may lag, not how old it may be. Dependabot only
+proposes a bump and cannot enforce a maximum age; this is the check that does.
+An app runs it for both kinds of dependency.
+
+- **Kinds and limits:** `dependencies` and `optionalDependencies` are runtime,
+  what ships in the app: 30 days (`--runtime-days`). `devDependencies` are
+  development: 90 days (`--dev-days`). `--dev` counts every dependency of the
+  files as development, for a file of tools rather than an app; `--dev-only`
+  reads `devDependencies` alone and leaves the runtime ones out (it wins over
+  `--dev`).
+- **Cooldown:** a newer minor or major release counts only once it is 7 days
+  old (`--dev-cooldown-days`, `--runtime-cooldown-days`), the same 7 days
+  Dependabot waits before it proposes one, so a pin is never stale for a
+  release no bump could yet take. A patch (the same major and minor, not a
+  prerelease) waits 1 day instead, here and in Dependabot
+  (`--patch-cooldown-days`): short, because a patch is most often a fix, but
+  not none, because a hijacked package's bad release is most often a patch
+  too.
+- **Majors count:** a newer major is a newer release. A breaking change is no
+  reason to stay behind.
+- **What is read:** each `--package-json FILE` (repeatable), `--root DIR`'s
+  `package.json`, or with neither `./package.json`; publish dates from the npm
+  registry's `time` field (`--registry URL`). An `npm:` alias is read as the
+  package it names. Only an exact version has an age, so a range or a
+  `workspace:` or `github:` source is skipped with a note.
+- **Tools:** `--versions-json FILE` also reads a `versions.json` against GitHub
+  release dates, as development: each `tools` entry, each `mise` entry with a
+  version of its own (jq, act, semgrep, Ruby) and each `shell` entry that names
+  a `release` (`MAESTRO_VERSION`), through its `release`
+  (`{ "repository": "owner/name", "tagPrefix": "v" }`, with `"tagSeparator": "_"`
+  for a project whose tags read `v3_3_0`). A pinned version without a `release`
+  is a usage error. A line (Ruby's `3.3`, which mise resolves to its newest
+  patch, or a major alone, node's `26` and pnpm's `12`) is as old as its first
+  release, and a newer line counts as newer. `"nameIncludes"` counts a newer
+  release only when its GitHub release name holds that text: node's is
+  `"(LTS)"`, since Node names each release LTS, Current or Alpha and an odd
+  major never reaches LTS, so node 26 goes stale only once a newer LTS major is
+  past the limit, never for a Current line. `GITHUB_TOKEN`, when set, lifts the anonymous rate limit of 60
+  requests an hour.
+- **Nix flakes:** `--flake-lock FILE`, or the `flake.lock` beside the
+  package.json `--root` (or the current directory) names, reads each input the
+  flake names itself as a development dependency, against GitHub
+  (`lib/flake-age.mjs`); an input that `follows` another, and the inputs of
+  inputs, are left out, and a non-GitHub input is skipped with a note. An
+  input on a branch (`nixos-unstable`, or none: the default branch) is as old
+  as its lock's commit and newer once the branch has a commit after it out of
+  the cooldown (the commits list, `until` the cooldown). An input on a release
+  branch, a ref with a version in it (`nixos-25.05`, `nixpkgs-25.05-darwin`), is
+  a line: as old as its merge base with the default branch, and a higher branch
+  of the same prefix and suffix counts as newer once its own merge base is out
+  of the cooldown; while it is the newest line, the branch rule applies to its
+  lock as well. An input's `version`, for an exception, is its ref, or its
+  short commit when it has none.
+- **Newer:** a higher version, out of its cooldown, not deprecated. Against a stable pin
+  only stable releases count. Against a prerelease pin (`7.1.0-beta`), a
+  higher stable release counts, and so does a higher prerelease on the same
+  channel (`7.1.0-beta.2`, `7.2.0-beta`) or on a later stage of alpha, beta,
+  rc (`7.1.0-rc`); a nightly channel (`dev`, `next`) counts only against a pin
+  on that channel, so a beta is not stale because nightlies ship every day.
+- **Held pins:** the `dependencyAge` section of `app-tooling.json` under
+  `--root` (`lib/config.mjs`) lists exceptions, each
+  `{ "name", "reason", "version"?, "until"? }`. A stale pin one matches is
+  printed as held, with its reason, and does not fail the run. `*` in a name
+  matches any run of characters (`expo-*`, `@expo/*`: what an Expo SDK fixes);
+  an alias matches by its own name or the package it names; a `version` holds
+  the pin only at that version, so moving the pin retires the exception; an
+  `until` day (YYYY-MM-DD) is the last day it holds. An exception past its day,
+  matching no pin, or holding nothing stale is noted, so it can go; a malformed
+  one is a usage error.
+- **Output and exit codes:** one line per stale pin - the package, its version
+  and publish date, its age, the newest release that counts and its date, and
+  the limit for its kind - then a `::error::` line naming them, and exit 1. 0
+  when nothing is stale; 2 on a usage error, or a registry or network error,
+  which the message names.
+
+shared-workflows runs it weekly over development dependencies only: the npm
+versions `sync-tooling` writes, this package's own `devDependencies` and
+`versions.json` (`make check-dependency-age`, `self-dependency-age.yml`).
+
 ## The checks CI runs, for a laptop
 
 `check.yml` runs four shell checks from this repository. The package
@@ -744,7 +886,7 @@ bash node_modules/@blinkbitcoin/app-tooling/ci/check-ci.sh         # actionlint,
   - `I18N_PATHS` defaults to `src/i18n/locales` (`check.yml`'s `i18n-paths` input in CI).
   - `GRAPHQL_PATHS` defaults to `src/graphql/generated` (`graphql-paths` in CI).
   - `WORKFLOWS_SHELLCHECK_PATHS` names the directories shellcheck lints (default `scripts`).
-- **zizmor policy:** a repository without its own `.github/zizmor.yml` gets this family's, which the package carries as `zizmor.yml`.
+- **zizmor policy:** a repository without a policy of its own (`.github/zizmor.yml`, else a `zizmor.yml` at its root, the order zizmor itself searches) gets this family's, which the package carries as `zizmor.yml`.
 - **The Expo health check:** `expo install --check` is advisory. Drift is printed, counted in a warning (an annotation under Actions) and never fails: Expo publishes patches most weeks, and a release cooldown refuses each for a day. Doctor then runs with its own version check off, and its status is the gate's. It is your pinned `expo-doctor` devDependency, or the latest through `pnpm dlx`; with no `expo` dependency the drift half is skipped. In CI the gate runs on the Expo stack only: on a bare React Native app `check.yml` passes it with a notice.
 - **Run with `bash`, not as a program:** the scripts source `lib/` beside them, and a `node_modules/.bin` link would break that.
 
@@ -801,7 +943,7 @@ gen-store-notes --from-commits [RANGE] --out -                   # since the las
 gen-store-notes --from-body RELEASE_BODY.md --body-section --out dist/
 gen-store-notes --tag v1.4.0                                     # that release's body, read with gh
 gen-store-notes --pr 67                                          # that pull request's body, read with gh
-gen-store-notes --preview                                        # --tag/--pr, else $TAG/$PR, else the commits
+gen-store-notes --preview                                        # --tag/--pr, else $TAG or $PR (not both), else the commits
 gen-store-notes --help
 ```
 
@@ -813,14 +955,17 @@ from conventional commit subjects, cut to each store's limit, written as
 consumer ships no generator of its own (the contract's `no-copy.gen-store-notes`
 row).
 
-- **Source:** exactly one of `--from-body`, `--from-commits`, `--tag` or `--pr`.
+- **Source:** one of `--from-body`, `--from-commits`, `--tag` or `--pr`, or
+  `--preview` alone (it may also be given with one of them). Two sources fail
+  as mutually exclusive, and none fails naming the five.
   `--tag` and `--pr` read the body with the GitHub CLI (`gh release view` and
   `gh pr view`, in the working directory's repository) and imply
   `--body-section`. A missing `gh`, a tag or pull request that is not there,
   and an empty body each fail with the reason.
 - **`--preview`:** the source a laptop preview wants, with no logic in the
-  caller: `--tag` or `--pr` when given, else `$TAG`, else `$PR`, else the
-  commits since the last `v*` tag. Only `--preview` reads `TAG` and `PR`, so a
+  caller: `--tag` or `--pr` when given, else `$TAG` or `$PR`, else the
+  commits since the last `v*` tag. `TAG` and `PR` are mutually exclusive: both
+  set fails rather than picking one. Only `--preview` reads them, so a
   CI step that happens to carry either keeps its source. A make target is one
   line, and make passes its command-line variables through the environment:
 
@@ -834,6 +979,9 @@ row).
   `--fastlane-directory DIR` reads them from `DIR/metadata/ios` instead, for an
   app whose Fastfile is not in `fastlane/` (the workflows pass their
   `fastlane-directory` input).
+- **Changelog:** `--include-changelog`, or `STORE_NOTES_INCLUDE_CHANGELOG=true`,
+  appends a `Changelog` block after the prose: every group, `Other` included,
+  one line each. A verbatim `## Store notes` section is final and gets none.
 - **LLM pass:** optional, with `STORE_NOTES_LLM_PROVIDER` (`anthropic` or
   `openai`), `STORE_NOTES_LLM_MODEL`, `STORE_NOTES_LLM_EFFORT`,
   `STORE_NOTES_LLM_EXTRA_PARAMS`, `OPENAI_BASE_URL` and the provider's API
@@ -882,10 +1030,10 @@ misbehaves:
 
 ```sh
 bash node_modules/@blinkbitcoin/app-tooling/setup/all.sh [--yes] [--boot]   # all of the below, then the doctor
-bash node_modules/@blinkbitcoin/app-tooling/setup/toolchain.sh              # mise's pinned tools, watchman, the app's install
+bash node_modules/@blinkbitcoin/app-tooling/setup/toolchain.sh [--yes]      # mise's pinned tools, watchman, the app's install
 bash node_modules/@blinkbitcoin/app-tooling/setup/android.sh [--yes] [--boot]  # SDK, React Native's SDK pins, the emulator
 bash node_modules/@blinkbitcoin/app-tooling/setup/ios.sh [--boot]             # Xcode checks, the simulator runtime, CocoaPods
-pnpm exec doctor                                                              # what is installed, and the fix for what is not
+pnpm exec doctor                                                              # what is installed and in sync, and the fix for what is not
 ```
 
 - **Pins:** the Android command-line tools, the emulator, CocoaPods and Maestro
@@ -900,6 +1048,11 @@ pnpm exec doctor                                                              # 
   adds or replaces entries by name in its own `doctor.requirements.json`, and
   drops one with `"skip": true`. An entry with `when` applies only when that
   file exists (the Ruby gems only where there is a Gemfile).
+- **The repository:** after the machine, the doctor runs `sync-tooling --check`
+  in-process. Each difference is a `FAIL` whose fix is
+  `pnpm exec sync-tooling`, and a script the app keeps as its own is a `note`.
+  It then names `pnpm exec check-contract` for everything else CI holds the
+  app to, rather than repeating it.
 
 ## End-to-end suites
 
@@ -1012,12 +1165,13 @@ verifiers (the unit tests use it); by default they are the ones beside them.
 
 ## Release scripts
 
-`release/verify-ios.sh <ipa-or-app> [--no-signing] [--dsym DIR]` and
-`release/verify-android.sh <aab> <apk> [--cert-sha256 X]` are the release
+`release/verify-ios.sh <ipa-or-app> [--no-signing] [--dsym DIR] [--strict]` and
+`release/verify-android.sh <aab> <apk> [--cert-sha256 X] [--expect-debug-signing] [--strict]` are the release
 artifact gates your fastlane `verify` lanes run, with `lib/verify-common.sh`
 beside them. Run them from the repository root (they read `build-info.json`,
 `.env.example` and the store metadata there, and skip what is absent), with
-`bash`.
+`bash`. A check whose tool is missing is a skip, unless `--strict` (which CI
+turns on by itself) makes it a failure.
 
 `release/resolve-version.sh` and `release/build-info.sh` are the scripts
 `build-prepare.yml` runs to decide a build's version and build number and to

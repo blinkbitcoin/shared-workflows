@@ -1996,7 +1996,7 @@
           "required": false
         },
         "android-api-level": {
-          "type": "number",
+          "type": "string",
           "required": false
         },
         "maestro-version": {

@@ -1,8 +1,9 @@
-# 0001: oxlint runs the React and Expo rules, in place of ESLint
+# 0026. oxlint runs the React and Expo rules, in place of ESLint
 
-Date: 2026-11-30
+- **Status:** Accepted
+- **Date:** 2026-11-30
 
-## Forces
+## Context
 
 The template's ADR 0002 split linting between two tools: Biome for formatting,
 import order and generic lint, and ESLint for what Biome could not do, which
@@ -19,7 +20,7 @@ translates an ESLint configuration rule for rule.
 
 ## Decision
 
-The Expo preset `@blinkbitcoin/app-tooling/expo/oxlint` replaces
+The Expo preset `@blinkbitcoin/app-tooling/presets/oxlint` replaces
 `expo/eslint`. It carries the rules the template's ESLint configuration
 enabled, and nothing else, with oxlint's default `correctness` category
 switched off, so Biome keeps everything it owned. The split between the two
@@ -40,9 +41,9 @@ against ESLint 9.39.5 and eslint-plugin-react-hooks 7.1.1:
 
 The consumer guide's oxlint section holds the detail.
 
-## Costs
+## Consequences
 
-- Eight of the 46 rules are not carried. `NOT_CARRIED` in the preset names
+- Eight of the 46 rules are not carried. `ESLINT_RULES_NOT_CARRIED` in the preset names
   each with its reason; the ones that matter (`import/no-unresolved`,
   `import/export`) are reported by `tsc` anyway, and `react-hooks/config` and
   `react-hooks/gating` check React Compiler options no app of the family sets.
@@ -60,11 +61,11 @@ The consumer guide's oxlint section holds the detail.
 
 ## Files
 
-- `packages/app-tooling/expo/oxlint.mjs`: the preset, with `NOT_CARRIED`.
+- `packages/app-tooling/presets/oxlint.mjs`: the preset, with `ESLINT_RULES_NOT_CARRIED`.
 - `packages/app-tooling/oxlint.test.mjs` and
   `packages/app-tooling/fixtures/template/oxlint/`: the preset held to the
   rules ESLint enabled (`eslint-rules.txt`) and to the template's future file.
-- `packages/app-tooling/expo/lefthook.yml`: the commit hook runs
+- `packages/app-tooling/presets/lefthook.yml`: the commit hook runs
   `oxlint --deny-warnings`.
 - `packages/app-tooling/bin/check-ignored-directories.mjs` and
   `packages/app-tooling/contract.json` (`ignores-workflows.oxlint-configuration`):

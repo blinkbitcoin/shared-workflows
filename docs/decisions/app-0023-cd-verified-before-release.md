@@ -1,6 +1,6 @@
 # 0023. Shared workflows pinned by SHA, and CD exercised on every PR
 
-- **Status:** Accepted
+- **Status:** Accepted. The dry run Consequences calls the next step exists: shared-workflows' `self-store-notes.yml` runs `pr-store-notes.yml` with `dry-run` against the template on every shared-workflows PR and again before `v0` moves; the decision stands.
 - **Date:** 2026-09-26
 
 ## Context

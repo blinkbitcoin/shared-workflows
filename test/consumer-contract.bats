@@ -95,10 +95,10 @@ guide_yaml_block() {
 
 @test "the guide's caller examples match the fixture's workflow files byte for byte" {
   # `name:block` rather than a running counter: the guide has ```yaml blocks
-  # that are not caller examples (the secrets-policy snippet is block 5), so the
+  # that are not caller examples (the secrets-policy snippet is block 6), so the
   # index and the position in this list stopped being the same number once
   # check-code-scanning.yml's section landed further down the page.
-  for spec in ci:1 ci-web:2 ci-pr-closed:3 ci-pr-title:4 ci-codeql:6 ci-security:8; do
+  for spec in ci:1 ci-web:2 cd-web:3 pr-closed:4 pr-title:5 ci-code-scanning:7 ci-security:9; do
     wf="${spec%:*}"
     n="${spec##*:}"
     file="$FIXTURES/consumer-min/.github/workflows/$wf.yml"
@@ -111,7 +111,7 @@ guide_yaml_block() {
 # The bare consumer's callers are the guide's "Expo or bare" examples, held the
 # same way: what a bare app copies is what the fixture is.
 @test "the guide's bare caller examples match the bare fixture's workflow files byte for byte" {
-  for spec in ci:19 cd-internal:20; do
+  for spec in ci:20 cd-internal:21; do
     wf="${spec%:*}"
     n="${spec##*:}"
     file="$BARE/.github/workflows/$wf.yml"
@@ -204,10 +204,10 @@ on_block() {
 # not grow one back. The schedule trigger is asserted too - it is what makes a
 # newly published query re-scan an idle main, and it is the one trigger a
 # reviewer is most likely to think is redundant.
-@test "the fixture's ci-codeql.yml has no paths-ignore and keeps its weekly schedule" {
+@test "the fixture's ci-code-scanning.yml has no paths-ignore and keeps its weekly schedule" {
   require_consumer
-  file="$CONSUMER/.github/workflows/ci-codeql.yml"
-  [ -f "$file" ] || fail "no ci-codeql.yml at $file"
+  file="$CONSUMER/.github/workflows/ci-code-scanning.yml"
+  [ -f "$file" ] || fail "no ci-code-scanning.yml at $file"
   block="$(on_block "$file")"
   [ "$(grep -c . <<<"$block")" -ge 5 ] \
     || fail "read no trigger block from $file - the parser or the file shape changed"
@@ -249,6 +249,38 @@ on_block() {
     done <<<"$inputs"
   done
   [ "${#missing[@]}" -eq 0 ] || fail "undocumented inputs: ${missing[*]}"
+}
+
+@test "every default the guide gives as one value is the workflow's own default" {
+  # A row whose Default cell is a single backticked value (`''`, `false`,
+  # `2.12.0`) states the default exactly, so it must be the workflow's: a bumped
+  # pin (maestro-version, bundletool-version) or a flipped toggle otherwise
+  # leaves the published contract naming the old one. A cell with a note beside
+  # the value says something the workflow file cannot, and is left to a reader.
+  require_cmd yq
+  stale=()
+  for wf in check test-unit test-e2e build-web publish-badges pr-title check-code-scanning \
+    check-security build-prepare build-ios build-android \
+    publish-store publish-github-release publish-ota pr-store-notes publish-retry pr-release \
+    publish-internal publish-beta publish-production publish-store-listing; do
+    file="$REPO_ROOT/.github/workflows/$wf.yml"
+    section="$(guide_section "$wf.yml")"
+    while IFS= read -r row; do
+      name="$(sed -E 's/^\| `([a-z0-9-]+)` \|.*/\1/' <<<"$row")"
+      [ "$name" != "$row" ] || continue
+      cell="$(awk -F' \\| ' '{ print $2 }' <<<"$row")"
+      case "$cell" in
+        \`*\`*\`*) continue ;; # more than one backticked value
+        \`*\`) ;;
+        *) continue ;; # a note beside the value
+      esac
+      stated="$(sed -E "s/^\`(.*)\`$/\1/; s/^'(.*)'$/\1/" <<<"$cell")"
+      actual="$(yq -r ".on.workflow_call.inputs.\"$name\" | select(has(\"default\")) | .default | tostring" "$file")" \
+        || fail "yq failed to read $name from $file"
+      [ "$stated" = "$actual" ] || stale+=("$wf.yml:$name guide says '$stated', workflow says '$actual'")
+    done <<<"$section"
+  done
+  [ "${#stale[@]}" -eq 0 ] || fail "$(printf '%s\n' "${stale[@]}")"
 }
 
 @test "every input the guide documents still exists in that workflow" {

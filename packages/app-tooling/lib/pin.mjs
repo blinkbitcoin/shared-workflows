@@ -144,3 +144,27 @@ export function pinProblems({ callers, pkg, lockfile }) {
   }
   return problems;
 }
+
+/**
+ * The commit `ref` names in `git ls-remote --tags --heads` output, and the
+ * release tag (`vX.Y.Z`) on that commit, as `{ commit, version }`; version is
+ * null when no release tag is there, and the whole is null when `ref` is no
+ * tag or branch of the listing. A full SHA is taken as it is. An annotated
+ * tag's peeled line (`^{}`) is its commit.
+ */
+export function refFromRemote(listing, ref) {
+  const refs = new Map();
+  for (const line of listing.split('\n')) {
+    const [sha, name] = line.split('\t');
+    if (!name) continue;
+    if (name.endsWith('^{}')) refs.set(name.slice(0, -3), sha);
+    else if (!refs.has(name)) refs.set(name, sha);
+  }
+  const commit = isCommit(ref) ? ref : (refs.get(`refs/tags/${ref}`) ?? refs.get(`refs/heads/${ref}`) ?? null);
+  if (commit === null) return null;
+  const versions = [...refs]
+    .filter(([name, sha]) => sha === commit && /^refs\/tags\/v\d+\.\d+\.\d+$/.test(name))
+    .map(([name]) => name.slice('refs/tags/'.length))
+    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+  return { commit, version: versions[0] ?? null };
+}

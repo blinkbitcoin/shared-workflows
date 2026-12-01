@@ -482,6 +482,15 @@ describe('2. the command table against the Makefile, both directions', () => {
     assert.deepEqual(tableProblems('VAR:= x\n', '`make VAR`', 'AGENTS.md'), []);
     assert.deepEqual(tableProblems('var:= x\n', '`make var`', 'AGENTS.md'), ['AGENTS.md references missing make target: var']);
   });
+
+  test("tableProblems asks no row for a shared target, allows one, and still fails a row naming no target", () => {
+    const makefile = 'doctor: ## Doctor\n\tpnpm exec doctor\nrun: ## Run\n\ttrue\n';
+    const shared = new Set(['doctor']);
+    assert.deepEqual(tableProblems(makefile, '`make run`', 'AGENTS.md', shared), []);
+    assert.deepEqual(tableProblems(makefile, '`make run` `make doctor`', 'AGENTS.md', shared), []);
+    assert.deepEqual(tableProblems(makefile, '`make run` `make ghost`', 'AGENTS.md', shared), ['AGENTS.md references missing make target: ghost']);
+    assert.deepEqual(tableProblems(makefile, '`make run`', 'AGENTS.md'), ['AGENTS.md is missing a command-table row for make target: doctor']);
+  });
 });
 
 describe('3-5. the app-tooling programs', () => {

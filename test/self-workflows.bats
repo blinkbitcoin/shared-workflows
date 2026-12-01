@@ -357,19 +357,23 @@ make_jobs() {
 
 @test "every self-CI job that runs make names its timing run, and ends by reporting and uploading it" {
   require_cmd yq
-  local f job where report upload count=0 bad=()
+  local f job where report upload suffix count=0 bad=()
   while read -r f job; do
     count=$((count + 1))
     where="${f##*/} job $job"
+    # A matrix job's runs would share one name; each takes its group too.
+    suffix=""
     # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
-    [ "$(yq -r ".jobs.\"$job\".env.TIMING_RUN" "$f")" = '${{ github.run_id }}-${{ github.job }}' ] \
+    [ "$(yq -r ".jobs.\"$job\".strategy.matrix // \"\"" "$f")" = "" ] || suffix='-${{ matrix.group }}'
+    # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+    [ "$(yq -r ".jobs.\"$job\".env.TIMING_RUN" "$f")" = '${{ github.run_id }}-${{ github.job }}'"$suffix" ] \
       || bad+=("$where: env.TIMING_RUN is not the run id and the job")
     report="$(yq -r ".jobs.\"$job\".steps[-2] | [.name, .if, .\"continue-on-error\", .run] | join(\"|\")" "$f")"
     [ "$report" = "Timing report|always()|true|node scripts/self/timing-report.mjs" ] \
       || bad+=("$where: the next-to-last step is not the report under always() and continue-on-error: $report")
     upload="$(yq -r ".jobs.\"$job\".steps[-1] | [.name, .if, .uses, .with.name, .with.path, .with.\"include-hidden-files\", .with.\"retention-days\", .with.\"if-no-files-found\", .with.overwrite] | join(\"|\")" "$f")"
     # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
-    [ "$upload" = 'Upload timing|always()|actions/upload-artifact@v7|timing-${{ github.job }}|.timing/
+    [ "$upload" = 'Upload timing|always()|actions/upload-artifact@v7|timing-${{ github.job }}'"$suffix"'|.timing/
 !.timing/latest
 |true|14|ignore|true' ] || bad+=("$where: the last step is not the timing upload: $upload")
   done < <(make_jobs)
@@ -424,6 +428,26 @@ UNIT="$REPO_ROOT/.github/workflows/self-unit.yml"
   done
 }
 
+@test "self-unit.yml's Tests matrix runs make test-unit once per group, and the groups cover every test file" {
+  require_cmd yq
+  local groups group all=""
+  groups="$(yq -r '.jobs.tests.strategy.matrix.include[].group' "$UNIT")"
+  [ "$(wc -l <<<"$groups")" -eq 3 ] || fail "not three groups: $groups"
+  # shellcheck disable=SC2016 # the expressions are GitHub's, not the shell's
+  [ "$(yq -r '.jobs.tests.env.TEST_UNIT_GROUP' "$UNIT")" = '${{ matrix.group }}' ] || fail "TEST_UNIT_GROUP is not the matrix group"
+  [ "$(yq -r '.jobs.tests.strategy."fail-fast"' "$UNIT")" = "false" ] || fail "one red group would cancel the others"
+  # shellcheck disable=SC2016
+  [ "$(yq -r '.jobs.tests.name' "$UNIT")" = 'Tests / ${{ matrix.title }}' ] || fail "the job is not named after its group"
+  yq -r '.jobs.tests.steps[].run // ""' "$UNIT" | grep -qx 'make test-unit' || fail "the job does not run make test-unit"
+  while IFS= read -r group; do
+    run bash "$REPO_ROOT/scripts/self/test-group.sh" "$group"
+    [ "$status" -eq 0 ] || fail "test-group.sh $group: $output"
+    all+="$output"$'\n'
+  done <<<"$groups"
+  [ "$(sed '/^$/d' <<<"$all" | env LC_ALL=C sort)" = "$(cd "$REPO_ROOT" && find test -maxdepth 1 -name '*.bats' | env LC_ALL=C sort)" ] ||
+    fail "the matrix groups do not list every test file exactly once"
+}
+
 @test "the gates that read the whole tree or history carry no class" {
   require_cmd yq
   for job in security docs; do
@@ -432,4 +456,51 @@ UNIT="$REPO_ROOT/.github/workflows/self-unit.yml"
   [ "$(yq -r '.jobs.commits.if' "$CHECKS")" = "github.event_name == 'pull_request'" ] \
     || fail "commits is gated on more than the event: $(yq -r '.jobs.commits.if' "$CHECKS")"
   [ "$(yq -r '.jobs.tests.if // ""' "$UNIT")" = "" ] || fail "self-unit.yml tests gained an if"
+}
+
+# --- the dependency age check -------------------------------------------------
+#
+# Dependabot only proposes a bump and never moves the tools in versions.json,
+# so self-dependency-age.yml is what enforces the age limit. It needs the
+# network, so it is a scheduled run of `make check-dependency-age` and not a
+# gate of `make check`: a gate whose verdict changes with each release upstream
+# would turn a PR red for something it did not touch.
+DEPENDENCY_AGE="$REPO_ROOT/.github/workflows/self-dependency-age.yml"
+
+@test "self-dependency-age.yml runs weekly and on dispatch, reading contents and nothing more" {
+  require_cmd yq
+  [ "$(yq -r '.name' "$DEPENDENCY_AGE")" = "Self dependency age" ] || fail "the display name is not the file stem in words"
+  [ "$(yq -r '.on | keys | sort | join(",")' "$DEPENDENCY_AGE")" = "schedule,workflow_dispatch" ] \
+    || fail "triggers are $(yq -r '.on | keys | join(",")' "$DEPENDENCY_AGE"), not schedule and workflow_dispatch"
+  [ "$(yq -r '.on.schedule | length' "$DEPENDENCY_AGE")" = "1" ] || fail "not one schedule"
+  [[ "$(yq -r '.on.schedule[0].cron' "$DEPENDENCY_AGE")" =~ ^[0-9]+\ [0-9]+\ \*\ \*\ [0-6]$ ]] \
+    || fail "the schedule is not weekly: $(yq -r '.on.schedule[0].cron' "$DEPENDENCY_AGE")"
+  [ "$(yq -r '.permissions | to_entries | map(.key + "=" + .value) | join(",")' "$DEPENDENCY_AGE")" = "contents=read" ] \
+    || fail "the top-level grant is not contents: read alone"
+  [ "$(yq -r '[.jobs[] | select(has("permissions"))] | length' "$DEPENDENCY_AGE")" = "0" ] \
+    || fail "a job declares permissions of its own"
+  [ "$(yq -r '[.jobs[].steps[] | select((.uses // "") | test("^actions/checkout@")) | .with."persist-credentials" == false] | all' "$DEPENDENCY_AGE")" = "true" ] \
+    || fail "a checkout leaves its token behind (persist-credentials is not false)"
+}
+
+@test "self-dependency-age.yml runs make check-dependency-age, which make check does not" {
+  require_cmd yq
+  local runs
+  runs="$(yq -r '[.jobs[].steps[] | .run // ""] | .[]' "$DEPENDENCY_AGE" | sed '/^$/d')"
+  [ "$runs" = "make check-dependency-age" ] || fail "the workflow runs '$runs', not make check-dependency-age alone"
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [ "$(yq -r '.jobs[].steps[] | select(.run == "make check-dependency-age") | .env.GITHUB_TOKEN' "$DEPENDENCY_AGE")" = '${{ github.token }}' ] \
+    || fail "the check does not get the job's token for the GitHub rate limit"
+  ! check_prerequisites | grep -qx check-dependency-age || fail "make check runs check-dependency-age, which needs the network"
+}
+
+@test "make check-dependency-age reads the dev pins, app-tooling's devDependencies and versions.json, at the default limit" {
+  local recipe
+  recipe="$(recipe_lines check-dependency-age)"
+  contains "$recipe" "packages/app-tooling/bin/check-dependency-age.mjs --dev-only" || fail "the recipe does not run the program over devDependencies only: $recipe"
+  not_contains "$recipe" "--dev-days" || fail "the recipe overrides the 90-day limit the policy sets: $recipe"
+  for file in packages/app-tooling/sync/dev-dependencies/package.json packages/app-tooling/package.json; do
+    contains "$recipe" "--package-json $file" || fail "the recipe does not read $file: $recipe"
+  done
+  contains "$recipe" "--versions-json packages/app-tooling/versions.json" || fail "the recipe does not read versions.json: $recipe"
 }

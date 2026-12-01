@@ -1,0 +1,61 @@
+// expo/platform-versions.mjs: the platform versions applied to an Expo app's
+// configuration. Covered: the build properties they set; the configuration with
+// nothing of its own, with an expo-build-properties entry of its own (as a
+// tuple, and named bare), with values above them kept; and every value below
+// one refused, naming its versions.json key.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { buildProperties, withPlatformVersions } from './expo/platform-versions.mjs';
+
+const TABLE = JSON.parse(readFileSync(new URL('./versions.json', import.meta.url), 'utf8'));
+const VERSIONS = {
+  ios: { runner: 'xcode-27', xcode: '27.2', sdk: '27.2', deploymentTarget: '27.0' },
+  android: { compileSdk: '37', targetSdk: '37', compileSdkPlatform: '37.0', buildTools: '37.0.0', emulatorApiLevel: '37.0' },
+};
+const PROPERTIES = { ios: { enableSceneSupport: true }, android: { compileSdkVersion: 37, targetSdkVersion: 37, buildToolsVersion: '37.0.0' } };
+
+test('the build properties are the Android SDK versions and the iOS scene lifecycle', () => {
+  assert.deepEqual(buildProperties(VERSIONS), PROPERTIES);
+  assert.deepEqual(buildProperties().android.buildToolsVersion, TABLE.platforms.android.buildTools);
+});
+
+test('a configuration with nothing of its own gets the deployment target and the plugin entry', () => {
+  const config = { name: 'App', ios: { bundleIdentifier: 'a.b' }, plugins: ['expo-router'] };
+  assert.deepEqual(withPlatformVersions(config, VERSIONS), {
+    name: 'App',
+    ios: { bundleIdentifier: 'a.b', deploymentTarget: '27.0' },
+    plugins: ['expo-router', ['expo-build-properties', PROPERTIES]],
+  });
+  assert.deepEqual(config.plugins, ['expo-router'], 'the input is not changed');
+  assert.deepEqual(withPlatformVersions({}, VERSIONS), { ios: { deploymentTarget: '27.0' }, plugins: [['expo-build-properties', PROPERTIES]] });
+  assert.equal(withPlatformVersions({}).ios.deploymentTarget, TABLE.platforms.ios.deploymentTarget, 'the shipped versions by default');
+});
+
+test('the app entry is merged in place, keeping its other options and its values above the shared ones', () => {
+  const own = ['expo-build-properties', { android: { minSdkVersion: 26, targetSdkVersion: 38 }, ios: { useFrameworks: 'static' }, buildReactNativeFromSource: true }];
+  const out = withPlatformVersions({ ios: { deploymentTarget: '27.1' }, plugins: [own, 'expo-router'] }, VERSIONS);
+  assert.equal(out.ios.deploymentTarget, '27.1');
+  assert.deepEqual(out.plugins, [
+    [
+      'expo-build-properties',
+      {
+        buildReactNativeFromSource: true,
+        ios: { enableSceneSupport: true, useFrameworks: 'static' },
+        android: { compileSdkVersion: 37, targetSdkVersion: 38, buildToolsVersion: '37.0.0', minSdkVersion: 26 },
+      },
+    ],
+    'expo-router',
+  ]);
+  assert.deepEqual(withPlatformVersions({ plugins: ['expo-build-properties'] }, VERSIONS).plugins, [['expo-build-properties', PROPERTIES]], 'named bare, with no options');
+  assert.deepEqual(withPlatformVersions({ plugins: [['expo-build-properties']] }, VERSIONS).plugins, [['expo-build-properties', PROPERTIES]], 'a tuple with no options');
+});
+
+test('every app value below a shared version is refused, naming its versions.json key', () => {
+  const plugin = (options) => ({ plugins: [['expo-build-properties', options]] });
+  assert.throws(() => withPlatformVersions({ ios: { deploymentTarget: '16.4' } }, VERSIONS), /^Error: ios\.deploymentTarget 16\.4 is older than 27\.0, what every app of this family is built with \(versions\.json platforms\.ios\.deploymentTarget\): raise it, or leave it out to take that version$/);
+  assert.throws(() => withPlatformVersions(plugin({ ios: { deploymentTarget: '26.0' } }), VERSIONS), /expo-build-properties ios\.deploymentTarget 26\.0 is older than 27\.0/);
+  assert.throws(() => withPlatformVersions(plugin({ android: { compileSdkVersion: 36 } }), VERSIONS), /expo-build-properties android\.compileSdkVersion 36 is older than 37,.*platforms\.android\.compileSdk\)/);
+  assert.throws(() => withPlatformVersions(plugin({ android: { targetSdkVersion: 35 } }), VERSIONS), /android\.targetSdkVersion 35 is older than 37,.*platforms\.android\.targetSdk\)/);
+  assert.throws(() => withPlatformVersions(plugin({ android: { buildToolsVersion: '36.0.0' } }), VERSIONS), /android\.buildToolsVersion 36\.0\.0 is older than 37\.0\.0,.*platforms\.android\.buildTools\)/);
+});

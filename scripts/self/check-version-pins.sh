@@ -8,6 +8,20 @@ fail=0
 # yq reads the declared default rather than any line that happens to match.
 api_level=$(yq -r '.on.workflow_call.inputs."android-api-level".default' .github/workflows/test-e2e.yml)
 [ "$api_level" = "$ANDROID_API_LEVEL" ] || { echo "::error::test-e2e.yml android-api-level default ($api_level) != $ANDROID_API_LEVEL"; fail=1; }
+# The platform pins (versions.json platforms): every macos-runner default is the
+# label whose image has the pinned Xcode, and so is the fallback a consumer's
+# caller writes after its repository variable (the fixture the guide and
+# sync-tooling's starter are held to). An app takes the runner from its caller,
+# never this repository's default, so the fixture is where a stale label would
+# live on. The doctor's Xcode minimum is the pinned Xcode.
+for workflow in .github/workflows/*.yml; do
+  runner=$(yq -r '.on.workflow_call.inputs."macos-runner".default // ""' "$workflow")
+  [ -z "$runner" ] || [ "$runner" = "$IOS_RUNNER" ] || { echo "::error::$workflow macos-runner default ($runner) != $IOS_RUNNER"; fail=1; }
+done
+fixture=test/fixtures/consumer-min/.github/workflows/ci.yml
+grep -q "macos-runner: .* || '$IOS_RUNNER' }}" "$fixture" || { echo "::error::$fixture macos-runner does not fall back to $IOS_RUNNER"; fail=1; }
+doctor_xcode=$(yq -r '.tools[] | select(.name == "xcodebuild") | .minimum' packages/app-tooling/doctor.requirements.json)
+[ "$doctor_xcode" = "$IOS_XCODE_VERSION.0" ] || { echo "::error::doctor.requirements.json xcodebuild minimum ($doctor_xcode) != $IOS_XCODE_VERSION.0"; fail=1; }
 maestro_input=$(yq -r '.on.workflow_call.inputs."maestro-version".default' .github/workflows/test-e2e.yml)
 [ "$maestro_input" = "$MAESTRO_VERSION" ] || { echo "::error::test-e2e.yml maestro-version default ($maestro_input) != $MAESTRO_VERSION"; fail=1; }
 grep -q "default: '$MAESTRO_VERSION'" .github/actions/maestro/action.yml || { echo "::error::maestro action default != $MAESTRO_VERSION"; fail=1; }

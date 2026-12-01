@@ -49,6 +49,10 @@
     {
       "includes": ["scripts/**", "plugins/**", "mocks/**", "*.config.*", "codegen.ts"],
       "linter": { "rules": { "suspicious": { "noConsole": "off" } } }
+    },
+    {
+      "includes": ["**/*.svg"],
+      "linter": { "rules": { "a11y": { "noSvgWithoutTitle": "off" } } }
     }
   ]
 }

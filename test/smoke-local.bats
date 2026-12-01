@@ -249,7 +249,9 @@ teardown() {
   [ "$status" -eq 0 ] || fail "output: $output"
   next="$(act_arg --artifact-server-port)"
   [ "$next" != "$port" ] || fail "the run took port $port, which is in use"
-  [ "$next" -gt "$port" ] && [ "$next" -lt $((first + 50)) ] || fail "port $next is not the next free one after $port"
+  # The lowest free port from $first, which may sit below $port when a port
+  # another test held during the first run has been let go since.
+  [ "$next" -ge "$first" ] && [ "$next" -lt $((first + 50)) ] || fail "port $next is not in $first-$((first + 49))"
 }
 
 @test "WORKFLOWS_ACT_ARTIFACT_PORT picks the port, and one in use is refused before act runs" {

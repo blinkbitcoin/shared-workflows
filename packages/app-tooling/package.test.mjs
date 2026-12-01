@@ -20,6 +20,32 @@ test('every exported file is in the published file list', () => {
   for (const target of targets) assert.ok(published(target), target);
 });
 
+// A program reads its data beside itself (`new URL('../contract.json',
+// import.meta.url)`); a file npm does not pack is a crash in every app, and
+// nothing run from this checkout would notice.
+test('every file a program or module reads from the package directory is published', () => {
+  const sources = ['bin', 'lib'].flatMap((dir) =>
+    readdirSync(new URL(`./${dir}/`, import.meta.url))
+      .filter((name) => name.endsWith('.mjs'))
+      .map((name) => `${dir}/${name}`),
+  );
+  const reads = new Set();
+  for (const source of sources) {
+    const text = read(`./${source}`);
+    for (const m of text.matchAll(/new URL\(['`]\.\.\/([^'`]+)['`]/g)) reads.add(m[1]);
+    for (const m of text.matchAll(/'\.\.', '([^']+)'/g)) reads.add(m[1]);
+  }
+  assert.ok(reads.has('sync/dev-dependencies/package.json') && reads.has('contract.json'), [...reads].join(', '));
+  for (const file of reads) {
+    assert.ok(
+      // A directory counts when what it holds is published: fastlane/ is read for
+      // its Fastfile and lanes/, which are.
+      pkg.files.some((entry) => file === entry || file.startsWith(`${entry}/`) || entry.startsWith(`${file}/`)),
+      `${file} is read at run time and not in the published file list`,
+    );
+  }
+});
+
 // npm packs a LICENSE only from the package directory, never through a symlink,
 // and a CHANGELOG.md only when `files` names it; release-please writes this
 // component's changelog here, so a consumer reading the installed package finds it.
@@ -32,20 +58,33 @@ test('the package ships its README, CHANGELOG and LICENSE, the LICENSE the repos
   assert.match(read('./LICENSE'), new RegExp(`^${pkg.license} License\n`), `the LICENSE is not the ${pkg.license} license package.json names`);
 });
 
-test('each Expo preset module carries its type declarations', () => {
-  const presets = readdirSync(new URL('./expo/', import.meta.url)).filter((name) => name.endsWith('.mjs'));
-  assert.ok(presets.length > 0, 'no preset modules under expo/');
-  for (const file of presets) {
-    assert.ok(targets.includes(`./expo/${file.replace(/\.mjs$/, '.d.mts')}`), `expo/${file} has no declarations`);
+// The presets: presets/ holds the ones both stacks extend, expo/ the ones only
+// an Expo app does. expo/ also keeps the paths 0.12 published presets/ under,
+// as aliases of the same files.
+const PRESET_DIRECTORIES = ['./expo/', './presets/'];
+const isPreset = (path) => PRESET_DIRECTORIES.some((directory) => path.startsWith(directory));
+
+test('each preset module carries its type declarations', () => {
+  for (const directory of PRESET_DIRECTORIES) {
+    const presets = readdirSync(new URL(directory, import.meta.url)).filter((name) => name.endsWith('.mjs'));
+    assert.ok(presets.length > 0, `no preset modules under ${directory}`);
+    for (const file of presets) {
+      assert.ok(targets.includes(`${directory}${file.replace(/\.mjs$/, '.d.mts')}`), `${directory}${file} has no declarations`);
+    }
   }
 });
 
-test('every Expo preset is exported under expo/, and nothing else is', () => {
+test('every preset is exported under expo/ or presets/, and nothing else is', () => {
   for (const [name, target] of Object.entries(pkg.exports)) {
     const files = typeof target === 'string' ? [target] : Object.values(target);
-    const expo = name.startsWith('./expo/');
-    for (const file of files) assert.equal(file.startsWith('./expo/'), expo, `${name} -> ${file}`);
+    for (const file of files) assert.equal(isPreset(file), isPreset(name), `${name} -> ${file}`);
   }
+});
+
+test('the expo/ lefthook path 0.12 published is a copy of presets/lefthook.yml', () => {
+  // lefthook reads extends: as a file path, not through the export map, so the
+  // alias is a file of its own and has to stay the same bytes.
+  assert.equal(read('./expo/lefthook.yml'), read('./presets/lefthook.yml'));
 });
 
 // The presets are CommonJS-loadable ES modules: an app's metro.config.js and
@@ -70,9 +109,9 @@ function declaredModules() {
   );
 }
 
-/** The code each export resolves to at run time, for the modules outside expo/. */
+/** The code each export resolves to at run time, for the modules outside the presets. */
 const modules = Object.entries(pkg.exports)
-  .filter(([name]) => !name.startsWith('./expo/') && !name.endsWith('.json'))
+  .filter(([name]) => !isPreset(name) && !name.endsWith('.json'))
   .map(([name, target]) => [name, typeof target === 'string' ? target : target.default]);
 
 test('no program is an import: each one is run, from the bin map', () => {
@@ -91,7 +130,7 @@ test('the modules an app imports are the ones the README declares, each exportin
 
 test('a typed module declares the same names it exports', async () => {
   for (const [name, target] of Object.entries(pkg.exports)) {
-    if (typeof target === 'string' || name.startsWith('./expo/')) continue;
+    if (typeof target === 'string' || isPreset(name)) continue;
     const declarations = read(target.types);
     const typed = [...declarations.matchAll(/^export (?:class|const|function) (\w+)/gm)].map(([, word]) => word).sort();
     const actual = Object.keys(await import(new URL(target.default, import.meta.url).href)).sort();

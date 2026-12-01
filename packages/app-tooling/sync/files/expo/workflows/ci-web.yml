@@ -1,0 +1,23 @@
+name: CI / Web
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: ci-web-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  web:
+    name: Export
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@v0
+    permissions:
+      contents: read
+      # The called workflow's `deploy` job asks for these even when it is
+      # skipped; a called job can only narrow the caller's token, never widen
+      # it, so they are granted here. cd-web.yml is what deploys.
+      pages: write
+      id-token: write
+    with:
+      # A dev build: a fast smoke of the export on every pull request.
+      build-arguments: --dev

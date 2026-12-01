@@ -55,20 +55,26 @@ One variable, read in three places:
 | Place | Effect when `OTA_ENABLED` is not `true` |
 | --- | --- |
 | The app's Expo config | `updates: { enabled: false }`: no URL, no certificate, no update check is compiled into the binary |
-| The `ota-*` job of each CD caller | skipped (`if: vars.OTA_ENABLED == 'true'`, or the pipeline's `ota-enabled` input) |
-| The OTA hotfix caller | the publish job is skipped |
+| The OTA job of each release pipeline (`publish-internal.yml`, `publish-beta.yml`, `publish-production.yml`) | skipped: it runs only when the caller's `ota-enabled` input is true |
+| The OTA hotfix caller | the publish job is skipped (`publish-ota.yml`'s own `ota-enabled`) |
 
 The build-time value comes from the `OTA_ENABLED` environment variable. A GitHub
-repository *variable* is never automatically an environment variable, so the
-release callers forward it (and `EXPO_UPDATES_URL`) explicitly through the
-`environment-variables` input on `build-prepare.yml`, `build-ios.yml` and
-`build-android.yml`:
+repository *variable* is never automatically an environment variable, so each
+release caller forwards it (and `EXPO_UPDATES_URL`) explicitly in the
+`environment-variables` input of the pipeline it calls, which hands it on to its
+prepare job and, on internal, to both build jobs. The same call passes the OTA
+inputs the pipeline forwards to its `publish-ota.yml` job:
 
 ```yaml
+    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-internal.yml@v0
+    with:
       environment-variables: >-
         {"APP_VARIANT":"production",
         "OTA_ENABLED":"${{ vars.OTA_ENABLED }}",
-        "EXPO_UPDATES_URL":"${{ vars.EXPO_UPDATES_URL }}", ...}
+        "EXPO_UPDATES_URL":"${{ vars.EXPO_UPDATES_URL }}"}
+      ota-enabled: ${{ vars.OTA_ENABLED == 'true' }}
+      ota-cli-version: ${{ vars.OTA_CLI_VERSION }}
+      manifest-url: ${{ vars.EXPO_UPDATES_URL }}
 ```
 
 Without that forwarding the binary would compile with `updates: { enabled: false }`
@@ -77,8 +83,8 @@ which no installed app ever receives an update. Both names are non-secret, which
 is what makes `environment-variables` the right channel; it refuses anything
 that reads as a credential.
 
-`publish-ota.yml` has its own `ota-enabled` master switch too, so the caller
-also passes `ota-enabled: ${{ vars.OTA_ENABLED == 'true' }}` and the job is
+`ota-enabled` is the pipelines' switch for their OTA job, and `publish-ota.yml`
+checks the same input again on its own job, so with OTA off the publish is
 skipped twice over: belt and braces on the one setting that cannot be undone.
 
 Leaving it off is a supported end state. The rest of the release path works
@@ -129,28 +135,27 @@ checked against the upstream README on first deploy.
 | `OTA_PUBLISH_TOKEN` | secret (per environment) | one of the server's `EOO_TOKENS` |
 
 Scope `OTA_PUBLISH_TOKEN` per GitHub Environment (`internal`, `beta`,
-`production`) so a leaked internal token cannot publish to production. The
-callers pass `environment:` to `publish-ota.yml` for exactly that reason.
+`production`) so a leaked internal token cannot publish to production. Every
+call to `publish-ota.yml`, the pipelines' and the hotfix caller's, passes
+`environment:` for exactly that reason.
 
 `EXPO_UPDATES_URL` does double duty: besides being compiled into the binary,
 every caller passes it as `manifest-url` so that after each publish the workflow
 fetches the manifest a client would fetch, with the same `expo-*` headers, and
 fails when it does not come back. A publish that "succeeded" but serves nothing
 is otherwise indistinguishable from a working one until a user opens the app.
-The check defaults to the iOS platform, so the callers pair it with
-`runtime-version: ${{ needs.prepare.outputs.fingerprint-ios }}`. The hotfix
-caller has no prepare job, but it does resolve a baseline release, and that
-release's `build-info.json` carries the `fingerprint.ios` of the binary
-currently installed on the channel, which is exactly the runtime version to ask
-for. Its baseline job downloads it and passes it on, so a hotfix (the publish
-most likely to be made under pressure) is checked like every other. When the
-baseline carries no fingerprint, the smoke check is skipped rather than failing a
-good publish on a missing header.
-
-The hotfix caller's baseline job carries the same `vars.OTA_ENABLED == 'true'`
-condition as its publish job: on a repository with OTA off a dispatch would
-otherwise burn a runner and fail with "no baseline release found", which reads as
-a hotfix problem rather than "OTA is not enabled here".
+The check defaults to the iOS platform and needs the runtime version to ask for.
+The three release pipelines pair it with their prepare job's
+`fingerprint-ios` output themselves; a caller passes nothing for it. When
+`runtime-version` is empty, as it is for `cd-ota-hotfix.yml` (which calls only
+`publish-ota.yml`, with `baseline-tag: latest` unless the dispatch names one),
+`scripts/ota/smoke.sh` takes `fingerprint.ios` from the baseline release's
+`build-info.json`: the fingerprint of the binary installed on the channel, which
+the gate has just proven equal to this commit's. So a hotfix (the publish most
+likely to be made under pressure) is checked like every other. A baseline with
+no fingerprint never gets that far: the fingerprint gate fails on it before the
+export (see [The fingerprint gate](#the-fingerprint-gate)); `smoke.sh` on its
+own, run by hand without either value, just omits the runtime version header.
 
 Then rebuild and ship a store build. An OTA update can only reach a binary that
 was compiled with `OTA_ENABLED=true` and the right certificate: turning the
@@ -235,16 +240,22 @@ and the client only picks it up on its next launch.
 `scripts/ota/publish.sh` calls:
 
 ```
-npx eoas@$OTA_CLI_VERSION publish --branch CHANNEL --rollout-percentage N --non-interactive
+EXPO_TOKEN="$OTA_PUBLISH_TOKEN" \
+  npx eoas@$OTA_CLI_VERSION publish --branch CHANNEL --rollout-percentage N \
+  --input-dir "$WORKFLOWS_OTA_DIR" --skip-bundler --non-interactive
 ```
 
-Those three flags come from the OTA runbook and **could not be checked against
-the CLI offline**. Confirm them with `npx eoas@<pinned version> publish --help`
-the first time `OTA_CLI_VERSION` is pinned, and fix the script and this note
-together. `OTA_PUBLISH_TOKEN` is on the same list: the workflow puts it in the
-publish step's environment, but the script never names it, so whether `eoas`
-reads that exact variable is unverified. A wrong name surfaces as an auth error,
-not as a flag error.
+Those five flags come from the OTA runbook and **could not be checked against
+the CLI offline**. `--input-dir` and `--skip-bundler` publish the export
+`export.sh` produced, the bytes the fingerprint gate vetted, instead of letting
+the CLI bundle again (in `eas-cli`, whose update command `eoas` follows,
+`--input-dir` only takes effect together with `--skip-bundler`). Confirm all
+five with `npx eoas@<pinned version> publish --help` the first time
+`OTA_CLI_VERSION` is pinned, and fix the script and this note together. The
+token is on the same list: the workflow puts `OTA_PUBLISH_TOKEN` in the publish
+step's environment and the script exports it as `EXPO_TOKEN`, so `EXPO_TOKEN` is
+the name whose use by `eoas` is unverified. A wrong name surfaces as an auth
+error, not as a flag error.
 
 ## Fallback: the hosted service
 

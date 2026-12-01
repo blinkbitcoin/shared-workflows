@@ -35,7 +35,7 @@ on:
       macos-runner:
         description: Runner label for macOS jobs
         type: string
-        default: 'macos-26'
+        default: 'xcode-27'
       native-cache-version:
         description: Native cache key prefix
         type: string
@@ -81,7 +81,7 @@ on:
         type: string
         default: 'internal'
       xcode-version:
-        description: Xcode version for the iOS build (empty takes the runner image's default)
+        description: Xcode version for the iOS build (empty takes the pinned one, versions.json platforms.ios.xcode)
         type: string
         default: ''
       ios-signing-enabled:
@@ -121,7 +121,7 @@ on:
         type: boolean
         default: false
       ota-cli-version:
-        description: Pinned OTA CLI version (empty takes publish-ota.yml's default)
+        description: Exact eoas version for the OTA publish. Empty fails the publish (scripts/ota/publish.sh refuses an unpinned CLI), so pin a version whenever ota-enabled is on
         type: string
         default: ''
       manifest-url:

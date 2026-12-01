@@ -276,3 +276,52 @@ test('main answers --help with its usage on stdout and exit 0, before anything e
   assert.match(out.join(''), /^ +doctor(?: |$)/m);
   assert.deepEqual(err, []);
 });
+
+// --- the repository: in sync with the shared tooling ---------------------------
+
+const machineOk = {
+  platform: 'linux',
+  env: { APP_PORT_BASE: '8080' },
+  exists: () => false,
+  run: fakeRun({ 'node --version': 'v24.0.0', 'maestro --version': '2.1.0' }),
+};
+
+test('each difference sync-tooling finds is a FAIL it fixes, a script of the app is a note, and check-contract is named', () => {
+  const syncFindings = (root) => {
+    assert.equal(root, '/app');
+    return { problems: ['oxlint is missing; the shared version is 1.95.0', 'knip is ^6; the shared version is 6.44.1'], notes: ['the "check:lint" script is the app\'s own ("eslint ."); the shared one is "oxlint ."'] };
+  };
+  const { code, lines } = doctor({ ...machineOk, root: '/app', syncFindings });
+  assert.equal(code, 1);
+  assert.deepEqual(lines.slice(-8), [
+    'FAIL  oxlint is missing; the shared version is 1.95.0. Fix: pnpm exec sync-tooling',
+    'FAIL  knip is ^6; the shared version is 6.44.1. Fix: pnpm exec sync-tooling',
+    'note  the "check:lint" script is the app\'s own ("eslint ."); the shared one is "oxlint ."',
+    '',
+    'Everything else CI holds this repository to: pnpm exec check-contract',
+    '',
+    '2 problem(s). Fix them and run the doctor again.',
+    '',
+  ]);
+});
+
+test('an app in sync is one ok line, and a directory with no package.json has no repository part', () => {
+  const inSync = doctor({ ...machineOk, syncFindings: () => ({ problems: [], notes: [] }) });
+  assert.equal(inSync.code, 0);
+  assert.ok(inSync.lines.includes('ok    in sync with the shared tooling'));
+  assert.ok(inSync.lines.includes('Everything else CI holds this repository to: pnpm exec check-contract'));
+  const none = doctor({ ...machineOk, syncFindings: () => null });
+  assert.equal(none.code, 0);
+  assert.ok(!none.lines.some((line) => line.includes('sync') || line.includes('check-contract')));
+});
+
+test('main asks sync-tooling about the app it checks', () => {
+  const root = repository({ 'package.json': JSON.stringify({ name: 'app', dependencies: { 'react-native': '0.85.3' } }) });
+  const defaults = path.join(tmp, 'empty-requirements.json');
+  writeFileSync(defaults, '{}');
+  let text = '';
+  const code = main([], { cwd: root, defaults, write: (chunk) => (text += chunk) });
+  assert.equal(code, 1);
+  assert.match(text, /^FAIL {2}oxlint is missing; the shared version is \d+\.\d+\.\d+\. Fix: pnpm exec sync-tooling$/m);
+  assert.match(text, /^FAIL {2}the "check:lint" script is missing; /m);
+});

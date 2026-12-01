@@ -89,8 +89,8 @@ EOF
 case "$1" in
   -checkFirstLaunchStatus) exit "${FAKE_FIRST_LAUNCH:-0}" ;;
   -license) exit "${FAKE_LICENSE:-0}" ;;
-  -version) echo "Xcode 27.0" ;;
-  -downloadPlatform) echo '{"runtimes":[{"platform":"iOS","isAvailable":true,"identifier":"rt.iOS-27-0","version":"27.0"}]}' >"$WORK/runtimes.json" ;;
+  -version) echo "Xcode ${FAKE_XCODE_VERSION:?}" ;;
+  -downloadPlatform) printf '{"runtimes":[{"platform":"iOS","isAvailable":true,"identifier":"rt.iOS","version":"%s"}]}' "${FAKE_IOS_SDK:?}" >"$WORK/runtimes.json" ;;
 esac
 true
 EOF
@@ -142,7 +142,11 @@ setup_sandbox() {
   write_fake_impls
   local tool
   for tool in $FAKE_TOOLS; do fake_wrapper "$tool" "$FAKEBIN"; done
-  printf '{"runtimes":[{"platform":"iOS","isAvailable":true}]}' >"$WORK/runtimes.json"
+  # The pinned Xcode and the runtime of its iOS SDK, so a ready Mac is ready
+  # whatever the pins say.
+  FAKE_XCODE_VERSION="$(. "$REPO_ROOT/scripts/lib/versions.sh" && printf '%s' "$IOS_XCODE_VERSION")"
+  FAKE_IOS_SDK="$(. "$REPO_ROOT/scripts/lib/versions.sh" && printf '%s' "$IOS_SDK_VERSION")"
+  printf '{"runtimes":[{"platform":"iOS","isAvailable":true,"version":"%s"}]}' "$FAKE_IOS_SDK" >"$WORK/runtimes.json"
   printf '{"devices":{}}' >"$WORK/booted.json"
   : >"$WORK/app/.mise.toml"
   catalog 36 36.0.0 27.1.12297006
@@ -155,6 +159,8 @@ setup_sandbox() {
   export HOME="$WORK/home" TMPDIR="$WORK/tmp" LOG WORK FAKEBIN SETUP_FIXTURES SETUP_RETRY_DELAY=0 \
     FAKE_TOOL="$REPO_ROOT/test/fixtures/fake-tool"
   export PATH="$FAKEBIN:$WORK/nodebin:/usr/bin:/bin:/usr/sbin:/sbin"
+  # After the unset above, which clears every FAKE_* setting.
+  export FAKE_XCODE_VERSION FAKE_IOS_SDK
   cd "$WORK/app" || return 1
   APP="$(pwd -P)"
   SDK="$HOME/Library/Android/sdk"
@@ -178,19 +184,12 @@ calls() { grep "^$1 " "$LOG" || true; }
 
 # calls_once_logged PREFIX PATTERN: the calls of PREFIX matching PATTERN, once
 # one has reached the log. A fake the script starts with `nohup ... &` can log
-# after the script has exited, so this polls for up to five seconds.
+# after the script has exited, so this polls with wait_for (test_helper.bash).
 calls_once_logged() {
-  local found
-  for _ in $(seq 1 250); do
-    found="$(calls "$1" | grep -E "$2" || true)"
-    if [ -n "$found" ]; then
-      printf '%s\n' "$found"
-      return 0
-    fi
-    /bin/sleep 0.02
-  done
-  return 1
+  wait_for 10 "a call of $1 matching $2 in the log" calls_match "$1" "$2" || return 1
+  calls "$1" | grep -E "$2"
 }
+calls_match() { calls "$1" | grep -qE "$2"; }
 
 # installs: the SDK paths the Android CLI was asked to install, in order.
 installs() { calls android | awk '{print $NF}'; }

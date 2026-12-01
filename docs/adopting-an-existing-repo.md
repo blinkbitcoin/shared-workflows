@@ -13,8 +13,20 @@ workflow you never called.
 
 ## Start with the report, not this page
 
+The checker ships in `@blinkbitcoin/app-tooling`, which is not on the public
+npm registry: the family installs it as a git dependency at the same commit its
+workflow calls pin (the consumer guide's
+[One commit everywhere](consumer-guide.md#one-commit-everywhere)). So the first
+step is the package. Add it to `devDependencies` at the commit you pin, then
+install (pnpm; npm cannot install a package from a folder of a repository):
+
+```json
+"@blinkbitcoin/app-tooling": "github:blinkbitcoin/shared-workflows#<sha>&path:/packages/app-tooling"
+```
+
 ```sh
-npx --package=@blinkbitcoin/app-tooling check-contract --skeleton
+pnpm install
+pnpm exec check-contract --skeleton
 ```
 
 That prints what *your* repository is missing, with a fix per finding, and the
@@ -27,16 +39,30 @@ Before you have written a caller it has nothing to infer from, so name the
 workflows you intend to use:
 
 ```sh
-npx --package=@blinkbitcoin/app-tooling check-contract --profile checks,unit
+pnpm exec check-contract --profile checks,unit
 ```
+
+To look before installing anything, `pnpm dlx` runs the same program once:
+
+```sh
+pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" check-contract --skeleton
+```
+
+Two more programs of the package keep it right afterwards. When the `uses:`
+pins move (Dependabot moves them, and cannot move the package),
+`pnpm exec fix-tooling-pin` moves the package to the same commit and relocks;
+until it runs, the contract check blocks. `pnpm exec doctor` checks that your
+machine has the toolchain the app needs and that the app is in sync with the
+tooling at the commit it pins, and prints the fix for each thing that is off.
 
 ## The two ways to satisfy a gate
 
 Every default-on gate has a script name attached to it, and you have a choice
 for each one:
 
-- **Ship the script.** `"check:types": "tsc --noEmit"` in your `package.json`, and
-  the gate runs it.
+- **Ship the script.** `"check:types": "node node_modules/@typescript/native/bin/tsc --noEmit"`
+  (the TypeScript 7 alias `sync-tooling` pins) in your `package.json`, and the
+  gate runs it.
 - **Turn the gate off** in your caller: `types: false`.
 
 Neither is more correct. A repository that does not type-check should turn the
@@ -102,10 +128,12 @@ is a warning in the report, not a failure. See
 | `test:app` | only if you set `app-suites: true` | check.yml (app-suites) |
 | `check:release` | only if you set `release: true` | check.yml (release) |
 | `@commitlint/cli` | optional — a fallback runs | check.yml (commits), pr-title.yml |
+| `package.json` | required | the shared presets and checks, which are written and tested against these versions |
 | `Gemfile` | only if you set `release: true` | check.yml (release) via bundler-cache, and scripts/release/fastlane.sh |
 | every gate CI runs, reachable from `make ci` | required | check.yml and test-unit.yml, against your Makefile |
 | every gate `make ci` runs, run by CI | required | your Makefile, against check.yml and test-unit.yml |
 | no `scripts/setup`, `scripts/doctor.mjs` or `scripts/doctor.test.mjs` | required | the machine setup (setup/*.sh) and the doctor (bin/doctor.mjs, doctor.requirements.json) @blinkbitcoin/app-tooling ships; a copy in your repository is compared with them by nothing and drifts |
+| `expo-build-properties` | required (Expo apps only) | build-ios.yml, build-android.yml and test-e2e.yml, through the expo/platform-versions preset an app.config applies |
 | `biome.json` | optional — a fallback runs | your own lint gate, which walks the whole tree |
 | `eslint.config.mjs` | optional — a fallback runs | your own lint gate, which walks the whole tree |
 | `oxlint.config.mts` | optional — a fallback runs | your own lint gate, which walks the whole tree |
@@ -260,7 +288,9 @@ in this repository is the smallest such app the tests run against.
 
 ```sh
 # what CI will say
-npx --package=@blinkbitcoin/app-tooling check-contract
+pnpm exec check-contract
+# what this machine and the pinned tooling say
+pnpm exec doctor
 ```
 
 And when you want the real thing rather than a prediction, the
@@ -274,7 +304,12 @@ gh workflow run self-smoke.yml -R blinkbitcoin/shared-workflows \
 
 `contract-only=true` runs the contract check against your repository and stops
 there — seconds, and no runners spent on gates that cannot pass yet. Drop it to
-run the full suite. A private repository needs a `SMOKE_TOKEN` secret; see
+run the full suite. A private repository is not wired yet: the workflow falls
+back to `github.token`, which cannot read another private repository. It needs a
+`SMOKE_TOKEN` repository secret here (a personal access token with read access
+to your repository) **and** a change to `self-smoke.yml` passing it as
+`secrets: { consumer-token: ${{ secrets.SMOKE_TOKEN }} }` on each `uses:` call,
+as the comment at the top of that workflow says; see
 [Secrets policy](consumer-guide.md#secrets-policy).
 
 ## Then read the contract

@@ -28,16 +28,17 @@ steps that hang carry bounds below their job's: `build-ios.yml`'s
 `build-ios.yml` bounds are about twice the slowest normal run measured on the
 template, so a hang is cut short and named instead of running out the job.
 
-`macos-runner` (default `macos-26`) is a workflow input on every family member
+`macos-runner` (default `xcode-27`, the GitHub-hosted image that has the Xcode
+this family pins; see "Platform versions" in the consumer guide) is a workflow input on every family member
 that takes inputs at all — the exception is `pr-closed.yml`, which takes none —
 so a caller can pin an older or newer image without editing this repo. Consumers that want a repo-wide override without touching every caller
 workflow can instead read it from a repo variable:
 
 ```yaml
-macos-runner: ${{ vars.MACOS_RUNNER || 'macos-26' }}
+macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}
 ```
 
-`MACOS_RUNNER` is not read by any workflow in this repo directly — it's a
+`WORKFLOWS_MACOS_RUNNER` is not read by any workflow in this repo directly — it's a
 convention for the consumer's own caller workflows (see
 `docs/consumer-guide.md`), which is why it's a repo *variable* the consumer
 sets, not an input this repo defines a default for.
@@ -79,10 +80,11 @@ fails loudly rather than silently degrading.
 `free-disk.sh` removes `/usr/share/dotnet`, `/opt/ghc`, `/usr/local/.ghcup`,
 all but the newest Android NDK version under
 `/usr/local/lib/android/sdk/ndk`, and prunes dangling Docker images — all of
-it pre-installed tooling `test-e2e.yml`'s Android jobs never use. It runs first,
-before Maestro install, KVM setup or the emulator, in the `android` job (the
-disk-heaviest job in the family: system image + AVD + APK + emulator + Maestro
-CLI can otherwise exhaust a standard runner's ~14GB free). It prints `df -h /`
+it pre-installed tooling the Android jobs never use. It runs first in two jobs:
+`test-e2e.yml`'s `android` job, before Maestro install, KVM setup or the
+emulator (the disk-heaviest job in the family: system image + AVD + APK +
+emulator + Maestro CLI can otherwise exhaust a standard runner's ~14GB free),
+and `build-android.yml`'s `build` job, before anything is installed or built. It prints `df -h /`
 before and after so a disk-pressure failure is diagnosable straight from the
 job log without downloading anything.
 

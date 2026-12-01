@@ -13,7 +13,8 @@
 # <path> is an .ipa, an .xcarchive, or the .app inside one. Everything that can
 # be wrong about a build *after* it succeeded is checked here: the wrong
 # version, a simulator slice, a debug JS bundle pointing at a laptop's Metro,
-# OTA silently off, a missing EXPO_PUBLIC_ value.
+# OTA silently off, a missing EXPO_PUBLIC_ value, an Xcode, iOS SDK or minimum
+# iOS older than the pinned one (versions.json platforms.ios).
 #
 # Prints one `status check: detail` line per check (ok | warn | skip | FAIL),
 # mirrors the list into $GITHUB_STEP_SUMMARY when CI set it, and exits 1 if
@@ -32,6 +33,8 @@ set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 # shellcheck source=scripts/lib/verify-common.sh
 source "$(dirname "$0")/../lib/verify-common.sh"
+# shellcheck source=scripts/lib/versions.sh
+source "$(dirname "$0")/../lib/versions.sh"
 
 repo_root="$(consumer_root)" || {
   echo "verify-ios.sh: the repository root ${GITHUB_WORKSPACE:-$PWD}/${WORKING_DIRECTORY:-.} does not exist" >&2
@@ -142,6 +145,16 @@ if vc_require_cmd_for plutil version build-number bundle-id; then
   else
     vc_skip bundle-id "IOS_BUNDLE_ID not set; artifact says $bundle_id"
   fi
+fi
+
+# --- platform ---------------------------------------------------------------
+# What App Store Connect holds an upload to, and what the apps need (the pins in
+# versions.json platforms.ios): built with the pinned Xcode and iOS SDK or a
+# newer one, and supporting no iOS older than the pinned deployment target.
+if vc_require_cmd_for plutil xcode ios-sdk minimum-ios; then
+  vc_verdict xcode "$(vc_version_at_least_verdict Xcode "$(vc_xcode_version_from_dtxcode "$(plist_value DTXcode)")" "$IOS_XCODE_VERSION" 'App Store Connect refuses an upload built with less')"
+  vc_verdict ios-sdk "$(vc_version_at_least_verdict 'iOS SDK' "$(plist_value DTPlatformVersion)" "$IOS_SDK_VERSION" 'App Store Connect refuses an upload built against less')"
+  vc_verdict minimum-ios "$(vc_version_at_least_verdict 'minimum iOS' "$(plist_value MinimumOSVersion)" "$IOS_DEPLOYMENT_TARGET" 'the app would install on an iOS without what it uses')"
 fi
 
 # --- architecture -----------------------------------------------------------

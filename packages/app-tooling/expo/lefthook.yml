@@ -2,7 +2,7 @@
 # its own lefthook.yml:
 #
 #   extends:
-#     - node_modules/@blinkbitcoin/app-tooling/expo/lefthook.yml
+#     - node_modules/@blinkbitcoin/app-tooling/presets/lefthook.yml
 #
 # lefthook merges this file OVER the app's: an app adds hooks and commands of
 # its own, and may add a key a command here does not set (`skip: true` turns

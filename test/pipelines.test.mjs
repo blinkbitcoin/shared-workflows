@@ -129,6 +129,17 @@ describe('publish-beta.yml', () => {
     assert.equal(results['ota-beta'], 'success');
   });
 
+  test('Huawei waits for the release that moves the bundle onto the tag, so a slow iOS promotion cannot leave it no bundle', () => {
+    assert.ok(beta.jobs['promote-huawei'].needs.includes('github-release'), 'promote-huawei does not wait for github-release');
+    assert.ok(beta.jobs['github-release'].needs.includes('promote-ios'), 'github-release no longer waits for iOS');
+    const results = run(beta, {
+      inputs: { ...stores, 'huawei-uploads-enabled': true },
+      outcome: { 'promote-ios': 'failure' },
+    });
+    assert.equal(results['github-release'], 'skipped');
+    assert.equal(results['promote-huawei'], 'skipped', 'Huawei ran with no bundle moved onto the tag');
+  });
+
   test('the Huawei lane gets the bundle from the release tag and nothing else stages it', () => {
     const huawei = beta.jobs['promote-huawei'].with;
     assert.equal(huawei['release-assets'], '*.aab');

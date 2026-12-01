@@ -32,6 +32,7 @@ import { validateEnvJson } from '../lib/env-validate.mjs';
 import { expandIncludes } from '../lib/makefile.mjs';
 import { isTracked, resolveNativeStack } from '../lib/native-stack.mjs';
 import { pinProblems } from '../lib/pin.mjs';
+import { describeDevDependencyDrift, devDependencyDrift, readDevDependencies, wantedDevDependencies } from '../lib/sync-dependencies.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -687,16 +688,18 @@ export function activeProfiles(contract, uses, override) {
 // ---------------------------------------------------------------------------
 
 /**
- * The Expo presets that exclude the `.workflows` checkout, by the config that
- * extends or calls them. expo/eslint is the ESLint preset app-tooling shipped
- * up to 0.12, before oxlint replaced it: an app still on that version keeps
- * passing while it moves.
+ * The presets that exclude the `.workflows` checkout, by the config that
+ * extends or calls them: each path an app may name, the current one first.
+ * expo/biome is the path app-tooling 0.12 published the Biome preset under,
+ * kept as an alias of presets/biome; expo/eslint is the ESLint preset it
+ * shipped before oxlint replaced it. An app on either keeps passing while it
+ * moves.
  */
 export const WORKFLOWS_PRESETS = {
-  'biome.json': 'expo/biome',
-  'eslint.config.mjs': 'expo/eslint',
-  'jest.config.ts': 'expo/jest',
-  'oxlint.config.mts': 'expo/oxlint',
+  'biome.json': ['presets/biome', 'expo/biome'],
+  'eslint.config.mjs': ['expo/eslint'],
+  'jest.config.ts': ['expo/jest'],
+  'oxlint.config.mts': ['presets/oxlint'],
 };
 
 /** Whether `file` exists under the consumer's app directory. */
@@ -713,10 +716,10 @@ function ignoresWorkflows(req, consumer) {
   // preset names it nowhere itself. Which presets hold it is kept in the
   // package's own tests, and check-ignored-directories loads the real
   // configuration to confirm it.
-  const preset = WORKFLOWS_PRESETS[req.target];
-  if (preset && new RegExp(`@blinkbitcoin/app-tooling/${preset}(?:\\.json)?["'\`]`).test(text)) {
-    return ok(`through ${preset}`);
-  }
+  const preset = (WORKFLOWS_PRESETS[req.target] ?? []).find((name) =>
+    new RegExp(`@blinkbitcoin/app-tooling/${name}(?:\\.json)?["'\`]`).test(text),
+  );
+  if (preset) return ok(`through ${preset}`);
   // The guide accepts a second answer for globbed tools: globs that never
   // reach in. A config with no tree-wide `**/` pattern cannot walk into a
   // sibling directory, so there is nothing for it to exclude. Checking this
@@ -744,6 +747,15 @@ export const CHECKERS = Object.freeze({
     consumer.deps[req.target]
       ? ok()
       : missing(`${req.target} is not a dependency`),
+
+  // The shared npm packages at the versions this commit pins, for the
+  // profiles this caller runs (check() records them; checks and unit, the
+  // profiles a repository with no caller is held to, otherwise) and its stack.
+  'dev-dependency-pins': (req, consumer) => {
+    const app = { stack: consumer.stack.stack, profiles: consumer.profiles ?? new Set(['checks', 'unit']) };
+    const drift = devDependencyDrift(consumer.pkg ?? {}, wantedDevDependencies(readDevDependencies(), app));
+    return drift.length === 0 ? ok() : missing(drift.map(describeDevDependencyDrift).join('; '));
+  },
 
   file: (req, consumer) => {
     const targets = req.target.map((file) => fastlanePath(file, consumer));
@@ -1023,6 +1035,7 @@ const skip = (reason) => ({ status: 'skip', reason });
 /** Every requirement, resolved against one consumer. */
 export function check(contract, consumer, { profiles } = {}) {
   const active = activeProfiles(contract, consumer.uses, profiles);
+  consumer.profiles = active;
   const { stack, reason } = consumer.stack;
   consumer.ciScripts = ciScripts(contract, consumer.uses, consumer.inputs, profiles, stack);
   return contract.requirements.map((row) => {

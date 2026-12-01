@@ -30,7 +30,7 @@ const dump = (dir) => JSON.parse(execFileSync('lefthook', ['dump', '--format', '
 test("the template's future lefthook.yml runs today's hooks", () => {
   const today = dump(repository('today', { file: path.join(FIXTURES, 'today.yml') }));
   const { extends: extended, ...future } = dump(repository('future', { file: path.join(FIXTURES, 'future.yml') }));
-  assert.deepEqual(extended, ['node_modules/@blinkbitcoin/app-tooling/expo/lefthook.yml']);
+  assert.deepEqual(extended, ['node_modules/@blinkbitcoin/app-tooling/presets/lefthook.yml']);
   assert.deepStrictEqual(future, today);
 });
 
@@ -40,7 +40,7 @@ test("the shared file wins over an app's key, and an app can still add one or sw
       'override',
       [
         'extends:',
-        '  - node_modules/@blinkbitcoin/app-tooling/expo/lefthook.yml',
+        '  - node_modules/@blinkbitcoin/app-tooling/presets/lefthook.yml',
         'pre-commit:',
         '  commands:',
         '    oxlint:',

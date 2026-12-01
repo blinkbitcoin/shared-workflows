@@ -6,8 +6,9 @@
 //
 //   check-workflow-names --group PREFIX[=DISPLAY] ... [--root DIR] [--min-files N]
 //
-// `--group ci=CI --group cd=CD` is the template's rule: `ci.yml` shows as `CI`,
-// `ci-*.yml` as `CI / ...`, `cd-*.yml` as `CD / ...`. `--group check` alone
+// `--group ci=CI --group cd=CD --group pr=PR` is an app's rule: `ci.yml` shows
+// as `CI`, `ci-*.yml` as `CI / ...`, `cd-*.yml` as `CD / ...`, and the
+// pull-request hooks, `pr-*.yml`, as `PR / ...`. `--group check` alone
 // only requires the prefix (`check.yml` or `check-*.yml`), which is
 // shared-workflows' rule for its own stages. Files are spelled `.yml`: GitHub
 // reads `.yaml` too, but one spelling keeps a glob and a grep honest.

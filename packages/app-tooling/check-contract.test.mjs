@@ -43,7 +43,9 @@ import {
   validateContract,
   UNREADABLE_WITH,
   workingDirectoryInput,
+  WORKFLOWS_PRESETS,
 } from './bin/check-contract.mjs';
+import { readDevDependencies } from './lib/sync-dependencies.mjs';
 
 // A consumer, as the checks see one. No temp directories: `io` is the only way
 // any check reaches a disk, so a fixture is an object literal.
@@ -576,11 +578,19 @@ test('a config that globs the whole tree must exclude the .workflows checkout', 
   assert.equal(checkRequirement(req('ignores-workflows.biome-json'), excluded).status, 'ok');
 });
 
-test('a config that takes the exclusion from the shared Expo preset is satisfied by naming it', () => {
+test('a config that takes the exclusion from a shared preset is satisfied by naming it', () => {
   const via = (target, id, text) => checkRequirement(req(id), consumer({ files: { [target]: text } }));
-  const biome = via('biome.json', 'ignores-workflows.biome-json', '{"extends":["@blinkbitcoin/app-tooling/expo/biome"]}');
-  assert.deepEqual([biome.status, biome.detail], ['ok', 'through expo/biome']);
-  assert.equal(via('biome.json', 'ignores-workflows.biome-json', '{"extends":["@blinkbitcoin/app-tooling/expo/biome.json"]}').status, 'ok');
+  const biome = via('biome.json', 'ignores-workflows.biome-json', '{"extends":["@blinkbitcoin/app-tooling/presets/biome"]}');
+  assert.deepEqual([biome.status, biome.detail], ['ok', 'through presets/biome']);
+  assert.equal(via('biome.json', 'ignores-workflows.biome-json', '{"extends":["@blinkbitcoin/app-tooling/presets/biome.json"]}').status, 'ok');
+  // The path 0.12 published the Biome preset under is an alias of presets/biome, so an app on it passes.
+  const alias = via('biome.json', 'ignores-workflows.biome-json', '{"extends":["@blinkbitcoin/app-tooling/expo/biome"]}');
+  assert.deepEqual([alias.status, alias.detail], ['ok', 'through expo/biome']);
+  // Each path WORKFLOWS_PRESETS names is one the package exports.
+  const exported = Object.keys(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).exports);
+  for (const name of Object.values(WORKFLOWS_PRESETS).flat().filter((name) => name !== 'expo/eslint')) {
+    assert.ok(exported.includes(`./${name}`), `${name} is not exported`);
+  }
   assert.equal(
     via('eslint.config.mjs', 'ignores-workflows.eslint-configuration', "import { createEslintConfig } from '@blinkbitcoin/app-tooling/expo/eslint';").status,
     'ok',
@@ -588,9 +598,9 @@ test('a config that takes the exclusion from the shared Expo preset is satisfied
   const oxlint = via(
     'oxlint.config.mts',
     'ignores-workflows.oxlint-configuration',
-    "import { createOxlintConfig } from '@blinkbitcoin/app-tooling/expo/oxlint';",
+    "import { createOxlintConfig } from '@blinkbitcoin/app-tooling/presets/oxlint';",
   );
-  assert.deepEqual([oxlint.status, oxlint.detail], ['ok', 'through expo/oxlint']);
+  assert.deepEqual([oxlint.status, oxlint.detail], ['ok', 'through presets/oxlint']);
   assert.equal(via('oxlint.config.mts', 'ignores-workflows.oxlint-configuration', 'export default { ignorePatterns: [] };').status, 'missing');
   assert.equal(via('oxlint.config.mts', 'ignores-workflows.oxlint-configuration', "export default { ignorePatterns: ['.workflows/**'] };").status, 'ok');
   assert.equal(
@@ -598,11 +608,11 @@ test('a config that takes the exclusion from the shared Expo preset is satisfied
     'ok',
   );
   // Only the preset for that tool counts: another tool's preset, a sub-path and a prefix do not.
-  for (const text of ['{"extends":["@blinkbitcoin/app-tooling/expo/jest"]}', '@blinkbitcoin/app-tooling/expo/biomes"', '@blinkbitcoin/app-tooling/expo/biome/x"']) {
+  for (const text of ['{"extends":["@blinkbitcoin/app-tooling/expo/jest"]}', '@blinkbitcoin/app-tooling/presets/biomes"', '@blinkbitcoin/app-tooling/presets/biome/x"']) {
     assert.equal(via('biome.json', 'ignores-workflows.biome-json', text).status, 'missing', text);
   }
   // A tool with no preset that excludes it still has to name the directory.
-  assert.equal(via('tsconfig.json', 'ignores-workflows.tsconfig-json', '{"extends":["@blinkbitcoin/app-tooling/expo/tsconfig.base.json"]}').status, 'missing');
+  assert.equal(via('tsconfig.json', 'ignores-workflows.tsconfig-json', '{"extends":["@blinkbitcoin/app-tooling/presets/tsconfig.base.json"]}').status, 'missing');
 });
 
 test('knip is satisfied by globs that never reach into .workflows', () => {
@@ -1695,6 +1705,7 @@ test('the contract tags exactly the Expo rows expo, and the committed-project ro
     'package-script.check-expo-health',
     'file.expo-configuration',
     'package-dep.fingerprint',
+    'package-dep.expo-build-properties',
   ]);
   assert.deepEqual(tagged('bare'), ['tracked-dir.ios-e2e', 'tracked-dir.android-e2e', 'tracked-dir.ios-build', 'tracked-dir.android-build']);
   for (const r of readContract().requirements.filter((x) => x.kind === 'tracked-dir')) {
@@ -2027,4 +2038,31 @@ test('main answers --help with its usage on stdout and exit 0, before anything e
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +check-contract(?: |$)/m);
   assert.deepEqual(err, []);
+});
+
+// --- the shared npm versions -------------------------------------------------
+
+test('dev-dependency-pins holds the shared packages to the exact versions this commit pins, for the stack', () => {
+  const { pins } = readDevDependencies();
+  const row = req('dev-dependency-pins.package-json');
+  const exact = (names) => ({ devDependencies: Object.fromEntries(names.map((name) => [name, pins[name]])) });
+  const shared = ['@biomejs/biome', '@commitlint/cli', '@commitlint/config-conventional', '@typescript/native', 'knip', 'lefthook', 'oxlint'];
+  assert.equal(checkRequirement(row, consumer({ pkg: exact(shared), stack: BARE_STACK })).status, 'ok');
+  // The same package.json on an Expo app lacks the Expo packages.
+  const expo = checkRequirement(row, consumer({ pkg: exact(shared), stack: EXPO_STACK }));
+  assert.equal(expo.status, 'missing');
+  assert.match(expo.reason, new RegExp(`eslint-plugin-expo is missing; the shared version is ${pins['eslint-plugin-expo']}`));
+  const caret = checkRequirement(row, consumer({ pkg: { devDependencies: { ...exact(shared).devDependencies, oxlint: `^${pins.oxlint}` } }, stack: BARE_STACK }));
+  assert.equal(caret.reason, `oxlint is ^${pins.oxlint}; the shared version is ${pins.oxlint}`);
+  assert.equal(checkRequirement(row, { ...consumer({ stack: BARE_STACK }), pkg: null }).status, 'missing', 'no package.json at all');
+});
+
+test('dev-dependency-pins reads the profiles check() found: a caller of build-web.yml takes Playwright too', () => {
+  const { pins } = readDevDependencies();
+  const names = ['@biomejs/biome', '@commitlint/cli', '@commitlint/config-conventional', '@typescript/native', 'knip', 'lefthook', 'oxlint'];
+  const pkg = { devDependencies: Object.fromEntries(names.map((name) => [name, pins[name]])) };
+  const callers = { 'ci.yml': 'jobs:\n  a:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0\n  b:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@v0\n' };
+  const result = check(readContract(), consumer({ pkg, callers, stack: BARE_STACK })).find((r) => r.req.id === 'dev-dependency-pins.package-json');
+  assert.equal(result.level, 'fail');
+  assert.match(result.reason, /^@playwright\/test is missing/);
 });

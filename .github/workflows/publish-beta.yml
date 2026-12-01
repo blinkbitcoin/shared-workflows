@@ -33,7 +33,7 @@ on:
       macos-runner:
         description: Runner label for macOS jobs
         type: string
-        default: 'macos-26'
+        default: 'xcode-27'
       native-cache-version:
         description: Native cache key prefix
         type: string
@@ -87,7 +87,7 @@ on:
         type: string
         default: ''
       store-uploads-enabled:
-        description: Whether the store jobs run. Off, the pipeline still builds, verifies and publishes its artifacts, so a repository with no store credentials works
+        description: Whether the store promotion jobs run. Off, no store is touched, and the pipeline still moves the GitHub release onto the tag, publishes its store notes and, with ota-enabled on, the OTA update, so a repository with no store credentials works
         type: boolean
         default: false
       huawei-uploads-enabled:
@@ -103,7 +103,7 @@ on:
         type: boolean
         default: false
       ota-cli-version:
-        description: Pinned OTA CLI version (empty takes publish-ota.yml's default)
+        description: Exact eoas version for the OTA publish. Empty fails the publish (scripts/ota/publish.sh refuses an unpinned CLI), so pin a version whenever ota-enabled is on
         type: string
         default: ''
       manifest-url:
@@ -302,8 +302,11 @@ jobs:
   promote-huawei:
     name: Promote Huawei
     # `promote-android` too: AppGallery should not receive a beta Play refused.
+    # `github-release` because that job moves the .aab onto the tag this job
+    # downloads it from, and it waits for iOS as well: without it, an Android
+    # promotion finishing first sent this job to a tag with no bundle yet.
     # Nothing downstream waits for this job.
-    needs: [prepare, promote-android]
+    needs: [prepare, promote-android, github-release]
     if: ${{ inputs.store-uploads-enabled && inputs.huawei-uploads-enabled }}
     uses: ./.github/workflows/publish-store.yml
     permissions:

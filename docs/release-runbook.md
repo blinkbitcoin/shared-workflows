@@ -9,6 +9,23 @@ consumer guide's examples and the React Native template use for an app's callers
 an app may name its own differently. The contract for each is the
 [consumer guide](consumer-guide.md); this page is the story across them.
 
+Each caller is thin: its trigger, its concurrency group, its
+variables and secrets, and one `uses:` of a reusable workflow here that holds
+the whole pipeline. The job names this page quotes (`Prepare`, `Upload Huawei`,
+`Promote Huawei`, `Release`, `Attach store notes`) are those pipelines' jobs, so
+a run shows them under the caller's one job:
+
+| Caller | Calls | What it runs |
+| --- | --- | --- |
+| `cd-internal.yml` | `publish-internal.yml` | Prepare, both builds, the internal uploads, the `vX.Y.Z-build.N` pre-release, OTA `internal` |
+| `cd-release.yml` | `pr-release.yml`, then `pr-store-notes.yml` | release-please, the CI run on the release PR, the dispatches at the tag; the `Store notes` draft |
+| `cd-beta.yml` | `publish-beta.yml` | The green gate, the beta promotions, the move onto `vX.Y.Z`, OTA `beta` |
+| `cd-beta-retry.yml` | `publish-retry.yml` | Re-runs a beta run that failed the green gate |
+| `cd-production.yml` | `publish-production.yml` | Security, the store releases and rollout actions, `latest`, OTA `production`, the web redeploy with `web` |
+| `cd-store-listing.yml` | `publish-store-listing.yml` | The store listing push or pull |
+| `cd-ota-hotfix.yml` | `publish-ota.yml` | A dispatched OTA publish ([ota.md](ota.md#hotfix)) |
+| `cd-web.yml` | `build-web.yml` (`deploy: true`) | The web export, deployed to GitHub Pages at the release tag |
+
 OTA is documented separately in [ota.md](ota.md). What one app has chosen (its
 variable values, its console accounts) lives in that app's own runbook; the
 template's is [here](https://github.com/blinkbitcoin/react-native-mobile-template/blob/main/docs/release-runbook.md).
@@ -20,21 +37,22 @@ merge a PR ──► CD / Internal      TestFlight internal + Play internal
                     │              vX.Y.Z-build.N pre-release, OTA internal
                     ▼
 merge the release PR ──► release-please ──► vX.Y.Z release published,
-                                                  │  CD / Beta + CI / Web dispatched
+                                                  │  CD / Beta + CD / Web dispatched
                                                   ▼
                                             CD / Beta      TestFlight external
                                                   │        + Play open beta
                                             (soak)│        + OTA beta
                                                   ▼
                                      CD / Production (dispatch, reviewed)
-                                            App Store + Play + web + OTA
+                                            App Store + Play + OTA
 ```
 
 One binary is built once, on the merge to main, and then *promoted*. Beta and
 production never rebuild — they call store APIs against the build that internal
 already produced and that testers already used. That is why
 `cd-beta.yml` will not promote until that exact commit's `cd-internal`
-run is green (`require-green-workflow: cd-internal.yml`).
+run is green: `publish-beta.yml`'s `green-workflow` input names the internal
+caller, `cd-internal.yml` by default, and its Prepare job gates on it.
 
 ## The six steps
 
@@ -53,8 +71,10 @@ flowchart TB
   subgraph internal["CD / Internal"]
     direction TB
     iprep["Prepare<br/>reserves vX.Y.Z-build.N"] --> ibuild["Build iOS<br/>Build Android"]
-    ibuild -->|"STORE_UPLOADS_ENABLED"| iup["TestFlight internal<br/>Play internal<br/>AppGallery test version"]
-    ibuild --> ipre["vX.Y.Z-build.N pre-release<br/>with every artifact"]
+    ibuild -->|"STORE_UPLOADS_ENABLED"| iup["TestFlight internal<br/>Play internal"]
+    iup --> ipre["vX.Y.Z-build.N pre-release<br/>with every artifact"]
+    ibuild -->|"uploads off"| ipre
+    iup -->|"after Play,<br/>HUAWEI_UPLOADS_ENABLED"| ihw["AppGallery test version"]
     ipre -->|"OTA_ENABLED"| iota["OTA internal"]
   end
 
@@ -62,12 +82,14 @@ flowchart TB
   rp --> pr["release PR<br/>chore(main): release X.Y.Z"]
   pr -->|"squash merge"| cut["release-please tags vX.Y.Z<br/>and publishes the release"]
   cut -->|"dispatches with tag"| beta
+  cut -->|"dispatches with tag"| web["CD / Web<br/>deploys to GitHub Pages"]
 
   subgraph beta["CD / Beta"]
     direction TB
-    bprep["Prepare<br/>waits for internal green"] --> bpromote["TestFlight external<br/>Play open beta<br/>AppGallery open testing"]
+    bprep["Prepare<br/>waits for internal green"] --> bpromote["TestFlight external<br/>Play open beta"]
     bpromote --> bmove["moves the pre-release assets<br/>onto vX.Y.Z"]
     bmove -->|"OTA_ENABLED"| bota["OTA beta"]
+    bmove -->|"HUAWEI_UPLOADS_ENABLED,<br/>the .aab from the tag"| bhw["AppGallery open testing"]
   end
 
   internal -.->|"workflow_run: Internal green"| retry["CD / Beta Retry"]
@@ -80,9 +102,13 @@ flowchart TB
     pgate["production environment<br/>required reviewers"] --> prel["App Store<br/>Play<br/>AppGallery"]
     prel --> pramp["phased / rollout,<br/>then halt, resume or complete"]
     prel -->|"OTA_ENABLED"| pota["OTA production"]
-    prel --> pweb["Web deploy"]
+    prel -->|"web input"| pweb["Web redeploy"]
   end
 ```
+
+On internal the pre-release waits for the TestFlight and Play uploads, and runs
+without them when uploads are off; a failed upload holds it back. AppGallery
+starts only after Play accepted the build, and nothing waits for it.
 
 The dotted edges are the two gates and the one repair. `Prepare` in **CD /
 Internal** blocks until CI concludes green for the same commit; `Prepare` in
@@ -130,12 +156,18 @@ instead; the script recovers by reading the merge's second parent, but squash is
 the setting that keeps this simple. Settings → General → Pull Requests: allow
 squash merging and make it the default.
 
-The release PR's own checks look odd and that is expected: a bot-authored PR's
-`pull_request` runs wait for a human to approve them and are marked failed when
-the PR merges. release-please dispatches `ci.yml` on the PR's branch instead
-every time it creates or updates the PR, and that run - a full one, E2E
-included - is the one to read. A private consumer that finds a full run per
-release-PR update too expensive drops that single step in `cd-release.yml`.
+The release PR's own checks look odd and that is expected. A PR release-please
+opens with the workflow's `GITHUB_TOKEN` starts no workflow, so its own
+`pull_request` run never gets a job. `pr-release.yml` therefore dispatches the
+caller's CI on the PR's branch every time it creates or updates the PR, and that
+run - a full one, E2E included - is the one to read. Which workflow it starts is
+`pr-release.yml`'s `ci-workflow` input (`ci.yml` by default); a private
+consumer that finds a full run per release-PR update too expensive passes
+`ci-workflow: ''` in `cd-release.yml`, which starts none. Given another token -
+a GitHub App's (`RELEASE_TAGGER_APP_ID` and `RELEASE_TAGGER_APP_PRIVATE_KEY`) or
+a `RELEASE_PLEASE_TOKEN`, see [Why the hop is a dispatch](#why-the-hop-is-a-dispatch) -
+release-please opens the PR with it, and the PR's own `pull_request` run is a
+real one.
 
 The PR body carries a `## Store notes` section: the prose the stores will
 get, drafted by the `Store notes` job of `cd-release.yml` from the
@@ -198,7 +230,11 @@ environment has to approve before any store job starts. It then:
   (see [Huawei AppGallery](#huawei-appgallery) below),
 - marks the GitHub release `latest`,
 - publishes OTA `production` at 100%,
-- deploys the web export to GitHub Pages.
+- redeploys the web export to GitHub Pages, only when the caller passes
+  `web: true` to `publish-production.yml` (off by default). The usual web
+  deploy is not here: `cd-web.yml` deploys the release when `cd-release.yml`
+  dispatches it at the tag (list it in `dispatch-on-release`), at the same moment
+  as beta.
 
 `platforms` (`both` / `ios` / `android`) narrows it when one store is behind.
 `android` covers Huawei too, because it is the same bundle.
@@ -214,18 +250,21 @@ them are in the app's store accounts guide (the template's is
 | Tier | Workflow | Jobs | Lane | What AppGallery does | Review |
 | --- | --- | --- | --- | --- | --- |
 | internal | `cd-internal.yml` | `Upload Huawei` | `upload_huawei_internal` | Test version, manual review<br>skipped, up to 100 testers | Automated,<br>hours |
-| beta | `cd-beta.yml` | `Stage Huawei binary`,<br>`Promote Huawei` | `promote_huawei_beta` | Test version, open testing<br>with review, up to 5,000 testers | Manual,<br>1 to 3 days |
-| release | `cd-production.yml` | `Stage Huawei binary`,<br>`Release Huawei` | `upload_huawei` | The formal release, testing<br>flag off | Manual,<br>days |
+| beta | `cd-beta.yml` | `Promote Huawei` | `promote_huawei_beta` | Test version, open testing<br>with review, up to 5,000 testers | Manual,<br>1 to 3 days |
+| release | `cd-production.yml` | `Release Huawei` | `upload_huawei` | The formal release, testing<br>flag off | Manual,<br>days |
 
 **One version slot.** AppGallery has no tracks. A tier is a flavour of the
 submit, not a destination: the same version record is submitted with the testing
 flag on and manual review skipped (internal), with the testing flag on and
 review left on (beta), or with the testing flag off (release). There is no
 promote endpoint either, so each tier **re-uploads** the bundle rather than
-moving one AppGallery already holds — the beta and release tiers stage it back
-off the release tag with `Stage Huawei binary`, because neither workflow builds.
-"No bundle on the tag" therefore means the beta promote never ran for that tag:
-re-run [step 3](#3-beta-promotes-itself) and dispatch again.
+moving one AppGallery already holds. Neither beta nor production builds, so
+their Huawei job downloads the `.aab` from the release tag itself, in
+`publish-store.yml`'s `Download release assets` step (`release-tag` and
+`release-assets: '*.aab'`). On beta that step runs after the `Release` job has
+moved the pre-release's assets onto the tag. "No bundle on the tag" therefore
+means the beta promote never ran for that tag: re-run
+[step 3](#3-beta-promotes-itself) and dispatch again.
 
 **A version under review blocks the next push.** One slot means one submission
 at a time. The lane asks the app record for its `releaseState` before it uploads
@@ -348,9 +387,12 @@ workflows checkout in `build-prepare.yml` and `pr-store-notes.yml`, and this
 repository ships no generator of its own. The deterministic renderer always
 runs: it strips links, PR references, commit
 hashes and ticket keys, groups changes into New / Improved / Fixed and
-truncates at a word boundary to 4000 characters (TestFlight, App Store), 500
-(Play) or 300 (AppGallery). Output is `store-notes.json` + `store-notes.txt`;
-the lanes read those files.
+truncates at a word boundary to 4000 characters (TestFlight, App Store) or 500
+(Play). Output is `store-notes.json` + `store-notes.txt`; the lanes read those
+files. AppGallery has no entry of its own: the Huawei lanes
+(`fastlane/lanes/huawei.rb` in the package) cut the same notes to 300
+characters, and upload without a changelog when what is left is under
+AppGallery's 10-character floor.
 
 Where the text comes from differs per tier, and that is the design:
 
@@ -384,14 +426,16 @@ rather than shipped.
 `append` mode, marker-delimited and idempotent), so the release body always
 shows what the pipeline actually shipped — and an operator editing it for the
 next stage has the heading in front of them rather than typing it from memory.
-`cd-production` appends a `## Production` line the same way
-(`<action> at <time>, platforms <x>, rollout <n>%`), so the release records
-which stage it reached.
+`cd-production` writes a `## Production` section the same way, one line such
+as `release, platforms both, rollout 10% ([run 123456789](…/actions/runs/123456789))`
+(`<action>, platforms <platforms>, rollout <n>%` and a link to the run, whose
+page carries the time). The section is replaced on every dispatch, so the
+release body shows the last production action it reached.
 
-Both append jobs upload their section under a filename that is deliberately
-*not* one of `github-release`'s fixed asset names: that mode regenerates
-`SHA256SUMS` over whatever of the fixed set it finds, and an artifact carrying
-one of those names would replace the checksums of the release's binaries.
+`append` mode edits the release body and nothing else: it uploads no asset and
+never touches `SHA256SUMS`, so the checksums of the release's binaries stay as
+they were. Beta's job reads the notes from the `build-info` artifact's
+`store-notes.txt`; production's passes its line as text.
 
 **Locales.** `gen-store-notes` emits one entry per locale directory under
 `fastlane/metadata/ios` unless `--locales` or `$STORE_NOTES_LOCALES` (which is
@@ -709,22 +753,23 @@ lane still walks end to end
 | `IOS_BUNDLE_ID` | every build and lane job | Your App Store bundle identifier |
 | `IOS_SCHEME` | every build and lane job | Xcode scheme name (the Expo prebuild generates it from the app name) |
 | `ANDROID_PACKAGE` | every build and lane job | Play application id |
-| `XCODE_VERSION` | `cd-internal` iOS build | A version installed on the runner image, e.g. `26.0`; sets `DEVELOPER_DIR` |
+| `XCODE_VERSION` | `cd-internal` iOS build | Optional. Leave unset to build with the pinned Xcode<br>([Platform versions](consumer-guide.md#platform-versions)); set it only to try<br>another one installed on the runner image; sets `DEVELOPER_DIR` |
 | `IOS_SIGNING_ENABLED` | repo variable; `build-ios` in `cd-internal` | `true` signs and exports an `.ipa`.<br>Unset archives unsigned, which needs no Apple account |
 | `ANDROID_SIGNING_ENABLED` | repo variable; `build-android` in `cd-internal` | `true` signs with the upload keystore.<br>Unset falls back to the debug keystore, which needs no Play account |
 | `STORE_UPLOADS_ENABLED` | repo variable; every store job in all three release workflows | `true` turns on TestFlight and Play uploads.<br>Unset means off, and the store credentials below<br>are only needed once it is on — see<br>[Before you have store accounts](#before-you-have-store-accounts) |
 | `HUAWEI_UPLOADS_ENABLED` | repo variable; every Huawei job in all three release<br>workflows and the three Huawei lanes via `environment-variables` | `true` turns on the Huawei AppGallery upload,<br>on top of `STORE_UPLOADS_ENABLED`. Unset means off<br>and no Huawei job runs — see [Huawei AppGallery](#huawei-appgallery) |
-| `SECURITY_ENABLED` | repo variable; the `security` job in `ci.yml` and `cd-production.yml` | `false` turns the security scanners off for the repository.<br>Unset means on; which scanners run is `security-settings.json`'s decision ([security.md](security.md)) |
-| `SECURITY_LLM_PROVIDER`, `SECURITY_LLM_MODEL`,<br>`SECURITY_LLM_EFFORT`, `SECURITY_LLM_EXTRA_PARAMS` | repo variables; `ci.yml`'s `security` job via `environment-variables` | The provider, model and effort of the two LLM scanners, which are off in `security-settings.json` until you turn them on.<br>`OPENAI_BASE_URL` is shared with the store notes |
+| `SECURITY_ENABLED` | repo variable; the `security` job in `ci-security.yml` and `cd-production.yml` | `false` turns the security scanners off for the repository.<br>Unset means on; which scanners run is `security-settings.json`'s decision ([security.md](security.md)) |
+| `SECURITY_LLM_PROVIDER`, `SECURITY_LLM_MODEL`,<br>`SECURITY_LLM_EFFORT`, `SECURITY_LLM_EXTRA_PARAMS` | repo variables; `ci-security.yml`'s `security` job via `environment-variables` | The provider, model and effort of the two LLM scanners, which are off in `security-settings.json` until you turn them on.<br>`OPENAI_BASE_URL` is shared with the store notes |
 | `HUAWEI_APP_ID` | every Huawei job in all three release workflows,<br>via `environment-variables` | The numeric app id under the AppGallery Connect<br>app record's information page. An identifier, not a<br>credential, so it is a variable and appears in the log |
 | `HUAWEI_SUBMIT_DELAY_SECONDS` | the three Huawei lanes via `environment-variables` | Optional. Whole seconds to wait between the upload<br>and the submit; default `60`. Raise it if AppGallery<br>refuses the submit because the bundle is still compiling |
 | `HUAWEI_FEEDBACK_EMAIL` | `android upload_huawei_internal` and<br>`android promote_huawei_beta` via `environment-variables` | Optional. The address AppGallery shows testers for<br>feedback; omitted from the submit when unset. It is an<br>unmasked workflow input, acceptable because AppGallery<br>publishes it to testers anyway — move it to `secrets:`<br>on the two jobs if you would rather it stayed out of logs |
 | `HUAWEI_TEST_DAYS` | `android upload_huawei_internal` and<br>`android promote_huawei_beta` via `environment-variables` | Optional. Length of the test window in days; default<br>`80`. AppGallery refuses more than 90, so the lane caps<br>it at `89` and says so |
-| `STORE_METADATA_SYNC_ENABLED` | repo variable; both jobs in `cd-store-listing.yml`<br>and the `sync_metadata` lanes | `true` lets a lane write the public store page.<br>Unset means off and the lane refuses |
-| `IOS_METADATA_EDIT_LIVE` | `ios sync_metadata` via `environment-variables` | `true` edits the live version's editable subset<br>when no version is in preparation.<br>`pull_metadata` ignores it: `deliver`'s<br>download always takes the latest version |
-| `PLAY_METADATA_TRACK` | `android sync_metadata` / `pull_metadata` via `environment-variables` | Track whose release the listing edit rides on;<br>default first of `production`, `beta`, `internal`<br>with one |
+| `STORE_METADATA_SYNC_ENABLED` | repo variable; `publish-store-listing.yml`'s `store-metadata-sync-enabled` input,<br>which gates both its jobs and reaches the `sync_metadata` lanes | `true` lets a lane write the public store page.<br>Unset means off and the lane refuses |
+| `IOS_METADATA_EDIT_LIVE` | `ios sync_metadata`, through `publish-store-listing.yml`'s `ios-metadata-edit-live` input | `true` edits the live version's editable subset<br>when no version is in preparation.<br>`pull_metadata` ignores it: `deliver`'s<br>download always takes the latest version |
+| `PLAY_METADATA_TRACK` | `android sync_metadata` / `pull_metadata`, through `publish-store-listing.yml`'s `play-metadata-track` input | Track whose release the listing edit rides on;<br>default first of `production`, `beta`, `internal`<br>with one |
+| `PLAY_RELEASE_STATUS` | `android upload_internal`, through `publish-internal.yml`'s `play-release-status` input | `draft` until the Play app's first release is live:<br>a never-published app accepts only a draft.<br>Empty means `completed` |
 | `BUILD_NUMBER_OFFSET` | every `build-prepare` call | Integer, default `1000`. Raise only |
-| `WORKFLOWS_MACOS_RUNNER` | iOS build + iOS internal upload | Runner label, default `macos-26` |
+| `WORKFLOWS_MACOS_RUNNER` | iOS build + iOS internal upload | Runner label, default `xcode-27` |
 | `TESTFLIGHT_INTERNAL_GROUP` | `cd-internal` iOS upload | Group name in App Store Connect → TestFlight |
 | `TESTFLIGHT_EXTERNAL_GROUP` | `cd-beta` iOS promote | External group name; must already exist and be approved |
 | `PLAY_UPDATE_PRIORITY` | Android upload / production | `0`–`5`, Play in-app update priority |
@@ -770,7 +815,7 @@ you want a reviewer between a token and production.
 | `HUAWEI_CLIENT_ID` | every Huawei lane job: internal, beta and release | AppGallery Connect → Users and permissions → API key → Connect API → Create; the client id half of the pair |
 | `HUAWEI_CLIENT_SECRET` | same three jobs | Same page, the client secret half. It is shown exactly once |
 | `OTA_PUBLISH_TOKEN` | every `ota-*` job | One of the update server's `EOO_TOKENS`; scope per environment |
-| `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | `Store notes` in `cd-release.yml` (`gen-store-notes`),<br>and the `Review` and `Review codebase` jobs of `ci.yml`'s `security` job | Only needed when `STORE_NOTES_LLM_PROVIDER` or `SECURITY_LLM_PROVIDER` selects that provider.<br>The notes fall back to deterministic prose without them, and the two scanners report skipped |
+| `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | `Store notes` in `cd-release.yml` (`gen-store-notes`),<br>and the `Review` and `Review codebase` jobs of `ci-security.yml`'s `security` job | Only needed when `STORE_NOTES_LLM_PROVIDER` or `SECURITY_LLM_PROVIDER` selects that provider.<br>The notes fall back to deterministic prose without them, and the two scanners report skipped |
 | `APP_REVIEW_EMAIL`, `APP_REVIEW_FIRST_NAME`, `APP_REVIEW_LAST_NAME`, `APP_REVIEW_PHONE` | iOS `promote_beta` and `release_production` lanes | The contact Apple reaches for review questions |
 | `APP_REVIEW_DEMO_USER`, `APP_REVIEW_DEMO_PASSWORD` | same | A working login for the reviewer; omit both if the app needs no account |
 | `APP_REVIEW_NOTES` | same | Free-text notes for the reviewer |
@@ -791,25 +836,29 @@ Everything release-please creates — the PR, the tag, the `vX.Y.Z` release — 
 created with the workflow's own `GITHUB_TOKEN`, and GitHub **never starts a
 workflow from an event that token caused**, so that workflows cannot trigger
 each other forever. A `release: published` trigger on `cd-beta.yml` or
-`ci-web.yml` would therefore never fire. The rule has two exemptions,
+`cd-web.yml` would therefore never fire. The rule has two exemptions,
 `workflow_dispatch` and `repository_dispatch`, so `cd-release.yml` starts
 the follow-on work itself, through shared-workflows' `pr-release.yml`: each
 `dispatch-on-release` line at the tag (`gh workflow run cd-beta.yml --ref
-vX.Y.Z -f tag=vX.Y.Z`, the same for `ci-web.yml` with `deploy=true`), and
+vX.Y.Z -f tag=vX.Y.Z`, and `cd-web.yml` the same way), and
 `ci-workflow` (`ci.yml`) on the release PR's branch whenever the PR is created
-or updated. The job needs `actions: write` for that, nothing else.
+or updated (an empty `ci-workflow` starts none). The job needs
+`actions: write` for that, nothing else.
 
 `--ref` is the tag on purpose: the dispatched run's `github.sha` is then the
 release commit, the same sha `cd-internal` built, which is what
 `cd-beta-retry.yml` matches a failed beta run on.
 
-The alternative is a GitHub App whose token creates the release, so that the
-`release:` event fires normally. It is more moving parts for the same result —
-an App to register, two secrets to rotate, and a `release:` trigger that then
-also fires on every `-build.N` pre-release from `cd-internal` unless every
-listener filters `prerelease`. The reusable `publish-github-release.yml` still accepts
-`RELEASE_TAGGER_APP_ID` / `RELEASE_TAGGER_APP_PRIVATE_KEY` for a consumer that
-already has such an App; the template does not use them.
+The alternative is a token other than `GITHUB_TOKEN`, so that GitHub starts
+workflows from what release-please does. `pr-release.yml` takes one as optional
+secrets: `RELEASE_TAGGER_APP_ID` and `RELEASE_TAGGER_APP_PRIVATE_KEY`, from which
+it mints a GitHub App token, or else a `RELEASE_PLEASE_TOKEN`. With either, the
+release PR's own `pull_request` run gets its jobs, and the `vX.Y.Z` release
+fires `release: published`. It is more moving parts for the same result - an
+App to register and two secrets to rotate - and the dispatches above run
+either way. `publish-github-release.yml` accepts the same App pair for the
+releases it creates; a `-build.N` pre-release created with it fires `release:`
+too, so a listener then has to filter `prerelease`.
 
 ### Concurrency: which workflows share a queue
 
@@ -825,8 +874,8 @@ the green gate (v0.2.3, v0.2.4 and v0.2.5 each needed a manual dispatch).
 
 So `cd-internal` queues **per commit** (`release-internal-<sha>`): nothing
 is evicted, and two commits' builds run side by side. Only its store-touching
-jobs — `upload-ios`, `upload-android`, `ota-internal` — join the `release`
-queue, each at job level. The residual: a *pending* upload can still be evicted
+jobs — `upload-ios`, `upload-android`, `upload-huawei`, `ota-internal` — join
+the `release` queue, each at job level in `publish-internal.yml`. The residual: a *pending* upload can still be evicted
 by the next pending store job. That takes two uploads queued within minutes of
 each other; it shows as a red internal run, and `gh run rerun <id> --failed`
 finishes it.
@@ -863,7 +912,7 @@ Settings → Environments. Four, three of which exist only to scope secrets:
 | `internal` | none | Scopes the signing and store credentials used by `cd-internal` |
 | `beta` | none | Scopes the credentials used by `cd-beta` |
 | `production` | **Required reviewers** (at least one, "prevent self-review" on), deployment branches and tags limited to the tag pattern `v*` | Gates every store job in `cd-production.yml` and a production OTA hotfix |
-| `github-pages` | GitHub creates it, allowing `main` only; **add a tag policy `v*`** | Used by the `ci-web.yml` deploy job, which runs at the release tag.<br>Without the tag policy the deploy is rejected: "Tag … is not allowed to deploy to github-pages" |
+| `github-pages` | GitHub creates it, allowing `main` only; **add a tag policy `v*`** | Used by the `cd-web.yml` deploy job, which runs at the release tag.<br>Without the tag policy the deploy is rejected: "Tag … is not allowed to deploy to github-pages" |
 
 The `production` reviewer is the release gate: nothing in `cd-production.yml`
 or a production `cd-ota-hotfix` starts until someone approves. On a private
@@ -1020,10 +1069,21 @@ Two things only ever **warn**:
 ## Local builds
 
 `check-release` (the template's `make check-release`) runs the lane checks CI
-runs (Ruby syntax, a fastlane lane parse, the skills' tests) and is wired to
-`pnpm check:release`, which a caller turns on via the `checks` call's
-`release: true`. It needs the Ruby gems, which `install-gems` installs into
-`vendor/bundle`. The lanes' own unit tests run in this repository, not in an app.
+runs and is wired to `pnpm check:release`, which a caller turns on via the
+`checks` call's `release: true`. In order, stopping at the first that fails:
+
+1. `bundle check`: the Ruby gems are installed (if not, `install-gems` installs
+   them into `vendor/bundle`),
+2. `ruby -c` over the app's `fastlane/Fastfile`, `fastlane/lanes/*.rb` and
+   `fastlane/test/*.rb`,
+3. `bundle exec fastlane lanes`, without the environment assertions a real lane
+   makes,
+4. the app's own `fastlane/test/lanes_test.rb` under `bundle exec ruby`, when
+   the file exists,
+5. `check-skills`, the agent skills' tests.
+
+The shared lanes' unit tests run in this repository (`make test-fastlane`);
+step 4 is only for the lanes an app adds of its own.
 
 **bundletool.** The `android build` lane derives the universal APK from the
 signed `.aab` with bundletool, and no runner image or laptop ships it. CI

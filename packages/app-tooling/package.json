@@ -34,9 +34,11 @@
     "fastlane/lanes",
     "contract.json",
     "contract.schema.json",
+    "sync",
     "interfaces.json",
     "versions.json",
     "expo",
+    "presets",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
@@ -76,13 +78,13 @@
       "types": "./expo/jest/mocks/expo-updates.d.cts",
       "default": "./expo/jest/mocks/expo-updates.cjs"
     },
-    "./expo/oxlint": {
-      "types": "./expo/oxlint.d.mts",
-      "default": "./expo/oxlint.mjs"
-    },
     "./expo/metro": {
       "types": "./expo/metro.d.mts",
       "default": "./expo/metro.mjs"
+    },
+    "./expo/platform-versions": {
+      "types": "./expo/platform-versions.d.mts",
+      "default": "./expo/platform-versions.mjs"
     },
     "./expo/playwright": {
       "types": "./expo/playwright.d.mts",
@@ -92,13 +94,24 @@
       "types": "./expo/fingerprint.d.mts",
       "default": "./expo/fingerprint.mjs"
     },
-    "./expo/commitlint": {
-      "types": "./expo/commitlint.d.mts",
-      "default": "./expo/commitlint.mjs"
+    "./presets/biome": "./presets/biome.json",
+    "./presets/commitlint": {
+      "types": "./presets/commitlint.d.mts",
+      "default": "./presets/commitlint.mjs"
     },
-    "./expo/biome": "./expo/biome.json",
+    "./presets/lefthook.yml": "./presets/lefthook.yml",
+    "./presets/oxlint": {
+      "types": "./presets/oxlint.d.mts",
+      "default": "./presets/oxlint.mjs"
+    },
+    "./presets/tsconfig.base.json": "./presets/tsconfig.base.json",
+    "./expo/biome": "./presets/biome.json",
+    "./expo/commitlint": {
+      "types": "./presets/commitlint.d.mts",
+      "default": "./presets/commitlint.mjs"
+    },
     "./expo/lefthook.yml": "./expo/lefthook.yml",
-    "./expo/tsconfig.base.json": "./expo/tsconfig.base.json",
+    "./expo/tsconfig.base.json": "./presets/tsconfig.base.json",
     "./package.json": "./package.json"
   },
   "bin": {
@@ -112,6 +125,7 @@
     "check-coverage-empty": "./bin/check-coverage-empty.mjs",
     "check-lockfile": "./bin/check-lockfile.mjs",
     "fix-tooling-pin": "./bin/fix-tooling-pin.mjs",
+    "sync-tooling": "./bin/sync-tooling.mjs",
     "check-make-recipes": "./bin/check-make-recipes.mjs",
     "gen-badges": "./bin/gen-badges.mjs",
     "gen-coverage-badge": "./bin/gen-coverage-badge.mjs",
@@ -136,7 +150,8 @@
     "check-prebuild": "./bin/check-prebuild.mjs",
     "test-scripts": "./bin/test-scripts.mjs",
     "help": "./bin/help.mjs",
-    "trace-run": "./bin/trace-run.mjs"
+    "trace-run": "./bin/trace-run.mjs",
+    "check-dependency-age": "./bin/check-dependency-age.mjs"
   },
   "peerDependencies": {
     "@biomejs/biome": ">=2.5.0",

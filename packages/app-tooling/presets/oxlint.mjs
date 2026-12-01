@@ -8,7 +8,7 @@
 //
 // The rule set is what the template's ESLint configuration (eslint-config-expo
 // with every rule Biome owns switched off) enabled, carried rule for rule;
-// NOT_CARRIED names each rule it does not carry and why, and the preset's test
+// ESLINT_RULES_NOT_CARRIED names each rule it does not carry and why, and the preset's test
 // holds the two lists to the template's own `eslint --print-config` output.
 //
 // oxlint and eslint-plugin-expo are peer dependencies: the app installs them,
@@ -110,7 +110,7 @@ export const TYPESCRIPT_FILES = ['**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts'];
  * under oxlint's name for it (react-hooks/x is react/x, @typescript-eslint/x
  * is typescript/x).
  */
-export const NOT_CARRIED = {
+export const ESLINT_RULES_NOT_CARRIED = {
   'import/no-unresolved': 'oxlint has no such rule; `tsc` reports an import it cannot resolve',
   'import/export': 'experimental in oxlint (nursery); `tsc` reports a duplicate export',
   'react/jsx-uses-react': "only marks React as used for ESLint's no-unused-vars; the JSX transform needs no import",
@@ -126,14 +126,18 @@ export const NOT_CARRIED = {
  *
  * @param {object} [options]
  * @param {string[]} [options.ignores] appended to the generic ignores (generated code, say)
+ * @param {'expo' | 'bare'} [options.stack] the app's native stack: a bare
+ *   React Native app gets no eslint-plugin-expo, so none of Expo's rules, and
+ *   nothing to install for them
  */
-export function createOxlintConfig({ ignores = [] } = {}) {
+export function createOxlintConfig({ ignores = [], stack = 'expo' } = {}) {
+  const expo = stack === 'expo';
   return {
     plugins: ['import', 'react', 'typescript'],
-    jsPlugins: ['eslint-plugin-expo'],
+    jsPlugins: expo ? ['eslint-plugin-expo'] : [],
     categories: { correctness: 'off' },
     ignorePatterns: [...IGNORES, ...ignores],
-    rules: RULES,
+    rules: expo ? RULES : Object.fromEntries(Object.entries(RULES).filter(([name]) => !name.startsWith('expo/'))),
     overrides: [{ files: TYPESCRIPT_FILES, rules: TYPESCRIPT_RULES }],
   };
 }

@@ -39,8 +39,12 @@ function pkgAt(sha) {
 function lockAt(sha) {
   return ['/packages/expo-runtime', '/packages/app-tooling'].map((dir) => `    version: ${tarballFor(sha, dir)}\n`).join('');
 }
-/** An io that records what it was told and, as `pnpm install`, writes `lockfile`. */
-function io(root, lockfile) {
+/**
+ * An io that records what it was told and, as `pnpm install`, writes
+ * `lockfile`; a command whose arguments include `fails` throws, as
+ * execFileSync does on a non-zero exit.
+ */
+function io(root, lockfile, { fails = null } = {}) {
   const out = { log: [], error: [], exec: [] };
   return {
     out,
@@ -50,6 +54,7 @@ function io(root, lockfile) {
       error: (line) => out.error.push(line),
       exec: (cmd, args, opts) => {
         out.exec.push([cmd, args, opts.cwd]);
+        if (fails && args.includes(fails)) throw new Error(`Command failed: ${cmd} ${args.join(' ')}`);
         if (lockfile !== undefined) writeFileSync(path.join(root, 'pnpm-lock.yaml'), lockfile);
       },
     },
@@ -64,7 +69,12 @@ test('moves every package of this family to the workflows pin, relocks, and says
   assert.equal(pkg.devDependencies['@blinkbitcoin/app-tooling'], specFor(SHA, '/packages/app-tooling'));
   assert.equal(pkg.dependencies['@blinkbitcoin/expo-runtime'], specFor(SHA, '/packages/expo-runtime'));
   assert.equal(pkg.devDependencies.typescript, '^6.0.0');
-  assert.deepEqual(out.exec, [['pnpm', ['install'], root]]);
+  // sync-tooling runs from the package the install just put in place, so it is
+  // the new commit's versions and scripts that come in.
+  assert.deepEqual(out.exec, [
+    ['pnpm', ['install'], root],
+    ['pnpm', ['exec', 'sync-tooling', '--root', root], root],
+  ]);
   assert.deepEqual(out.log, [`@blinkbitcoin/expo-runtime, @blinkbitcoin/app-tooling at the workflows pin, ${SHA}`]);
   assert.deepEqual(out.error, []);
 });
@@ -81,6 +91,14 @@ test('--root works on another directory', () => {
   const root = consumer();
   const { options } = io(root, lockAt(SHA));
   assert.equal(main(['--root', root], { ...options, cwd: '/' }), 0);
+});
+
+test('fails, naming sync-tooling, when sync-tooling fails at the new pin', () => {
+  const root = consumer();
+  const { out, options } = io(root, lockAt(SHA), { fails: 'sync-tooling' });
+  assert.equal(main([], options), 1);
+  assert.deepEqual(out.error, ['sync-tooling failed at the new pin: see its output above']);
+  assert.deepEqual(out.log, []);
 });
 
 test('fails when the install leaves the lockfile behind', () => {

@@ -36,10 +36,10 @@ AVDMANAGER="$SDK/cmdline-tools/latest/bin/avdmanager"
 CATALOG="$SETUP_ROOT/node_modules/react-native/gradle/libs.versions.toml"
 [ -f "$CATALOG" ] || die "$CATALOG is missing. Run: bash $SETUP_SCRIPTS/toolchain.sh (or pnpm install)"
 pin() { sed -n "s/^$1 *= *\"\(.*\)\"/\1/p" "$CATALOG" | head -1; }
-COMPILE_SDK="$(pin compileSdk)"
-BUILD_TOOLS="$(pin buildTools)"
-NDK="$(pin ndkVersion)"
-[ -n "$COMPILE_SDK" ] && [ -n "$BUILD_TOOLS" ] && [ -n "$NDK" ] ||
+REACT_NATIVE_COMPILE_SDK="$(pin compileSdk)"
+REACT_NATIVE_BUILD_TOOLS="$(pin buildTools)"
+REACT_NATIVE_NDK="$(pin ndkVersion)"
+[ -n "$REACT_NATIVE_COMPILE_SDK" ] && [ -n "$REACT_NATIVE_BUILD_TOOLS" ] && [ -n "$REACT_NATIVE_NDK" ] ||
   die "could not read compileSdk/buildTools/ndkVersion from $CATALOG"
 
 case "$(uname -m)" in
@@ -48,7 +48,7 @@ case "$(uname -m)" in
 esac
 # Package names are SDK paths ("build-tools/36.0.0"); avdmanager still wants
 # the old semicolon form for the image, so both spellings are kept.
-SYSTEM_IMAGE="system-images/android-${SETUP_ANDROID_API_LEVEL}/google_apis/${ABI}"
+SYSTEM_IMAGE="system-images/android-${ANDROID_API_LEVEL}/google_apis/${ABI}"
 SYSTEM_IMAGE_ID="${SYSTEM_IMAGE//\//;}"
 
 step "Android SDK in $SDK"
@@ -83,15 +83,24 @@ fi
 # package, not the whole list, and the log names the one that failed.
 installed() { [ -f "$SDK/$1/source.properties" ]; }
 read -ra agp_defaults <<<"$ANDROID_AGP_DEFAULT_PACKAGES"
-packages=(
+# React Native's own SDK, then what every app compiles against and targets
+# (versions.json platforms.android: an Expo app through the build-properties
+# preset, a bare one in android/build.gradle), each once when they are the same.
+wanted=(
   platform-tools
   emulator
-  "platforms/android-${COMPILE_SDK}"
-  "build-tools/${BUILD_TOOLS}"
-  "ndk/${NDK}"
+  "platforms/android-${REACT_NATIVE_COMPILE_SDK}"
+  "build-tools/${REACT_NATIVE_BUILD_TOOLS}"
+  "platforms/android-${ANDROID_COMPILE_SDK_PLATFORM}"
+  "build-tools/${ANDROID_BUILD_TOOLS}"
+  "ndk/${REACT_NATIVE_NDK}"
   "${agp_defaults[@]}"
   "$SYSTEM_IMAGE"
 )
+packages=()
+for package in "${wanted[@]}"; do
+  case " ${packages[*]-} " in *" $package "*) ;; *) packages+=("$package") ;; esac
+done
 missing=()
 for package in "${packages[@]}"; do
   installed "$package" || missing+=("$package")
@@ -127,7 +136,7 @@ if grep -qx "$SETUP_ANDROID_AVD_NAME" <<<"$avds"; then
 else
   "$AVDMANAGER" create avd --name "$SETUP_ANDROID_AVD_NAME" \
     --package "$SYSTEM_IMAGE_ID" -d "$SETUP_ANDROID_AVD_DEVICE" >/dev/null <<<no
-  ok "created $SETUP_ANDROID_AVD_NAME ($SETUP_ANDROID_AVD_DEVICE, API $SETUP_ANDROID_API_LEVEL, $ABI)"
+  ok "created $SETUP_ANDROID_AVD_NAME ($SETUP_ANDROID_AVD_DEVICE, API $ANDROID_API_LEVEL, $ABI)"
 fi
 
 step "environment"

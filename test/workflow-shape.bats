@@ -715,8 +715,8 @@ lane_step_count() {
 # Issue #70: a dry run for the store lane. `default: false` is what
 # keeps every existing caller unaffected; the Fastlane lane step's DRY_RUN must
 # still read `env.DRY_RUN`, not just the new input, or this ships silently
-# disarming the template's cd-store-listing.yml - it forwards its own
-# `dry_run` dispatch input (default true) through environment-variables's DRY_RUN key
+# disarming publish-store-listing.yml - it forwards its own
+# `dry-run` input (default true) through environment-variables's DRY_RUN key
 # rather than through this input, and a step's own `env:` block wins over a
 # same-named value inherited from an earlier step's $GITHUB_ENV write.
 @test "publish-store declares dry-run (boolean, default false) and ORs it into the Fastlane lane step's DRY_RUN" {
@@ -730,7 +730,7 @@ lane_step_count() {
   grep -qF 'inputs.dry-run' <<<"$expr" \
     || fail "the Fastlane lane step's DRY_RUN does not read the dry-run input: $expr"
   grep -qF 'env.DRY_RUN' <<<"$expr" \
-    || fail "the Fastlane lane step's DRY_RUN ignores an env-json-supplied value, which would disarm cd-store-listing.yml's dry_run forwarding: $expr"
+    || fail "the Fastlane lane step's DRY_RUN ignores an env-json-supplied value, which would disarm publish-store-listing.yml's dry-run forwarding: $expr"
 }
 
 # build-prepare's green gate needs `actions: read`, and `actions: write` when
