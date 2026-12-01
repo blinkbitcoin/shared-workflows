@@ -39,6 +39,16 @@ RUN set -eu; \
     rm -rf "$asset" "$sums" "gh_${GH_VERSION}_linux_${arch}"; \
     gh --version
 
+# The shared libraries a Chrome needs, which GitHub's ubuntu runners have (they
+# ship Chrome) and the base image lacks: puppeteer's chrome-headless-shell,
+# which mermaid-cli renders with in the check-diagrams step, otherwise exits
+# 127 (`ldd` names these as not found).
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      libnspr4 libnss3 libatk1.0-0t64 libatspi2.0-0t64 libxcomposite1 \
+      libxdamage1 libxfixes3 libxrandr2 libgbm1 libxkbcommon0 libasound2t64 \
+ && rm -rf /var/lib/apt/lists/*
+
 # Ruby RUBY_VERSION in the toolcache, as ruby/setup-ruby lays it out
 # (Ruby/<version>/<arch> and its .complete marker), with Bundler
 # BUNDLER_VERSION installed (integration.ruby and integration.bundler), and

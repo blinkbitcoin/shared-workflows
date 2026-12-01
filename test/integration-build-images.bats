@@ -226,3 +226,12 @@ BODY
   done
   [ -z "$(builds)" ] || fail "built without the pin: $(builds)"
 }
+
+@test "the runner image installs the shared libraries chrome-headless-shell needs" {
+  dockerfile="$REPO_ROOT/test/integration/images/runner.Dockerfile"
+  # Without them mermaid-cli's browser exits 127 in the check-diagrams step.
+  for package in libnspr4 libnss3 libatk1.0-0t64 libatspi2.0-0t64 libxcomposite1 libxdamage1 \
+    libxfixes3 libxrandr2 libgbm1 libxkbcommon0 libasound2t64; do
+    grep -Eq "(^| )${package//./\\.}( |\$)" "$dockerfile" || fail "runner.Dockerfile does not install $package"
+  done
+}
