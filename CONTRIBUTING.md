@@ -333,7 +333,10 @@ its own resolver sink, package proxy, fake GitHub, LLM fake and stores sink:
 
 - the **setup cell** (sink, proxy and fake GitHub only) pins the fixture
   consumer once per run, before any scenario starts, and is removed;
-- each scenario then runs in a **cell** of its own, all of them **in parallel**:
+- each scenario then runs in a **cell** of its own, **in parallel**, at most
+  `INTEGRATION_JOBS` at a time (by default a third of Docker's CPUs, at least
+  one; a cell over the cap queues and says so, and its timeout counts from its
+  own start):
   its own copy of the run's repositories (`git clone --mirror`, objects
   hardlinked) with the pinned consumer, the snapshot and the action mirrors,
   seeded from the scenario's `github.json` when it has one, and its
@@ -349,12 +352,16 @@ its own resolver sink, package proxy, fake GitHub, LLM fake and stores sink:
   and says so (`integration: X waits for Y, whose act job containers it
   shares`).
 
-The package proxies share the one on-disk cache, whose writes are atomic. Each
+The package proxies share the one on-disk cache, whose writes are atomic. A
+recording resolves each upstream host once per five minutes (1.1.1.1, then
+8.8.8.8), and tries a lookup timeout, a refused or reset connection or a 502,
+503 or 504 again three times over about seven seconds before answering 502. Each
 cell's act output goes to its own `act.jsonl`, and the run prints a line as
 each cell starts and ends. When every cell has ended, the run prints a table of
-scenario, result and seconds, and the whole run's seconds. **The default set
-must finish within 600 seconds**: a run over it fails, naming the three slowest
-scenarios. The slow set has no such limit; a scenario's `expect.json` may give
+scenario, result and seconds, and the whole run's seconds. **A replay of the
+default set must finish within 600 seconds**: a run over it fails, naming the
+three slowest scenarios. A `--record` run waits on the real registries, so over
+600 seconds it only warns (`::warning::`), naming the same three. The slow set has no such limit; a scenario's `expect.json` may give
 its own, `"timeoutSeconds": N`, which fails it when it takes longer. The
 slow set builds Android once: `publish-internal` calls `build-android.yml`
 itself and asserts its artifacts, so there is no scenario of its own for it.

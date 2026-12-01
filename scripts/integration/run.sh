@@ -249,12 +249,17 @@ github_hosts=(github.com api.github.com codeload.github.com uploads.github.com)
 # tuf-repo-cdn.sigstore.dev serves the TUF metadata (the sigstore trusted root)
 # that mise refreshes before it verifies a release's sigstore bundle.
 # mise-versions.jdx.dev is mise's own copy of the GitHub release listings it
-# reads before it falls back to api.github.com.
+# reads before it falls back to api.github.com, and mise-java.jdx.dev its list
+# of Java builds, whose downloads are GitHub release assets (Temurin's).
+# reactnative.directory answers Expo health's package check, and
+# storage.googleapis.com (Chrome for Testing alone, package-proxy.mjs's
+# ALLOWED_PATHS) the chrome-headless-shell puppeteer fetches for mermaid-cli.
 package_hosts=(
   registry.npmjs.org rubygems.org index.rubygems.org repo.maven.apache.org repo1.maven.org
   dl.google.com maven.google.com plugins.gradle.org services.gradle.org downloads.gradle.org
   objects.githubusercontent.com release-assets.githubusercontent.com nodejs.org mise.jdx.dev
   semgrep.dev pypi.org files.pythonhosted.org tuf-repo-cdn.sigstore.dev mise-versions.jdx.dev
+  mise-java.jdx.dev reactnative.directory storage.googleapis.com
 )
 llm_hosts=(api.openai.com api.anthropic.com)
 store_hosts=(
@@ -895,9 +900,43 @@ done
 for scenario in ${runnable[@]+"${runnable[@]}"}; do
   cell_networks+=("integration-$run_id-$scenario-$checkout_id")
 done
-log "integration: ${#runnable[@]} scenario cells, run in parallel"
+
+# At most INTEGRATION_JOBS cells run at once, by default a third of Docker's
+# CPUs (at least one): 19 cells on 18 CPUs starved test-unit's Jest past its
+# 5-second test timeout. A cell over the cap queues until one ends; its
+# timeout counts from its own start. Unread, the CPU count caps nothing.
+if [ -n "${INTEGRATION_JOBS:-}" ]; then
+  [[ "$INTEGRATION_JOBS" =~ ^[1-9][0-9]*$ ]] ||
+    setup_error "INTEGRATION_JOBS=$INTEGRATION_JOBS: the most cells to run at once, a whole number from 1"
+  jobs="$INTEGRATION_JOBS"
+else
+  cpus="$(docker info --format '{{.NCPU}}' 2> /dev/null)" || cpus=""
+  if [[ "$cpus" =~ ^[1-9][0-9]*$ ]]; then
+    jobs=$((cpus / 3))
+    [ "$jobs" -ge 1 ] || jobs=1
+  else
+    jobs="${#runnable[@]}"
+  fi
+fi
+# running_cells - how many of the cells started so far have not ended.
+running_cells() {
+  local other count=0
+  for ((other = 0; other < index; other++)); do
+    [ -f "$run_dir/${runnable[$other]}/cell-ended" ] && continue
+    kill -0 "${cell_pids[$other]}" 2> /dev/null || continue
+    count=$((count + 1))
+  done
+  printf '%s\n' "$count"
+}
+log "integration: ${#runnable[@]} scenario cells, at most $jobs at a time"
 index=0
 for scenario in ${runnable[@]+"${runnable[@]}"}; do
+  if [ "$(running_cells)" -ge "$jobs" ]; then
+    printf 'integration: %s queued, %s cells running\n' "$scenario" "$jobs" >&2
+    while [ "$(running_cells)" -ge "$jobs" ]; do
+      sleep 1
+    done
+  fi
   # A cell that shares a job container name with an earlier one (job_containers)
   # starts once that one has ended, and every other cell at once.
   waits=()
@@ -980,11 +1019,16 @@ for row in "${table[@]}"; do
 done
 printf '%-40s %-6s %s\n' "(the whole run)" "" "$run_seconds"
 
-# The default set must stay under ten minutes; the slow set has only each
-# scenario's own timeoutSeconds.
+# A replay of the default set must stay under ten minutes; the slow set has
+# only each scenario's own timeoutSeconds. A recording waits on the real
+# registries, so over the limit it only warns.
 if [ "$scenario_set" = default ] && [ "$run_seconds" -gt 600 ]; then
   slowest="$(printf '%s\n' "${table[@]}" | env LC_ALL=C sort -rn | sed -n '1,3p' | awk '{ printf "%s%s (%ss)", (NR > 1 ? ", " : ""), $2, $1 }')"
-  printf '::error::the default set took %ss, over the 600s limit; the slowest: %s\n' "$run_seconds" "$slowest" >&2
-  [ "$failed" -eq 2 ] || failed=1
+  if [ "$downloads" = record ]; then
+    printf '::warning::the default set took %ss to record, over the 600s a replay is held to; the slowest: %s\n' "$run_seconds" "$slowest" >&2
+  else
+    printf '::error::the default set took %ss, over the 600s limit; the slowest: %s\n' "$run_seconds" "$slowest" >&2
+    [ "$failed" -eq 2 ] || failed=1
+  fi
 fi
 exit "$failed"

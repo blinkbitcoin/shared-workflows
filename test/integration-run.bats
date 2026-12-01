@@ -96,7 +96,7 @@ setup() {
   mkdir -p "$FAKE_STATE"
   # The fake Docker. `network ls` lists $FAKE_STATE/networks; `ps` lists
   # $FAKE_STATE/containers; a fake container's state is $FAKE_STATE/fake-state
-  # (default running); the act container waits for $FAKE_STATE/release when
+  # (default running); `info --format` answers FAKE_NCPU; the act container waits for $FAKE_STATE/release when
   # FAKE_ACT_BLOCK is set, after touching $FAKE_STATE/act-started. Creating a
   # network that is not internal fails when FAKE_EGRESS_DOWN is set, and
   # `network connect` when FAKE_CONNECT_DOWN is. The fixture consumer's pin
@@ -105,7 +105,11 @@ setup() {
   # fail, as pnpm would.
   stub_cmd docker - <<'BODY'
 case "$1" in
-  info) [ -z "${FAKE_DOCKER_DOWN:-}" ] || exit 1 ;;
+  info)
+    [ -z "${FAKE_DOCKER_DOWN:-}" ] || exit 1
+    # FAKE_NCPU is the CPU count `info --format` gives; unset, it gives none.
+    [ "${2:-}" != --format ] || printf '%s\n' "${FAKE_NCPU:-}"
+    ;;
   network)
     case "$2" in
       ls) cat "$FAKE_STATE/networks" 2>/dev/null || true ;;
@@ -332,8 +336,8 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   contains "$output" "integration: two ended in" || fail "no progress line for two: $output"
 }
 
-@test "a default set over 600 seconds fails, naming the three slowest scenarios; the slow set has no such limit" {
-  # A clock that moves 700 seconds at each reading.
+# slow_clock - a date whose +%s moves 700 seconds at each reading.
+slow_clock() {
   printf '1000\n' > "$FAKE_STATE/clock"
   stub_cmd date - <<'BODY'
 if [ "${1:-}" = +%s ]; then
@@ -344,6 +348,10 @@ if [ "${1:-}" = +%s ]; then
 fi
 exec /bin/date "$@"
 BODY
+}
+
+@test "a default set over 600 seconds fails, naming the three slowest scenarios; the slow set has no such limit" {
+  slow_clock
   scenario a
   scenario b
   scenario c
@@ -359,6 +367,21 @@ BODY
   SET=slow run bash "$SCRIPT"
   [ "$status" -eq 0 ] || fail "status $status: $output"
   not_contains "$output" "600s limit" || fail "the slow set was held to 600s: $output"
+}
+
+@test "a --record of the default set over 600 seconds prints its whole time and warns, naming the three slowest, without failing" {
+  slow_clock
+  scenario a
+  scenario b
+  scenario c
+  scenario d
+  run bash "$SCRIPT" --record a b c d
+  [ "$status" -eq 0 ] || fail "a slow recording failed, status $status: $output"
+  grep -qE '^\(the whole run\) +[0-9]+$' <<< "$output" || fail "no whole-run time: $output"
+  contains "$output" "::warning::the default set took " || fail "no warning: $output"
+  contains "$output" "to record, over the 600s a replay is held to; the slowest: " || fail "the limit is not named: $output"
+  [ "$(grep 'the slowest:' <<< "$output" | grep -o '([0-9]*s)' | wc -l | tr -d ' ')" -eq 3 ] || fail "not three named: $output"
+  not_contains "$output" "::error::" || fail "a slow recording is an error: $output"
 }
 
 @test "a scenario still running at its timeoutSeconds has its act container stopped, and fails as timeout" {
@@ -686,6 +709,42 @@ BODY
   [ -z "$(docker_calls 'network')" ] || fail "docker was asked for a network"
 }
 
+@test "at most INTEGRATION_JOBS cells run at once; the next queues, saying so, and starts once one ends" {
+  scenario one
+  scenario two
+  scenario three
+  INTEGRATION_JOBS=2 FAKE_ACT_BLOCK=1 bash "$SCRIPT" one two three > "$BATS_TEST_TMPDIR/out" 2>&1 &
+  local runner=$!
+  wait_for 60 "one and two to start together" test -f "$FAKE_STATE/act-started-one" -a -f "$FAKE_STATE/act-started-two"
+  wait_for 60 "three to say it is queued" grep -qF "integration: three queued, 2 cells running" "$BATS_TEST_TMPDIR/out"
+  [ ! -f "$FAKE_STATE/act-started-three" ] || fail "three started over the cap: $(cat "$BATS_TEST_TMPDIR/out")"
+  touch "$FAKE_STATE/release"
+  local status=0
+  wait "$runner" || status=$?
+  local output
+  output="$(cat "$BATS_TEST_TMPDIR/out")"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "3 scenario cells, at most 2 at a time" || fail "the cap is not named: $output"
+  contains "$output" "PASS three" || fail "three did not pass: $output"
+}
+
+@test "the cap defaults to a third of Docker's CPUs, at least one, and none when Docker gives no count; a bad INTEGRATION_JOBS is a setup error" {
+  scenario hello
+  FAKE_NCPU=18 run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "1 scenario cells, at most 6 at a time" || fail "not a third of 18: $output"
+  FAKE_NCPU=2 run bash "$SCRIPT" hello
+  contains "$output" "1 scenario cells, at most 1 at a time" || fail "not at least one: $output"
+  FAKE_NCPU=many run bash "$SCRIPT" hello
+  contains "$output" "1 scenario cells, at most 1 at a time" || fail "an unread count capped below the cells: $output"
+  local bad
+  for bad in 0 two -1; do
+    INTEGRATION_JOBS="$bad" run bash "$SCRIPT" hello
+    [ "$status" -eq 2 ] || fail "INTEGRATION_JOBS=$bad: status $status: $output"
+    contains "$output" "INTEGRATION_JOBS=$bad: the most cells to run at once" || fail "INTEGRATION_JOBS=$bad not named: $output"
+  done
+}
+
 @test "a cell that would share an act job container with an earlier cell starts only once that one has ended; the others at once" {
   local workflows="$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows"
   mkdir -p "$workflows"
@@ -784,6 +843,7 @@ PACKAGE_HOSTS=(
   dl.google.com maven.google.com plugins.gradle.org services.gradle.org downloads.gradle.org
   objects.githubusercontent.com release-assets.githubusercontent.com nodejs.org mise.jdx.dev
   semgrep.dev pypi.org files.pythonhosted.org tuf-repo-cdn.sigstore.dev mise-versions.jdx.dev
+  mise-java.jdx.dev reactnative.directory storage.googleapis.com
 )
 
 # words_after FLAG CALL - every word that follows FLAG in the recorded CALL, sorted.
