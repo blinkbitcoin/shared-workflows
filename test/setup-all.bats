@@ -122,7 +122,7 @@ echo 9.9.9' 'maestro/lib/maestro.jar=jar')"
 @test "passes its flags on, so --yes reaches the Android licences" {
   all
   [ "$status" -ne 0 ] || fail "succeeded without a yes: $output"
-  contains "$output" "not confirmed: Install 11 Android SDK packages" || fail "output: $output"
+  contains "$output" "not confirmed: Install 10 Android SDK packages" || fail "output: $output"
 }
 
 @test "a doctor that finds a problem fails the run" {

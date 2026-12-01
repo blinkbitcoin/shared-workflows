@@ -56,8 +56,7 @@ build-tools/36.0.0
 platforms/android-37.0
 build-tools/37.0.0
 ndk/27.1.12297006
-ndk/27.0.12077973
-build-tools/35.0.0
+ndk/28.2.13676358
 cmake/3.22.1
 system-images/android-37.0/default/arm64-v8a"
 
@@ -103,7 +102,7 @@ system-images/android-37.0/default/arm64-v8a"
 @test "installing accepts licences, so nothing installs without a yes" {
   android
   [ "$status" -eq 1 ] || fail "exited $status: $output"
-  contains "$output" "not confirmed: Install 11 Android SDK packages, accepting their licences" || fail "output: $output"
+  contains "$output" "not confirmed: Install 10 Android SDK packages, accepting their licences" || fail "output: $output"
   contains "$output" "SETUP_YES=1" || fail "output: $output"
   [ -z "$(calls android)" ] || fail "installed anyway: $(calls android)"
 }
@@ -321,8 +320,8 @@ EOF
 @test "in a terminal, the licence question is asked and a yes installs" {
   in_terminal y "$SCRIPT"
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  printf '%s\n' "$output" | grep -qE '\?\? {4}Install 11 Android SDK packages, accepting their licences.*\[y/N\]' || fail "output: $output"
-  [ "$(installs | wc -l | tr -d ' ')" = 11 ] || fail "installs: $(installs)"
+  printf '%s\n' "$output" | grep -qE '\?\? {4}Install 10 Android SDK packages, accepting their licences.*\[y/N\]' || fail "output: $output"
+  [ "$(installs | wc -l | tr -d ' ')" = 10 ] || fail "installs: $(installs)"
 }
 
 @test "in a terminal, anything but yes is a no" {
