@@ -95,10 +95,10 @@ guide_yaml_block() {
 
 @test "the guide's caller examples match the fixture's workflow files byte for byte" {
   # `name:block` rather than a running counter: the guide has ```yaml blocks
-  # that are not caller examples (the secrets-policy snippet is block 6), so the
+  # that are not caller examples (the trustPolicyExclude snippet is block 1, the secrets-policy snippet block 7), so the
   # index and the position in this list stopped being the same number once
   # check-code-scanning.yml's section landed further down the page.
-  for spec in ci:1 ci-web:2 cd-web:3 pr-closed:4 pr-title:5 ci-code-scanning:7 ci-security:9 ci-dependency-age:10; do
+  for spec in ci:2 ci-web:3 cd-web:4 pr-closed:5 pr-title:6 ci-code-scanning:8 ci-security:10 ci-dependency-age:11; do
     wf="${spec%:*}"
     n="${spec##*:}"
     file="$FIXTURES/consumer-min/.github/workflows/$wf.yml"
@@ -111,7 +111,7 @@ guide_yaml_block() {
 # The bare consumer's callers are the guide's "Expo or bare" examples, held the
 # same way: what a bare app copies is what the fixture is.
 @test "the guide's bare caller examples match the bare fixture's workflow files byte for byte" {
-  for spec in ci:21 cd-internal:22; do
+  for spec in ci:22 cd-internal:23; do
     wf="${spec%:*}"
     n="${spec##*:}"
     file="$BARE/.github/workflows/$wf.yml"
