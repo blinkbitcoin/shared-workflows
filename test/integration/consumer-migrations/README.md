@@ -30,3 +30,15 @@ prose in `fastlane/metadata/ios/en-US/description.txt` and
 It stands in for what a real app writes before its first production release:
 the lanes' placeholder gate (`assert_metadata_ready!`) stops on that text, as it
 should, so the production and store listing scenarios would never get past it.
+
+`0004-skip-app-text-in-raw-text-rule.patch` adds `"skip": ["AppText"]` to
+`noReactNativeRawText` in the template's `biome.json`. Biome 2.6 made the rule
+stable, and the Biome preset skips only `Trans`: the rule cannot see that the
+template's own text component, `AppText`, renders a `<Text>`, so it reported
+every raw string inside `<AppText>` (14 errors). An app's skip list adds to the
+preset's (`biome.test.mjs`), so the template names only `AppText`. The template
+must make the same change to its `biome.json` when it adopts this tooling.
+Measured with Biome 2.6.9 and oxlint 1.95.0 and the presets over the template
+with 0001 to 0004 applied: no lint errors (Biome still warns 15 times on
+`noTemplateCurlyInString` in `scripts/release-workflows.test.mjs`, which
+`biome lint .` does not fail on).
