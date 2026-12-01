@@ -12,7 +12,9 @@
 // replayed; a recording refreshing an older one; one recording asking upstream once
 // per entry (a request while it records waits for it, a later one is answered
 // from it and logged `recorded-earlier`, a positional POST in each client's
-// order; one that stored nothing leaves the next to ask again; a lost entry a miss); a replay miss (599, naming
+// order; one that stored nothing leaves the next to ask again; an entry lost or not
+// whole asked for again; two proxies on one cache, and a reader racing a
+// writer, never seeing half an entry); an entry short of its Content-Length a replay miss; a replay miss (599, naming
 // the request and the command that records it); a host off the allow list
 // (403, denied, in both modes, upstream never asked); github.com answered for
 // its release downloads alone (followed to the asset host and stored under the
@@ -779,16 +781,118 @@ test('a recording that stored nothing leaves the next request to ask upstream ag
   assert.deepEqual(recording.entries.map((entry) => entry.outcome), ['upstream-error', 'recorded', 'recorded-earlier']);
 });
 
-test('an entry this recording stored and then lost is a miss, logged as one', async () => {
-  const remote = upstream({ 'https://registry.npmjs.org/gone': { body: 'here' } });
+test('an entry this recording stored and then lost, or found cut short, is asked for upstream again, never a miss', async () => {
+  const remote = upstream({ 'https://registry.npmjs.org/gone': { headers: { 'content-length': '4' }, body: 'here' } });
   const recording = await proxy('record', { fetchImpl: remote.fetchImpl });
+  const file = path.join(recording.dir, cacheKey('GET', 'registry.npmjs.org', '/gone'));
   await send(recording.port, 'registry.npmjs.org', '/gone');
   await until(() => recording.entries.length === 1, 'the recording to be stored');
-  rmSync(path.join(recording.dir, cacheKey('GET', 'registry.npmjs.org', '/gone')));
+  rmSync(file);
   const lost = await send(recording.port, 'registry.npmjs.org', '/gone');
+  await until(() => recording.entries.length === 2, 'the second recording to be stored');
+  // Half written, as another cell's proxy could leave it: the body short of its Content-Length.
+  writeFileSync(file, `${readFileSync(file, 'utf8').split('\n')[0]}\nhe`);
+  const short = await send(recording.port, 'registry.npmjs.org', '/gone');
   await recording.close();
-  assert.equal(lost.status, 599);
-  assert.deepEqual(recording.entries.map((entry) => entry.outcome), ['recorded', 'missed']);
+  for (const answer of [lost, short]) assert.equal(answer.body.toString(), 'here');
+  assert.equal(remote.calls.length, 3);
+  assert.deepEqual(recording.entries.map((entry) => entry.outcome), ['recorded', 'recorded', 'recorded']);
+  assert.equal(readFileSync(file, 'utf8').split('\n')[1], 'here', 'the entry whole again');
+});
+
+test('a request waiting for a recording that is gone by the time it reads it asks upstream itself', async () => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const remote = upstream({ 'https://registry.npmjs.org/raced': async () => { await held; return { body: 'raced' }; } });
+  const dir = cacheDir();
+  const file = path.join(dir, cacheKey('GET', 'registry.npmjs.org', '/raced'));
+  const entries = [];
+  // Another cell's proxy replacing the entry the moment it is stored, seen here as its removal.
+  const log = (entry) => {
+    entries.push(entry);
+    if (entries.length === 1) rmSync(file);
+  };
+  const handler = createPackageProxy({ allow: ALLOW, mode: 'record', cacheDir: dir, log, fetchImpl: remote.fetchImpl, retryDelays: [] });
+  const both = [exchange('registry.npmjs.org', '/raced'), exchange('registry.npmjs.org', '/raced')];
+  for (const { req, res } of both) handler(req, res);
+  await until(() => remote.calls.length > 0, 'the first fetch');
+  release();
+  const answers = await Promise.all(both.map(({ done }) => done));
+  await until(() => entries.length === 2, 'both requests to be logged');
+  for (const answer of answers) assert.equal(answer.body.toString(), 'raced');
+  assert.equal(remote.calls.length, 2);
+  assert.deepEqual(entries.map((entry) => entry.outcome), ['recorded', 'recorded']);
+  assert.equal(handler.inFlight.size, 0);
+});
+
+test('a replayed entry whose body is short of its Content-Length is a miss; one without a Content-Length is whole as it is', async () => {
+  const dir = cacheDir();
+  const meta = (headers) => JSON.stringify({ status: 200, headers, request: 'GET https://registry.npmjs.org/x' });
+  writeFileSync(path.join(dir, cacheKey('GET', 'registry.npmjs.org', '/short')), `${meta({ 'content-length': '10' })}\nhalf`);
+  writeFileSync(path.join(dir, cacheKey('GET', 'registry.npmjs.org', '/chunked')), `${meta({})}\nall`);
+  const replaying = await proxy('replay', { dir });
+  const short = await send(replaying.port, 'registry.npmjs.org', '/short');
+  const chunked = await send(replaying.port, 'registry.npmjs.org', '/chunked');
+  await replaying.close();
+  assert.equal(short.status, 599);
+  assert.equal(short.body.toString(), MISS('GET', 'registry.npmjs.org/short'));
+  assert.equal(chunked.status, 200);
+  assert.equal(chunked.body.toString(), 'all');
+  assert.deepEqual(replaying.entries.map((entry) => entry.outcome), ['missed', 'replayed']);
+});
+
+test('two proxies on one cache recording one key at once both answer it whole, and leave one whole entry', async () => {
+  const dir = cacheDir();
+  const body = Buffer.concat(Array.from({ length: 64 }, () => BINARY));
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  // Each proxy's upstream answers in pieces, so the two writes overlap.
+  const slow = () => Readable.from((async function* pieces() {
+    for (let at = 0; at < body.length; at += 4096) {
+      yield body.subarray(at, at + 4096);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  })());
+  const route = { 'https://registry.npmjs.org/shared': async () => { await held; return { headers: { 'content-length': String(body.length) }, body: slow() }; } };
+  const cells = [upstream(route), upstream(route)].map((remote) => {
+    const entries = [];
+    const handler = createPackageProxy({ allow: ALLOW, mode: 'record', cacheDir: dir, log: (entry) => entries.push(entry), fetchImpl: remote.fetchImpl, retryDelays: [] });
+    const asked = exchange('registry.npmjs.org', '/shared');
+    handler(asked.req, asked.res);
+    return { remote, entries, asked };
+  });
+  await until(() => cells.every(({ remote }) => remote.calls.length === 1), 'both proxies to ask upstream');
+  release();
+  const answers = await Promise.all(cells.map(({ asked }) => asked.done));
+  await until(() => cells.every(({ entries }) => entries.length === 1), 'both recordings to be logged');
+  for (const answer of answers) assert.ok(answer.body.equals(body), 'each client got the whole body');
+  const stored = readFileSync(path.join(dir, cacheKey('GET', 'registry.npmjs.org', '/shared')));
+  assert.ok(stored.subarray(stored.indexOf(0x0a) + 1).equals(body), 'the entry holds the whole body');
+  assert.deepEqual(readdirSync(dir).filter((name) => name.endsWith('.tmp')), [], 'no temporary file left');
+});
+
+test('a proxy reading an entry another proxy is still writing sees no entry until it is whole, then all of it', async () => {
+  const dir = cacheDir();
+  let finish;
+  const rest = new Promise((resolve) => { finish = resolve; });
+  const remote = upstream({
+    'https://registry.npmjs.org/writing': {
+      headers: { 'content-length': '10' },
+      body: Readable.from((async function* pieces() { yield Buffer.from('first'); await rest; yield Buffer.from('-last'); })()),
+    },
+  });
+  const writer = createPackageProxy({ allow: ALLOW, mode: 'record', cacheDir: dir, log: () => {}, fetchImpl: remote.fetchImpl, retryDelays: [] });
+  const writing = exchange('registry.npmjs.org', '/writing');
+  writer(writing.req, writing.res);
+  await until(() => readdirSync(dir).some((name) => name.endsWith('.tmp')), 'the writer to start its entry');
+  const reader = await proxy('replay', { dir });
+  const during = await send(reader.port, 'registry.npmjs.org', '/writing');
+  finish();
+  assert.equal((await writing.done).body.toString(), 'first-last');
+  const afterwards = await send(reader.port, 'registry.npmjs.org', '/writing');
+  await reader.close();
+  assert.equal(during.status, 599, 'no half-written entry is ever answered');
+  assert.equal(afterwards.body.toString(), 'first-last');
 });
 
 test('a positional POST recorded once is answered again in the order each client asks in', async () => {

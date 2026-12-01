@@ -262,7 +262,9 @@ function reply(res, status, body) {
  * The cache entry in FILE: `{ meta, offset, size }`, meta being the JSON first
  * line (`{ status, headers }` and where the answer came from), offset where
  * the body starts and size the body's length; null for an entry that is
- * missing or cannot be read as one, which a replay counts as a miss.
+ * missing or cannot be read as one, which a replay counts as a miss. So is an
+ * entry whose body is shorter than its recorded Content-Length, which is not
+ * whole; the entry of a HEAD, which holds no body, is never held to it.
  */
 async function readEntry(file) {
   let handle;
@@ -275,7 +277,9 @@ async function readEntry(file) {
     if (end >= 0) {
       const meta = JSON.parse(head.toString('utf8', 0, end));
       const { size } = await handle.stat();
-      entry = { meta, offset: end + 1, size: size - end - 1 };
+      const body = size - end - 1;
+      const length = Number(Object(meta.headers)['content-length']) || 0;
+      if (body >= length || String(meta.request).startsWith('HEAD ')) entry = { meta, offset: end + 1, size: body };
     }
   } catch {
     // Missing, a directory, or not JSON: a miss all the same.
@@ -407,22 +411,41 @@ async function answer(req, res, { host, note: noteRequest, mode, cacheDir, allow
   // documents (over a gigabyte, unencoded); asked upstream once per job, they
   // filled the line, and pnpm gave up on 30 MB tarballs after its 60 s
   // request timeout ("error decoding response body", ERR_PNPM_META_FETCH_FAIL).
-  // The look-up and the claim below have no await between them, so two
-  // requests that arrive together cannot both find the entry unclaimed.
-  const earlier = (status, outcome, where, extra) => note(status, outcome === 'replayed' ? 'recorded-earlier' : outcome, where, extra);
+  // Replayed from this recording: a miss there is never logged, but asked for again.
+  const earlier = (status, _replayed, where, extra) => note(status, 'recorded-earlier', where, extra);
+  await answerRecording(req, res, {
+    host, file, session, note, earlier, order: shaped.order,
+    fetch: () => record(req, res, { host, file, note, allowed, fetchImpl, retryDelays, body: shaped.upstream, order: shaped.order, rewritten: shaped.upstream !== body }),
+  });
+}
+
+/**
+ * Answer REQ in record mode: from the entry in FILE when this proxy has
+ * recorded it, after waiting for the fetch of it in flight when there is one,
+ * and otherwise by FETCH, claimed in SESSION's `inFlight` for the requests
+ * that come meanwhile. The look-up and the claim have no await between them,
+ * so two requests that arrive together cannot both find the entry unclaimed.
+ * A failed fetch fails its waiters the same way, never by asking again. An
+ * entry recorded but not whole when read (every cell's proxy writes the one
+ * shared cache) is asked for again, not answered as a miss.
+ */
+async function answerRecording(req, res, context) {
+  const { host, file, session, note, earlier, order, fetch } = context;
   const running = session.inFlight.get(file);
   if (running) {
-    // A failed fetch fails its waiters the same way, never by asking again.
     const outcome = await running;
-    if (outcome.stored) await replay(req, res, { host, file, note: earlier, order: shaped.order });
-    else failAgain(res, note, outcome);
+    if (!outcome.stored) {
+      failAgain(res, note, outcome);
+      return;
+    }
+  }
+  if (running || session.stored.has(file)) {
+    if (await replay(req, res, { host, file, note: earlier, order, answerMiss: false })) return;
+    session.stored.delete(file);
+    await answerRecording(req, res, context);
     return;
   }
-  if (session.stored.has(file)) {
-    await replay(req, res, { host, file, note: earlier, order: shaped.order });
-    return;
-  }
-  const recording = record(req, res, { host, file, note, allowed, fetchImpl, retryDelays, body: shaped.upstream, order: shaped.order, rewritten: shaped.upstream !== body });
+  const recording = fetch();
   session.inFlight.set(file, recording);
   try {
     if ((await recording).stored) session.stored.add(file);
@@ -447,9 +470,11 @@ function failAgain(res, note, { status, outcome, message, where, extra, cut }) {
  * Answer REQ from the entry in FILE, or with 599 when there is none. A HEAD
  * with no entry of its own is answered from the GET of the same URL and
  * Accept, headers only: a client whose cache was cold when it was recorded
- * GETs what it later, warm, only HEADs (pnpm with a restored store).
+ * GETs what it later, warm, only HEADs (pnpm with a restored store). Resolves
+ * to whether there was an entry; with ANSWERMISS false, a miss is left
+ * unanswered and unlogged, for the caller to ask upstream.
  */
-async function replay(req, res, { host, file, note, order }) {
+async function replay(req, res, { host, file, note, order, answerMiss = true }) {
   let entry = await readEntry(file);
   let fromGet = false;
   if (!entry && req.method === 'HEAD') {
@@ -457,9 +482,10 @@ async function replay(req, res, { host, file, note, order }) {
     fromGet = entry !== null;
   }
   if (!entry) {
+    if (!answerMiss) return false;
     reply(res, 599, `not recorded: ${req.method} ${host}${req.url} - run make test-integration ARGS=--record`);
     note(599, 'missed');
-    return;
+    return false;
   }
   const headers = { ...entry.meta.headers };
   if (order) {
@@ -467,7 +493,7 @@ async function replay(req, res, { host, file, note, order }) {
     res.writeHead(entry.meta.status, { ...headers, 'content-length': String(live.length) });
     note(entry.meta.status, 'replayed');
     res.end(live);
-    return;
+    return true;
   }
   if (req.method !== 'HEAD' || fromGet) headers['content-length'] = String(entry.size);
   res.writeHead(entry.meta.status, headers);
@@ -475,6 +501,7 @@ async function replay(req, res, { host, file, note, order }) {
   if (req.method === 'HEAD') res.end();
   // A client gone while it waited for a recording has nothing to pipe into.
   else if (!res.destroyed) pipeline(createReadStream(file, { start: entry.offset }), res, ignore);
+  return true;
 }
 
 /**
@@ -560,8 +587,8 @@ export async function fetchWithRetries(fetchImpl, request, delays) {
  */
 async function keep(req, res, { answer, file, note, first, url, order }) {
   const headers = without(answer.headers, DROPPED_RESPONSE);
-  const meta = `${JSON.stringify({ status: answer.status, headers, request: `${req.method} ${first}`, from: url })}\n`;
-  if (order && answer.status < 500) return keepReordered(res, { answer, file, note, headers, meta, order });
+  const metaLine = (stored) => `${JSON.stringify({ status: answer.status, headers: stored, request: `${req.method} ${first}`, from: url })}\n`;
+  if (order && answer.status < 500) return keepReordered(res, { answer, file, note, headers, metaLine, order });
   res.writeHead(answer.status, headers);
   if (answer.status >= 500) {
     pipeline(answer.body, res, ignore);
@@ -570,7 +597,7 @@ async function keep(req, res, { answer, file, note, first, url, order }) {
   }
   const temporary = `${file}.${randomUUID()}.tmp`;
   const out = createWriteStream(temporary);
-  out.write(meta);
+  out.write(metaLine(headers));
   answer.body.pipe(out);
   answer.body.pipe(res);
   try {
@@ -599,7 +626,7 @@ function cutShort(note, status, error) {
  * client asked in (`inLiveOrder`). An answer cut short breaks the client
  * connection and is not stored.
  */
-async function keepReordered(res, { answer, file, note, headers, meta, order }) {
+async function keepReordered(res, { answer, file, note, headers, metaLine, order }) {
   let body;
   try {
     body = await buffer(answer.body);
@@ -608,6 +635,8 @@ async function keepReordered(res, { answer, file, note, headers, meta, order }) 
     return cutShort(note, answer.status, error);
   }
   const temporary = `${file}.${randomUUID()}.tmp`;
+  // Read whole, the body's own length is what the entry records, so a reader can tell it whole.
+  const meta = metaLine({ ...headers, 'content-length': String(body.length) });
   await writeFile(temporary, Buffer.concat([Buffer.from(meta), body]));
   await rename(temporary, file);
   note(answer.status, 'recorded');
