@@ -189,6 +189,40 @@ test('releases: create, view by tag, edit, upload, download, the clobber delete,
   assert.equal((await call('GET', '/repos/o/r/releases/assets/1')).status, 404, 'a release with no assets');
 });
 
+test('releases: every response carries the fields GitHub always sends, a draft alone has no published_at', async () => {
+  const { options } = repositories();
+  const { call } = api({
+    releases: [
+      { id: 1, repository: 'o/r', tag_name: 'v1', assets: [{ id: 4, name: 'a.apk', size: 3 }] },
+      { id: 2, repository: 'o/r', tag_name: 'v2', draft: true, assets: [{ id: 5, name: 'b', size: 1, label: 'B', content_type: 'text/plain', download_count: 2, created_at: '2025-02-02T00:00:00Z', updated_at: '2025-03-03T00:00:00Z', uploader: { login: 'me', id: 1, type: 'User' } }, { id: 6, name: 'c', size: 1, created_at: '2025-02-02T00:00:00Z' }] },
+      { id: 3, repository: 'o/r', tag_name: 'v3', author: { login: 'me', id: 1, type: 'User' }, created_at: '2025-01-01T00:00:00Z', published_at: '2025-01-02T00:00:00Z', target_commitish: 'dev', immutable: true },
+    ],
+  }, options);
+  const releaseFields = ['id', 'node_id', 'tag_name', 'target_commitish', 'name', 'body', 'draft', 'prerelease', 'created_at', 'published_at', 'author', 'html_url', 'url', 'assets_url', 'upload_url', 'tarball_url', 'zipball_url', 'assets'];
+  const assetFields = ['id', 'name', 'label', 'content_type', 'state', 'size', 'download_count', 'created_at', 'updated_at', 'browser_download_url', 'uploader'];
+  const check = (release, where) => {
+    for (const field of releaseFields) assert.ok(field in release, `${where}: ${field}`);
+    for (const field of ['id', 'login', 'type']) assert.ok(release.author?.[field] !== undefined, `${where}: author.${field}`);
+    for (const asset of release.assets) for (const field of assetFields) assert.ok(field in asset, `${where}: asset ${asset.name} ${field}`);
+    assert.equal(release.draft ? release.published_at : typeof release.published_at, release.draft ? null : 'string', `${where}: published_at`);
+  };
+  const created = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v4' } });
+  const draft = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v5', draft: true } });
+  const list = await call('GET', '/repos/o/r/releases');
+  const byTag = await call('GET', '/repos/o/r/releases/tags/v2');
+  const edited = await call('PATCH', '/repos/o/r/releases/1', { body: { name: 'One' } });
+  for (const [where, release] of [['created', created.body], ['draft', draft.body], ['by tag', byTag.body], ['edited', edited.body], ...list.body.map((item) => [`list ${item.tag_name}`, item])]) check(release, where);
+  assert.equal(draft.body.published_at, null);
+  assert.equal(created.body.published_at, created.body.created_at);
+  assert.deepEqual(byTag.body.assets.map((asset) => [asset.label, asset.content_type, asset.download_count, asset.created_at, asset.updated_at, asset.uploader.login]), [['B', 'text/plain', 2, '2025-02-02T00:00:00Z', '2025-03-03T00:00:00Z', 'me'], ['', 'application/octet-stream', 0, '2025-02-02T00:00:00Z', '2025-02-02T00:00:00Z', 'github-actions[bot]']]);
+  const seeded = list.body.find((item) => item.tag_name === 'v3');
+  assert.deepEqual([seeded.author.login, seeded.created_at, seeded.published_at, seeded.target_commitish, seeded.immutable], ['me', '2025-01-01T00:00:00Z', '2025-01-02T00:00:00Z', 'dev', true]);
+  assert.equal(list.body.find((item) => item.tag_name === 'v1').assets[0].uploader.login, 'github-actions[bot]');
+  assert.equal(seeded.tarball_url, 'https://api.github.com/repos/o/r/tarball/v3');
+  const fastlane = await call('GET', '/repos/fastlane/fastlane/releases');
+  check(fastlane.body[0], 'fastlane');
+});
+
 test('runs: list by head_sha and status, read one, cancel, rerun the failed jobs, and each one that is not there', async () => {
   const { state, call } = api({
     runs: [

@@ -128,27 +128,54 @@ export function repositoryView(state, repository, refs) {
   };
 }
 
-/** A release as the REST API shows it. */
+/** The moment every release and asset the fake makes is stamped with, unless a seed names one. */
+const RELEASE_TIME = '2026-01-01T00:00:00Z';
+
+/** The account every release is authored and every asset uploaded by, unless a seed names one. */
+const RELEASE_AUTHOR = { login: 'github-actions[bot]', id: 41898282, node_id: 'MDM6Qm90NDE4OTgyODI=', type: 'Bot', site_admin: false };
+
+/**
+ * A release as the REST API shows it, with every field GitHub always sends.
+ * gh release view dereferences `published_at` of a release that is not a draft
+ * (pkg/cmd/release/view/view.go:188, gh 2.105.0), so it is null only for a draft.
+ */
 function releaseView(release) {
   const [owner, name] = release.repository.split('/');
   const api = `https://api.github.com/repos/${release.repository}`;
+  const createdAt = release.created_at ?? RELEASE_TIME;
+  const author = release.author ?? RELEASE_AUTHOR;
   return {
+    url: `${api}/releases/${release.id}`,
+    assets_url: `${api}/releases/${release.id}/assets`,
+    upload_url: `https://uploads.github.com/repos/${release.repository}/releases/${release.id}/assets{?name,label}`,
+    html_url: `https://github.com/${owner}/${name}/releases/tag/${release.tag_name}`,
     id: release.id,
+    node_id: `RE_${release.id}`,
+    author,
     tag_name: release.tag_name,
+    target_commitish: release.target_commitish ?? 'main',
     name: release.name ?? '',
     body: release.body ?? '',
     draft: Boolean(release.draft),
     prerelease: Boolean(release.prerelease),
-    url: `${api}/releases/${release.id}`,
-    html_url: `https://github.com/${owner}/${name}/releases/tag/${release.tag_name}`,
-    upload_url: `https://uploads.github.com/repos/${release.repository}/releases/${release.id}/assets{?name,label}`,
+    immutable: Boolean(release.immutable),
+    created_at: createdAt,
+    published_at: release.draft ? null : (release.published_at ?? createdAt),
+    tarball_url: `${api}/tarball/${release.tag_name}`,
+    zipball_url: `${api}/zipball/${release.tag_name}`,
     assets: (release.assets ?? []).map((asset) => ({
-      id: asset.id,
-      name: asset.name,
-      size: asset.size,
-      state: 'uploaded',
-      content_type: 'application/octet-stream',
       url: `${api}/releases/assets/${asset.id}`,
+      id: asset.id,
+      node_id: `RA_${asset.id}`,
+      name: asset.name,
+      label: asset.label ?? '',
+      uploader: asset.uploader ?? author,
+      content_type: asset.content_type ?? 'application/octet-stream',
+      state: 'uploaded',
+      size: asset.size,
+      download_count: asset.download_count ?? 0,
+      created_at: asset.created_at ?? createdAt,
+      updated_at: asset.updated_at ?? asset.created_at ?? createdAt,
       browser_download_url: `https://github.com/${owner}/${name}/releases/download/${release.tag_name}/${asset.name}`,
     })),
   };
@@ -427,7 +454,7 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
     // whose tag_name is newer than it. A small fixed answer serves it: one
     // release, the pinned version, so there is nothing newer to print.
     if ((route = on('GET', '/releases'))) {
-      if (full(route) === 'fastlane/fastlane') return answer(200, [{ id: 1, tag_name: FASTLANE_VERSION, name: FASTLANE_VERSION, body: '', draft: false, prerelease: false }]);
+      if (full(route) === 'fastlane/fastlane') return answer(200, [releaseView({ id: 1, repository: 'fastlane/fastlane', tag_name: FASTLANE_VERSION, name: FASTLANE_VERSION })]);
       if (!repository(route[1], route[2])) return notFound();
       return answer(200, state.releases.filter((item) => item.repository === full(route)).toReversed().map(releaseView));
     }
