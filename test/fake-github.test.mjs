@@ -548,20 +548,98 @@ test('main serves until it is stopped, logging to its file, with the state it ke
 test('main starts from the state --seed names, and exits 1 on a seed it cannot read', async () => {
   const { repos } = repositories();
   const seed = path.join(scratch, 'github.json');
-  writeFileSync(seed, JSON.stringify({ refs: { 'x/y': { 'refs/tags/v1': 'a'.repeat(40) } } }));
+  writeFileSync(seed, JSON.stringify({ pulls: [{ repository: 'x/y', number: 3 }] }));
   const stdout = sink();
   let stop;
   const stopped = new Promise((resolve) => { stop = resolve; });
   const done = main([...flags(repos, path.join(scratch, 'seeded.jsonl')), '--seed', seed, '--port', '0'], { stdout, stderr: sink(), stopped });
   await until(() => stdout.text.startsWith('ready'), 'ready');
-  const ref = await send(Number(/port=(\d+)/.exec(stdout.text)[1]), 'api.github.com', '/repos/x/y/git/ref/tags/v1');
+  const seeded = await send(Number(/port=(\d+)/.exec(stdout.text)[1]), 'github.com', '/__state');
   stop();
   assert.equal(await done, 0);
-  assert.deepEqual(JSON.parse(ref.body.toString()).object.sha, 'a'.repeat(40));
+  assert.deepEqual(JSON.parse(seeded.body.toString()).pulls, [{ repository: 'x/y', number: 3 }]);
   const stderr = sink();
   writeFileSync(seed, 'not json');
   assert.equal(await main([...flags(repos, path.join(scratch, 'seeded.jsonl')), '--seed', seed, '--port', '0'], { stdout: sink(), stderr }), 1);
   assert.match(stderr.text, /fake-github: .*JSON/);
+});
+
+/** The refs git ls-remote sees in x/y on the fake at PORT, as `{ ref: sha }`. */
+async function lsRemote(port, dir) {
+  const { stdout } = await client(port, dir, 'ls-remote', `https://github.com:${port}/x/y`);
+  return Object.fromEntries(stdout.trim().split('\n').map((line) => line.split('\t').reverse()));
+}
+
+test('refs live in the bare repository: an API-made ref is cloned, a pushed tag cannot be reserved, a release makes its tag', async () => {
+  const { repos, commit } = repositories();
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
+  const into = mkdtempSync(path.join(scratch, 'refs-'));
+  const api = (method, target, body) => send(github.port, 'api.github.com', target, { method, body: body && JSON.stringify(body) });
+  assert.equal((await api('POST', '/repos/x/y/git/refs', { ref: 'refs/tags/v1', sha: commit })).status, 201);
+  assert.equal((await lsRemote(github.port, into))['refs/tags/v1'], commit, 'an API-made ref is visible to git');
+  git(path.join(repos, 'x/y.git'), 'tag', 'pushed', commit);
+  const taken = await api('POST', '/repos/x/y/git/refs', { ref: 'refs/tags/pushed', sha: commit });
+  assert.equal(taken.status, 422, 'a tag already in the repository cannot be reserved');
+  assert.equal((await api('POST', '/repos/x/y/git/refs', { ref: 'refs/tags/v2', sha: 'f'.repeat(40) })).status, 422, 'an object the repository lacks');
+  assert.equal(JSON.parse((await api('GET', '/repos/x/y/git/ref/tags/pushed')).body.toString()).object.sha, commit);
+  assert.equal((await api('POST', '/repos/x/y/releases', { tag_name: 'v3', name: 'Three' })).status, 201);
+  assert.equal((await api('POST', '/repos/x/y/releases', { tag_name: 'v4', target_commitish: 'main' })).status, 201);
+  assert.equal((await api('POST', '/repos/x/y/releases', { tag_name: 'pushed' })).status, 201, 'a release on a tag that exists');
+  assert.equal((await api('POST', '/repos/x/y/releases', { tag_name: 'v5', target_commitish: 'no-such-branch' })).status, 422);
+  assert.equal((await api('POST', '/repos/x/y/releases', { tag_name: 'bad..tag' })).status, 422);
+  const remote = await lsRemote(github.port, into);
+  assert.equal(remote['refs/tags/v3'], commit, 'creating a release makes its tag');
+  assert.equal(remote['refs/tags/v4'], commit);
+  assert.equal(remote['refs/tags/v5'], undefined);
+  assert.equal((await api('DELETE', '/repos/x/y/git/refs/tags/v1')).status, 204);
+  assert.equal((await lsRemote(github.port, into))['refs/tags/v1'], undefined, 'a deleted ref is gone from git');
+  assert.equal((await api('DELETE', '/repos/x/y/git/refs/tags/v1')).status, 422);
+  await github.close();
+});
+
+test('GET /__state?repository= serves that repository flat, its refs from git; a repository not there or not a name is a 404', async () => {
+  const { repos, commit } = repositories();
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
+  const api = (method, target, body, host = 'api.github.com') => send(github.port, host, target, { method, body });
+  await api('POST', '/repos/x/y/releases', JSON.stringify({ tag_name: 'v1.2.3', name: 'One', prerelease: true }));
+  await api('POST', '/repos/x/y/releases/1/assets?name=app.aab', 'bytes', 'uploads.github.com');
+  github.state.pushes.push({ repository: 'x/y', ref: 'refs/heads/gh-pages', sha: commit }, { repository: 'x/other', ref: 'refs/heads/main', sha: commit });
+  github.state.runs.push({ id: 1, repository: 'x/y', workflow: 'ci.yml', head_sha: commit, status: 'completed' });
+  const view = await send(github.port, 'github.com', '/__state?repository=x/y');
+  const missing = await send(github.port, 'github.com', '/__state?repository=x/missing');
+  const traversal = await send(github.port, 'github.com', '/__state?repository=../x');
+  const bare = await send(github.port, 'github.com', '/__state?repository=x');
+  await github.close();
+  assert.equal(view.status, 200);
+  assert.deepEqual(JSON.parse(view.body.toString()), {
+    refs: { 'heads/main': commit, 'tags/v1.2.3': commit },
+    releases: [{ tag: 'v1.2.3', name: 'One', draft: false, prerelease: true, assets: ['app.aab'] }],
+    pushes: [{ ref: 'refs/heads/gh-pages', sha: commit }],
+    dispatches: [],
+    runs: [{ id: 1, workflow: 'ci.yml', head_sha: commit, status: 'completed' }],
+    pulls: [],
+    sarifs: [],
+  });
+  for (const answer of [missing, traversal, bare]) assert.equal(answer.status, 404);
+});
+
+test('a path that tries to climb out of the repositories is undeclared, plain or percent-encoded', async () => {
+  const { repos } = repositories();
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
+  const asked = [
+    ['github.com', '/../x/y/info/refs'],
+    ['github.com', '/x/../info/refs'],
+    ['github.com', '/x/%2e%2e/info/refs'],
+    ['github.com', '/%2e%2e/y/git-upload-pack'],
+    ['codeload.github.com', '/x/../tar.gz/main'],
+    ['codeload.github.com', '/%2e%2e/y/tar.gz/main'],
+    ['api.github.com', '/repos/../y'],
+    ['api.github.com', '/repos/x/%2e%2e/git/ref/tags/v1'],
+  ];
+  const answers = [];
+  for (const [host, target] of asked) answers.push(await send(github.port, host, target));
+  await github.close();
+  for (const [index, answer] of answers.entries()) assert.equal(answer.status, 501, asked[index].join(''));
 });
 
 test('run as a program, it says ready, answers, and exits 0 on SIGTERM', async () => {

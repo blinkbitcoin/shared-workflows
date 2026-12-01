@@ -1,9 +1,13 @@
 // scripts/integration/fake-github-api.mjs: the REST and GraphQL API of the
 // fake GitHub, answered from in-memory state.
 //
-// Every route is driven in-process through the handler, with the state
-// asserted after each call: git refs (a missing ref is a 404, which
-// reserve-tag.sh relies on; creating an existing ref is a 422), releases and
+// Every route is driven in-process through the handler, against real bare
+// repositories and the real git, with the state asserted after each call: git
+// refs, kept in the repository (a missing ref is a 404, which reserve-tag.sh
+// relies on; creating an existing ref, or a tag git already holds, is a 422),
+// a release's tag made when the repository lacks it, the editable fields of a
+// release, an asset with a duplicate name or none (422), a malformed tag
+// escape (400), repositoryView, releases and
 // their assets (upload on uploads.github.com, download, the --clobber delete),
 // workflow runs, reruns, cancels, workflow lookups and dispatches, gh's
 // GraphQL operations for pull requests and the release list (an unknown
@@ -12,10 +16,47 @@
 // mounted in the HTTPS server, and --seed, are covered in
 // test/fake-github.test.mjs.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { createApi, initialState, operationName, workflowId } from '../scripts/integration/fake-github-api.mjs';
+import { execFile, execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, test } from 'node:test';
+import { createApi, initialState, operationName, repositoryView, workflowId } from '../scripts/integration/fake-github-api.mjs';
 
 const SHA = 'a'.repeat(40);
+const scratch = mkdtempSync(path.join(tmpdir(), 'fake-github-api-'));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+/** Git with a fixed identity in DIR; its output, trimmed. */
+function git(dir, ...args) {
+  return execFileSync('git', ['-C', dir, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', ...args], { encoding: 'utf8' }).trim();
+}
+
+/**
+ * Bare repositories o/r and o/other, each with one commit on main, and the
+ * options createApi takes to reach them with the real git: `{ options, dir,
+ * commit }`, DIR the directory of o/r.
+ */
+let made = 0;
+function repositories() {
+  made += 1;
+  const root = path.join(scratch, `repos-${made}`);
+  const work = path.join(root, 'work');
+  execFileSync('git', ['init', '-q', '--initial-branch=main', work]);
+  writeFileSync(path.join(work, 'a.txt'), 'a\n');
+  git(work, 'add', 'a.txt');
+  git(work, 'commit', '-q', '-m', 'first');
+  for (const name of ['r', 'other']) execFileSync('git', ['clone', '-q', '--bare', work, path.join(root, 'o', `${name}.git`)]);
+  const repository = (owner, name) => {
+    const dir = path.join(root, owner, `${name}.git`);
+    return existsSync(dir) ? dir : null;
+  };
+  const run = (dir, args) =>
+    new Promise((resolve) => {
+      execFile('git', args, { cwd: dir, encoding: 'buffer' }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr: stderr.toString() }));
+    });
+  return { options: { repository, git: run }, dir: path.join(root, 'o/r.git'), commit: git(work, 'rev-parse', 'HEAD') };
+}
 
 /** The content type RES was answered with. */
 function written(res) {
@@ -42,44 +83,61 @@ function api(seed = {}, options) {
 }
 
 test('initialState gives every collection, seeded over; workflowId is stable and positive', () => {
-  assert.deepEqual(initialState(), { refs: {}, releases: [], runs: [], dispatches: [], pulls: [], pushes: [], sarifs: [] });
+  assert.deepEqual(initialState(), { releases: [], runs: [], dispatches: [], pulls: [], pushes: [], sarifs: [] });
   assert.deepEqual(initialState({ pulls: [{ number: 1 }] }).pulls, [{ number: 1 }]);
   assert.equal(workflowId('ci.yml'), workflowId('ci.yml'));
   assert.notEqual(workflowId('ci.yml'), workflowId('cd.yml'));
   assert.ok(workflowId('ci.yml') > 0);
 });
 
-test('git refs: a missing ref is a 404, a created one reads back, an existing one is a 422, a deleted one is gone', async () => {
-  const { state, entries, call } = api({ refs: { 'o/r': { 'refs/heads/main': SHA } } });
+test('git refs live in the repository: a missing ref is a 404, a created one reads back and is in git, an existing one is a 422, a deleted one is gone', async () => {
+  const { options, dir, commit } = repositories();
+  const { entries, call } = api({}, options);
   const missing = await call('GET', '/repos/o/r/git/ref/tags/v1');
   assert.equal(missing.status, 404);
   assert.deepEqual(missing.body, { message: 'Not Found' });
   assert.equal(entries.at(-1).outcome, 'not-found');
-  assert.equal((await call('POST', '/repos/o/r/git/refs', { body: { ref: 'refs/tags/v1', sha: SHA } })).status, 201);
-  assert.deepEqual(state.refs['o/r'], { 'refs/heads/main': SHA, 'refs/tags/v1': SHA });
-  assert.deepEqual((await call('GET', '/repos/o/r/git/ref/tags/v1')).body, { ref: 'refs/tags/v1', object: { sha: SHA, type: 'commit' } });
-  const again = await call('POST', '/repos/o/r/git/refs', { body: { ref: 'refs/tags/v1', sha: SHA } });
+  assert.deepEqual((await call('GET', '/repos/o/r/git/ref/heads/main')).body, { ref: 'refs/heads/main', object: { sha: commit, type: 'commit' } });
+  assert.equal((await call('POST', '/repos/o/r/git/refs', { body: { ref: 'refs/tags/v1', sha: commit } })).status, 201);
+  assert.equal(git(dir, 'rev-parse', 'refs/tags/v1'), commit, 'the ref is in the repository');
+  assert.deepEqual((await call('GET', '/repos/o/r/git/ref/tags/v1')).body.object.sha, commit);
+  const again = await call('POST', '/repos/o/r/git/refs', { body: { ref: 'refs/tags/v1', sha: commit } });
   assert.equal(again.status, 422);
   assert.match(again.body.message, /already exists/);
-  for (const body of [{}, { ref: 'refs/tags/v2' }, { ref: 'tags/v2', sha: SHA }, 'not json', undefined]) {
+  git(dir, 'tag', 'pushed', commit);
+  assert.equal((await call('POST', '/repos/o/r/git/refs', { body: { ref: 'refs/tags/pushed', sha: commit } })).status, 422, 'a tag git already holds');
+  assert.match((await call('POST', '/repos/o/r/git/refs', { body: { ref: 'refs/tags/v2', sha: SHA } })).body.message, /Object does not exist/);
+  for (const body of [{}, { ref: 'refs/tags/v2' }, { ref: 'tags/v2', sha: commit }, { ref: 'refs/tags/a..b', sha: commit }, 'not json', undefined]) {
     assert.equal((await call('POST', '/repos/o/r/git/refs', { body })).status, 422, JSON.stringify(body));
   }
-  assert.equal((await call('POST', '/repos/n/new/git/refs', { body: { ref: 'refs/tags/v1', sha: SHA } })).status, 201);
-  assert.deepEqual(state.refs['n/new'], { 'refs/tags/v1': SHA });
+  assert.equal((await call('GET', '/repos/o/r/git/ref/tags/a..b')).status, 404, 'not a ref name');
+  assert.equal((await call('POST', '/repos/o/missing/git/refs', { body: { ref: 'refs/tags/v1', sha: commit } })).status, 404);
+  assert.equal((await call('GET', '/repos/o/missing/git/ref/tags/v1')).status, 404);
   const deleted = await call('DELETE', '/repos/o/r/git/refs/tags/v1');
   assert.equal(deleted.status, 204);
   assert.equal(deleted.text, '');
-  assert.deepEqual(state.refs['o/r'], { 'refs/heads/main': SHA });
+  assert.throws(() => git(dir, 'rev-parse', '--verify', '--quiet', 'refs/tags/v1'));
   assert.equal((await call('DELETE', '/repos/o/r/git/refs/tags/v1')).status, 422);
+  assert.equal((await call('DELETE', '/repos/o/missing/git/refs/tags/v1')).status, 422);
   assert.deepEqual(entries[0], { service: 'github', host: 'api.github.com', method: 'GET', path: '/repos/o/r/git/ref/tags/v1', status: 404, outcome: 'not-found' });
 });
 
 test('releases: create, view by tag, edit, upload, download, the clobber delete, delete, and each one that is not there', async () => {
-  const { state, call } = api({ releases: [{ id: 7, repository: 'o/other', tag_name: 'v1' }] });
+  const { options, dir, commit } = repositories();
+  const { state, call } = api({ releases: [{ id: 7, repository: 'o/other', tag_name: 'v1' }] }, options);
   assert.equal((await call('POST', '/repos/o/r/releases', { body: {} })).status, 422);
+  assert.equal((await call('POST', '/repos/o/missing/releases', { body: { tag_name: 'v1' } })).status, 404);
+  assert.equal((await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v2', target_commitish: 'nowhere' } })).status, 422);
+  assert.equal((await call('POST', '/repos/o/r/releases', { body: { tag_name: 'a..b' } })).status, 422);
   const created = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v1', name: 'One', prerelease: true } });
   assert.equal(created.status, 201);
   assert.equal(created.body.id, 8);
+  assert.equal(git(dir, 'rev-parse', 'refs/tags/v1'), commit, 'the release made its tag at the default branch');
+  git(dir, 'tag', 'existing', commit);
+  const onExisting = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'existing', target_commitish: 'main', id: 99, repository: 'x/y' } });
+  assert.deepEqual([onExisting.status, onExisting.body.id], [201, 9], 'a release on a tag git holds; id and repository are not taken');
+  assert.equal((await call('DELETE', '/repos/o/r/releases/9')).status, 204);
+  assert.equal((await call('GET', '/repos/o/r/releases/tags/%E0%A4%A')).status, 400, 'a malformed escape');
   assert.equal(created.body.html_url, 'https://github.com/o/r/releases/tag/v1');
   assert.equal(created.body.upload_url, 'https://uploads.github.com/repos/o/r/releases/8/assets{?name,label}');
   assert.equal((await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v1' } })).status, 422);
@@ -89,8 +147,9 @@ test('releases: create, view by tag, edit, upload, download, the clobber delete,
   assert.deepEqual([other.body.id, other.body.name, other.body.assets], [7, '', []]);
   assert.equal((await call('GET', '/repos/o/r/releases/tags/v9')).status, 404);
 
-  const edited = await call('PATCH', '/repos/o/r/releases/8', { body: { prerelease: false, body: 'notes' } });
-  assert.deepEqual([edited.status, edited.body.prerelease, edited.body.body], [200, false, 'notes']);
+  const edited = await call('PATCH', '/repos/o/r/releases/8', { body: { prerelease: false, body: 'notes', id: 1, repository: 'x/y', assets: [{ id: 3 }] } });
+  assert.deepEqual([edited.status, edited.body.prerelease, edited.body.body, edited.body.id, edited.body.assets], [200, false, 'notes', 8, []]);
+  assert.equal(state.releases[1].repository, 'o/r', 'an edit never moves a release');
   assert.equal((await call('PATCH', '/repos/o/r/releases/99', { body: {} })).status, 404);
 
   const upload = (id, name, data) => call('POST', `/repos/o/r/releases/${id}/assets?name=${name}`, { host: 'uploads.github.com', body: data });
@@ -100,6 +159,9 @@ test('releases: create, view by tag, edit, upload, download, the clobber delete,
   assert.equal(asset.body.url, 'https://api.github.com/repos/o/r/releases/assets/1');
   assert.equal(asset.body.browser_download_url, 'https://github.com/o/r/releases/download/v1/app.apk');
   assert.equal((await upload(99, 'x', 'x')).status, 404);
+  assert.match((await upload(8, 'app.apk', 'again')).body.message, /already exists/, 'a duplicate name is a 422');
+  const unnamed = await call('POST', '/repos/o/r/releases/8/assets', { host: 'uploads.github.com', body: 'x' });
+  assert.deepEqual([unnamed.status, unnamed.body.message], [422, 'Validation Failed: name is required']);
   const otherAsset = await upload(7, 'b.txt', 'b');
   assert.equal(otherAsset.body.id, 2, 'asset ids are unique across releases');
   assert.equal((await call('PUT', '/repos/o/r/releases/8/assets?name=a', { host: 'uploads.github.com' })).handled, false);
@@ -178,18 +240,39 @@ test('the App installation and its token, and SARIF uploads with their processin
   assert.equal((await call('GET', '/repos/o/other/code-scanning/sarifs/sarif-1')).status, 404);
 });
 
-test('the routes actions/checkout asks are answered from the bare repository, and a repository not there is a 404', async () => {
-  const calls = [];
-  const options = {
-    repository: (owner, name) => (name === 'r' ? `/repos/${owner}/${name}.git` : null),
-    gitValue: async (dir, args) => { calls.push([dir, args[0]]); return args[0] === 'rev-parse' ? 'sha256' : 'trunk'; },
-  };
+test('the routes actions/checkout asks are answered from the bare repository, a repository not there is a 404, and git failing throws', async () => {
+  const { options } = repositories();
   const { call } = api({}, options);
-  assert.deepEqual((await call('GET', '/repos/o/r')).body, { full_name: 'o/r', default_branch: 'trunk', private: false });
-  assert.deepEqual((await call('GET', '/repos/o/r/hash-algorithm')).body, { hash_algorithm: 'sha256' });
+  assert.deepEqual((await call('GET', '/repos/o/r')).body, { full_name: 'o/r', default_branch: 'main', private: false });
+  assert.deepEqual((await call('GET', '/repos/o/r/hash-algorithm')).body, { hash_algorithm: 'sha1' });
   assert.equal((await call('GET', '/repos/o/missing')).status, 404);
-  assert.deepEqual(calls, [['/repos/o/r.git', 'symbolic-ref'], ['/repos/o/r.git', 'rev-parse']]);
   assert.equal((await api().call('GET', '/repos/o/r')).status, 404, 'no repositories by default');
+  const broken = api({}, { repository: options.repository, git: async () => ({ code: 3, stdout: Buffer.alloc(0), stderr: 'broke' }) });
+  await assert.rejects(broken.call('GET', '/repos/o/r'), /git symbolic-ref exited 3: broke/);
+});
+
+test('repositoryView gives one repository flat: refs as given, releases by tag with asset names, the rest filtered', () => {
+  const state = initialState({
+    releases: [
+      { id: 1, repository: 'o/r', tag_name: 'v1', name: 'One', prerelease: true, assets: [{ id: 1, name: 'app.aab' }] },
+      { id: 2, repository: 'o/r', tag_name: 'v2' },
+      { id: 3, repository: 'o/other', tag_name: 'v9' },
+    ],
+    pushes: [{ repository: 'o/r', ref: 'refs/heads/main', sha: SHA }, { repository: 'o/other', ref: 'refs/heads/main', sha: SHA }],
+    dispatches: [{ repository: 'o/r', workflow: 'ci.yml', ref: 'main', inputs: {} }],
+  });
+  assert.deepEqual(repositoryView(state, 'o/r', { 'tags/v1': SHA }), {
+    refs: { 'tags/v1': SHA },
+    releases: [
+      { tag: 'v1', name: 'One', draft: false, prerelease: true, assets: ['app.aab'] },
+      { tag: 'v2', name: '', draft: false, prerelease: false, assets: [] },
+    ],
+    pushes: [{ ref: 'refs/heads/main', sha: SHA }],
+    dispatches: [{ workflow: 'ci.yml', ref: 'main', inputs: {} }],
+    runs: [],
+    pulls: [],
+    sarifs: [],
+  });
 });
 
 test('GraphQL: gh pr view, gh pr edit, gh pr list --label and gh release list, by operation name', async () => {

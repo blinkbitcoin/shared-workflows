@@ -28,7 +28,9 @@
 //   the two actions/checkout asks before it clones, answered from the bare
 //   repositories. --seed FILE, a scenario's github.json, is the state a run
 //   starts from (initialState in fake-github-api.mjs).
-// - GET /__state, on any host: the state, as JSON.
+// - GET /__state, on any host: the state, as JSON; with
+//   `?repository=<owner>/<repository>`, that repository's flat view, its refs
+//   read from the bare repository.
 //
 // A repository that is not under DIR, or a ref it does not hold, is a 404
 // (`not-found`). Anything else on any host is a 501 (`undeclared`), which
@@ -50,7 +52,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
-import { createApi, initialState } from './fake-github-api.mjs';
+import { createApi, initialState, repositoryView } from './fake-github-api.mjs';
 
 export const USAGE = 'usage: fake-github.mjs --repos DIR --proxy URL --log FILE --cert FILE --key FILE [--seed FILE] [--port N]';
 
@@ -167,8 +169,7 @@ export function createFakeGitHub({ reposDir, proxyUrl, proxyCa, log, state, git 
     const dir = path.join(reposDir, owner, `${name}.git`);
     return existsSync(dir) ? dir : null;
   };
-  const gitValue = async (dir, args, what) => succeeded(await runGit(git, args, { cwd: dir }), what);
-  const api = createApi(state, log, { repository, gitValue });
+  const api = createApi(state, log, { repository, git: (dir, args) => runGit(git, args, { cwd: dir }) });
 
   return (req, res) => {
     const host = hostOf(req.headers.host);
@@ -185,9 +186,7 @@ export function createFakeGitHub({ reposDir, proxyUrl, proxyCa, log, state, git 
     const route = { req, res, note, notFound, pathname, query, repository, reposDir, git, state };
     let handled;
     if (req.method === 'GET' && pathname === '/__state') {
-      replyJson(res, 200, state);
-      note(200, 'served');
-      handled = Promise.resolve(true);
+      handled = serveState(route);
     } else if (host === 'github.com') {
       handled = github(route, proxyUrl, proxyCa);
     } else if (host === 'codeload.github.com') {
@@ -208,6 +207,36 @@ export function createFakeGitHub({ reposDir, proxyUrl, proxyCa, log, state, git 
       },
     );
   };
+}
+
+const STATE_REPOSITORY = new RegExp(`^(${NAME})/(${NAME})$`);
+
+/**
+ * GET /__state: the whole state, or with `?repository=<owner>/<repository>`
+ * that repository's flat view, its refs read from the bare repository
+ * (repositoryView in fake-github-api.mjs); a repository not there is a 404.
+ */
+async function serveState(route) {
+  const wanted = new URLSearchParams(route.query).get('repository');
+  if (wanted === null) {
+    replyJson(route.res, 200, route.state);
+    route.note(200, 'served');
+    return true;
+  }
+  const named = STATE_REPOSITORY.exec(wanted);
+  const dir = named && route.repository(named[1], named[2]);
+  if (!dir) {
+    route.notFound(`Repository not found: ${wanted}`);
+    return true;
+  }
+  const listing = succeeded(await runGit(route.git, ['for-each-ref', '--format=%(objectname) %(refname)'], { cwd: dir }), 'for-each-ref');
+  const refs = Object.fromEntries(listing.split('\n').filter(Boolean).map((line) => {
+    const [sha, ref] = line.split(' ');
+    return [ref.replace(/^refs\//, ''), sha];
+  }));
+  replyJson(route.res, 200, repositoryView(route.state, wanted, refs));
+  route.note(200, 'served');
+  return true;
 }
 
 /** github.com: git's smart HTTP and the release downloads; false for anything else. */
