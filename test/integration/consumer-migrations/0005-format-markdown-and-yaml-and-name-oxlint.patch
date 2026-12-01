@@ -92,95 +92,18 @@ index c886e9f..5523b06 100644
  
  ## Where the evidence is
  
-diff --git a/.github/dependabot.yml b/.github/dependabot.yml
-index 7b3bac3..e3ad238 100644
---- a/.github/dependabot.yml
-+++ b/.github/dependabot.yml
-@@ -35,23 +35,17 @@ updates:
-       # Majors AND minors are ignored; only patches inside the pinned range are
-       # safe to take without an SDK upgrade.
-       - dependency-name: react-native
--        update-types:
--          ['version-update:semver-major', 'version-update:semver-minor']
-+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
-       - dependency-name: expo
--        update-types:
--          ['version-update:semver-major', 'version-update:semver-minor']
-+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
-       - dependency-name: expo-*
--        update-types:
--          ['version-update:semver-major', 'version-update:semver-minor']
-+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
-       - dependency-name: '@expo/*'
--        update-types:
--          ['version-update:semver-major', 'version-update:semver-minor']
-+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
-       - dependency-name: react
--        update-types:
--          ['version-update:semver-major', 'version-update:semver-minor']
-+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
-       - dependency-name: react-dom
--        update-types:
--          ['version-update:semver-major', 'version-update:semver-minor']
-+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
-       # typescript majors break the typescript-eslint peer range that
-       # eslint-config-expo pulls in; upgrade the two together, by hand.
-       - dependency-name: typescript
-diff --git a/.github/workflows/cd-internal.yml b/.github/workflows/cd-internal.yml
-index 6f72038..0bf4bd9 100644
---- a/.github/workflows/cd-internal.yml
-+++ b/.github/workflows/cd-internal.yml
-@@ -14,10 +14,10 @@ on:
-     # (store-notes.prompt.md feeds the store notes this build ships) ends in
-     # .md but is not documentation, and `paths-ignore` cannot take one back.
-     paths:
--      - "**"
--      - "!docs/**"
--      - "!**.md"
--      - "**.prompt.md"
-+      - '**'
-+      - '!docs/**'
-+      - '!**.md'
-+      - '**.prompt.md'
-   workflow_dispatch:
- permissions:
-   contents: read
-diff --git a/.github/workflows/cd-ota-hotfix.yml b/.github/workflows/cd-ota-hotfix.yml
-index f2cf9c1..aecd12f 100644
---- a/.github/workflows/cd-ota-hotfix.yml
-+++ b/.github/workflows/cd-ota-hotfix.yml
-@@ -24,12 +24,12 @@ on:
-         description: Rollout percentage 0-100
-         type: string
-         required: false
--        default: "10"
-+        default: '10'
-       baseline_tag:
-         description: Release tag whose build-info.json is the fingerprint baseline (empty uses the latest release)
-         type: string
-         required: false
--        default: ""
-+        default: ''
- permissions:
-   contents: read
- concurrency:
-diff --git a/.github/workflows/cd-production.yml b/.github/workflows/cd-production.yml
-index 5ce417b..b368101 100644
---- a/.github/workflows/cd-production.yml
-+++ b/.github/workflows/cd-production.yml
-@@ -26,7 +26,7 @@ on:
-         description: Play staged-rollout percentage (rollout/resume; release uses it as the initial fraction)
-         type: string
-         required: false
--        default: "10"
-+        default: '10'
-       ios_phased_release:
-         description: Use App Store phased release for action=release
-         type: boolean
 diff --git a/AGENTS.md b/AGENTS.md
-index 38b0189..8b364ca 100644
+index 38b0189..830dbfb 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
+@@ -1,6 +1,6 @@
+ # Agent guide
+ 
+-Expo SDK 57 store-app template (React Native 0.86, expo-router, Apollo, Lingui,
++Expo SDK 58 store-app template (React Native 0.88, expo-router, Apollo, Lingui,
+ TypeScript). Continuous Native Generation: `ios/` and `android/` are build
+ output, never source. CI lives in a reusable-workflow repo
+ (`blinkbitcoin/shared-workflows`); this repo only pins and calls it.
 @@ -41,100 +41,100 @@ locally, `gen-` writes generated files, `fix-` rewrites source in place,
  `verify-` inspects a built artifact. `check`, `test` and `ci` are the
  aggregates.
@@ -251,7 +174,7 @@ index 38b0189..8b364ca 100644
 +| Fixers                 |                                                                                        |
 +| ---------------------- | -------------------------------------------------------------------------------------- |
 +| `make fix-format`      | Format everything with Biome (writes)                                                  |
-+| `make fix-lint`        | Apply Biome's and ESLint's own fixes (writes)                                          |
++| `make fix-lint`        | Apply Biome's and oxlint's own fixes (writes)                                          |
  | `make fix-tooling-pin` | Point the shared tooling packages at the commit the workflows pin, and relock (writes) |
  
 -| Gates | |
@@ -294,7 +217,7 @@ index 38b0189..8b364ca 100644
 +| `make check-slow`                     | The minutes-long gates: prebuild output + the bundle scan (off by default in CI too)                                                                                         |
 +| `make check-code`                     | `check-types` + `check-lint` + `check-format` + `check-unused` + `check-spell`                                                                                               |
 +| `make check-types`                    | `tsc --noEmit`                                                                                                                                                               |
-+| `make check-lint`                     | Biome lint + ESLint (React/Expo rules)                                                                                                                                       |
++| `make check-lint`                     | Biome lint + oxlint (React/Expo rules)                                                                                                                                       |
 +| `make check-format`                   | Check formatting without writing (`make fix-format` writes)                                                                                                                  |
 +| `make check-unused`                   | Unused files, exports and dependencies                                                                                                                                       |
 +| `make check-spell`                    | Spell-check with typos                                                                                                                                                       |
@@ -397,6 +320,28 @@ index 38b0189..8b364ca 100644
  
  Coverage (the shared Jest preset that `jest.config.ts` calls) is 100% lines,
  branches, functions and statements, globally. New code needs a test in the same
+@@ -261,7 +261,7 @@ in-process; the entry itself is only an `import.meta.main` guard that sets
+ - A machine that will not build or test natively: `make setup` first, then the
+   symptom table in `.claude/skills/native-setup/SKILL.md`.
+ - Local setup, first run and the Metro/pod/watchman troubleshooting table:
+-  `docs/local-dev.md`. Tool ownership (Biome vs ESLint) and how to suppress a
++  `docs/local-dev.md`. Tool ownership (Biome vs oxlint) and how to suppress a
+   rule correctly: `docs/quality.md`. Folder map and data flow:
+   `docs/architecture.md`.
+ - Contributing workflow and PR expectations: `CONTRIBUTING.md`. Vulnerability
+diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
+index e76d7e0..109b7c2 100644
+--- a/CONTRIBUTING.md
++++ b/CONTRIBUTING.md
+@@ -72,7 +72,7 @@ Native-facing changes (`app.config.ts`, `plugins/`, `modules/`) additionally
+ need `make check-prebuild`. Release-facing changes (`fastlane/`,
+ `scripts/release/`, workflow pins) need `make check-release`.
+ 
+-Git hooks run a fast subset for you — Biome, ESLint, typos and gitleaks on staged files at
++Git hooks run a fast subset for you — Biome, oxlint, typos and gitleaks on staged files at
+ commit time; the type check, the unused-code check and changed-file tests at push time. They are a
+ safety net, not a substitute for `make check`. Escape hatches exist
+ (`git commit --no-verify`, `LEFTHOOK=0 git push`) for genuinely broken tooling;
 diff --git a/README.md b/README.md
 index 88c778e..e23c419 100644
 --- a/README.md
@@ -514,7 +459,7 @@ index 6126960..9e3f6fe 100644
  - **Nothing secret reaches the app bundle.** Only `EXPO_PUBLIC_*` variables are
    readable at runtime, they are parsed by `src/config/env`, and everything in
 diff --git a/docs/README.md b/docs/README.md
-index d972ce2..2d45c50 100644
+index d972ce2..e8850dd 100644
 --- a/docs/README.md
 +++ b/docs/README.md
 @@ -8,50 +8,50 @@ all).
@@ -581,7 +526,7 @@ index d972ce2..2d45c50 100644
 +| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 +| [architecture.md](architecture.md)                       | Folder map, the routes-only rule, data flow, config and env flow, provider order,<br>error handling, storage split, the updates channel model                                                           |
 +| [local-dev.md](local-dev.md)                             | Toolchain via mise, `make doctor`, first run, the dev-client deep link, prebuild debugging, a troubleshooting table                                                                                     |
-+| [quality.md](quality.md)                                 | Biome and ESLint ownership, every gate in `make check`, how to suppress a rule correctly, commit conventions, git hooks                                                                                 |
++| [quality.md](quality.md)                                 | Biome and oxlint ownership, every gate in `make check`, how to suppress a rule correctly, commit conventions, git hooks                                                                                 |
 +| [security.md](security.md)                               | The files this app keeps for `make check-security`, how to suppress a finding correctly,<br>the advisories and findings it accepts, and the baseline; the scanners themselves are described upstream    |
 +| [testing.md](testing.md)                                 | The test layers, coverage rules, RNTL notes, adding a Maestro flow, Playwright, forensics artifacts                                                                                                     |
 +| [native-extensions.md](native-extensions.md)             | Config plugin vs local Expo module vs build properties,<br>the `hello-native` and `with-build-stamp` walkthroughs, capability recipes                                                                   |
@@ -609,10 +554,17 @@ index d972ce2..2d45c50 100644
 +| `mocks/README.md` | The mock GraphQL schema, the yoga server and the MSW handlers that share it                                                                                                                                |
 +| `certs/README.md` | The expo-updates code-signing certificate and key handling                                                                                                                                                 |
 diff --git a/docs/architecture.md b/docs/architecture.md
-index 70c01fe..83bf957 100644
+index 70c01fe..c38c873 100644
 --- a/docs/architecture.md
 +++ b/docs/architecture.md
-@@ -7,25 +7,25 @@ below follows from that.
+@@ -1,31 +1,31 @@
+ # Architecture
+ 
+-An Expo SDK 57 app with Continuous Native Generation. There is no `ios/` or
++An Expo SDK 58 app with Continuous Native Generation. There is no `ios/` or
+ `android/` directory in git: both are generated by `expo prebuild` from
+ `app.config.ts` and the config plugins, and both are gitignored. Everything
+ below follows from that.
  
  ## Folder map
  
@@ -744,7 +696,7 @@ index 70c01fe..83bf957 100644
  Secure storage has no real web backend. On web the wrapper throws
  `UnsupportedPlatformError` unless `EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE` is
 diff --git a/docs/ci.md b/docs/ci.md
-index db4a924..614a421 100644
+index db4a924..b4f318a 100644
 --- a/docs/ci.md
 +++ b/docs/ci.md
 @@ -124,13 +124,13 @@ submission are never open against the same app at once.
@@ -842,6 +794,15 @@ index db4a924..614a421 100644
  
  Two script-contract details are load-bearing:
  
+@@ -321,7 +321,7 @@ test-scripts`.
+ 
+ Android runs on every run whose change can affect E2E (`android` defaults to `true`).
+ 
+-`macos-runner` is passed as `${{ vars.WORKFLOWS_MACOS_RUNNER || 'macos-26' }}`:
++`macos-runner` is passed as `${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}`:
+ set the repo variable `WORKFLOWS_MACOS_RUNNER` to move iOS onto a different (e.g.
+ self-hosted) macOS label without editing the workflow. `WORKFLOWS_MACOS_RUNNER` is a
+ convention documented by the workflows repo, not a default any workflow applies
 @@ -386,12 +386,12 @@ shared scripts wait on and reverse onto an Android device is the workflow's
  A failed run uploads its evidence as named artifacts — download these from the
  run's summary page first:
@@ -934,6 +895,15 @@ index db4a924..614a421 100644
  read any branch. The badges live on a `gh-pages` branch and are served from
  `raw.githubusercontent.com`, not from the Pages site, so the two do not collide
  — **as long as the repo's Pages source stays "GitHub Actions"**. Switching it to
+@@ -525,7 +525,7 @@ reaches its scripts through `$WORKFLOWS_DIR`. Nothing in this repo references
+ ignores it, in every place the consumer guide's
+ [`.workflows/` ignore list](https://github.com/blinkbitcoin/shared-workflows/blob/main/docs/consumer-guide.md#workflows-ignore-list-for-consumers)
+ names: `biome.json` (`!**/.workflows`, from the shared preset it extends),
+-`eslint.config.mjs` (`.workflows/**`, from the shared preset),
++`oxlint.config.mts` (`.workflows/**`, from the shared preset),
+ `tsconfig.json` (`exclude`), `knip.json` (every glob is rooted, so none reaches
+ it), `typos.toml` (`extend-exclude`), `jest.config.ts`
+ (`testPathIgnorePatterns`, `modulePathIgnorePatterns` and
 diff --git a/docs/decisions/README.md b/docs/decisions/README.md
 index 547e092..5c2f8aa 100644
 --- a/docs/decisions/README.md
@@ -1001,7 +971,7 @@ index 547e092..5c2f8aa 100644
  ## Writing a new one
  
 diff --git a/docs/local-dev.md b/docs/local-dev.md
-index fac8ee3..1da1bd4 100644
+index fac8ee3..a3783de 100644
 --- a/docs/local-dev.md
 +++ b/docs/local-dev.md
 @@ -15,12 +15,12 @@ are the shared tooling's scripts (`setup/` in `@blinkbitcoin/app-tooling`), so
@@ -1023,7 +993,7 @@ index fac8ee3..1da1bd4 100644
  
  `make setup-android` records `ANDROID_HOME` in `.env.local`, and `.mise.toml`
  derives the SDK's `platform-tools`, `emulator` and `cmdline-tools` directories
-@@ -50,14 +50,14 @@ mise trust && mise install
+@@ -50,21 +50,21 @@ mise trust && mise install
  `mise trust` is needed once per clone: mise refuses to read a `.mise.toml` it
  has not been told to trust.
  
@@ -1041,11 +1011,19 @@ index fac8ee3..1da1bd4 100644
 +| pnpm     | 12         | installs. Any other package manager is refused by `only-allow pnpm` |
 +| java     | temurin-17 | Gradle and Maestro                                                  |
 +| ruby     | 3.3        | fastlane and CocoaPods                                              |
-+| typos    | 1.50.1     | `make check-spell`                                                  |
++| typos    | 1.52.2     | `make check-spell`                                                  |
 +| gitleaks | 8.30.1     | `make check-secrets`, the pre-commit hook                           |
  
  `typos` is pinned rather than `latest` so this repo and
  `shared-workflows` can never disagree about what counts as a typo.
+ 
+ mise's `[env]` block also exports `EXPO_NO_TELEMETRY=1`, `LANG=en_US.UTF-8` when
+ your shell sets no locale (fastlane and CocoaPods need UTF-8), and `APP_PORT_BASE`
+-(see [Ports](#ports)), puts `node_modules/.bin` on `PATH` (so `biome`, `eslint`
++(see [Ports](#ports)), puts `node_modules/.bin` on `PATH` (so `biome`, `oxlint`
+ and `expo` run without a `pnpm exec` prefix), and loads `.env.local` if you have
+ one — a gitignored file for per-machine overrides. There is no `.envrc`: see
+ [ADR 0007](https://github.com/blinkbitcoin/shared-workflows/blob/main/docs/decisions/app-0007-mise-not-nix.md) for why direnv
 @@ -113,21 +113,21 @@ Nothing here hardcodes a port. Every one is `APP_PORT_BASE` (default `8080`)
  plus a fixed offset, so a second worktree of this repo runs side by side with
  the first by moving a single variable:
@@ -1083,7 +1061,8 @@ index fac8ee3..1da1bd4 100644
 -A worktree may also live *inside* the checkout: Claude Code puts its own under
 +A worktree may also live _inside_ the checkout: Claude Code puts its own under
  `.claude/worktrees/<name>/`. Every tool that walks the tree (Jest, Metro,
- ESLint, Biome, knip, tsc, typos, Semgrep, CodeQL) skips that directory, so
+-ESLint, Biome, knip, tsc, typos, Semgrep, CodeQL) skips that directory, so
++oxlint, Biome, knip, tsc, typos, Semgrep, CodeQL) skips that directory, so
  `make check` and `make test-unit` in the main checkout see only its own files.
  See [quality.md](quality.md#worktrees-inside-the-checkout-are-not-this-checkout).
  
@@ -1103,7 +1082,7 @@ index fac8ee3..1da1bd4 100644
 -| `pre-push` | `pnpm check:types`, `pnpm check:unused`, and Jest limited to what changed since `origin/main` |
 +| Hook                          | Runs                                                                                                                                                |
 +| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-+| `pre-commit`                  | Biome check with `--write` on staged files, ESLint on staged `src/**/*.{ts,tsx}`, typos on staged files,<br>gitleaks on the staged diff             |
++| `pre-commit`                  | Biome check with `--write` on staged files, oxlint on staged JavaScript and TypeScript, typos on staged files,<br>gitleaks on the staged diff       |
 +| `commit-msg`                  | commitlint on the message                                                                                                                           |
 +| `pre-push`                    | `pnpm check:types`, `pnpm check:unused`, and Jest limited to what changed since `origin/main`                                                       |
  | `post-merge`, `post-checkout` | Reinstall dependencies when the lockfile changed between the two revisions<br>(the shared tooling package's `hooks/install-if-lockfile-changed.sh`) |
@@ -1146,6 +1125,21 @@ index fac8ee3..1da1bd4 100644
  
  ## Editors
  
+@@ -277,10 +277,10 @@ The repo commits `.editorconfig` (LF, UTF-8, two-space indent, tabs in the
+ `Makefile`, four spaces in Swift, Kotlin and Gradle files) and no editor
+ settings. Biome reads it, through `formatter.useEditorconfig`.
+ 
+-For VS Code or Cursor, install the Biome extension and the ESLint extension,
+-set Biome as the default formatter, and turn format-on-save on. The two are
+-not interchangeable here: Biome formats and does the generic linting, ESLint
+-only carries React and Expo semantic rules. The ownership split is in
++For VS Code or Cursor, install the Biome extension and the oxc extension
++(oxlint), set Biome as the default formatter, and turn format-on-save on. The
++two are not interchangeable here: Biome formats and does the generic linting,
++oxlint only carries React and Expo semantic rules. The ownership split is in
+ [quality.md](quality.md).
+ 
+ TypeScript path aliases (`@/*` to `src/*`) come from `tsconfig.json`, so any
 diff --git a/docs/native-extensions.md b/docs/native-extensions.md
 index 2c1dfc5..6c82933 100644
 --- a/docs/native-extensions.md
@@ -1408,10 +1402,10 @@ index 766a56a..383c599 100644
  Scope `OTA_PUBLISH_TOKEN` to the `internal`, `beta` and `production` GitHub
  Environments, so a leaked internal token cannot publish to production.
 diff --git a/docs/quality.md b/docs/quality.md
-index c028c70..0cedae2 100644
+index c028c70..98c016d 100644
 --- a/docs/quality.md
 +++ b/docs/quality.md
-@@ -6,25 +6,25 @@ just the one that failed.
+@@ -6,110 +6,91 @@ just the one that failed.
  
  ## Who owns what
  
@@ -1434,32 +1428,40 @@ index c028c70..0cedae2 100644
 -| mobsfscan | Mobile-specific misconfiguration in a fresh prebuild of `android/` and `ios/` | `.mobsf` |
 -| Binary checks | OWASP MASTG tests over the release's built APK and IPA | `security-settings.json` (`jobs.binaries`) |
 -| LLM reviewer and codebase review (OpenAnt) | Security review of the diff, and an LLM scan of the codebase; both off by default | `security-settings.json` (`llm`); an optional `security-review.prompt.md` is added to the package's |
-+| Tool                                       | Owns                                                                                                                  | Config                                                                                              |
-+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-+| Biome                                      | Formatting, import sorting, generic lint, the react and test rule domains, `noConsole`, restricted imports            | `biome.json`                                                                                        |
-+| ESLint                                     | React and Expo semantic rules only: `react-hooks` including the React Compiler rules, and the Expo env-var rules      | `eslint.config.mjs`                                                                                 |
-+| TypeScript                                 | Types                                                                                                                 | `tsconfig.json`                                                                                     |
-+| knip                                       | Unused files, exports and dependencies                                                                                | `knip.json`                                                                                         |
-+| typos                                      | Spelling, across the repo including Markdown                                                                          | `typos.toml`                                                                                        |
-+| zizmor                                     | Workflow security: template injection, permissions, App token scope, dangerous triggers                               | `.github/zizmor.yml`                                                                                |
-+| gitleaks                                   | Secrets committed anywhere in the git history                                                                         | `.gitleaks.toml`                                                                                    |
-+| commitlint                                 | Commit and PR-title conventions                                                                                       | `commitlint.config.mjs`                                                                             |
-+| pnpm                                       | Dependency provenance, release age, allowed builds, audit exceptions                                                  | `pnpm-workspace.yaml`                                                                               |
-+| osv-scanner                                | Known vulnerabilities and malicious-package records in the lockfile                                                   | `osv-scanner.toml`                                                                                  |
-+| Semgrep                                    | The package's mobile source patterns and the registry TypeScript/secrets/OWASP packs; this app's storage wrapper rule | `rules/`, `.semgrepignore`                                                                          |
-+| pnpm install policy scanner                | The install-time supply-chain settings, asserted rather than trusted                                                  | `pnpm-workspace.yaml`                                                                               |
-+| pnpm sbom                                  | A CycloneDX bill of materials from the lockfile                                                                       | `security-settings.json` (`jobs.sbom`)                                                              |
-+| Bundle scanner                             | Private variable names, credential-shaped strings and cleartext URLs in the exported bundle                           | `security-settings.json` (`jobs.bundle`)                                                            |
-+| mobsfscan                                  | Mobile-specific misconfiguration in a fresh prebuild of `android/` and `ios/`                                         | `.mobsf`                                                                                            |
-+| Binary checks                              | OWASP MASTG tests over the release's built APK and IPA                                                                | `security-settings.json` (`jobs.binaries`)                                                          |
-+| LLM reviewer and codebase review (OpenAnt) | Security review of the diff, and an LLM scan of the codebase; both off by default                                     | `security-settings.json` (`llm`); an optional `security-review.prompt.md` is added to the package's |
++| Tool                                       | Owns                                                                                                                                   | Config                                                                                              |
++| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
++| Biome                                      | Formatting, import sorting, generic lint, the react, reactNative, test and playwright<br>rule domains, `noConsole`, restricted imports | `biome.json`                                                                                        |
++| oxlint                                     | React and Expo semantic rules only: `react-hooks` including the React Compiler rules, and the Expo env-var rules                       | `oxlint.config.mts`                                                                                 |
++| TypeScript                                 | Types                                                                                                                                  | `tsconfig.json`                                                                                     |
++| knip                                       | Unused files, exports and dependencies                                                                                                 | `knip.json`                                                                                         |
++| typos                                      | Spelling, across the repo including Markdown                                                                                           | `typos.toml`                                                                                        |
++| zizmor                                     | Workflow security: template injection, permissions, App token scope, dangerous triggers                                                | `.github/zizmor.yml`                                                                                |
++| gitleaks                                   | Secrets committed anywhere in the git history                                                                                          | `.gitleaks.toml`                                                                                    |
++| commitlint                                 | Commit and PR-title conventions                                                                                                        | `commitlint.config.mjs`                                                                             |
++| pnpm                                       | Dependency provenance, release age, allowed builds, audit exceptions                                                                   | `pnpm-workspace.yaml`                                                                               |
++| osv-scanner                                | Known vulnerabilities and malicious-package records in the lockfile                                                                    | `osv-scanner.toml`                                                                                  |
++| Semgrep                                    | The package's mobile source patterns and the registry TypeScript/secrets/OWASP packs; this app's storage wrapper rule                  | `rules/`, `.semgrepignore`                                                                          |
++| pnpm install policy scanner                | The install-time supply-chain settings, asserted rather than trusted                                                                   | `pnpm-workspace.yaml`                                                                               |
++| pnpm sbom                                  | A CycloneDX bill of materials from the lockfile                                                                                        | `security-settings.json` (`jobs.sbom`)                                                              |
++| Bundle scanner                             | Private variable names, credential-shaped strings and cleartext URLs in the exported bundle                                            | `security-settings.json` (`jobs.bundle`)                                                            |
++| mobsfscan                                  | Mobile-specific misconfiguration in a fresh prebuild of `android/` and `ios/`                                                          | `.mobsf`                                                                                            |
++| Binary checks                              | OWASP MASTG tests over the release's built APK and IPA                                                                                 | `security-settings.json` (`jobs.binaries`)                                                          |
++| LLM reviewer and codebase review (OpenAnt) | Security review of the diff, and an LLM scan of the codebase; both off by default                                                      | `security-settings.json` (`llm`); an optional `security-review.prompt.md` is added to the package's |
  
  The scanners from osv-scanner down are `make check-security*`, run separately
  from `make check` because they are external CLIs and cost minutes; see
-@@ -40,32 +40,32 @@ turns off the two Biome rules that would duplicate ESLint's hooks rules.
+ [security.md](security.md) for what each reads, where each runs, how to turn
+ one off, and how to suppress a finding correctly.
  
- Turned off in ESLint because Biome already covers them:
- 
+-Nothing is enabled in two linters at once. The shared ESLint preset that
+-`eslint.config.mjs` calls turns off every `eslint-config-expo` rule that
+-duplicates a Biome rule, and the shared Biome preset that `biome.json` extends
+-turns off the two Biome rules that would duplicate ESLint's hooks rules.
+-
+-### Biome and ESLint overlap
+-
+-Turned off in ESLint because Biome already covers them:
+-
 -| ESLint rule | Biome rule |
 -| --- | --- |
 -| `import/order`, `import/first`, `import/no-duplicates`, `prettier/prettier` | Biome's formatter and `organizeImports` assist |
@@ -1486,36 +1488,45 @@ index c028c70..0cedae2 100644
 -| `react/no-children-prop` | `correctness/noChildrenProp` |
 -| `react/no-danger-with-children` | `security/noDangerouslySetInnerHtmlWithChildren` |
 -| `react/no-render-return-value` | `correctness/noRenderReturnValue` |
-+| ESLint rule                                                                             | Biome rule                                       |
-+| --------------------------------------------------------------------------------------- | ------------------------------------------------ |
-+| `import/order`, `import/first`, `import/no-duplicates`, `prettier/prettier`             | Biome's formatter and `organizeImports` assist   |
-+| `eqeqeq`                                                                                | `suspicious/noDoubleEquals`                      |
-+| `no-dupe-args`                                                                          | `suspicious/noDuplicateParameters`               |
-+| `no-dupe-class-members`, `@typescript-eslint/no-dupe-class-members`                     | `suspicious/noDuplicateClassMembers`             |
-+| `no-dupe-keys`                                                                          | `suspicious/noDuplicateObjectKeys`               |
-+| `no-duplicate-case`                                                                     | `suspicious/noDuplicateCase`                     |
-+| `no-empty-pattern`                                                                      | `correctness/noEmptyPattern`                     |
-+| `no-redeclare`, `@typescript-eslint/no-redeclare`                                       | `suspicious/noRedeclare`                         |
-+| `no-unreachable`                                                                        | `correctness/noUnreachable`                      |
-+| `no-unsafe-negation`                                                                    | `suspicious/noUnsafeNegation`                    |
-+| `no-unused-labels`                                                                      | `correctness/noUnusedLabels`                     |
-+| `no-unused-vars`, `@typescript-eslint/no-unused-vars`                                   | `correctness/noUnusedVariables`                  |
-+| `no-with`                                                                               | `suspicious/noWith`                              |
-+| `use-isnan`                                                                             | `correctness/useIsNan`                           |
-+| `valid-typeof`                                                                          | `correctness/useValidTypeof`                     |
-+| `@typescript-eslint/no-useless-constructor`                                             | `complexity/noUselessConstructor`                |
-+| `@typescript-eslint/no-extra-non-null-assertion`                                        | `suspicious/noExtraNonNullAssertion`             |
-+| `@typescript-eslint/no-empty-object-type`, `@typescript-eslint/no-wrapper-object-types` | `complexity/noBannedTypes`                       |
-+| `react/jsx-key`                                                                         | `correctness/useJsxKeyInIterable`                |
-+| `react/jsx-no-comment-textnodes`                                                        | `suspicious/noCommentText`                       |
-+| `react/jsx-no-duplicate-props`                                                          | `suspicious/noDuplicateJsxProps`                 |
-+| `react/no-children-prop`                                                                | `correctness/noChildrenProp`                     |
-+| `react/no-danger-with-children`                                                         | `security/noDangerouslySetInnerHtmlWithChildren` |
-+| `react/no-render-return-value`                                                          | `correctness/noRenderReturnValue`                |
+-
+-Two deliberate non-overlaps:
+-
+-- `react-hooks/*` stays with ESLint, so Biome turns
++Nothing is enabled in two linters at once. The shared oxlint preset that
++`oxlint.config.mts` calls switches oxlint's default categories off and turns on
++only the React, React Compiler and Expo rules Expo's ESLint preset enabled
++that Biome has no rule for, and the shared Biome preset that `biome.json`
++extends turns off the two Biome rules that would duplicate oxlint's hooks
++rules. The preset's own comments, in `@blinkbitcoin/app-tooling/presets/oxlint`,
++list every rule it carries over from ESLint and why each one it leaves out goes.
++
++### Biome and oxlint
++
++- `react-hooks/*` stays with oxlint, so Biome turns
+   `correctness/useExhaustiveDependencies` and `correctness/useHookAtTopLevel`
+-  off. ESLint has the React Compiler rules and Biome has no equivalent.
+-- `react/no-unknown-property` stays on. Biome's `correctness/noUnknownProperty`
+-  validates CSS property names in stylesheets and cannot fire on JSX, so there
+-  is no real overlap.
++  off. oxlint has the React Compiler rules and Biome has no equivalent.
++- Everything generic (formatting, import order, unused code, suspicious
++  patterns) is Biome's, so oxlint does not enable a rule Biome already has.
  
- Two deliberate non-overlaps:
+ Add a rule to one side only, and record which side in the config comment.
  
-@@ -84,32 +84,32 @@ Add a rule to one side only, and record which side in the config comment.
++These settings in this app's `biome.json` follow from what Biome assumes:
++
++- `correctness/noReactNativeRawText` lists `AppText` in `skip`: it renders a
++  `Text`, so text inside it is not raw. The shared preset already skips Lingui's
++  `Trans`, and an app's list adds to the preset's. A new component that wraps
++  `Text` goes on this list.
++- The shared preset turns the playwright domain on only under `e2e/web/`, so
++  the scripts' `node:test` suites, where an `async` describe callback is valid,
++  need no override here.
++
+ ## Every gate in `make check`
+ 
+ `make check` = `check-code` + `check-generated` + `check-expo-health` +
  `check-audit` + `check-licenses` + `check-ci` + `check-docs` + `check-release` +
  `check-secrets`.
  
@@ -1538,7 +1549,7 @@ index c028c70..0cedae2 100644
 +| Target                   | Runs                                                                                                                                                                                                                                                                                                              | Owns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 +| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 +| `make check-types`       | `tsc --noEmit`                                                                                                                                                                                                                                                                                                    | Types. `strict`, plus `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`,<br>`verbatimModuleSyntax`, `noImplicitOverride`, `noFallthroughCasesInSwitch`                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-+| `make check-lint`        | `biome lint .` then `eslint . --max-warnings=0`                                                                                                                                                                                                                                                                   | Lint, both halves. Warnings are failures                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
++| `make check-lint`        | `biome lint .` then `oxlint --deny-warnings .`                                                                                                                                                                                                                                                                    | Lint, both halves. Warnings are failures                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 +| `make check-format`      | `biome format .`                                                                                                                                                                                                                                                                                                  | Formatting. `make fix-format` writes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 +| `make check-unused`      | `knip`, with the ports exported                                                                                                                                                                                                                                                                                   | Unused files, exports, dependencies                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 +| `make check-spell`       | `typos`                                                                                                                                                                                                                                                                                                           | Spelling, Markdown included                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -1571,7 +1582,7 @@ index c028c70..0cedae2 100644
  
  ## `make check` is the CI gate set, and that is enforced
  
-@@ -186,13 +186,13 @@ workflows repo's `check.yml` calls when its `docs` input is on (the default). Be
+@@ -186,13 +167,13 @@ workflows repo's `check.yml` calls when its `docs` input is on (the default). Be
  that input existed this gate ran on no CI job at all — it was a local-only
  courtesy, which is how a stale command table could reach `main`.
  
@@ -1591,7 +1602,7 @@ index c028c70..0cedae2 100644
  
  The freshness warning reads a `package.json` change as architectural only when
  a non-dependency key moved — `scripts`, `engines`, `packageManager`,
-@@ -248,20 +248,20 @@ that impossible.
+@@ -248,20 +229,20 @@ that impossible.
  
  Each gate has one supported escape hatch. Use it, with a comment saying why.
  
@@ -1613,7 +1624,7 @@ index c028c70..0cedae2 100644
 +| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
 +| Biome lint                  | `// biome-ignore lint/<group>/<rule>: <reason>` on the line above. A reason is required                                                                                                                        | The code                         |
 +| Biome, whole path           | An entry in `files.includes` with a `!` prefix, or an `overrides` entry that relaxes rules for a path                                                                                                          | `biome.json`                     |
-+| ESLint                      | `// eslint-disable-next-line <rule> -- <reason>`                                                                                                                                                               | The code                         |
++| oxlint                      | `// oxlint-disable-next-line <rule> -- <reason>`                                                                                                                                                               | The code                         |
 +| knip                        | An `ignore`, `ignoreDependencies`, `ignoreBinaries` or `ignoreUnresolved` entry, or the `knipignore` JSDoc tag on an export                                                                                    | `knip.json`                      |
 +| typos                       | An entry under `[default.extend-words]`, or a path in `extend-exclude`                                                                                                                                         | `typos.toml`                     |
 +| Vulnerability audit         | `auditConfig.ignoreGhsas`, one comment **per id** — the advisory, the dependency path that pulls it in,<br>why it is unreachable from app code, and what should make us look again                             | `pnpm-workspace.yaml`            |
@@ -1626,7 +1637,7 @@ index c028c70..0cedae2 100644
  
  Rules of thumb: suppress the narrowest scope that works, put the reason in the
  suppression itself, and never widen an ignore pattern to hide one file.
-@@ -314,7 +314,7 @@ while any finding is unsuppressed, so it works as a pre-push gate.
+@@ -314,7 +295,7 @@ while any finding is unsuppressed, so it works as a pre-push gate.
  
  **Suppress a false positive with an inline marker, not a dismissal.** A marker
  alone on its line covers that line and **the line immediately below it**, so the
@@ -1635,7 +1646,7 @@ index c028c70..0cedae2 100644
  marker:
  
  ```ts
-@@ -333,7 +333,7 @@ looking correct while the alert keeps reappearing, which is how esign lost three
+@@ -333,7 +314,7 @@ looking correct while the alert keeps reappearing, which is how esign lost three
  rounds to one JWT false positive.
  
  The alternative, dismissing the alert through the UI or the API, is worse for
@@ -1644,7 +1655,34 @@ index c028c70..0cedae2 100644
  evaporates the next time the file moves or the surrounding lines shift and the
  alert re-opens with nobody having changed anything; and it is invisible in
  review. A marker travels with the code, is reviewed in the diff that introduces
-@@ -377,22 +377,22 @@ React), and ESLint reports errors in files nobody changed.
+@@ -361,38 +342,45 @@ loads `playwright.config.ts` to find the specs under `e2e/web/`, and that
+ config throws when `WEB_PREVIEW_PORT` is unset — deliberately, so a real run
+ never guesses a port. knip only logs "Error loading playwright.config.ts" and
+ still exits 0, with the specs no longer entries and `e2e/web/` unanalysed.
+-`e2e/**/*.ts` is in knip's `project`, so an unused export there is reported,
+-and `eval` is in `ignoreBinaries` because knip does not know the shell
+-builtin. `scripts/check-unused-web.test.mjs` runs `pnpm check:unused` with
++`e2e/**/*.ts` is in knip's `project`, so an unused export there is reported.
++`scripts/check-unused-web.test.mjs` runs `pnpm check:unused` with
+ the ports unset and fails on an "Error loading" line.
+ 
++`babel-preset-expo` is in `ignoreDependencies`. `babel.config.js` and
++`jest.config.ts` name it, but it is a dependency of `expo`, which keeps its
++version in step with the SDK; pnpm hoists it for Babel (see
++[below](#publichoistpattern-and-babel-preset-expo)). Listing it in
++`package.json` would pin a second copy that the SDK no longer moves.
++`babel-jest` is there for the same reason: the shared Jest preset names it as a
++transform, and Jest resolves it from its own dependencies.
++
+ ## Worktrees inside the checkout are not this checkout
+ 
+ Claude Code creates git worktrees under `.claude/worktrees/<name>/`, inside the
+ repository. Each is a whole checkout with its own `node_modules`, so a tool that
+ walks the tree finds a second copy of every file. Without an exclusion, Jest
+ runs every worktree's suites too and fails with "Invalid hook call" (a second
+-React), and ESLint reports errors in files nobody changed.
++React), and oxlint reports errors in files nobody changed.
+ 
  `.git/info/exclude` hides the directory from git, but it is per clone and not
  every tool reads it, so each one names it itself:
  
@@ -1664,7 +1702,7 @@ index c028c70..0cedae2 100644
 +| -------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 +| Jest (both projects) | the shared preset `jest.config.ts` calls    | `<rootDir>/\.claude/worktrees/` in `testPathIgnorePatterns`,<br>`modulePathIgnorePatterns` and `coveragePathIgnorePatterns` |
 +| Metro                | the shared preset `metro.config.js` calls   | a `resolver.blockList` entry, anchored to the project root                                                                  |
-+| ESLint               | the shared preset `eslint.config.mjs` calls | `.claude/worktrees/**` in `globalIgnores`                                                                                   |
++| oxlint               | the shared preset `oxlint.config.mts` calls | `.claude/worktrees/**` in `ignorePatterns`                                                                                  |
 +| Biome                | the shared preset `biome.json` extends      | `!!.claude/worktrees` in `files.includes`                                                                                   |
 +| knip                 | `knip.json`                                 | none: its globs skip dot-directories and it reads `.gitignore`;<br>an `ignore` entry only draws a "Remove from ignore" hint |
 +| tsc                  | `tsconfig.json`                             | `.claude/worktrees` in `exclude`                                                                                            |
@@ -1680,7 +1718,7 @@ index c028c70..0cedae2 100644
  entries are anchored to the root for that reason. Biome's entry is `!!` rather
  than `!` so its scanner never indexes the directory either: otherwise it finds
  the worktree's `biome.json` and stops with "Found a nested root configuration".
-@@ -401,7 +401,7 @@ The reverse problem hits a tool that looks for its configuration somewhere
+@@ -401,11 +389,11 @@ The reverse problem hits a tool that looks for its configuration somewhere
  other than the working directory: run from a worktree, it can read the outer
  checkout's settings instead of this one's. zizmor does exactly that. It looks
  for `zizmor.yml` or `.github/zizmor.yml` at the repository root, which it takes
@@ -1689,7 +1727,21 @@ index c028c70..0cedae2 100644
  `.git` is a file. So it reads the outer checkout's policy, or none at all if
  that branch has no `.github/zizmor.yml`. With no policy, `unpinned-uses` comes
  back on and fails every tag-pinned workflow. `make check-ci` therefore names the
-@@ -432,12 +432,12 @@ the commit message, which is why both are linted.
+-file with `--config .github/zizmor.yml`. Biome, ESLint, typos and shellcheck
++file with `--config .github/zizmor.yml`. Biome, oxlint, typos and shellcheck
+ also walk up for theirs, but they start from the working directory or the file
+ being checked. So they find the worktree's own file before they reach the outer
+ checkout.
+@@ -413,7 +401,7 @@ checkout.
+ Each of these tools also skips `.workflows/`, since every CI job checks shared-workflows out there (see
+ [ci.md](ci.md#workflows)). `check-ignored-directories` (from
+ `@blinkbitcoin/app-tooling`, run by `make check-ci`) holds both directories'
+-entries in place. It checks the Jest, Metro and ESLint entries by what
++entries in place. It checks the Jest, Metro and oxlint entries by what
+ they match, loading this repository's own configuration, and the rest by what
+ their files say. It also fails on a zizmor command without the `--config` flag.
+ A new tool that walks the tree adds its entry here, and, when the shared check
+@@ -432,12 +420,12 @@ the commit message, which is why both are linted.
  
  Allowed scopes (`commitlint.config.mjs`):
  
@@ -1775,32 +1827,6 @@ index 95d6f73..261c920 100644
  
  On a private repository, required reviewers need a Team plan or above.
  
-diff --git a/docs/security.md b/docs/security.md
-index 56d6ca7..f817104 100644
---- a/docs/security.md
-+++ b/docs/security.md
-@@ -14,14 +14,14 @@ This page holds only what is this app's own choice.
- 
- ## What this repository keeps
- 
--| File | What it holds |
--| --- | --- |
-+| File                     | What it holds                                                                                                                                                  |
-+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
- | `security-settings.json` | The settings: which jobs run, the severity threshold, the Android permission<br>and bundle allowlists. Every key and its default are in the package's own file |
--| `rules/` | The Semgrep rule for this app's storage wrapper, run after the package's React Native rules<br>(`jobs.code.rules`) |
--| `osv-scanner.toml` | Accepted dependency advisories, each with its reasoning |
--| `.mobsf` | Accepted mobsfscan findings |
--| `.gitleaks.toml` | Allowlisted test data for the secret scan |
--| `.github/zizmor.yml` | Accepted workflow findings |
-+| `rules/`                 | The Semgrep rule for this app's storage wrapper, run after the package's React Native rules<br>(`jobs.code.rules`)                                             |
-+| `osv-scanner.toml`       | Accepted dependency advisories, each with its reasoning                                                                                                        |
-+| `.mobsf`                 | Accepted mobsfscan findings                                                                                                                                    |
-+| `.gitleaks.toml`         | Allowlisted test data for the secret scan                                                                                                                      |
-+| `.github/zizmor.yml`     | Accepted workflow findings                                                                                                                                     |
- 
- In CI the same scanners run through the reusable `check-security.yml`, at the
- same commit as the package: the `security` job in `ci.yml` on every change and
 diff --git a/docs/store-accounts.md b/docs/store-accounts.md
 index 8e99a35..b7fbc9e 100644
 --- a/docs/store-accounts.md
@@ -2329,104 +2355,3 @@ index 9d77f92..d956d9c 100644
  
  `forensics-ios` also carries `ios-unified.log`, the simulator's unified log
  filtered to SpringBoard's alert lifecycle, FrontBoard's scene actions and any
-diff --git a/scripts/init.manifest.json b/scripts/init.manifest.json
-index 21eb288..f1a5255 100644
---- a/scripts/init.manifest.json
-+++ b/scripts/init.manifest.json
-@@ -188,8 +188,8 @@
-         "path": "docs/quality.md",
-         "optional": true,
-         "replace": [
--          ["| `docs` | `e2e` | `web` | |", "| `docs` | `e2e` | | |"],
--          ["| `knip`, with the ports exported |", "| `knip` |"]
-+          ["| `docs`   | `e2e`     | `web`    |", "| `docs`   | `e2e`     |          |"],
-+          ["`knip`, with the ports exported", "`knip`"]
-         ],
-         "paragraphs": ["^The script exports the ports before it calls knip:\n"]
-       },
-@@ -212,7 +212,7 @@
-         "path": ".github/dependabot.yml",
-         "replace": [
-           [
--            "\n      - dependency-name: react-dom\n        update-types:\n          ['version-update:semver-major', 'version-update:semver-minor']",
-+            "\n      - dependency-name: react-dom\n        update-types: ['version-update:semver-major', 'version-update:semver-minor']",
-             ""
-           ]
-         ]
-@@ -234,8 +234,8 @@
-         "lines": ["^\\| `WEB_PREVIEW_PORT` \\|"],
-         "replace": [
-           [
--            "three *outputs*, and so does the `check:unused` script, because knip loads\n`playwright.config.ts`.",
--            "three *outputs*."
-+            "three _outputs_, and so does the `check:unused` script, because knip loads\n`playwright.config.ts`.",
-+            "three _outputs_."
-           ]
-         ]
-       },
-@@ -263,13 +263,10 @@
-         "optional": true,
-         "replace": [
-           [
--            "| `.maestro/`, `e2e/` | Maestro flows for device E2E, Playwright specs for web                               |",
--            "| `.maestro/`         | Maestro flows for device E2E                                                         |"
-+            "| `.maestro/`, `e2e/` | Maestro flows for device E2E, Playwright specs for web",
-+            "| `.maestro/` | Maestro flows for device E2E"
-           ],
--          [
--            "dispatches beta and web at a cut release           |",
--            "dispatches beta at a cut release                   |"
--          ]
-+          ["dispatches beta and web at a cut release", "dispatches beta at a cut release"]
-         ]
-       },
-       {
-@@ -317,8 +314,8 @@
-           ],
-           ["rollout lanes, latest, OTA, web)", "rollout lanes, latest, OTA)"],
-           [
--            "on `release` the store jobs wait for `security`, and `web` redeploys Pages<br>with the same `base-url` as `ci-web.yml` |",
--            "on `release` the store jobs wait for `security` |"
-+            "on `release` the store jobs wait for `security`, and `web` redeploys Pages<br>with the same `base-url` as `ci-web.yml`",
-+            "on `release` the store jobs wait for `security`"
-           ],
-           [
-             "Two script-contract details are load-bearing:",
-@@ -339,11 +336,11 @@
-             "runs the suite. Two consequences\nfollow:"
-           ],
-           [
--            "On a cut release, dispatches `cd-beta.yml` and `ci-web.yml` at the tag |",
--            "On a cut release, dispatches `cd-beta.yml` at the tag |"
-+            "On a cut release, dispatches `cd-beta.yml` and `ci-web.yml` at the tag",
-+            "On a cut release, dispatches `cd-beta.yml` at the tag"
-           ],
-           [
--            "**Coexistence with the web target.** `ci-web.yml` deploys the web export to GitHub\nPages through `actions/deploy-pages`, which is an *artifact* deploy and does not\nread any branch. The badges live on a `gh-pages` branch and are served from\n`raw.githubusercontent.com`, not from the Pages site, so the two do not collide\n— **as long as the repo's Pages source stays \"GitHub Actions\"**. Switching it to\n\"Deploy from a branch → gh-pages\" would make every web deploy fight the badge\ncommits and publish the badge directory as the site. Two repo settings go with\nthis: keep that Pages source, and exempt `gh-pages` from the PR-approval ruleset\nso the default `GITHUB_TOKEN` can push to it.",
-+            "**Coexistence with the web target.** `ci-web.yml` deploys the web export to GitHub\nPages through `actions/deploy-pages`, which is an _artifact_ deploy and does not\nread any branch. The badges live on a `gh-pages` branch and are served from\n`raw.githubusercontent.com`, not from the Pages site, so the two do not collide\n— **as long as the repo's Pages source stays \"GitHub Actions\"**. Switching it to\n\"Deploy from a branch → gh-pages\" would make every web deploy fight the badge\ncommits and publish the badge directory as the site. Two repo settings go with\nthis: keep that Pages source, and exempt `gh-pages` from the PR-approval ruleset\nso the default `GITHUB_TOKEN` can push to it.",
-             "**The badge branch needs one repository setting.** The badges live on a\n`gh-pages` branch and are served from `raw.githubusercontent.com`. Exempt\n`gh-pages` from the PR-approval ruleset so the default `GITHUB_TOKEN` can push\nto it."
-           ]
-         ],
-diff --git a/scripts/port-pins.test.mjs b/scripts/port-pins.test.mjs
-index 62ae226..f0bf843 100644
---- a/scripts/port-pins.test.mjs
-+++ b/scripts/port-pins.test.mjs
-@@ -55,14 +55,16 @@ test('.mise.toml exports the base and never a derived port', () => {
- // sees the actual numbers. It is on the guard's ALLOWED list for exactly that
- // reason, so pin it here instead - strictly stronger than the grep, which only
- // ever asked "is there a literal", not "is it the right literal".
-+// Biome pads every Markdown table column to its widest cell, so a cell may be
-+// followed by more than one space.
- test("docs/local-dev.md's port table matches the table", () => {
-   const doc = read('docs/local-dev.md');
-   const ports = resolvePorts({});
--  assert.match(doc, new RegExp(`\\| \`${BASE_VAR}\` \\| \`${BASE_DEFAULT}\` \\|`));
-+  assert.match(doc, new RegExp(`\\| \`${BASE_VAR}\` +\\| \`${BASE_DEFAULT}\` +\\|`));
-   for (const [key, { offset, env: name }] of Object.entries(SERVICES)) {
-     assert.match(
-       doc,
--      new RegExp(`\\| \`${name}\` \\| \`${ports[key]}\` \\| \\+${offset} \\|`),
-+      new RegExp(`\\| \`${name}\` +\\| \`${ports[key]}\` +\\| \\+${offset} +\\|`),
-       `docs/local-dev.md must document ${name} as ${ports[key]} (base+${offset})`,
-     );
-   }

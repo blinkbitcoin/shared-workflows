@@ -1,0 +1,225 @@
+diff --git a/.github/dependabot.yml b/.github/dependabot.yml
+index 7b3bac3..cf9d5ec 100644
+--- a/.github/dependabot.yml
++++ b/.github/dependabot.yml
+@@ -35,31 +35,22 @@ updates:
+       # Majors AND minors are ignored; only patches inside the pinned range are
+       # safe to take without an SDK upgrade.
+       - dependency-name: react-native
+-        update-types:
+-          ['version-update:semver-major', 'version-update:semver-minor']
++        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+       - dependency-name: expo
+-        update-types:
+-          ['version-update:semver-major', 'version-update:semver-minor']
++        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+       - dependency-name: expo-*
+-        update-types:
+-          ['version-update:semver-major', 'version-update:semver-minor']
++        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+       - dependency-name: '@expo/*'
+-        update-types:
+-          ['version-update:semver-major', 'version-update:semver-minor']
++        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+       - dependency-name: react
+-        update-types:
+-          ['version-update:semver-major', 'version-update:semver-minor']
++        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+       - dependency-name: react-dom
+-        update-types:
+-          ['version-update:semver-major', 'version-update:semver-minor']
+-      # typescript majors break the typescript-eslint peer range that
+-      # eslint-config-expo pulls in; upgrade the two together, by hand.
++        update-types: ['version-update:semver-major', 'version-update:semver-minor']
++      # typescript is kept for the tools that import its API; check:types runs
++      # TypeScript 7 as @typescript/native, which sync-tooling pins. A major of
++      # either is a decision made by hand.
+       - dependency-name: typescript
+         update-types: ['version-update:semver-major']
+-      # eslint majors move the plugin API; the rules we run come from
+-      # eslint-config-expo's plugins, which lag a major behind.
+-      - dependency-name: eslint
+-        update-types: ['version-update:semver-major']
+       # jest is in `expo.install.exclude` (package.json) because jest-expo's
+       # supported version comes from the Expo SDK table, not from jest's
+       # releases. A major is an SDK-upgrade decision.
+diff --git a/.github/workflows/cd-internal.yml b/.github/workflows/cd-internal.yml
+index 6f72038..f95553a 100644
+--- a/.github/workflows/cd-internal.yml
++++ b/.github/workflows/cd-internal.yml
+@@ -14,10 +14,10 @@ on:
+     # (store-notes.prompt.md feeds the store notes this build ships) ends in
+     # .md but is not documentation, and `paths-ignore` cannot take one back.
+     paths:
+-      - "**"
+-      - "!docs/**"
+-      - "!**.md"
+-      - "**.prompt.md"
++      - '**'
++      - '!docs/**'
++      - '!**.md'
++      - '**.prompt.md'
+   workflow_dispatch:
+ permissions:
+   contents: read
+@@ -65,7 +65,7 @@ jobs:
+       ios-signing-enabled: ${{ vars.IOS_SIGNING_ENABLED == 'true' }}
+       android-signing-enabled: ${{ vars.ANDROID_SIGNING_ENABLED == 'true' }}
+       xcode-version: ${{ vars.XCODE_VERSION }}
+-      macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'macos-26' }}
++      macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}
+       testflight-internal-group: ${{ vars.TESTFLIGHT_INTERNAL_GROUP }}
+       play-update-priority: ${{ vars.PLAY_UPDATE_PRIORITY }}
+       # `draft` until the Play app has been published once: Play refuses a
+diff --git a/.github/workflows/cd-ota-hotfix.yml b/.github/workflows/cd-ota-hotfix.yml
+index f2cf9c1..aecd12f 100644
+--- a/.github/workflows/cd-ota-hotfix.yml
++++ b/.github/workflows/cd-ota-hotfix.yml
+@@ -24,12 +24,12 @@ on:
+         description: Rollout percentage 0-100
+         type: string
+         required: false
+-        default: "10"
++        default: '10'
+       baseline_tag:
+         description: Release tag whose build-info.json is the fingerprint baseline (empty uses the latest release)
+         type: string
+         required: false
+-        default: ""
++        default: ''
+ permissions:
+   contents: read
+ concurrency:
+diff --git a/.github/workflows/cd-production.yml b/.github/workflows/cd-production.yml
+index 5ce417b..b368101 100644
+--- a/.github/workflows/cd-production.yml
++++ b/.github/workflows/cd-production.yml
+@@ -26,7 +26,7 @@ on:
+         description: Play staged-rollout percentage (rollout/resume; release uses it as the initial fraction)
+         type: string
+         required: false
+-        default: "10"
++        default: '10'
+       ios_phased_release:
+         description: Use App Store phased release for action=release
+         type: boolean
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index c5f9fe3..41133c0 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -78,7 +78,7 @@ jobs:
+       # is usually private, where macOS bills at 10x, which is why the workflow
+       # default is still off. scripts/ci-e2e-ios.test.mjs evaluates this line.
+       ios: ${{ (github.event_name != 'pull_request' && vars.E2E_IOS == 'true') || contains(github.event.pull_request.labels.*.name, 'e2e:ios') }}
+-      macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'macos-26' }}
++      macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}
+       # Android only. The iOS suite runs a Release build below, which embeds the
+       # bundle and has no dev launcher, so test-e2e.yml forces dev-client off there.
+       dev-client: true
+diff --git a/.mise.toml b/.mise.toml
+index 09114e8..596f54f 100644
+--- a/.mise.toml
++++ b/.mise.toml
+@@ -39,7 +39,7 @@ LANG = "{{ env.LANG | default(value='en_US.UTF-8') }}"
+ # mise evaluates these directives top to bottom, and `_.path` below reads
+ # ANDROID_HOME from it.
+ _.file = [".env.local"]
+-# Locally installed CLIs (biome, eslint, expo, ...) on PATH, so they run without
++# Locally installed CLIs (biome, oxlint, expo, ...) on PATH, so they run without
+ # a `pnpm exec` prefix. This is the useful half of a direnv `.envrc`; see
+ # https://github.com/blinkbitcoin/shared-workflows/blob/main/docs/decisions/app-0007-mise-not-nix.md.
+ #
+diff --git a/Makefile b/Makefile
+index cd37644..701f3aa 100644
+--- a/Makefile
++++ b/Makefile
+@@ -131,13 +131,13 @@ gen-graphql: ## Regenerate typed GraphQL documents
+ check-types: ## tsc --noEmit
+ 	pnpm check:types
+ 
+-check-lint: ## Biome lint + ESLint (React/Expo rules)
++check-lint: ## Biome lint + oxlint (React/Expo rules)
+ 	pnpm check:lint
+ 
+ fix-format: ## Format everything with Biome (writes)
+ 	pnpm fix:format
+ 
+-fix-lint: ## Apply Biome's and ESLint's own fixes (writes)
++fix-lint: ## Apply Biome's and oxlint's own fixes (writes)
+ 	pnpm fix:lint
+ 
+ # Dependabot moves the workflow pins and cannot move the shared tooling package,
+diff --git a/biome.json b/biome.json
+index eeca22b..50dc8c8 100644
+--- a/biome.json
++++ b/biome.json
+@@ -1,11 +1,14 @@
+ {
+-  "$schema": "https://biomejs.dev/schemas/2.5.11/schema.json",
++  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+   "extends": ["@blinkbitcoin/app-tooling/expo/biome"],
+   "files": {
+     "includes": ["!src/graphql/generated", "!src/i18n/locales/**/messages.ts", "!**/*.po"]
+   },
+   "linter": {
+     "rules": {
++      "correctness": {
++        "noReactNativeRawText": { "level": "error", "options": { "skip": ["AppText"] } }
++      },
+       "style": {
+         "noRestrictedImports": {
+           "level": "error",
+diff --git a/knip.json b/knip.json
+index ee7529c..2fd71d1 100644
+--- a/knip.json
++++ b/knip.json
+@@ -1,12 +1,6 @@
+ {
+   "$schema": "https://unpkg.com/knip@6/schema.json",
+-  "entry": [
+-    "lingui.config.ts",
+-    "src/app/**/*.tsx",
+-    "plugins/*.ts",
+-    "modules/*/index.ts",
+-    "scripts/**/*.mjs"
+-  ],
++  "entry": ["src/app/**/*.tsx", "plugins/*.ts", "modules/*/index.ts", "scripts/**/*.mjs"],
+   "project": [
+     "*.{ts,tsx}",
+     "src/**/*.{ts,tsx}",
+@@ -21,16 +15,17 @@
+     "expo-system-ui",
+     "expo-doctor",
+     "@commitlint/cli",
+-    "@mswjs/interceptors"
++    "@mswjs/interceptors",
++    "babel-preset-expo",
++    "babel-jest"
+   ],
+-  "ignoreBinaries": ["eval", "typos", "make", "mise"],
++  "ignoreBinaries": ["typos", "make", "mise"],
+   "jest": {
+     "config": "jest.config.ts"
+   },
+   "expo": true,
+   "graphql-codegen": true,
+   "playwright": true,
+-  "ignoreUnresolved": ["babel-jest"],
+   "ignoreExportsUsedInFile": true,
+   "tags": ["-knipignore"]
+ }
+diff --git a/oxlint.config.mts b/oxlint.config.mts
+new file mode 100644
+index 0000000..53f6534
+--- /dev/null
++++ b/oxlint.config.mts
+@@ -0,0 +1,9 @@
++// The React, React Compiler and Expo rules, from the shared preset. Biome
++// lints the rest. The ignores are this app's generated code, as they were
++// under ESLint.
++import { createOxlintConfig } from '@blinkbitcoin/app-tooling/presets/oxlint';
++import { defineConfig } from 'oxlint';
++
++export default defineConfig(
++  createOxlintConfig({ ignores: ['src/graphql/generated/**', 'src/i18n/locales/**/messages.ts'] }),
++);

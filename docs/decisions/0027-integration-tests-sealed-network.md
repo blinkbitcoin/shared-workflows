@@ -120,10 +120,11 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   or `--skip-bundler`, `--rollout-percentage` takes 1 to 99 only, and the flag
   is spelled `--nonInteractive`. Both are for a separate change; until then
   `publish-ota` is untested by the harness.
-- The fixture template is migrated by a local patch,
-  `test/integration/consumer-migrations/0001-take-app-tooling-platform-versions.patch`,
-  applied with `git apply --index` before the pin, until the template's `main`
-  carries those changes; the patch is then deleted.
+- The fixture template is migrated by local patches,
+  `test/integration/consumer-migrations/*.patch`, which mirror the template's
+  adoption branch (Expo SDK 58 and this tooling), applied with
+  `git apply --index` before the pin, until the template's `main` carries those
+  changes; each patch is then deleted.
 
 ## Alternatives
 

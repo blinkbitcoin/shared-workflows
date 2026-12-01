@@ -4,23 +4,48 @@ Patches that `scripts/integration/consumer.sh` applies to the template checkout
 before it pins `@blinkbitcoin/app-tooling` to the snapshot, in name order, with
 `git apply --index`. A patch that does not apply fails the step.
 
-`0001-take-app-tooling-platform-versions.patch` makes the template (at the commit
-`test/integration/consumer.json` names) take this repository's app-tooling:
-`sync-tooling`, which the pin program now runs, asks for the platform versions
-preset in `app.config.ts`, a `tsconfig.json` without `baseUrl` and with `./src/*`
-paths (TypeScript 7), `expo-build-properties` as a dependency, and two
-`trustPolicyExclude` entries for Expo's unattested SDK 57 backports.
+They take the template at the commit `test/integration/consumer.json` names
+(3ca933f, Expo SDK 57) to the template's adoption branch,
+`feat/adopt-app-tooling-next` at 53c6400: Expo SDK 58 and React Native 0.88,
+the advisories accounted for, Markdown and YAML formatted with the Biome preset,
+and the tests, anchors and configuration that go with it. They leave out what
+the pin step itself does, so the harness still tests it:
 
-`0002-test-init-against-biome-formatted-markdown.patch` brings the template's
-`scripts/init.test.mjs` in line with the Biome preset, which formats Markdown and
-YAML (Biome 2.6). `init` ends with `biome format --write .`, so every Markdown
-table it leaves is padded to its widest cell. The test now formats the
-template's own file with the same Biome before it compares, and reads a table
-row by its cells (`unpadded`), so each assertion still pins the same text. It
-also moves the two `app.config.ts` assertions two spaces in, under the
-`withPlatformVersions(...)` wrapper 0001 adds. The template must make the same
-change to its test when it adopts this tooling, and run `biome format --write .`
-over its own Markdown and YAML, which `biome check` otherwise fails on.
+- the template's 2c88079, which links `@blinkbitcoin/app-tooling` to a local
+  checkout (the pin step points it at the snapshot instead);
+- everything `sync-tooling` writes, which the pin program runs: the
+  devDependencies it pins, adds or drops (Biome, commitlint, Playwright, Testing
+  Library, Jest, knip, lefthook, expo-doctor, oxlint, eslint-plugin-expo,
+  `@typescript/native`, and ESLint with its config and `globals`), the lint
+  scripts, `eslint.config.mjs`'s removal, `ci-dependency-age.yml` and the
+  `.mise.toml` block between `# app-tooling:start` and `# app-tooling:end`, and
+  the template's c98bdee, a `sync-tooling` run.
+
+`package.json` keeps each of those devDependencies at the range the template
+had before 2c88079 (its fec8903), and `pnpm-lock.yaml` is the template's
+53c6400 lockfile relocked (`pnpm install --lockfile-only`) for that
+`package.json`. `oxlint.config.mts` is in the patches: `sync-tooling` creates it
+only when it is missing, and the template's copy carries its own ignores.
+
+Each patch holds its own set of paths, so the five apply in any order; together
+they are the template's 53c6400 less the above. Measured by applying them to
+3ca933f, then linking the package and running `sync-tooling`, as the pin step
+does: the tree matches 53c6400 apart from the link's path in `package.json` and
+`pnpm-lock.yaml`'s importer, and eslint-plugin-expo's `@typescript-eslint`
+packages (8.74.0 where the template locked 8.69.0, with minimatch 11.0.10 and
+`@isaacs/nonrecursive-glob-match` 1.1.0 under them, and `@typescript/native` as
+an optional peer): the patched lockfile cannot hold a package the patched
+`package.json` does not name, so `sync-tooling` resolves eslint-plugin-expo's
+dependencies afresh. `biome format .` (2.6.9) is clean and
+`pnpm audit --audit-level high` exits 0 over the result.
+
+| Patch | Paths | Stands in for the template's |
+| --- | --- | --- |
+| `0001-move-to-expo-sdk-58-and-its-dependencies.patch` | `package.json`, `pnpm-lock.yaml`, `app.config.ts`, `tsconfig.json`, `src/` | 671418f and 9309cf9 (dependency upgrades), 3758449 (the platform versions preset, `expo-build-properties`, TypeScript 7's `paths`), 235a95e (ws and terser), 5ed13b2 (Expo SDK 58, React Native 0.88 and the source and tests it changes), 53c6400 (metro-config 0.88.1, expo-dev-client 58.0.21), and the `src/` parts of fec8903 and c977735 |
+| `0002-account-for-the-advisories.patch` | `pnpm-workspace.yaml`, `osv-scanner.toml`, `docs/security.md` | 671418f, 3758449 (`trustPolicyExclude`), 235a95e (cross-spawn accepted until 2026-12-05), 5ed13b2 and 7f22fdb (the zod and decode-uri-component acceptances SDK 58 ends), with 389b615's and aa8cdbf's lines of `docs/security.md` |
+| `0003-configure-biome-knip-oxlint-and-ci.patch` | `biome.json`, `knip.json`, `oxlint.config.mts`, `.mise.toml`, `Makefile`, `.github/` | fec8903 (Biome 2.6, knip 6.45), 83685e3 (skip `AppText` in the raw-text rule), c977735 (what the presets carry, oxlint's ignores), 389b615 (YAML formatting), 389c9cd and aa8cdbf (oxlint named in the Makefile, `.mise.toml` and Dependabot), 5ed13b2 (knip), 5e9623f (the `xcode-27` iOS runner) |
+| `0004-anchor-init-and-port-pins-on-formatted-markdown.patch` | `scripts/` | fb30bfa (init's tests on Biome-formatted Markdown), 5ca93ed (init's anchors and the port pins), fec8903 and c977735 (their `scripts/` parts) |
+| `0005-format-markdown-and-yaml-and-name-oxlint.patch` | every other Markdown file, `.claude/` | 389b615 (`biome format --write .`), 389c9cd and aa8cdbf (oxlint where ESLint was), the `docs/` parts of fec8903, 83685e3, c977735, 5ed13b2 and 5e9623f |
 
 Delete a patch when the template's main carries its changes.
 
@@ -32,56 +57,5 @@ files under `test/integration/scenarios/<name>/consumer-files/` are committed
 over the consumer's main in that scenario's own cell (`run.sh`,
 `overlay_consumer_files`), and publish-store-listing and publish-production
 supply their `description.txt` and `full_description.txt` that way.
-
-`0004-skip-app-text-in-raw-text-rule.patch` adds `"skip": ["AppText"]` to
-`noReactNativeRawText` in the template's `biome.json`. Biome 2.6 made the rule
-stable, and the Biome preset skips only `Trans`: the rule cannot see that the
-template's own text component, `AppText`, renders a `<Text>`, so it reported
-every raw string inside `<AppText>` (14 errors). An app's skip list adds to the
-preset's (`biome.test.mjs`), so the template names only `AppText`. The template
-must make the same change to its `biome.json` when it adopts this tooling.
-Measured with Biome 2.6.9 and oxlint 1.95.0 and the presets over the template
-with 0001 to 0004 applied: no lint errors (Biome still warns 15 times on
-`noTemplateCurlyInString` in `scripts/release-workflows.test.mjs`, which
-`biome lint .` does not fail on).
-
-`0005-format-markdown-and-yaml-with-biome.patch` is `biome format --write .`
-(Biome 2.6.9, the preset) over the template with 0001 to 0004 applied: 23
-Markdown and YAML files, with tables padded to their widest cell, `*emphasis*`
-written as `_emphasis_`, list bullets as `-`, YAML strings single-quoted and the
-code blocks inside Markdown formatted. Without it the check scenario's `code` /
-Format job fails on every one of them. The template must run the same command
-over its own files when it adopts this tooling. The preset reads front matter
-as YAML (`markdown.parser.frontmatter`), so the patch pads the tables in the
-body of `.claude/skills/native-setup/SKILL.md` and leaves its front matter, and
-the `Bash(make setup:*)` patterns in `allowed-tools`, as they are. It does not
-touch `CHANGELOG.md`: the preset does not format a release-please changelog,
-which is rewritten on every release. 0002's own addition to
-`scripts/init.test.mjs` is Biome-formatted too (one `assert.match` on a single
-line), which Format otherwise fails on. It also carries the template's
-5ca93ed: the formatting moves nine of `scripts/init.manifest.json`'s anchors
-(padded tables, `_emphasis_`, `dependabot.yml`'s one-line `update-types`), so
-each anchor matches the formatted text, and `scripts/port-pins.test.mjs` reads
-`docs/local-dev.md`'s port table with any padding after a cell. Without it the
-test-unit scenario's Scripts tests fail 32 times (31 in `init.test.mjs`, one in
-`port-pins.test.mjs`). The template must make the same change.
-
-`0006-adapt-knip-and-account-for-advisories.patch` carries the knip and
-advisory parts of the template's fec8903, 671418f and 235a95e over 0001 to
-0005, so the check scenario's Unused and Audit jobs pass. knip 6.45 and later
-read `babel-preset-expo` from `babel.config.js` and know `eval`, so `knip.json`
-ignores the preset, drops `eval` from `ignoreBinaries` and `lingui.config.ts`
-from `entry`, and `scripts/init.manifest.json` and `docs/quality.md` follow. The
-lockfile moves ws to 8.23.1 and 7.5.14, terser to 5.51.4, node-forge to 1.4.4,
-fast-uri to 3.1.9 and the 4.x zod copies to 4.6.7 (`package.json` asks for
-`^4.6.7`), and image-size to 2.3.0 through an override. `pnpm-workspace.yaml`,
-`osv-scanner.toml` and `docs/security.md` accept, with their reasons,
-cross-spawn 7.0.6 until 2026-12-05 and zod 3.25.76 and decode-uri-component
-0.2.2 until Expo SDK 58, and drop the node-forge, image-size, braces and
-sprintf-js entries those upgrades and withdrawals left behind. The Biome rule
-changes of fec8903 are not here: 0004 and the preset carry them. Measured over
-the template with 0001 to 0006 applied: `pnpm audit --audit-level high` (and
-with `--prod`) exits 0, knip 6.48.0 reports only ESLint's two packages, which
-the pin program removes, and `biome format .` (2.6.9) is clean.
 
 The harness stops with exit 2 when the template already carries a patch (`git apply --reverse --check` succeeds on the checkout), naming the patch to delete here, with its README row.
