@@ -22,7 +22,10 @@
 # the patches in the migrations directory applied in name order, after the
 # callers are pinned and before the pin program runs, one that does not apply
 # failing with exit 2 naming it, and an empty directory changing nothing; a
-# template the cache holds not fetched again; a consumer sha upstream does not
+# template the cache holds not fetched again; the template's tags the consumer
+# sha contains published with it (annotated ones as tag objects), a later one
+# not, none when it has none, and a cache from before tags were fetched
+# fetching them once; a consumer sha upstream does not
 # have, a consumer.json without a full sha, a snapshot commit the snapshot does
 # not hold and a template that calls no shared workflow, each failing and
 # naming it; the environment it needs, each variable named; and the usage
@@ -71,6 +74,12 @@ setup() {
   in_repository "$UPSTREAM" commit -q -m template
   CONSUMER_SHA="$(git -C "$UPSTREAM" rev-parse HEAD)"
   consumer_json "$TEMPLATE" "$CONSUMER_SHA"
+  # Its releases: an annotated tag at the consumer sha, and one on a later
+  # commit the consumer sha does not contain.
+  in_repository "$UPSTREAM" tag -a v0.10.2 -m v0.10.2
+  in_repository "$UPSTREAM" commit -q --allow-empty -m later
+  in_repository "$UPSTREAM" tag v0.11.0
+  git -C "$UPSTREAM" checkout -q --detach "$CONSUMER_SHA"
 
   # The snapshot: this repository's release version, in a bare repository.
   local snapshot="$BATS_TEST_TMPDIR/snapshot"
@@ -193,6 +202,37 @@ at_main() { git -C "$TARGET" show "main:$1"; }
   contains "$output" "$WORKFLOWS_INTEGRATION_PROXY_LOG" || fail "the proxy's log is not named: $output"
   contains "$output" "pnpm-lock.yaml" || fail "the lockfile is not named: $output"
   [ ! -e "$TARGET" ] || fail "a consumer was written"
+}
+
+@test "the template's tags the consumer sha contains are published with it, and no later one" {
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
+  [ "$(git -C "$TARGET" tag)" = v0.10.2 ] || fail "tags: $(git -C "$TARGET" tag)"
+  [ "$(git -C "$TARGET" cat-file -t v0.10.2)" = tag ] || fail "the annotated tag is not a tag object"
+  [ "$(git -C "$TARGET" rev-parse 'v0.10.2^{commit}')" = "$CONSUMER_SHA" ] || fail "v0.10.2 is not at the consumer sha"
+}
+
+@test "a template without tags publishes main alone" {
+  git -C "$UPSTREAM" tag -d v0.10.2 v0.11.0 > /dev/null
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
+  [ -z "$(git -C "$TARGET" tag)" ] || fail "tags: $(git -C "$TARGET" tag)"
+  [ "$(git -C "$TARGET" rev-parse main)" = "$output" ] || fail "main is not the commit printed"
+}
+
+@test "a cache that holds the template without its tags fetches them once" {
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "first run: $status $output $stderr"
+  local mirror="$CACHE/$TEMPLATE.git"
+  git -C "$mirror" tag -d v0.10.2 v0.11.0 > /dev/null
+  rm "$mirror/tags-fetched"
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "second run: $status $output $stderr"
+  contains "$stderr" "with its tags" || fail "the fetch is not said: $stderr"
+  [ "$(git -C "$TARGET" tag)" = v0.10.2 ] || fail "tags: $(git -C "$TARGET" tag)"
+  rm -rf "$BATS_TEST_TMPDIR/upstream"
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "third run, with no upstream: $status $output $stderr"
 }
 
 @test "a template the cache holds is not fetched again" {

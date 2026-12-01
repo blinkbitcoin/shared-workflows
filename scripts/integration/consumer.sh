@@ -6,7 +6,8 @@
 # Usage: consumer.sh CACHE_DIR REPOS_DIR SNAPSHOT_SHA
 #
 # Writes REPOS_DIR/<repository>.git, a bare repository whose main (and HEAD) is
-# one commit on consumer.json's sha, and prints that commit. In it, every call
+# one commit on consumer.json's sha, with the template's tags that sha contains
+# (so the version resolves as on the real template), and prints that commit. In it, every call
 # of a shared workflow names SNAPSHOT_SHA, with the snapshot's release version
 # beside it (`# vX.Y.Z`, from its .release-please-manifest.json); then the
 # package's own pin program, packages/app-tooling/bin/fix-tooling-pin.mjs, takes
@@ -15,8 +16,9 @@
 # same inputs always give the same commit.
 #
 # The template is fetched, whole, from the real GitHub (WORKFLOWS_INTEGRATION_UPSTREAM,
-# for the tests) into CACHE_DIR/<repository>.git, under refs/pins/<sha>, only
-# when the cache does not hold it: plain https, no token.
+# for the tests) into CACHE_DIR/<repository>.git, under refs/pins/<sha>, with
+# its tags, only when the cache does not hold it (or holds it without its tags,
+# from before they were fetched): plain https, no token.
 #
 # The pin program reaches the package registry and codeload.github.com, which
 # inside a run are the package proxy and the fake GitHub, so it runs in the
@@ -96,10 +98,14 @@ if [ ! -d "$mirror" ]; then
   mkdir -p "${mirror%/*}"
   git init -q --bare --initial-branch=main "$mirror" || die "could not create $mirror"
 fi
-if [ -z "$(git -C "$mirror" for-each-ref --format='%(refname)' "refs/pins/$sha")" ]; then
-  log "consumer: fetching $repository at $sha"
-  git -C "$mirror" fetch -q --no-tags "$upstream/$repository" "+$sha:refs/pins/$sha" ||
+# The template's tags come too: resolve-version.sh reads them, and without them
+# every build is 0.0.1. The marker file says this cache fetched them, so a
+# cache written before tags were fetched fetches once more.
+if [ -z "$(git -C "$mirror" for-each-ref --format='%(refname)' "refs/pins/$sha")" ] || [ ! -f "$mirror/tags-fetched" ]; then
+  log "consumer: fetching $repository at $sha, with its tags"
+  git -C "$mirror" fetch -q --no-tags "$upstream/$repository" "+$sha:refs/pins/$sha" "+refs/tags/*:refs/tags/*" ||
     die "could not fetch $repository at $sha from $upstream/$repository"
+  : > "$mirror/tags-fetched"
 fi
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/consumer.XXXXXX")"
@@ -116,12 +122,22 @@ message="test: pin @blinkbitcoin/app-tooling to the snapshot"
 target="$repos/$repository.git"
 
 # publish COMMIT FROM - make $target a bare repository whose main is COMMIT,
-# read from the repository FROM, and print COMMIT.
+# read from the repository FROM, with the template's tags that the consumer sha
+# already contains (a tag past it would be a release from the future, and
+# resolve-version.sh takes the newest tag there is), and print COMMIT.
 publish() {
   rm -rf "$target"
   mkdir -p "${target%/*}"
   git init -q --bare --initial-branch=main "$target" || die "could not create $target"
   git -C "$2" push -q --no-verify "$target" "$1:refs/heads/main" || die "could not push the consumer into $target"
+  local tags
+  # Listed into a variable first: a failure inside $(...) in an argument would not stop the script.
+  tags="$(git -C "$mirror" for-each-ref --merged "$sha" --format='+%(refname):%(refname)' refs/tags)" ||
+    die "could not list the tags of $repository at $sha"
+  if [ -n "$tags" ]; then
+    # shellcheck disable=SC2086 # one refspec per line, none with a space
+    git -C "$mirror" push -q --no-verify "$target" $tags || die "could not push the template's tags into $target"
+  fi
   printf '%s\n' "$1"
 }
 
