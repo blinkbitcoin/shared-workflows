@@ -26,7 +26,6 @@
 //           and blocks neither this checkout nor a sibling that shares a prefix
 //           (one inside a dot directory blocked whole, as all of `.claude/`
 //           is, holds no app code, so blocking it too is not too broad).
-//   ESLint  eslint.config.*: the installed ESLint answers isPathIgnored.
 //   oxlint  oxlint.config.(m)ts or .oxlintrc.json(c): the installed oxlint prints
 //           the configuration it resolved (--print-config), and its
 //           ignorePatterns skip each directory and nothing of this checkout's.
@@ -53,8 +52,7 @@
 // Jest and Metro match absolute paths, and a worktree's own root is itself
 // under --worktrees (default `.claude/worktrees`), so their patterns for that
 // directory must be anchored to the root: an unanchored one ignores every test,
-// or the whole app, when run from a worktree. Those two, ESLint and oxlint
-// load the configuration in a child process from the repository's own
+// or the whole app, when run from a worktree. Those two and oxlint load the configuration in a child process from the repository's own
 // node_modules, so install dependencies first.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -230,14 +228,6 @@ if (typeof config === 'function') config = await config();
 config = await config;
 console.log(JSON.stringify([].concat(config?.resolver?.blockList ?? []).map((pattern) => [pattern.source, pattern.flags])));`;
 
-const ESLINT_CHILD = `
-const { createRequire } = await import('node:module');
-const { pathToFileURL } = await import('node:url');
-const [root, files] = [process.argv[1], JSON.parse(process.argv[2])];
-const loaded = await import(pathToFileURL(createRequire(root + '/package.json').resolve('eslint')).href);
-const eslint = new (loaded.ESLint ?? loaded.default.ESLint)({ cwd: root });
-console.log(JSON.stringify(await Promise.all(files.map((file) => eslint.isPathIgnored(file)))));`;
-
 // The ignorePatterns oxlint resolved from the configuration file it is given,
 // the preset and any `extends` applied, relative to that file's directory.
 const OXLINT_CHILD = `
@@ -409,21 +399,6 @@ export function main(
     if (blockList !== null) {
       const appStack = stackOf(root, stack);
       for (const dir of directories) problems.push(...metroProblems(blockList, root, dir, appStack));
-    }
-  }
-
-  const eslintFile = firstOf(root, ['eslint.config.js', 'eslint.config.mjs', 'eslint.config.cjs', 'eslint.config.ts'], exists);
-  if (eslintFile !== null) {
-    checked.push('ESLint');
-    // A plain .mjs file is linted under every flat configuration, so only an
-    // ignore can keep ESLint away from one.
-    const probes = [path.join(root, 'probe.mjs'), ...directories.map((dir) => path.join(root, dir, 'probe', 'probe.mjs'))];
-    const ignored = load('ESLint', eslintFile, () => run(ESLINT_CHILD, [root, JSON.stringify(probes)], root));
-    if (ignored !== null) {
-      if (ignored[0]) problems.push(`ESLint (${eslintFile}) ignores this checkout's own files`);
-      directories.forEach((dir, index) => {
-        if (!ignored[index + 1]) problems.push(`ESLint (${eslintFile}) does not ignore ${dir}: add '${dir}/**' to the ignores`);
-      });
     }
   }
 

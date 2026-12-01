@@ -314,8 +314,8 @@ resolve-code-scanning-config --out FILE     # the CodeQL configuration: the fami
 - `check-ignored-directories` asks each tool that walks the tree whether it
   skips `.workflows/` (every CI job's checkout of this repository) and
   `.claude/worktrees/` (Claude Code's whole checkouts of the repository):
-  - Jest, Metro, ESLint and oxlint through the tools themselves, loading the
-    repository's own configuration and ESLint and oxlint from its node_modules,
+  - Jest, Metro and oxlint through the tools themselves, loading the
+    repository's own configuration and oxlint from its node_modules,
     so install first. oxlint has no way to say whether it ignores a path, so it
     prints the configuration it resolved (`--print-config`) and its
     `ignorePatterns` are matched here, a pattern that matches a parent
@@ -703,7 +703,11 @@ sync-tooling [--root DIR] [--stack expo|bare] [--ref REF] [--check] [--no-instal
   `@typescript/native` (`npm:typescript@7.1.0-beta`) beside the `typescript` the
   app keeps for the tools that import its API, so a `baseUrl` or a `paths` target
   without `./` in the app's `tsconfig.json`, which TypeScript 7 refuses, is named
-  as a step for a human (`lib/sync-tsconfig.mjs`).
+  as a step for a human (`lib/sync-tsconfig.mjs`). oxlint and Biome replace
+  ESLint, so it deletes an `eslint.config.*` and drops `eslint`,
+  `eslint-config-expo`, `globals` and the other ESLint-only packages, keeping
+  `eslint-plugin-expo` for the oxlint preset and `globals` while another file
+  imports it (`lib/sync-eslint.mjs`).
   `fix-tooling-pin` runs it after the install, from the package just installed,
   so a pin bump brings the versions with it; the contract's
   `dev-dependency-pins.package-json` row holds the versions. See

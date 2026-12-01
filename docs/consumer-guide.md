@@ -354,6 +354,18 @@ pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-t
   `--ref` names (`v0` when not), looked up with `git ls-remote`, then
   installed; the run goes on in the installed copy, so the work is done by the
   pinned version whatever copy started it.
+- **ESLint, which oxlint and Biome replace.** An `eslint.config.*` (`.js`,
+  `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`) is deleted, and `eslint`,
+  `eslint-config-expo`, `globals`, every other `eslint-config-*` and
+  `eslint-plugin-*` and every `@eslint/*` package dropped from `dependencies`
+  and `devDependencies`. `eslint-plugin-expo` stays: the oxlint preset loads it
+  as a JavaScript plugin. `globals` stays too while a file other than the
+  ESLint configuration imports it, and the run names that file. `--check` and
+  the doctor name each before a run removes it, so carry the app's own rules
+  to `oxlint.config.mts` or `biome.json` first (see
+  [Adopting an existing repository](adopting-an-existing-repo.md#an-apps-own-eslint-rules)).
+  The contract's `no-copy.eslint-configuration` row keeps a configuration from
+  coming back.
 - **The platform versions**: a bare app's Gradle, Podfile and Xcode project raised
   to the latest Android SDK and the latest iOS as the minimum; an Expo app given
   `expo-build-properties`, and told to apply `withPlatformVersions` in its
@@ -3744,7 +3756,6 @@ whole tree:
 | --- | --- |
 | Biome | `biome.json` → `files.includes` (or the older `ignore`) with `!**/.workflows` |
 | oxlint | `oxlint.config.mts` → `ignorePatterns`, `.workflows/**`. `createOxlintConfig` from the Expo preset below adds it |
-| ESLint | `eslint.config.mjs` → the flat-config `ignores` array, `.workflows/**` |
 | tsconfig | `tsconfig.json` → `exclude`, add `.workflows` |
 | knip | `knip.json` → `ignore` (or `project`/`entry` globs that don't reach into it) |
 | typos | `typos.toml` → `[files] extend-exclude`, add `.workflows/**` |
@@ -3756,17 +3767,15 @@ whole tree:
 
 The template carries all eight: `biome.json` (`files.includes` →
 `"!**/.workflows"`), its lint configuration (`oxlint.config.mts` through the
-Expo preset below; `eslint.config.mjs`'s `ignores` → `'.workflows/**'`
-until it moves to oxlint),
+Expo preset below),
 `tsconfig.json` (`exclude` → `".workflows"`), `knip.json` (**the second
 answer**: its `project` and `entry` globs are all rooted — `src/**`,
 `plugins/**`, `scripts/**/*.mjs` — so none of them reaches into a sibling
 directory and there is nothing to exclude), `typos.toml`
 (`[files] extend-exclude` → `".workflows/"`),
 `jest.config.ts` and `metro.config.js` (both through the Expo presets below; the
-contract check accepts a `biome.json`, `oxlint.config.mts`, `jest.config.ts` or
-`eslint.config.mjs` that extends or calls its preset, the last for the ESLint
-preset app-tooling shipped before oxlint) and
+contract check accepts a `biome.json`, `oxlint.config.mts` or `jest.config.ts`
+that extends or calls its preset) and
 `.gitignore` (`/.workflows`). Copy that set when bootstrapping a new consumer —
 [`test/fixtures/consumer-min/`](../test/fixtures/consumer-min) carries it along
 with every contract script as a no-op, which makes it the smallest repository
@@ -3896,7 +3905,8 @@ oxlint runs the React and Expo rules in place of ESLint, and Biome keeps the
 rest, as before. The app installs `oxlint` and `eslint-plugin-expo`, each
 pinned exactly (Expo's rules run through oxlint's JavaScript plugin support,
 which is still in alpha, and oxlint's port of the React Compiler's rules is
-new), and drops `eslint`, `eslint-config-expo` and `globals`; pnpm still
+new), and drops `eslint`, `eslint-config-expo` and `globals` (`sync-tooling`
+does that, and deletes `eslint.config.*`); pnpm still
 installs an `eslint` underneath `eslint-plugin-expo`, which the plugin needs
 for itself. Its lint gate runs `oxlint --deny-warnings`, as the shared commit
 hook does, over every staged JS/TS file the configuration covers. The file is `.mts` because Node loads one as an ES module whatever
@@ -4253,7 +4263,7 @@ losing the resolver lines), and `knip.json`, which names `jest.config.ts`.
 
 The contract check reads these files as text, before anything is installed.
 `@blinkbitcoin/app-tooling`'s `check-ignored-directories` goes further for a
-consumer's own `make check`: it asks Jest, Metro, ESLint and oxlint themselves, through
+consumer's own `make check`: it asks Jest, Metro and oxlint themselves, through
 the consumer's configuration and node_modules, whether they skip `.workflows/`
 and `.claude/worktrees/` (Claude Code's checkouts of the repository), and holds
 Biome, tsc, knip, typos, git, Semgrep and CodeQL to the same pair. Blocking

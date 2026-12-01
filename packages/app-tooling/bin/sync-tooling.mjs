@@ -38,6 +38,11 @@
 // (lib/native-stack.mjs, or --native-stack) and the profiles the app's workflows call,
 // checks and unit when it calls none yet.
 //
+// oxlint and Biome replace ESLint, so an ESLint configuration
+// (eslint.config.*) is deleted and the packages only ESLint uses dropped from
+// package.json; eslint-plugin-expo stays for the oxlint preset, and globals
+// stays while another file imports it (lib/sync-eslint.mjs).
+//
 // --check changes nothing and exits 1 on anything it would change; a script
 // that differs is a note, not a failure. The doctor reports the same findings
 // (syncFindings), so the two never disagree. --no-install writes package.json and
@@ -70,6 +75,7 @@ import { SHARED_SCRIPTS } from '../lib/sync-scripts.mjs';
 import { migratedPackage, migrationNotes, migrationPlan, workspaceYaml } from '../lib/sync-package-manager.mjs';
 import { platformFilesPlan } from '../lib/sync-platform-files.mjs';
 import { tsconfigManual } from '../lib/sync-tsconfig.mjs';
+import { eslintPlan, withoutEslint } from '../lib/sync-eslint.mjs';
 import { isCommit, refFromRemote, SHARED, sharedDeps, specFor } from '../lib/pin.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 
@@ -98,7 +104,7 @@ export function parseArgs(argv, cwd) {
  * What sync-tooling would change in an app, as `{ missingScripts,
  * scriptsWithoutSharedCommand, differing, drift, missingExpoPackages,
  * packagesNotInstalled, files, gitignore, mise, hooksNotInstalled, makefile,
- * loops, migration, appToolingMissing, platformFiles, tsconfig }`: the scripts to add
+ * loops, migration, appToolingMissing, platformFiles, tsconfig, eslint }`: the scripts to add
  * (name to command), the required scripts with no shared command, the scripts
  * that differ from the shared one, the dev dependencies off their shared
  * version, the SDK-tied packages to add, and the pinned packages node_modules
@@ -111,7 +117,8 @@ export function parseArgs(argv, cwd) {
  * to pnpm (null when it is on pnpm), whether it lacks this package, and the
  * platform versions in its own files (`{ edits, manual }`,
  * lib/sync-platform-files.mjs), and each step TypeScript 7 needs in its
- * tsconfig.json (lib/sync-tsconfig.mjs).
+ * tsconfig.json (lib/sync-tsconfig.mjs), and the ESLint configuration and
+ * packages to remove (lib/sync-eslint.mjs).
  *
  * The CI callers it would create are counted as there already: they decide the
  * profiles, so a fresh app gets what its new callers need in the same run. A
@@ -182,6 +189,7 @@ export function plan(given, contract, devDependencies) {
     appToolingMissing: consumer.deps[PACKAGE] === undefined,
     platformFiles: platformFilesPlan(consumer.stack.stack, consumer.root, consumer.io),
     tsconfig: tsconfigManual(consumer.root, consumer.io),
+    eslint: eslintPlan(consumer.pkg, consumer.root, consumer.io),
   };
 }
 
@@ -231,11 +239,14 @@ export function describePlan(changes) {
       ...(changes.mise ? ['.mise.toml does not hold the shared tools at their pinned versions, between # app-tooling:start and # app-tooling:end'] : []),
       ...(changes.makefile.text === null ? [] : [changes.makefile.created ? 'Makefile is missing; the shared one includes sync/app.mk' : 'the Makefile does not hold the gates CI runs for this app, between # app-tooling:start and # app-tooling:end']),
       ...changes.platformFiles.edits.map((edit) => `${edit.path} is below the platform versions: sync-tooling raises ${edit.change}`),
+      ...changes.eslint.files.map((file) => `${file} is an ESLint configuration, which oxlint and Biome replace: sync-tooling deletes it; carry the app's own rules to oxlint.config.mts or biome.json first`),
+      ...changes.eslint.packages.map(({ name, field }) => `${name} is only for ESLint, which oxlint and Biome replace: sync-tooling drops it from ${field}`),
     ],
     notes: [
       ...changes.differing.map(({ name, have, want }) => `the "${name}" script is the app's own ("${have}"); the shared one is "${want}"`),
       ...(changes.hooksNotInstalled ? [`the "prepare" script is the app's own and does not run ${PREPARE}, so the git hooks are not installed: add it`] : []),
       ...(changes.makefile.foreign ? [`the Makefile is the app's own and does not include the shared targets: put "${MAKE_INCLUDE}" at its top, delete the targets that file defines, and run sync-tooling`] : []),
+      ...(changes.eslint.globalsKeptFor.length > 0 ? [`globals stays in package.json: ${changes.eslint.globalsKeptFor.join(', ')} import${changes.eslint.globalsKeptFor.length === 1 ? 's' : ''} it`] : []),
     ],
   };
 }
@@ -448,14 +459,19 @@ export function main(
   }
 
   for (const line of manual) error(line);
-  const changed = added.length > 0 || unlooped.length > 0 || changes.drift.length > 0;
+  const changed = added.length > 0 || unlooped.length > 0 || changes.drift.length > 0 || changes.eslint.packages.length > 0;
   if (changed) {
-    const pkg = applyDevDependencies(consumer.pkg, changes.drift);
+    const pkg = withoutEslint(applyDevDependencies(consumer.pkg, changes.drift), changes.eslint);
     pkg.scripts = { ...consumer.scripts, ...changes.missingScripts, ...Object.fromEntries(unlooped.map((loop) => [loop.name, loop.want])) };
     write(path.join(consumer.root, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`);
     for (const name of added) log(`added the "${name}" script`);
     for (const loop of unlooped) log(`set the "${loop.name}" script to the shared "${loop.want}": "${loop.have}" looped through sync/app.mk`);
     for (const entry of changes.drift) log(`${entry.name} ${entry.have === null ? 'added at' : `${entry.have} ->`} ${entry.want}`);
+    for (const { name, field } of changes.eslint.packages) log(`dropped ${name} from ${field}: oxlint and Biome replace ESLint`);
+  }
+  for (const file of changes.eslint.files) {
+    rmSync(path.join(consumer.root, file), { force: true });
+    log(`deleted ${file}: oxlint and Biome replace ESLint`);
   }
   // The files need no install: a starter is written only where there is none,
   // and the two kept-current files only where they differ.
@@ -483,7 +499,7 @@ export function main(
     write(path.join(consumer.root, edit.path), edit.text);
     log(`${edit.path}: raised ${edit.change}`);
   }
-  const wrote = changes.files.length > 0 || changes.gitignore.length > 0 || changes.mise !== null || changes.makefile.text !== null || changes.platformFiles.edits.length > 0;
+  const wrote = changes.eslint.files.length > 0 || changes.files.length > 0 || changes.gitignore.length > 0 || changes.mise !== null || changes.makefile.text !== null || changes.platformFiles.edits.length > 0;
   if (args.install) {
     // After it installs a package, expo install writes the package's config
     // plugin into the app's configuration, and fails on a dynamic one

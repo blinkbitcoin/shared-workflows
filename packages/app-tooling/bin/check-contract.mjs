@@ -691,13 +691,11 @@ export function activeProfiles(contract, uses, override) {
  * The presets that exclude the `.workflows` checkout, by the config that
  * extends or calls them: each path an app may name, the current one first.
  * expo/biome is the path app-tooling 0.12 published the Biome preset under,
- * kept as an alias of presets/biome; expo/eslint is the ESLint preset it
- * shipped before oxlint replaced it. An app on either keeps passing while it
+ * kept as an alias of presets/biome, so an app on it keeps passing while it
  * moves.
  */
 export const WORKFLOWS_PRESETS = {
   'biome.json': ['presets/biome', 'expo/biome'],
-  'eslint.config.mjs': ['expo/eslint'],
   'jest.config.ts': ['expo/jest'],
   'oxlint.config.mts': ['presets/oxlint'],
 };

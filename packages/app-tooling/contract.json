@@ -561,6 +561,19 @@
       "guide": "no-copies-of-this-family"
     },
     {
+      "id": "no-copy.eslint-configuration",
+      "kind": "no-copy",
+      "label": "no copy of the lint rules in an ESLint configuration",
+      "target": ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts", "eslint.config.cts"],
+      "profile": "checks",
+      "neededBy": "the lint rules @blinkbitcoin/app-tooling ships as the oxlint and Biome presets, which replace ESLint (docs/decisions/0001); an ESLint configuration is run by nothing and its rules check nothing",
+      "toggle": null,
+      "defaultOn": true,
+      "severity": "required",
+      "fix": "Delete the ESLint configuration (pnpm exec sync-tooling deletes it, and drops eslint, eslint-config-expo, globals and the other ESLint-only packages): oxlint and Biome replace ESLint. Carry the repository's own rules to oxlint.config.mts (createOxlintConfig({ rules, overrides })) or to biome.json.",
+      "guide": "no-copies-of-this-family"
+    },
+    {
       "id": "no-copy.setup",
       "kind": "no-copy",
       "label": "no copy of the machine setup or the doctor",
@@ -664,18 +677,6 @@
       "defaultOn": true,
       "severity": "degrades",
       "fix": "Add \"!**/.workflows\" to files.includes in biome.json. Every job checks this repository out into .workflows/, and a tool that globs the whole tree will lint files you do not own.",
-      "guide": "workflows-ignore-list-for-consumers"
-    },
-    {
-      "id": "ignores-workflows.eslint-configuration",
-      "kind": "ignores-workflows",
-      "target": "eslint.config.mjs",
-      "profile": "checks",
-      "neededBy": "your own lint gate, which walks the whole tree",
-      "toggle": "check.yml:lint",
-      "defaultOn": true,
-      "severity": "degrades",
-      "fix": "Add '.workflows/**' to the flat-config ignores array in eslint.config.mjs.",
       "guide": "workflows-ignore-list-for-consumers"
     },
     {

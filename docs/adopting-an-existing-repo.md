@@ -135,10 +135,10 @@ is a warning in the report, not a failure. See
 | `Gemfile` | only if you set `release: true` | check.yml (release) via bundler-cache, and scripts/release/fastlane.sh |
 | every gate CI runs, reachable from `make ci` | required | check.yml and test-unit.yml, against your Makefile |
 | every gate `make ci` runs, run by CI | required | your Makefile, against check.yml and test-unit.yml |
+| no `eslint.config.js`, `eslint.config.mjs`, `eslint.config.cjs`, `eslint.config.ts`, `eslint.config.mts` or `eslint.config.cts` | required | the lint rules @blinkbitcoin/app-tooling ships as the oxlint and Biome presets, which replace ESLint (docs/decisions/0001); an ESLint configuration is run by nothing and its rules check nothing |
 | no `scripts/setup`, `scripts/doctor.mjs` or `scripts/doctor.test.mjs` | required | the machine setup (setup/*.sh) and the doctor (bin/doctor.mjs, doctor.requirements.json) @blinkbitcoin/app-tooling ships; a copy in your repository is compared with them by nothing and drifts |
 | `expo-build-properties` | required (Expo apps only) | build-ios.yml, build-android.yml and test-e2e.yml, through the expo/platform-versions preset an app.config applies |
 | `biome.json` | optional — a fallback runs | your own lint gate, which walks the whole tree |
-| `eslint.config.mjs` | optional — a fallback runs | your own lint gate, which walks the whole tree |
 | `oxlint.config.mts` | optional — a fallback runs | your own lint gate, which walks the whole tree |
 | `tsconfig.json` | optional — a fallback runs | your own type check gate |
 | `knip.json` | optional — a fallback runs | your own unused-code gate |
@@ -252,6 +252,42 @@ held to the `ios/` and `android/` it commits instead of an Expo config, skips
 the `expo-health` gate, and is scanned by `check-security.yml` from those
 projects and `react-native bundle`. `test-e2e.yml` and the release workflows
 build either stack: see the next section.
+
+## An app's own ESLint rules
+
+oxlint and Biome replace ESLint in this family
+([the decision](decisions/0001-oxlint-for-react-and-expo-rules.md)): the oxlint
+preset carries the rules Expo's ESLint preset enabled that Biome has no rule
+for, and Biome keeps the rest. `pnpm exec sync-tooling` deletes an
+`eslint.config.*` and drops `eslint`, `eslint-config-expo`, `globals` and the
+other ESLint-only packages, and the contract's `no-copy.eslint-configuration`
+row fails while a configuration is there. `sync-tooling --check` names each of
+them first, so move any rule of your own before you run it:
+
+- **To oxlint**, when oxlint has the rule (most of ESLint's core rules, and the
+  React, React Hooks, import, TypeScript and Expo plugins' ones). Pass it to the
+  preset in `oxlint.config.mts`; the app's setting for a rule wins over the
+  preset's, and an override is applied after the preset's TypeScript one:
+
+  ```ts
+  import { createOxlintConfig } from '@blinkbitcoin/app-tooling/presets/oxlint';
+  import { defineConfig } from 'oxlint';
+
+  export default defineConfig(
+    createOxlintConfig({
+      rules: { 'no-console': 'error' },
+      overrides: [{ files: ['scripts/**'], rules: { 'no-console': 'off' } }],
+    }),
+  );
+  ```
+
+- **To Biome**, when it is a rule Biome has (formatting, most correctness and
+  style rules, restricted imports): set it under `linter.rules` in
+  `biome.json`, beside the shared preset it extends.
+
+A rule neither has is dropped with ESLint; `npx @oxlint/migrate` lists what it
+cannot carry. `globals` stays in `package.json` while a file other than the
+ESLint configuration imports it, and `sync-tooling` names that file.
 
 ## A bare React Native app
 

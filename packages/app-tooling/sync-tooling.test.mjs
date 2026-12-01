@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -257,6 +257,7 @@ test('plan is what main applies: nothing for an app that has it all', () => {
     appToolingMissing: false,
     platformFiles: { edits: [], manual: [] },
     tsconfig: [],
+    eslint: { files: [], packages: [], globalsKeptFor: [] },
   });
 });
 
@@ -358,6 +359,48 @@ test('runs as a program', () => {
   const result = spawnSync(process.execPath, [BIN, '--check', '--root', dir], { encoding: 'utf8' });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /sync-tooling: \d+ difference\(s\)/);
+});
+
+test('an ESLint configuration is deleted and the packages only ESLint uses dropped; --check and the doctor name each first', () => {
+  const io = { ...defaultIo, tracked: () => false };
+  const eslintOnly = { eslint: '^9.0.0', 'eslint-config-expo': '~10.0.0', globals: '^16.0.0', '@eslint/js': '^9.0.0' };
+  const dir = app({ ...BARE, devDependencies: { ...eslintOnly, 'eslint-plugin-expo': devDependencies.pins['eslint-plugin-expo'] } });
+  writeFileSync(path.join(dir, 'eslint.config.mjs'), "import globals from 'globals';\nexport default [];\n");
+  const expected = [
+    "eslint.config.mjs is an ESLint configuration, which oxlint and Biome replace: sync-tooling deletes it; carry the app's own rules to oxlint.config.mts or biome.json first",
+    ...Object.keys(eslintOnly).map((name) => `${name} is only for ESLint, which oxlint and Biome replace: sync-tooling drops it from devDependencies`),
+  ];
+  const checked = run(['--check'], dir);
+  assert.equal(checked.code, 1);
+  for (const line of expected) assert.ok(checked.error.includes(line), line);
+  for (const line of expected) assert.ok(syncFindings(dir, { io }).problems.includes(line), `the doctor: ${line}`);
+  assert.ok(existsSync(path.join(dir, 'eslint.config.mjs')), '--check deletes nothing');
+
+  const { code, log } = run([], dir);
+  assert.equal(code, 0);
+  assert.equal(existsSync(path.join(dir, 'eslint.config.mjs')), false);
+  assert.ok(log.includes('deleted eslint.config.mjs: oxlint and Biome replace ESLint'));
+  const pkg = read(dir);
+  for (const name of Object.keys(eslintOnly)) {
+    assert.equal(pkg.devDependencies[name], undefined, name);
+    assert.ok(log.includes(`dropped ${name} from devDependencies: oxlint and Biome replace ESLint`), name);
+  }
+  assert.equal(pkg.devDependencies['eslint-plugin-expo'], devDependencies.pins['eslint-plugin-expo'], 'the oxlint preset loads eslint-plugin-expo');
+  for (const line of expected) assert.ok(!syncFindings(dir, { io }).problems.includes(line), `fixed: ${line}`);
+});
+
+test('an ESLint configuration alone is deleted, and globals stays while another file imports it', () => {
+  const dir = app({ ...BARE, devDependencies: { globals: '^16.0.0' } });
+  writeFileSync(path.join(dir, 'eslint.config.js'), "module.exports = require('globals');\n");
+  writeFileSync(path.join(dir, 'browser.mjs'), "import globals from 'globals';\n");
+  const one = run(['--check'], dir);
+  assert.ok(one.log.includes('note: globals stays in package.json: browser.mjs imports it'));
+  writeFileSync(path.join(dir, 'worker.mjs'), "import globals from 'globals';\n");
+  const { code, log } = run([], dir);
+  assert.equal(code, 0);
+  assert.ok(log.includes('note: globals stays in package.json: browser.mjs, worker.mjs import it'));
+  assert.equal(existsSync(path.join(dir, 'eslint.config.js')), false);
+  assert.equal(read(dir).devDependencies.globals, '^16.0.0');
 });
 
 test('syncFindings is what --check reports, for the doctor: problems, notes, or nothing without a package.json', () => {

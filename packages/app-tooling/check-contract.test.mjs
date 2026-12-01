@@ -588,13 +588,9 @@ test('a config that takes the exclusion from a shared preset is satisfied by nam
   assert.deepEqual([alias.status, alias.detail], ['ok', 'through expo/biome']);
   // Each path WORKFLOWS_PRESETS names is one the package exports.
   const exported = Object.keys(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).exports);
-  for (const name of Object.values(WORKFLOWS_PRESETS).flat().filter((name) => name !== 'expo/eslint')) {
+  for (const name of Object.values(WORKFLOWS_PRESETS).flat()) {
     assert.ok(exported.includes(`./${name}`), `${name} is not exported`);
   }
-  assert.equal(
-    via('eslint.config.mjs', 'ignores-workflows.eslint-configuration', "import { createEslintConfig } from '@blinkbitcoin/app-tooling/expo/eslint';").status,
-    'ok',
-  );
   const oxlint = via(
     'oxlint.config.mts',
     'ignores-workflows.oxlint-configuration',
@@ -1071,6 +1067,18 @@ test('a no-copy requirement names every copy the consumer still holds', () => {
     status: 'missing',
     reason: 'scripts/check-diagrams.mjs, scripts/check-diagrams.test.mjs are copies of what this family ships',
   });
+});
+
+test('an ESLint configuration blocks the contract check, and the fix names what replaces it and where the rules go', () => {
+  const c = consumer({ files: { 'eslint.config.ts': '' }, callers: { 'ci.yml': CALLER } });
+  const result = check(readContract(), c).find((r) => r.req.id === 'no-copy.eslint-configuration');
+  assert.equal(result.level, 'fail');
+  assert.equal(result.reason, 'eslint.config.ts is a copy of what this family ships');
+  assert.match(result.req.fix, /oxlint and Biome replace ESLint/);
+  assert.match(result.req.fix, /oxlint\.config\.mts/);
+  assert.match(result.req.fix, /biome\.json/);
+  for (const name of ['js', 'mjs', 'cjs', 'ts', 'mts', 'cts']) assert.ok(result.req.target.includes(`eslint.config.${name}`), name);
+  assert.equal(check(readContract(), consumer({ callers: { 'ci.yml': CALLER } })).find((r) => r.req.id === 'no-copy.eslint-configuration').level, 'ok');
 });
 
 test('a copy blocks the contract check wherever check.yml is called, named by what it copies', () => {

@@ -244,7 +244,7 @@ test('an app made of the starters meets every ignore row of the contract, on eit
     for (const file of written) writeFileSync(path.join(dir, file.path), starter(file.from));
     writeFileSync(path.join(dir, '.gitignore'), gitignoreWith(null, IGNORED));
     const consumer = readConsumer(dir, { ...defaultIo, tracked: () => false });
-    const rows = check(readContract(), consumer).filter(({ req }) => req.kind.startsWith('ignores-workflows') && req.target !== 'eslint.config.mjs');
+    const rows = check(readContract(), consumer).filter(({ req }) => req.kind.startsWith('ignores-workflows'));
     assert.ok(rows.length >= 7, `${stack}: ${rows.length} rows`);
     // A row for a file this stack does not get (a bare app's Jest is its own) is skipped.
     const gets = (target) => target === '.gitignore' || written.some((file) => file.path === target);

@@ -264,11 +264,9 @@ function run(files, { argv = [], loaded = {}, calls = [], stack = 'expo', stacks
     run: (code_, args) => {
       const kind = code_.includes('--print-config')
         ? 'oxlint'
-        : code_.includes('isPathIgnored')
-          ? 'eslint'
-          : code_.includes('blockList')
-            ? 'metro'
-            : 'jest';
+        : code_.includes('blockList')
+          ? 'metro'
+          : 'jest';
       const answer = loaded[kind];
       if (answer instanceof Error) throw answer;
       return typeof answer === 'function' ? answer(args) : answer;
@@ -412,7 +410,7 @@ test('main reports a configuration it cannot parse, or a tool it cannot load, as
   assert.equal(error[2], 'zizmor (git grep) could not be read: not a git repository');
 });
 
-test('main asks Jest, Metro and ESLint through their own configurations', () => {
+test('main asks Jest and Metro through their own configurations, and no longer ESLint', () => {
   const both = ['<rootDir>/\\.workflows/', '<rootDir>/\\.claude/worktrees/'];
   const seen = [];
   const { code, log, error } = run(
@@ -424,27 +422,22 @@ test('main asks Jest, Metro and ESLint through their own configurations', () => 
           return { testPathIgnorePatterns: both, modulePathIgnorePatterns: both, coveragePathIgnorePatterns: both };
         },
         metro: () => [['^(?:\\/r\\/)?(?:\\.workflows|\\.claude[\\\\/]worktrees)(?:[\\\\/]|$)', '']],
-        eslint: (args) => {
-          seen.push(args);
-          return [false, true, true];
-        },
       },
     },
   );
   assert.deepEqual({ code, error }, { code: 0, error: [] });
-  assert.deepEqual(log, ['ignored directories ok (.workflows, .claude/worktrees; Jest, Metro, ESLint, zizmor)']);
-  assert.deepEqual(seen, [['/r/jest.config.ts'], ['/r', JSON.stringify(['/r/probe.mjs', '/r/.workflows/probe/probe.mjs', '/r/.claude/worktrees/probe/probe.mjs'])]]);
+  // oxlint and Biome replace ESLint, so an eslint.config.mjs is not loaded (the contract fails on it instead).
+  assert.deepEqual(log, ['ignored directories ok (.workflows, .claude/worktrees; Jest, Metro, zizmor)']);
+  assert.deepEqual(seen, [['/r/jest.config.ts']]);
 });
 
-test('main names what ESLint and Metro get wrong', () => {
-  const { code, error } = run({ 'metro.config.js': '', 'eslint.config.mjs': '' }, { loaded: { metro: [], eslint: [true, false, true] } });
+test('main names what Metro gets wrong', () => {
+  const { code, error } = run({ 'metro.config.js': '' }, { loaded: { metro: [] } });
   assert.equal(code, 1);
   assert.deepEqual(error, [
     "Metro's resolver.blockList does not block .workflows",
     "Metro's resolver.blockList does not block .claude/worktrees",
-    "ESLint (eslint.config.mjs) ignores this checkout's own files",
-    "ESLint (eslint.config.mjs) does not ignore .workflows: add '.workflows/**' to the ignores",
-    'ignored directories: 4 problem(s)',
+    'ignored directories: 2 problem(s)',
   ]);
 });
 
@@ -525,12 +518,6 @@ describe('loading the real configurations in a child process', () => {
     );
     writeFileSync(path.join(repo, 'metro.config.js'), "module.exports = Promise.resolve({ resolver: { blockList: /\\.workflows/i } });\n");
     writeFileSync(path.join(repo, 'metro.config.mjs'), 'export default () => ({ resolver: {} });\n');
-    mkdirSync(path.join(repo, 'node_modules', 'eslint'), { recursive: true });
-    writeFileSync(path.join(repo, 'node_modules', 'eslint', 'package.json'), '{"name":"eslint","main":"index.js"}');
-    writeFileSync(
-      path.join(repo, 'node_modules', 'eslint', 'index.js'),
-      'class ESLint { constructor({ cwd }) { this.cwd = cwd; } async isPathIgnored(file) { return file.startsWith(this.cwd + "/.workflows/"); } }\nmodule.exports = { ESLint };\n',
-    );
   });
 
   test('evaluate loads a Jest configuration, calling one that is a function', () => {
@@ -542,7 +529,7 @@ console.log(JSON.stringify(config));`;
     assert.deepEqual(evaluate(code, [path.join(repo, 'jest.config.mjs')], repo), { testPathIgnorePatterns: ['<rootDir>/\\.workflows/'] });
   });
 
-  test('main loads Jest, Metro (CommonJS or an ES module) and the installed ESLint', () => {
+  test('main loads Jest and Metro (CommonJS or an ES module)', () => {
     const out = [];
     const code = main(['--root', repo, '--directory', '.workflows'], { log: (l) => out.push(l), error: (l) => out.push(l), grep: () => [] });
     assert.equal(code, 1);
