@@ -319,7 +319,7 @@ test('canonicalBody sorts the npm bulk advisory body\'s version lists, which are
 test('canonicalBody sorts osv querybatch\'s queries for the key and upstream, and says where each stood', () => {
   const q = (name) => ({ version: '1.0.0', package: { name, ecosystem: 'npm' } });
   const shaped = canonicalBody('api.osv.dev', '/v1/querybatch', Buffer.from(JSON.stringify({ queries: [q('c'), q('a'), q('b'), q('a')] })));
-  assert.equal(shaped.upstream, shaped.key);
+  assert.deepEqual(shaped.upstream, shaped.key, 'without the snapshot package the key is what goes up');
   assert.deepEqual(JSON.parse(shaped.key).queries.map((query) => query.package.name), ['a', 'a', 'b', 'c']);
   assert.deepEqual(shaped.order, [1, 3, 2, 0]);
   const other = canonicalBody('api.osv.dev', '/v1/querybatch', Buffer.from(JSON.stringify({ queries: [q('b'), q('a'), q('c'), q('a')] })));
@@ -328,6 +328,33 @@ test('canonicalBody sorts osv querybatch\'s queries for the key and upstream, an
     const plain = canonicalBody('api.osv.dev', '/v1/querybatch', Buffer.from(body));
     assert.equal(plain.order, null, `${body} has no queries to sort`);
   }
+});
+
+// The version osv-scanner reads for @blinkbitcoin/app-tooling from a pinned
+// pnpm lockfile: the tarball of the harness's snapshot commit.
+const SNAPSHOT_A = 'a'.repeat(40);
+const SNAPSHOT_B = '0123456789abcdef0123456789abcdef01234567';
+const tooling = (sha, name = '@blinkbitcoin/app-tooling') => ({
+  package: { name, ecosystem: 'npm' },
+  version: `https://codeload.github.com/blinkbitcoin/shared-workflows/tar.gz/${sha}#path:/packages/app-tooling`,
+});
+
+test('canonicalBody keys osv querybatch\'s @blinkbitcoin/app-tooling query without its snapshot commit, and sends that commit upstream', () => {
+  const plain = (name, version = '1.0.0') => ({ package: { name, ecosystem: 'npm' }, version });
+  const batch = (...queries) => Buffer.from(JSON.stringify({ queries }));
+  const one = canonicalBody('api.osv.dev', '/v1/querybatch', batch(plain('z'), tooling(SNAPSHOT_A), plain('a')));
+  const two = canonicalBody('api.osv.dev', '/v1/querybatch', batch(plain('z'), tooling(SNAPSHOT_B), plain('a')));
+  assert.deepEqual(two.key, one.key, 'two snapshots of this repository are one key');
+  assert.deepEqual(two.order, one.order, 'and sort the same, so a recorded answer maps back');
+  assert.equal(one.key.includes(SNAPSHOT_A), false, 'the key holds no snapshot commit');
+  assert.equal(JSON.parse(one.upstream).queries[one.order.indexOf(1)].version, tooling(SNAPSHOT_A).version, 'upstream asks about the real commit');
+  assert.equal(JSON.parse(two.upstream).queries[two.order.indexOf(1)].version, tooling(SNAPSHOT_B).version);
+  const keyOf = (...queries) => canonicalBody('api.osv.dev', '/v1/querybatch', batch(...queries)).key;
+  assert.notDeepEqual(keyOf(plain('z'), tooling(SNAPSHOT_A, '@blinkbitcoin/other'), plain('a')), keyOf(plain('z'), tooling(SNAPSHOT_B, '@blinkbitcoin/other'), plain('a')), 'another package keeps its commit in the key');
+  assert.notDeepEqual(keyOf(plain('z'), plain('@blinkbitcoin/app-tooling', '0.12.0')), keyOf(plain('z'), plain('@blinkbitcoin/app-tooling', '0.13.0')), 'another version of the package is another key');
+  assert.notDeepEqual(keyOf(plain('z'), tooling(SNAPSHOT_A)), keyOf(plain('y'), tooling(SNAPSHOT_A)), 'another package beside it is another key');
+  const unversioned = { package: { name: '@blinkbitcoin/app-tooling', ecosystem: 'npm' } };
+  assert.deepEqual(JSON.parse(keyOf(unversioned, { commit: SNAPSHOT_A })).queries, [{ commit: SNAPSHOT_A }, unversioned], 'a query without a version, or by commit alone, is keyed as it came');
 });
 
 test('inLiveOrder puts the results back where each query stood, and passes on an answer it cannot', () => {
@@ -407,6 +434,28 @@ test('an osv querybatch goes up sorted and plain, is stored in that order, and i
   assert.equal(replayed.headers['content-length'], String(replayed.body.length));
   assert.equal(missed.status, 599);
   assert.deepEqual(replaying.entries.map((entry) => entry.outcome), ['replayed', 'missed']);
+});
+
+test('an osv querybatch recorded at one snapshot of this repository replays at another, its results in the order the client asked', async () => {
+  const dir = cacheDir();
+  const q = (name) => ({ package: { name, ecosystem: 'npm' }, version: '1.0.0' });
+  const about = (query) => (query.version.includes(SNAPSHOT_A) ? 'tooling' : query.package.name);
+  const remote = upstream({
+    'POST https://api.osv.dev/v1/querybatch': (request) => ({
+      body: JSON.stringify({ results: JSON.parse(request.body).queries.map((query) => ({ about: about(query) })) }),
+    }),
+  });
+  const names = (answer) => JSON.parse(answer.body).results.map((result) => result.about);
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl, allow: OSV });
+  await send(recording.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body: JSON.stringify({ queries: [q('c'), tooling(SNAPSHOT_A), q('a')] }) });
+  await recording.close();
+  assert.equal(JSON.parse(remote.calls[0].body).queries.filter((query) => query.version.includes(SNAPSHOT_A)).length, 1, 'upstream got the snapshot commit');
+  const replaying = await proxy('replay', { dir, allow: OSV });
+  const replayed = await send(replaying.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body: JSON.stringify({ queries: [q('a'), q('c'), tooling(SNAPSHOT_B)] }) });
+  await replaying.close();
+  assert.equal(replayed.status, 200);
+  assert.deepEqual(names(replayed), ['a', 'c', 'tooling']);
+  assert.deepEqual(replaying.entries.map((entry) => entry.outcome), ['replayed']);
 });
 
 test('an osv querybatch answer cut short breaks the client connection and is not stored, and a 5xx is passed through', async () => {

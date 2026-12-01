@@ -165,12 +165,35 @@ const byCodeUnit = (a, b) => (a > b) - (a < b);
  *   POST /v1/querybatch), so the queries are sorted for the key and for the
  *   request upstream, and the stored answer, in that sorted order, is put
  *   back in the order the client asked in (`inLiveOrder`). osv-scanner builds
- *   the queries from Go maps, whose order changes from run to run.
+ *   the queries from Go maps, whose order changes from run to run. A query
+ *   about SNAPSHOT_PACKAGE is keyed and sorted without its commit
+ *   (`keyedQuery`); upstream still gets the query as it came.
  */
 const BODY_SHAPES = new Map([
   ['registry.npmjs.org /-/npm/v1/security/advisories/bulk', 'sets'],
   ['api.osv.dev /v1/querybatch', 'positional'],
 ]);
+
+/**
+ * The package the harness installs from a snapshot of this repository: the
+ * consumer's lockfile pins it to the snapshot commit's tarball
+ * (`https://codeload.github.com/.../tar.gz/<commit>#path:...`), and
+ * osv-scanner asks osv.dev about it by that version. The snapshot moves with
+ * every edit to the working tree, so a key holding its commit would miss on
+ * the next snapshot.
+ */
+const SNAPSHOT_PACKAGE = '@blinkbitcoin/app-tooling';
+const COMMIT = /\b[0-9a-f]{40}\b/g;
+
+/**
+ * QUERY, one query of osv.dev's batch, as its key holds it: a query about
+ * SNAPSHOT_PACKAGE with every commit in its version replaced by `snapshot`,
+ * any other query as it came.
+ */
+function keyedQuery(query) {
+  if (query?.package?.name !== SNAPSHOT_PACKAGE || typeof query.version !== 'string') return query;
+  return { ...query, version: query.version.replace(COMMIT, 'snapshot') };
+}
 
 /**
  * The body a request is keyed on, the body sent upstream for it, and the
@@ -180,8 +203,10 @@ const BODY_SHAPES = new Map([
  *   `canonicalJson`: object keys sorted, arrays as they came, except where
  *   BODY_SHAPES says an array's order carries no meaning for HOST and the
  *   path of TARGET. Upstream gets BODY as it came, except for a `positional`
- *   endpoint, which gets the key body and answers in its order; ORDER then
- *   lists, for each query in sorted order, its index in BODY.
+ *   endpoint, which gets its queries in the key's order and answers in it;
+ *   ORDER then lists, for each query in sorted order, its index in BODY. The
+ *   key and the sort see each query as `keyedQuery` keys it, upstream sees
+ *   it as it came.
  * - Any other body (empty, not JSON, another encoding) is keyed on as it came.
  */
 export function canonicalBody(host, target, body, encoding = '') {
@@ -196,10 +221,12 @@ export function canonicalBody(host, target, body, encoding = '') {
   }
   const shape = BODY_SHAPES.get(`${host} ${target.split('?', 1)[0]}`);
   if (shape === 'positional' && Array.isArray(json?.queries)) {
-    const texts = json.queries.map(canonicalJson);
+    const keyed = json.queries.map(keyedQuery);
+    const texts = keyed.map(canonicalJson);
     const order = texts.map((_, index) => index).sort((a, b) => byCodeUnit(texts[a], texts[b]));
-    const key = Buffer.from(canonicalJson({ ...json, queries: order.map((index) => json.queries[index]) }));
-    return { key, upstream: key, order };
+    const key = Buffer.from(canonicalJson({ ...json, queries: order.map((index) => keyed[index]) }));
+    const upstream = Buffer.from(canonicalJson({ ...json, queries: order.map((index) => json.queries[index]) }));
+    return { key, upstream, order };
   }
   if (shape === 'sets' && json && typeof json === 'object' && !Array.isArray(json)) {
     json = Object.fromEntries(
