@@ -108,7 +108,7 @@ tools table, node and pnpm by their major, which goes stale once a newer
 major is out, an LTS one for node; the mise tools with a version of their
 own; Maestro), all
 development dependencies (an app also runs the check over its runtime
-`dependencies`, at 30 days). A newer patch counts once it is a day old, and a
+`dependencies`, at 30 days, weekly through `check-dependency-age.yml`). A newer patch counts once it is a day old, and a
 newer minor or major once it is 7 days old: the cooldowns Dependabot keeps. Dependabot only proposes a bump and never moves
 `versions.json`, so `make check-dependency-age` is the enforcement: it reads
 the publish dates from the npm registry and GitHub releases, prints each pin
@@ -178,7 +178,7 @@ A count in a doc — how many scripts, how many tests — is marked so a test ca
 check it:
 
 ```markdown
-<sub><!--count:scripts-->150<!--/count-->+ scripts · <!--count:tests-->2100<!--/count-->+ tests</sub>
+<sub><!--count:scripts-->160<!--/count-->+ scripts · <!--count:tests-->2200<!--/count-->+ tests</sub>
 ```
 
 `test/docs-facts.bats` derives each one from the repository and fails when they

@@ -98,7 +98,7 @@ guide_yaml_block() {
   # that are not caller examples (the secrets-policy snippet is block 6), so the
   # index and the position in this list stopped being the same number once
   # check-code-scanning.yml's section landed further down the page.
-  for spec in ci:1 ci-web:2 cd-web:3 pr-closed:4 pr-title:5 ci-code-scanning:7 ci-security:9; do
+  for spec in ci:1 ci-web:2 cd-web:3 pr-closed:4 pr-title:5 ci-code-scanning:7 ci-security:9 ci-dependency-age:10; do
     wf="${spec%:*}"
     n="${spec##*:}"
     file="$FIXTURES/consumer-min/.github/workflows/$wf.yml"
@@ -111,7 +111,7 @@ guide_yaml_block() {
 # The bare consumer's callers are the guide's "Expo or bare" examples, held the
 # same way: what a bare app copies is what the fixture is.
 @test "the guide's bare caller examples match the bare fixture's workflow files byte for byte" {
-  for spec in ci:20 cd-internal:21; do
+  for spec in ci:21 cd-internal:22; do
     wf="${spec%:*}"
     n="${spec##*:}"
     file="$BARE/.github/workflows/$wf.yml"
@@ -217,6 +217,29 @@ on_block() {
     || fail "$file has no schedule trigger, so a new query never re-scans an idle main"
 }
 
+# Whether a pin is too old moves with each release upstream, not with the
+# change, so the age check must never gate a pull request: a change that touches
+# no dependency would go red the day a package it never named shipped a major.
+# The caller runs on its weekly schedule and on dispatch, nothing else, and the
+# schedule keeps off the top of the hour, where every repository's cron lands.
+@test "the fixture's ci-dependency-age.yml runs weekly and on dispatch, never on a push or a pull request" {
+  require_cmd yq
+  require_consumer
+  file="$CONSUMER/.github/workflows/ci-dependency-age.yml"
+  [ -f "$file" ] || fail "no ci-dependency-age.yml at $file"
+  triggers="$(yq -r '.on | keys | join(",")' "$file")" || fail "yq could not read the triggers of $file"
+  [ "$triggers" = "schedule,workflow_dispatch" ] \
+    || fail "$file triggers on '$triggers', expected schedule,workflow_dispatch alone"
+  cron="$(yq -r '.on.schedule[0].cron' "$file")"
+  [[ "$cron" =~ ^[1-9][0-9]?\ [0-9]+\ \*\ \*\ [0-6]$ ]] \
+    || fail "$file's schedule '$cron' is not weekly at a minute past the hour"
+  [ "$(yq -r '.on.schedule | length' "$file")" = 1 ] || fail "$file has more than one schedule"
+  [ "$(yq -r '.permissions | to_entries | map(.key + "=" + .value) | join(",")' "$file")" = "contents=read" ] \
+    || fail "$file grants more than contents: read"
+  [ "$(yq -r '.jobs[].uses' "$file")" = "blinkbitcoin/shared-workflows/.github/workflows/check-dependency-age.yml@v0" ] \
+    || fail "$file does not call check-dependency-age.yml at the pin in one job"
+}
+
 @test "the guide's docs-patterns row quotes changed-class.sh's default pattern" {
   script=$(sed -n "s/^default_docs_globs='\(.*\)'$/\1/p" "$REPO_ROOT/scripts/ci/changed-class.sh")
   [ -n "$script" ] || fail "could not read default_docs_globs from scripts/ci/changed-class.sh"
@@ -232,7 +255,7 @@ on_block() {
   require_cmd yq
   missing=()
   for wf in check test-unit test-e2e build-web publish-badges pr-title check-code-scanning \
-    check-security build-prepare build-ios build-android \
+    check-security check-dependency-age build-prepare build-ios build-android \
     publish-store publish-github-release publish-ota pr-store-notes publish-retry pr-release \
     publish-internal publish-beta publish-production publish-store-listing; do
     file="$REPO_ROOT/.github/workflows/$wf.yml"
@@ -260,7 +283,7 @@ on_block() {
   require_cmd yq
   stale=()
   for wf in check test-unit test-e2e build-web publish-badges pr-title check-code-scanning \
-    check-security build-prepare build-ios build-android \
+    check-security check-dependency-age build-prepare build-ios build-android \
     publish-store publish-github-release publish-ota pr-store-notes publish-retry pr-release \
     publish-internal publish-beta publish-production publish-store-listing; do
     file="$REPO_ROOT/.github/workflows/$wf.yml"
@@ -290,7 +313,7 @@ on_block() {
   require_cmd yq
   phantom=()
   for wf in check test-unit test-e2e build-web publish-badges pr-title check-code-scanning \
-    check-security build-prepare build-ios build-android \
+    check-security check-dependency-age build-prepare build-ios build-android \
     publish-store publish-github-release publish-ota pr-store-notes publish-retry pr-release \
     publish-internal publish-beta publish-production publish-store-listing; do
     file="$REPO_ROOT/.github/workflows/$wf.yml"

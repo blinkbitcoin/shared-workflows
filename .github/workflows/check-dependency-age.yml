@@ -1,0 +1,80 @@
+name: Check dependency age
+# The age limit on what an app pins, enforced: a runtime dependency may lag a
+# newer release by 30 days, a development dependency and each input of a Nix
+# flake.lock by 90, while a newer release exists (check-dependency-age, the
+# program @blinkbitcoin/app-tooling ships). Dependabot only proposes a bump;
+# this is the check that fails when one has been left behind. A held pin is a
+# dependencyAge exception in the app's app-tooling.json, with its reason.
+#
+# A caller runs it on a schedule, never on a pull request: the verdict moves
+# with each release upstream, not with the change, so it must not gate one.
+on:
+  workflow_call:
+    inputs:
+      repository:
+        description: Consumer repository to check out (defaults to the caller's repository)
+        type: string
+        default: ''
+      ref:
+        description: Consumer ref to check out (empty lets actions/checkout resolve the correct ref, including PR merge refs)
+        type: string
+        default: ''
+      working-directory:
+        description: Consumer directory relative to GITHUB_WORKSPACE
+        type: string
+        default: '.'
+      linux-runner:
+        description: Runner label for every job in this workflow
+        type: string
+        default: 'ubuntu-latest'
+      macos-runner:
+        description: Runner label for macOS jobs (unused by this workflow; carried for input-set consistency across the family)
+        type: string
+        default: 'xcode-27'
+      native-cache-version:
+        description: Native cache key prefix (unused by this workflow; carried for input-set consistency across the family)
+        type: string
+        default: 'v1'
+      arguments:
+        description: Extra flags for check-dependency-age, split on whitespace (e.g. `--runtime-days 14`)
+        type: string
+        default: ''
+    secrets:
+      consumer-token:
+        description: PAT with read access to a private consumer repository; falls back to the caller's github.token (works for a public consumer)
+        required: false
+permissions:
+  contents: read
+jobs:
+  check:
+    name: Check
+    runs-on: ${{ inputs.linux-runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout consumer
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.consumer-token || github.token }}
+          persist-credentials: false
+      - name: Checkout shared-workflows
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .workflows
+          persist-credentials: false
+      # No setup, exactly as check.yml's contract step: the program is
+      # dependency-free Node, so the runner image's own node runs it, reached
+      # through the plain .workflows checkout ($WORKFLOWS_DIR is published by the
+      # setup action, which never runs in this job).
+      - name: Check dependency age
+        env:
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+          ARGUMENTS: ${{ inputs.arguments }}
+          # The job's own token, read-only: it only lifts GitHub's anonymous
+          # rate limit (60 requests an hour) for the versions.json and
+          # flake.lock lookups.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash ".workflows/scripts/checks/dependency-age.sh"

@@ -792,7 +792,11 @@ Fails when a pinned version is older than its limit while a newer release
 exists. A pin past its limit is fine while it is still the newest release: the
 limit is how long a pin may lag, not how old it may be. Dependabot only
 proposes a bump and cannot enforce a maximum age; this is the check that does.
-An app runs it for both kinds of dependency.
+An app runs it for both kinds of dependency, weekly in CI: `sync-tooling` gives
+it the `ci-dependency-age.yml` caller of shared-workflows'
+`check-dependency-age.yml`, which runs this program over the app's checkout and
+never gates a pull request, since the verdict moves with releases upstream
+rather than with the change. On a laptop it is `make check-dependency-age`.
 
 - **Kinds and limits:** `dependencies` and `optionalDependencies` are runtime,
   what ships in the app: 30 days (`--runtime-days`). `devDependencies` are
@@ -865,9 +869,9 @@ An app runs it for both kinds of dependency.
   when nothing is stale; 2 on a usage error, or a registry or network error,
   which the message names.
 
-shared-workflows runs it weekly over development dependencies only: the npm
-versions `sync-tooling` writes, this package's own `devDependencies` and
-`versions.json` (`make check-dependency-age`, `self-dependency-age.yml`).
+shared-workflows runs it weekly over its own development dependencies only:
+the npm versions `sync-tooling` writes, this package's own `devDependencies`
+and `versions.json` (`make check-dependency-age`, `self-dependency-age.yml`).
 
 ## The checks CI runs, for a laptop
 

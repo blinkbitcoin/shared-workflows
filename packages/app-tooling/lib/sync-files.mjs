@@ -36,6 +36,7 @@ export const FILES = [
   { path: 'security-settings.json', from: { expo: '../../security-settings.json', bare: '../../security-settings.json' }, profile: 'security' },
   { path: '.github/workflows/ci.yml', from: { expo: 'expo/workflows/ci.yml', bare: 'bare/workflows/ci.yml' } },
   { path: '.github/workflows/ci-code-scanning.yml', from: { expo: 'common/workflows/ci-code-scanning.yml', bare: 'common/workflows/ci-code-scanning.yml' } },
+  { path: '.github/workflows/ci-dependency-age.yml', from: { expo: 'common/workflows/ci-dependency-age.yml', bare: 'common/workflows/ci-dependency-age.yml' } },
   { path: '.github/workflows/pr-title.yml', from: { expo: 'common/workflows/pr-title.yml', bare: 'common/workflows/pr-title.yml' } },
   { path: '.github/workflows/pr-closed.yml', from: { expo: 'common/workflows/pr-closed.yml', bare: 'common/workflows/pr-closed.yml' } },
   { path: '.github/workflows/ci-security.yml', from: { expo: 'common/workflows/ci-security.yml', bare: 'common/workflows/ci-security.yml' } },

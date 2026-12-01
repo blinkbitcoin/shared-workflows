@@ -72,7 +72,7 @@ const fixture = (consumer, name) => readFileSync(new URL(`../../test/fixtures/${
 
 test('every app gets the callers whatever its profiles; the web export and deploy only on Expo with react-native-web', () => {
   const paths = (stack, deps) => wantedCallers(stack, deps).map((file) => file.path);
-  const common = ['ci.yml', 'ci-code-scanning.yml', 'pr-title.yml', 'pr-closed.yml', 'ci-security.yml'].map((name) => `.github/workflows/${name}`);
+  const common = ['ci.yml', 'ci-code-scanning.yml', 'ci-dependency-age.yml', 'pr-title.yml', 'pr-closed.yml', 'ci-security.yml'].map((name) => `.github/workflows/${name}`);
   assert.deepEqual(paths('expo'), common);
   assert.deepEqual(paths('expo', { 'react-native-web': '0.21.0' }), [...common, '.github/workflows/ci-web.yml', '.github/workflows/cd-web.yml']);
   assert.deepEqual(paths('bare', { 'react-native-web': '0.21.0' }), common);
@@ -80,7 +80,7 @@ test('every app gets the callers whatever its profiles; the web export and deplo
 });
 
 test("the callers are the guide's examples: the fixtures' files, the Expo ci.yml without the fixture's own mock API hooks", () => {
-  for (const name of ['ci-code-scanning.yml', 'pr-title.yml', 'pr-closed.yml', 'ci-security.yml']) {
+  for (const name of ['ci-code-scanning.yml', 'ci-dependency-age.yml', 'pr-title.yml', 'pr-closed.yml', 'ci-security.yml']) {
     assert.equal(starter(`common/workflows/${name}`), fixture('consumer-min', name), name);
   }
   for (const name of ['ci-web.yml', 'cd-web.yml']) assert.equal(starter(`expo/workflows/${name}`), fixture('consumer-min', name), name);

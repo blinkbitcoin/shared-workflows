@@ -21,7 +21,7 @@ setup() {
 # assertion here would still pass.
 @test "every reusable workflow this family publishes is present" {
   for w in check test-unit test-e2e build-web publish-badges pr-closed pr-title check-code-scanning \
-    check-security build-prepare build-ios build-android \
+    check-security check-dependency-age build-prepare build-ios build-android \
     publish-store publish-github-release publish-ota pr-store-notes publish-retry pr-release \
     publish-internal publish-beta publish-production publish-store-listing; do
     [ -f "$REPO_ROOT/.github/workflows/$w.yml" ] || {
@@ -210,6 +210,62 @@ setup() {
     || fail "code-scanning asks for more than three scopes: $(yq -r '.jobs."code-scanning".permissions' "$f")"
   [ "$(yq -r '.jobs.changes | has("permissions")' "$f")" = "false" ] \
     || fail "the changes job escalates permissions; only code-scanning may"
+}
+
+# check-dependency-age.yml takes the family's common inputs and one of its own,
+# `arguments`, with the same defaults as check.yml, and the optional token.
+@test "check-dependency-age.yml takes the common inputs, arguments and the optional consumer-token, with check.yml's defaults" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/check-dependency-age.yml"
+  [ "$(yq -r '.name' "$f")" = "Check dependency age" ] || fail "display name is $(yq -r '.name' "$f")"
+  inputs="$(yq -r '.on.workflow_call.inputs | keys | join(",")' "$f")"
+  [ "$inputs" = "repository,ref,working-directory,linux-runner,macos-runner,native-cache-version,arguments" ] \
+    || fail "inputs are $inputs"
+  for name in repository ref working-directory linux-runner macos-runner native-cache-version; do
+    for key in type default; do
+      ours="$(yq -r ".on.workflow_call.inputs.\"$name\".$key" "$f")"
+      theirs="$(yq -r ".on.workflow_call.inputs.\"$name\".$key" "$REPO_ROOT/.github/workflows/check.yml")"
+      [ "$ours" = "$theirs" ] || fail "$name's $key is '$ours', check.yml's is '$theirs'"
+    done
+  done
+  [ "$(yq -r '.on.workflow_call.inputs.arguments | .type + "=" + .default' "$f")" = "string=" ] \
+    || fail "arguments is not a string defaulting to empty"
+  [ "$(yq -r '.on.workflow_call.secrets | keys | join(",")' "$f")" = "consumer-token" ] \
+    || fail "secrets are $(yq -r '.on.workflow_call.secrets | keys | join(",")' "$f")"
+  [ "$(yq -r '.on.workflow_call | has("outputs")' "$f")" = "false" ] || fail "it declares outputs"
+}
+
+# Read-only at the top and nowhere wider: the job reads the checkout and public
+# registries, and its token only lifts GitHub's anonymous rate limit.
+@test "check-dependency-age.yml reads contents and asks for nothing more, anywhere" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/check-dependency-age.yml"
+  [ "$(yq -r '.permissions | to_entries | map(.key + "=" + .value) | join(",")' "$f")" = "contents=read" ] \
+    || fail "top-level permissions are $(yq -r '.permissions' "$f")"
+  [ "$(yq -r '[.jobs[] | select(has("permissions"))] | length' "$f")" = 0 ] || fail "a job declares permissions of its own"
+}
+
+# Like check.yml's contract step, it runs before any toolchain exists, on the
+# runner image's node: the program is dependency-free, and a Setup would spend a
+# minute installing tools nothing here runs.
+@test "check-dependency-age.yml never sets up the toolchain and runs the script from the .workflows checkout" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/check-dependency-age.yml"
+  [ "$(yq -r '.jobs | keys | join(",")' "$f")" = "check" ] || fail "jobs are $(yq -r '.jobs | keys | join(",")' "$f")"
+  uses="$(yq -r '.jobs.check.steps[] | select(has("uses")) | .uses' "$f")"
+  [ "$uses" = $'actions/checkout@v7\nactions/checkout@v7' ] || fail "steps use more than the two checkouts: $uses"
+  [ "$(checkout_with check-dependency-age.yml check persist-credentials)" = "false" ] \
+    || fail "the consumer checkout keeps its credentials"
+  shared='.jobs.check.steps[] | select(.name == "Checkout shared-workflows") | .with'
+  [ "$(yq -r "$shared | .repository + \" \" + .ref + \" \" + .path + \" \" + (.\"persist-credentials\" | tostring)" "$f")" \
+    = '${{ job.workflow_repository }} ${{ job.workflow_sha }} .workflows false' ] \
+    || fail "the shared checkout is not job.workflow_repository at job.workflow_sha into .workflows without credentials"
+  step='.jobs.check.steps[] | select(.name == "Check dependency age")'
+  [ "$(yq -r "$step | .run" "$f")" = 'bash ".workflows/scripts/checks/dependency-age.sh"' ] \
+    || fail "the step does not run scripts/checks/dependency-age.sh: $(yq -r "$step | .run" "$f")"
+  [ "$(yq -r "$step | .env | to_entries | map(.key + \"=\" + .value) | join(\" \")" "$f")" \
+    = 'WORKING_DIRECTORY=${{ inputs.working-directory }} ARGUMENTS=${{ inputs.arguments }} GITHUB_TOKEN=${{ github.token }}' ] \
+    || fail "the step's environment is $(yq -r "$step | .env" "$f")"
 }
 
 # The head half of the same range. changed-class.bats covers what the script

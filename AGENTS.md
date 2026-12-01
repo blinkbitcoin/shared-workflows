@@ -22,6 +22,7 @@ below drift apart.
 .github/workflows/  the reusable workflows (workflow_call) + this repo's self-* CI
 .github/actions/    composite actions (setup, maestro, forensics, free-disk, native-key)
 scripts/checks/     the check.yml steps (audit, commits, expo-health and expo-only, generated, secrets),
+                    and check-dependency-age.yml's one (dependency-age),
                     and run-script and run-consumer-or, which run the consumer's own script when it has one
 scripts/ci/         shared CI plumbing (changed-class, check-ci, pnpm-install, tool-version, gh-pages badges)
 scripts/e2e/        simulators, emulators, Metro, Maestro, forensics collection

@@ -125,9 +125,9 @@ test('--check on a fresh app names every difference, changes nothing, and fails'
   assert.ok(error.includes(`the "check:lint" script is missing; the shared one is "${SHARED_SCRIPTS['check:lint']}"`));
   assert.ok(error.includes(`oxlint is missing; the shared version is ${devDependencies.pins.oxlint}`));
   assert.ok(error.includes('jest-expo is missing: expo install jest-expo'));
-  // 14 scripts, the pins, 4 SDK-tied packages, 5 callers, 9 configuration files,
+  // 14 scripts, the pins, 4 SDK-tied packages, 6 callers, 9 configuration files,
   // 2 ignore lines, the .mise.toml block and the Makefile.
-  assert.equal(error.at(-1), `sync-tooling: ${14 + EXPO_PINS.length + 4 + 5 + 9 + 2 + 1 + 1} difference(s); run sync-tooling to apply them`);
+  assert.equal(error.at(-1), `sync-tooling: ${14 + EXPO_PINS.length + 4 + 6 + 9 + 2 + 1 + 1} difference(s); run sync-tooling to apply them`);
 });
 
 test("an app's own script is kept and noted, a version written another way is set, and a dependency stays where it is", () => {
@@ -365,7 +365,7 @@ test('a fresh app gets the callers, which bring their profiles in the same run: 
   rmSync(path.join(dir, '.github'), { recursive: true });
   const { code, log } = run(['--no-install'], dir);
   assert.equal(code, 0);
-  for (const name of ['ci.yml', 'ci-code-scanning.yml', 'pr-title.yml', 'pr-closed.yml', 'ci-security.yml']) assert.ok(log.includes(`created .github/workflows/${name}`), name);
+  for (const name of ['ci.yml', 'ci-code-scanning.yml', 'ci-dependency-age.yml', 'pr-title.yml', 'pr-closed.yml', 'ci-security.yml']) assert.ok(log.includes(`created .github/workflows/${name}`), name);
   assert.equal(text(dir, '.github/workflows/ci.yml'), readFileSync(new URL('./sync/files/bare/workflows/ci.yml', import.meta.url), 'utf8'), 'at v0 with no caller to follow');
   assert.ok(log.includes('created security-settings.json'));
   assert.equal(text(dir, 'security-settings.json'), readFileSync(new URL('./security-settings.json', import.meta.url), 'utf8'));

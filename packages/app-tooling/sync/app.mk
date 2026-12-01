@@ -143,6 +143,9 @@ check-security-binaries: ## Checks over built binaries (APK=... and/or IPA=...)
 check-code-scanning: ## CodeQL code scanning locally, with the configuration CI uses (needs a CodeQL CLI)
 	pnpm exec check-code-scanning
 
+check-dependency-age: ## Pinned versions past their age limit while a newer release exists (needs the network; CI runs it weekly)
+	pnpm exec check-dependency-age
+
 # ---------- Tests ----------
 test-unit: ## Unit and component tests
 	pnpm test
@@ -184,4 +187,4 @@ show-store-notes: ## Preview the store notes for HEAD (TAG=vX.Y.Z uses that rele
 help: ## Show this help
 	@pnpm exec help
 
-.PHONY: doctor install setup setup-toolchain setup-android setup-ios setup-maestro show-ports sync-tooling fix-tooling-pin check-contract check-types check-lint check-format check-unused check-spell check-docs check-licenses check-expo-health check-audit check-ci check-secrets check-generated check-prebuild check-release fix-format fix-lint check-security check-security-dependencies check-security-code check-security-policy check-security-sbom check-security-bundle check-security-mobile check-security-binaries check-code-scanning test-unit test-coverage test-scripts test-app test gen-badges build-web show-version verify-ios verify-android show-store-notes help
+.PHONY: doctor install setup setup-toolchain setup-android setup-ios setup-maestro show-ports sync-tooling fix-tooling-pin check-contract check-types check-lint check-format check-unused check-spell check-docs check-licenses check-expo-health check-audit check-ci check-secrets check-generated check-prebuild check-release fix-format fix-lint check-security check-security-dependencies check-security-code check-security-policy check-security-sbom check-security-bundle check-security-mobile check-security-binaries check-code-scanning check-dependency-age test-unit test-coverage test-scripts test-app test gen-badges build-web show-version verify-ios verify-android show-store-notes help

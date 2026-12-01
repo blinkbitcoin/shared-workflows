@@ -384,8 +384,8 @@ pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-t
   and is never rewritten.
 - **The CI callers**, the examples in this guide, each one the app lacks:
   `ci.yml` (checks, unit, E2E and badges; the bare one passes
-  `native-stack: bare`), `ci-code-scanning.yml`, `pr-title.yml`, `pr-closed.yml`,
-  `ci-security.yml`, and `ci-web.yml` and `cd-web.yml` for an Expo app with
+  `native-stack: bare`), `ci-code-scanning.yml`, `ci-dependency-age.yml`,
+  `pr-title.yml`, `pr-closed.yml`, `ci-security.yml`, and `ci-web.yml` and `cd-web.yml` for an Expo app with
   `react-native-web`. A caller is created at the ref the app's own callers
   already pin (a full SHA with its `# vX.Y.Z`, as the one-pin rule wants); in
   an app with none, at this package's commit and the release tag on it (`@v0`,
@@ -1650,6 +1650,49 @@ jobs:
       actions: read
       security-events: write
     uses: blinkbitcoin/shared-workflows/.github/workflows/check-security.yml@v0
+```
+
+### `check-dependency-age.yml`
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `repository`, `ref`, `working-directory`, `linux-runner` | (as above) | — |
+| `macos-runner`, `native-cache-version` | (unused) | — |
+| `arguments` | `''` | Extra flags for `check-dependency-age`, split on whitespace and never evaluated: `--runtime-days 14` for a tighter limit on what ships, `--flake-lock nix/flake.lock` for a lock somewhere else |
+
+Outputs: none. Secrets: `consumer-token` (optional).
+
+One job, `Check`, runs [the dependency age check](#dependency-age) over the
+app's checkout: each runtime dependency (`dependencies`, what ships in the
+app) may lag a newer release by 30 days, each development dependency
+(`devDependencies`) by 90, majors included, and when the app has a `flake.lock`,
+each GitHub input of its flake by 90 too. A pin the app holds back on purpose
+is an exception in the `dependencyAge` section of its `app-tooling.json`, with
+its reason, and does not fail the run. The job has no setup: the program is
+dependency-free Node, so the runner image's own node runs it
+(`scripts/checks/dependency-age.sh`), and the job's own read-only token only
+lifts GitHub's anonymous rate limit for the flake lookups.
+
+**Never on a pull request.** Whether a pin is too old moves with each release
+upstream, not with the change in front of a reviewer, so a pull request that
+touches no dependency would go red the day a package it never named published a
+new major. The caller runs weekly and on dispatch, and its run is the signal:
+a red one is a bump that is due. `sync-tooling` gives every app this caller:
+
+```yaml
+# .github/workflows/ci-dependency-age.yml
+name: CI / Dependency age
+# Weekly, never on a pull request: the verdict moves with releases upstream, not with the change.
+on:
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dependency-age:
+    name: Dependency age
+    uses: blinkbitcoin/shared-workflows/.github/workflows/check-dependency-age.yml@v0
 ```
 
 ## Release workflows
@@ -4182,8 +4225,12 @@ In shared-workflows itself, `make report-run-timing RUN=<run URL>` runs it
 pinned version is older than its limit while a newer release exists.
 Dependabot only proposes a bump and cannot enforce a maximum age; this check
 can. It reads the publish dates from the npm registry, and a Nix flake's from
-GitHub, so it needs the network and belongs in a scheduled job or a laptop run,
-not in `make check`.
+GitHub, so it needs the network, and its verdict moves with each release
+upstream rather than with a change: it is not in `make check` and gates no pull
+request. Every app runs it weekly through
+[`check-dependency-age.yml`](#check-dependency-ageyml), from the
+`ci-dependency-age.yml` caller `sync-tooling` gives it, and on a laptop with
+`make check-dependency-age`.
 
 ```sh
 pnpm exec check-dependency-age                       # ./package.json, and ./flake.lock when there is one
