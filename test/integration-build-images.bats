@@ -235,3 +235,13 @@ BODY
     grep -Eq "(^| )${package//./\\.}( |\$)" "$dockerfile" || fail "runner.Dockerfile does not install $package"
   done
 }
+
+@test "the runner image points Node, OpenSSL and Python's requests at the test authority" {
+  dockerfile="$REPO_ROOT/test/integration/images/runner.Dockerfile"
+  # requests reads certifi's bundle unless REQUESTS_CA_BUNDLE names another:
+  # without it Semgrep's registry fetches fail their TLS handshake.
+  for setting in NODE_EXTRA_CA_CERTS=/etc/integration/ca.pem SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+    REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt; do
+    grep -Eq "^(ENV )? *${setting}( \\\\)?\$" "$dockerfile" || fail "runner.Dockerfile does not set $setting"
+  done
+}

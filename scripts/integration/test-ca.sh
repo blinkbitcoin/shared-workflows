@@ -11,7 +11,8 @@
 # The authority lives for the checkout, not the run: an existing one is kept
 # while it is valid for another day, and the server certificate is issued again
 # only when the host list changed, when it expires within a day, when it no
-# longer verifies against the authority, or when the authority was remade. A
+# longer verifies against the authority, when it lacks its key identifiers,
+# or when the authority was remade. A
 # caller passes a directory under its cache ($XDG_CACHE_HOME/shared-workflows-
 # integration/ca), so a second run finds both and writes nothing. Both are
 # valid for 30 days. The images bake the authority in (build-images.sh), so a
@@ -50,6 +51,21 @@ valid_for_a_day() {
 # LibreSSL, macOS's openssl, signs with SHA-1 unless told otherwise, and Node
 # and OpenSSL 3 clients refuse a server certificate signed that way, so every
 # signature names SHA-256 and a kept certificate is held to it.
+# with_key_identifiers FILE NAME... - FILE carries each X509v3 NAME Key
+# Identifier. Python 3.13 and later verify strictly (VERIFY_X509_STRICT): an
+# authority without a Subject Key Identifier, or a certificate it issued
+# without an Authority Key Identifier, fails with "Missing Authority Key
+# Identifier", which once made every Semgrep registry fetch fail its TLS
+# handshake and Semgrep exit 2 after its retries.
+with_key_identifiers() {
+  local file="$1" text name
+  shift
+  text="$(openssl x509 -in "$file" -noout -text 2> /dev/null)" || return 1
+  for name in "$@"; do
+    [[ "$text" == *"X509v3 $name Key Identifier"* ]] || return 1
+  done
+}
+
 signed_with_sha256() {
   local text
   text="$(openssl x509 -in "$1" -noout -text 2> /dev/null)" || return 1
@@ -61,7 +77,7 @@ hosts="$(printf '%s\n' "$@" | env LC_ALL=C sort -u)"
 mkdir -p "$dir"
 
 # The authority.
-if valid_for_a_day "$dir/ca.pem" && [ -s "$dir/ca-key.pem" ]; then
+if valid_for_a_day "$dir/ca.pem" && [ -s "$dir/ca-key.pem" ] && with_key_identifiers "$dir/ca.pem" Subject; then
   ca_remade=""
 else
   ca_remade=1
@@ -76,6 +92,7 @@ CN = shared-workflows integration test authority
 [ca]
 basicConstraints = critical,CA:TRUE
 keyUsage = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
 CNF
   ossl req -new -x509 -sha256 -key "$work/ca-key.pem" -days "$days" -config "$work/ca.cnf" -extensions ca -out "$work/ca.pem"
   mv -f "$work/ca-key.pem" "$dir/ca-key.pem"
@@ -89,7 +106,7 @@ keep_server=""
 if [ -z "$ca_remade" ] && [ -s "$dir/server-key.pem" ] && [ -f "$dir/server-hosts" ] \
   && [ "$(cat "$dir/server-hosts")" = "$hosts" ] && valid_for_a_day "$dir/server.pem" \
   && openssl verify -CAfile "$dir/ca.pem" "$dir/server.pem" > /dev/null 2>&1 \
-  && signed_with_sha256 "$dir/server.pem"; then
+  && signed_with_sha256 "$dir/server.pem" && with_key_identifiers "$dir/server.pem" Subject Authority; then
   keep_server=1
 fi
 
@@ -114,6 +131,8 @@ CN = $first
 subjectAltName = $names
 extendedKeyUsage = serverAuth
 basicConstraints = CA:FALSE
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
 CNF
   ossl ecparam -name prime256v1 -genkey -noout -out "$work/server-key.pem"
   ossl req -new -key "$work/server-key.pem" -config "$work/server.cnf" -out "$work/server.csr"

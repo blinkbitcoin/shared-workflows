@@ -72,6 +72,9 @@ RUN set -eu; \
     printf 'install: --conservative\n' > /etc/integration/gemrc
 ENV GEMRC=/etc/integration/gemrc
 
-# Node reads neither the system store nor the bundle by default.
+# Node reads neither the system store nor the bundle by default, and Python's
+# requests (Semgrep's registry fetches) reads certifi's bundle unless
+# REQUESTS_CA_BUNDLE names another.
 ENV NODE_EXTRA_CA_CERTS=/etc/integration/ca.pem \
-    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+    REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt

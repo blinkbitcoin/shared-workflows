@@ -13,7 +13,8 @@
 # expiry being remade, a server certificate that no longer verifies, and both
 # certificates signed with SHA-256 (LibreSSL, macOS's openssl, signs with SHA-1
 # by default, which Node and OpenSSL 3 clients refuse), a kept SHA-1 one
-# re-issued.
+# re-issued, and the key identifiers Python 3.13's strict verification needs
+# (an authority or a server certificate without them remade).
 
 load test_helper
 
@@ -185,4 +186,41 @@ sum() { cksum < "$1"; }
   run bash "$SCRIPT" "$CA_DIR" github.com
   [ "$status" -ne 0 ] || fail "a failing openssl was ignored"
   [[ "$output" == *"openssl"* ]] || fail "openssl not named: $output"
+}
+
+@test "the authority has a subject key identifier and the server certificate both, which Python 3.13's strict check requires" {
+  run bash "$SCRIPT" "$CA_DIR" github.com
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local text
+  text="$(openssl x509 -in "$CA_DIR/ca.pem" -noout -text)"
+  [[ "$text" == *"X509v3 Subject Key Identifier"* ]] || fail "ca.pem has no subject key identifier"
+  text="$(openssl x509 -in "$CA_DIR/server.pem" -noout -text)"
+  [[ "$text" == *"X509v3 Subject Key Identifier"* ]] || fail "server.pem has no subject key identifier"
+  [[ "$text" == *"X509v3 Authority Key Identifier"* ]] || fail "server.pem has no authority key identifier"
+}
+
+@test "a server certificate without an authority key identifier is re-issued, though it verifies and names the hosts" {
+  bash "$SCRIPT" "$CA_DIR" github.com
+  # LibreSSL and OpenSSL 3.0 add no key identifiers unless asked; OpenSSL 3.2 does.
+  printf '[x]\nsubjectAltName=DNS:github.com\n' > "$BATS_TEST_TMPDIR/ext.cnf"
+  openssl req -new -key "$CA_DIR/server-key.pem" -subj "/CN=github.com" -out "$BATS_TEST_TMPDIR/s.csr"
+  openssl x509 -req -sha256 -in "$BATS_TEST_TMPDIR/s.csr" -CA "$CA_DIR/ca.pem" -CAkey "$CA_DIR/ca-key.pem" -CAcreateserial \
+    -days 30 -extfile "$BATS_TEST_TMPDIR/ext.cnf" -extensions x -out "$CA_DIR/server.pem"
+  openssl x509 -in "$CA_DIR/server.pem" -noout -text | grep -q 'Authority Key Identifier' && skip "this openssl always adds an authority key identifier"
+  run bash "$SCRIPT" "$CA_DIR" github.com
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  traced "$output" "Issue the integration server certificate" || fail "the certificate without key identifiers was kept: $output"
+  openssl x509 -in "$CA_DIR/server.pem" -noout -text | grep -q 'Authority Key Identifier' || fail "the re-issued server.pem has no authority key identifier"
+}
+
+@test "an authority without a subject key identifier is remade, and the server certificate with it" {
+  bash "$SCRIPT" "$CA_DIR" github.com
+  printf '[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=old\n[ca]\nbasicConstraints=critical,CA:TRUE\n' > "$BATS_TEST_TMPDIR/ca.cnf"
+  openssl req -new -x509 -sha256 -key "$CA_DIR/ca-key.pem" -days 30 -config "$BATS_TEST_TMPDIR/ca.cnf" -extensions ca -out "$CA_DIR/ca.pem"
+  openssl x509 -in "$CA_DIR/ca.pem" -noout -text | grep -q 'Subject Key Identifier' && skip "this openssl always adds a subject key identifier"
+  run bash "$SCRIPT" "$CA_DIR" github.com
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  traced "$output" "Make the integration authority" || fail "the authority without a subject key identifier was kept: $output"
+  openssl x509 -in "$CA_DIR/ca.pem" -noout -text | grep -q 'Subject Key Identifier' || fail "the remade ca.pem has no subject key identifier"
+  openssl verify -CAfile "$CA_DIR/ca.pem" "$CA_DIR/server.pem" || fail "server.pem was not re-issued under the new authority"
 }
