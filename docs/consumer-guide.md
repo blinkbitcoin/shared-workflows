@@ -3899,7 +3899,7 @@ which is still in alpha, and oxlint's port of the React Compiler's rules is
 new), and drops `eslint`, `eslint-config-expo` and `globals`; pnpm still
 installs an `eslint` underneath `eslint-plugin-expo`, which the plugin needs
 for itself. Its lint gate runs `oxlint --deny-warnings`, as the shared commit
-hook does. The file is `.mts` because Node loads one as an ES module whatever
+hook does, over every staged JS/TS file the configuration covers. The file is `.mts` because Node loads one as an ES module whatever
 `package.json` says, without the warning an untyped `.ts` gets; oxlint finds
 either. The preset imports nothing: oxlint resolves `eslint-plugin-expo` from
 the app's file, and `defineConfig` is oxlint's own.
