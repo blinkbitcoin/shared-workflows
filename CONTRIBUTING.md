@@ -369,9 +369,10 @@ set has no whole-run limit. **Each scenario is stopped at its set's ceiling,
 `timeout`; the line that says a cell started names its limit. These ceilings
 are for a warm act cache (below), one a run of the scenario filled to its end:
 a cell whose act ended before its limit writes `.filled` into it. A cold one,
-on the first run, after `--refresh-cache` or `--record`, or after a run
-stopped at its limit, gets the slow set's 1200 seconds, since a job stopped at
-its limit never reaches the post steps that save the cache. Judge the times
+on the first run or after `--refresh-cache` or `--record`, gets the slow
+set's 1200 seconds, since a job stopped at its limit never reaches the post
+steps that save the cache. A run stopped at its limit leaves an earlier
+`.filled` in place, so a scenario too slow on a warm cache stays held to 300. Judge the times
 on a warm replay.
 
 **Each scenario keeps an act cache of its own** across runs, in
