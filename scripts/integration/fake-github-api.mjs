@@ -49,6 +49,20 @@ export function workflowId(file) {
   return hash % 1_000_000_000;
 }
 
+/**
+ * The ref a refs route names. octokit sends the ref's slashes as %2F
+ * (`git/ref/heads%2Frelease-please--branches--main`, RPA:18463, RPA:18636),
+ * which GitHub decodes; a segment that is not valid percent-encoding is taken
+ * as it is.
+ */
+export function refName(segment) {
+  try {
+    return `refs/${decodeURIComponent(segment)}`;
+  } catch {
+    return `refs/${segment}`;
+  }
+}
+
 /** The highest id in ITEMS plus one, at least 1. */
 function nextId(items) {
   return items.reduce((top, item) => Math.max(top, item.id), 0) + 1;
@@ -333,8 +347,9 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
     // delete one.
     if ((route = on('GET', '/git/ref/(.+)'))) {
       const dir = repository(route[1], route[2]);
-      const sha = dir && (await refSha(dir, `refs/${route[3]}`));
-      return sha ? answer(200, { ref: `refs/${route[3]}`, object: { sha, type: 'commit' } }) : notFound();
+      const ref = refName(route[3]);
+      const sha = dir && (await refSha(dir, ref));
+      return sha ? answer(200, { ref, object: { sha, type: 'commit' } }) : notFound();
     }
     if ((route = on('POST', '/git/refs'))) {
       const dir = repository(route[1], route[2]);
@@ -348,7 +363,7 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
     }
     if ((route = on('DELETE', '/git/refs/(.+)'))) {
       const dir = repository(route[1], route[2]);
-      const ref = `refs/${route[3]}`;
+      const ref = refName(route[3]);
       if (!dir || !(await refSha(dir, ref))) return answer(422, { message: 'Reference does not exist' });
       await gitValue(dir, ['update-ref', '-d', ref]);
       return answer(204);
@@ -492,6 +507,14 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
     if (req.method === 'POST' && /^\/app\/installations\/\d+\/access_tokens$/.test(pathname)) {
       return answer(201, { token: 'ghs_fake-installation-token', expires_at: '2099-01-01T00:00:00Z', permissions: {}, repository_selection: 'selected' });
     }
+
+    // github/codeql-action/init@v4 (4.39.5, .github/workflows/check-code-scanning.yml:142),
+    // lib/entry-points.js of its tag in the mirror: the repository's custom
+    // properties (:180430, read when the event's repository owner is an
+    // organisation), none, and its feature flags (:182007; any status but 403
+    // fails the step), none, so every feature takes its default.
+    if ((route = on('GET', '/properties/values'))) return repository(route[1], route[2]) ? answer(200, []) : notFound();
+    if ((route = on('GET', '/code-scanning/codeql-action/features'))) return repository(route[1], route[2]) ? answer(200, {}) : notFound();
 
     // github/codeql-action/upload-sarif, .github/workflows/check-security.yml:832:
     // the upload, then its processing status.
@@ -643,7 +666,7 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
     }
     if ((route = on('PATCH', '/git/refs/(.+)'))) {
       const dir = repository(route[1], route[2]);
-      const ref = `refs/${route[3]}`;
+      const ref = refName(route[3]);
       const current = dir && (await refSha(dir, ref));
       if (!current) return answer(422, { message: 'Reference does not exist' });
       const { sha = '', force = false } = json(body);

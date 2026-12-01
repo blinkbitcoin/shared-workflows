@@ -24,7 +24,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { createApi, initialState, operationName, repositoryView, treeBytes, workflowId } from '../scripts/integration/fake-github-api.mjs';
+import { createApi, initialState, operationName, refName, repositoryView, treeBytes, workflowId } from '../scripts/integration/fake-github-api.mjs';
 
 const SHA = 'a'.repeat(40);
 const scratch = mkdtempSync(path.join(tmpdir(), 'fake-github-api-'));
@@ -495,6 +495,17 @@ test("release-please writes a release pull request's commit: a tree over a base,
   assert.match((await call('PATCH', '/repos/o/r/git/refs/heads/gone', { body: { sha: commit } })).body.message, /does not exist/);
   assert.equal((await call('PATCH', '/repos/o/missing/git/refs/heads/main', { body: { sha: commit } })).status, 422);
 
+  // octokit sends a ref's slashes as %2F, which GitHub decodes: release-please
+  // looks its branch up (404), creates it, then force-moves it (RPA:18463, RPA:18636).
+  const encoded = '/repos/o/r/git/ref/heads%2Frelease-please--branches--main';
+  assert.equal((await call('GET', encoded)).status, 404);
+  assert.equal((await call('POST', '/repos/o/r/git/refs', { body: { ref: 'refs/heads/release-please--branches--main', sha: commit } })).status, 201);
+  assert.deepEqual((await call('GET', encoded)).body, { ref: 'refs/heads/release-please--branches--main', object: { sha: commit, type: 'commit' } });
+  const forced = await call('PATCH', '/repos/o/r/git/refs/heads%2Frelease-please--branches--main', { body: { sha: nested.body.sha, force: true } });
+  assert.deepEqual([forced.status, forced.body.ref], [200, 'refs/heads/release-please--branches--main']);
+  assert.equal(git(dir, 'rev-parse', 'refs/heads/release-please--branches--main'), nested.body.sha);
+  assert.equal((await call('DELETE', '/repos/o/r/git/refs/heads%2Frelease-please--branches--main')).status, 204);
+
   for (const body of [
     { base_tree: SHA, tree: [] },
     { base_tree: commit, tree: [] },
@@ -566,4 +577,19 @@ test('treeBytes orders a tree as git does, a subtree by its name with a slash', 
   const names = (bytes) => [...bytes.toString('latin1').matchAll(/\d+ ([^\0]+)\0/g)].map((match) => match[1]);
   assert.deepEqual(names(treeBytes([{ name: 'a.b', mode: '100644', sha }, { name: 'a', mode: '40000', sha }, { name: 'a-', mode: '100644', sha }])), ['a-', 'a.b', 'a']);
   assert.equal(treeBytes([]).length, 0);
+});
+
+test('refName decodes the %2F octokit sends, and keeps a segment that is not valid percent-encoding', () => {
+  assert.equal(refName('heads%2Frelease-please--branches--main'), 'refs/heads/release-please--branches--main');
+  assert.equal(refName('tags/v1'), 'refs/tags/v1');
+  assert.equal(refName('heads/%E0%A4%A'), 'refs/heads/%E0%A4%A');
+});
+
+test('codeql-action init reads the repository properties and feature flags: none of either', async () => {
+  const { options } = repositories();
+  const { call } = api({}, options);
+  assert.deepEqual((await call('GET', '/repos/o/r/properties/values')).body, []);
+  assert.deepEqual((await call('GET', '/repos/o/r/code-scanning/codeql-action/features?features=a,b')).body, {});
+  assert.equal((await call('GET', '/repos/o/missing/properties/values')).status, 404);
+  assert.equal((await call('GET', '/repos/o/missing/code-scanning/codeql-action/features')).status, 404);
 });
