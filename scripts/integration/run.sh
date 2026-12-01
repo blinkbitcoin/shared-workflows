@@ -858,6 +858,7 @@ run_cell() {
     [ -z "$word" ] || substitutions+=("$word")
   done <<< "$words"
 
+  # gh 2.105 sends sampled telemetry to cafe.github.com, a sink hit: GH_TELEMETRY=false turns it off (gh help environment).
   docker run --rm --name "$network-act" --network "$network" --dns "$sink_address" \
     -e ACT_DISABLE_VERSION_CHECK=1 \
     -v /var/run/docker.sock:/var/run/docker.sock \
@@ -882,6 +883,7 @@ run_cell() {
     --cache-server-port 34568 \
     --cache-server-path /integration/actcache \
     -s GITHUB_TOKEN=integration-fake-token \
+    --env GH_TELEMETRY=false --env DO_NOT_TRACK=1 \
     ${files[@]+"${files[@]}"} \
     ${substitutions[@]+"${substitutions[@]}"} \
     --var "INTEGRATION_CONSUMER_SHA=$consumer_commit" \

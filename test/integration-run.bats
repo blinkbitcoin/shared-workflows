@@ -531,6 +531,13 @@ BODY
   not_contains "$(stub_calls docker)" "secret-value-7731" || fail "a secret was passed on a command line"
 }
 
+@test "every job runs with gh's telemetry off, so it never reaches the sink" {
+  scenario hello
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$(docker_calls 'run --rm --name')" "--env GH_TELEMETRY=false --env DO_NOT_TRACK=1" || fail "gh's telemetry is not turned off: $(docker_calls 'run --rm --name')"
+}
+
 @test "a scenario that needs KVM is skipped, never passed, on a host without it, and runs with the device on a host with it" {
   scenario emulator
   printf '{"needs": ["kvm"], "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/emulator/expect.json"
