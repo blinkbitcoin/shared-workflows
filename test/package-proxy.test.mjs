@@ -206,6 +206,56 @@ test('cacheKey is the sha256 of the method, a space, the host, the path with its
   assert.equal(cacheKey('GET', 'registry.npmjs.org', '/is-number?a=1', 'application/json'), json);
 });
 
+test('cacheKey adds a newline and the sha256 of the body for a method with a body, an absent one counting as empty, and never for a GET or a HEAD', () => {
+  const sha = (text) => createHash('sha256').update(text).digest('hex');
+  const post = (body) => sha(`POST api.osv.dev/v1/querybatch\napplication/json\n${sha(body)}`);
+  assert.equal(cacheKey('POST', 'api.osv.dev', '/v1/querybatch', 'application/json', Buffer.from('{"a":1}')), post('{"a":1}'));
+  assert.equal(cacheKey('POST', 'api.osv.dev', '/v1/querybatch', 'application/json'), post(''));
+  assert.notEqual(
+    cacheKey('POST', 'api.osv.dev', '/v1/querybatch', 'application/json', Buffer.from('{"a":2}')),
+    post('{"a":1}'),
+    'another body is another key',
+  );
+  assert.equal(
+    cacheKey('PUT', 'api.osv.dev', '/x', '', Buffer.from('b')),
+    sha(`PUT api.osv.dev/x\n\n${sha('b')}`),
+    'any method but GET and HEAD keys its body',
+  );
+  for (const method of ['GET', 'HEAD']) {
+    assert.equal(
+      cacheKey(method, 'registry.npmjs.org', '/is-number', '', Buffer.from('ignored')),
+      sha(`${method} registry.npmjs.org/is-number\n`),
+      `a ${method} key is what it was before bodies were keyed`,
+    );
+  }
+});
+
+test('POSTs to one URL with different bodies are recorded and replayed apart, and a body never recorded is a miss', async () => {
+  const dir = cacheDir();
+  const target = '/-/npm/v1/security/advisories/bulk';
+  const remote = upstream({
+    [`POST https://registry.npmjs.org${target}`]: (request) => ({ body: `advice on ${request.body.toString()}` }),
+  });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
+  const first = await send(recording.port, 'registry.npmjs.org', target, { method: 'POST', body: '{"is-number":["1.0.0"]}' });
+  const second = await send(recording.port, 'registry.npmjs.org', target, { method: 'POST', body: '{"left-pad":["1.3.0"]}' });
+  await recording.close();
+  assert.equal(first.body.toString(), 'advice on {"is-number":["1.0.0"]}');
+  assert.equal(second.body.toString(), 'advice on {"left-pad":["1.3.0"]}');
+  assert.deepEqual(readdirSync(dir).sort(), [
+    cacheKey('POST', 'registry.npmjs.org', target, '', Buffer.from('{"is-number":["1.0.0"]}')),
+    cacheKey('POST', 'registry.npmjs.org', target, '', Buffer.from('{"left-pad":["1.3.0"]}')),
+  ].sort());
+  const replaying = await proxy('replay', { dir });
+  const again = await send(replaying.port, 'registry.npmjs.org', target, { method: 'POST', body: '{"left-pad":["1.3.0"]}' });
+  const other = await send(replaying.port, 'registry.npmjs.org', target, { method: 'POST', body: '{"is-odd":["3.0.1"]}' });
+  await replaying.close();
+  assert.equal(again.status, 200);
+  assert.equal(again.body.toString(), 'advice on {"left-pad":["1.3.0"]}', 'each body has its own answer');
+  assert.equal(other.status, 599, 'a body never recorded is not answered with another body\'s answer');
+  assert.deepEqual(replaying.entries.map((entry) => entry.outcome), ['replayed', 'missed']);
+});
+
 test('normalAccept lowers the Accept and drops the whitespace around commas and semicolons; none is empty', () => {
   assert.equal(
     normalAccept(' Application/VND.npm.install-v1+json ; q=1.0 ,  application/json ;q=0.8, */*  '),

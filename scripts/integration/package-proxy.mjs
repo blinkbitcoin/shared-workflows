@@ -109,15 +109,24 @@ const DROPPED_REQUEST = new Set([
 /** Does nothing; a stream callback or error listener whose outcome is handled elsewhere. */
 function ignore() {}
 
+/** Methods whose request carries no body to key on: their answer is the URL's and the Accept's alone. */
+const BODILESS = new Set(['GET', 'HEAD']);
+
 /**
  * The cache key of a request: sha256 of `METHOD HOSTPATH`, the path with its
  * query string, then a newline and ACCEPT, the request's normal Accept. One
  * URL can have several answers by Accept (`Vary: Accept`): registry.npmjs.org
  * serves npm, npx and corepack the abbreviated install-v1 document, and pnpm
  * the full one with each version's `time`, which minimumReleaseAge needs.
+ * For a method with a body (any but GET and HEAD) a newline and the sha256 of
+ * BODY follow, an absent body counting as empty: one URL answers each body on
+ * its own (osv-scanner's POST /v1/querybatch asks about other packages each
+ * time). A GET or a HEAD key is the same as before bodies were keyed, so the
+ * recordings made then still replay.
  */
-export function cacheKey(method, host, target, accept = '') {
-  return createHash('sha256').update(`${method} ${host}${target}\n${accept}`).digest('hex');
+export function cacheKey(method, host, target, accept = '', body = Buffer.alloc(0)) {
+  const bodyPart = BODILESS.has(method) ? '' : `\n${createHash('sha256').update(body).digest('hex')}`;
+  return createHash('sha256').update(`${method} ${host}${target}\n${accept}${bodyPart}`).digest('hex');
 }
 
 /**
@@ -205,7 +214,8 @@ export async function recordedTufExpiry(cacheDir) {
  *   anything else a URL would rewrite, and a redirect whose Location's path
  *   carries a dot segment: what is checked is always what is fetched.
  * - Each answer is kept under `cacheKey`: the method, the host, the path with
- *   its query string, and the request's Accept (`normalAccept`).
+ *   its query string, the request's Accept (`normalAccept`) and, for a method
+ *   with a body, the body, which is read whole before the key is made.
  * - MODE `replay`: answers from CACHEDIR only, the status, headers and body as
  *   recorded; a request never recorded gets 599, logged `missed`.
  * - MODE `record`: asks upstream through FETCHIMPL every time, follows
@@ -245,13 +255,28 @@ export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl, retr
       note(403, 'denied');
       return;
     }
-    const file = path.join(cacheDir, cacheKey(req.method, host, req.url, normalAccept(req.headers.accept)));
-    if (mode === 'replay') {
-      replay(req, res, { host, file, note });
-      return;
-    }
-    record(req, res, { host, file, note, allowed, fetchImpl, retryDelays });
+    answer(req, res, { host, note, mode, cacheDir, allowed, fetchImpl, retryDelays });
   };
+}
+
+/**
+ * Read REQ's body whole, make its cache key, and answer it from the cache in
+ * MODE `replay` or from upstream in MODE `record`. A request whose body breaks
+ * off before its end gets no answer: its client is gone.
+ */
+async function answer(req, res, { host, note, mode, cacheDir, allowed, fetchImpl, retryDelays }) {
+  let body;
+  try {
+    body = await buffer(req);
+  } catch {
+    return;
+  }
+  const file = path.join(cacheDir, cacheKey(req.method, host, req.url, normalAccept(req.headers.accept), body));
+  if (mode === 'replay') {
+    await replay(req, res, { host, file, note });
+    return;
+  }
+  await record(req, res, { host, file, note, allowed, fetchImpl, retryDelays, body });
 }
 
 /**
@@ -281,13 +306,7 @@ async function replay(req, res, { host, file, note }) {
 }
 
 /** Ask upstream for REQ, following redirects to allowed hosts, and answer with what comes back. */
-async function record(req, res, { host, file, note, allowed, fetchImpl, retryDelays }) {
-  let body;
-  try {
-    body = await buffer(req);
-  } catch {
-    return;
-  }
+async function record(req, res, { host, file, note, allowed, fetchImpl, retryDelays, body }) {
   const first = `https://${host}${req.url}`;
   const headers = { ...without(req.headers, DROPPED_REQUEST), 'accept-encoding': 'identity' };
   const upstreamError = (reason) => {
