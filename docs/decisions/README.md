@@ -19,6 +19,7 @@ both repositories.
 | ADR | Decision | Date |
 |---|---|---|
 | [0026](0026-oxlint-for-react-and-expo-rules.md) | oxlint runs the React, React Compiler and Expo rules in place of ESLint; Biome keeps the rest,<br>and the preset carries exactly the rules ESLint enabled, eight named with the reason they are not | 2026-11-30 |
+| [0027](0027-integration-tests-sealed-network.md) | Integration runs put act, its jobs and a fake `github.com` on one internal Docker network, trusting a test authority;<br>act's empty `job.workflow_sha` falls back to the snapshot clone's `HEAD` through `actions/checkout` | 2026-12-01 |
 
 The records moved from the template:
 
