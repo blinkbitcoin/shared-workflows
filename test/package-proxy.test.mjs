@@ -3,8 +3,10 @@
 // recording the real answers once (--mode record) and replaying them
 // afterwards (--mode replay).
 //
-// Covered here: the cache key (the method, the host and the path with its
-// query string); a recorded answer replayed byte for byte, with its status and
+// Covered here: the cache key (the method, the host, the path with its query
+// string and the Accept, lower-cased and without the whitespace around commas
+// and semicolons, so npm's abbreviated and full documents are kept apart and a
+// respelled Accept hits the same entry); a recorded answer replayed byte for byte, with its status and
 // headers but without `date`, `set-cookie` or hop-by-hop headers, and its
 // content-length the stored body's size; a HEAD answer; a 404 recorded and
 // replayed; a recording refreshing an older one; a replay miss (599, naming
@@ -47,6 +49,7 @@ import {
   cacheKey,
   createPackageProxy,
   main,
+  normalAccept,
   resolverLookup,
   upstreamFetch,
 } from '../scripts/integration/package-proxy.mjs';
@@ -179,11 +182,55 @@ function nameless10(port, target) {
 /** Every byte value, a few times over: a body no text handling survives. */
 const BINARY = Buffer.concat(Array.from({ length: 4 }, () => Buffer.from(Array.from({ length: 256 }, (_, index) => index))));
 
-test('cacheKey is the sha256 of the method, a space, the host and the path with its query', () => {
-  const expected = createHash('sha256').update('GET registry.npmjs.org/is-number?a=1').digest('hex');
+test('cacheKey is the sha256 of the method, a space, the host, the path with its query, a newline and the Accept', () => {
+  const expected = createHash('sha256').update('GET registry.npmjs.org/is-number?a=1\n').digest('hex');
   assert.equal(cacheKey('GET', 'registry.npmjs.org', '/is-number?a=1'), expected);
+  assert.equal(cacheKey('GET', 'registry.npmjs.org', '/is-number?a=1', ''), expected);
   assert.notEqual(cacheKey('GET', 'registry.npmjs.org', '/is-number?a=2'), expected);
   assert.notEqual(cacheKey('HEAD', 'registry.npmjs.org', '/is-number?a=1'), expected);
+  const json = createHash('sha256').update('GET registry.npmjs.org/is-number?a=1\napplication/json').digest('hex');
+  assert.equal(cacheKey('GET', 'registry.npmjs.org', '/is-number?a=1', 'application/json'), json);
+});
+
+test('normalAccept lowers the Accept and drops the whitespace around commas and semicolons; none is empty', () => {
+  assert.equal(
+    normalAccept(' Application/VND.npm.install-v1+json ; q=1.0 ,  application/json ;q=0.8, */*  '),
+    'application/vnd.npm.install-v1+json;q=1.0,application/json;q=0.8,*/*',
+  );
+  assert.equal(normalAccept(undefined), '');
+  assert.equal(normalAccept(''), '');
+});
+
+test('answers to one URL under different Accept values are recorded and replayed apart, whatever the spelling', async () => {
+  const dir = cacheDir();
+  const ABBREVIATED = 'application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*';
+  const remote = upstream({
+    'https://registry.npmjs.org/x': (request) => ({
+      headers: { vary: 'accept' },
+      body: request.headers.accept === ABBREVIATED ? 'abbreviated' : `full for ${request.headers.accept}`,
+    }),
+  });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
+  await send(recording.port, 'registry.npmjs.org', '/x', { headers: { accept: ABBREVIATED } });
+  await send(recording.port, 'registry.npmjs.org', '/x', { headers: { accept: '*/*' } });
+  await recording.close();
+  assert.deepEqual(remote.calls.map((call) => call.headers.accept), [ABBREVIATED, '*/*'], 'the client Accept goes upstream as it was');
+  assert.deepEqual(readdirSync(dir).sort(), [
+    cacheKey('GET', 'registry.npmjs.org', '/x', normalAccept(ABBREVIATED)),
+    cacheKey('GET', 'registry.npmjs.org', '/x', '*/*'),
+  ].sort());
+  const replaying = await proxy('replay', { dir });
+  const abbreviated = await send(replaying.port, 'registry.npmjs.org', '/x', { headers: { accept: ABBREVIATED } });
+  const respelled = await send(replaying.port, 'registry.npmjs.org', '/x', {
+    headers: { accept: 'Application/VND.npm.install-v1+json;q=1.0 ,application/json ; q=0.8,*/*' },
+  });
+  const any = await send(replaying.port, 'registry.npmjs.org', '/x', { headers: { accept: '*/*' } });
+  const none = await send(replaying.port, 'registry.npmjs.org', '/x');
+  await replaying.close();
+  assert.equal(abbreviated.body.toString(), 'abbreviated');
+  assert.equal(respelled.body.toString(), 'abbreviated');
+  assert.equal(any.body.toString(), 'full for */*');
+  assert.equal(none.status, 599, 'no Accept is an Accept of its own');
 });
 
 test('a recorded answer is stored and logged, and replay answers it byte for byte', async () => {

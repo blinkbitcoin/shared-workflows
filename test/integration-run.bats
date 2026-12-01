@@ -21,8 +21,8 @@
 # its own lines only, a sink line whose host is empty or missing fails even
 # beside an allowed host); a job with services: refused, in the caller or in a
 # workflow it calls; the flags that seal the run; act-toolcache removed; the
-# package proxy (started under every package host's name, which the server
-# certificate names too, replaying from the cache directory with no route out;
+# package proxy (started under exactly the plan's package hosts as its names
+# and its allow list, which the server certificate names too, replaying from the cache directory with no route out;
 # with --record, recording through a second, ordinary network of its own that
 # is removed with the run, and a failure to create or join it an exit 2; a
 # proxy line it denied or had not recorded failing the scenario, naming the
@@ -385,6 +385,15 @@ PACKAGE_HOSTS=(
   semgrep.dev pypi.org files.pythonhosted.org
 )
 
+# words_after FLAG CALL - every word that follows FLAG in the recorded CALL, sorted.
+words_after() {
+  local flag="$1" word previous=""
+  for word in $2; do
+    [ "$previous" != "$flag" ] || printf '%s\n' "$word"
+    previous="$word"
+  done | env LC_ALL=C sort
+}
+
 # proxy_lines LINE... - a file of proxy log lines, for FAKE_ACT_SINK_LINES.
 proxy_lines() {
   local file="$BATS_TEST_TMPDIR/proxy-lines"
@@ -392,7 +401,7 @@ proxy_lines() {
   printf '%s\n' "$file"
 }
 
-@test "the package proxy answers under every package host's name, replaying from the cache, with no route out" {
+@test "the package proxy answers under exactly the package hosts' names, replaying from the cache, with no route out" {
   run bash "$SCRIPT" hello
   [ "$status" -eq 0 ] || fail "status $status: $output"
   local network proxy host
@@ -406,9 +415,14 @@ proxy_lines() {
   [ -d "$XDG_CACHE_HOME/shared-workflows-integration/proxy" ] || fail "the cache directory was not made"
   contains "$proxy" "/integration/tls/server.pem:ro" || fail "the server certificate: $proxy"
   contains "$proxy" "--log /integration/log/proxy.jsonl" || fail "the log: $proxy"
+  # Exactly the plan's hosts, as aliases and on the allow list: no more, no fewer.
+  local want aliases allowed
+  want="$(printf '%s\n' "${PACKAGE_HOSTS[@]}" | env LC_ALL=C sort)"
+  aliases="$(words_after --network-alias "$proxy")"
+  allowed="$(words_after --allow "$proxy")"
+  [ "$aliases" = "$want" ] || fail "the proxy's aliases: $(diff <(printf '%s\n' "$want") <(printf '%s\n' "$aliases"))"
+  [ "$allowed" = "$want" ] || fail "the proxy's allow list: $(diff <(printf '%s\n' "$want") <(printf '%s\n' "$allowed"))"
   for host in "${PACKAGE_HOSTS[@]}"; do
-    contains "$proxy" "--network-alias $host " || fail "not aliased as $host: $proxy"
-    contains "$proxy" "--allow $host" || fail "$host is not allowed: $proxy"
     grep -qxF "$host" "$XDG_CACHE_HOME/shared-workflows-integration/ca/server-hosts" || fail "the certificate does not name $host"
   done
   [ "$(docker_calls 'network create' | wc -l | tr -d ' ')" -eq 1 ] || fail "a second network: $(docker_calls 'network create')"

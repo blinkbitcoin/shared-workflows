@@ -43,9 +43,24 @@ const DROPPED_REQUEST = new Set([
 /** Does nothing; a stream callback or error listener whose outcome is handled elsewhere. */
 function ignore() {}
 
-/** The cache key of a request: sha256 of `METHOD HOSTPATH`, the path with its query string. */
-export function cacheKey(method, host, target) {
-  return createHash('sha256').update(`${method} ${host}${target}`).digest('hex');
+/**
+ * The cache key of a request: sha256 of `METHOD HOSTPATH`, the path with its
+ * query string, then a newline and ACCEPT, the request's normal Accept. One
+ * URL can have several answers by Accept (`Vary: Accept`): registry.npmjs.org
+ * serves npm, npx and corepack the abbreviated install-v1 document, and pnpm
+ * the full one with each version's `time`, which minimumReleaseAge needs.
+ */
+export function cacheKey(method, host, target, accept = '') {
+  return createHash('sha256').update(`${method} ${host}${target}\n${accept}`).digest('hex');
+}
+
+/**
+ * An Accept header as the cache key holds it: lower case, without the
+ * whitespace around `,` and `;` or at either end, so one Accept spelled two
+ * ways is one entry; empty when there is none.
+ */
+export function normalAccept(header = '') {
+  return header.toLowerCase().replace(/\s*([,;])\s*/g, '$1').trim();
 }
 
 /** HEADERS without the names in DROPPED. */
@@ -95,6 +110,8 @@ async function readEntry(file) {
  *
  * - ALLOW: the hosts it answers for; any other host, asked directly or reached
  *   by a redirect, gets 403 and is logged `denied`.
+ * - Each answer is kept under `cacheKey`: the method, the host, the path with
+ *   its query string, and the request's Accept (`normalAccept`).
  * - MODE `replay`: answers from CACHEDIR only, the status, headers and body as
  *   recorded; a request never recorded gets 599, logged `missed`.
  * - MODE `record`: asks upstream through FETCHIMPL every time, follows
@@ -124,7 +141,7 @@ export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl }) {
       note(403, 'denied');
       return;
     }
-    const file = path.join(cacheDir, cacheKey(req.method, host, req.url));
+    const file = path.join(cacheDir, cacheKey(req.method, host, req.url, normalAccept(req.headers.accept)));
     if (mode === 'replay') {
       replay(req, res, { host, file, note });
       return;
