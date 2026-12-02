@@ -115,9 +115,10 @@ npx expo-updates codesigning:generate \
 mv certs/certificate.pem certs/expo-updates-cert.pem
 ```
 
-Commit **only** the certificate. Put `keys/private-key.pem` in the server's
-secret store (`EOO_PRIVATE_KEY`) and delete the local copy; `keys/` is
-gitignored. `updates.codeSigningMetadata` in the Expo config (`keyid: 'main'`,
+Commit **only** the certificate. Put the pair in the server's secret store,
+base64-encoded, as `PRIVATE_EXPO_KEY_B64` and `PUBLIC_EXPO_KEY_B64`
+([`deploy/ota/.env.example`](../deploy/ota/.env.example) shows how), and delete
+the local copies; `keys/` is gitignored. `updates.codeSigningMetadata` in the Expo config (`keyid: 'main'`,
 `alg: 'rsa-v1_5-sha256'`) must match how the key signs; the command above
 produces exactly those.
 
@@ -126,25 +127,58 @@ certificate baked into the binary it is running.
 
 ### 2. Deploy the update server
 
-[`deploy/ota/`](../deploy/ota/README.md) has a Docker Compose deployment, an
-`.env.example` and the reverse-proxy, storage and backup notes. The image
-reference and `EOO_*` variable names in it are **unverified offline** and must be
-checked against the upstream README on first deploy.
+[`deploy/ota/`](../deploy/ota/README.md) has a Docker Compose deployment of
+[xprem](https://github.com/mercuretechnologies/xprem) v3.2.8 (formerly
+expo-open-ota, released together with the `eoas` publish tool under one tag),
+pinned by digest, with an `.env.example` and the reverse-proxy, storage and
+backup notes. Its variables are the server's own, each cited to its source
+line.
+
+It runs the server in **simple mode**, the only mode supported for now
+([ADR 0028](decisions/0028-ota-simple-mode-now-database-mode-planned.md)):
+no database, and **an Expo account is required**. Simple mode is not
+independent of Expo:
+
+- It needs an EAS project for the app, and the channels the pipeline publishes
+  to (`internal`, `beta`, `production`) created on it, each mapped to the
+  branch of the same name.
+- **Every publish** is checked at `api.expo.dev`: the server accepts it only
+  when the publisher's token and the server's own Expo token belong to the same
+  Expo user.
+- **Every update check** resolves the channel to a branch through
+  `api.expo.dev`, behind a cache. So when Expo is down, publishing stops, and
+  once the cache expires installed apps get no update either.
+- There is **one publish identity**, that Expo user. Simple mode cannot give
+  per-environment publish tokens, where a leaked internal token could not
+  publish to production; the GitHub Environments still gate who may run each
+  publish, but every environment's token can publish to every channel.
+
+Database mode (Postgres, no Expo account, a publish token per environment) is
+planned, not built; the ADR holds the plan and what would trigger it.
 
 ### 3. Set the variables and secrets
 
 | Name | Kind | Value |
 | --- | --- | --- |
 | `OTA_ENABLED` | repo variable | `true` |
-| `EXPO_UPDATES_URL` | repo variable | the server's public origin, byte-identical to the server's `EOO_BASE_URL` |
+| `EXPO_UPDATES_URL` | repo variable | the server's public origin followed by `/manifest`; without `/manifest`, byte-identical to the server's `BASE_URL`. Forward it in `environment-variables` |
 | `OTA_CLI_VERSION` | repo variable, optional | an exact `eoas` version, passed as `ota-cli-version` only to override the one this release of shared-workflows pins (`3.2.8`, from `packages/app-tooling/versions.json`); an empty `ota-cli-version` makes `scripts/ota/publish.sh` **refuse to run unpinned**. Pin by the version npm's `latest` dist-tag names, never the highest number: npm also holds a stray `3.3.3` that was never released |
-| `EXPO_APP_ID` | repo variable | the app's id on the update server; the app config sends it as the `expo-app-id` request header (`updates.requestHeaders`), `eoas` 3 refuses to publish without it, and the smoke check sends it too. Forward it in `environment-variables` |
-| `OTA_PUBLISH_TOKEN` | secret (per environment) | one of the server's `EOO_TOKENS` |
+| `EXPO_APP_ID` | repo variable | the app's EAS project id, the same value as the server's `EXPO_APP_ID`; the app config sends it as the `expo-app-id` request header (`updates.requestHeaders`), `eoas` 3 refuses to publish without it, and the smoke check sends it too. Forward it in `environment-variables` |
+| `OTA_PUBLISH_TOKEN` | secret | an Expo personal access token of the **same Expo user** as the server's `EXPO_ACCESS_TOKEN` (a robot token has no username, and the server refuses it) |
 
-Scope `OTA_PUBLISH_TOKEN` per GitHub Environment (`internal`, `beta`,
-`production`) so a leaked internal token cannot publish to production. Every
-call to `publish-ota.yml`, the pipelines' and the hotfix caller's, passes
-`environment:` for exactly that reason.
+How the publish pipeline's inputs meet simple mode:
+
+| Pipeline input | Carries | The server reads it as |
+| --- | --- | --- |
+| `environment-variables`: `EXPO_UPDATES_URL` | the update URL, compiled into the binary and read by `eoas` from the app config | the request's host and path; must be its `BASE_URL` plus `/manifest` |
+| `environment-variables`: `EXPO_APP_ID` | the `expo-app-id` header, and the `{appId}` of every upload path | its `EXPO_APP_ID`, simple mode's one app |
+| the `OTA_PUBLISH_TOKEN` secret | `EXPO_TOKEN` in `eoas`'s environment (see [The `eoas` call](#the-eoas-call)) | a bearer token it resolves at `api.expo.dev` and compares with its own `EXPO_ACCESS_TOKEN`'s user |
+
+`OTA_PUBLISH_TOKEN` may still be set per GitHub Environment (`internal`, `beta`,
+`production`), and every call to `publish-ota.yml`, the pipelines' and the
+hotfix caller's, passes `environment:`, so an environment's reviewers still gate
+its publish. In simple mode that is the only separation: each environment's
+token is a token of the one Expo user, and can publish to every channel.
 
 `EXPO_UPDATES_URL` does double duty: besides being compiled into the binary,
 every caller passes it as `manifest-url` so that after each publish the workflow
@@ -288,7 +322,9 @@ EXPO_TOKEN="$OTA_PUBLISH_TOKEN" CI=1 \
   used to be the default and meant nothing) fails before anything is published.
 - **The token.** The workflow puts `OTA_PUBLISH_TOKEN` in the publish step's
   environment and the script exports it as `EXPO_TOKEN`, the name `eoas` reads
-  for a server that authenticates through Expo.
+  for a server that authenticates through Expo: simple mode, the one supported
+  now. Database mode would read `EOO_TOKEN` instead
+  ([ADR 0028](decisions/0028-ota-simple-mode-now-database-mode-planned.md)).
 
 ## Fallback: the hosted service
 
