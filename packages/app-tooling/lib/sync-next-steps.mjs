@@ -79,7 +79,9 @@ function requiredBy(calls, interfaces, kind, name) {
  * caller to pass; null when no caller reads any.
  */
 function perCaller(callers, interfaces) {
-  const files = [...callers].sort((a, b) => (a.name === 'ci.yml' ? -1 : b.name === 'ci.yml' ? 1 : a.name.localeCompare(b.name)));
+  // A sort key, not a comparator that tests each side: engines differ in which side they pass first.
+  const rank = (file) => `${file.name === 'ci.yml' ? 0 : 1}${file.name}`;
+  const files = [...callers].sort((a, b) => rank(a).localeCompare(rank(b)));
   const blocks = [];
   for (const { name, text } of files) {
     const calls = callerCalls([{ name, text }]);
