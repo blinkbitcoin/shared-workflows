@@ -24,6 +24,7 @@
 #        WORKFLOWS_ACT_ARGS  - extra arguments appended to act (e.g. -v)
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
+source "$(dirname "$0")/../lib/android-sdk.sh"
 require_cmd git act docker gh cksum
 
 android=false
@@ -61,41 +62,16 @@ case "$(uname -m)" in
 esac
 [ "$android" = false ] || platform=linux/amd64
 
-# The licences of the Android SDK are the developer's to accept, once per
-# machine: the SDK lives in a Docker volume every later run reuses.
-consent() {
-  [ "${WORKFLOWS_SMOKE_ACCEPT_ANDROID_LICENSES:-0}" = 1 ] && return 0
-  if [ -t 0 ]; then
-    local answer
-    printf '%s [y/N] ' "$1" >&2
-    read -r answer || answer=""
-    case "$answer" in y | Y | yes | YES) return 0 ;; esac
-  fi
-  die "not confirmed: $1. Answer y in a terminal, or set WORKFLOWS_SMOKE_ACCEPT_ANDROID_LICENSES=1 to agree non-interactively."
-}
+# The SDK lives in a Docker volume every later run reuses, provisioned once
+# with the developer's agreement to its licences (scripts/lib/android-sdk.sh).
 android_args=()
-# The image the SDK is provisioned in (smoke-android-sdk.sh says why): the
-# linux/amd64 manifest of eclipse-temurin:21-jdk, pinned by its own digest, not
-# the multi-platform index's. Docker keeps one platform per reference, so an
-# index digest already pulled for arm64 refuses the amd64 pull ("cannot
-# overwrite digest").
-jdk_image="eclipse-temurin:21-jdk@sha256:442a743d9272be15c9872915eab0f7a1b6bb45b7c16c613acf172e2d7483061d"
 if [ "$android" = true ]; then
   sdk_volume="${WORKFLOWS_ACT_ANDROID_SDK_VOLUME:-smoke-local-android-sdk}"
-  sdk_dir=/opt/android-sdk
-  if ! docker run --rm --platform linux/amd64 -v "$sdk_volume:$sdk_dir" "$jdk_image" \
-    test -f "$sdk_dir/licenses/android-sdk-license" -a -x "$sdk_dir/cmdline-tools/latest/bin/android" >/dev/null 2>&1; then
-    consent "Install the Android SDK into the Docker volume $sdk_volume, accepting its licences (https://developer.android.com/studio/terms)"
-    log "act smoke: provisioning the Android SDK in $sdk_volume (once; about 4.5 GB with what the first build adds)"
-    docker run --rm --platform linux/amd64 -e "ANDROID_HOME=$sdk_dir" -v "$sdk_volume:$sdk_dir" \
-      -v "$PWD/scripts:/workflows-scripts:ro" "$jdk_image" \
-      bash /workflows-scripts/self/smoke-android-sdk.sh ||
-      die "could not provision the Android SDK in $sdk_volume (docker volume rm $sdk_volume starts it over)"
-  fi
+  android_sdk_provision "$sdk_volume" "$PWD/scripts" WORKFLOWS_SMOKE_ACCEPT_ANDROID_LICENSES "docker volume rm $sdk_volume"
   android_args=(
-    --container-options "-v $sdk_volume:$sdk_dir"
-    --env "ANDROID_HOME=$sdk_dir"
-    --env "ANDROID_SDK_ROOT=$sdk_dir"
+    --container-options "-v $sdk_volume:$android_sdk_dir"
+    --env "ANDROID_HOME=$android_sdk_dir"
+    --env "ANDROID_SDK_ROOT=$android_sdk_dir"
   )
 fi
 

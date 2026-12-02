@@ -107,7 +107,7 @@ host_platform() { case "$(uname -m)" in arm64 | aarch64) echo linux/arm64 ;; *) 
 # The local tag the script keeps the runner image under, for a platform.
 runner_tag() { printf 'smoke-local-runner:%s-%s' "${1#linux/}" "$(printf '%s' "${2:-catthehacker/ubuntu:act-latest}" | cksum | cut -d' ' -f1)"; }
 # The JDK image the script pins, read from it.
-jdk_image() { sed -n 's/^jdk_image="\(.*\)"$/\1/p' "$SCRIPT"; }
+jdk_image() { sed -n 's/^android_sdk_jdk_image="\(.*\)"$/\1/p' "$REPO_ROOT/scripts/lib/android-sdk.sh"; }
 # The value act was given for a flag that takes one.
 act_arg() { grep -A1 -x -- "$1" "$BATS_TEST_TMPDIR/act.args" | tail -1; }
 # The run lock of the scratch checkout, named as the script names it.
