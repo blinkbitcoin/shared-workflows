@@ -341,7 +341,9 @@ installs. The first run sets an app up; every run after it is the update, and
 `fix-tooling-pin` runs it on each pin bump, so nobody has to.
 
 In a repository that has none of it yet, one command, with nothing installed
-first (pnpm only; npm cannot install a package from a folder of a repository):
+first but Node 22.12 or later and any pnpm (`corepack enable` brings one; npm cannot
+install a package from a folder of a repository). It writes `.mise.toml`, so
+`mise install` afterwards sets node and pnpm to the exact pins:
 
 ```sh
 pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" sync-tooling

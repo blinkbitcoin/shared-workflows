@@ -122,17 +122,16 @@ and the contract's `one-pin.one-commit` row both fail on a registry copy
 [adopting-an-existing-repo.md](docs/adopting-an-existing-repo.md) is the full
 page.
 
-1. In the app's root, with the majors of node and pnpm that `versions.json`
-   pins, read from it at `v0` (needs `curl` and `jq`):
+1. In the app's root, with Node 22.12 or later and any pnpm (or
+   `corepack enable`, which brings one):
 
    ```sh
-   pins="$(curl -fsSL https://raw.githubusercontent.com/blinkbitcoin/shared-workflows/v0/packages/app-tooling/versions.json)"
-   mise exec "node@$(jq -r .tools.node.version <<<"$pins")" "pnpm@$(jq -r .tools.pnpm.version <<<"$pins")" -- \
-     pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" sync-tooling
+   pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" sync-tooling
    ```
 
-   After that run the app has a `.mise.toml`, and `mise install` sets the same
-   tools up for good.
+   It writes the app's `.mise.toml`, so `mise install` afterwards sets node and
+   pnpm to the exact pins; an older node or pnpm than those only runs this one
+   command.
 
    It moves an npm, yarn or bun app to pnpm, adds the package at the commit
    `v0` names, then the shared scripts, configuration, Makefile, `.mise.toml`
