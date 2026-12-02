@@ -604,7 +604,9 @@ own, with a route out, so it cannot be sealed.
 One run per checkout at a time: a second is refused while the first is alive,
 and a run killed outright leaves a lock the next run clears, removing the
 networks and containers it left. The run removes every cell's containers and
-network when it ends, passes, fails or is stopped with Ctrl-C. Runs from
+network when it ends, passes, fails or is stopped with Ctrl-C or SIGTERM, and
+then every container still named `integration-<run>-` and every network of
+the run, so a `docker run` the signal cut short leaves nothing. Runs from
 different checkouts can overlap. Every network ends in a number derived from
 the checkout's path (a cell's is `integration-<run>-<scenario>-<number>`), and each
 scenario's caller runs under a file name of its own, since act names its job

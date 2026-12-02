@@ -150,7 +150,8 @@ case "$1" in
     esac
     ;;
   rm) touch "$FAKE_STATE/release" ;;
-  ps) cat "$FAKE_STATE/containers" 2>/dev/null || true ;;
+  # `ps --format` lists the names in $FAKE_STATE/named-containers, a bare `ps` the ids in $FAKE_STATE/containers.
+  ps) case " $* " in *" --format "*) cat "$FAKE_STATE/named-containers" 2>/dev/null || true ;; *) cat "$FAKE_STATE/containers" 2>/dev/null || true ;; esac ;;
   exec)
     # A cell's OTA fake answers $FAKE_STATE/ota-state (FAKE_OTA_STATE_DOWN: it
     # cannot), its fake GitHub $FAKE_STATE/github-state (FAKE_STATE_DOWN).
@@ -884,6 +885,37 @@ BODY
   wait "$launcher" || status=$?
   [ "$status" -eq 130 ] || fail "status $status: $(cat "$BATS_TEST_TMPDIR/out")"
   docker_calls "network rm $(the_network)" | grep -q . || fail "network not removed: $(stub_calls docker)"
+  docker_calls "network rm $(cell_network slow)" | grep -q . || fail "the cell's network not removed: $(stub_calls docker)"
+  [ ! -e "$LOCK" ] || fail "the lock is still there"
+}
+
+@test "SIGTERM stops the run, removes the containers and networks named for the run, and leaves another run's alone" {
+  require_cmd node
+  scenario slow
+  export PID_FILE="$BATS_TEST_TMPDIR/run.pid"
+  # shellcheck disable=SC2016 # the single quotes hold JavaScript
+  FAKE_ACT_BLOCK=1 node -e '
+    const child = require("node:child_process").spawn(process.argv[1], process.argv.slice(2), { stdio: "inherit" });
+    require("node:fs").writeFileSync(process.env.PID_FILE, String(child.pid));
+    child.on("exit", (code) => process.exit(code ?? 1));' bash "$SCRIPT" slow > "$BATS_TEST_TMPDIR/out" 2>&1 &
+  local launcher=$! pid run_id
+  wait_for 60 "the act container to start" test -f "$FAKE_STATE/act-started"
+  run_id="$(basename "$(the_run)")"
+  # What a cut-short docker run leaves: a container of the run on no network
+  # the run recorded, and a network of the run it never got to record.
+  printf '%s\n' "integration-$run_id-slow-left" "integration-20200101T000000Z-other" > "$FAKE_STATE/named-containers"
+  printf '%s\n' "integration-$run_id-orphan-$CHECKOUT_ID" "integration-egress-$run_id-$CHECKOUT_ID" "integration-20200101T000000Z-1$CHECKOUT_ID" > "$FAKE_STATE/networks"
+  pid="$(cat "$PID_FILE")"
+  kill -TERM "$pid"
+  touch "$FAKE_STATE/release"
+  local status=0
+  wait "$launcher" || status=$?
+  [ "$status" -eq 143 ] || fail "status $status: $(cat "$BATS_TEST_TMPDIR/out")"
+  docker_calls "rm -f -v integration-$run_id-slow-left" | grep -q . || fail "the run's container not removed: $(stub_calls docker)"
+  [ -z "$(docker_calls "rm -f -v integration-20200101T000000Z-other")" ] || fail "another run's container was removed"
+  docker_calls "network rm integration-$run_id-orphan-$CHECKOUT_ID" | grep -q . || fail "the run's network not removed: $(stub_calls docker)"
+  docker_calls "network rm integration-egress-$run_id-$CHECKOUT_ID" | grep -q . || fail "the run's egress network not removed: $(stub_calls docker)"
+  [ -z "$(docker_calls "network rm integration-20200101T000000Z-1$CHECKOUT_ID")" ] || fail "another run's network was removed"
   docker_calls "network rm $(cell_network slow)" | grep -q . || fail "the cell's network not removed: $(stub_calls docker)"
   [ ! -e "$LOCK" ] || fail "the lock is still there"
 }

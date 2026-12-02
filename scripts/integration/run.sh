@@ -442,6 +442,31 @@ fi
 # which the act cache holds.
 remove_toolcache() { docker volume rm act-toolcache > /dev/null 2>&1 || true; }
 
+# remove_run_leftovers - every container named integration-<run>- and every
+# network of the run (integration-<run>- and integration-egress-<run>-) still
+# there once the networks the run knows of are gone: a container whose
+# docker run was cut short by SIGTERM or SIGINT before it joined a network
+# the run had recorded, or a network created just before the signal landed.
+# shellcheck disable=SC2329  # invoked by cleanup, the EXIT trap below
+remove_run_leftovers() {
+  local names name
+  # Nothing is named for the run before its first network is created.
+  [ -n "$creating" ] || return 0
+  names="$(docker ps -a --filter "name=integration-$run_id-" --format '{{.Names}}')" || names=""
+  for name in $names; do
+    case "$name" in
+      integration-"$run_id"-*) docker rm -f -v "$name" > /dev/null 2>&1 || warn "could not remove the container $name - docker rm -f $name" ;;
+    esac
+  done
+  names="$(docker network ls --filter "name=$run_id" --format '{{.Name}}')" || names=""
+  for name in $names; do
+    case "$name" in
+      integration-"$run_id"-* | integration-egress-"$run_id"-*) remove_network "$name" ;;
+    esac
+  done
+}
+
+creating=""
 network=""
 egress=""
 # The scenario cells: each one's network, and the pid of the subshell running it.
@@ -474,6 +499,8 @@ cleanup() {
     remove_toolcache
     endgroup
   fi
+  # On every exit path, a signal's included: whatever the run left by name.
+  remove_run_leftovers
   # This run is written; the newest INTEGRATION_KEEP_RUNS stay, and never one
   # another process is still writing.
   if [ -n "${run_dir:-}" ]; then
@@ -653,6 +680,7 @@ done
 log "integration run $run_id: ${scenarios_wanted[*]} on $platform, downloads: $downloads, act caches: ${refresh_cache:+emptied, }$actcache, written to $run_dir"
 
 group "Create the network"
+creating=1
 docker network create --internal "integration-$run_id-$checkout_id" > /dev/null ||
   setup_error "could not create the network integration-$run_id-$checkout_id"
 network="integration-$run_id-$checkout_id"
