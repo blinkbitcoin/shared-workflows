@@ -65,10 +65,12 @@ import path from 'node:path';
 export const USAGE = 'usage: assert-run.mjs RUN_DIR SCENARIO_DIR';
 
 const RESULTS = ['success', 'failure', 'skipped', 'cancelled'];
-const FIELDS = ['jobs', 'artifacts', 'github', 'requests'];
+const FIELDS = ['jobs', 'artifacts', 'github', 'ota', 'requests'];
 // The harness's own fields: run.sh reads them (the settings, the timeout, the
 // scenarios it needs, the repository), so this program accepts and ignores them.
 const HARNESS_FIELDS = ['set', 'timeoutSeconds', 'needs', 'repository'];
+/** The lists of the OTA fake's state: each platform's updates, and the manifests asked for. */
+const OTA_FIELDS = ['ios', 'android', 'manifests'];
 const OUTCOME_COUNTS = ['denied', 'missed', 'undeclared', 'error', 'upstream-error'];
 const DEFAULT_REQUESTS = { stores: 0, undeclared: 0, denied: 0, missed: 0, error: 0, 'upstream-error': 0, sink: 0 };
 const NAMED_REQUESTS = 5;
@@ -261,6 +263,26 @@ function holds(list) {
 }
 
 /**
+ * The failures of the OTA fake's state, `ota-state.json` (fake-ota.mjs's
+ * `/__state`: `{ota: {ios, android, manifests}}`), against `expected`: each
+ * entry of a list must match one the state holds, by the fields it gives.
+ */
+function checkOta(runDir, expected) {
+  const failures = [];
+  const state = readJson(path.join(runDir, 'ota-state.json'), {});
+  const ota = isObject(state.ota) ? state.ota : {};
+  for (const [field, entries] of Object.entries(expected)) {
+    const actual = Array.isArray(ota[field]) ? ota[field] : [];
+    entries.forEach((entry, index) => {
+      if (!actual.some((candidate) => matches(entry, candidate))) {
+        failures.push(`ota.${field}[${index}]: expected ${show(entry)}, got ${holds(actual)}`);
+      }
+    });
+  }
+  return failures;
+}
+
+/**
  * The failures of the run in `runDir` against `expect`, and what was seen.
  * `allowedHosts` are the sink hosts the scenario reaches on purpose.
  */
@@ -298,6 +320,8 @@ export function assertRun(runDir, expect, allowedHosts) {
     });
   }
 
+  failures.push(...checkOta(runDir, expect.ota ?? {}));
+
   const count = requestCounter(runDir, allowedHosts);
   const wanted = { ...DEFAULT_REQUESTS, ...expect.requests };
   const requests = {};
@@ -330,6 +354,11 @@ function readExpect(file) {
   }
   if (expect.artifacts !== undefined && !Array.isArray(expect.artifacts)) throw bad('"artifacts" must be a list of names');
   if (expect.github !== undefined && !isObject(expect.github)) throw bad('"github" must be an object');
+  if (expect.ota !== undefined && !isObject(expect.ota)) throw bad('"ota" must be an object');
+  for (const [field, entries] of Object.entries(expect.ota ?? {})) {
+    if (!OTA_FIELDS.includes(field)) throw bad(`unknown field ota.${field} (fields: ${OTA_FIELDS.join(', ')})`);
+    if (!Array.isArray(entries)) throw bad(`ota.${field} must be a list`);
+  }
   if (expect.requests !== undefined && !isObject(expect.requests)) throw bad('"requests" must be an object');
   for (const [key, value] of Object.entries(expect.requests ?? {})) {
     const valid = (Number.isInteger(value) && value >= 0) || (typeof value === 'string' && /^>=\d+$/.test(value));

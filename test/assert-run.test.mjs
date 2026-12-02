@@ -192,6 +192,60 @@ describe('assertRun', () => {
     assert.equal(result.failures.length, 2);
   });
 
+  // fake-ota.mjs's /__state, as run.sh writes it to ota-state.json.
+  const otaState = {
+    ota: {
+      ios: [{ updateId: 1, branch: 'internal', runtimeVersion: 'fp-ios', status: 'finished', rolloutPercentage: 100, files: 3, uploaded: 3 }],
+      android: [{ updateId: 2, branch: 'internal', runtimeVersion: 'fp-android', status: 'uploading', rolloutPercentage: 100, files: 3, uploaded: 1 }],
+      manifests: [{ channel: 'internal', platform: 'ios', runtimeVersion: 'fp-ios', status: 200, served: 'manifest' }],
+    },
+  };
+
+  test('ota expectations: each platform\'s update and each manifest match by the fields they give, <any> included', () => {
+    const { runDir } = fixture({ run: run({ 'ota-state.json': JSON.stringify(otaState) }) });
+    const result = assertRun(runDir, {
+      jobs: {},
+      ota: {
+        ios: [{ branch: 'internal', runtimeVersion: '<any>', status: 'finished' }],
+        android: [{ branch: 'internal', runtimeVersion: 'fp-android' }],
+        manifests: [{ channel: 'internal', platform: 'ios', status: 200, served: 'manifest' }],
+      },
+    }, []);
+    assert.deepEqual(result.failures, []);
+  });
+
+  test('ota expectations: an unfinished update, a wrong branch and a noUpdateAvailable answer fail, saying what the state holds', () => {
+    const state = structuredClone(otaState);
+    state.ota.manifests = [{ channel: 'internal', platform: 'ios', runtimeVersion: 'fp-ios', status: 200, served: 'noUpdateAvailable' }];
+    const { runDir } = fixture({ run: run({ 'ota-state.json': JSON.stringify(state) }) });
+    const result = assertRun(runDir, {
+      jobs: {},
+      ota: {
+        ios: [{ branch: 'beta' }],
+        android: [{ status: 'finished' }],
+        manifests: [{ platform: 'ios', served: 'manifest' }],
+      },
+    }, []);
+    assert.deepEqual(result.failures, [
+      `ota.ios[0]: expected {"branch":"beta"}, got ${JSON.stringify(otaState.ota.ios[0])}`,
+      `ota.android[0]: expected {"status":"finished"}, got ${JSON.stringify(otaState.ota.android[0])}`,
+      `ota.manifests[0]: expected {"platform":"ios","served":"manifest"}, got ${JSON.stringify(state.ota.manifests[0])}`,
+    ]);
+  });
+
+  test('a missing ota-state.json, or one without the ota lists, holds nothing; no ota expectation needs none', () => {
+    const missing = assertRun(fixture({ run: run() }).runDir, { jobs: {}, ota: { ios: [{ status: 'finished' }] } }, []);
+    assert.deepEqual(missing.failures, ['ota.ios[0]: expected {"status":"finished"}, got none']);
+    const { runDir } = fixture({ run: run({ 'ota-state.json': JSON.stringify({ ota: { ios: 'oops' } }) }) });
+    assert.deepEqual(assertRun(runDir, { jobs: {}, ota: { ios: [{}], manifests: [{}] } }, []).failures, [
+      'ota.ios[0]: expected {}, got none',
+      'ota.manifests[0]: expected {}, got none',
+    ]);
+    const other = fixture({ run: run({ 'ota-state.json': JSON.stringify({ updates: [] }) }) });
+    assert.deepEqual(assertRun(other.runDir, { jobs: {}, ota: { android: [{}] } }, []).failures, ['ota.android[0]: expected {}, got none']);
+    assert.deepEqual(assertRun(other.runDir, { jobs: {} }, []).failures, []);
+  });
+
   test('requests default to zero for stores, undeclared, denied, missed and sink, and name the count', () => {
     const { runDir } = fixture({
       run: run({
@@ -351,6 +405,16 @@ describe('main', () => {
     assert.equal(verdict.failures.length, 2);
   });
 
+  test('an unparsable ota-state.json exits 2', () => {
+    const { runDir, scenarioDir } = fixture({
+      run: run({ 'ota-state.json': '{oops' }),
+      scenario: scenarioFiles({ jobs: {}, ota: { ios: [] } }),
+    });
+    const { out, io: fakes } = io();
+    assert.equal(main([runDir, scenarioDir], fakes), 2);
+    assert.match(out.stderr, /cannot read .*ota-state\.json/);
+  });
+
   test('an unparsable github-state.json exits 2', () => {
     const { runDir, scenarioDir } = fixture({
       run: run({ 'github-state.json': '{oops' }),
@@ -380,6 +444,9 @@ describe('main', () => {
       '{"jobs":{},"extra":1}',
       '{"jobs":{},"artifacts":"x"}',
       '{"jobs":{},"github":[]}',
+      '{"jobs":{},"ota":[]}',
+      '{"jobs":{},"ota":{"web":[]}}',
+      '{"jobs":{},"ota":{"ios":{"branch":"internal"}}}',
       '{"jobs":{},"requests":{"a":"lots"}}',
       '{"jobs":{},"requests":{"a":-1}}',
       '{"jobs":{},"requests":[]}',

@@ -335,6 +335,13 @@ store_hosts=(
   api.appstoreconnect.apple.com androidpublisher.googleapis.com oauth2.googleapis.com
   connect-api.cloud.huawei.com connect-drcn.dbankcloud.cn
 )
+# The OTA update server a scenario's app config points updates.url at
+# (scripts/integration/fake-ota.mjs), answering for the one app ota_app_id and
+# accepting the publish token ota_token: a scenario's environment-variables
+# and secrets.env give the same two.
+ota_hosts=(updates.integration.test)
+ota_app_id=rnmt-integration
+ota_token=integration-ota-token
 
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/shared-workflows-integration"
 # One number per checkout: it names the run lock and ends every network name.
@@ -618,7 +625,7 @@ endgroup
 ca_dir="$cache/ca"
 group "Make the test authority"
 bash "$root/scripts/integration/test-ca.sh" "$ca_dir" \
-  "${github_hosts[@]}" "${package_hosts[@]}" "${llm_hosts[@]}" "${store_hosts[@]}" > "$run_dir/test-ca.log" ||
+  "${github_hosts[@]}" "${package_hosts[@]}" "${llm_hosts[@]}" "${store_hosts[@]}" "${ota_hosts[@]}" > "$run_dir/test-ca.log" ||
   setup_error "could not make the test authority in $ca_dir (its log: $run_dir/test-ca.log)"
 endgroup
 
@@ -713,14 +720,15 @@ tls_volumes=(
   --volume "$ca_dir/server-key.pem:/integration/tls/server-key.pem:ro"
 )
 tls_flags=(--cert /integration/tls/server.pem --key /integration/tls/server-key.pem)
-# llm-stub.mjs and stores-sink.mjs import ../../packages/app-tooling/lib/openai-stub.mjs.
+# llm-stub.mjs, and through it stores-sink.mjs and fake-ota.mjs, import
+# ../../packages/app-tooling/lib/openai-stub.mjs.
 openai_stub_volume=(--volume "$root/packages/app-tooling/lib/openai-stub.mjs:/packages/app-tooling/lib/openai-stub.mjs:ro")
 
 # start_fakes REPOSITORIES [SEED] - on $network, logging into $fakes_dir: the
 # resolver sink, the package proxy (every cell shares the one on-disk cache,
 # whose writes are atomic) and the fake GitHub serving REPOSITORIES, with
 # --seed SEED when SEED is not empty. A scenario cell, which passes SEED even
-# empty, also gets the LLM fake and the stores sink.
+# empty, also gets the LLM fake, the stores sink and the OTA fake.
 start_fakes() {
   local repositories="$1" seed_volume=() seed_flag=()
   sink_address=""
@@ -765,6 +773,12 @@ start_fakes() {
     node /integration/scripts/llm-stub.mjs --log /integration/log/llm.jsonl "${tls_flags[@]}"
   start_fake stores "$runner_image" "${tls_volumes[@]}" "${openai_stub_volume[@]}" "${store_hosts[@]}" -- \
     node /integration/scripts/stores-sink.mjs --log /integration/log/stores.jsonl "${tls_flags[@]}"
+  # The test authority is there for the run to read its state over HTTPS, as
+  # the fake GitHub's is.
+  start_fake ota "$runner_image" "${tls_volumes[@]}" "${openai_stub_volume[@]}" \
+    --volume "$ca_dir/ca.pem:/integration/tls/ca.pem:ro" "${ota_hosts[@]}" -- \
+    node /integration/scripts/fake-ota.mjs --log /integration/log/ota.jsonl "${tls_flags[@]}" \
+    --app-id "$ota_app_id" --token "$ota_token"
 }
 
 # The setup cell: the fakes the pin step needs, on the run's own network.
@@ -975,7 +989,8 @@ seed_action_cache() {
 
 # run_cell INDEX SCENARIO - SCENARIO on a network of its own with fakes of its
 # own: act's output in its act.jsonl, the fakes' lines in its requests.jsonl,
-# the fake GitHub's state in its github-state.json, and assert-run.mjs's
+# the fake GitHub's state in its github-state.json, the OTA fake's in its
+# ota-state.json, and assert-run.mjs's
 # verdict, not act's exit status, deciding. Writes `STATUS SECONDS [REASON]`
 # to its result file (STATUS 0 passed, 1 failed, 2 setup error); its progress
 # lines go to descriptor 3.
@@ -1085,6 +1100,10 @@ run_cell() {
     --resolve github.com:443:127.0.0.1 "https://github.com/__state?repository=$repository" \
     > "$out/github-state.json" ||
     setup_error "could not read the state of $repository from the fake GitHub on $network"
+  docker exec "$network-ota" curl -sS --fail --cacert /integration/tls/ca.pem \
+    --resolve "${ota_hosts[0]}:443:127.0.0.1" "https://${ota_hosts[0]}/__state" \
+    > "$out/ota-state.json" ||
+    setup_error "could not read the state of the OTA fake on $network"
 
   # The run's own fields, which assert-run.mjs did not know at first. Once it
   # accepts and ignores them, this copy can go and assert-run read $dir itself.

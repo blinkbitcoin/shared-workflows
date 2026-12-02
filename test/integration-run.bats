@@ -152,8 +152,18 @@ case "$1" in
   rm) touch "$FAKE_STATE/release" ;;
   ps) cat "$FAKE_STATE/containers" 2>/dev/null || true ;;
   exec)
-    [ -z "${FAKE_STATE_DOWN:-}" ] || exit 22
-    cat "$FAKE_STATE/github-state" 2>/dev/null || echo '{}'
+    # A cell's OTA fake answers $FAKE_STATE/ota-state (FAKE_OTA_STATE_DOWN: it
+    # cannot), its fake GitHub $FAKE_STATE/github-state (FAKE_STATE_DOWN).
+    case "$2" in
+      *-ota)
+        [ -z "${FAKE_OTA_STATE_DOWN:-}" ] || exit 22
+        cat "$FAKE_STATE/ota-state" 2>/dev/null || echo '{"ota":{"ios":[],"android":[],"manifests":[]}}'
+        ;;
+      *)
+        [ -z "${FAKE_STATE_DOWN:-}" ] || exit 22
+        cat "$FAKE_STATE/github-state" 2>/dev/null || echo '{}'
+        ;;
+    esac
     ;;
   inspect)
     case "$*" in
@@ -352,6 +362,10 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   FAKE_STATE_DOWN=1 run bash "$SCRIPT" hello
   [ "$status" -eq 2 ] || fail "status $status: $output"
   contains "$output" "could not read the state of blinkbitcoin/react-native-mobile-template" || fail "the state is not named: $output"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  FAKE_OTA_STATE_DOWN=1 run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "could not read the state of the OTA fake on integration-" || fail "the OTA state is not named: $output"
 }
 
 @test "two scenarios run at once, each in a cell of its own: its own network, fakes, repositories and requests" {
@@ -376,7 +390,7 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
     network="$(cell_network "$name")"
     contains "$(docker_calls "run -d --name $network-github")" "-v $(the_run)/$name/repos:/integration/repos " ||
       fail "$name's fake GitHub does not serve its own repositories: $(docker_calls 'run -d')"
-    for fake in sink proxy llm stores; do
+    for fake in sink proxy llm stores ota; do
       docker_calls "run -d --name $network-$fake --network $network" | grep -q . || fail "$name has no $fake: $(docker_calls 'run -d')"
     done
     [ -d "$(the_run)/$name/repos/blinkbitcoin/shared-workflows.git" ] || fail "$name has no copy of the snapshot"
@@ -1497,6 +1511,34 @@ upstream_action() {
   for host in github.com api.github.com codeload.github.com uploads.github.com; do
     grep -qxF "$host" "$XDG_CACHE_HOME/shared-workflows-integration/ca/server-hosts" || fail "the certificate does not name $host"
   done
+}
+
+@test "a scenario cell runs the OTA fake under its host on the certificate, and its state reaches assert-run as ota-state.json" {
+  printf '%s\n' '{"ota":{"ios":[{"branch":"internal","status":"finished"}],"android":[],"manifests":[]}}' > "$FAKE_STATE/ota-state"
+  scenario published
+  printf '{"jobs": {}, "ota": {"ios": [{"branch": "internal", "status": "finished"}]}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/published/expect.json"
+  run bash "$SCRIPT" published
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local network ota
+  network="$(cell_network published)"
+  ota="$(docker_calls "run -d --name $network-ota")"
+  [ -n "$ota" ] || fail "no OTA fake in the scenario cell: $(docker_calls 'run -d')"
+  contains "$ota" "--network $network" || fail "its network: $ota"
+  contains "$ota" "--dns 10.0.0.2" || fail "it does not resolve through the sink: $ota"
+  contains "$ota" "fake-ota.mjs --log /integration/log/ota.jsonl --cert /integration/tls/server.pem --key /integration/tls/server-key.pem --app-id rnmt-integration --token integration-ota-token" ||
+    fail "the program, its log, its certificate, its app or its token: $ota"
+  contains "$ota" "/packages/app-tooling/lib/openai-stub.mjs:ro" || fail "llm-stub.mjs's import is not mounted: $ota"
+  [ "$(words_after --network-alias "$ota")" = updates.integration.test ] || fail "the OTA fake's aliases: $(words_after --network-alias "$ota")"
+  grep -qxF updates.integration.test "$XDG_CACHE_HOME/shared-workflows-integration/ca/server-hosts" || fail "the certificate does not name updates.integration.test"
+  [ -z "$(docker_calls "run -d --name $(the_network)-ota")" ] || fail "the setup cell runs an OTA fake: $(docker_calls 'run -d')"
+  contains "$(docker_calls "exec $network-ota")" "curl -sS --fail --cacert /integration/tls/ca.pem --resolve updates.integration.test:443:127.0.0.1 https://updates.integration.test/__state" ||
+    fail "the state is not read from the cell's OTA fake: $(docker_calls exec)"
+  contains "$(cat "$(the_run)/published/ota-state.json")" '"branch":"internal"' || fail "ota-state.json: $(cat "$(the_run)/published/ota-state.json")"
+  printf '%s\n' '{"ota":{"ios":[],"android":[],"manifests":[]}}' > "$FAKE_STATE/ota-state"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  run bash "$SCRIPT" published
+  [ "$status" -eq 1 ] || fail "an OTA state without the update passed, status $status: $output"
+  contains "$output" 'ota.ios[0]: expected {"branch":"internal","status":"finished"}, got none' || fail "the OTA expectation is not named: $output"
 }
 
 @test "the fixture consumer is pinned to the snapshot once the fake GitHub runs, from the user's cache, and act is given its commit" {

@@ -382,7 +382,9 @@ consumer's template fetched.
 `~/.cache/shared-workflows-integration/ca`, valid 30 days) and builds the runner
 and act images when their tags are missing (the first run takes a minute or
 two). It then works in **cells**, each an `--internal` network of its own with
-its own resolver sink, package proxy, fake GitHub, LLM fake and stores sink:
+its own resolver sink, package proxy, fake GitHub, LLM fake, stores sink and
+OTA fake (`fake-ota.mjs`, answering as `updates.integration.test` for the app
+`rnmt-integration` and the publish token `integration-ota-token`):
 
 - the **setup cell** (sink, proxy and fake GitHub only) pins the fixture
   consumer once per run, before any scenario starts, and is removed;
@@ -568,8 +570,12 @@ after its 60-second request timeout (`error decoding response body`).
 **The verdict is `scripts/integration/assert-run.mjs`'s, not act's exit
 status.** Once act ends, the run writes the cell's `github-state.json` (the
 fake GitHub's `GET /__state?repository=<consumer repository>`, read from
-inside the cell) and checks the scenario's directory against its
-`expect.json`: the jobs' results, the artifacts, the GitHub state and the
+inside the cell) and its `ota-state.json` (the OTA fake's `GET /__state`: each
+platform's updates with their branch, runtime version and status, and every
+manifest asked for with what was served), and checks the scenario's directory
+against its `expect.json`: the jobs' results, the artifacts, the GitHub state,
+the OTA state (`"ota": {"ios": [...], "android": [...], "manifests": [...]}`,
+each entry matched by the fields it gives) and the
 request counts, where the sink (beyond `sink-allowed`), the stores sink, and
 the proxy's and the fake GitHub's `missed`, `denied`, `undeclared`, `error`
 and `upstream-error` lines all default to 0. An answer upstream cut short
@@ -584,7 +590,7 @@ beside any failure.
 Each run writes `.integration/<UTC run id>/` (gitignored): `fakes/<name>.jsonl`
 with every request the setup cell's fakes saw, and per scenario its cell's
 `fakes/`, `repos/`, `cell.log` (everything the cell printed), `act.jsonl`
-(act's `--json` log), `artifacts/`, `github-state.json`, `verdict.json`
+(act's `--json` log), `artifacts/`, `github-state.json`, `ota-state.json`, `verdict.json`
 (assert-run's) and `requests.jsonl`, its own cell's fakes' lines (the proxy's carry an `outcome`: `recorded`, `recorded-earlier`, `replayed`, `denied`,
 `missed` or `upstream-error`; the fake GitHub's `served`, `not-found`,
 `forwarded`, `undeclared` or `error`), and `consumer-requests.jsonl`, the

@@ -53,10 +53,12 @@ scripts/integration/ the isolated integration tests' own parts: run (the harness
                     release downloads through the proxy, 501 for anything undeclared) with
                     fake-github-api (the calls the workflows make: refs, releases, pull
                     requests, dispatches, uploads, answered from the fake's own state),
-                    llm-stub (the AI provider, one fixed answer) and stores-sink (the app
-                    stores, every request refused and logged), assert-run (the verdict:
-                    each run's requests and the fake GitHub's state against the scenario's
-                    expectations), test-ca
+                    llm-stub (the AI provider, one fixed answer), stores-sink (the app
+                    stores, every request refused and logged) and fake-ota (the OTA update
+                    server eoas publishes to and the smoke check asks, as
+                    updates.integration.test), assert-run (the verdict:
+                    each run's requests and the fake GitHub's and OTA fake's state against
+                    the scenario's expectations), test-ca
                     (the authority and server certificate, kept per checkout), build-images (the
                     runner and act images, from test/integration/images), snapshot (the working
                     tree as one commit, never touching the checkout's index or refs),
