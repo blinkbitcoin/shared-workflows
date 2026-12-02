@@ -238,9 +238,12 @@ test('the Jest starter is the preset with nothing of its own', async () => {
   assert.deepStrictEqual(jest, createJestConfig());
 });
 
-test('the Biome starter extends the preset under the schema of the pinned Biome', () => {
+test('the Biome starter extends the preset under the schema of the pinned Biome, and excludes .workflows itself', () => {
   const biome = JSON.parse(starter('common/biome.json'));
   assert.deepEqual(biome.extends, ['@blinkbitcoin/app-tooling/presets/biome']);
+  // The preset already excludes it; the starter names it too, so an older
+  // check-contract, which reads the file alone, finds it as the template's does.
+  assert.deepEqual(biome.files.includes, ['!**/.workflows']);
   assert.equal(biome.$schema, `https://biomejs.dev/schemas/${readDevDependencies().pins['@biomejs/biome']}/schema.json`);
 });
 

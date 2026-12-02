@@ -536,7 +536,8 @@ it to the preset it extends and to the contract's ignore rows. For both stacks:
 ```json
 {
   "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
-  "extends": ["@blinkbitcoin/app-tooling/presets/biome"]
+  "extends": ["@blinkbitcoin/app-tooling/presets/biome"],
+  "files": { "includes": ["!**/.workflows"] }
 }
 ```
 
