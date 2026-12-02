@@ -31,6 +31,7 @@ const {
   starter,
   wantedCallers,
   wantedFiles,
+  withoutE2e,
 } = await import('./lib/sync-files.mjs');
 const { check, defaultIo, readConsumer, readContract } = await import('./bin/check-contract.mjs');
 const { readDevDependencies } = await import('./lib/sync-dependencies.mjs');
@@ -115,6 +116,27 @@ test('atRef moves every shared-workflows call to the ref, and leaves the starter
 // --- the Makefile --------------------------------------------------------------
 
 const ALL = { checks: ['check:types', 'check:lint', 'check:format', 'check:unused', 'check:spell', 'check:docs', 'check:ci'], unit: ['test:coverage'] };
+
+test('withoutE2e takes the e2e job out of each ci.yml starter, the badges reporting E2E skipped, and leaves a caller without one as it is', () => {
+  for (const stack of ['expo', 'bare']) {
+    const from = wantedCallers(stack)[0].from;
+    const out = withoutE2e(starter(from));
+    assert.ok(!out.includes('  e2e:') && !out.includes('test-e2e.yml') && !out.includes('needs.e2e') && !out.includes('vars.E2E_IOS'), from);
+    assert.ok(out.endsWith('\n') && !out.endsWith('\n\n'), `${from} keeps one final newline`);
+    assert.ok(out.includes('uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@v0'), from);
+  }
+  const badges = withoutE2e(starter('expo/workflows/ci.yml'));
+  assert.ok(badges.includes('    needs: [checks, unit]\n    # always()'));
+  assert.ok(badges.includes('      e2e-result: skipped # no E2E job until .maestro/ holds a flow\n'));
+  assert.ok(badges.includes("      needs.unit.result != 'cancelled' &&\n      needs.checks.outputs.docs-only != 'true'"));
+  const plain = starter('common/workflows/pr-title.yml');
+  assert.equal(withoutE2e(plain), plain);
+});
+
+test('withoutE2e throws when the starter refers to the e2e job in a way it does not know', () => {
+  const text = 'jobs:\n  e2e:\n    uses: x\n  after:\n    if: needs.e2e.outputs.done\n';
+  assert.throws(() => withoutE2e(text), /withoutE2e: the starter still refers to the e2e job/);
+});
 
 test('sync/app.mk has a target for every gate script, named for it, running it; check:ci, which runs make, runs the commands', () => {
   const shared = sharedTargets();

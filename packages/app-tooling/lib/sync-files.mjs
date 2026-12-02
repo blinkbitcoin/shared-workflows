@@ -89,6 +89,34 @@ export function existingRef(callers) {
 /** A caller starter at the app's ref: every call moved to `ref`, or left at v0 when there is none. */
 export const atRef = (text, ref) => (ref === null ? text : text.replace(new RegExp(CALL.source, 'g'), (_all, call) => `${call}@${ref}`));
 
+// --- E2E before the first flow ---------------------------------------------------
+
+const JOB = /^ {2}[A-Za-z0-9_-]+:\s*$/;
+
+/**
+ * A caller starter without its `e2e` job, for an app with no Maestro flow yet:
+ * the job would make the contract's flows row block every run, and the row is
+ * right to, since a suite of no flows proves nothing. The badges job then needs
+ * the rest and reports E2E as skipped, which publishes no E2E badge. A starter
+ * with no `e2e` job is returned as it is; one that still refers to the job
+ * after it is taken out throws, so a change to the starter cannot leave a
+ * caller that GitHub refuses.
+ */
+export function withoutE2e(text) {
+  const lines = text.split('\n');
+  const start = lines.indexOf('  e2e:');
+  if (start === -1) return text;
+  let end = start + 1;
+  while (end < lines.length - 1 && !JOB.test(lines[end])) end++;
+  const out = [...lines.slice(0, start), ...lines.slice(end)]
+    .join('\n')
+    .replace(/needs: \[([^\]]*)\]/g, (_all, list) => `needs: [${list.split(',').map((name) => name.trim()).filter((name) => name !== 'e2e').join(', ')}]`)
+    .replace(/^ *needs\.e2e\.result != 'cancelled' &&\n/m, '')
+    .replace('e2e-result: ${{ needs.e2e.result }}', 'e2e-result: skipped # no E2E job until .maestro/ holds a flow');
+  if (out.includes('needs.e2e')) throw new Error('withoutE2e: the starter still refers to the e2e job once it is taken out; teach withoutE2e the new reference');
+  return out;
+}
+
 // --- .gitignore ----------------------------------------------------------------
 
 /** The directories no app commits: shared-workflows' checkout in CI, and Claude Code's worktrees. */

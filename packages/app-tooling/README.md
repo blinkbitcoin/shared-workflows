@@ -668,7 +668,7 @@ rest in step:
 ```sh
 fix-tooling-pin [--root DIR]    # move every @blinkbitcoin/* git dependency to the workflows pin, pnpm install, then sync-tooling
 check-lockfile [--root DIR]     # every lockfile resolution is the npm registry, or this family at the pin
-sync-tooling [--root DIR] [--stack expo|bare] [--ref REF] [--check] [--no-install]
+sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF] [--check] [--no-install]
                                 # the shared npm versions, scripts and configuration files, then install
 ```
 
@@ -714,6 +714,16 @@ sync-tooling [--root DIR] [--stack expo|bare] [--ref REF] [--check] [--no-instal
   `eslint-plugin-expo` for the oxlint preset and `globals` while another file
   imports it, and rewrites a script that still runs `eslint`: the shared command
   of its name, or the script without its `eslint` commands (`lib/sync-eslint.mjs`).
+  A new `ci.yml` has no E2E job while `.maestro/` holds no flow, so a fresh app
+  is not red on the contract's flows row. A run ends with the next steps the app
+  as it now is asks for (`lib/sync-next-steps.mjs`): `mise install` when it wrote
+  `.mise.toml`, the repository variables and secrets the callers read, the
+  optional secrets `interfaces.json` says their workflows take, the repository
+  settings a called workflow needs, a Maestro flow, the release files it does not
+  create with the guide sections that show them, then `doctor` and
+  `check-contract`. `--check` prints no steps: it is the gate, and says only what
+  differs. In a directory with no `package.json` it refuses, and says to start
+  the app from react-native-mobile-template or with `pnpm create expo-app` first.
   `fix-tooling-pin` runs it after the install, from the package just installed,
   so a pin bump brings the versions with it; the contract's
   `dev-dependency-pins.package-json` row holds the versions. See
@@ -1058,15 +1068,37 @@ pnpm exec doctor                                                              # 
   `bundle install` when there is a Gemfile.
 - **`ANDROID_HOME`:** `android.sh` records it in the app's `.env.local`.
 - **The doctor's checks:** `doctor.requirements.json` lists the tools, commands
-  and environment the doctor checks, each with the script that fixes it. An app
-  adds or replaces entries by name in its own `doctor.requirements.json`, and
-  drops one with `"skip": true`. An entry with `when` applies only when that
-  file exists (the Ruby gems only where there is a Gemfile).
+  and environment the doctor checks, each with the command that fixes it. Every
+  repository is checked for mise, git, node (the package's `engines` floor,
+  22.12) and pnpm. The rest depends on what the repository builds:
+
+  | Checked | When | Skipped, with a `skip` line saying why |
+  |---|---|---|
+  | watchman (macOS), ruby, maestro (a warning at most) | the app builds iOS or Android | no `react-native` or `expo` dependency, or no package.json |
+  | java, adb, `ANDROID_HOME` | the app builds Android | as above; a bare app with no `android/`; an Expo app whose `app.json` `expo.platforms` leaves Android out |
+  | xcodebuild, pod | the app builds iOS, on a Mac | as above for iOS; on Linux, where Xcode cannot run |
+  | `bundle check` | there is a Gemfile | no Gemfile |
+
+  The stack is [`lib/native-stack.mjs`](lib/native-stack.mjs)'s rule. A
+  platform is required when a caller in `.github/workflows` builds it in CI:
+  `build-ios.yml`, `build-android.yml`, `publish-internal.yml`, or
+  `test-e2e.yml` with that suite on (Android by default, iOS when its `ios`
+  input is true or an expression). When the app has the platform but no caller
+  builds it, its tools only warn. An app adds or replaces entries by name in
+  its own `doctor.requirements.json`, and drops one with `"skip": true`. An entry
+  takes `when` (a file that must exist), `platform` (`darwin` or `linux`) and
+  `needs` (`ios`, `android`, or `app` for either).
 - **The repository:** after the machine, the doctor runs `sync-tooling --check`
-  in-process. Each difference is a `FAIL` whose fix is
-  `pnpm exec sync-tooling`, and a script the app keeps as its own is a `note`.
-  It then names `pnpm exec check-contract` for everything else CI holds the
-  app to, rather than repeating it.
+  in-process. Each difference is a `FAIL` whose fix is the run that applies
+  it: `pnpm exec sync-tooling`; sync-tooling's `pnpm dlx` command while the app
+  does not have this package yet; `npx sync-tooling` while it is still on npm,
+  yarn or bun, since `pnpm exec` refuses a project pinned to another package
+  manager. A step `sync-tooling` leaves to you (the platform versions in an
+  Expo configuration, a TypeScript 7 `tsconfig.json` change, a required script
+  with no shared command, or a `package.json` that does not parse) is a `FAIL`
+  fixed by hand. A script the app keeps as its own is a `note`. The doctor
+  then names `pnpm exec check-contract` for everything else CI holds the app
+  to, rather than repeating it.
 
 ## End-to-end suites
 

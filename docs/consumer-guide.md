@@ -415,7 +415,9 @@ pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-t
   and is never rewritten.
 - **The CI callers**, the examples in this guide, each one the app lacks:
   `ci.yml` (checks, unit, E2E and badges; the bare one passes
-  `native-stack: bare`), `ci-code-scanning.yml`, `ci-dependency-age.yml`,
+  `native-stack: bare`; without the E2E job while `.maestro/` holds no flow,
+  so the first run is not red on the contract's flows row, and the badges
+  then report E2E skipped), `ci-code-scanning.yml`, `ci-dependency-age.yml`,
   `pr-title.yml`, `pr-closed.yml`, `ci-security.yml`, and `ci-web.yml` and `cd-web.yml` for an Expo app with
   `react-native-web`. A caller is created at the ref the app's own callers
   already pin (a full SHA with its `# vX.Y.Z`, as the one-pin rule wants); in
@@ -447,7 +449,7 @@ pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-t
   file also gets node and pnpm; the rest of the file is the app's.
 
 Which of these an app takes follows the contract's own rule: the stack ([Expo or
-bare React Native](#expo-or-bare-react-native), or `--stack`) and the
+bare React Native](#expo-or-bare-react-native), or `--native-stack`) and the
 profiles its workflows call, `checks` and `unit` when it calls none yet. A
 bare app takes the linters, commit, hook and unused-code tools and their
 configuration, and keeps its own TypeScript version, Jest and Metro.
@@ -459,8 +461,12 @@ pnpm exec sync-tooling --no-install   # write the files, install nothing
 ```
 
 `pnpm exec doctor` reports the same findings after its machine checks, each a
-`FAIL` with `pnpm exec sync-tooling` as its fix, so the one command to run
-when something is off says what is out of sync and why.
+`FAIL` with the command that fixes it: the `sync-tooling` run that applies it,
+or "by hand" for a step `sync-tooling` leaves to you. So the one command to run
+when something is off says what is out of sync and why. It checks only the
+toolchain the app builds with: no Xcode, CocoaPods, Java, adb or
+`ANDROID_HOME` in a repository with no iOS or Android build, and a `skip` line
+naming why for each tool it leaves out.
 
 #### The steps it leaves to you
 

@@ -45,6 +45,11 @@
 // still runs eslint takes the shared command of its name, or loses its eslint
 // commands when there is none.
 //
+// A new ci.yml has no E2E job while .maestro/ holds no flow, and a run ends with
+// the next steps the app as it now is asks for: variables, secrets, repository
+// settings, a Maestro flow, the release files, then doctor and check-contract
+// (lib/sync-next-steps.mjs). --check prints no steps: it is the gate.
+//
 // --check changes nothing and exits 1 on anything it would change; a script
 // that differs is a note, not a failure. The doctor reports the same findings
 // (syncFindings), so the two never disagree. --no-install writes package.json and
@@ -54,7 +59,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { activeProfiles, callerInputs, callersUse, check, defaultIo, readConsumer, readContract, resolved } from './check-contract.mjs';
+import { activeProfiles, callerInputs, callersUse, check, defaultIo, readConsumer, readContract, readInterfaces, resolved } from './check-contract.mjs';
 import { isProgram } from '../lib/is-program.mjs';
 import {
   atRef,
@@ -71,7 +76,9 @@ import {
   starter,
   wantedCallers,
   wantedFiles,
+  withoutE2e,
 } from '../lib/sync-files.mjs';
+import { flowsDirectory, nextSteps } from '../lib/sync-next-steps.mjs';
 import { applyDevDependencies, describeDevDependencyDrift, devDependencyDrift, readDevDependencies, wantedDevDependencies, wantedExpoPackages } from '../lib/sync-dependencies.mjs';
 import { SHARED_SCRIPTS, sharedCommand } from '../lib/sync-scripts.mjs';
 import { migratedPackage, migrationNotes, migrationPlan, workspaceYaml } from '../lib/sync-package-manager.mjs';
@@ -130,8 +137,12 @@ export function parseArgs(argv, cwd) {
 export function plan(given, contract, devDependencies) {
   const ref = existingRef(given.callers);
   const called = callersUse(given.callers);
+  const flows = given.io.isNonEmptyDir(path.join(given.root, flowsDirectory(contract)));
   const newCallers = wantedCallers(given.stack.stack, given.deps)
-    .map((file) => ({ ...file, text: atRef(starter(file.from), ref), caller: true }))
+    .map((file) => {
+      const text = atRef(starter(file.from), ref);
+      return { ...file, text: flows ? text : withoutE2e(text), caller: true };
+    })
     .filter((file) => !given.io.exists(path.join(given.root, file.path)) && ![...callersUse([file])].some((workflow) => called.has(workflow)));
   const callers = [...given.callers, ...newCallers.map((file) => ({ name: path.basename(file.path), text: file.text }))];
   const consumer = { ...given, callers, uses: callersUse(callers), inputs: callerInputs(callers) };
@@ -266,20 +277,25 @@ export function describePlan(changes) {
 }
 
 /**
- * The findings for the app at `root`, as `{ problems, notes }`, or null when
- * there is no package.json there (nothing to sync). An unreadable app is one
- * problem naming why. The doctor's repository section.
+ * The findings for the app at `root`, as `{ problems, manual, notes,
+ * appToolingMissing, packageManager }`, or null when there is no package.json
+ * there (nothing to sync). `manual` is the part of `problems` a run cannot
+ * fix; an unreadable app is one such problem naming why. The last two say how
+ * sync-tooling can run there: without this package installed, and under which
+ * package manager. The doctor's repository section.
  */
 export function syncFindings(root, { io = defaultIo, contract = readContract(), devDependencies = readDevDependencies() } = {}) {
   let consumer;
   try {
     consumer = readConsumer(root, io);
   } catch (e) {
-    return { problems: [e.message.replace(/^::error::/, '')], notes: [] };
+    const problem = e.message.replace(/^::error::/, '');
+    return { problems: [problem], manual: [problem], notes: [], appToolingMissing: false, packageManager: 'pnpm' };
   }
   if (consumer.pkg === null) return null;
-  const { problems, notes } = describePlan(plan(consumer, contract, devDependencies));
-  return { problems, notes };
+  const changes = plan(consumer, contract, devDependencies);
+  const { problems, manual, notes } = describePlan(changes);
+  return { problems, manual, notes, appToolingMissing: changes.appToolingMissing, packageManager: changes.migration?.manager ?? 'pnpm' };
 }
 
 /** What `ref` names in shared-workflows, as `{ commit, version }`, or null; throws when git cannot list it. */
@@ -423,6 +439,7 @@ export function main(
     exec = execFileSync,
     contract = readContract(),
     devDependencies = readDevDependencies(),
+    interfaces = readInterfaces(),
   } = {},
 ) {
   if (answerHelp(argv, import.meta.url, log)) return 0;
@@ -439,7 +456,9 @@ export function main(
     return 1;
   }
   if (consumer.pkg === null) {
-    error(`no package.json in ${consumer.root}`);
+    error(
+      `no package.json in ${consumer.root}: sync-tooling sets up an app that exists. Start a new one from the template (gh repo create <owner>/<app> --template blinkbitcoin/react-native-mobile-template --private --clone) or with pnpm create expo-app <app>, then run sync-tooling in it`,
+    );
     return 1;
   }
   const effects = { exec, write, log, error };
@@ -505,7 +524,7 @@ export function main(
   }
   if (changes.mise) {
     write(path.join(consumer.root, '.mise.toml'), changes.mise.text);
-    log('.mise.toml: the shared tools written between # app-tooling:start and # app-tooling:end; then: mise install');
+    log('.mise.toml: the shared tools written between # app-tooling:start and # app-tooling:end');
     if (changes.mise.moved.length > 0) log(`.mise.toml: ${changes.mise.moved.join(', ')} moved into that block from the app's own lines`);
   }
   if (changes.makefile.text !== null) {
@@ -546,6 +565,10 @@ export function main(
   }
   const acted = changed || wrote || changes.missingExpoPackages.length > 0 || (args.install && changes.packagesNotInstalled.length > 0);
   log(acted ? 'sync-tooling: done' : 'sync-tooling: in sync');
+  const after = reread();
+  const steps = nextSteps({ consumer: after, results: check(contract, after), contract, interfaces, wroteMise: changes.mise !== null });
+  log('next steps:');
+  steps.forEach((step, i) => log(`  ${i + 1}. ${step}`));
   return manual.length > 0 ? 1 : 0;
 }
 

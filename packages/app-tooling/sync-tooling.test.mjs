@@ -7,6 +7,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { defaultIo, readConsumer, readContract } from './bin/check-contract.mjs';
 import { main, parseArgs, plan, syncFindings } from './bin/sync-tooling.mjs';
+import { withoutE2e } from './lib/sync-files.mjs';
 import { PLATFORMS } from './lib/platforms.mjs';
 import { readDevDependencies } from './lib/sync-dependencies.mjs';
 import { SHARED_FIX_SCRIPTS, SHARED_SCRIPTS } from './lib/sync-scripts.mjs';
@@ -42,6 +43,8 @@ function install(dir, versions = {}) {
     writeFileSync(path.join(dir, 'node_modules', name, 'package.json'), text);
   }
 }
+/** The line a run ends its work with, before the next steps it lists. */
+const status = (log) => log[log.indexOf('next steps:') - 1];
 const read = (dir) => JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
 const call = (workflow, inputs = '') => `jobs:\n  a:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/${workflow}@v0\n${inputs}`;
 
@@ -82,7 +85,7 @@ test('a fresh Expo app gets the shared scripts and pins, then pnpm install and e
   assert.equal(log[0], "expo app (expo is a dependency and git tracks no ios/)");
   assert.ok(log.includes('added the "check:lint" script'));
   assert.ok(log.includes(`oxlint added at ${devDependencies.pins.oxlint}`));
-  assert.equal(log.at(-1), 'sync-tooling: done');
+  assert.equal(status(log), 'sync-tooling: done');
 });
 
 test('run again it changes nothing and installs nothing, and --check agrees', () => {
@@ -93,7 +96,7 @@ test('run again it changes nothing and installs nothing, and --check agrees', ()
   writeFileSync(path.join(dir, 'package.json'), `${JSON.stringify(installed, null, 2)}\n`);
   install(dir);
   const again = run([], dir);
-  assert.deepEqual([again.code, again.exec, again.log.at(-1)], [0, [], 'sync-tooling: in sync']);
+  assert.deepEqual([again.code, again.exec, status(again.log)], [0, [], 'sync-tooling: in sync']);
   assert.deepEqual(read(dir), installed);
   const checked = run(['--check'], dir);
   assert.deepEqual([checked.code, checked.error, checked.log.at(-1)], [0, [], 'sync-tooling: in sync']);
@@ -165,11 +168,11 @@ test('with package.json right, it still installs a pinned package node_modules l
     rmSync(path.join(dir, 'node_modules'), { recursive: true, force: true });
     if (Object.keys(versions).length > 0) install(dir, versions);
     const { code, exec, log } = run([], dir);
-    assert.deepEqual([code, exec, log.at(-1)], [0, [['pnpm', 'install', '<app>']], 'sync-tooling: done'], JSON.stringify(versions));
+    assert.deepEqual([code, exec, status(log)], [0, [['pnpm', 'install', '<app>']], 'sync-tooling: done'], JSON.stringify(versions));
   }
   // --no-install leaves node_modules to whoever installs next, and --check reads package.json alone.
   const skipped = run(['--no-install'], dir);
-  assert.deepEqual([skipped.exec, skipped.log.at(-1)], [[], 'sync-tooling: in sync']);
+  assert.deepEqual([skipped.exec, status(skipped.log)], [[], 'sync-tooling: in sync']);
   assert.equal(run(['--check'], dir).code, 0);
 });
 
@@ -189,7 +192,7 @@ test('with everything in package.json but the SDK-tied packages, it only install
     ['pnpm', 'install', '<app>'],
     ['pnpm', 'exec', 'expo', 'install', '@types/react', 'expo-build-properties', 'jest-expo', 'typescript', '<app>'],
   ]);
-  assert.equal(log.at(-1), 'sync-tooling: done');
+  assert.equal(status(log), 'sync-tooling: done');
 });
 
 test('the workflows the app calls decide the profiles: web brings Playwright and the web scripts', () => {
@@ -213,7 +216,11 @@ test('a required script with no shared command is named and fails the run, after
 
 test('fails without a package.json, or with one that does not parse, and on a bad argument', () => {
   const none = app(null);
-  assert.deepEqual(run([], none).error, [`no package.json in ${none}`]);
+  const refused = run([], none);
+  assert.equal(refused.code, 1);
+  assert.deepEqual(refused.error, [
+    `no package.json in ${none}: sync-tooling sets up an app that exists. Start a new one from the template (gh repo create <owner>/<app> --template blinkbitcoin/react-native-mobile-template --private --clone) or with pnpm create expo-app <app>, then run sync-tooling in it`,
+  ]);
   const broken = run([], app('{'));
   assert.equal(broken.code, 1);
   assert.match(broken.error[0], /^\/.*package\.json is not valid JSON: /);
@@ -506,9 +513,36 @@ test('a fresh app gets the callers, which bring their profiles in the same run: 
   const { code, log } = run(['--no-install'], dir);
   assert.equal(code, 0);
   for (const name of ['ci.yml', 'ci-code-scanning.yml', 'ci-dependency-age.yml', 'pr-title.yml', 'pr-closed.yml', 'ci-security.yml']) assert.ok(log.includes(`created .github/workflows/${name}`), name);
-  assert.equal(text(dir, '.github/workflows/ci.yml'), readFileSync(new URL('./sync/files/bare/workflows/ci.yml', import.meta.url), 'utf8'), 'at v0 with no caller to follow');
+  const starterCi = readFileSync(new URL('./sync/files/bare/workflows/ci.yml', import.meta.url), 'utf8');
+  assert.equal(text(dir, '.github/workflows/ci.yml'), withoutE2e(starterCi), 'at v0 with no caller to follow, and no E2E job while .maestro/ holds no flow');
   assert.ok(log.includes('created security-settings.json'));
   assert.equal(text(dir, 'security-settings.json'), readFileSync(new URL('./security-settings.json', import.meta.url), 'utf8'));
+  // With a flow, the caller is the starter as it is, E2E job and all.
+  const flows = app(BARE);
+  rmSync(path.join(flows, '.github'), { recursive: true });
+  mkdirSync(path.join(flows, '.maestro'));
+  writeFileSync(path.join(flows, '.maestro', 'launch.yaml'), 'appId: ${APP_ID}\n---\n- launchApp\n');
+  assert.equal(run(['--no-install'], flows).code, 0);
+  assert.equal(text(flows, '.github/workflows/ci.yml'), starterCi);
+});
+
+test('it ends with the next steps the app as it now is asks for, and doctor and check-contract to confirm', () => {
+  const dir = app(EXPO);
+  rmSync(path.join(dir, '.github'), { recursive: true });
+  const { code, log } = run(['--no-install'], dir);
+  assert.equal(code, 0);
+  const steps = log.slice(log.indexOf('next steps:') + 1);
+  assert.match(steps[0], /^ {2}1\. mise install: /, '.mise.toml was written');
+  assert.ok(steps.some((step) => /the repository variables the callers read.*: SECURITY_ENABLED \(ci-security\.yml\)$/.test(step)), 'E2E_IOS went with the E2E job');
+  assert.ok(steps.some((step) => step.includes('GitHub setting: exempt the gh-pages branch')));
+  assert.ok(steps.some((step) => step.includes('E2E is off: no caller runs it while .maestro/ holds no Maestro flow')));
+  assert.ok(steps.some((step) => step.includes('to release, the files sync-tooling does not create') && step.includes('fastlane/Fastfile (')));
+  assert.match(steps.at(-1), /^ {2}\d+\. confirm: pnpm exec doctor, then pnpm exec check-contract/);
+  // Run again, nothing is written: no mise step, the rest unchanged.
+  const again = run(['--no-install'], dir);
+  const after = again.log.slice(again.log.indexOf('next steps:') + 1);
+  assert.equal(after.length, steps.length - 1);
+  assert.ok(!after.some((step) => step.includes('mise install')));
 });
 
 test("the callers it creates follow the ref the app's own callers pin, and skip a workflow the app already calls", () => {
@@ -614,7 +648,7 @@ test('an npm app moves to pnpm: packageManager and scripts first, then pnpm impo
   assert.equal(pkg.workspaces, undefined);
   assert.equal(text(dir, 'pnpm-workspace.yaml'), "packages:\n  - 'apps/*'\n");
   assert.ok(!exists(dir, 'package-lock.json') && !exists(dir, 'node_modules'));
-  assert.equal(log.at(-1), 'sync-tooling: done', 'and the rest of the sync ran on the moved app');
+  assert.equal(status(log), 'sync-tooling: done', 'and the rest of the sync ran on the moved app');
 });
 
 test('--check names the move and changes nothing', () => {

@@ -1090,7 +1090,8 @@ function nameOf(req) {
   return Array.isArray(req.target) ? req.target[0] : req.target;
 }
 
-const GUIDE = 'https://github.com/blinkbitcoin/shared-workflows/blob/v0/docs/consumer-guide.md';
+/** The consumer guide at the pin consumers call, for a link to one of its sections. */
+export const GUIDE = 'https://github.com/blinkbitcoin/shared-workflows/blob/v0/docs/consumer-guide.md';
 
 /** The stack line every report starts with, so a skipped row's reason is never a surprise. */
 export const stackLine = ({ stack, reason }) => `native stack: ${stack} (${reason})`;
