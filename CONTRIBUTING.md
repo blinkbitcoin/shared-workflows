@@ -68,7 +68,7 @@ their pin. Mark breaking changes with `!` (`feat(workflows)!: ...`) or a
 ## Before you push
 
 ```sh
-make check   # check-ci (shellcheck, actionlint, zizmor), test (bats, the packages, the Node scripts, the Ruby lanes), check-version-pins, check-tool-versions, check-spell (typos), check-secrets (gitleaks)
+make check   # check-ci (shellcheck, actionlint, zizmor), test (bats, the packages, the Node scripts, the Ruby lanes), check-coverage-scripts (bashcov), check-version-pins, check-tool-versions, check-spell (typos), check-secrets (gitleaks)
 ```
 
 The `pre-push` hook runs exactly that, and `pre-commit` runs a faster subset on
@@ -95,9 +95,43 @@ uploads its `.timing/` as the `timing-<job>` artifact, kept 14 days; the bats
 suite runs as three jobs side by side (`scripts/self/test-group.sh` puts each
 file in the group of the script it tests), each uploading
 `timing-tests-<group>`, and `TEST_UNIT_GROUP=<group> make test-unit` runs one
-group locally. The report
+group locally. `make check-coverage-scripts` runs the suite again under bashcov and
+shows as a target of its own, about as long as `test-unit` (below, "Line coverage
+of the bash scripts"). The report
 is advice, never a gate: it cannot fail `make check`, the pre-push hook or a CI
 job.
+
+### Line coverage of the bash scripts
+
+`make check-coverage-scripts` runs the bats suite a second time under
+[bashcov](https://github.com/infertux/bashcov) and reports the line coverage
+of every bash script under `scripts/`: one row per script, lowest first, with
+the lines no test ran, and the total, in `.coverage/scripts/report.txt`
+(gitignored; CI's `Unit / Bash coverage` job uploads it as `coverage-scripts`).
+A script no test runs at all is in the table at 0%, so it lowers the total. The
+gate fails when the total is below `COVERAGE_TOTAL_FLOOR` or one script is below
+`COVERAGE_FILE_FLOOR` (both in the Makefile). The floors are only ever raised:
+the total floor is the coverage measured when the gate came in, rounded down,
+and a change that adds untested lines has to test them rather than lower it.
+
+bashcov turns on bash's xtrace with a file descriptor of its own
+(`BASH_XTRACEFD`), so it follows every bash process a test starts, `run bash`,
+subshells and copies included. Two things follow from how it does that:
+
+- It needs bash 4.1 or later. macOS's `/bin/bash` is 3.2, so the script puts
+  the first newer bash on `PATH` first (on a Mac, `brew install bash`), and
+  tracing is switched on only in a bash that new (`test/coverage/xtrace.bash`):
+  the fakes tests write start with `#!/bin/bash`, and a traced 3.2 would write
+  its trace into the test's stderr.
+- One bashcov runs per bats file, one per core and the largest file first, each
+  with its own pipe, rather than one around `bats --jobs`, which stalled. A copy of a script a test runs (the
+  app-tooling package's byte-identical copy, or one under the test's temporary
+  directory) counts toward the original (`test/coverage/bashcov-run.rb`).
+
+It costs about as long again as `make test-unit` (it is the same suite, traced),
+and the timing report shows it as its own target. Each bats file's output under
+coverage is in `.coverage/scripts/logs/`; a file that fails only under coverage
+is named in a warning, and its lines count as not run.
 
 ### Dependency age
 

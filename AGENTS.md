@@ -43,7 +43,8 @@ scripts/hooks/      git hooks a consumer installs from the package (install-if-l
 scripts/self/       this repo's own upkeep (check-version-pins, render-versions, render-interfaces,
                     tag-major, smoke-local and smoke-android-sdk, package-copies, pack-app-tooling,
                     render-contract-table, check-store-notes-section, changed-gates, test-fastlane,
-                    test-group, which splits the bats suite into CI's three groups, and
+                    test-group, which splits the bats suite into CI's three groups,
+                    check-coverage-scripts, which measures the scripts' line coverage, and
                     time-step and timing-report, which time make check)
 scripts/integration/ the isolated integration tests' own parts: run (the harness behind
                     make test-integration: the sealed network, the fakes, act per scenario),
@@ -73,7 +74,8 @@ scripts/lib/        sourced bash helpers (common, versions, *-env, expo-config, 
                     to scripts/native/<stack>/;
                     e2e-env is one entry over shared-env (shared with release-env) and
                     e2e-app, e2e-ios, e2e-maestro and e2e-metro
-test/               the bats suite + fixtures/ (consumer-min, the Expo caller the guide is held to;
+test/               the bats suite + coverage/ (bashcov's Gemfile, the Ruby that runs and
+                    reports it) + fixtures/ (consumer-min, the Expo caller the guide is held to;
                     consumer-bare, a bare React Native app; both kept byte-identical to the guide)
 plugins/            store-release, the Claude Code plugin apps install (four store skills, each
                     with its offline suite under skills/<name>/tests); .claude-plugin/ at the
@@ -108,13 +110,14 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
 | Target | |
 |---|---|
 | `make setup-hooks` | Install the git hooks (lefthook, from `.mise.toml`) — clone-wide, see the worktree rule |
-| `make check` | Everything self-ci runs: `check-ci`, the four test suites, the version checks, `check-spell` and `check-secrets`; timed into `.timing/<run>/`, and ends by printing where the time went |
+| `make check` | Everything self-ci runs: `check-ci`, the four test suites, the bash scripts' line coverage, the version checks, `check-spell` and `check-secrets`; timed into `.timing/<run>/`, and ends by printing where the time went |
 | `make check-ci` | The CI code: shellcheck over every script under `scripts/` (bash strict), actionlint over the workflows and composite actions, and zizmor's security audit of both (offline, medium and up; policy in `.github/zizmor.yml`, passed with `--config`) |
 | `make test` | Every test suite: `test-unit`, `test-package`, `test-scripts` and `test-fastlane` |
 | `make test-unit` | The bats suite over the scripts, the workflows' shape and the docs' facts; `TEST_UNIT_GROUP=<group>` runs one of the three groups CI runs side by side (`scripts/self/test-group.sh`) |
 | `make test-package` | `node:test` over every package under `packages/`, 100% lines, branches and functions |
 | `make test-scripts` | `node:test` for the Node scripts under `scripts/`, one test file each, 100% coverage |
 | `make test-fastlane` | Unit tests of the Ruby lanes the package ships (`packages/app-tooling/fastlane`), under Bundler, gems in `.gems/` |
+| `make check-coverage-scripts` | The line coverage of the bash scripts under `scripts/`: the bats suite again under bashcov (gems in `.gems/`, a bash of 4.1 or later on `PATH`), each script's share and the lines no test ran in `.coverage/scripts/report.txt`; fails below `COVERAGE_TOTAL_FLOOR` in total or `COVERAGE_FILE_FLOOR` for one script, floors only ever raised |
 | `make check-version-pins` | Fail when `scripts/lib/versions.sh` or the `[tools]` block of `.mise.toml` is not what `packages/app-tooling/versions.json` generates, or a workflow default disagrees with it |
 | `make check-tool-versions` | Fail when an installed tool is not the version `packages/app-tooling/versions.json` pins |
 | `make check-spell` | typos over the whole repo |
@@ -510,6 +513,7 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 | The Node scripts under `scripts/`, one test file each, 100% lines, branches and functions | `test/<name>.test.mjs` | `make test-scripts` |
 | The Ruby lanes every app imports: helpers, promotion logic, the recorded arguments replayed against the real fastlane actions, and the package Fastfile loaded by real fastlane; SimpleCov holds the Fastfile and `lanes/*.rb` at 100% lines and 99% branches (`fastlane/test/simplecov_start.rb`, report in `.coverage/fastlane/`) | `packages/app-tooling/fastlane/test/lanes_test.rb` | `make test-fastlane` (CI's `Unit / Ruby`) |
 | The store-release plugin: marketplace and manifest shape, the skills' paths through `${CLAUDE_PLUGIN_ROOT}`, and each skill's offline suite | `test/store-release-plugin.bats`, `plugins/store-release/skills/*/tests/run.sh` | `make test-unit` |
+| The bash scripts' line coverage over the bats suite, per script and in total, gated at floors that are only ever raised | `scripts/self/check-coverage-scripts.sh`, `test/coverage/` | `make check-coverage-scripts` (CI's `Unit / Bash coverage`) |
 | Workflow and action shape (inputs, permissions, step names) | `test/workflow-shape.bats`, `test/actions-shape.bats` | `make test-unit` |
 | The Linux release jobs, executed for real (Prepare, Android) | `.github/workflows/self-smoke-local.yml` via act | `make test-smoke-local` |
 | The integration harness: the sealed network, the run lock, the fakes' start, the package proxy's recording network, the fixture consumer's pin and the check of what no fake served or declared, against a fake Docker; the resolver sink over real sockets; the package proxy's record and replay, over real sockets and TLS; the fake GitHub against real bare repositories and the real git, over TLS; the snapshot of the working tree against a real repository, its state byte-identical after; the action mirror against a fake git; and the fixture consumer's pin, through the real fix-tooling-pin with pnpm faked | `test/integration-run.bats`, `test/integration-resolver-sink.test.mjs`, `test/package-proxy.test.mjs`, `test/fake-github.test.mjs`, `test/integration-snapshot.bats`, `test/integration-mirror-actions.bats`, `test/integration-consumer.bats` | `make test-unit`, `make test-scripts` |

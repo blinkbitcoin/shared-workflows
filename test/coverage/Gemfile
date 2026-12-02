@@ -1,0 +1,6 @@
+# The gems `make check-coverage-scripts` measures the bash scripts' line
+# coverage with: bashcov traces every bash process the bats suite starts
+# (xtrace, to a file descriptor of its own) and reports through SimpleCov.
+source 'https://rubygems.org'
+
+gem 'bashcov', '4.0.3'
