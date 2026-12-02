@@ -358,7 +358,7 @@ function migrate(consumer, { exec, write, log, error }) {
   try {
     version = String(exec('pnpm', ['--version'], { cwd: consumer.root, encoding: 'utf8' })).trim();
   } catch {
-    error(`sync-tooling: the app is on ${migration.manager} and pnpm does not run: install it (mise install, or corepack enable pnpm), then run sync-tooling again`);
+    error(`sync-tooling: the app is on ${migration.manager} and pnpm does not run: install it (mise install, or corepack enable pnpm when the app has no packageManager that names another manager; sync-tooling already runs pnpm with COREPACK_ENABLE_STRICT=0, so corepack's refusal is not the cause), then run sync-tooling again`);
     return null;
   }
   const hadPnpmLock = consumer.io.exists(at('pnpm-lock.yaml'));
@@ -484,13 +484,17 @@ export function main(
     error = console.error,
     io = defaultIo,
     write = writeFileSync,
-    exec = execFileSync,
+    exec: spawn = execFileSync,
     contract = readContract(),
     devDependencies = readDevDependencies(),
     interfaces = readInterfaces(),
   } = {},
 ) {
   if (answerHelp(argv, import.meta.url, log)) return 0;
+  // Corepack refuses every pnpm command in an app whose packageManager names
+  // another manager (npm, yarn, bun) unless strict mode is off; every pnpm
+  // process runs with it off. Harmless without corepack.
+  const exec = (command, commandArgs, options) => spawn(command, commandArgs, { ...options, env: { ...process.env, ...options.env, COREPACK_ENABLE_STRICT: '0' } });
   const args = parseArgs(argv, cwd);
   if (args.error) {
     error(args.error);

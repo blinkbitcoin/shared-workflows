@@ -52,13 +52,14 @@ const call = (workflow, inputs = '') => `jobs:\n  a:\n    uses: blinkbitcoin/sha
 
 /** main over `dir`, git never asked (nothing is tracked), recording what it ran and said. */
 function run(argv, dir, { fails = null, answers = {} } = {}) {
-  const out = { log: [], error: [], exec: [] };
+  const out = { log: [], error: [], exec: [], envs: [] };
   const code = main(argv, {
     cwd: dir,
     io: { ...defaultIo, tracked: () => false },
     log: (line) => out.log.push(line),
     error: (line) => out.error.push(line),
     exec: (cmd, args, opts) => {
+      out.envs.push(opts.env);
       out.exec.push([cmd, ...args, opts.cwd === dir ? '<app>' : opts.cwd]);
       if (fails && args.includes(fails)) throw new Error(`Command failed: ${cmd} ${args.join(' ')}`);
       // What a command prints, by its name and first argument; an Error is thrown.
@@ -693,7 +694,7 @@ test('a move that cannot run pnpm, or whose import fails, stops with the old loc
   const dir = app(BARE);
   writeFileSync(path.join(dir, 'package-lock.json'), '{}');
   const noPnpm = run([], dir, { answers: { 'pnpm --version': new Error('spawn pnpm ENOENT') } });
-  assert.deepEqual([noPnpm.code, noPnpm.error], [1, ['sync-tooling: the app is on npm and pnpm does not run: install it (mise install, or corepack enable pnpm), then run sync-tooling again']]);
+  assert.deepEqual([noPnpm.code, noPnpm.error], [1, ['sync-tooling: the app is on npm and pnpm does not run: install it (mise install, or corepack enable pnpm when the app has no packageManager that names another manager; sync-tooling already runs pnpm with COREPACK_ENABLE_STRICT=0, so corepack\'s refusal is not the cause), then run sync-tooling again']]);
   assert.equal(read(dir).packageManager, undefined, 'nothing written');
   const failed = run([], dir, { answers: PNPM, fails: 'import' });
   assert.deepEqual([failed.code, failed.error], [1, ['sync-tooling: pnpm import failed: see its output above; package-lock.json is still there, so run sync-tooling again']]);
@@ -828,4 +829,12 @@ test('a copy installed from before sync-tooling is re-pinned at --ref; when that
   writeFileSync(path.join(devOnly, 'node_modules', '@blinkbitcoin', 'app-tooling', 'package.json'), JSON.stringify({ version: '0.11.0' }));
   run(['--native-stack', 'bare', '--no-install'], devOnly, { answers: GIT });
   assert.equal(read(devOnly).devDependencies['@blinkbitcoin/app-tooling'], SPEC(RELEASE));
+});
+
+test('every pnpm process runs with corepack strict mode off, so an app that declares npm still gets pnpm', () => {
+  const dir = app({ ...EXPO, packageManager: 'npm@10.9.0' });
+  const { exec, envs } = run([], dir, { answers: { 'pnpm --version': '10.0.0' } });
+  assert.ok(exec.length >= 2, 'the version probe and the install both ran');
+  for (const env of envs) assert.equal(env.COREPACK_ENABLE_STRICT, '0', 'every spawned environment carries it');
+  assert.equal(envs[0].PATH, process.env.PATH, 'the rest of the environment is kept');
 });
