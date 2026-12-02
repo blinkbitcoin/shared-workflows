@@ -371,10 +371,12 @@ github_hosts=(github.com api.github.com codeload.github.com uploads.github.com)
 # api.expo.dev and exp.host answer Expo's doctor and health checks, and
 # api.osv.dev osv-scanner's queries (a POST, kept by its body: cacheKey).
 # plugins.gradle.org redirects a plugin's files to plugins-artifacts.gradle.org.
+# repo.maven.apache.org redirects React Native's react-android artifacts to
+# repo.reactnative.dev.
 package_hosts=(
   registry.npmjs.org rubygems.org index.rubygems.org repo.maven.apache.org repo1.maven.org
   dl.google.com maven.google.com plugins.gradle.org plugins-artifacts.gradle.org
-  services.gradle.org downloads.gradle.org
+  repo.reactnative.dev services.gradle.org downloads.gradle.org
   objects.githubusercontent.com release-assets.githubusercontent.com nodejs.org mise.jdx.dev
   semgrep.dev pypi.org files.pythonhosted.org tuf-repo-cdn.sigstore.dev mise-versions.jdx.dev
   mise-java.jdx.dev reactnative.directory storage.googleapis.com api.expo.dev exp.host api.osv.dev
