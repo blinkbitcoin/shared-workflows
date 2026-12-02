@@ -3,12 +3,19 @@
 How a React Native (Expo) app consumes the reusable workflows and scripts in
 this repo.
 
+Setting an app up for the first time? [Start here](../README.md#start-here),
+in the README, takes a new app (from the template) or an existing one to its
+first green CI run, with the repository settings it needs. This guide is the
+reference behind it.
+
 ## 60-second start
 
-0. Run `npx --package=@blinkbitcoin/app-tooling check-contract` in your
-   repo to see what this family will need from it — see [The contract
-   check](#the-contract-check). `check.yml` runs the same thing on every push.
-   If your app was **not** generated from the template, start at
+0. Run `pnpm exec check-contract` in your repo to see what this family will
+   need from it — see [The contract check](#the-contract-check). `check.yml`
+   runs the same thing on every push. The package comes in as a git dependency
+   at your pin ([One commit everywhere](#one-commit-everywhere)); in an app that
+   has none of it yet, [sync-tooling](#sync-tooling) adds it, and steps 1 and 2
+   with it. If your app was **not** generated from the template, start at
    [adopting-an-existing-repo.md](adopting-an-existing-repo.md) instead.
 1. Add `.github/workflows/ci.yml` (below) to your app repo.
 2. Make sure your `package.json` has the scripts listed in [Script
@@ -245,10 +252,11 @@ repository has one app directory.
 ### Running it yourself
 
 It ships in [`@blinkbitcoin/app-tooling`](../packages/app-tooling), so you can get
-the same report before you push:
+the same report before you push. The package is a git dependency at the commit
+your callers pin ([One commit everywhere](#one-commit-everywhere)), never a
+registry copy; [sync-tooling](#sync-tooling) adds it to an app without it:
 
 ```sh
-pnpm add -D @blinkbitcoin/app-tooling
 pnpm exec check-contract              # this repository
 pnpm exec check-contract --skeleton   # ...and the package.json and
                                                #    caller changes that clear it
@@ -338,6 +346,10 @@ first (pnpm only; npm cannot install a package from a folder of a repository):
 ```sh
 pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" sync-tooling
 ```
+
+`sync-tooling` first ships in the release after shared-workflows v0.30.0
+(app-tooling 0.12.0); until `v0` moves to it, this command finds no
+`sync-tooling`.
 
 - **pnpm, from npm, yarn or bun.** An app on another package manager (its
   lockfile, or `packageManager`) is moved first: `packageManager` set to the
@@ -487,8 +499,10 @@ Once the configuration applies the preset, `expo install` is back.
 
 #### Trust exclusions
 
-An app with `trustPolicy: no-downgrade` in `pnpm-workspace.yaml` may see the
-install refused: `sync-tooling: pnpm refused expo-build-properties@57.0.24 as a
+This applies only to an app still on Expo SDK 57; the template's adoption moves
+it to SDK 58, which is past it. An app on SDK 57 with
+`trustPolicy: no-downgrade` in `pnpm-workspace.yaml` may see the install
+refused: `sync-tooling: pnpm refused expo-build-properties@57.0.24 as a
 trust downgrade`. Expo publishes SDK-57 backports (`expo-build-properties`
 57.0.23 and later, `@expo/schema-utils` 57.0.3) without provenance after its
 58 line gained it, and pnpm compares trust by publish date across majors, so
@@ -3041,7 +3055,7 @@ it up.
 | `dry-run` | `false` | Run every store job without touching a store: each passes it to `publish-store.yml`, whose lane then logs every store call and changes nothing - see [Dry-running a lane](#dry-running-a-lane). The store jobs still run only with `store-uploads-enabled` on |
 | `huawei-environment-variables` | `{}` | JSON object of the non-secret variables the Huawei lane reads (HUAWEI_APP_ID, HUAWEI_UPLOADS_ENABLED, HUAWEI_SUBMIT_DELAY_SECONDS, HUAWEI_FEEDBACK_EMAIL, HUAWEI_TEST_DAYS), with APP_VARIANT |
 | `ota-enabled` | `false` | Whether the OTA publish job runs |
-| `ota-cli-version` | `3.2.8` | Exact `eoas` version for the OTA publish, forwarded to `publish-ota.yml`; the default is the one this release pins. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI) |
+| `ota-cli-version` | `3.2.8` | Exact `eoas` version for the OTA publish, forwarded to `publish-ota.yml`, defaulting to the one this release pins (`OTA_CLI_VERSION` in `packages/app-tooling/versions.json`), so pass one only to override it. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI) |
 | `manifest-url` | `''` | Update server manifest URL for the smoke check after a publish (empty skips it) |
 
 Secrets, all optional: `consumer-token`, `MATCH_PASSWORD`, `MATCH_GIT_URL`, `MATCH_GIT_BASIC_AUTHORIZATION`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`, `HUAWEI_CLIENT_ID`, `HUAWEI_CLIENT_SECRET`, `OTA_PUBLISH_TOKEN`. The caller grants `contents: write` and `actions: read`.
@@ -3126,7 +3140,7 @@ body and uploads nothing.
 | `dry-run` | `false` | Run every store job without touching a store: each passes it to `publish-store.yml`, whose lane then logs every store call and changes nothing - see [Dry-running a lane](#dry-running-a-lane). The store jobs still run only with `store-uploads-enabled` on |
 | `huawei-environment-variables` | `{}` | JSON object of the non-secret variables the Huawei lane reads (HUAWEI_APP_ID, HUAWEI_UPLOADS_ENABLED, HUAWEI_SUBMIT_DELAY_SECONDS, HUAWEI_FEEDBACK_EMAIL, HUAWEI_TEST_DAYS), with APP_VARIANT |
 | `ota-enabled` | `false` | Whether the OTA publish job runs |
-| `ota-cli-version` | `3.2.8` | Exact `eoas` version for the OTA publish, forwarded to `publish-ota.yml`; the default is the one this release pins. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI) |
+| `ota-cli-version` | `3.2.8` | Exact `eoas` version for the OTA publish, forwarded to `publish-ota.yml`, defaulting to the one this release pins (`OTA_CLI_VERSION` in `packages/app-tooling/versions.json`), so pass one only to override it. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI) |
 | `manifest-url` | `''` | Update server manifest URL for the smoke check after a publish (empty skips it) |
 
 Secrets, all optional: `consumer-token`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APP_REVIEW_EMAIL`, `APP_REVIEW_FIRST_NAME`, `APP_REVIEW_LAST_NAME`, `APP_REVIEW_PHONE`, `APP_REVIEW_DEMO_USER`, `APP_REVIEW_DEMO_PASSWORD`, `APP_REVIEW_NOTES`, `PLAY_SERVICE_ACCOUNT_JSON`, `HUAWEI_CLIENT_ID`, `HUAWEI_CLIENT_SECRET`, `OTA_PUBLISH_TOKEN`. The caller grants `contents: write` and `actions: write`.
@@ -3213,7 +3227,7 @@ secrets.
 | `dry-run` | `false` | Run every store job without touching a store: each passes it to `publish-store.yml`, whose lane then logs every store call and changes nothing - see [Dry-running a lane](#dry-running-a-lane). The store jobs still run only with `store-uploads-enabled` on |
 | `huawei-environment-variables` | `{}` | JSON object of the non-secret variables the Huawei lane reads (HUAWEI_APP_ID, HUAWEI_UPLOADS_ENABLED, HUAWEI_SUBMIT_DELAY_SECONDS, HUAWEI_FEEDBACK_EMAIL, HUAWEI_TEST_DAYS), with APP_VARIANT |
 | `ota-enabled` | `false` | Whether the OTA publish job runs |
-| `ota-cli-version` | `3.2.8` | Exact `eoas` version for the OTA publish, forwarded to `publish-ota.yml`; the default is the one this release pins. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI) |
+| `ota-cli-version` | `3.2.8` | Exact `eoas` version for the OTA publish, forwarded to `publish-ota.yml`, defaulting to the one this release pins (`OTA_CLI_VERSION` in `packages/app-tooling/versions.json`), so pass one only to override it. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI) |
 | `manifest-url` | `''` | Update server manifest URL for the smoke check after a publish (empty skips it) |
 
 Secrets, all optional: `consumer-token`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APP_REVIEW_EMAIL`, `APP_REVIEW_FIRST_NAME`, `APP_REVIEW_LAST_NAME`, `APP_REVIEW_PHONE`, `APP_REVIEW_DEMO_USER`, `APP_REVIEW_DEMO_PASSWORD`, `APP_REVIEW_NOTES`, `PLAY_SERVICE_ACCOUNT_JSON`, `HUAWEI_CLIENT_ID`, `HUAWEI_CLIENT_SECRET`, `OTA_PUBLISH_TOKEN`. The caller grants `contents: write`, `actions: read`, `security-events: write` and, with `web`, `pages: write` and `id-token: write`.
@@ -3663,6 +3677,11 @@ lanes run from the directory that contains it: `mobile/fastlane` works,
 `mobile/lanes` is refused with the fix. The store notes and the verify lanes'
 metadata check read `<fastlane-directory>/metadata` too, and the contract check
 looks for the Fastfile and the lanes there, under the callers' `working-directory`.
+The [store-release](#the-store-release-plugin) skills run on a laptop, outside the
+workflows, and read the same directory from the `FASTLANE_DIRECTORY` environment
+variable (relative to the repository root): an app whose Fastfile is not in the
+root `fastlane/` sets both, the input in its callers and the variable where the
+skills run.
 
 A bare app's callers, as `test/fixtures/consumer-bare/` holds them:
 

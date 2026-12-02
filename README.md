@@ -33,10 +33,11 @@ The same argument applies to the tooling that runs on a laptop — the hooks, th
 linters, the pinned tool versions — so that lives here too, as
 [`@blinkbitcoin/app-tooling`](packages/app-tooling). The workflows are React
 Native and Expo specific; the package is not, and any repo can install it.
-Under `expo/` it also holds the configuration every Expo app runs — Jest,
-oxlint, Biome, Metro, Playwright, lefthook, fingerprint, TypeScript,
-commitlint — as presets (`@blinkbitcoin/app-tooling/expo/<preset>`), so an
-app's own config files keep only its paths and scopes. It also carries the
+It also holds the configuration every app runs as presets: under `presets/`
+the ones any app extends — oxlint, Biome (code, Markdown and YAML), lefthook,
+TypeScript, commitlint — and under `expo/` the ones only an Expo app does —
+Jest, Metro, Playwright, fingerprint, the platform versions — so an app's own
+config files keep only its paths and scopes. It also carries the
 programs an app's Makefile calls rather than keeping its own copy: the
 security scanners, the prebuild check, the ports, the store lanes its
 `Fastfile` imports, and the doctor. The store setup skills ship beside it as
@@ -60,11 +61,10 @@ flowchart LR
 
 **Where to start.** Three ways through this repository:
 
-- **Adopting it in an app repo** — [Calling it](#calling-it) is the caller to
-  copy, [Pinning](#pinning) explains why `@v0` moves, [What a consumer
-  provides](#what-a-consumer-provides) is the short list of settings. For an app
-  that was **not** generated from the template,
-  [adopting-an-existing-repo.md](docs/adopting-an-existing-repo.md) is the page.
+- **Adopting it in an app repo** — [Start here](#start-here) takes a new app or
+  an existing one to its first green CI run. [Calling it](#calling-it) is the
+  caller it ends with, [Pinning](#pinning) explains why `@v0` moves, and [What a
+  consumer provides](#what-a-consumer-provides) is the short list of settings.
 - **Debugging a red run** — [Every workflow and its
   jobs](#every-workflow-and-its-jobs) says which job owns the failure,
   [forensics.md](docs/forensics.md) is what a failed E2E run left behind,
@@ -73,6 +73,89 @@ flowchart LR
   change belongs, [CONTRIBUTING.md](CONTRIBUTING.md) covers worktrees and
   commits, [consumer-guide.md](docs/consumer-guide.md) is the contract callers
   rely on.
+
+## Start here
+
+Two routes, each from nothing to the first green CI run. Each step links to
+the page that explains it.
+
+> [!IMPORTANT]
+> `sync-tooling` first ships in the release after shared-workflows v0.30.0
+> (app-tooling 0.12.0). `v0` does not have it yet: until `v0` moves to that
+> release, the `pnpm dlx ...#v0...` command below finds no `sync-tooling`.
+
+**What both need.** [mise](https://mise.jdx.dev), which installs node and pnpm
+from the app's `.mise.toml` at the majors `packages/app-tooling/versions.json`
+pins (`tools.node`, `tools.pnpm`). The package, `@blinkbitcoin/app-tooling`, is a
+git dependency at the same commit the workflow calls pin, installed with pnpm:
+
+```json
+"@blinkbitcoin/app-tooling": "github:blinkbitcoin/shared-workflows#<sha>&path:/packages/app-tooling"
+```
+
+No registry, no `.npmrc` and no token. The tarball the release publishes to
+GitHub Packages is its attested copy, not what an app installs: `check-lockfile`
+and the contract's `one-pin.one-commit` row both fail on a registry copy
+([One commit everywhere](docs/consumer-guide.md#one-commit-everywhere)).
+
+**New app.** Create it from the template,
+[`blinkbitcoin/react-native-mobile-template`](https://github.com/blinkbitcoin/react-native-mobile-template):
+
+1. **Use this template** on GitHub, or
+   `gh repo create <owner>/<app> --template blinkbitcoin/react-native-mobile-template --private --clone`.
+2. `mise trust && mise install`, `make install`, then `make init`, which
+   renames the app (name, slug, identifiers, scheme, owner): the template's
+   [template-usage.md](https://github.com/blinkbitcoin/react-native-mobile-template/blob/main/docs/template-usage.md).
+3. Nothing to sync: the template arrives with its callers and the package at
+   one pinned commit, meeting the contract. Once that pin is a release with
+   `sync-tooling`, `pnpm exec sync-tooling --check` confirms it.
+4. [The first green run](#the-first-green-run), below.
+
+**Existing app.** It needs a `package.json`;
+[adopting-an-existing-repo.md](docs/adopting-an-existing-repo.md) is the full
+page.
+
+1. In the app's root, with the majors of node and pnpm that `versions.json` pins:
+
+   ```sh
+   mise exec node@<node> pnpm@<pnpm> -- \
+     pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" sync-tooling
+   ```
+
+   It moves an npm, yarn or bun app to pnpm, adds the package at the commit
+   `v0` names, then the shared scripts, configuration, Makefile, `.mise.toml`
+   and CI callers ([sync-tooling](docs/consumer-guide.md#sync-tooling)).
+2. `mise install`, make the steps it names, then `pnpm exec check-contract`
+   until nothing blocks. Each gate can be met with a script or switched off in
+   the caller ([The two ways to satisfy a gate](docs/adopting-an-existing-repo.md#the-two-ways-to-satisfy-a-gate)).
+3. [The first green run](#the-first-green-run), below.
+
+### The first green run
+
+What the repository needs before the first push, for `ci.yml` alone:
+
+- [ ] **No secret.** `ci.yml`'s workflows run on `GITHUB_TOKEN`
+  ([Secrets policy](docs/consumer-guide.md#secrets-policy)).
+- [ ] **Actions allowed.** When the organisation limits which actions may run
+  (Settings → Actions → General), allow `blinkbitcoin/shared-workflows` and the
+  actions its workflows use.
+- [ ] **Badges.** The Pages source stays "GitHub Actions", and `gh-pages` is
+  exempt from any ruleset that requires a pull request
+  ([`publish-badges.yml`](docs/consumer-guide.md#publish-badgesyml)).
+- [ ] **Code scanning.** Out of the required checks; on a private repository,
+  GitHub Advanced Security on
+  ([`check-code-scanning.yml`](docs/consumer-guide.md#check-code-scanningyml)).
+- [ ] **E2E.** At least one Maestro flow under `.maestro/`, or no `e2e` job yet:
+  the contract blocks on an empty directory. The optional `E2E_IOS` and
+  `WORKFLOWS_MACOS_RUNNER` variables are in
+  [What a consumer provides](#what-a-consumer-provides).
+
+Then commit and push. `checks` and `unit` run on the push, and `e2e` after
+them; a red `Contract` job names each finding left, with its fix. Releases
+come later: release-please on `GITHUB_TOKEN` needs "Allow GitHub Actions to
+create and approve pull requests" (Settings → Actions → General), and every
+release variable and secret is in the runbook's
+[Variables and secrets](docs/release-runbook.md#variables-and-secrets).
 
 ## Calling it
 
@@ -163,7 +246,7 @@ below>` — `Checks / Dependencies`, `E2E / Build Android`.
 | `publish-badges.yml`    | `Publish`                                          | Unit, E2E and coverage badges pushed to `gh-pages/badges/<branch>/`      |
 | `check-code-scanning.yml`    | `Changes`<br>`Code scanning`                       | CodeQL on the consumer's query suite. Informational, never required      |
 | `check-dependency-age.yml` | `Check`                                     | Fails when a pinned version is past its age limit while a newer release exists: runtime 30 days, development and `flake.lock` inputs 90. Weekly from its caller, never on a pull request |
-| `check-security.yml`  | `Settings`<br>`Dependencies`<br>`Code`<br>`Policy`<br>`Bill of Materials`<br>`Bundle`<br>`Mobile`<br>`Binaries`<br>`Review`<br>`Review codebase`<br>`Verdict` | The security scanners, one job each, then one verdict that merges the SARIF and applies the threshold. Pull requests run the source scanners, the release pull request adds the bundle and the codebase review, and the production dispatch checks the built binaries |
+| `check-security.yml`  | `Settings`<br>`Dependencies`<br>`Code`<br>`Policy`<br>`Bill of Materials`<br>`Bundle`<br>`Mobile`<br>`Binaries`<br>`Review`<br>`Review codebase`<br>`Verdict` | The security scanners, one job each, then one verdict that merges the SARIF and applies the threshold. Pull requests run the source scanners (osv-scanner, Semgrep, the install policy, the LLM diff review), the release pull request adds the bundle and the codebase review, and the production dispatch adds the native scan (mobsfscan), the built binaries and the bill of materials ([security.md](docs/security.md)) |
 | `pr-title.yml`  | `Title`                                            | Conventional Commits lint on the PR title                                |
 | `pr-closed.yml` | `Cancel runs`<br>`Clean badges`                    | Cancels the closed PR's in-flight runs, deletes its badges               |
 
@@ -224,7 +307,7 @@ same sha, which is how a release refuses to build on a red `main`.
 | `scripts/integration/` | The isolated integration tests: the run harness (`make test-integration`), the resolver sink, the package proxy that records the registries once and replays them, the fake GitHub that serves the repositories, tarballs and release downloads and answers the API calls the workflows make from its own state, the stand-ins for the AI provider and the app stores, the check of each run against what its scenario expects, the test authority and the runner and act images, the snapshot of the working tree, the mirror of every action the workflows use, and the fixture consumer, migrated by local patches and pinned to the snapshot |
 | `scripts/self/`        | This repo's own upkeep: version agreement and the files `versions.json` generates, the workflow interfaces the contract check reads, the major tag, the local smoke and its Android SDK, the copies the package ships, the adoption-doc table, the store notes dry run's section check, the self-CI change classifier, the bats groups and the Ruby lanes' tests CI runs, the timing of `make check`, the app-tooling pack the release attests |
 | `test/`                | <!--count:bats-files-->180<!--/count-->+ bats files, <!--count:tests-->2400<!--/count-->+ tests, plus `fixtures/consumer-min/` and `fixtures/consumer-bare/` — the callers the docs are held to |
-| `packages/app-tooling/` | `@blinkbitcoin/app-tooling` — the pinned tool table, the contract a consumer is checked against, the repository guards, the badge renderer, the store notes generator, the security scanners, the store lanes (`fastlane/`), the shared app suites, the programs an app's Makefile calls (ports, prebuild check, script tests, doctor), the Maestro suite runners for a laptop and the web preview server; under `expo/`, the presets an Expo app extends: Jest, oxlint, Biome, Metro, Playwright, lefthook, fingerprint, TypeScript, commitlint |
+| `packages/app-tooling/` | `@blinkbitcoin/app-tooling` — the pinned tool table, the contract a consumer is checked against, the repository guards, the badge renderer, the store notes generator, the security scanners, the store lanes (`fastlane/`), the shared app suites, the programs an app's Makefile calls (ports, prebuild check, script tests, doctor), the Maestro suite runners for a laptop and the web preview server, `sync-tooling`, which sets an app up and keeps it in step, and `check-dependency-age`; under `presets/`, the presets any app extends: oxlint, Biome, lefthook, TypeScript, commitlint; under `expo/`, the ones only an Expo app does: Jest, Metro, Playwright, fingerprint, platform versions |
 | `plugins/store-release/` | The Claude Code plugin an app installs for store setup: four skills (consoles, credentials, metadata, setup), each with its offline tests; `.claude-plugin/` at the root is the marketplace that offers it |
 | `deploy/ota/`          | A Docker Compose deployment of the self-hosted OTA update server, only needed when OTA is on                              |
 | `docs/`                | The consumer guide, the adoption page, the release runbook, OTA and security pages, the decision records, and the three explainers ([index](docs/README.md)) |
@@ -242,10 +325,9 @@ version rather than reading a provisioner's config, so it works the same under
 mise here and under a Nix flake elsewhere:
 
 ```sh
-# --package, because the binary lives in a scoped package on GitHub Packages:
-# a bare `npx check-tool-versions` resolves an unrelated name on public npm.
-npx --package=@blinkbitcoin/app-tooling check-tool-versions
-npx --package=@blinkbitcoin/app-tooling check-tool-versions typos shellcheck
+# From the package, installed as a git dependency (Start here):
+pnpm exec check-tool-versions
+pnpm exec check-tool-versions typos shellcheck
 ```
 
 `versions.json` is the only file a version is edited in.
@@ -267,8 +349,8 @@ full version instead when every change should be reviewed before it lands —
 
 ## What a consumer provides
 
-Run `npx --package=@blinkbitcoin/app-tooling check-contract` in your
-repo for the list, checked rather than read: it reports every requirement of
+Run `pnpm exec check-contract` in your repo for the list, checked rather
+than read: it reports every requirement of
 the workflows your callers actually name, with a fix per finding.
 `check.yml` runs the same check as its first job, so an adopting repository
 gets one explanatory failure instead of nine parallel ones. See
@@ -312,7 +394,8 @@ people — [**cache keys**](docs/cache-keys.md) (what invalidates a cache),
 [**Release runbook**](docs/release-runbook.md) is everything between a merged
 PR and users having it: the release steps, versions and build numbers, store
 notes, rollback and hotfix. [**OTA**](docs/ota.md) covers turning over-the-air
-updates on and the update server in `deploy/ota/`; [**security**](docs/security.md)
+updates on and the self-hosted update server in `deploy/ota/` (xprem, in simple
+mode against an Expo account, published to with its `eoas` CLI); [**security**](docs/security.md)
 covers the scanners `check-security.yml` runs and their verdict; and
 [**decisions**](docs/decisions/README.md) records why the CI, release and
 tooling choices were made. [docs/README.md](docs/README.md) is the index of

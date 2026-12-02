@@ -783,7 +783,7 @@ check still runs; export `FASTLANE_SKIP_UPDATE_CHECK=1` there to skip it.
 | `ANDROID_UPLOAD_CERT_SHA256` | `verify-android.sh`, read from the environment (via `environment-variables`); `--cert-sha256` is the manual override | `keytool -list -v -keystore upload.keystore`, the SHA-256 line.<br>**Leave it unset and the signature check reports `skip`** —<br>the gate that exists to catch a wrong signing identity stops checking |
 | `OTA_ENABLED` | the app's Expo config at build time (via `environment-variables`) and the `if:` on every `ota-*` job | `true` to turn OTA on; see [ota.md](ota.md) |
 | `EXPO_UPDATES_URL` | the app's Expo config at build time (via `environment-variables`) and the OTA manifest smoke check | Public origin of the update server |
-| `OTA_CLI_VERSION` | `publish-ota` | Optional: an exact `eoas` version to override the `ota-cli-version` default, the one this release pins (`3.2.8`); the publish script refuses to run unpinned |
+| `OTA_CLI_VERSION` | `publish-ota` | Optional: an exact `eoas` version to override the `ota-cli-version` input's default, the one this release pins (`3.2.8`, `OTA_CLI_VERSION` in `packages/app-tooling/versions.json`); the publish script refuses to run unpinned |
 | `STORE_NOTES_INCLUDE_CHANGELOG` | `gen-store-notes` in internal's `build-prepare` and in `Store notes`<br>(via `environment-variables`) | `true` appends the changelog where notes are generated |
 | `STORE_NOTES_LLM_PROVIDER` | `gen-store-notes` in `Store notes` (via `environment-variables`) | `anthropic` or `openai`; anything else disables the optional LLM pass |
 | `STORE_NOTES_LLM_MODEL` | `gen-store-notes` in `Store notes` (via `environment-variables`) | Model override for that provider |
@@ -821,7 +821,7 @@ you want a reviewer between a token and production.
 | `PLAY_SERVICE_ACCOUNT_JSON` | Android build and every Android lane | Google Cloud → service account → JSON key, then grant it release permissions in Play Console → Users and permissions |
 | `HUAWEI_CLIENT_ID` | every Huawei lane job: internal, beta and release | AppGallery Connect → Users and permissions → API key → Connect API → Create; the client id half of the pair |
 | `HUAWEI_CLIENT_SECRET` | same three jobs | Same page, the client secret half. It is shown exactly once |
-| `OTA_PUBLISH_TOKEN` | every `ota-*` job | One of the update server's `EOO_TOKENS`; scope per environment |
+| `OTA_PUBLISH_TOKEN` | every `ota-*` job | An Expo personal access token of the **same Expo user** as the update server's `EXPO_ACCESS_TOKEN` (a robot token has no username, and the server refuses it). The server runs xprem in simple mode, so there is one publish identity: the token cannot be scoped per environment, and the GitHub Environments gate who may publish ([ota.md](ota.md#3-set-the-variables-and-secrets)) |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | `Store notes` in `cd-release.yml` (`gen-store-notes`),<br>and the `Review` and `Review codebase` jobs of `ci-security.yml`'s `security` job | Only needed when `STORE_NOTES_LLM_PROVIDER` or `SECURITY_LLM_PROVIDER` selects that provider.<br>The notes fall back to deterministic prose without them, and the two scanners report skipped |
 | `APP_REVIEW_EMAIL`, `APP_REVIEW_FIRST_NAME`, `APP_REVIEW_LAST_NAME`, `APP_REVIEW_PHONE` | iOS `promote_beta` and `release_production` lanes | The contact Apple reaches for review questions |
 | `APP_REVIEW_DEMO_USER`, `APP_REVIEW_DEMO_PASSWORD` | same | A working login for the reviewer; omit both if the app needs no account |

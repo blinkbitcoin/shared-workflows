@@ -1,8 +1,7 @@
 # @blinkbitcoin/app-tooling
 
-The shared app tooling, in one package. Install it as a devDependency in any
-repo on the baseline, whatever package manager or toolchain provisioner that
-repo uses. Its top level is the developer tooling that is not React Native
+The shared app tooling, in one package, installed as a devDependency with pnpm.
+Its top level is the developer tooling that is not React Native
 specific: the pinned tool table, the checks that enforce it, the contract
 checker, the repository guards, the security scanners `check-security.yml`
 runs ([Security scanning](#security-scanning)), the CI badge renderer and the
@@ -13,16 +12,21 @@ and the age limit on pinned versions ([`check-dependency-age`](#check-dependency
 `presets/` are the presets every app extends, and under `expo/` the ones only an
 Expo app does ([Presets](#presets)).
 
-```sh
-pnpm add -D @blinkbitcoin/app-tooling   # or npm install --save-dev
-```
-
-A consumer of the workflows takes it as a git dependency at the commit the
-workflows are pinned to instead ([One commit of shared-workflows](#one-commit-of-shared-workflows)):
+It is a git dependency at the commit the workflows are pinned to
+([One commit of shared-workflows](#one-commit-of-shared-workflows)), never a
+registry copy: the tarball each release publishes to GitHub Packages is its
+attested copy, and `check-lockfile` and the contract's `one-pin.one-commit` row
+both fail on it. pnpm only, since npm cannot install a package from a folder of
+a repository:
 
 ```json
 "@blinkbitcoin/app-tooling": "github:blinkbitcoin/shared-workflows#<sha>&path:/packages/app-tooling"
 ```
+
+In an app without it, [`sync-tooling`](../../docs/consumer-guide.md#sync-tooling) adds it, and moves an
+npm, yarn or bun app to pnpm first. The repository's README,
+[Start here](../../README.md#start-here), is the whole path for a new or
+existing app.
 
 Node 22.12 or later, for the whole package: an app's `metro.config.js` and
 `fingerprint.config.js` are CommonJS and `require()` the ES module presets,
@@ -694,8 +698,9 @@ sync-tooling [--root DIR] [--stack expo|bare] [--ref REF] [--check] [--no-instal
   (`lib/sync-package-manager.mjs`: `pnpm import` keeps the resolved versions), and
   an app without this package gets it at the commit `--ref` names (`v0` when
   not), so a new repository needs one command:
-  `pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" sync-tooling`.
-  It also brings the app to the platform versions (`versions.json` `platforms`,
+  `pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" sync-tooling`
+  (once `v0` is the release after shared-workflows v0.30.0, the first with
+  `sync-tooling`). It also brings the app to the platform versions (`versions.json` `platforms`,
   `lib/sync-platform-files.mjs`): a bare app's Gradle, Podfile and Xcode project are
   raised to them, an Expo app gets `expo-build-properties` and is told to apply
   `withPlatformVersions` in its `app.config`, and a bare app without the iOS scene

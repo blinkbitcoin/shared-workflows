@@ -7,6 +7,7 @@ rest explain the parts of it that surprise people.
 
 | You want to... | Read |
 | --- | --- |
+| Set up a new app, or an existing one, from nothing to its first green CI run | [Start here](../README.md#start-here) in the README |
 | Add these workflows to an app that was **not** generated from the template | [adopting-an-existing-repo.md](adopting-an-existing-repo.md) |
 | Call a workflow from your app repo, or look up an input, output or secret | [consumer-guide.md](consumer-guide.md) |
 | Cut a release, promote a build, halt a rollout, or rehearse a lane | [release-runbook.md](release-runbook.md) |
@@ -40,8 +41,8 @@ rest explain the parts of it that surprise people.
 | `AGENTS.md` | The canonical rules-of-the-road file for humans and coding agents. `CLAUDE.md` includes it |
 | `CONTRIBUTING.md` | Setup, worktrees, commit conventions, and what a change has to carry; running the integration scenarios, their nightly run (`self-integration.yml`) and pruning their caches (`make prune-integration-caches`) |
 | `SECURITY.md` | Private reporting, the threat model and the secrets policy |
-| `README.md` | What this repo is, the caller to copy, the workflow table, pinning, and what it needs from you |
-| `packages/app-tooling/README.md` | `@blinkbitcoin/app-tooling` — the pinned tool table, `check-tool-versions`, `check-contract`, the repository guards, `gen-store-notes`, the security scanners, the store lanes, the shared app suites, the programs an app's Makefile calls, and under `expo/` the Jest, oxlint, Biome, Metro, Playwright, lefthook, fingerprint, TypeScript and commitlint presets with their peer dependencies |
+| `README.md` | What this repo is, the start-here path for a new or existing app, the caller to copy, the workflow table, pinning, and what it needs from you |
+| `packages/app-tooling/README.md` | `@blinkbitcoin/app-tooling` — the pinned tool table, `check-tool-versions`, `check-contract`, the repository guards, `gen-store-notes`, the security scanners, the store lanes, the shared app suites, the programs an app's Makefile calls (`sync-tooling` and `check-dependency-age` among them), under `presets/` the oxlint, Biome, lefthook, TypeScript and commitlint presets any app extends, and under `expo/` the Jest, Metro, Playwright, fingerprint and platform-versions presets only an Expo app does, with their peer dependencies |
 | `scripts/e2e/README.md` | How the E2E scripts fit together on a runner |
 | `docs/superpowers/` | The specs and plans this repo and the app template were built from. History, not a guide |
 | `plugins/store-release/` | The Claude Code plugin an app installs for store setup: the store-consoles, store-credentials, store-metadata and store-setup skills |

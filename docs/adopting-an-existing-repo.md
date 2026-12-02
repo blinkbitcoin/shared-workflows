@@ -29,8 +29,13 @@ pnpm install
 pnpm exec check-contract --skeleton
 ```
 
-That prints what *your* repository is missing, with a fix per finding, and the
-`package.json` fragment and caller toggles that would clear it. The table below
+Or let [`sync-tooling`](consumer-guide.md#sync-tooling) add the package, with
+the scripts, configuration and callers it brings, in one command: the README's
+[Start here](../README.md#start-here). It first ships in the release after
+shared-workflows v0.30.0, so `v0` does not have it yet.
+
+`check-contract --skeleton` prints what *your* repository is missing, with a
+fix per finding, and the `package.json` fragment and caller toggles that would clear it. The table below
 is the same information in the abstract; the command is the same information
 about you. `check.yml` runs it as its first job, so this is also what CI will
 say.
@@ -231,8 +236,14 @@ is a warning in the report, not a failure. See
 **The toolchain.** These workflows install node and pnpm with
 [mise](https://mise.jdx.dev), from a `.mise.toml` in your repository. There is
 no npm or yarn path, and no `.nvmrc` support: the lockfile is read directly,
-before any install, to compute the native cache key. A repository on a different
-package manager is the one case this family cannot accommodate.
+before any install, to compute the native cache key. An app on npm, yarn or bun
+is moved to pnpm by `sync-tooling`: `packageManager` set, `workspaces` into
+`pnpm-workspace.yaml`, the unambiguous npm and yarn calls in its scripts made
+pnpm's, and the lockfile converted with `pnpm import`, which keeps every
+version npm or yarn resolved (bun's lockfile has no importer, so a bun app is
+resolved afresh within its ranges). What needs a human, such as npm
+`overrides`, is named in a note. The consumer guide's
+[sync-tooling](consumer-guide.md#sync-tooling) has the details.
 
 **The `.workflows/` checkout.** Every job checks this repository out into
 `.workflows/` beside yours. Any tool of yours that walks the whole tree will
