@@ -16,7 +16,7 @@ React Native (Expo) apps, and the developer tooling every repo installs.
 ---
 
 <p align="center">
-  <img src="docs/assets/readme-hero.svg" alt="App repos carry a forty-line ci.yml that calls the reusable GitHub Actions workflows here at the pinned tag @v0: Checks, Unit and E2E on every pull request; Prepare, Build and sign, and Release on the way to a store. Any repo, React Native or not, can install the @blinkbitcoin/app-tooling npm package for git hooks, linters, pinned tool versions, the security scanners and the store lanes, and an Expo app extends the Expo presets it carries. Every app gets green gates with security scanning, device E2E on iOS and Android, signed and verified builds, and store releases to TestFlight, Google Play and Huawei AppGallery, plus OTA updates." width="960">
+  <img src="docs/assets/readme-hero.svg" alt="App repos carry a fifty-line ci.yml that calls the reusable GitHub Actions workflows here at the pinned tag @v0: Checks, Unit and E2E on every pull request; Prepare, Build and sign, and Release on the way to a store. Any repo, React Native or not, can install the @blinkbitcoin/app-tooling npm package for git hooks, linters, pinned tool versions, the security scanners and the store lanes, and an Expo app extends the Expo presets it carries. Every app gets green gates with security scanning, device E2E on iOS and Android, signed and verified builds, and store releases to TestFlight, Google Play and Huawei AppGallery, plus OTA updates." width="960">
 </p>
 
 Continuous integration for a React Native app is not a config file. It is
@@ -26,7 +26,7 @@ decode signing secrets without leaving them on disk, upload a build and then
 prove that the artifact uploaded is the one that was built.
 
 Kept here rather than copied into each app repo, where they drift apart and the
-same bug gets fixed three times. An app repo carries a forty-line `ci.yml`
+same bug gets fixed three times. An app repo carries a fifty-line `ci.yml`
 naming the workflows it calls; everything those workflows do lives here.
 
 The same argument applies to the tooling that runs on a laptop — the hooks, the
@@ -46,7 +46,7 @@ a Claude Code plugin, [`store-release`](plugins/store-release).
 ```mermaid
 flowchart LR
   subgraph consumer [the app repo]
-    caller["ci.yml — 40 lines"]
+    caller["ci.yml — 50 lines"]
   end
   subgraph here [shared-workflows @v0]
     checks[Checks] --> unit[Unit] --> e2e[E2E]
