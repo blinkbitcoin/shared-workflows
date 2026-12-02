@@ -347,9 +347,9 @@ first (pnpm only; npm cannot install a package from a folder of a repository):
 pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" sync-tooling
 ```
 
-`sync-tooling` first ships in the release after shared-workflows v0.30.0
-(app-tooling 0.12.0); until `v0` moves to it, this command finds no
-`sync-tooling`.
+`sync-tooling` is in no release yet: app-tooling 0.12.0 shipped without it.
+It arrives in the next release after shared-workflows v0.30.0 and app-tooling
+0.12.0; until `v0` moves to it, this command finds no `sync-tooling`.
 
 - **pnpm, from npm, yarn or bun.** An app on another package manager (its
   lockfile, or `packageManager`) is moved first: `packageManager` set to the
@@ -456,7 +456,7 @@ configuration, and keeps its own TypeScript version, Jest and Metro.
 
 ```sh
 pnpm exec sync-tooling                # apply and install
-pnpm exec sync-tooling --check        # change nothing; exit 1 on any difference
+pnpm exec sync-tooling --check        # change nothing; exit 1 on any difference, 0 in sync
 pnpm exec sync-tooling --no-install   # write the files, install nothing
 ```
 
@@ -470,9 +470,12 @@ naming why for each tool it leaves out.
 
 #### The steps it leaves to you
 
-Some changes are a program or a choice, so `sync-tooling` names them and exits 1
-until they are made; the pull request `fix-tooling-pin` opens fails on them
-the same way. An app taking the release that brought the platform versions and
+Some changes are a program or a choice, so `sync-tooling` lists them among
+its numbered next steps and still exits 0: the sync is applied, and its last
+line says `sync-tooling: done: N steps left`. It exits 1 only on a failure
+(an install, a git lookup, an app it cannot read). `--check` and `doctor` fail
+on these steps until they are made, and the pull request `fix-tooling-pin`
+opens fails on them the same way. An app taking the release that brought the platform versions and
 TypeScript 7 makes three:
 
 1. Export `app.config.ts` through `withPlatformVersions`

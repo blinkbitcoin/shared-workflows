@@ -80,9 +80,10 @@ Two routes, each from nothing to the first green CI run. Each step links to
 the page that explains it.
 
 > [!IMPORTANT]
-> `sync-tooling` first ships in the release after shared-workflows v0.30.0
-> (app-tooling 0.12.0). `v0` does not have it yet: until `v0` moves to that
-> release, the `pnpm dlx ...#v0...` command below finds no `sync-tooling`.
+> `sync-tooling` is in no release yet: app-tooling 0.12.0 shipped without it.
+> It arrives in the next release after shared-workflows v0.30.0 and
+> app-tooling 0.12.0; until `v0` moves to that release, the
+> `pnpm dlx ...#v0...` command below finds no `sync-tooling`.
 
 **What both need.** [mise](https://mise.jdx.dev), which installs node and pnpm
 from the app's `.mise.toml` at the majors `packages/app-tooling/versions.json`
@@ -106,21 +107,32 @@ and the contract's `one-pin.one-commit` row both fail on a registry copy
 2. `mise trust && mise install`, `make install`, then `make init`, which
    renames the app (name, slug, identifiers, scheme, owner): the template's
    [template-usage.md](https://github.com/blinkbitcoin/react-native-mobile-template/blob/main/docs/template-usage.md).
-3. Nothing to sync: the template arrives with its callers and the package at
-   one pinned commit, meeting the contract. Once that pin is a release with
-   `sync-tooling`, `pnpm exec sync-tooling --check` confirms it.
+3. The template arrives with its callers and the package at one pinned
+   commit. While that pin predates `sync-tooling` (app-tooling 0.12.0 or
+   older), `pnpm exec sync-tooling` answers "Command not found" and
+   `pnpm exec doctor` fails on what has changed since: run the existing-app
+   command below, which re-pins the package and applies the rest. From the
+   template at `3ca933f` that is about 25 changes and three steps it leaves to
+   you (`withPlatformVersions` in `app.config.ts`, `baseUrl` and `paths` in
+   `tsconfig.json`), each a numbered next step. Once the pin carries
+   `sync-tooling`, `pnpm exec sync-tooling --check` says "in sync".
 4. [The first green run](#the-first-green-run), below.
 
 **Existing app.** It needs a `package.json`;
 [adopting-an-existing-repo.md](docs/adopting-an-existing-repo.md) is the full
 page.
 
-1. In the app's root, with the majors of node and pnpm that `versions.json` pins:
+1. In the app's root, with the majors of node and pnpm that `versions.json`
+   pins, read from it at `v0` (needs `curl` and `jq`):
 
    ```sh
-   mise exec node@<node> pnpm@<pnpm> -- \
+   pins="$(curl -fsSL https://raw.githubusercontent.com/blinkbitcoin/shared-workflows/v0/packages/app-tooling/versions.json)"
+   mise exec "node@$(jq -r .tools.node.version <<<"$pins")" "pnpm@$(jq -r .tools.pnpm.version <<<"$pins")" -- \
      pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" sync-tooling
    ```
+
+   After that run the app has a `.mise.toml`, and `mise install` sets the same
+   tools up for good.
 
    It moves an npm, yarn or bun app to pnpm, adds the package at the commit
    `v0` names, then the shared scripts, configuration, Makefile, `.mise.toml`
