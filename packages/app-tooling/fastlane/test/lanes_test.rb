@@ -5,6 +5,8 @@
 # (also `make check-release`). stubs.rb must be loaded first: it defines the
 # `UI` and fastlane-action constants shared.rb refers to, plus the
 # `platform`/`lane`/`desc` DSL that turns a lane file into callable blocks.
+# First, so coverage is running before any lane file is loaded.
+require 'simplecov_start'
 require 'minitest/autorun'
 require 'tempfile'
 require 'time'
@@ -2408,7 +2410,7 @@ class LaneBehaviourTest < Minitest::Test
       # fastlane reads the Fastfile in the locale's encoding, and the lanes' comments
       # and messages are not ASCII; a runner has a UTF-8 locale, a bare shell may not.
       env = { 'FASTLANE_SKIP_ENV_ASSERT' => '1', 'FASTLANE_SKIP_UPDATE_CHECK' => '1', 'FASTLANE_HIDE_CHANGELOG' => '1', 'CI' => '1',
-              'LANG' => 'en_US.UTF-8', 'LC_ALL' => 'en_US.UTF-8' }
+              'LANG' => 'en_US.UTF-8', 'LC_ALL' => 'en_US.UTF-8' }.merge(LaneCoverage.child_env)
       output = IO.popen(env, [RbConfig.ruby, '-S', 'bundle', 'exec', 'fastlane', 'lanes'], chdir: dir, err: %i[child out], &:read)
       assert $CHILD_STATUS.success?, output
       %w[ios:build ios:verify ios:upload_internal ios:promote_beta ios:release_production ios:phased ios:upload_symbols

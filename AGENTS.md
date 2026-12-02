@@ -508,7 +508,7 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 |---|---|---|
 | Pure bash scripts, one test file each | `test/<name>.bats` | `make test-unit` |
 | The Node scripts under `scripts/`, one test file each, 100% lines, branches and functions | `test/<name>.test.mjs` | `make test-scripts` |
-| The Ruby lanes every app imports: helpers, promotion logic, the recorded arguments replayed against the real fastlane actions, and the package Fastfile loaded by real fastlane | `packages/app-tooling/fastlane/test/lanes_test.rb` | `make test-fastlane` (CI's `Unit / Ruby`) |
+| The Ruby lanes every app imports: helpers, promotion logic, the recorded arguments replayed against the real fastlane actions, and the package Fastfile loaded by real fastlane; SimpleCov holds the Fastfile and `lanes/*.rb` at a floor of 96% lines and 85% branches (`fastlane/test/simplecov_start.rb`, report in `.coverage/fastlane/`) | `packages/app-tooling/fastlane/test/lanes_test.rb` | `make test-fastlane` (CI's `Unit / Ruby`) |
 | The store-release plugin: marketplace and manifest shape, the skills' paths through `${CLAUDE_PLUGIN_ROOT}`, and each skill's offline suite | `test/store-release-plugin.bats`, `plugins/store-release/skills/*/tests/run.sh` | `make test-unit` |
 | Workflow and action shape (inputs, permissions, step names) | `test/workflow-shape.bats`, `test/actions-shape.bats` | `make test-unit` |
 | The Linux release jobs, executed for real (Prepare, Android) | `.github/workflows/self-smoke-local.yml` via act | `make test-smoke-local` |

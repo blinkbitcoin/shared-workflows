@@ -8,6 +8,9 @@ lefthook-local.yml
 # The gems make test-fastlane installs for the lanes' tests.
 .gems/
 
+# The fastlane lanes' coverage report (packages/app-tooling/fastlane/test/simplecov_start.rb).
+.coverage/fastlane/
+
 # Each make check or make test run's timings (scripts/self/time-step.mjs) and
 # their report; `make report-timing` reads the newest.
 .timing/
