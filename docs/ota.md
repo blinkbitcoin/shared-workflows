@@ -138,6 +138,7 @@ checked against the upstream README on first deploy.
 | `OTA_ENABLED` | repo variable | `true` |
 | `EXPO_UPDATES_URL` | repo variable | the server's public origin, byte-identical to the server's `EOO_BASE_URL` |
 | `OTA_CLI_VERSION` | repo variable, optional | an exact `eoas` version, passed as `ota-cli-version` only to override the one this release of shared-workflows pins (`3.2.8`, from `packages/app-tooling/versions.json`); an empty `ota-cli-version` makes `scripts/ota/publish.sh` **refuse to run unpinned**. Pin by the version npm's `latest` dist-tag names, never the highest number: npm also holds a stray `3.3.3` that was never released |
+| `EXPO_APP_ID` | repo variable | the app's id on the update server; the app config sends it as the `expo-app-id` request header (`updates.requestHeaders`), `eoas` 3 refuses to publish without it, and the smoke check sends it too. Forward it in `environment-variables` |
 | `OTA_PUBLISH_TOKEN` | secret (per environment) | one of the server's `EOO_TOKENS` |
 
 Scope `OTA_PUBLISH_TOKEN` per GitHub Environment (`internal`, `beta`,
@@ -150,6 +151,15 @@ every caller passes it as `manifest-url` so that after each publish the workflow
 fetches the manifest a client would fetch, with the same `expo-*` headers, and
 fails when it does not come back. A publish that "succeeded" but serves nothing
 is otherwise indistinguishable from a working one until a user opens the app.
+A 200 alone does not pass: under expo-updates protocol 1 a server that knows
+the channel but has nothing for that runtime version answers 200 with a
+`noUpdateAvailable` directive. The answer has to be a manifest part for the
+runtime version and platform asked for and, at a rollout of 100, for the update
+id `eoas` just published (from the `xprem-update-metadata.json` that
+`--emitMetadata` writes); a staged rollout may serve the previous update to the
+check, so it is not held to the id. The request carries the `expo-app-id`
+header `eoas` 3 servers route by, from `EXPO_APP_ID` in `environment-variables`
+(or `OTA_APP_ID`).
 The check defaults to the iOS platform and needs the runtime version to ask for.
 The three release pipelines pair it with their prepare job's
 `fingerprint-ios` output themselves; a caller passes nothing for it. When

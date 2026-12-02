@@ -178,4 +178,8 @@ jobs:
           OTA_MANIFEST_URL: ${{ inputs.manifest-url }}
           OTA_RUNTIME_VERSION: ${{ inputs.runtime-version }}
           OTA_BASELINE_BUILD_INFO: ${{ env.WORKFLOWS_ASSETS_DIR }}/build-info.json
+          # A staged rollout may serve the previous update to the smoke request,
+          # so only a full one is held to the update id eoas just published.
+          # The expo-app-id header comes from EXPO_APP_ID in environment-variables.
+          OTA_ROLLOUT: ${{ inputs.rollout }}
         run: bash "$WORKFLOWS_DIR/scripts/ota/smoke.sh" "$CHANNEL"

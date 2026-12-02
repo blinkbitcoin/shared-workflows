@@ -901,6 +901,8 @@ lane_step_count() {
   [ "$upload_if" = '${{ !cancelled() }}' ] || fail "the export upload must run when the publish failed: $upload_if"
   upload_path="$(yq -r '.jobs.publish.steps[] | select(.name == "Upload OTA export") | .with.path' "$f")"
   [ "$upload_path" = '${{ env.WORKFLOWS_OTA_DIR }}' ] || fail "the upload is not eoas's output directory: $upload_path"
+  smoke_rollout="$(yq -r '.jobs.publish.steps[] | select(.name == "Manifest smoke check") | .env.OTA_ROLLOUT' "$f")"
+  [ "$smoke_rollout" = '${{ inputs.rollout }}' ] || fail "the smoke check does not know the rollout, so it cannot tell when to hold the update id: $smoke_rollout"
 }
 
 # The Expo config is fingerprinted, so the gate and eoas must resolve the
