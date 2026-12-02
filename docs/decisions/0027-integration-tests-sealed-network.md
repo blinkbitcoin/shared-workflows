@@ -76,6 +76,19 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   and NDK are x86-64 only) on a runner image built for it, unless its
   `"platform"` says otherwise; one run takes one platform, since act shares one
   `act-toolcache` volume across a run's jobs.
+- **The amd64 runner image has a base of its own.** On an arm64 Mac an amd64
+  cell runs under OrbStack's (or Docker Desktop's) Rosetta, which answers the
+  `openat2` system call with `ENOSYS`, and Ubuntu 26.04's GNU tar
+  (1.35+dfsg-4ubuntu0.4) opens every file it extracts with it and has no
+  fallback: each extraction fails with "Cannot open: Function not
+  implemented", the image's own `gh` install first, then every step that
+  unpacks an archive. So `build-images.sh PLATFORM` builds a `linux/amd64`
+  runner on `integration.runnerImageAmd64`, the amd64 manifest of
+  `catthehacker/ubuntu:act-24.04` (Ubuntu 24.04, whose tar does not use
+  `openat2`), and every other runner, the default set's arm64 one and a
+  native amd64 host's, stays on `integration.runnerImage` (26.04). Revisit
+  when Rosetta implements `openat2`, or Ubuntu's tar falls back on `ENOSYS`:
+  then `runnerImageAmd64` goes and one base serves both platforms.
   **The act image** adds the release's
   `act_Linux_<arch>.tar.gz` binary, checked against `checksums.txt`, at
   `/usr/local/bin/act`.

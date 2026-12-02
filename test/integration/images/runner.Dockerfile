@@ -1,6 +1,9 @@
 # check=skip=InvalidDefaultArgInFrom
 # The image integration jobs run in: the pinned catthehacker/ubuntu act image
-# (packages/app-tooling/versions.json, integration.runnerImage) plus the test
+# (packages/app-tooling/versions.json: integration.runnerImage, Ubuntu 26.04;
+# integration.runnerImageAmd64, Ubuntu 24.04, for a linux/amd64 runner built on
+# an arm64 host, where Rosetta lacks the openat2 26.04's tar needs), given as
+# BASE by build-images.sh, plus the test
 # authority, in every place a tool a job runs looks for one
 # (docs/decisions/0027-integration-tests-sealed-network.md). Built by
 # scripts/integration/build-images.sh from a context holding this file and

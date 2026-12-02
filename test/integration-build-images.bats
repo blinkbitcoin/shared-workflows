@@ -285,3 +285,35 @@ BODY
   contains "$output" "PLATFORM is windows/amd64" || fail "the platform is not named: $output"
   [ -z "$(builds)" ] || fail "built anyway: $(builds)"
 }
+
+@test "the runner base follows PLATFORM: linux/amd64 builds on runnerImageAmd64 (Ubuntu 24.04), arm64 and the host's on runnerImage" {
+  local base amd64 platform
+  base="$(yq -r '.integration.runnerImage' "$TABLE")"
+  amd64="$(yq -r '.integration.runnerImageAmd64' "$TABLE")"
+  [[ "$amd64" =~ ^catthehacker/ubuntu@sha256:[0-9a-f]{64}$ ]] || fail "runnerImageAmd64 is not pinned by digest: $amd64"
+  [ "$amd64" != "$base" ] || fail "the amd64 base is the default one"
+  run bash "$SCRIPT" "$CA" linux/amd64
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  builds | grep -qF -- "build --platform linux/amd64 --build-arg BASE=$amd64 " || fail "the amd64 runner is not built on $amd64: $(builds)"
+  ! builds | grep -qF -- "BASE=$base " || fail "the amd64 run used the default base: $(builds)"
+  for platform in linux/arm64 ""; do
+    : > "$(stub_log docker)"
+    run bash "$SCRIPT" "$CA" ${platform:+"$platform"}
+    [ "$status" -eq 0 ] || fail "${platform:-host}: status $status: $output"
+    builds | grep -F -- "--build-arg GH_VERSION=" | grep -qF -- "--build-arg BASE=$base " || fail "${platform:-host}: the runner is not built on $base: $(builds)"
+    ! builds | grep -qF -- "BASE=$amd64 " || fail "${platform:-host}: built on the amd64 base: $(builds)"
+  done
+}
+
+@test "a versions.json without the amd64 runner base is refused, naming it" {
+  local copy="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$copy/scripts/integration" "$copy/scripts/lib" "$copy/packages/app-tooling" "$copy/test/integration"
+  cp "$SCRIPT" "$copy/scripts/integration/"
+  cp "$REPO_ROOT/scripts/lib/common.sh" "$copy/scripts/lib/"
+  cp -R "$REPO_ROOT/test/integration/images" "$copy/test/integration/"
+  yq -o=json 'del(.integration.runnerImageAmd64)' "$TABLE" > "$copy/packages/app-tooling/versions.json"
+  run bash "$copy/scripts/integration/build-images.sh" "$CA"
+  [ "$status" -ne 0 ] || fail "a missing amd64 base was accepted"
+  [[ "$output" == *"integration.runnerImageAmd64"* ]] || fail "the pin is not named: $output"
+  [ -z "$(builds)" ] || fail "built without the pin: $(builds)"
+}

@@ -6,7 +6,11 @@
 # Prints, one per line, integration-runner:<hash> and integration-act:<hash>.
 # With PLATFORM (linux/amd64 or linux/arm64) the runner image is built for it
 # (docker build --platform), for a scenario whose jobs run there, and PLATFORM
-# is in its hash; the act image is always the host's.
+# is in its hash; the act image is always the host's. linux/amd64 builds on
+# integration.runnerImageAmd64 (Ubuntu 24.04), every other runner on
+# integration.runnerImage (Ubuntu 26.04): run.sh asks for a PLATFORM only when
+# it is not the host's, which on an arm64 Mac means Rosetta, and Rosetta lacks
+# the openat2 Ubuntu 26.04's tar needs (docs/decisions/0027).
 # <hash> is the cksum of the image's Dockerfile, its base image digest (and, for
 # act, the act version) and CA_PEM, so a change to any of them is a new tag and
 # an unchanged checkout never rebuilds: an image is built only when its tag is
@@ -33,14 +37,18 @@ images="$root/test/integration/images"
 
 # The pins, each read on a line of its own so a failure stops the script.
 runner_base="$(yq -r '.integration.runnerImage' "$table")"
+runner_base_amd64="$(yq -r '.integration.runnerImageAmd64' "$table")"
 act_base="$(yq -r '.integration.actImage' "$table")"
 act_version="$(yq -r '.mise[] | select(.tool == "act") | .version' "$table")"
 gh_version="$(yq -r '.integration.gh' "$table")"
 ruby_version="$(yq -r '.integration.ruby' "$table")"
 bundler_version="$(yq -r '.integration.bundler' "$table")"
-for pin in "$runner_base" "$act_base" "$act_version" "$gh_version" "$ruby_version" "$bundler_version"; do
-  [ -n "$pin" ] && [ "$pin" != null ] || die "$table lacks a pin the integration images need (integration.runnerImage, integration.actImage, integration.gh, integration.ruby, integration.bundler or the act version)"
+for pin in "$runner_base" "$runner_base_amd64" "$act_base" "$act_version" "$gh_version" "$ruby_version" "$bundler_version"; do
+  [ -n "$pin" ] && [ "$pin" != null ] || die "$table lacks a pin the integration images need (integration.runnerImage, integration.runnerImageAmd64, integration.actImage, integration.gh, integration.ruby, integration.bundler or the act version)"
 done
+
+# The base the runner image is built on, for PLATFORM (the header says why).
+[ "$runner_platform" != linux/amd64 ] || runner_base="$runner_base_amd64"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
