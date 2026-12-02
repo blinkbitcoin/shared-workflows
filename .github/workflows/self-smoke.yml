@@ -75,3 +75,50 @@ jobs:
       # A mock GraphQL API the app talks to in dev/E2E. The template's package
       # script starts it; a smoke target without one must leave this empty.
       mock-api-command: pnpm dev:api
+  prepare:
+    name: Prepare
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.contract-only }}
+    uses: ./.github/workflows/build-prepare.yml
+    with:
+      repository: ${{ inputs.repository || 'blinkbitcoin/react-native-mobile-template' }}
+      ref: ${{ inputs.ref || 'main' }}
+      stage: internal
+      # Nothing real: no tag on the consumer (reserve-tag off) and no green gate,
+      # the same as self-smoke-local.yml. This only supplies the version and the
+      # build number build-ios.yml stamps into the build.
+      reserve-tag: false
+      require-green-workflow: ''
+      build-number-offset: 1000
+      environment-variables: >-
+        {"APP_VARIANT":"production",
+        "EXPO_PUBLIC_API_URL":"https://api.example.com/graphql",
+        "EXPO_PUBLIC_APP_NAME":"RN Mobile Template",
+        "EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE":"false"}
+  # The unsigned iOS build, on every run, scheduled or dispatched, and not behind
+  # the `ios` input: no harness or schedule runs build-ios.yml otherwise (it is
+  # macOS-only, and the integration harness runs Linux containers), so a change
+  # that breaks it would first show in an app's release. Signing is off and no
+  # signing secret is passed: it compiles, archives and verifies without an
+  # Apple account. Cost: the build bills about 11 minutes at the 10x macOS rate,
+  # roughly 110 billed minutes a week (docs/runners.md). The runner is
+  # build-ios.yml's own default (`xcode-27`), so none is passed here.
+  build-ios:
+    name: Build iOS
+    needs: prepare
+    uses: ./.github/workflows/build-ios.yml
+    with:
+      repository: ${{ inputs.repository || 'blinkbitcoin/react-native-mobile-template' }}
+      ref: ${{ inputs.ref || 'main' }}
+      stage: internal
+      version: ${{ needs.prepare.outputs.version }}
+      build-number: ${{ needs.prepare.outputs.build-number }}
+      # The template's fixed identifiers, as in self-smoke-local.yml.
+      ios-bundle-id: com.example.rnmt
+      ios-scheme: RNMobileTemplate
+      android-package: com.example.rnmt
+      ios-signing-enabled: false
+      environment-variables: >-
+        {"APP_VARIANT":"production",
+        "EXPO_PUBLIC_API_URL":"https://api.example.com/graphql",
+        "EXPO_PUBLIC_APP_NAME":"RN Mobile Template",
+        "EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE":"false"}

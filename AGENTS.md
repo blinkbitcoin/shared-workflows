@@ -534,8 +534,9 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 **Nothing here checks out a consumer, except to run a workflow against it.**
 The suite reads this repository and its fixtures (`test/fixtures/consumer-min`
 and `test/fixtures/consumer-bare`) only. Three workflows check a consumer out.
-`self-smoke.yml`, weekly and on dispatch, calls `check.yml`, `test-unit.yml`
-and `test-e2e.yml` against the template (or a repository its dispatch names),
+`self-smoke.yml`, weekly and on dispatch, calls `check.yml`, `test-unit.yml`,
+`test-e2e.yml` and, unsigned on every run, `build-ios.yml` (the one macOS-only
+workflow nothing else runs; about 110 billed minutes a week) against the template (or a repository its dispatch names),
 so a change that breaks the family end to end shows there and not first in an
 app. `self-integration.yml`, nightly and on dispatch, runs the integration
 scenarios against the template at the commit `test/integration/consumer.json`

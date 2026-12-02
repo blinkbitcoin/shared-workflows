@@ -1273,6 +1273,21 @@ signing_pin_offenders() {
   [[ "$android" != *"inputs.android != false"* ]] || fail "android toggle is a bare inputs comparison again: $android"
 }
 
+@test "self-smoke builds the template's iOS app unsigned on every run, with no signing secret" {
+  f="$REPO_ROOT/.github/workflows/self-smoke.yml"
+  [ "$(yq -r '.jobs."build-ios".uses' "$f")" = "./.github/workflows/build-ios.yml" ] || fail "build-ios job does not call build-ios.yml"
+  [ "$(yq -r '.jobs."build-ios".with."ios-signing-enabled"' "$f")" = "false" ] || fail "signing is not off"
+  [ "$(yq -r '.jobs."build-ios".secrets // "none"' "$f")" = "none" ] || fail "the build-ios job passes secrets"
+  [ "$(yq -r '.jobs."build-ios".with."macos-runner" // "default"' "$f")" = "default" ] || fail "the runner is passed, not build-ios's default"
+  [ "$(yq -r '.on | has("schedule")' "$f")" = "true" ] || fail "self-smoke has no schedule"
+  cond=$(yq -r '.jobs."build-ios".if // ""' "$f")
+  [[ "$cond" != *"inputs.ios"* ]] || fail "build-ios is gated on the ios dispatch input: $cond"
+  [[ "$cond" != *"inputs"* ]] || fail "build-ios is gated on a dispatch-only input: $cond"
+  prep=$(yq -r '.jobs.prepare.if' "$f")
+  [[ "$prep" == *"github.event_name != 'workflow_dispatch'"* ]] || fail "prepare does not branch on github.event_name: $prep"
+  [ "$(yq -r '.jobs.prepare.with."reserve-tag"' "$f")" = "false" ] || fail "the smoke reserves a real tag on the consumer"
+}
+
 @test "self-release's major-tag job compares release-created to the string 'true'" {
   f="$REPO_ROOT/.github/workflows/self-release.yml"
   cond=$(yq -r '.jobs."major-tag".if' "$f")
