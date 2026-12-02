@@ -49,7 +49,9 @@ SECRETS="JWT_SECRET EXPO_ACCESS_TOKEN PUBLIC_EXPO_KEY_B64 PRIVATE_EXPO_KEY_B64"
     value="$(yq -r ".services.ota.environment.$name" "$COMPOSE")"
     [[ "$value" =~ ^\$\{$name:\?[^}]+\}$ ]] || fail "$name is not a required \${$name:?...} from .env: $value"
     line="$(grep -E "^$name=" "$EXAMPLE")" || fail ".env.example has no line for $name"
-    [ "$line" = "$name=CHANGE_ME" ] || fail ".env.example carries a value for $name, not the placeholder: $line"
+    # Empty, so the Compose file's :? guard refuses a server started from the
+    # unedited example; a placeholder such as CHANGE_ME would pass it.
+    [ "$line" = "$name=" ] || fail ".env.example carries a value for $name, which the :? guard would accept: $line"
   done
   run git -C "$REPO_ROOT" check-ignore -q deploy/ota/.env
   [ "$status" -eq 0 ] || fail "deploy/ota/.env is not gitignored"
@@ -69,11 +71,18 @@ SECRETS="JWT_SECRET EXPO_ACCESS_TOKEN PUBLIC_EXPO_KEY_B64 PRIVATE_EXPO_KEY_B64"
   [ "$volumes" = "ota-updates:/app/updates" ] || fail "expected only ota-updates:/app/updates, got: $volumes"
 }
 
-@test "deploy-ota: docker compose accepts the file with the example's values" {
+@test "deploy-ota: docker compose accepts the example filled in, and refuses it unedited" {
   command -v docker >/dev/null 2>&1 || skip "Docker is not installed"
   docker compose version >/dev/null 2>&1 || skip "the Compose plugin is not installed"
+  local filled="$BATS_TEST_TMPDIR/filled.env" name
+  sed -E 's/^([A-Z0-9_]+)=$/\1=filled-in/' "$EXAMPLE" > "$filled"
+  run docker compose --project-directory "$OTA_DIR" -f "$COMPOSE" --env-file "$filled" config --quiet
+  [ "$status" -eq 0 ] || fail "docker compose refused the file with the example filled in: $output"
   run docker compose --project-directory "$OTA_DIR" -f "$COMPOSE" --env-file "$EXAMPLE" config --quiet
-  [ "$status" -eq 0 ] || fail "docker compose refused the file: $output"
+  [ "$status" -ne 0 ] || fail "docker compose accepted the unedited example, so a server could start with a known secret"
+  for name in $SECRETS; do
+    contains "$output" "set $name in .env" || fail "the unedited example's empty $name was not named: $output"
+  done
   run env -i PATH="$PATH" HOME="$HOME" docker compose --project-directory "$BATS_TEST_TMPDIR" -f "$COMPOSE" \
     --env-file /dev/null config --quiet
   [ "$status" -ne 0 ] || fail "docker compose accepted the file with no variables set"

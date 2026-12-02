@@ -34,6 +34,8 @@
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 source "$(dirname "$0")/../lib/release-env.sh"
+# npx only fetches eoas at OTA_CLI_VERSION; the package runner eoas hands the
+# export to is pnpm exec (--packageRunner above).
 require_cmd npx node
 
 channel="${1:?usage: publish.sh CHANNEL ROLLOUT}"
