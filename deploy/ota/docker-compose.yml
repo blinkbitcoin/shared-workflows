@@ -1,49 +1,80 @@
-# Self-hosted OTA update server for expo-updates.
+# Self-hosted expo-updates server: xprem (formerly expo-open-ota), simple mode.
 #
-# UNVERIFIED OFFLINE: the image reference and the EOO_* variable names below
-# come from the family's spec, not from a running server. Check them against
-# the upstream README before the first deploy and fix this file, .env.example
-# and deploy/ota/README.md together.
-#   https://github.com/expo-open-ota/expo-open-ota
+# Simple mode is the server's "stateless" mode: no database, one app, and a
+# real Expo account. The server asks api.expo.dev who is publishing on every
+# publish and which branch a channel serves on manifest requests, so Expo
+# being down blocks updates. Database mode (Postgres, per-environment tokens,
+# no Expo account) is planned, not built:
+# docs/decisions/0028-ota-simple-mode-now-database-mode-planned.md.
+#
+# Every variable below is the server's own name at v3.2.8, cited as
+# <file>:<line> in https://github.com/mercuretechnologies/xprem at v3.2.8.
 #
 # Usage:
-#   cp .env.example .env && $EDITOR .env
+#   cp .env.example .env && $EDITOR .env    # .env is gitignored; never commit it
 #   docker compose up -d
 services:
   ota:
-    # Pinned by tag on purpose: an update server that silently changes the
-    # manifest format between restarts breaks every installed client at once.
-    image: ghcr.io/expo-open-ota/expo-open-ota:v2.0.0
+    # v3.2.8 by digest: the multi-platform index (linux/amd64, linux/arm64),
+    # resolved with `docker buildx imagetools inspect`. A tag can be moved
+    # under us, and an update server that changes between restarts can break
+    # every installed client at once. Move the tag and the digest together, in
+    # step with the eoas pin in packages/app-tooling/versions.json: the server
+    # and eoas are released together under one tag.
+    image: ghcr.io/mercuretechnologies/xprem:v3.2.8@sha256:f7184f88986e4ae87f13aded07eb722a5fd1a6fe870f9b67c8dd56a827935000
     restart: unless-stopped
-    env_file: [.env]
     environment:
-      # Public origin clients fetch manifests from. Must match
-      # EXPO_UPDATES_URL in the app repository's variables, including scheme
-      # and any path prefix.
-      EOO_BASE_URL: ${EOO_BASE_URL:?set EOO_BASE_URL in .env}
-      # `local` keeps updates in the ./data volume below; `s3` uses the
-      # AWS_*/S3_* variables in .env (S3, Cloudflare R2 or any S3-compatible
-      # endpoint).
-      EOO_STORAGE_MODE: ${EOO_STORAGE_MODE:-local}
-      # PEM private key matching the certificate committed in the app repo.
-      # Newlines are escaped as \n in .env. Without it, or with the wrong key,
-      # every client rejects every manifest.
-      EOO_PRIVATE_KEY: ${EOO_PRIVATE_KEY:?set EOO_PRIVATE_KEY in .env}
-      # Comma-separated publish tokens; one per environment, so a leaked
-      # internal token cannot publish to production. The value the CI secret
-      # OTA_PUBLISH_TOKEN carries must appear here.
-      EOO_TOKENS: ${EOO_TOKENS:?set EOO_TOKENS in .env}
+      # Where updates are kept: local | s3 | gcs | azure
+      # (config/config.go:18-20, read at :206). `local` writes them under
+      # LOCAL_BUCKET_BASE_PATH, by default ./updates, so /app/updates in the
+      # image (config/config.go:350; Dockerfile:37), which the volume below
+      # holds. s3 also needs S3_BUCKET_NAME and AWS_REGION (config/config.go:98,
+      # :103) and the AWS credentials; add them here and in .env.
+      STORAGE_MODE: local
+      # The public origin clients fetch manifests from (config/config.go:214).
+      # Must be byte-identical to the app's EXPO_UPDATES_URL without the
+      # trailing /manifest, scheme and any path prefix included.
+      BASE_URL: ${BASE_URL:?set BASE_URL in .env}
+      # Required even in simple mode: the server exits without it
+      # (config/config.go:218-220).
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      # The app's EAS project id. It selects simple mode's one app
+      # (config/apps.go:137) and is the app id requests are routed by: the app
+      # sends it as the expo-app-id header and eoas puts it in every upload
+      # path. Requests without the header fall back to it
+      # (config/apps.go:158-163).
+      EXPO_APP_ID: ${EXPO_APP_ID:?set EXPO_APP_ID in .env}
+      # An Expo personal access token of the account that owns the project
+      # (config/apps.go:171; required, :205-207). The server uses it to look
+      # channels up on api.expo.dev, and a publisher is accepted only when its
+      # own token resolves to the same Expo user
+      # (internal/providers/expo/expo.go:61-87).
+      EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:?set EXPO_ACCESS_TOKEN in .env}
+      # The code-signing key pair, from the environment as base64 PEM
+      # (config/apps.go:173, :187-192).
+      KEYS_STORAGE_TYPE: environment
+      PUBLIC_EXPO_KEY_B64: ${PUBLIC_EXPO_KEY_B64:?set PUBLIC_EXPO_KEY_B64 in .env}
+      PRIVATE_EXPO_KEY_B64: ${PRIVATE_EXPO_KEY_B64:?set PRIVATE_EXPO_KEY_B64 in .env}
     ports:
-      # Bound to loopback: TLS and the public port belong to the reverse proxy
-      # in front of this, never to the container. See README.md.
+      # The server listens on 3000 unless PORT says otherwise
+      # (config/config.go:22-28). Bound to loopback: TLS and the public port
+      # belong to the reverse proxy in front of this. See README.md.
       - "127.0.0.1:${OTA_HOST_PORT:-3000}:3000"
     volumes:
-      # Only used when EOO_STORAGE_MODE=local. Back this directory up: it holds
-      # every update an installed client can still be asked to download.
-      - ./data:/data
+      # The one directory the server writes with STORAGE_MODE=local. A named
+      # volume, not a bind mount: the server runs as uid 100 (Dockerfile:43)
+      # and a new named volume takes the image directory's ownership, where a
+      # host directory would be root's and unwritable. Back it up (README.md).
+      - ota-updates:/app/updates
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:3000/health"]
+      # /hc answers 200 without authentication
+      # (internal/router/routes_infra.go:21). wget is busybox's, from the
+      # image's Alpine base.
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:3000/hc"]
       interval: 30s
       timeout: 5s
       retries: 5
       start_period: 20s
+
+volumes:
+  ota-updates:
