@@ -1057,7 +1057,7 @@ test('a no-copy requirement names the one copy the consumer still holds', () => 
   const c = consumer({ files: { 'scripts/check-diagrams.test.mjs': '' } });
   assert.deepEqual(checkRequirement(req('no-copy.check-diagrams'), c), {
     status: 'missing',
-    reason: 'scripts/check-diagrams.test.mjs is a copy of what this family ships',
+    reason: 'scripts/check-diagrams.test.mjs is a copy of the check-diagrams program @blinkbitcoin/app-tooling ships: use that instead',
   });
 });
 
@@ -1065,7 +1065,7 @@ test('a no-copy requirement names every copy the consumer still holds', () => {
   const c = consumer({ files: { 'scripts/check-diagrams.mjs': '', 'scripts/check-diagrams.test.mjs': '' } });
   assert.deepEqual(checkRequirement(req('no-copy.check-diagrams'), c), {
     status: 'missing',
-    reason: 'scripts/check-diagrams.mjs, scripts/check-diagrams.test.mjs are copies of what this family ships',
+    reason: 'scripts/check-diagrams.mjs, scripts/check-diagrams.test.mjs are copies of the check-diagrams program @blinkbitcoin/app-tooling ships: use that instead',
   });
 });
 
@@ -1073,7 +1073,10 @@ test('an ESLint configuration blocks the contract check, and the fix names what 
   const c = consumer({ files: { 'eslint.config.ts': '' }, callers: { 'ci.yml': CALLER } });
   const result = check(readContract(), c).find((r) => r.req.id === 'no-copy.eslint-configuration');
   assert.equal(result.level, 'fail');
-  assert.equal(result.reason, 'eslint.config.ts is a copy of what this family ships');
+  assert.equal(
+    result.reason,
+    'eslint.config.ts is a copy of the lint rules @blinkbitcoin/app-tooling ships as the oxlint and Biome presets, which replace ESLint (docs/decisions/0001): use that instead',
+  );
   assert.match(result.req.fix, /oxlint and Biome replace ESLint/);
   assert.match(result.req.fix, /oxlint\.config\.mts/);
   assert.match(result.req.fix, /biome\.json/);
@@ -1090,7 +1093,7 @@ test('a copy blocks the contract check wherever check.yml is called, named by wh
   assert.equal(result.level, 'fail');
   assert.match(
     formatResult(result),
-    /^FAIL {2}no copy of resolve-version\.sh: scripts\/release\/resolve-version\.sh is a copy of what this family ships\. Fix: Delete /,
+    /^FAIL {2}no copy of resolve-version\.sh: scripts\/release\/resolve-version\.sh is a copy of release\/resolve-version\.sh, which @blinkbitcoin\/app-tooling ships and build-prepare\.yml runs: use that instead\. Fix: Delete /,
   );
 });
 
@@ -1102,6 +1105,7 @@ test('every no-copy requirement lists paths, names what it copies and starts its
     assert.match(r.label, /^no copy of /, `${r.id}: the report names what the files copy`);
     assert.equal(r.guide, 'no-copies-of-this-family', `${r.id}: points at the guide section that explains the rule`);
     assert.match(r.fix, /^Delete /, `${r.id}: the fix starts with what to delete`);
+    assert.match(r.neededBy.split(';')[0], /\S/, `${r.id}: neededBy opens by naming the shared copy the message tells the consumer to use`);
   }
 });
 
@@ -1273,7 +1277,7 @@ test('the root defaults to the working directory the program was given', () => {
   const root = tree({ 'package.json': '{}', 'scripts/badges/render.mjs': '' });
   const { code, stdout } = runMain(['--profile', 'badges'], { cwd: root });
   assert.equal(code, 1);
-  assert.match(stdout, /^native stack: bare \(expo is not a dependency in package\.json\)\nFAIL {2}no copy of gen-badges: scripts\/badges\/render\.mjs is a copy of what this family ships\./);
+  assert.match(stdout, /^native stack: bare \(expo is not a dependency in package\.json\)\nFAIL {2}no copy of gen-badges: scripts\/badges\/render\.mjs is a copy of the gen-badges program @blinkbitcoin\/app-tooling ships and publish-badges\.yml runs: use that instead\./);
 });
 
 // publish-badges.yml renders with the package's gen-badges now, so calling

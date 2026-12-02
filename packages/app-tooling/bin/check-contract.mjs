@@ -791,10 +791,13 @@ export const CHECKERS = Object.freeze({
     // which a consumer must therefore not hold. A copy is compared with the
     // original by nothing, so it drifts, and the next fix lands in one place
     // and not the other. The template carried seven of these for months.
+    // The message names the shared one to use instead: neededBy up to its
+    // first semicolon, which names what this family ships and where.
     const found = req.target.filter((file) => has(consumer, file));
+    const shared = req.neededBy.split(';')[0];
     return found.length === 0
       ? ok()
-      : missing(`${found.join(', ')} ${found.length === 1 ? 'is a copy' : 'are copies'} of what this family ships`);
+      : missing(`${found.join(', ')} ${found.length === 1 ? 'is a copy' : 'are copies'} of ${shared}: use that instead`);
   },
 
   'one-pin': (_req, consumer) => {
