@@ -48,24 +48,53 @@ export const RELEASE_FILES = [
 
 const link = (anchor) => `${GUIDE}#${anchor}`;
 
-/** `name (a.yml, b.yml)` for each entry of a map of name to the files naming it, in name order; `show` words an entry otherwise. */
-const byName = (map, show = (name, files) => `${name} (${[...files].join(', ')})`) =>
+/** Each entry of a map of name to the files naming it, in name order, as `show` words it. */
+const byName = (map, show) =>
   [...map]
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([name, files]) => show(name, files))
-    .join(', ');
+    .map(([name, files]) => show(name, files));
 
-/** Each `<kind>.NAME` the callers' text reads, as a map of name to the files reading it. */
-function reads(callers, kind) {
-  const found = new Map();
-  for (const { name, text } of callers) {
-    for (const [, read] of text.matchAll(new RegExp(`\\b${kind}\\.([A-Za-z_][A-Za-z0-9_]*)`, 'g'))) {
-      if (read === 'GITHUB_TOKEN') continue;
-      if (!found.has(read)) found.set(read, new Set());
-      found.get(read).add(name);
-    }
+/** Each `<kind>.NAME` a caller's text reads, in name order. */
+const reads = (text, kind) =>
+  [...new Set([...text.matchAll(new RegExp(`\\b${kind}\\.([A-Za-z_][A-Za-z0-9_]*)`, 'g'))].map(([, name]) => name))].filter((name) => name !== 'GITHUB_TOKEN').sort();
+
+/**
+ * Whether a caller cannot pass while `<kind>.NAME` is unset, by interfaces.json:
+ * one of its calls hands it, with no `||` fallback, to an input or a secret the
+ * called workflow marks required.
+ */
+function requiredBy(calls, interfaces, kind, name) {
+  const pattern = new RegExp(`\\b${kind}\\.${name}\\b`);
+  return calls.some((call) => {
+    const face = interfaces.workflows[call.workflow];
+    if (!face || call.unreadable) return false;
+    if (kind === 'secrets') return call.secrets !== null && call.secrets.has(name) && face.secrets[name]?.required === true;
+    return [...call.with].some(([input, value]) => face.inputs[input]?.required === true && pattern.test(String(value)) && !String(value).includes('||'));
+  });
+}
+
+/**
+ * The repository variables and secrets each caller reads, one per line under
+ * a heading per file, ci.yml first, each marked required or optional for that
+ * caller to pass; null when no caller reads any.
+ */
+function perCaller(callers, interfaces) {
+  const files = [...callers].sort((a, b) => (a.name === 'ci.yml' ? -1 : b.name === 'ci.yml' ? 1 : a.name.localeCompare(b.name)));
+  const blocks = [];
+  for (const { name, text } of files) {
+    const calls = callerCalls([{ name, text }]);
+    const lines = ['vars', 'secrets'].flatMap((kind) =>
+      reads(text, kind).map((read) => `       ${kind === 'vars' ? 'variable' : 'secret'} ${read}: ${requiredBy(calls, interfaces, kind, read) ? 'required' : 'optional'}`),
+    );
+    if (lines.length === 0) continue;
+    const noSecret = reads(text, 'secrets').length === 0 ? ' (no secret)' : '';
+    blocks.push(`     ${name}${noSecret}`, ...lines);
   }
-  return found;
+  if (blocks.length === 0) return null;
+  return [
+    'the repository variables and secrets each caller reads (Settings > Secrets and variables > Actions); a required one fails its caller while unset, an optional one turns a feature off or keeps its default:',
+    ...blocks,
+  ].join('\n');
 }
 
 /** The optional secrets the called workflows declare and their call does not pass, by name, with the workflows. */
@@ -102,15 +131,13 @@ function missingReleaseFiles(consumer, contract) {
 export function nextSteps({ consumer, results, contract, interfaces, wroteMise }) {
   const steps = [];
   if (wroteMise) steps.push('mise install: the tools .mise.toml now pins, which the git hooks run');
-  const variables = reads(consumer.callers, 'vars');
-  if (variables.size > 0) {
-    steps.push(`the repository variables the callers read, empty until set (Settings > Secrets and variables > Actions > Variables): ${byName(variables)}`);
-  }
-  const secrets = reads(consumer.callers, 'secrets');
-  if (secrets.size > 0) steps.push(`the repository secrets the callers pass (Settings > Secrets and variables > Actions > Secrets): ${byName(secrets)}`);
+  const variables = perCaller(consumer.callers, interfaces);
+  if (variables !== null) steps.push(variables);
   const optional = unpassedSecrets(consumer.callers, interfaces);
   if (optional.size > 0) {
-    steps.push(`optional secrets the called workflows take and the callers do not pass, each described in its workflow's section of ${GUIDE}: ${byName(optional)}`);
+    steps.push(
+      [`optional secrets the called workflows take and the callers do not pass, each described in its workflow's section of ${GUIDE}:`, ...byName(optional, (name, files) => `     ${name} (${[...files].join(', ')})`)].join('\n'),
+    );
   }
   for (const setting of SETTINGS.filter((each) => each.workflows.some((workflow) => consumer.uses.has(workflow)))) {
     steps.push(`GitHub setting: ${setting.text} (${link(setting.guide)})`);
@@ -126,7 +153,7 @@ export function nextSteps({ consumer, results, contract, interfaces, wroteMise }
   const release = missingReleaseFiles(consumer, contract);
   if (release.length > 0) {
     steps.push(
-      `to release, the files sync-tooling does not create, as the consumer guide shows them: ${byName(Map.groupBy(release, (file) => file.guide), (anchor, files) => `${files.map((file) => file.path).join(', ')} (${link(anchor)})`)}; then the store-release plugin (${link('the-store-release-plugin')})`,
+      `to release, the files sync-tooling does not create, as the consumer guide shows them: ${byName(Map.groupBy(release, (file) => file.guide), (anchor, files) => `${files.map((file) => file.path).join(', ')} (${link(anchor)})`).join(', ')}; then the store-release plugin (${link('the-store-release-plugin')})`,
     );
   }
   steps.push('confirm: pnpm exec doctor, then pnpm exec check-contract; both pass before the first push');

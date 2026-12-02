@@ -33,15 +33,41 @@ test('mise install comes first when the run wrote .mise.toml', () => {
   assert.match(steps(given, { wroteMise: true })[0], /^mise install: /);
 });
 
-test('the variables and secrets the callers read, by name with their files, never GITHUB_TOKEN', () => {
+test('the variables and secrets each caller reads, one per line under its file, ci.yml first, required or optional by interfaces.json, never GITHUB_TOKEN', () => {
   const callers = {
-    'a.yml': `${call('test-e2e.yml', '    with:\n      ios: ${{ vars.E2E_IOS }}\n    secrets: inherit\n')}\n# \${{ secrets.GITHUB_TOKEN }}\n`,
-    'b.yml': call('test-e2e.yml', '    with:\n      x: ${{ vars.E2E_IOS }} ${{ vars.ALPHA }}\n    secrets:\n      consumer-token: ${{ secrets.TOKEN }}\n'),
+    'b.yml': call('publish-internal.yml', '    with:\n      ios-bundle-id: ${{ vars.IOS_BUNDLE_ID }}\n      ios-scheme: ${{ vars.SCHEME || \'App\' }}\n      x: ${{ vars.ALPHA }}\n    secrets:\n      consumer-token: ${{ secrets.TOKEN }}\n      MUST: ${{ secrets.MUST }}\n'),
+    'ci.yml': `${call('test-e2e.yml', '    with:\n      ios: ${{ vars.E2E_IOS }}\n    secrets: inherit\n')}\n# \${{ secrets.GITHUB_TOKEN }}\n`,
+    'quiet.yml': call('check.yml'),
+    'unknown.yml': call('no-such.yml', '    with:\n      a: ${{ vars.ODD }}\n'),
+    'unreadable.yml': call('publish-internal.yml', '    with: { ios-bundle-id: x }\n    secrets:\n      MUST: ${{ secrets.MUST }}\n') + '# ${{ vars.IOS_BUNDLE_ID }}\n',
   };
-  const out = steps(consumer(callers, { files: ALL_RELEASE, dirs: ['.maestro'] }));
-  assert.ok(out.includes('the repository variables the callers read, empty until set (Settings > Secrets and variables > Actions > Variables): ALPHA (b.yml), E2E_IOS (a.yml, b.yml)'), out.join('\n'));
-  assert.ok(out.includes('the repository secrets the callers pass (Settings > Secrets and variables > Actions > Secrets): TOKEN (b.yml)'), out.join('\n'));
-  assert.ok(!out.some((step) => step.startsWith('optional secrets')), 'inherit passes them all, and b.yml passes the only one');
+  const face = interfaces.workflows['publish-internal.yml'];
+  const faces = { workflows: { ...interfaces.workflows, 'publish-internal.yml': { ...face, secrets: { ...face.secrets, MUST: { required: true } } } } };
+  const out = nextSteps({ consumer: consumer(callers, { files: ALL_RELEASE, dirs: ['.maestro'] }), results: [], contract, interfaces: faces, wroteMise: false });
+  const step = out.find((each) => each.startsWith('the repository variables and secrets each caller reads'));
+  assert.deepEqual(step.split('\n').slice(1), [
+    '     ci.yml (no secret)',
+    '       variable E2E_IOS: optional',
+    '     b.yml',
+    '       variable ALPHA: optional',
+    '       variable IOS_BUNDLE_ID: required',
+    '       variable SCHEME: optional',
+    '       secret MUST: required',
+    '       secret TOKEN: optional',
+    '     unknown.yml (no secret)',
+    '       variable ODD: optional',
+    '     unreadable.yml',
+    '       variable IOS_BUNDLE_ID: optional',
+    '       secret MUST: optional',
+  ]);
+  assert.ok(!steps(consumer({ 'quiet.yml': call('check.yml') }, { files: ALL_RELEASE, dirs: ['.maestro'] })).some((each) => each.startsWith('the repository variables')), 'no step when nothing is read');
+});
+
+test("the shared ci.yml starters read no secret, as the README's first green run says", () => {
+  for (const stack of ['expo', 'bare']) {
+    const text = readFileSync(new URL(`./sync/files/${stack}/workflows/ci.yml`, import.meta.url), 'utf8');
+    assert.ok(!/\bsecrets\.(?!GITHUB_TOKEN\b)/.test(text), stack);
+  }
 });
 
 test('the optional secrets a call does not pass are named; a required one, an unknown workflow and an unreadable call are not', () => {
@@ -53,7 +79,7 @@ test('the optional secrets a call does not pass are named; a required one, an un
   const faces = { workflows: { ...interfaces.workflows, 'check-security.yml': { ...interfaces.workflows['check-security.yml'], secrets: { ...interfaces.workflows['check-security.yml'].secrets, MUST: { required: true } } } } };
   const out = nextSteps({ consumer: consumer(callers, { files: ALL_RELEASE }), results: [], contract, interfaces: faces, wroteMise: false });
   const optional = out.find((step) => step.startsWith('optional secrets'));
-  assert.equal(optional, `optional secrets the called workflows take and the callers do not pass, each described in its workflow's section of ${GUIDE}: ANTHROPIC_API_KEY (check-security.yml), consumer-token (check-security.yml)`);
+  assert.equal(optional, `optional secrets the called workflows take and the callers do not pass, each described in its workflow's section of ${GUIDE}:\n     ANTHROPIC_API_KEY (check-security.yml)\n     consumer-token (check-security.yml)`);
 });
 
 test('each repository setting appears once a caller calls a workflow that needs it', () => {
