@@ -53,19 +53,38 @@ jobs:
       # The images, the store and the runs take more than the runner's free disk.
       - name: Free disk space
         run: bash scripts/ci/free-disk.sh
+      # Each run's key ends in its run id, so a night that records again can
+      # save under a key of its own: actions/cache never saves over a key it
+      # restored exactly. The restore takes the newest store of these inputs
+      # (nightly.sh compares the matched key with this one, run id aside), and
+      # failing that the newest of any.
       - name: Restore the recording store
         id: store
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cache/shared-workflows-integration/proxy
             ~/.cache/shared-workflows-integration/mirror
-          key: integration-recordings-v1-${{ hashFiles('test/integration/consumer.json', 'test/integration/consumer-migrations/**', 'packages/app-tooling/versions.json', 'packages/app-tooling/package.json', '.github/workflows/*.yml', '.github/actions/**', 'test/integration/scenarios/**', 'test/integration/images/**', 'scripts/integration/**') }}
-          restore-keys: integration-recordings-v1-
+          key: integration-recordings-v2-${{ hashFiles('test/integration/consumer.json', 'test/integration/consumer-migrations/**', 'packages/app-tooling/versions.json', 'packages/app-tooling/package.json', '.github/workflows/*.yml', '.github/actions/**', 'test/integration/scenarios/**', 'test/integration/images/**', 'scripts/integration/**') }}-${{ github.run_id }}
+          restore-keys: |
+            integration-recordings-v2-${{ hashFiles('test/integration/consumer.json', 'test/integration/consumer-migrations/**', 'packages/app-tooling/versions.json', 'packages/app-tooling/package.json', '.github/workflows/*.yml', '.github/actions/**', 'test/integration/scenarios/**', 'test/integration/images/**', 'scripts/integration/**') }}-
+            integration-recordings-v2-
       - name: Run the scenarios
+        id: scenarios
         run: bash scripts/integration/nightly.sh
         env:
-          CACHE_HIT: ${{ steps.store.outputs.cache-hit }}
+          CACHE_PRIMARY_KEY: ${{ steps.store.outputs.cache-primary-key }}
+          CACHE_MATCHED_KEY: ${{ steps.store.outputs.cache-matched-key }}
+      # Only a night that recorded and then replayed green saves: the replay is
+      # what proves the store.
+      - name: Save the recording store
+        if: steps.scenarios.outputs.recorded == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/shared-workflows-integration/proxy
+            ~/.cache/shared-workflows-integration/mirror
+          key: ${{ steps.store.outputs.cache-primary-key }}
       - name: Upload the runs
         if: failure()
         uses: actions/upload-artifact@v7

@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
-# self-integration.yml's one step: replay the integration scenarios from the
-# recording store actions/cache restored, recording first when that store is
-# not the one the key asks for.
+# self-integration.yml's scenario step: replay the integration scenarios from
+# the recording store actions/cache/restore restored, recording first when that
+# store is not one of these inputs.
 #
 # Usage: nightly.sh
 #
-# Env: CACHE_HIT - actions/cache's cache-hit output, "true" when the store
-# restored is the key's exactly. Anything else (a miss, or a restore from an
-# older key's prefix) records first: `make test-integration ARGS=--record`,
+# Env: CACHE_PRIMARY_KEY - actions/cache/restore's cache-primary-key output,
+# integration-recordings-v2-<hash of the inputs>-<run id> (required).
+# CACHE_MATCHED_KEY - its cache-matched-key output, the key of the store it
+# restored, empty on a miss. The store is these inputs' when the two keys
+# agree once the run id is taken off. Anything else (a miss, or a restore of
+# other inputs' store) records first: `make test-integration ARGS=--record`,
 # then replays it, which is what proves the store a later night restores. A
 # store whose recorded sigstore metadata has expired is recorded again too:
 # run.sh refuses to replay it (about seven days after a recording, whatever
-# the key), and the key does not move with time.
+# the key). A night that recorded writes recorded=true to $GITHUB_OUTPUT once
+# every replay passed, and the workflow then saves the store under this run's
+# key, which no earlier night holds.
 # INTEGRATION_NIGHTLY_SET - the sets the night runs, one SET a word ("default"
 # today; add "slow" once the Android E2E scenario that needs KVM exists).
 #
@@ -23,8 +28,11 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 sets="${INTEGRATION_NIGHTLY_SET:-default}"
 store="${XDG_CACHE_HOME:-$HOME/.cache}/shared-workflows-integration/proxy"
 
+require_env "CACHE_PRIMARY_KEY:the cache-primary-key output of actions/cache/restore"
+matched="${CACHE_MATCHED_KEY:-}"
+
 record=""
-if [ "${CACHE_HIT:-}" != true ]; then
+if [ -z "$matched" ] || [ "${matched%-*}" != "${CACHE_PRIMARY_KEY%-*}" ]; then
   log "integration nightly: no recording store for this key; recording first"
   record=1
 elif [ ! -d "$store" ]; then
@@ -46,3 +54,7 @@ for set in $sets; do
   fi
   make -C "$root" test-integration SET="$set"
 done
+
+if [ -n "$record" ]; then
+  gh_output recorded true
+fi

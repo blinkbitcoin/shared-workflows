@@ -531,23 +531,36 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
     || fail "a checkout leaves its token behind (persist-credentials is not false)"
 }
 
-@test "self-integration.yml restores the store keyed on every input that changes a recording, and runs nightly.sh with its cache-hit" {
+@test "self-integration.yml restores the store keyed on every input and the run, runs nightly.sh with both keys, and saves only a re-record" {
   require_cmd yq
-  local key path input
-  key="$(yq -r '.jobs.scenarios.steps[] | select((.uses // "") | test("^actions/cache@")) | .with.key' "$INTEGRATION")"
+  local key path input restore save
+  restore='.jobs.scenarios.steps[] | select((.uses // "") | test("^actions/cache/restore@"))'
+  save='.jobs.scenarios.steps[] | select((.uses // "") | test("^actions/cache/save@"))'
+  [ "$(yq -r '[.jobs.scenarios.steps[] | select((.uses // "") | test("^actions/cache@"))] | length' "$INTEGRATION")" = "0" ] \
+    || fail "actions/cache never saves over a key it restored exactly, so a re-record would be thrown away"
+  key="$(yq -r "$restore | .with.key" "$INTEGRATION")"
   for input in test/integration/consumer.json 'test/integration/consumer-migrations/**' packages/app-tooling/versions.json \
     packages/app-tooling/package.json '.github/workflows/*.yml' '.github/actions/**' 'test/integration/scenarios/**' \
     'test/integration/images/**' 'scripts/integration/**'; do
     contains "$key" "'$input'" || fail "the key does not hash $input: $key"
   done
-  path="$(yq -r '.jobs.scenarios.steps[] | select((.uses // "") | test("^actions/cache@")) | .with.path' "$INTEGRATION")"
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [[ "$key" == *'-${{ github.run_id }}' ]] || fail "the key does not end in the run id, so a re-record has no key of its own: $key"
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [ "$(yq -r "$restore | .with.\"restore-keys\"" "$INTEGRATION" | head -1)" = "${key%'${{ github.run_id }}'}" ] \
+    || fail "the restore does not first take the newest store of the same inputs"
+  path="$(yq -r "$restore | .with.path" "$INTEGRATION")"
   contains "$path" "shared-workflows-integration/proxy" || fail "the store is not cached: $path"
   contains "$path" "shared-workflows-integration/mirror" || fail "the mirrors it was recorded against are not cached: $path"
+  [ "$(yq -r "$save | .with.path" "$INTEGRATION")" = "$path" ] || fail "the save does not keep what the restore restores"
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [ "$(yq -r "$save | .with.key" "$INTEGRATION")" = '${{ steps.store.outputs.cache-primary-key }}' ] || fail "the save is not under this run's key"
+  [ "$(yq -r "$save | .if" "$INTEGRATION")" = "steps.scenarios.outputs.recorded == 'true'" ] || fail "the save is not limited to a night that recorded and passed"
   [ "$(yq -r '[.jobs[].steps[] | .run // ""] | map(select(. != "")) | join(";")' "$INTEGRATION")" = "bash scripts/ci/free-disk.sh;bash scripts/integration/nightly.sh" ] \
     || fail "the steps run more than free-disk.sh and nightly.sh: $(yq -r '[.jobs[].steps[] | .run // ""] | join(";")' "$INTEGRATION")"
   # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
-  [ "$(yq -r '.jobs.scenarios.steps[] | select(.run == "bash scripts/integration/nightly.sh") | .env.CACHE_HIT' "$INTEGRATION")" = '${{ steps.store.outputs.cache-hit }}' ] \
-    || fail "nightly.sh is not told whether the store was the key's"
+  [ "$(yq -r '.jobs.scenarios.steps[] | select(.run == "bash scripts/integration/nightly.sh") | [.id, .env.CACHE_PRIMARY_KEY, .env.CACHE_MATCHED_KEY] | join("|")' "$INTEGRATION")" = 'scenarios|${{ steps.store.outputs.cache-primary-key }}|${{ steps.store.outputs.cache-matched-key }}' ] \
+    || fail "nightly.sh is not told which store was restored against this run's key"
   [ "$(yq -r '.jobs.scenarios.env.INTEGRATION_RUN_LIMIT_SECONDS' "$INTEGRATION")" = "0" ] || fail "the laptop's 600-second limit holds on one cell at a time"
   [ "$(yq -r '.jobs.scenarios.env.INTEGRATION_NIGHTLY_SET' "$INTEGRATION")" = "default" ] || fail "the night runs a set other than default"
   ! check_prerequisites | grep -qx test-integration || fail "make check runs test-integration, which needs Docker"

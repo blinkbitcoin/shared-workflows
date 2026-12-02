@@ -343,11 +343,15 @@ lock. A replay that then misses a removed entry says to record again.
 
 `self-integration.yml` runs the default set every night on `ubuntu-latest`,
 and on dispatch. It restores the recording store and the action mirrors with
-`actions/cache`, keyed on what changes a recording (the template's commit and
-migrations, `versions.json`, app-tooling's `package.json`, the workflows and
-composite actions, the scenarios, the images and `scripts/integration/`);
-without an exact hit, or with recorded sigstore metadata past its expiry,
-`scripts/integration/nightly.sh` records first and then replays. The runner's
+`actions/cache/restore`, keyed on what changes a recording (the template's
+commit and migrations, `versions.json`, app-tooling's `package.json`, the
+workflows and composite actions, the scenarios, the images and
+`scripts/integration/`) and then the run id, so it takes the newest store of
+those inputs. Without one, or with recorded sigstore metadata past its expiry,
+`scripts/integration/nightly.sh` records first and then replays, and a green
+night that recorded saves the store with `actions/cache/save` under its own
+run's key: `actions/cache` never saves over a key it restored exactly, so a
+fixed key would throw every re-record away and record again each night. The runner's
 4 CPUs and 16 GB give one cell at a time with every act cache cold, about 40
 minutes, so the job sets `INTEGRATION_RUN_LIMIT_SECONDS=0` (the 600 seconds a
 laptop replay is held to) and is held to its 150-minute timeout instead. A
