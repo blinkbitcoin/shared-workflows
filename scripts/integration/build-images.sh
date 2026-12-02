@@ -53,16 +53,13 @@ done
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# hash_of DOCKERFILE BASE [EXTRA] - the checksum an image's tag carries.
 # hash_of DOCKERFILE PIN... - the checksum a tag carries: the Dockerfile, each pin on a line, the authority.
 hash_of() {
   { cat "$1"; shift; printf '%s\n' "$@"; cat "$ca_pem"; } | cksum | cut -d' ' -f1
 }
 
-# build_image NAME TAG DOCKERFILE BASE [ACT_VERSION] - build TAG unless it exists.
-# build_image NAME TAG DOCKERFILE BASE VERSION_ARG VERSION - build TAG unless it
-# exists, with BASE and the build argument VERSION_ARG set to VERSION.
-# build_image NAME TAG DOCKERFILE BASE BUILD_ARG... - each BUILD_ARG a NAME=VALUE for --build-arg.
+# build_image NAME TAG DOCKERFILE BASE BUILD_ARG... - build TAG unless it
+# exists, with BASE and each BUILD_ARG, a NAME=VALUE for --build-arg.
 build_image() {
   local name="$1" tag="$2" dockerfile="$3" base="$4" context argument
   local arguments=()
