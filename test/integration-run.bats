@@ -435,7 +435,7 @@ BODY
   scenario d
   run bash "$SCRIPT" a b c d
   [ "$status" -eq 1 ] || fail "status $status: $output"
-  contains "$output" "over the 600s limit; the slowest: " || fail "the limit is not named: $output"
+  contains "$output" "over the 600s limit (the default set's alone; a slow-set scenario has only its own timeoutSeconds); the slowest: " || fail "the limit is not named: $output"
   [ "$(grep 'the slowest:' <<< "$output" | grep -o '([0-9]*s)' | wc -l | tr -d ' ')" -eq 3 ] || fail "not three named: $output"
   contains "$output" "PASS a" || fail "a scenario itself failed: $output"
   rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
@@ -444,6 +444,21 @@ BODY
   SET=slow run bash "$SCRIPT"
   [ "$status" -eq 0 ] || fail "status $status: $output"
   not_contains "$output" "600s limit" || fail "the slow set was held to 600s: $output"
+}
+
+@test "a run holding only slow-set scenarios, named with no SET, is not held to the default set's limit; one slow scenario beside default ones lifts it too" {
+  slow_clock
+  scenario publish
+  scenario b
+  printf '{"set": "slow", "timeoutSeconds": 5000, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/publish/expect.json"
+  run bash "$SCRIPT" publish
+  [ "$status" -eq 0 ] || fail "a slow scenario alone was held to the limit, status $status: $output"
+  not_contains "$output" "s limit" || fail "a limit was applied: $output"
+  contains "$output" "no whole-run limit, the run holds slow-set scenarios (publish), each bounded by its own timeoutSeconds" || fail "the lifted limit is not said: $output"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  run bash "$SCRIPT" b publish
+  [ "$status" -eq 0 ] || fail "a mixed run was held to the limit, status $status: $output"
+  not_contains "$output" "::error::" || fail "a mixed run failed the limit: $output"
 }
 
 @test "a --record of the default set over 600 seconds prints its whole time and warns, naming the three slowest, without failing" {
@@ -471,7 +486,7 @@ BODY
   rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
   INTEGRATION_RUN_LIMIT_SECONDS=30 run bash "$SCRIPT" a b
   [ "$status" -eq 1 ] || fail "status $status: $output"
-  contains "$output" "over the 30s limit; the slowest: " || fail "the moved limit is not named: $output"
+  contains "$output" "over the 30s limit (the default set's alone" || fail "the moved limit is not named: $output"
   for bad in -1 ten 1.5 010; do
     rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
     INTEGRATION_RUN_LIMIT_SECONDS="$bad" run bash "$SCRIPT" a

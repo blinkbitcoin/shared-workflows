@@ -424,8 +424,10 @@ each cell starts and ends. When every cell has ended, the run prints a table of
 scenario, result and seconds, and the whole run's seconds. **A replay of the
 default set must finish within 600 seconds**: a run over it fails, naming the
 three slowest scenarios. A `--record` run waits on the real registries, so over
-600 seconds it only warns (`::warning::`), naming the same three. The slow
-set has no whole-run limit. **Each scenario is stopped at its set's ceiling,
+600 seconds it only warns (`::warning::`), naming the same three. The limit
+is the default set's alone: a run that holds any slow-set scenario, by
+`SET=slow` or named on its own (`publish-internal` alone), has no whole-run
+limit, and says so; each slow scenario is bounded by its own `timeoutSeconds`. **Each scenario is stopped at its set's ceiling,
 300 seconds in the default set and 1200 in the slow one**, or at its
 `expect.json`'s `"timeoutSeconds": N` when that is lower, and fails as
 `timeout`; the line that says a cell started names its limit. These ceilings

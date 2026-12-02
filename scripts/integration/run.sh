@@ -1412,15 +1412,24 @@ for row in "${table[@]}"; do
 done
 printf '%-40s %-6s %s\n' "(the whole run)" "" "$run_seconds"
 
-# A replay of the default set must stay under ten minutes (run_limit); the slow
-# set has only each scenario's own timeoutSeconds. A recording waits on the real
-# registries, so over the limit it only warns.
-if [ "$scenario_set" = default ] && [ "$run_limit" -gt 0 ] && [ "$run_seconds" -gt "$run_limit" ]; then
+# A replay of the default set must stay under ten minutes (run_limit). The
+# limit is the default set's alone: a run holding any slow-set scenario, named
+# or by SET=slow, is not held to it, since each slow one is bounded by its own
+# timeoutSeconds (a publish-internal run alone takes longer than 600 s). A
+# recording waits on the real registries, so over the limit it only warns.
+slow_held=""
+for scenario in ${runnable[@]+"${runnable[@]}"}; do
+  set_of="$(scenario_set_of "$scenarios_dir/$scenario")" || exit 2
+  [ "$set_of" != slow ] || slow_held="${slow_held:+$slow_held, }$scenario"
+done
+if [ -n "$slow_held" ]; then
+  log "integration: no whole-run limit, the run holds slow-set scenarios ($slow_held), each bounded by its own timeoutSeconds"
+elif [ "${#runnable[@]}" -gt 0 ] && [ "$run_limit" -gt 0 ] && [ "$run_seconds" -gt "$run_limit" ]; then
   slowest="$(printf '%s\n' "${table[@]}" | env LC_ALL=C sort -rn | sed -n '1,3p' | awk '{ printf "%s%s (%ss)", (NR > 1 ? ", " : ""), $2, $1 }')"
   if [ "$downloads" = record ]; then
     printf '::warning::the default set took %ss to record, over the %ss a replay is held to; the slowest: %s\n' "$run_seconds" "$run_limit" "$slowest" >&2
   else
-    printf '::error::the default set took %ss, over the %ss limit; the slowest: %s\n' "$run_seconds" "$run_limit" "$slowest" >&2
+    printf '::error::the default set took %ss, over the %ss limit (the default set'"'"'s alone; a slow-set scenario has only its own timeoutSeconds); the slowest: %s\n' "$run_seconds" "$run_limit" "$slowest" >&2
     [ "$failed" -eq 2 ] || failed=1
   fi
 fi
