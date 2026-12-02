@@ -902,6 +902,10 @@ lane_step_count() {
   upload_path="$(yq -r '.jobs.publish.steps[] | select(.name == "Upload OTA export") | .with.path' "$f")"
   [ "$upload_path" = '${{ env.WORKFLOWS_OTA_DIR }}' ] || fail "the upload is not eoas's output directory: $upload_path"
   smoke_rollout="$(yq -r '.jobs.publish.steps[] | select(.name == "Manifest smoke check") | .env.OTA_ROLLOUT' "$f")"
+  # One step checks every platform (the script loops), never a matrix.
+  [ "$(yq -r '.jobs.publish.strategy // ""' "$f")" = "" ] || fail "publish-ota's job is a matrix; the smoke script loops over the platforms"
+  [ "$(yq -r '.jobs.publish.steps[] | select(.name == "Manifest smoke check") | .env.OTA_SMOKE_PLATFORMS // ""' "$f")" = "" ] \
+    || fail "the smoke check pins its platforms instead of checking every one published"
   [ "$smoke_rollout" = '${{ inputs.rollout }}' ] || fail "the smoke check does not know the rollout, so it cannot tell when to hold the update id: $smoke_rollout"
 }
 

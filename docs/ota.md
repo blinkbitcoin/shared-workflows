@@ -32,7 +32,7 @@ flowchart TB
   gate -->|"mismatch: the native layer moved"| refuse["refuse to publish;<br/>cut a store build instead"]
   gate -->|"match, per platform"| publish["publish.sh: eoas publish<br/>exports bundle + source maps"]
   publish -->|"--branch, --rollout-percentage<br/>(none at 100%)"| server["the update server"]
-  server -->|"smoke.sh asks for the manifest"| smoke["runtime version =<br/>the iOS fingerprint"]
+  server -->|"smoke.sh asks for the manifest"| smoke["runtime version =<br/>each platform's fingerprint"]
   server -->|"on the next launch"| app["the installed binary<br/>on that channel"]
 ```
 
@@ -199,9 +199,13 @@ The three release pipelines pair it with their prepare job's
 `fingerprint-ios` output themselves; a caller passes nothing for it. When
 `runtime-version` is empty, as it is for `cd-ota-hotfix.yml` (which calls only
 `publish-ota.yml`, with `baseline-tag: latest` unless the dispatch names one),
-`scripts/ota/smoke.sh` takes `fingerprint.ios` from the baseline release's
-`build-info.json`: the fingerprint of the binary installed on the channel, which
-the gate has just proven equal to this commit's. So a hotfix (the publish most
+`scripts/ota/smoke.sh` checks the update of every platform the publish produced,
+iOS and Android, and takes each platform's `fingerprint.ios` or
+`fingerprint.android` from the baseline release's `build-info.json`: the
+fingerprint of the binary installed on the channel, which the gate has just
+proven equal to this commit's. A baseline with no fingerprint for a platform
+fails the check, naming it, unless the publish skipped that platform; a
+`runtime-version` the caller passes is used for both. So a hotfix (the publish most
 likely to be made under pressure) is checked like every other. A baseline with
 no fingerprint never gets that far: the fingerprint gate fails on it before the
 publish (see [The fingerprint gate](#the-fingerprint-gate)); `smoke.sh` on its

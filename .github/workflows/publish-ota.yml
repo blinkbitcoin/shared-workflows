@@ -59,7 +59,7 @@ on:
         type: string
         default: '{}'
       runtime-version:
-        description: Runtime version sent as the expo-runtime-version header in the smoke check; empty takes the baseline's iOS fingerprint, which the fingerprint gate has just proven equal to this commit's
+        description: Runtime version sent as the expo-runtime-version header in the smoke check, for every platform; empty takes each platform's own fingerprint from the baseline (ios and android), which the fingerprint gate has just proven equal to this commit's
         type: string
         default: ''
     secrets:

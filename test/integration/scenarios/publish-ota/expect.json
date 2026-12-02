@@ -25,7 +25,8 @@
       { "branch": "internal", "runtimeVersion": "<any>", "status": "finished", "rolloutPercentage": 100 }
     ],
     "manifests": [
-      { "channel": "internal", "platform": "ios", "status": 200, "served": "manifest" }
+      { "channel": "internal", "platform": "ios", "status": 200, "served": "manifest" },
+      { "channel": "internal", "platform": "android", "status": 200, "served": "manifest" }
     ]
   },
   "requests": {

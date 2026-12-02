@@ -2173,7 +2173,7 @@ Fingerprint gate → publish (`eoas` exports, then uploads) → manifest smoke c
 | `baseline-tag` | `''` | **Required whenever `ota-enabled` is true.** Release tag whose `build-info.json` asset is the fingerprint baseline for this channel — see [The OTA fingerprint gate](#the-ota-fingerprint-gate). `latest` is the newest published release that is neither a draft nor a pre-release: the store build a hotfix lands on |
 | `manifest-url` | `''` | Manifest URL fetched after publishing as a smoke check; empty skips it. A request that gets no answer or a 5xx is made again, three times in all, 5 seconds apart; any other status is final. It sends the `expo-app-id` header from `EXPO_APP_ID` (pass it in `environment-variables`). A 200 passes only with a manifest part for the runtime version and platform asked for, and, at a `rollout` of 100, for the update id `eoas` just published; a `noUpdateAvailable` directive, which a protocol 1 server answers with a 200, fails it |
 | `environment-variables` | `{}` | Non-secret environment published before the fingerprint gate and the publish — see [`environment-variables`](#environment-variables). Pass the build's own (`OTA_ENABLED`, `EXPO_UPDATES_URL`, `EXPO_APP_ID`, `APP_VARIANT`, the `EXPO_PUBLIC_*` values): the Expo config is fingerprinted, so the gate and `eoas`'s runtime version must resolve the configuration `build-prepare.yml` fingerprinted the store build with, and `eoas` reads `updates.url` and the `expo-app-id` request header from it. The three pipelines forward their own |
-| `runtime-version` | `''` | Sent as the `expo-runtime-version` header in that check. Empty takes the baseline's iOS fingerprint: the gate only lets an update through when this commit fingerprints the same, and that fingerprint is the runtime version the update is served under |
+| `runtime-version` | `''` | Sent as the `expo-runtime-version` header in that check, for every platform. Empty takes each platform's own fingerprint from the baseline (iOS and Android are each checked): the gate only lets an update through when this commit fingerprints the same, and that fingerprint is the runtime version the update is served under. A baseline with no fingerprint for a platform fails the check, naming it, unless the publish skipped that platform |
 
 No outputs. Secrets: `consumer-token`, `OTA_PUBLISH_TOKEN` (both optional).
 
@@ -2702,8 +2702,8 @@ exactly that, and `latest` with no such release is fatal too.
 The same file also answers the smoke check's question. Once the gate has
 passed, this commit fingerprints exactly as the baseline does, and that
 fingerprint is the runtime version the update is served under, so an empty
-`runtime-version` sends the baseline's iOS fingerprint (the platform the smoke
-check asks for). A caller no longer carries the fingerprint from a job of its
+`runtime-version` sends each platform's own baseline fingerprint (the smoke
+check asks for iOS and for Android). A caller no longer carries the fingerprint from a job of its
 own; one that passes `runtime-version` still wins.
 
 On the Expo stack, fingerprints are computed with the consumer's own `@expo/fingerprint`

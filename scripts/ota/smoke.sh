@@ -7,10 +7,18 @@
 # client would fetch, with the same expo-* headers, and fails when it does not
 # come back.
 #
-# With no OTA_RUNTIME_VERSION, the runtime version is the platform's fingerprint
-# in OTA_BASELINE_BUILD_INFO, the channel's baseline: the fingerprint gate only
-# lets an update through when this commit fingerprints the same, and that
-# fingerprint is the runtime version the update is served under.
+# Every platform the publish produced is checked, ios and android, one after the
+# other: eoas publishes both, and an update that is broken for one would pass a
+# check of the other.
+#
+# With no OTA_RUNTIME_VERSION, each platform's runtime version is its own
+# fingerprint in OTA_BASELINE_BUILD_INFO, the channel's baseline: the fingerprint
+# gate only lets an update through when this commit fingerprints the same, and
+# that fingerprint is the runtime version the update is served under. A baseline
+# file with no fingerprint for a platform is an error naming it, unless eoas's
+# update metadata is there and lists no update for that platform (the publish
+# skipped it), which skips the platform. OTA_RUNTIME_VERSION, when set, is the
+# runtime version of every platform.
 #
 # A 200 is not enough. Under expo-updates protocol 1 a server that knows the
 # channel but has no update for that runtime version and platform answers 200
@@ -28,7 +36,7 @@
 #
 # Usage: smoke.sh CHANNEL
 # Env: OTA_MANIFEST_URL (empty skips the smoke), OTA_RUNTIME_VERSION,
-#      OTA_BASELINE_BUILD_INFO, OTA_SMOKE_PLATFORM (default ios), OTA_APP_ID or
+#      OTA_BASELINE_BUILD_INFO, OTA_SMOKE_PLATFORMS (default "ios android"), OTA_APP_ID or
 #      EXPO_APP_ID, OTA_ROLLOUT (default 100), OTA_UPDATE_METADATA (default
 #      $WORKFLOWS_OTA_DIR/xprem-update-metadata.json).
 set -euo pipefail
@@ -43,27 +51,15 @@ if [ -z "$url" ]; then
 fi
 require_cmd curl yq
 
-platform="${OTA_SMOKE_PLATFORM:-ios}"
+platforms="${OTA_SMOKE_PLATFORMS:-ios android}"
 body="${RUNNER_TEMP:-/tmp}/workflows-ota-manifest"
 part_file="$body.part"
 trap 'rm -f "$body" "$part_file"' EXIT
 
-runtime="${OTA_RUNTIME_VERSION:-}"
-baseline="${OTA_BASELINE_BUILD_INFO:-}"
-if [ -z "$runtime" ] && [ -n "$baseline" ] && [ -f "$baseline" ]; then
-  require_cmd yq
-  runtime="$(yq -r ".fingerprint.$platform // \"\"" "$baseline")" || die "could not read fingerprint.$platform from $baseline"
-  [ "$runtime" != "null" ] || runtime=""
-  [ -z "$runtime" ] || log "runtime version: the baseline's $platform fingerprint, $runtime"
-fi
-
-# Built as an array so an unset runtime version contributes no argument at all
-# (an unquoted ${VAR:+-H "..."} would word-split the header on its space).
-runtime_args=()
-[ -z "$runtime" ] || runtime_args=(-H "expo-runtime-version: $runtime")
+app_args=()
 app_id="${OTA_APP_ID:-${EXPO_APP_ID:-}}"
 if [ -n "$app_id" ]; then
-  runtime_args+=(-H "expo-app-id: $app_id")
+  app_args=(-H "expo-app-id: $app_id")
 else
   log "no OTA_APP_ID or EXPO_APP_ID - asking without an expo-app-id header, which an eoas 3 server answers only through its single-app fallback"
 fi
@@ -80,82 +76,113 @@ fetch_manifest() {
     -H "expo-protocol-version: 1" \
     -H "expo-api-version: 1" \
     "${runtime_args[@]+"${runtime_args[@]}"}" \
+    "${app_args[@]+"${app_args[@]}"}" \
     -H 'accept: multipart/mixed' \
     "$url")" || { code=""; log "manifest request to $url failed"; return 1; }
   log "HTTP $code, $(wc -c < "$body" | tr -d ' ') bytes"
   case "$code" in 5??) return 1 ;; esac
 }
 
-# Three attempts, 5 seconds apart: enough to ride out a dropped connection or a
-# server restart, short enough that a manifest that is really missing fails
-# fast. A GET of the manifest changes nothing on the server, so repeating it is
-# safe.
-group "ota manifest smoke ($channel)"
-code=""
-if ! retry_command 3 5 -- fetch_manifest; then
-  [ -n "$code" ] || die "manifest request to $url failed"
-fi
-endgroup
-
-[ "$code" = "200" ] || die "manifest for $channel returned HTTP $code (expected 200)"
-[ -s "$body" ] || die "manifest for $channel came back empty"
-
-# part NAME - write the body of the multipart part named NAME (its
-# Content-Disposition's name="...") to $part_file; empty when there is none.
-part() {
-  awk -v want="$1" '
-    { sub(/\r$/, "") }
-    /^--/ { name = ""; inbody = 0; next }
-    inbody { if (name == want) print; next }
-    tolower($0) ~ /^content-disposition:/ { if (match($0, /name="[^"]*"/)) name = substr($0, RSTART + 6, RLENGTH - 7); next }
-    $0 == "" { inbody = 1 }
-  ' "$body" > "$part_file"
-}
-# field EXPRESSION - one value of the JSON in $part_file, empty when absent.
-field() { yq -p json -o yaml -r "$1 // \"\"" "$part_file"; }
-what="channel $channel, platform $platform${runtime:+, runtime version $runtime}"
-
-part directive
-if [ -s "$part_file" ]; then
-  directive="$(field .type)" || die "the directive the server answered for $what is not JSON"
-  if [ "$directive" = "noUpdateAvailable" ]; then
-    die_fix "the update server answered noUpdateAvailable for $what: nothing it serves there is the update just published" \
-      "check that the publish went to the branch this channel maps to and under the runtime version the store build reports (the fingerprint gate's), and that environment-variables gives publish-ota the build's app configuration" \
-      "publish-otayml"
-  fi
-  die "the update server answered a '$directive' directive for $what, not a manifest"
-fi
-
-part manifest
-[ -s "$part_file" ] || die "the 200 answer for $what has neither a manifest nor a directive part - not an expo-updates protocol 1 response"
-served_id="$(field .id)" || die "the manifest served for $what is not JSON"
-served_runtime="$(field .runtimeVersion)"
-launch_url="$(field .launchAsset.url)"
-if [ -n "$runtime" ] && [ "$served_runtime" != "$runtime" ]; then
-  die "the manifest served for $what is for runtime version '$served_runtime'"
-fi
-case "$launch_url" in
-  *[?\&]platform="$platform"\&* | *[?\&]platform="$platform") ;;
-  *) die "the manifest served for $what is not for $platform: its launch asset is '$launch_url'" ;;
-esac
-
 metadata="${OTA_UPDATE_METADATA:-${WORKFLOWS_OTA_DIR:-}/xprem-update-metadata.json}"
 rollout="${OTA_ROLLOUT:-100}"
-if [ "$rollout" != "100" ]; then
-  log "a staged rollout ($rollout%) may serve the previous update to this request - the update id is not checked"
-elif [ -f "$metadata" ]; then
-  expected_id="$(yq -p json -o yaml -r ".[] | select(.platform == \"$platform\") | .id // \"\"" "$metadata")" ||
-    die "could not read the published update ids from $metadata"
-  if [ -z "$expected_id" ]; then
-    log "eoas published no new $platform update (no change since the last one) - the update id is not checked"
-  else
-    expected_lower="$(printf '%s' "$expected_id" | tr '[:upper:]' '[:lower:]')"
-    served_lower="$(printf '%s' "$served_id" | tr '[:upper:]' '[:lower:]')"
-    [ "$served_lower" = "$expected_lower" ] ||
-      die "the manifest served for $what is update '$served_id', not '$expected_id', the one just published"
-    log "the served manifest is the update just published ($served_id)"
+baseline="${OTA_BASELINE_BUILD_INFO:-}"
+# metadata_id PLATFORM - the update id eoas published for PLATFORM, empty when it
+# published none; fails when the metadata is not JSON.
+metadata_id() {
+  yq -p json -o yaml -r ".[] | select(.platform == \"$1\") | .id // \"\"" "$metadata"
+}
+
+check_platform() {
+  platform="$1"
+  runtime="${OTA_RUNTIME_VERSION:-}"
+  if [ -z "$runtime" ] && [ -n "$baseline" ] && [ -f "$baseline" ]; then
+    runtime="$(yq -r ".fingerprint.$platform // \"\"" "$baseline")" || die "could not read fingerprint.$platform from $baseline"
+    [ "$runtime" != "null" ] || runtime=""
+    if [ -n "$runtime" ]; then
+      log "runtime version: the baseline's $platform fingerprint, $runtime"
+    elif [ -f "$metadata" ] && published="$(metadata_id "$platform")" && [ -z "$published" ]; then
+      log "eoas published no $platform update and the baseline has no $platform fingerprint - skipping $platform"
+      return 0
+    else
+      die "the baseline $baseline has no fingerprint.$platform: the $platform update cannot be asked for under its runtime version"
+    fi
   fi
-else
-  log "no update metadata at $metadata - the update id is not checked"
-fi
-log "manifest for $channel is being served (update $served_id)"
+  runtime_args=()
+  [ -z "$runtime" ] || runtime_args=(-H "expo-runtime-version: $runtime")
+
+  # Three attempts, 5 seconds apart: enough to ride out a dropped connection or a
+  # server restart, short enough that a manifest that is really missing fails
+  # fast. A GET of the manifest changes nothing on the server, so repeating it is
+  # safe.
+  group "ota manifest smoke ($channel, $platform)"
+  code=""
+  if ! retry_command 3 5 -- fetch_manifest; then
+    [ -n "$code" ] || die "manifest request to $url failed"
+  fi
+  endgroup
+
+  [ "$code" = "200" ] || die "manifest for $channel returned HTTP $code (expected 200)"
+  [ -s "$body" ] || die "manifest for $channel came back empty"
+
+  # part NAME - write the body of the multipart part named NAME (its
+  # Content-Disposition's name="...") to $part_file; empty when there is none.
+  part() {
+    awk -v want="$1" '
+      { sub(/\r$/, "") }
+      /^--/ { name = ""; inbody = 0; next }
+      inbody { if (name == want) print; next }
+      tolower($0) ~ /^content-disposition:/ { if (match($0, /name="[^"]*"/)) name = substr($0, RSTART + 6, RLENGTH - 7); next }
+      $0 == "" { inbody = 1 }
+    ' "$body" > "$part_file"
+  }
+  # field EXPRESSION - one value of the JSON in $part_file, empty when absent.
+  field() { yq -p json -o yaml -r "$1 // \"\"" "$part_file"; }
+  what="channel $channel, platform $platform${runtime:+, runtime version $runtime}"
+
+  part directive
+  if [ -s "$part_file" ]; then
+    directive="$(field .type)" || die "the directive the server answered for $what is not JSON"
+    if [ "$directive" = "noUpdateAvailable" ]; then
+      die_fix "the update server answered noUpdateAvailable for $what: nothing it serves there is the update just published" \
+        "check that the publish went to the branch this channel maps to and under the runtime version the store build reports (the fingerprint gate's), and that environment-variables gives publish-ota the build's app configuration" \
+        "publish-otayml"
+    fi
+    die "the update server answered a '$directive' directive for $what, not a manifest"
+  fi
+
+  part manifest
+  [ -s "$part_file" ] || die "the 200 answer for $what has neither a manifest nor a directive part - not an expo-updates protocol 1 response"
+  served_id="$(field .id)" || die "the manifest served for $what is not JSON"
+  served_runtime="$(field .runtimeVersion)"
+  launch_url="$(field .launchAsset.url)"
+  if [ -n "$runtime" ] && [ "$served_runtime" != "$runtime" ]; then
+    die "the manifest served for $what is for runtime version '$served_runtime'"
+  fi
+  case "$launch_url" in
+    *[?\&]platform="$platform"\&* | *[?\&]platform="$platform") ;;
+    *) die "the manifest served for $what is not for $platform: its launch asset is '$launch_url'" ;;
+  esac
+
+  if [ "$rollout" != "100" ]; then
+    log "a staged rollout ($rollout%) may serve the previous update to this request - the update id is not checked"
+  elif [ -f "$metadata" ]; then
+    expected_id="$(metadata_id "$platform")" ||
+      die "could not read the published update ids from $metadata"
+    if [ -z "$expected_id" ]; then
+      log "eoas published no new $platform update (no change since the last one) - the update id is not checked"
+    else
+      expected_lower="$(printf '%s' "$expected_id" | tr '[:upper:]' '[:lower:]')"
+      served_lower="$(printf '%s' "$served_id" | tr '[:upper:]' '[:lower:]')"
+      [ "$served_lower" = "$expected_lower" ] ||
+        die "the manifest served for $what is update '$served_id', not '$expected_id', the one just published"
+      log "the served manifest is the update just published ($served_id)"
+    fi
+  else
+    log "no update metadata at $metadata - the update id is not checked"
+  fi
+  log "manifest for $channel is being served (update $served_id)"
+}
+
+for platform in $platforms; do
+  check_platform "$platform"
+done
