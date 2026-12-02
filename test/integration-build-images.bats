@@ -245,3 +245,19 @@ BODY
     grep -Eq "^(ENV )? *${setting}( \\\\)?\$" "$dockerfile" || fail "runner.Dockerfile does not set $setting"
   done
 }
+
+@test "the runner image points every JVM at a PKCS12 truststore holding the test authority, and keeps no java of its own" {
+  dockerfile="$REPO_ROOT/test/integration/images/runner.Dockerfile"
+  store=/etc/integration/java-truststore.p12
+  # A job's JDK comes at job time (mise's java, actions/setup-java) with its own
+  # cacerts: without the variable Gradle's TLS to the package proxy fails with
+  # PKIX path building failed.
+  grep -Fq "ENV JAVA_TOOL_OPTIONS=\"-Djavax.net.ssl.trustStore=$store -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.trustStorePassword=changeit\"" "$dockerfile" \
+    || fail "runner.Dockerfile does not point JAVA_TOOL_OPTIONS at $store"
+  grep -Fq -- "-importkeystore -noprompt -srckeystore /etc/ssl/certs/java/cacerts" "$dockerfile" || fail "the truststore does not start from the system authorities"
+  grep -Fq -- "-importcert -noprompt -alias integration-test-authority -file /etc/integration/ca.pem" "$dockerfile" || fail "the truststore does not take the test authority"
+  grep -Fq -- "-list -keystore \"\$store\" -storetype PKCS12 -storepass changeit -alias integration-test-authority" "$dockerfile" || fail "the build does not fail on a store without the test authority"
+  grep -Fq 'comm -13 /tmp/packages-before /tmp/packages-after | xargs -r env DEBIAN_FRONTEND=noninteractive apt-get purge -y' "$dockerfile" || fail "the JRE installed for keytool is not purged"
+  grep -Fxq '    ! command -v java' "$dockerfile" || fail "the build does not fail when a java is left on PATH"
+  ! grep -q 'lib/security/cacerts' "$dockerfile" || fail "a per-JDK cacerts import is back; JAVA_TOOL_OPTIONS covers every JDK"
+}

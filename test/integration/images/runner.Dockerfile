@@ -11,15 +11,36 @@ FROM ${BASE}
 COPY ca.pem /etc/integration/ca.pem
 COPY ca.pem /usr/local/share/ca-certificates/integration-test-authority.crt
 
-# The system store: git, curl and act read it. Then a Java truststore import for
-# every JDK in the image (none ships today; a JDK a later base adds is covered).
-RUN update-ca-certificates \
- && for store in $(find / -xdev -path '*/lib/security/cacerts' -type f 2>/dev/null); do \
-      keytool="${store%/lib/security/cacerts}/bin/keytool"; \
-      [ -x "$keytool" ] || keytool="$(command -v keytool)" || continue; \
-      "$keytool" -importcert -noprompt -alias integration-test-authority \
-        -file /etc/integration/ca.pem -keystore "$store" -storepass changeit; \
-    done
+# The system store: git, curl and act read it.
+RUN update-ca-certificates
+
+# Java reads neither the system store nor any variable naming a PEM file, and a
+# job's JDK arrives at job time (mise's java, actions/setup-java) with a cacerts
+# of its own that nothing done to this image reaches. So the image carries one
+# PKCS12 truststore: the system authorities, the test one among them, under
+# /etc/integration/java-truststore.p12, and JAVA_TOOL_OPTIONS below points every
+# JVM at it. Each JVM reads that variable itself and passes it to the processes
+# it starts, so Gradle's wrapper, client and daemon and the Kotlin daemon all
+# trust the authority, whichever JDK runs them. keytool comes from a JRE
+# installed for this step only: the packages it added are purged after, so the
+# image keeps no java of its own on PATH. The last keytool -list fails the build
+# when the store lacks the authority.
+RUN set -eu; \
+    dpkg-query -W -f '${Package}\n' | sort > /tmp/packages-before; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openjdk-17-jre-headless; \
+    store=/etc/integration/java-truststore.p12; \
+    keytool -importkeystore -noprompt -srckeystore /etc/ssl/certs/java/cacerts -srcstorepass changeit \
+      -destkeystore "$store" -deststoretype PKCS12 -deststorepass changeit; \
+    keytool -importcert -noprompt -alias integration-test-authority -file /etc/integration/ca.pem \
+      -keystore "$store" -storetype PKCS12 -storepass changeit; \
+    keytool -list -keystore "$store" -storetype PKCS12 -storepass changeit -alias integration-test-authority; \
+    chmod 0644 "$store"; \
+    dpkg-query -W -f '${Package}\n' | sort > /tmp/packages-after; \
+    comm -13 /tmp/packages-before /tmp/packages-after | xargs -r env DEBIAN_FRONTEND=noninteractive apt-get purge -y; \
+    rm -rf /var/lib/apt/lists/* /tmp/packages-before /tmp/packages-after; \
+    ! command -v java
+ENV JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=/etc/integration/java-truststore.p12 -Djavax.net.ssl.trustStoreType=PKCS12 -Djavax.net.ssl.trustStorePassword=changeit"
 
 # The GitHub CLI, which GitHub's ubuntu runners ship and the base image lacks:
 # the release at GH_VERSION (integration.gh) for this architecture, checked

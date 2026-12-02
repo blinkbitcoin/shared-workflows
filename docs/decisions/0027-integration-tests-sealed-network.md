@@ -55,7 +55,14 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   `update-ca-certificates`, and `ENV NODE_EXTRA_CA_CERTS=<that path>
   SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt`. act and git trust the
   system store; Node fails with `SELF_SIGNED_CERT_IN_CHAIN` without
-  `NODE_EXTRA_CA_CERTS`. It adds the GitHub CLI too (`integration.gh` in
+  `NODE_EXTRA_CA_CERTS`. Java reads neither, and a job's JDK comes at job
+  time (mise's java, `actions/setup-java`) with its own `cacerts`, so the
+  image also builds a PKCS12 truststore of the system authorities and the
+  test one (`/etc/integration/java-truststore.p12`, with a JRE it purges
+  after) and sets `JAVA_TOOL_OPTIONS` to name it: every JVM reads that
+  variable and passes it on, Gradle's wrapper, client and daemon included,
+  where Gradle otherwise fails with `PKIX path building failed`. It adds the
+  GitHub CLI too (`integration.gh` in
   `versions.json`, checked against the release's checksums file), which
   GitHub's ubuntu runners ship and the catthehacker image does not.
   **The act image** adds the release's
