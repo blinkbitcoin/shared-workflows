@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createHash, randomUUID } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
-import { appendFileSync, createReadStream, createWriteStream, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, createWriteStream, mkdirSync, readFileSync } from 'node:fs';
 import { mkdir, open, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import https from 'node:https';
 import path from 'node:path';
@@ -294,8 +294,13 @@ function reply(res, status, body) {
  * missing or cannot be read as one, which a replay counts as a miss. So is an
  * entry whose body is shorter than its recorded Content-Length, which is not
  * whole; the entry of a HEAD, which holds no body, is never held to it.
+ *
+ * With KEEP, the entry carries the open `handle` its meta and size were read
+ * through, for the caller to read the body from and close: a recording that
+ * renames a new entry over FILE in between then cannot hand the client a body
+ * of another length than the Content-Length the replay already sent.
  */
-async function readEntry(file) {
+export async function readEntry(file, { keep = false } = {}) {
   let handle;
   let entry = null;
   try {
@@ -313,6 +318,7 @@ async function readEntry(file) {
   } catch {
     // Missing, a directory, or not JSON: a miss all the same.
   }
+  if (entry && keep) return { ...entry, handle };
   await handle?.close();
   return entry;
 }
@@ -566,7 +572,7 @@ async function recordedEntry(req, host, keyed) {
   ]);
   for (const { method, accept: each } of candidates) {
     const file = method === req.method && each === accept ? keyed : path.join(path.dirname(keyed), cacheKey(method, host, req.url, each));
-    const entry = await readEntry(file);
+    const entry = await readEntry(file, { keep: true });
     if (entry) return { entry, file, fromGet: method !== req.method };
   }
   return { entry: null, file: keyed, fromGet: false };
@@ -594,8 +600,14 @@ async function replay(req, res, { host, file: keyed, note, order, answerMiss = t
   const now = new Date();
   await utimes(file, now, now).catch(ignore);
   const headers = { ...entry.meta.headers };
+  // The body is read through the handle the entry was measured through, never
+  // by opening the file again, so it is exactly entry.size bytes.
+  const { handle } = entry;
   if (order) {
-    const live = inLiveOrder((await readFile(file)).subarray(entry.offset), order);
+    const body = Buffer.alloc(entry.size);
+    await handle.read(body, 0, entry.size, entry.offset);
+    await handle.close();
+    const live = inLiveOrder(body, order);
     res.writeHead(entry.meta.status, { ...headers, 'content-length': String(live.length) });
     note(entry.meta.status, 'replayed');
     res.end(live);
@@ -604,9 +616,14 @@ async function replay(req, res, { host, file: keyed, note, order, answerMiss = t
   if (req.method !== 'HEAD' || fromGet) headers['content-length'] = String(entry.size);
   res.writeHead(entry.meta.status, headers);
   note(entry.meta.status, 'replayed');
-  if (req.method === 'HEAD') res.end();
-  // A client gone while it waited for a recording has nothing to pipe into.
-  else if (!res.destroyed) pipeline(createReadStream(file, { start: entry.offset }), res, ignore);
+  // A client gone while it waited for a recording has nothing to pipe into,
+  // and an empty body nothing to read.
+  if (req.method === 'HEAD' || res.destroyed || entry.size === 0) {
+    await handle.close();
+    if (!res.destroyed) res.end();
+  } else {
+    pipeline(handle.createReadStream({ start: entry.offset, end: entry.offset + entry.size - 1 }), res, ignore);
+  }
   return true;
 }
 

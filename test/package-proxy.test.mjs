@@ -52,7 +52,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
@@ -77,6 +77,7 @@ import {
   inLiveOrder,
   main,
   normalAccept,
+  readEntry,
   recordedTufExpiry,
   resolverLookup,
   upstreamFetch,
@@ -273,6 +274,25 @@ test('POSTs to one URL with different bodies are recorded and replayed apart, an
 const BULK = '/-/npm/v1/security/advisories/bulk';
 const OSV = ['api.osv.dev'];
 const sha = (buffer) => createHash('sha256').update(buffer).digest('hex');
+
+test('readEntry with keep hands back the handle it measured through, so a recording renamed over the entry cannot change the body a replay sends', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'proxy-entry-'));
+  const file = path.join(dir, 'entry');
+  const entryOf = (body) => `${JSON.stringify({ status: 200, headers: { 'content-length': String(body.length) } })}\n${body}`;
+  writeFileSync(file, entryOf('first'));
+  const kept = await readEntry(file, { keep: true });
+  assert.equal(kept.size, 5);
+  // A recording writes a longer entry beside it and renames it into place.
+  writeFileSync(`${file}.new`, entryOf('a much longer body'));
+  renameSync(`${file}.new`, file);
+  const body = await buffer(kept.handle.createReadStream({ start: kept.offset, end: kept.offset + kept.size - 1 }));
+  assert.equal(body.toString(), 'first');
+  // Without keep, the handle is closed and not handed back.
+  const plain = await readEntry(file);
+  assert.equal(plain.size, 18);
+  assert.equal(plain.handle, undefined);
+  rmSync(dir, { recursive: true, force: true });
+});
 
 test('canonicalJson sorts every object key, nested ones too, and keeps arrays in their order', () => {
   assert.equal(canonicalJson({ b: 1, a: { d: [3, 1], c: null } }), '{"a":{"c":null,"d":[3,1]},"b":1}');
