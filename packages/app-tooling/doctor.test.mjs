@@ -381,6 +381,15 @@ test('syncFix: pnpm dlx without this package, npx on another package manager, pn
   assert.equal(syncFix({ appToolingMissing: false, packageManager: 'pnpm' }), 'pnpm exec sync-tooling');
 });
 
+test('a copy pinned before sync-tooling: every fix is the README\'s pnpm dlx command, which re-pins it, and a note says why pnpm exec finds none', () => {
+  const syncFindings = () => ({ problems: ['the "test" script is missing; the shared one is "jest"'], manual: [], notes: [], appToolingMissing: false, packageManager: 'pnpm', predates: '0.11.0' });
+  const { code, lines } = doctor({ ...machineOk, syncFindings });
+  assert.equal(code, 1);
+  const why = 'the installed @blinkbitcoin/app-tooling 0.11.0 predates sync-tooling, so pnpm exec finds no sync-tooling; v0 is pinned to such a copy until it moves to the release after shared-workflows v0.30.0: run sync-tooling with --ref and a shared-workflows commit that has it';
+  assert.ok(lines.includes(`FAIL  the "test" script is missing; the shared one is "jest". Fix: ${BOOTSTRAP}, which re-pins it (${why})`), lines.join('\n'));
+  assert.ok(lines.includes(`note  ${why}. Fix: ${BOOTSTRAP}`), lines.join('\n'));
+});
+
 test('a step sync-tooling leaves to you is a FAIL fixed by hand, not by running it again', () => {
   const syncFindings = () => ({
     problems: ['"check:native" is required and there is no shared command for it: add it to package.json by hand', 'the "test" script is missing; the shared one is "jest"'],

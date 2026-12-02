@@ -794,3 +794,31 @@ test("pnpm-workspace.yaml's allowBuilds: the shared entries added once, an inlin
   assert.deepEqual([booted.code, booted.log], [0, [`added @blinkbitcoin/app-tooling at ${RELEASE} (v0.31.0)`]]);
   assert.equal(text(allowing, 'pnpm-workspace.yaml'), yaml, "the app's own false stands");
 });
+
+test('a copy installed from before sync-tooling is re-pinned at --ref; when that copy has none either, the run stops saying so instead of a "Command not found"', () => {
+  const dir = app({ name: 'app', dependencies: { 'react-native': '0.85.3', '@blinkbitcoin/app-tooling': SPEC('a'.repeat(40)) } });
+  const old = (bin) => {
+    mkdirSync(path.join(dir, 'node_modules', '@blinkbitcoin', 'app-tooling'), { recursive: true });
+    writeFileSync(path.join(dir, 'node_modules', '@blinkbitcoin', 'app-tooling', 'package.json'), JSON.stringify({ version: '0.11.0', bin }));
+  };
+  old({ doctor: 'bin/doctor.mjs' });
+  const stopped = run(['--native-stack', 'bare'], dir, { answers: GIT });
+  assert.equal(stopped.code, 1);
+  assert.equal(stopped.log[0], `pinned @blinkbitcoin/app-tooling at ${RELEASE} (v0.31.0)`);
+  assert.equal(read(dir).dependencies['@blinkbitcoin/app-tooling'], SPEC(RELEASE), 'moved where it was, in dependencies');
+  assert.deepEqual(stopped.error, [
+    'sync-tooling: the installed @blinkbitcoin/app-tooling 0.11.0 predates sync-tooling, so pnpm exec finds no sync-tooling; v0 is pinned to such a copy until it moves to the release after shared-workflows v0.30.0: run sync-tooling with --ref and a shared-workflows commit that has it',
+  ]);
+  assert.ok(!stopped.exec.some((command) => command.includes('sync-tooling')), 'no hand-off to a copy without it');
+  const found = syncFindings(dir, { io: { ...defaultIo, tracked: () => false } });
+  assert.equal(found.predates, '0.11.0');
+  old({ 'sync-tooling': 'bin/sync-tooling.mjs' });
+  assert.equal(syncFindings(dir, { io: { ...defaultIo, tracked: () => false } }).predates, null, 'a copy with it');
+  writeFileSync(path.join(dir, 'node_modules', '@blinkbitcoin', 'app-tooling', 'package.json'), '{');
+  assert.equal(syncFindings(dir, { io: { ...defaultIo, tracked: () => false } }).predates, null, 'an unreadable copy is no answer');
+  const devOnly = app({ name: 'app', dependencies: { 'react-native': '0.85.3' }, devDependencies: { '@blinkbitcoin/app-tooling': SPEC('a'.repeat(40)) } });
+  mkdirSync(path.join(devOnly, 'node_modules', '@blinkbitcoin', 'app-tooling'), { recursive: true });
+  writeFileSync(path.join(devOnly, 'node_modules', '@blinkbitcoin', 'app-tooling', 'package.json'), JSON.stringify({ version: '0.11.0' }));
+  run(['--native-stack', 'bare', '--no-install'], devOnly, { answers: GIT });
+  assert.equal(read(devOnly).devDependencies['@blinkbitcoin/app-tooling'], SPEC(RELEASE));
+});

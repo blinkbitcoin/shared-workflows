@@ -704,7 +704,10 @@ sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF] [--check] [--no
   not), so a new repository needs one command:
   `pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" sync-tooling`
   (once `v0` is the release after shared-workflows v0.30.0, the first with
-  `sync-tooling`). It also brings the app to the platform versions (`versions.json` `platforms`,
+  `sync-tooling`). An app whose installed copy predates `sync-tooling` is
+  re-pinned at `--ref`; when that copy has none either, the run stops and says
+  so rather than leave pnpm to answer "Command not found", and `doctor` names
+  the old copy and gives the `pnpm dlx` command as every fix. It also brings the app to the platform versions (`versions.json` `platforms`,
   `lib/sync-platform-files.mjs`): a bare app's Gradle, Podfile and Xcode project are
   raised to them, an Expo app gets `expo-build-properties` and is told to apply
   `withPlatformVersions` in its `app.config`, and a bare app without the iOS scene

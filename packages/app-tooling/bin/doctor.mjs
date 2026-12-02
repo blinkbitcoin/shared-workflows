@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { defaultIo, readConsumer } from './check-contract.mjs';
 import { platformScope } from '../lib/doctor-scope.mjs';
 import { isProgram } from '../lib/is-program.mjs';
-import { syncFindings } from './sync-tooling.mjs';
+import { predates, syncFindings } from './sync-tooling.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 
 export const DEFAULTS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'doctor.requirements.json');
@@ -115,6 +115,8 @@ export function readRequirements(root, { defaults = DEFAULTS } = {}) {
 /** The command that applies sync-tooling's findings in this app, given how it can run there. */
 export function syncFix(findings) {
   if (findings.appToolingMissing) return BOOTSTRAP;
+  // A copy pinned before sync-tooling has none for pnpm exec to find: re-pin with the README's command.
+  if (findings.predates) return `${BOOTSTRAP}, which re-pins it (${predates(findings.predates, 'v0')})`;
   // pnpm exec refuses a project whose packageManager names another manager.
   if (findings.packageManager !== 'pnpm') return 'npx sync-tooling';
   return 'pnpm exec sync-tooling';
@@ -186,6 +188,7 @@ export function check(
       write(`FAIL  ${problem}. Fix: ${findings.manual.includes(problem) ? 'by hand; sync-tooling cannot make this change' : fix}\n`);
     }
     if (findings.problems.length === 0) write('ok    in sync with the shared tooling\n');
+    if (findings.predates) write(`note  ${predates(findings.predates, 'v0')}. Fix: ${BOOTSTRAP}\n`);
     for (const note of findings.notes) write(`note  ${note}\n`);
     failures += findings.problems.length;
     write('\nEverything else CI holds this repository to: pnpm exec check-contract\n');

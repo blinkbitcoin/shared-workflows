@@ -102,6 +102,25 @@ const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
  */
 export const pnpmFailed = (command) =>
   `sync-tooling: pnpm ${command} failed. If its output above says ERR_PNPM_IGNORED_BUILDS, a dependency's build script is neither allowed nor denied: add "<name>: true" (or false, to skip it) for each package it names under allowBuilds in ${WORKSPACE}, then run sync-tooling again; otherwise fix what it says, then run sync-tooling again`;
+/**
+ * The version of the copy of this package installed in the app when it has no
+ * sync-tooling (pinned before sync-tooling shipped, as v0 is until the release
+ * after shared-workflows v0.30.0), else null: not installed, unreadable, or
+ * with sync-tooling.
+ */
+export function predatesSyncTooling(root, io) {
+  const text = io.read(path.join(root, 'node_modules', PACKAGE, 'package.json'));
+  if (text === null) return null;
+  try {
+    const pkg = JSON.parse(text);
+    return pkg.bin?.['sync-tooling'] ? null : String(pkg.version);
+  } catch {
+    return null;
+  }
+}
+/** Why `pnpm exec sync-tooling` is not found in an app whose copy is `version`, and how to move on. */
+export const predates = (version, ref) =>
+  `the installed ${PACKAGE} ${version} predates sync-tooling, so pnpm exec finds no sync-tooling; ${ref} is pinned to such a copy until it moves to the release after shared-workflows v0.30.0: run sync-tooling with --ref and a shared-workflows commit that has it`;
 /** pnpm-workspace.yaml with the shared build scripts allowed, written when it lacks one; the names added. */
 function allowBuilds(root, io, names, { write, log }) {
   const workspace = workspaceWithBuilds(io.read(path.join(root, WORKSPACE)), names);
@@ -309,12 +328,12 @@ export function syncFindings(root, { io = defaultIo, contract = readContract(), 
     consumer = readConsumer(root, io);
   } catch (e) {
     const problem = e.message.replace(/^::error::/, '');
-    return { problems: [problem], manual: [problem], notes: [], appToolingMissing: false, packageManager: 'pnpm' };
+    return { problems: [problem], manual: [problem], notes: [], appToolingMissing: false, packageManager: 'pnpm', predates: null };
   }
   if (consumer.pkg === null) return null;
   const changes = plan(consumer, contract, devDependencies);
   const { problems, manual, notes } = describePlan(changes);
-  return { problems, manual, notes, appToolingMissing: changes.appToolingMissing, packageManager: changes.migration?.manager ?? 'pnpm' };
+  return { problems, manual, notes, appToolingMissing: changes.appToolingMissing, packageManager: changes.migration?.manager ?? 'pnpm', predates: predatesSyncTooling(consumer.root, consumer.io) };
 }
 
 /** What `ref` names in shared-workflows, as `{ commit, version }`, or null; throws when git cannot list it. */
@@ -378,13 +397,20 @@ function bootstrap(consumer, args, { exec, write, log, error, io, devDependencie
     error(`sync-tooling: ${args.ref} is no tag, branch or commit of ${SHARED}`);
     return 1;
   }
-  const pkg = applyDevDependencies(consumer.pkg, [{ name: PACKAGE, have: null, want: specFor(found.commit, PACKAGE_DIR), field: 'devDependencies' }]);
+  const have = consumer.deps[PACKAGE] ?? null;
+  const field = consumer.pkg.dependencies?.[PACKAGE] === undefined ? 'devDependencies' : 'dependencies';
+  const pkg = applyDevDependencies(consumer.pkg, [{ name: PACKAGE, have, want: specFor(found.commit, PACKAGE_DIR), field }]);
   write(path.join(consumer.root, 'package.json'), json(pkg));
-  log(`added ${PACKAGE} at ${found.commit}${found.version ? ` (${found.version})` : ''}`);
+  log(`${have === null ? 'added' : 'pinned'} ${PACKAGE} at ${found.commit}${found.version ? ` (${found.version})` : ''}`);
   if (!args.install) return null;
   allowBuilds(consumer.root, io, devDependencies.allowBuilds, { write, log });
   const handOff = ['exec', 'sync-tooling', '--root', consumer.root, ...(args.nativeStack ? ['--native-stack', args.nativeStack] : [])];
   for (const command of [['install'], handOff]) {
+    const old = command === handOff ? predatesSyncTooling(consumer.root, io) : null;
+    if (old !== null) {
+      error(`sync-tooling: ${predates(old, args.ref)}`);
+      return 1;
+    }
     try {
       exec('pnpm', command, { cwd: consumer.root, stdio: 'inherit' });
     } catch {
@@ -487,7 +513,7 @@ export function main(
     const moved = migrate(consumer, effects);
     if (moved === null) return 1;
     if (moved) consumer = reread();
-    if (consumer.deps[PACKAGE] === undefined) {
+    if (consumer.deps[PACKAGE] === undefined || predatesSyncTooling(consumer.root, io) !== null) {
       const code = bootstrap(consumer, args, effects);
       if (code !== null) return code;
       consumer = reread();
