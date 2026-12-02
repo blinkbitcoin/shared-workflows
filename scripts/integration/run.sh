@@ -589,8 +589,11 @@ sed 's/^/  /' "$run_dir/actions.txt" >&2
 endgroup
 
 # act's artifact server speaks the v4 artifact protocol and rejects the
-# `mime_type` field upload-artifact@v7 sends (nektos/act #6022, #6114; no
-# release carries a fix). The workflows keep v7/v8, what runs on GitHub, and
+# `mime_type` field upload-artifact@v7 sends (nektos/act #6022, #6114): act
+# 0.2.99, the versions.json pin, still decodes CreateArtifact with a strict
+# protojson.Unmarshal (pkg/artifacts/artifacts_v4.go). Revisit at the first act
+# release after 0.2.99 that carries nektos/act #6115, the open fix; until
+# then this stays. The workflows keep v7/v8, what runs on GitHub, and
 # act runs the last v4 of each in their place (artifact_substitutions), from
 # checkouts of the mirror's tags: never the network, in replay too. The same
 # substitution as scripts/self/smoke-local.sh's, duplicated: that one clones

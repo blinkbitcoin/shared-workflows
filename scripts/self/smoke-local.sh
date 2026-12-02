@@ -138,8 +138,9 @@ if ! docker image inspect "$runner" >/dev/null 2>&1; then
 fi
 
 # act's artifact server speaks the v4 artifact protocol and rejects the
-# `mime_type` field upload-artifact@v7 sends (nektos/act #6022, #6114; no
-# release carries a fix). The workflows keep v7/v8 - that is what runs on
+# `mime_type` field upload-artifact@v7 sends (nektos/act #6022, #6114; 0.2.99,
+# the versions.json pin, carries no fix: revisit at the first release after it
+# that merges nektos/act #6115). The workflows keep v7/v8 - that is what runs on
 # GitHub - and act is told to run the last v4 of each in their place, from a
 # pinned checkout made on first use.
 substitute() {
