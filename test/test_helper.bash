@@ -55,12 +55,16 @@ NODE
 # with the call's arguments in "$@": its output is the fake's output and its
 # exit status the fake's. No BODY exits 0 silently; `-` reads BODY from stdin,
 # for a heredoc. The fake runs under /bin/bash, named by path, so it still runs
-# when a case narrows PATH to the fakes alone. The fakes live in
+# when a case narrows PATH to the fakes alone. A call of 512 bytes or more is
+# appended with one write(2), through perl named by its full path, because
+# bash writes a long line in pieces and two fakes running at once (a script's
+# parallel jobs) would splice their lines together. The fakes live in
 # $BATS_TEST_TMPDIR/stub-bin, so every test gets its own and parallel tests
 # never share one. Stubbing NAME again replaces the fake and keeps its log.
 # Like every fake made by as_fakes, it is a link to the shared runner.
 stub_cmd() {
-  local name="$1" body="${2:-exit 0}" dir="$BATS_TEST_TMPDIR/stub-bin" log
+  local name="$1" body="${2:-exit 0}" dir="$BATS_TEST_TMPDIR/stub-bin" log perl
+  perl="$(command -v perl || true)"
   [ "$body" != - ] || body="$(cat)"
   log="$(stub_log "$name")"
   mkdir -p "$dir" "${log%/*}"
@@ -72,7 +76,9 @@ stub_cmd() {
   rm -f "$dir/$name"
   {
     printf '#!/bin/bash\n'
-    printf 'printf '\''%%s\\n'\'' "$*" >> %q\n' "$log"
+    printf '__stub_call="$*"\n'
+    printf 'if [ "${#__stub_call}" -lt 512 ] || [ -z %q ]; then printf '\''%%s\\n'\'' "$__stub_call" >> %q\n' "$perl" "$log"
+    printf 'else %q -e '\''open(my $f, ">>", $ARGV[0]) or die "$ARGV[0]: $!"; syswrite($f, "$ARGV[1]\\n") or die "$ARGV[0]: $!"'\'' %q "$__stub_call"; fi\n' "${perl:-perl}" "$log"
     printf '%s\n' "$body"
   } > "$dir/$name"
   as_fakes "$dir/$name"

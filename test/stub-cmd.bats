@@ -4,7 +4,8 @@
 # stub_cmd, stub_calls and stub_log in test_helper.bash: the fake commands the
 # suite runs scripts against. Covered: a fake that only records, one with a
 # body (output and exit status), one whose body comes from stdin, several calls
-# to one fake, two fakes at once, a fake that replaces an earlier one, and the
+# to one fake, long calls to one fake from many processes at once, two fakes
+# at once, a fake that replaces an earlier one, and the
 # fakes coming first on PATH, once each, under this test's own directory; and
 # refuse_git_commits, the git that refuses commits after ALLOWED of them.
 #
@@ -179,4 +180,20 @@ tag v1" ] || fail "recorded: $(stub_calls git)"
   PATH="$BATS_TEST_TMPDIR/empty" run refuse_git_commits
   [ "$status" -ne 0 ] || fail "it did not fail without git: $output"
   contains "$output" "git is not installed" || fail "the missing git is not named: $output"
+}
+
+@test "calls made at the same time each land on a line of their own, however long" {
+  # A script under test may run one fake from several processes at once
+  # (integration/run.sh starts a cell per scenario), with a call several
+  # thousand bytes long; a log written in pieces once spliced one call into
+  # another and lost the half the test read.
+  stub_cmd docker
+  local long i
+  long="$(printf 'x%.0s' $(seq 1 6000))"
+  for i in $(seq 1 24); do docker "call-$i" "$long" "end-$i" & done
+  wait
+  for i in $(seq 1 24); do printf '%s\n' "call-$i $long end-$i"; done | env LC_ALL=C sort > "$BATS_TEST_TMPDIR/expected"
+  stub_calls docker | env LC_ALL=C sort > "$BATS_TEST_TMPDIR/recorded"
+  cmp -s "$BATS_TEST_TMPDIR/expected" "$BATS_TEST_TMPDIR/recorded" \
+    || fail "the calls are not 24 whole lines: $(cut -c1-12,5990- "$BATS_TEST_TMPDIR/recorded")"
 }
