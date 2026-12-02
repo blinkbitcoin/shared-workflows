@@ -43,8 +43,10 @@ function install(dir, versions = {}) {
     writeFileSync(path.join(dir, 'node_modules', name, 'package.json'), text);
   }
 }
-/** The line a run ends its work with, before the next steps it lists. */
-const status = (log) => log[log.indexOf('next steps:') - 1];
+/** The line a run ends with, after the next steps it lists, without the count. */
+const status = (log) => log.at(-1).replace(/: \d+ steps left$/, '');
+/** Whether the run lists `text` as one of its numbered next steps. */
+const stepped = (log, text) => log.some((line) => /^ {2}\d+\. /.test(line) && line.includes(text));
 const read = (dir) => JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
 const call = (workflow, inputs = '') => `jobs:\n  a:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/${workflow}@v0\n${inputs}`;
 
@@ -181,7 +183,10 @@ test('--no-install writes package.json, runs nothing, and says what expo install
   const { exec, log } = run(['--no-install'], dir);
   assert.deepEqual(exec, []);
   assert.equal(read(dir).devDependencies.oxlint, devDependencies.pins.oxlint);
-  assert.ok(log.includes('then: pnpm exec expo install @types/react expo-build-properties jest-expo typescript'));
+  const steps = log.slice(log.indexOf('next steps:') + 1);
+  assert.match(steps[0], /^ {2}1\. mise install: /);
+  assert.equal(steps[1], '  2. pnpm install, then pnpm exec expo install @types/react expo-build-properties jest-expo typescript', 'a numbered step, after mise install');
+  assert.equal(steps.at(-1), `sync-tooling: done: ${steps.length - 1} steps left`, 'the last line counts the steps');
 });
 
 test('with everything in package.json but the SDK-tied packages, it only installs those', () => {
@@ -205,11 +210,11 @@ test('the workflows the app calls decide the profiles: web brings Playwright and
   assert.equal(pkg.scripts['test:coverage'], undefined, 'unit is not called');
 });
 
-test('a required script with no shared command is named and fails the run, after the rest is applied', () => {
+test('a required script with no shared command is a numbered step for a human, after the rest is applied, and --check fails on it', () => {
   const dir = app(BARE, { 'ci.yml': call('test-unit.yml', '    with:\n      scripts-script: my-tests\n') });
-  const { code, error } = run([], dir);
-  assert.equal(code, 1);
-  assert.deepEqual(error, ['"my-tests" is required and there is no shared command for it: add it to package.json by hand']);
+  const { code, error, log } = run([], dir);
+  assert.deepEqual([code, error], [0, []]);
+  assert.ok(stepped(log, '"my-tests" is required and there is no shared command for it: add it to package.json by hand'), log.join('\n'));
   assert.equal(read(dir).scripts['test:coverage'], SHARED_SCRIPTS['test:coverage']);
   assert.equal(run(['--check'], dir).code, 1);
 });
@@ -282,12 +287,12 @@ test('a bare app below the platform versions has its native files raised, and --
   assert.match(readFileSync(path.join(dir, 'android/build.gradle'), 'utf8'), new RegExp(`compileSdkVersion = ${PLATFORMS.android.compileSdk}\\n  targetSdkVersion = ${PLATFORMS.android.targetSdk}`));
 });
 
-test('an Expo configuration without the platform versions is a step for a human: the run says how and exits 1', () => {
+test('an Expo configuration without the platform versions is a step for a human: the run says how as a next step and exits 0', () => {
   const dir = app(EXPO);
   writeFileSync(path.join(dir, 'app.config.ts'), 'export default ({ config }) => config;\n');
-  const { code, error } = run([], dir);
-  assert.equal(code, 1);
-  assert.ok(error.some((line) => line.startsWith('app.config.ts does not apply the platform versions: export the configuration through withPlatformVersions from @blinkbitcoin/app-tooling/expo/platform-versions')), error.join('\n'));
+  const { code, log } = run(['--no-install'], dir);
+  assert.equal(code, 0);
+  assert.ok(stepped(log, 'app.config.ts does not apply the platform versions: export the configuration through withPlatformVersions from @blinkbitcoin/app-tooling/expo/platform-versions'), log.join('\n'));
 });
 
 /** An Expo app whose app.config.ts does not apply the platform versions yet, its SDK bundling `bundled` (null: no expo in node_modules). */
@@ -305,13 +310,15 @@ const PLATFORM_STEP = 'app.config.ts does not apply the platform versions';
 test('an Expo app yet to apply the platform versions gets expo-build-properties from pnpm add at the bundled version, never Expo writing its dynamic configuration, and the steps it still owes', () => {
   const dir = unmigrated();
   const { code, error, exec, log } = run([], dir, { answers: { 'pnpm add': '+ expo-build-properties 57.0.24\n' } });
-  assert.equal(code, 1, 'exits 1 until the manual steps are done');
+  assert.equal(code, 0, 'the sync is applied: the manual steps left are no failure');
+  assert.match(log.at(-1), /^sync-tooling: done: \d+ steps left$/);
   assert.deepEqual(exec, [
     ['pnpm', 'install', '<app>'],
     ['pnpm', 'exec', 'expo', 'install', '@types/react', 'jest-expo', 'typescript', '<app>'],
     ['pnpm', 'add', 'expo-build-properties@~57.0.22', '<app>'],
   ]);
-  assert.ok(error.some((line) => line.startsWith(PLATFORM_STEP)), error.join('\n'));
+  assert.deepEqual(error, [], 'the manual steps are numbered next steps, not errors');
+  assert.ok(log.some((line) => /^ {2}\d+\. /.test(line) && line.includes(PLATFORM_STEP)), log.join('\n'));
   assert.ok(log.includes('+ expo-build-properties 57.0.24'), 'what pnpm printed is passed through');
   assert.ok(log.includes('expo-build-properties added at ~57.0.22, the version the Expo SDK bundles, with pnpm add: expo install would write it into a configuration that does not apply withPlatformVersions yet'), log.join('\n'));
   // Once the configuration applies the preset, expo install is back for every package.
@@ -350,9 +357,9 @@ test('a tsconfig.json TypeScript 7 refuses is a step for a human: --check and th
   const checked = run(['--check'], dir);
   assert.equal(checked.code, 1);
   assert.ok(checked.error.some((line) => line.startsWith('tsconfig.json sets baseUrl, which TypeScript 7 removed')), checked.error.join('\n'));
-  const { code, error } = run([], dir);
-  assert.equal(code, 1);
-  assert.ok(error.includes('tsconfig.json\'s paths entry "@/*" points at "src/*", which TypeScript 7 refuses: write it "./src/*"'), error.join('\n'));
+  const { code, log } = run([], dir);
+  assert.equal(code, 0);
+  assert.ok(stepped(log, 'tsconfig.json\'s paths entry "@/*" points at "src/*", which TypeScript 7 refuses: write it "./src/*"'), log.join('\n'));
   assert.equal(readFileSync(path.join(dir, 'tsconfig.json'), 'utf8'), tsconfig);
 });
 
@@ -540,7 +547,7 @@ test('it ends with the next steps the app as it now is asks for, and doctor and 
   assert.ok(steps.some((step) => step.includes('GitHub setting: exempt the gh-pages branch')));
   assert.ok(steps.some((step) => step.includes('E2E is off: no caller runs it while .maestro/ holds no Maestro flow')));
   assert.ok(steps.some((step) => step.includes('to release, the files sync-tooling does not create') && step.includes('fastlane/Fastfile (')));
-  assert.match(steps.at(-1), /^ {2}\d+\. confirm: pnpm exec doctor, then pnpm exec check-contract/);
+  assert.match(steps.at(-2), /^ {2}\d+\. confirm: pnpm exec doctor, then pnpm exec check-contract/);
   // Run again, nothing is written: no mise step, the rest unchanged.
   const again = run(['--no-install'], dir);
   const after = again.log.slice(again.log.indexOf('next steps:') + 1);
@@ -606,8 +613,8 @@ test('a script that runs a shared target which runs it back is set to the shared
   assert.ok(checked.error.includes('the "test" script runs "make test-unit", which sync/app.mk runs back as pnpm test: give it a command of its own'));
   assert.ok(!checked.log.some((line) => line.includes('"check:docs" script is the app\'s own')), 'a loop is not a difference of taste');
   const { code, log, error } = run(['--no-install'], dir);
-  assert.equal(code, 1, 'the loop it cannot fix fails the run');
-  assert.deepEqual(error, ['the "test" script runs "make test-unit", which sync/app.mk runs back as pnpm test: give it a command of its own']);
+  assert.deepEqual([code, error], [0, []], 'the loop it cannot fix is a step, not a failure');
+  assert.ok(stepped(log, 'the "test" script runs "make test-unit", which sync/app.mk runs back as pnpm test: give it a command of its own'), log.join('\n'));
   assert.ok(log.includes('set the "check:docs" script to the shared "check-docs": "make check-docs" looped through sync/app.mk'));
   const scripts = read(dir).scripts;
   assert.deepEqual([scripts['check:docs'], scripts.test, scripts['check:ci']], ['check-docs', 'make test-unit', 'make check-ci'], 'check-ci runs commands, not the script');
@@ -785,7 +792,7 @@ test("pnpm-workspace.yaml's allowBuilds: the shared entries added once, an inlin
   writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), 'allowBuilds: { esbuild: true }\n');
   const inline = run(['--no-install'], dir);
   const manual = "pnpm-workspace.yaml writes allowBuilds inline: add '@parcel/watcher': true, lefthook: true to it by hand, or pnpm refuses the install";
-  assert.ok(inline.error.includes(manual), inline.error.join('\n'));
+  assert.ok(stepped(inline.log, manual), inline.log.join('\n'));
   assert.equal(text(dir, 'pnpm-workspace.yaml'), 'allowBuilds: { esbuild: true }\n');
   const allowing = app(NONE);
   const yaml = "allowBuilds:\n  '@parcel/watcher': true\n  lefthook: false\n";

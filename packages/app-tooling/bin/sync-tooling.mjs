@@ -50,8 +50,10 @@
 // settings, a Maestro flow, the release files, then doctor and check-contract
 // (lib/sync-next-steps.mjs). --check prints no steps: it is the gate.
 //
-// --check changes nothing and exits 1 on anything it would change; a script
-// that differs is a note, not a failure. The doctor reports the same findings
+// Exit codes: 0 once the sync is applied, even with steps left for a human
+// (the last line says "done: N steps left", or "in sync"); 1 on a failure, and
+// under --check on anything it would change; 2 on a bad argument. --check
+// changes nothing; a script that differs is a note, not a failure. The doctor reports the same findings
 // (syncFindings), so the two never disagree. --no-install writes package.json and
 // stops: fix-tooling-pin installs once itself. fix-tooling-pin runs this
 // after it moves the pin, so the pull request that moves shared-workflows
@@ -537,7 +539,6 @@ export function main(
     return 0;
   }
 
-  for (const line of manual) error(line);
   const changed = added.length > 0 || unlooped.length > 0 || changes.drift.length > 0 || changes.eslint.packages.length > 0 || changes.eslint.scripts.length > 0;
   if (changed) {
     const pkg = withoutEslint(applyDevDependencies(consumer.pkg, changes.drift), changes.eslint);
@@ -607,16 +608,21 @@ export function main(
     for (const name of viaPnpm) {
       if (!addBundled(consumer, name, effects)) return 1;
     }
-  } else if (changes.missingExpoPackages.length > 0) {
-    log(`then: pnpm exec expo install ${changes.missingExpoPackages.join(' ')}`);
   }
   const acted = changed || wrote || changes.missingExpoPackages.length > 0 || (args.install && changes.packagesNotInstalled.length > 0);
-  log(acted ? 'sync-tooling: done' : 'sync-tooling: in sync');
   const after = reread();
   const steps = nextSteps({ consumer: after, results: check(contract, after), contract, interfaces, wroteMise: changes.mise !== null });
+  // What the run could not do itself comes right after mise install: the Expo
+  // packages a --no-install run leaves, then the edits sync-tooling cannot make.
+  const own = [...manual];
+  if (!args.install && changes.missingExpoPackages.length > 0) own.unshift(`pnpm install, then pnpm exec expo install ${changes.missingExpoPackages.join(' ')}`);
+  steps.splice(changes.mise !== null ? 1 : 0, 0, ...own);
   log('next steps:');
   steps.forEach((step, i) => log(`  ${i + 1}. ${step}`));
-  return manual.length > 0 ? 1 : 0;
+  // Exit 0 once the sync is applied: the steps left are a human's, not a failure.
+  // There are always two or more (the callers' variables, and the confirm step).
+  log(acted ? `sync-tooling: done: ${steps.length} steps left` : 'sync-tooling: in sync');
+  return 0;
 }
 
 if (isProgram(import.meta.url, process.argv[1])) process.exitCode = main();

@@ -703,8 +703,8 @@ sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF] [--check] [--no
   an app without this package gets it at the commit `--ref` names (`v0` when
   not), so a new repository needs one command:
   `pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" sync-tooling`
-  (once `v0` is the release after shared-workflows v0.30.0, the first with
-  `sync-tooling`). An app whose installed copy predates `sync-tooling` is
+  (once `v0` is the next release after shared-workflows v0.30.0 and
+  app-tooling 0.12.0, which shipped without `sync-tooling`). An app whose installed copy predates `sync-tooling` is
   re-pinned at `--ref`; when that copy has none either, the run stops and says
   so rather than leave pnpm to answer "Command not found", and `doctor` names
   the old copy and gives the `pnpm dlx` command as every fix. It also brings the app to the platform versions (`versions.json` `platforms`,
@@ -728,8 +728,13 @@ sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF] [--check] [--no
   optional secrets `interfaces.json` says their workflows take, the repository
   settings a called workflow needs, a Maestro flow, the release files it does not
   create with the guide sections that show them, then `doctor` and
-  `check-contract`. `--check` prints no steps: it is the gate, and says only what
-  differs. In a directory with no `package.json` it refuses, and says to start
+  `check-contract`, with the steps it cannot take itself (an Expo package a
+  `--no-install` run leaves, a manual edit) numbered among them. `--check`
+  prints no steps: it is the gate, and says only what differs.
+  **Exit codes:** 0 once the sync is applied, even with steps left for a human,
+  the last line `sync-tooling: done: N steps left` (or `sync-tooling: in sync`
+  when it changed nothing); 1 on a failure (an install, a git lookup, an app it
+  cannot read), and under `--check` on any difference; 2 on a bad argument. In a directory with no `package.json` it refuses, and says to start
   the app from react-native-mobile-template or with `pnpm create expo-app` first.
   `fix-tooling-pin` runs it after the install, from the package just installed,
   so a pin bump brings the versions with it; the contract's
