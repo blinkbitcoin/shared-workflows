@@ -545,3 +545,16 @@ another_image() { export WORKFLOWS_INTEGRATION_RUNNER_IMAGE=integration-runner:o
   [ "$(kept | grep -c .)" -eq 1 ] || fail "kept: $(kept)"
   ! contains "$stderr" "reusing the pin" || fail "a refresh reused the pin: $stderr"
 }
+
+# The package's platform-versions test has a copy of the template's
+# app.config.ts as a fixture; it moves with consumer.json's pin. Checked here
+# because a package test reads nothing outside its package.
+@test "the platform-versions fixture is a copy of the template at the commit consumer.json pins" {
+  local sha fixture="$REPO_ROOT/packages/app-tooling/fixtures/platform-versions-types/template-app.config.ts"
+  sha="$(yq -p json -o json -r '.sha' "$REPO_ROOT/test/integration/consumer.json")"
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "consumer.json pins no full sha: $sha"
+  [ "$(sed -n 2p "$fixture" | cut -d, -f1)" = "// $sha" ] ||
+    fail "template-app.config.ts names a commit other than $sha: copy app.config.ts from the template at that commit, with test/integration/consumer-migrations/0001 applied"
+  [ "$(sed -n 1p "$fixture")" = "// A copy of blinkbitcoin/react-native-mobile-template's app.config.ts at" ] ||
+    fail "template-app.config.ts does not open by naming the template: $(sed -n 1p "$fixture")"
+}

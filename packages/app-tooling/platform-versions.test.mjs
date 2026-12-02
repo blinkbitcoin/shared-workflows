@@ -99,10 +99,6 @@ test("a numeric ios.deploymentTarget is refused by withPlatformVersions' declara
   assert.match(tsc.stdout, /^wrong-deployment-target\.config\.ts\(6,\d+\): error TS2322: Type 'number' is not assignable to type 'string'\.\n$/);
 });
 
-// The template's file is a copy, pinned to the commit the integration tests run
-// the template at, so it moves with that pin.
-test('the template case is a copy of the template at the commit test/integration/consumer.json pins', () => {
-  const { sha } = JSON.parse(readFileSync(new URL('../../test/integration/consumer.json', import.meta.url), 'utf8'));
-  const copy = readFileSync(`${FIXTURE}/template-app.config.ts`, 'utf8');
-  assert.match(copy, new RegExp(`^// A copy of blinkbitcoin/react-native-mobile-template's app\\.config\\.ts at\\n// ${sha}, `), `template-app.config.ts names a commit other than ${sha}: copy app.config.ts from the template at that commit, with test/integration/consumer-migrations/0001 applied`);
-});
+// That the template case is a copy of the template at the commit the
+// integration tests pin is checked outside the package, where that pin lives:
+// test/integration-consumer.bats.
