@@ -93,6 +93,35 @@ the first default-on toggle whose script is not simply the tool's own command
 (`check:types` is `tsc`, `check:spell` is `typos`), so it is the one worth
 checking before you move the pin.
 
+### Moving to a version that pins Xcode 27 and Android 37
+
+This version changes three things a caller written from an older guide has to
+follow, all in the same pin bump:
+
+- **The macOS runner.** Every `macos-runner` default moves from `macos-26` to
+  `xcode-27`, and an empty `xcode-version` now selects the Xcode
+  `versions.json` pins (27.2) instead of the image's default:
+  `scripts/native/select-xcode.sh` stops the iOS job, naming the label to use,
+  when the runner has no `/Applications/Xcode_27.2.app`. A caller that
+  hard-codes the old fallback, `${{ vars.MACOS_RUNNER || 'macos-26' }}`,
+  passes `macos-26` explicitly, so the new default never reaches it and its
+  `build-ios.yml` and `test-e2e.yml` iOS jobs fail. Change each such line to
+  `${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}` (as in
+  [Consumer `ci.yml`](#consumer-ciyml)), and rename a `MACOS_RUNNER`
+  repository variable you set to `WORKFLOWS_MACOS_RUNNER`, with a label whose
+  image has Xcode 27.2, or delete it.
+- **`test-e2e.yml`'s `android-api-level`.** Its type moves from `number` to
+  `string` and its default from `34` to `'37.0'`, the system image as Google
+  names it. A caller that passes `34` asks for an older emulator than the one
+  the family pins; drop the line to take the default, or pass a quoted string.
+- **Two new required contract rows.** `dev-dependency-pins.package-json` holds
+  the shared npm packages at the versions this commit pins, and
+  `package-dep.expo-build-properties` (Expo apps) needs `expo-build-properties`
+  with `app.config` exported through `withPlatformVersions` from
+  `@blinkbitcoin/app-tooling/expo/platform-versions`. The `Contract` job is red
+  until `pnpm exec sync-tooling` has run; each row's fix says the rest
+  ([sync-tooling](#sync-tooling), [Platform versions](#platform-versions)).
+
 ## The contract check
 
 `check.yml`'s `Contract` job runs one script — `check-contract` — against
