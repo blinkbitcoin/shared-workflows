@@ -85,6 +85,10 @@
 # A caller, or a workflow it calls locally, with a job that declares
 # `services:` is refused (exit 2): act would run that job off the sealed network.
 #
+# Env: SET, INTEGRATION_JOBS, INTEGRATION_RUN_LIMIT_SECONDS and
+# INTEGRATION_KEEP_RUNS, each described where it is read. When the run ends,
+# prune-runs.sh keeps the newest INTEGRATION_KEEP_RUNS runs (10).
+#
 # Env (for the tests): WORKFLOWS_INTEGRATION_SCENARIOS - the scenarios
 # directory; WORKFLOWS_INTEGRATION_RUNS - where runs are written;
 # WORKFLOWS_INTEGRATION_REPOSITORY - the working tree snapshotted, whose
@@ -139,6 +143,20 @@ case "$scenario_set" in
   default | slow) ;;
   *) setup_error "SET=$scenario_set: the sets are default and slow" ;;
 esac
+# INTEGRATION_RUN_LIMIT_SECONDS: the most a replay of the whole default set may
+# take, 600 by default, measured with four cells at once on an 18-CPU Mac; 0
+# holds it to no limit. self-integration.yml sets 0: GitHub's 4-CPU runner
+# runs one cell at a time with every act cache cold, and its job's
+# timeout-minutes is the ceiling there.
+run_limit="${INTEGRATION_RUN_LIMIT_SECONDS:-600}"
+[[ "$run_limit" =~ ^(0|[1-9][0-9]*)$ ]] ||
+  setup_error "INTEGRATION_RUN_LIMIT_SECONDS=$run_limit: the most seconds a replay of the default set may take, a whole number, 0 for no limit"
+# INTEGRATION_KEEP_RUNS: how many runs, the newest, stay under the runs
+# directory once a run ends (prune-runs.sh), 10 by default; each holds
+# gigabytes. Checked now, not after a run of many minutes.
+keep_runs="${INTEGRATION_KEEP_RUNS:-10}"
+[[ "$keep_runs" =~ ^[1-9][0-9]*$ ]] ||
+  setup_error "INTEGRATION_KEEP_RUNS=$keep_runs: how many runs to keep, a whole number from 1"
 scenario_set_of() {
   local expect="$1/expect.json"
   [ -f "$expect" ] || { printf 'default\n'; return 0; }
@@ -398,6 +416,12 @@ cleanup() {
     remove_toolcache
     endgroup
   fi
+  # This run is written; the newest INTEGRATION_KEEP_RUNS stay, and never one
+  # another process is still writing.
+  if [ -n "${run_dir:-}" ]; then
+    rm -f "$run_dir/.running"
+    bash "$root/scripts/integration/prune-runs.sh" "$runs" "$keep_runs" "$run_id" || warn "could not prune the old runs under $runs"
+  fi
   rm -f "$lock"
 }
 trap cleanup EXIT
@@ -415,6 +439,8 @@ run_dir="$runs/$run_id"
 fakes_dir="$run_dir/fakes"
 repos_dir="$run_dir/repos"
 mkdir -p "$fakes_dir"
+# Read by prune-runs.sh: a run whose .running names a live process is never removed.
+printf '%s\n' "$$" > "$run_dir/.running"
 
 group "Snapshot the working tree"
 snapshot="$(WORKFLOWS_INTEGRATION_REPOSITORY="$source_dir" bash "$root/scripts/integration/snapshot.sh" "$repos_dir")" ||
@@ -562,6 +588,8 @@ for scenario in "${scenarios_wanted[@]}"; do
     rm -rf "${actcache:?}/$scenario" || setup_error "could not empty the act cache $actcache/$scenario - remove it by hand"
   fi
   mkdir -p "$actcache/$scenario" || setup_error "could not make the act cache $actcache/$scenario"
+  # Its last use, which prune-caches.sh reads: an act cache unused for two weeks goes.
+  touch "$actcache/$scenario/.used" || setup_error "could not stamp the act cache $actcache/$scenario"
 done
 
 case "$(uname -m)" in
@@ -1243,15 +1271,15 @@ for row in "${table[@]}"; do
 done
 printf '%-40s %-6s %s\n' "(the whole run)" "" "$run_seconds"
 
-# A replay of the default set must stay under ten minutes; the slow set has
-# only each scenario's own timeoutSeconds. A recording waits on the real
+# A replay of the default set must stay under ten minutes (run_limit); the slow
+# set has only each scenario's own timeoutSeconds. A recording waits on the real
 # registries, so over the limit it only warns.
-if [ "$scenario_set" = default ] && [ "$run_seconds" -gt 600 ]; then
+if [ "$scenario_set" = default ] && [ "$run_limit" -gt 0 ] && [ "$run_seconds" -gt "$run_limit" ]; then
   slowest="$(printf '%s\n' "${table[@]}" | env LC_ALL=C sort -rn | sed -n '1,3p' | awk '{ printf "%s%s (%ss)", (NR > 1 ? ", " : ""), $2, $1 }')"
   if [ "$downloads" = record ]; then
-    printf '::warning::the default set took %ss to record, over the 600s a replay is held to; the slowest: %s\n' "$run_seconds" "$slowest" >&2
+    printf '::warning::the default set took %ss to record, over the %ss a replay is held to; the slowest: %s\n' "$run_seconds" "$run_limit" "$slowest" >&2
   else
-    printf '::error::the default set took %ss, over the 600s limit; the slowest: %s\n' "$run_seconds" "$slowest" >&2
+    printf '::error::the default set took %ss, over the %ss limit; the slowest: %s\n' "$run_seconds" "$run_limit" "$slowest" >&2
     [ "$failed" -eq 2 ] || failed=1
   fi
 fi

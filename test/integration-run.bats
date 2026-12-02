@@ -442,6 +442,55 @@ BODY
   not_contains "$output" "::error::" || fail "a slow recording is an error: $output"
 }
 
+@test "INTEGRATION_RUN_LIMIT_SECONDS moves the default set's limit, 0 lifts it, and any other value is a setup error before anything starts" {
+  slow_clock
+  scenario a
+  scenario b
+  INTEGRATION_RUN_LIMIT_SECONDS=0 run bash "$SCRIPT" a b
+  [ "$status" -eq 0 ] || fail "no limit still failed, status $status: $output"
+  not_contains "$output" "s limit" || fail "a limit was applied: $output"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  INTEGRATION_RUN_LIMIT_SECONDS=30 run bash "$SCRIPT" a b
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "over the 30s limit; the slowest: " || fail "the moved limit is not named: $output"
+  for bad in -1 ten 1.5 010; do
+    rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+    INTEGRATION_RUN_LIMIT_SECONDS="$bad" run bash "$SCRIPT" a
+    [ "$status" -eq 2 ] || fail "INTEGRATION_RUN_LIMIT_SECONDS=$bad: status $status: $output"
+    contains "$output" "INTEGRATION_RUN_LIMIT_SECONDS=$bad: the most seconds a replay of the default set may take" || fail "$bad not named: $output"
+    [ ! -d "$WORKFLOWS_INTEGRATION_RUNS" ] || fail "INTEGRATION_RUN_LIMIT_SECONDS=$bad started a run"
+  done
+}
+
+@test "a run ends by keeping the newest INTEGRATION_KEEP_RUNS runs, itself and one still being written included, and leaves no .running behind" {
+  mkdir -p "$WORKFLOWS_INTEGRATION_RUNS"/{20260101T000000Z,20260102T000000Z,20260103T000000Z,20260104T000000Z}
+  sleep 300 &
+  local writer="$!"
+  printf '%s\n' "$writer" > "$WORKFLOWS_INTEGRATION_RUNS/20260101T000000Z/.running"
+  INTEGRATION_KEEP_RUNS=2 run bash "$SCRIPT" hello
+  kill "$writer" 2> /dev/null || true
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  left="$(find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -exec basename {} \; | env LC_ALL=C sort | paste -sd, -)"
+  [[ "$left" =~ ^20260101T000000Z,20260104T000000Z,2[0-9]{7}T[0-9]{6}Z$ ]] || fail "left: $left"
+  contains "$output" "removed 2 runs older than the newest 2" || fail "no summary: $output"
+  [ -z "$(find "$WORKFLOWS_INTEGRATION_RUNS" -path '*/2*Z/.running' ! -path '*/20260101T000000Z/*')" ] || fail "the run left its .running behind"
+}
+
+@test "INTEGRATION_KEEP_RUNS keeps 10 by default, and any value but a whole number from 1 is a setup error before anything starts" {
+  for day in 01 02 03 04 05 06 07 08 09 10 11; do
+    mkdir -p "$WORKFLOWS_INTEGRATION_RUNS/202601${day}T000000Z"
+  done
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ "$(find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" = 10 ] || fail "not ten runs left: $(ls "$WORKFLOWS_INTEGRATION_RUNS")"
+  [ ! -d "$WORKFLOWS_INTEGRATION_RUNS/20260102T000000Z" ] || fail "the eleventh newest run is still there"
+  for bad in 0 -1 ten; do
+    INTEGRATION_KEEP_RUNS="$bad" run bash "$SCRIPT" hello
+    [ "$status" -eq 2 ] || fail "INTEGRATION_KEEP_RUNS=$bad: status $status: $output"
+    contains "$output" "INTEGRATION_KEEP_RUNS=$bad: how many runs to keep, a whole number from 1" || fail "$bad not named: $output"
+  done
+}
+
 @test "a scenario still running at its timeoutSeconds has its act container stopped, and fails as timeout" {
   scenario stuck
   printf '{"set": "slow", "timeoutSeconds": 1, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/stuck/expect.json"
@@ -636,6 +685,17 @@ BODY
   [ -d "$actcache/hello" ] || fail "hello's act cache was not made again"
   [ ! -e "$actcache/hello/bolt.db" ] || fail "--refresh-cache did not empty hello's act cache"
   [ -f "$actcache/other/bolt.db" ] || fail "--refresh-cache emptied the cache of a scenario it did not run"
+}
+
+@test "each run stamps the act caches of the scenarios it runs with .used, their last use for prune-caches.sh" {
+  scenario other
+  actcache="$XDG_CACHE_HOME/shared-workflows-integration/actcache"
+  mkdir -p "$actcache/hello" "$actcache/other"
+  touch -t 202601010000 "$actcache/hello/.used" "$actcache/other/.used"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ -n "$(find "$actcache/hello/.used" -mmin -5)" ] || fail "hello's act cache was not stamped"
+  [ -z "$(find "$actcache/other/.used" -mmin -5)" ] || fail "the act cache of a scenario the run did not run was stamped"
 }
 
 @test "--record starts from empty act caches, so what it records is what a cold run asks for" {

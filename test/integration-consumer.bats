@@ -400,6 +400,23 @@ pins() { stub_calls docker | grep -c 'fix-tooling-pin' || true; }
   contains "$stderr" "reusing the pin" || fail "the hit is not said: $stderr"
 }
 
+@test "a hit stamps the kept pin with now, its last use for prune-caches.sh; one it cannot stamp is warned about and still reused" {
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "first run: $status $output $stderr"
+  local entry
+  entry="$(kept)"
+  touch -t 202601010000 "$entry"
+  rm -rf "$TARGET"
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "second run: $status $output $stderr"
+  [ -n "$(find "$entry" -maxdepth 0 -mmin -5)" ] || fail "the reused pin was not stamped"
+  rm -rf "$TARGET"
+  stub_cmd touch 'exit 1'
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "an unstamped hit failed: $status $output $stderr"
+  contains "$stderr" "::warning::could not stamp the kept pin $entry" || fail "no warning: $stderr"
+}
+
 @test "a hit at another snapshot swaps it in, integrity included, and gives the commit a full pin gives" {
   run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
   [ "$status" -eq 0 ] || fail "first run: $status $output $stderr"

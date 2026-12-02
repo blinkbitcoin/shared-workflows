@@ -52,7 +52,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
@@ -744,6 +744,26 @@ test('a replayed HEAD with no entry of its own is answered from the recorded GET
   assert.equal(head.body.length, 0);
   assert.equal(other.status, 599);
   assert.deepEqual(replaying.entries.map((entry) => entry.outcome), ['replayed', 'missed']);
+});
+
+test('a replayed entry, the GET a HEAD falls back to included, has its modification time stamped with now, which prune-caches.sh reads as its last use', async () => {
+  const dir = cacheDir();
+  const recording = await proxy('record', { dir });
+  await send(recording.port, 'repo1.maven.org', '/maven2/x/y/1/y-1.pom');
+  await recording.close();
+  const file = path.join(dir, cacheKey('GET', 'repo1.maven.org', '/maven2/x/y/1/y-1.pom'));
+  const old = new Date('2026-01-01T00:00:00Z');
+  utimesSync(file, old, old);
+  const before = Date.now() - 1000;
+  const replaying = await proxy('replay', { dir });
+  const got = await send(replaying.port, 'repo1.maven.org', '/maven2/x/y/1/y-1.pom');
+  assert.equal(got.status, 404);
+  assert.ok(statSync(file).mtimeMs >= before, `the GET was not stamped: ${statSync(file).mtime.toISOString()}`);
+  utimesSync(file, old, old);
+  const head = await send(replaying.port, 'repo1.maven.org', '/maven2/x/y/1/y-1.pom', { method: 'HEAD' });
+  await replaying.close();
+  assert.equal(head.status, 404);
+  assert.ok(statSync(file).mtimeMs >= before, 'the GET a HEAD was answered from was not stamped');
 });
 
 test('a 404 is an answer like any other: recorded, then replayed', async () => {

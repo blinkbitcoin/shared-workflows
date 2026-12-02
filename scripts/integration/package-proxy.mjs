@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
 import { appendFileSync, createReadStream, createWriteStream, mkdirSync, readFileSync } from 'node:fs';
-import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import https from 'node:https';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
@@ -573,8 +573,8 @@ async function recordedEntry(req, host, keyed) {
 }
 
 /**
- * Answer REQ from its recorded entry (`recordedEntry`), or with 599 when there
- * is none. Resolves
+ * Answer REQ from its recorded entry (`recordedEntry`), stamping the entry's
+ * modification time with now, or with 599 when there is none. Resolves
  * to whether there was an entry; with ANSWERMISS false, a miss is left
  * unanswered and unlogged, for the caller to ask upstream. KEEP, when given,
  * keeps a missed body and resolves to the log fields naming it.
@@ -588,6 +588,11 @@ async function replay(req, res, { host, file: keyed, note, order, answerMiss = t
     note(599, 'missed', undefined, kept);
     return false;
   }
+  // The entry's modification time is when it was last served or recorded:
+  // prune-caches.sh removes an entry neither for two weeks. One utimes per hit;
+  // a cache it cannot stamp still answers.
+  const now = new Date();
+  await utimes(file, now, now).catch(ignore);
   const headers = { ...entry.meta.headers };
   if (order) {
     const live = inLiveOrder((await readFile(file)).subarray(entry.offset), order);

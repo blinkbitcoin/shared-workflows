@@ -198,6 +198,8 @@ if [ -z "${WORKFLOWS_INTEGRATION_CONSUMER_REFRESH:-}" ] && [ -d "$entry" ]; then
 fi
 if [ -n "$kept" ]; then
   log "consumer: reusing the pin of $repository at $sha kept in $entry"
+  # Its last use, which prune-caches.sh reads: a pin not reused for two weeks goes.
+  touch "$entry" || warn "could not stamp the kept pin $entry"
   if [ "$kept" = "$snapshot" ]; then
     publish "$kept_commit" "$entry"
     exit 0
