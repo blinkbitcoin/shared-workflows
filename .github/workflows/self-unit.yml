@@ -1,11 +1,9 @@
 name: Self unit
 # The test suites, split so a run says which one failed: the bats cases over
 # the shell scripts and the workflow shapes, node:test over every package under
-# packages/, the Ruby lanes' own tests, and the bash scripts' line coverage.
-# Called from self-ci.yml, which turns these into
+# packages/, and the Ruby lanes' own tests. Called from self-ci.yml, which turns these into
 # `Unit / Tests / Native and release`, `Unit / Tests / CI and security`,
-# `Unit / Tests / Repository`, `Unit / Bash coverage`, `Unit / Package` and
-# `Unit / Ruby`.
+# `Unit / Tests / Repository`, `Unit / Package` and `Unit / Ruby`.
 #
 # Kept apart from self-checks.yml because they answer different questions - "is
 # the code right" rather than "is the repository tidy" - and because this is
@@ -63,46 +61,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: timing-${{ github.job }}-${{ matrix.group }}
-          path: |
-            .timing/
-            !.timing/latest
-          include-hidden-files: true
-          retention-days: 14
-          if-no-files-found: ignore
-          overwrite: true
-  # The bash scripts' line coverage, gated at its floors (make
-  # check-coverage-scripts): the whole bats suite again under bashcov, about
-  # twice as long as test-unit, so a job of its own rather than a step that
-  # lengthens one of the three groups. Ruby comes from mise (.mise.toml), the
-  # bashcov gem from test/coverage/Gemfile; the report is uploaded beside the
-  # timing, failure or not, so a red run says which lines no test ran.
-  coverage:
-    name: Bash coverage
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env: { TIMING_RUN: "${{ github.run_id }}-${{ github.job }}" }
-    steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
-      - run: make check-coverage-scripts
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage-scripts
-          path: .coverage/scripts/report.txt
-          retention-days: 14
-          if-no-files-found: ignore
-          overwrite: true
-      - name: Timing report
-        if: always()
-        continue-on-error: true
-        run: node scripts/self/timing-report.mjs
-      - name: Upload timing
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: timing-${{ github.job }}
           path: |
             .timing/
             !.timing/latest

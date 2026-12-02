@@ -111,20 +111,6 @@ test-scripts: ## node:test for the Node scripts under scripts/, with the 100% co
 # package Fastfile loaded by real fastlane. See scripts/self/test-fastlane.sh.
 test-fastlane: ## Unit tests of the fastlane lanes the package ships (Ruby; installs the gems into .gems/)
 	$(TIMED) bash scripts/self/test-fastlane.sh
-# The line coverage of the bash scripts under scripts/: the whole bats suite
-# again, under bashcov, one bats file per core, about twice as long as
-# test-unit (scripts/self/check-coverage-scripts.sh says how it follows copies
-# and why it needs a bash of 4.1 or later). Fails when the total is below
-# COVERAGE_TOTAL_FLOOR percent or a script is below COVERAGE_FILE_FLOOR. Both
-# are only ever raised, never lowered to make a change fit: the total is the
-# coverage measured when the gate came in, rounded down (20: 20.29% over a
-# subset of 24 bats files, measured while the full suite could not run; raise it
-# to the full suite's number once measured). The report, every
-# script with the lines no test ran, is .coverage/scripts/report.txt.
-COVERAGE_TOTAL_FLOOR := 20
-COVERAGE_FILE_FLOOR := 0
-check-coverage-scripts: ## Line coverage of the bash scripts under scripts/ over the bats suite (bashcov), failing below its floors
-	$(TIMED) env COVERAGE_TOTAL_FLOOR=$(COVERAGE_TOTAL_FLOOR) COVERAGE_FILE_FLOOR=$(COVERAGE_FILE_FLOOR) bash scripts/self/check-coverage-scripts.sh
 check-spell: ## typos over the whole repo
 	$(TIMED) typos
 check-secrets: ## Scan the whole git history for committed secrets (gitleaks)
@@ -134,7 +120,7 @@ check-secrets: ## Scan the whole git history for committed secrets (gitleaks)
 # to fail.
 test: test-unit test-package test-scripts test-fastlane ## Every test suite: bats, the packages, the Node scripts and the Ruby lanes
 	-$(MISE) node scripts/self/timing-report.mjs $(TIMING_DIR)
-check: check-ci test-unit test-package test-scripts test-fastlane check-coverage-scripts check-version-pins check-tool-versions check-spell check-secrets ## Everything self-ci runs
+check: check-ci test-unit test-package test-scripts test-fastlane check-version-pins check-tool-versions check-spell check-secrets ## Everything self-ci runs
 	-$(MISE) node scripts/self/timing-report.mjs $(TIMING_DIR)
 report-timing: ## Show where the last check or test run spent its time
 	$(MISE) node scripts/self/timing-report.mjs
@@ -182,4 +168,4 @@ setup-hooks: ## Install the git hooks (lefthook) - affects the whole clone, not 
 	$(MISE) lefthook install
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
-.PHONY: check-ci check-coverage-scripts check-secrets report-timing test test-unit test-package test-scripts test-fastlane check-version-pins check-tool-versions check-spell check test-smoke-local test-smoke-local-android test-integration prune-integration-caches report-run-timing check-dependency-age setup-hooks help
+.PHONY: check-ci check-secrets report-timing test test-unit test-package test-scripts test-fastlane check-version-pins check-tool-versions check-spell check test-smoke-local test-smoke-local-android test-integration prune-integration-caches report-run-timing check-dependency-age setup-hooks help

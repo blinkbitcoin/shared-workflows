@@ -17,6 +17,3 @@ lefthook-local.yml
 
 # Each integration run's logs, requests and artifacts (make test-integration).
 .integration/
-
-# The bash scripts line coverage report (make check-coverage-scripts).
-.coverage/
