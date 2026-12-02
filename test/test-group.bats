@@ -48,7 +48,7 @@ touch_in() {
 
 @test "this repository's files go to the group of the script they test" {
   local group file
-  for pair in native-release:test/verify-ios.bats native-release:test/ota-export.bats native-release:test/build-env.bats \
+  for pair in native-release:test/verify-ios.bats native-release:test/fingerprint-gate.bats native-release:test/build-env.bats \
     ci-security:test/changed-class.bats ci-security:test/binaries.bats \
     repository:test/workflow-shape.bats repository:test/lib-build-env.bats repository:test/test-group.bats; do
     group="${pair%%:*}" file="${pair#*:}"

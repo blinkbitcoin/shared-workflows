@@ -881,9 +881,40 @@ lane_step_count() {
     || fail "publish-ota's group is not keyed on the published repository: $group"
   [ "$(yq -r '.jobs.publish.concurrency."cancel-in-progress"' "$f")" = "false" ] \
     || fail "publish-ota's group must queue (cancel-in-progress: false), never cancel a publish half-way"
-  # The one job: export and publish are its steps, so one group covers both.
+  # The one job: publish, upload and smoke are its steps, so one group covers them.
   [ "$(yq -r '.jobs | length' "$f")" = "1" ] \
     || fail "publish-ota gained a job; decide whether it must join the publish job's concurrency group"
+}
+
+# eoas 3 exports inside its publish and has no flag to publish an export made
+# beforehand, so an export step before it would only build bytes nothing
+# publishes. The gate comes first, the upload of eoas's output (source maps) runs
+# even when the publish failed, and the smoke check last.
+@test "publish-ota gates, publishes (eoas exports), uploads the export and smoke-checks, in that order" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/publish-ota.yml"
+  steps="$(yq -r '.jobs.publish.steps[].name' "$f" | grep -E '^(Fingerprint gate|Export update|Publish update|Upload OTA export|Manifest smoke check)$' | tr '\n' '|')"
+  [ "$steps" = "Fingerprint gate|Publish update|Upload OTA export|Manifest smoke check|" ] \
+    || fail "publish-ota's steps are not gate, publish, upload, smoke: $steps"
+  ! grep -q 'scripts/ota/export.sh' "$f" || fail "publish-ota still runs the retired export.sh"
+  upload_if="$(yq -r '.jobs.publish.steps[] | select(.name == "Upload OTA export") | .if' "$f")"
+  [ "$upload_if" = '${{ !cancelled() }}' ] || fail "the export upload must run when the publish failed: $upload_if"
+  upload_path="$(yq -r '.jobs.publish.steps[] | select(.name == "Upload OTA export") | .with.path' "$f")"
+  [ "$upload_path" = '${{ env.WORKFLOWS_OTA_DIR }}' ] || fail "the upload is not eoas's output directory: $upload_path"
+}
+
+# eoas takes --rollout-percentage from 1 to 99 and spells a full rollout as no
+# flag, so the input is 1-100 with 100 as the default; 0, the old default, meant
+# nothing to it.
+@test "publish-ota's rollout defaults to 100, and every in-family caller passes 100" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/publish-ota.yml"
+  [ "$(yq -r '.on.workflow_call.inputs.rollout.type' "$f")" = "number" ] || fail "rollout is no longer a number"
+  [ "$(yq -r '.on.workflow_call.inputs.rollout.default' "$f")" = "100" ] || fail "rollout's default is not 100"
+  for wf in publish-internal publish-beta publish-production; do
+    got="$(yq -r '.jobs[] | select(.uses == "./.github/workflows/publish-ota.yml") | .with.rollout' "$REPO_ROOT/.github/workflows/$wf.yml")"
+    [ "$got" = "100" ] || fail "$wf passes rollout '$got' to publish-ota, not 100"
+  done
 }
 
 # A job that calls a reusable workflow cannot carry `timeout-minutes`: GitHub

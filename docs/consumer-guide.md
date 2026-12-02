@@ -2160,14 +2160,14 @@ varies run to run cannot be verified by a downstream script.
 
 ### `publish-ota.yml`
 
-Fingerprint gate → `expo export` → publish → manifest smoke check.
+Fingerprint gate → publish (`eoas` exports, then uploads) → manifest smoke check.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `repository`, `ref`, `working-directory`, `linux-runner`, `macos-runner`, `native-cache-version` | (as above) | `ref` is the commit whose JS becomes the update |
 | `ota-enabled` | `false` | Master switch; `false` skips the whole job. OTA is opt-in per consumer because an update reaches every installed app immediately and cannot be recalled |
 | `channel` | (required) | Update channel/branch (`internal`, `beta`, `production`, …) |
-| `rollout` | `0` | Rollout percentage 0–100 |
+| `rollout` | `100` | Rollout percentage, 1–100. `100` is every device: `eoas` gets no `--rollout-percentage`, which is how it spells a full rollout. 1–99 is a staged rollout. Anything else fails the publish, `0` included: `eoas` 3 takes 1–99 only |
 | `environment` | `''` | GitHub Environment gating the publish |
 | `ota-cli-version` | `3.2.8` | Exact `eoas` version, the one this release pins (`OTA_CLI_VERSION` in `packages/app-tooling/versions.json`); pass one only to override it. Never pass it empty: `scripts/ota/publish.sh` refuses to run unpinned |
 | `baseline-tag` | `''` | **Required whenever `ota-enabled` is true.** Release tag whose `build-info.json` asset is the fingerprint baseline for this channel — see [The OTA fingerprint gate](#the-ota-fingerprint-gate). `latest` is the newest published release that is neither a draft nor a pre-release: the store build a hotfix lands on |
@@ -2176,24 +2176,19 @@ Fingerprint gate → `expo export` → publish → manifest smoke check.
 
 No outputs. Secrets: `consumer-token`, `OTA_PUBLISH_TOKEN` (both optional).
 
-What is published is the export `scripts/ota/export.sh` wrote to `$WORKFLOWS_OTA_DIR`
-— the bytes the fingerprint gate vetted — not an export the CLI performs for
-itself after the gate has run. That export is also uploaded as the
-`ota-export-<channel>` artifact (90 days, `!cancelled()`), **source maps
-included**: an OTA update is the one build whose crash reports cannot be
-symbolicated from a store-side dSYM or mapping file, so those maps are the only
-way to read a stack trace from it and they die with the runner otherwise.
+`eoas` runs `expo export` itself, inside the publish and after the fingerprint
+gate: it has no flag to publish an export made beforehand. Its output directory
+(`$WORKFLOWS_OTA_DIR`) is uploaded as the `ota-export-<channel>` artifact (90
+days, `!cancelled()`), **source maps included**: an OTA update is the one build
+whose crash reports cannot be symbolicated from a store-side dSYM or mapping
+file, so those maps are the only way to read a stack trace from it and they die
+with the runner otherwise.
 
-> **Unverified against the CLI.** `scripts/ota/publish.sh` calls
-> `npx eoas@$OTA_CLI_VERSION publish --branch CHANNEL --rollout-percentage N
-> --input-dir $WORKFLOWS_OTA_DIR --skip-bundler --non-interactive`, with
-> `OTA_PUBLISH_TOKEN` exported to the CLI as `EXPO_TOKEN`. The flags and that
-> variable name come from the OTA runbook (`--input-dir` only takes effect with
-> `--skip-bundler`, as in `eas-cli`) and could not be checked against the CLI
-> offline. Confirm all of it against `npx eoas@<pinned version> publish --help`
-> the first time `ota-cli-version` is pinned in a real environment, and fix the
-> script and this note together. A wrong token name fails as an auth error, not
-> as a flag error.
+`scripts/ota/publish.sh` calls `npx eoas@<ota-cli-version> publish --branch
+CHANNEL --nonInteractive --disableRepositoryCheck --outputDir <relative path>
+--packageRunner "pnpm exec" --emitMetadata`, adding `--rollout-percentage N`
+only for a rollout of 1–99, with `OTA_PUBLISH_TOKEN` exported to the CLI as
+`EXPO_TOKEN`. [docs/ota.md](ota.md#the-eoas-call) says why each flag is there.
 
 ### `pr-release.yml`
 
@@ -2612,7 +2607,7 @@ any repo that has not set the variable. Wrap it:
 ```yaml
     with:
       build-number-offset: ${{ fromJSON(vars.WORKFLOWS_BUILD_NUMBER_OFFSET || '1000') }}
-      rollout: ${{ fromJSON(vars.OTA_ROLLOUT || '0') }}
+      rollout: ${{ fromJSON(vars.OTA_ROLLOUT || '100') }}
 ```
 
 `||` yields the first truthy operand, so an unset (empty, falsy) variable falls

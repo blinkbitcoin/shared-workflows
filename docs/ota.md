@@ -30,14 +30,14 @@ flowchart TB
   commit["the commit being published"] -->|"@expo/fingerprint"| gate
 
   gate -->|"mismatch: the native layer moved"| refuse["refuse to publish;<br/>cut a store build instead"]
-  gate -->|"match, per platform"| export["export.sh<br/>bundle + source maps"]
-  export -->|"eoas publish --branch,<br/>--rollout-percentage"| server["the update server"]
+  gate -->|"match, per platform"| publish["publish.sh: eoas publish<br/>exports bundle + source maps"]
+  publish -->|"--branch, --rollout-percentage<br/>(none at 100%)"| server["the update server"]
   server -->|"smoke.sh asks for the manifest"| smoke["runtime version =<br/>the iOS fingerprint"]
   server -->|"on the next launch"| app["the installed binary<br/>on that channel"]
 ```
 
-The gate runs **before** the export, so an update that cannot be served never
-gets built. Publishes to one channel never overlap: the
+The gate runs **before** the publish, where `eoas` exports the bundle, so an
+update that cannot be served never gets built. Publishes to one channel never overlap: the
 workflow's one job queues per repository and channel
 (`shared-workflows-publish-ota-<repository>-<channel>`, `cancel-in-progress:
 false`), so an older bundle cannot finish last and overwrite a newer one, and a
@@ -153,7 +153,7 @@ The three release pipelines pair it with their prepare job's
 the gate has just proven equal to this commit's. So a hotfix (the publish most
 likely to be made under pressure) is checked like every other. A baseline with
 no fingerprint never gets that far: the fingerprint gate fails on it before the
-export (see [The fingerprint gate](#the-fingerprint-gate)); `smoke.sh` on its
+publish (see [The fingerprint gate](#the-fingerprint-gate)); `smoke.sh` on its
 own, run by hand without either value, just omits the runtime version header.
 
 Then rebuild and ship a store build. An OTA update can only reach a binary that
@@ -176,7 +176,7 @@ matching native layer.
 
 ## The fingerprint gate
 
-Every publish runs `scripts/ota/fingerprint-gate.sh` **before** the export. It
+Every publish runs `scripts/ota/fingerprint-gate.sh` **before** `eoas` exports. It
 computes this commit's iOS and Android fingerprints with the app's own
 `@expo/fingerprint` devDependency and compares them, per platform, against
 `fingerprint.ios` and `fingerprint.android` in the baseline release's
@@ -234,34 +234,50 @@ supersedes the bad update:
 Rolling back is a publish like any other: it passes the same fingerprint gate,
 and the client only picks it up on its next launch.
 
-## Unverified: the `eoas` CLI flags
+## The `eoas` call
 
-`scripts/ota/publish.sh` calls:
+`scripts/ota/publish.sh` runs the pinned CLI (`ota-cli-version`, by default the
+`OTA_CLI_VERSION` in `packages/app-tooling/versions.json`) from the consumer's
+working directory, with the flags `eoas` 3.2.8 defines:
 
 ```
-EXPO_TOKEN="$OTA_PUBLISH_TOKEN" \
-  npx eoas@$OTA_CLI_VERSION publish --branch CHANNEL --rollout-percentage N \
-  --input-dir "$WORKFLOWS_OTA_DIR" --skip-bundler --non-interactive
+EXPO_TOKEN="$OTA_PUBLISH_TOKEN" CI=1 \
+  npx --yes eoas@$OTA_CLI_VERSION publish --branch CHANNEL \
+  --nonInteractive --disableRepositoryCheck \
+  --outputDir <WORKFLOWS_OTA_DIR, relative to the app> \
+  --packageRunner "pnpm exec" --emitMetadata \
+  [--rollout-percentage N]
 ```
 
-Those five flags come from the OTA runbook and **could not be checked against
-the CLI offline**. `--input-dir` and `--skip-bundler` publish the export
-`export.sh` produced, the bytes the fingerprint gate vetted, instead of letting
-the CLI bundle again (in `eas-cli`, whose update command `eoas` follows,
-`--input-dir` only takes effect together with `--skip-bundler`). Confirm all
-five with `npx eoas@<pinned version> publish --help` the first time
-`OTA_CLI_VERSION` is pinned, and fix the script and this note together. The
-token is on the same list: the workflow puts `OTA_PUBLISH_TOKEN` in the publish
-step's environment and the script exports it as `EXPO_TOKEN`, so `EXPO_TOKEN` is
-the name whose use by `eoas` is unverified. A wrong name surfaces as an auth
-error, not as a flag error.
+- **`eoas` exports.** It runs `expo export` itself and has no flag to publish an
+  export made beforehand, so there is no export step: the export happens inside
+  the publish, after the fingerprint gate. Its output directory, source maps
+  included (`eoas` dumps them by default), is uploaded as the
+  `ota-export-<channel>` artifact afterwards, even when the publish failed.
+- **`--outputDir` is relative** because `eoas` joins it to the project
+  directory; the script passes `$WORKFLOWS_OTA_DIR` as a path relative to the
+  consumer root.
+- **`--packageRunner "pnpm exec"`** runs the app's own `expo`, never one `npx`
+  fetches from the registry.
+- **`--disableRepositoryCheck`**: with `--nonInteractive` a dirty tree aborts the
+  publish, and the job checks this repository out into `.workflows/` inside the
+  consumer's checkout.
+- **`--emitMetadata`** writes `xprem-update-metadata.json` (the update id
+  published per platform) into the output directory; the manifest smoke check
+  reads it.
+- **The rollout.** `eoas` takes `--rollout-percentage` from 1 to 99 only, and a
+  full rollout is the flag left out. So the `rollout` input is 1-100, default
+  100: 100 passes no flag, 1-99 passes it, and anything else (0 included, which
+  used to be the default and meant nothing) fails before anything is published.
+- **The token.** The workflow puts `OTA_PUBLISH_TOKEN` in the publish step's
+  environment and the script exports it as `EXPO_TOKEN`, the name `eoas` reads
+  for a server that authenticates through Expo.
 
 ## Fallback: the hosted service
 
 If the self-hosted server does not work out, the fallback is Expo's hosted
 update service (EAS Update). It changes `EXPO_UPDATES_URL` and the publish CLI
-(`eas update` rather than `eoas`), so `scripts/ota/publish.sh` and
-`scripts/ota/export.sh` would need a second implementation behind the same
-interface. Everything else (the toggle, the channel model, the fingerprint gate,
+(`eas update` rather than `eoas`), so `scripts/ota/publish.sh` would need a
+second implementation behind the same interface. Everything else (the toggle, the channel model, the fingerprint gate,
 the baseline-tag contract, the callers) is unchanged, because none of it knows
 which server it is talking to.
