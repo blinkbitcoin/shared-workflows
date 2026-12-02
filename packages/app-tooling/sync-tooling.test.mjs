@@ -814,7 +814,7 @@ test('a copy installed from before sync-tooling is re-pinned at --ref; when that
   assert.equal(stopped.log[0], `pinned @blinkbitcoin/app-tooling at ${RELEASE} (v0.31.0)`);
   assert.equal(read(dir).dependencies['@blinkbitcoin/app-tooling'], SPEC(RELEASE), 'moved where it was, in dependencies');
   assert.deepEqual(stopped.error, [
-    'sync-tooling: the installed @blinkbitcoin/app-tooling 0.11.0 predates sync-tooling, so pnpm exec finds no sync-tooling; v0 is pinned to such a copy until it moves to the release after shared-workflows v0.30.0: run sync-tooling with --ref and a shared-workflows commit that has it',
+    'sync-tooling: the installed @blinkbitcoin/app-tooling 0.11.0 predates sync-tooling, so pnpm exec finds no sync-tooling; v0 is pinned to such a copy until it moves to the next release after shared-workflows v0.30.0 and app-tooling 0.12.0: run sync-tooling with --ref and a shared-workflows commit that has it',
   ]);
   assert.ok(!stopped.exec.some((command) => command.includes('sync-tooling')), 'no hand-off to a copy without it');
   const found = syncFindings(dir, { io: { ...defaultIo, tracked: () => false } });

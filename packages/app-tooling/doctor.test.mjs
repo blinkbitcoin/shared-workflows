@@ -393,7 +393,7 @@ test('a copy pinned before sync-tooling: every fix is the README\'s pnpm dlx com
   const syncFindings = () => ({ problems: ['the "test" script is missing; the shared one is "jest"'], manual: [], notes: [], appToolingMissing: false, packageManager: 'pnpm', predates: '0.11.0' });
   const { code, lines } = doctor({ ...machineOk, syncFindings });
   assert.equal(code, 1);
-  const why = 'the installed @blinkbitcoin/app-tooling 0.11.0 predates sync-tooling, so pnpm exec finds no sync-tooling; v0 is pinned to such a copy until it moves to the release after shared-workflows v0.30.0: run sync-tooling with --ref and a shared-workflows commit that has it';
+  const why = 'the installed @blinkbitcoin/app-tooling 0.11.0 predates sync-tooling, so pnpm exec finds no sync-tooling; v0 is pinned to such a copy until it moves to the next release after shared-workflows v0.30.0 and app-tooling 0.12.0: run sync-tooling with --ref and a shared-workflows commit that has it';
   const text = lines.join('\n');
   assert.ok(text.includes(`FAIL  the "test" script is missing; the shared one is "jest"\n      fix: ${BOOTSTRAP}\n`), text);
   assert.ok(text.includes(`note  ${why}\n      fix: ${BOOTSTRAP}\n`), text);

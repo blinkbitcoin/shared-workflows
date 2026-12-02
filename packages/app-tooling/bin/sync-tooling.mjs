@@ -122,7 +122,7 @@ export function predatesSyncTooling(root, io) {
 }
 /** Why `pnpm exec sync-tooling` is not found in an app whose copy is `version`, and how to move on. */
 export const predates = (version, ref) =>
-  `the installed ${PACKAGE} ${version} predates sync-tooling, so pnpm exec finds no sync-tooling; ${ref} is pinned to such a copy until it moves to the release after shared-workflows v0.30.0: run sync-tooling with --ref and a shared-workflows commit that has it`;
+  `the installed ${PACKAGE} ${version} predates sync-tooling, so pnpm exec finds no sync-tooling; ${ref} is pinned to such a copy until it moves to the next release after shared-workflows v0.30.0 and app-tooling 0.12.0: run sync-tooling with --ref and a shared-workflows commit that has it`;
 /** pnpm-workspace.yaml with the shared build scripts allowed, written when it lacks one; the names added. */
 function allowBuilds(root, io, names, { write, log }) {
   const workspace = workspaceWithBuilds(io.read(path.join(root, WORKSPACE)), names);
