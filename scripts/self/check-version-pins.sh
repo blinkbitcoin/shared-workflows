@@ -27,6 +27,13 @@ maestro_input=$(yq -r '.on.workflow_call.inputs."maestro-version".default' .gith
 grep -q "default: '$MAESTRO_VERSION'" .github/actions/maestro/action.yml || { echo "::error::maestro action default != $MAESTRO_VERSION"; fail=1; }
 bundletool_input=$(yq -r '.on.workflow_call.inputs."bundletool-version".default' .github/workflows/build-android.yml)
 [ "$bundletool_input" = "$BUNDLETOOL_VERSION" ] || { echo "::error::build-android.yml bundletool-version default ($bundletool_input) != $BUNDLETOOL_VERSION"; fail=1; }
+# The eoas pin (OTA_CLI_VERSION): every ota-cli-version default, publish-ota's and
+# the three pipelines' that forward theirs, so a caller that passes none publishes
+# with the CLI this repository was tested against.
+for workflow in .github/workflows/*.yml; do
+  ota_cli=$(yq -r '.on.workflow_call.inputs."ota-cli-version".default // "absent"' "$workflow")
+  [ "$ota_cli" = "absent" ] || [ "$ota_cli" = "$OTA_CLI_VERSION" ] || { echo "::error::$workflow ota-cli-version default ($ota_cli) != $OTA_CLI_VERSION"; fail=1; }
+done
 grep -q "shellcheck = \"$SHELLCHECK_VERSION\"" .mise.toml || { echo "::error::.mise.toml shellcheck != $SHELLCHECK_VERSION"; fail=1; }
 grep -q "actionlint = \"$ACTIONLINT_VERSION\"" .mise.toml || { echo "::error::.mise.toml actionlint != $ACTIONLINT_VERSION"; fail=1; }
 # yq is installed by the native-key action from YQ_VERSION (scripts/ci/yq-version.sh),

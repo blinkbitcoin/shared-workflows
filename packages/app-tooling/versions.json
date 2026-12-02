@@ -168,6 +168,19 @@
       ]
     },
     {
+      "name": "OTA_CLI_VERSION",
+      "value": "3.2.8",
+      "comment": [
+        "eoas, the publish CLI of the self-hosted OTA server (xprem, once expo-open-ota):",
+        "the default of every ota-cli-version input, which scripts/ota/publish.sh runs as",
+        "`npx eoas@<version> publish`. Pinned by the version npm's `latest` dist-tag names,",
+        "never by the highest number: npm also holds a stray 3.3.3 with no GitHub release,",
+        "no image tag and no dist-tag, which a semver-max bumper would offer. The CLI and",
+        "the server are released together under one tag (mercuretechnologies/xprem v<version>)."
+      ],
+      "release": { "repository": "mercuretechnologies/xprem", "tagPrefix": "v" }
+    },
+    {
       "name": "ANDROID_CMDLINE_TOOLS_BUILD",
       "value": "16111833",
       "comment": [

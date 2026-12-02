@@ -138,9 +138,9 @@ on:
         type: boolean
         default: false
       ota-cli-version:
-        description: Exact eoas version for the OTA publish. Empty fails the publish (scripts/ota/publish.sh refuses an unpinned CLI), so pin a version whenever ota-enabled is on
+        description: Exact eoas version for the OTA publish; the default is the one this release of shared-workflows pins (packages/app-tooling/versions.json). Empty fails the publish (scripts/ota/publish.sh refuses an unpinned CLI)
         type: string
-        default: ''
+        default: '3.2.8'
       manifest-url:
         description: Update server manifest URL for the smoke check after a publish (empty skips it)
         type: string

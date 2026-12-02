@@ -73,7 +73,6 @@ inputs the pipeline forwards to its `publish-ota.yml` job:
         "OTA_ENABLED":"${{ vars.OTA_ENABLED }}",
         "EXPO_UPDATES_URL":"${{ vars.EXPO_UPDATES_URL }}"}
       ota-enabled: ${{ vars.OTA_ENABLED == 'true' }}
-      ota-cli-version: ${{ vars.OTA_CLI_VERSION }}
       manifest-url: ${{ vars.EXPO_UPDATES_URL }}
 ```
 
@@ -131,7 +130,7 @@ checked against the upstream README on first deploy.
 | --- | --- | --- |
 | `OTA_ENABLED` | repo variable | `true` |
 | `EXPO_UPDATES_URL` | repo variable | the server's public origin, byte-identical to the server's `EOO_BASE_URL` |
-| `OTA_CLI_VERSION` | repo variable | exact `eoas` version, e.g. `1.4.0`; `scripts/ota/publish.sh` **refuses to run unpinned** |
+| `OTA_CLI_VERSION` | repo variable, optional | an exact `eoas` version, passed as `ota-cli-version` only to override the one this release of shared-workflows pins (`3.2.8`, from `packages/app-tooling/versions.json`); an empty `ota-cli-version` makes `scripts/ota/publish.sh` **refuse to run unpinned**. Pin by the version npm's `latest` dist-tag names, never the highest number: npm also holds a stray `3.3.3` that was never released |
 | `OTA_PUBLISH_TOKEN` | secret (per environment) | one of the server's `EOO_TOKENS` |
 
 Scope `OTA_PUBLISH_TOKEN` per GitHub Environment (`internal`, `beta`,

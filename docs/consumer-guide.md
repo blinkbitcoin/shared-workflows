@@ -2169,7 +2169,7 @@ Fingerprint gate → `expo export` → publish → manifest smoke check.
 | `channel` | (required) | Update channel/branch (`internal`, `beta`, `production`, …) |
 | `rollout` | `0` | Rollout percentage 0–100 |
 | `environment` | `''` | GitHub Environment gating the publish |
-| `ota-cli-version` | `''` | Exact `eoas` version. Never leave this empty in a real caller: `scripts/ota/publish.sh` refuses to run unpinned |
+| `ota-cli-version` | `3.2.8` | Exact `eoas` version, the one this release pins (`OTA_CLI_VERSION` in `packages/app-tooling/versions.json`); pass one only to override it. Never pass it empty: `scripts/ota/publish.sh` refuses to run unpinned |
 | `baseline-tag` | `''` | **Required whenever `ota-enabled` is true.** Release tag whose `build-info.json` asset is the fingerprint baseline for this channel — see [The OTA fingerprint gate](#the-ota-fingerprint-gate). `latest` is the newest published release that is neither a draft nor a pre-release: the store build a hotfix lands on |
 | `manifest-url` | `''` | Manifest URL fetched after publishing as a smoke check; empty skips it. A request that gets no answer or a 5xx is made again, three times in all, 5 seconds apart; any other status is final |
 | `runtime-version` | `''` | Sent as the `expo-runtime-version` header in that check. Empty takes the baseline's iOS fingerprint: the gate only lets an update through when this commit fingerprints the same, and that fingerprint is the runtime version the update is served under |
@@ -3045,7 +3045,7 @@ it up.
 | `dry-run` | `false` | Run every store job without touching a store: each passes it to `publish-store.yml`, whose lane then logs every store call and changes nothing - see [Dry-running a lane](#dry-running-a-lane). The store jobs still run only with `store-uploads-enabled` on |
 | `huawei-environment-variables` | `{}` | JSON object of the non-secret variables the Huawei lane reads (HUAWEI_APP_ID, HUAWEI_UPLOADS_ENABLED, HUAWEI_SUBMIT_DELAY_SECONDS, HUAWEI_FEEDBACK_EMAIL, HUAWEI_TEST_DAYS), with APP_VARIANT |
 | `ota-enabled` | `false` | Whether the OTA publish job runs |
-| `ota-cli-version` | `''` | Exact `eoas` version for the OTA publish. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI), so pin a version whenever `ota-enabled` is on |
+| `ota-cli-version` | `3.2.8` | Exact `eoas` version for the OTA publish, forwarded to `publish-ota.yml`; the default is the one this release pins. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI) |
 | `manifest-url` | `''` | Update server manifest URL for the smoke check after a publish (empty skips it) |
 
 Secrets, all optional: `consumer-token`, `MATCH_PASSWORD`, `MATCH_GIT_URL`, `MATCH_GIT_BASIC_AUTHORIZATION`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`, `HUAWEI_CLIENT_ID`, `HUAWEI_CLIENT_SECRET`, `OTA_PUBLISH_TOKEN`. The caller grants `contents: write` and `actions: read`.
@@ -3079,7 +3079,6 @@ jobs:
         "EXPO_UPDATES_URL":"${{ vars.EXPO_UPDATES_URL }}"}
       store-uploads-enabled: ${{ vars.STORE_UPLOADS_ENABLED == 'true' }}
       ota-enabled: ${{ vars.OTA_ENABLED == 'true' }}
-      ota-cli-version: ${{ vars.OTA_CLI_VERSION }}
       manifest-url: ${{ vars.EXPO_UPDATES_URL }}
     secrets:
       MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
@@ -3131,7 +3130,7 @@ body and uploads nothing.
 | `dry-run` | `false` | Run every store job without touching a store: each passes it to `publish-store.yml`, whose lane then logs every store call and changes nothing - see [Dry-running a lane](#dry-running-a-lane). The store jobs still run only with `store-uploads-enabled` on |
 | `huawei-environment-variables` | `{}` | JSON object of the non-secret variables the Huawei lane reads (HUAWEI_APP_ID, HUAWEI_UPLOADS_ENABLED, HUAWEI_SUBMIT_DELAY_SECONDS, HUAWEI_FEEDBACK_EMAIL, HUAWEI_TEST_DAYS), with APP_VARIANT |
 | `ota-enabled` | `false` | Whether the OTA publish job runs |
-| `ota-cli-version` | `''` | Exact `eoas` version for the OTA publish. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI), so pin a version whenever `ota-enabled` is on |
+| `ota-cli-version` | `3.2.8` | Exact `eoas` version for the OTA publish, forwarded to `publish-ota.yml`; the default is the one this release pins. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI) |
 | `manifest-url` | `''` | Update server manifest URL for the smoke check after a publish (empty skips it) |
 
 Secrets, all optional: `consumer-token`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APP_REVIEW_EMAIL`, `APP_REVIEW_FIRST_NAME`, `APP_REVIEW_LAST_NAME`, `APP_REVIEW_PHONE`, `APP_REVIEW_DEMO_USER`, `APP_REVIEW_DEMO_PASSWORD`, `APP_REVIEW_NOTES`, `PLAY_SERVICE_ACCOUNT_JSON`, `HUAWEI_CLIENT_ID`, `HUAWEI_CLIENT_SECRET`, `OTA_PUBLISH_TOKEN`. The caller grants `contents: write` and `actions: write`.
@@ -3218,7 +3217,7 @@ secrets.
 | `dry-run` | `false` | Run every store job without touching a store: each passes it to `publish-store.yml`, whose lane then logs every store call and changes nothing - see [Dry-running a lane](#dry-running-a-lane). The store jobs still run only with `store-uploads-enabled` on |
 | `huawei-environment-variables` | `{}` | JSON object of the non-secret variables the Huawei lane reads (HUAWEI_APP_ID, HUAWEI_UPLOADS_ENABLED, HUAWEI_SUBMIT_DELAY_SECONDS, HUAWEI_FEEDBACK_EMAIL, HUAWEI_TEST_DAYS), with APP_VARIANT |
 | `ota-enabled` | `false` | Whether the OTA publish job runs |
-| `ota-cli-version` | `''` | Exact `eoas` version for the OTA publish. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI), so pin a version whenever `ota-enabled` is on |
+| `ota-cli-version` | `3.2.8` | Exact `eoas` version for the OTA publish, forwarded to `publish-ota.yml`; the default is the one this release pins. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI) |
 | `manifest-url` | `''` | Update server manifest URL for the smoke check after a publish (empty skips it) |
 
 Secrets, all optional: `consumer-token`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APP_REVIEW_EMAIL`, `APP_REVIEW_FIRST_NAME`, `APP_REVIEW_LAST_NAME`, `APP_REVIEW_PHONE`, `APP_REVIEW_DEMO_USER`, `APP_REVIEW_DEMO_PASSWORD`, `APP_REVIEW_NOTES`, `PLAY_SERVICE_ACCOUNT_JSON`, `HUAWEI_CLIENT_ID`, `HUAWEI_CLIENT_SECRET`, `OTA_PUBLISH_TOKEN`. The caller grants `contents: write`, `actions: read`, `security-events: write` and, with `web`, `pages: write` and `id-token: write`.

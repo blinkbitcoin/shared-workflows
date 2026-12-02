@@ -30,6 +30,13 @@ export GITLEAKS_VERSION="8.30.1"
 # no runner image ships it, so scripts/ci/bundletool-install.sh downloads this
 # exact release.
 export BUNDLETOOL_VERSION="1.18.3"
+# eoas, the publish CLI of the self-hosted OTA server (xprem, once expo-open-ota):
+# the default of every ota-cli-version input, which scripts/ota/publish.sh runs as
+# `npx eoas@<version> publish`. Pinned by the version npm's `latest` dist-tag names,
+# never by the highest number: npm also holds a stray 3.3.3 with no GitHub release,
+# no image tag and no dist-tag, which a semver-max bumper would offer. The CLI and
+# the server are released together under one tag (mercuretechnologies/xprem v<version>).
+export OTA_CLI_VERSION="3.2.8"
 # Machine setup (scripts/setup/*.sh): the pins that take a blank Mac or Linux
 # box to one that builds and tests an app. The compile SDK and build-tools are
 # the platform versions above; the NDK React Native builds with is not here, on

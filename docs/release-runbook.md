@@ -783,7 +783,7 @@ check still runs; export `FASTLANE_SKIP_UPDATE_CHECK=1` there to skip it.
 | `ANDROID_UPLOAD_CERT_SHA256` | `verify-android.sh`, read from the environment (via `environment-variables`); `--cert-sha256` is the manual override | `keytool -list -v -keystore upload.keystore`, the SHA-256 line.<br>**Leave it unset and the signature check reports `skip`** —<br>the gate that exists to catch a wrong signing identity stops checking |
 | `OTA_ENABLED` | the app's Expo config at build time (via `environment-variables`) and the `if:` on every `ota-*` job | `true` to turn OTA on; see [ota.md](ota.md) |
 | `EXPO_UPDATES_URL` | the app's Expo config at build time (via `environment-variables`) and the OTA manifest smoke check | Public origin of the update server |
-| `OTA_CLI_VERSION` | `publish-ota` | Exact `eoas` version; the publish script refuses to run unpinned |
+| `OTA_CLI_VERSION` | `publish-ota` | Optional: an exact `eoas` version to override the `ota-cli-version` default, the one this release pins (`3.2.8`); the publish script refuses to run unpinned |
 | `STORE_NOTES_INCLUDE_CHANGELOG` | `gen-store-notes` in internal's `build-prepare` and in `Store notes`<br>(via `environment-variables`) | `true` appends the changelog where notes are generated |
 | `STORE_NOTES_LLM_PROVIDER` | `gen-store-notes` in `Store notes` (via `environment-variables`) | `anthropic` or `openai`; anything else disables the optional LLM pass |
 | `STORE_NOTES_LLM_MODEL` | `gen-store-notes` in `Store notes` (via `environment-variables`) | Model override for that provider |

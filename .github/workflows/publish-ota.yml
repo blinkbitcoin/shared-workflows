@@ -43,9 +43,9 @@ on:
         type: string
         default: ''
       ota-cli-version:
-        description: Exact eoas version to publish with; never leave this empty in a real caller (an unpinned CLI can change the update format between runs)
+        description: Exact eoas version to publish with; the default is the one this release of shared-workflows pins (packages/app-tooling/versions.json). Empty fails the publish, since an unpinned CLI can change the update format between runs
         type: string
-        default: ''
+        default: '3.2.8'
       baseline-tag:
         description: Release tag whose `build-info.json` asset is the fingerprint baseline for this channel (the store build currently installed on it); `latest` is the newest published release that is not a draft or a pre-release. Required whenever `ota-enabled` is true - a same-run artifact cannot serve, because it would compare the commit against itself
         type: string

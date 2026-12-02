@@ -147,6 +147,18 @@ errors() { grep -c '::error::' <<< "$output" || true; }
   [ "$(errors)" -eq 1 ] || fail "one drift must be one error: $output"
 }
 
+@test "an ota-cli-version default that disagrees with the eoas pin fails the gate, in every workflow that has one" {
+  local wf
+  for wf in publish-ota publish-internal publish-beta publish-production; do
+    copy_tree
+    drift ".github/workflows/$wf.yml" "/ota-cli-version:/,/default:/ s/default: .*/default: '1.4.0'/"
+    run bash "$GATE"
+    [ "$status" -eq 1 ] || fail "$wf: expected exit 1, got $status: $output"
+    contains "$output" "::error::.github/workflows/$wf.yml ota-cli-version default (1.4.0) != $OTA_CLI_VERSION" || fail "$wf: $output"
+    [ "$(errors)" -eq 1 ] || fail "$wf: one drift must be one error: $output"
+  done
+}
+
 @test "each tool pinned in .mise.toml that disagrees with versions.sh fails the gate" {
   local tool want
   for tool in shellcheck actionlint yq typos lefthook zizmor gitleaks; do
