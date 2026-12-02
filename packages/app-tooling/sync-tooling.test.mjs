@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { defaultIo, readConsumer, readContract } from './bin/check-contract.mjs';
-import { main, parseArgs, plan, syncFindings } from './bin/sync-tooling.mjs';
+import { main, parseArgs, plan, pnpmFailed, syncFindings } from './bin/sync-tooling.mjs';
 import { withoutE2e } from './lib/sync-files.mjs';
 import { PLATFORMS } from './lib/platforms.mjs';
 import { readDevDependencies } from './lib/sync-dependencies.mjs';
@@ -129,8 +129,8 @@ test('--check on a fresh app names every difference, changes nothing, and fails'
   assert.ok(error.includes(`oxlint is missing; the shared version is ${devDependencies.pins.oxlint}`));
   assert.ok(error.includes('jest-expo is missing: expo install jest-expo'));
   // 14 scripts, the pins, 4 SDK-tied packages, 6 callers, 9 configuration files,
-  // 2 ignore lines, the .mise.toml block and the Makefile.
-  assert.equal(error.at(-1), `sync-tooling: ${14 + EXPO_PINS.length + 4 + 6 + 9 + 2 + 1 + 1} difference(s); run sync-tooling to apply them`);
+  // 2 ignore lines, the .mise.toml block, the Makefile and pnpm-workspace.yaml's allowBuilds.
+  assert.equal(error.at(-1), `sync-tooling: ${14 + EXPO_PINS.length + 4 + 6 + 9 + 2 + 1 + 1 + 1} difference(s); run sync-tooling to apply them`);
 });
 
 test("an app's own script is kept and noted, a version written another way is set, and a dependency stays where it is", () => {
@@ -153,7 +153,7 @@ test('a failed install is one line naming the command, package.json stays writte
   const dir = app(EXPO);
   const failed = run([], dir, { fails: 'install' });
   assert.equal(failed.code, 1);
-  assert.deepEqual(failed.error, ['sync-tooling: pnpm install failed: see its output above, then run sync-tooling again']);
+  assert.deepEqual(failed.error, [pnpmFailed('install')]);
   assert.equal(failed.exec.length, 1, 'expo install is not tried after it');
   assert.equal(read(dir).devDependencies.oxlint, devDependencies.pins.oxlint);
   const expoFailed = run([], dir, { fails: 'expo' });
@@ -265,6 +265,7 @@ test('plan is what main applies: nothing for an app that has it all', () => {
     platformFiles: { edits: [], manual: [] },
     tsconfig: [],
     eslint: { files: [], packages: [], globalsKeptFor: [], scripts: [] },
+    workspace: { text: null, added: [], manual: null },
   });
 });
 
@@ -533,7 +534,9 @@ test('it ends with the next steps the app as it now is asks for, and doctor and 
   assert.equal(code, 0);
   const steps = log.slice(log.indexOf('next steps:') + 1);
   assert.match(steps[0], /^ {2}1\. mise install: /, '.mise.toml was written');
-  assert.ok(steps.some((step) => /the repository variables the callers read.*: SECURITY_ENABLED \(ci-security\.yml\)$/.test(step)), 'E2E_IOS went with the E2E job');
+  const variables = steps.find((step) => step.includes('the repository variables and secrets each caller reads'));
+  assert.ok(variables.includes('\n     ci-security.yml (no secret)\n       variable SECURITY_ENABLED: optional'), variables);
+  assert.ok(!variables.includes('E2E_IOS'), 'E2E_IOS went with the E2E job');
   assert.ok(steps.some((step) => step.includes('GitHub setting: exempt the gh-pages branch')));
   assert.ok(steps.some((step) => step.includes('E2E is off: no caller runs it while .maestro/ holds no Maestro flow')));
   assert.ok(steps.some((step) => step.includes('to release, the files sync-tooling does not create') && step.includes('fastlane/Fastfile (')));
@@ -646,7 +649,7 @@ test('an npm app moves to pnpm: packageManager and scripts first, then pnpm impo
   const pkg = read(dir);
   assert.equal(pkg.packageManager, 'pnpm@12.3.4');
   assert.equal(pkg.workspaces, undefined);
-  assert.equal(text(dir, 'pnpm-workspace.yaml'), "packages:\n  - 'apps/*'\n");
+  assert.equal(text(dir, 'pnpm-workspace.yaml'), "packages:\n  - 'apps/*'\nallowBuilds:\n  '@parcel/watcher': true\n  lefthook: true\n", 'the workspaces, then the build scripts the shared tooling needs');
   assert.ok(!exists(dir, 'package-lock.json') && !exists(dir, 'node_modules'));
   assert.equal(status(log), 'sync-tooling: done', 'and the rest of the sync ran on the moved app');
 });
@@ -711,7 +714,8 @@ test('without the package it is added at the commit v0 names, installed, and the
     ['pnpm', 'install', '<app>'],
     ['pnpm', 'exec', 'sync-tooling', '--root', dir, '--native-stack', 'bare', '<app>'],
   ]);
-  assert.deepEqual(log, [`added @blinkbitcoin/app-tooling at ${RELEASE} (v0.31.0)`]);
+  assert.deepEqual(log, [`added @blinkbitcoin/app-tooling at ${RELEASE} (v0.31.0)`, 'pnpm-workspace.yaml: allowed the build scripts of @parcel/watcher, lefthook (allowBuilds), which pnpm 12 refuses to install without']);
+  assert.equal(text(dir, 'pnpm-workspace.yaml'), "allowBuilds:\n  '@parcel/watcher': true\n  lefthook: true\n", 'before the install, which would refuse them');
   assert.equal(read(dir).devDependencies['@blinkbitcoin/app-tooling'], SPEC(RELEASE));
   assert.ok(!exists(dir, 'Makefile'), 'the rest is the installed copy\'s to do');
 });
@@ -753,7 +757,7 @@ test('the bootstrap fails, saying why, on a git that cannot list, a ref that is 
   const missing = run(['--ref', 'v9'], app(NONE), { answers: GIT });
   assert.deepEqual([missing.code, missing.error], [1, ['sync-tooling: v9 is no tag, branch or commit of blinkbitcoin/shared-workflows']]);
   const install_ = run([], app(NONE), { answers: GIT, fails: 'install' });
-  assert.deepEqual([install_.code, install_.error], [1, ['sync-tooling: pnpm install failed: see its output above, then run sync-tooling again']]);
+  assert.deepEqual([install_.code, install_.error], [1, [pnpmFailed('install')]]);
   const handOff = run([], app(NONE), { answers: GIT, fails: 'sync-tooling' });
   assert.deepEqual([handOff.code, handOff.error], [1, ['sync-tooling: pnpm exec sync-tooling failed: see its output above, then run sync-tooling again']]);
 });
@@ -774,4 +778,19 @@ test('a branch is added at its commit without a release tag, and a pnpm app that
   const moved = run(['--no-install'], named, { answers: PNPM });
   assert.ok(moved.log.includes('moved from yarn to pnpm 12.3.4: pnpm-lock.yaml kept; removed nothing'));
   assert.equal(read(named).packageManager, 'pnpm@12.3.4');
+});
+
+test("pnpm-workspace.yaml's allowBuilds: the shared entries added once, an inline map left to a human, and a bootstrap over an allowing file writes nothing", () => {
+  const dir = app(BARE);
+  writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), 'allowBuilds: { esbuild: true }\n');
+  const inline = run(['--no-install'], dir);
+  const manual = "pnpm-workspace.yaml writes allowBuilds inline: add '@parcel/watcher': true, lefthook: true to it by hand, or pnpm refuses the install";
+  assert.ok(inline.error.includes(manual), inline.error.join('\n'));
+  assert.equal(text(dir, 'pnpm-workspace.yaml'), 'allowBuilds: { esbuild: true }\n');
+  const allowing = app(NONE);
+  const yaml = "allowBuilds:\n  '@parcel/watcher': true\n  lefthook: false\n";
+  writeFileSync(path.join(allowing, 'pnpm-workspace.yaml'), yaml);
+  const booted = run(['--native-stack', 'bare'], allowing, { answers: GIT });
+  assert.deepEqual([booted.code, booted.log], [0, [`added @blinkbitcoin/app-tooling at ${RELEASE} (v0.31.0)`]]);
+  assert.equal(text(allowing, 'pnpm-workspace.yaml'), yaml, "the app's own false stands");
 });

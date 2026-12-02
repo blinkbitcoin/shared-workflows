@@ -11,14 +11,15 @@ import { readFileSync } from 'node:fs';
 const DEV_DEPENDENCIES_FILE = new URL('../sync/dev-dependencies/package.json', import.meta.url);
 
 /**
- * The shared dev dependencies, as `{ pins, when, expoInstall }`: `pins` maps a
- * package to its exact version, `when` and `expoInstall` map a package to the
- * condition an app must meet to take it (`{ stack?, profile? }`, profile checks
- * when unset).
+ * The shared dev dependencies, as `{ pins, when, expoInstall, allowBuilds }`:
+ * `pins` maps a package to its exact version, `when` and `expoInstall` map a
+ * package to the condition an app must meet to take it (`{ stack?, profile? }`,
+ * profile checks when unset), and `allowBuilds` names the packages in their
+ * tree whose build scripts pnpm must be allowed to run (lib/sync-workspace.mjs).
  */
 export function readDevDependencies(file = DEV_DEPENDENCIES_FILE) {
   const pkg = JSON.parse(readFileSync(file, 'utf8'));
-  return { pins: pkg.devDependencies, when: pkg.appTooling.when, expoInstall: pkg.appTooling.expoInstall };
+  return { pins: pkg.devDependencies, when: pkg.appTooling.when, expoInstall: pkg.appTooling.expoInstall, allowBuilds: Object.keys(pkg.appTooling.allowBuilds) };
 }
 
 /**

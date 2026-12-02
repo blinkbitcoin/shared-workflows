@@ -64,8 +64,8 @@ test('lefthook is the version versions.json pins, which check-tool-versions hold
 
 test('readDevDependencies reads another devDependencies when given one', () => {
   const file = path.join(scratch, 'devDependencies.json');
-  writeFileSync(file, JSON.stringify({ devDependencies: { a: '1.0.0' }, appTooling: { when: { a: {} }, expoInstall: {} } }));
-  assert.deepEqual(readDevDependencies(file), { pins: { a: '1.0.0' }, when: { a: {} }, expoInstall: {} });
+  writeFileSync(file, JSON.stringify({ devDependencies: { a: '1.0.0' }, appTooling: { when: { a: {} }, expoInstall: {}, allowBuilds: { b: 'why' } } }));
+  assert.deepEqual(readDevDependencies(file), { pins: { a: '1.0.0' }, when: { a: {} }, expoInstall: {}, allowBuilds: ['b'] });
 });
 
 // --- which packages an app takes ---------------------------------------------

@@ -1,7 +1,7 @@
 {
   "name": "@blinkbitcoin/app-tooling-dev-dependencies",
   "private": true,
-  "description": "The exact versions sync-tooling writes into an app's devDependencies, and the contract's dev-dependency-pins row holds it to. Dependabot proposes a new patch once it is a day old and a new minor or major once it is 7 days old, and a pin may be at most 90 days old while a newer release exists (self-dependency-age.yml checks it weekly). appTooling.when says which apps take each one (stack, and the contract profile, checks when unset); appTooling.expoInstall lists the packages tied to the Expo SDK, which `expo install` adds at the version that SDK expects; a pin held past that age on purpose is a dependencyAge exception in the repository's app-tooling.json, with its reason.",
+  "description": "The exact versions sync-tooling writes into an app's devDependencies, and the contract's dev-dependency-pins row holds it to. Dependabot proposes a new patch once it is a day old and a new minor or major once it is 7 days old, and a pin may be at most 90 days old while a newer release exists (self-dependency-age.yml checks it weekly). appTooling.when says which apps take each one (stack, and the contract profile, checks when unset); appTooling.expoInstall lists the packages tied to the Expo SDK, which `expo install` adds at the version that SDK expects; appTooling.allowBuilds names the packages in their tree whose build scripts sync-tooling allows in the app's pnpm-workspace.yaml, with why; a pin held past that age on purpose is a dependencyAge exception in the repository's app-tooling.json, with its reason.",
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
     "@commitlint/cli": "21.2.4",
@@ -37,6 +37,10 @@
       "expo-build-properties": {},
       "jest-expo": { "profile": "unit" },
       "typescript": {}
+    },
+    "allowBuilds": {
+      "@parcel/watcher": "jest's file watcher (jest-haste-map), a native module built on install",
+      "lefthook": "its postinstall installs the git hooks"
     }
   }
 }

@@ -688,7 +688,11 @@ sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF] [--check] [--no
   command. A script the app has is left as it is and named when it differs.
   It creates each shared check's configuration the app lacks from
   `sync/files/` (a few lines over the preset, the app's from then on), adds
-  the `.gitignore` lines for the shared checkouts, and keeps the hooks' mise
+  the `.gitignore` lines for the shared checkouts, allows the build scripts
+  the shared packages bring (`appTooling.allowBuilds`: lefthook's and
+  `@parcel/watcher`'s) under `allowBuilds` in `pnpm-workspace.yaml`, which pnpm
+  12 reads in place of `onlyBuiltDependencies` and refuses the install without
+  (`lib/sync-workspace.mjs`; the app's own entries stay), and keeps the hooks' mise
   tools between `# app-tooling:start` and `# app-tooling:end` in
   `.mise.toml`. It creates the CI callers the app lacks, at the ref its own
   callers pin, `security-settings.json`, and a Makefile that includes

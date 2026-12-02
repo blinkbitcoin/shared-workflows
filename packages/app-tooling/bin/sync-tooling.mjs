@@ -84,6 +84,7 @@ import { SHARED_SCRIPTS, sharedCommand } from '../lib/sync-scripts.mjs';
 import { migratedPackage, migrationNotes, migrationPlan, workspaceYaml } from '../lib/sync-package-manager.mjs';
 import { platformFilesPlan } from '../lib/sync-platform-files.mjs';
 import { tsconfigManual } from '../lib/sync-tsconfig.mjs';
+import { WORKSPACE, workspaceWithBuilds } from '../lib/sync-workspace.mjs';
 import { eslintPlan, withEslintScripts, withoutEslint } from '../lib/sync-eslint.mjs';
 import { isCommit, refFromRemote, SHARED, sharedDeps, specFor } from '../lib/pin.mjs';
 import { answerHelp } from '../lib/usage.mjs';
@@ -93,6 +94,21 @@ const PACKAGE_DIR = '/packages/app-tooling';
 /** The config plugin withPlatformVersions adds to an Expo app's configuration. */
 const BUILD_PROPERTIES = 'expo-build-properties';
 const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
+/**
+ * What to do when a pnpm command run with its output on the terminal failed:
+ * the cause pnpm 12 gives most often after a sync, ERR_PNPM_IGNORED_BUILDS for
+ * a dependency of the app's own (sync-tooling allows the shared ones), and the
+ * fix, or else the output to read.
+ */
+export const pnpmFailed = (command) =>
+  `sync-tooling: pnpm ${command} failed. If its output above says ERR_PNPM_IGNORED_BUILDS, a dependency's build script is neither allowed nor denied: add "<name>: true" (or false, to skip it) for each package it names under allowBuilds in ${WORKSPACE}, then run sync-tooling again; otherwise fix what it says, then run sync-tooling again`;
+/** pnpm-workspace.yaml with the shared build scripts allowed, written when it lacks one; the names added. */
+function allowBuilds(root, io, names, { write, log }) {
+  const workspace = workspaceWithBuilds(io.read(path.join(root, WORKSPACE)), names);
+  if (workspace.text === null) return;
+  write(path.join(root, WORKSPACE), workspace.text);
+  log(`${WORKSPACE}: allowed the build scripts of ${workspace.added.join(', ')} (allowBuilds), which pnpm 12 refuses to install without`);
+}
 
 /** The arguments, as `{ root, nativeStack, ref, checkOnly, install }`, or `{ error }`. */
 export function parseArgs(argv, cwd) {
@@ -206,6 +222,7 @@ export function plan(given, contract, devDependencies) {
     platformFiles: platformFilesPlan(consumer.stack.stack, consumer.root, consumer.io),
     tsconfig: tsconfigManual(consumer.root, consumer.io),
     eslint,
+    workspace: workspaceWithBuilds(consumer.io.read(path.join(consumer.root, WORKSPACE)), devDependencies.allowBuilds),
   };
 }
 
@@ -245,6 +262,7 @@ export function describePlan(changes) {
     ...changes.loops.filter((loop) => loop.want === null).map((loop) => `${looping(loop)}: give it a command of its own`),
     ...changes.platformFiles.manual,
     ...changes.tsconfig,
+    ...(changes.workspace.manual ? [changes.workspace.manual] : []),
   ];
   return {
     manual,
@@ -260,6 +278,7 @@ export function describePlan(changes) {
       ...changes.missingExpoPackages.map((name) => `${name} is missing: expo install ${name}`),
       ...changes.files.map((file) => `${file.path} is missing; the shared starter is ${path.posix.normalize(`sync/files/${file.from}`)}`),
       ...changes.gitignore.map((dir) => `.gitignore does not ignore ${dir}/`),
+      ...(changes.workspace.added.length > 0 ? [`${WORKSPACE} does not allow the build scripts of ${changes.workspace.added.join(', ')} (allowBuilds), so pnpm 12 refuses the install: sync-tooling adds them`] : []),
       ...(changes.mise ? ['.mise.toml does not hold the shared tools at their pinned versions, between # app-tooling:start and # app-tooling:end'] : []),
       ...(changes.makefile.text === null ? [] : [changes.makefile.created ? 'Makefile is missing; the shared one includes sync/app.mk' : 'the Makefile does not hold the gates CI runs for this app, between # app-tooling:start and # app-tooling:end']),
       ...changes.platformFiles.edits.map((edit) => `${edit.path} is below the platform versions: sync-tooling raises ${edit.change}`),
@@ -347,7 +366,7 @@ function migrate(consumer, { exec, write, log, error }) {
  * then install and go on in the installed copy. Returns the exit code, or null
  * with --no-install, where this run goes on itself.
  */
-function bootstrap(consumer, args, { exec, write, log, error }) {
+function bootstrap(consumer, args, { exec, write, log, error, io, devDependencies }) {
   let found;
   try {
     found = resolveSharedRef(args.ref, exec);
@@ -363,12 +382,13 @@ function bootstrap(consumer, args, { exec, write, log, error }) {
   write(path.join(consumer.root, 'package.json'), json(pkg));
   log(`added ${PACKAGE} at ${found.commit}${found.version ? ` (${found.version})` : ''}`);
   if (!args.install) return null;
+  allowBuilds(consumer.root, io, devDependencies.allowBuilds, { write, log });
   const handOff = ['exec', 'sync-tooling', '--root', consumer.root, ...(args.nativeStack ? ['--native-stack', args.nativeStack] : [])];
   for (const command of [['install'], handOff]) {
     try {
       exec('pnpm', command, { cwd: consumer.root, stdio: 'inherit' });
     } catch {
-      error(`sync-tooling: pnpm ${command.slice(0, 2).join(' ')} failed: see its output above, then run sync-tooling again`);
+      error(command[0] === 'install' ? pnpmFailed('install') : `sync-tooling: pnpm ${command.slice(0, 2).join(' ')} failed: see its output above, then run sync-tooling again`);
       return 1;
     }
   }
@@ -461,7 +481,7 @@ export function main(
     );
     return 1;
   }
-  const effects = { exec, write, log, error };
+  const effects = { exec, write, log, error, io, devDependencies };
   const reread = () => readConsumer(args.root, io, { nativeStack: args.nativeStack });
   if (!args.checkOnly) {
     const moved = migrate(consumer, effects);
@@ -535,7 +555,8 @@ export function main(
     write(path.join(consumer.root, edit.path), edit.text);
     log(`${edit.path}: raised ${edit.change}`);
   }
-  const wrote = changes.eslint.files.length > 0 || changes.files.length > 0 || changes.gitignore.length > 0 || changes.mise !== null || changes.makefile.text !== null || changes.platformFiles.edits.length > 0;
+  if (changes.workspace.text !== null) allowBuilds(consumer.root, consumer.io, devDependencies.allowBuilds, effects);
+  const wrote = changes.eslint.files.length > 0 || changes.files.length > 0 || changes.gitignore.length > 0 || changes.mise !== null || changes.makefile.text !== null || changes.platformFiles.edits.length > 0 || changes.workspace.text !== null;
   if (args.install) {
     // After it installs a package, expo install writes the package's config
     // plugin into the app's configuration, and fails on a dynamic one
@@ -553,7 +574,7 @@ export function main(
       } catch {
         // Its own output said why; package.json is already written, so the
         // next run picks up from here.
-        error(`sync-tooling: pnpm ${command.join(' ')} failed: see its output above, then run sync-tooling again`);
+        error(command[0] === 'install' ? pnpmFailed('install') : `sync-tooling: pnpm ${command.join(' ')} failed: see its output above, then run sync-tooling again`);
         return 1;
       }
     }
