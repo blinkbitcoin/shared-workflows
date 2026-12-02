@@ -406,7 +406,6 @@ jobs:
       # The release being promoted is the binary now on the beta track.
       baseline-tag: ${{ inputs.tag }}
       manifest-url: ${{ inputs.manifest-url }}
-      runtime-version: ${{ needs.prepare.outputs.fingerprint-ios }}
     secrets:
       consumer-token: ${{ secrets.consumer-token }}
       OTA_PUBLISH_TOKEN: ${{ secrets.OTA_PUBLISH_TOKEN }}

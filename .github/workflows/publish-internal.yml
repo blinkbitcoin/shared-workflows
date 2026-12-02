@@ -473,7 +473,6 @@ jobs:
       # binary now on the internal track: the fingerprint baseline.
       baseline-tag: v${{ needs.prepare.outputs.version }}-build.${{ needs.prepare.outputs.build-number }}
       manifest-url: ${{ inputs.manifest-url }}
-      runtime-version: ${{ needs.prepare.outputs.fingerprint-ios }}
     secrets:
       consumer-token: ${{ secrets.consumer-token }}
       OTA_PUBLISH_TOKEN: ${{ secrets.OTA_PUBLISH_TOKEN }}

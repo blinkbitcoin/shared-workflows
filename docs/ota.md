@@ -194,18 +194,19 @@ id `eoas` just published (from the `xprem-update-metadata.json` that
 check, so it is not held to the id. The request carries the `expo-app-id`
 header `eoas` 3 servers route by, from `EXPO_APP_ID` in `environment-variables`
 (or `OTA_APP_ID`).
-The check defaults to the iOS platform and needs the runtime version to ask for.
-The three release pipelines pair it with their prepare job's
-`fingerprint-ios` output themselves; a caller passes nothing for it. When
-`runtime-version` is empty, as it is for `cd-ota-hotfix.yml` (which calls only
+The check asks for iOS and for Android (`OTA_SMOKE_PLATFORMS`, `ios android` by
+default), each under its own runtime version. `runtime-version` is left empty
+by the three release pipelines and by `cd-ota-hotfix.yml` (which calls only
 `publish-ota.yml`, with `baseline-tag: latest` unless the dispatch names one),
-`scripts/ota/smoke.sh` checks the update of every platform the publish produced,
-iOS and Android, and takes each platform's `fingerprint.ios` or
+so `scripts/ota/smoke.sh` takes each platform's `fingerprint.ios` or
 `fingerprint.android` from the baseline release's `build-info.json`: the
 fingerprint of the binary installed on the channel, which the gate has just
-proven equal to this commit's. A baseline with no fingerprint for a platform
-fails the check, naming it, unless the publish skipped that platform; a
-`runtime-version` the caller passes is used for both. So a hotfix (the publish most
+proven equal to this commit's. The two fingerprints are computed over different
+files and differ, so one platform's is never the other's runtime version. A
+baseline with no fingerprint for a platform fails the check, naming it, unless
+the publish skipped that platform. A `runtime-version` a caller passes is sent
+for every platform, so it suits only an app whose platforms share one runtime
+version. So a hotfix (the publish most
 likely to be made under pressure) is checked like every other. A baseline with
 no fingerprint never gets that far: the fingerprint gate fails on it before the
 publish (see [The fingerprint gate](#the-fingerprint-gate)); `smoke.sh` on its

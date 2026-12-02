@@ -930,6 +930,28 @@ lane_step_count() {
   done
 }
 
+# runtime-version is every platform's runtime version, and smoke.sh checks iOS
+# and Android: one platform's fingerprint there sends the other the wrong
+# runtime version, and the smoke check fails after the update is live. Left
+# empty, each platform takes its own fingerprint from the baseline.
+@test "no caller of publish-ota passes a single platform's fingerprint as runtime-version" {
+  require_cmd yq
+  local wf got
+  for wf in "$REPO_ROOT"/.github/workflows/*.yml "$REPO_ROOT"/test/integration/scenarios/*/caller.yml \
+    "$REPO_ROOT"/test/fixtures/consumer-min/.github/workflows/*.yml "$REPO_ROOT"/test/fixtures/consumer-bare/.github/workflows/*.yml; do
+    [ -f "$wf" ] || continue
+    got="$(yq -r '.jobs[] | select((.uses // "") | test("publish-ota\.yml")) | .with."runtime-version" // ""' "$wf")"
+    case "$got" in
+      *fingerprint-ios* | *fingerprint-android* | *fingerprint.ios* | *fingerprint.android*)
+        fail "${wf#"$REPO_ROOT"/} passes one platform's fingerprint as runtime-version: $got" ;;
+    esac
+  done
+  for wf in publish-internal publish-beta publish-production; do
+    got="$(yq -r '.jobs[] | select(.uses == "./.github/workflows/publish-ota.yml") | .with | has("runtime-version")' "$REPO_ROOT/.github/workflows/$wf.yml")"
+    [ "$got" = "false" ] || fail "$wf passes runtime-version to publish-ota; empty takes each platform's own fingerprint"
+  done
+}
+
 # eoas takes --rollout-percentage from 1 to 99 and spells a full rollout as no
 # flag, so the input is 1-100 with 100 as the default; 0, the old default, meant
 # nothing to it.

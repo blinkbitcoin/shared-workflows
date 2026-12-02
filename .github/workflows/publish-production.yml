@@ -543,7 +543,6 @@ jobs:
       environment-variables: ${{ inputs.environment-variables }}
       baseline-tag: ${{ inputs.tag }}
       manifest-url: ${{ inputs.manifest-url }}
-      runtime-version: ${{ needs.prepare.outputs.fingerprint-ios }}
     secrets:
       consumer-token: ${{ secrets.consumer-token }}
       OTA_PUBLISH_TOKEN: ${{ secrets.OTA_PUBLISH_TOKEN }}
