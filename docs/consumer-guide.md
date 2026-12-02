@@ -460,6 +460,10 @@ pnpm exec sync-tooling --check        # change nothing; exit 1 on any difference
 pnpm exec sync-tooling --no-install   # write the files, install nothing
 ```
 
+After `--no-install`, run `pnpm install` before any `pnpm exec`: pnpm 12
+installs on its own at the first `pnpm exec`, all of it, without saying so.
+The run lists it as a next step when Expo packages are still to add.
+
 `pnpm exec doctor` reports the same findings after its machine checks, each a
 `FAIL` with the command that fixes it: the `sync-tooling` run that applies it,
 or "by hand" for a step `sync-tooling` leaves to you. So the one command to run
