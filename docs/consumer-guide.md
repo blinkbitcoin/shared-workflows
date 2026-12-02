@@ -2172,6 +2172,7 @@ Fingerprint gate → publish (`eoas` exports, then uploads) → manifest smoke c
 | `ota-cli-version` | `3.2.8` | Exact `eoas` version, the one this release pins (`OTA_CLI_VERSION` in `packages/app-tooling/versions.json`); pass one only to override it. Never pass it empty: `scripts/ota/publish.sh` refuses to run unpinned |
 | `baseline-tag` | `''` | **Required whenever `ota-enabled` is true.** Release tag whose `build-info.json` asset is the fingerprint baseline for this channel — see [The OTA fingerprint gate](#the-ota-fingerprint-gate). `latest` is the newest published release that is neither a draft nor a pre-release: the store build a hotfix lands on |
 | `manifest-url` | `''` | Manifest URL fetched after publishing as a smoke check; empty skips it. A request that gets no answer or a 5xx is made again, three times in all, 5 seconds apart; any other status is final |
+| `environment-variables` | `{}` | Non-secret environment published before the fingerprint gate and the publish — see [`environment-variables`](#environment-variables). Pass the build's own (`OTA_ENABLED`, `EXPO_UPDATES_URL`, `EXPO_APP_ID`, `APP_VARIANT`, the `EXPO_PUBLIC_*` values): the Expo config is fingerprinted, so the gate and `eoas`'s runtime version must resolve the configuration `build-prepare.yml` fingerprinted the store build with, and `eoas` reads `updates.url` and the `expo-app-id` request header from it. The three pipelines forward their own |
 | `runtime-version` | `''` | Sent as the `expo-runtime-version` header in that check. Empty takes the baseline's iOS fingerprint: the gate only lets an update through when this commit fingerprints the same, and that fingerprint is the runtime version the update is served under |
 
 No outputs. Secrets: `consumer-token`, `OTA_PUBLISH_TOKEN` (both optional).
@@ -3025,7 +3026,7 @@ it up.
 | `ios-scheme` | (required) | Xcode scheme |
 | `android-package` | (required) | Android application id |
 | `build-number-offset` | `1000` | Added to the commit count to make the build number. A number, so a caller passes fromJSON(vars.X \|\| '1000') for an unset variable |
-| `environment-variables` | `{}` | JSON object of non-secret variables for the prebuild, the lanes and the consumer scripts (APP_VARIANT, OTA_ENABLED, EXPO_UPDATES_URL, the EXPO_PUBLIC_* values). It is a workflow input, so unmasked: build-env.sh refuses a key that looks like a credential |
+| `environment-variables` | `{}` | JSON object of non-secret variables for the prebuild, the lanes and the consumer scripts (APP_VARIANT, OTA_ENABLED, EXPO_UPDATES_URL, EXPO_APP_ID, the EXPO_PUBLIC_* values), also forwarded to the OTA job's `publish-ota.yml`, so its fingerprint gate and `eoas` resolve the configuration this build was fingerprinted with. It is a workflow input, so unmasked: build-env.sh refuses a key that looks like a credential |
 | `app-variant` | `production` | The APP_VARIANT value the store lanes run under |
 | `green-workflow` | `ci.yml` | The caller's CI workflow file that must be green for this commit before anything builds |
 | `stage-environment` | `internal` | The GitHub environment the build and store jobs run in |
@@ -3114,7 +3115,7 @@ body and uploads nothing.
 | `ios-scheme` | (required) | Xcode scheme |
 | `android-package` | (required) | Android application id |
 | `build-number-offset` | `1000` | Added to the commit count to make the build number. A number, so a caller passes fromJSON(vars.X \|\| '1000') for an unset variable |
-| `environment-variables` | `{}` | JSON object of non-secret variables for the prebuild, the lanes and the consumer scripts (APP_VARIANT, OTA_ENABLED, EXPO_UPDATES_URL, the EXPO_PUBLIC_* values). It is a workflow input, so unmasked: build-env.sh refuses a key that looks like a credential |
+| `environment-variables` | `{}` | JSON object of non-secret variables for the prebuild, the lanes and the consumer scripts (APP_VARIANT, OTA_ENABLED, EXPO_UPDATES_URL, EXPO_APP_ID, the EXPO_PUBLIC_* values), also forwarded to the OTA job's `publish-ota.yml`, so its fingerprint gate and `eoas` resolve the configuration this build was fingerprinted with. It is a workflow input, so unmasked: build-env.sh refuses a key that looks like a credential |
 | `app-variant` | `production` | The APP_VARIANT value the store lanes run under |
 | `tag` | (required) | The `vX.Y.Z` release tag to promote. It becomes the checkout ref, the gated and stamped commit and the source of the store notes |
 | `green-workflow` | `cd-internal.yml` | The caller's internal build workflow file, which must be green for the tag's commit and is started once at the tag when it is missing or red |
@@ -3195,7 +3196,7 @@ secrets.
 | `ios-scheme` | (required) | Xcode scheme |
 | `android-package` | (required) | Android application id |
 | `build-number-offset` | `1000` | Added to the commit count to make the build number. A number, so a caller passes fromJSON(vars.X \|\| '1000') for an unset variable |
-| `environment-variables` | `{}` | JSON object of non-secret variables for the prebuild, the lanes and the consumer scripts (APP_VARIANT, OTA_ENABLED, EXPO_UPDATES_URL, the EXPO_PUBLIC_* values). It is a workflow input, so unmasked: build-env.sh refuses a key that looks like a credential |
+| `environment-variables` | `{}` | JSON object of non-secret variables for the prebuild, the lanes and the consumer scripts (APP_VARIANT, OTA_ENABLED, EXPO_UPDATES_URL, EXPO_APP_ID, the EXPO_PUBLIC_* values), also forwarded to the OTA job's `publish-ota.yml`, so its fingerprint gate and `eoas` resolve the configuration this build was fingerprinted with. It is a workflow input, so unmasked: build-env.sh refuses a key that looks like a credential |
 | `app-variant` | `production` | The APP_VARIANT value the store lanes run under |
 | `tag` | (required) | The `vX.Y.Z` release tag to act on |
 | `action` | `release` | What to do with that release - release, rollout, halt, resume or complete |

@@ -466,6 +466,9 @@ jobs:
       rollout: 100
       environment: ${{ inputs.stage-environment }}
       ota-cli-version: ${{ inputs.ota-cli-version }}
+      # The build's own, so the fingerprint gate and eoas see the configuration
+      # the store build was fingerprinted with.
+      environment-variables: ${{ inputs.environment-variables }}
       # The pre-release this run just created carries the build-info.json of the
       # binary now on the internal track: the fingerprint baseline.
       baseline-tag: v${{ needs.prepare.outputs.version }}-build.${{ needs.prepare.outputs.build-number }}

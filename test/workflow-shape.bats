@@ -903,6 +903,27 @@ lane_step_count() {
   [ "$upload_path" = '${{ env.WORKFLOWS_OTA_DIR }}' ] || fail "the upload is not eoas's output directory: $upload_path"
 }
 
+# The Expo config is fingerprinted, so the gate and eoas must resolve the
+# configuration build-prepare fingerprinted the store build with: publish-ota
+# takes environment-variables in the family's shape, publishes it before Setup
+# and the gate, and every pipeline that calls it forwards its own.
+@test "publish-ota publishes environment-variables before the gate, and every pipeline forwards its own" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/publish-ota.yml"
+  [ "$(yq -r '.on.workflow_call.inputs."environment-variables".type' "$f")" = "string" ] || fail "environment-variables is not a string input"
+  [ "$(yq -r '.on.workflow_call.inputs."environment-variables".default' "$f")" = "{}" ] || fail "environment-variables does not default to {}"
+  steps="$(yq -r '.jobs.publish.steps[].name' "$f" | grep -nE '^(Publish environment-variables|Setup|Fingerprint gate|Publish update)$' | cut -d: -f2 | tr '\n' '|')"
+  [ "$steps" = "Publish environment-variables|Setup|Fingerprint gate|Publish update|" ] \
+    || fail "environment-variables is not published before Setup and the gate: $steps"
+  env_step="$(yq -r '.jobs.publish.steps[] | select(.name == "Publish environment-variables") | [.env.WORKFLOWS_BUILD_ENV, .run] | join("|")' "$f")"
+  [ "$env_step" = '${{ inputs.environment-variables }}|bash ".workflows/scripts/release/build-env.sh"' ] \
+    || fail "the step does not run build-env.sh on the input from the literal .workflows path: $env_step"
+  for wf in publish-internal publish-beta publish-production; do
+    got="$(yq -r '.jobs[] | select(.uses == "./.github/workflows/publish-ota.yml") | .with."environment-variables"' "$REPO_ROOT/.github/workflows/$wf.yml")"
+    [ "$got" = '${{ inputs.environment-variables }}' ] || fail "$wf does not forward its environment-variables to publish-ota: $got"
+  done
+}
+
 # eoas takes --rollout-percentage from 1 to 99 and spells a full rollout as no
 # flag, so the input is 1-100 with 100 as the default; 0, the old default, meant
 # nothing to it.

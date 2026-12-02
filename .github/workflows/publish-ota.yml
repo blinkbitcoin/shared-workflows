@@ -54,6 +54,10 @@ on:
         description: Manifest URL fetched after publishing as a smoke check (empty skips the check)
         type: string
         default: ''
+      environment-variables:
+        description: 'Flat JSON object of non-secret environment variables published before the fingerprint gate and the publish (e.g. {"OTA_ENABLED":"true","EXPO_UPDATES_URL":"https://...","EXPO_APP_ID":"..."}); pass the build''s own, so the gate and eoas resolve the same app configuration the store build was fingerprinted with. Keys must be UPPER_SNAKE and anything that reads as a credential is refused - this is a workflow input, so GitHub neither masks nor hides it'
+        type: string
+        default: '{}'
       runtime-version:
         description: Runtime version sent as the expo-runtime-version header in the smoke check; empty takes the baseline's iOS fingerprint, which the fingerprint gate has just proven equal to this commit's
         type: string
@@ -110,6 +114,16 @@ jobs:
           persist-credentials: false
       - name: Publish the release output directories
         run: bash ".workflows/scripts/release/env-publish.sh"
+      # Before Setup and the gate: the Expo config is fingerprinted, so the gate
+      # and eoas's runtime version have to see the same configuration
+      # (updates.url, the variant's identifiers, EXPO_PUBLIC_*) that build-prepare
+      # fingerprinted the store build with, and eoas reads updates.url and the
+      # expo-app-id header from it. Literal `.workflows/` path: $WORKFLOWS_DIR is
+      # published by Setup.
+      - name: Publish environment-variables
+        env:
+          WORKFLOWS_BUILD_ENV: ${{ inputs.environment-variables }}
+        run: bash ".workflows/scripts/release/build-env.sh"
       - name: Setup
         uses: ./.workflows/.github/actions/setup
         with:

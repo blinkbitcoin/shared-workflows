@@ -62,8 +62,14 @@ The build-time value comes from the `OTA_ENABLED` environment variable. A GitHub
 repository *variable* is never automatically an environment variable, so each
 release caller forwards it (and `EXPO_UPDATES_URL`) explicitly in the
 `environment-variables` input of the pipeline it calls, which hands it on to its
-prepare job and, on internal, to both build jobs. The same call passes the OTA
-inputs the pipeline forwards to its `publish-ota.yml` job:
+prepare job, on internal to both build jobs, and to its `publish-ota.yml` job.
+That last one matters as much as the build: the Expo config is part of the
+fingerprint, so the fingerprint gate and `eoas`'s runtime version have to resolve
+the same configuration the store build was fingerprinted with, and `eoas` reads
+`updates.url` and the `expo-app-id` request header from it (`eoas` 3 refuses to
+publish without either). A caller of `publish-ota.yml` alone, such as the hotfix
+caller, passes the same object as its `environment-variables`. The same call
+passes the OTA inputs the pipeline forwards to its `publish-ota.yml` job:
 
 ```yaml
     uses: blinkbitcoin/shared-workflows/.github/workflows/publish-internal.yml@v0
@@ -71,7 +77,8 @@ inputs the pipeline forwards to its `publish-ota.yml` job:
       environment-variables: >-
         {"APP_VARIANT":"production",
         "OTA_ENABLED":"${{ vars.OTA_ENABLED }}",
-        "EXPO_UPDATES_URL":"${{ vars.EXPO_UPDATES_URL }}"}
+        "EXPO_UPDATES_URL":"${{ vars.EXPO_UPDATES_URL }}",
+        "EXPO_APP_ID":"${{ vars.EXPO_APP_ID }}"}
       ota-enabled: ${{ vars.OTA_ENABLED == 'true' }}
       manifest-url: ${{ vars.EXPO_UPDATES_URL }}
 ```

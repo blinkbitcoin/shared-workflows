@@ -538,6 +538,9 @@ jobs:
       rollout: 100
       environment: ${{ inputs.stage-environment }}
       ota-cli-version: ${{ inputs.ota-cli-version }}
+      # The build's own, so the fingerprint gate and eoas see the configuration
+      # the store build was fingerprinted with.
+      environment-variables: ${{ inputs.environment-variables }}
       baseline-tag: ${{ inputs.tag }}
       manifest-url: ${{ inputs.manifest-url }}
       runtime-version: ${{ needs.prepare.outputs.fingerprint-ios }}
