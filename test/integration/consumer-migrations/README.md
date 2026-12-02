@@ -45,6 +45,11 @@ the set is 150fb20 less the same part: applied in name order to 3ca933f, the
 tree differs from 150fb20 exactly as the five alone differ from 829d6ec, and
 every path 0006 touches matches 150fb20.
 
+0007 is the template's d945e08, `git diff 150fb20 d945e08`, a commit on the
+adoption branch after 150fb20, and applies after 0006, since `docs/ota.md` and
+the release callers are in 0005 and 0006 too. Applied in name order to
+3ca933f, every path it touches matches d945e08.
+
 | Patch | Paths | Stands in for the template's |
 | --- | --- | --- |
 | `0001-move-to-expo-sdk-58-and-its-dependencies.patch` | `package.json`, `pnpm-lock.yaml`, `app.config.ts`, `tsconfig.json`, `src/` | 671418f and 9309cf9 (dependency upgrades), 3758449 (the platform versions preset, `expo-build-properties`, TypeScript 7's `paths`), 235a95e (ws and terser), 5ed13b2 (Expo SDK 58, React Native 0.88 and the source and tests it changes), 53c6400 (metro-config 0.88.1, expo-dev-client 58.0.21), 829d6ec (GraphQL codegen and yoga), and the `src/` parts of fec8903 and c977735 |
@@ -53,6 +58,7 @@ every path 0006 touches matches 150fb20.
 | `0004-anchor-init-and-port-pins-on-formatted-markdown.patch` | `scripts/` | fb30bfa (init's tests on Biome-formatted Markdown), 5ca93ed (init's anchors and the port pins), fec8903 and c977735 (their `scripts/` parts) |
 | `0005-format-markdown-and-yaml-and-name-oxlint.patch` | every other Markdown file, `.claude/` | 389b615 (`biome format --write .`), 389c9cd and aa8cdbf (oxlint where ESLint was), the `docs/` parts of fec8903, 83685e3, c977735, 5ed13b2 and 5e9623f |
 | `0006-send-the-expo-app-id-update-header.patch` | `app.config.ts`, `app-tooling.json`, `src/services/updates.ts` and its test, `.env.development`, `.env.example`, `.env.production`, `.github/workflows/cd-{internal,beta,production}.yml`, `docs/ota.md` | 150fb20 (the `expo-app-id` update request header from `EXPO_APP_ID` with OTA on, forwarded by the release callers, kept by `switchChannel`, asserted by the prebuild scenarios) |
+| `0007-take-the-shared-eoas-pin.patch` | `.github/workflows/cd-{internal,beta,production,ota-hotfix}.yml`, `docs/ota.md` | d945e08 (the release callers stop passing `ota-cli-version: ${{ vars.OTA_CLI_VERSION }}`, which overrode the shared workflows' eoas 3.2.8 default with an empty string when the variable was unset; `docs/ota.md` drops the variable) |
 
 To regenerate the set when the adoption branch moves, in a scratch clone of the
 template at the branch's new head:
