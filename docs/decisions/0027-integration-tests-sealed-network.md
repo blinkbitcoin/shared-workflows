@@ -108,18 +108,20 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   (fastlane-plugin-huawei_appgallery_connect 1.1.3) uses the single fixed host
   `connect-api.cloud.huawei.com`; upload targets come back from the API at run
   time, so behind a 403 they are never reached.
-- The OTA command-line tool, eoas (3.2.8 read; no version is pinned anywhere in
-  this family), sends to the app's `updates.url` minus a trailing `/manifest`,
-  or to `--serverUrl` when given. A local server is therefore reached with no
-  change to `publish-ota.yml`: the scenario's app config sets `updates.url`.
-- **The OTA fake is deferred.** The image `deploy/ota` names,
-  `ghcr.io/expo-open-ota/expo-open-ota:v2.0.0`, is denied; the project moved to
-  `ghcr.io/mercuretechnologies/xprem`, which exits on start with `deploy/ota`'s
-  `EOO_*` variables (it wants `JWT_SECRET` and un-prefixed names). And
-  `scripts/ota/publish.sh` does not match eoas 3.2.8's flags: no `--input-dir`
-  or `--skip-bundler`, `--rollout-percentage` takes 1 to 99 only, and the flag
-  is spelled `--nonInteractive`. Both are for a separate change; until then
-  `publish-ota` is untested by the harness.
+- The OTA command-line tool, eoas (3.2.8, the `ota-cli-version` default), sends
+  to the app's `updates.url` minus a trailing `/manifest`, or to `--serverUrl`
+  when given. A local server is therefore reached with no change to
+  `publish-ota.yml`: the scenario's `environment-variables` set `updates.url`.
+- **The OTA server is a fake, `fake-ota.mjs`, not the real image.** The xprem
+  server (`ghcr.io/mercuretechnologies/xprem`) cannot run sealed: its stateless
+  mode asks `api.expo.dev` to authenticate every publish and to map every
+  manifest's channel, and its database mode needs Postgres and a token made
+  through its dashboard before each run. The fake answers what eoas 3.2.8 and
+  the smoke check use (request an upload, upload, mark uploaded, the manifest)
+  as `updates.integration.test` in every scenario cell, and its state is
+  asserted as the `ota` section; the `publish-ota` scenario publishes both
+  platforms through it against a real fingerprint baseline. The real image is
+  proven by `deploy/ota`, outside the harness.
 - The fixture template is migrated by local patches,
   `test/integration/consumer-migrations/*.patch`, which mirror the template's
   adoption branch (Expo SDK 58 and this tooling), applied with

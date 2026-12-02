@@ -1,0 +1,52 @@
+# publish-ota.yml against the fixture consumer and the OTA fake
+# (scripts/integration/fake-ota.mjs, updates.integration.test). The fingerprint
+# baseline is real, made the way publish-internal makes it without the native
+# builds: prepare fingerprints the commit and uploads build-info, release
+# creates the pre-release carrying build-info.json, and ota publishes to the
+# internal channel against that pre-release at a full rollout. eoas exports
+# and uploads both platforms' updates to the fake, and the smoke check asks it
+# for the iOS manifest at the baseline's iOS fingerprint. One
+# environment-variables for prepare and ota, so the gate and eoas resolve the
+# app configuration the baseline was fingerprinted with: OTA on, updates.url at
+# the fake, and the app id and token the fake is started with (run.sh's
+# ota_app_id; secrets.env's OTA_PUBLISH_TOKEN is its ota_token).
+on: push
+permissions:
+  contents: write
+  actions: read
+jobs:
+  prepare:
+    uses: ./.github/workflows/build-prepare.yml
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main
+      stage: internal
+      reserve-tag: true
+      require-green-workflow: ''
+      build-number-offset: 1000
+      environment-variables: >-
+        {"APP_VARIANT":"production","EXPO_PUBLIC_API_URL":"https://api.example.com/graphql","EXPO_PUBLIC_APP_NAME":"RN Mobile Template","EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE":"false","OTA_ENABLED":"true","EXPO_UPDATES_URL":"https://updates.integration.test/manifest","EXPO_APP_ID":"rnmt-integration"}
+  release:
+    needs: prepare
+    uses: ./.github/workflows/publish-github-release.yml
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      mode: create-prerelease
+      release-tag: v${{ needs.prepare.outputs.version }}-build.${{ needs.prepare.outputs.build-number }}
+      title: v${{ needs.prepare.outputs.version }} build ${{ needs.prepare.outputs.build-number }}
+      release-notes-artifact: ''
+      assets-artifacts: build-info
+  ota:
+    needs: [prepare, release]
+    uses: ./.github/workflows/publish-ota.yml
+    secrets: inherit
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main
+      ota-enabled: true
+      channel: internal
+      rollout: 100
+      baseline-tag: v${{ needs.prepare.outputs.version }}-build.${{ needs.prepare.outputs.build-number }}
+      manifest-url: https://updates.integration.test/manifest
+      environment-variables: >-
+        {"APP_VARIANT":"production","EXPO_PUBLIC_API_URL":"https://api.example.com/graphql","EXPO_PUBLIC_APP_NAME":"RN Mobile Template","EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE":"false","OTA_ENABLED":"true","EXPO_UPDATES_URL":"https://updates.integration.test/manifest","EXPO_APP_ID":"rnmt-integration"}

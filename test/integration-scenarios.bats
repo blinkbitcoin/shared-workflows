@@ -14,7 +14,6 @@ WORKFLOWS="$BATS_TEST_DIRNAME/../.github/workflows"
 # Reusable workflows no scenario names, and why. Nothing else belongs here.
 UNCOVERED=(
   build-ios.yml     # macOS-only: the harness runs Linux containers
-  publish-ota.yml   # deferred until OTA is fixed
 )
 
 # Scenarios that prove the harness itself and call no workflow.
