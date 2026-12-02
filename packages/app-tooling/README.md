@@ -853,11 +853,14 @@ rather than with the change. On a laptop it is `make check-dependency-age`.
   `workspace:` or `github:` source is skipped with a note.
 - **Tools:** `--versions-json FILE` also reads a `versions.json` against GitHub
   release dates, as development: each `tools` entry, each `mise` entry with a
-  version of its own (jq, act, semgrep, Ruby, TypeScript) and each `shell` entry that names
+  version of its own (jq, act, semgrep, Ruby) and each `shell` entry that names
   a `release` (`MAESTRO_VERSION`), through its `release`
   (`{ "repository": "owner/name", "tagPrefix": "v" }`, with `"tagSeparator": "_"`
   for a project whose tags read `v3_3_0`). A pinned version without a `release`
-  is a usage error. A line (Ruby's `3.3`, which mise resolves to its newest
+  is a usage error. An `npm:` entry (`npm:typescript`) is read against the npm
+  registry instead, as its package, since that is where mise installs it from
+  and a project's tags need not spell the npm version (TypeScript tags
+  `7.1.0-beta` as `v7.1-beta`). A line (Ruby's `3.3`, which mise resolves to its newest
   patch, or a major alone, node's `26` and pnpm's `12`) is as old as its first
   release, and a newer line counts as newer. `"nameIncludes"` counts a newer
   release only when its GitHub release name holds that text: node's is

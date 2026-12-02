@@ -465,6 +465,14 @@ test('toolPins reads each mise entry with a version of its own and each shell en
   assert.throws(() => toolPins({ mise: [{ tool: 'act', version: '0.2.92' }] }, 'v.json'), /v\.json: act has no release\.repository/);
 });
 
+test('toolPins reads an npm: mise entry against the npm registry as its package, whatever its release says, and skips one with no exact version', () => {
+  const release = { repository: 'microsoft/TypeScript', tagPrefix: 'v' };
+  const [beta, line] = toolPins({ mise: [{ tool: 'npm:typescript', version: '7.1.0-beta', release }, { tool: 'npm:@biomejs/biome', version: '2' }] }, 'versions.json');
+  assert.deepEqual([beta.source, beta.kind, beta.name, beta.registryName, beta.version.text], ['npm', 'dev', 'npm:typescript', 'typescript', '7.1.0-beta']);
+  assert.equal(beta.repository, undefined);
+  assert.deepEqual([line.source, line.registryName, line.skip], ['npm', '@biomejs/biome', 'npm:@biomejs/biome@2 is not an exact version, so it has no age']);
+});
+
 test('a line pin is as old as its first release, read from the list or by its own tag, and a newer line makes it stale', async () => {
   const ruby = { tool: 'ruby', version: '3.3', release: { repository: 'ruby/ruby', tagPrefix: 'v', tagSeparator: '_' } };
   const root = tree({ 'versions.json': { mise: [ruby] }, 'new.json': { mise: [{ ...ruby, version: '4.0' }] } });

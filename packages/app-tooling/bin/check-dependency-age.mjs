@@ -20,7 +20,8 @@
 //                         `nameIncludes` when only some releases count as
 //                         newer, Node's "(LTS)"): every `tools` entry, every
 //                         `mise` entry with a version of its own, and each
-//                         `shell` entry that has a `release` (MAESTRO_VERSION)
+//                         `shell` entry that has a `release` (MAESTRO_VERSION);
+//                         an `npm:` entry against the npm registry instead
 //   --flake-lock FILE     also check a Nix flake.lock: each github input of the
 //                         flake's own, as development (lib/flake-age.mjs says
 //                         how a branch and a release branch are dated)
@@ -213,8 +214,14 @@ export function parseLine(text) {
   return { text: String(text), core: [...parts, Infinity, Infinity].slice(0, 3), pre: [], line: parts };
 }
 
-/** One versions.json pin read against GitHub releases, or a pin skipped with the reason. */
+/**
+ * One versions.json pin read against GitHub releases, or a pin skipped with the
+ * reason. An `npm:` tool is read against the npm registry instead, as its
+ * package: npm is where mise installs it from, and a project's GitHub tags need
+ * not spell the npm version (TypeScript tags 7.1.0-beta as v7.1-beta).
+ */
 function releasePin(name, text, release, file) {
+  if (name.startsWith('npm:')) return { source: 'npm', file, kind: 'dev', ...parsePin(name, `${name}@${text}`) };
   const pin = { source: 'github', file, kind: 'dev', name };
   const version = parseVersion(String(text)) ?? parseLine(text);
   if (!version) return { ...pin, skip: `${text} is not a version or a line, so it has no age` };
