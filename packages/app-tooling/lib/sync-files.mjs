@@ -170,6 +170,37 @@ function runtimeLines(versions) {
  * block now holds instead (two lines for one key is a TOML error).
  */
 export function miseSynced(text, versions = JSON.parse(readFileSync(VERSIONS, 'utf8'))) {
+  const synced = miseToolsSynced(text, versions);
+  return { ...synced, text: withMinVersion(synced.text, versions.minimums.mise) };
+}
+
+const MIN_VERSION = /^\s*min_version\s*=\s*"(\d+(?:\.\d+)*)"\s*(#.*)?$/;
+
+/** Whether dotted version `a` is older than `b`, compared number by number. */
+function older(a, b) {
+  const [x, y] = [a, b].map((version) => version.split('.').map(Number));
+  const at = x.concat(y).findIndex((_, i) => (x[i] ?? 0) !== (y[i] ?? 0));
+  return at !== -1 && (x[at] ?? 0) < (y[at] ?? 0);
+}
+
+/**
+ * `text` with mise's own `min_version = "<floor>"` at its top level, before the
+ * first table, so `mise install` with an older mise says to upgrade it. An app's
+ * own line stays when it asks for as much or more, or is not a plain string.
+ */
+function withMinVersion(text, floor) {
+  const lines = text.split('\n');
+  // There is always a table: the [tools] one the block lives in.
+  const table = lines.findIndex((line) => /^\s*\[/.test(line));
+  const own = lines.slice(0, table).findIndex((line) => /^\s*min_version\s*=/.test(line));
+  if (own === -1) return `min_version = "${floor}"\n${/^\s*$/.test(lines[0]) ? '' : '\n'}${text}`;
+  const found = MIN_VERSION.exec(lines[own]);
+  if (!found || !older(found[1], floor)) return text;
+  lines[own] = `min_version = "${floor}"`;
+  return lines.join('\n');
+}
+
+function miseToolsSynced(text, versions) {
   const block = miseBlock(versions);
   if (text === null) return { text: `[tools]\n${runtimeLines(versions)}\n${block}\n`, moved: [] };
   const start = text.indexOf(START);

@@ -570,6 +570,16 @@ test('the node and pnpm hints pin the versions versions.json does, and the node 
   assert.deepEqual(parseVersion(requirements.tools.find((tool) => tool.name === 'node').minimum), parseVersion(floor));
 });
 
+test("the mise minimum is the floor versions.json names, so an older mise fails with the upgrade fix and the floor passes", () => {
+  const floor = JSON.parse(readFileSync(path.join(HERE, 'versions.json'), 'utf8')).minimums.mise;
+  const mise = requirements.tools.find((tool) => tool.name === 'mise');
+  assert.equal(mise.minimum, floor);
+  assert.match(mise.hint, /^upgrade mise \(brew upgrade mise, or mise self-update\)/);
+  const run = (version) => fakeRun({ 'mise --version': `${version} macos-arm64 (2026-09-02)\n` });
+  assert.deepEqual(checkTool(mise, run('2026.9.1')), { ok: false, reason: `found 2026.9.1, need >= ${floor}` });
+  assert.deepEqual(checkTool(mise, run(floor)), { ok: true, version: floor });
+});
+
 test('the Android hints say how what android.sh records reaches the shell, and the maestro hint where it installs', () => {
   assert.match(readFileSync(path.join(HERE, 'setup', 'android.sh'), 'utf8'), /set_env_local ANDROID_HOME/);
   assert.match(hintOf('ANDROID_HOME'), /\.env\.local.*_\.file = "\.env\.local".*export ANDROID_HOME/);

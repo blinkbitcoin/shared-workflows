@@ -1,11 +1,11 @@
 {
-  "$comment": "The toolchain an app on the baseline may need, checked by the doctor program. `tools` are versioned (a minimum), `commands` pass or fail on their exit status, `env` must be set. An entry with `when` applies only when that file exists in the repository being checked, one with `platform` only on that operating system, and one with `needs` (ios, android, or app for either) only as much as the app builds that platform (lib/doctor-scope.mjs): skipped where nothing builds it, a warning where no CI caller builds it. A repository adds or replaces entries by name in its own doctor.requirements.json, and drops one with `\"skip\": true`. Each hint is a command that fixes it: setup/toolchain.sh installs only what the app's .mise.toml pins, and sync-tooling's block there pins node and pnpm but not java or ruby, so those take `mise use --path .mise.toml`. The node minimum is the package's engines floor, and the maestro minimum must not be newer than MAESTRO_VERSION in scripts/lib/versions.sh.",
+  "$comment": "The toolchain an app on the baseline may need, checked by the doctor program. `tools` are versioned (a minimum), `commands` pass or fail on their exit status, `env` must be set. An entry with `when` applies only when that file exists in the repository being checked, one with `platform` only on that operating system, and one with `needs` (ios, android, or app for either) only as much as the app builds that platform (lib/doctor-scope.mjs): skipped where nothing builds it, a warning where no CI caller builds it. A repository adds or replaces entries by name in its own doctor.requirements.json, and drops one with `\"skip\": true`. Each hint is a command that fixes it: setup/toolchain.sh installs only what the app's .mise.toml pins, and sync-tooling's block there pins node and pnpm but not java or ruby, so those take `mise use --path .mise.toml`. The mise minimum is versions.json minimums.mise (the pypi: backend, v2026.9.7), the node minimum is the package's engines floor, and the maestro minimum must not be newer than MAESTRO_VERSION in scripts/lib/versions.sh.",
   "tools": [
     {
       "name": "mise",
       "command": "mise --version",
-      "minimum": "2024.1.0",
-      "hint": "bash node_modules/@blinkbitcoin/app-tooling/setup/toolchain.sh (installs mise with Homebrew, else from https://mise.run)"
+      "minimum": "2026.9.7",
+      "hint": "upgrade mise (brew upgrade mise, or mise self-update); not installed at all: bash node_modules/@blinkbitcoin/app-tooling/setup/toolchain.sh (installs mise with Homebrew, else from https://mise.run)"
     },
     {
       "name": "git",

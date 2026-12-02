@@ -694,7 +694,8 @@ sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF] [--check] [--no
   12 reads in place of `onlyBuiltDependencies` and refuses the install without
   (`lib/sync-workspace.mjs`; the app's own entries stay), and keeps the hooks' mise
   tools between `# app-tooling:start` and `# app-tooling:end` in
-  `.mise.toml`. It creates the CI callers the app lacks, at the ref its own
+  `.mise.toml`, with mise's own `min_version = "2026.9.7"` at its top level (an app's
+  own stricter line stays), so an older mise says to upgrade instead of failing on `pypi:`. It creates the CI callers the app lacks, at the ref its own
   callers pin, `security-settings.json`, and a Makefile that includes
   `sync/app.mk`, the shared targets; in a Makefile with that include it keeps
   `check-code`, `check` and `ci` between the same markers, over the gates CI
@@ -1084,7 +1085,8 @@ pnpm exec doctor                                                              # 
 - **`ANDROID_HOME`:** `android.sh` records it in the app's `.env.local`.
 - **The doctor's checks:** `doctor.requirements.json` lists the tools, commands
   and environment the doctor checks, each with the command that fixes it. Every
-  repository is checked for mise, git, node (the package's `engines` floor,
+  repository is checked for mise (2026.9.7 or newer, the first with the `pypi:` backend the
+  template's `"pypi:mobsfscan"` uses; `versions.json` `minimums.mise`), git, node (the package's `engines` floor,
   22.12) and pnpm. The rest depends on what the repository builds:
 
   | Checked | When | Skipped, with a `skip` line saying why |

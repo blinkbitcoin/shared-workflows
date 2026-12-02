@@ -1619,6 +1619,10 @@ here, and only these, installs the scanners** from your `.mise.toml`
 them out, which saves about 40 seconds of setup in each check job and over 90 in
 `pr-title.yml` and `pr-store-notes.yml`. Key them in `[tools]` by exactly those
 names; under another name (`"pipx:semgrep"`) every job installs them again.
+`"pypi:mobsfscan"` needs mise 2026.9.7 or newer, the release that renamed the
+`pipx:` backend to `pypi:`; an older mise fails with "pypi is not a valid plugin
+name". `sync-tooling` writes `min_version = "2026.9.7"` into `.mise.toml` so
+`mise install` says to upgrade, and `doctor` fails below it (CI installs a current mise).
 
 **What decides whether a scanner runs.** Two things, together. The input below is
 what this *stage* allows, and `security-settings.json` in your repository is what
@@ -3683,7 +3687,7 @@ only the tools it uses: Java only where Android is built or tested, Maestro runs
 or `apksigner` reads a release APK, and Ruby from ruby/setup-ruby where a lane
 or CocoaPods needs it, never mise's copy; and the security scanners
 (`osv-scanner`, `semgrep` and `"pypi:mobsfscan"`, keyed exactly so in `[tools]`)
-only in the `check-security.yml` jobs that run them. Keep both pinned in `.mise.toml`
+only in the `check-security.yml` jobs that run them (`"pypi:mobsfscan"` needs mise 2026.9.7 or newer). Keep both pinned in `.mise.toml`
 anyway: the Ruby version is read from it. The lanes run from a
 root `fastlane/` by default; a Fastfile elsewhere is the `fastlane-directory`
 input, which `build-ios.yml`, `build-android.yml`, `publish-store.yml`,

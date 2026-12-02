@@ -301,6 +301,7 @@ test('gitignoreWith appends the missing lines under one comment, keeping the tex
 // --- .mise.toml ----------------------------------------------------------------
 
 const BLOCK = miseBlock();
+const FLOOR = `min_version = "${versions.minimums.mise}"`;
 
 test('the block holds the tools the shared hooks run, at the versions versions.json pins', () => {
   assert.deepEqual(MISE_TOOLS, ['typos', 'gitleaks']);
@@ -312,14 +313,14 @@ test('the block holds the tools the shared hooks run, at the versions versions.j
 
 test('with no .mise.toml it writes node, pnpm and the block', () => {
   const { text, moved } = miseSynced(null);
-  assert.equal(text, `[tools]\nnode = "${versions.tools.node.version}"\npnpm = "${versions.tools.pnpm.version}"\n${BLOCK}\n`);
+  assert.equal(text, `${FLOOR}\n\n[tools]\nnode = "${versions.tools.node.version}"\npnpm = "${versions.tools.pnpm.version}"\n${BLOCK}\n`);
   assert.deepEqual(moved, []);
 });
 
 test('a block already there is rewritten in place, and one in sync is left as it is', () => {
   const stale = `[tools]\nnode = "24"\n# app-tooling:start\ntypos = "0.1.0"\n# app-tooling:end\njava = "17"\n`;
   const synced = miseSynced(stale).text;
-  assert.equal(synced, `[tools]\nnode = "24"\n${BLOCK}\njava = "17"\n`);
+  assert.equal(synced, `${FLOOR}\n\n[tools]\nnode = "24"\n${BLOCK}\njava = "17"\n`);
   assert.equal(miseSynced(synced).text, synced);
 });
 
@@ -328,16 +329,33 @@ test("the app's own lines for the block's tools move into it, at the end of [too
   const app = `# tools\n[tools] # the toolchain\nnode = "24"\n# Spelling.\n# Pinned.\ntypos = "1.0.0"\n"gitleaks" = "8.0.0"\n# Ruby.\nruby = "3.3"\n\n[env]\nX = "1"\n`;
   const { text, moved } = miseSynced(app);
   assert.deepEqual(moved, ['typos', 'gitleaks']);
-  assert.equal(text, `# tools\n[tools] # the toolchain\nnode = "24"\n# Ruby.\nruby = "3.3"\n${BLOCK}\n\n[env]\nX = "1"\n`);
+  assert.equal(text, `${FLOOR}\n\n# tools\n[tools] # the toolchain\nnode = "24"\n# Ruby.\nruby = "3.3"\n${BLOCK}\n\n[env]\nX = "1"\n`);
   assert.equal(miseSynced(text).text, text);
   // [tools] as the last table.
-  assert.equal(miseSynced('[tools]\nnode = "24"\n').text, `[tools]\nnode = "24"\n${BLOCK}\n`);
+  assert.equal(miseSynced('[tools]\nnode = "24"\n').text, `${FLOOR}\n\n[tools]\nnode = "24"\n${BLOCK}\n`);
 });
 
 test('a .mise.toml with no [tools] table gains one at its end', () => {
-  assert.equal(miseSynced('[env]\nX = "1"\n').text, `[env]\nX = "1"\n\n[tools]\n${BLOCK}\n`);
-  assert.equal(miseSynced('[env]\nX = "1"').text, `[env]\nX = "1"\n\n[tools]\n${BLOCK}\n`);
-  assert.equal(miseSynced('').text, `[tools]\n${BLOCK}\n`);
+  assert.equal(miseSynced('[env]\nX = "1"\n').text, `${FLOOR}\n\n[env]\nX = "1"\n\n[tools]\n${BLOCK}\n`);
+  assert.equal(miseSynced('[env]\nX = "1"').text, `${FLOOR}\n\n[env]\nX = "1"\n\n[tools]\n${BLOCK}\n`);
+  assert.equal(miseSynced('').text, `${FLOOR}\n\n[tools]\n${BLOCK}\n`);
+});
+
+test("mise's own min_version carries the floor versions.json names, at the top level, and an app's own stricter line stays", () => {
+  const tools = `[tools]\n${BLOCK}\n`;
+  assert.equal(FLOOR, 'min_version = "2026.9.7"');
+  // Too old: replaced in place (its comment goes with the old value); versions compare number by number.
+  assert.equal(miseSynced(`min_version = "2024.1.0" # old\n${tools}`).text, `${FLOOR}\n${tools}`);
+  assert.equal(miseSynced(`min_version = "2026.9"\n${tools}`).text, `${FLOOR}\n${tools}`);
+  assert.equal(miseSynced(`min_version = "2026.9.6"\n${tools}`).text, `${FLOOR}\n${tools}`);
+  // As much or more, or a form that is not a plain string: left as the app wrote it.
+  for (const own of ['min_version = "2026.9.7"', 'min_version = "2026.10.0"', 'min_version = "2026.9.7.1"', 'min_version = { hard = "2024.1.0" }']) {
+    assert.equal(miseSynced(`${own}\n${tools}`).text, `${own}\n${tools}`);
+  }
+  // One under a table is that table's key, not mise's: the top level still gets its own.
+  assert.equal(miseSynced('[settings]\nmin_version = "1"\n').text, `${FLOOR}\n\n[settings]\nmin_version = "1"\n\n${tools}`);
+  // Text that starts with a blank line gets no second one.
+  assert.equal(miseSynced('\n[tools]\n').text, `${FLOOR}\n\n[tools]\n${BLOCK}\n`);
 });
 
 // --- the hooks -----------------------------------------------------------------

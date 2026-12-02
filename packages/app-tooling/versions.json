@@ -12,6 +12,10 @@
     "node": { "version": "26", "args": ["--version"], "match": "major", "release": { "repository": "nodejs/node", "tagPrefix": "v", "nameIncludes": "(LTS)" } },
     "pnpm": { "version": "12", "args": ["--version"], "match": "major", "release": { "repository": "pnpm/pnpm", "tagPrefix": "v" } }
   },
+  "minimums": {
+    "$comment": "The oldest version of a tool an app needs that is not installed from versions.json: the floor, not a pin. mise: its Python backend is `pypi:`, which mise renamed from `pipx:` in v2026.9.7 (keeping `pipx:` as an alias), and the template's .mise.toml keys \"pypi:mobsfscan\" so; an older mise fails with 'pypi is not a valid plugin name'. sync-tooling writes it into an app's .mise.toml as mise's own `min_version`, so `mise install` says to upgrade mise, and the doctor fails below it.",
+    "mise": "2026.9.7"
+  },
   "platforms": {
     "$comment": [
       "What every app is built with and runs on, each the latest stable release: a store refuses an upload built with less (Apple by the Xcode and iOS SDK, Google by the target SDK). Strings, so a shell line can carry them. Moved by hand when Apple or Google ships a stable release (docs/consumer-guide.md, 'Platform versions'), and never edited anywhere else: a shell entry with `platform` (a path such as ios.xcode) takes its value from here.",

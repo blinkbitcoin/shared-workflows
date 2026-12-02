@@ -85,7 +85,8 @@ the page that explains it.
 > app-tooling 0.12.0; until `v0` moves to that release, the
 > `pnpm dlx ...#v0...` command below finds no `sync-tooling`.
 
-**What both need.** [mise](https://mise.jdx.dev), which installs node and pnpm
+**What both need.** [mise](https://mise.jdx.dev) 2026.9.7 or newer (the first with the
+`pypi:` backend the `.mise.toml` uses; `minimums.mise` in `versions.json`), which installs node and pnpm
 from the app's `.mise.toml` at the majors `packages/app-tooling/versions.json`
 pins (`tools.node`, `tools.pnpm`). The package, `@blinkbitcoin/app-tooling`, is a
 git dependency at the same commit the workflow calls pin, installed with pnpm:
