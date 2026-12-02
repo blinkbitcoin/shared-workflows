@@ -2,13 +2,13 @@
 # fastlane/lanes/*.rb, never the tests. lanes_test.rb requires this file before
 # anything else, so SimpleCov is running before the first lane file is loaded.
 #
-# Two processes contribute. The suite itself requires the lane files. One test
-# starts real fastlane on the package Fastfile in a child process
-# (`fastlane lanes`), the only place the Fastfile is loaded; fastlane evaluates
-# the Fastfile and its imports with `eval`, so eval coverage is on, and the child
-# requires this file through RUBYOPT (LaneCoverage.child_env) and writes its
-# results for the suite to merge. Only the suite formats the report and holds the
-# floor.
+# The suite and its child processes contribute. The suite requires the lane
+# files. A few tests start real fastlane on the package Fastfile in a child
+# process (run_real_fastlane), the only place the Fastfile is loaded; fastlane
+# evaluates the Fastfile and its imports with `eval`, so eval coverage is on, and
+# each child requires this file through RUBYOPT (LaneCoverage.child_env) and
+# writes its results for the suite to merge. Only the suite formats the report
+# and holds the floor.
 #
 # The results go to .coverage/fastlane at the repository root (ignored by git),
 # kept apart from any other suite's coverage.
@@ -22,7 +22,10 @@ module LaneCoverage
   CHILD = 'FASTLANE_COVERAGE_CHILD'
 
   # The floor, the measured coverage rounded down. A threshold is never lowered.
-  MINIMUM = { line: 96, branch: 85 }.freeze
+  # The one branch short of 100%: `require 'supply' unless defined?(Supply)` in
+  # lanes/android.rb, whose require runs only inside real fastlane, and loading
+  # the real supply here would replace the double the halt tests depend on.
+  MINIMUM = { line: 100, branch: 99 }.freeze
 
   # The environment a child process that loads the lanes runs with, so what it
   # covers counts too.
@@ -97,9 +100,12 @@ SimpleCov.start do
   enable_coverage :eval
   cover '{Fastfile,lanes/*.rb}'
   if LaneCoverage.child?
-    command_name 'fastlane lanes'
+    command_name "fastlane #{Process.pid}" # one result per child, or each overwrites the last
     finalize_merge false
     formatters []
+    # Stored even when fastlane exits with an error, which SimpleCov otherwise
+    # skips: a lane refusing to start is one of the paths under test.
+    at_exit { SimpleCov.result }
   else
     command_name 'lanes_test'
     formatters [SimpleCov::Formatter::HTMLFormatter, LaneCoverage::Report]
