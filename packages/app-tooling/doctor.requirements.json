@@ -1,41 +1,65 @@
 {
-  "$comment": "The toolchain every app on the baseline needs, checked by the doctor program. `tools` are versioned (a minimum), `commands` pass or fail on their exit status, `env` must be set. An entry with `when` applies only when that file exists in the repository being checked. A repository adds or replaces entries by name in its own doctor.requirements.json, and drops one with `\"skip\": true`. The maestro minimum must not be newer than MAESTRO_VERSION in scripts/lib/versions.sh.",
+  "$comment": "The toolchain an app on the baseline may need, checked by the doctor program. `tools` are versioned (a minimum), `commands` pass or fail on their exit status, `env` must be set. An entry with `when` applies only when that file exists in the repository being checked, one with `platform` only on that operating system, and one with `needs` (ios, android, or app for either) only as much as the app builds that platform (lib/doctor-scope.mjs): skipped where nothing builds it, a warning where no CI caller builds it. A repository adds or replaces entries by name in its own doctor.requirements.json, and drops one with `\"skip\": true`. Each hint is a command that fixes it: setup/toolchain.sh installs only what the app's .mise.toml pins, and sync-tooling's block there pins node and pnpm but not java or ruby, so those take `mise use --path .mise.toml`. The node minimum is the package's engines floor, and the maestro minimum must not be newer than MAESTRO_VERSION in scripts/lib/versions.sh.",
   "tools": [
+    {
+      "name": "mise",
+      "command": "mise --version",
+      "minimum": "2024.1.0",
+      "hint": "bash node_modules/@blinkbitcoin/app-tooling/setup/toolchain.sh (installs mise with Homebrew, else from https://mise.run)"
+    },
+    {
+      "name": "git",
+      "command": "git --version",
+      "minimum": "2.30.0",
+      "hint": "xcode-select --install on macOS; your distribution's git package on Linux"
+    },
     {
       "name": "node",
       "command": "node --version",
-      "minimum": "24.0.0",
-      "hint": "bash node_modules/@blinkbitcoin/app-tooling/setup/toolchain.sh"
+      "minimum": "22.12.0",
+      "hint": "bash node_modules/@blinkbitcoin/app-tooling/setup/toolchain.sh (installs the node .mise.toml pins; with none there: mise use --path .mise.toml node@26)"
     },
     {
       "name": "pnpm",
       "command": "pnpm --version",
       "minimum": "12.0.0",
-      "hint": "bash node_modules/@blinkbitcoin/app-tooling/setup/toolchain.sh"
-    },
-    {
-      "name": "java",
-      "command": "java -version 2>&1",
-      "minimum": "17.0.0",
-      "hint": "bash node_modules/@blinkbitcoin/app-tooling/setup/toolchain.sh (temurin-17 via mise)"
-    },
-    {
-      "name": "ruby",
-      "command": "ruby --version",
-      "minimum": "3.3.0",
-      "hint": "bash node_modules/@blinkbitcoin/app-tooling/setup/toolchain.sh"
+      "hint": "bash node_modules/@blinkbitcoin/app-tooling/setup/toolchain.sh (installs the pnpm .mise.toml pins; with none there: mise use --path .mise.toml pnpm@12)"
     },
     {
       "name": "watchman",
       "command": "watchman --version",
       "minimum": "2024.0.0",
-      "hint": "bash node_modules/@blinkbitcoin/app-tooling/setup/toolchain.sh (or: brew install watchman)"
+      "hint": "bash node_modules/@blinkbitcoin/app-tooling/setup/toolchain.sh (or: brew install watchman)",
+      "needs": "app",
+      "platform": "darwin"
+    },
+    {
+      "name": "ruby",
+      "command": "ruby --version",
+      "minimum": "3.3.0",
+      "hint": "mise use --path .mise.toml ruby@3.3 (pins it there and installs it)",
+      "needs": "app"
+    },
+    {
+      "name": "java",
+      "command": "java -version 2>&1",
+      "minimum": "17.0.0",
+      "hint": "mise use --path .mise.toml java@temurin-17 (pins it there and installs it)",
+      "needs": "android"
+    },
+    {
+      "name": "adb",
+      "command": "adb --version",
+      "minimum": "1.0.41",
+      "hint": "bash node_modules/@blinkbitcoin/app-tooling/setup/android.sh, then add $ANDROID_HOME/platform-tools to PATH",
+      "needs": "android"
     },
     {
       "name": "xcodebuild",
       "command": "xcodebuild -version",
       "minimum": "27.2.0",
       "hint": "Install Xcode 27.2 (the pinned one, versions.json platforms.ios.xcode) from the App Store or with xcodes, then: sudo xcode-select -s /Applications/Xcode.app",
+      "needs": "ios",
       "platform": "darwin"
     },
     {
@@ -43,19 +67,15 @@
       "command": "pod --version",
       "minimum": "1.16.0",
       "hint": "bash node_modules/@blinkbitcoin/app-tooling/setup/ios.sh",
+      "needs": "ios",
       "platform": "darwin"
-    },
-    {
-      "name": "adb",
-      "command": "adb --version",
-      "minimum": "1.0.41",
-      "hint": "bash node_modules/@blinkbitcoin/app-tooling/setup/android.sh, then activate mise (or add $ANDROID_HOME/platform-tools to PATH)"
     },
     {
       "name": "maestro",
       "command": "maestro --version",
       "minimum": "2.10.0",
-      "hint": "bash node_modules/@blinkbitcoin/app-tooling/ci/maestro-install.sh",
+      "hint": "bash node_modules/@blinkbitcoin/app-tooling/ci/maestro-install.sh, then add ~/.maestro/bin to PATH",
+      "needs": "app",
       "optional": true
     }
   ],
@@ -70,7 +90,8 @@
   "env": [
     {
       "name": "ANDROID_HOME",
-      "hint": "bash node_modules/@blinkbitcoin/app-tooling/setup/android.sh (records it in .env.local)"
+      "hint": "bash node_modules/@blinkbitcoin/app-tooling/setup/android.sh, which records it in .env.local; load that file from .mise.toml ([env] _.file = \".env.local\") or export ANDROID_HOME",
+      "needs": "android"
     }
   ]
 }
