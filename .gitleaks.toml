@@ -55,3 +55,25 @@ paths = ['''^test/integration/scenarios/publish-internal/secrets\.env$''']
 regexTarget = "match"
 regexes = ['''^ANDROID_UPLOAD_KEYSTORE_BASE64=MIIKHgIBAzCCCcgGCSqGSIb3DQEHAaCCCbkEggm1MIIJsTCCBbgGCSqGSIb''']
 condition = "AND"
+
+# deploy/ota/.env.example leaves the update server's four secrets empty on
+# purpose (deploy-ota.bats checks an unedited copy is refused, naming each).
+# The generic-api-key rule reads the empty PUBLIC_EXPO_KEY_B64= line together
+# with the next variable's name as a key and its value. Matched on that file and
+# that variable only, so a value someone pastes there is still scanned.
+[[allowlists]]
+description = "the empty OTA key placeholders in deploy/ota/.env.example"
+paths = ['''^deploy/ota/\.env\.example$''']
+regexTarget = "match"
+regexes = ['''^PUBLIC_EXPO_KEY_B64=\s*PRIVATE_EXPO_KEY_B64=$''']
+condition = "AND"
+
+# test/integration-nightly.bats sets the cache keys nightly.sh compares, such as
+# CACHE_MATCHED_KEY=integration-recordings-v2-abc123-800: cache key names with a
+# fake hash and run id, not credentials. Matched on those variables in that file.
+[[allowlists]]
+description = "the integration recordings' cache keys in the nightly test"
+paths = ['''^test/integration-nightly\.bats$''']
+regexTarget = "match"
+regexes = ['''^CACHE_(PRIMARY|MATCHED)_KEY=integration-recordings-v[0-9]+-[a-z0-9-]+$''']
+condition = "AND"
