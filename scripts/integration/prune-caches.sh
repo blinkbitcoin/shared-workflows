@@ -12,7 +12,10 @@
 # - actions/<owner>/<repository>/<commit>: a checkout that no actions.txt of a
 #   run under RUNS names; a run makes it again from the mirror;
 # - consumer/pinned/<key>: a pinned consumer not reused for DAYS (consumer.sh
-#   stamps the entry on every reuse); a run pins again.
+#   stamps the entry on every reuse); a run pins again;
+# - android-sdk: the Android SDK, when no run has mounted it for DAYS (its
+#   .used, which each run that mounts it stamps, or else the directory itself,
+#   is older); a run that needs it provisions it again.
 #
 # The mirror, the template's clone and the test CA are left alone: small, and
 # fetched again only at a cost. Refused while any integration run holds its
@@ -125,5 +128,13 @@ if [ -d "$cache/consumer/pinned" ]; then
   done
 fi
 freed "pinned consumers not reused for $days days" "$rule_kib" "$rule_count"
+
+rule_kib=0
+rule_count=0
+sdk="$cache/android-sdk"
+if [ -d "$sdk" ] && ! recent "$sdk/.used" && { [ -e "$sdk/.used" ] || ! recent "$sdk"; }; then
+  remove "$sdk"
+fi
+freed "the Android SDK, when no run has mounted it for $days days" "$rule_kib" "$rule_count"
 
 log "integration caches: $((total / 1024)) MiB freed in all"

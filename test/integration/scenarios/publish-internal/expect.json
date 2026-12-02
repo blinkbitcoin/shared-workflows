@@ -21,5 +21,8 @@
     "stores": 0
   },
   "set": "slow",
-  "timeoutSeconds": 3000
+  "timeoutSeconds": 3000,
+  "needs": [
+    "android-sdk"
+  ]
 }

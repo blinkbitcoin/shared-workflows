@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Build the two images the integration runs use, and print their tags.
 #
-# Usage: build-images.sh CA_PEM
+# Usage: build-images.sh CA_PEM [PLATFORM]
 #
 # Prints, one per line, integration-runner:<hash> and integration-act:<hash>.
+# With PLATFORM (linux/amd64 or linux/arm64) the runner image is built for it
+# (docker build --platform), for a scenario whose jobs run there, and PLATFORM
+# is in its hash; the act image is always the host's.
 # <hash> is the cksum of the image's Dockerfile, its base image digest (and, for
 # act, the act version) and CA_PEM, so a change to any of them is a new tag and
 # an unchanged checkout never rebuilds: an image is built only when its tag is
@@ -16,7 +19,12 @@
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 
-ca_pem="${1:?usage: build-images.sh CA_PEM}"
+ca_pem="${1:?usage: build-images.sh CA_PEM [PLATFORM]}"
+runner_platform="${2:-}"
+case "$runner_platform" in
+  "" | linux/amd64 | linux/arm64) ;;
+  *) die "PLATFORM is $runner_platform: the runner image is built for linux/amd64 or linux/arm64" ;;
+esac
 [ -f "$ca_pem" ] || die "no such file: $ca_pem (make it with scripts/integration/test-ca.sh DIR HOST...)"
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -62,16 +70,21 @@ build_image() {
   mkdir -p "$context"
   cp "$dockerfile" "$context/Dockerfile"
   cp "$ca_pem" "$context/ca.pem"
-  docker build --build-arg "BASE=$base" "${arguments[@]}" -t "$tag" "$context" >&2 \
+  docker build ${platform_flag[@]+"${platform_flag[@]}"} --build-arg "BASE=$base" "${arguments[@]}" -t "$tag" "$context" >&2 \
     || die "building the integration $name image $tag failed"
 }
 
-runner_tag="integration-runner:$(hash_of "$images/runner.Dockerfile" "$runner_base" "$gh_version" "$ruby_version" "$bundler_version")"
+runner_pins=("$runner_base" "$gh_version" "$ruby_version" "$bundler_version")
+[ -z "$runner_platform" ] || runner_pins+=("$runner_platform")
+runner_tag="integration-runner:$(hash_of "$images/runner.Dockerfile" "${runner_pins[@]}")"
 act_tag="integration-act:$(hash_of "$images/act.Dockerfile" "$act_base" "$act_version")"
 
 group "Build integration images" >&2
+platform_flag=()
+[ -z "$runner_platform" ] || platform_flag=(--platform "$runner_platform")
 build_image runner "$runner_tag" "$images/runner.Dockerfile" "$runner_base" \
   "GH_VERSION=$gh_version" "RUBY_VERSION=$ruby_version" "BUNDLER_VERSION=$bundler_version"
+platform_flag=()
 build_image act "$act_tag" "$images/act.Dockerfile" "$act_base" "ACT_VERSION=$act_version"
 endgroup >&2
 

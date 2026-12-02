@@ -13,7 +13,8 @@
 # the template and the CA are never touched; INTEGRATION_PRUNE_DAYS moves the
 # age; each rule and the total are printed with what they freed; a live run's
 # lock refuses with exit 1 and removes nothing, a stale lock does not; a
-# missing cache prunes nothing; a path that cannot be removed is warned about;
+# missing cache prunes nothing; the Android SDK goes when no run mounted it
+# for the days, by its .used or else its own age; a path that cannot be removed is warned about;
 # and the usage errors (an argument, a bad INTEGRATION_PRUNE_DAYS), exit 2.
 
 load test_helper
@@ -142,4 +143,26 @@ setup() {
     contains "$output" "INTEGRATION_PRUNE_DAYS=$bad: the days unused before an entry goes" || fail "$bad: $output"
   done
   [ -e "$CACHE/proxy/stale" ] || fail "a usage error removed an entry"
+}
+
+@test "the Android SDK goes when no run has mounted it for the days, and stays when one has" {
+  mkdir -p "$CACHE/android-sdk/platform-tools"
+  head -c 1048576 /dev/zero > "$CACHE/android-sdk/platform-tools/adb"
+  touch "$CACHE/android-sdk/.used"
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ] || fail "exit $status: $output"
+  [ -d "$CACHE/android-sdk" ] || fail "an SDK mounted now was removed: $output"
+  contains "$output" "the Android SDK, when no run has mounted it for 14 days: 0 removed" || fail "the rule is not printed: $output"
+  touch -t 202601010000 "$CACHE/android-sdk/.used"
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ] || fail "exit $status: $output"
+  [ ! -e "$CACHE/android-sdk" ] || fail "an SDK unused for 14 days was kept: $output"
+  contains "$output" "the Android SDK, when no run has mounted it for 14 days: 1 removed, 1 MiB freed" || fail "output: $output"
+  # Never stamped: the directory's own age decides.
+  mkdir -p "$CACHE/android-sdk"
+  run bash "$SCRIPT"
+  [ -d "$CACHE/android-sdk" ] || fail "a new SDK without .used was removed: $output"
+  touch -t 202601010000 "$CACHE/android-sdk"
+  run bash "$SCRIPT"
+  [ ! -e "$CACHE/android-sdk" ] || fail "an old SDK without .used was kept: $output"
 }

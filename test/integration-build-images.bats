@@ -261,3 +261,27 @@ BODY
   grep -Fxq '    ! command -v java' "$dockerfile" || fail "the build does not fail when a java is left on PATH"
   ! grep -q 'lib/security/cacerts' "$dockerfile" || fail "a per-JDK cacerts import is back; JAVA_TOOL_OPTIONS covers every JDK"
 }
+
+@test "with a PLATFORM the runner image is built for it under a tag of its own, and the act image stays the host's" {
+  local native amd64 arm64
+  native="$(bash "$SCRIPT" "$CA" 2>/dev/null)"
+  ! builds | grep -q -- "--platform" || fail "a build without PLATFORM named one: $(builds)"
+  : > "$(stub_log docker)"
+  run --separate-stderr bash "$SCRIPT" "$CA" linux/amd64
+  [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
+  amd64="$output"
+  [ "${#lines[@]}" -eq 2 ] || fail "stdout was not two lines: $output"
+  [ "${lines[0]}" != "$(sed -n 1p <<< "$native")" ] || fail "the amd64 runner shares the host's tag: ${lines[0]}"
+  [ "${lines[1]}" = "$(sed -n 2p <<< "$native")" ] || fail "the act tag moved with PLATFORM: ${lines[1]}"
+  builds | grep -F -- "-t ${lines[0]} " | grep -qF -- "build --platform linux/amd64 --build-arg BASE=" || fail "the runner was not built for linux/amd64: $(builds)"
+  builds | grep -F -- "-t ${lines[1]} " | grep -qv -- "--platform" || fail "the act image was built for PLATFORM: $(builds)"
+  arm64="$(bash "$SCRIPT" "$CA" linux/arm64 2>/dev/null)"
+  [ "$(sed -n 1p <<< "$arm64")" != "$(sed -n 1p <<< "$amd64")" ] || fail "two platforms share one runner tag"
+}
+
+@test "a PLATFORM other than linux/amd64 or linux/arm64 is refused before anything is built" {
+  run bash "$SCRIPT" "$CA" windows/amd64
+  [ "$status" -ne 0 ] || fail "windows/amd64 was accepted: $output"
+  contains "$output" "PLATFORM is windows/amd64" || fail "the platform is not named: $output"
+  [ -z "$(builds)" ] || fail "built anyway: $(builds)"
+}

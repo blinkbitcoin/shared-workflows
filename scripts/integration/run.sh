@@ -85,8 +85,23 @@
 # A caller, or a workflow it calls locally, with a job that declares
 # `services:` is refused (exit 2): act would run that job off the sealed network.
 #
-# Env: SET, INTEGRATION_JOBS, INTEGRATION_RUN_LIMIT_SECONDS and
-# INTEGRATION_KEEP_RUNS, each described where it is read. When the run ends,
+# A scenario's expect.json may say what it needs ("needs": kvm, android-sdk)
+# and the platform its jobs run on ("platform": linux/amd64 or linux/arm64).
+# kvm: the jobs get /dev/kvm, and the scenario is skipped where the host has
+# none. android-sdk: the Android SDK in ~/.cache/shared-workflows-integration/
+# android-sdk, mounted into every job at $ANDROID_HOME (/opt/android-sdk), and
+# linux/amd64 unless the scenario says otherwise, since Google's Linux
+# build-tools and NDK are x86-64 only. The SDK is provisioned once, outside the
+# seal, as the actions mirror is (scripts/lib/android-sdk.sh, which asks for
+# the licences, INTEGRATION_ACCEPT_ANDROID_LICENSES=1 agreeing): on GitHub it
+# is part of the runner image, not a job's download, so a replay reads it from
+# disk and never fetches it. Without a platform a scenario runs on the host's.
+# One run takes one platform: act mounts one act-toolcache volume into every
+# job, filled from the first image to use it.
+#
+# Env: SET, INTEGRATION_JOBS, INTEGRATION_RUN_LIMIT_SECONDS,
+# INTEGRATION_KEEP_RUNS and INTEGRATION_ACCEPT_ANDROID_LICENSES, each described
+# where it is read. When the run ends,
 # prune-runs.sh keeps the newest INTEGRATION_KEEP_RUNS runs (10).
 #
 # Env (for the tests): WORKFLOWS_INTEGRATION_SCENARIOS - the scenarios
@@ -99,6 +114,7 @@
 # made from.
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
+source "$(dirname "$0")/../lib/android-sdk.sh"
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 usage="usage: run.sh [--record] [--refresh-cache] [SCENARIO...]"
@@ -136,7 +152,8 @@ scenario_set="${SET:-default}"
 # .filled into it when act ended before its limit); a cold one (the first
 # run, or after --refresh-cache or --record) gets the slow set's, since a job
 # stopped at its limit never reaches the post steps that fill the cache, and
-# the next run would be just as cold.
+# the next run would be just as cold. A cold one keeps a higher timeoutSeconds
+# of its own: the Android build alone takes longer than the slow ceiling.
 default_ceiling=300
 slow_ceiling=1200
 case "$scenario_set" in
@@ -185,15 +202,44 @@ caller_event() {
 }
 
 # scenario_needs SCENARIO - what its expect.json's "needs" lists, one per
-# line; kvm is the one need there is, anything else a setup error.
+# line; kvm and android-sdk are the needs there are, anything else a setup error.
 scenario_needs() {
   local expect="$scenarios_dir/$1/expect.json" needs need
   [ -f "$expect" ] || return 0
   needs="$(yq -p json -o json -r '.needs // [] | .[]' "$expect")" || setup_error "could not read the needs of $expect"
   for need in $needs; do
-    [ "$need" = kvm ] || setup_error "scenario $1: $expect needs $need, and kvm is the one need a scenario can have"
+    case "$need" in
+      kvm | android-sdk) ;;
+      *) setup_error "scenario $1: $expect needs $need, and kvm and android-sdk are the needs a scenario can have" ;;
+    esac
   done
   printf '%s\n' "$needs"
+}
+
+# has_need NEEDS NEED - whether NEEDS (scenario_needs' lines) holds NEED.
+has_need() { grep -qx -- "$2" <<< "$1"; }
+
+case "$(uname -m)" in
+  arm64 | aarch64) platform=linux/arm64 ;;
+  *) platform=linux/amd64 ;;
+esac
+
+# scenario_platform SCENARIO - the platform its jobs run on: its expect.json's
+# "platform", else linux/amd64 when it needs android-sdk, else the host's.
+scenario_platform() {
+  local expect="$scenarios_dir/$1/expect.json" own needs
+  own=""
+  if [ -f "$expect" ]; then
+    own="$(yq -p json -o json -r '.platform // ""' "$expect")" || setup_error "could not read the platform of $expect"
+  fi
+  case "$own" in
+    linux/amd64 | linux/arm64) printf '%s\n' "$own" ;;
+    "")
+      needs="$(scenario_needs "$1")" || exit 2
+      if has_need "$needs" android-sdk; then printf 'linux/amd64\n'; else printf '%s\n' "$platform"; fi
+      ;;
+    *) setup_error "scenario $1: $expect's platform is $own, and linux/amd64 and linux/arm64 are the platforms a scenario can run on" ;;
+  esac
 }
 if [ "${#scenarios_wanted[@]}" -eq 0 ]; then
   for dir in "$scenarios_dir"/*/; do
@@ -215,6 +261,7 @@ for scenario in "${scenarios_wanted[@]}"; do
   fi
   event="$(caller_event "$scenario")" || exit 2
   needs="$(scenario_needs "$scenario")" || exit 2
+  cell_platform="$(scenario_platform "$scenario")" || exit 2
 done
 
 
@@ -601,11 +648,6 @@ for scenario in "${scenarios_wanted[@]}"; do
   touch "$actcache/$scenario/.used" || setup_error "could not stamp the act cache $actcache/$scenario"
 done
 
-case "$(uname -m)" in
-  arm64 | aarch64) platform=linux/arm64 ;;
-  *) platform=linux/amd64 ;;
-esac
-
 log "integration run $run_id: ${scenarios_wanted[*]} on $platform, downloads: $downloads, act caches: ${refresh_cache:+emptied, }$actcache, written to $run_dir"
 
 group "Create the network"
@@ -636,6 +678,16 @@ images="$(bash "$root/scripts/integration/build-images.sh" "$ca_dir/ca.pem")" ||
 runner_image="$(sed -n 1p <<< "$images")"
 act_image="$(sed -n 2p <<< "$images")"
 [ -n "$runner_image" ] && [ -n "$act_image" ] || setup_error "build-images.sh did not print the two image tags: $images"
+# The fakes run on the host's platform; a scenario on another gets the runner
+# image built for its own, `PLATFORM TAG` lines in runner_images.
+runner_images="$platform $runner_image"
+for scenario in "${scenarios_wanted[@]}"; do
+  cell_platform="$(scenario_platform "$scenario")" || exit 2
+  ! grep -q "^$cell_platform " <<< "$runner_images" || continue
+  images="$(bash "$root/scripts/integration/build-images.sh" "$ca_dir/ca.pem" "$cell_platform")" ||
+    setup_error "could not build the integration runner image for $cell_platform"
+  runner_images+=$'\n'"$cell_platform $(sed -n 1p <<< "$images")"
+done
 
 user="$(id -u):$(id -g)"
 sink_address=""
@@ -1000,6 +1052,7 @@ run_cell() {
   local index="$1" scenario="$2" dir="$scenarios_dir/$2" out="$run_dir/$2"
   local started act_status=0 verdict=0 seconds limit seed="" event needs repository act_pid act_started timed_out=""
   local files=() devices="" substitutions=() word words resolutions ceiling set_of cold="" cell_consumer="$consumer_commit"
+  local cell_platform cell_image sdk_options=() container_options
   network="${cell_networks[$index]}"
   fakes_dir="$out/fakes"
   started="$(date +%s)"
@@ -1007,12 +1060,15 @@ run_cell() {
   set_of="$(scenario_set_of "$dir")" || exit 2
   ceiling="$default_ceiling"
   [ "$set_of" != slow ] || ceiling="$slow_ceiling"
+  limit="$(yq -p json -o json -r '.timeoutSeconds // ""' "$dir/expect.json")" || setup_error "could not read $dir/expect.json"
+  [[ "$limit" =~ ^[0-9]*$ ]] || setup_error "scenario $scenario: $dir/expect.json's timeoutSeconds is $limit, not a whole number of seconds"
   if [ ! -f "$actcache/$scenario/.filled" ]; then
     cold=", its act cache cold"
     ceiling="$slow_ceiling"
+    if [ -n "$limit" ] && [ "$limit" -gt "$ceiling" ]; then
+      ceiling="$limit"
+    fi
   fi
-  limit="$(yq -p json -o json -r '.timeoutSeconds // ""' "$dir/expect.json")" || setup_error "could not read $dir/expect.json"
-  [[ "$limit" =~ ^[0-9]*$ ]] || setup_error "scenario $scenario: $dir/expect.json's timeoutSeconds is $limit, not a whole number of seconds"
   if [ -z "$limit" ] || [ "$limit" -gt "$ceiling" ]; then
     limit="$ceiling"
   fi
@@ -1021,7 +1077,15 @@ run_cell() {
   printf 'integration: %s started on %s, stopped after %ss%s (its log: %s/cell.log)\n' "$scenario" "$network" "$limit" "$cold" "$out" >&3
   event="$(caller_event "$scenario")" || exit 2
   needs="$(scenario_needs "$scenario")" || exit 2
-  [ -z "$needs" ] || devices=" --device /dev/kvm"
+  ! has_need "$needs" kvm || devices=" --device /dev/kvm"
+  if has_need "$needs" android-sdk; then
+    devices+=" -v $android_sdk_cache:$android_sdk_dir"
+    sdk_options=(--env "ANDROID_HOME=$android_sdk_dir" --env "ANDROID_SDK_ROOT=$android_sdk_dir")
+  fi
+  container_options="--dns $sink_address$devices"
+  cell_platform="$(scenario_platform "$scenario")" || exit 2
+  cell_image="$(awk -v platform="$cell_platform" '$1 == platform { print $2 }' <<< "$runner_images")"
+  [ -n "$cell_image" ] || setup_error "scenario $scenario: no runner image was built for $cell_platform"
   repository="$(yq -p json -o json -r '.repository // ""' "$dir/expect.json")" || setup_error "could not read $dir/expect.json"
   [ -n "$repository" ] || repository="$consumer_repository"
   # The scenario's secrets and variables go to act as files, never on a command line.
@@ -1060,13 +1124,13 @@ run_cell() {
     "$event" \
     -W "/integration/work/.github/workflows/$scenario-$run_id-$checkout_id.yml" \
     -e /integration/scenario/event.json \
-    -P "ubuntu-latest=$runner_image" \
-    --container-architecture "$platform" \
+    -P "ubuntu-latest=$cell_image" \
+    --container-architecture "$cell_platform" \
     --pull=false \
     --rm \
     --network "$network" \
     --container-daemon-socket - \
-    --container-options "--dns $sink_address$devices" \
+    --container-options "$container_options" \
     --artifact-server-path /integration/out/artifacts \
     --artifact-server-port 34567 \
     --cache-server-port 34568 \
@@ -1074,6 +1138,7 @@ run_cell() {
     --action-cache-path /integration/actcache/actions \
     -s GITHUB_TOKEN=integration-fake-token \
     --env GH_TELEMETRY=false --env DO_NOT_TRACK=1 \
+    ${sdk_options[@]+"${sdk_options[@]}"} \
     ${files[@]+"${files[@]}"} \
     ${substitutions[@]+"${substitutions[@]}"} \
     --var "INTEGRATION_CONSUMER_SHA=$cell_consumer" \
@@ -1109,7 +1174,7 @@ run_cell() {
 
   # The run's own fields, which assert-run.mjs did not know at first. Once it
   # accepts and ignores them, this copy can go and assert-run read $dir itself.
-  yq -p json -o json 'del(.set) | del(.timeoutSeconds) | del(.needs) | del(.repository)' "$dir/expect.json" > "$out/expected/expect.json" ||
+  yq -p json -o json 'del(.set) | del(.timeoutSeconds) | del(.needs) | del(.platform) | del(.repository)' "$dir/expect.json" > "$out/expected/expect.json" ||
     setup_error "could not read $dir/expect.json"
   [ ! -f "$dir/sink-allowed" ] || cp "$dir/sink-allowed" "$out/expected/sink-allowed"
   node "$root/scripts/integration/assert-run.mjs" "$out" "$out/expected" > "$out/verdict.log" 2>&1 || verdict=$?
@@ -1134,6 +1199,7 @@ skipped=()
 runnable=()
 for scenario in "${scenarios_wanted[@]}"; do
   needs="$(scenario_needs "$scenario")" || exit 2
+  has_need "$needs" kvm || needs=""
   if [ -n "$needs" ] && [ -z "$kvm" ]; then
     kvm=absent
     if docker run --rm --network none -v /dev:/host-dev:ro "$runner_image" test -e /host-dev/kvm > /dev/null 2>&1; then
@@ -1149,6 +1215,30 @@ for scenario in "${scenarios_wanted[@]}"; do
     runnable+=("$scenario")
   fi
 done
+
+# One platform a run (the header says why), and the Android SDK, provisioned
+# outside the seal once, when a scenario that runs needs it. Its .used is the
+# last run's that mounted it, which prune-caches.sh reads.
+run_platform=""
+android_sdk_cache="$cache/android-sdk"
+sdk_wanted=""
+for scenario in ${runnable[@]+"${runnable[@]}"}; do
+  cell_platform="$(scenario_platform "$scenario")" || exit 2
+  if [ -n "$run_platform" ] && [ "$cell_platform" != "$run_platform" ]; then
+    setup_error "scenario $scenario runs on $cell_platform and an earlier one on $run_platform: act shares one act-toolcache volume across a run's jobs, so run them in separate runs"
+  fi
+  run_platform="$cell_platform"
+  needs="$(scenario_needs "$scenario")" || exit 2
+  ! has_need "$needs" android-sdk || sdk_wanted=1
+done
+if [ -n "$sdk_wanted" ]; then
+  group "Provision the Android SDK"
+  mkdir -p "$android_sdk_cache" || setup_error "could not make $android_sdk_cache"
+  ( android_sdk_provision "$android_sdk_cache" "$root/scripts" INTEGRATION_ACCEPT_ANDROID_LICENSES "rm -rf $android_sdk_cache" ) ||
+    setup_error "the Android SDK is not provisioned in $android_sdk_cache (above)"
+  touch "$android_sdk_cache/.used" || setup_error "could not stamp $android_sdk_cache"
+  endgroup
+fi
 
 for scenario in ${runnable[@]+"${runnable[@]}"}; do
   cell_networks+=("integration-$run_id-$scenario-$checkout_id")

@@ -187,6 +187,10 @@ case "$1" in
         ;;
       *" -d "*) echo fake-container-id ;;
       *"test -e /host-dev/kvm"*) [ -n "${FAKE_KVM:-}" ] || exit 1 ;;
+      # The Android SDK's readiness check (FAKE_SDK_READY: provisioned) and
+      # its provisioning, which exits FAKE_SDK_PROVISION_EXIT.
+      *" test -f /opt/android-sdk/licenses/android-sdk-license "*) [ -n "${FAKE_SDK_READY:-}" ] || exit 1 ;;
+      *smoke-android-sdk.sh*) exit "${FAKE_SDK_PROVISION_EXIT:-0}" ;;
       *)
         # The act container: its cell's run directory is the one mounted at /integration/out.
         out=""
@@ -561,6 +565,19 @@ BODY
   [ "$status" -eq 1 ] || fail "status $status: $output"
   contains "$output" "stuck started on $(cell_network stuck), stopped after 1s, its act cache cold" || fail "a lower timeoutSeconds was not kept on a cold cache: $output"
   [ ! -e "$actcache/stuck/.filled" ] || fail "a run stopped at its limit was marked filled"
+}
+
+@test "a cold act cache keeps a timeoutSeconds above the slow ceiling, and a warm one is held to the ceiling" {
+  scenario build
+  printf '{"set": "slow", "timeoutSeconds": 3000, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/build/expect.json"
+  run bash "$SCRIPT" build
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "build started on $(cell_network build), stopped after 3000s, its act cache cold" || fail "a cold cache did not keep timeoutSeconds 3000: $output"
+  [ "$(cat "$(the_run)/build/limit")" = 3000 ] || fail "the limit file is not 3000"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  run bash "$SCRIPT" build
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  grep -qE "build started on [^ ]+, stopped after 1200s \(its log" <<< "$output" || fail "a warm cache was not held to the slow ceiling: $output"
 }
 
 @test "a timeoutSeconds that is not a whole number is a setup error naming the scenario" {
@@ -1730,4 +1747,109 @@ tuf_timestamp() {
   [ "$status" -eq 1 ] || fail "status $status: $output"
   contains "$output" "jobs.buildx: the caller declares no job buildx; it has: own, call, deep, build" || fail "the misspelled key passed: $output"
   not_contains "$output" "jobs.own:" || fail "a declared key failed: $output"
+}
+
+# host_platform - the platform a scenario without one of its own runs on here.
+host_platform() { case "$(uname -m)" in arm64 | aarch64) echo linux/arm64 ;; *) echo linux/amd64 ;; esac; }
+# act_call NAME - the fake docker's call that ran scenario NAME's act.
+act_call() { docker_calls "run --rm --name $(cell_network "$1")-act"; }
+# runner_of NAME - the runner image scenario NAME's act was given.
+runner_of() { act_call "$1" | grep -oE 'ubuntu-latest=[^ ]+' | sed 's/^ubuntu-latest=//'; }
+
+@test "a scenario that needs android-sdk runs amd64 with the provisioned SDK mounted at ANDROID_HOME, and asks nothing once it is there" {
+  scenario android
+  printf '{"set": "slow", "needs": ["android-sdk"], "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/android/expect.json"
+  local sdk="$XDG_CACHE_HOME/shared-workflows-integration/android-sdk"
+  FAKE_SDK_READY=1 run bash "$SCRIPT" android < /dev/null
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$(act_call android)" "--container-architecture linux/amd64" || fail "not amd64: $(act_call android)"
+  contains "$(act_call android)" "--container-options --dns 10.0.0.2 -v $sdk:/opt/android-sdk " || fail "the SDK is not mounted: $(act_call android)"
+  contains "$(act_call android)" "--env ANDROID_HOME=/opt/android-sdk --env ANDROID_SDK_ROOT=/opt/android-sdk" || fail "ANDROID_HOME is not set: $(act_call android)"
+  [[ "$(runner_of android)" =~ ^integration-runner:[0-9]+$ ]] || fail "no runner image: $(act_call android)"
+  docker_calls "run --rm --platform linux/amd64 -v $sdk:/opt/android-sdk" | grep -q "test -f" || fail "the SDK was not checked: $(stub_calls docker)"
+  ! docker_calls "smoke-android-sdk.sh" | grep -q . || fail "a provisioned SDK was provisioned again"
+  [ -f "$sdk/.used" ] || fail "the SDK's last use was not stamped for prune-caches.sh"
+  traced "$output" "Provision the Android SDK" || fail "not traced: $output"
+}
+
+@test "a scenario without android-sdk gets no SDK, no check of it, and the host's platform and runner image" {
+  scenario android
+  printf '{"needs": ["android-sdk"], "platform": "%s", "jobs": {}}\n' "$(host_platform)" > "$WORKFLOWS_INTEGRATION_SCENARIOS/android/expect.json"
+  FAKE_SDK_READY=1 run bash "$SCRIPT" hello android
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$(act_call hello)" "--container-architecture $(host_platform)" || fail "hello is not on the host's platform: $(act_call hello)"
+  not_contains "$(act_call hello)" "android-sdk" || fail "hello got the SDK: $(act_call hello)"
+  not_contains "$(act_call hello)" "ANDROID_HOME" || fail "hello got ANDROID_HOME: $(act_call hello)"
+  contains "$(act_call android)" "--container-architecture $(host_platform)" || fail "the scenario's own platform was not kept: $(act_call android)"
+  [ "$(runner_of hello)" = "$(runner_of android)" ] || fail "one platform, two runner images: $(runner_of hello) $(runner_of android)"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  : > "$(stub_log docker)"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  ! docker_calls "/opt/android-sdk" | grep -q . || fail "a run without android-sdk touched the SDK: $(docker_calls /opt/android-sdk)"
+}
+
+@test "a scenario's platform picks its jobs' platform and a runner image built for it; any other platform is a setup error" {
+  scenario intel
+  printf '{"platform": "linux/amd64", "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/intel/expect.json"
+  scenario arm
+  printf '{"platform": "linux/arm64", "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/arm/expect.json"
+  run bash "$SCRIPT" intel
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$(act_call intel)" "--container-architecture linux/amd64" || fail "intel: $(act_call intel)"
+  local intel_image="$(runner_of intel)"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  run bash "$SCRIPT" arm
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$(act_call arm)" "--container-architecture linux/arm64" || fail "arm: $(act_call arm)"
+  [ "$(runner_of arm)" != "$intel_image" ] || fail "amd64 and arm64 share a runner image: $intel_image"
+  printf '{"platform": "linux/riscv64", "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/arm/expect.json"
+  run bash "$SCRIPT" arm
+  [ "$status" -eq 2 ] || fail "linux/riscv64 was accepted: $status $output"
+  contains "$output" "platform is linux/riscv64" || fail "the platform is not named: $output"
+}
+
+@test "a run of scenarios on two platforms is a setup error before any cell, naming the shared toolcache" {
+  scenario intel
+  printf '{"platform": "linux/amd64", "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/intel/expect.json"
+  scenario arm
+  printf '{"platform": "linux/arm64", "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/arm/expect.json"
+  run bash "$SCRIPT" intel arm
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "act-toolcache" || fail "the reason is not named: $output"
+  [ -z "$(cell_network intel)$(cell_network arm)" ] || fail "a cell ran"
+}
+
+@test "an SDK not yet there is provisioned once agreed, and with nobody to agree the run stops before any cell" {
+  scenario android
+  printf '{"needs": ["android-sdk"], "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/android/expect.json"
+  local sdk="$XDG_CACHE_HOME/shared-workflows-integration/android-sdk"
+  run bash "$SCRIPT" android < /dev/null
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "INTEGRATION_ACCEPT_ANDROID_LICENSES=1" || fail "the way to agree is not named: $output"
+  ! docker_calls "smoke-android-sdk.sh" | grep -q . || fail "provisioned without agreement"
+  [ -z "$(cell_network android)" ] || fail "a cell ran without the SDK"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  INTEGRATION_ACCEPT_ANDROID_LICENSES=1 run bash "$SCRIPT" android < /dev/null
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  docker_calls "smoke-android-sdk.sh" | grep -qF -- "-v $sdk:/opt/android-sdk -v $REPO_ROOT/scripts:/workflows-scripts:ro " || fail "not provisioned into the cache: $(docker_calls smoke-android-sdk.sh)"
+  contains "$output" "PASS android" || fail "the scenario did not run: $output"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  INTEGRATION_ACCEPT_ANDROID_LICENSES=1 FAKE_SDK_PROVISION_EXIT=1 run bash "$SCRIPT" android < /dev/null
+  [ "$status" -eq 2 ] || fail "a failed provisioning: status $status: $output"
+  contains "$output" "rm -rf $sdk starts it over" || fail "the way to start over is not named: $output"
+}
+
+@test "a scenario that needs both kvm and android-sdk is skipped without KVM, and otherwise gets the device and the SDK" {
+  scenario emulator
+  printf '{"needs": ["kvm", "android-sdk"], "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/emulator/expect.json"
+  FAKE_SDK_READY=1 run bash "$SCRIPT" emulator
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "skipped emulator: needs KVM (absent on this host)" || fail "not skipped: $output"
+  ! docker_calls "/opt/android-sdk" | grep -q . || fail "a skipped scenario's SDK was checked"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  FAKE_KVM=1 FAKE_SDK_READY=1 run bash "$SCRIPT" emulator
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$(act_call emulator)" "--container-options --dns 10.0.0.2 --device /dev/kvm -v $XDG_CACHE_HOME/shared-workflows-integration/android-sdk:/opt/android-sdk " ||
+    fail "not both: $(act_call emulator)"
 }

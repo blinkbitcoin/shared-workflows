@@ -65,6 +65,17 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   GitHub CLI too (`integration.gh` in
   `versions.json`, checked against the release's checksums file), which
   GitHub's ubuntu runners ship and the catthehacker image does not.
+- **The Android SDK** is part of GitHub's ubuntu runner image, not a job's
+  download, so a scenario that needs it (`"needs": ["android-sdk"]`) gets one
+  the same way the actions are mirrored: provisioned once outside the seal,
+  into `~/.cache/shared-workflows-integration/android-sdk`, by the script the
+  local smoke uses (`scripts/lib/android-sdk.sh`, which asks for the licences;
+  `INTEGRATION_ACCEPT_ANDROID_LICENSES=1` agrees), and mounted into every job
+  at `ANDROID_HOME=/opt/android-sdk`. A replay reads it from disk and never
+  fetches it. Such a scenario runs `linux/amd64` (Google's Linux build-tools
+  and NDK are x86-64 only) on a runner image built for it, unless its
+  `"platform"` says otherwise; one run takes one platform, since act shares one
+  `act-toolcache` volume across a run's jobs.
   **The act image** adds the release's
   `act_Linux_<arch>.tar.gz` binary, checked against `checksums.txt`, at
   `/usr/local/bin/act`.
