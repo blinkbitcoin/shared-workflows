@@ -6,7 +6,7 @@ before it pins `@blinkbitcoin/app-tooling` to the snapshot, in name order, with
 
 They take the template at the commit `test/integration/consumer.json` names
 (3ca933f, Expo SDK 57) to the template's adoption branch,
-`feat/adopt-app-tooling-next` at 829d6ec: Expo SDK 58 and React Native 0.88,
+`feat/adopt-app-tooling-next` at 150fb20: Expo SDK 58 and React Native 0.88,
 the advisories accounted for, Markdown and YAML formatted with the Biome preset,
 and the tests, anchors and configuration that go with it. They leave out what
 the pin step itself does, so the harness still tests it:
@@ -27,10 +27,10 @@ had before 2c88079 (its fec8903), and `pnpm-lock.yaml` is the template's
 `package.json`. `oxlint.config.mts` is in the patches: `sync-tooling` creates it
 only when it is missing, and the template's copy carries its own ignores.
 
-Each patch holds its own set of paths, so the five apply in any order; together
-they are the template's 829d6ec less the above. Measured by applying them to
-3ca933f, then linking the package and running `sync-tooling`, as the pin step
-does: the tree matches 829d6ec apart from the link's path in `package.json` and
+Each of 0001-0005 holds its own set of paths, so those five apply in any
+order; together they are the template's 829d6ec less the above. Measured by
+applying them to 3ca933f, then linking the package and running `sync-tooling`,
+as the pin step does: the tree matches 829d6ec apart from the link's path in `package.json` and
 `pnpm-lock.yaml`'s importer, and eslint-plugin-expo's `@typescript-eslint`
 packages (8.74.0 where the template locked 8.69.0, with minimatch 11.0.10 and
 `@isaacs/nonrecursive-glob-match` 1.1.0 under them, and `@typescript/native` as
@@ -39,6 +39,12 @@ an optional peer): the patched lockfile cannot hold a package the patched
 dependencies afresh. `biome format .` (2.6.9) is clean and
 `pnpm audit --audit-level high` exits 0 over the result.
 
+0006 is the branch's one later commit, `git diff 829d6ec 150fb20`, and applies
+after the five, since it touches paths 0001, 0003 and 0005 also hold. With it
+the set is 150fb20 less the same part: applied in name order to 3ca933f, the
+tree differs from 150fb20 exactly as the five alone differ from 829d6ec, and
+every path 0006 touches matches 150fb20.
+
 | Patch | Paths | Stands in for the template's |
 | --- | --- | --- |
 | `0001-move-to-expo-sdk-58-and-its-dependencies.patch` | `package.json`, `pnpm-lock.yaml`, `app.config.ts`, `tsconfig.json`, `src/` | 671418f and 9309cf9 (dependency upgrades), 3758449 (the platform versions preset, `expo-build-properties`, TypeScript 7's `paths`), 235a95e (ws and terser), 5ed13b2 (Expo SDK 58, React Native 0.88 and the source and tests it changes), 53c6400 (metro-config 0.88.1, expo-dev-client 58.0.21), 829d6ec (GraphQL codegen and yoga), and the `src/` parts of fec8903 and c977735 |
@@ -46,6 +52,7 @@ dependencies afresh. `biome format .` (2.6.9) is clean and
 | `0003-configure-biome-knip-oxlint-and-ci.patch` | `biome.json`, `knip.json`, `oxlint.config.mts`, `.mise.toml`, `Makefile`, `.github/` | fec8903 (Biome 2.6, knip 6.45), 83685e3 (skip `AppText` in the raw-text rule), c977735 (what the presets carry, oxlint's ignores), 389b615 (YAML formatting), 389c9cd and aa8cdbf (oxlint named in the Makefile, `.mise.toml` and Dependabot), 5ed13b2 (knip), 5e9623f (the `xcode-27` iOS runner) |
 | `0004-anchor-init-and-port-pins-on-formatted-markdown.patch` | `scripts/` | fb30bfa (init's tests on Biome-formatted Markdown), 5ca93ed (init's anchors and the port pins), fec8903 and c977735 (their `scripts/` parts) |
 | `0005-format-markdown-and-yaml-and-name-oxlint.patch` | every other Markdown file, `.claude/` | 389b615 (`biome format --write .`), 389c9cd and aa8cdbf (oxlint where ESLint was), the `docs/` parts of fec8903, 83685e3, c977735, 5ed13b2 and 5e9623f |
+| `0006-send-the-expo-app-id-update-header.patch` | `app.config.ts`, `app-tooling.json`, `src/services/updates.ts` and its test, `.env.development`, `.env.example`, `.env.production`, `.github/workflows/cd-{internal,beta,production}.yml`, `docs/ota.md` | 150fb20 (the `expo-app-id` update request header from `EXPO_APP_ID` with OTA on, forwarded by the release callers, kept by `switchChannel`, asserted by the prebuild scenarios) |
 
 To regenerate the set when the adoption branch moves, in a scratch clone of the
 template at the branch's new head:
@@ -59,8 +66,8 @@ template at the branch's new head:
 2. `pnpm install --lockfile-only --ignore-scripts`, and commit.
 3. `git diff 3ca933f HEAD -- <paths>` for each row of the table, into its patch;
    a new path goes in the row it belongs to.
-4. Check it: the five patches applied to 3ca933f give the commit's tree; then
-   link the package, `pnpm install` and `pnpm exec sync-tooling --root .`, and
+4. Check it: the patches applied to 3ca933f in name order give the commit's
+   tree; then link the package, `pnpm install` and `pnpm exec sync-tooling --root .`, and
    compare with the branch's head.
 
 Delete a patch when the template's main carries its changes.
