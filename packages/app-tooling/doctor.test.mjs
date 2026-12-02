@@ -212,11 +212,14 @@ test('check skips other platforms and absent files with a line saying why, warns
   });
   assert.equal(code, 1);
   assert.deepEqual(lines, [
-    'FAIL  node: found 22.1.0, need >= 24.0.0. Fix: mise install',
+    'FAIL  node: found 22.1.0, need >= 24.0.0',
+    '      fix: mise install',
     'skip  xcodebuild: checked on darwin only',
-    'warn  maestro: not found. Fix: curl maestro',
+    'warn  maestro: not found',
+    '      fix: curl maestro',
     'skip  ruby gems: no Gemfile in this repository',
-    'FAIL  $APP_PORT_BASE is not set. Fix: mise trust',
+    'FAIL  $APP_PORT_BASE is not set',
+    '      fix: mise trust',
     '',
     '2 problem(s). Fix them and run the doctor again.',
     '',
@@ -235,7 +238,7 @@ test('check fails a command that fails', () => {
     }),
   });
   assert.equal(code, 1);
-  assert.ok(lines.includes('FAIL  ruby gems: Could not find gem fastlane. Fix: bundle install'));
+  assert.ok(lines.join('\n').includes('FAIL  ruby gems: Could not find gem fastlane\n      fix: bundle install'));
 });
 
 test('main checks the directory it runs in, or the one --root names', () => {
@@ -274,7 +277,7 @@ test('as a program it checks the package requirements and fails when nothing is 
     env: { ...process.env, PATH: '', ANDROID_HOME: '' },
   });
   assert.equal(result.status, 1);
-  assert.match(result.stdout, /^FAIL {2}node: not found\. Fix: bash node_modules\/@blinkbitcoin\/app-tooling\/setup\/toolchain\.sh /m);
+  assert.match(result.stdout, /^FAIL {2}node: not found\n {6}fix: bash node_modules\/@blinkbitcoin\/app-tooling\/setup\/toolchain\.sh /m);
   // A directory with no package.json builds no native app, so nothing native is asked of it.
   assert.match(result.stdout, /^skip {2}adb: no Android build in this repository \(there is no package\.json\)$/m);
   assert.doesNotMatch(result.stdout, /FAIL {2}(adb|java|ruby|watchman|xcodebuild|pod|\$ANDROID_HOME)/);
@@ -312,9 +315,11 @@ test('each difference sync-tooling finds is a FAIL it fixes, a script of the app
   };
   const { code, lines } = doctor({ ...machineOk, root: '/app', syncFindings });
   assert.equal(code, 1);
-  assert.deepEqual(lines.slice(-8), [
-    'FAIL  oxlint is missing; the shared version is 1.95.0. Fix: pnpm exec sync-tooling',
-    'FAIL  knip is ^6; the shared version is 6.48.0. Fix: pnpm exec sync-tooling',
+  assert.deepEqual(lines.slice(-10), [
+    'FAIL  oxlint is missing; the shared version is 1.95.0',
+    '      fix: pnpm exec sync-tooling',
+    'FAIL  knip is ^6; the shared version is 6.48.0',
+    '      fix: pnpm exec sync-tooling',
     'note  the "check:lint" script is the app\'s own ("eslint ."); the shared one is "oxlint ."',
     '',
     'Everything else CI holds this repository to: pnpm exec check-contract',
@@ -342,7 +347,7 @@ test('main asks sync-tooling about the app it checks', () => {
   const code = main([], { cwd: root, defaults, write: (chunk) => (text += chunk) });
   assert.equal(code, 1);
   // The app lacks this package, so sync-tooling can only run through pnpm dlx.
-  assert.match(text, new RegExp(`^FAIL {2}oxlint is missing; the shared version is \\d+\\.\\d+\\.\\d+\\. Fix: ${BOOTSTRAP.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
+  assert.match(text, new RegExp(`^FAIL {2}oxlint is missing; the shared version is \\d+\\.\\d+\\.\\d+\\n {6}fix: ${BOOTSTRAP.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
   assert.match(text, /^FAIL {2}the "check:lint" script is missing; /m);
 });
 
@@ -366,9 +371,12 @@ test('check reads what a requirement needs from the scope: skipped with its reas
   assert.equal(code, 1);
   assert.deepEqual(text.split('\n'), [
     'skip  xcodebuild: no iOS build in this repository (there is no ios/ native project)',
-    'warn  adb: not found (optional: no caller builds Android in CI). Fix: android.sh',
-    'FAIL  watchman: not found. Fix: toolchain.sh',
-    'warn  $ANDROID_HOME is not set (optional: no caller builds Android in CI). Fix: android.sh',
+    'warn  adb: not found (optional: no caller builds Android in CI)',
+    '      fix: android.sh',
+    'FAIL  watchman: not found',
+    '      fix: toolchain.sh',
+    'warn  $ANDROID_HOME is not set (optional: no caller builds Android in CI)',
+    '      fix: android.sh',
     '',
     '1 problem(s). Fix them and run the doctor again.',
     '',
@@ -386,8 +394,9 @@ test('a copy pinned before sync-tooling: every fix is the README\'s pnpm dlx com
   const { code, lines } = doctor({ ...machineOk, syncFindings });
   assert.equal(code, 1);
   const why = 'the installed @blinkbitcoin/app-tooling 0.11.0 predates sync-tooling, so pnpm exec finds no sync-tooling; v0 is pinned to such a copy until it moves to the release after shared-workflows v0.30.0: run sync-tooling with --ref and a shared-workflows commit that has it';
-  assert.ok(lines.includes(`FAIL  the "test" script is missing; the shared one is "jest". Fix: ${BOOTSTRAP}, which re-pins it (${why})`), lines.join('\n'));
-  assert.ok(lines.includes(`note  ${why}. Fix: ${BOOTSTRAP}`), lines.join('\n'));
+  const text = lines.join('\n');
+  assert.ok(text.includes(`FAIL  the "test" script is missing; the shared one is "jest"\n      fix: ${BOOTSTRAP}\n`), text);
+  assert.ok(text.includes(`note  ${why}\n      fix: ${BOOTSTRAP}\n`), text);
 });
 
 test('a step sync-tooling leaves to you is a FAIL fixed by hand, not by running it again', () => {
@@ -400,8 +409,9 @@ test('a step sync-tooling leaves to you is a FAIL fixed by hand, not by running 
   });
   const { code, lines } = doctor({ ...machineOk, syncFindings });
   assert.equal(code, 1);
-  assert.ok(lines.includes('FAIL  "check:native" is required and there is no shared command for it: add it to package.json by hand. Fix: by hand; sync-tooling cannot make this change'));
-  assert.ok(lines.includes('FAIL  the "test" script is missing; the shared one is "jest". Fix: pnpm exec sync-tooling'));
+  const text = lines.join('\n');
+  assert.ok(text.includes('FAIL  "check:native" is required and there is no shared command for it: add it to package.json by hand\n      fix: by hand (sync-tooling cannot make this change)\n'), text);
+  assert.ok(text.includes('FAIL  the "test" script is missing; the shared one is "jest"\n      fix: pnpm exec sync-tooling\n'), text);
 });
 
 /** A repository on disk with the files a case gives it, directories for the names ending in /. */
@@ -489,7 +499,7 @@ test('on Linux the iOS toolchain does not apply, and a mobile app with no native
   assert.match(linux.text, /^skip {2}xcodebuild: iOS builds need macOS, and this machine is linux$/m);
   assert.match(linux.text, /^skip {2}watchman: checked on darwin only$/m);
   assert.deepEqual(only(linux.state, ['java', 'adb', '$ANDROID_HOME', 'ruby']), { java: 'warn', adb: 'warn', $ANDROID_HOME: 'warn', ruby: 'warn' });
-  assert.match(linux.text, /^warn {2}adb: not found \(optional: no caller builds Android in CI\)\. Fix: /m);
+  assert.match(linux.text, /^warn {2}adb: not found \(optional: no caller builds Android in CI\)\n {6}fix: /m);
 });
 
 test('a repository whose package.json does not parse has every tool checked, and its fix is by hand', () => {
@@ -500,7 +510,7 @@ test('a repository whose package.json does not parse has every tool checked, and
   writeFileSync(defaults, '{}');
   let text = '';
   assert.equal(main([], { cwd: root, defaults, write: (chunk) => (text += chunk) }), 1);
-  assert.match(text, /^FAIL {2}.*package\.json is not valid JSON: .*\. Fix: by hand; sync-tooling cannot make this change$/m);
+  assert.match(text, /^FAIL {2}.*package\.json is not valid JSON: .*\n {6}fix: by hand \(sync-tooling cannot make this change\)$/m);
 });
 
 test('an app on npm with this package installed is told to run sync-tooling through npx, which pnpm exec refuses there', () => {
@@ -512,8 +522,8 @@ test('an app on npm with this package installed is told to run sync-tooling thro
   writeFileSync(defaults, '{}');
   let text = '';
   assert.equal(main([], { cwd: root, defaults, write: (chunk) => (text += chunk) }), 1);
-  assert.match(text, /^FAIL {2}the app is on npm \(package-lock\.json\): sync-tooling moves it to pnpm\. Fix: npx sync-tooling$/m);
-  assert.doesNotMatch(text, /Fix: pnpm exec sync-tooling/);
+  assert.match(text, /^FAIL {2}the app is on npm \(package-lock\.json\): sync-tooling moves it to pnpm\n {6}fix: npx sync-tooling$/m);
+  assert.doesNotMatch(text, /fix: pnpm exec sync-tooling/);
 });
 
 test("a TypeScript 7 step sync-tooling only names is fixed by hand", () => {
@@ -525,8 +535,8 @@ test("a TypeScript 7 step sync-tooling only names is fixed by hand", () => {
   writeFileSync(defaults, '{}');
   let text = '';
   main([], { cwd: root, defaults, write: (chunk) => (text += chunk) });
-  assert.match(text, /^FAIL {2}tsconfig\.json sets baseUrl, .*\. Fix: by hand; sync-tooling cannot make this change$/m);
-  assert.match(text, /^FAIL {2}.* Fix: pnpm exec sync-tooling$/m);
+  assert.match(text, /^FAIL {2}tsconfig\.json sets baseUrl, .*\n {6}fix: by hand \(sync-tooling cannot make this change\)$/m);
+  assert.match(text, /^ {6}fix: pnpm exec sync-tooling$/m);
 });
 
 // Each fix hint, held to what the command it names really does.

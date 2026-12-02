@@ -112,11 +112,15 @@ export function readRequirements(root, { defaults = DEFAULTS } = {}) {
   return mergeRequirements(read(defaults), existsSync(local) ? read(local) : {});
 }
 
+/** Where a finding's fix goes: a line of its own under it, so the command reads at a glance. */
+const FIX = '\n      fix: ';
+
 /** The command that applies sync-tooling's findings in this app, given how it can run there. */
 export function syncFix(findings) {
   if (findings.appToolingMissing) return BOOTSTRAP;
-  // A copy pinned before sync-tooling has none for pnpm exec to find: re-pin with the README's command.
-  if (findings.predates) return `${BOOTSTRAP}, which re-pins it (${predates(findings.predates, 'v0')})`;
+  // A copy pinned before sync-tooling has none for pnpm exec to find: re-pin
+  // with the README's command (the note line under the findings says why).
+  if (findings.predates) return BOOTSTRAP;
   // pnpm exec refuses a project whose packageManager names another manager.
   if (findings.packageManager !== 'pnpm') return 'npx sync-tooling';
   return 'pnpm exec sync-tooling';
@@ -173,10 +177,10 @@ export function check(
     const why = label.startsWith('$') ? ` ${result.reason}` : `: ${result.reason}`;
     const optionalHere = Boolean(entry.needs) && scope[entry.needs].level === 'optional';
     if (entry.optional || optionalHere) {
-      write(`warn  ${label}${why}${optionalHere ? ` (${scope[entry.needs].reason})` : ''}. Fix: ${entry.hint}\n`);
+      write(`warn  ${label}${why}${optionalHere ? ` (${scope[entry.needs].reason})` : ''}${FIX}${entry.hint}\n`);
     } else {
       failures++;
-      write(`FAIL  ${label}${why}. Fix: ${entry.hint}\n`);
+      write(`FAIL  ${label}${why}${FIX}${entry.hint}\n`);
     }
   }
   // syncFindings reads the repository's findings; only main passes it, so a
@@ -185,10 +189,10 @@ export function check(
   if (findings) {
     const fix = syncFix(findings);
     for (const problem of findings.problems) {
-      write(`FAIL  ${problem}. Fix: ${findings.manual.includes(problem) ? 'by hand; sync-tooling cannot make this change' : fix}\n`);
+      write(`FAIL  ${problem}${FIX}${findings.manual.includes(problem) ? 'by hand (sync-tooling cannot make this change)' : fix}\n`);
     }
     if (findings.problems.length === 0) write('ok    in sync with the shared tooling\n');
-    if (findings.predates) write(`note  ${predates(findings.predates, 'v0')}. Fix: ${BOOTSTRAP}\n`);
+    if (findings.predates) write(`note  ${predates(findings.predates, 'v0')}${FIX}${BOOTSTRAP}\n`);
     for (const note of findings.notes) write(`note  ${note}\n`);
     failures += findings.problems.length;
     write('\nEverything else CI holds this repository to: pnpm exec check-contract\n');
