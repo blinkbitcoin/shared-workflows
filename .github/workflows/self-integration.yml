@@ -1,0 +1,79 @@
+name: Self integration
+# The isolated integration scenarios, every night: `make test-integration`, the
+# call a laptop makes, runs each reusable workflow under act on a Docker
+# network with no route out, where every outside host is a local fake and
+# every download is replayed from the recording store
+# (docs/decisions/0027-integration-tests-sealed-network.md, CONTRIBUTING.md,
+# "Running the integration tests"). Not a gate of `make check` or self-ci.yml:
+# it needs Docker and most of an hour, not seconds.
+#
+# The store (the package proxy's recordings) and the action mirrors it was
+# recorded against travel in actions/cache. Its key hashes every input that
+# changes what a run asks the outside for: the template's commit and the
+# migrations applied to it (its lockfile), app-tooling's dependencies and the
+# tool pins in versions.json, the workflows and composite actions (their
+# action pins and setup steps), the scenarios (which workflows run, with
+# which inputs), the runner images, and the harness itself (the proxy's keys,
+# the consumer pin, the mirror). Other scripts download only what those pins
+# name. A key with no exact hit records first and then replays
+# (scripts/integration/nightly.sh); a failed night saves nothing, so the next
+# records again.
+#
+# GitHub's runner has 4 CPUs and 16 GB, so run.sh runs one cell at a time, with
+# every act cache cold; INTEGRATION_RUN_LIMIT_SECONDS=0 lifts the 600 seconds a
+# replay is held to on a laptop, and timeout-minutes is the ceiling here.
+# The slow set (the Android E2E scenario, which needs KVM) is not run yet: once
+# it exists, INTEGRATION_NIGHTLY_SET becomes "default slow".
+on:
+  schedule:
+    # Nightly, 02:41 UTC. Odd minute to avoid the top-of-hour GitHub Actions
+    # cron stampede.
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+concurrency:
+  group: self-integration
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  scenarios:
+    name: Scenarios
+    runs-on: ubuntu-latest
+    # A replay is about 40 minutes here (826 s of cells on the Mac, one at a
+    # time, about 2.5 times slower cold on 4 CPUs, plus building the images);
+    # a night that records first runs twice. 150 covers that with margin.
+    timeout-minutes: 150
+    env:
+      INTEGRATION_RUN_LIMIT_SECONDS: '0'
+      INTEGRATION_NIGHTLY_SET: default
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: jdx/mise-action@v5
+      # The images, the store and the runs take more than the runner's free disk.
+      - name: Free disk space
+        run: bash scripts/ci/free-disk.sh
+      - name: Restore the recording store
+        id: store
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/shared-workflows-integration/proxy
+            ~/.cache/shared-workflows-integration/mirror
+          key: integration-recordings-v1-${{ hashFiles('test/integration/consumer.json', 'test/integration/consumer-migrations/**', 'packages/app-tooling/versions.json', 'packages/app-tooling/package.json', '.github/workflows/*.yml', '.github/actions/**', 'test/integration/scenarios/**', 'test/integration/images/**', 'scripts/integration/**') }}
+          restore-keys: integration-recordings-v1-
+      - name: Run the scenarios
+        run: bash scripts/integration/nightly.sh
+        env:
+          CACHE_HIT: ${{ steps.store.outputs.cache-hit }}
+      - name: Upload the runs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: integration-runs
+          path: |
+            .integration/
+            !.integration/*/repos/
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: ignore

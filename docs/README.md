@@ -38,7 +38,7 @@ rest explain the parts of it that surprise people.
 | Path | Contents |
 | --- | --- |
 | `AGENTS.md` | The canonical rules-of-the-road file for humans and coding agents. `CLAUDE.md` includes it |
-| `CONTRIBUTING.md` | Setup, worktrees, commit conventions, and what a change has to carry |
+| `CONTRIBUTING.md` | Setup, worktrees, commit conventions, and what a change has to carry; running the integration scenarios, their nightly run (`self-integration.yml`) and pruning their caches (`make prune-integration-caches`) |
 | `SECURITY.md` | Private reporting, the threat model and the secrets policy |
 | `README.md` | What this repo is, the caller to copy, the workflow table, pinning, and what it needs from you |
 | `packages/app-tooling/README.md` | `@blinkbitcoin/app-tooling` — the pinned tool table, `check-tool-versions`, `check-contract`, the repository guards, `gen-store-notes`, the security scanners, the store lanes, the shared app suites, the programs an app's Makefile calls, and under `expo/` the Jest, oxlint, Biome, Metro, Playwright, lefthook, fingerprint, TypeScript and commitlint presets with their peer dependencies |

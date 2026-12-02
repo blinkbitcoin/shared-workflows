@@ -323,6 +323,37 @@ make test-integration ARGS=--record    # refresh the recorded downloads, from em
 make test-integration ARGS=--refresh-cache  # empty the act caches of the scenarios run, then run them
 ```
 
+Each run ends by keeping the newest 10 runs under `.integration/`
+(`INTEGRATION_KEEP_RUNS=<n>` for another number; a run another process is
+still writing is never removed), since each holds hundreds of megabytes. The
+caches under `~/.cache/shared-workflows-integration/` grow until pruned:
+
+```sh
+make prune-integration-caches                          # what has gone unused for 14 days, and what it freed
+INTEGRATION_PRUNE_DAYS=30 make prune-integration-caches  # another age
+```
+
+It removes the act caches of scenarios that no longer exist or that no run
+has used for 14 days (each run stamps `actcache/<scenario>/.used`), the proxy
+entries neither served nor recorded for 14 days (the proxy stamps an entry's
+modification time on every hit), the action checkouts no run's `actions.txt`
+names, and the consumer pins not reused for 14 days. It leaves the mirrors,
+the template and the test authority alone, and refuses while a run holds its
+lock. A replay that then misses a removed entry says to record again.
+
+`self-integration.yml` runs the default set every night on `ubuntu-latest`,
+and on dispatch. It restores the recording store and the action mirrors with
+`actions/cache`, keyed on what changes a recording (the template's commit and
+migrations, `versions.json`, app-tooling's `package.json`, the workflows and
+composite actions, the scenarios, the images and `scripts/integration/`);
+without an exact hit, or with recorded sigstore metadata past its expiry,
+`scripts/integration/nightly.sh` records first and then replays. The runner's
+4 CPUs and 16 GB give one cell at a time with every act cache cold, about 40
+minutes, so the job sets `INTEGRATION_RUN_LIMIT_SECONDS=0` (the 600 seconds a
+laptop replay is held to) and is held to its 150-minute timeout instead. A
+failed night uploads `.integration/`, without the run repositories, as
+`integration-runs`.
+
 Watch a run from a second terminal while it goes:
 
 ```sh

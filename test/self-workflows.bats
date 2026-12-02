@@ -504,3 +504,61 @@ DEPENDENCY_AGE="$REPO_ROOT/.github/workflows/self-dependency-age.yml"
   done
   contains "$recipe" "--versions-json packages/app-tooling/versions.json" || fail "the recipe does not read versions.json: $recipe"
 }
+
+# --- the nightly integration run ----------------------------------------------
+#
+# The integration scenarios need Docker and most of an hour, so they run
+# nightly and not as a gate of `make check`, replaying the recording store
+# actions/cache restores and recording only when its key has no exact hit.
+INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
+
+@test "self-integration.yml runs nightly at an odd minute and on dispatch, reading contents and nothing more" {
+  require_cmd yq
+  [ "$(yq -r '.name' "$INTEGRATION")" = "Self integration" ] || fail "the display name is not the file stem in words"
+  [ "$(yq -r '.on | keys | sort | join(",")' "$INTEGRATION")" = "schedule,workflow_dispatch" ] \
+    || fail "triggers are $(yq -r '.on | keys | join(",")' "$INTEGRATION"), not schedule and workflow_dispatch"
+  [ "$(yq -r '.on.schedule | length' "$INTEGRATION")" = "1" ] || fail "not one schedule"
+  local cron
+  cron="$(yq -r '.on.schedule[0].cron' "$INTEGRATION")"
+  [[ "$cron" =~ ^[0-9]+\ [0-9]+\ \*\ \*\ \*$ ]] || fail "the schedule is not nightly: $cron"
+  [ "${cron%% *}" != 0 ] || fail "the schedule runs on the hour: $cron"
+  [ "$(yq -r '.permissions | to_entries | map(.key + "=" + .value) | join(",")' "$INTEGRATION")" = "contents=read" ] \
+    || fail "the top-level grant is not contents: read alone"
+  [ "$(yq -r '[.jobs[] | select(has("permissions"))] | length' "$INTEGRATION")" = "0" ] || fail "a job declares permissions of its own"
+  [ "$(yq -r '[.jobs[] | .["runs-on"] == "ubuntu-latest"] | all' "$INTEGRATION")" = "true" ] || fail "a job is not on ubuntu-latest"
+  [ "$(yq -r '[.jobs[] | has("timeout-minutes")] | all' "$INTEGRATION")" = "true" ] || fail "a job has no timeout-minutes"
+  [ "$(yq -r '[.jobs[].steps[] | select((.uses // "") | test("^actions/checkout@")) | .with."persist-credentials" == false] | all' "$INTEGRATION")" = "true" ] \
+    || fail "a checkout leaves its token behind (persist-credentials is not false)"
+}
+
+@test "self-integration.yml restores the store keyed on every input that changes a recording, and runs nightly.sh with its cache-hit" {
+  require_cmd yq
+  local key path input
+  key="$(yq -r '.jobs.scenarios.steps[] | select((.uses // "") | test("^actions/cache@")) | .with.key' "$INTEGRATION")"
+  for input in test/integration/consumer.json 'test/integration/consumer-migrations/**' packages/app-tooling/versions.json \
+    packages/app-tooling/package.json '.github/workflows/*.yml' '.github/actions/**' 'test/integration/scenarios/**' \
+    'test/integration/images/**' 'scripts/integration/**'; do
+    contains "$key" "'$input'" || fail "the key does not hash $input: $key"
+  done
+  path="$(yq -r '.jobs.scenarios.steps[] | select((.uses // "") | test("^actions/cache@")) | .with.path' "$INTEGRATION")"
+  contains "$path" "shared-workflows-integration/proxy" || fail "the store is not cached: $path"
+  contains "$path" "shared-workflows-integration/mirror" || fail "the mirrors it was recorded against are not cached: $path"
+  [ "$(yq -r '[.jobs[].steps[] | .run // ""] | map(select(. != "")) | join(";")' "$INTEGRATION")" = "bash scripts/ci/free-disk.sh;bash scripts/integration/nightly.sh" ] \
+    || fail "the steps run more than free-disk.sh and nightly.sh: $(yq -r '[.jobs[].steps[] | .run // ""] | join(";")' "$INTEGRATION")"
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [ "$(yq -r '.jobs.scenarios.steps[] | select(.run == "bash scripts/integration/nightly.sh") | .env.CACHE_HIT' "$INTEGRATION")" = '${{ steps.store.outputs.cache-hit }}' ] \
+    || fail "nightly.sh is not told whether the store was the key's"
+  [ "$(yq -r '.jobs.scenarios.env.INTEGRATION_RUN_LIMIT_SECONDS' "$INTEGRATION")" = "0" ] || fail "the laptop's 600-second limit holds on one cell at a time"
+  [ "$(yq -r '.jobs.scenarios.env.INTEGRATION_NIGHTLY_SET' "$INTEGRATION")" = "default" ] || fail "the night runs a set other than default"
+  ! check_prerequisites | grep -qx test-integration || fail "make check runs test-integration, which needs Docker"
+}
+
+@test "self-integration.yml uploads the runs, without their repositories, only when the night failed" {
+  require_cmd yq
+  local upload
+  upload="$(yq -r '.jobs.scenarios.steps[] | select((.uses // "") | test("^actions/upload-artifact@"))' "$INTEGRATION")"
+  [ "$(yq -r '.if' <<< "$upload")" = "failure()" ] || fail "the upload does not run on failure alone: $upload"
+  [ "$(yq -r '.with."include-hidden-files"' <<< "$upload")" = "true" ] || fail ".integration is hidden, and is left out"
+  contains "$(yq -r '.with.path' <<< "$upload")" ".integration/" || fail "the runs are not uploaded: $upload"
+  contains "$(yq -r '.with.path' <<< "$upload")" '!.integration/*/repos/' || fail "the run repositories are uploaded: $upload"
+}

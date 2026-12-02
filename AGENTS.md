@@ -120,6 +120,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
 | `make test-smoke-local` | Prepare against the template with nektos/act — Docker and a pushed branch required; not part of `check` (CONTRIBUTING.md, "Running the release pipeline locally") |
 | `make test-smoke-local-android` | `test-smoke-local`, then the unsigned Android build, amd64 with a provisioned Android SDK |
 | `make test-integration` | Run the workflow scenarios under `test/integration/scenarios` with act, in containers on a Docker network with no route out, where every outside host is a local fake (`SCENARIO=<name>` for one, `SET=slow` for the slow set, `ARGS=--record` to refresh the recorded downloads, `ARGS=--refresh-cache` to empty the act caches of the scenarios run first); each run's logs in `.integration/<run>/`; Docker required, not part of `check` (CONTRIBUTING.md, "Running the integration tests") |
+| `make prune-integration-caches` | Free the integration harness's caches: act caches of scenarios gone or unused for 14 days, proxy entries not served or recorded for 14 days, action checkouts no run's `actions.txt` names, consumer pins not reused for 14 days (`INTEGRATION_PRUNE_DAYS`); refused while a run is in progress; not part of `check` |
 | `make watch-integration` | Watch the newest integration run live in a second terminal, one line per scenario: state, time against its ceiling, and the job and step it is in (`ARGS='--run <dir>'`, `ARGS=--once`); not part of `check` |
 | `make report-timing` | Show where the last check or test run spent its time: each target, the 20 slowest tests and suites, from the newest run under `.timing/` |
 | `make report-run-timing` | Show where a GitHub Actions run spent its time - queues, slowest steps, critical path - with `trace-run` and your own `gh` login (`RUN=<run URL>`, `ARGS='--logs --compare <run>'`); not part of `check` |
@@ -510,7 +511,7 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 | Workflow and action shape (inputs, permissions, step names) | `test/workflow-shape.bats`, `test/actions-shape.bats` | `make test-unit` |
 | The Linux release jobs, executed for real (Prepare, Android) | `.github/workflows/self-smoke-local.yml` via act | `make test-smoke-local` |
 | The integration harness: the sealed network, the run lock, the fakes' start, the package proxy's recording network, the fixture consumer's pin and the check of what no fake served or declared, against a fake Docker; the resolver sink over real sockets; the package proxy's record and replay, over real sockets and TLS; the fake GitHub against real bare repositories and the real git, over TLS; the snapshot of the working tree against a real repository, its state byte-identical after; the action mirror against a fake git; and the fixture consumer's pin, through the real fix-tooling-pin with pnpm faked | `test/integration-run.bats`, `test/integration-resolver-sink.test.mjs`, `test/package-proxy.test.mjs`, `test/fake-github.test.mjs`, `test/integration-snapshot.bats`, `test/integration-mirror-actions.bats`, `test/integration-consumer.bats` | `make test-unit`, `make test-scripts` |
-| The workflow scenarios, executed for real under act on a sealed network | `test/integration/scenarios/<name>/` via `scripts/integration/run.sh` | `make test-integration` |
+| The workflow scenarios, executed for real under act on a sealed network | `test/integration/scenarios/<name>/` via `scripts/integration/run.sh` | `make test-integration`, and nightly (`.github/workflows/self-integration.yml`, replaying the recording store) |
 | The consumer contract: guide ↔ fixtures ↔ `contract.json` ↔ the workflows | `test/consumer-contract.bats`, `test/contract-program.bats` | `make test-unit` |
 | The app-tooling programs and modules at 100% lines, branches and functions: the contract checker's rules (including a consumer's make-ci gate set against CI and the lane secret names), `contract.json` against `contract.schema.json` and its profiles against the workflow files, the tool-version check, the store notes generator and its LLM adapters, and each program's flags, messages and exit codes | `packages/app-tooling/*.test.mjs` | `make test-package` |
 | Each preset (`presets/`, `expo/`) against the template: the template's file as it is and the file it becomes, evaluated under the same stand-ins and compared (lefthook through the real `lefthook dump`); the guide's examples are those files | `packages/app-tooling/*.test.mjs` | `make test-package` |
@@ -526,11 +527,14 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 
 **Nothing here checks out a consumer, except to run a workflow against it.**
 The suite reads this repository and its fixtures (`test/fixtures/consumer-min`
-and `test/fixtures/consumer-bare`) only. Two workflows check a consumer out.
+and `test/fixtures/consumer-bare`) only. Three workflows check a consumer out.
 `self-smoke.yml`, weekly and on dispatch, calls `check.yml`, `test-unit.yml`
 and `test-e2e.yml` against the template (or a repository its dispatch names),
 so a change that breaks the family end to end shows there and not first in an
-app. The store notes dry run, on every PR, tests this
+app. `self-integration.yml`, nightly and on dispatch, runs the integration
+scenarios against the template at the commit `test/integration/consumer.json`
+pins, with this tree's app-tooling, every outside host faked and every
+download replayed, so a template that moves on cannot turn it red. The store notes dry run, on every PR, tests this
 repository's `pr-store-notes.yml` against the template's `main`, not the
 template against a rule: the generator it runs is this repository's own
 `gen-store-notes`, and a red dry run from a broken setup on that `main` (its store

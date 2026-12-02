@@ -544,6 +544,8 @@ Expectations, in summary:
   `docs-facts` and `docs-contract`.
 - [ ] **Step 3:** Commit: `ci(self): run the integration scenarios nightly`.
 - [ ] **Step 4 (14 days later):** Remove the act smoke family and its docs.
+  The 14 days start at the first green `self-integration.yml` run after this
+  branch merges; nothing here has run nightly before that.
   `git grep smoke-local` holds only CHANGELOG.md and `docs/superpowers/`. Run
   `make check`. Commit:
   `test(self)!: replace the act smoke with the integration scenarios`. Its
