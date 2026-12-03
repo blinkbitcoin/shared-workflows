@@ -6,7 +6,7 @@
     "@biomejs/biome": "2.6.9",
     "@commitlint/cli": "21.2.4",
     "@commitlint/config-conventional": "21.2.4",
-    "@playwright/test": "1.65.1",
+    "@playwright/test": "1.65.2",
     "@testing-library/react-native": "14.1.0",
     "@typescript/native": "npm:typescript@7.1.0-beta",
     "eslint-plugin-expo": "1.2.1",
