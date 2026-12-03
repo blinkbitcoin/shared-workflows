@@ -222,6 +222,22 @@ on_block() {
 # no dependency would go red the day a package it never named shipped a major.
 # The caller runs on its weekly schedule and on dispatch, nothing else, and the
 # schedule keeps off the top of the hour, where every repository's cron lands.
+# Whether a cron line runs once a week at a minute past the hour: minute 1-59,
+# hour 0-23, any day of the month and month, one weekday 0-6.
+weekly_off_the_hour() {
+  grep -Eqx '([1-9]|[1-5][0-9]) ([0-9]|1[0-9]|2[0-3]) \* \* [0-6]' <<<"$1"
+}
+
+@test "the weekly schedule pattern takes a minute 1-59, an hour 0-23 and one weekday, and nothing else" {
+  for cron in '41 5 * * 1' '1 0 * * 0' '59 23 * * 6' '9 19 * * 3'; do
+    weekly_off_the_hour "$cron" || fail "'$cron' should read as weekly off the hour"
+  done
+  for cron in '0 5 * * 1' '60 5 * * 1' '99 5 * * 1' '41 24 * * 1' '41 99 * * 1' '41 5 * * 7' \
+    '05 5 * * 1' '41 05 * * 1' '41 5 1 * 1' '41 5 * * 1-5' '*/15 5 * * 1'; do
+    ! weekly_off_the_hour "$cron" || fail "'$cron' should not read as weekly off the hour"
+  done
+}
+
 @test "the fixture's ci-dependency-age.yml runs weekly and on dispatch, never on a push or a pull request" {
   require_cmd yq
   require_consumer
@@ -231,7 +247,7 @@ on_block() {
   [ "$triggers" = "schedule,workflow_dispatch" ] \
     || fail "$file triggers on '$triggers', expected schedule,workflow_dispatch alone"
   cron="$(yq -r '.on.schedule[0].cron' "$file")"
-  [[ "$cron" =~ ^[1-9][0-9]?\ [0-9]+\ \*\ \*\ [0-6]$ ]] \
+  weekly_off_the_hour "$cron" \
     || fail "$file's schedule '$cron' is not weekly at a minute past the hour"
   [ "$(yq -r '.on.schedule | length' "$file")" = 1 ] || fail "$file has more than one schedule"
   [ "$(yq -r '.permissions | to_entries | map(.key + "=" + .value) | join(",")' "$file")" = "contents=read" ] \
