@@ -32,7 +32,7 @@ rest explain the parts of it that surprise people.
 | [decisions/README.md](decisions/README.md) | The architecture decisions behind the CI, release and tooling half of the template, kept under their original numbers |
 | [cache-keys.md](cache-keys.md) | Each cache's key shape, what invalidates it, and the restore/save split |
 | [forensics.md](forensics.md) | The artifacts an E2E job uploads on iOS and Android, what is in each, and retention; the Timings table and `trace:` lines every job leaves |
-| [runners.md](runners.md) | Runner labels, macOS billing at 10x, self-hosted notes, KVM and disk pressure |
+| [runners.md](runners.md) | Runner labels, macOS billing at 10x, self-hosted notes and a self-hosted Mac, KVM and disk pressure |
 
 ## Elsewhere in the repo
 

@@ -63,6 +63,42 @@ self-hosted:
   self-hosted labels needs its own `.github/actionlint.yaml` entry or
   `actionlint`/`shellcheck` (via `check.yml`) will flag the unknown label.
 
+## A self-hosted Mac
+
+A Mac of your own (a Mac mini, say) can take the iOS jobs in place of the
+GitHub-hosted `xcode-27` image. The workflows expect what that image has, so
+the machine must provide it:
+
+- **A label of its own.** Register the runner with a custom label (`macmini`,
+  for example), never `xcode-27` or `macos-latest`, which name GitHub-hosted
+  images. `runs-on:` takes `macos-runner` as one label, so set the repository
+  variable `WORKFLOWS_MACOS_RUNNER` to it, and every caller that reads
+  `${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}` moves together. The
+  consumer's `.github/actionlint.yaml` lists the label under
+  `self-hosted-runner.labels` (see above).
+- **Xcode 27.2 at `/Applications/Xcode_27.2.app`.** That is the GitHub image's
+  name for it, and the one `scripts/native/select-xcode.sh` looks for: an
+  `Xcode.app` alone fails the job, naming the Xcodes it found. Install the
+  iOS 27.2 simulator runtime too (`xcodebuild -downloadPlatform iOS`), since
+  `scripts/e2e/ios-simulator.sh` picks only an iPhone on the pinned iOS SDK's
+  runtime, and accept the Xcode licence once (`sudo xcodebuild -license accept`).
+- **No approval-free runs from forks.** A pull request from a fork runs its own
+  workflow code on the machine. Under the repository's Settings → Actions →
+  General, require approval for every outside contributor's workflow run, and
+  keep a public repository's pull requests off this runner altogether (there
+  the hosted `xcode-27` is free anyway, as above).
+- **A user of its own, with nobody signed in as it.** The release lane runs
+  fastlane's `setup_ci`, which makes a temporary keychain and sets it as that
+  user's default, so a person's own keychain must not live under the same user.
+- **Cleanup.** A hosted runner is thrown away after each job; this one is not.
+  The jobs leave simulators, derived data, the CocoaPods and Gradle caches,
+  and the mise and pnpm stores behind. Run the runner as a service, and add a
+  nightly job outside the workflows that erases the simulators
+  (`xcrun simctl shutdown all && xcrun simctl erase all`), deletes
+  `~/Library/Developer/Xcode/DerivedData`, and prunes the caches over a size
+  you choose. A job that runs out of disk fails in the middle of a build, not
+  with a clear message.
+
 ## KVM (Android emulator, Linux)
 
 `enable-kvm.sh` installs a udev rule so the `/dev/kvm` node is group-writable
