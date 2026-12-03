@@ -1342,7 +1342,7 @@ No outputs. Secrets: `consumer-token` (optional).
 | `flows` | `.maestro` | Flows directory, consumer-relative |
 | `include-tags` / `exclude-tags` | `''` | Passed to Maestro when non-empty |
 | `suite-timeout-minutes` | `10` | Per-attempt bound; the step's own timeout is this plus 5 |
-| `dev-client` | `true` | Launch via the `expo-development-client` deep link, Metro `--dev-client`. A bare React Native app has no dev-client launcher: pass `false`, and it is launched plainly |
+| `dev-client` | `true` | Launch via the `expo-development-client` deep link, Metro `--dev-client`. A bare React Native app has no dev-client launcher: pass `false`, and it is launched plainly - see [A bare app's E2E build](#a-bare-apps-e2e-build) |
 | `ios-configuration` | `Debug` | Xcode configuration for the iOS E2E app.<br>`Release` embeds the JS bundle and leaves the dev launcher out, so the app runs on `simctl launch` alone -<br>no Metro, no deep link, no iOS "Open in <app>?" prompt. Forces `dev-client` off for the iOS jobs;<br>Android is unaffected. Changes the cache key, so the two configurations never share a build |
 | `environment-variables` | `{}` | Flat JSON object of non-secret variables exported before each platform's prebuild and before Metro starts:<br>a `Release` iOS build embeds them in its bundle, and a `Debug` app (every Android one) loads its JavaScript from Metro, which inlines `EXPO_PUBLIC_*`.<br>A `Release` build resolves `.env.production` at build time and an exported variable wins over the dotenv file -<br>this is how you point an E2E build at a mock API. Folded into the iOS app and Android APK cache keys, so two values never share a build |
 | `mock-api-command` | `''` | Command that starts the app's mock API, run in the working directory with `MOCK_API_PORT` set to `mock-api-port`. Started in the background before the suite, waited for until it answers HTTP, and stopped after the suite, pass or fail. Empty starts none |
@@ -3860,6 +3860,31 @@ jobs:
 ```
 
 ### A bare app's E2E build
+
+The `e2e` job above passes all a bare app needs: `native-stack: bare` and
+`dev-client: false`. Android runs by default; iOS only when its `ios:`
+expression turns it on ([iOS opt-in](#ios-opt-in)). With no dev-client launcher the app is launched plainly,
+and its debug build loads `index.bundle` from the `react-native start` Metro.
+So the first flow has no launcher or dev menu to get past: it keeps the launch
+the runner made and waits for the first screen, generously, since the first
+bundle comes from Metro on a cold emulator:
+
+```yaml
+# .maestro/flows/00-launch.yaml
+appId: ${APP_ID}
+tags: [smoke]
+---
+# The runner installed and launched the debug build; stopApp: false keeps that launch.
+- launchApp:
+    stopApp: false
+# LogBox, in a debug build only, can cover the screen with a warning.
+- tapOn:
+    text: 'Dismiss'
+    optional: true
+- extendedWaitUntil:
+    visible: 'Get started' # what your first screen shows
+    timeout: 180000
+```
 
 `test-e2e.yml` builds one debug APK, `android/app/build/outputs/apk/debug/app-debug.apk`,
 and caches, uploads and installs that file. An Expo prebuild writes exactly
