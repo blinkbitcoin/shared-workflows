@@ -331,6 +331,25 @@ test('an Expo app yet to apply the platform versions gets expo-build-properties 
   assert.deepEqual(after.exec.at(-1), ['pnpm', 'exec', 'expo', 'install', '@types/react', 'expo-build-properties', 'jest-expo', 'typescript', '<app>']);
 });
 
+test('on an unmigrated app --check and --no-install never send the user to expo install for expo-build-properties, which hits Expo\'s own error', () => {
+  const checked = run(['--check'], unmigrated());
+  assert.ok(checked.error.includes('expo-build-properties is missing: sync-tooling adds it with pnpm add at the version the Expo SDK bundles, because expo install fails on a configuration that does not apply withPlatformVersions yet'), checked.error.join('\n'));
+  assert.ok(!checked.error.some((line) => line.includes('expo install expo-build-properties')), checked.error.join('\n'));
+  const { code, log, exec } = run(['--no-install'], unmigrated());
+  assert.equal(code, 0);
+  assert.deepEqual(exec, []);
+  assert.ok(stepped(log, 'pnpm exec expo install @types/react jest-expo typescript'), log.join('\n'));
+  assert.ok(stepped(log, 'run sync-tooling again: it adds expo-build-properties with pnpm add'), log.join('\n'));
+  assert.ok(!log.some((line) => line.includes('expo install @types/react expo-build-properties')), log.join('\n'));
+  // Nothing else left for expo install: the step also carries pnpm install.
+  const dir = unmigrated();
+  const pkg = read(dir);
+  pkg.devDependencies = { ...pkg.devDependencies, '@types/react': '1.0.0', 'jest-expo': '1.0.0', typescript: '1.0.0' };
+  writeFileSync(path.join(dir, 'package.json'), JSON.stringify(pkg));
+  const only = run(['--no-install'], dir);
+  assert.ok(stepped(only.log, 'pnpm install, then run sync-tooling again: it adds expo-build-properties'), only.log.join('\n'));
+});
+
 test('a pnpm add that pnpm refuses as a trust downgrade is one line naming the package and the trustPolicyExclude fix; any other failure names the command', () => {
   const refusal = Object.assign(new Error('Command failed: pnpm add'), {
     stdout: 'Error:   × adding a new package\n  ╰─▶ Failed to resolve dependency tree: Failed to resolve dependency: High-\n      risk trust downgrade for "expo-build-properties@57.0.24" (possible\n      package takeover)\n',

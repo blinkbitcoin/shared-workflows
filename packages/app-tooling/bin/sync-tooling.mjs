@@ -295,6 +295,17 @@ function describeEslintScript({ name, have, want }) {
 }
 
 /**
+ * The missing Expo packages that cannot go through `expo install` yet: after it
+ * installs a package, expo install writes the package's config plugin into the
+ * app's configuration, and fails on a dynamic one (app.config.ts).
+ * withPlatformVersions names expo-build-properties itself, so while the
+ * configuration does not apply it yet, that package is added with pnpm add.
+ */
+function viaPnpm(changes) {
+  return changes.platformFiles.manual.length > 0 ? changes.missingExpoPackages.filter((name) => name === BUILD_PROPERTIES) : [];
+}
+
+/**
  * What is out of sync, in words, as `{ problems, manual, notes }`: each
  * problem is a line `--check` fails on; `manual` is the part of them a run
  * cannot fix, the required scripts with no shared command, the looping ones
@@ -322,7 +333,11 @@ export function describePlan(changes) {
       ...Object.entries(changes.missingScripts).map(([name, command]) => `the "${name}" script is missing; the shared one is "${command}"`),
       ...changes.loops.filter((loop) => loop.want !== null).map((loop) => `${looping(loop)}; the shared one is "${loop.want}"`),
       ...changes.drift.map(describeDevDependencyDrift),
-      ...changes.missingExpoPackages.map((name) => `${name} is missing: expo install ${name}`),
+      ...changes.missingExpoPackages.map((name) =>
+        viaPnpm(changes).includes(name)
+          ? `${name} is missing: sync-tooling adds it with pnpm add at the version the Expo SDK bundles, because expo install fails on a configuration that does not apply withPlatformVersions yet`
+          : `${name} is missing: expo install ${name}`,
+      ),
       ...changes.files.map((file) => `${file.path} is missing; the shared starter is ${path.posix.normalize(`sync/files/${file.from}`)}`),
       ...changes.gitignore.map((dir) => `.gitignore does not ignore ${dir}/`),
       ...(changes.workspace.added.length > 0 ? [`${WORKSPACE} does not allow the build scripts of ${changes.workspace.added.join(', ')} (allowBuilds), so pnpm 12 refuses the install: sync-tooling adds them`] : []),
@@ -634,13 +649,10 @@ export function main(
   if (changes.workspace.text !== null) allowBuilds(consumer.root, consumer.io, devDependencies.allowBuilds, effects);
   const wrote = changes.eslint.files.length > 0 || changes.files.length > 0 || changes.gitignore.length > 0 || changes.mise !== null || changes.makefile.text !== null || changes.platformFiles.edits.length > 0 || changes.workspace.text !== null;
   if (args.install) {
-    // After it installs a package, expo install writes the package's config
-    // plugin into the app's configuration, and fails on a dynamic one
-    // (app.config.ts). withPlatformVersions names expo-build-properties itself,
-    // so while the configuration does not apply it yet, that package is added
-    // with pnpm add instead, and the run ends on the manual step, not Expo's error.
-    const viaPnpm = changes.platformFiles.manual.length > 0 ? changes.missingExpoPackages.filter((name) => name === BUILD_PROPERTIES) : [];
-    const expoInstall = changes.missingExpoPackages.filter((name) => !viaPnpm.includes(name));
+    // That package is added with pnpm add instead (viaPnpm), and the run ends on
+    // the manual step, not Expo's error.
+    const pnpmAdded = viaPnpm(changes);
+    const expoInstall = changes.missingExpoPackages.filter((name) => !pnpmAdded.includes(name));
     const commands = [];
     if (changed || changes.missingExpoPackages.length > 0 || changes.packagesNotInstalled.length > 0) commands.push(['install']);
     if (expoInstall.length > 0) commands.push(['exec', 'expo', 'install', ...expoInstall]);
@@ -654,7 +666,7 @@ export function main(
         return 1;
       }
     }
-    for (const name of viaPnpm) {
+    for (const name of pnpmAdded) {
       if (!addBundled(consumer, name, effects)) return 1;
     }
   }
@@ -664,7 +676,13 @@ export function main(
   // What the run could not do itself comes right after mise install: the Expo
   // packages a --no-install run leaves, then the edits sync-tooling cannot make.
   const own = [...manual];
-  if (!args.install && changes.missingExpoPackages.length > 0) own.unshift(`pnpm install, then pnpm exec expo install ${changes.missingExpoPackages.join(' ')}`);
+  // A package expo install cannot take yet is not told to run it: sync-tooling
+  // adds it with pnpm add once pnpm install has put expo in node_modules.
+  const pending = changes.missingExpoPackages.filter((name) => !viaPnpm(changes).includes(name));
+  if (!args.install && pending.length > 0) own.unshift(`pnpm install, then pnpm exec expo install ${pending.join(' ')}`);
+  if (!args.install && viaPnpm(changes).length > 0) {
+    own.push(`${pending.length > 0 ? '' : 'pnpm install, then '}run sync-tooling again: it adds ${viaPnpm(changes).join(' ')} with pnpm add at the version the Expo SDK bundles (expo install fails on a configuration that does not apply withPlatformVersions yet)`);
+  }
   steps.splice(changes.mise !== null ? 1 : 0, 0, ...own);
   log('next steps:');
   steps.forEach((step, i) => log(`  ${i + 1}. ${step}`));
