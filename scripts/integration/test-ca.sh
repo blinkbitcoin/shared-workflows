@@ -47,10 +47,6 @@ valid_for_a_day() {
   [ -s "$1" ] && openssl x509 -in "$1" -noout -checkend "$margin" > /dev/null 2>&1
 }
 
-# The sorted, unique host list, one per line: what server-hosts records.
-# LibreSSL, macOS's openssl, signs with SHA-1 unless told otherwise, and Node
-# and OpenSSL 3 clients refuse a server certificate signed that way, so every
-# signature names SHA-256 and a kept certificate is held to it.
 # with_key_identifiers FILE NAME... - FILE carries each X509v3 NAME Key
 # Identifier. Python 3.13 and later verify strictly (VERIFY_X509_STRICT): an
 # authority without a Subject Key Identifier, or a certificate it issued
@@ -66,12 +62,17 @@ with_key_identifiers() {
   done
 }
 
+# signed_with_sha256 FILE - FILE is a certificate signed with SHA-256.
+# LibreSSL, macOS's openssl, signs with SHA-1 unless told otherwise, and Node
+# and OpenSSL 3 clients refuse a server certificate signed that way, so every
+# signature names SHA-256 and a kept certificate is held to it.
 signed_with_sha256() {
   local text
   text="$(openssl x509 -in "$1" -noout -text 2> /dev/null)" || return 1
   [[ "$text" == *"Signature Algorithm: ecdsa-with-SHA256"* ]]
 }
 
+# The sorted, unique host list, one per line: what server-hosts records.
 hosts="$(printf '%s\n' "$@" | env LC_ALL=C sort -u)"
 
 mkdir -p "$dir"
@@ -114,10 +115,9 @@ if [ -z "$keep_server" ]; then
   group "Issue the integration server certificate"
   names=""
   for host in $hosts; do
-    case "$host" in
-      *[!0-9.]* | '') kind=DNS ;;
-      *) kind=IP ;;
-    esac
+    # Four dotted numbers of up to three digits are an IPv4 address; any
+    # other name, `1.2` included, is a DNS name.
+    if [[ "$host" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then kind=IP; else kind=DNS; fi
     names="${names:+$names,}$kind:$host"
   done
   first="$(printf '%s\n' "$hosts" | head -n 1)"

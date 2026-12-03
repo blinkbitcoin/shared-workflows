@@ -6,7 +6,8 @@
 # real openssl: nothing here is faked.
 #
 # Covered: a server certificate that verifies against the authority and names
-# exactly the hosts given (DNS and IP), no hosts, a missing directory argument,
+# exactly the hosts given (DNS and IP, only four dotted numbers counted as an
+# IP address), no hosts, a missing directory argument,
 # the authority and the server certificate being kept on a second call with
 # the same hosts, a changed host list re-issuing the server certificate under
 # the same authority, an authority or a server certificate within a day of
@@ -41,6 +42,15 @@ sum() { cksum < "$1"; }
   openssl verify -CAfile "$CA_DIR/ca.pem" "$CA_DIR/server.pem" || fail "server.pem does not verify against ca.pem"
   [ -s "$CA_DIR/server-key.pem" ] || fail "server-key.pem was not written"
   [ -s "$CA_DIR/ca-key.pem" ] || fail "ca-key.pem was not written"
+}
+
+@test "only four dotted numbers are an IP name: 1.2, 1.2.3.4.5 and 1234.1.1.1 are DNS names" {
+  run bash "$SCRIPT" "$CA_DIR" 1.2 1.2.3.4.5 1234.1.1.1 192.168.0.1
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local want got
+  want="$(printf '%s\n' DNS:1.2 DNS:1.2.3.4.5 DNS:1234.1.1.1 'IP Address:192.168.0.1' | env LC_ALL=C sort)"
+  got="$(sans "$CA_DIR/server.pem")"
+  [ "$got" = "$want" ] || fail "subject alternative names: $got (wanted $want)"
 }
 
 @test "the subject alternative names are the hosts given, an address as an IP" {
@@ -157,10 +167,18 @@ sum() { cksum < "$1"; }
 
 @test "a server certificate signed with SHA-1 is re-issued, though it verifies and names the hosts" {
   bash "$SCRIPT" "$CA_DIR" github.com
-  printf '[x]\nsubjectAltName=DNS:github.com\n' > "$BATS_TEST_TMPDIR/ext.cnf"
+  printf '[x]\nsubjectAltName=DNS:github.com\nauthorityKeyIdentifier=keyid\n' > "$BATS_TEST_TMPDIR/ext.cnf"
   openssl req -new -key "$CA_DIR/server-key.pem" -subj "/CN=github.com" -out "$BATS_TEST_TMPDIR/s.csr"
   openssl x509 -req -sha1 -in "$BATS_TEST_TMPDIR/s.csr" -CA "$CA_DIR/ca.pem" -CAkey "$CA_DIR/ca-key.pem" -CAcreateserial \
     -days 30 -extfile "$BATS_TEST_TMPDIR/ext.cnf" -extensions x -out "$CA_DIR/server.pem"
+  # The planted certificate fails the SHA-256 check alone: it verifies, names
+  # the host and carries an authority key identifier.
+  local planted
+  openssl verify -CAfile "$CA_DIR/ca.pem" "$CA_DIR/server.pem" > /dev/null 2>&1 || fail "the planted certificate does not verify"
+  planted="$(openssl x509 -in "$CA_DIR/server.pem" -noout -text)"
+  [[ "$planted" == *"ecdsa-with-SHA1"* ]] || fail "the planted certificate is not signed with SHA-1"
+  [[ "$planted" == *"X509v3 Authority Key Identifier"* ]] || fail "the planted certificate has no authority key identifier"
+  [[ "$planted" == *"DNS:github.com"* ]] || fail "the planted certificate does not name github.com"
   run bash "$SCRIPT" "$CA_DIR" github.com
   [ "$status" -eq 0 ] || fail "status $status: $output"
   traced "$output" "Issue the integration server certificate" || fail "the SHA-1 certificate was kept: $output"
