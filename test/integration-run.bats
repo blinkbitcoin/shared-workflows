@@ -1004,16 +1004,14 @@ BODY
 }
 
 @test "a missing command exits 2, naming it, before anything starts" {
-  local limited="$BATS_TEST_TMPDIR/limited" dir file dirs
+  # Only what run.sh runs before its tool check, and the other tools it checks
+  # for: linking every executable on PATH took seconds where Nix is on it.
+  local limited="$BATS_TEST_TMPDIR/limited" tool
   mkdir -p "$limited"
-  IFS=: read -ra dirs <<< "$PATH"
-  for dir in "${dirs[@]}"; do
-    for file in "$dir"/*; do
-      [ "${file##*/}" != cksum ] && [ -x "$file" ] && [ ! -e "$limited/${file##*/}" ] || continue
-      ln -s "$file" "$limited/${file##*/}"
-    done
+  for tool in bash dirname docker yq git node; do
+    ln -s "$(command -v "$tool")" "$limited/$tool"
   done
-  PATH="$limited" run bash "$SCRIPT" hello
+  PATH="$limited" run "$limited/bash" "$SCRIPT" hello
   [ "$status" -eq 2 ] || fail "status $status: $output"
   contains "$output" "missing command: cksum" || fail "cksum is not named: $output"
   [ -z "$(docker_calls 'network')" ] || fail "docker was asked for a network"
