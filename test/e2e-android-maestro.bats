@@ -106,6 +106,9 @@ maestro_calls() { grep '^maestro ' "$CALLS"; }
 
 @test "a launch that fails stops before the suite" {
   rm "$WORKFLOWS_OUT/metro.log"
+  # No Metro answers: a real curl would ask the machine's own port, where a
+  # developer's Metro may be serving (one did, and the launch went ahead).
+  stub_cmd curl 'exit 7'
   suite
   [ "$status" -ne 0 ] || fail "ran after a failed launch: $output"
   contains "$output" "app-launch.sh android failed" || fail "output: $output"
