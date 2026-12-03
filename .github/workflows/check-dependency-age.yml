@@ -74,7 +74,7 @@ jobs:
           WORKING_DIRECTORY: ${{ inputs.working-directory }}
           ARGUMENTS: ${{ inputs.arguments }}
           # The job's own token, read-only: it only lifts GitHub's anonymous
-          # rate limit (60 requests an hour) for the versions.json and
-          # flake.lock lookups.
+          # rate limit (60 requests an hour) for the flake.lock lookups (and a
+          # versions.json named in ARGUMENTS, which an app seldom has).
           GITHUB_TOKEN: ${{ github.token }}
         run: bash ".workflows/scripts/checks/dependency-age.sh"

@@ -280,7 +280,12 @@ gh_env_once() {
   export "$1=$2"
 }
 # consumer_root is canonical (pwd -P) on purpose: cache `path:` matching and tar operations need stable absolute paths.
-consumer_root() { local base="${GITHUB_WORKSPACE:-$PWD}"; local wd="${WORKING_DIRECTORY:-.}"; cd "$base/$wd" && pwd -P; }
+consumer_root() {
+  local base="${GITHUB_WORKSPACE:-$PWD}" wd="${WORKING_DIRECTORY:-.}"
+  [ -d "$base/$wd" ] || die_fix "working-directory '$wd' is not a directory under $base" \
+    "Set working-directory to the path of the app below the repository root (default '.'), or check the checkout step ran first."
+  cd "$base/$wd" && pwd -P
+}
 # package_json_has SECTIONS NAME [DIRECTORY] - whether the package.json in
 # DIRECTORY (default: the current one) names NAME under one of the
 # comma-separated top-level SECTIONS (`scripts`, `dependencies,devDependencies`).

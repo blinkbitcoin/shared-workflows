@@ -301,6 +301,14 @@ hash_on_stubs() { PATH="$BATS_TEST_TMPDIR/stub-bin" run "$BASH" -c 'source "$1/s
   run consumer_root; [ "$output" = "$expected" ]
 }
 
+@test "consumer_root names a missing WORKING_DIRECTORY and the fix" {
+  GITHUB_WORKSPACE="$BATS_TEST_TMPDIR"; WORKING_DIRECTORY=nope; export GITHUB_WORKSPACE WORKING_DIRECTORY
+  run consumer_root
+  [ "$status" -eq 1 ] || fail "expected exit 1, got $status: $output"
+  contains "$output" "::error::working-directory 'nope' is not a directory under $BATS_TEST_TMPDIR" || fail "output: $output"
+  contains "$output" "Fix: Set working-directory" || fail "no fix in: $output"
+}
+
 # --- gh_ref_exists -------------------------------------------------------
 #
 # `gh` is faked with the answers the real one gives (gh 2.x): the SHA on stdout

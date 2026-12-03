@@ -30,6 +30,9 @@ root="$(consumer_root)"
 extra=()
 read -r -d '' -a extra <<<"${ARGUMENTS:-}" || :
 
+# Relative paths in ARGUMENTS (--flake-lock nix/flake.lock) are the consumer's,
+# so the program runs from the consumer root, not from GITHUB_WORKSPACE.
+cd "$root"
 group "Check dependency age"
 node "$program" --root "$root" ${extra[@]+"${extra[@]}"}
 endgroup

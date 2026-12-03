@@ -85,6 +85,21 @@ expected() { printf '%s\n' "$@"; }
   diff -u <(expected "$PROGRAM" --root "$ROOT/apps/wallet") "$ARGS_FILE" || fail "the root is not the working directory"
 }
 
+@test "the program runs from the consumer root, so a relative --flake-lock is the consumer's" {
+  mkdir -p "$GITHUB_WORKSPACE/apps/wallet"
+  stub_cmd node "pwd -P > $(printf %q "$BATS_TEST_TMPDIR/node.cwd"); exit 0"
+  WORKING_DIRECTORY=apps/wallet ARGUMENTS='--flake-lock nix/flake.lock' run bash "$SCRIPT"
+  [ "$status" -eq 0 ] || fail "expected exit 0, got $status: $output"
+  [ "$(cat "$BATS_TEST_TMPDIR/node.cwd")" = "$ROOT/apps/wallet" ] || fail "node ran from $(cat "$BATS_TEST_TMPDIR/node.cwd")"
+}
+
+@test "a WORKING_DIRECTORY that does not exist fails with an annotation, and the program does not run" {
+  WORKING_DIRECTORY=missing run bash "$SCRIPT"
+  [ "$status" -ne 0 ] || fail "expected a failure: $output"
+  contains "$output" "::error::working-directory 'missing' is not a directory" || fail "no annotation: $output"
+  [ ! -e "$ARGS_FILE" ] || fail "the program ran"
+}
+
 @test "the run is one timed group" {
   run bash "$SCRIPT"
   [ "$status" -eq 0 ] || fail "expected exit 0, got $status: $output"
