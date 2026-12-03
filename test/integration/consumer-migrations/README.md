@@ -6,7 +6,7 @@ before it pins `@blinkbitcoin/app-tooling` to the snapshot, in name order, with
 
 They take the template at the commit `test/integration/consumer.json` names
 (3ca933f, Expo SDK 57) to the template's adoption branch,
-`feat/adopt-app-tooling-next` at 150fb20: Expo SDK 58 and React Native 0.88,
+`feat/adopt-app-tooling-next` at 8313b57: Expo SDK 58 and React Native 0.88,
 the advisories accounted for, Markdown and YAML formatted with the Biome preset,
 and the tests, anchors and configuration that go with it. They leave out what
 the pin step itself does, so the harness still tests it:
@@ -50,6 +50,16 @@ adoption branch after 150fb20, and applies after 0006, since `docs/ota.md` and
 the release callers are in 0005 and 0006 too. Applied in name order to
 3ca933f, every path it touches matches d945e08.
 
+0008 is the template's 8313b57, `git diff d945e08 8313b57` less the pin step's
+part, a commit on the adoption branch after d945e08: Expo SDK 58.1.1 with its
+bundled `@expo/metro-runtime`, `expo-dev-client` and `expo-router` patch
+releases, and `@expo/fingerprint` 0.22. The commit's `@playwright/test` 1.65.2
+is left out, because `sync-tooling` pins it; the patched `package.json` keeps
+the `^1.65.0` range, and `pnpm-lock.yaml` is the lockfile of 0001-0007 relocked
+(`pnpm install --lockfile-only --ignore-scripts`) for the five changed ranges,
+so it resolves Playwright by that range. It applies after 0007, since the
+`package.json` and lockfile it edits are in 0001 too.
+
 | Patch | Paths | Stands in for the template's |
 | --- | --- | --- |
 | `0001-move-to-expo-sdk-58-and-its-dependencies.patch` | `package.json`, `pnpm-lock.yaml`, `app.config.ts`, `tsconfig.json`, `src/` | 671418f and 9309cf9 (dependency upgrades), 3758449 (the platform versions preset, `expo-build-properties`, TypeScript 7's `paths`), 235a95e (ws and terser), 5ed13b2 (Expo SDK 58, React Native 0.88 and the source and tests it changes), 53c6400 (metro-config 0.88.1, expo-dev-client 58.0.21), 829d6ec (GraphQL codegen and yoga), and the `src/` parts of fec8903 and c977735 |
@@ -59,6 +69,7 @@ the release callers are in 0005 and 0006 too. Applied in name order to
 | `0005-format-markdown-and-yaml-and-name-oxlint.patch` | every other Markdown file, `.claude/` | 389b615 (`biome format --write .`), 389c9cd and aa8cdbf (oxlint where ESLint was), the `docs/` parts of fec8903, 83685e3, c977735, 5ed13b2 and 5e9623f |
 | `0006-send-the-expo-app-id-update-header.patch` | `app.config.ts`, `app-tooling.json`, `src/services/updates.ts` and its test, `.env.development`, `.env.example`, `.env.production`, `.github/workflows/cd-{internal,beta,production}.yml`, `docs/ota.md` | 150fb20 (the `expo-app-id` update request header from `EXPO_APP_ID` with OTA on, forwarded by the release callers, kept by `switchChannel`, asserted by the prebuild scenarios) |
 | `0007-take-the-shared-eoas-pin.patch` | `.github/workflows/cd-{internal,beta,production,ota-hotfix}.yml`, `docs/ota.md` | d945e08 (the release callers stop passing `ota-cli-version: ${{ vars.OTA_CLI_VERSION }}`, which overrode the shared workflows' eoas 3.2.8 default with an empty string when the variable was unset; `docs/ota.md` drops the variable) |
+| `0008-take-expo-sdk-58-1.patch` | `package.json`, `pnpm-lock.yaml` | 8313b57 (`expo` ~58.1.1, `@expo/metro-runtime` ~58.0.18, `expo-dev-client` 58.0.22, `expo-router` ~58.0.34, `@expo/fingerprint` ~0.22.0, and the lockfile; not `@playwright/test`, which the pin step writes) |
 
 To regenerate the set when the adoption branch moves, in a scratch clone of the
 template at the branch's new head:
