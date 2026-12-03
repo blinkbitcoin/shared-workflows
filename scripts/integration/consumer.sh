@@ -357,15 +357,34 @@ git -C "$work" commit -q --no-verify --no-gpg-sign -m "$message $snapshot" ||
   die "could not commit the pinned consumer"
 commit="$(git -C "$work" rev-parse HEAD)" || die "could not read the pinned commit"
 
+# Kept under the entry's lock, taken before anything is written, since two
+# runs of one key may finish together: without it, one run's `mv` could land
+# inside the entry the other had just put in place. The old entry is renamed
+# aside first, so a reader sees the old entry or the new one, never one half
+# removed. A run that stops releases the lock in its EXIT trap.
+mkdir -p "$cache/pinned"
+entry_lock="$entry.lock"
+lock_status=0
+lock_acquire "$entry_lock" "$WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT" consumer || lock_status=$?
+case "$lock_status" in
+  0) ;;
+  1) die "the kept pin's lock $entry_lock is still held by pid $lock_holder after ${WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT}s - wait for that run to end, or remove $entry_lock if no run is keeping this pin (WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT sets the wait)" ;;
+  2) die "the stale kept pin lock $entry_lock of pid $lock_holder is still being cleared after ${WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT}s - if no run is keeping this pin, one stopped while clearing it: remove $lock_takeover" ;;
+  *) die "$lock_error" ;;
+esac
 # Kept for the next run: written whole under a temporary name, then renamed.
 partial="$cache/pinned/.$key.$$"
 rm -rf "$partial"
-mkdir -p "$cache/pinned"
 git init -q --bare --initial-branch=main "$partial" || die "could not create $partial"
 printf '%s/objects\n' "$mirror" > "$partial/objects/info/alternates"
 git -C "$work" push -q --no-verify "$partial" main:refs/heads/main || die "could not keep the pinned consumer in $partial"
 printf '%s\n' "$snapshot" > "$partial/snapshot"
-rm -rf "$entry"
+aside="$cache/pinned/.$key.old.$$"
+if [ -e "$entry" ]; then
+  mv "$entry" "$aside" || die "could not move the old kept pin $entry aside"
+fi
 mv "$partial" "$entry" || die "could not keep the pinned consumer as $entry"
+lock_release "$entry_lock"
+rm -rf "$aside"
 
 publish "$commit" "$work"

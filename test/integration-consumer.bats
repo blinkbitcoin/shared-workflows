@@ -681,6 +681,26 @@ another_image() { export WORKFLOWS_INTEGRATION_RUNNER_IMAGE=integration-runner:o
   ! contains "$stderr" "reusing the pin" || fail "a refresh reused the pin: $stderr"
 }
 
+@test "the kept pin is swapped under its lock: one still held fails with exit 1, naming it, and keeps the old entry" {
+  local entry lock
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "first run: $status $output $stderr"
+  entry="$(kept)"
+  [ -d "$entry" ] || fail "no kept entry: $entry"
+  lock="$entry.lock"
+  printf '%s\n' "$$" > "$lock"
+  WORKFLOWS_INTEGRATION_CONSUMER_REFRESH=1 WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT=0 run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 1 ] || fail "status $status: $output $stderr"
+  contains "$stderr" "the kept pin's lock $lock is still held by pid $$ after 0s" || fail "the lock is not named: $stderr"
+  [ "$(cat "$lock")" = "$$" ] || fail "another run's lock was taken away"
+  [ -f "$entry/snapshot" ] || fail "the old entry was not kept whole"
+  rm -f "$lock"
+  WORKFLOWS_INTEGRATION_CONSUMER_REFRESH=1 run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "after release: $status $output $stderr"
+  [ "$(kept)" = "$entry" ] || fail "the swap left more than the entry: $(kept)"
+  [ ! -e "$entry/${entry##*/}" ] || fail "the new entry landed inside the old one"
+}
+
 # The package's platform-versions test has a copy of the template's
 # app.config.ts as a fixture; it moves with consumer.json's pin. Checked here
 # because a package test reads nothing outside its package.
