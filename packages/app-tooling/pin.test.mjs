@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isCommit, linkedDeps, linkSpec, locksAt, pinProblems, pinsIn, refFromRemote, sharedDeps, specFor, tarballFor, workflowsPin } from './lib/pin.mjs';
+import { callerPins, isCommit, linkedDeps, linkSpec, locksAt, pinProblems, pinsIn, refFromRemote, sharedDeps, specFor, tarballFor, workflowsPin } from './lib/pin.mjs';
 
 const SHA = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
@@ -203,4 +203,20 @@ test('pinProblems fails on a link, whether the workflows pin a commit, a tag or 
   assert.deepEqual(pinProblems({ callers: callers(call()), pkg, lockfile: null }), [message]);
   assert.deepEqual(pinProblems({ callers: callers(call('v0', '')), pkg, lockfile: null }), [message]);
   assert.deepEqual(pinProblems({ callers: [], pkg, lockfile: null }), [message, 'no workflow calls shared-workflows']);
+});
+
+test('callerPins names the file of each call, in caller and file order', () => {
+  assert.deepEqual(callerPins(callers(call(), 'name: CI\n', call('v0', ''))), [
+    { line: 3, workflow: 'check.yml', ref: SHA, comment: 'v1.2.3', file: 'ci-0.yml' },
+    { line: 3, workflow: 'check.yml', ref: 'v0', comment: '', file: 'ci-2.yml' },
+  ]);
+});
+
+test('a link into a clone whose path names blinkbitcoin/shared-workflows is a link only: one problem, the link fix', () => {
+  const spec = 'link:/home/me/src/github.com/blinkbitcoin/shared-workflows/packages/app-tooling';
+  const pkg = { devDependencies: { '@blinkbitcoin/app-tooling': spec } };
+  assert.deepEqual(sharedDeps(pkg), []);
+  assert.deepEqual(pinProblems({ callers: callers(call()), pkg, lockfile: null }), [
+    `package.json takes @blinkbitcoin/app-tooling as ${spec}, a local clone that exists on one machine only: run \`pnpm exec sync-tooling\` without --from to pin a shared-workflows commit`,
+  ]);
 });
