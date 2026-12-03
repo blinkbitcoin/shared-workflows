@@ -18,7 +18,9 @@
 # directory beside the repository's (GIT_OBJECT_DIRECTORY, with the
 # repository's as an alternate), so its index, refs, stash, working tree and
 # object store are as they were. The push into the bare repository skips the
-# checkout's hooks.
+# checkout's hooks, and no git command starts its file system monitor. A file
+# marked skip-worktree or assume-unchanged is snapshotted as it is on disk too;
+# a skip-worktree file absent from disk (a sparse checkout's) as indexed.
 #
 # Out of scope: a submodule is recorded as its commit, and its files are not in
 # the snapshot; and a file over 100 MB is snapshotted like any other, which the
@@ -69,11 +71,40 @@ export GIT_AUTHOR_NAME="integration snapshot" GIT_AUTHOR_EMAIL="integration@exam
 export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 export GIT_AUTHOR_DATE="2000-01-01T00:00:00Z" GIT_COMMITTER_DATE="2000-01-01T00:00:00Z"
 
-git -C "$top" add -A || die "could not read the working tree of $top into a temporary index"
-tree="$(git -C "$top" write-tree)" || die "could not write the tree of $top"
-commit="$(git -C "$top" commit-tree --no-gpg-sign -m "integration snapshot" "$tree")" ||
+# in_top ARG... - git in the source, never starting its file system monitor:
+# core.fsmonitor names a daemon or hook that would run, and write under .git,
+# in the user's repository.
+in_top() { git -c core.fsmonitor=false -C "$top" "$@"; }
+
+# The copied index keeps the user's skip-worktree and assume-unchanged bits,
+# with which `add -A` would take those files as indexed, not as on disk. They
+# are cleared in the copy for every such file that is on disk; a skip-worktree
+# file that is not (one a sparse checkout left out) stays as indexed.
+in_top ls-files -z -v > "$scratch/listing" || die "could not list the index of $top"
+: > "$scratch/flagged"
+while IFS= read -r -d '' entry; do
+  tag="${entry%% *}"
+  path="${entry#* }"
+  case "$tag" in
+    S | s) [ -e "$top/$path" ] || [ -L "$top/$path" ] || continue ;;
+    [a-z]) ;;
+    *) continue ;;
+  esac
+  printf '%s\0' "$path" >> "$scratch/flagged"
+done < "$scratch/listing"
+# update-index applies one such flag a call: the last one given.
+if [ -s "$scratch/flagged" ]; then
+  for flag in --no-skip-worktree --no-assume-unchanged; do
+    in_top update-index -z "$flag" --stdin < "$scratch/flagged" ||
+      die "could not clear the skip-worktree and assume-unchanged bits in the temporary index of $top"
+  done
+fi
+
+in_top add -A || die "could not read the working tree of $top into a temporary index"
+tree="$(in_top write-tree)" || die "could not write the tree of $top"
+commit="$(in_top commit-tree --no-gpg-sign -m "integration snapshot" "$tree")" ||
   die "could not commit the tree of $top"
 
-git -C "$top" push -q --no-verify --force "$bare" "$commit:refs/heads/main" ||
+in_top push -q --no-verify --force "$bare" "$commit:refs/heads/main" ||
   die "could not push the snapshot into $bare"
 printf '%s\n' "$commit"

@@ -13,8 +13,12 @@
 # byte-identical before and after; the commit printed is the bare repository's
 # main and HEAD, a root commit with a fixed author, the same for the same tree
 # and replaced on a second run; a linked worktree's own index is the one read;
-# the source's pre-push hook never runs; a source with no commit yet; and the
-# usage errors (no argument, a source that is not a git repository).
+# the source's pre-push hook never runs, nor its core.fsmonitor hook; a file
+# marked skip-worktree or assume-unchanged snapshotted as on disk, with the
+# bits left in the source's index, and a skip-worktree file absent from disk
+# kept as indexed; a source with no commit yet; and the
+# usage errors (no argument, a source that is not a git repository), an index
+# that cannot be listed and bits that cannot be cleared in the copy.
 
 load test_helper
 
@@ -147,6 +151,38 @@ files() { git -C "$BARE" ls-tree -r --name-only main; }
   [ ! -e "$BATS_TEST_TMPDIR/hook-ran" ] || fail "the pre-push hook ran"
 }
 
+@test "the source's core.fsmonitor hook never runs" {
+  printf '#!/bin/bash\ntouch "%s"\nexit 1\n' "$BATS_TEST_TMPDIR/monitor-ran" > "$BATS_TEST_TMPDIR/monitor"
+  as_fakes "$BATS_TEST_TMPDIR/monitor"
+  dirty
+  in_source config core.fsmonitor "$BATS_TEST_TMPDIR/monitor"
+  run bash "$SCRIPT" "$REPOS"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ ! -e "$BATS_TEST_TMPDIR/monitor-ran" ] || fail "the core.fsmonitor hook ran"
+  [ "$(git -C "$BARE" show main:modified.txt)" = after ] || fail "modified.txt: $(git -C "$BARE" show main:modified.txt)"
+}
+
+@test "skip-worktree and assume-unchanged files are snapshotted as on disk, and their bits stay in the source's index" {
+  printf 'hidden before\n' > "$SOURCE/skipped.txt"
+  printf 'assumed before\n' > "$SOURCE/assumed.txt"
+  printf 'sparse\n' > "$SOURCE/sparse.txt"
+  in_source add skipped.txt assumed.txt sparse.txt
+  in_source commit -q -m flagged
+  in_source update-index --skip-worktree skipped.txt sparse.txt
+  in_source update-index --assume-unchanged assumed.txt
+  printf 'hidden after\n' > "$SOURCE/skipped.txt"
+  printf 'assumed after\n' > "$SOURCE/assumed.txt"
+  rm "$SOURCE/sparse.txt"
+  local before
+  before="$(git -C "$SOURCE" ls-files -v)"
+  run bash "$SCRIPT" "$REPOS"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ "$(git -C "$BARE" show main:skipped.txt)" = "hidden after" ] || fail "skipped.txt: $(git -C "$BARE" show main:skipped.txt)"
+  [ "$(git -C "$BARE" show main:assumed.txt)" = "assumed after" ] || fail "assumed.txt: $(git -C "$BARE" show main:assumed.txt)"
+  [ "$(git -C "$BARE" show main:sparse.txt)" = sparse ] || fail "the sparse file is not as indexed: $(files)"
+  [ "$(git -C "$SOURCE" ls-files -v)" = "$before" ] || fail "the source's index bits changed: $(git -C "$SOURCE" ls-files -v)"
+}
+
 @test "a source with no commit yet is snapshotted too" {
   rm -rf "$SOURCE"
   git init -q "$SOURCE"
@@ -168,4 +204,19 @@ files() { git -C "$BARE" ls-tree -r --name-only main; }
   [ "$status" -eq 1 ] || fail "status $status: $output"
   contains "$output" "$BATS_TEST_TMPDIR/plain" || fail "the source is not named: $output"
   [ ! -e "$BARE" ] || fail "a bare repository was written"
+}
+
+@test "an index that cannot be listed, or bits that cannot be cleared in the copy, fail naming the source" {
+  local real_git
+  real_git="$(command -v git)"
+  printf 'flagged\n' > "$SOURCE/flagged.txt"
+  in_source add flagged.txt
+  in_source update-index --skip-worktree flagged.txt
+  for step in ls-files update-index; do
+    stub_cmd git "case \" \$* \" in *\" $step \"*) exit 1 ;; esac; exec $(printf '%q' "$real_git") \"\$@\""
+    run bash "$SCRIPT" "$REPOS"
+    [ "$status" -eq 1 ] || fail "$step: status $status: $output"
+    contains "$output" "$SOURCE" || fail "$step: the source is not named: $output"
+  done
+  contains "$output" "could not clear the skip-worktree and assume-unchanged bits" || fail "update-index: $output"
 }
