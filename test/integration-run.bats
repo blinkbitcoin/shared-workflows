@@ -1933,7 +1933,7 @@ runner_of() { act_call "$1" | grep -oE 'ubuntu-latest=[^ ]+' | sed 's/^ubuntu-la
   contains "$(act_call android)" "--container-architecture linux/amd64" || fail "not amd64: $(act_call android)"
   contains "$(act_call android)" "--container-options --dns 10.0.0.2 -v $sdk:/opt/android-sdk " || fail "the SDK is not mounted: $(act_call android)"
   contains "$(act_call android)" "--env ANDROID_HOME=/opt/android-sdk --env ANDROID_SDK_ROOT=/opt/android-sdk" || fail "ANDROID_HOME is not set: $(act_call android)"
-  [[ "$(runner_of android)" =~ ^integration-runner:[0-9]+$ ]] || fail "no runner image: $(act_call android)"
+  [[ "$(runner_of android)" =~ ^integration-runner:[0-9a-f]{16}$ ]] || fail "no runner image: $(act_call android)"
   docker_calls "run --rm --platform linux/amd64 -v $sdk:/opt/android-sdk" | grep -q "test -f" || fail "the SDK was not checked: $(stub_calls docker)"
   ! docker_calls "smoke-android-sdk.sh" | grep -q . || fail "a provisioned SDK was provisioned again"
   [ -f "$sdk/.used" ] || fail "the SDK's last use was not stamped for prune-caches.sh"
