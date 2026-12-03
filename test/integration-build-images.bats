@@ -8,7 +8,8 @@
 # build, a missing tag building with the base digest and the act version from
 # versions.json, the tag following the Dockerfile, the base digest and the
 # authority, a failed build naming its image, a missing or absent authority
-# file, a versions.json without the pins or the gh pin, the runner tag
+# file or one that cannot be read, a versions.json without the pins or the gh
+# pin, the tags 16 hex digits of a SHA-256, the runner tag
 # following the gh pin, the pinned asset digests (per architecture, in the build
 # arguments and the tags, a missing one a setup error), and the traced group. The
 # Dockerfiles themselves are built for real once by hand (the task report),
@@ -43,8 +44,8 @@ builds() { stub_calls docker | grep '^build ' || true; }
   run --separate-stderr bash "$SCRIPT" "$CA"
   [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
   [ "${#lines[@]}" -eq 2 ] || fail "stdout was not two lines: $output"
-  [[ "${lines[0]}" =~ ^integration-runner:[0-9]+$ ]] || fail "runner tag: ${lines[0]}"
-  [[ "${lines[1]}" =~ ^integration-act:[0-9]+$ ]] || fail "act tag: ${lines[1]}"
+  [[ "${lines[0]}" =~ ^integration-runner:[0-9a-f]{16}$ ]] || fail "runner tag: ${lines[0]}"
+  [[ "${lines[1]}" =~ ^integration-act:[0-9a-f]{16}$ ]] || fail "act tag: ${lines[1]}"
   [ "$(builds | wc -l | tr -d ' ')" -eq 2 ] || fail "builds: $(builds)"
 }
 
@@ -61,6 +62,16 @@ builds() { stub_calls docker | grep '^build ' || true; }
   [[ "$act" == *@sha256:* ]] || fail "actImage is not a digest: $act"
   builds | grep -qF -- "--build-arg BASE=$runner --build-arg GH_VERSION=$gh" || fail "no runner build with BASE=$runner and GH_VERSION=$gh: $(builds)"
   builds | grep -qF -- "--build-arg BASE=$act --build-arg ACT_VERSION=$version" || fail "no act build with BASE=$act and ACT_VERSION=$version: $(builds)"
+}
+
+@test "an authority that cannot be read fails, naming what the tag is made from, and builds nothing" {
+  [ "$(id -u)" -ne 0 ] || skip "root reads a file whatever its mode"
+  chmod 000 "$CA"
+  run bash "$SCRIPT" "$CA"
+  chmod 644 "$CA"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "could not read what the tag of" || fail "no reason: $output"
+  [ -z "$(builds)" ] || fail "built: $(builds)"
 }
 
 @test "an image whose tag exists is not built again" {

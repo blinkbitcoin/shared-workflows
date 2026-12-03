@@ -11,8 +11,9 @@
 # integration.runnerImage (Ubuntu 26.04): run.sh asks for a PLATFORM only when
 # it is not the host's, which on an arm64 Mac means Rosetta, and Rosetta lacks
 # the openat2 Ubuntu 26.04's tar needs (docs/decisions/0027).
-# <hash> is the cksum of the image's Dockerfile, its base image digest (and the
-# tool's version and SHA-256) and CA_PEM, so a change to any of them is a new tag and
+# <hash> is the first 16 hex digits of the SHA-256 of the image's Dockerfile,
+# its base image digest (and the tool's version and SHA-256) and CA_PEM, so a
+# change to any of them is a new tag and
 # an unchanged checkout never rebuilds: an image is built only when its tag is
 # missing. The base digests and the act version come from
 # packages/app-tooling/versions.json, with the SHA-256 of the act and gh release
@@ -80,9 +81,15 @@ act_sha256="$(sha_pin actSha256 "$act_arch")"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# hash_of DOCKERFILE PIN... - the checksum a tag carries: the Dockerfile, each pin on a line, the authority.
+# hash_of DOCKERFILE PIN... - the checksum a tag carries: the first 16 hex
+# digits of the SHA-256 of the Dockerfile, each pin on a line and the
+# authority. cksum's 32-bit CRC was too short to trust as a name for what an
+# image holds.
 hash_of() {
-  { cat "$1"; shift; printf '%s\n' "$@"; cat "$ca_pem"; } | cksum | cut -d' ' -f1
+  local sum
+  { cat "$1"; shift; printf '%s\n' "$@"; cat "$ca_pem"; } > "$work/hashed" || die "could not read what the tag of $1 is made from"
+  sum="$(sha256_file "$work/hashed")"
+  printf '%s\n' "${sum:0:16}"
 }
 
 # build_image NAME TAG DOCKERFILE BASE BUILD_ARG... - build TAG unless it
