@@ -83,7 +83,10 @@
 # and the fake GitHub was asked nothing it does not declare.
 #
 # A caller, or a workflow it calls locally, with a job that declares
-# `services:` is refused (exit 2): act would run that job off the sealed network.
+# `services:` is refused (exit 2): act would run that job off the sealed
+# network. So is a reusable workflow called in the remote form, which act
+# would fetch and run without that check, and a scenario name that is not
+# lower-case letters, digits and dashes.
 #
 # A scenario's expect.json may say what it needs ("needs": kvm, android-sdk)
 # and the platform its jobs run on ("platform": linux/amd64 or linux/arm64).
@@ -143,7 +146,10 @@ for arg in "$@"; do
   esac
 done
 
-require_cmd docker cksum yq git node
+# A missing tool is a setup error (exit 2), like Docker not running.
+for tool in docker cksum yq git node; do
+  command -v "$tool" > /dev/null 2>&1 || setup_error "missing command: $tool, which an integration run needs (mise install gives the tools .mise.toml pins)"
+done
 
 # SET picks the scenarios a run with none named takes: default, or slow for
 # those whose expect.json says "set": "slow". A scenario named runs whatever its set.
@@ -259,13 +265,20 @@ if [ "${#scenarios_wanted[@]}" -eq 0 ]; then
   [ "${#scenarios_wanted[@]}" -gt 0 ] || setup_error "no scenario in the $scenario_set set under $scenarios_dir"
 fi
 for scenario in "${scenarios_wanted[@]}"; do
+  # The name becomes a directory under .integration/<run>/ and part of
+  # container and network names: `../x` would write outside the run, and a
+  # `/` or a capital letter breaks a Docker name.
+  [[ "$scenario" =~ ^[a-z0-9][a-z0-9-]*$ ]] ||
+    setup_error "scenario $scenario: a scenario name is lower-case letters, digits and dashes, starting with a letter or a digit ($usage)"
   [ -f "$scenarios_dir/$scenario/caller.yml" ] ||
     setup_error "no scenario $scenario: $scenarios_dir/$scenario/caller.yml does not exist ($usage)"
   # act names every container after the workflow, and the workflow after its
   # file when it has no name of its own. The run gives the caller a file name
   # of its own, so two checkouts running one scenario never share a container;
   # a top-level name would undo that.
-  if grep -q '^name:' "$scenarios_dir/$scenario/caller.yml"; then
+  named="$(yq -r 'has("name")' "$scenarios_dir/$scenario/caller.yml")" ||
+    setup_error "could not read $scenarios_dir/$scenario/caller.yml as YAML"
+  if [ "$named" = true ]; then
     setup_error "$scenarios_dir/$scenario/caller.yml has a top-level name: act names its job containers after it, so two runs of the scenario at once would share them - remove it"
   fi
   event="$(caller_event "$scenario")" || exit 2
@@ -279,9 +292,11 @@ done
 # act resolves them too) it calls with a local `uses:` (directly or
 # through another), has a job with `services:`. act 0.2.99 runs such a job on
 # a network of its own, an ordinary bridge with a route out, ignoring
-# --network: the job would leave the seal (docs/decisions/0027).
+# --network: the job would leave the seal (docs/decisions/0027). A call in the
+# remote form (`OWNER/REPOSITORY/.github/workflows/X.yml@REF`) is refused
+# too: act would fetch it and run it without this scan.
 refuse_services() {
-  local queue=("$1") seen=" " file jobs uses use
+  local queue=("$1") seen=" " file jobs uses use called
   while [ "${#queue[@]}" -gt 0 ]; do
     file="${queue[0]}"
     queue=("${queue[@]:1}")
@@ -297,6 +312,10 @@ refuse_services() {
     for use in $uses; do
       case "$use" in
         ./.github/workflows/*) queue+=("$repository/${use#./}") ;;
+        */.github/workflows/*)
+          called="${use#*/.github/workflows/}"
+          setup_error "$file calls $use, a reusable workflow in the remote form, which act would fetch and run without the services: check - call it as ./.github/workflows/${called%@*}, the snapshot's own (docs/decisions/0027-integration-tests-sealed-network.md)"
+          ;;
       esac
     done
   done
@@ -519,8 +538,13 @@ cleanup() {
   rm -f "$lock"
 }
 trap cleanup EXIT
-# Ctrl-C reaches the act containers too (docker run passes signals on); they
-# stop their jobs and return, and only then does this exit, through the trap.
+# Ctrl-C signals the terminal's whole process group, so it reaches the act
+# containers too (docker run passes signals on); they stop their jobs and
+# return, and only then does this exit, through the trap. A SIGINT sent to
+# this process alone (`kill -INT PID`) reaches no container: bash runs the
+# trap once the foreground command it is in returns (at once while it waits
+# for the cells, after the step during setup), and cleanup then stops the
+# cells and removes their containers by network.
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
@@ -912,8 +936,9 @@ requests_since() {
 # missing or not a plain string is named `(no host)` and is never allowed, so
 # it fails the scenario like any other. assert-run replaces it.
 unserved() {
-  local line host method target
-  local host_pattern='"host":"([^"]+)"' method_pattern='"method":"([^"]*)"' path_pattern='"path":"([^"]*)"'
+  local line host method target outcome
+  # A value runs to the first quote not escaped, so a path holding `\"` is read whole.
+  local host_pattern='"host":"(([^"\\]|\\.)+)"' method_pattern='"method":"(([^"\\]|\\.)*)"' path_pattern='"path":"(([^"\\]|\\.)*)"'
   local outcome_pattern='"outcome":"(missed|denied|undeclared)"'
   while IFS= read -r line || [ -n "$line" ]; do
     host='(no host)'

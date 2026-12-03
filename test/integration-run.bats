@@ -14,13 +14,16 @@
 # Covered: the internal network created and removed on success, on failure, on
 # SIGINT and when a fake does not start; the lock (a live run refused, a stale
 # one cleared with its networks, another checkout's left alone); the usage
-# errors (an unknown scenario, an unknown option, a caller with a top-level
-# name, Docker not running), each exit 2; every scenario run when none is
+# errors (an unknown scenario, a scenario name that is not lower-case letters,
+# digits and dashes, a missing command, an unknown option, a caller with a
+# top-level name, plain, quoted or spaced, a caller that is not YAML, Docker
+# not running), each exit 2; every scenario run when none is
 # named; the sink check (a sink line fails the scenario naming the host, a host
 # in the scenario's sink-allowed does not, each scenario's requests.jsonl holds
 # its own lines only, a sink line whose host is empty or missing fails even
-# beside an allowed host); a job with services: refused, in the caller or in a
-# workflow it calls; a cell that would share an act job container name with an
+# beside an allowed host); a missed path holding an escaped quote named
+# whole; a job with services: refused, in the caller or in a workflow it
+# calls, and a reusable workflow called in the remote form; a cell that would share an act job container name with an
 # earlier cell (a called workflow's job reached through a same-named calling
 # job) waiting for it, the others not, and those names as job_containers reads
 # them; the flags that seal the run; act-toolcache removed; the
@@ -115,7 +118,8 @@ setup() {
   # network that is not internal fails when FAKE_EGRESS_DOWN is set, and
   # `network connect` when FAKE_CONNECT_DOWN is. The fixture consumer's pin
   # step (consumer.sh's container) succeeds; FAKE_PIN_MISSED makes it log a
-  # request the package proxy had not recorded, and FAKE_PIN_BROKEN makes it
+  # request the package proxy had not recorded (FAKE_PIN_MISSED_PATH, as
+  # JSON writes it, its path: /pnpm), and FAKE_PIN_BROKEN makes it
   # fail, as pnpm would.
   stub_cmd docker - <<'BODY'
 case "$1" in
@@ -185,7 +189,7 @@ case "$1" in
         printf '%s\n' "${WORKFLOWS_INTEGRATION_CONSUMER_REFRESH-unset}" > "$FAKE_STATE/consumer-refresh"
         if [ -n "${FAKE_PIN_MISSED:-}" ]; then
           for dir in "$WORKFLOWS_INTEGRATION_RUNS"/*/fakes; do
-            printf '{"service":"proxy","host":"registry.npmjs.org","method":"GET","path":"/pnpm","status":599,"outcome":"missed"}\n' >> "$dir/proxy.jsonl"
+            printf '{"service":"proxy","host":"registry.npmjs.org","method":"GET","path":"%s","status":599,"outcome":"missed"}\n' "${FAKE_PIN_MISSED_PATH:-/pnpm}" >> "$dir/proxy.jsonl"
           done
         fi
         [ -z "${FAKE_PIN_BROKEN:-}" ] || { echo "ERR_PNPM_FETCH_599 GET https://registry.npmjs.org/pnpm" >&2; exit 1; }
@@ -989,6 +993,32 @@ BODY
   [ -z "$(docker_calls 'network')" ] || fail "docker was asked for a network"
 }
 
+@test "a scenario name that is not lower-case letters, digits and dashes exits 2, naming it, before anything is written" {
+  for name in ../escape a/b Hello under_score .hidden "with space"; do
+    run bash "$SCRIPT" "$name"
+    [ "$status" -eq 2 ] || fail "$name: status $status: $output"
+    contains "$output" "scenario $name: a scenario name is lower-case letters, digits and dashes" || fail "$name: $output"
+  done
+  [ ! -e "$WORKFLOWS_INTEGRATION_RUNS" ] || fail "a run directory was written: $(ls -R "$WORKFLOWS_INTEGRATION_RUNS")"
+  [ -z "$(docker_calls 'network')" ] || fail "docker was asked for a network"
+}
+
+@test "a missing command exits 2, naming it, before anything starts" {
+  local limited="$BATS_TEST_TMPDIR/limited" dir file dirs
+  mkdir -p "$limited"
+  IFS=: read -ra dirs <<< "$PATH"
+  for dir in "${dirs[@]}"; do
+    for file in "$dir"/*; do
+      [ "${file##*/}" != cksum ] && [ -x "$file" ] && [ ! -e "$limited/${file##*/}" ] || continue
+      ln -s "$file" "$limited/${file##*/}"
+    done
+  done
+  PATH="$limited" run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "missing command: cksum" || fail "cksum is not named: $output"
+  [ -z "$(docker_calls 'network')" ] || fail "docker was asked for a network"
+}
+
 @test "an unknown option exits 2" {
   run bash "$SCRIPT" --fast hello
   [ "$status" -eq 2 ] || fail "status $status: $output"
@@ -998,9 +1028,21 @@ BODY
 
 @test "a caller with a top-level name is refused with exit 2, since act names its containers after it" {
   scenario named $'name: Named\non: workflow_dispatch'
-  run bash "$SCRIPT" named
+  scenario quoted $'"name": Named\non: workflow_dispatch'
+  scenario spaced $'name : Named\non: workflow_dispatch'
+  for each in named quoted spaced; do
+    run bash "$SCRIPT" "$each"
+    [ "$status" -eq 2 ] || fail "$each: status $status: $output"
+    contains "$output" "$each/caller.yml has a top-level name" || fail "$each: the caller is not named: $output"
+  done
+}
+
+@test "a caller that is not YAML is refused with exit 2, naming it" {
+  scenario broken $'on: [workflow_dispatch\njobs: {'
+  run bash "$SCRIPT" broken
   [ "$status" -eq 2 ] || fail "status $status: $output"
-  contains "$output" "named/caller.yml" || fail "the caller is not named: $output"
+  contains "$output" "could not read" || fail "no reason: $output"
+  contains "$output" "broken/caller.yml" || fail "the caller is not named: $output"
 }
 
 @test "Docker not running exits 2" {
@@ -1121,6 +1163,23 @@ BODY
   run bash "$SCRIPT" chained
   [ "$status" -eq 2 ] || fail "status $status: $output"
   contains "$output" "/chained/work/.github/workflows/deep.yml" || fail "the workflow, in the scenario's clone, is not named: $output"
+  [ -z "$(docker_calls 'network')" ] || fail "docker was asked for a network"
+}
+
+@test "a reusable workflow called in the remote form, by the caller or a workflow it calls, is refused with exit 2, naming the local form" {
+  local workflows="$WORKFLOWS_INTEGRATION_REPOSITORY/.github/workflows"
+  mkdir -p "$workflows"
+  scenario remote $'on: workflow_dispatch\njobs:\n  call:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0'
+  run bash "$SCRIPT" remote
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "remote/caller.yml calls blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0, a reusable workflow in the remote form" || fail "the call is not named: $output"
+  contains "$output" "call it as ./.github/workflows/check.yml, the snapshot's own" || fail "the local form is not named: $output"
+  printf 'on: workflow_call\njobs:\n  next:\n    uses: someone/else/.github/workflows/deep.yml@main\n' > "$workflows/middle.yml"
+  scenario through $'on: workflow_dispatch\njobs:\n  call:\n    uses: ./.github/workflows/middle.yml'
+  : > "$(stub_log docker)"
+  run bash "$SCRIPT" through
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "/through/work/.github/workflows/middle.yml calls someone/else/.github/workflows/deep.yml@main" || fail "the called workflow's call is not named: $output"
   [ -z "$(docker_calls 'network')" ] || fail "docker was asked for a network"
 }
 
@@ -1779,6 +1838,12 @@ consumer_files() {
   contains "$output" "the pin step went on past requests nothing served: the package proxy has not recorded GET registry.npmjs.org/pnpm" ||
     fail "the miss is not named: $output"
   contains "$output" "PASS hello" || fail "the scenario did not run: $output"
+}
+
+@test "a missed path with an escaped quote is named whole, not cut at the quote" {
+  FAKE_PIN_MISSED=1 FAKE_PIN_MISSED_PATH='/a\"b?c=1' run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" 'the package proxy has not recorded GET registry.npmjs.org/a\"b?c=1' || fail "the path is cut: $output"
 }
 
 @test "every ref of the artifact actions the snapshot names is run as the mirrored v4, checked out from the mirror" {

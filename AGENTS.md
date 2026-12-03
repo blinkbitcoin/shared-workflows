@@ -45,29 +45,28 @@ scripts/self/       this repo's own upkeep (check-version-pins, render-versions,
                     render-contract-table, check-store-notes-section, changed-gates, test-fastlane,
                     test-group, which splits the bats suite into CI's three groups, and
                     time-step and timing-report, which time make check)
-scripts/integration/ the isolated integration tests' own parts: run (the harness behind
-                    make test-integration: the sealed network, the fakes, act per scenario),
+scripts/integration/ the isolated integration tests' own parts: run (the harness behind make
+                    test-integration: the sealed network, the fakes, act per scenario),
                     resolver-sink (the answer to every host no fake serves), package-proxy (the
-                    package registries, recorded once with --record and replayed after), fake-github
-                    (github.com, codeload, the API and uploads: git over smart HTTP, tarballs,
-                    release downloads through the proxy, 501 for anything undeclared) with
-                    fake-github-api (the calls the workflows make: refs, releases, pull
-                    requests, dispatches, uploads, answered from the fake's own state),
-                    llm-stub (the AI provider, one fixed answer), stores-sink (the app
-                    stores, every request refused and logged) and fake-ota (the OTA update
-                    server eoas publishes to and the smoke check asks, as
-                    updates.integration.test), assert-run (the verdict:
-                    each run's requests and the fake GitHub's and OTA fake's state against
-                    the scenario's expectations), test-ca
-                    (the authority and server certificate, kept per checkout), build-images (the
-                    runner and act images, from test/integration/images), snapshot (the working
-                    tree as one commit, never touching the checkout's index or refs),
-                    mirror-actions (every action the workflows and callers use, kept in the
-                    user's cache; a tag or branch moves only with --record) and consumer (the template at test/integration/consumer.json,
-                    migrated by the patches in test/integration/consumer-migrations/ until the
-                    template's main carries them, then pinned to the snapshot by the package's
-                    fix-tooling-pin, once the fake GitHub runs); the scenarios are
-                    test/integration/scenarios/<name>/
+                    package registries, recorded once with --record and replayed after),
+                    fake-github (github.com, codeload, the API and uploads: git over smart HTTP,
+                    tarballs, release downloads through the proxy, 501 for anything undeclared)
+                    with fake-github-api (the calls the workflows make: refs, releases, pull
+                    requests, dispatches, uploads, answered from the fake's own state), llm-stub
+                    (the AI provider, one fixed answer), stores-sink (the app stores, every
+                    request refused and logged) and fake-ota (the OTA update server eoas
+                    publishes to and the smoke check asks, as updates.integration.test),
+                    assert-run (the verdict: each run's requests and the fake GitHub's and OTA
+                    fake's state against the scenario's expectations), test-ca (the authority
+                    and server certificate, kept in the user's cache), build-images (the runner
+                    and act images, from test/integration/images), snapshot (the working tree as
+                    one commit, never touching the checkout's index or refs), mirror-actions
+                    (every action the workflows and callers use, kept in the user's cache; a tag
+                    or branch moves only with --record) and consumer (the template at
+                    test/integration/consumer.json, migrated by the patches in
+                    test/integration/consumer-migrations/ until the template's main carries
+                    them, then pinned to the snapshot by the package's fix-tooling-pin, once the
+                    fake GitHub runs); the scenarios are test/integration/scenarios/<name>/
 scripts/lib/        sourced bash helpers (common, versions, *-env, expo-config, changed-files,
                     body-section, git-clean, verify-common) and native-stack, the dispatch
                     to scripts/native/<stack>/;

@@ -333,7 +333,7 @@ container-level view (the cells' networks and containers),
 It needs Docker running and nothing else: no pushed branch, no secret, and no
 network once the images are built, the actions mirrored and the fixture
 consumer's template fetched.
-`scripts/integration/run.sh` makes the test authority (once per machine, under
+`scripts/integration/run.sh` makes the test authority (once per user, under
 `~/.cache/shared-workflows-integration/ca`, valid 30 days) and builds the runner
 and act images when their tags are missing (the first run takes a minute or
 two). It then works in **cells**, each an `--internal` network of its own with
@@ -491,32 +491,33 @@ job.
 The package registries and release downloads (`registry.npmjs.org`,
 `rubygems.org`, the Maven and Gradle hosts, `nodejs.org`, `pypi.org`,
 `tuf-repo-cdn.sigstore.dev` (the sigstore trusted root mise-action refreshes
-before it verifies mise's bundle) and the rest of the list in `scripts/integration/run.sh`) are answered by the
-**package proxy** (`scripts/integration/package-proxy.mjs`), which joins the
-network under each of their names. A run replays: the proxy answers from
+before it verifies mise's bundle) and the rest of the list in
+`scripts/integration/run.sh`) are answered by the **package proxy**
+(`scripts/integration/package-proxy.mjs`), which joins the network under each
+of their names. A run replays: the proxy answers from
 `~/.cache/shared-workflows-integration/proxy/`, the status, headers and body
-byte for byte, keyed on the method, the host, the path with its query
-string and the request's `Accept` (lower case, without the spaces around `,`
-and `;`), since npm serves one URL as an abbreviated or a full document by
-`Accept`. pnpm asks one package abbreviated in one run and in full in
-another, by what its restored metadata cache holds, so a replayed abbreviated
+byte for byte, keyed on the method, the host, the path with its query string
+and the request's `Accept` (lower case, without the spaces around `,` and
+`;`), since npm serves one URL as an abbreviated or a full document by
+`Accept`. pnpm asks one package abbreviated in one run and in full in another,
+by what its restored metadata cache holds, so a replayed abbreviated
 `registry.npmjs.org` request with no entry of its own is answered from the
 full document of the same URL, a superset of it (never the other way round),
-and so is a `*/*` request, which the registry answers with that document.
-Each `recorded`, `recorded-earlier` and `missed` line of `requests.jsonl`
-carries the `accept` and the `key` it was keyed on, so a miss can be set
-beside its recording. Nothing in the run has a route out. `ARGS=--record` gives the
-proxy alone a second, ordinary network for the run, through which it asks
-the real hosts and stores every 2xx and 3xx answer, a 404 and a 410 (Gradle
-and Maven probe for files that are not there), following redirects to hosts
-on its list and sending the client's `Authorization` and `Cookie` on only
-while the host stays the same. Any other 4xx (a 401, 403, 408 or 429) says
-something about the credentials or the moment, not the URL: it is passed
-through, logged `upstream-error` and never stored, so it fails the recording
-rather than every replay after it. A recording killed mid-write leaves a
-`*.tmp` beside its entry; the next proxy to start removes those over ten
-minutes old. A request it has not recorded, or one for a host off its list,
-fails the scenario, naming it:
+and so is a `*/*` request, which the registry answers with that document. Each
+`recorded`, `recorded-earlier` and `missed` line of `requests.jsonl` carries
+the `accept` and the `key` it was keyed on, so a miss can be set beside its
+recording. Nothing in the run has a route out. `ARGS=--record` gives the proxy
+alone a second, ordinary network for the run, through which it asks the real
+hosts and stores every 2xx and 3xx answer, a 404 and a 410 (Gradle and Maven
+probe for files that are not there), following redirects to hosts on its list
+and sending the client's `Authorization` and `Cookie` on only while the host
+stays the same. Any other 4xx (a 401, 403, 408 or 429) says something about
+the credentials or the moment, not the URL: it is passed through, logged
+`upstream-error` and never stored, so it fails the recording rather than every
+replay after it. A recording killed mid-write leaves a `*.tmp` beside its
+entry; the next proxy to start removes those over ten minutes old. A request
+it has not recorded, or one for a host off its list, fails the scenario,
+naming it:
 
 ```text
 FAIL npm 1s: requests.missed: expected 0, got 1: GET registry.npmjs.org /is-number (run make test-integration ARGS=--record) (act exited 1, its log: ...)
@@ -550,19 +551,26 @@ an unreachable upstream still count. So a scenario that expects a job
 to fail passes when it fails; the result line still names act's exit status
 beside any failure.
 
-Each run writes `.integration/<UTC run id>/` (gitignored): `fakes/<name>.jsonl`
-with every request the setup cell's fakes saw, and per scenario its cell's
-`fakes/`, `repos/`, `cell.log` (everything the cell printed), `act.jsonl`
-(act's `--json` log), `artifacts/`, `github-state.json`, `ota-state.json`, `verdict.json`
-(assert-run's) and `requests.jsonl`, its own cell's fakes' lines (the proxy's carry an `outcome`: `recorded`, `recorded-earlier`, `replayed`, `denied`,
-`missed` or `upstream-error`; the fake GitHub's `served`, `not-found`,
-`forwarded`, `undeclared` or `error`), and `consumer-requests.jsonl`, the
-lines from the fixture consumer's pin. The script exits 0 when every scenario passed, 1 when one failed (or the
-default set went over 600 seconds) and 2 on a usage or setup error (an unknown
-scenario, an unknown `SET`, Docker not running, a fake that did not start, an
-`expect.json` assert-run cannot read). A caller, or a workflow it calls locally, with a job that
-declares `services:` is such an error: act runs that job on a network of its
-own, with a route out, so it cannot be sealed.
+Each run writes `.integration/<UTC run id>/` (gitignored):
+`fakes/<name>.jsonl` with every request the setup cell's fakes saw, and per
+scenario its cell's `fakes/`, `repos/`, `cell.log` (everything the cell
+printed), `act.jsonl` (act's `--json` log), `artifacts/`, `github-state.json`,
+`ota-state.json`, `verdict.json` (assert-run's) and `requests.jsonl`, its own
+cell's fakes' lines (the proxy's carry an `outcome`: `recorded`,
+`recorded-earlier`, `replayed`, `denied`, `missed` or `upstream-error`; the
+fake GitHub's `served`, `not-found`, `forwarded`, `undeclared` or `error`),
+and `consumer-requests.jsonl`, the lines from the fixture consumer's pin. The
+script exits 0 when every scenario passed, 1 when one failed (or the default
+set went over 600 seconds) and 2 on a usage or setup error (an unknown
+scenario, a scenario name that is not lower-case letters, digits and dashes,
+an unknown `SET`, a missing command, Docker not running, a fake that did not
+start, an `expect.json` assert-run cannot read). A caller, or a workflow it
+calls locally, with a job that declares `services:` is such an error: act runs
+that job on a network of its own, with a route out, so it cannot be sealed. So
+is a reusable workflow called in the remote form
+(`OWNER/REPOSITORY/.github/workflows/X.yml@REF`), which act would fetch and
+run without that check: a scenario calls the snapshot's own,
+`./.github/workflows/X.yml`.
 
 One run per checkout at a time: a second is refused while the first is alive,
 and a run killed outright leaves a lock the next run clears, removing the

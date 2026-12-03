@@ -126,7 +126,8 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
 - A job with `services:` cannot be sealed: act 0.2.99 ignores `--network`
   for it and creates `<job>-<id>-network`, an ordinary bridge with a route
   out, so `scripts/integration/run.sh` refuses a caller, or a workflow it
-  calls locally, that declares one (no workflow here does).
+  calls locally, that declares one (no workflow here does), and a call in the
+  remote form, which act would fetch and run without that check.
 - Recording the package registries needs a route out, so `--record` gives
   the package proxy alone a second, ordinary bridge network for the run,
   removed with it; a replay has none. The proxy resolves upstream names
