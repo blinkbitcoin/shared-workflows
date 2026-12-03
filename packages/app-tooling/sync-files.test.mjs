@@ -420,3 +420,15 @@ test('every starter Biome covers is in the shape the shared preset formats to', 
   });
   assert.deepEqual(unformatted, [], `not in Biome's shape (run biome format on them): ${unformatted.join(', ')}`);
 });
+
+test('existingRef and atRef read a quoted uses: value, and a rewrite keeps the quotes with the version comment after them', () => {
+  const sha = 'c'.repeat(40);
+  const quoted = (q, ref, comment = '') => `jobs:\n  a:\n    uses: ${q}blinkbitcoin/shared-workflows/.github/workflows/check.yml@${ref}${q}${comment}\n`;
+  for (const q of ['"', "'"]) {
+    assert.equal(existingRef([{ text: quoted(q, sha, ' # v0.30.0') }]), `${sha} # v0.30.0`, q);
+    assert.equal(existingRef([{ text: quoted(q, 'v0') }]), 'v0', q);
+    assert.equal(atRef(quoted(q, 'v0'), `${sha} # v0.30.0`), quoted(q, sha, ' # v0.30.0'), `${q} to a SHA`);
+    assert.equal(atRef(quoted(q, sha, ' # v0.30.0'), 'v1'), quoted(q, 'v1'), `${q} to a tag`);
+  }
+  assert.equal(atRef(quoted('', 'v0'), 'v1'), quoted('', 'v1'), 'a bare value stays bare');
+});

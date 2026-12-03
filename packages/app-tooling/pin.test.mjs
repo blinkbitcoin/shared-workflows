@@ -220,3 +220,18 @@ test('a link into a clone whose path names blinkbitcoin/shared-workflows is a li
     `package.json takes @blinkbitcoin/app-tooling as ${spec}, a local clone that exists on one machine only: run \`pnpm exec sync-tooling\` without --from to pin a shared-workflows commit`,
   ]);
 });
+
+test('pinsIn and pinProblems read a uses: value in double or single quotes as they read a bare one', () => {
+  const quoted = (q, comment = ' # v1.2.3') => `jobs:\n  code:\n    uses: ${q}blinkbitcoin/shared-workflows/.github/workflows/check.yml@${SHA}${q}${comment}\n`;
+  for (const q of ['"', "'"]) {
+    assert.deepEqual(pinsIn(quoted(q)), [{ line: 3, workflow: 'check.yml', ref: SHA, comment: 'v1.2.3' }], q);
+    assert.deepEqual(pinsIn(quoted(q, '')), [{ line: 3, workflow: 'check.yml', ref: SHA, comment: '' }], `${q} with no comment`);
+    assert.deepEqual(workflowsPin(callers(quoted(q), call())), { pin: SHA, problems: [] }, `${q} beside a bare call is one pin`);
+    assert.deepEqual(pinProblems({ callers: callers(quoted(q)), pkg: pkgAt(SHA), lockfile: lockAt(SHA) }), [], q);
+    assert.deepEqual(pinProblems({ callers: callers(quoted(q)), pkg: pkgAt(OTHER), lockfile: null }), [
+      `package.json takes @blinkbitcoin/app-tooling at ${OTHER}, but the workflows pin ${SHA}: run \`pnpm exec fix-tooling-pin\``,
+    ]);
+  }
+  // Quotes that do not match are no value GitHub Actions takes, so no pin.
+  assert.deepEqual(pinsIn(`    uses: "blinkbitcoin/shared-workflows/.github/workflows/check.yml@${SHA}'\n`), []);
+});

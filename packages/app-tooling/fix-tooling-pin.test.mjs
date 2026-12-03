@@ -184,3 +184,15 @@ test('main answers --help with its usage on stdout and exit 0, before anything e
   assert.match(out.join(''), /^ +fix-tooling-pin(?: |$)/m);
   assert.deepEqual(err, []);
 });
+
+test('a uses: value in double or single quotes is the same pin, and nothing in the workflow file is rewritten', () => {
+  for (const q of ['"', "'"]) {
+    const ci = `jobs:\n  code:\n    uses: ${q}blinkbitcoin/shared-workflows/.github/workflows/check.yml@${SHA}${q} # v1.0.0\n`;
+    const root = consumer({ workflows: { 'ci.yml': ci, 'pr-title.yml': callAt(SHA) } });
+    const { out, options } = io(root, lockAt(SHA));
+    assert.equal(main([], options), 0, q);
+    assert.deepEqual(out.error, [], q);
+    assert.equal(JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).devDependencies['@blinkbitcoin/app-tooling'], specFor(SHA, '/packages/app-tooling'));
+    assert.equal(readFileSync(path.join(root, '.github', 'workflows', 'ci.yml'), 'utf8'), ci, 'its quotes stay');
+  }
+});

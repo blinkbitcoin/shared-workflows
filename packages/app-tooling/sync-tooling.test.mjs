@@ -895,6 +895,17 @@ test('without --ref the package follows the full SHA the workflows call, with it
   assert.ok(!untagged.exec.some(([cmd]) => cmd === 'git'));
 });
 
+test('a quoted uses: value is the same pin: double or single quotes, the package follows its SHA', () => {
+  for (const q of ['"', "'"]) {
+    const dir = app(NONE, { 'ci.yml': `jobs:\n  a:\n    uses: ${q}blinkbitcoin/shared-workflows/.github/workflows/check.yml@${OLD}${q} # v0.29.0\n` });
+    const { code, log, exec } = run(['--native-stack', 'bare', '--no-install'], dir);
+    assert.equal(code, 0, q);
+    assert.equal(log[0], `added ${TOOLING} at ${OLD} (v0.29.0)`, q);
+    assert.ok(!exec.some(([cmd]) => cmd === 'git'), q);
+    assert.match(text(dir, '.github/workflows/ci-code-scanning.yml'), new RegExp(`@${OLD} # v0\\.29\\.0$`, 'm'), 'a new caller follows it');
+  }
+});
+
 test('workflows that call a tag or branch take the package to its commit, looked up with git; one that is not there is named with its calls', () => {
   const dir = app(NONE, { 'ci.yml': callAt('check.yml', 'main') });
   const { code, log } = run(['--native-stack', 'bare', '--no-install'], dir, { answers: GIT });

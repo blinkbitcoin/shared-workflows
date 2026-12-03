@@ -12,19 +12,22 @@
 
 export const SHARED = 'blinkbitcoin/shared-workflows';
 
+// GitHub Actions takes the value bare, "double-quoted" or 'single-quoted'; the
+// quote, when there is one, closes right after the ref, before any comment.
 const USES_LINE =
-  /^\s*uses:\s*blinkbitcoin\/shared-workflows\/\.github\/workflows\/([\w.-]+)@(\S+?)(?:\s+#\s*(.*\S))?\s*$/;
+  /^\s*uses:\s*(["']?)blinkbitcoin\/shared-workflows\/\.github\/workflows\/([\w.-]+)@([^\s"']+)\1(?:\s+#\s*(.*\S))?\s*$/;
 
 /**
  * Every `uses:` line in `text` that calls a shared workflow, in file order:
  * `{ line, workflow, ref, comment }`, `comment` being '' when there is none.
+ * The value may be bare or in single or double quotes.
  */
 export function pinsIn(text) {
   const pins = [];
   for (const [index, line] of text.split('\n').entries()) {
     const match = USES_LINE.exec(line);
     if (match) {
-      const [, workflow, ref, comment = ''] = match;
+      const [, , workflow, ref, comment = ''] = match;
       pins.push({ line: index + 1, workflow, ref, comment });
     }
   }

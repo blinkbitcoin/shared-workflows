@@ -72,22 +72,35 @@ export function wantedCallers(stack, deps = {}) {
 
 // --- the callers' pin ----------------------------------------------------------
 
-const CALL = /(uses:\s*blinkbitcoin\/shared-workflows\/\.github\/workflows\/[A-Za-z0-9_.-]+)@([^\s#]+)(?:\s*#\s*(v\d+\.\d+\.\d+))?/;
+// A call, its value bare, "double-quoted" or 'single-quoted' as GitHub Actions
+// takes it: the `uses:`, the quote (or ''), the workflow path, the ref, and the
+// `# vX.Y.Z` after the closing quote.
+const CALL = /(uses:\s*)(["']?)(blinkbitcoin\/shared-workflows\/\.github\/workflows\/[A-Za-z0-9_.-]+)@([^\s#"']+)\2(?:\s*#\s*(v\d+\.\d+\.\d+))?/;
 
 /**
- * The ref the app's callers already pin, as written after the `@`, with its
- * `# vX.Y.Z` when they carry one; null when no caller calls shared-workflows.
+ * The ref the app's callers already pin, as written after the `@` (without
+ * its quotes), with its `# vX.Y.Z` when they carry one; null when no caller
+ * calls shared-workflows.
  */
 export function existingRef(callers) {
   for (const { text } of callers) {
     const m = CALL.exec(text);
-    if (m) return m[3] ? `${m[2]} # ${m[3]}` : m[2];
+    if (m) return m[5] ? `${m[4]} # ${m[5]}` : m[4];
   }
   return null;
 }
 
-/** A caller starter at the app's ref: every call moved to `ref`, or left at v0 when there is none. */
-export const atRef = (text, ref) => (ref === null ? text : text.replace(new RegExp(CALL.source, 'g'), (_all, call) => `${call}@${ref}`));
+/**
+ * A caller starter at the app's ref (`<ref>` or `<sha> # vX.Y.Z`): every call
+ * moved to it, each keeping its quotes, with the version comment after the
+ * closing quote; left at v0 when there is none.
+ */
+export function atRef(text, ref) {
+  if (ref === null) return text;
+  const [pin, version] = ref.split(' # ');
+  const comment = version === undefined ? '' : ` # ${version}`;
+  return text.replace(new RegExp(CALL.source, 'g'), (_all, uses, quote, call) => `${uses}${quote}${call}@${pin}${quote}${comment}`);
+}
 
 // --- E2E before the first flow ---------------------------------------------------
 
