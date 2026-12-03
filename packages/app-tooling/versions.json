@@ -77,7 +77,7 @@
     {
       "tool": "act",
       "version": "0.2.99",
-      "comment": ["Runs self-smoke-local.yml on a laptop (make test-smoke-local). Needs Docker."],
+      "comment": ["Runs the integration harness (make test-integration, make test-smoke-local). Needs Docker."],
       "release": { "repository": "nektos/act", "tagPrefix": "v" }
     },
     {
