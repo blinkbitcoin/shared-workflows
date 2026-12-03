@@ -1042,6 +1042,13 @@ test('the one-pin requirement names a package left behind by a pin bump', () => 
   });
 });
 
+test('the one-pin requirement fails on a package linked to a local clone, naming the fix', () => {
+  const c = consumer({ callers: pinnedCaller(), pkg: { devDependencies: { '@blinkbitcoin/app-tooling': 'link:/clone/packages/app-tooling' } } });
+  const result = checkRequirement(req('one-pin.one-commit'), c);
+  assert.equal(result.status, 'missing');
+  assert.match(result.reason, /as link:\/clone\/packages\/app-tooling, a local clone that exists on one machine only: run `pnpm exec sync-tooling` without --from to pin a shared-workflows commit/);
+});
+
 test('the one-pin requirement joins every problem into one reason', () => {
   const c = consumer({ callers: { ...pinnedCaller(), 'cd.yml': pinnedCaller('v0')['ci.yml'] } });
   const result = checkRequirement(req('one-pin.one-commit'), c);

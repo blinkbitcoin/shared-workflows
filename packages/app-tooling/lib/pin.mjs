@@ -83,6 +83,26 @@ export function specFor(commit, dir) {
   return `github:${SHARED}#${commit}&path:${dir}`;
 }
 
+/**
+ * The dependency spec that takes a package from a local shared-workflows clone
+ * (`sync-tooling --from`). The path is absolute, so the spec means the same
+ * wherever pnpm runs and whatever --root the app was given.
+ */
+export function linkSpec(dir) {
+  return `link:${dir}`;
+}
+
+/** This family's packages among `pkg`'s dependencies that are linked to a local directory, as `{ name, field, spec }`. */
+export function linkedDeps(pkg) {
+  const found = [];
+  for (const field of ['dependencies', 'devDependencies']) {
+    for (const [name, spec] of Object.entries(pkg?.[field] ?? {})) {
+      if (name.startsWith('@blinkbitcoin/') && typeof spec === 'string' && spec.startsWith('link:')) found.push({ name, field, spec });
+    }
+  }
+  return found;
+}
+
 /** The tarball pnpm resolves that spec to, as its lockfile writes it. */
 export function tarballFor(commit, dir) {
   return `https://codeload.github.com/${SHARED}/tar.gz/${commit}#path:${dir}`;
@@ -124,7 +144,13 @@ export function locksAt(lockfile, commit, dir) {
  * `lockfile` is the text of pnpm-lock.yaml, or null when there is none.
  */
 export function pinProblems({ callers, pkg, lockfile }) {
-  const { pin, problems } = workflowsPin(callers);
+  // A link points at one laptop's clone: it installs nowhere else, so it is a
+  // problem whatever the workflows pin.
+  const linked = linkedDeps(pkg).map(
+    (dep) => `package.json takes ${dep.name} as ${dep.spec}, a local clone that exists on one machine only: run \`pnpm exec sync-tooling\` without --from to pin a shared-workflows commit`,
+  );
+  const { pin, problems: pinned } = workflowsPin(callers);
+  const problems = [...linked, ...pinned];
   if (pin === null) return problems;
   // A tag moves, so no package can be held to it: with `@v0` only the calls
   // themselves have to agree.

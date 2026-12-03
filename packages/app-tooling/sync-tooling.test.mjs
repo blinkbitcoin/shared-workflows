@@ -235,11 +235,12 @@ test('fails without a package.json, or with one that does not parse, and on a ba
 });
 
 test('parseArgs reads every option and resolves --root against the working directory', () => {
-  assert.deepEqual(parseArgs([], '/work'), { root: '/work', nativeStack: '', ref: 'v0', checkOnly: false, install: true });
+  assert.deepEqual(parseArgs([], '/work'), { root: '/work', nativeStack: '', ref: 'v0', from: null, checkOnly: false, install: true });
   assert.deepEqual(parseArgs(['--root', 'app', '--native-stack', 'expo', '--ref', 'v0.30.0', '--check', '--no-install'], '/work'), {
     root: path.resolve('/work', 'app'),
     nativeStack: 'expo',
     ref: 'v0.30.0',
+    from: null,
     checkOnly: true,
     install: false,
   });
@@ -367,7 +368,7 @@ test('a tsconfig.json TypeScript 7 refuses is a step for a human: --check and th
 test('--help prints the header comment', () => {
   const { code, log } = run(['--help'], scratch);
   assert.equal(code, 0);
-  assert.match(log.join('\n'), /sync-tooling \[--root DIR\] \[--native-stack expo\|bare\] \[--ref REF\] \[--check\] \[--no-install\]/);
+  assert.match(log.join('\n'), /sync-tooling \[--root DIR\] \[--native-stack expo\|bare\] \[--ref REF \| --from DIR\] \[--check\] \[--no-install\]/);
 });
 
 test('runs as a program', () => {
@@ -837,4 +838,92 @@ test('every pnpm process runs with corepack strict mode off, so an app that decl
   assert.ok(exec.length >= 2, 'the version probe and the install both ran');
   for (const env of envs) assert.equal(env.COREPACK_ENABLE_STRICT, '0', 'every spawned environment carries it');
   assert.equal(envs[0].PATH, process.env.PATH, 'the rest of the environment is kept');
+});
+
+// --- --from: a local clone instead of GitHub --------------------------------------
+
+/** A shared-workflows clone holding the package under `name`, or with no package.json when `name` is null. */
+function clone(name = '@blinkbitcoin/app-tooling') {
+  const dir = path.join(scratch, `clone-${count++}`);
+  mkdirSync(path.join(dir, 'packages', 'app-tooling'), { recursive: true });
+  if (name !== null) writeFileSync(path.join(dir, 'packages', 'app-tooling', 'package.json'), typeof name === 'string' ? JSON.stringify({ name }) : '{');
+  return dir;
+}
+const LINK = (dir) => `link:${dir}/packages/app-tooling`;
+
+test('--from takes a path, resolved against the working directory, and refuses --ref beside it', () => {
+  assert.deepEqual(parseArgs(['--from', '../clone'], '/work/app'), { root: '/work/app', nativeStack: '', ref: 'v0', from: '/work/clone', checkOnly: false, install: true });
+  assert.equal(parseArgs([], '/work/app').from, null);
+  assert.match(parseArgs(['--from', '/x', '--ref', 'v0'], '/').error, /^--from takes the package from a local clone and --ref from GitHub: give one of them$/);
+  assert.match(parseArgs(['--ref', 'v0', '--from', '/x'], '/').error, /give one of them/);
+  assert.match(parseArgs(['--from'], '/').error, /^unexpected --from/);
+});
+
+test('--from with --ref, a directory with no package, or one that names another package is a bad argument, exit 2, and nothing is written', () => {
+  const dir = app(NONE);
+  const both = run(['--from', clone(), '--ref', 'v0'], dir);
+  assert.deepEqual([both.code, both.exec], [2, []]);
+  const missing = run(['--from', clone(null)], dir);
+  assert.equal(missing.code, 2);
+  assert.match(missing.error[0], /^sync-tooling: --from .*clone-\d+: no .*packages\/app-tooling\/package\.json: give the root of a shared-workflows clone or worktree$/);
+  const other = run(['--from', clone('left-pad')], dir);
+  assert.equal(other.code, 2);
+  assert.match(other.error[0], /package\.json is not @blinkbitcoin\/app-tooling \(it names left-pad\)/);
+  const unreadable = run(['--from', clone(true)], dir);
+  assert.equal(unreadable.code, 2);
+  assert.match(unreadable.error[0], /it names nothing readable/);
+  assert.equal(read(dir).devDependencies, undefined, 'package.json untouched');
+});
+
+test('--from links the package to the clone as an absolute path, asks git and GitHub nothing, and installs and hands over like a pin', () => {
+  const from = clone();
+  const dir = app(NONE);
+  const { code, log, exec } = run(['--native-stack', 'bare', '--from', from], dir);
+  assert.equal(code, 0);
+  assert.deepEqual(exec, [['pnpm', 'install', '<app>'], ['pnpm', 'exec', 'sync-tooling', '--root', dir, '--native-stack', 'bare', '--from', from, '<app>']]);
+  // The hand-off carries --from: the linked copy would otherwise take a link for a pin to replace.
+  assert.equal(read(dir).devDependencies['@blinkbitcoin/app-tooling'], LINK(from));
+  assert.ok(log[0].startsWith(`added @blinkbitcoin/app-tooling as ${LINK(from)}, no request to GitHub`), log[0]);
+});
+
+test('a second run with --from is idempotent: the link stays, nothing is bootstrapped, and the next steps say to unlink before merging', () => {
+  const from = clone();
+  const dir = app({ ...NONE, devDependencies: { '@blinkbitcoin/app-tooling': LINK(from) } });
+  const first = run(['--native-stack', 'bare', '--no-install', '--from', from], dir);
+  assert.equal(first.code, 0);
+  assert.ok(!first.log.some((line) => line.includes('no request to GitHub')), 'not re-linked');
+  assert.equal(read(dir).devDependencies['@blinkbitcoin/app-tooling'], LINK(from));
+  assert.ok(stepped(first.log, `is linked to ${from}/packages/app-tooling`), first.log.join('\n'));
+  assert.ok(stepped(first.log, 'run sync-tooling without --from'));
+  const again = run(['--native-stack', 'bare', '--no-install', '--from', from], dir);
+  assert.equal(read(dir).devDependencies['@blinkbitcoin/app-tooling'], LINK(from));
+  assert.ok(!again.exec.some(([cmd]) => cmd === 'git'));
+});
+
+test('--from moves an app pinned to a commit, or linked to another clone, onto this link', () => {
+  const from = clone();
+  const pinned = app({ ...NONE, dependencies: { ...NONE.dependencies, '@blinkbitcoin/app-tooling': SPEC(RELEASE) } });
+  const first = run(['--native-stack', 'bare', '--no-install', '--from', from], pinned);
+  assert.equal(read(pinned).dependencies['@blinkbitcoin/app-tooling'], LINK(from), 'in the field it was');
+  assert.ok(first.log[0].startsWith(`linked @blinkbitcoin/app-tooling as ${LINK(from)}`), first.log[0]);
+  const elsewhere = app({ ...NONE, devDependencies: { '@blinkbitcoin/app-tooling': LINK('/other/clone') } });
+  run(['--native-stack', 'bare', '--no-install', '--from', from], elsewhere);
+  assert.equal(read(elsewhere).devDependencies['@blinkbitcoin/app-tooling'], LINK(from));
+});
+
+test('a run without --from replaces a link with the GitHub pin and says so', () => {
+  const dir = app({ ...NONE, devDependencies: { '@blinkbitcoin/app-tooling': LINK('/some/clone') } });
+  const { code, log } = run(['--native-stack', 'bare', '--no-install'], dir, { answers: GIT });
+  assert.equal(code, 0);
+  assert.equal(read(dir).devDependencies['@blinkbitcoin/app-tooling'], SPEC(RELEASE));
+  assert.equal(log[0], `pinned @blinkbitcoin/app-tooling at ${RELEASE} (v0.31.0), replacing its link (${LINK('/some/clone')})`);
+  assert.ok(!stepped(log, 'is linked to'), 'no link left to warn about');
+});
+
+test('doctor findings carry the links, and a copy with none says so', () => {
+  const io = { ...defaultIo, tracked: () => false };
+  const linked = app({ ...NONE, devDependencies: { '@blinkbitcoin/app-tooling': LINK('/some/clone') } });
+  assert.deepEqual(syncFindings(linked, { io }).linked, [{ name: '@blinkbitcoin/app-tooling', field: 'devDependencies', spec: LINK('/some/clone') }]);
+  assert.deepEqual(syncFindings(app(BARE), { io }).linked, []);
+  assert.deepEqual(syncFindings(app('{'), { io }).linked, []);
 });

@@ -668,7 +668,7 @@ rest in step:
 ```sh
 fix-tooling-pin [--root DIR]    # move every @blinkbitcoin/* git dependency to the workflows pin, pnpm install, then sync-tooling
 check-lockfile [--root DIR]     # every lockfile resolution is the npm registry, or this family at the pin
-sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF] [--check] [--no-install]
+sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF | --from DIR] [--check] [--no-install]
                                 # the shared npm versions, scripts and configuration files, then install
 ```
 
@@ -708,7 +708,12 @@ sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF] [--check] [--no
   app-tooling 0.12.0, which shipped without `sync-tooling`). An app whose installed copy predates `sync-tooling` is
   re-pinned at `--ref`; when that copy has none either, the run stops and says
   so rather than leave pnpm to answer "Command not found", and `doctor` names
-  the old copy and gives the `pnpm dlx` command as every fix. It also brings the app to the platform versions (`versions.json` `platforms`,
+  the old copy and gives the `pnpm dlx` command as every fix. `--from DIR` takes
+  the package from a local shared-workflows clone (`link:<DIR>/packages/app-tooling`,
+  no `git ls-remote`, no GitHub) to try an unreleased one; it cannot go with
+  `--ref`, and `doctor` and `check-contract` fail on the link until a run
+  without `--from` pins a commit again (the consumer guide's
+  [Trying an unreleased app-tooling locally](../../docs/consumer-guide.md#trying-an-unreleased-app-tooling-locally)). It also brings the app to the platform versions (`versions.json` `platforms`,
   `lib/sync-platform-files.mjs`): a bare app's Gradle, Podfile and Xcode project are
   raised to them, an Expo app gets `expo-build-properties` and is told to apply
   `withPlatformVersions` in its `app.config`, and a bare app without the iOS scene

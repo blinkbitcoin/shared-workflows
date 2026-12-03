@@ -396,7 +396,8 @@ It arrives in the next release after shared-workflows v0.30.0 and app-tooling
 - **This package**, when the app lacks it: added at the shared-workflows commit
   `--ref` names (`v0` when not), looked up with `git ls-remote`, then
   installed; the run goes on in the installed copy, so the work is done by the
-  pinned version whatever copy started it.
+  pinned version whatever copy started it. `--from DIR` takes it from a local
+  clone instead ([below](#trying-an-unreleased-app-tooling-locally)).
 - **ESLint, which oxlint and Biome replace.** An `eslint.config.*` (`.js`,
   `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`) is deleted, and `eslint`,
   `eslint-config-expo`, `globals`, every other `eslint-config-*` and
@@ -489,7 +490,35 @@ configuration, and keeps its own TypeScript version, Jest and Metro.
 pnpm exec sync-tooling                # apply and install
 pnpm exec sync-tooling --check        # change nothing; exit 1 on any difference, 0 in sync
 pnpm exec sync-tooling --no-install   # write the files, install nothing
+pnpm exec sync-tooling --ref REF      # take this package at that tag, branch or commit of shared-workflows (v0 when not given)
+pnpm exec sync-tooling --from DIR     # take it from a local shared-workflows clone, no GitHub (below)
 ```
+
+#### Trying an unreleased app-tooling locally
+
+`--from DIR` is for an app that tries an app-tooling that is not released or
+not pushed, with no GitHub access at all. `DIR` is a clone or worktree of
+shared-workflows; `sync-tooling` checks that
+`DIR/packages/app-tooling/package.json` names `@blinkbitcoin/app-tooling`, runs
+no `git ls-remote` and fetches nothing, and writes the dependency as
+`link:<absolute DIR>/packages/app-tooling` (absolute, so it means the same
+wherever pnpm runs). Everything else it writes is unchanged. `--from` and
+`--ref` together, a `DIR` with no such package, and a missing value exit 2.
+
+```sh
+pnpm dlx --package="git+file://<clone>#<commit>&path:/packages/app-tooling" sync-tooling --from <clone>
+```
+
+`<commit>` is a commit of that clone (`git rev-parse HEAD`); the first
+`sync-tooling` is the one at that commit, and it then links the clone's working
+tree, so edits there reach the app at its next `pnpm install`. A second run
+with the same `--from` changes nothing.
+
+A link installs on one machine only, so it cannot be merged: `doctor` fails on
+it (fix: run `sync-tooling` without `--from` to pin a shared-workflows
+commit), the contract check's `one-pin` row fails on it in CI with the same
+fix, and the run's next steps say so. A run without `--from` replaces the link
+with the pin `--ref` names (`v0` when not) and says it did.
 
 After `--no-install`, run `pnpm install` before any `pnpm exec`: pnpm 12
 installs on its own at the first `pnpm exec`, all of it, without saying so.

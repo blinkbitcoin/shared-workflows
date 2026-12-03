@@ -32,7 +32,9 @@ pnpm exec check-contract --skeleton
 Or let [`sync-tooling`](consumer-guide.md#sync-tooling) add the package, with
 the scripts, configuration and callers it brings, in one command: the README's
 [Start here](../README.md#start-here). It first ships in the release after
-shared-workflows v0.30.0, so `v0` does not have it yet.
+shared-workflows v0.30.0, so `v0` does not have it yet. To try it before that
+release, from a local clone and with no GitHub access, see
+[Trying an unreleased app-tooling locally](consumer-guide.md#trying-an-unreleased-app-tooling-locally).
 
 `check-contract --skeleton` prints what *your* repository is missing, with a
 fix per finding, and the `package.json` fragment and caller toggles that would clear it. The table below

@@ -2,7 +2,7 @@
 // Bring an app's package.json to what this package shares, then install: the
 // first run sets an app up, and every run after it is the update.
 //
-//   sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF] [--check] [--no-install]
+//   sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF | --from DIR] [--check] [--no-install]
 //
 // In a repository that has none of it yet, run it without installing anything:
 //
@@ -17,6 +17,13 @@
 // not), looked up with git ls-remote; after the install the run goes on in the
 // installed copy, so the work is always done by the pinned version. CI callers
 // it creates in an app with none call that same commit, with its release tag.
+//
+// --from DIR takes the package from a local shared-workflows clone or worktree
+// instead (link:<DIR>/packages/app-tooling), with no git ls-remote and no
+// request to GitHub, to try an unreleased, unpushed app-tooling in an app. A
+// link installs on one machine only: doctor and check-contract fail on it, and
+// a run without --from replaces it with the pin --ref names. --from and --ref
+// do not go together.
 //
 // It writes two things into package.json. The npm packages the shared checks
 // need, at the exact versions sync/dev-dependencies/package.json pins (Dependabot
@@ -88,7 +95,7 @@ import { platformFilesPlan } from '../lib/sync-platform-files.mjs';
 import { tsconfigManual } from '../lib/sync-tsconfig.mjs';
 import { WORKSPACE, workspaceWithBuilds } from '../lib/sync-workspace.mjs';
 import { eslintPlan, withEslintScripts, withoutEslint } from '../lib/sync-eslint.mjs';
-import { isCommit, refFromRemote, SHARED, sharedDeps, specFor } from '../lib/pin.mjs';
+import { isCommit, linkedDeps, linkSpec, refFromRemote, SHARED, sharedDeps, specFor } from '../lib/pin.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 
 const PACKAGE = '@blinkbitcoin/app-tooling';
@@ -131,19 +138,38 @@ function allowBuilds(root, io, names, { write, log }) {
   log(`${WORKSPACE}: allowed the build scripts of ${workspace.added.join(', ')} (allowBuilds), which pnpm 12 refuses to install without`);
 }
 
-/** The arguments, as `{ root, nativeStack, ref, checkOnly, install }`, or `{ error }`. */
+/** The arguments, as `{ root, nativeStack, ref, from, checkOnly, install }`, or `{ error }`. `from` is the absolute path of the clone, or null. */
 export function parseArgs(argv, cwd) {
-  const args = { root: cwd, nativeStack: '', ref: 'v0', checkOnly: false, install: true };
+  const args = { root: cwd, nativeStack: '', ref: 'v0', from: null, checkOnly: false, install: true };
+  let refGiven = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--check') args.checkOnly = true;
     else if (arg === '--no-install') args.install = false;
     else if (arg === '--root' && argv[i + 1]) args.root = path.resolve(cwd, argv[++i]);
     else if (arg === '--native-stack' && ['expo', 'bare'].includes(argv[i + 1])) args.nativeStack = argv[++i];
-    else if (arg === '--ref' && argv[i + 1]) args.ref = argv[++i];
+    else if (arg === '--ref' && argv[i + 1]) {
+      args.ref = argv[++i];
+      refGiven = true;
+    } else if (arg === '--from' && argv[i + 1]) args.from = path.resolve(cwd, argv[++i]);
     else return { error: `unexpected ${arg}: see sync-tooling --help` };
   }
+  if (refGiven && args.from !== null) return { error: '--from takes the package from a local clone and --ref from GitHub: give one of them' };
   return args;
+}
+
+/** Why `dir` is no shared-workflows clone that holds this package, or null when it is one. */
+export function notAClone(dir, io) {
+  const file = path.join(dir, PACKAGE_DIR, 'package.json');
+  const text = io.read(file);
+  if (text === null) return `--from ${dir}: no ${file}: give the root of a shared-workflows clone or worktree`;
+  let name;
+  try {
+    name = JSON.parse(text).name;
+  } catch {
+    name = null;
+  }
+  return name === PACKAGE ? null : `--from ${dir}: ${file} is not ${PACKAGE} (it names ${name === null ? 'nothing readable' : name}): give the root of a shared-workflows clone or worktree`;
 }
 
 /**
@@ -318,7 +344,7 @@ export function describePlan(changes) {
 
 /**
  * The findings for the app at `root`, as `{ problems, manual, notes,
- * appToolingMissing, packageManager }`, or null when there is no package.json
+ * appToolingMissing, packageManager, predates, linked }`, or null when there is no package.json
  * there (nothing to sync). `manual` is the part of `problems` a run cannot
  * fix; an unreadable app is one such problem naming why. The last two say how
  * sync-tooling can run there: without this package installed, and under which
@@ -330,12 +356,12 @@ export function syncFindings(root, { io = defaultIo, contract = readContract(), 
     consumer = readConsumer(root, io);
   } catch (e) {
     const problem = e.message.replace(/^::error::/, '');
-    return { problems: [problem], manual: [problem], notes: [], appToolingMissing: false, packageManager: 'pnpm', predates: null };
+    return { problems: [problem], manual: [problem], notes: [], appToolingMissing: false, packageManager: 'pnpm', predates: null, linked: [] };
   }
   if (consumer.pkg === null) return null;
   const changes = plan(consumer, contract, devDependencies);
   const { problems, manual, notes } = describePlan(changes);
-  return { problems, manual, notes, appToolingMissing: changes.appToolingMissing, packageManager: changes.migration?.manager ?? 'pnpm', predates: predatesSyncTooling(consumer.root, consumer.io) };
+  return { problems, manual, notes, appToolingMissing: changes.appToolingMissing, packageManager: changes.migration?.manager ?? 'pnpm', predates: predatesSyncTooling(consumer.root, consumer.io), linked: linkedDeps(consumer.pkg) };
 }
 
 /** What `ref` names in shared-workflows, as `{ commit, version }`, or null; throws when git cannot list it. */
@@ -388,25 +414,35 @@ function migrate(consumer, { exec, write, log, error }) {
  * with --no-install, where this run goes on itself.
  */
 function bootstrap(consumer, args, { exec, write, log, error, io, devDependencies }) {
-  let found;
-  try {
-    found = resolveSharedRef(args.ref, exec);
-  } catch (e) {
-    error(`sync-tooling: git ls-remote failed, so ${PACKAGE} cannot be added at ${args.ref}: ${String(e.message).split('\n')[0]}`);
-    return 1;
-  }
-  if (found === null) {
-    error(`sync-tooling: ${args.ref} is no tag, branch or commit of ${SHARED}`);
-    return 1;
-  }
   const have = consumer.deps[PACKAGE] ?? null;
   const field = consumer.pkg.dependencies?.[PACKAGE] === undefined ? 'devDependencies' : 'dependencies';
-  const pkg = applyDevDependencies(consumer.pkg, [{ name: PACKAGE, have, want: specFor(found.commit, PACKAGE_DIR), field }]);
+  let want;
+  let said;
+  if (args.from === null) {
+    let found;
+    try {
+      found = resolveSharedRef(args.ref, exec);
+    } catch (e) {
+      error(`sync-tooling: git ls-remote failed, so ${PACKAGE} cannot be added at ${args.ref}: ${String(e.message).split('\n')[0]}`);
+      return 1;
+    }
+    if (found === null) {
+      error(`sync-tooling: ${args.ref} is no tag, branch or commit of ${SHARED}`);
+      return 1;
+    }
+    want = specFor(found.commit, PACKAGE_DIR);
+    said = `${have === null ? 'added' : 'pinned'} ${PACKAGE} at ${found.commit}${found.version ? ` (${found.version})` : ''}`;
+    if (linkedDeps(consumer.pkg).some((dep) => dep.name === PACKAGE)) said += `, replacing its link (${have})`;
+  } else {
+    want = linkSpec(path.join(args.from, PACKAGE_DIR));
+    said = `${have === null ? 'added' : 'linked'} ${PACKAGE} as ${want}, no request to GitHub; doctor and check-contract fail on a link, so run sync-tooling without --from before this is merged`;
+  }
+  const pkg = applyDevDependencies(consumer.pkg, [{ name: PACKAGE, have, want, field }]);
   write(path.join(consumer.root, 'package.json'), json(pkg));
-  log(`${have === null ? 'added' : 'pinned'} ${PACKAGE} at ${found.commit}${found.version ? ` (${found.version})` : ''}`);
+  log(said);
   if (!args.install) return null;
   allowBuilds(consumer.root, io, devDependencies.allowBuilds, { write, log });
-  const handOff = ['exec', 'sync-tooling', '--root', consumer.root, ...(args.nativeStack ? ['--native-stack', args.nativeStack] : [])];
+  const handOff = ['exec', 'sync-tooling', '--root', consumer.root, ...(args.nativeStack ? ['--native-stack', args.nativeStack] : []), ...(args.from === null ? [] : ['--from', args.from])];
   for (const command of [['install'], handOff]) {
     const old = command === handOff ? predatesSyncTooling(consumer.root, io) : null;
     if (old !== null) {
@@ -500,6 +536,11 @@ export function main(
     error(args.error);
     return 2;
   }
+  const notClone = args.from === null ? null : notAClone(args.from, io);
+  if (notClone !== null) {
+    error(`sync-tooling: ${notClone}`);
+    return 2;
+  }
   let consumer;
   try {
     consumer = readConsumer(args.root, io, { nativeStack: args.nativeStack });
@@ -519,7 +560,11 @@ export function main(
     const moved = migrate(consumer, effects);
     if (moved === null) return 1;
     if (moved) consumer = reread();
-    if (consumer.deps[PACKAGE] === undefined || predatesSyncTooling(consumer.root, io) !== null) {
+    // --from re-pins to its link unless the app has that link already; without
+    // it, a link left by an earlier --from is replaced with the GitHub pin.
+    const linked = linkedDeps(consumer.pkg).some((dep) => dep.name === PACKAGE);
+    const repin = args.from === null ? linked : consumer.deps[PACKAGE] !== linkSpec(path.join(args.from, PACKAGE_DIR));
+    if (consumer.deps[PACKAGE] === undefined || predatesSyncTooling(consumer.root, io) !== null || repin) {
       const code = bootstrap(consumer, args, effects);
       if (code !== null) return code;
       consumer = reread();

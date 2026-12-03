@@ -191,7 +191,11 @@ export function check(
     for (const problem of findings.problems) {
       write(`FAIL  ${problem}${FIX}${findings.manual.includes(problem) ? 'by hand (sync-tooling cannot make this change)' : fix}\n`);
     }
-    if (findings.problems.length === 0) write('ok    in sync with the shared tooling\n');
+    for (const dep of findings.linked ?? []) {
+      failures++;
+      write(`FAIL  ${dep.name} is linked to a local clone (${dep.spec}), which installs on this machine only${FIX}run sync-tooling without --from to pin a shared-workflows commit\n`);
+    }
+    if (findings.problems.length === 0 && (findings.linked ?? []).length === 0) write('ok    in sync with the shared tooling\n');
     if (findings.predates) write(`note  ${predates(findings.predates, 'v0')}${FIX}${BOOTSTRAP}\n`);
     for (const note of findings.notes) write(`note  ${note}\n`);
     failures += findings.problems.length;

@@ -597,3 +597,13 @@ test('the native requirements say which platform they need, and Xcode and CocoaP
   assert.deepEqual(needs, { watchman: 'app', ruby: 'app', java: 'android', adb: 'android', xcodebuild: 'ios', pod: 'ios', maestro: 'app', ANDROID_HOME: 'android' });
   for (const name of ['xcodebuild', 'pod', 'watchman']) assert.equal(every.find((entry) => entry.name === name).platform, 'darwin');
 });
+
+test('a package linked to a local clone is a FAIL whose fix is sync-tooling without --from, and the app is not "in sync"', () => {
+  const syncFindings = () => ({ problems: [], manual: [], notes: [], appToolingMissing: false, packageManager: 'pnpm', predates: null, linked: [{ name: '@blinkbitcoin/app-tooling', field: 'devDependencies', spec: 'link:/clone/packages/app-tooling' }] });
+  const { code, lines } = doctor({ ...machineOk, syncFindings });
+  assert.equal(code, 1);
+  const text = lines.join('\n');
+  assert.ok(text.includes('FAIL  @blinkbitcoin/app-tooling is linked to a local clone (link:/clone/packages/app-tooling), which installs on this machine only\n      fix: run sync-tooling without --from to pin a shared-workflows commit\n'), text);
+  assert.ok(!text.includes('in sync with the shared tooling'), text);
+  assert.ok(text.includes('1 problem(s)'), text);
+});

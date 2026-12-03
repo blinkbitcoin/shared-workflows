@@ -5,6 +5,7 @@
 // for it, and goes once that thing is done.
 import path from 'node:path';
 import { callerCalls, GUIDE } from '../bin/check-contract.mjs';
+import { linkedDeps } from './pin.mjs';
 
 /** The directory the contract's flows row wants a Maestro flow in. */
 export const flowsDirectory = (contract) => contract.requirements.find((req) => req.kind === 'dir-nonempty' && req.profile === 'e2e').target;
@@ -132,6 +133,9 @@ function missingReleaseFiles(consumer, contract) {
  */
 export function nextSteps({ consumer, results, contract, interfaces, wroteMise }) {
   const steps = [];
+  for (const dep of linkedDeps(consumer.pkg)) {
+    steps.push(`${dep.name} is linked to ${dep.spec.slice('link:'.length)}, for trying it before a release: before this is merged, run sync-tooling without --from, which replaces the link with a pin to a shared-workflows commit (doctor and check-contract fail on the link)`);
+  }
   if (wroteMise) steps.push('mise install: the tools .mise.toml now pins, which the git hooks run');
   const variables = perCaller(consumer.callers, interfaces);
   if (variables !== null) steps.push(variables);

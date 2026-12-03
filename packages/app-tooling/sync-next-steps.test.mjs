@@ -125,3 +125,9 @@ test('every consumer guide section a step links to is a heading of the guide', (
   const linked = [...SETTINGS, ...RELEASE_FILES].map((each) => each.guide).concat('consumer-ciyml', 'the-store-release-plugin');
   for (const anchor of linked) assert.ok(anchors.has(anchor), anchor);
 });
+
+test('a package linked to a local clone is the first step: unlink it before the merge', () => {
+  const given = { ...consumer({ 'ci.yml': call('test-e2e.yml', '    secrets: inherit\n') }, { files: ALL_RELEASE, dirs: ['.maestro'] }), pkg: { devDependencies: { '@blinkbitcoin/app-tooling': 'link:/clone/packages/app-tooling' } } };
+  const [first] = steps(given);
+  assert.match(first, /^@blinkbitcoin\/app-tooling is linked to \/clone\/packages\/app-tooling, for trying it before a release: before this is merged, run sync-tooling without --from/);
+});
