@@ -124,13 +124,16 @@ check: check-ci test-unit test-package test-scripts test-fastlane check-version-
 	-$(MISE) node scripts/self/timing-report.mjs $(TIMING_DIR)
 report-timing: ## Show where the last check or test run spent its time
 	$(MISE) node scripts/self/timing-report.mjs
-# Not part of `check`: needs Docker and a pushed branch, and takes a few minutes
-# (the Android leg longer). See CONTRIBUTING.md, "Running the release pipeline
-# locally".
-test-smoke-local: ## Run Prepare against the template with act (the Linux jobs, in Docker; needs a pushed branch)
-	$(MISE) bash scripts/self/smoke-local.sh
-test-smoke-local-android: ## test-smoke-local, then the unsigned Android build
-	$(MISE) bash scripts/self/smoke-local.sh --android
+# Not part of `check`: needs Docker, no GitHub and no pushed branch, and takes a
+# few minutes (the Android leg longer). Both run the sealed integration harness
+# on the working tree (below); the Android leg is two runs because the Prepare
+# scenario runs on the host's platform and the Android build on amd64, and a run
+# takes one. See CONTRIBUTING.md, "Running the release pipeline locally".
+test-smoke-local: ## Run the Prepare scenario in the sealed integration harness (needs Docker, no GitHub)
+	$(MAKE) test-integration SCENARIO=build-prepare
+test-smoke-local-android: ## test-smoke-local, then the unsigned Android build scenario (amd64, needs Docker, no GitHub)
+	$(MAKE) test-integration SCENARIO=build-prepare
+	$(MAKE) test-integration SCENARIO=publish-internal
 # Not part of `check`: it needs Docker, builds two images the first time, and
 # runs each scenario's workflow under act on a network with no route out. See
 # CONTRIBUTING.md, "Running the integration tests".

@@ -23,8 +23,8 @@ name: PR store notes
 # output. That is what lets a pull request execute this
 # workflow: this repository's own CI does it against the template on every
 # pull request and before `v0` moves (self-store-notes.yml), and a consumer
-# can do the same on its own pull requests. Not part of self-smoke-local.yml, which
-# runs only the jobs act can: this one runs on GitHub, for real.
+# can do the same on its own pull requests. The integration scenario of the
+# same name runs it sealed, on a laptop.
 on:
   workflow_call:
     inputs:

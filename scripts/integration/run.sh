@@ -434,7 +434,7 @@ fi
 # every job of every run (nektos/act 0.2.99 has no option to name it), so each
 # run removes it before it starts and after it ends: what a job finds there was
 # put by a job of a run still in flight, never by one long gone (a run killed
-# outright, make test-smoke-local). Docker refuses while another checkout's job
+# outright). Docker refuses while another checkout's job
 # is using it, and that run removes it when it ends. It is not kept per
 # scenario like the act cache: act fixes its name and mounts it itself (a
 # second mount at /opt/hostedtoolcache collides with act's), and CI keeps
@@ -596,8 +596,8 @@ endgroup
 # then this stays. The workflows keep v7/v8, what runs on GitHub, and
 # act runs the last v4 of each in their place (artifact_substitutions), from
 # checkouts of the mirror's tags: never the network, in replay too. The same
-# substitution as scripts/self/smoke-local.sh's, duplicated: that one clones
-# from github.com into its own cache, this one from the run's mirror.
+# substitution the retired act smoke test made, cloned from the run's mirror
+# and never from the network.
 substitutes_dir="$run_dir/substitutes"
 for substitute in upload-artifact@v4.6.2 download-artifact@v4.3.0; do
   git -c advice.detachedHead=false clone -q --branch "${substitute#*@}" \

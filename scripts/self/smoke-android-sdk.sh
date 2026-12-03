@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Provision the Android SDK the local smoke's Android leg, and the integration
-# scenarios that need android-sdk, build against.
+# Provision the Android SDK the integration scenarios that need android-sdk
+# (and so `make test-smoke-local-android`) build against. The file keeps its
+# name from the retired act smoke test it was written for; its callers and
+# test are named for it, so a rename would touch them all for nothing.
 #
 # GitHub's ubuntu-latest ships an Android SDK and build-android.yml relies on
 # it; act's runner image has none, so Gradle stopped at configuration with "SDK
-# location not found". smoke-local.sh keeps an SDK in a Docker volume, mounts it
+# location not found". scripts/integration/run.sh keeps an SDK in a directory of its cache, mounts it
 # into every job at $ANDROID_HOME, and runs this once - after the developer has
-# agreed to the licences - through scripts/lib/android-sdk.sh (which
-# scripts/integration/run.sh shares, for a directory in its cache), inside an amd64 JDK container (the command-line
+# agreed to the licences - through scripts/lib/android-sdk.sh, inside an amd64 JDK container (the command-line
 # tools' `android` binary is x86-64 only, and the JDK image brings curl and a
 # zip reader), with the volume at $ANDROID_HOME and this repository's scripts/
 # mounted read-only.
@@ -30,7 +31,7 @@ source "$(dirname "$0")/../lib/versions.sh"
 require_cmd curl sha1sum jar
 
 sdk="${ANDROID_HOME:-}"
-[ -n "$sdk" ] || die "ANDROID_HOME is not set - smoke-local.sh sets it to where the SDK volume is mounted"
+[ -n "$sdk" ] || die "ANDROID_HOME is not set - scripts/lib/android-sdk.sh sets it to where the SDK directory is mounted"
 android="$sdk/cmdline-tools/latest/bin/android"
 
 if [ -x "$android" ]; then

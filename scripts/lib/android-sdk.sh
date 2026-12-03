@@ -1,8 +1,7 @@
 # The Android SDK a local Linux run of build-android.yml builds against.
 # GitHub's ubuntu runners ship one and act's runner image has none, so
-# scripts/self/smoke-local.sh (a Docker volume) and scripts/integration/run.sh
-# (a directory in its cache) each keep one, provisioned once by
-# scripts/self/smoke-android-sdk.sh in an amd64 JDK container, and mount it into
+# scripts/integration/run.sh keeps one in a directory of its cache, provisioned
+# once by scripts/self/smoke-android-sdk.sh in an amd64 JDK container, and mount it into
 # every job at android_sdk_dir. Not GitHub's /usr/local/lib/android/sdk:
 # free-disk.sh removes all but the newest NDK there. Source it; do not execute.
 # shellcheck shell=bash

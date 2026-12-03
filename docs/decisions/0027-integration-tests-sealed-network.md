@@ -69,7 +69,7 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   download, so a scenario that needs it (`"needs": ["android-sdk"]`) gets one
   the same way the actions are mirrored: provisioned once outside the seal,
   into `~/.cache/shared-workflows-integration/android-sdk`, by the script the
-  local smoke uses (`scripts/lib/android-sdk.sh`, which asks for the licences;
+  local smoke used (`scripts/lib/android-sdk.sh`, which asks for the licences;
   `INTEGRATION_ACCEPT_ANDROID_LICENSES=1` agrees), and mounted into every job
   at `ANDROID_HOME=/opt/android-sdk`. A replay reads it from disk and never
   fetches it. Such a scenario runs `linux/amd64` (Google's Linux build-tools
@@ -100,8 +100,8 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   `https://github.com/blinkbitcoin/shared-workflows` and the fake serves it.
 - **Artifact actions v7 and v8 are not proven.** The real workflows name
   upload-artifact v7 and download-artifact v8, which act's artifact server
-  rejects; `smoke-local.sh`'s `--local-repository` substitution to v4 is still
-  required. Every mirror carries whatever refs the workflows name.
+  rejects; the `--local-repository` substitution to v4 the act smoke test made is still
+  required (that smoke test, `smoke-local.sh`, was retired on 2026-12-03; see the note at the end). Every mirror carries whatever refs the workflows name.
   `--container-architecture` follows `uname -m`, as there.
 
 ## Consequences
@@ -172,3 +172,13 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   the jobs' own clones (`actions/checkout` of the snapshot and the consumer).
 - **act on the host with `--github-instance`:** not needed, and it would
   differ between macOS and Linux hosts.
+
+## Note, 2026-12-03: the act smoke test is retired
+
+The act smoke test (`scripts/self/smoke-local.sh`, `self-smoke-local.yml`) was
+planned to retire 14 days after the first green nightly. The user decided on
+2026-12-03 to retire it at once: a local test must not depend on GitHub, and it
+needed the branch pushed and a GitHub token. `make test-smoke-local` and
+`make test-smoke-local-android` keep their names and now run the
+`build-prepare` and `publish-internal` scenarios of this harness. The text
+above is the history it was decided in and stays as written.

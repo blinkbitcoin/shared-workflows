@@ -1,8 +1,7 @@
 #!/usr/bin/env bats
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
 #
-# scripts/lib/android-sdk.sh, sourced by smoke-local.sh and the integration
-# run.sh: the readiness check and the provisioning, against a fake docker that
+# scripts/lib/android-sdk.sh, sourced by the integration run.sh: the readiness check and the provisioning, against a fake docker that
 # records its calls. FAKE_SDK_READY=1 makes the check pass; FAKE_PROVISION_EXIT
 # is the provisioning container's exit status.
 

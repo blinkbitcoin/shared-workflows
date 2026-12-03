@@ -41,7 +41,7 @@ scripts/setup/      a consumer's machine setup (toolchain, android, ios, all), p
 scripts/web/        web export, Playwright install and run
 scripts/hooks/      git hooks a consumer installs from the package (install-if-lockfile-changed)
 scripts/self/       this repo's own upkeep (check-version-pins, render-versions, render-interfaces,
-                    tag-major, smoke-local and smoke-android-sdk, package-copies, pack-app-tooling,
+                    tag-major, smoke-android-sdk (the Android SDK the harness provisions), package-copies, pack-app-tooling,
                     render-contract-table, check-store-notes-section, changed-gates, test-fastlane,
                     test-group, which splits the bats suite into CI's three groups, and
                     time-step and timing-report, which time make check)
@@ -119,8 +119,8 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
 | `make check-tool-versions` | Fail when an installed tool is not the version `packages/app-tooling/versions.json` pins |
 | `make check-spell` | typos over the whole repo |
 | `make check-secrets` | Scan the whole git history for committed secrets (gitleaks) |
-| `make test-smoke-local` | Prepare against the template with nektos/act — Docker and a pushed branch required; not part of `check` (CONTRIBUTING.md, "Running the release pipeline locally") |
-| `make test-smoke-local-android` | `test-smoke-local`, then the unsigned Android build, amd64 with a provisioned Android SDK |
+| `make test-smoke-local` | The `build-prepare` scenario in the sealed integration harness — Docker required, no GitHub and no push; not part of `check` (CONTRIBUTING.md, "Running the release pipeline locally") |
+| `make test-smoke-local-android` | `test-smoke-local`, then the `publish-internal` scenario: the unsigned Android build, amd64 with a provisioned Android SDK |
 | `make test-integration` | Run the workflow scenarios under `test/integration/scenarios` with act, in containers on a Docker network with no route out, where every outside host is a local fake (`SCENARIO=<name>` for one, `SET=slow` for the slow set, `ARGS=--record` to refresh the recorded downloads, `ARGS=--refresh-cache` to empty the act caches of the scenarios run first); each run's logs in `.integration/<run>/`; Docker required, not part of `check` (CONTRIBUTING.md, "Running the integration tests") |
 | `make prune-integration-caches` | Free the integration harness's caches: act caches of scenarios gone or unused for 14 days, proxy entries not served or recorded for 14 days, action checkouts no run's `actions.txt` names, consumer pins not reused for 14 days (`INTEGRATION_PRUNE_DAYS`); refused while a run is in progress; not part of `check` |
 | `make watch-integration` | Watch the newest integration run live in a second terminal, one line per scenario: state, time against its ceiling, and the job and step it is in (`ARGS='--run <dir>'`, `ARGS=--once`); not part of `check` |
@@ -203,7 +203,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   inside such a function with `|| return` or `|| die "..."`, and list into a
   variable before looping over it. Each of these once let a script carry on
   with an empty value (`ios-simulator.sh`, `workflows_app_id`,
-  `workflows_fingerprint`, `smoke-local.sh`, `cancel-runs.sh`).
+  `workflows_fingerprint`, `cancel-runs.sh`).
 - **A required environment variable is checked with `require_env`, never a
   bare `${NAME:?}`.** The bare form exits with bash's own "parameter null or
   not set" line: no `::error::` annotation on the run and no word on where the
@@ -281,7 +281,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   that holds the keys. Everywhere else stays on tags (`.github/zizmor.yml`
   says why). Dependabot moves the SHAs and their comments, the composite
   actions included; `test/workflow-shape.bats` fails naming the file and line
-  of any tag pin, and `scripts/self/smoke-local.sh` substitutes the artifact
+  of any tag pin, and `scripts/integration/run.sh` substitutes the artifact
   actions for act at every ref the workflows name. Every checkout in those
   three workflows sets `persist-credentials: false`, the consumer's included:
   no step there talks to a git remote with the checkout's token, so none is
@@ -322,16 +322,14 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   `Store notes` job in `self-ci.yml` runs it against the template in a
   dry run on every change, and `self-release.yml` runs it again before `v0`
   moves - see `self-store-notes.yml`.) The smoke
-  runs the Linux jobs for real with act, against the template, from the
-  pushed branch: Prepare in about a minute and a quarter once act's cache is
-  warm (three minutes the first time). Runs from different worktrees can
-  overlap, and each removes its containers when it ends. A change that
-  reaches `build-android.yml` or what it runs gets
-  `make test-smoke-local-android` too: about 25 minutes warm, amd64 under
-  emulation with an Android SDK the script provisions once (it asks before
-  accepting the SDK licences). It cannot see the token a called workflow really receives,
-  tag rules, or macOS; for those, push a throwaway caller on a `scratch/*`
-  branch and read the job's "Set up job" log before merging
+  runs the Linux jobs for real in the sealed integration harness, against the
+  template, on the working tree: no push, no GitHub. A change that reaches
+  `build-android.yml` or what it runs gets `make test-smoke-local-android` too:
+  about 25 minutes warm, amd64 under emulation with an Android SDK the harness
+  provisions once (it asks before accepting the SDK licences). It cannot see
+  the token a called workflow really receives, tag rules, or macOS; for those,
+  push a throwaway caller on a `scratch/*` branch and read the job's "Set up
+  job" log before merging
   (CONTRIBUTING.md, "Running the release pipeline locally").
 - **Conventional commits with a closed scope enum**
   (`commitlint.config.mjs`): `actions app-tooling checks ci dependencies docs e2e lib native ota
@@ -511,7 +509,7 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 | The Ruby lanes every app imports: helpers, promotion logic, the recorded arguments replayed against the real fastlane actions, and the package Fastfile loaded by real fastlane; SimpleCov holds the Fastfile and `lanes/*.rb` at 100% lines and 99% branches (`fastlane/test/simplecov_start.rb`, report in `.coverage/fastlane/`) | `packages/app-tooling/fastlane/test/lanes_test.rb` | `make test-fastlane` (CI's `Unit / Ruby`) |
 | The store-release plugin: marketplace and manifest shape, the skills' paths through `${CLAUDE_PLUGIN_ROOT}`, and each skill's offline suite | `test/store-release-plugin.bats`, `plugins/store-release/skills/*/tests/run.sh` | `make test-unit` |
 | Workflow and action shape (inputs, permissions, step names) | `test/workflow-shape.bats`, `test/actions-shape.bats` | `make test-unit` |
-| The Linux release jobs, executed for real (Prepare, Android) | `.github/workflows/self-smoke-local.yml` via act | `make test-smoke-local` |
+| The Linux release jobs, executed for real (Prepare, Android) | the `build-prepare` and `publish-internal` integration scenarios | `make test-smoke-local`, `make test-smoke-local-android` |
 | The integration harness: the sealed network, the run lock, the fakes' start, the package proxy's recording network, the fixture consumer's pin and the check of what no fake served or declared, against a fake Docker; the resolver sink over real sockets; the package proxy's record and replay, over real sockets and TLS; the fake GitHub against real bare repositories and the real git, over TLS; the snapshot of the working tree against a real repository, its state byte-identical after; the action mirror against a fake git; and the fixture consumer's pin, through the real fix-tooling-pin with pnpm faked | `test/integration-run.bats`, `test/integration-resolver-sink.test.mjs`, `test/package-proxy.test.mjs`, `test/fake-github.test.mjs`, `test/integration-snapshot.bats`, `test/integration-mirror-actions.bats`, `test/integration-consumer.bats` | `make test-unit`, `make test-scripts` |
 | The workflow scenarios, executed for real under act on a sealed network | `test/integration/scenarios/<name>/` via `scripts/integration/run.sh` | `make test-integration`, and nightly (`.github/workflows/self-integration.yml`, replaying the recording store) |
 | The consumer contract: guide ↔ fixtures ↔ `contract.json` ↔ the workflows | `test/consumer-contract.bats`, `test/contract-program.bats` | `make test-unit` |

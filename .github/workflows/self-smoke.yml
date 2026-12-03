@@ -84,7 +84,7 @@ jobs:
       ref: ${{ inputs.ref || 'main' }}
       stage: internal
       # Nothing real: no tag on the consumer (reserve-tag off) and no green gate,
-      # the same as self-smoke-local.yml. This only supplies the version and the
+      # the same as the integration scenarios. This only supplies the version and the
       # build number build-ios.yml stamps into the build.
       reserve-tag: false
       require-green-workflow: ''
@@ -112,7 +112,7 @@ jobs:
       stage: internal
       version: ${{ needs.prepare.outputs.version }}
       build-number: ${{ needs.prepare.outputs.build-number }}
-      # The template's fixed identifiers, as in self-smoke-local.yml.
+      # The template's fixed identifiers, as in the integration scenarios.
       ios-bundle-id: com.example.rnmt
       ios-scheme: RNMobileTemplate
       android-package: com.example.rnmt
