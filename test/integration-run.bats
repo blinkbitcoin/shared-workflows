@@ -979,7 +979,7 @@ BODY
   printf '%s\n' "integration-20260101T000000Z-$CHECKOUT_ID" "integration-20260101T000000Z-1$CHECKOUT_ID" > "$FAKE_STATE/networks"
   run bash "$SCRIPT" hello
   [ "$status" -eq 0 ] || fail "status $status: $output"
-  contains "$output" "clearing the stale lock of pid $dead" || fail "the stale holder is not named: $output"
+  contains "$output" "clearing the stale lock $LOCK of pid $dead" || fail "the stale holder is not named: $output"
   docker_calls "network rm integration-20260101T000000Z-$CHECKOUT_ID" | grep -q . || fail "the stale network was not removed: $(stub_calls docker)"
   [ -z "$(docker_calls "network rm integration-20260101T000000Z-1$CHECKOUT_ID")" ] || fail "another checkout's network was removed"
   [ -z "$(find "${LOCK%/*}" -name "${LOCK##*/}*")" ] || fail "the lock, its takeover or a pid file was left: $(ls "${LOCK%/*}")"

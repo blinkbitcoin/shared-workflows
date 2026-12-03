@@ -29,9 +29,10 @@
 # the usage error. The shared cache's lock: a second run mirroring the same
 # repository at once waiting, saying so, for the first's lock and then fetching
 # nothing; a stale lock (its pid gone) cleared; a lock still held after the
-# wait, or one without its pid yet, failing and naming it, left in place; a
-# wait that is not a number failing; the lock released when a run fails; and a
-# new mirror created under a temporary name and renamed whole.
+# wait, one another run is still clearing (its takeover directory), or a lock
+# directory an older run left, failing and naming it and its fix, left in
+# place; a wait that is not a number failing; the lock released when a run
+# fails; and a new mirror created under a temporary name and renamed whole.
 
 bats_require_minimum_version 1.5.0
 load test_helper
@@ -391,11 +392,11 @@ in_background() {
   bash -c 'exit 0' &
   dead=$!
   wait "$dead"
-  mkdir -p "$CACHE/actions/checkout.git.lock"
-  printf '%s\n' "$dead" > "$CACHE/actions/checkout.git.lock/pid"
+  mkdir -p "$CACHE/actions"
+  printf '%s\n' "$dead" > "$CACHE/actions/checkout.git.lock"
   WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT=0 run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS"
   [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
-  contains "$stderr" "clearing the stale lock $CACHE/actions/checkout.git.lock of pid $dead" || fail "the stale lock is not named: $stderr"
+  contains "$stderr" "mirror-actions: clearing the stale lock $CACHE/actions/checkout.git.lock of pid $dead" || fail "the stale lock is not named: $stderr"
   [ "$output" = "actions/checkout@v7 $(sha 1)" ] || fail "the list: $output"
   [ ! -e "$CACHE/actions/checkout.git.lock" ] || fail "the lock was left behind"
 }
@@ -403,23 +404,40 @@ in_background() {
 @test "a lock still held after the wait fails, naming it and its holder, and is left in place" {
   remote actions/checkout "$(sha 1)" refs/tags/v7
   workflow a.yml '      - uses: actions/checkout@v7'
-  mkdir -p "$CACHE/actions/checkout.git.lock"
-  printf '%s\n' "$$" > "$CACHE/actions/checkout.git.lock/pid"
+  mkdir -p "$CACHE/actions"
+  printf '%s\n' "$$" > "$CACHE/actions/checkout.git.lock"
   WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT=0 run bash "$SCRIPT" "$CACHE" "$REPOS"
   [ "$status" -eq 1 ] || fail "status $status: $output"
   contains "$output" "the mirror lock $CACHE/actions/checkout.git.lock is still held by pid $$ after 0s" || fail "the lock is not named: $output"
   contains "$output" "remove $CACHE/actions/checkout.git.lock if no run is mirroring" || fail "the fix is not given: $output"
-  [ "$(cat "$CACHE/actions/checkout.git.lock/pid")" = "$$" ] || fail "another run's lock was taken away"
+  [ "$(cat "$CACHE/actions/checkout.git.lock")" = "$$" ] || fail "another run's lock was taken away"
   [ -z "$(git_calls fetch)" ] || fail "fetched without the lock: $(stub_calls git)"
 }
 
-@test "a lock whose holder has not written its pid yet is held, not stale" {
+@test "a stale lock another run is still clearing after the wait fails, naming its takeover, the lock as it was" {
+  remote actions/checkout "$(sha 1)" refs/tags/v7
+  workflow a.yml '      - uses: actions/checkout@v7'
+  local dead
+  bash -c 'exit 0' &
+  dead=$!
+  wait "$dead"
+  mkdir -p "$CACHE/actions/checkout.git.lock.takeover-$dead"
+  printf '%s\n' "$dead" > "$CACHE/actions/checkout.git.lock"
+  WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT=0 run bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "the stale mirror lock $CACHE/actions/checkout.git.lock of pid $dead is still being cleared after 0s" || fail "the lock is not named: $output"
+  contains "$output" "remove $CACHE/actions/checkout.git.lock.takeover-$dead" || fail "the fix is not given: $output"
+  [ "$(cat "$CACHE/actions/checkout.git.lock")" = "$dead" ] || fail "the lock was changed"
+  [ -z "$(git_calls fetch)" ] || fail "fetched without the lock: $(stub_calls git)"
+}
+
+@test "a lock directory an older run left fails, naming it and its fix" {
   remote actions/checkout "$(sha 1)" refs/tags/v7
   workflow a.yml '      - uses: actions/checkout@v7'
   mkdir -p "$CACHE/actions/checkout.git.lock"
   WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT=0 run bash "$SCRIPT" "$CACHE" "$REPOS"
   [ "$status" -eq 1 ] || fail "status $status: $output"
-  contains "$output" "is still held by pid unknown" || fail "the lock is not named: $output"
+  contains "$output" "rm -rf $CACHE/actions/checkout.git.lock" || fail "the fix is not given: $output"
   [ -d "$CACHE/actions/checkout.git.lock" ] || fail "the lock was cleared"
 }
 

@@ -18,7 +18,13 @@
 # The template is fetched, whole, from the real GitHub (WORKFLOWS_INTEGRATION_UPSTREAM,
 # for the tests) into CACHE_DIR/<repository>.git, under refs/pins/<sha>, with
 # its tags, only when the cache does not hold it (or holds it without its tags,
-# from before they were fetched): plain https, no token.
+# from before they were fetched): plain https, no token. CACHE_DIR is shared by
+# every checkout and worktree on the machine, so the mirror is created and
+# fetched into only under its lock, CACHE_DIR/<repository>.git.lock
+# (scripts/lib/lock.sh): a run that finds it held says so and waits, a stale
+# one (its pid gone) is cleared, and one still held, or still being cleared,
+# after WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT seconds (default 600) fails
+# with exit 1, naming it and its fix.
 #
 # The pin program reaches the package registry and codeload.github.com, which
 # inside a run are the package proxy and the fake GitHub, so it runs in the
@@ -72,6 +78,7 @@
 # program's output goes to stderr. It opens no log group of its own.
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
+source "$(dirname "$0")/../lib/lock.sh"
 
 usage="usage: consumer.sh CACHE_DIR REPOS_DIR SNAPSHOT_SHA"
 if [ "$#" -ne 3 ] || ! [[ "$3" =~ ^[0-9a-f]{40}$ ]]; then
@@ -87,6 +94,8 @@ require_env WORKFLOWS_INTEGRATION_NETWORK:"the run's internal network" \
   WORKFLOWS_INTEGRATION_GITHUB_ADDRESS:"the fake GitHub's address on the network" \
   WORKFLOWS_INTEGRATION_PROXY_LOG:"the package proxy's request log"
 require_cmd git yq docker sed
+export WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT="${WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT:-600}"
+require_uint WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT:"seconds to wait for another run's lock on the template's mirror"
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 consumer_json="${WORKFLOWS_INTEGRATION_CONSUMER:-$root/test/integration/consumer.json}"
@@ -103,9 +112,28 @@ manifest="$(git -C "$snapshot_repository" show "$snapshot:.release-please-manife
 version="$(yq -p json -o json -r '."." // ""' <<< "$manifest")" || die "could not read the snapshot's .release-please-manifest.json"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the snapshot's .release-please-manifest.json gives no release version: $version"
 
+scratch=""
+# shellcheck disable=SC2329  # invoked by the EXIT trap below
+cleanup() {
+  lock_release_all
+  [ -z "$scratch" ] || rm -rf "$scratch"
+}
+trap cleanup EXIT
+
+# The template's mirror is shared by every checkout and worktree on the
+# machine, so it is created and fetched into only under its lock,
+# <mirror>.lock (scripts/lib/lock.sh), as mirror-actions.sh's mirrors are.
 mirror="$cache/$repository.git"
+mirror_lock="$mirror.lock"
+lock_status=0
+lock_acquire "$mirror_lock" "$WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT" consumer || lock_status=$?
+case "$lock_status" in
+  0) ;;
+  1) die "the template's mirror lock $mirror_lock is still held by pid $lock_holder after ${WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT}s - wait for that run to end, or remove $mirror_lock if no run is fetching the template (WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT sets the wait)" ;;
+  2) die "the stale template mirror lock $mirror_lock of pid $lock_holder is still being cleared after ${WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT}s - if no run is fetching the template, one stopped while clearing it: remove $lock_takeover" ;;
+  *) die "$lock_error" ;;
+esac
 if [ ! -d "$mirror" ]; then
-  mkdir -p "${mirror%/*}"
   git init -q --bare --initial-branch=main "$mirror" || die "could not create $mirror"
 fi
 # The template's tags come too: resolve-version.sh reads them, and without them
@@ -117,9 +145,9 @@ if [ -z "$(git -C "$mirror" for-each-ref --format='%(refname)' "refs/pins/$sha")
     die "could not fetch $repository at $sha from $upstream/$repository"
   : > "$mirror/tags-fetched"
 fi
+lock_release "$mirror_lock"
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/consumer.XXXXXX")"
-trap 'rm -rf "$scratch"' EXIT
 
 migrations="${WORKFLOWS_INTEGRATION_MIGRATIONS:-$root/test/integration/consumer-migrations}"
 # Listed into a variable first: a failure inside `< <(...)` would not stop the loop.

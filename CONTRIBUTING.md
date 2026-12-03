@@ -429,11 +429,22 @@ Each run lists every ref and its commit in `.integration/<run>/actions.txt`
 and in its log, and gets a bare copy of each mirror beside the snapshot.
 The mirror cache is shared by every checkout and worktree on the machine, so
 each repository's mirror is read, fetched into and copied only under its lock
-(`<repository>.git.lock`, made with `mkdir`, holding its pid): a second run
-says it is waiting and then finds the ref the first fetched. A lock whose pid
-is gone is cleared; one still held after
-`WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT` seconds (600) fails, naming it. A new
-mirror is made under a temporary name and renamed whole.
+(`<repository>.git.lock`, holding its pid): a second run says it is waiting
+and then finds the ref the first fetched. The fixture consumer's template
+mirror (`~/.cache/shared-workflows-integration/consumer/`) is created and
+fetched into under the same kind of lock. A lock whose pid is gone is
+cleared; one still held, or still being cleared, after
+`WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT` seconds (600) fails, naming it and
+its fix. A new mirror is made under a temporary name and renamed whole.
+
+All three locks - these two and the run lock below - are one helper,
+`scripts/lib/lock.sh` (`lock_acquire LOCK WAIT_SECONDS LABEL`, `lock_release`,
+`lock_release_all` from the caller's `EXIT` trap): the lock is a file whose
+pid is written first and hard-linked into place, so it never exists empty,
+and a stale one is cleared only by the process that makes
+`<lock>.takeover-<dead pid>`, and only while the lock still holds that pid.
+The run lock waits 0 seconds (a second run is refused at once); the mirror
+locks wait.
 
 The **fake GitHub** (`scripts/integration/fake-github.mjs`) joins the network as
 `github.com`, `codeload.github.com`, `api.github.com` and `uploads.github.com`,
@@ -592,7 +603,8 @@ run without that check: a scenario calls the snapshot's own,
 `./.github/workflows/X.yml`.
 
 One run per checkout at a time: a second is refused while the first is alive,
-and a run killed outright leaves a lock the next run clears, removing the
+and a run killed outright leaves a lock (`scripts/lib/lock.sh`'s, taken
+without waiting) the next run clears, removing the
 networks and containers it left. Two runs that start together after such a
 crash cannot both clear it: only the one that makes
 `<lock>.takeover-<dead pid>` (beside the lock under

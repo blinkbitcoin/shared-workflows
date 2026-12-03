@@ -176,6 +176,14 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   adoption branch (Expo SDK 58 and this tooling), applied with
   `git apply --index` before the pin, until the template's `main` carries those
   changes; each patch is then deleted.
+- What runs can reach at once is locked, with one helper,
+  `scripts/lib/lock.sh`: the run lock (one run per checkout, refused at once),
+  and the action mirrors and the template's mirror in the cache every checkout
+  shares (waited for, up to `WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT` seconds).
+  A lock is a file whose pid is linked into place whole, and a stale one (its
+  pid gone) is cleared by the one process that makes
+  `<lock>.takeover-<dead pid>`, only while it still holds that pid, so two
+  runs starting after a crash never both take it.
 
 ## Alternatives
 

@@ -120,6 +120,7 @@
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 source "$(dirname "$0")/../lib/android-sdk.sh"
+source "$(dirname "$0")/../lib/lock.sh"
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 usage="usage: run.sh [--record] [--refresh-cache] [SCENARIO...]"
@@ -452,48 +453,19 @@ remove_network() {
 # gone is stale: its networks are leftovers, removed before this run starts.
 # Another checkout's networks end in another number and are left alone.
 #
-# take_lock - make the lock, holding this run's pid, or fail when it exists.
-# The pid is written first and linked into place, so the lock never exists
-# empty: an empty one would read as stale to a run starting at that moment.
-take_lock() {
-  local mine="$lock.$$"
-  printf '%s\n' "$$" > "$mine" || return 1
-  if ln "$mine" "$lock" 2> /dev/null; then
-    rm -f "$mine"
-    return 0
-  fi
-  rm -f "$mine"
-  return 1
-}
-already_running() {
-  setup_error "an integration run from this checkout is already running (pid $1) - wait for it, or run from another worktree"
-}
-# Two runs starting right after a crash both find the same stale lock. Only
-# the one that makes the takeover directory named for its holder clears it,
-# and only while it still reads that holder there: a run that read the lock
-# before another replaced it finds the new holder and stops, so it never
-# removes a live run's lock. Whichever run then takes the lock runs.
-if ! take_lock; then
-  holder="$(cat "$lock" 2> /dev/null)" || holder=""
-  if [ -n "$holder" ] && kill -0 "$holder" 2> /dev/null; then
-    already_running "$holder"
-  fi
-  takeover="$lock.takeover-${holder:-unknown}"
-  mkdir "$takeover" 2> /dev/null ||
-    setup_error "another integration run from this checkout is clearing the stale lock of pid ${holder:-unknown} - wait for it; if no run is going, one stopped while clearing it: remove $takeover"
-  current="$(cat "$lock" 2> /dev/null)" || current=""
-  if [ "$current" = "$holder" ]; then
-    log "integration: clearing the stale lock of pid ${holder:-unknown}"
-    rm -f "$lock"
-  fi
-  taken=0
-  take_lock && taken=1
-  rmdir "$takeover" 2> /dev/null || warn "could not remove $takeover - remove it by hand"
-  if [ "$taken" = 0 ]; then
-    holder="$(cat "$lock" 2> /dev/null)" || holder=""
-    already_running "${holder:-unknown}"
-  fi
-fi
+# The lock is scripts/lib/lock.sh's, taken without waiting: its pid is linked
+# into place whole, so it never exists empty, and two runs starting right after
+# a crash cannot both clear the same stale lock: only the one that makes
+# <lock>.takeover-<dead pid> clears it, and only while it still holds that pid,
+# so the other finds the new holder and stops as already running.
+lock_status=0
+lock_acquire "$lock" 0 integration || lock_status=$?
+case "$lock_status" in
+  0) ;;
+  1) setup_error "an integration run from this checkout is already running (pid $lock_holder) - wait for it, or run from another worktree" ;;
+  2) setup_error "another integration run from this checkout is clearing the stale lock of pid $lock_holder - wait for it; if no run is going, one stopped while clearing it: remove $lock_takeover" ;;
+  *) setup_error "$lock_error" ;;
+esac
 
 # remove_toolcache - act mounts a volume of one fixed name, act-toolcache, into
 # every job of every run (nektos/act 0.2.99 has no option to name it), so each
@@ -572,7 +544,7 @@ cleanup() {
     rm -f "$run_dir/.running"
     bash "$root/scripts/integration/prune-runs.sh" "$runs" "$keep_runs" "$run_id" || warn "could not prune the old runs under $runs"
   fi
-  rm -f "$lock"
+  lock_release_all
 }
 trap cleanup EXIT
 # Ctrl-C signals the terminal's whole process group, so it reaches the act

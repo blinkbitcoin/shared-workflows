@@ -34,12 +34,14 @@
 # CACHE_DIR is shared by every checkout and worktree on the machine, so two
 # runs can mirror the same repository at once. Each repository's mirror is
 # read, created, fetched into and copied only under its lock,
-# CACHE_DIR/owner/repository.git.lock, a directory made with mkdir (which only
-# one process can make) holding the holder's pid: a run that finds it held
+# CACHE_DIR/owner/repository.git.lock, scripts/lib/lock.sh's lock: a file
+# holding the holder's pid, linked into place whole. A run that finds it held
 # says so once on stderr and waits, then finds the ref the other run fetched.
 # A lock whose pid is no longer running is stale (the run was killed) and is
-# cleared; one still held after WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT seconds
-# (default 600) fails, naming it. A new mirror is created under a temporary
+# cleared, by one waiting run alone (the one that makes its
+# <lock>.takeover-<pid> directory); one still held, or still being cleared,
+# after WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT seconds (default 600) fails
+# with exit 1, naming it and its fix. A new mirror is created under a temporary
 # name and renamed whole, so one a killed run left half made is never read.
 #
 # The fetches use plain https and no token, outside the sealed run. Prints each
@@ -48,6 +50,7 @@
 # to stderr. It opens no log group of its own (the caller's group times it).
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
+source "$(dirname "$0")/../lib/lock.sh"
 
 usage="usage: mirror-actions.sh [--refresh] CACHE_DIR REPOS_DIR [WORKFLOW...]"
 refresh=""
@@ -104,44 +107,23 @@ source_uses() {
 
 is_sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
 
-# lock_mirror MIRROR - hold MIRROR's lock, MIRROR.lock, waiting while another
-# running process holds it and clearing it when its holder is gone. One lock at
-# a time: unlock_mirror, and the exit, release it.
-held_lock=""
+# lock_mirror MIRROR - hold MIRROR's lock, MIRROR.lock (scripts/lib/lock.sh),
+# waiting up to WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT seconds while another
+# running process holds it or clears it, and clearing it when its holder is
+# gone. One lock at a time: unlock_mirror, and the exit, release it.
 lock_mirror() {
-  local lock="$1.lock" holder current said="" deadline
-  deadline=$((SECONDS + WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT))
-  mkdir -p "${lock%/*}" || die "could not create ${lock%/*}"
-  until mkdir "$lock" 2> /dev/null; do
-    holder="$(cat "$lock/pid" 2> /dev/null)" || holder=""
-    if [ -n "$holder" ] && ! kill -0 "$holder" 2> /dev/null; then
-      log "mirror-actions: clearing the stale lock $lock of pid $holder, which is no longer running"
-      current="$(cat "$lock/pid" 2> /dev/null)" || current=""
-      [ "$current" != "$holder" ] || rm -rf "$lock"
-      continue
-    fi
-    if [ "$SECONDS" -ge "$deadline" ]; then
-      die "the mirror lock $lock is still held by pid ${holder:-unknown} after ${WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT}s - wait for that run to end, or remove $lock if no run is mirroring (WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT sets the wait)"
-    fi
-    if [ -z "$said" ]; then
-      log "mirror-actions: waiting for the lock $lock, held by pid ${holder:-unknown}"
-      said=1
-    fi
-    sleep 0.2
-  done
-  held_lock="$lock"
-  printf '%s\n' "$$" > "$lock/pid" || die "could not write $lock/pid"
+  local lock="$1.lock" status=0
+  lock_acquire "$lock" "$WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT" mirror-actions || status=$?
+  case "$status" in
+    0) ;;
+    1) die "the mirror lock $lock is still held by pid $lock_holder after ${WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT}s - wait for that run to end, or remove $lock if no run is mirroring (WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT sets the wait)" ;;
+    2) die "the stale mirror lock $lock of pid $lock_holder is still being cleared after ${WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT}s - if no run is mirroring, one stopped while clearing it: remove $lock_takeover" ;;
+    *) die "$lock_error" ;;
+  esac
 }
-unlock_mirror() {
-  [ -z "$held_lock" ] || rm -rf "$held_lock"
-  held_lock=""
-}
-trap unlock_mirror EXIT
+unlock_mirror() { lock_release_all; }
+trap lock_release_all EXIT
 
-# mirror_ref REPOSITORY REF WHERE - make sure the cache's mirror of REPOSITORY
-# holds REF, fetching it when it does not, or, with --refresh, when REF is a
-# tag or branch this run has not asked the real GitHub about yet; sets
-# `mirror` and `commit`.
 mirror_ref() {
   local repository="$1" ref="$2" where="$3" held="" refname listing source partial
   mirror="$cache/$repository.git"

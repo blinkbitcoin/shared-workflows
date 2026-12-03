@@ -27,7 +27,12 @@
 # callers are pinned and before the pin program runs, one that does not apply
 # failing with exit 2 naming it, one the template already carries failing
 # with exit 2 naming it and the sha, and an empty directory changing nothing;
-# a template the cache holds not fetched again; the template's tags the
+# a template the cache holds not fetched again; the template's mirror lock
+# (scripts/lib/lock.sh) waited for while another run holds it, failing with
+# exit 1 naming it and its fix when still held or still being cleared after
+# the wait or when it cannot be taken, a stale one cleared, released after
+# the fetch and when the run fails, and a wait that is not a number failing;
+# the template's tags the
 # consumer sha contains published with it (annotated ones as tag objects),
 # a later one not, none when it has none, and a cache from before tags were
 # fetched fetching them once; a consumer sha upstream does not have, a
@@ -294,6 +299,81 @@ at_main() { git -C "$TARGET" show "main:$1"; }
   run bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
   [ "$status" -eq 1 ] || fail "status $status: $output"
   contains "$output" "could not fetch $TEMPLATE at 2222222222222222222222222222222222222222" || fail "the commit is not named: $output"
+  [ ! -e "$CACHE/$TEMPLATE.git.lock" ] || fail "the failed run left the template's mirror lock"
+}
+
+# dead_pid - the pid of a process that has ended.
+dead_pid() {
+  local dead
+  bash -c 'exit 0' &
+  dead=$!
+  wait "$dead"
+  printf '%s\n' "$dead"
+}
+
+@test "the template's mirror lock held by another run is waited for, said, and taken once it is released" {
+  local lock="$CACHE/$TEMPLATE.git.lock"
+  mkdir -p "${lock%/*}"
+  printf '%s\n' "$$" > "$lock"
+  (
+    status=0
+    WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT=20 bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT" > "$BATS_TEST_TMPDIR/run.out" 2> "$BATS_TEST_TMPDIR/run.err" || status=$?
+    printf '%s\n' "$status" > "$BATS_TEST_TMPDIR/run.status"
+  ) 3>&- &
+  wait_for 20 "the run to wait for the lock" grep -qF "consumer: waiting for the lock $lock, held by pid $$" "$BATS_TEST_TMPDIR/run.err" || return
+  [ ! -d "$CACHE/$TEMPLATE.git" ] || fail "the mirror was made while another run held its lock"
+  rm -f "$lock"
+  wait_for 30 "the run to end" test -e "$BATS_TEST_TMPDIR/run.status" || return
+  [ "$(cat "$BATS_TEST_TMPDIR/run.status")" = 0 ] || fail "the run: $(cat "$BATS_TEST_TMPDIR/run.err")"
+  [ ! -e "$lock" ] || fail "the lock was left behind"
+}
+
+@test "the template's mirror lock still held after the wait fails with exit 1, naming it and its fix, fetching nothing" {
+  local lock="$CACHE/$TEMPLATE.git.lock"
+  mkdir -p "${lock%/*}"
+  printf '%s\n' "$$" > "$lock"
+  WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT=0 run bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "the template's mirror lock $lock is still held by pid $$ after 0s" || fail "the lock is not named: $output"
+  contains "$output" "remove $lock if no run is fetching the template" || fail "the fix is not given: $output"
+  [ "$(cat "$lock")" = "$$" ] || fail "another run's lock was taken away"
+  [ ! -d "$CACHE/$TEMPLATE.git" ] || fail "the mirror was made without the lock"
+}
+
+@test "a stale template mirror lock is cleared, the run goes on, and its lock is released" {
+  local lock="$CACHE/$TEMPLATE.git.lock" dead
+  dead="$(dead_pid)"
+  mkdir -p "${lock%/*}"
+  printf '%s\n' "$dead" > "$lock"
+  WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT=0 run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
+  contains "$stderr" "consumer: clearing the stale lock $lock of pid $dead" || fail "the stale lock is not named: $stderr"
+  [ -z "$(find "${lock%/*}" -name "${lock##*/}*")" ] || fail "the lock, its takeover or a pid file was left: $(ls -a "${lock%/*}")"
+}
+
+@test "a stale template mirror lock still being cleared after the wait fails with exit 1, naming its takeover" {
+  local lock="$CACHE/$TEMPLATE.git.lock" dead
+  dead="$(dead_pid)"
+  mkdir -p "$lock.takeover-$dead"
+  printf '%s\n' "$dead" > "$lock"
+  WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT=0 run bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "the stale template mirror lock $lock of pid $dead is still being cleared after 0s" || fail "the lock is not named: $output"
+  contains "$output" "remove $lock.takeover-$dead" || fail "the fix is not given: $output"
+  [ "$(cat "$lock")" = "$dead" ] || fail "the lock was changed"
+}
+
+@test "a template mirror lock that cannot be taken fails with exit 1, naming why" {
+  mkdir -p "$CACHE/$TEMPLATE.git.lock"
+  WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT=0 run bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "rm -rf $CACHE/$TEMPLATE.git.lock" || fail "the fix is not given: $output"
+}
+
+@test "a lock wait that is not a number fails, naming the variable" {
+  WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT=soon run bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT" || fail "the variable is not named: $output"
 }
 
 @test "a consumer.json without a full sha fails, naming the file" {

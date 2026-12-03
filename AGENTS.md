@@ -68,7 +68,7 @@ scripts/integration/ the isolated integration tests' own parts: run (the harness
                     them, then pinned to the snapshot by the package's fix-tooling-pin, once the
                     fake GitHub runs); the scenarios are test/integration/scenarios/<name>/
 scripts/lib/        sourced bash helpers (common, versions, *-env, expo-config, changed-files,
-                    body-section, git-clean, verify-common) and native-stack, the dispatch
+                    body-section, git-clean, verify-common, lock) and native-stack, the dispatch
                     to scripts/native/<stack>/;
                     e2e-env is one entry over shared-env (shared with release-env) and
                     e2e-app, e2e-ios, e2e-maestro and e2e-metro
