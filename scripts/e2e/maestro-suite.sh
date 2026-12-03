@@ -5,7 +5,8 @@
 # the launch, its EXIT trap) around two calls:
 #
 #   prepare_maestro_suite
-#     export MAESTRO_DRIVER_STARTUP_TIMEOUT, cd into the consumer, and check
+#     export MAESTRO_CLI_NO_ANALYTICS and MAESTRO_DRIVER_STARTUP_TIMEOUT, cd into
+#     the consumer, and check
 #     the flows directory and create the output directory; exits on failure.
 #   run_maestro_suite PLATFORM DISPLAY_NAME [DEVICE_ARGUMENT...] -- [MAESTRO_TEST_ARGUMENT...]
 #     run `maestro test` on PLATFORM (ios or android, passed to --platform and
@@ -24,6 +25,10 @@
 . "$(dirname "${BASH_SOURCE[0]}")/maestro-bound.sh"
 
 prepare_maestro_suite() {
+  # No telemetry from a suite run, in CI or on a laptop. maestro-install.sh
+  # sets this only for its own process, so the suite would otherwise report on
+  # every run.
+  export MAESTRO_CLI_NO_ANALYTICS=1
   # The driver installs and launches its runner on first use, minutes on a cold
   # device; the value must stay below the suite bound (see the helper) so a
   # runner that fails to launch is retried instead of burning the bound.

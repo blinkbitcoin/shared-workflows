@@ -146,3 +146,19 @@ suite() { run bash "$REPO_ROOT/scripts/e2e/ios-maestro.sh"; }
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$(cat "$CALLS")" "maestro test .maestro --platform ios --udid SIM-PICKED -e APP_ID=com.example.app " || fail "calls: $(cat "$CALLS")"
 }
+
+@test "maestro runs with its analytics off" {
+  cat > "$bin/maestro" <<'STUB'
+#!/usr/bin/env bash
+printf 'analytics-off=%s\n' "${MAESTRO_CLI_NO_ANALYTICS:-}" >> "$CALLS"
+set -- "$@" ""
+out=""
+while [ "$#" -gt 1 ]; do [ "$1" = --output ] && out="$2"; shift; done
+[ -n "$out" ] && printf '<testsuites tests="1"/>\n' > "$out"
+exit 0
+STUB
+  chmod +x "$bin/maestro"
+  suite
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  grep -qx 'analytics-off=1' "$CALLS" || fail "calls: $(cat "$CALLS")"
+}

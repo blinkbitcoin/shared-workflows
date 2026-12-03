@@ -166,3 +166,19 @@ maestro_calls() { grep '^maestro ' "$CALLS"; }
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   ! grep -q '^stale-maestro' "$CALLS" || fail "ran the copy in ~/.maestro/bin: $(cat "$CALLS")"
 }
+
+@test "maestro runs with its analytics off" {
+  # as_fakes made maestro a link to the runner, which runs .maestro.fake beside it
+  cat > "$bin/.maestro.fake" <<'STUB'
+#!/usr/bin/env bash
+printf 'analytics-off=%s\n' "${MAESTRO_CLI_NO_ANALYTICS:-}" >> "$CALLS"
+set -- "$@" ""
+out=""
+while [ "$#" -gt 1 ]; do [ "$1" = --output ] && out="$2"; shift; done
+[ -n "$out" ] && printf '<testsuites tests="1"/>\n' > "$out"
+exit 0
+STUB
+  suite
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  grep -qx 'analytics-off=1' "$CALLS" || fail "calls: $(cat "$CALLS")"
+}
