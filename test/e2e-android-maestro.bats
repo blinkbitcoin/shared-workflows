@@ -149,3 +149,20 @@ maestro_calls() { grep '^maestro ' "$CALLS"; }
   [ "$(maestro_calls)" = "maestro test .maestro --platform android -e APP_ID=com.example.app --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml --include-tags smoke --exclude-tags slow" ] \
     || fail "maestro: $(maestro_calls)"
 }
+
+@test "finds maestro in ~/.maestro/bin, where its installer puts it" {
+  mkdir -p "$HOME/.maestro/bin"
+  # as_fakes made maestro a link to the runner, which runs .maestro.fake beside it
+  mv "$bin/maestro" "$bin/.maestro.fake" "$HOME/.maestro/bin/"
+  suite
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+}
+
+@test "a maestro on PATH wins over a stale one in ~/.maestro/bin" {
+  mkdir -p "$HOME/.maestro/bin"
+  printf '#!/usr/bin/env bash\nprintf "stale-maestro %%s\\n" "$*" >> "$CALLS"\nexit 1\n' > "$HOME/.maestro/bin/maestro"
+  chmod +x "$HOME/.maestro/bin/maestro"
+  suite
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  ! grep -q '^stale-maestro' "$CALLS" || fail "ran the copy in ~/.maestro/bin: $(cat "$CALLS")"
+}

@@ -122,6 +122,15 @@ suite() { run bash "$REPO_ROOT/scripts/e2e/ios-maestro.sh"; }
   [ "$status" -eq 0 ] || fail "exited $status: $output"
 }
 
+@test "a maestro on PATH wins over a stale one in ~/.maestro/bin" {
+  mkdir -p "$HOME/.maestro/bin"
+  printf '#!/usr/bin/env bash\nprintf "stale-maestro %%s\\n" "$*" >> "$CALLS"\nexit 1\n' > "$HOME/.maestro/bin/maestro"
+  chmod +x "$HOME/.maestro/bin/maestro"
+  suite
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  ! grep -q '^stale-maestro' "$CALLS" || fail "ran the copy in ~/.maestro/bin: $(cat "$CALLS")"
+}
+
 @test "the caller's arguments go to maestro test last, after every flag the script sets" {
   run bash "$REPO_ROOT/scripts/e2e/ios-maestro.sh" --include-tags smoke
   [ "$status" -eq 0 ] || fail "exited $status: $output"

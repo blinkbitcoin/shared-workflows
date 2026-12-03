@@ -12,7 +12,10 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 source "$HERE/../lib/common.sh"
 source "$HERE/../lib/e2e-env.sh"
-export PATH="$HOME/.maestro/bin:$PATH"
+# A maestro already on PATH wins: CI's pinned install, or a developer's toolchain
+# (a dev shell). ~/.maestro/bin, where maestro-install.sh puts it, is only the
+# fallback, so a stale personal copy there never shadows the one the project chose.
+command -v maestro >/dev/null 2>&1 || export PATH="$PATH:$HOME/.maestro/bin"
 # shellcheck source=scripts/e2e/maestro-suite.sh
 . "$HERE/maestro-suite.sh"
 require_cmd maestro adb
