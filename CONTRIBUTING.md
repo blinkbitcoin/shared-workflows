@@ -427,6 +427,13 @@ fetched again. A tag or branch (`actions/checkout@v7`) is frozen at the commit
 it was last fetched at: only `ARGS=--record` asks GitHub again and moves it.
 Each run lists every ref and its commit in `.integration/<run>/actions.txt`
 and in its log, and gets a bare copy of each mirror beside the snapshot.
+The mirror cache is shared by every checkout and worktree on the machine, so
+each repository's mirror is read, fetched into and copied only under its lock
+(`<repository>.git.lock`, made with `mkdir`, holding its pid): a second run
+says it is waiting and then finds the ref the first fetched. A lock whose pid
+is gone is cleared; one still held after
+`WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT` seconds (600) fails, naming it. A new
+mirror is made under a temporary name and renamed whole.
 
 The **fake GitHub** (`scripts/integration/fake-github.mjs`) joins the network as
 `github.com`, `codeload.github.com`, `api.github.com` and `uploads.github.com`,
@@ -463,7 +470,10 @@ as `vars.INTEGRATION_CONSUMER_SHA`: `hello` checks it out with
 `actions/checkout` at the commit the workflows pin and proves both pins. A pin
 that fails is a setup error naming any request nothing served; one that went
 on past such a request (pnpm's supply-chain check does not ask for the same
-attestations on every run) is a warning naming it.
+attestations on every run) is a warning naming it. consumer.sh tells docker
+failing from the pin failing: docker exiting 125 (Docker not running, the image
+or the network missing) or 126 and 127 (the image cannot run the command) exits
+2 naming Docker or the image and its fix, never the lockfile.
 
 A scenario that needs the consumer to carry files the template leaves to an
 app, such as the store listing copy whose placeholder the release lanes stop

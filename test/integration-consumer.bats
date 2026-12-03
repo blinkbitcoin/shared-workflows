@@ -18,7 +18,11 @@
 # consumer sha as main and HEAD, printed; the pin program called from this
 # checkout with the callers already at the snapshot; the pin step run in the
 # runner image on the run's network with the package proxy and the fake GitHub
-# as its hosts; a failed lockfile refresh failing, naming the proxy's log;
+# as its hosts; a failed lockfile refresh failing with exit 1, naming the
+# proxy's log; docker unable to start the container (125), or the image unable
+# to run the command (126, 127), exiting 2 naming that and its fix, for the pin
+# step and for the tarball's hash, and never as the step failing; quoted calls
+# of the shared workflows pinned too, keeping their quotes;
 # the patches in the migrations directory applied in name order, after the
 # callers are pinned and before the pin program runs, one that does not apply
 # failing with exit 2 naming it, one the template already carries failing
@@ -105,6 +109,9 @@ while [ "$#" -gt 0 ] && [ "$1" != "$WORKFLOWS_INTEGRATION_RUNNER_IMAGE" ]; do
   esac
 done
 [ "$#" -gt 0 ] || { echo "docker: no image" >&2; exit 125; }
+# FAKE_DOCKER_STATUS makes docker itself fail, as it does when it cannot run
+# the container (125) or the image cannot run the command (126, 127).
+[ -z "${FAKE_DOCKER_STATUS:-}" ] || { echo "docker: Cannot connect to the Docker daemon. Is the docker daemon running?" >&2; exit "$FAKE_DOCKER_STATUS"; }
 shift
 exec "$@"
 BODY
@@ -203,6 +210,42 @@ at_main() { git -C "$TARGET" show "main:$1"; }
   contains "$output" "$WORKFLOWS_INTEGRATION_PROXY_LOG" || fail "the proxy's log is not named: $output"
   contains "$output" "pnpm-lock.yaml" || fail "the lockfile is not named: $output"
   [ ! -e "$TARGET" ] || fail "a consumer was written"
+}
+
+@test "docker unable to start the container exits 2, naming Docker and the image, not the lockfile" {
+  FAKE_DOCKER_STATUS=125 run bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "docker could not start the runner image integration-runner:test on the network integration-test-network for the pin step" || fail "docker is not named: $output"
+  contains "$output" "docker info" || fail "the fix is not given: $output"
+  contains "$output" "scripts/integration/build-images.sh" || fail "the image's fix is not given: $output"
+  ! contains "$output" "could not refresh pnpm-lock.yaml" || fail "named a lockfile failure: $output"
+  [ ! -e "$TARGET" ] || fail "a consumer was written"
+}
+
+@test "a runner image that cannot run the pin step's command exits 2, naming the image" {
+  for code in 126 127; do
+    FAKE_DOCKER_STATUS="$code" run bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+    [ "$status" -eq 2 ] || fail "$code: status $status: $output"
+    contains "$output" "the runner image integration-runner:test could not run the command of the pin step (exit $code" || fail "$code: the image is not named: $output"
+    contains "$output" "rebuild it with scripts/integration/build-images.sh" || fail "$code: the fix is not given: $output"
+    ! contains "$output" "could not refresh pnpm-lock.yaml" || fail "$code: named a lockfile failure: $output"
+  done
+}
+
+@test "quoted calls of the shared workflows are pinned too, keeping their quotes" {
+  printf '%s\n' 'jobs:' '  a:' "    uses: \"blinkbitcoin/shared-workflows/.github/workflows/check.yml@$OLD\" # v0.30.0" \
+    '  b:' "    uses: 'blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@$OLD'" > "$UPSTREAM/.github/workflows/quoted.yml"
+  in_repository "$UPSTREAM" add -A
+  in_repository "$UPSTREAM" commit -q -m quoted
+  consumer_json "$TEMPLATE" "$(git -C "$UPSTREAM" rev-parse HEAD)"
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
+  local quoted
+  quoted="$(at_main .github/workflows/quoted.yml)"
+  contains "$quoted" "uses: \"blinkbitcoin/shared-workflows/.github/workflows/check.yml@$SNAPSHOT\" # v9.8.7" || fail "the double-quoted call: $quoted"
+  contains "$quoted" "uses: 'blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@$SNAPSHOT' # v9.8.7" || fail "the single-quoted call: $quoted"
+  contains "$stderr" ".github/workflows/quoted.yml" || fail "the quoted caller is not named among the pinned: $stderr"
+  contains "$(at_main .github/workflows/ci.yml)" "uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@$SNAPSHOT # v9.8.7" || fail "the plain call: $(at_main .github/workflows/ci.yml)"
 }
 
 @test "the template's tags the consumer sha contains are published with it, and no later one" {
@@ -457,6 +500,17 @@ pins() { stub_calls docker | grep -c 'fix-tooling-pin' || true; }
   FAKE_CURL_FAIL=1 run bash "$SCRIPT" "$CACHE" "$REPOS" "$second"
   [ "$status" -eq 1 ] || fail "status $status: $output"
   contains "$output" "could not fetch the snapshot's tarball from the fake GitHub" || fail "the reason is not given: $output"
+}
+
+@test "docker unable to start the container that hashes the tarball exits 2, naming Docker, not the tarball" {
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "first run: $status $output $stderr"
+  local second
+  second="$(new_snapshot README.md "another edit")"
+  FAKE_DOCKER_STATUS=125 run bash "$SCRIPT" "$CACHE" "$REPOS" "$second"
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "docker could not start the runner image integration-runner:test on the network integration-test-network for hashing the snapshot's tarball" || fail "docker is not named: $output"
+  ! contains "$output" "could not fetch the snapshot's tarball" || fail "named the tarball as unserved: $output"
 }
 
 # misses_after SETUP... - pin once, run SETUP, pin again: the second must pin

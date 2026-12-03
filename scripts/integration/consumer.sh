@@ -58,6 +58,16 @@
 # WORKFLOWS_INTEGRATION_CONSUMER_REFRESH, set non-empty, pins again regardless
 # and replaces the entry (for a --record run, whose pin must reach the network).
 #
+# Each caller's `uses:` of a shared workflow is pinned whether it is plain,
+# "double-quoted" or 'single-quoted', and keeps its quotes.
+#
+# Exits 1 when a step fails: the pin program (the lockfile refresh), a fetch,
+# the tarball the fake GitHub serves. Exits 2 when the setup is wrong rather
+# than the step: the usage, a migration, and docker itself - docker exiting 125
+# (it could not create or start the container: Docker not running, the image
+# or the network missing) or 126 and 127 (the image could not run the step's
+# command) is named as that, with its fix, and never as the step failing.
+#
 # Prints only the commit on stdout, so a caller reads it with $(...); the pin
 # program's output goes to stderr. It opens no log group of its own.
 set -euo pipefail
@@ -186,6 +196,26 @@ snapshot_integrity() {
     'const h = require("crypto").createHash("sha512"); process.stdin.on("data", (d) => h.update(d)).on("end", () => console.log("sha512-" + h.digest("base64")))'
 }
 
+# docker_could_not_run STATUS STEP - exit 2 naming STEP when STATUS is docker's
+# own failure, 125 (it could not create or start the container), or the image's,
+# 126 or 127 (the step's command could not be run in it); return for any other
+# status, which is the step's own.
+docker_could_not_run() {
+  local image="$WORKFLOWS_INTEGRATION_RUNNER_IMAGE"
+  case "$1" in
+    125)
+      printf '::error::docker could not start the runner image %s on the network %s for %s (docker exited 125, its message above) - check that Docker is running (docker info), that the image exists (docker image inspect %s; scripts/integration/build-images.sh builds it) and that the network does (docker network inspect %s)\n' \
+        "$image" "$WORKFLOWS_INTEGRATION_NETWORK" "$2" "$image" "$WORKFLOWS_INTEGRATION_NETWORK" >&2
+      exit 2
+      ;;
+    126 | 127)
+      printf '::error::the runner image %s could not run the command of %s (exit %s: bash, corepack, curl or node missing from it?) - rebuild it with scripts/integration/build-images.sh\n' \
+        "$image" "$2" "$1" >&2
+      exit 2
+      ;;
+  esac
+}
+
 kept=""
 kept_commit=""
 if [ -z "${WORKFLOWS_INTEGRATION_CONSUMER_REFRESH:-}" ] && [ -d "$entry" ]; then
@@ -218,7 +248,10 @@ if [ -n "$kept" ]; then
   integrity_swap=()
   if [ -n "$old_integrity" ]; then
     log "consumer: hashing the snapshot's tarball for pnpm-lock.yaml"
-    new_integrity="$(snapshot_integrity)" || die "could not fetch the snapshot's tarball from the fake GitHub to hash it for pnpm-lock.yaml"
+    integrity_status=0
+    new_integrity="$(snapshot_integrity)" || integrity_status=$?
+    docker_could_not_run "$integrity_status" "hashing the snapshot's tarball"
+    [ "$integrity_status" -eq 0 ] || die "could not fetch the snapshot's tarball from the fake GitHub to hash it for pnpm-lock.yaml (exit $integrity_status)"
     [[ "$new_integrity" =~ ^sha512-[A-Za-z0-9+/=]+$ ]] || die "the snapshot's tarball hashed to no integrity: $new_integrity"
     integrity_swap=(-e "s|$old_integrity|$new_integrity|g")
   fi
@@ -263,8 +296,8 @@ done <<< "$patches"
 callers=""
 for file in "$work"/.github/workflows/*.yml "$work"/.github/workflows/*.yaml; do
   [ -f "$file" ] || continue
-  grep -Eq 'uses:[[:space:]]*blinkbitcoin/shared-workflows/\.github/workflows/' "$file" || continue
-  sed -E "s|(uses:[[:space:]]*blinkbitcoin/shared-workflows/\.github/workflows/[A-Za-z0-9_.-]+)@[^[:space:]]+([[:space:]]+#.*)?\$|\1@$snapshot # v$version|" \
+  grep -Eq "uses:[[:space:]]*[\"']?blinkbitcoin/shared-workflows/\\.github/workflows/" "$file" || continue
+  sed -E "s|(uses:[[:space:]]*[\"']?blinkbitcoin/shared-workflows/\\.github/workflows/[A-Za-z0-9_.-]+)@[^\"'[:space:]]+([\"']?)([[:space:]]+#.*)?\$|\1@$snapshot\2 # v$version|" \
     "$file" > "$scratch/caller" || die "could not pin $file"
   cat "$scratch/caller" > "$file"
   callers="$callers ${file#"$work"/}"
@@ -274,7 +307,8 @@ done
 # corepack enable installs its shims into $HOME/bin, which must exist.
 mkdir -p "$scratch/home/bin"
 log "consumer: pinning @blinkbitcoin/app-tooling to $snapshot in$callers"
-if ! docker run --rm --network "$WORKFLOWS_INTEGRATION_NETWORK" \
+pin_status=0
+docker run --rm --network "$WORKFLOWS_INTEGRATION_NETWORK" \
   --user "$(id -u):$(id -g)" \
   --add-host "registry.npmjs.org:$WORKFLOWS_INTEGRATION_PROXY_ADDRESS" \
   --add-host "github.com:$WORKFLOWS_INTEGRATION_GITHUB_ADDRESS" \
@@ -284,8 +318,10 @@ if ! docker run --rm --network "$WORKFLOWS_INTEGRATION_NETWORK" \
   -w "$work" \
   "$WORKFLOWS_INTEGRATION_RUNNER_IMAGE" \
   bash -c 'corepack enable --install-directory "$HOME/bin" && PATH="$HOME/bin:$PATH" && exec node "$0" --root "$1"' \
-  "$root/packages/app-tooling/bin/fix-tooling-pin.mjs" "$work" >&2; then
-  die "the pin program could not refresh pnpm-lock.yaml at $snapshot - see its output above, and the package proxy's log $WORKFLOWS_INTEGRATION_PROXY_LOG for a request it missed or refused"
+  "$root/packages/app-tooling/bin/fix-tooling-pin.mjs" "$work" >&2 || pin_status=$?
+docker_could_not_run "$pin_status" "the pin step"
+if [ "$pin_status" -ne 0 ]; then
+  die "the pin program could not refresh pnpm-lock.yaml at $snapshot (exit $pin_status) - see its output above, and the package proxy's log $WORKFLOWS_INTEGRATION_PROXY_LOG for a request it missed or refused"
 fi
 
 git -C "$work" add -A || die "could not stage the pinned consumer"

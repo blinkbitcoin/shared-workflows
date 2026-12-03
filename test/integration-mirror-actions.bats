@@ -26,7 +26,12 @@
 # failing; a moved tag or branch kept at its mirrored commit without
 # --refresh and fetched again, once per run, with it, the list naming the
 # commit either way; a sha pin never fetched again, even with --refresh; and
-# the usage error.
+# the usage error. The shared cache's lock: a second run mirroring the same
+# repository at once waiting, saying so, for the first's lock and then fetching
+# nothing; a stale lock (its pid gone) cleared; a lock still held after the
+# wait, or one without its pid yet, failing and naming it, left in place; a
+# wait that is not a number failing; the lock released when a run fails; and a
+# new mirror created under a temporary name and renamed whole.
 
 bats_require_minimum_version 1.5.0
 load test_helper
@@ -57,6 +62,12 @@ case "$1" in
     for want; do awk -v r="$want" '$2 == r { print $1 "\t" $2 }' "$remote/refs" 2>/dev/null; done
     ;;
   fetch)
+    # FAKE_FETCH_HOLD, while that file exists, holds the fetch open after
+    # marking it begun, as a slow network does.
+    if [ -n "${FAKE_FETCH_HOLD:-}" ]; then
+      : > "$FAKE_FETCH_HOLD.fetching"
+      while [ -e "$FAKE_FETCH_HOLD" ]; do sleep 0.05; done
+    fi
     url="${*: -2:1}"
     remote="$FAKE_REMOTE/${url#https://github.com/}"
     spec="${last#+}"
@@ -84,6 +95,10 @@ esac
 exit 0
 BODY
 }
+
+# A test that holds a fetch open releases it however the test ends, so no
+# fake is left polling.
+teardown() { rm -f "$BATS_TEST_TMPDIR/hold"; }
 
 # sha N - a 40-character commit name made of N.
 sha() { printf '%040d\n' "$1"; }
@@ -333,4 +348,102 @@ moved() {
   run bash "$SCRIPT" "$CACHE" "$REPOS" "$BATS_TEST_TMPDIR/missing.yml"
   [ "$status" -eq 1 ] || fail "status $status: $output"
   contains "$output" "$BATS_TEST_TMPDIR/missing.yml" || fail "the file is not named: $output"
+}
+
+# in_background NAME ARG... - run the script with ARG... in the background,
+# its stdout, stderr and status in $BATS_TEST_TMPDIR/NAME.{out,err,status}.
+in_background() {
+  local name="$1"
+  shift
+  (
+    status=0
+    bash "$SCRIPT" "$@" > "$BATS_TEST_TMPDIR/$name.out" 2> "$BATS_TEST_TMPDIR/$name.err" || status=$?
+    printf '%s\n' "$status" > "$BATS_TEST_TMPDIR/$name.status"
+  ) 3>&- &
+}
+
+@test "two runs mirroring the same action at once: the second waits for the first's lock, then fetches nothing" {
+  remote actions/checkout "$(sha 1)" refs/tags/v7
+  action actions/checkout "$(sha 1)" action.yml
+  workflow a.yml '      - uses: actions/checkout@v7'
+  export FAKE_FETCH_HOLD="$BATS_TEST_TMPDIR/hold"
+  : > "$FAKE_FETCH_HOLD"
+  in_background first "$CACHE" "$BATS_TEST_TMPDIR/repos-first"
+  wait_for 20 "the first run's fetch to begin" test -e "$FAKE_FETCH_HOLD.fetching" || return
+  in_background second "$CACHE" "$BATS_TEST_TMPDIR/repos-second"
+  wait_for 20 "the second run to wait for the lock" grep -qF "waiting for the lock $CACHE/actions/checkout.git.lock" "$BATS_TEST_TMPDIR/second.err" || return
+  [ "$(count "$(git_calls fetch)")" -eq 1 ] || fail "the second run fetched while the first held the lock: $(stub_calls git)"
+  rm -f "$FAKE_FETCH_HOLD"
+  wait_for 20 "both runs to end" test -e "$BATS_TEST_TMPDIR/first.status" -a -e "$BATS_TEST_TMPDIR/second.status" || return
+  [ "$(cat "$BATS_TEST_TMPDIR/first.status")" = 0 ] || fail "the first run: $(cat "$BATS_TEST_TMPDIR/first.err")"
+  [ "$(cat "$BATS_TEST_TMPDIR/second.status")" = 0 ] || fail "the second run: $(cat "$BATS_TEST_TMPDIR/second.err")"
+  [ "$(cat "$BATS_TEST_TMPDIR/second.out")" = "actions/checkout@v7 $(sha 1)" ] || fail "the second run's list: $(cat "$BATS_TEST_TMPDIR/second.out")"
+  [ "$(count "$(git_calls fetch)")" -eq 1 ] || fail "fetched more than once: $(stub_calls git)"
+  grep -qF "$(sha 1) refs/tags/v7" "$BATS_TEST_TMPDIR/repos-second/actions/checkout.git/refs" || fail "the second run's copy does not hold v7"
+  [ ! -e "$CACHE/actions/checkout.git.lock" ] || fail "the lock was left behind"
+}
+
+@test "a stale lock, whose pid is no longer running, is cleared" {
+  remote actions/checkout "$(sha 1)" refs/tags/v7
+  action actions/checkout "$(sha 1)" action.yml
+  workflow a.yml '      - uses: actions/checkout@v7'
+  local dead
+  bash -c 'exit 0' &
+  dead=$!
+  wait "$dead"
+  mkdir -p "$CACHE/actions/checkout.git.lock"
+  printf '%s\n' "$dead" > "$CACHE/actions/checkout.git.lock/pid"
+  WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT=0 run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
+  contains "$stderr" "clearing the stale lock $CACHE/actions/checkout.git.lock of pid $dead" || fail "the stale lock is not named: $stderr"
+  [ "$output" = "actions/checkout@v7 $(sha 1)" ] || fail "the list: $output"
+  [ ! -e "$CACHE/actions/checkout.git.lock" ] || fail "the lock was left behind"
+}
+
+@test "a lock still held after the wait fails, naming it and its holder, and is left in place" {
+  remote actions/checkout "$(sha 1)" refs/tags/v7
+  workflow a.yml '      - uses: actions/checkout@v7'
+  mkdir -p "$CACHE/actions/checkout.git.lock"
+  printf '%s\n' "$$" > "$CACHE/actions/checkout.git.lock/pid"
+  WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT=0 run bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "the mirror lock $CACHE/actions/checkout.git.lock is still held by pid $$ after 0s" || fail "the lock is not named: $output"
+  contains "$output" "remove $CACHE/actions/checkout.git.lock if no run is mirroring" || fail "the fix is not given: $output"
+  [ "$(cat "$CACHE/actions/checkout.git.lock/pid")" = "$$" ] || fail "another run's lock was taken away"
+  [ -z "$(git_calls fetch)" ] || fail "fetched without the lock: $(stub_calls git)"
+}
+
+@test "a lock whose holder has not written its pid yet is held, not stale" {
+  remote actions/checkout "$(sha 1)" refs/tags/v7
+  workflow a.yml '      - uses: actions/checkout@v7'
+  mkdir -p "$CACHE/actions/checkout.git.lock"
+  WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT=0 run bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "is still held by pid unknown" || fail "the lock is not named: $output"
+  [ -d "$CACHE/actions/checkout.git.lock" ] || fail "the lock was cleared"
+}
+
+@test "a lock wait that is not a number fails, naming the variable" {
+  WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT=soon run bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT" || fail "the variable is not named: $output"
+}
+
+@test "a run that fails releases the lock it holds" {
+  workflow a.yml '      - uses: actions/checkout@v7'
+  run bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  [ ! -e "$CACHE/actions/checkout.git.lock" ] || fail "the lock was left behind"
+}
+
+@test "a new mirror is created under a temporary name and renamed whole" {
+  remote actions/checkout "$(sha 1)" refs/tags/v7
+  action actions/checkout "$(sha 1)" action.yml
+  workflow a.yml '      - uses: actions/checkout@v7'
+  mkdir -p "$CACHE/actions/checkout.git.partial.1"
+  run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS"
+  [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
+  git_calls init | grep -qF "$CACHE/actions/checkout.git.partial." || fail "not created under a temporary name: $(stub_calls git)"
+  grep -qF "$(sha 1) refs/tags/v7" "$CACHE/actions/checkout.git/refs" || fail "the mirror does not hold v7"
+  [ -z "$(find "$CACHE/actions" -maxdepth 1 -name "checkout.git.partial.*" ! -name checkout.git.partial.1)" ] || fail "a temporary mirror was left: $(ls "$CACHE/actions")"
 }
