@@ -20,8 +20,7 @@
 //
 // The repository's part is sync-tooling's own check, run in-process: each
 // difference is a FAIL whose fix is the sync-tooling run that makes it (with
-// pnpm dlx while the app lacks this package, npx while it is on another
-// package manager), or "by hand" for a step sync-tooling leaves to you; a
+// pnpm dlx while the app lacks this package or is on another package manager), or "by hand" for a step sync-tooling leaves to you; a
 // script the app keeps as its own is a note. What else CI holds the app to is
 // check-contract's, which the doctor names rather than repeats.
 import { execSync } from 'node:child_process';
@@ -122,7 +121,10 @@ export function syncFix(findings) {
   // with the README's command (the note line under the findings says why).
   if (findings.predates) return BOOTSTRAP;
   // pnpm exec refuses a project whose packageManager names another manager.
-  if (findings.packageManager !== 'pnpm') return 'npx sync-tooling';
+  // Never `npx sync-tooling`: the package is installed from a git spec, so in
+  // such an app npx would fetch the unrelated public npm name and run it.
+  // sync-tooling moves the app to pnpm, so the bootstrap is the right start.
+  if (findings.packageManager !== 'pnpm') return BOOTSTRAP;
   return 'pnpm exec sync-tooling';
 }
 

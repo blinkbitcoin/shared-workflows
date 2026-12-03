@@ -93,6 +93,15 @@ test('--root works on another directory', () => {
   assert.equal(main(['--root', root], { ...options, cwd: '/' }), 0);
 });
 
+test('fails with a fix, not a stack trace, when pnpm install fails', () => {
+  const root = consumer();
+  const { out, options } = io(root, lockAt(SHA), { fails: 'install' });
+  assert.equal(main([], options), 1);
+  assert.equal(out.error.length, 1);
+  assert.match(out.error[0], /^pnpm install failed at the new pin: .*run fix-tooling-pin again/);
+  assert.deepEqual(out.exec.map(([, args]) => args), [['install']]);
+});
+
 test('fails, naming sync-tooling, when sync-tooling fails at the new pin', () => {
   const root = consumer();
   const { out, options } = io(root, lockAt(SHA), { fails: 'sync-tooling' });

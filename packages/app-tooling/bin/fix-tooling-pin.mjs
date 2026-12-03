@@ -80,7 +80,12 @@ export function main(
   }
   for (const dep of deps) pkg[dep.field][dep.name] = specFor(pin, dep.dir);
   writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
-  exec('pnpm', ['install'], { cwd: root, stdio: 'inherit' });
+  try {
+    exec('pnpm', ['install'], { cwd: root, stdio: 'inherit' });
+  } catch {
+    error(`pnpm install failed at the new pin: see its output above, fix what it names, and run fix-tooling-pin again (package.json already holds the new pin)`);
+    return 1;
+  }
   // pnpm exec, not an import: the sync-tooling that knows the new commit's versions
   // is the one pnpm just installed, not the one running this.
   try {

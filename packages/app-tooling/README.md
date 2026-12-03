@@ -1115,9 +1115,9 @@ pnpm exec doctor                                                              # 
 - **The repository:** after the machine, the doctor runs `sync-tooling --check`
   in-process. Each difference is a `FAIL` whose fix is the run that applies
   it: `pnpm exec sync-tooling`; sync-tooling's `pnpm dlx` command while the app
-  does not have this package yet; `npx sync-tooling` while it is still on npm,
-  yarn or bun, since `pnpm exec` refuses a project pinned to another package
-  manager. A step `sync-tooling` leaves to you (the platform versions in an
+  does not have this package yet or is still on npm, yarn or bun (`pnpm exec`
+  refuses a project pinned to another package manager, and a bare `npx` would
+  fetch an unrelated package of that name from the public registry). A step `sync-tooling` leaves to you (the platform versions in an
   Expo configuration, a TypeScript 7 `tsconfig.json` change, a required script
   with no shared command, or a `package.json` that does not parse) is a `FAIL`
   fixed by hand. A script the app keeps as its own is a `note`. The doctor

@@ -383,9 +383,9 @@ test('check reads what a requirement needs from the scope: skipped with its reas
   ]);
 });
 
-test('syncFix: pnpm dlx without this package, npx on another package manager, pnpm exec otherwise', () => {
+test('syncFix: pnpm dlx without this package, pnpm dlx on another package manager too, pnpm exec otherwise', () => {
   assert.equal(syncFix({ appToolingMissing: true, packageManager: 'npm' }), BOOTSTRAP);
-  assert.equal(syncFix({ appToolingMissing: false, packageManager: 'npm' }), 'npx sync-tooling');
+  assert.equal(syncFix({ appToolingMissing: false, packageManager: 'npm' }), BOOTSTRAP);
   assert.equal(syncFix({ appToolingMissing: false, packageManager: 'pnpm' }), 'pnpm exec sync-tooling');
 });
 
@@ -513,7 +513,7 @@ test('a repository whose package.json does not parse has every tool checked, and
   assert.match(text, /^FAIL {2}.*package\.json is not valid JSON: .*\n {6}fix: by hand \(sync-tooling cannot make this change\)$/m);
 });
 
-test('an app on npm with this package installed is told to run sync-tooling through npx, which pnpm exec refuses there', () => {
+test('an app on npm with this package installed is told the pnpm dlx bootstrap, never a bare npx', () => {
   const root = onDisk({
     'package.json': JSON.stringify({ name: 'app', packageManager: 'npm@11.0.0', devDependencies: { '@blinkbitcoin/app-tooling': 'github:blinkbitcoin/shared-workflows#abc&path:/packages/app-tooling' } }),
     'package-lock.json': '{}',
@@ -522,7 +522,8 @@ test('an app on npm with this package installed is told to run sync-tooling thro
   writeFileSync(defaults, '{}');
   let text = '';
   assert.equal(main([], { cwd: root, defaults, write: (chunk) => (text += chunk) }), 1);
-  assert.match(text, /^FAIL {2}the app is on npm \(package-lock\.json\): sync-tooling moves it to pnpm\n {6}fix: npx sync-tooling$/m);
+  const escaped = BOOTSTRAP.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  assert.match(text, new RegExp(`^FAIL {2}the app is on npm \\(package-lock\\.json\\): sync-tooling moves it to pnpm\\n {6}fix: ${escaped}$`, 'm'));
   assert.doesNotMatch(text, /fix: pnpm exec sync-tooling/);
 });
 
@@ -610,4 +611,15 @@ test('a package linked to a local clone is a FAIL whose fix is sync-tooling with
   assert.ok(text.includes('FAIL  @blinkbitcoin/app-tooling is linked to a local clone (link:/clone/packages/app-tooling), which installs on this machine only\n      fix: run sync-tooling without --from to pin a shared-workflows commit\n'), text);
   assert.ok(!text.includes('in sync with the shared tooling'), text);
   assert.ok(text.includes('1 problem(s)'), text);
+});
+
+test('no fix the doctor prints is a bare npx of one of our programs', () => {
+  for (const packageManager of ['npm', 'yarn', 'bun', 'pnpm', undefined]) {
+    for (const appToolingMissing of [true, false]) {
+      for (const predates of [true, false]) {
+        const fix = syncFix({ appToolingMissing, predates, packageManager });
+        assert.doesNotMatch(fix, /\bnpx\b/, `${packageManager} ${appToolingMissing} ${predates}: ${fix}`);
+      }
+    }
+  }
 });

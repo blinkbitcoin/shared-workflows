@@ -558,8 +558,9 @@ Some changes are a program or a choice, so `sync-tooling` lists them among
 its numbered next steps and still exits 0: the sync is applied, and its last
 line says `sync-tooling: done: N steps left`. It exits 1 only on a failure
 (an install, a git lookup, an app it cannot read). `--check` and `doctor` fail
-on these steps until they are made, and the pull request `fix-tooling-pin`
-opens fails on them the same way. An app taking the release that brought the platform versions and
+on these steps until they are made, and `fix-tooling-pin` (which moves the
+pin, installs and runs `sync-tooling`, and opens no pull request itself) exits
+1 on them the same way. An app taking the release that brought the platform versions and
 TypeScript 7 makes three:
 
 1. Export `app.config.ts` through `withPlatformVersions`
