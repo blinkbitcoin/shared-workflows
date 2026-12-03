@@ -1526,12 +1526,16 @@ signing_pin_offenders() {
 # (every Android one) loads its JavaScript from Metro, which inlines
 # EXPO_PUBLIC_* as it serves the bundle. Each build publishes it before its
 # prebuild, on a miss, with the value in the key it restores; each suite job
-# publishes it before Metro, under Metro's own condition.
-@test "test-e2e.yml publishes environment-variables before each prebuild and each Metro, and keys both builds on it" {
+# publishes it before Metro, the mock API and the setup hook, always: a Release
+# iOS app skips Metro, but the mock API, the hook and the flows still read the
+# variables, as they do on Android.
+@test "test-e2e.yml publishes environment-variables before each prebuild, and always before each suite job's Metro, mock API and setup script, and keys both builds on it" {
   require_cmd yq
   f="$REPO_ROOT/.github/workflows/test-e2e.yml"
   miss="\${{ steps.restore.outputs.cache-hit != 'true' }}"
-  for pair in build-ios:'Prebuild (ios)' build-android:'Prebuild (android)' ios:'Start Metro' android:'Start Metro'; do
+  for pair in build-ios:'Prebuild (ios)' build-android:'Prebuild (android)' \
+    ios:'Start Metro' android:'Start Metro' ios:'Start mock API' android:'Start mock API' \
+    ios:'E2E setup script' android:'E2E setup script'; do
     job="${pair%%:*}" before="${pair#*:}"
     names="$(yq -r ".jobs.\"$job\".steps[].name" "$f")"
     publish_i="$(grep -nxF 'Publish environment-variables' <<<"$names" | cut -d: -f1)"
@@ -1542,10 +1546,10 @@ signing_pin_offenders() {
     step="$(yq -r ".jobs.\"$job\".steps[] | select(.name == \"Publish environment-variables\") | [.env.WORKFLOWS_BUILD_ENV, .run] | join(\"|\")" "$f")"
     [ "$step" = '${{ inputs.environment-variables }}|bash "$WORKFLOWS_DIR/scripts/release/build-env.sh"' ] \
       || fail "test-e2e.yml job $job does not run build-env.sh on the input: $step"
-    # Published exactly when the step it feeds runs.
-    want="$(yq -r ".jobs.\"$job\".steps[] | select(.name == \"$before\") | .if // \"\"" "$f")"
+  done
+  for job in ios android; do
     got="$(yq -r ".jobs.\"$job\".steps[] | select(.name == \"Publish environment-variables\") | .if // \"\"" "$f")"
-    [ "$got" = "$want" ] || fail "test-e2e.yml job $job publishes environment-variables under '$got', but '$before' runs under '$want'"
+    [ -z "$got" ] || fail "test-e2e.yml job $job publishes environment-variables only under '$got'; the mock API, the setup hook and the flows read them in every configuration"
   done
   for job in build-ios build-android; do
     got="$(yq -r ".jobs.\"$job\".steps[] | select(.name == \"Publish environment-variables\") | .if" "$f")"

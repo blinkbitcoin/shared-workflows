@@ -124,10 +124,11 @@ on:
       environment-variables:
         description: >-
           Flat JSON object of non-secret build environment variables, published
-          before each platform's prebuild and before Metro starts: a Release iOS
-          build embeds them in its bundle, and a Debug app (every Android one)
-          loads its JavaScript from Metro, which inlines EXPO_PUBLIC_* as it
-          serves the bundle. A Release build resolves .env.production at build
+          before each platform's prebuild and, in each suite job, before Metro,
+          the mock API and the setup script: a Release iOS build embeds them in
+          its bundle, and a Debug app (every Android one) loads its JavaScript
+          from Metro, which inlines EXPO_PUBLIC_* as it serves the bundle. A
+          Release build resolves .env.production at build
           time; an exported variable wins over the dotenv file, which is how an
           E2E build is pointed at a mock API. Folded into the iOS app and
           Android APK cache keys. Keys must be UPPER_SNAKE and anything that
@@ -398,10 +399,10 @@ jobs:
       # dependency of the suite, not a build-time one.
       # Before Metro, because a Debug app loads its JavaScript from Metro and
       # Metro inlines EXPO_PUBLIC_* into the bundle it serves: published only in
-      # build-ios, the variables never reach a Debug app at all. Same gate as
-      # Metro: a Release app embedded them when build-ios wrote its bundle.
+      # build-ios, the variables never reach a Debug app at all. Unconditional,
+      # as on Android: a Release app embedded them when build-ios wrote its
+      # bundle, but the mock API, the setup hook and the flows read them too.
       - name: Publish environment-variables
-        if: ${{ inputs.ios-configuration != 'Release' }}
         env:
           WORKFLOWS_BUILD_ENV: ${{ inputs.environment-variables }}
         run: bash "$WORKFLOWS_DIR/scripts/release/build-env.sh"
