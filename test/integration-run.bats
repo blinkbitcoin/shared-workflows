@@ -60,7 +60,9 @@
 # whose recorded sigstore TUF timestamp has expired stopped with exit 2 before
 # any cell, while a live one and --record go on; and declared-jobs.json, the
 # jobs of the caller and its local called workflows, nested, which fails a
-# jobs key that names none.
+# jobs key that names none. The run looks at a running act every
+# WORKFLOWS_INTEGRATION_POLL_SECONDS (a second by default, its own test); the
+# rest poll every 0.05 s, since a second a run was most of this file's time.
 # The real run is the task report's.
 
 bats_require_minimum_version 1.5.0
@@ -98,6 +100,9 @@ setup() {
   scenario hello
   export XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
   export WORKFLOWS_INTEGRATION_RUNS="$BATS_TEST_TMPDIR/runs"
+  # The fake act ends at once, so a second between looks at it would be most
+  # of every run; the default is the test below.
+  export WORKFLOWS_INTEGRATION_POLL_SECONDS=0.05
   CHECKOUT_ID="$(printf '%s' "$REPO_ROOT" | cksum | cut -d' ' -f1)"
   LOCK="$XDG_CACHE_HOME/shared-workflows-integration/$CHECKOUT_ID.lock"
   export FAKE_STATE="$BATS_TEST_TMPDIR/fake-state"
@@ -1138,50 +1143,101 @@ BODY
   contains "$output" "PASS three" || fail "three did not pass: $output"
 }
 
-@test "the cap defaults to a quarter of Docker's CPUs, at least one, and none when Docker gives no count; a bad INTEGRATION_JOBS is a setup error" {
-  scenario hello
-  FAKE_NCPU=18 run bash "$SCRIPT" hello
-  [ "$status" -eq 0 ] || fail "status $status: $output"
-  contains "$output" "1 scenario cells, at most 4 at a time" || fail "not a quarter of 18: $output"
-  FAKE_NCPU=8 run bash "$SCRIPT" hello
-  contains "$output" "1 scenario cells, at most 2 at a time" || fail "not a quarter of 8: $output"
-  FAKE_NCPU=3 run bash "$SCRIPT" hello
-  contains "$output" "1 scenario cells, at most 1 at a time" || fail "not at least one at 3: $output"
-  FAKE_NCPU=2 run bash "$SCRIPT" hello
-  contains "$output" "1 scenario cells, at most 1 at a time" || fail "not at least one: $output"
-  FAKE_NCPU=many run bash "$SCRIPT" hello
-  contains "$output" "1 scenario cells, at most 1 at a time" || fail "an unread count capped below the cells: $output"
+# expect_cap CPUS MEMORY WANT - a run of hello, Docker giving CPUS and MEMORY
+# (bytes; - for none), says it runs at most WANT cells at a time.
+expect_cap() {
+  local cpus="$1" memory="$2"
+  [ "$cpus" != - ] || cpus=""
+  [ "$memory" != - ] || memory=""
+  FAKE_NCPU="$cpus" FAKE_MEMTOTAL="$memory" run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "$1 CPUs, $2 bytes: status $status: $output"
+  contains "$output" "1 scenario cells, at most $3 at a time" || fail "$1 CPUs, $2 bytes: not $3: $output"
+}
+
+# The cap's cases run a test each, in parallel: every one is a whole run.
+@test "the cap defaults to a quarter of Docker's CPUs: 4 of 18" {
+  expect_cap 18 - 4
+}
+
+@test "the cap defaults to a quarter of Docker's CPUs: 2 of 8" {
+  expect_cap 8 - 2
+}
+
+@test "the cap from Docker's CPUs is at least one, at 3 CPUs and at 2" {
+  expect_cap 3 - 1
+  expect_cap 2 - 1
+}
+
+@test "the cap is none when Docker gives no count it can read" {
+  expect_cap many - 1
+}
+
+@test "a bad INTEGRATION_JOBS is a setup error before anything starts" {
   local bad
   for bad in 0 two -1; do
     INTEGRATION_JOBS="$bad" run bash "$SCRIPT" hello
     [ "$status" -eq 2 ] || fail "INTEGRATION_JOBS=$bad: status $status: $output"
     contains "$output" "INTEGRATION_JOBS=$bad: the most cells to run at once" || fail "INTEGRATION_JOBS=$bad not named: $output"
+    [ ! -d "$WORKFLOWS_INTEGRATION_RUNS" ] || fail "INTEGRATION_JOBS=$bad started a run"
   done
 }
 
-@test "the cap is the smaller of a quarter of Docker's CPUs and its memory over 7.5 GiB a cell, at least one; INTEGRATION_JOBS overrides both" {
-  scenario hello
-  local pair cpus memory want
+@test "the cap is the smaller of a quarter of Docker's CPUs and its memory over 7.5 GiB a cell" {
   # CPUs, memory in bytes as `docker info` gives it, and the cap.
-  for pair in \
-    "18 16816517120 2" \
-    "18 68719476736 4" \
-    "32 34359738368 4" \
-    "8 8589934592 1" \
-    "2 68719476736 1" \
-    "18 4294967296 1" \
-    "- 16816517120 2" \
-    "- 4294967296 1" \
-    "18 lots 4"; do
-    read -r cpus memory want <<< "$pair"
-    [ "$cpus" != - ] || cpus=""
-    FAKE_NCPU="$cpus" FAKE_MEMTOTAL="$memory" run bash "$SCRIPT" hello
-    [ "$status" -eq 0 ] || fail "$pair: status $status: $output"
-    contains "$output" "1 scenario cells, at most $want at a time" || fail "$cpus CPUs, $memory bytes: not $want: $output"
-  done
+  expect_cap 18 16816517120 2
+  expect_cap 18 68719476736 4
+  expect_cap 32 34359738368 4
+}
+
+@test "the cap from Docker's CPUs and memory is at least one" {
+  expect_cap 8 8589934592 1
+  expect_cap 2 68719476736 1
+  expect_cap 18 4294967296 1
+}
+
+@test "the cap is Docker's memory over 7.5 GiB a cell alone when it gives no CPU count, and its CPUs alone when the memory cannot be read" {
+  expect_cap - 16816517120 2
+  expect_cap - 4294967296 1
+  expect_cap 18 lots 4
+}
+
+@test "INTEGRATION_JOBS overrides both Docker's CPUs and its memory" {
   INTEGRATION_JOBS=5 FAKE_NCPU=4 FAKE_MEMTOTAL=4294967296 run bash "$SCRIPT" hello
   [ "$status" -eq 0 ] || fail "status $status: $output"
   contains "$output" "1 scenario cells, at most 5 at a time" || fail "INTEGRATION_JOBS did not override: $output"
+}
+
+# sleep_releasing - a sleep that records how long it was asked to sleep and,
+# for any but the fake act's own 0.1, releases the blocked fake act at once.
+sleep_releasing() {
+  stub_cmd sleep - <<'BODY'
+[ "$1" = 0.1 ] && exec /bin/sleep 0.1
+touch "$FAKE_STATE/release"
+BODY
+}
+
+@test "the run looks at a running act once a second by default, and every WORKFLOWS_INTEGRATION_POLL_SECONDS when set" {
+  sleep_releasing
+  unset WORKFLOWS_INTEGRATION_POLL_SECONDS
+  FAKE_ACT_BLOCK=1 run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  stub_calls sleep | grep -qx 1 || fail "no one-second look at act: $(stub_calls sleep | sort | uniq -c)"
+  : > "$(stub_log sleep)"
+  rm -f "$FAKE_STATE/release"
+  WORKFLOWS_INTEGRATION_POLL_SECONDS=0.25 FAKE_ACT_BLOCK=1 run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  stub_calls sleep | grep -qx 0.25 || fail "WORKFLOWS_INTEGRATION_POLL_SECONDS not used: $(stub_calls sleep | sort | uniq -c)"
+  ! stub_calls sleep | grep -qx 1 || fail "a one-second look beside WORKFLOWS_INTEGRATION_POLL_SECONDS: $(stub_calls sleep | sort | uniq -c)"
+}
+
+@test "a WORKFLOWS_INTEGRATION_POLL_SECONDS that is not a number above 0 is a setup error before anything starts" {
+  local bad
+  for bad in 0 0.0 -1 ten 1. .5; do
+    WORKFLOWS_INTEGRATION_POLL_SECONDS="$bad" run bash "$SCRIPT" hello
+    [ "$status" -eq 2 ] || fail "WORKFLOWS_INTEGRATION_POLL_SECONDS=$bad: status $status: $output"
+    contains "$output" "WORKFLOWS_INTEGRATION_POLL_SECONDS=$bad: the seconds between looks at a running cell" || fail "$bad not named: $output"
+    [ ! -d "$WORKFLOWS_INTEGRATION_RUNS" ] || fail "WORKFLOWS_INTEGRATION_POLL_SECONDS=$bad started a run"
+  done
 }
 
 @test "a cell that would share an act job container with an earlier cell starts only once that one has ended; the others at once" {

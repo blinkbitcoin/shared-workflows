@@ -111,7 +111,9 @@
 # WORKFLOWS_INTEGRATION_UPSTREAM - where the action mirrors and the fixture
 # consumer's template are fetched from (default: https://github.com);
 # WORKFLOWS_INTEGRATION_CONSUMER - the consumer.json the fixture consumer is
-# made from.
+# made from; WORKFLOWS_INTEGRATION_POLL_SECONDS - how long the run sleeps
+# between looks at a running act, a full queue or a cell it waits for (1, a
+# second; the tests poll faster, since their fake act ends at once).
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 source "$(dirname "$0")/../lib/android-sdk.sh"
@@ -174,6 +176,13 @@ run_limit="${INTEGRATION_RUN_LIMIT_SECONDS:-600}"
 keep_runs="${INTEGRATION_KEEP_RUNS:-10}"
 [[ "$keep_runs" =~ ^[1-9][0-9]*$ ]] ||
   setup_error "INTEGRATION_KEEP_RUNS=$keep_runs: how many runs to keep, a whole number from 1"
+# INTEGRATION_JOBS: the most cells to run at once (the default is worked out
+# from Docker below, where the cells start). Checked now too.
+[ -z "${INTEGRATION_JOBS:-}" ] || [[ "$INTEGRATION_JOBS" =~ ^[1-9][0-9]*$ ]] ||
+  setup_error "INTEGRATION_JOBS=$INTEGRATION_JOBS: the most cells to run at once, a whole number from 1"
+poll="${WORKFLOWS_INTEGRATION_POLL_SECONDS:-1}"
+[[ "$poll" =~ ^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$ ]] ||
+  setup_error "WORKFLOWS_INTEGRATION_POLL_SECONDS=$poll: the seconds between looks at a running cell, a number above 0"
 scenario_set_of() {
   local expect="$1/expect.json"
   [ -f "$expect" ] || { printf 'default\n'; return 0; }
@@ -1185,7 +1194,7 @@ run_cell() {
       docker rm -f "$network-act" > /dev/null 2>&1 || warn "could not stop $network-act"
       break
     fi
-    sleep 1
+    sleep "$poll"
   done
   wait "$act_pid" || act_status=$?
   log "integration: act exited $act_status (its log: $out/act.jsonl)"
@@ -1292,8 +1301,6 @@ done
 # every cell runs at once.
 cell_memory_mib=7680
 if [ -n "${INTEGRATION_JOBS:-}" ]; then
-  [[ "$INTEGRATION_JOBS" =~ ^[1-9][0-9]*$ ]] ||
-    setup_error "INTEGRATION_JOBS=$INTEGRATION_JOBS: the most cells to run at once, a whole number from 1"
   jobs="$INTEGRATION_JOBS"
 else
   jobs=""
@@ -1330,7 +1337,7 @@ for scenario in ${runnable[@]+"${runnable[@]}"}; do
   if [ "$(running_cells)" -ge "$jobs" ]; then
     printf 'integration: %s queued, %s cells running\n' "$scenario" "$jobs" >&2
     while [ "$(running_cells)" -ge "$jobs" ]; do
-      sleep 1
+      sleep "$poll"
     done
   fi
   # A cell that shares a job container name with an earlier one (job_containers)
@@ -1355,7 +1362,7 @@ for scenario in ${runnable[@]+"${runnable[@]}"}; do
         "$scenario" "$(printf '%s\n' "${waited[@]}" | paste -sd, -)" "$shared" >&3
       for other in "${!waits[@]}"; do
         until [ -f "$run_dir/${waited[$other]}/cell-ended" ] || ! kill -0 "${waits[$other]}" 2> /dev/null; do
-          sleep 1
+          sleep "$poll"
         done
       done
     fi
