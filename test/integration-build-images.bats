@@ -9,7 +9,8 @@
 # versions.json, the tag following the Dockerfile, the base digest and the
 # authority, a failed build naming its image, a missing or absent authority
 # file, a versions.json without the pins or the gh pin, the runner tag
-# following the gh pin, and the traced group. The
+# following the gh pin, the pinned asset digests (per architecture, in the build
+# arguments and the tags, a missing one a setup error), and the traced group. The
 # Dockerfiles themselves are built for real once by hand (the task report),
 # since a bats suite does not pull images.
 
@@ -316,4 +317,107 @@ BODY
   [ "$status" -ne 0 ] || fail "a missing amd64 base was accepted"
   [[ "$output" == *"integration.runnerImageAmd64"* ]] || fail "the pin is not named: $output"
   [ -z "$(builds)" ] || fail "built without the pin: $(builds)"
+}
+
+# host_is ARCH - make `uname -m` answer ARCH, so the act image and an unnamed PLATFORM follow it.
+host_is() { stub_cmd uname "echo $1"; }
+
+# repo_copy - a copy of the script, its helpers, the Dockerfiles and versions.json to edit; prints its root.
+repo_copy() {
+  local copy="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$copy/scripts/integration" "$copy/scripts/lib" "$copy/packages/app-tooling" "$copy/test/integration"
+  cp "$SCRIPT" "$copy/scripts/integration/"
+  cp "$REPO_ROOT/scripts/lib/common.sh" "$copy/scripts/lib/"
+  cp -R "$REPO_ROOT/test/integration/images" "$copy/test/integration/"
+  cp "$TABLE" "$copy/packages/app-tooling/versions.json"
+  printf '%s\n' "$copy"
+}
+
+@test "versions.json pins the SHA-256 of the act and gh assets for every architecture the images build for" {
+  local arch digest
+  for arch in arm64 x86_64; do
+    digest="$(yq -r ".integration.actSha256.$arch" "$TABLE")"
+    [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || fail "integration.actSha256.$arch is not a SHA-256: $digest"
+  done
+  for arch in arm64 amd64; do
+    digest="$(yq -r ".integration.ghSha256.$arch" "$TABLE")"
+    [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || fail "integration.ghSha256.$arch is not a SHA-256: $digest"
+  done
+}
+
+@test "the digest for the architecture reaches the build arguments: the host's for act, PLATFORM's (else the host's) for gh" {
+  local act_arm act_x86 gh_arm gh_amd
+  act_arm="$(yq -r '.integration.actSha256.arm64' "$TABLE")"
+  act_x86="$(yq -r '.integration.actSha256.x86_64' "$TABLE")"
+  gh_arm="$(yq -r '.integration.ghSha256.arm64' "$TABLE")"
+  gh_amd="$(yq -r '.integration.ghSha256.amd64' "$TABLE")"
+  host_is aarch64
+  run bash "$SCRIPT" "$CA"
+  [ "$status" -eq 0 ] || fail "arm64 host: status $status: $output"
+  builds | grep -qF -- "--build-arg GH_SHA256=$gh_arm " || fail "arm64 host: no gh digest $gh_arm: $(builds)"
+  builds | grep -qF -- "--build-arg ACT_SHA256=$act_arm" || fail "arm64 host: no act digest $act_arm: $(builds)"
+  : > "$(stub_log docker)"
+  run bash "$SCRIPT" "$CA" linux/amd64
+  [ "$status" -eq 0 ] || fail "arm64 host, amd64 runner: status $status: $output"
+  builds | grep -qF -- "--build-arg GH_SHA256=$gh_amd " || fail "amd64 runner: no gh digest $gh_amd: $(builds)"
+  builds | grep -qF -- "--build-arg ACT_SHA256=$act_arm" || fail "amd64 runner on an arm64 host: the act digest is not the host's: $(builds)"
+  host_is x86_64
+  : > "$(stub_log docker)"
+  run bash "$SCRIPT" "$CA"
+  [ "$status" -eq 0 ] || fail "amd64 host: status $status: $output"
+  builds | grep -qF -- "--build-arg GH_SHA256=$gh_amd " || fail "amd64 host: no gh digest $gh_amd: $(builds)"
+  builds | grep -qF -- "--build-arg ACT_SHA256=$act_x86" || fail "amd64 host: no act digest $act_x86: $(builds)"
+  : > "$(stub_log docker)"
+  run bash "$SCRIPT" "$CA" linux/arm64
+  [ "$status" -eq 0 ] || fail "amd64 host, arm64 runner: status $status: $output"
+  builds | grep -qF -- "--build-arg GH_SHA256=$gh_arm " || fail "arm64 runner: no gh digest $gh_arm: $(builds)"
+}
+
+@test "another digest gives another tag for its own image only" {
+  local copy first second third
+  copy="$(repo_copy)"
+  host_is aarch64
+  first="$(bash "$copy/scripts/integration/build-images.sh" "$CA" 2>/dev/null)"
+  yq -o=json -i '.integration.ghSha256.arm64 = "00"' "$copy/packages/app-tooling/versions.json"
+  second="$(bash "$copy/scripts/integration/build-images.sh" "$CA" 2>/dev/null)"
+  yq -o=json -i '.integration.actSha256.arm64 = "00"' "$copy/packages/app-tooling/versions.json"
+  third="$(bash "$copy/scripts/integration/build-images.sh" "$CA" 2>/dev/null)"
+  [ "$(sed -n 1p <<< "$second")" != "$(sed -n 1p <<< "$first")" ] || fail "the runner tag did not follow the gh digest"
+  [ "$(sed -n 2p <<< "$second")" = "$(sed -n 2p <<< "$first")" ] || fail "the act tag moved with the gh digest"
+  [ "$(sed -n 2p <<< "$third")" != "$(sed -n 2p <<< "$second")" ] || fail "the act tag did not follow the act digest"
+  [ "$(sed -n 1p <<< "$third")" = "$(sed -n 1p <<< "$second")" ] || fail "the runner tag moved with the act digest"
+}
+
+@test "a digest missing for the architecture is a setup error naming the versions.json key, and nothing is built" {
+  local copy
+  copy="$(repo_copy)"
+  host_is aarch64
+  yq -o=json -i 'del(.integration.ghSha256.amd64)' "$copy/packages/app-tooling/versions.json"
+  run bash "$copy/scripts/integration/build-images.sh" "$CA" linux/amd64
+  [ "$status" -ne 0 ] || fail "a missing gh digest was accepted"
+  [[ "$output" == *"integration.ghSha256.amd64"* ]] || fail "the key is not named: $output"
+  [[ "$output" == *"Fix:"* ]] || fail "no fix: $output"
+  yq -o=json -i 'del(.integration.actSha256)' "$copy/packages/app-tooling/versions.json"
+  run bash "$copy/scripts/integration/build-images.sh" "$CA"
+  [ "$status" -ne 0 ] || fail "a missing act digest was accepted"
+  [[ "$output" == *"integration.actSha256.arm64"* ]] || fail "the key is not named: $output"
+  [ -z "$(builds)" ] || fail "built without a digest: $(builds)"
+}
+
+@test "an architecture other than arm64 or amd64 is refused" {
+  host_is riscv64
+  run bash "$SCRIPT" "$CA"
+  [ "$status" -ne 0 ] || fail "riscv64 was accepted"
+  [[ "$output" == *"riscv64"* ]] || fail "the architecture is not named: $output"
+}
+
+@test "the Dockerfiles check the asset against the pinned digest, fail on an empty one, and fetch no checksums file" {
+  local file
+  for file in act runner; do
+    ! grep -qi 'checksums' "$REPO_ROOT/test/integration/images/$file.Dockerfile" || fail "$file.Dockerfile still fetches a checksums file"
+  done
+  grep -Fq 'echo "$ACT_SHA256  $asset" | sha256sum -c -' "$REPO_ROOT/test/integration/images/act.Dockerfile" || fail "act.Dockerfile does not verify ACT_SHA256"
+  grep -Fq 'echo "$GH_SHA256  $asset" | sha256sum -c -' "$REPO_ROOT/test/integration/images/runner.Dockerfile" || fail "runner.Dockerfile does not verify GH_SHA256"
+  grep -Fq '[ -n "$ACT_SHA256" ]' "$REPO_ROOT/test/integration/images/act.Dockerfile" || fail "act.Dockerfile accepts an empty digest"
+  grep -Fq '[ -n "$GH_SHA256" ]' "$REPO_ROOT/test/integration/images/runner.Dockerfile" || fail "runner.Dockerfile accepts an empty digest"
 }

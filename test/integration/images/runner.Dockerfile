@@ -47,20 +47,21 @@ ENV JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=/etc/integration/java-truststo
 
 # The GitHub CLI, which GitHub's ubuntu runners ship and the base image lacks:
 # the release at GH_VERSION (integration.gh) for this architecture, checked
-# against the release's checksums file.
+# against GH_SHA256, pinned in versions.json (integration.ghSha256), never
+# against a file from the release itself.
 ARG GH_VERSION
+ARG GH_SHA256
 RUN set -eu; \
+    [ -n "$GH_SHA256" ] || { echo "GH_SHA256 is empty" >&2; exit 1; }; \
     case "$(uname -m)" in aarch64 | arm64) arch=arm64 ;; x86_64) arch=amd64 ;; *) echo "no gh release for $(uname -m)" >&2; exit 1 ;; esac; \
     asset="gh_${GH_VERSION}_linux_${arch}.tar.gz"; \
-    sums="gh_${GH_VERSION}_checksums.txt"; \
     base="https://github.com/cli/cli/releases/download/v${GH_VERSION}"; \
     cd /tmp; \
     curl -fsSL -o "$asset" "$base/$asset"; \
-    curl -fsSL -o "$sums" "$base/$sums"; \
-    grep " $asset\$" "$sums" | sha256sum -c -; \
+    echo "$GH_SHA256  $asset" | sha256sum -c -; \
     tar -xzf "$asset"; \
     install -m 0755 "gh_${GH_VERSION}_linux_${arch}/bin/gh" /usr/local/bin/gh; \
-    rm -rf "$asset" "$sums" "gh_${GH_VERSION}_linux_${arch}"; \
+    rm -rf "$asset" "gh_${GH_VERSION}_linux_${arch}"; \
     gh --version
 
 # The shared libraries a Chrome needs, which GitHub's ubuntu runners have (they

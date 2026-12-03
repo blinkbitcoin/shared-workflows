@@ -63,7 +63,8 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   variable and passes it on, Gradle's wrapper, client and daemon included,
   where Gradle otherwise fails with `PKIX path building failed`. It adds the
   GitHub CLI too (`integration.gh` in
-  `versions.json`, checked against the release's checksums file), which
+  `versions.json`, checked against the SHA-256 pinned there, per
+  architecture, not against a checksums file from the same release), which
   GitHub's ubuntu runners ship and the catthehacker image does not.
 - **The Android SDK** is part of GitHub's ubuntu runner image, not a job's
   download, so a scenario that needs it (`"needs": ["android-sdk"]`) gets one
@@ -90,8 +91,8 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   when Rosetta implements `openat2`, or Ubuntu's tar falls back on `ENOSYS`:
   then `runnerImageAmd64` goes and one base serves both platforms.
   **The act image** adds the release's
-  `act_Linux_<arch>.tar.gz` binary, checked against `checksums.txt`, at
-  `/usr/local/bin/act`.
+  `act_Linux_<arch>.tar.gz` binary, checked against the SHA-256 pinned in
+  `integration.actSha256`, at `/usr/local/bin/act`.
 - **Workflow identity:** act 0.2.99 leaves `job.workflow_repository`,
   `job.workflow_sha` and `github.workflow_sha` empty. Every use in
   `.github/workflows` is a `repository:` or `ref:` input of `actions/checkout`,
