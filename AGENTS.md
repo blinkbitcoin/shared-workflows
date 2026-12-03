@@ -235,8 +235,8 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   - **Where tests live:** in `test/`, not beside the script, because `scripts/` is what callers check out and what shellcheck lints.
   - **Enforced:** `test/script-coverage.bats` fails naming every script without its own test, and fails if an allowlist comes back.
 - **Tests run in parallel, so each one stands alone.** `make test-unit` runs
-  one bats job per core (the suite goes from about eight minutes to two), and
-  CI does the same. A test uses its own `$BATS_TEST_TMPDIR`, never a fixed path
+  one bats job per core (about three minutes on an 18-core Mac), and CI does
+  the same. A test uses its own `$BATS_TEST_TMPDIR`, never a fixed path
   another test also writes, and polls for a background process instead of
   sleeping a fixed time: a busy machine overruns any fixed wait. The poll is
   `wait_for SECONDS WHAT COMMAND...` (`test/test_helper.bash`), which fails

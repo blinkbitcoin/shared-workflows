@@ -52,10 +52,10 @@ check-ci: ## Lint the scripts (shellcheck), the workflows and actions (actionlin
 	$(TIMED) bash -c "set -o pipefail; find scripts plugins -name '*.sh' -print0 | xargs -0 -n 8 -P $(CORES) shellcheck -x"
 	$(TIMED) actionlint -color
 	$(TIMED) zizmor --offline --min-severity medium --config .github/zizmor.yml .github
-# One bats job per core: the suite is about 1,200 cases that each start a
-# handful of processes, so on one core it took eight minutes and on eighteen it
-# takes two. `bats --jobs` needs GNU parallel; without it the suite still runs,
-# one case at a time. Every test therefore has to stand alone - its own temp
+# One bats job per core: the suite is about 2,500 cases that each start a
+# handful of processes; on eighteen cores it takes about three minutes, on one
+# many times that. `bats --jobs` needs GNU parallel; without it the suite still
+# runs, one case at a time. Every test therefore has to stand alone - its own temp
 # directory, no fixed wait for a background process (poll for it), no path
 # another test writes (see CONTRIBUTING.md).
 BATS_JOBS := $(shell command -v parallel >/dev/null 2>&1 && echo $(CORES) || echo 1)
