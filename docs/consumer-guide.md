@@ -109,7 +109,10 @@ follow, all in the same pin bump:
   `${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}` (as in
   [Consumer `ci.yml`](#consumer-ciyml)), and rename a `MACOS_RUNNER`
   repository variable you set to `WORKFLOWS_MACOS_RUNNER`, with a label whose
-  image has Xcode 27.2, or delete it.
+  image has Xcode 27.2, or delete it. The contract's
+  `hosted-runner.macos-runner` row fails the `Contract` job on the pin bump's
+  pull request, naming each such line, so it is found before a run reaches
+  the iOS jobs ([The macOS runner](#the-macos-runner)).
 - **`test-e2e.yml`'s `android-api-level`.** Its type moves from `number` to
   `string` and its default from `34` to `'37.0'`, the system image as Google
   names it. A caller that passes `34` asks for an older emulator than the one
@@ -362,6 +365,23 @@ and nothing else from outside the npm registry.
 
 A caller on the `@v0` tag passes as long as every call uses it. A tag moves, so
 no package can be held to it; pin a commit SHA to take packages from git.
+
+### The macOS runner
+
+Every iOS job selects the Xcode `versions.json` pins (27.2), and
+`scripts/native/select-xcode.sh` stops the job on a runner without
+`/Applications/Xcode_27.2.app`. Every `macos-runner` default is `xcode-27`,
+the GitHub-hosted image that has it, so a caller that passes nothing is
+already right. The `hosted-runner.macos-runner` row blocks a caller that
+passes an older hosted image instead: any `macos-*` label (`macos-26`,
+`macos-15`, `macos-latest`, `macos-26-xlarge`) or another `xcode-*` one,
+whether as the value or as a string inside its expression, the fallback of
+`${{ vars.MACOS_RUNNER || 'macos-26' }}` included. The finding names the file,
+the job and the value. `xcode-27`, its larger sizes (`xcode-27-xlarge`), a
+self-hosted label such as `macmini`, and an expression with no hosted label in
+it, such as `${{ vars.WORKFLOWS_MACOS_RUNNER }}`, all pass: what a repository
+variable holds is decided at run time, and a self-hosted Mac is yours to
+provision ([`docs/runners.md`](runners.md), "A self-hosted Mac").
 
 ### sync-tooling
 

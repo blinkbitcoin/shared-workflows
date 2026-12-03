@@ -48,7 +48,8 @@
         "make-ci-reaches-ci",
         "ci-runs-make-ci",
         "no-copy",
-        "tracked-dir"
+        "tracked-dir",
+        "hosted-runner"
       ]
     },
     "workflowFile": {

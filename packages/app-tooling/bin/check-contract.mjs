@@ -730,6 +730,50 @@ function ignoresWorkflows(req, consumer) {
 }
 
 /**
+ * The iOS platform this commit pins, from versions.json: `runner`, the
+ * GitHub-hosted label whose image has the Xcode every iOS job selects, and
+ * `xcode`, that Xcode's version.
+ */
+export function readIosPlatform(file = path.join(HERE, '..', 'versions.json')) {
+  return JSON.parse(readFileSync(file, 'utf8')).platforms.ios;
+}
+
+/**
+ * A GitHub-hosted macOS image's label: the macos-<version> family with its
+ * larger sizes (macos-26-xlarge, macos-latest), and the xcode-<major> family.
+ * A self-hosted runner's label is whatever its owner chose, and docs/runners.md
+ * tells them to choose one that is neither.
+ */
+export const HOSTED_MACOS = /^(?:macos-[a-z0-9][a-z0-9.-]*|xcode-[0-9]+(?:-[a-z0-9]+)*)$/i;
+
+/**
+ * The runner labels a raw `with:` value names: the value itself when it is a
+ * literal, and every string literal of an expression otherwise, so the
+ * fallback of `${{ vars.X || 'macos-26' }}` is read as well as a bare
+ * `macos-26`. A trailing comment and YAML's own quotes are dropped first.
+ */
+export function runnerLabels(raw) {
+  const quoted = /^(['"])(.*)\1(?:\s+#.*)?$/.exec(raw);
+  let text = raw.replace(/(^|\s+)#.*$/, '').trim();
+  if (quoted) text = quoted[1] === "'" ? quoted[2].replaceAll("''", "'") : quoted[2];
+  if (!text.includes('${{')) return [text];
+  return [...text.matchAll(/'((?:[^']|'')*)'/g)].map((m) => m[1].replaceAll("''", "'"));
+}
+
+/**
+ * The labels of a raw `with:` value that name a GitHub-hosted macOS image
+ * other than `runner`'s family (`xcode-27`, `xcode-27-xlarge`): an image
+ * without the Xcode this commit pins.
+ */
+export function staleHostedLabels(raw, runner) {
+  const family = runner.toLowerCase();
+  return runnerLabels(raw).filter((label) => {
+    const name = label.toLowerCase();
+    return HOSTED_MACOS.test(name) && name !== family && !name.startsWith(`${family}-`);
+  });
+}
+
+/**
  * The check for each requirement kind, as `kind -> (req, consumer) => { status,
  * reason }`, where `status` is ok | missing | skip. A new kind is one entry
  * here and its description in contract.json's `$schema-notes`; a row of any
@@ -784,6 +828,26 @@ export const CHECKERS = Object.freeze({
       if (!has(consumer, value)) unresolved.push(`${key} names ${value}, which does not exist`);
     }
     return unresolved.length === 0 ? ok() : missing(unresolved.join('; '));
+  },
+
+  'hosted-runner': (req, consumer) => {
+    // A caller that still passes an older hosted image (macos-26, as the
+    // guide once wrote it, or macos-latest) never reaches the default, and
+    // select-xcode.sh stops its iOS job on a runner without the pinned
+    // Xcode. A self-hosted label, or an expression with no hosted literal in
+    // it, is the owner's to answer for, and passes.
+    const { runner, xcode } = consumer.iosPlatform ?? readIosPlatform();
+    const stale = [];
+    for (const call of callerCalls(consumer.callers)) {
+      const raw = call.with.get(req.target);
+      if (raw === undefined) continue;
+      for (const label of staleHostedLabels(raw, runner)) {
+        stale.push(
+          `${call.file} (job ${call.job}, calling ${call.workflow}) passes ${req.target}: ${raw}, and ${label} is a GitHub-hosted image without Xcode ${xcode}`,
+        );
+      }
+    }
+    return stale.length === 0 ? ok() : missing(stale.join('; '));
   },
 
   'no-copy': (req, consumer) => {
@@ -1111,7 +1175,9 @@ export function summaryTable(results, stack = null) {
   for (const { req, level, reason } of notable) {
     const name = req.label ?? (Array.isArray(req.target) ? req.target.join(' / ') : req.target);
     const icon = level === 'fail' ? '**blocked**' : 'degraded';
-    lines.push(`| ${icon} | \`${name}\`<br>${reason} | ${req.neededBy} | ${req.fix} [Contract](${GUIDE}#${req.guide}) |`);
+    // A reason may quote a caller's expression, `||` and all: escaped, so the
+    // pipe stays in its cell instead of starting another.
+    lines.push(`| ${icon} | \`${name}\`<br>${reason.replaceAll('|', '\\|')} | ${req.neededBy} | ${req.fix} [Contract](${GUIDE}#${req.guide}) |`);
   }
   lines.push('', `A **blocked** row fails the job that needs it. A degraded row does not: shared-workflows has a fallback, so the gate runs, but not the one this repository defined.`, '');
   return lines.join('\n');

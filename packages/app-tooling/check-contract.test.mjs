@@ -22,6 +22,7 @@ import {
   defaultIo,
   fastlaneInput,
   formatResult,
+  HOSTED_MACOS,
   isProgram,
   main,
   parseArgs,
@@ -30,10 +31,13 @@ import {
   readConsumer,
   readContract,
   readInterfaces,
+  readIosPlatform,
   readMakefile,
   readMiseTools,
+  runnerLabels,
   scalarType,
   skeleton,
+  staleHostedLabels,
   literalInput,
   stackInput,
   stackLine,
@@ -563,6 +567,109 @@ test('an e2e hook input naming a file that does not exist is a finding', () => {
 test('an e2e hook input left empty is not a finding', () => {
   const c = consumer({ callers: { 'ci.yml': CALLER.replace('e2e-setup-script: scripts/e2e/up.sh', "e2e-setup-script: ''") } });
   assert.equal(checkRequirement(req('caller-path.e2e-hooks'), c).status, 'ok');
+});
+
+// --- the macOS runner --------------------------------------------------------
+
+const IOS = { runner: 'xcode-27', xcode: '27.2' };
+const VERSIONS = JSON.parse(readFileSync(new URL('./versions.json', import.meta.url), 'utf8'));
+
+/** A caller with one job per value, each passing it as macos-runner to its workflow. */
+const runnerCaller = (...calls) =>
+  `name: CI\non: [push]\njobs:\n${calls
+    .map(([job, workflow, value]) => `  ${job}:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/${workflow}@v0\n    with:\n      macos-runner: ${value}\n`)
+    .join('')}`;
+
+test('the iOS platform is the one versions.json pins, from the package or from a file named', () => {
+  assert.deepEqual(readIosPlatform(), VERSIONS.platforms.ios);
+  const root = tree({ 'versions.json': JSON.stringify({ platforms: { ios: { runner: 'xcode-28', xcode: '28.0' } } }) });
+  assert.deepEqual(readIosPlatform(path.join(root, 'versions.json')), { runner: 'xcode-28', xcode: '28.0' });
+});
+
+test('the runner row names the runner and the Xcode versions.json pins, so the two move together', () => {
+  const { runner, xcode } = VERSIONS.platforms.ios;
+  const row = req('hosted-runner.macos-runner');
+  assert.ok(row.fix.includes(`macos-runner: ${runner},`), `the fix does not name ${runner}: ${row.fix}`);
+  assert.ok(row.fix.includes(`Xcode ${xcode}`), `the fix does not name Xcode ${xcode}: ${row.fix}`);
+  assert.ok(row.fix.includes('docs/runners.md'), 'the fix does not point at docs/runners.md');
+  assert.ok(row.neededBy.includes(`Xcode_${xcode}.app`), `neededBy does not name Xcode_${xcode}.app: ${row.neededBy}`);
+  assert.ok(!row.fix.includes('|'), 'the fix goes into a Markdown table cell, so it holds no pipe');
+});
+
+test('a runner value names itself when literal, and the string literals of its expression otherwise', () => {
+  assert.deepEqual(runnerLabels('macos-26'), ['macos-26']);
+  assert.deepEqual(runnerLabels('macos-26 # the old image'), ['macos-26']);
+  assert.deepEqual(runnerLabels("'macos-26'"), ['macos-26']);
+  assert.deepEqual(runnerLabels('"macos-26" # quoted'), ['macos-26']);
+  assert.deepEqual(runnerLabels("${{ vars.MACOS_RUNNER || 'macos-26' }}"), ['macos-26']);
+  assert.deepEqual(runnerLabels("\"${{ vars.A || 'macmini' }}\""), ['macmini']);
+  assert.deepEqual(runnerLabels("'${{ vars.A == ''x'' && ''macos-15'' || ''xcode-27'' }}'"), ['x', 'macos-15', 'xcode-27']);
+  assert.deepEqual(runnerLabels('${{ vars.WORKFLOWS_MACOS_RUNNER }}'), []);
+  assert.deepEqual(runnerLabels("''"), ['']);
+});
+
+test('every hosted macOS label outside the pinned runner family is stale, and nothing else', () => {
+  for (const label of ['macos-26', 'macos-15', 'macos-latest', 'macos-26-xlarge', 'macos-15-large', 'MACOS-26', 'xcode-26', 'xcode-270', 'xcode-26-xlarge']) {
+    assert.deepEqual(staleHostedLabels(label, IOS.runner), [label], label);
+  }
+  for (const label of ['xcode-27', 'xcode-27-xlarge', 'XCODE-27', 'macmini', 'self-hosted', 'macOS', 'ubuntu-latest', '']) {
+    assert.deepEqual(staleHostedLabels(label, IOS.runner), [], label);
+  }
+  assert.deepEqual(staleHostedLabels("${{ vars.MACOS_RUNNER || 'macos-26' }}", IOS.runner), ['macos-26']);
+  assert.deepEqual(staleHostedLabels("${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}", IOS.runner), []);
+  assert.deepEqual(staleHostedLabels("${{ vars.A || 'macmini' }}", IOS.runner), []);
+  assert.deepEqual(staleHostedLabels('${{ vars.WORKFLOWS_MACOS_RUNNER }}', IOS.runner), []);
+  assert.deepEqual(staleHostedLabels('macos-26', 'XCODE-27'), ['macos-26'], 'the family is matched without regard to case');
+  assert.ok(HOSTED_MACOS.test('macos-latest') && !HOSTED_MACOS.test('macmini'));
+});
+
+test('a caller passing an older hosted macOS image is a finding naming the file, the job, the value and the label', () => {
+  const c = consumer({
+    callers: {
+      'ci.yml': runnerCaller(['e2e', 'test-e2e.yml', "${{ vars.MACOS_RUNNER || 'macos-26' }}"], ['checks', 'check.yml', 'xcode-27']),
+      'cd-release.yml': runnerCaller(['release', 'publish-internal.yml', "'macos-latest'"], ['own', 'build-ios.yml', 'macmini']),
+    },
+  });
+  c.iosPlatform = IOS;
+  assert.deepEqual(checkRequirement(req('hosted-runner.macos-runner'), c), {
+    status: 'missing',
+    reason:
+      "ci.yml (job e2e, calling test-e2e.yml) passes macos-runner: ${{ vars.MACOS_RUNNER || 'macos-26' }}, and macos-26 is a GitHub-hosted image without Xcode 27.2; " +
+      "cd-release.yml (job release, calling publish-internal.yml) passes macos-runner: 'macos-latest', and macos-latest is a GitHub-hosted image without Xcode 27.2",
+  });
+});
+
+test('the pinned runner, a self-hosted label, an expression with no hosted literal, or no runner input at all pass', () => {
+  const c = consumer({
+    callers: {
+      'ci.yml': runnerCaller(
+        ['e2e', 'test-e2e.yml', "${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}"],
+        ['big', 'build-ios.yml', 'xcode-27-xlarge'],
+        ['mini', 'build-ios.yml', 'macmini'],
+        ['variable', 'build-ios.yml', '${{ vars.WORKFLOWS_MACOS_RUNNER }}'],
+      ),
+      'ci-unit.yml': 'jobs:\n  unit:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@v0\n',
+    },
+  });
+  assert.deepEqual(checkRequirement(req('hosted-runner.macos-runner'), c), { status: 'ok', detail: undefined });
+  assert.deepEqual(checkRequirement(req('hosted-runner.macos-runner'), consumer()), { status: 'ok', detail: undefined });
+});
+
+test('a stale runner blocks the contract check with its fix, and the summary keeps the expression in its cell', () => {
+  const { runner, xcode } = VERSIONS.platforms.ios;
+  // The row is the checks profile's: every consumer's ci.yml calls check.yml.
+  const callers = { 'ci.yml': runnerCaller(['checks', 'check.yml', 'xcode-27'], ['e2e', 'test-e2e.yml', "${{ vars.MACOS_RUNNER || 'macos-26' }}"]) };
+  const result = check(readContract(), consumer({ callers })).find((r) => r.req.id === 'hosted-runner.macos-runner');
+  assert.equal(result.level, 'fail');
+  assert.equal(
+    formatResult(result),
+    `FAIL  macos-runner on an image with the pinned Xcode: ci.yml (job e2e, calling test-e2e.yml) passes macos-runner: \${{ vars.MACOS_RUNNER || 'macos-26' }}, and macos-26 is a GitHub-hosted image without Xcode ${xcode}. Fix: ${req('hosted-runner.macos-runner').fix}`,
+  );
+  const summary = summaryTable([result]);
+  assert.ok(summary.includes("vars.MACOS_RUNNER \\|\\| 'macos-26'"), summary);
+  assert.equal(summary.split('\n').find((line) => line.startsWith('| **blocked**')).match(/(?<!\\)\|/g).length, 5, 'the row has four cells');
+  const passing = { 'ci.yml': runnerCaller(['checks', 'check.yml', runner], ['e2e', 'test-e2e.yml', `\${{ vars.WORKFLOWS_MACOS_RUNNER || '${runner}' }}`]) };
+  assert.equal(check(readContract(), consumer({ callers: passing })).find((r) => r.req.id === 'hosted-runner.macos-runner').level, 'ok');
 });
 
 test('a config this repository does not have is skipped, not failed', () => {

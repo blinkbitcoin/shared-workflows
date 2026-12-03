@@ -121,6 +121,13 @@ test('a native project directory reads as committed to git', () => {
   assert.equal(targetOf({ kind: 'tracked-dir', target: 'ios' }), '`ios`, committed to git');
 });
 
+test('a runner input reads as left out, or set to the hosted image of the pinned Xcode or a self-hosted label', () => {
+  assert.equal(
+    targetOf({ kind: 'hosted-runner', target: 'macos-runner' }),
+    "`macos-runner` left out, or set to the pinned Xcode's hosted image or a self-hosted label",
+  );
+});
+
 test('one target reads as itself, whether or not it came as a list', () => {
   assert.equal(targetOf({ kind: 'package-script', target: 'check:types' }), '`check:types`');
   assert.equal(targetOf({ kind: 'package-script', target: ['check:types'] }), '`check:types`');
