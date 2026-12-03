@@ -6,8 +6,11 @@
 // refs, kept in the repository (a missing ref is a 404, which reserve-tag.sh
 // relies on; creating an existing ref, or a tag git already holds, is a 422),
 // a release's tag made when the repository lacks it, the editable fields of a
-// release, an asset with a duplicate name or none (422), a malformed tag
-// escape (400), repositoryView, releases and
+// release and the fields an update may not set, an asset with a duplicate
+// name or none and a release on a tag one already has (GitHub's 422 body), a
+// malformed escape on any path (GitHub's 400) and a tag whose escapes are not
+// UTF-8 (404), a tree entry path that climbs out (422), repositoryView,
+// releases and
 // their assets (upload on uploads.github.com, download, the --clobber delete),
 // workflow runs (act's own run, the current one), reruns, cancels, workflow
 // lookups by file name or id and dispatches, the release list (fastlane's
@@ -144,10 +147,22 @@ test('releases: create, view by tag, edit, upload, download, the clobber delete,
   const onExisting = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'existing', target_commitish: 'main', id: 99, repository: 'x/y' } });
   assert.deepEqual([onExisting.status, onExisting.body.id], [201, 9], 'a release on a tag git holds; id and repository are not taken');
   assert.equal((await call('DELETE', '/repos/o/r/releases/9')).status, 204);
-  assert.equal((await call('GET', '/repos/o/r/releases/tags/%E0%A4%A')).status, 400, 'a malformed escape');
+  const INVALID_REQUEST = { message: 'You have sent an invalid request. Please do not send this request again.', documentation_url: 'https://developer.github.com/v3/' };
+  for (const [method, target, host] of [['GET', '/repos/o/r/releases/tags/%E0%A4%A'], ['GET', '/repos/o/r/git/ref/tags/%ZZ'], ['DELETE', '/repos/o/r/git/refs/tags/%'], ['POST', '/repos/o/r/releases/8/assets%2', 'uploads.github.com']]) {
+    const refused = await call(method, target, { host });
+    assert.deepEqual([refused.status, refused.body], [400, INVALID_REQUEST], `a malformed escape: ${method} ${target}`);
+  }
+  assert.equal((await call('GET', '/repos/o/r/releases/tags/%E0%A4')).status, 404, 'escapes that are not UTF-8 name no tag');
+  assert.equal((await call('GET', '/repos/o/r/git/ref/tags/%E0%A4')).status, 404, 'nor a ref');
   assert.equal(created.body.html_url, 'https://github.com/o/r/releases/tag/v1');
   assert.equal(created.body.upload_url, 'https://uploads.github.com/repos/o/r/releases/8/assets{?name,label}');
-  assert.equal((await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v1' } })).status, 422);
+  const duplicateRelease = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v1' } });
+  assert.deepEqual([duplicateRelease.status, duplicateRelease.body], [422, {
+    message: 'Validation Failed',
+    errors: [{ resource: 'Release', code: 'already_exists', field: 'tag_name' }],
+    documentation_url: 'https://docs.github.com/rest/releases/releases#create-a-release',
+    status: '422',
+  }]);
   const viewed = await call('GET', '/repos/o/r/releases/tags/v1');
   assert.deepEqual([viewed.body.name, viewed.body.body, viewed.body.draft, viewed.body.prerelease], ['One', '', false, true]);
   const other = await call('GET', '/repos/o/other/releases/tags/v1');
@@ -157,6 +172,17 @@ test('releases: create, view by tag, edit, upload, download, the clobber delete,
   const edited = await call('PATCH', '/repos/o/r/releases/8', { body: { prerelease: false, body: 'notes', id: 1, repository: 'x/y', assets: [{ id: 3 }] } });
   assert.deepEqual([edited.status, edited.body.prerelease, edited.body.body, edited.body.id, edited.body.assets], [200, false, 'notes', 8, []]);
   assert.equal(state.releases[1].repository, 'o/r', 'an edit never moves a release');
+  const kept = await call('PATCH', '/repos/o/r/releases/8', { body: { generate_release_notes: true, upload_url: 'https://elsewhere', node_id: 'X', make_latest: 'false' } });
+  assert.deepEqual([kept.body.upload_url, kept.body.node_id], ['https://uploads.github.com/repos/o/r/releases/8/assets{?name,label}', 'RE_8']);
+  assert.deepEqual(
+    Object.keys(state.releases[1]).sort(),
+    ['assets', 'body', 'id', 'make_latest', 'name', 'prerelease', 'repository', 'tag_name'],
+    'only the fields an update may set: generate_release_notes is read by a create alone',
+  );
+  for (const body of ['null', '[]', '7', '"text"']) {
+    const unchanged = await call('PATCH', '/repos/o/r/releases/8', { body });
+    assert.deepEqual([unchanged.status, unchanged.body.id, unchanged.body.body], [200, 8, 'notes'], `a body of ${body} changes nothing`);
+  }
   assert.equal((await call('PATCH', '/repos/o/r/releases/99', { body: {} })).status, 404);
 
   const upload = (id, name, data) => call('POST', `/repos/o/r/releases/${id}/assets?name=${name}`, { host: 'uploads.github.com', body: data });
@@ -166,9 +192,19 @@ test('releases: create, view by tag, edit, upload, download, the clobber delete,
   assert.equal(asset.body.url, 'https://api.github.com/repos/o/r/releases/assets/1');
   assert.equal(asset.body.browser_download_url, 'https://github.com/o/r/releases/download/v1/app.apk');
   assert.equal((await upload(99, 'x', 'x')).status, 404);
-  assert.match((await upload(8, 'app.apk', 'again')).body.message, /already exists/, 'a duplicate name is a 422');
+  const assetInvalid = (code) => ({
+    message: 'Validation Failed',
+    errors: [{ resource: 'ReleaseAsset', code, field: 'name' }],
+    documentation_url: 'https://docs.github.com/rest/releases/assets#upload-a-release-asset',
+    status: '422',
+  });
+  const duplicate = await upload(8, 'app.apk', 'again');
+  assert.deepEqual([duplicate.status, duplicate.body], [422, assetInvalid('already_exists')], 'a duplicate name is a 422');
   const unnamed = await call('POST', '/repos/o/r/releases/8/assets', { host: 'uploads.github.com', body: 'x' });
-  assert.deepEqual([unnamed.status, unnamed.body.message], [422, 'Validation Failed: name is required']);
+  assert.deepEqual([unnamed.status, unnamed.body], [422, assetInvalid('missing_field')]);
+  const emptyName = await upload(8, '', 'x');
+  assert.deepEqual([emptyName.status, emptyName.body], [422, assetInvalid('missing_field')]);
+  assert.deepEqual(state.releases[1].assets.map((item) => [item.name, Buffer.from(item.data, 'base64').toString()]), [['app.apk', 'apk bytes']], 'a refused upload stores nothing');
   const otherAsset = await upload(7, 'b.txt', 'b');
   assert.equal(otherAsset.body.id, 2, 'asset ids are unique across releases');
   assert.equal((await call('PUT', '/repos/o/r/releases/8/assets?name=a', { host: 'uploads.github.com' })).handled, false);
@@ -435,7 +471,7 @@ test('GraphQL: gh pr view, gh pr edit, gh pr list --label and gh release list, b
   assert.equal((await graphql({ operationName: 'PullRequestUpdate', variables: { input: { pullRequestId: 'PR_o/r#9' } } })).body.errors[0].type, 'NOT_FOUND');
   assert.equal((await graphql({ operationName: 'PullRequestUpdate' })).body.errors[0].type, 'NOT_FOUND');
 
-  const search = async (q) => (await graphql({ operationName: 'PullRequestSearch', variables: { q, limit: 30 } })).body.data.search.nodes.map((node) => node.number);
+  const search = async (searchText) => (await graphql({ operationName: 'PullRequestSearch', variables: { q: searchText, limit: 30 } })).body.data.search.nodes.map((node) => node.number);
   assert.deepEqual(await search('repo:o/r is:pr is:open label:"autorelease: pending"'), [4]);
   assert.deepEqual(await search('repo:o/r is:pr state:closed'), [5]);
   assert.deepEqual(await search('repo:o/r is:pr label:other'), []);
@@ -697,7 +733,13 @@ test("release-please writes a release pull request's commit: a tree over a base,
   ]) {
     assert.equal((await call('POST', '/repos/o/r/git/trees', { body })).status, 422, JSON.stringify(body));
   }
-  const malformed = await call('POST', '/repos/o/r/git/trees', { body: { tree: [{ path: '../x', mode: '100644', content: 'x' }] } });
+  const objectsBefore = git(dir, 'count-objects', '-v');
+  for (const file of ['../x', 'a/../../x', '/etc/passwd', 'a//b', './x', 'a/.', '.git/config', 'a/.GIT/hooks/x', 7]) {
+    const climbing = await call('POST', '/repos/o/r/git/trees', { body: { tree: [{ path: file, mode: '100644', content: 'x' }] } });
+    assert.deepEqual([climbing.status, climbing.body.message], [422, 'tree.path contains a malformed path component'], String(file));
+  }
+  assert.equal(git(dir, 'count-objects', '-v'), objectsBefore, 'a refused tree writes no object');
+  const malformed = await call('POST', '/repos/o/r/git/trees', { body: { tree: [{ path: 'x', mode: 'bogus', content: 'x' }] } });
   assert.deepEqual([malformed.status, malformed.body.message], [422, 'Validation Failed: the tree names an object that is not there']);
   assert.equal((await call('POST', '/repos/o/r/git/trees', { body: {} })).status, 201, 'an empty tree');
   assert.equal((await call('POST', '/repos/o/missing/git/trees', { body: { tree: [] } })).status, 404);

@@ -8,7 +8,8 @@
 // the URL) and a request with a gzip body; the status git http-backend gives
 // passed on; a push landing in the bare
 // repository and recorded in the state's pushes, a deletion recorded with
-// the zero sha, and a refused push not recorded; a repository that is not
+// the zero sha, a refused push not recorded, and a push git fails after it
+// moved the refs recorded all the same (and answered 500); a repository that is not
 // there (404, not-found); the codeload tarball of a branch and of a commit,
 // unpacking to the commit's tree under `<repository>-<sha>/`, its headers for
 // a HEAD, and a ref that is not there (404); a release download forwarded to the package proxy with
@@ -22,7 +23,11 @@
 // reason). Then every way out of main (usage errors, an unreadable
 // certificate, a seed it cannot read, a port it cannot bind, a clean stop,
 // a seeded state), and the program run as a
-// program and stopped with SIGTERM.
+// program and stopped with SIGTERM. Nothing climbs out of the repositories:
+// `..`, `%2e%2e` and absolute paths in the owner, the repository and the
+// path, on every host, for reading and for pushing, a GraphQL request's
+// owner and name, which no route pattern checks, and a release download
+// whose dot segments the forwarding URL would resolve (hasDotSegment).
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,7 +40,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { initialState } from '../scripts/integration/fake-github-api.mjs';
-import { USAGE, ZERO_SHA, createFakeGitHub, main, pushedRefs } from '../scripts/integration/fake-github.mjs';
+import { USAGE, ZERO_SHA, createFakeGitHub, hasDotSegment, main, pushedRefs } from '../scripts/integration/fake-github.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = path.join(ROOT, 'scripts/integration/fake-github.mjs');
@@ -247,6 +252,32 @@ test('a push lands in the bare repository and is recorded; a deletion is recorde
   ]);
   assert.deepEqual(JSON.parse(state.body.toString()), github.state);
   assert.ok(github.entries.some((entry) => entry.path === '/x/y/git-receive-pack' && entry.outcome === 'served'));
+});
+
+test('a push git fails after it has moved the refs is answered 500 and still recorded, so the pushes say what the repository holds', async () => {
+  const { repos } = repositories();
+  // A git whose receive-pack does its work, then fails: refs moved, answer lost.
+  const lateFailure = path.join(scratch, 'git-fails-after-receive');
+  writeFileSync(lateFailure, '#!/bin/sh\ncase "$1 $REQUEST_METHOD $PATH_INFO" in\n"http-backend POST "*/git-receive-pack) git "$@"; echo "failed after the refs moved" >&2; exit 3 ;;\nesac\nexec git "$@"\n');
+  chmodSync(lateFailure, 0o755);
+  const reader = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
+  const into = mkdtempSync(path.join(scratch, 'late-'));
+  await client(reader.port, into, 'clone', '-q', `https://github.com:${reader.port}/x/y`, 'work');
+  await reader.close();
+  const work = path.join(into, 'work');
+  git(work, 'commit', '-q', '--allow-empty', '-m', 'second');
+  const pushed = git(work, 'rev-parse', 'HEAD');
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9', git: lateFailure });
+  await assert.rejects(client(github.port, work, 'push', '-q', `https://github.com:${github.port}/x/y`, 'HEAD:refs/heads/main', 'HEAD:refs/heads/late'));
+  await github.close();
+  assert.equal(git(path.join(repos, 'x/y.git'), 'rev-parse', 'refs/heads/late'), pushed, 'git moved the refs');
+  assert.deepEqual(github.state.pushes, [
+    { repository: 'x/y', ref: 'refs/heads/main', sha: pushed },
+    { repository: 'x/y', ref: 'refs/heads/late', sha: pushed },
+  ]);
+  const failed = github.entries.find((entry) => entry.path === '/x/y/git-receive-pack');
+  assert.deepEqual([failed.status, failed.outcome], [500, 'error']);
+  assert.match(failed.reason, /failed after the refs moved/);
 });
 
 test('pushedRefs reads the commands of a receive-pack request and stops at the flush or at anything that is not one', () => {
@@ -709,11 +740,78 @@ test('a path that tries to climb out of the repositories is undeclared, plain or
     ['codeload.github.com', '/%2e%2e/y/tar.gz/main'],
     ['api.github.com', '/repos/../y'],
     ['api.github.com', '/repos/x/%2e%2e/git/ref/tags/v1'],
+    ['github.com', '//etc/passwd/info/refs'],
+    ['github.com', '/x/y/../../../../etc/info/refs'],
+    ['github.com', '/x/%2E%2E%2F%2E%2E/info/refs'],
+    ['github.com', '/%2Fetc/y/info/refs'],
+    ['codeload.github.com', '//etc/y/tar.gz/main'],
+    ['api.github.com', '/repos//etc/y'],
+    ['api.github.com', '/repos/x/..%2F..%2Fother/git/refs'],
+    ['uploads.github.com', '/repos/../y/releases/1/assets?name=a'],
   ];
   const answers = [];
-  for (const [host, target] of asked) answers.push(await send(github.port, host, target));
+  for (const [host, target] of asked) answers.push(await send(github.port, host, target, { method: host === 'uploads.github.com' ? 'POST' : 'GET' }));
+  const pushes = [];
+  for (const target of ['/../x/y/git-receive-pack', '/x/%2e%2e/git-receive-pack', '//tmp/y/git-receive-pack']) {
+    pushes.push(await send(github.port, 'github.com', target, { method: 'POST', headers: { 'content-type': 'application/x-git-receive-pack-request' }, body: '0000' }));
+  }
+  // A ref that climbs is a ref name git does not hold, never a path: a 404.
+  const climbingRef = await send(github.port, 'codeload.github.com', '/x/y/tar.gz/main/../../../../etc');
   await github.close();
   for (const [index, answer] of answers.entries()) assert.equal(answer.status, 501, asked[index].join(''));
+  for (const answer of pushes) assert.equal(answer.status, 501, 'a push that climbs is undeclared');
+  assert.equal(climbingRef.status, 404);
+  assert.deepEqual(github.state.pushes, []);
+});
+
+test("a GraphQL request's owner or name that climbs, or is absolute, names no repository: nothing outside the repositories is read", async () => {
+  const { repos } = repositories();
+  // A repository beside the repositories directory, which a climbing name would reach.
+  const outside = `outside-${made}`;
+  bareRepository(scratch, outside, 'o');
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
+  const graphql = async (operationName, variables) => JSON.parse((await send(github.port, 'api.github.com', '/graphql', { method: 'POST', body: JSON.stringify({ operationName, variables }) })).body.toString());
+  const asked = [
+    { owner: '..', repo: `${outside}/o` },
+    { owner: `../${outside}`, repo: 'o' },
+    { owner: '%2e%2e', repo: `${outside}/o` },
+    { owner: path.join(scratch, outside), repo: 'o' },
+    { owner: 'x', repo: `../../${outside}/o` },
+  ];
+  const histories = [];
+  const lookups = [];
+  for (const variables of asked) {
+    histories.push(await graphql('pullRequestsSince', { ...variables, targetBranch: 'main', num: 10 }));
+    lookups.push(await graphql('RepositoryReleaseByTag', { owner: variables.owner, name: variables.repo, tagName: 'v1' }));
+  }
+  const inside = await graphql('pullRequestsSince', { owner: 'x', repo: 'y', targetBranch: 'main', num: 10 });
+  await github.close();
+  for (const [index, answer] of histories.entries()) assert.deepEqual(answer, { data: { repository: null } }, JSON.stringify(asked[index]));
+  for (const answer of lookups) assert.equal(answer.errors[0].type, 'NOT_FOUND');
+  assert.equal(inside.data.repository.ref.target.history.nodes.length, 1, 'a whole name still reads its repository');
+});
+
+test('a release download with a dot segment, plain, encoded or behind a backslash, is undeclared and never reaches the package proxy', async () => {
+  const { repos } = repositories();
+  const proxy = await standInProxy({ status: 200, headers: {}, body: 'should not be fetched' });
+  const github = await fake({ reposDir: repos, proxyUrl: proxy.url });
+  const climbing = [
+    '/org/tool/releases/download/../../../evil/x',
+    '/org/tool/releases/download/%2e%2e/%2E%2E/.%2e/evil/x',
+    '/org/tool/releases/download/v1/./a.tgz',
+    '/org/tool/releases/download/v1\\..\\..\\..\\evil',
+  ];
+  const answers = [];
+  for (const target of climbing) answers.push(await send(github.port, 'github.com', target));
+  await github.close();
+  await proxy.close();
+  for (const [index, answer] of answers.entries()) assert.equal(answer.status, 501, climbing[index]);
+  assert.deepEqual(proxy.taken, []);
+});
+
+test('hasDotSegment finds a dot segment, plain or encoded, between slashes or backslashes, and nothing else', () => {
+  for (const pathname of ['/a/../b', '/a/./b', '/a/..', '/%2e%2E/b', '/a/.%2e', '/a\\..\\b', '..']) assert.equal(hasDotSegment(pathname), true, pathname);
+  for (const pathname of ['/a/b', '/a/..b', '/a/b..', '/a/...', '/a%2e%2e/b', '/a/..%5cb', '/v1.2.3/x']) assert.equal(hasDotSegment(pathname), false, pathname);
 });
 
 test('run as a program, it says ready, answers, and exits 0 on SIGTERM', async () => {

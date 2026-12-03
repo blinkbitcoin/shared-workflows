@@ -67,9 +67,22 @@ export const ZERO_SHA = '0'.repeat(40);
 /** An owner or repository name: no path separator, and no leading dot or dash. */
 const NAME = '[A-Za-z0-9_][A-Za-z0-9_.-]*?';
 
+/** NAME alone: the whole of an owner or repository name, whatever it came from (a path, a GraphQL variable). */
+const WHOLE_NAME = new RegExp(`^${NAME}$`);
+
 const GIT_SERVICE = new RegExp(`^/(${NAME})/(${NAME})(?:\\.git)?/(info/refs|git-upload-pack|git-receive-pack)$`);
 const RELEASE_DOWNLOAD = new RegExp(`^/${NAME}/${NAME}/releases/download/`);
 const CODELOAD_TARBALL = new RegExp(`^/(${NAME})/(${NAME})/tar\\.gz/([A-Za-z0-9_][A-Za-z0-9_./-]*)$`);
+
+/**
+ * Whether PATHNAME has a dot segment, `.` or `..`, plain or percent-encoded
+ * (`%2e`), between slashes or backslashes: a URL parser resolves one (the
+ * WHATWG URL takes `%2e` for a dot and a backslash for a slash in an https
+ * URL), so a path that holds one may end up somewhere other than it says.
+ */
+export function hasDotSegment(pathname) {
+  return pathname.split(/[\\/]/).some((segment) => /^(\.|%2e){1,2}$/i.test(segment));
+}
 
 /** Does nothing; a stream callback or error listener whose outcome is handled elsewhere. */
 function ignore() {}
@@ -170,7 +183,12 @@ function cgiAnswer(output) {
  * - GIT: the git it runs (the tests' stand-ins).
  */
 export function createFakeGitHub({ reposDir, proxyUrl, proxyCa, log, state, git = 'git' }) {
+  // OWNER and NAME may come from a GraphQL request's variables, which no
+  // route pattern has checked: one that is not a whole name (`..`, a slash,
+  // an absolute path) names no repository, so nothing outside REPOSDIR is
+  // ever read or written.
   const repository = (owner, name) => {
+    if (!WHOLE_NAME.test(String(owner)) || !WHOLE_NAME.test(String(name))) return null;
     const dir = path.join(reposDir, owner, `${name}.git`);
     return existsSync(dir) ? dir : null;
   };
@@ -248,10 +266,14 @@ async function serveState(route) {
   return true;
 }
 
-/** github.com: git's smart HTTP and the release downloads; false for anything else. */
+/**
+ * github.com: git's smart HTTP and the release downloads; false for anything
+ * else. A release download with a dot segment is not one: forwarded, the
+ * proxy's URL would resolve it out of /releases/download/.
+ */
 async function github(route, proxyUrl, proxyCa) {
   const { req, pathname } = route;
-  if (RELEASE_DOWNLOAD.test(pathname)) {
+  if (RELEASE_DOWNLOAD.test(pathname) && !hasDotSegment(pathname)) {
     forward(route, proxyUrl, proxyCa);
     return true;
   }
@@ -285,9 +307,12 @@ async function github(route, proxyUrl, proxyCa) {
     GIT_CONFIG_VALUE_0: 'true',
   };
   const result = await runGit(route.git, ['http-backend'], { cwd: dir, env, input: body });
+  // A receive-pack that fails after it has moved refs (a post-receive step,
+  // a broken answer) still moved them: they are recorded before the failure
+  // is answered, so the pushes say what the repository holds.
+  if (service === 'git-receive-pack') await recordPushes(route, dir, `${owner}/${name}`, pushedRefs(body));
   succeeded(result, 'http-backend');
   const answer = cgiAnswer(result.stdout);
-  if (service === 'git-receive-pack') await recordPushes(route, dir, `${owner}/${name}`, pushedRefs(body));
   route.res.writeHead(answer.status, { ...answer.headers, 'content-length': answer.body.length });
   route.res.end(answer.body);
   route.note(answer.status, 'served');

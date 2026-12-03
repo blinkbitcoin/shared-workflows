@@ -65,8 +65,9 @@ export function workflowId(file) {
 /**
  * The ref a refs route names. octokit sends the ref's slashes as %2F
  * (`git/ref/heads%2Frelease-please--branches--main`, RPA:18463, RPA:18636),
- * which GitHub decodes; a segment that is not valid percent-encoding is taken
- * as it is.
+ * which GitHub decodes; a segment whose escapes do not decode to UTF-8
+ * (`%E0%A4`) is taken as it is, and names no ref, a 404 as on GitHub. A
+ * malformed escape never gets here (MALFORMED_ESCAPE).
  */
 export function refName(segment) {
   try {
@@ -81,21 +82,64 @@ function nextId(items) {
   return items.reduce((top, item) => Math.max(top, item.id), 0) + 1;
 }
 
-/** BODY parsed as JSON, or an empty object for an empty or unreadable body. */
+/**
+ * BODY parsed as JSON, or an empty object for an empty or unreadable body, or
+ * one that is not an object or an array (`null`, a number, a string): every
+ * route reads fields from it.
+ */
 function json(body) {
   try {
-    return JSON.parse(body.toString() || '{}');
+    const value = JSON.parse(body.toString() || '{}');
+    return typeof value === 'object' && value !== null ? value : {};
   } catch {
     return {};
   }
 }
 
-/** The fields of a release a create or an edit may set; never its id, repository or assets. */
-const EDITABLE = ['tag_name', 'target_commitish', 'name', 'body', 'draft', 'prerelease', 'make_latest', 'discussion_category_name', 'generate_release_notes'];
+/**
+ * A path with a `%` that is not followed by two hexadecimal digits. GitHub
+ * refuses one before any route sees it, on every path: a 400 with the body
+ * INVALID_REQUEST (asked of api.github.com, `/repos/cli/cli/releases/tags/%E0%A4%A`,
+ * `/repos/cli/cli/git/ref/tags/%ZZ` and `/repos/cli/cli/branches/%ZZ` all
+ * answer it). Escapes that are well formed but are not UTF-8 (`%E0%A4`)
+ * reach the route, and name nothing: a 404.
+ */
+const MALFORMED_ESCAPE = /%(?![0-9A-Fa-f]{2})/;
+const INVALID_REQUEST = { message: 'You have sent an invalid request. Please do not send this request again.', documentation_url: 'https://developer.github.com/v3/' };
 
-/** The editable fields of FIELDS. */
-function editable(fields) {
-  return Object.fromEntries(Object.entries(fields).filter(([key]) => EDITABLE.includes(key)));
+/**
+ * GitHub's 422 for one field that fails validation, the shape octokit and gh
+ * read: `message` is always `Validation Failed`, and `errors` says which
+ * resource, field and code. DOCUMENTATION is the route's page in the REST
+ * documentation, which GitHub names beside it.
+ */
+function validationFailed(resource, field, code, documentation) {
+  return { message: 'Validation Failed', errors: [{ resource, code, field }], documentation_url: `https://docs.github.com/rest/${documentation}`, status: '422' };
+}
+
+/** The fields a release create may set; never its id, repository or assets. */
+const CREATABLE = ['tag_name', 'target_commitish', 'name', 'body', 'draft', 'prerelease', 'make_latest', 'discussion_category_name', 'generate_release_notes'];
+
+/**
+ * The fields a release update may set (`PATCH /repos/{owner}/{repo}/releases/{id}`
+ * in the REST documentation): CREATABLE without generate_release_notes, which
+ * only a create reads. Never its id, repository, assets or upload_url.
+ */
+const UPDATABLE = CREATABLE.filter((field) => field !== 'generate_release_notes');
+
+/** The fields of FIELDS that ALLOWED names. */
+function only(fields, allowed) {
+  return Object.fromEntries(Object.entries(fields).filter(([key]) => allowed.includes(key)));
+}
+
+/**
+ * Whether a tree entry's path, FILE, is one git can hold: every component non-empty
+ * and none of `.`, `..` or `.git` (any case), so no absolute path and no
+ * climb out of the tree. git refuses to write a tree that breaks this (its
+ * fsck checks hasDot, hasDotdot, hasDotgit and fullPathname).
+ */
+function treePath(file) {
+  return typeof file === 'string' && file.split('/').every((part) => part !== '' && part !== '.' && part !== '..' && part.toLowerCase() !== '.git');
 }
 
 /** The items of LIST that belong to REPOSITORY, without the repository field. */
@@ -344,15 +388,20 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
     const on = (method, pattern) => (req.method === method ? new RegExp(`${REPO}${pattern}$`).exec(pathname) : null);
     let route;
 
+    if ((host === 'api.github.com' || host === 'uploads.github.com') && MALFORMED_ESCAPE.test(pathname)) return answer(400, INVALID_REQUEST);
+
     if (host === 'uploads.github.com') {
       // gh release upload, scripts/release/release-assets.sh:172.
       if ((route = on('POST', '/releases/(\\d+)/assets'))) {
         const release = state.releases.find((item) => item.id === Number(route[3]));
         if (!release) return notFound();
+        // GitHub refuses a second asset of one name, and one with no name, as
+        // invalid: a 422 with the resource, field and code in its errors.
         const name = parameters.get('name');
         release.assets ??= [];
-        if (!name || release.assets.some((asset) => asset.name === name)) {
-          return answer(422, { message: name ? `Validation Failed: an asset named ${name} already exists` : 'Validation Failed: name is required' });
+        if (!name) return answer(422, validationFailed('ReleaseAsset', 'name', 'missing_field', 'releases/assets#upload-a-release-asset'));
+        if (release.assets.some((asset) => asset.name === name)) {
+          return answer(422, validationFailed('ReleaseAsset', 'name', 'already_exists', 'releases/assets#upload-a-release-asset'));
         }
         const asset = { id: nextId(state.releases.flatMap((item) => item.assets ?? [])), name, size: body.length, data: body.toString('base64') };
         release.assets.push(asset);
@@ -463,7 +512,7 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
       try {
         tag = decodeURIComponent(route[3]);
       } catch {
-        return answer(400, { message: `Bad tag: ${route[3]}` });
+        return notFound();
       }
       const release = releaseIn(route, (item) => item.tag_name === tag);
       return release ? answer(200, releaseView(release)) : notFound();
@@ -474,9 +523,11 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
     if ((route = on('POST', '/releases'))) {
       const dir = repository(route[1], route[2]);
       if (!dir) return notFound();
-      const fields = editable(json(body));
+      const fields = only(json(body), CREATABLE);
       if (!fields.tag_name) return answer(422, { message: 'tag_name is required' });
-      if (releaseIn(route, (item) => item.tag_name === fields.tag_name)) return answer(422, { message: 'Validation Failed: already_exists' });
+      if (releaseIn(route, (item) => item.tag_name === fields.tag_name)) {
+        return answer(422, validationFailed('Release', 'tag_name', 'already_exists', 'releases/releases#create-a-release'));
+      }
       const tag = `refs/tags/${fields.tag_name}`;
       if (!(await refSha(dir, tag))) {
         const target = await git(dir, ['rev-parse', '--verify', '--quiet', `${fields.target_commitish ?? 'HEAD'}^{commit}`]);
@@ -493,7 +544,7 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
     if ((route = on('PATCH', '/releases/(\\d+)'))) {
       const release = releaseIn(route, (item) => item.id === Number(route[3]));
       if (!release) return notFound();
-      Object.assign(release, editable(json(body)));
+      Object.assign(release, only(json(body), UPDATABLE));
       return answer(200, releaseView(release));
     }
     // gh release delete, scripts/release/release-assets.sh:318.
@@ -762,6 +813,7 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
         Array.isArray(tree) &&
         tree.every((entry) => entry.path && entry.mode && (typeof entry.content === 'string' || entry.sha === null || OBJECT.test(entry.sha)));
       if (!valid) return answer(422, { message: 'Validation Failed: a tree entry or the base tree is not valid' });
+      if (!tree.every((entry) => treePath(entry.path))) return answer(422, { message: 'tree.path contains a malformed path component' });
       const files = new Map();
       if (base) for (const entry of await listTree(dir, base, true)) if (entry.type !== 'tree') files.set(entry.path, { mode: entry.mode, sha: entry.sha });
       for (const entry of tree) {
