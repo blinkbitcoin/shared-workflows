@@ -26,7 +26,11 @@
 // first key), any other github.com path denied, asked or reached by a
 // redirect, in both modes; storage.googleapis.com answered for Chrome for
 // Testing alone; a target with dot segments, plain or encoded, or
-// one a URL would rewrite, denied for every host in both modes, and a redirect
+// one a URL would rewrite, denied for every host in both modes; well-formed
+// percent-encoding a URL keeps (npm's `@scope%2fname`, `%20`, escaped UTF-8)
+// forwarded, and a malformed escape, an encoded separator hiding a dot
+// segment, and on a host whose paths are limited any encoded separator,
+// denied; a redirect
 // whose Location's path carries them denied (one whose query or fragment does,
 // followed); an upstream 5xx passed
 // through with its status and body and not stored; an upstream that cannot be
@@ -350,12 +354,12 @@ test('canonicalBody sorts the npm bulk advisory body\'s version lists, which are
 });
 
 test('canonicalBody sorts osv querybatch\'s queries for the key and upstream, and says where each stood', () => {
-  const q = (name) => ({ version: '1.0.0', package: { name, ecosystem: 'npm' } });
-  const shaped = canonicalBody('api.osv.dev', '/v1/querybatch', Buffer.from(JSON.stringify({ queries: [q('c'), q('a'), q('b'), q('a')] })));
+  const osvQuery = (name) => ({ version: '1.0.0', package: { name, ecosystem: 'npm' } });
+  const shaped = canonicalBody('api.osv.dev', '/v1/querybatch', Buffer.from(JSON.stringify({ queries: [osvQuery('c'), osvQuery('a'), osvQuery('b'), osvQuery('a')] })));
   assert.deepEqual(shaped.upstream, shaped.key, 'without the snapshot package the key is what goes up');
   assert.deepEqual(JSON.parse(shaped.key).queries.map((query) => query.package.name), ['a', 'a', 'b', 'c']);
   assert.deepEqual(shaped.order, [1, 3, 2, 0]);
-  const other = canonicalBody('api.osv.dev', '/v1/querybatch', Buffer.from(JSON.stringify({ queries: [q('b'), q('a'), q('c'), q('a')] })));
+  const other = canonicalBody('api.osv.dev', '/v1/querybatch', Buffer.from(JSON.stringify({ queries: [osvQuery('b'), osvQuery('a'), osvQuery('c'), osvQuery('a')] })));
   assert.deepEqual(other.key, shaped.key, 'another order is the same key');
   for (const body of ['{"queries":"x"}', 'null']) {
     const plain = canonicalBody('api.osv.dev', '/v1/querybatch', Buffer.from(body));
@@ -434,7 +438,7 @@ test('a body already canonical logs its hash alone, and a GET logs none', async 
 
 test('an osv querybatch goes up sorted and plain, is stored in that order, and is answered, recorded or replayed, in the order each client asked', async () => {
   const dir = cacheDir();
-  const q = (name) => ({ package: { name, ecosystem: 'npm' }, version: '1.0.0' });
+  const osvQuery = (name) => ({ package: { name, ecosystem: 'npm' }, version: '1.0.0' });
   const remote = upstream({
     'POST https://api.osv.dev/v1/querybatch': (request) => ({
       headers: { 'content-type': 'application/json', 'content-length': '999' },
@@ -446,7 +450,7 @@ test('an osv querybatch goes up sorted and plain, is stored in that order, and i
   const recorded = await send(recording.port, 'api.osv.dev', '/v1/querybatch', {
     method: 'POST',
     headers: { 'content-encoding': 'gzip' },
-    body: gzipSync(JSON.stringify({ queries: [q('c'), q('a'), q('b')] })),
+    body: gzipSync(JSON.stringify({ queries: [osvQuery('c'), osvQuery('a'), osvQuery('b')] })),
   });
   await recording.close();
   assert.deepEqual(names(recorded), ['c', 'a', 'b']);
@@ -457,8 +461,8 @@ test('an osv querybatch goes up sorted and plain, is stored in that order, and i
   const [file] = readdirSync(dir);
   assert.deepEqual(JSON.parse(readFileSync(path.join(dir, file), 'utf8').split('\n')[1]).results.map((result) => result.about), ['a', 'b', 'c']);
   const replaying = await proxy('replay', { dir, allow: OSV });
-  const replayed = await send(replaying.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body: JSON.stringify({ queries: [q('b'), q('c'), q('a')] }) });
-  const missed = await send(replaying.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body: JSON.stringify({ queries: [q('d')] }) });
+  const replayed = await send(replaying.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body: JSON.stringify({ queries: [osvQuery('b'), osvQuery('c'), osvQuery('a')] }) });
+  const missed = await send(replaying.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body: JSON.stringify({ queries: [osvQuery('d')] }) });
   await replaying.close();
   assert.equal(replayed.status, 200);
   assert.deepEqual(names(replayed), ['b', 'c', 'a']);
@@ -469,7 +473,7 @@ test('an osv querybatch goes up sorted and plain, is stored in that order, and i
 
 test('an osv querybatch recorded at one snapshot of this repository replays at another, its results in the order the client asked', async () => {
   const dir = cacheDir();
-  const q = (name) => ({ package: { name, ecosystem: 'npm' }, version: '1.0.0' });
+  const osvQuery = (name) => ({ package: { name, ecosystem: 'npm' }, version: '1.0.0' });
   const about = (query) => (query.commit === SNAPSHOT_A ? 'tooling' : query.package.name);
   const remote = upstream({
     'POST https://api.osv.dev/v1/querybatch': (request) => ({
@@ -478,11 +482,11 @@ test('an osv querybatch recorded at one snapshot of this repository replays at a
   });
   const names = (answer) => JSON.parse(answer.body).results.map((result) => result.about);
   const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl, allow: OSV, snapshotCommit: SNAPSHOT_A });
-  await send(recording.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body: JSON.stringify({ queries: [q('c'), tooling(SNAPSHOT_A), q('a')] }) });
+  await send(recording.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body: JSON.stringify({ queries: [osvQuery('c'), tooling(SNAPSHOT_A), osvQuery('a')] }) });
   await recording.close();
   assert.equal(JSON.parse(remote.calls[0].body).queries.filter((query) => query.commit === SNAPSHOT_A).length, 1, 'upstream got the snapshot commit');
   const replaying = await proxy('replay', { dir, allow: OSV, snapshotCommit: SNAPSHOT_B });
-  const replayed = await send(replaying.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body: JSON.stringify({ queries: [q('a'), q('c'), tooling(SNAPSHOT_B)] }) });
+  const replayed = await send(replaying.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body: JSON.stringify({ queries: [osvQuery('a'), osvQuery('c'), tooling(SNAPSHOT_B)] }) });
   await replaying.close();
   assert.equal(replayed.status, 200);
   assert.deepEqual(names(replayed), ['a', 'c', 'tooling']);
@@ -649,28 +653,43 @@ test('an abbreviated or */* npm metadata request recorded only in full replays t
   assert.deepEqual(replaying.entries.map((entry) => entry.outcome), ['replayed', 'replayed', 'replayed', 'replayed', 'missed', 'missed', 'replayed', 'missed']);
 });
 
-test('a recorded, a recorded-earlier and a missed line name the Accept and the key, so a miss shows what its key differs on', async () => {
+test('two Accepts of one URL are recorded side by side, each line naming its Accept and key, both stored and served apart; a third is a miss naming its own', async () => {
   const dir = cacheDir();
   const FULL = 'application/json; q=1.0, */*';
-  const remote = upstream({ 'https://registry.npmjs.org/x': { headers: { 'content-type': 'application/json' }, body: '{}' } });
+  const PLAIN = 'application/json';
+  const remote = upstream({ 'https://registry.npmjs.org/x': (request) => ({ headers: { 'content-type': 'application/json' }, body: `{"for":"${request.headers.accept}"}` }) });
   const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
   await send(recording.port, 'registry.npmjs.org', '/x', { headers: { accept: FULL } });
+  await send(recording.port, 'registry.npmjs.org', '/x', { headers: { accept: PLAIN } });
   await send(recording.port, 'registry.npmjs.org', '/x', { headers: { accept: FULL } });
   await recording.close();
-  const recordedKey = cacheKey('GET', 'registry.npmjs.org', '/x', 'application/json;q=1.0,*/*');
-  assert.deepEqual(recording.entries.map(({ outcome, accept, key }) => ({ outcome, accept, key })), [
-    { outcome: 'recorded', accept: 'application/json;q=1.0,*/*', key: recordedKey },
-    { outcome: 'recorded-earlier', accept: 'application/json;q=1.0,*/*', key: recordedKey },
+  const fullKey = cacheKey('GET', 'registry.npmjs.org', '/x', 'application/json;q=1.0,*/*');
+  const plainKey = cacheKey('GET', 'registry.npmjs.org', '/x', PLAIN);
+  assert.notEqual(fullKey, plainKey);
+  // A recorded line is written once its entry is stored, which may come after the next request's line.
+  const byOutcomeAndAccept = (lines) => lines.toSorted((left, right) => `${left.outcome} ${left.accept}`.localeCompare(`${right.outcome} ${right.accept}`));
+  assert.deepEqual(byOutcomeAndAccept(recording.entries.map(({ outcome, accept, key }) => ({ outcome, accept, key }))), [
+    { outcome: 'recorded', accept: PLAIN, key: plainKey },
+    { outcome: 'recorded', accept: 'application/json;q=1.0,*/*', key: fullKey },
+    { outcome: 'recorded-earlier', accept: 'application/json;q=1.0,*/*', key: fullKey },
   ]);
+  assert.deepEqual(readdirSync(dir).sort(), [fullKey, plainKey].sort(), 'both are stored, side by side');
+  const storedBody = (key) => readFileSync(path.join(dir, key), 'utf8').split('\n').slice(1).join('\n');
+  assert.equal(storedBody(fullKey), `{"for":"${FULL}"}`);
+  assert.equal(storedBody(plainKey), `{"for":"${PLAIN}"}`);
   const replaying = await proxy('replay', { dir });
-  await send(replaying.port, 'registry.npmjs.org', '/x', { headers: { accept: FULL } });
-  await send(replaying.port, 'registry.npmjs.org', '/x', { headers: { accept: 'application/json' } });
+  const full = await send(replaying.port, 'registry.npmjs.org', '/x', { headers: { accept: FULL } });
+  const plain = await send(replaying.port, 'registry.npmjs.org', '/x', { headers: { accept: PLAIN } });
+  await send(replaying.port, 'registry.npmjs.org', '/x', { headers: { accept: 'text/html' } });
   await replaying.close();
+  assert.equal(full.body.toString(), `{"for":"${FULL}"}`, 'each Accept gets its own answer');
+  assert.equal(plain.body.toString(), `{"for":"${PLAIN}"}`);
   assert.deepEqual(replaying.entries, [
+    { service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/x', status: 200, outcome: 'replayed' },
     { service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/x', status: 200, outcome: 'replayed' },
     {
       service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/x', status: 599, outcome: 'missed',
-      accept: 'application/json', key: cacheKey('GET', 'registry.npmjs.org', '/x', 'application/json'),
+      accept: 'text/html', key: cacheKey('GET', 'registry.npmjs.org', '/x', 'text/html'),
     },
   ]);
 });
@@ -1249,6 +1268,54 @@ test('a target with dot segments, plain or encoded, or one a URL would rewrite, 
     assert.deepEqual(remote.calls, [], mode);
     assert.deepEqual(running.entries.map((entry) => [entry.host, entry.path, entry.status, entry.outcome]),
       targets.map(([host, target]) => [host, target, 403, 'denied']), mode);
+  }
+});
+
+test('well-formed percent-encoding a URL keeps is forwarded as it came; a malformed escape, an encoded separator hiding a dot segment, or one on a host whose paths are limited, is denied', async () => {
+  const allow = [...ALLOW, 'github.com', 'storage.googleapis.com'];
+  const accepted = [
+    ['registry.npmjs.org', '/@scope%2fname'],
+    ['registry.npmjs.org', '/@scope%2Fname/-/name-1.0.0.tgz'],
+    ['registry.npmjs.org', '/@scope/name'],
+    ['registry.npmjs.org', '/caf%C3%A9'],
+    ['registry.npmjs.org', '/a%20b?q=a%20b'],
+    ['registry.npmjs.org', '/a%2e%2eb/c..d'],
+    ['registry.npmjs.org', '/x?path=..%2F..%2Fevil'],
+    ['github.com', '/org/tool/releases/download/v1/my%20tool%C3%A9.tgz'],
+    ['storage.googleapis.com', '/chrome-for-testing-public/1.0/mac%2Dx64/chrome.zip'],
+  ];
+  const refused = [
+    ['registry.npmjs.org', '/a%zz'],
+    ['registry.npmjs.org', '/a%'],
+    ['registry.npmjs.org', '/a%2'],
+    ['registry.npmjs.org', '/x?q=%G0'],
+    ['registry.npmjs.org', '/x/%2e%2e%2fevil'],
+    ['registry.npmjs.org', '/x%2F%2E%2E%2Fevil'],
+    ['registry.npmjs.org', '/x/.%2e%5Cevil'],
+    ['registry.npmjs.org', '/a^b'],
+    ['registry.npmjs.org', '/a{b}'],
+    ['github.com', '/org%2ftool/x/releases/download/v1/a.tgz'],
+    ['github.com', '/org/tool/releases/download/v1%2Fa.tgz'],
+    ['github.com', '/org/tool/releases/download/v1%5ca.tgz'],
+    ['storage.googleapis.com', '/chrome-for-testing-public%2f..%2fother/x'],
+  ];
+  for (const mode of ['record', 'replay']) {
+    const remote = upstream();
+    const running = await proxy(mode, { fetchImpl: remote.fetchImpl, allow });
+    const accepting = [];
+    for (const [host, target] of accepted) accepting.push(await send(running.port, host, target));
+    const refusing = [];
+    for (const [host, target] of refused) refusing.push(await send(running.port, host, target));
+    await running.close();
+    const expected = mode === 'record' ? 404 : 599;
+    assert.deepEqual(accepting.map((answer) => answer.status), accepted.map(() => expected), `${mode}: accepted, then upstream's 404 or a replay miss`);
+    assert.deepEqual(refusing.map((answer) => answer.status), refused.map(() => 403), mode);
+    assert.match(refusing[0].body.toString(), /a malformed escape or an encoded separator that changes its path/);
+    // An accepted request is logged once its answer is stored, which may come after a later denial.
+    assert.deepEqual(running.entries.filter((entry) => entry.outcome === 'denied').map((entry) => [entry.host, entry.path]), refused, mode);
+    if (mode === 'record') {
+      assert.deepEqual(remote.calls.map((call) => call.url), accepted.map(([host, target]) => `https://${host}${target}`), 'each accepted target goes upstream exactly as it came');
+    }
   }
 });
 

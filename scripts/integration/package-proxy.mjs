@@ -92,23 +92,43 @@ function allowedRequest(allowed, host, target) {
   return allowed.has(host) && (ALLOWED_PATHS.get(host)?.paths.test(target) ?? true);
 }
 
-/**
- * Whether TARGET, a request's path and query, is already the form a URL gives
- * it. The allow check reads the target as it came, while the upstream fetch
- * goes to the URL it makes, so a target the URL would rewrite (a dot segment,
- * plain or `%2e`, or a backslash) could pass the check and fetch another path:
- * `/a/b/releases/download/../../../evil/x` is `https://github.com/a/evil/x`.
- * A target in absolute form (`https://other.host/x`, `//other.host/x`) or
- * `*` is never the path a URL gives it either, so it is refused here, before
- * the allow list, which reads the Host header alone.
- */
-function normalTarget(target) {
-  const url = URL.parse(target, 'https://h');
-  return url !== null && `${url.pathname}${url.search}` === target;
-}
-
 /** A `.` or `..` segment, plain or with its dots as `%2e`, in a path. */
 const DOT_SEGMENT = /(?:^|[/\\])(?:\.|%2e){1,2}(?=[/\\]|$)/i;
+
+/** A `%` that is not followed by two hexadecimal digits: an escape that decodes to nothing. */
+const MALFORMED_ESCAPE = /%(?![0-9A-Fa-f]{2})/;
+
+/** A slash or a backslash, percent-encoded. */
+const ENCODED_SEPARATOR = /%2f|%5c/i;
+
+/**
+ * Whether TARGET, a request's path and query as HOST was asked for it, is
+ * already the form a URL gives it, and names one path whoever decodes it.
+ *
+ * - The allow check reads the target as it came, while the upstream fetch
+ *   goes to the URL it makes, so a target the URL would rewrite (a dot
+ *   segment, plain or `%2e`, a backslash, or a character it escapes, such as
+ *   a raw space or a byte outside ASCII) could pass the check and fetch
+ *   another path: `/a/b/releases/download/../../../evil/x` is
+ *   `https://github.com/a/evil/x`. Percent-encoding the URL keeps as it is
+ *   passes: npm's scoped `/@scope%2fname`, an escaped space `%20`, escaped
+ *   UTF-8 `caf%C3%A9`.
+ * - A malformed escape (`%zz`, a trailing `%`) is refused: the URL keeps it,
+ *   but every server decodes it its own way.
+ * - An encoded slash or backslash is a path separator to a server that
+ *   decodes it before it routes, so the path must hold no dot segment with
+ *   them decoded (`/x/%2e%2e%2fevil`), and on a host ALLOWED_PATHS limits,
+ *   where the allow check counts the slashes, none at all.
+ * - A target in absolute form (`https://other.host/x`, `//other.host/x`) or
+ *   `*` is never the path a URL gives it, so it is refused here, before the
+ *   allow list, which reads the Host header alone.
+ */
+function normalTarget(target, host) {
+  const url = URL.parse(target, 'https://h');
+  if (url === null || `${url.pathname}${url.search}` !== target || MALFORMED_ESCAPE.test(target)) return false;
+  if (ALLOWED_PATHS.has(host) && ENCODED_SEPARATOR.test(url.pathname)) return false;
+  return !DOT_SEGMENT.test(url.pathname.split(ENCODED_SEPARATOR).join('/'));
+}
 
 /** Whether the path of LOCATION, a redirect's Location as sent, has a dot segment; its query and fragment are not looked at. */
 function dotSegments(location) {
@@ -434,8 +454,8 @@ export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl, retr
     const note = (status, outcome, where = { host, target: req.url }, extra = {}) => {
       log({ service: 'proxy', host: where.host, method: req.method, path: where.target, status, outcome, ...extra });
     };
-    if (!normalTarget(req.url)) {
-      reply(res, 403, `not allowed: ${host}${req.url} - a request path with dot segments, or one a URL would rewrite, is never forwarded`);
+    if (!normalTarget(req.url, host)) {
+      reply(res, 403, `not allowed: ${host}${req.url} - a request path with dot segments, one a URL would rewrite, or one with a malformed escape or an encoded separator that changes its path, is never forwarded`);
       note(403, 'denied');
       return;
     }
