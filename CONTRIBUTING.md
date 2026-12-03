@@ -507,10 +507,16 @@ Each `recorded`, `recorded-earlier` and `missed` line of `requests.jsonl`
 carries the `accept` and the `key` it was keyed on, so a miss can be set
 beside its recording. Nothing in the run has a route out. `ARGS=--record` gives the
 proxy alone a second, ordinary network for the run, through which it asks
-the real hosts and stores every answer below 500 (a 404 included, since
-Gradle and Maven probe for files that are not there), following redirects to
-hosts on its list. A request it has not recorded, or one for a host off its
-list, fails the scenario, naming it:
+the real hosts and stores every 2xx and 3xx answer, a 404 and a 410 (Gradle
+and Maven probe for files that are not there), following redirects to hosts
+on its list and sending the client's `Authorization` and `Cookie` on only
+while the host stays the same. Any other 4xx (a 401, 403, 408 or 429) says
+something about the credentials or the moment, not the URL: it is passed
+through, logged `upstream-error` and never stored, so it fails the recording
+rather than every replay after it. A recording killed mid-write leaves a
+`*.tmp` beside its entry; the next proxy to start removes those over ten
+minutes old. A request it has not recorded, or one for a host off its list,
+fails the scenario, naming it:
 
 ```text
 FAIL npm 1s: requests.missed: expected 0, got 1: GET registry.npmjs.org /is-number (run make test-integration ARGS=--record) (act exited 1, its log: ...)

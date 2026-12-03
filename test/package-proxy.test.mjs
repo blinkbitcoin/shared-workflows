@@ -12,7 +12,9 @@
 // the key on every recorded, recorded-earlier and missed log line; a recorded answer replayed byte for byte, with its status and
 // headers but without `date`, `set-cookie` or hop-by-hop headers, and its
 // content-length the stored body's size; a HEAD answer; a 404 recorded and
-// replayed; a recording refreshing an older one; one recording asking upstream once
+// replayed, and a 410; a 401, 403, 408 or 429 passed through, logged as an
+// upstream error and never stored, to its waiters too; an entry that cannot be
+// written dropping the upstream at once; a recording refreshing an older one; one recording asking upstream once
 // per entry (a request while it records waits for it, a later one is answered
 // from it and logged `recorded-earlier`, a positional POST in each client's
 // order; one that stored nothing leaves the next to ask again; an entry lost or not
@@ -33,6 +35,8 @@
 // host and stored under the first key, a 303 turning into a GET, a redirect to
 // a host off the list refused and logged under that host, one that is not a
 // URL, a redirect without a location kept as it is, and too many redirects;
+// Authorization and Cookie kept on a redirect to the same host, dropped for
+// another; a target in absolute form or `*` denied;
 // the request headers forwarded (the client's own, minus hop-by-hop,
 // conditional and range headers, asking for the body unencoded) and a POST
 // body; a transient upstream failure tried again (a lookup timeout, a refused
@@ -45,7 +49,8 @@
 // kept), and the HTTPS fetch against a real TLS server
 // (the server name sent, the body as it came over the wire, a POST body, a
 // refused connection, an upstream that never answers). And every way out of
-// main (usage errors, a bad --upstream-dns, an unreadable certificate, a port
+// main (the temporary entries a killed recording left swept at startup,
+// fresh ones and real entries kept; usage errors, a bad --upstream-dns, an unreadable certificate, a port
 // it cannot bind, a clean stop in replay and in record mode), plus the
 // program run as a program and stopped with SIGTERM.
 import assert from 'node:assert/strict';
@@ -73,6 +78,7 @@ import {
   cacheKey,
   canonicalBody,
   canonicalJson,
+  TEMPORARY_MAX_AGE_MS,
   createPackageProxy,
   inLiveOrder,
   main,
@@ -80,6 +86,8 @@ import {
   readEntry,
   recordedTufExpiry,
   resolverLookup,
+  storedStatus,
+  sweepTemporaries,
   upstreamFetch,
 } from '../scripts/integration/package-proxy.mjs';
 import { startSink } from '../scripts/integration/resolver-sink.mjs';
@@ -1226,6 +1234,9 @@ test('a target with dot segments, plain or encoded, or one a URL would rewrite, 
     ['registry.npmjs.org', '/left-pad/../evil'],
     ['registry.npmjs.org', '/left-pad\\..\\evil'],
     ['registry.npmjs.org', '//'],
+    ['registry.npmjs.org', 'https://evil.example/x'],
+    ['registry.npmjs.org', '//evil.example/x'],
+    ['registry.npmjs.org', '*'],
   ];
   for (const mode of ['record', 'replay']) {
     const remote = upstream();
@@ -1290,6 +1301,70 @@ test('in record mode an upstream 5xx is passed through with its status and body,
     },
   ]);
   assert.deepEqual(readdirSync(dir), []);
+});
+
+test('storedStatus keeps a 2xx, a 3xx, a 404 and a 410, and no other status', () => {
+  for (const status of [200, 204, 206, 301, 304, 399, 404, 410]) assert.equal(storedStatus(status), true, String(status));
+  for (const status of [100, 199, 400, 401, 403, 405, 407, 408, 429, 500, 503]) assert.equal(storedStatus(status), false, String(status));
+});
+
+test('in record mode a 401, 403, 408 or 429 is passed through, logged as an upstream error, and not stored; a 410 is recorded', async () => {
+  for (const status of [401, 403, 408, 429]) {
+    const dir = cacheDir();
+    const remote = upstream({ 'https://registry.npmjs.org/limited': { status, headers: { 'retry-after': '1' }, body: 'not now' } });
+    const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
+    const answer = await send(recording.port, 'registry.npmjs.org', '/limited');
+    await recording.close();
+    assert.equal(answer.status, status);
+    assert.equal(answer.body.toString(), 'not now', String(status));
+    assert.deepEqual(recording.entries, [
+      {
+        service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/limited', status, outcome: 'upstream-error',
+        from: 'https://registry.npmjs.org/limited',
+      },
+    ], String(status));
+    assert.deepEqual(readdirSync(dir), [], String(status));
+  }
+  const dir = cacheDir();
+  const remote = upstream({ 'https://registry.npmjs.org/removed': { status: 410, body: 'gone' } });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
+  const answer = await send(recording.port, 'registry.npmjs.org', '/removed');
+  await recording.close();
+  assert.equal(answer.status, 410);
+  assert.equal(recording.entries[0].outcome, 'recorded');
+  assert.deepEqual(readdirSync(dir), [cacheKey('GET', 'registry.npmjs.org', '/removed')]);
+});
+
+test('a request waiting for a recording that got a 429 is answered the same way, and nothing is stored', async () => {
+  const dir = cacheDir();
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const remote = upstream({ 'https://registry.npmjs.org/limited': async () => { await held; return { status: 429, body: 'slow down' }; } });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
+  const first = send(recording.port, 'registry.npmjs.org', '/limited');
+  await until(() => remote.calls.length === 1, 'the first request to go upstream');
+  const second = send(recording.port, 'registry.npmjs.org', '/limited');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  release();
+  const answers = await Promise.all([first, second]);
+  await recording.close();
+  assert.deepEqual(answers.map((answer) => answer.status), [429, 429]);
+  assert.equal(answers[1].body.toString(), 'upstream error: https://registry.npmjs.org/limited answered 429');
+  assert.equal(remote.calls.length, 1);
+  assert.deepEqual(recording.entries.map((entry) => entry.outcome), ['upstream-error', 'upstream-error']);
+  assert.deepEqual(readdirSync(dir), []);
+});
+
+test('an entry that cannot be written drops the upstream connection at once, not after the upstream timeout', async () => {
+  const body = new Readable({ read() {} });
+  const remote = upstream({ 'https://registry.npmjs.org/stuck': { body } });
+  const recording = await proxy('record', { dir: path.join(scratch, 'no-such-cache', 'below'), fetchImpl: remote.fetchImpl });
+  const answer = await send(recording.port, 'registry.npmjs.org', '/stuck');
+  await recording.close();
+  assert.ok(answer.error || answer.status === 200, 'the client was answered or cut off');
+  assert.equal(body.destroyed, true, 'the upstream body was left open');
+  assert.equal(recording.entries[0].outcome, 'upstream-error');
+  assert.match(recording.entries[0].reason, /ENOENT/);
 });
 
 test('an upstream that cannot be reached gives 502, logged with the reason', async () => {
@@ -1493,6 +1568,25 @@ test('a redirect to something that is not a URL, and one too many, are upstream 
   assert.match(loop.body.toString(), new RegExp(`more than ${MAX_REDIRECTS} redirects`));
   assert.equal(remote.calls.filter((call) => call.url === 'https://nodejs.org/loop').length, MAX_REDIRECTS + 1);
   assert.deepEqual(recording.entries.map((entry) => [entry.outcome, entry.status]), [['upstream-error', 502], ['upstream-error', 502]]);
+});
+
+test('a redirect keeps the Authorization and Cookie headers on the same host and drops them for another', async () => {
+  const allow = [...ALLOW, 'github.com', 'objects.githubusercontent.com'];
+  const download = '/org/tool/releases/download/v1/tool.tgz';
+  const remote = upstream({
+    [`https://github.com${download}`]: { status: 302, headers: { location: '/org/tool/releases/download/v1/tool-2.tgz' } },
+    'https://github.com/org/tool/releases/download/v1/tool-2.tgz': { status: 302, headers: { location: 'https://objects.githubusercontent.com/asset?sig=1' } },
+    'https://objects.githubusercontent.com/asset?sig=1': { body: 'asset' },
+  });
+  const recording = await proxy('record', { fetchImpl: remote.fetchImpl, allow });
+  const answer = await send(recording.port, 'github.com', download, { headers: { authorization: 'Bearer secret', cookie: 'session=1', 'user-agent': 'curl' } });
+  await recording.close();
+  assert.equal(answer.body.toString(), 'asset');
+  assert.deepEqual(remote.calls.map((call) => [call.url, call.headers.authorization, call.headers.cookie, call.headers['user-agent']]), [
+    [`https://github.com${download}`, 'Bearer secret', 'session=1', 'curl'],
+    ['https://github.com/org/tool/releases/download/v1/tool-2.tgz', 'Bearer secret', 'session=1', 'curl'],
+    ['https://objects.githubusercontent.com/asset?sig=1', undefined, undefined, 'curl'],
+  ]);
 });
 
 test('a redirect without a location is an answer, stored as it is', async () => {
@@ -1828,6 +1922,37 @@ test('main exits 1 naming the port when it cannot listen', async () => {
   } finally {
     taken.close();
   }
+});
+
+test('sweepTemporaries removes the temporary entries older than the limit and leaves fresh ones, entries and what it cannot remove', async () => {
+  const dir = mkdtempSync(path.join(scratch, 'sweep-'));
+  const now = Date.now();
+  const old = new Date(now - TEMPORARY_MAX_AGE_MS - 1000);
+  writeFileSync(path.join(dir, 'a.1.tmp'), 'killed');
+  utimesSync(path.join(dir, 'a.1.tmp'), old, old);
+  writeFileSync(path.join(dir, 'b.2.tmp'), 'being written');
+  writeFileSync(path.join(dir, 'c'), 'an entry');
+  utimesSync(path.join(dir, 'c'), old, old);
+  mkdirSync(path.join(dir, 'd.tmp'));
+  utimesSync(path.join(dir, 'd.tmp'), old, old);
+  assert.deepEqual(await sweepTemporaries(dir, { now }), ['a.1.tmp']);
+  assert.deepEqual(readdirSync(dir).sort(), ['b.2.tmp', 'c', 'd.tmp']);
+});
+
+test('main sweeps what a killed recording left in its cache before it starts, saying so on stderr', async () => {
+  const cache = path.join(scratch, 'main-cache-sweep');
+  mkdirSync(cache, { recursive: true });
+  const old = new Date(Date.now() - TEMPORARY_MAX_AGE_MS - 1000);
+  writeFileSync(path.join(cache, 'killed.tmp'), 'half');
+  utimesSync(path.join(cache, 'killed.tmp'), old, old);
+  const stderr = sink();
+  const argv = [...flags('record'), '--port', '0'];
+  argv[argv.indexOf('--cache') + 1] = cache;
+  const running = await started(argv, { stderr });
+  running.stop();
+  assert.equal(await running.done, 0);
+  assert.deepEqual(readdirSync(cache), []);
+  assert.equal(stderr.text, 'package-proxy: swept 1 temporary entries a killed recording left\n');
 });
 
 /** Run main with FLAGS until it says ready; resolves to `{ port, stop, done }`. */

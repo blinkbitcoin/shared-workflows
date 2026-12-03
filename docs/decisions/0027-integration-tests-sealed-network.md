@@ -131,7 +131,10 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   the package proxy alone a second, ordinary bridge network for the run,
   removed with it; a replay has none. The proxy resolves upstream names
   through a public resolver (`1.1.1.1` by default), never Docker's, which
-  would answer its own aliases with itself.
+  would answer its own aliases with itself. It asks for every body with
+  `Accept-Encoding: identity`, so one entry answers every client whatever
+  encodings it accepts, and an answer it reorders (an osv.dev querybatch)
+  can be parsed as it came.
 - The AI provider and the app stores are answered by two more fakes of the
   same shape as the fake GitHub: `llm-stub.mjs` (a fixed answer that passes
   the security review and the store notes validators) and `stores-sink.mjs`

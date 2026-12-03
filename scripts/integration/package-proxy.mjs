@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
 import { appendFileSync, createWriteStream, mkdirSync, readFileSync } from 'node:fs';
-import { mkdir, open, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import https from 'node:https';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
@@ -26,6 +26,27 @@ const UPSTREAM_TIMEOUT_MS = 60_000;
 const MOST_META_BYTES = 64 * 1024;
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * Whether an answer with STATUS is stored: a 2xx or a 3xx, and the 404 and 410
+ * that say a thing is not there. Any other 4xx (a 401, 403, 408 or 429 above
+ * all) says something about the credentials or the moment, not the URL, and
+ * stored it would be replayed to every later run as if it were the answer.
+ */
+export function storedStatus(status) {
+  return (status >= 200 && status < 400) || status === 404 || status === 410;
+}
+
+/** Request headers that carry the client's credentials: never sent on to another host a redirect names. */
+const CREDENTIALS = new Set(['authorization', 'cookie']);
+
+/**
+ * How old a temporary entry (`*.tmp`) must be before a starting proxy removes
+ * it: one a recording killed mid-write leaves behind. A recording writing one
+ * now (every cell's proxy shares the cache) touches it as bytes arrive and
+ * gives up on an upstream silent for UPSTREAM_TIMEOUT_MS, so it is never this old.
+ */
+export const TEMPORARY_MAX_AGE_MS = 10 * 60_000;
 
 /**
  * How long to wait before each further try of an upstream that failed in a
@@ -77,6 +98,9 @@ function allowedRequest(allowed, host, target) {
  * goes to the URL it makes, so a target the URL would rewrite (a dot segment,
  * plain or `%2e`, or a backslash) could pass the check and fetch another path:
  * `/a/b/releases/download/../../../evil/x` is `https://github.com/a/evil/x`.
+ * A target in absolute form (`https://other.host/x`, `//other.host/x`) or
+ * `*` is never the path a URL gives it either, so it is refused here, before
+ * the allow list, which reads the Host header alone.
  */
 function normalTarget(target) {
   const url = URL.parse(target, 'https://h');
@@ -374,12 +398,14 @@ export async function recordedTufExpiry(cacheDir) {
  *   logged `recorded-earlier`. A recording that fails fails the requests
  *   waiting for it the same way (its status, message and outcome, or a
  *   broken connection for an answer cut short); a later request asks
- *   upstream again. It follows redirects to allowed hosts, and streams the final answer to the client and
- *   into CACHEDIR at once (a temporary file renamed into place, so two
- *   recordings of one key leave one whole entry). An answer below 500 is
- *   stored and logged `recorded`; a 5xx is passed through and not stored, and
- *   it, an upstream that cannot be reached (502) or an answer cut short is
- *   logged `upstream-error`, with a `reason` where there is one.
+ *   upstream again. It follows redirects to allowed hosts, sending the
+ *   client's Authorization and Cookie on only while the host stays the same,
+ *   and streams the final answer to the client and into CACHEDIR at once (a
+ *   temporary file renamed into place, so two recordings of one key leave one
+ *   whole entry). An answer `storedStatus` keeps (2xx, 3xx, 404, 410) is
+ *   stored and logged `recorded`; any other is passed through and not
+ *   stored, and it, an upstream that cannot be reached (502) or an answer cut
+ *   short is logged `upstream-error`, with a `reason` where there is one.
  * - A transient upstream failure (a lookup timeout, a refused or reset
  *   connection, a 502, 503 or 504) is tried again after each of RETRYDELAYS
  *   milliseconds (`fetchWithRetries`); only the last failure is answered and
@@ -635,7 +661,7 @@ async function replay(req, res, { host, file: keyed, note, order, answerMiss = t
  */
 async function record(req, res, { host, file, note, allowed, fetchImpl, retryDelays, body, order, rewritten }) {
   const first = `https://${host}${req.url}`;
-  const headers = { ...without(req.headers, DROPPED_REQUEST), 'accept-encoding': 'identity' };
+  let headers = { ...without(req.headers, DROPPED_REQUEST), 'accept-encoding': 'identity' };
   // A body rewritten into its canonical form goes up as plain JSON.
   if (rewritten) delete headers['content-encoding'];
   const fail = (status, outcome, message, where, extra) => {
@@ -669,6 +695,7 @@ async function record(req, res, { host, file, note, allowed, fetchImpl, retryDel
       method = 'GET';
       body = Buffer.alloc(0);
     }
+    if (next.host !== new URL(url).host) headers = without(headers, CREDENTIALS);
     url = next.href;
   }
   return upstreamError(`more than ${MAX_REDIRECTS} redirects from ${first}`);
@@ -703,17 +730,18 @@ export async function fetchWithRetries(fetchImpl, request, delays) {
 }
 
 /**
- * Pass ANSWER on to RES. Below 500 it is also written to a temporary file
- * beside FILE, as its meta line and then the body as it came, and renamed onto
- * FILE once whole, then logged; a 5xx is passed through only. Resolves as
- * `record` does.
+ * Pass ANSWER on to RES. One `storedStatus` keeps is also written to a
+ * temporary file beside FILE, as its meta line and then the body as it came,
+ * and renamed onto FILE once whole, then logged; any other is passed through
+ * only. A write that fails drops the upstream connection too, rather than
+ * leaving it open until the upstream timeout. Resolves as `record` does.
  */
 async function keep(req, res, { answer, file, note, first, url, order }) {
   const headers = without(answer.headers, DROPPED_RESPONSE);
   const metaLine = (stored) => `${JSON.stringify({ status: answer.status, headers: stored, request: `${req.method} ${first}`, from: url })}\n`;
-  if (order && answer.status < 500) return keepReordered(res, { answer, file, note, headers, metaLine, order });
+  if (order && storedStatus(answer.status)) return keepReordered(res, { answer, file, note, headers, metaLine, order });
   res.writeHead(answer.status, headers);
-  if (answer.status >= 500) {
+  if (!storedStatus(answer.status)) {
     pipeline(answer.body, res, ignore);
     note(answer.status, 'upstream-error', undefined, { from: url });
     return { stored: false, status: answer.status, outcome: 'upstream-error', message: `upstream error: ${url} answered ${answer.status}`, extra: { from: url } };
@@ -731,6 +759,7 @@ async function keep(req, res, { answer, file, note, first, url, order }) {
   } catch (error) {
     out.destroy();
     res.destroy();
+    answer.body.destroy();
     await rm(temporary, { force: true });
     return cutShort(note, answer.status, error);
   }
@@ -824,6 +853,28 @@ export function upstreamFetch({ lookup, ca, timeout = UPSTREAM_TIMEOUT_MS }) {
   });
 }
 
+/**
+ * Remove the temporary entries (`*.tmp`) in DIR older than MAXAGE
+ * milliseconds by NOW: those a recording killed mid-write left behind, which
+ * no reader ever opens but the cache would carry on. Resolves to the names
+ * removed; one that goes away first, or cannot be removed, is skipped.
+ */
+export async function sweepTemporaries(dir, { now = Date.now(), maxAge = TEMPORARY_MAX_AGE_MS } = {}) {
+  const removed = [];
+  for (const name of await readdir(dir)) {
+    if (!name.endsWith('.tmp')) continue;
+    const file = path.join(dir, name);
+    try {
+      if (now - (await stat(file)).mtimeMs < maxAge) continue;
+      await rm(file);
+    } catch {
+      continue;
+    }
+    removed.push(name);
+  }
+  return removed;
+}
+
 /** A promise that resolves on the first SIGTERM or SIGINT. */
 function whenSignalled() {
   return new Promise((resolve) => {
@@ -903,6 +954,8 @@ export async function main(
     stderr.write(`package-proxy: ${error.message}\n`);
     return 1;
   }
+  const swept = await sweepTemporaries(values.cache);
+  if (swept.length > 0) stderr.write(`package-proxy: swept ${swept.length} temporary entries a killed recording left\n`);
   try {
     await new Promise((resolve, reject) => {
       server.once('error', reject);
