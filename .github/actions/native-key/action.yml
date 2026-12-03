@@ -14,7 +14,7 @@ inputs:
     description: Extra glob patterns folded into the native dependency hash
     default: ''
   environment-variables:
-    description: Build environment JSON folded into the iOS cache key; the .app embeds EXPO_PUBLIC_* at bundle time, so two values must not share an entry (empty leaves the key unchanged)
+    description: Build environment JSON folded into the iOS app and Android APK cache keys; both are built with it published (the .app embeds EXPO_PUBLIC_* at bundle time), so two values must not share an entry (empty leaves the keys unchanged)
     default: ''
 outputs:
   hash:

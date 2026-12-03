@@ -1521,6 +1521,41 @@ signing_pin_offenders() {
   [ -z "$wrong" ] || fail "test-e2e.yml's maestro steps do not pass save-cache: \${{ $gate }}: $wrong"
 }
 
+# environment-variables reached only the iOS build once: build-android never
+# published it, and neither suite job did before Metro, though a Debug app
+# (every Android one) loads its JavaScript from Metro, which inlines
+# EXPO_PUBLIC_* as it serves the bundle. Each build publishes it before its
+# prebuild, on a miss, with the value in the key it restores; each suite job
+# publishes it before Metro, under Metro's own condition.
+@test "test-e2e.yml publishes environment-variables before each prebuild and each Metro, and keys both builds on it" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/test-e2e.yml"
+  miss="\${{ steps.restore.outputs.cache-hit != 'true' }}"
+  for pair in build-ios:'Prebuild (ios)' build-android:'Prebuild (android)' ios:'Start Metro' android:'Start Metro'; do
+    job="${pair%%:*}" before="${pair#*:}"
+    names="$(yq -r ".jobs.\"$job\".steps[].name" "$f")"
+    publish_i="$(grep -nxF 'Publish environment-variables' <<<"$names" | cut -d: -f1)"
+    before_i="$(grep -nxF "$before" <<<"$names" | cut -d: -f1)"
+    [ -n "$publish_i" ] || fail "test-e2e.yml job $job never publishes environment-variables: $names"
+    [ -n "$before_i" ] || fail "test-e2e.yml job $job has no step '$before': $names"
+    [ "$publish_i" -lt "$before_i" ] || fail "test-e2e.yml job $job publishes environment-variables after '$before': $names"
+    step="$(yq -r ".jobs.\"$job\".steps[] | select(.name == \"Publish environment-variables\") | [.env.WORKFLOWS_BUILD_ENV, .run] | join(\"|\")" "$f")"
+    [ "$step" = '${{ inputs.environment-variables }}|bash "$WORKFLOWS_DIR/scripts/release/build-env.sh"' ] \
+      || fail "test-e2e.yml job $job does not run build-env.sh on the input: $step"
+    # Published exactly when the step it feeds runs.
+    want="$(yq -r ".jobs.\"$job\".steps[] | select(.name == \"$before\") | .if // \"\"" "$f")"
+    got="$(yq -r ".jobs.\"$job\".steps[] | select(.name == \"Publish environment-variables\") | .if // \"\"" "$f")"
+    [ "$got" = "$want" ] || fail "test-e2e.yml job $job publishes environment-variables under '$got', but '$before' runs under '$want'"
+  done
+  for job in build-ios build-android; do
+    got="$(yq -r ".jobs.\"$job\".steps[] | select(.name == \"Publish environment-variables\") | .if" "$f")"
+    [ "$got" = "$miss" ] || fail "test-e2e.yml job $job publishes environment-variables under '$got', expected the cache miss"
+    key_input="$(yq -r ".jobs.\"$job\".steps[] | select(.id == \"keys\") | .with.\"environment-variables\"" "$f")"
+    [ "$key_input" = '${{ inputs.environment-variables }}' ] \
+      || fail "test-e2e.yml job $job does not fold environment-variables into its cache key: $key_input"
+  done
+}
+
 @test "the iOS and Android artifact uploads in test-e2e.yml guard on the build the same way" {
   require_cmd yq
   # The Android upload ran under always() with if-no-files-found: error, so a

@@ -123,12 +123,15 @@ on:
         default: Debug
       environment-variables:
         description: >-
-          Flat JSON object of non-secret build environment variables published
-          before the iOS prebuild, so the bundle embeds them. A Release build
-          resolves .env.production at build time; an exported variable wins over
-          the dotenv file, which is how an E2E build is pointed at a mock API.
-          Folded into the iOS cache key. Keys must be UPPER_SNAKE and anything
-          that reads as a credential is refused - this is a workflow input, so
+          Flat JSON object of non-secret build environment variables, published
+          before each platform's prebuild and before Metro starts: a Release iOS
+          build embeds them in its bundle, and a Debug app (every Android one)
+          loads its JavaScript from Metro, which inlines EXPO_PUBLIC_* as it
+          serves the bundle. A Release build resolves .env.production at build
+          time; an exported variable wins over the dotenv file, which is how an
+          E2E build is pointed at a mock API. Folded into the iOS app and
+          Android APK cache keys. Keys must be UPPER_SNAKE and anything that
+          reads as a credential is refused - this is a workflow input, so
           GitHub neither masks nor hides it.
         type: string
         default: '{}'
@@ -393,6 +396,15 @@ jobs:
       # starting it - and prewarming a bundle nothing reads - is pure wall clock.
       # The setup hook stays unconditional: the mock API it starts is a runtime
       # dependency of the suite, not a build-time one.
+      # Before Metro, because a Debug app loads its JavaScript from Metro and
+      # Metro inlines EXPO_PUBLIC_* into the bundle it serves: published only in
+      # build-ios, the variables never reach a Debug app at all. Same gate as
+      # Metro: a Release app embedded them when build-ios wrote its bundle.
+      - name: Publish environment-variables
+        if: ${{ inputs.ios-configuration != 'Release' }}
+        env:
+          WORKFLOWS_BUILD_ENV: ${{ inputs.environment-variables }}
+        run: bash "$WORKFLOWS_DIR/scripts/release/build-env.sh"
       - name: Start Metro
         if: ${{ inputs.ios-configuration != 'Release' }}
         run: bash "$WORKFLOWS_DIR/scripts/e2e/metro-start.sh"
@@ -484,6 +496,7 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
           native-cache-version: ${{ inputs.native-cache-version }}
           native-extra-globs: ${{ inputs.native-extra-globs }}
+          environment-variables: ${{ inputs.environment-variables }}
       - name: Restore APK cache
         id: restore
         uses: actions/cache/restore@v6
@@ -513,6 +526,14 @@ jobs:
           gradle-home-cache-excludes: |
             caches/transforms-4
             caches/*/transforms
+      # Before the prebuild, which reads the app config under them, as the iOS
+      # twin above does. Miss only: the restored APK was built with the same
+      # values, which is why they are in its key.
+      - name: Publish environment-variables
+        if: ${{ steps.restore.outputs.cache-hit != 'true' }}
+        env:
+          WORKFLOWS_BUILD_ENV: ${{ inputs.environment-variables }}
+        run: bash "$WORKFLOWS_DIR/scripts/release/build-env.sh"
       - name: Prebuild (android)
         if: ${{ steps.restore.outputs.cache-hit != 'true' }}
         run: bash "$WORKFLOWS_DIR/scripts/native/prebuild.sh" android
@@ -595,6 +616,13 @@ jobs:
           sha256: ${{ inputs.maestro-sha256 }}
       - name: Enable KVM
         run: bash "$WORKFLOWS_DIR/scripts/ci/enable-kvm.sh"
+      # Before Metro: the debug APK loads its JavaScript from Metro, which
+      # inlines EXPO_PUBLIC_* into the bundle it serves, so the variables must
+      # be in Metro's environment, not only in build-android's.
+      - name: Publish environment-variables
+        env:
+          WORKFLOWS_BUILD_ENV: ${{ inputs.environment-variables }}
+        run: bash "$WORKFLOWS_DIR/scripts/release/build-env.sh"
       - name: Start Metro
         run: bash "$WORKFLOWS_DIR/scripts/e2e/metro-start.sh"
       - name: Start mock API
