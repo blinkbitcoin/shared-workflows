@@ -27,8 +27,9 @@
 # here mirrors).
 #
 # Not mirrored: a local use (./...), which the checkout serves; a use of
-# blinkbitcoin/shared-workflows, which the snapshot serves; and a docker://
-# image, which is no repository - each of those is named on stderr.
+# blinkbitcoin/shared-workflows, which the snapshot serves, both skipped
+# without a word; and a docker:// image, which is no repository, named on
+# stderr.
 #
 # The fetches use plain https and no token, outside the sealed run. Prints each
 # owner/repository@ref mirrored and the commit it is at, one
