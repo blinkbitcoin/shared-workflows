@@ -46,7 +46,8 @@
 # failing; each key input (consumer sha, a patch added or changed, the
 # snapshot's version and packages/app-tooling, the runner image) missing; an
 # entry without its snapshot or commit pinned again; a failed pin keeping
-# nothing; and WORKFLOWS_INTEGRATION_CONSUMER_REFRESH pinning again.
+# nothing; WORKFLOWS_INTEGRATION_CONSUMER_REFRESH pinning again; and the entry
+# swapped under its lock, one still held failing and keeping the old entry.
 
 bats_require_minimum_version 1.5.0
 load test_helper

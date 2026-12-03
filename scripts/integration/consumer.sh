@@ -61,6 +61,8 @@
 # now (one request, in the runner image). The commit is then the one a full pin
 # gives. An entry is written under a temporary name and renamed when whole, so a
 # partial one is never read; one without its snapshot file or commit is a miss.
+# It is written under its own lock, <entry>.lock (scripts/lib/lock.sh), with the
+# old entry renamed aside first, since two runs of one key may finish together.
 # WORKFLOWS_INTEGRATION_CONSUMER_REFRESH, set non-empty, pins again regardless
 # and replaces the entry (for a --record run, whose pin must reach the network).
 #
