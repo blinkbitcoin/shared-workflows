@@ -42,7 +42,7 @@ setup-android: install ## Android SDK, build packages and the emulator; records 
 setup-ios: install ## Xcode checks, iOS simulator runtime, CocoaPods (ARGS=--boot)
 	bash node_modules/@blinkbitcoin/app-tooling/setup/ios.sh $(ARGS)
 
-setup-maestro: install ## Maestro at the pinned version, from the checksummed release archive
+setup-maestro: install ## Maestro at the pinned version into ~/.maestro, from the checksummed release archive, where no dev shell provides it
 	bash node_modules/@blinkbitcoin/app-tooling/ci/maestro-install.sh
 
 show-ports: ## Print the ports derived from APP_PORT_BASE

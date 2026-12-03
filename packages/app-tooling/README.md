@@ -1064,7 +1064,9 @@ bash node_modules/@blinkbitcoin/app-tooling/ci/maestro-install.sh
 - `ci/maestro-install.sh` installs Maestro at the pinned version from the
   release archive, checked against its pinned SHA-256: the script the `maestro`
   action runs. `MAESTRO_DIR` (default `~/.maestro`) is where it goes;
-  `MAESTRO_VERSION` with its `MAESTRO_SHA256` picks another version.
+  `MAESTRO_VERSION` with its `MAESTRO_SHA256` picks another version. On a
+  laptop it is the fallback: the suite scripts run a `maestro` already on
+  `PATH`, such as a Nix or mise dev shell's, before `~/.maestro/bin`.
 
 ### Machine setup and the doctor
 

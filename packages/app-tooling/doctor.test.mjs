@@ -580,12 +580,16 @@ test("the mise minimum is the floor versions.json names, so an older mise fails 
   assert.deepEqual(checkTool(mise, run(floor)), { ok: true, version: floor });
 });
 
-test('the Android hints say how what android.sh records reaches the shell, and the maestro hint where it installs', () => {
+test('the Android hints say how what android.sh records reaches the shell, and the maestro hint the dev shell first, then where the installer puts it', () => {
   assert.match(readFileSync(path.join(HERE, 'setup', 'android.sh'), 'utf8'), /set_env_local ANDROID_HOME/);
   assert.match(hintOf('ANDROID_HOME'), /\.env\.local.*_\.file = "\.env\.local".*export ANDROID_HOME/);
   assert.match(hintOf('adb'), /add \$ANDROID_HOME\/platform-tools to PATH$/);
   assert.match(readFileSync(path.join(HERE, 'ci', 'maestro-install.sh'), 'utf8'), /MAESTRO_DIR:-\$HOME\/\.maestro/);
-  assert.match(hintOf('maestro'), /add ~\/\.maestro\/bin to PATH$/);
+  // The suite scripts run a maestro already on PATH before ~/.maestro/bin
+  // (e2e/android-maestro.sh, e2e/ios-maestro.sh), so the dev shell's comes
+  // first and the installer is the fallback.
+  assert.match(readFileSync(path.join(HERE, 'e2e', 'android-maestro.sh'), 'utf8'), /command -v maestro >\/dev\/null 2>&1 \|\| export PATH="\$PATH:\$HOME\/\.maestro\/bin"/);
+  assert.match(hintOf('maestro'), /^put the maestro your dev shell provides \(Nix, mise\) on PATH, .*; without one: bash node_modules\/@blinkbitcoin\/app-tooling\/ci\/maestro-install\.sh, then add ~\/\.maestro\/bin to PATH$/);
 });
 
 test("the pnpm dlx fix is sync-tooling's own usage line", () => {

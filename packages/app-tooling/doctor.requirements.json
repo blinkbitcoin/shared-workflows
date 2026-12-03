@@ -74,7 +74,7 @@
       "name": "maestro",
       "command": "maestro --version",
       "minimum": "2.10.0",
-      "hint": "bash node_modules/@blinkbitcoin/app-tooling/ci/maestro-install.sh, then add ~/.maestro/bin to PATH",
+      "hint": "put the maestro your dev shell provides (Nix, mise) on PATH, which the suite scripts prefer; without one: bash node_modules/@blinkbitcoin/app-tooling/ci/maestro-install.sh, then add ~/.maestro/bin to PATH",
       "needs": "app",
       "optional": true
     }
