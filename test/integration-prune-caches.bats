@@ -14,8 +14,9 @@
 # age; each rule and the total are printed with what they freed; a live run's
 # lock refuses with exit 1 and removes nothing, a stale lock does not; a
 # missing cache prunes nothing; the Android SDK goes when no run mounted it
-# for the days, by its .used or else its own age; a path that cannot be removed is warned about;
-# and the usage errors (an argument, a bad INTEGRATION_PRUNE_DAYS), exit 2.
+# for the days, by its .used or else its own age; a path that cannot be
+# removed is warned about; and the usage errors (an argument, a bad
+# INTEGRATION_PRUNE_DAYS), exit 2.
 
 load test_helper
 

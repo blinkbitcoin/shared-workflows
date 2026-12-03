@@ -23,14 +23,16 @@
 # its own lines only, a sink line whose host is empty or missing fails even
 # beside an allowed host); a missed path holding an escaped quote named
 # whole; a job with services: refused, in the caller or in a workflow it
-# calls, and a reusable workflow called in the remote form; a cell that would share an act job container name with an
-# earlier cell (a called workflow's job reached through a same-named calling
-# job) waiting for it, the others not, and those names as job_containers reads
-# them; the flags that seal the run; act-toolcache removed; the
+# calls, and a reusable workflow called in the remote form; a cell that
+# would share an act job container name with an earlier cell (a called
+# workflow's job reached through a same-named calling job) waiting for it,
+# the others not, and those names as job_containers reads them; the flags
+# that seal the run; act-toolcache removed; the
 # package proxy (started under exactly the plan's package hosts as its names
-# and its allow list, which the server certificate names too, replaying from the cache directory with no route out;
-# with --record, recording through a second, ordinary network of its own that
-# is removed with the run, and a failure to create or join it an exit 2; a
+# and its allow list, which the server certificate names too, replaying from
+# the cache directory with no route out; with --record, recording through a
+# second, ordinary network of its own that is removed with the run, and a
+# failure to create or join it an exit 2; a
 # proxy line it denied or had not recorded failing the scenario, naming the
 # request, the miss with the command that records it, beside act's exit when
 # the job failed too, while recorded and replayed lines do not); and the

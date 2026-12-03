@@ -9,9 +9,9 @@
 # versions.json, the tag following the Dockerfile, the base digest and the
 # authority, a failed build naming its image, a missing or absent authority
 # file or one that cannot be read, a versions.json without the pins or the gh
-# pin, the tags 16 hex digits of a SHA-256, the runner tag
-# following the gh pin, the pinned asset digests (per architecture, in the build
-# arguments and the tags, a missing one a setup error), and the traced group. The
+# pin, the tags 16 hex digits of a SHA-256, the runner tag following the gh
+# pin, the pinned asset digests (per architecture, in the build arguments and
+# the tags, a missing one a setup error), and the traced group. The
 # Dockerfiles themselves are built for real once by hand (the task report),
 # since a bats suite does not pull images.
 

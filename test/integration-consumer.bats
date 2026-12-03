@@ -18,15 +18,16 @@
 # consumer sha as main and HEAD, printed; the pin program called from this
 # checkout with the callers already at the snapshot; the pin step run in the
 # runner image on the run's network with the package proxy and the fake GitHub
-# as its hosts; a failed lockfile refresh failing, naming the proxy's log; a
+# as its hosts; a failed lockfile refresh failing, naming the proxy's log;
 # the patches in the migrations directory applied in name order, after the
 # callers are pinned and before the pin program runs, one that does not apply
-# failing with exit 2 naming it, one the template already carries failing with exit 2 naming it and the sha, and an empty directory changing nothing; a
-# template the cache holds not fetched again; the template's tags the consumer
-# sha contains published with it (annotated ones as tag objects), a later one
-# not, none when it has none, and a cache from before tags were fetched
-# fetching them once; a consumer sha upstream does not
-# have, a consumer.json without a full sha, a snapshot commit the snapshot does
+# failing with exit 2 naming it, one the template already carries failing
+# with exit 2 naming it and the sha, and an empty directory changing nothing;
+# a template the cache holds not fetched again; the template's tags the
+# consumer sha contains published with it (annotated ones as tag objects),
+# a later one not, none when it has none, and a cache from before tags were
+# fetched fetching them once; a consumer sha upstream does not have, a
+# consumer.json without a full sha, a snapshot commit the snapshot does
 # not hold and a template that calls no shared workflow, each failing and
 # naming it; the environment it needs, each variable named; and the usage
 # errors. The kept pin: a miss keeping its commit and snapshot, a hit at the
