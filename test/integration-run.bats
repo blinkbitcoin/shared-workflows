@@ -13,7 +13,10 @@
 #
 # Covered: the internal network created and removed on success, on failure, on
 # SIGINT and when a fake does not start; the lock (a live run refused, a stale
-# one cleared with its networks, another checkout's left alone); the usage
+# one cleared with its networks, nothing of it left behind, another
+# checkout's left alone, a stale one another run is clearing left to it, and
+# a run that read a stale holder after another run replaced it leaving the
+# new lock alone); the usage
 # errors (an unknown scenario, a scenario name that is not lower-case letters,
 # digits and dashes, a missing command, an unknown option, a caller with a
 # top-level name, plain, quoted or spaced, a caller that is not YAML, Docker
@@ -22,12 +25,13 @@
 # in the scenario's sink-allowed does not, each scenario's requests.jsonl holds
 # its own lines only, a sink line whose host is empty or missing fails even
 # beside an allowed host); a missed path holding an escaped quote named
-# whole; a job with services: refused, in the caller or in a workflow it
-# calls, and a reusable workflow called in the remote form; a cell that
-# would share an act job container name with an earlier cell (a called
-# workflow's job reached through a same-named calling job) waiting for it,
-# the others not, and those names as job_containers reads them; the flags
-# that seal the run; act-toolcache removed; the
+# whole; a job with services: refused, in the caller (named as the
+# scenario's caller.yml beside the copy read) or in a workflow it calls, and
+# a reusable workflow called in the remote form; a cell that would share an
+# act job container name with an earlier cell (a called workflow's job reached
+# through a same-named calling job) waiting for it, the others not, and those
+# names as job_containers reads them; the flags that seal the run;
+# act-toolcache removed; the
 # package proxy (started under exactly the plan's package hosts as its names
 # and its allow list, which the server certificate names too, replaying from
 # the cache directory with no route out; with --record, recording through a
@@ -975,8 +979,47 @@ BODY
   printf '%s\n' "integration-20260101T000000Z-$CHECKOUT_ID" "integration-20260101T000000Z-1$CHECKOUT_ID" > "$FAKE_STATE/networks"
   run bash "$SCRIPT" hello
   [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "clearing the stale lock of pid $dead" || fail "the stale holder is not named: $output"
   docker_calls "network rm integration-20260101T000000Z-$CHECKOUT_ID" | grep -q . || fail "the stale network was not removed: $(stub_calls docker)"
   [ -z "$(docker_calls "network rm integration-20260101T000000Z-1$CHECKOUT_ID")" ] || fail "another checkout's network was removed"
+  [ -z "$(find "${LOCK%/*}" -name "${LOCK##*/}*")" ] || fail "the lock, its takeover or a pid file was left: $(ls "${LOCK%/*}")"
+}
+
+@test "a stale lock another run is already clearing is left to it: exit 2, naming the takeover, the lock as it was" {
+  mkdir -p "${LOCK%/*}"
+  sleep 0 &
+  local dead=$!
+  wait "$dead"
+  printf '%s\n' "$dead" > "$LOCK"
+  mkdir "$LOCK.takeover-$dead"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "clearing the stale lock of pid $dead - wait for it" || fail "the other run's takeover is not named: $output"
+  contains "$output" "remove $LOCK.takeover-$dead" || fail "the fix for a takeover a crash left is not named: $output"
+  [ "$(cat "$LOCK")" = "$dead" ] || fail "the lock was changed: $(cat "$LOCK")"
+  [ -d "$LOCK.takeover-$dead" ] || fail "the other run's takeover was removed"
+  [ -z "$(docker_calls 'network create')" ] || fail "a network was created"
+}
+
+@test "a run that read a stale lock another run has since replaced leaves the new lock alone and exits 2, naming its holder" {
+  mkdir -p "${LOCK%/*}"
+  sleep 0 &
+  local dead=$!
+  wait "$dead"
+  # The lock is already this live process's, as another run would have made
+  # it after clearing the stale one; the run's first read of it still sees
+  # the dead holder, as it would had it read the lock just before.
+  printf '%s\n' "$$" > "$LOCK"
+  stub_cmd cat "if [ \"\$*\" = $(printf '%q' "$LOCK") ] && mkdir $(printf '%q' "$FAKE_STATE/cat-once") 2>/dev/null; then echo $dead; exit 0; fi
+exec /bin/cat \"\$@\""
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  [ -d "$FAKE_STATE/cat-once" ] || fail "the run never read the dead holder: $(stub_calls cat)"
+  contains "$output" "already running (pid $$)" || fail "the new holder is not named: $output"
+  not_contains "$output" "clearing the stale lock" || fail "the live lock was cleared: $output"
+  [ "$(/bin/cat "$LOCK")" = "$$" ] || fail "the live run's lock was taken over: $(/bin/cat "$LOCK")"
+  [ ! -e "$LOCK.takeover-$dead" ] || fail "the takeover was left behind"
+  [ -z "$(docker_calls 'network create')" ] || fail "a network was created"
 }
 
 @test "the containers left on a network are removed with their volumes before the network" {
@@ -1145,7 +1188,8 @@ BODY
   scenario served $'on: workflow_dispatch\njobs:\n  db:\n    runs-on: ubuntu-latest\n    services:\n      postgres:\n        image: postgres\n    steps:\n      - run: echo'
   run bash "$SCRIPT" served
   [ "$status" -eq 2 ] || fail "status $status: $output"
-  contains "$output" "served/caller.yml" || fail "the caller is not named: $output"
+  contains "$output" "served/caller.yml (copied to " || fail "the caller is not named: $output"
+  contains "$output" "/served/work/.github/workflows/served-" || fail "the copy it read is not named: $output"
   contains "$output" "db" || fail "the job is not named: $output"
   [ -z "$(docker_calls 'network')" ] || fail "docker was asked for a network"
 }
@@ -1172,7 +1216,8 @@ BODY
   scenario remote $'on: workflow_dispatch\njobs:\n  call:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0'
   run bash "$SCRIPT" remote
   [ "$status" -eq 2 ] || fail "status $status: $output"
-  contains "$output" "remote/caller.yml calls blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0, a reusable workflow in the remote form" || fail "the call is not named: $output"
+  contains "$output" "remote/caller.yml (copied to " || fail "the caller is not named: $output"
+  contains "$output" ".yml) calls blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0, a reusable workflow in the remote form" || fail "the call is not named: $output"
   contains "$output" "call it as ./.github/workflows/check.yml, the snapshot's own" || fail "the local form is not named: $output"
   printf 'on: workflow_call\njobs:\n  next:\n    uses: someone/else/.github/workflows/deep.yml@main\n' > "$workflows/middle.yml"
   scenario through $'on: workflow_dispatch\njobs:\n  call:\n    uses: ./.github/workflows/middle.yml'

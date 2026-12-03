@@ -287,34 +287,38 @@ for scenario in "${scenarios_wanted[@]}"; do
 done
 
 
-# refuse_services CALLER - a setup error when CALLER, or a workflow under
+# refuse_services CALLER SOURCE - a setup error when CALLER, the copy of the
+# scenario's caller.yml SOURCE in its clone that act runs, or a workflow under
 # $repository's .github/workflows (the scenario's clone of the snapshot, where
 # act resolves them too) it calls with a local `uses:` (directly or
-# through another), has a job with `services:`. act 0.2.99 runs such a job on
+# through another), has a job with `services:`. A message names the caller as
+# SOURCE, the file to change, with the copy it read beside it. act 0.2.99 runs such a job on
 # a network of its own, an ordinary bridge with a route out, ignoring
 # --network: the job would leave the seal (docs/decisions/0027). A call in the
 # remote form (`OWNER/REPOSITORY/.github/workflows/X.yml@REF`) is refused
 # too: act would fetch it and run it without this scan.
 refuse_services() {
-  local queue=("$1") seen=" " file jobs uses use called
+  local queue=("$1") seen=" " file shown jobs uses use called
   while [ "${#queue[@]}" -gt 0 ]; do
     file="${queue[0]}"
     queue=("${queue[@]:1}")
     case "$seen" in *" $file "*) continue ;; esac
     seen="$seen$file "
-    [ -f "$file" ] || setup_error "$1 calls $file, which does not exist"
+    shown="$file"
+    [ "$file" != "$1" ] || shown="$2 (copied to $1)"
+    [ -f "$file" ] || setup_error "$2 calls $file, directly or through another workflow, which does not exist"
     jobs="$(yq -r '.jobs // {} | to_entries | .[] | select(.value.services != null) | .key' "$file")" ||
-      setup_error "could not read the jobs of $file"
+      setup_error "could not read the jobs of $shown"
     if [ -n "$jobs" ]; then
-      setup_error "$file: job $(printf '%s' "$jobs" | paste -sd, -) declares services:, which act 0.2.99 runs on a network of its own with a route out, so an integration run refuses it (docs/decisions/0027-integration-tests-sealed-network.md)"
+      setup_error "$shown: job $(printf '%s' "$jobs" | paste -sd, -) declares services:, which act 0.2.99 runs on a network of its own with a route out, so an integration run refuses it (docs/decisions/0027-integration-tests-sealed-network.md)"
     fi
-    uses="$(yq -r '.jobs // {} | .[] | .uses // ""' "$file")" || setup_error "could not read the jobs of $file"
+    uses="$(yq -r '.jobs // {} | .[] | .uses // ""' "$file")" || setup_error "could not read the jobs of $shown"
     for use in $uses; do
       case "$use" in
         ./.github/workflows/*) queue+=("$repository/${use#./}") ;;
         */.github/workflows/*)
           called="${use#*/.github/workflows/}"
-          setup_error "$file calls $use, a reusable workflow in the remote form, which act would fetch and run without the services: check - call it as ./.github/workflows/${called%@*}, the snapshot's own (docs/decisions/0027-integration-tests-sealed-network.md)"
+          setup_error "$shown calls $use, a reusable workflow in the remote form, which act would fetch and run without the services: check - call it as ./.github/workflows/${called%@*}, the snapshot's own (docs/decisions/0027-integration-tests-sealed-network.md)"
           ;;
       esac
     done
@@ -447,15 +451,48 @@ remove_network() {
 # caller's file name all carry the checkout's number. A lock whose process is
 # gone is stale: its networks are leftovers, removed before this run starts.
 # Another checkout's networks end in another number and are left alone.
-take_lock() { (set -C && printf '%s\n' "$$" > "$lock") 2> /dev/null; }
+#
+# take_lock - make the lock, holding this run's pid, or fail when it exists.
+# The pid is written first and linked into place, so the lock never exists
+# empty: an empty one would read as stale to a run starting at that moment.
+take_lock() {
+  local mine="$lock.$$"
+  printf '%s\n' "$$" > "$mine" || return 1
+  if ln "$mine" "$lock" 2> /dev/null; then
+    rm -f "$mine"
+    return 0
+  fi
+  rm -f "$mine"
+  return 1
+}
+already_running() {
+  setup_error "an integration run from this checkout is already running (pid $1) - wait for it, or run from another worktree"
+}
+# Two runs starting right after a crash both find the same stale lock. Only
+# the one that makes the takeover directory named for its holder clears it,
+# and only while it still reads that holder there: a run that read the lock
+# before another replaced it finds the new holder and stops, so it never
+# removes a live run's lock. Whichever run then takes the lock runs.
 if ! take_lock; then
   holder="$(cat "$lock" 2> /dev/null)" || holder=""
   if [ -n "$holder" ] && kill -0 "$holder" 2> /dev/null; then
-    setup_error "an integration run from this checkout is already running (pid $holder) - wait for it, or run from another worktree"
+    already_running "$holder"
   fi
-  log "integration: clearing the stale lock of pid ${holder:-unknown}"
-  rm -f "$lock"
-  take_lock || setup_error "could not take the run lock $lock"
+  takeover="$lock.takeover-${holder:-unknown}"
+  mkdir "$takeover" 2> /dev/null ||
+    setup_error "another integration run from this checkout is clearing the stale lock of pid ${holder:-unknown} - wait for it; if no run is going, one stopped while clearing it: remove $takeover"
+  current="$(cat "$lock" 2> /dev/null)" || current=""
+  if [ "$current" = "$holder" ]; then
+    log "integration: clearing the stale lock of pid ${holder:-unknown}"
+    rm -f "$lock"
+  fi
+  taken=0
+  take_lock && taken=1
+  rmdir "$takeover" 2> /dev/null || warn "could not remove $takeover - remove it by hand"
+  if [ "$taken" = 0 ]; then
+    holder="$(cat "$lock" 2> /dev/null)" || holder=""
+    already_running "${holder:-unknown}"
+  fi
 fi
 
 # remove_toolcache - act mounts a volume of one fixed name, act-toolcache, into
@@ -596,7 +633,7 @@ for scenario in "${scenarios_wanted[@]}"; do
     other_callers+=("$caller_copy")
   fi
   repository="$workdir"
-  refuse_services "$scenarios_dir/$scenario/caller.yml"
+  refuse_services "$caller_copy" "$scenarios_dir/$scenario/caller.yml"
   job_containers "$caller_copy" > "$run_dir/$scenario/job-containers"
   declared_jobs "$caller_copy" > "$run_dir/$scenario/declared-jobs.json"
 done

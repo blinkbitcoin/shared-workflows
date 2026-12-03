@@ -113,6 +113,19 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   6 ms; `curl https://1.1.1.1` with exit 7 in 5 ms.
 - `--container-daemon-socket -` is part of the seal: by default act mounts the
   Docker socket into every job, which could start a container off the network.
+- **What the resolver sink logs.** Every name a job resolves that no fake
+  answers as (a fake's Docker network alias resolves to the fake) is
+  answered with the sink's address and logged, and checked against the
+  scenario's `sink-allowed`: reaching an unexpected name on any port fails
+  the scenario at its lookup. A connection to the sink on TCP 80 or 443 is
+  logged again with its `Host` or TLS server name. Not logged: a connection
+  to a literal address, a host in `sink-allowed` or a fake's host reached on
+  a port nothing serves there, and UDP other than DNS. That is accepted: the
+  internal network refuses each at once, and a job that tolerated the refusal
+  would also have had to avoid the lookup the sink logs. Listening on every
+  other TCP port would have added only the port of an allowed host, for
+  65,533 sockets a cell (about 300 MB and a raised open-file limit, against a
+  7.5 GiB cell), so it was not done.
 - `actions/checkout@v7` with no `ref` asks for the default branch; a `501`
   failed the step after three tries and 27 seconds. Its
   `GET /repos/{owner}/{repository}/hash-algorithm` gets a tolerated `501`;

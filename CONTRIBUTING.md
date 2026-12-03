@@ -487,7 +487,10 @@ publish-production do this.
 A host no fake stands in for resolves to the **resolver sink**
 (`scripts/integration/resolver-sink.mjs`), which logs it and closes the
 connection at once, so a job reaching for it fails in milliseconds instead of
-hanging. Any sink line fails the scenario, naming the host (`(no host)` when
+hanging. Every name a job resolves that no fake answers as is logged at its
+lookup, so reaching an unexpected host on any port fails the scenario, and a
+connection to the sink on TCP 80 or 443 is logged again with its `Host` or
+TLS server name. Any sink line fails the scenario, naming the host (`(no host)` when
 the line names none):
 
 ```text
@@ -497,6 +500,12 @@ FAIL leak 1s: requests.sink: expected 0, got 1: DNS registry.example.org A (act 
 A scenario that reaches a host on purpose lists it in its `sink-allowed`, one
 per line: `hello` does, for the probe that proves the seal from inside its
 job.
+
+Not logged: a connection to a literal address, a host in `sink-allowed` or a
+host a fake answers as reached on a port nothing serves there, and UDP other
+than DNS. The internal network refuses each at once, and a job that tolerated
+the refusal would also have had to reach its host without a lookup the sink
+logs ([ADR 0027](docs/decisions/0027-integration-tests-sealed-network.md)).
 
 The package registries and release downloads (`registry.npmjs.org`,
 `rubygems.org`, the Maven and Gradle hosts, `nodejs.org`, `pypi.org`,
@@ -584,7 +593,13 @@ run without that check: a scenario calls the snapshot's own,
 
 One run per checkout at a time: a second is refused while the first is alive,
 and a run killed outright leaves a lock the next run clears, removing the
-networks and containers it left. The run removes every cell's containers and
+networks and containers it left. Two runs that start together after such a
+crash cannot both clear it: only the one that makes
+`<lock>.takeover-<dead pid>` (beside the lock under
+`~/.cache/shared-workflows-integration/`) removes the lock, and only while it
+still names that pid, so the other stops as already running. A run killed
+in that instant leaves the takeover directory, and the next run says to
+remove it. The run removes every cell's containers and
 network when it ends, passes, fails or is stopped with Ctrl-C or SIGTERM, and
 then every container still named `integration-<run>-` and every network of
 the run, so a `docker run` the signal cut short leaves nothing. Runs from
