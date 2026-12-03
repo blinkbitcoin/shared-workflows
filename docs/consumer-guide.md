@@ -3859,6 +3859,29 @@ jobs:
       android-signing-enabled: false
 ```
 
+### A bare app's E2E build
+
+`test-e2e.yml` builds one debug APK, `android/app/build/outputs/apk/debug/app-debug.apk`,
+and caches, uploads and installs that file. An Expo prebuild writes exactly
+that. A bare app whose `android/app/build.gradle` turns ABI splits on writes
+`app-<abi>-debug.apk` and `app-universal-debug.apk` instead, and `Build APK`
+fails naming the files it found. Turn the splits off for a debug build and keep
+them for a release one:
+
+```groovy
+// android/app/build.gradle
+def enableSeparateBuildPerCPUArchitecture = !gradle.startParameter.taskNames.any { it.toLowerCase().contains("debug") }
+
+android {
+    splits {
+        abi {
+            enable enableSeparateBuildPerCPUArchitecture
+            // reset(), include and universalApk as before
+        }
+    }
+}
+```
+
 ## `.workflows/` ignore list for consumers
 
 Every job self-checks-out this repo into `.workflows/` at `$GITHUB_WORKSPACE/.workflows`
