@@ -701,13 +701,19 @@ sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF | --from DIR] [-
   `check-code`, `check` and `ci` between the same markers, over the gates CI
   runs for the app. An app on npm, yarn or bun is moved to pnpm first
   (`lib/sync-package-manager.mjs`: `pnpm import` keeps the resolved versions), and
-  an app without this package gets it at the commit `--ref` names (`v0` when
-  not), so a new repository needs one command:
+  an app without this package gets it at the commit its workflows already call
+  shared-workflows at, so the `one-pin` row holds from the first run (a full SHA
+  as it is, with no `git ls-remote`; a tag or branch looked up; `v0` when they
+  call none; workflows that call two refs stop the run with exit 2, naming each
+  call). `--ref REF` takes `REF` instead, and re-pins an app that has the
+  package; when the workflows call another commit, the run names each call to
+  move to it. So a new repository needs one command:
   `pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" sync-tooling`
   (once `v0` is the next release after shared-workflows v0.30.0 and
   app-tooling 0.12.0, which shipped without `sync-tooling`). An app whose installed copy predates `sync-tooling` is
-  re-pinned at `--ref`; when that copy has none either, the run stops and says
-  so rather than leave pnpm to answer "Command not found", and `doctor` names
+  re-pinned the same way; when that copy has none either, the run stops and says
+  so (at the workflows' commit: move their `uses:` lines to a release that has
+  it) rather than leave pnpm to answer "Command not found", and `doctor` names
   the old copy and gives the `pnpm dlx` command as every fix. `--from DIR` takes
   the package from a local shared-workflows clone (`link:<DIR>/packages/app-tooling`,
   no `git ls-remote`, no GitHub) to try an unreleased one; it cannot go with
@@ -740,7 +746,8 @@ sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF | --from DIR] [-
   **Exit codes:** 0 once the sync is applied, even with steps left for a human,
   the last line `sync-tooling: done: N steps left` (or `sync-tooling: in sync`
   when it changed nothing); 1 on a failure (an install, a git lookup, an app it
-  cannot read), and under `--check` on any difference; 2 on a bad argument. In a directory with no `package.json` it refuses, and says to start
+  cannot read), and under `--check` on any difference; 2 on a bad argument (an
+  option given no value among them) or on workflows that call two refs. In a directory with no `package.json` it refuses, and says to start
   the app from react-native-mobile-template or with `pnpm create expo-app` first.
   `fix-tooling-pin` runs it after the install, from the package just installed,
   so a pin bump brings the versions with it; the contract's

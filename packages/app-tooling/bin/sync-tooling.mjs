@@ -13,17 +13,23 @@
 // scripts made pnpm's, the lockfile converted with `pnpm import` (which keeps
 // every resolved version), then the old lockfile and node_modules removed; what
 // needs a human is a note (lib/sync-package-manager.mjs). An app without this
-// package then gets it, at the shared-workflows commit --ref names (v0 when
-// not), looked up with git ls-remote; after the install the run goes on in the
-// installed copy, so the work is always done by the pinned version. CI callers
-// it creates in an app with none call that same commit, with its release tag.
+// package then gets it at the commit its own workflows already call
+// shared-workflows at (`uses: ...@<ref>`), so the package and the workflows are
+// one commit, as check-contract's one-pin row asks: a full SHA as it is, with no
+// request to GitHub, a tag or branch looked up with git ls-remote, and v0 in an
+// app whose workflows call none. Workflows that call two refs stop the run
+// (exit 2), naming each. --ref REF pins REF instead, and re-pins an app that
+// has the package; when the workflows call another commit, the run names each
+// call to move to it. After the install the run goes on in the installed copy,
+// so the work is always done by the pinned version. CI callers it creates in an
+// app with none call that same commit, with its release tag.
 //
 // --from DIR takes the package from a local shared-workflows clone or worktree
 // instead (link:<DIR>/packages/app-tooling), with no git ls-remote and no
 // request to GitHub, to try an unreleased, unpushed app-tooling in an app. A
 // link installs on one machine only: doctor and check-contract fail on it, and
-// a run without --from replaces it with the pin --ref names. --from and --ref
-// do not go together.
+// a run without --from replaces it with the pin above. --from and --ref do not
+// go together.
 //
 // It writes two things into package.json. The npm packages the shared checks
 // need, at the exact versions sync/dev-dependencies/package.json pins (Dependabot
@@ -59,12 +65,14 @@
 //
 // Exit codes: 0 once the sync is applied, even with steps left for a human
 // (the last line says "done: N steps left", or "in sync"); 1 on a failure, and
-// under --check on anything it would change; 2 on a bad argument. --check
-// changes nothing; a script that differs is a note, not a failure. The doctor reports the same findings
-// (syncFindings), so the two never disagree. --no-install writes package.json and
-// stops: fix-tooling-pin installs once itself. fix-tooling-pin runs this
-// after it moves the pin, so the pull request that moves shared-workflows
-// brings the versions with it.
+// under --check on anything it would change; 2 on a bad argument (an option
+// with no value among them) and on workflows that call two refs. --check
+// changes nothing; a script that differs is a note, not a failure. The doctor
+// reports the same findings (syncFindings), so the two never disagree.
+// --no-install writes the files and installs nothing, not even the package it
+// adds, and this run goes on itself; the steps it leaves say what to install.
+// fix-tooling-pin runs this (with an install) after it moves the pin, so the
+// change that moves shared-workflows brings the versions with it.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -95,7 +103,7 @@ import { platformFilesPlan } from '../lib/sync-platform-files.mjs';
 import { tsconfigManual } from '../lib/sync-tsconfig.mjs';
 import { WORKSPACE, workspaceWithBuilds } from '../lib/sync-workspace.mjs';
 import { eslintPlan, withEslintScripts, withoutEslint } from '../lib/sync-eslint.mjs';
-import { isCommit, linkedDeps, linkSpec, refFromRemote, SHARED, sharedDeps, specFor } from '../lib/pin.mjs';
+import { callerPins, isCommit, linkedDeps, linkSpec, refFromRemote, SHARED, sharedDeps, specFor } from '../lib/pin.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 
 const PACKAGE = '@blinkbitcoin/app-tooling';
@@ -130,6 +138,12 @@ export function predatesSyncTooling(root, io) {
 /** Why `pnpm exec sync-tooling` is not found in an app whose copy is `version`, and how to move on. */
 export const predates = (version, ref) =>
   `the installed ${PACKAGE} ${version} predates sync-tooling, so pnpm exec finds no sync-tooling; ${ref} is pinned to such a copy until it moves to the next release after shared-workflows v0.30.0 and app-tooling 0.12.0: run sync-tooling with --ref and a shared-workflows commit that has it`;
+/**
+ * Why `pnpm exec sync-tooling` is not found when this package follows the
+ * workflows to a commit whose copy is `version`: the workflows move first.
+ */
+const predatesAtWorkflows = (version, source) =>
+  `the installed ${PACKAGE} ${version} predates sync-tooling, so pnpm exec finds no sync-tooling; ${PACKAGE} is pinned at ${source.ref}, the commit the workflows call (${source.pins.map(where).join(', ')}): move those uses: lines to a shared-workflows release that has sync-tooling (the next after v0.30.0), then run sync-tooling again`;
 /** pnpm-workspace.yaml with the shared build scripts allowed, written when it lacks one; the names added. */
 function allowBuilds(root, io, names, { write, log }) {
   const workspace = workspaceWithBuilds(io.read(path.join(root, WORKSPACE)), names);
@@ -138,24 +152,55 @@ function allowBuilds(root, io, names, { write, log }) {
   log(`${WORKSPACE}: allowed the build scripts of ${workspace.added.join(', ')} (allowBuilds), which pnpm 12 refuses to install without`);
 }
 
-/** The arguments, as `{ root, nativeStack, ref, from, checkOnly, install }`, or `{ error }`. `from` is the absolute path of the clone, or null. */
+/** The options that take a value. */
+const VALUED = new Set(['--root', '--native-stack', '--ref', '--from']);
+
+/**
+ * The arguments, as `{ root, nativeStack, ref, from, checkOnly, install }`, or
+ * `{ error }`. `ref` is null when --ref is not given (the workflows' pin, see
+ * pinSource); `from` is the absolute path of the clone, or null. An option's
+ * value is never the next option: `--from --check` is a missing value.
+ */
 export function parseArgs(argv, cwd) {
-  const args = { root: cwd, nativeStack: '', ref: 'v0', from: null, checkOnly: false, install: true };
-  let refGiven = false;
+  const args = { root: cwd, nativeStack: '', ref: null, from: null, checkOnly: false, install: true };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--check') args.checkOnly = true;
     else if (arg === '--no-install') args.install = false;
-    else if (arg === '--root' && argv[i + 1]) args.root = path.resolve(cwd, argv[++i]);
-    else if (arg === '--native-stack' && ['expo', 'bare'].includes(argv[i + 1])) args.nativeStack = argv[++i];
-    else if (arg === '--ref' && argv[i + 1]) {
-      args.ref = argv[++i];
-      refGiven = true;
-    } else if (arg === '--from' && argv[i + 1]) args.from = path.resolve(cwd, argv[++i]);
-    else return { error: `unexpected ${arg}: see sync-tooling --help` };
+    else if (VALUED.has(arg)) {
+      const value = argv[++i];
+      if (value === undefined || value === '' || value.startsWith('--')) return { error: `${arg} takes a value: see sync-tooling --help` };
+      if (arg === '--root') args.root = path.resolve(cwd, value);
+      else if (arg === '--ref') args.ref = value;
+      else if (arg === '--from') args.from = path.resolve(cwd, value);
+      else if (['expo', 'bare'].includes(value)) args.nativeStack = value;
+      else return { error: `--native-stack takes expo or bare, not ${value}: see sync-tooling --help` };
+    } else return { error: `unexpected ${arg}: see sync-tooling --help` };
   }
-  if (refGiven && args.from !== null) return { error: '--from takes the package from a local clone and --ref from GitHub: give one of them' };
+  if (args.ref !== null && args.from !== null) return { error: '--from takes the package from a local clone and --ref from GitHub: give one of them' };
   return args;
+}
+
+/** A call to shared-workflows, as `file:line @ref`. */
+const where = (pin) => `${pin.file}:${pin.line} @${pin.ref}`;
+
+/**
+ * Where to pin this package, as `{ ref, source, pins }`: --ref when given
+ * (source '--ref'); else the one ref the app's workflows call shared-workflows
+ * at (source 'workflows'), so the package and the workflows are one commit;
+ * else v0 (source 'default'). `pins` is every call (lib/pin.mjs callerPins, the
+ * one-pin row's reader). Workflows that call two or more refs are `{ error }`,
+ * naming each call and the fix.
+ */
+export function pinSource(callers, ref) {
+  const pins = callerPins(callers);
+  if (ref !== null) return { ref, source: '--ref', pins };
+  const refs = [...new Set(pins.map((pin) => pin.ref))];
+  if (refs.length === 0) return { ref: 'v0', source: 'default', pins };
+  if (refs.length === 1) return { ref: refs[0], source: 'workflows', pins };
+  return {
+    error: `sync-tooling: the workflows call shared-workflows at ${refs.length} refs, so there is no one commit to pin ${PACKAGE} at: ${pins.map(where).join(', ')}. Move every one of those uses: lines to the same ref (check-contract's one-pin row asks it too), or give --ref`,
+  };
 }
 
 /** Why `dir` is no shared-workflows clone that holds this package, or null when it is one. */
@@ -328,7 +373,7 @@ export function describePlan(changes) {
       ...(changes.migration
         ? [`the app is on ${changes.migration.manager}${changes.migration.lockfiles.length > 0 ? ` (${changes.migration.lockfiles.join(', ')})` : ''}: sync-tooling moves it to pnpm`]
         : []),
-      ...(changes.appToolingMissing ? [`${PACKAGE} is not a dependency: sync-tooling adds it at the shared-workflows ref --ref names, v0 when not`] : []),
+      ...(changes.appToolingMissing ? [`${PACKAGE} is not a dependency: sync-tooling adds it at the commit the workflows call shared-workflows at (v0 when they call none, or the ref --ref names)`] : []),
       ...manual,
       ...Object.entries(changes.missingScripts).map(([name, command]) => `the "${name}" script is missing; the shared one is "${command}"`),
       ...changes.loops.filter((loop) => loop.want !== null).map((loop) => `${looping(loop)}; the shared one is "${loop.want}"`),
@@ -379,10 +424,14 @@ export function syncFindings(root, { io = defaultIo, contract = readContract(), 
   return { problems, manual, notes, appToolingMissing: changes.appToolingMissing, packageManager: changes.migration?.manager ?? 'pnpm', predates: predatesSyncTooling(consumer.root, consumer.io), linked: linkedDeps(consumer.pkg) };
 }
 
+/** shared-workflows' tags and branches, as `git ls-remote` lists them; throws when git cannot list them. */
+function listShared(exec) {
+  return String(exec('git', ['ls-remote', '--tags', '--heads', `https://github.com/${SHARED}.git`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+}
+
 /** What `ref` names in shared-workflows, as `{ commit, version }`, or null; throws when git cannot list it. */
 function resolveSharedRef(ref, exec) {
-  const listing = exec('git', ['ls-remote', '--tags', '--heads', `https://github.com/${SHARED}.git`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  return refFromRemote(String(listing), ref);
+  return refFromRemote(listShared(exec), ref);
 }
 
 /**
@@ -424,28 +473,65 @@ function migrate(consumer, { exec, write, log, error }) {
 }
 
 /**
- * Add this package to an app that lacks it, at the commit `args.ref` names,
- * then install and go on in the installed copy. Returns the exit code, or null
- * with --no-install, where this run goes on itself.
+ * The commit and release tag to pin this package at, as `{ commit, version }`,
+ * having said on `log` which workflow calls --ref leaves at another commit; or
+ * the exit code, having said why on `error`. A full SHA the workflows call is
+ * taken as it is, with its `# vX.Y.Z`, and asks git nothing.
  */
-function bootstrap(consumer, args, { exec, write, log, error, io, devDependencies }) {
+function pinTarget(source, { exec, log, error }) {
+  if (source.source === 'workflows' && isCommit(source.ref)) {
+    const comment = source.pins[0].comment;
+    return { commit: source.ref, version: /^v\d+\.\d+\.\d+$/.test(comment) ? comment : null };
+  }
+  let listing;
+  try {
+    listing = listShared(exec);
+  } catch (e) {
+    error(`sync-tooling: git ls-remote failed, so ${PACKAGE} cannot be added at ${source.ref}: ${String(e.message).split('\n')[0]}`);
+    return 1;
+  }
+  const found = refFromRemote(listing, source.ref);
+  if (found === null) {
+    const called = source.source === 'workflows' ? `, which the workflows call (${source.pins.map(where).join(', ')}): move them to a tag or commit that is there, or give --ref` : '';
+    error(`sync-tooling: ${source.ref} is no tag, branch or commit of ${SHARED}${called}`);
+    return 1;
+  }
+  if (source.source === '--ref') {
+    const elsewhere = source.pins.filter((pin) => (isCommit(pin.ref) ? pin.ref : refFromRemote(listing, pin.ref)?.commit) !== found.commit);
+    if (elsewhere.length > 0) {
+      const at = found.version ? `${found.commit} # ${found.version}` : found.commit;
+      log(`note: --ref ${source.ref} is ${found.commit}, but the workflows call another commit (${elsewhere.map(where).join(', ')}): move those uses: lines to @${at} too, so the workflows and ${PACKAGE} are one commit (check-contract's one-pin row)`);
+    }
+  }
+  return found;
+}
+
+/**
+ * Add this package to an app that lacks it, or re-pin it, at the commit
+ * pinSource names (or link it to --from), then install and go on in the
+ * installed copy. Returns the exit code, or null when this run goes on itself:
+ * with --no-install, and when only --ref brought it here and the package is at
+ * that commit already.
+ */
+function bootstrap(consumer, args, { refOnly }, { exec, write, log, error, io, devDependencies }) {
   const have = consumer.deps[PACKAGE] ?? null;
   const field = consumer.pkg.dependencies?.[PACKAGE] === undefined ? 'devDependencies' : 'dependencies';
   let want;
   let said;
+  let source = null;
   if (args.from === null) {
-    let found;
-    try {
-      found = resolveSharedRef(args.ref, exec);
-    } catch (e) {
-      error(`sync-tooling: git ls-remote failed, so ${PACKAGE} cannot be added at ${args.ref}: ${String(e.message).split('\n')[0]}`);
-      return 1;
+    source = pinSource(consumer.callers, args.ref);
+    if (source.error) {
+      error(source.error);
+      return 2;
     }
-    if (found === null) {
-      error(`sync-tooling: ${args.ref} is no tag, branch or commit of ${SHARED}`);
-      return 1;
-    }
+    const found = pinTarget(source, { exec, log, error });
+    if (typeof found === 'number') return found;
     want = specFor(found.commit, PACKAGE_DIR);
+    if (refOnly && want === have) {
+      log(`${PACKAGE} is at ${found.commit} already, the commit --ref ${args.ref} names`);
+      return null;
+    }
     said = `${have === null ? 'added' : 'pinned'} ${PACKAGE} at ${found.commit}${found.version ? ` (${found.version})` : ''}`;
     if (linkedDeps(consumer.pkg).some((dep) => dep.name === PACKAGE)) said += `, replacing its link (${have})`;
   } else {
@@ -461,7 +547,13 @@ function bootstrap(consumer, args, { exec, write, log, error, io, devDependencie
   for (const command of [['install'], handOff]) {
     const old = command === handOff ? predatesSyncTooling(consumer.root, io) : null;
     if (old !== null) {
-      error(`sync-tooling: ${predates(old, args.ref)}`);
+      const why =
+        source === null
+          ? `the clone at ${args.from} holds ${PACKAGE} ${old}, which predates sync-tooling, so pnpm exec finds no sync-tooling: check out a shared-workflows commit that has it there, then run sync-tooling again`
+          : source.source === 'workflows'
+            ? predatesAtWorkflows(old, source)
+            : predates(old, source.ref);
+      error(`sync-tooling: ${why}`);
       return 1;
     }
     try {
@@ -577,10 +669,12 @@ export function main(
     if (moved) consumer = reread();
     // --from re-pins to its link unless the app has that link already; without
     // it, a link left by an earlier --from is replaced with the GitHub pin.
+    // --ref re-pins an app that has the package; a run without it leaves the pin.
     const linked = linkedDeps(consumer.pkg).some((dep) => dep.name === PACKAGE);
     const repin = args.from === null ? linked : consumer.deps[PACKAGE] !== linkSpec(path.join(args.from, PACKAGE_DIR));
-    if (consumer.deps[PACKAGE] === undefined || predatesSyncTooling(consumer.root, io) !== null || repin) {
-      const code = bootstrap(consumer, args, effects);
+    const needed = consumer.deps[PACKAGE] === undefined || predatesSyncTooling(consumer.root, io) !== null || repin;
+    if (needed || args.ref !== null) {
+      const code = bootstrap(consumer, args, { refOnly: !needed }, effects);
       if (code !== null) return code;
       consumer = reread();
     }

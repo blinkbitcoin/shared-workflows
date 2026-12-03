@@ -59,7 +59,10 @@ Two more programs of the package keep it right afterwards. When the `uses:`
 pins move (Dependabot moves them, and cannot move the package),
 `pnpm exec fix-tooling-pin` moves the package to the same commit and relocks;
 until it runs, the contract check blocks. It then runs `sync-tooling`, which
-names the steps that are yours to make and fails until they are made; the
+applies what it can and lists the steps that are yours to make. It exits 0
+once it has applied the sync, even with those steps left, 1 on a failure, and
+2 on a bad argument; `sync-tooling --check`, `doctor` and the pull request's
+Contract job are what fail until the steps are made. The
 consumer guide's "The steps it leaves to you" and "Trust exclusions" show each,
 before and after. `pnpm exec doctor` checks that your
 machine has the toolchain the app needs and that the app is in sync with the

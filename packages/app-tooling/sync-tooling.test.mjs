@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { defaultIo, readConsumer, readContract } from './bin/check-contract.mjs';
+import { defaultIo, readCallers, readConsumer, readContract } from './bin/check-contract.mjs';
 import { main, parseArgs, plan, pnpmFailed, syncFindings } from './bin/sync-tooling.mjs';
+import { pinProblems } from './lib/pin.mjs';
 import { withoutE2e } from './lib/sync-files.mjs';
 import { PLATFORMS } from './lib/platforms.mjs';
 import { readDevDependencies } from './lib/sync-dependencies.mjs';
@@ -235,7 +236,7 @@ test('fails without a package.json, or with one that does not parse, and on a ba
 });
 
 test('parseArgs reads every option and resolves --root against the working directory', () => {
-  assert.deepEqual(parseArgs([], '/work'), { root: '/work', nativeStack: '', ref: 'v0', from: null, checkOnly: false, install: true });
+  assert.deepEqual(parseArgs([], '/work'), { root: '/work', nativeStack: '', ref: null, from: null, checkOnly: false, install: true });
   assert.deepEqual(parseArgs(['--root', 'app', '--native-stack', 'expo', '--ref', 'v0.30.0', '--check', '--no-install'], '/work'), {
     root: path.resolve('/work', 'app'),
     nativeStack: 'expo',
@@ -244,9 +245,23 @@ test('parseArgs reads every option and resolves --root against the working direc
     checkOnly: true,
     install: false,
   });
-  assert.ok(parseArgs(['--root'], '/work').error);
-  assert.ok(parseArgs(['--native-stack', 'web'], '/work').error);
-  assert.ok(parseArgs(['--ref'], '/work').error);
+  assert.equal(parseArgs(['--native-stack', 'web'], '/work').error, '--native-stack takes expo or bare, not web: see sync-tooling --help');
+});
+
+test('an option with no value is a bad argument, exit 2, never the next option taken as its value', () => {
+  for (const option of ['--root', '--native-stack', '--ref', '--from']) {
+    const message = `${option} takes a value: see sync-tooling --help`;
+    assert.equal(parseArgs([option], '/work').error, message, `${option} last`);
+    assert.equal(parseArgs([option, ''], '/work').error, message, `${option} empty`);
+    assert.equal(parseArgs([option, '--check'], '/work').error, message, `${option} --check`);
+    assert.equal(parseArgs([option, '--no-install'], '/work').error, message, `${option} --no-install`);
+  }
+  const dir = app(NONE);
+  for (const argv of [['--from', '--check'], ['--ref', '--no-install'], ['--root', '--check']]) {
+    const bad = run(argv, dir);
+    assert.deepEqual([bad.code, bad.error, bad.exec], [2, [`${argv[0]} takes a value: see sync-tooling --help`], []], argv.join(' '));
+  }
+  assert.equal(read(dir).devDependencies, undefined, 'package.json untouched');
 });
 
 test('plan is what main applies: nothing for an app that has it all', () => {
@@ -793,7 +808,7 @@ test('the bootstrap fails, saying why, on a git that cannot list, a ref that is 
 test('--check names a missing package and asks git nothing', () => {
   const { code, error, exec } = run(['--check'], app(NONE));
   assert.equal(code, 1);
-  assert.equal(error[0], '@blinkbitcoin/app-tooling is not a dependency: sync-tooling adds it at the shared-workflows ref --ref names, v0 when not');
+  assert.equal(error[0], '@blinkbitcoin/app-tooling is not a dependency: sync-tooling adds it at the commit the workflows call shared-workflows at (v0 when they call none, or the ref --ref names)');
   assert.deepEqual(exec, []);
 });
 
@@ -859,6 +874,103 @@ test('every pnpm process runs with corepack strict mode off, so an app that decl
   assert.equal(envs[0].PATH, process.env.PATH, 'the rest of the environment is kept');
 });
 
+// --- the pin the workflows already call ------------------------------------------
+
+const OLD = 'a'.repeat(40);
+/** A caller of `workflow` at `ref`, its uses: on line 3. */
+const callAt = (workflow, ref) => `jobs:\n  a:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/${workflow}@${ref}\n`;
+const TOOLING = '@blinkbitcoin/app-tooling';
+
+test('without --ref the package follows the full SHA the workflows call, with its release tag, asking git nothing, so one-pin holds', () => {
+  const dir = app(NONE, { 'ci.yml': callAt('check.yml', `${OLD} # v0.29.0`), 'pr-title.yml': callAt('pr-title.yml', `${OLD} # v0.29.0`) });
+  const { code, log, exec } = run(['--native-stack', 'bare'], dir);
+  assert.equal(code, 0);
+  assert.deepEqual(exec, [['pnpm', 'install', '<app>'], ['pnpm', 'exec', 'sync-tooling', '--root', dir, '--native-stack', 'bare', '<app>']]);
+  assert.equal(log[0], `added ${TOOLING} at ${OLD} (v0.29.0)`);
+  assert.equal(read(dir).devDependencies[TOOLING], SPEC(OLD));
+  assert.deepEqual(pinProblems({ callers: readCallers(dir), pkg: read(dir), lockfile: null }), [], "check-contract's one-pin row");
+  // A SHA without its # vX.Y.Z is taken as it is, with no release named.
+  const untagged = run(['--native-stack', 'bare', '--no-install'], app(NONE, { 'ci.yml': callAt('check.yml', OLD) }));
+  assert.equal(untagged.log[0], `added ${TOOLING} at ${OLD}`);
+  assert.ok(!untagged.exec.some(([cmd]) => cmd === 'git'));
+});
+
+test('workflows that call a tag or branch take the package to its commit, looked up with git; one that is not there is named with its calls', () => {
+  const dir = app(NONE, { 'ci.yml': callAt('check.yml', 'main') });
+  const { code, log } = run(['--native-stack', 'bare', '--no-install'], dir, { answers: GIT });
+  assert.equal(code, 0);
+  assert.equal(log[0], `added ${TOOLING} at ${'f'.repeat(40)}`);
+  const gone = run([], app(NONE, { 'ci.yml': callAt('check.yml', 'v9') }), { answers: GIT });
+  assert.deepEqual(
+    [gone.code, gone.error],
+    [1, ['sync-tooling: v9 is no tag, branch or commit of blinkbitcoin/shared-workflows, which the workflows call (ci.yml:3 @v9): move them to a tag or commit that is there, or give --ref']],
+  );
+});
+
+test('workflows that call two refs stop the run with exit 2, naming each call and the fix, before anything is written or asked', () => {
+  const dir = app(NONE, { 'ci.yml': callAt('check.yml', `${OLD} # v0.29.0`), 'pr-title.yml': callAt('pr-title.yml', 'v0') });
+  const { code, error, exec } = run([], dir, { answers: GIT });
+  assert.deepEqual([code, exec], [2, []]);
+  assert.deepEqual(error, [
+    `sync-tooling: the workflows call shared-workflows at 2 refs, so there is no one commit to pin ${TOOLING} at: ci.yml:3 @${OLD}, pr-title.yml:3 @v0. Move every one of those uses: lines to the same ref (check-contract's one-pin row asks it too), or give --ref`,
+  ]);
+  assert.equal(read(dir).devDependencies, undefined, 'package.json untouched');
+});
+
+test('--ref overrides the workflows, and names each call left at another commit, with or without a release tag', () => {
+  const dir = app(NONE, { 'ci.yml': callAt('check.yml', `${OLD} # v0.29.0`), 'pr-title.yml': callAt('pr-title.yml', 'v9') });
+  const { code, log } = run(['--ref', 'v0', '--native-stack', 'bare', '--no-install'], dir, { answers: GIT });
+  assert.equal(code, 0);
+  assert.equal(read(dir).devDependencies[TOOLING], SPEC(RELEASE));
+  assert.deepEqual(log.slice(0, 2), [
+    `note: --ref v0 is ${RELEASE}, but the workflows call another commit (ci.yml:3 @${OLD}, pr-title.yml:3 @v9): move those uses: lines to @${RELEASE} # v0.31.0 too, so the workflows and ${TOOLING} are one commit (check-contract's one-pin row)`,
+    `added ${TOOLING} at ${RELEASE} (v0.31.0)`,
+  ]);
+  const branch = run(['--ref', 'main', '--no-install'], app(NONE, { 'ci.yml': callAt('check.yml', `${OLD} # v0.29.0`) }), { answers: GIT });
+  assert.ok(branch.log[0].includes(`move those uses: lines to @${'f'.repeat(40)} too`), branch.log[0]);
+  // Workflows on a tag at the same commit, or on that commit, need no move.
+  for (const ref of ['v0', `${RELEASE} # v0.31.0`]) {
+    const same = run(['--ref', 'v0.31.0', '--no-install'], app(NONE, { 'ci.yml': callAt('check.yml', ref) }), { answers: GIT });
+    assert.ok(!same.log.some((line) => line.startsWith('note: --ref')), ref);
+  }
+});
+
+test('--ref re-pins an app that has the package, then installs and hands over; at that commit already, the run says so and goes on', () => {
+  const pinned = app({ ...NONE, devDependencies: { [TOOLING]: SPEC(OLD) } });
+  const moved = run(['--ref', 'v0', '--native-stack', 'bare'], pinned, { answers: GIT });
+  assert.equal(moved.code, 0);
+  assert.equal(moved.log[0], `pinned ${TOOLING} at ${RELEASE} (v0.31.0)`);
+  assert.equal(read(pinned).devDependencies[TOOLING], SPEC(RELEASE));
+  assert.deepEqual(moved.exec.slice(1), [['pnpm', 'install', '<app>'], ['pnpm', 'exec', 'sync-tooling', '--root', pinned, '--native-stack', 'bare', '<app>']]);
+  const there = app({ ...NONE, devDependencies: { [TOOLING]: SPEC(RELEASE) } });
+  const same = run(['--ref', 'v0', '--native-stack', 'bare', '--no-install'], there, { answers: GIT });
+  assert.equal(same.code, 0);
+  assert.equal(same.log[0], `${TOOLING} is at ${RELEASE} already, the commit --ref v0 names`);
+  assert.ok(same.log.includes('created Makefile'), 'this run goes on');
+  // Without --ref an app that has the package is not re-pinned, whatever its workflows call.
+  const kept = app({ ...NONE, devDependencies: { [TOOLING]: SPEC(OLD) } }, { 'ci.yml': callAt('check.yml', 'v0') });
+  run(['--native-stack', 'bare', '--no-install'], kept, { answers: GIT });
+  assert.equal(read(kept).devDependencies[TOOLING], SPEC(OLD));
+});
+
+/** node_modules holding a copy of the package from before sync-tooling. */
+function oldCopy(dir) {
+  mkdirSync(path.join(dir, 'node_modules', '@blinkbitcoin', 'app-tooling'), { recursive: true });
+  writeFileSync(path.join(dir, 'node_modules', '@blinkbitcoin', 'app-tooling', 'package.json'), JSON.stringify({ version: '0.11.0', bin: { doctor: 'bin/doctor.mjs' } }));
+}
+
+test('a copy from before sync-tooling at the commit the workflows call stops the run naming the calls to move, not a re-pin that one-pin undoes', () => {
+  const dir = app({ ...NONE, devDependencies: { [TOOLING]: SPEC(OLD) } }, { 'ci.yml': callAt('check.yml', `${OLD} # v0.29.0`) });
+  oldCopy(dir);
+  const { code, error, exec } = run(['--native-stack', 'bare'], dir);
+  assert.equal(code, 1);
+  assert.equal(read(dir).devDependencies[TOOLING], SPEC(OLD), 'left at the workflows\' commit');
+  assert.deepEqual(exec, [['pnpm', 'install', '<app>']]);
+  assert.deepEqual(error, [
+    `sync-tooling: the installed ${TOOLING} 0.11.0 predates sync-tooling, so pnpm exec finds no sync-tooling; ${TOOLING} is pinned at ${OLD}, the commit the workflows call (ci.yml:3 @${OLD}): move those uses: lines to a shared-workflows release that has sync-tooling (the next after v0.30.0), then run sync-tooling again`,
+  ]);
+});
+
 // --- --from: a local clone instead of GitHub --------------------------------------
 
 /** A shared-workflows clone holding the package under `name`, or with no package.json when `name` is null. */
@@ -871,11 +983,11 @@ function clone(name = '@blinkbitcoin/app-tooling') {
 const LINK = (dir) => `link:${dir}/packages/app-tooling`;
 
 test('--from takes a path, resolved against the working directory, and refuses --ref beside it', () => {
-  assert.deepEqual(parseArgs(['--from', '../clone'], '/work/app'), { root: '/work/app', nativeStack: '', ref: 'v0', from: '/work/clone', checkOnly: false, install: true });
+  assert.deepEqual(parseArgs(['--from', '../clone'], '/work/app'), { root: '/work/app', nativeStack: '', ref: null, from: '/work/clone', checkOnly: false, install: true });
   assert.equal(parseArgs([], '/work/app').from, null);
   assert.match(parseArgs(['--from', '/x', '--ref', 'v0'], '/').error, /^--from takes the package from a local clone and --ref from GitHub: give one of them$/);
   assert.match(parseArgs(['--ref', 'v0', '--from', '/x'], '/').error, /give one of them/);
-  assert.match(parseArgs(['--from'], '/').error, /^unexpected --from/);
+  assert.match(parseArgs(['--from'], '/').error, /^--from takes a value/);
 });
 
 test('--from with --ref, a directory with no package, or one that names another package is a bad argument, exit 2, and nothing is written', () => {
@@ -937,6 +1049,17 @@ test('a run without --from replaces a link with the GitHub pin and says so', () 
   assert.equal(read(dir).devDependencies['@blinkbitcoin/app-tooling'], SPEC(RELEASE));
   assert.equal(log[0], `pinned @blinkbitcoin/app-tooling at ${RELEASE} (v0.31.0), replacing its link (${LINK('/some/clone')})`);
   assert.ok(!stepped(log, 'is linked to'), 'no link left to warn about');
+});
+
+test('--from a clone whose copy predates sync-tooling stops naming the clone and the fix', () => {
+  const from = clone();
+  const dir = app(NONE);
+  oldCopy(dir);
+  const { code, error } = run(['--native-stack', 'bare', '--from', from], dir);
+  assert.deepEqual(
+    [code, error],
+    [1, [`sync-tooling: the clone at ${from} holds ${TOOLING} 0.11.0, which predates sync-tooling, so pnpm exec finds no sync-tooling: check out a shared-workflows commit that has it there, then run sync-tooling again`]],
+  );
 });
 
 test('doctor findings carry the links, and a copy with none says so', () => {

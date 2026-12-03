@@ -413,9 +413,16 @@ It arrives in the next release after shared-workflows v0.30.0 and app-tooling
   is resolved afresh within its ranges. What needs a human is a note: a script
   that still calls another manager, npm `overrides` (pnpm's syntax differs),
   and yarn's or bun's own settings files.
-- **This package**, when the app lacks it: added at the shared-workflows commit
-  `--ref` names (`v0` when not), looked up with `git ls-remote`, then
-  installed; the run goes on in the installed copy, so the work is done by the
+- **This package**, when the app lacks it: added at the commit the app's own
+  workflows already call shared-workflows at, so the package and the `uses:`
+  lines are one commit and the contract's `one-pin` row holds. A full SHA is
+  taken as it is, with no request to GitHub; a tag or branch is looked up with
+  `git ls-remote`; an app whose workflows call none gets `v0`. Workflows that
+  call two refs stop the run with exit 2, naming each `uses:` line: move them
+  to one ref, or give `--ref`. `--ref REF` takes `REF` instead, and re-pins an
+  app that has the package already; when the workflows call another commit,
+  the run names each `uses:` line to move to it (it does not edit them). The
+  package is then installed; the run goes on in the installed copy, so the work is done by the
   pinned version whatever copy started it. `--from DIR` takes it from a local
   clone instead ([below](#trying-an-unreleased-app-tooling-locally)).
 - **ESLint, which oxlint and Biome replace.** An `eslint.config.*` (`.js`,
@@ -510,7 +517,7 @@ configuration, and keeps its own TypeScript version, Jest and Metro.
 pnpm exec sync-tooling                # apply and install
 pnpm exec sync-tooling --check        # change nothing; exit 1 on any difference, 0 in sync
 pnpm exec sync-tooling --no-install   # write the files, install nothing
-pnpm exec sync-tooling --ref REF      # take this package at that tag, branch or commit of shared-workflows (v0 when not given)
+pnpm exec sync-tooling --ref REF      # pin this package at that tag, branch or commit of shared-workflows, re-pinning it (default: the workflows' pin, else v0)
 pnpm exec sync-tooling --from DIR     # take it from a local shared-workflows clone, no GitHub (below)
 ```
 
@@ -523,7 +530,8 @@ shared-workflows; `sync-tooling` checks that
 no `git ls-remote` and fetches nothing, and writes the dependency as
 `link:<absolute DIR>/packages/app-tooling` (absolute, so it means the same
 wherever pnpm runs). Everything else it writes is unchanged. `--from` and
-`--ref` together, a `DIR` with no such package, and a missing value exit 2.
+`--ref` together, a `DIR` with no such package, and an option given no value
+(`--from --check` is no path) exit 2.
 
 ```sh
 pnpm dlx --package="git+file://<clone>#<commit>&path:/packages/app-tooling" sync-tooling --from <clone>
@@ -538,7 +546,8 @@ A link installs on one machine only, so it cannot be merged: `doctor` fails on
 it (fix: run `sync-tooling` without `--from` to pin a shared-workflows
 commit), the contract check's `one-pin` row fails on it in CI with the same
 fix, and the run's next steps say so. A run without `--from` replaces the link
-with the pin `--ref` names (`v0` when not) and says it did.
+with a pin, chosen as for an app that lacks the package (the workflows' commit,
+`--ref`, or `v0`), and says it did.
 
 After `--no-install`, run `pnpm install` before any `pnpm exec`: pnpm 12
 installs on its own at the first `pnpm exec`, all of it, without saying so.
@@ -557,10 +566,11 @@ naming why for each tool it leaves out.
 Some changes are a program or a choice, so `sync-tooling` lists them among
 its numbered next steps and still exits 0: the sync is applied, and its last
 line says `sync-tooling: done: N steps left`. It exits 1 only on a failure
-(an install, a git lookup, an app it cannot read). `--check` and `doctor` fail
-on these steps until they are made, and `fix-tooling-pin` (which moves the
-pin, installs and runs `sync-tooling`, and opens no pull request itself) exits
-1 on them the same way. An app taking the release that brought the platform versions and
+(an install, a git lookup, an app it cannot read), and 2 on a bad argument.
+`--check` and `doctor` fail on these steps until they are made, and so does
+the pull request's Contract job; `fix-tooling-pin` (which moves the pin,
+installs and runs `sync-tooling`, and opens no pull request itself) exits 1 on
+them the same way. An app taking the release that brought the platform versions and
 TypeScript 7 makes three:
 
 1. Export `app.config.ts` through `withPlatformVersions`
