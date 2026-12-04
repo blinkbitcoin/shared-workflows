@@ -460,9 +460,12 @@ to the package proxy, which records and replays it like any download; the
 proxy answers `github.com` for those paths alone. As on GitHub, reading needs
 no credentials (every repository it serves is public) and writing does: a push,
 or a `POST`, `PATCH`, `PUT` or `DELETE` to an API route (GraphQL included),
-without an `Authorization` header holding a token is a `401` (a push gets the
-`WWW-Authenticate: Basic` challenge git answers with its credentials), logged
-as `denied`, which fails the scenario. Any token passes - act's
+without an `Authorization` header holding a token is a `401`, logged as
+`denied`, which fails the scenario. A push's first request, its anonymous
+`info/refs?service=git-receive-pack`, gets the `WWW-Authenticate: Basic`
+challenge instead, logged as `challenged`, which fails nothing: git with
+credentials in the URL or a helper asks that way first and then again with
+them, and git with none fails the push on its own. Any token passes - act's
 `GITHUB_TOKEN`, `integration-fake-token`, reaches a job as `github.token`, and
 `actions/checkout` persists it for git - so a step that forgets `GH_TOKEN`, or
 pushes through a checkout with `persist-credentials: false`, fails here as it

@@ -272,6 +272,16 @@ describe('assertRun', () => {
     ]);
   });
 
+  test("the fake GitHub's challenge to a push fails nothing; a receive-pack or an API write it denied counts", () => {
+    const github = (method, path, outcome) => ({ service: 'github', host: 'github.com', method, path, status: outcome === 'served' ? 200 : 401, outcome });
+    const challenged = github('GET', '/o/r/info/refs?service=git-receive-pack', 'challenged');
+    const authenticated = [challenged, github('GET', '/o/r/info/refs?service=git-receive-pack', 'served'), github('POST', '/o/r/git-receive-pack', 'served')];
+    const passed = assertRun(fixture({ run: run({ 'requests.jsonl': lines(authenticated) }) }).runDir, { jobs: {} }, []);
+    assert.deepEqual(passed.failures, [], 'challenged, then answered with credentials');
+    const denied = assertRun(fixture({ run: run({ 'requests.jsonl': lines([challenged, github('POST', '/o/r/git-receive-pack', 'denied')]) }) }).runDir, { jobs: {} }, []);
+    assert.deepEqual(denied.failures, ['requests.denied: expected 0, got 1: POST github.com /o/r/git-receive-pack']);
+  });
+
   test('an answer cut short counts as an upstream-error unless a later request for the same thing was answered', () => {
     const at = (method, outcome, extra = {}) => ({ ...proxy(outcome), method, path: '/@graphql-tools%2Fdelegate', ...extra });
     const cut = (method = 'GET', extra = {}) => at(method, 'upstream-error', { reason: 'aborted', ...extra });

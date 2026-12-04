@@ -137,8 +137,11 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   (`info/refs?service=git-receive-pack` and `git-receive-pack`) without an
   `Authorization` header holding a token is a `401` with a
   `WWW-Authenticate: Basic` challenge, and an API write (`POST`, `PATCH`,
-  `PUT`, `DELETE`, GraphQL included) a `401 Requires authentication`, each
-  logged as `denied`. It checks that a token was sent, not which: act passes
+  `PUT`, `DELETE`, GraphQL included) a `401 Requires authentication`. The
+  receive-pack and the API write are logged as `denied`, which fails the
+  scenario; the `info/refs` challenge is logged as `challenged`, which does
+  not, because git with credentials in the URL or a helper asks anonymously
+  first and answers the challenge, and git with none fails the push itself. It checks that a token was sent, not which: act passes
   `GITHUB_TOKEN=integration-fake-token`, the App token the fake mints is
   another, and permission scopes are not modelled. Reads stay anonymous, as
   for a public repository. Before this, an anonymous push or write succeeded,

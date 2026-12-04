@@ -861,7 +861,7 @@ test('run as a program, it says ready, answers, and exits 0 on SIGTERM', async (
   assert.equal(lines(log)[0].outcome, 'undeclared');
 });
 
-test('a push needs credentials: without them info/refs and git-receive-pack are a 401 Basic challenge, logged as denied, and nothing lands; a clone needs none', async () => {
+test('a push needs credentials: without them info/refs and git-receive-pack are a 401 Basic challenge, the first logged as challenged and the second as denied, and nothing lands; a clone needs none', async () => {
   const { repos, commit } = repositories();
   const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
   const into = mkdtempSync(path.join(scratch, 'anonymous-'));
@@ -884,10 +884,28 @@ test('a push needs credentials: without them info/refs and git-receive-pack are 
   }
   assert.equal(git(path.join(repos, 'x/y.git'), 'rev-parse', 'main'), commit, 'nothing landed');
   assert.deepEqual(github.state.pushes, []);
-  const denied = github.entries.filter((entry) => entry.outcome === 'denied').map((entry) => `${entry.method} ${entry.path} ${entry.status}`);
-  assert.ok(denied.includes('GET /x/y/info/refs?service=git-receive-pack 401'), JSON.stringify(github.entries));
-  assert.ok(denied.includes('POST /x/y.git/git-receive-pack 401'), JSON.stringify(github.entries));
+  // The advertisement's 401 is the challenge git answers when it has credentials: challenged, not denied.
+  const refused = (outcome) => github.entries.filter((entry) => entry.outcome === outcome).map((entry) => `${entry.method} ${entry.path} ${entry.status}`);
+  assert.ok(refused('challenged').includes('GET /x/y/info/refs?service=git-receive-pack 401'), JSON.stringify(github.entries));
+  assert.deepEqual(refused('denied'), ['POST /x/y.git/git-receive-pack 401'], 'only the receive-pack itself is denied');
   assert.ok(github.entries.some((entry) => entry.path.startsWith('/x/y/info/refs?service=git-upload-pack') && entry.status === 200), 'the clone was served');
+});
+
+test('git with credentials in the URL is challenged on its anonymous first request, then pushes with them: the push lands and nothing is denied', async () => {
+  const { repos } = repositories();
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
+  const into = mkdtempSync(path.join(scratch, 'challenged-'));
+  await anonymousClient(github.port, into, 'clone', '-q', `https://github.com:${github.port}/x/y`, 'work');
+  const work = path.join(into, 'work');
+  git(work, 'commit', '-q', '--allow-empty', '-m', 'challenged');
+  const pushed = git(work, 'rev-parse', 'HEAD');
+  await anonymousClient(github.port, work, 'push', '-q', `https://x-access-token:integration-fake-token@github.com:${github.port}/x/y`, 'HEAD:refs/heads/main');
+  await github.close();
+  assert.equal(git(path.join(repos, 'x/y.git'), 'rev-parse', 'main'), pushed, 'the push landed');
+  assert.deepEqual(github.state.pushes, [{ repository: 'x/y', ref: 'refs/heads/main', sha: pushed }]);
+  const advertisements = github.entries.filter((entry) => entry.path === '/x/y/info/refs?service=git-receive-pack').map((entry) => [entry.status, entry.outcome]);
+  assert.deepEqual(advertisements, [[401, 'challenged'], [200, 'served']], 'challenged first, then answered with the credentials');
+  assert.deepEqual(github.entries.filter((entry) => entry.outcome === 'denied'), []);
 });
 
 test('git refuses a push that deletes the default branch', async () => {

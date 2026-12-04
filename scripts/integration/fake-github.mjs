@@ -19,8 +19,11 @@
 //   without an Authorization header holding a token (hasCredentials in
 //   fake-github-api.mjs; actions/checkout's persisted `basic
 //   x-access-token:<token>` is one) are GitHub's 401 with a `WWW-Authenticate:
-//   Basic` challenge, logged as `denied`, so git asks for credentials and,
-//   with none, fails. A push is recorded in the state's `pushes`, one
+//   Basic` challenge. On info/refs that is git's normal first exchange: git
+//   with credentials in the URL or a helper asks anonymously, then again with
+//   them, so it is logged as `challenged`, which fails nothing; git with none
+//   fails the push itself. The receive-pack itself without them is logged as
+//   `denied`, which fails the scenario. A push is recorded in the state's `pushes`, one
 //   `{ repository, ref, sha }` for each ref it moved, the zero sha for a ref it
 //   deleted; git itself refuses to delete the default branch.
 // - github.com/<owner>/<repository>/releases/download/...: forwarded to the
@@ -48,7 +51,8 @@
 // `reason` beside an error, and a `detail` beside an undeclared GraphQL
 // request: its operation and the start of its query (graphqlDetail in
 // fake-github-api.mjs). The outcomes are served, not-found, forwarded,
-// denied (a push or an API write without credentials), undeclared and error.
+// challenged (a push's first, anonymous info/refs), denied (a receive-pack or
+// an API write without credentials), undeclared and error.
 // An error after the answer's headers went out ends the connection instead.
 //
 // Once it listens it prints `ready port=N` on stdout (run.sh waits for it),
@@ -303,7 +307,7 @@ async function github(route, proxyUrl, proxyCa) {
     req.resume();
     route.res.writeHead(401, { 'www-authenticate': 'Basic realm="GitHub"', 'content-type': 'text/plain; charset=utf-8', 'content-length': 0 });
     route.res.end();
-    route.note(401, 'denied');
+    route.note(401, service === 'info/refs' ? 'challenged' : 'denied');
     return true;
   }
   let body;
