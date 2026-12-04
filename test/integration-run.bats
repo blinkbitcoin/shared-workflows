@@ -2105,8 +2105,8 @@ runner_of() { act_call "$1" | grep -oE 'ubuntu-latest=[^ ]+' | sed 's/^ubuntu-la
   [ "$(grep -c '10.0.0.9 act-caller-hello-0123' "$addresses")" -eq 1 ] || fail "recorded more than once: $(cat "$addresses")"
   local calls
   calls="$(cat "$FAKE_STATE/permissions-calls")"
-  [[ "$calls" =~ ^--caller\ .*/hello/work/\.github/workflows/hello-[0-9TZ]+-$CHECKOUT_ID\.yml\ --repository\ blinkbitcoin/shared-workflows=.*/hello/work\ --default\ read$ ]] ||
-    fail "the resolver's arguments: $calls"
+  local wanted='^--caller .*/hello/work/\.github/workflows/hello-[0-9TZ]+-'"$CHECKOUT_ID"'\.yml --repository blinkbitcoin/shared-workflows=.*/hello/work --default read$'
+  [[ "$calls" =~ $wanted ]] || fail "the resolver's arguments: $calls"
   [ "$(cat "$(the_run)/hello/fakes/permissions.json")" = '{"jobs":{}}' ] || fail "permissions.json: $(cat "$(the_run)/hello/fakes/permissions.json")"
   contains "$(docker_calls "run -d --name $cell-github")" "--permissions /integration/log/permissions.json --addresses /integration/log/job-addresses" ||
     fail "the cell's fake GitHub does not judge: $(docker_calls "run -d --name $cell-github")"
