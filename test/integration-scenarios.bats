@@ -113,3 +113,22 @@ covered_workflows() {
     [[ -f "$WORKFLOWS/$entry" ]] || fail "UNCOVERED lists $entry, which is not in .github/workflows/"
   done
 }
+
+# A scenario's caller is held to GitHub's rule on called workflows: no called
+# job, at any level, may ask for more than its caller grants, or GitHub refuses
+# the run before it starts (scripts/integration/permissions.mjs exits 1 naming
+# the job and scope). build-web's and publish-production's callers once left out
+# the pages and id-token write their deploy jobs ask for, even with the deploy off.
+@test "every scenario's caller grants what its called jobs ask for, at every level" {
+  require_cmd yq
+  dir="$BATS_TEST_TMPDIR/cell/.github/workflows"
+  mkdir -p "$dir"
+  ln -s "$REPO_ROOT"/.github/workflows/*.yml "$dir/"
+  for caller in "$REPO_ROOT"/test/integration/scenarios/*/caller.yml; do
+    scenario="$(basename "$(dirname "$caller")")"
+    cp "$caller" "$dir/scenario-$scenario.yml"
+    run node "$REPO_ROOT/scripts/integration/permissions.mjs" --caller "$dir/scenario-$scenario.yml" \
+      --repository "blinkbitcoin/shared-workflows=$BATS_TEST_TMPDIR/cell" --default read
+    [ "$status" -eq 0 ] || fail "scenario $scenario: $output"
+  done
+}

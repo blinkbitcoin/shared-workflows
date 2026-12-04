@@ -598,3 +598,28 @@ A called workflow cannot widen the caller's token - this run would die as a star
   '
   [ "$status" -eq 0 ] || fail "$output"
 }
+
+# The same rule through every level of calls, for every complete caller the
+# guide shows, fixture or not: scripts/integration/permissions.mjs resolves each
+# job's token the way GitHub does and exits 1 naming the job and scope when a
+# called job asks for more than its caller grants. The guide's publish-production
+# caller once left out the pages and id-token write that its web job's deploy
+# asks for, so an app copying it got a run GitHub refused before it started.
+@test "every caller the guide shows grants what its called jobs ask for, at every level" {
+  require_cmd yq
+  dir="$BATS_TEST_TMPDIR/guide/.github/workflows"
+  mkdir -p "$dir"
+  count="$(grep -c '^```yaml$' "$GUIDE")"
+  checked=0
+  for n in $(seq 1 "$count"); do
+    block="$(guide_yaml_block "$n")"
+    grep -q '^jobs:' <<<"$block" || continue
+    grep -q 'uses: blinkbitcoin/shared-workflows/\.github/workflows/' <<<"$block" || continue
+    printf '%s\n' "$block" > "$dir/block-$n.yml"
+    run node "$REPO_ROOT/scripts/integration/permissions.mjs" --caller "$dir/block-$n.yml" \
+      --repository "blinkbitcoin/shared-workflows=$REPO_ROOT" --default read
+    [ "$status" -eq 0 ] || fail "the guide's yaml block $n: $output"
+    checked=$((checked + 1))
+  done
+  [ "$checked" -ge 10 ] || fail "checked only $checked callers in the guide"
+}
