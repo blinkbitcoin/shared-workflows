@@ -41,6 +41,7 @@ scripts/setup/      a consumer's machine setup (toolchain, android, ios, all), p
 scripts/web/        web export, Playwright install and run
 scripts/hooks/      git hooks a consumer installs from the package (install-if-lockfile-changed)
 scripts/self/       this repo's own upkeep (check-version-pins, render-versions, render-interfaces,
+                    render-caller-permissions,
                     tag-major, smoke-android-sdk (the Android SDK the harness provisions), package-copies, pack-app-tooling,
                     render-contract-table, check-store-notes-section, changed-gates, test-fastlane,
                     test-group, which splits the bats suite into CI's three groups, and
@@ -302,6 +303,15 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   default that disagrees. Each exact tool also names its `release`
   (the GitHub repository and tag prefix), so `make check-dependency-age` can
   hold it to the age limit: Dependabot never moves these.
+- **A workflow's permissions feed a generated table.**
+  `packages/app-tooling/caller-permissions.json` holds, for each reusable
+  workflow, the least a calling job must grant, and an app's `Contract` job
+  reads it. A change to any `permissions:` block under `.github/workflows/`
+  needs `node scripts/self/render-caller-permissions.mjs --write` in the same
+  change; a job that inherits its caller's token (no block at either level,
+  today only `build-prepare.yml`) has its needs written by hand in that
+  script's `INHERITED`. `make test-scripts` fails while the table is stale
+  (CONTRIBUTING.md, "A change to a workflow's `permissions:`").
 - **Jobs check this repo out into `.workflows/`** via `job.workflow_repository` /
   `job.workflow_sha`, and reference everything through `$WORKFLOWS_DIR`. Never reference
   a path under `scripts/` or `.github/actions/` from a consumer-visible

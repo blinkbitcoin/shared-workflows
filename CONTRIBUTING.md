@@ -709,6 +709,17 @@ over is the `actions/cache` content the act cache holds.
   `.mise.toml` from it. Only the workflow input defaults that mirror a pin are
   moved by hand, in the same change; `make check-version-pins` fails on a
   generated file that has drifted and on a default that disagrees.
+- **A change to a workflow's `permissions:`** - a block added, removed or
+  raised in a reusable workflow, or a new job with one - needs
+  `node scripts/self/render-caller-permissions.mjs --write` in the same change.
+  It regenerates `packages/app-tooling/caller-permissions.json`, the table the
+  package ships so an app's `Contract` job can fail a calling job that grants
+  less than the workflow needs. A job with no block at either level inherits
+  its caller's token and cannot be read from the YAML: what it needs, always
+  and per input, is written by hand in `INHERITED` in that script, each with
+  the step that needs it, and the render fails naming any such job it does not
+  list. `test/render-caller-permissions.test.mjs` fails (`make test-scripts`)
+  while the committed table is stale.
 - **A change to an Expo preset** (`packages/app-tooling/expo/`) keeps its test green: the test
   evaluates the template's file as it was and the file it becomes
   (`packages/app-tooling/fixtures/template/<tool>/`), and the change has to

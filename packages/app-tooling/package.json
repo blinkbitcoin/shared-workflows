@@ -36,6 +36,7 @@
     "contract.schema.json",
     "sync",
     "interfaces.json",
+    "caller-permissions.json",
     "versions.json",
     "expo",
     "presets",
@@ -48,6 +49,7 @@
     "./contract.json": "./contract.json",
     "./contract.schema.json": "./contract.schema.json",
     "./interfaces.json": "./interfaces.json",
+    "./caller-permissions.json": "./caller-permissions.json",
     "./llm": "./lib/llm.mjs",
     "./llm-request": "./lib/llm-request.mjs",
     "./ports": {

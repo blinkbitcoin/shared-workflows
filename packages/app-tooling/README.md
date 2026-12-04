@@ -43,7 +43,7 @@ sections below show the common calls.
 Every program here is run, never imported: `pnpm exec check-contract`, from the
 package's `bin`. An app imports only the modules below, the JSON tables
 (`versions.json`, `contract.json` and its `contract.schema.json`, `interfaces.json`,
-`doctor.requirements.json`, `security-settings.json`) and the [presets](#presets). Each module
+`caller-permissions.json`, `doctor.requirements.json`, `security-settings.json`) and the [presets](#presets). Each module
 exports exactly the names listed. Anything else a file under `bin/` or `lib/`
 exports is there for its own tests, and may change in any release.
 
