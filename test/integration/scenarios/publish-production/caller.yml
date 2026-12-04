@@ -11,6 +11,10 @@ permissions:
   contents: write
   actions: write
   security-events: write
+  # The web job's deploy asks for these even with web off, and GitHub refuses to
+  # start a run whose called job asks for more than its caller grants.
+  pages: write
+  id-token: write
 jobs:
   publish:
     uses: ./.github/workflows/publish-production.yml

@@ -5,6 +5,10 @@
 on: push
 permissions:
   contents: read
+  # build-web.yml's deploy job asks for these even with deploy off, and GitHub
+  # refuses to start a run whose called job asks for more than its caller grants.
+  pages: write
+  id-token: write
 jobs:
   caller:
     uses: ./.github/workflows/build-web.yml

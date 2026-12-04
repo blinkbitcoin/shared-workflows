@@ -3374,6 +3374,11 @@ jobs:
       contents: write
       actions: read
       security-events: write
+      # The web redeploy's `deploy` job needs these, and a called job can only
+      # narrow the caller's token, never widen it. GitHub checks this before the
+      # run starts, so they are needed even with `web` off.
+      pages: write
+      id-token: write
     with:
       tag: ${{ inputs.tag }}
       action: ${{ inputs.action }}
