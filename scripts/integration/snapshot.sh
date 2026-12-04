@@ -100,6 +100,14 @@ if [ -s "$scratch/flagged" ]; then
   done
 fi
 
+# Git trusts an entry's size and time only when the file changed before the
+# index was written; one changed in the same second as the index ("racily
+# clean") has its content compared. The copy, and update-index above, gave the
+# temporary index a newer time, which would make such an entry look settled and
+# leave out an edit made right after `git add`. Given the original's time back,
+# it reads every file as `git status` does in the checkout itself.
+[ ! -f "$index" ] || touch -r "$index" "$scratch/index" ||
+  die "could not give the temporary index of $top its original time"
 in_top add -A || die "could not read the working tree of $top into a temporary index"
 tree="$(in_top write-tree)" || die "could not write the tree of $top"
 commit="$(in_top commit-tree --no-gpg-sign -m "integration snapshot" "$tree")" ||

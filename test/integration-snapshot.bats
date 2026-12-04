@@ -85,6 +85,25 @@ files() { git -C "$BARE" ls-tree -r --name-only main; }
   [ "$(git -C "$BARE" show main:restaged.txt)" = "then changed" ] || fail "restaged.txt is not as on disk: $(git -C "$BARE" show main:restaged.txt)"
 }
 
+@test "a file changed in the same second as the index is snapshotted as it is on disk, as git status sees it" {
+  # Size, time and inode alike, ctime not trusted: only git's racy-entry check
+  # (the entry no older than the index) tells the change apart, and only while
+  # the index keeps its own time.
+  in_source config core.trustctime false
+  printf 'staged first\n' > "$SOURCE/restaged.txt"
+  touch -t 202001010000.00 "$SOURCE/restaged.txt"
+  in_source add restaged.txt
+  printf 'then changed\n' > "$SOURCE/restaged.txt"
+  touch -t 202001010000.00 "$SOURCE/restaged.txt" "$(git -C "$SOURCE" rev-parse --path-format=absolute --git-path index)"
+  # --no-optional-locks: a plain status writes the index back, with a new time.
+  local seen
+  seen="$(in_source --no-optional-locks status --porcelain=v1)"
+  [[ "$seen" =~ (^|$'\n').M\ restaged\.txt ]] || fail "git status itself misses the change: $seen"
+  run bash "$SCRIPT" "$REPOS"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ "$(git -C "$BARE" show main:restaged.txt)" = "then changed" ] || fail "restaged.txt is not as on disk: $(git -C "$BARE" show main:restaged.txt)"
+}
+
 @test "the working tree, its status, the index, the refs, the stash and the object store are untouched" {
   printf 'stashed\n' > "$SOURCE/committed.txt"
   in_source stash -q
