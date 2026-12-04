@@ -26,9 +26,12 @@
 //   `denied`, which fails the scenario. A push is recorded in the state's `pushes`, one
 //   `{ repository, ref, sha }` for each ref it moved, the zero sha for a ref it
 //   deleted; git itself refuses to delete the default branch.
-// - github.com/<owner>/<repository>/releases/download/...: forwarded to the
-//   package proxy at URL, the path, the method and the Host header unchanged,
-//   which records or replays it like any download (package-proxy.mjs).
+// - github.com/<owner>/<repository>/releases/download/<tag>/<name>: for a
+//   published release the state holds, its asset's bytes (the
+//   browser_download_url the API gives), or a 404 when it has no asset of that
+//   name; any other is forwarded to the package proxy at URL, the path, the
+//   method and the Host header unchanged, which records or replays it like
+//   any download (package-proxy.mjs).
 // - codeload.github.com/<owner>/<repository>/tar.gz/<ref>: `git archive` of the
 //   ref's commit, under the directory codeload names (codeloadDirectory), a
 //   HEAD getting its headers.
@@ -83,6 +86,7 @@ const WHOLE_NAME = new RegExp(`^${NAME}$`);
 
 const GIT_SERVICE = new RegExp(`^/(${NAME})/(${NAME})(?:\\.git)?/(info/refs|git-upload-pack|git-receive-pack)$`);
 const RELEASE_DOWNLOAD = new RegExp(`^/${NAME}/${NAME}/releases/download/`);
+const RELEASE_ASSET = new RegExp(`^/(${NAME})/(${NAME})/releases/download/(.+)/([^/]+)$`);
 const CODELOAD_TARBALL = new RegExp(`^/(${NAME})/(${NAME})/tar\\.gz/([A-Za-z0-9_][A-Za-z0-9_./-]*)$`);
 
 /**
@@ -284,6 +288,39 @@ async function serveState(route) {
 }
 
 /**
+ * A release download of a published release the state holds, the
+ * browser_download_url the API gives for an asset a job uploaded: the
+ * asset's bytes (its headers alone for a HEAD), or a 404 when the release
+ * has no asset of that name, as on GitHub. False for any other download,
+ * which is the package proxy's: a release of the real github.com, or a path
+ * whose escapes do not decode.
+ */
+function releaseAsset(route) {
+  const match = RELEASE_ASSET.exec(route.pathname);
+  if (!match) return false;
+  let tag;
+  let name;
+  try {
+    tag = decodeURIComponent(match[3]);
+    name = decodeURIComponent(match[4]);
+  } catch {
+    return false;
+  }
+  const release = route.state.releases.find((item) => item.repository === `${match[1]}/${match[2]}` && item.tag_name === tag && !item.draft);
+  if (!release) return false;
+  const asset = (release.assets ?? []).find((item) => item.name === name);
+  if (!asset) {
+    route.notFound('Not Found');
+    return true;
+  }
+  const data = Buffer.from(asset.data ?? '', 'base64');
+  route.res.writeHead(200, { 'content-type': asset.content_type ?? 'application/octet-stream', 'content-length': data.length });
+  route.res.end(route.req.method === 'HEAD' ? undefined : data);
+  route.note(200, 'served');
+  return true;
+}
+
+/**
  * github.com: git's smart HTTP and the release downloads; false for anything
  * else. A release download with a dot segment is not one: forwarded, the
  * proxy's URL would resolve it out of /releases/download/.
@@ -291,7 +328,7 @@ async function serveState(route) {
 async function github(route, proxyUrl, proxyCa) {
   const { req, pathname } = route;
   if (RELEASE_DOWNLOAD.test(pathname) && !hasDotSegment(pathname)) {
-    forward(route, proxyUrl, proxyCa);
+    if (!releaseAsset(route)) forward(route, proxyUrl, proxyCa);
     return true;
   }
   const match = GIT_SERVICE.exec(pathname);

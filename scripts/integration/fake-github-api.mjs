@@ -6,7 +6,8 @@
 // GET /__state:
 //
 //   { releases: [{ id, repository, tag_name, name, body, draft, prerelease,
-//                  make_latest, assets: [{ id, name, size, data (base64) }] }],
+//                  make_latest, assets: [{ id, name, content_type, size,
+//                                          data (base64) }] }],
 //     runs: [{ id, repository, workflow (file name), head_sha, head_branch,
 //              status, conclusion, reruns }],
 //     dispatches: [{ repository, workflow, ref, inputs }],
@@ -19,7 +20,10 @@
 // Refs are not state: they live in the bare repositories, as on GitHub, where
 // the refs API, a push and a release's tag share one namespace. So a tag that
 // was pushed cannot be reserved again, a ref the API makes can be cloned, and
-// creating a release makes its tag when the repository lacks it.
+// publishing a release makes its tag when the repository lacks it: a create
+// that is not a draft, or an edit that publishes a draft or moves a published
+// release to another tag. A draft has no tag on GitHub until it is published.
+// Release and asset ids are never given twice, not even after a delete.
 // repositoryView gives one repository's flat view, which fake-github.mjs
 // serves at GET /__state?repository=<owner>/<repository>.
 //
@@ -119,6 +123,32 @@ const UNAUTHENTICATED = Symbol('unauthenticated');
 /** The highest id in ITEMS plus one, at least 1. */
 function nextId(items) {
   return items.reduce((top, item) => Math.max(top, item.id), 0) + 1;
+}
+
+/**
+ * The name GitHub gives an uploaded asset called NAME: it "renames asset
+ * filenames that have special characters, non-alphanumeric characters, and
+ * leading or trailing periods" (the REST documentation, "Upload a release
+ * asset"). Each run of characters other than letters, digits, `.`, `-`, `_`
+ * and `+` becomes one period, runs of periods one period, and the periods at
+ * either end go (`My App (1).zip` is `My.App.1.zip`; the exact rule is
+ * inferred from GitHub's answers, the documentation gives none). Empty when
+ * nothing is left.
+ */
+export function assetName(name) {
+  return name
+    .replace(/[^A-Za-z0-9._+-]+/g, '.')
+    .replace(/\.{2,}/g, '.')
+    .replace(/^\.|\.$/g, '');
+}
+
+/**
+ * The release of REPOSITORY in RELEASES that GitHub marks latest: the newest
+ * published one that is not a pre-release, passing over one an edit told
+ * not to be (`make_latest: 'false'`, gh release edit --latest=false).
+ */
+function latestRelease(releases, repository) {
+  return releases.findLast((item) => item.repository === repository && !item.draft && !item.prerelease && item.make_latest !== 'false');
 }
 
 /**
@@ -430,6 +460,49 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
   /** Workflow ids gh has been given, back to their file names. */
   const workflows = new Map();
 
+  // The last release and asset ids given. GitHub never gives an id twice, so
+  // a new one is above every id given before, a deleted one's too, and above
+  // every id the state holds (a seed's).
+  let lastReleaseId = 0;
+  let lastAssetId = 0;
+  const newReleaseId = () => (lastReleaseId = Math.max(lastReleaseId, ...state.releases.map((item) => item.id)) + 1);
+  const newAssetId = () => (lastAssetId = Math.max(lastAssetId, ...state.releases.flatMap((item) => item.assets ?? []).map((asset) => asset.id)) + 1);
+
+  // A release create or edit checks the tags and releases, then awaits git
+  // before it writes: two at once for one tag would both pass the check. So
+  // they run one at a time, each after the last has settled.
+  let releaseWrites = Promise.resolve();
+  const oneAtATime = (task) => {
+    const run = releaseWrites.then(task);
+    releaseWrites = Promise.allSettled([run]);
+    return run;
+  };
+  /**
+   * The commit a release's TARGET names in DIR: a branch name or a full
+   * commit sha ("Can be any branch or commit SHA", the REST documentation),
+   * the default branch when there is none; null when it names no commit.
+   * Never any other revision expression (`main~1`, `@`).
+   */
+  const targetCommit = async (dir, target) => {
+    if (target === undefined || target === null) return commitOf(dir, await gitValue(dir, ['symbolic-ref', 'HEAD']));
+    if (typeof target !== 'string') return null;
+    if (OBJECT.test(target)) return (await isType(dir, target, 'commit')) ? target : null;
+    return commitOf(dir, `refs/heads/${target}`);
+  };
+  /**
+   * Make RELEASE's tag in DIR at its target_commitish when the repository
+   * lacks it (its tag name already checked); false when the target names no
+   * commit.
+   */
+  const makeTag = async (dir, release) => {
+    const tag = `refs/tags/${release.tag_name}`;
+    if (await refSha(dir, tag)) return true;
+    const commit = await targetCommit(dir, release.target_commitish);
+    if (!commit) return false;
+    await gitValue(dir, ['update-ref', tag, commit, '']);
+    return true;
+  };
+
   const handle = async (req, res, body) => {
     const host = hostOf(req);
     const queryAt = req.url.indexOf('?');
@@ -454,20 +527,30 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
 
     if ((host === 'api.github.com' || host === 'uploads.github.com') && MALFORMED_ESCAPE.test(pathname)) return answer(400, INVALID_REQUEST);
 
+    const full = (match) => `${match[1]}/${match[2]}`;
+    const releaseIn = (match, test) => state.releases.find((item) => item.repository === full(match) && test(item));
+
     if (host === 'uploads.github.com') {
       // gh release upload, scripts/release/release-assets.sh:172.
+      // The release is the one of that id in the repository the path names:
+      // the same id through another repository is a 404, as on GitHub.
       if ((route = on('POST', '/releases/(\\d+)/assets'))) {
-        const release = state.releases.find((item) => item.id === Number(route[3]));
+        const release = releaseIn(route, (item) => item.id === Number(route[3]));
         if (!release) return notFound();
         // GitHub refuses a second asset of one name, and one with no name, as
-        // invalid: a 422 with the resource, field and code in its errors.
-        const name = parameters.get('name');
+        // invalid: a 422 with the resource, field and code in its errors. The
+        // name is the one it renames the file to (assetName), and the
+        // Content-Type header, which the documentation says is required, is
+        // the asset's content_type.
+        const name = assetName(parameters.get('name') ?? '');
+        const contentType = req.headers['content-type'];
         release.assets ??= [];
         if (!name) return answer(422, validationFailed('ReleaseAsset', 'name', 'missing_field', 'releases/assets#upload-a-release-asset'));
+        if (!contentType) return answer(422, validationFailed('ReleaseAsset', 'content_type', 'missing_field', 'releases/assets#upload-a-release-asset'));
         if (release.assets.some((asset) => asset.name === name)) {
           return answer(422, validationFailed('ReleaseAsset', 'name', 'already_exists', 'releases/assets#upload-a-release-asset'));
         }
-        const asset = { id: nextId(state.releases.flatMap((item) => item.assets ?? [])), name, size: body.length, data: body.toString('base64') };
+        const asset = { id: newAssetId(), name, content_type: contentType, size: body.length, data: body.toString('base64') };
         release.assets.push(asset);
         return answer(201, releaseView(release).assets.at(-1));
       }
@@ -523,8 +606,6 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
       );
     }
 
-    const full = (match) => `${match[1]}/${match[2]}`;
-
     // git refs, kept in the bare repository: scripts/lib/common.sh:372 reads
     // one (404 when it is not there), scripts/release/reserve-tag.sh:37
     // creates one (422 when it is), scripts/release/unreserve-tag.sh:13 and gh
@@ -560,12 +641,6 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
       return answer(204);
     }
 
-    // Releases. gh release view, download, upload, edit and delete look a
-    // release up by its tag first: scripts/release/release-assets.sh:114,
-    // :339, :359, scripts/release/release-body.sh:23,
-    // scripts/security/binaries-fetch.sh:27, :34,
-    // scripts/release/release-assets-fetch.sh:29, scripts/ota/baseline.sh:38.
-    const releaseIn = (match, test) => state.releases.find((item) => item.repository === full(match) && test(item));
     // The release list, newest first. fastlane asks it of fastlane/fastlane,
     // not a seeded repository, when rubygems names a newer fastlane than the
     // one running (fastlane 2.241.2, fastlane_core/lib/fastlane_core/update_checker/changelog.rb:28,
@@ -577,6 +652,16 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
       if (!repository(route[1], route[2])) return notFound();
       return answer(200, state.releases.filter((item) => item.repository === full(route)).toReversed().map(releaseView));
     }
+    // Releases. gh release view, download, upload, edit and delete look a
+    // release up by its tag first: scripts/release/release-assets.sh:114,
+    // :339, :359, scripts/release/release-body.sh:23,
+    // scripts/security/binaries-fetch.sh:27, :34,
+    // scripts/release/release-assets-fetch.sh:29, scripts/ota/baseline.sh:38.
+    // This route gives a published release alone ("Get a published release
+    // with the specified tag", the REST documentation): a draft is a 404
+    // here, and gh finds it through GraphQL's RepositoryReleaseByTag and then
+    // GET /releases/{id} (cli/cli v2.105.0, pkg/cmd/release/shared/fetch.go,
+    // fetchDraftRelease).
     if ((route = on('GET', '/releases/tags/(.+)'))) {
       let tag;
       try {
@@ -584,38 +669,56 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
       } catch {
         return notFound();
       }
-      const release = releaseIn(route, (item) => item.tag_name === tag);
+      const release = releaseIn(route, (item) => item.tag_name === tag && !item.draft);
       return release ? answer(200, releaseView(release)) : notFound();
     }
-    // gh release create, scripts/release/release-assets.sh:260. The tag is
-    // made at target_commitish (the default branch by default) when the
-    // repository lacks it.
+    if ((route = on('GET', '/releases/(\\d+)'))) {
+      const release = releaseIn(route, (item) => item.id === Number(route[3]));
+      return release ? answer(200, releaseView(release)) : notFound();
+    }
+    /** Whether NAME is a tag name git takes, in DIR. */
+    const validTag = async (dir, name) => typeof name === 'string' && name !== '' && (await git(dir, ['check-ref-format', `refs/tags/${name}`])).code === 0;
+    const cannotMakeTag = (release) => answer(422, { message: `Validation Failed: target_commitish names no commit to make tag ${release.tag_name} at` });
+    // gh release create, scripts/release/release-assets.sh:260. A release
+    // that is not a draft makes its tag at target_commitish (the default
+    // branch by default) when the repository lacks it; a draft makes none.
     if ((route = on('POST', '/releases'))) {
       const dir = repository(route[1], route[2]);
       if (!dir) return notFound();
-      const fields = only(json(body), CREATABLE);
-      if (!fields.tag_name) return answer(422, { message: 'tag_name is required' });
-      if (releaseIn(route, (item) => item.tag_name === fields.tag_name)) {
-        return answer(422, validationFailed('Release', 'tag_name', 'already_exists', 'releases/releases#create-a-release'));
-      }
-      const tag = `refs/tags/${fields.tag_name}`;
-      if (!(await refSha(dir, tag))) {
-        const target = await git(dir, ['rev-parse', '--verify', '--quiet', `${fields.target_commitish ?? 'HEAD'}^{commit}`]);
-        if (target.code !== 0 || (await git(dir, ['check-ref-format', tag])).code !== 0) {
-          return answer(422, { message: `Validation Failed: cannot make tag ${fields.tag_name} at ${fields.target_commitish ?? 'HEAD'}` });
+      return oneAtATime(async () => {
+        const fields = only(json(body), CREATABLE);
+        if (!fields.tag_name) return answer(422, { message: 'tag_name is required' });
+        if (!(await validTag(dir, fields.tag_name))) return answer(422, validationFailed('Release', 'tag_name', 'invalid', 'releases/releases#create-a-release'));
+        if (releaseIn(route, (item) => item.tag_name === fields.tag_name)) {
+          return answer(422, validationFailed('Release', 'tag_name', 'already_exists', 'releases/releases#create-a-release'));
         }
-        await gitValue(dir, ['update-ref', tag, target.stdout.toString().trim(), '']);
-      }
-      const release = { id: nextId(state.releases), repository: full(route), ...fields, assets: [] };
-      state.releases.push(release);
-      return answer(201, releaseView(release));
+        if (!fields.draft && !(await makeTag(dir, fields))) return cannotMakeTag(fields);
+        const release = { id: newReleaseId(), repository: full(route), ...fields, assets: [] };
+        state.releases.push(release);
+        return answer(201, releaseView(release));
+      });
     }
     // gh release edit, scripts/release/release-assets.sh:251, :307, :327, :344.
+    // An edit that publishes a draft, or moves a published release to another
+    // tag, makes that tag as a create does; a tag another release of the
+    // repository holds is refused, as on a create.
     if ((route = on('PATCH', '/releases/(\\d+)'))) {
+      const dir = repository(route[1], route[2]);
       const release = releaseIn(route, (item) => item.id === Number(route[3]));
-      if (!release) return notFound();
-      Object.assign(release, only(json(body), UPDATABLE));
-      return answer(200, releaseView(release));
+      if (!dir || !release) return notFound();
+      return oneAtATime(async () => {
+        const fields = only(json(body), UPDATABLE);
+        const next = { ...release, ...fields };
+        const moved = next.tag_name !== release.tag_name;
+        if (moved && !(await validTag(dir, next.tag_name))) return answer(422, validationFailed('Release', 'tag_name', 'invalid', 'releases/releases#update-a-release'));
+        if (moved && releaseIn(route, (item) => item !== release && item.tag_name === next.tag_name)) {
+          return answer(422, validationFailed('Release', 'tag_name', 'already_exists', 'releases/releases#update-a-release'));
+        }
+        const publishes = !next.draft && (Boolean(release.draft) || moved);
+        if (publishes && !(await makeTag(dir, next))) return cannotMakeTag(next);
+        Object.assign(release, fields);
+        return answer(200, releaseView(release));
+      });
     }
     // gh release delete, scripts/release/release-assets.sh:318.
     if ((route = on('DELETE', '/releases/(\\d+)'))) {
@@ -627,7 +730,10 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     // An asset: gh release download fetches it (scripts/release/release-assets.sh:282,
     // scripts/release/release-assets-fetch.sh:29, scripts/security/binaries-fetch.sh:34,
     // scripts/ota/baseline.sh:38), gh release upload --clobber deletes the one
-    // it replaces (scripts/release/release-assets.sh:172).
+    // it replaces (scripts/release/release-assets.sh:172). Its bytes only
+    // when asked for with `Accept: application/octet-stream`, as gh does
+    // (cli/cli v2.105.0, pkg/cmd/release/download/download.go); its JSON
+    // otherwise, as GitHub answers.
     const assetIn = (match) => {
       const id = Number(match[3]);
       const release = releaseIn(match, (item) => (item.assets ?? []).some((asset) => asset.id === id));
@@ -636,8 +742,11 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     if ((route = on('GET', '/releases/assets/(\\d+)'))) {
       const found = assetIn(route);
       if (!found) return notFound();
+      if (!(req.headers.accept ?? '').includes('application/octet-stream')) {
+        return answer(200, releaseView(found.release).assets.find((asset) => asset.id === found.asset.id));
+      }
       const data = Buffer.from(found.asset.data ?? '', 'base64');
-      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': data.length });
+      res.writeHead(200, { 'content-type': found.asset.content_type ?? 'application/octet-stream', 'content-length': data.length });
       res.end(data);
       log({ service: 'github', host, method: req.method, path: req.url, status: 200, outcome: 'served' });
       return true;
@@ -1003,6 +1112,9 @@ async function graphql(state, request, answer, { repository, git, commitOf }) {
   const repositoryDir = repository;
   const variables = request.variables ?? {};
   const data = (value) => answer(200, { data: value });
+  /** GitHub's answer for a repository that is not there: no data, and NOT_FOUND. */
+  const repositoryNotFound = (repository) =>
+    answer(200, { data: { repository: null }, errors: [{ type: 'NOT_FOUND', message: `Could not resolve to a Repository with the name '${repository}'.` }] });
   switch (operationName(request)) {
     case 'PullRequestByNumber': {
       const repository = `${variables.owner}/${variables.repo}`;
@@ -1053,35 +1165,41 @@ async function graphql(state, request, answer, { repository, git, commitOf }) {
     // is a draft, null when there is none.
     case 'RepositoryReleaseByTag': {
       const repository = `${variables.owner}/${variables.name}`;
-      if (!repositoryDir(variables.owner, variables.name)) {
-        return answer(200, { data: { repository: null }, errors: [{ type: 'NOT_FOUND', message: `Could not resolve to a Repository with the name '${repository}'.` }] });
-      }
+      if (!repositoryDir(variables.owner, variables.name)) return repositoryNotFound(repository);
       const release = state.releases.find((item) => item.repository === repository && item.tag_name === variables.tagName);
       return data({ repository: { release: release ? { databaseId: release.id, isDraft: Boolean(release.draft) } : null } });
     }
+    // gh release list (scripts/ota/baseline.sh:27): newest first, or oldest
+    // with `direction: ASC` (gh release list --order asc), the latest marked
+    // as GitHub marks it (latestRelease), a draft not published.
     case 'RepositoryReleaseList': {
       const repository = `${variables.owner}/${variables.name}`;
-      const nodes = state.releases
-        .filter((release) => release.repository === repository)
-        .toReversed()
-        .map((release) => ({
-          name: release.name ?? '',
-          tagName: release.tag_name,
-          isDraft: Boolean(release.draft),
-          isPrerelease: Boolean(release.prerelease),
-          isLatest: false,
-          createdAt: '2026-01-01T00:00:00Z',
-          publishedAt: '2026-01-01T00:00:00Z',
-        }));
+      if (!repositoryDir(variables.owner, variables.name)) return repositoryNotFound(repository);
+      const latest = latestRelease(state.releases, repository);
+      const mine = state.releases.filter((release) => release.repository === repository);
+      const nodes = (variables.direction === 'ASC' ? mine : mine.toReversed()).map((release) => {
+        const view = releaseView(release);
+        return {
+          name: view.name,
+          tagName: view.tag_name,
+          isDraft: view.draft,
+          isPrerelease: view.prerelease,
+          isLatest: release === latest,
+          createdAt: view.created_at,
+          publishedAt: view.published_at,
+        };
+      });
       return data({ repository: { releases: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } });
     }
     // release-please's latest releases, RPA:47375: each with its tag's commit,
-    // newest first.
+    // newest first; a draft's tag is not there until it is published.
     case 'releases': {
-      const dir = repository(variables.owner, variables.repo);
+      const repository = `${variables.owner}/${variables.repo}`;
+      const dir = repositoryDir(variables.owner, variables.repo);
+      if (!dir) return repositoryNotFound(repository);
       const nodes = [];
-      for (const release of state.releases.filter((item) => item.repository === `${variables.owner}/${variables.repo}`).toReversed()) {
-        const oid = dir && (await commitOf(dir, `refs/tags/${release.tag_name}`));
+      for (const release of state.releases.filter((item) => item.repository === repository).toReversed()) {
+        const oid = await commitOf(dir, `refs/tags/${release.tag_name}`);
         const view = releaseView(release);
         nodes.push({ name: view.name, tag: { name: view.tag_name }, tagCommit: oid ? { oid } : null, url: view.html_url, description: view.body, isDraft: view.draft });
       }

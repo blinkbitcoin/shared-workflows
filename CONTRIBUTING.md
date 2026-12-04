@@ -455,13 +455,20 @@ returns), `codeload.github.com/<owner>/<repository>/tar.gz/<ref>` as
 its v>/`, `<repository>-<branch>/` or `<repository>-<sha>/`), and the two API routes
 `actions/checkout` asks before it clones: the repository, with its default
 branch from the bare repository's `HEAD`, and its hash algorithm. A release
-download (`github.com/<owner>/<repository>/releases/download/...`) is forwarded
-to the package proxy, which records and replays it like any download; the
-proxy answers `github.com` for those paths alone. As on GitHub, reading needs
-no credentials (every repository it serves is public) and writing does: a push,
-or a `POST`, `PATCH`, `PUT` or `DELETE` to an API route (GraphQL included),
-without an `Authorization` header holding a token is a `401`, logged as
-`denied`, which fails the scenario. A push's first request, its anonymous
+download (`github.com/<owner>/<repository>/releases/download/<tag>/<name>`) of
+a published release in its own state, the `browser_download_url` its API gives
+for an asset a job uploaded, is served from that state (a `404` when the
+release has no such asset); any other is forwarded to the package proxy, which
+records and replays it like any download; the proxy answers `github.com` for
+those paths alone. Its releases keep GitHub's rules: a draft has no tag, and
+is not found by tag, until it is published; an edit that publishes a release
+or moves it to another tag makes that tag, and refuses one another release
+holds; `target_commitish` is a branch or a full commit sha; and a release or
+asset id is never given twice. As on GitHub, reading needs no credentials
+(every repository it serves is public) and writing does: a push, or a `POST`,
+`PATCH`, `PUT` or `DELETE` to an API route (GraphQL included), without an
+`Authorization` header holding a token is a `401`, logged as `denied`, which
+fails the scenario. A push's first request, its anonymous
 `info/refs?service=git-receive-pack`, gets the `WWW-Authenticate: Basic`
 challenge instead, logged as `challenged`, which fails nothing: git with
 credentials in the URL or a helper asks that way first and then again with

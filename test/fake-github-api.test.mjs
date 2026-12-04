@@ -5,7 +5,13 @@
 // repositories and the real git, with the state asserted after each call: git
 // refs, kept in the repository (a missing ref is a 404, which reserve-tag.sh
 // relies on; creating an existing ref, or a tag git already holds, is a 422),
-// a release's tag made when the repository lacks it, the editable fields of a
+// a published release's tag made when the repository lacks it and a draft's
+// not until an edit publishes it, an edit that moves a release's tag, a
+// draft not served by tag but by id, target_commitish as a branch or a full
+// sha alone, two creates of one tag at once, ids never given twice, an upload
+// through another repository (404), asset names renamed as GitHub does and a
+// missing Content-Type (422), an asset's JSON unless its bytes are asked for,
+// the editable fields of a
 // release and the fields an update may not set, an asset with a duplicate
 // name or none and a release on a tag one already has (GitHub's 422 body), a
 // malformed escape on any path (GitHub's 400) and a tag whose escapes are not
@@ -16,7 +22,8 @@
 // lookups by file name or id and dispatches, the release list (fastlane's
 // update check reads fastlane/fastlane's, a fixed answer), gh's
 // GraphQL operations for pull requests, their project items, the search
-// types, a release by its tag and the release list (an unknown
+// types, a release by its tag and the release list (its order, the latest
+// release, a repository that is not there; an unknown
 // operation is undeclared), the App installation token, SARIF uploads
 // (upload-sarif's and codeql-action analyze's) and its status reports, the two
 // routes actions/checkout asks, release-please's calls (its pull requests,
@@ -197,7 +204,9 @@ test('releases: create, view by tag, edit, upload, download, the clobber delete,
   }
   assert.equal((await call('PATCH', '/repos/o/r/releases/99', { body: {} })).status, 404);
 
-  const upload = (id, name, data) => call('POST', `/repos/o/r/releases/${id}/assets?name=${name}`, { host: 'uploads.github.com', body: data });
+  const OCTET = 'application/octet-stream';
+  const upload = (id, name, data, { repository = 'o/r', type = OCTET } = {}) =>
+    call('POST', `/repos/${repository}/releases/${id}/assets?name=${name}`, { body: data, headers: { host: 'uploads.github.com', authorization: TOKEN, ...(type && { 'content-type': type }) } });
   const asset = await upload(8, 'app.apk', 'apk bytes');
   assert.equal(asset.status, 201);
   assert.deepEqual([asset.body.id, asset.body.name, asset.body.size], [1, 'app.apk', 9]);
@@ -217,15 +226,21 @@ test('releases: create, view by tag, edit, upload, download, the clobber delete,
   const emptyName = await upload(8, '', 'x');
   assert.deepEqual([emptyName.status, emptyName.body], [422, assetInvalid('missing_field')]);
   assert.deepEqual(state.releases[1].assets.map((item) => [item.name, Buffer.from(item.data, 'base64').toString()]), [['app.apk', 'apk bytes']], 'a refused upload stores nothing');
-  const otherAsset = await upload(7, 'b.txt', 'b');
+  assert.equal((await upload(7, 'b.txt', 'b')).status, 404, "o/other's release 7, through o/r");
+  const otherAsset = await upload(7, 'b.txt', 'b', { repository: 'o/other' });
   assert.equal(otherAsset.body.id, 2, 'asset ids are unique across releases');
   assert.equal((await call('PUT', '/repos/o/r/releases/8/assets?name=a', { host: 'uploads.github.com' })).handled, false);
 
-  const download = await call('GET', '/repos/o/r/releases/assets/1');
-  assert.deepEqual([download.status, download.headers['content-type'], download.text], [200, 'application/octet-stream', 'apk bytes']);
-  assert.equal((await call('GET', '/repos/o/r/releases/assets/2')).status, 404, 'an asset of another repository');
+  const bytes = (target) => call('GET', target, { headers: { host: 'api.github.com', accept: OCTET } });
+  const download = await bytes('/repos/o/r/releases/assets/1');
+  assert.deepEqual([download.status, download.headers['content-type'], download.text], [200, OCTET, 'apk bytes']);
+  const metadata = await call('GET', '/repos/o/r/releases/assets/1', { headers: { host: 'api.github.com', accept: 'application/vnd.github+json' } });
+  assert.deepEqual([metadata.status, metadata.body.id, metadata.body.name, metadata.body.browser_download_url], [200, 1, 'app.apk', 'https://github.com/o/r/releases/download/v1/app.apk'], 'JSON unless the bytes are asked for');
+  assert.equal((await call('GET', '/repos/o/r/releases/assets/1')).body.id, 1, 'JSON with no Accept header too');
+  assert.equal((await bytes('/repos/o/r/releases/assets/2')).status, 404, 'an asset of another repository');
   state.releases[0].assets.push({ id: 5, name: 'empty' });
-  assert.equal((await call('GET', '/repos/o/other/releases/assets/5')).text, '');
+  const empty = await bytes('/repos/o/other/releases/assets/5');
+  assert.deepEqual([empty.text, empty.headers['content-type']], ['', OCTET]);
   assert.equal((await call('DELETE', '/repos/o/r/releases/assets/1')).status, 204);
   assert.deepEqual(state.releases[1].assets, []);
   assert.equal((await call('DELETE', '/repos/o/r/releases/assets/1')).status, 404);
@@ -233,8 +248,111 @@ test('releases: create, view by tag, edit, upload, download, the clobber delete,
   assert.equal((await call('DELETE', '/repos/o/r/releases/8')).status, 204);
   assert.deepEqual(state.releases.map((release) => release.id), [7]);
   assert.equal((await call('DELETE', '/repos/o/r/releases/8')).status, 404);
+  assert.equal((await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v3' } })).body.id, 10, 'an id is never given twice: not 8 or 9, both deleted');
   state.releases.push({ id: 20, repository: 'o/r', tag_name: 'v0' });
   assert.equal((await call('GET', '/repos/o/r/releases/assets/1')).status, 404, 'a release with no assets');
+});
+
+test('releases: ids are never given twice, an upload goes to the repository its path names, its name is renamed as GitHub does and its Content-Type is required', async () => {
+  const { options } = repositories();
+  const { state, call } = api({ releases: [{ id: 3, repository: 'o/other', tag_name: 'v1', assets: [{ id: 30, name: 'seeded' }] }] }, options);
+  const upload = (repository, id, name, headers = { 'content-type': 'text/plain' }) =>
+    call('POST', `/repos/${repository}/releases/${id}/assets?name=${encodeURIComponent(name)}`, { body: 'x', headers: { host: 'uploads.github.com', authorization: TOKEN, ...headers } });
+  const first = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v1' } });
+  assert.equal(first.body.id, 4, 'above every seeded id');
+  const asset = await upload('o/r', 4, 'a.txt');
+  assert.deepEqual([asset.status, asset.body.id, asset.body.content_type], [201, 31, 'text/plain']);
+  assert.equal((await call('DELETE', '/repos/o/r/releases/assets/31')).status, 204);
+  assert.equal((await upload('o/r', 4, 'a.txt')).body.id, 32, 'not 31 again, after its delete');
+  assert.equal((await call('DELETE', '/repos/o/r/releases/4')).status, 204);
+  const second = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v2' } });
+  assert.equal(second.body.id, 5, 'not 4 again, after its delete');
+  assert.equal((await upload('o/r', 5, 'b.txt')).body.id, 33, 'nor 32, deleted with its release');
+
+  assert.equal((await upload('o/r', 3, 'c.txt')).status, 404, "o/other's release, through o/r");
+  assert.equal((await upload('o/missing', 3, 'c.txt')).status, 404);
+  assert.deepEqual(state.releases[0].assets.map((item) => item.name), ['seeded'], 'nothing attached by an upload through another repository');
+
+  for (const [given, kept] of [['My App (1).zip', 'My.App.1.zip'], ['.hidden.', 'hidden'], ['a~b+c_d-e.f', 'a.b+c_d-e.f']]) {
+    const renamed = await upload('o/r', 5, given);
+    assert.deepEqual([renamed.status, renamed.body.name, renamed.body.browser_download_url], [201, kept, `https://github.com/o/r/releases/download/v2/${kept}`], given);
+  }
+  assert.equal((await upload('o/r', 5, 'My App 1.zip')).status, 422, 'a name that is renamed to one the release has');
+  const nameless = await upload('o/r', 5, '()');
+  assert.deepEqual([nameless.status, nameless.body.errors], [422, [{ resource: 'ReleaseAsset', code: 'missing_field', field: 'name' }]], 'nothing left of the name');
+  const untyped = await upload('o/r', 5, 'd.txt', {});
+  assert.deepEqual([untyped.status, untyped.body.errors], [422, [{ resource: 'ReleaseAsset', code: 'missing_field', field: 'content_type' }]]);
+  assert.ok(!state.releases.at(-1).assets.some((item) => item.name === 'd.txt'), 'an upload with no Content-Type stores nothing');
+});
+
+test('releases: a draft makes no tag and is not served by tag until it is published; an edit that publishes it or moves its tag makes the tag, and a taken tag is refused', async () => {
+  const { options, dir, commit } = repositories();
+  const tagOf = (name) => {
+    try {
+      return git(dir, 'rev-parse', '--verify', '--quiet', `refs/tags/${name}`);
+    } catch {
+      return null;
+    }
+  };
+  const { state, call } = api({}, options);
+  const graphql = async (query, variables) => (await call('POST', '/graphql', { body: { query, variables } })).body;
+  const draft = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v1', draft: true, target_commitish: 'main' } });
+  assert.deepEqual([draft.status, draft.body.draft, tagOf('v1')], [201, true, null], 'a draft has no tag');
+  assert.equal((await call('GET', '/repos/o/r/git/ref/tags/v1')).status, 404);
+  assert.equal((await call('GET', '/repos/o/r/releases/tags/v1')).status, 404, 'a draft is not served by its tag');
+  assert.equal((await call('GET', `/repos/o/r/releases/${draft.body.id}`)).body.tag_name, 'v1', 'it is by its id, where gh finds it');
+  assert.equal((await call('GET', '/repos/o/r/releases/99')).status, 404);
+  assert.equal((await call('GET', `/repos/o/other/releases/${draft.body.id}`)).status, 404, 'its id through another repository');
+  const before = (await graphql('query releases { x }', { owner: 'o', repo: 'r' })).data.repository.releases.nodes;
+  assert.deepEqual(before.map((node) => [node.tag.name, node.tagCommit, node.isDraft]), [['v1', null, true]], "release-please sees a draft's tag as not there");
+
+  const renamed = await call('PATCH', `/repos/o/r/releases/${draft.body.id}`, { body: { tag_name: 'v1.0' } });
+  assert.deepEqual([renamed.status, renamed.body.tag_name, tagOf('v1.0')], [200, 'v1.0', null], 'a draft moved to another tag still makes none');
+  const published = await call('PATCH', `/repos/o/r/releases/${draft.body.id}`, { body: { draft: false } });
+  assert.deepEqual([published.status, published.body.draft, tagOf('v1.0')], [200, false, commit], 'publishing makes the tag at target_commitish');
+  assert.equal((await call('GET', '/repos/o/r/releases/tags/v1.0')).body.id, draft.body.id);
+  const after = (await graphql('query releases { x }', { owner: 'o', repo: 'r' })).data.repository.releases.nodes;
+  assert.deepEqual(after.map((node) => node.tagCommit), [{ oid: commit }]);
+
+  const moved = await call('PATCH', `/repos/o/r/releases/${draft.body.id}`, { body: { tag_name: 'v9' } });
+  assert.deepEqual([moved.status, tagOf('v9'), tagOf('v1.0')], [200, commit, commit], 'a published release moved to another tag makes it; the old tag stays, as on GitHub');
+  const other = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v2' } });
+  const taken = await call('PATCH', `/repos/o/r/releases/${other.body.id}`, { body: { tag_name: 'v9' } });
+  assert.deepEqual([taken.status, taken.body.errors], [422, [{ resource: 'Release', code: 'already_exists', field: 'tag_name' }]]);
+  assert.match(taken.body.documentation_url, /update-a-release$/);
+  for (const tagName of ['', 'a..b', 7]) {
+    const invalid = await call('PATCH', `/repos/o/r/releases/${other.body.id}`, { body: { tag_name: tagName } });
+    assert.deepEqual([invalid.status, invalid.body.errors?.[0].code], [422, 'invalid'], `tag_name ${JSON.stringify(tagName)}`);
+  }
+  assert.equal(state.releases.find((item) => item.id === other.body.id).tag_name, 'v2', 'a refused edit changes nothing');
+  assert.equal((await call('PATCH', '/repos/o/missing/releases/1', { body: {} })).status, 404);
+
+  const nowhere = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v3', draft: true, target_commitish: 'nowhere' } });
+  assert.equal(nowhere.status, 201, "a draft's target is not resolved until it is published");
+  const refused = await call('PATCH', `/repos/o/r/releases/${nowhere.body.id}`, { body: { draft: false, name: 'Three' } });
+  assert.deepEqual([refused.status, refused.body.message, tagOf('v3')], [422, 'Validation Failed: target_commitish names no commit to make tag v3 at', null]);
+  assert.deepEqual([state.releases.at(-1).draft, state.releases.at(-1).name], [true, undefined], 'and a refused publish changes nothing');
+  assert.equal((await call('PATCH', `/repos/o/r/releases/${nowhere.body.id}`, { body: { draft: false, target_commitish: commit } })).status, 200);
+  assert.equal(tagOf('v3'), commit, 'a full commit sha is a target');
+});
+
+test('releases: target_commitish is a branch or a full commit sha, never another revision expression, and two creates of one tag at once give one release', async () => {
+  const { options, dir, commit } = repositories();
+  const { state, call } = api({}, options);
+  const create = (body) => call('POST', '/repos/o/r/releases', { body });
+  for (const target of ['main~0', '@', 'main@{0}', 'HEAD', commit.slice(0, 12), 'b'.repeat(40), 7, '']) {
+    assert.equal((await create({ tag_name: 'v1', target_commitish: target })).status, 422, `target ${JSON.stringify(target)}`);
+  }
+  const tree = git(dir, 'rev-parse', `${commit}^{tree}`);
+  assert.equal((await create({ tag_name: 'v1', target_commitish: tree })).status, 422, 'a full sha that is not a commit');
+  assert.equal((await create({ tag_name: 7 })).status, 422, 'a tag_name that is not a string');
+  assert.equal((await create({ tag_name: 'v1', target_commitish: null })).status, 201, 'null: the default branch');
+  assert.equal(git(dir, 'rev-parse', 'refs/tags/v1'), commit);
+  assert.equal((await create({ tag_name: 'v2', target_commitish: commit })).status, 201);
+
+  const both = await Promise.all([create({ tag_name: 'v3' }), create({ tag_name: 'v3' })]);
+  assert.deepEqual(both.map((answer) => answer.status).sort(), [201, 422]);
+  assert.equal(state.releases.filter((item) => item.tag_name === 'v3').length, 1, 'one release on the tag');
 });
 
 test('releases: every response carries the fields GitHub always sends, a draft alone has no published_at', async () => {
@@ -257,9 +375,9 @@ test('releases: every response carries the fields GitHub always sends, a draft a
   const created = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v4' } });
   const draft = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v5', draft: true } });
   const list = await call('GET', '/repos/o/r/releases');
-  const byTag = await call('GET', '/repos/o/r/releases/tags/v2');
+  const byTag = await call('GET', '/repos/o/r/releases/2');
   const edited = await call('PATCH', '/repos/o/r/releases/1', { body: { name: 'One' } });
-  for (const [where, release] of [['created', created.body], ['draft', draft.body], ['by tag', byTag.body], ['edited', edited.body], ...list.body.map((item) => [`list ${item.tag_name}`, item])]) check(release, where);
+  for (const [where, release] of [['created', created.body], ['draft', draft.body], ['by id', byTag.body], ['edited', edited.body], ...list.body.map((item) => [`list ${item.tag_name}`, item])]) check(release, where);
   assert.equal(draft.body.published_at, null);
   assert.equal(created.body.published_at, created.body.created_at);
   assert.deepEqual(byTag.body.assets.map((asset) => [asset.label, asset.content_type, asset.download_count, asset.created_at, asset.updated_at, asset.uploader.login]), [['B', 'text/plain', 2, '2025-02-02T00:00:00Z', '2025-03-03T00:00:00Z', 'me'], ['', 'application/octet-stream', 0, '2025-02-02T00:00:00Z', '2025-02-02T00:00:00Z', 'github-actions[bot]']]);
@@ -455,6 +573,7 @@ test('repositoryView gives one repository flat: refs as given, releases by tag w
 });
 
 test('GraphQL: gh pr view, gh pr edit, gh pr list --label and gh release list, by operation name', async () => {
+  const { options } = repositories();
   const { state, call } = api({
     pulls: [
       { repository: 'o/r', number: 4, title: 'chore(main): release 1.2.0', body: 'old', labels: ['autorelease: pending'], headRefName: 'release-please--main' },
@@ -466,7 +585,7 @@ test('GraphQL: gh pr view, gh pr edit, gh pr list --label and gh release list, b
       { id: 2, repository: 'o/r', tag_name: 'v1.1.0', name: 'One one', draft: true, prerelease: true },
       { id: 3, repository: 'o/other', tag_name: 'v9' },
     ],
-  });
+  }, options);
   const graphql = (body) => call('POST', '/graphql', { body });
 
   const viewed = await graphql({ query: 'query PullRequestByNumber($owner: String!) { x }', variables: { owner: 'o', repo: 'r', pr_number: 4 } });
@@ -497,8 +616,26 @@ test('GraphQL: gh pr view, gh pr edit, gh pr list --label and gh release list, b
   });
   assert.deepEqual(fragmentFirst.body.data.search.nodes.map((node) => node.number), [4]);
 
-  const releases = (await graphql({ operationName: 'RepositoryReleaseList', variables: { owner: 'o', name: 'r' } })).body.data.repository.releases.nodes;
-  assert.deepEqual(releases.map((node) => [node.tagName, node.name, node.isDraft, node.isPrerelease]), [['v1.1.0', 'One one', true, true], ['v1.0.0', '', false, false]]);
+  const releaseList = async (variables) => (await graphql({ operationName: 'RepositoryReleaseList', variables: { owner: 'o', name: 'r', ...variables } })).body;
+  const releases = (await releaseList({ direction: 'DESC' })).data.repository.releases.nodes;
+  assert.deepEqual(releases.map((node) => [node.tagName, node.name, node.isDraft, node.isPrerelease, node.isLatest, node.publishedAt]), [
+    ['v1.1.0', 'One one', true, true, false, null],
+    ['v1.0.0', '', false, false, true, '2026-01-01T00:00:00Z'],
+  ], 'newest first; the latest is the newest published release that is not a pre-release; a draft has no publishedAt');
+  assert.deepEqual((await releaseList({ direction: 'ASC' })).data.repository.releases.nodes.map((node) => node.tagName), ['v1.0.0', 'v1.1.0'], 'oldest first, asked for');
+  assert.deepEqual((await releaseList({})).data.repository.releases.nodes.map((node) => node.tagName), ['v1.1.0', 'v1.0.0'], 'newest first by default');
+  state.releases.push({ id: 4, repository: 'o/r', tag_name: 'v1.2.0', make_latest: 'false' }, { id: 5, repository: 'o/r', tag_name: 'v1.3.0', created_at: '2026-02-01T00:00:00Z' });
+  const latest = (await releaseList({})).data.repository.releases.nodes;
+  assert.deepEqual(latest.map((node) => [node.tagName, node.isLatest, node.createdAt]), [
+    ['v1.3.0', true, '2026-02-01T00:00:00Z'],
+    ['v1.2.0', false, '2026-01-01T00:00:00Z'],
+    ['v1.1.0', false, '2026-01-01T00:00:00Z'],
+    ['v1.0.0', false, '2026-01-01T00:00:00Z'],
+  ]);
+  state.releases.pop();
+  assert.deepEqual((await releaseList({})).data.repository.releases.nodes.map((node) => node.isLatest), [false, false, true], 'make_latest false passes the latest over to the one before');
+  const noRepository = await releaseList({ name: 'missing' });
+  assert.deepEqual([noRepository.data.repository, noRepository.errors[0].type], [null, 'NOT_FOUND']);
 
   assert.equal((await graphql({ operationName: 'RepositoryFindRef' })).handled, false, 'an unknown operation is undeclared');
   assert.equal((await graphql({ query: '{ viewer { login } }' })).handled, false);
@@ -791,7 +928,8 @@ test("release-please's GraphQL: releases with their tags' commits, and a branch'
     ],
     pageInfo: { hasNextPage: false, endCursor: null },
   });
-  assert.deepEqual((await graphql('query releases { x }', { owner: 'o', repo: 'missing' })).repository.releases.nodes.map((node) => node.tagCommit), [null]);
+  const missing = (await call('POST', '/graphql', { body: { query: 'query releases { x }', variables: { owner: 'o', repo: 'missing' } } })).body;
+  assert.deepEqual([missing.data.repository, missing.errors[0].type, missing.errors[0].message], [null, 'NOT_FOUND', "Could not resolve to a Repository with the name 'o/missing'."], 'a repository that is not there');
 
   const work = path.join(scratch, `history-${made}`);
   execFileSync('git', ['clone', '-q', dir, work]);

@@ -50,7 +50,8 @@ scripts/integration/ the isolated integration tests' own parts: run (the harness
                     resolver-sink (the answer to every host no fake serves), package-proxy (the
                     package registries, recorded once with --record and replayed after),
                     fake-github (github.com, codeload, the API and uploads: git over smart HTTP,
-                    tarballs, release downloads through the proxy, 501 for anything undeclared)
+                    tarballs, release downloads from its own releases or else through the proxy,
+                    501 for anything undeclared)
                     with fake-github-api (the calls the workflows make: refs, releases, pull
                     requests, dispatches, uploads, answered from the fake's own state), llm-stub
                     (the AI provider, one fixed answer), stores-sink (the app stores, every

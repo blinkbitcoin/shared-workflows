@@ -11,10 +11,12 @@
 // the zero sha, a refused push not recorded, and a push git fails after it
 // moved the refs recorded all the same (and answered 500); a repository that is not
 // there (404, not-found); the codeload tarball of a branch, a tag and a commit,
-// unpacking to the commit's tree under the directory codeload names, its headers for
-// a HEAD, and a ref that is not there (404); a release download forwarded to the package proxy with
-// its path, method and Host unchanged and its answer passed back, and a proxy
-// that cannot be reached (502); the two API routes actions/checkout asks
+// unpacking to the commit's tree under the directory codeload names, its
+// headers for a HEAD, and a ref that is not there (404); a release download of
+// a published release the state holds served from it (its bytes, its headers
+// for a HEAD, a 404 for an asset it lacks), and any other forwarded to the
+// package proxy with its path, method and Host unchanged and its answer
+// passed back, and a proxy that cannot be reached (502); the two API routes actions/checkout asks
 // before it clones (the repository, with its default branch from the bare
 // repository's HEAD, and its hash algorithm), and a repository the API does
 // not know, which fake-github-api.mjs answers mounted here (its own routes
@@ -406,6 +408,49 @@ test('a release download is forwarded to the package proxy with its path, method
   ]);
 });
 
+test("a release download of a published release the fake holds is served from its state, the browser_download_url the API gives; a draft's, another release's and a path that does not decode go to the package proxy", async () => {
+  const { repos } = repositories();
+  const proxy = await standInProxy({ status: 200, headers: { 'content-type': 'application/octet-stream' }, body: 'from the proxy' });
+  const github = await fake({ reposDir: repos, proxyUrl: proxy.url });
+  const created = await send(github.port, 'api.github.com', '/repos/x/y/releases', { method: 'POST', body: JSON.stringify({ tag_name: 'v1.2.3' }) });
+  const uploaded = await send(github.port, 'uploads.github.com', '/repos/x/y/releases/1/assets?name=app.aab', { method: 'POST', body: 'the bytes', headers: { 'content-type': 'application/x-aab' } });
+  github.state.releases.push({ id: 2, repository: 'x/y', tag_name: 'draft-1', draft: true, assets: [{ id: 9, name: 'a.bin', data: '' }] });
+  github.state.releases.push({ id: 3, repository: 'x/y', tag_name: 'v0', assets: [{ id: 10, name: 'empty' }] }, { id: 4, repository: 'x/y', tag_name: 'bare' });
+  const url = JSON.parse(uploaded.body.toString()).browser_download_url;
+  assert.equal(created.status, 201);
+  assert.equal(url, 'https://github.com/x/y/releases/download/v1.2.3/app.aab');
+  const download = await send(github.port, 'github.com', new URL(url).pathname);
+  const head = await send(github.port, 'github.com', new URL(url).pathname, { method: 'HEAD' });
+  const encoded = await send(github.port, 'github.com', '/x/y/releases/download/v1%2E2%2E3/app%2Eaab');
+  const empty = await send(github.port, 'github.com', '/x/y/releases/download/v0/empty');
+  const noAsset = await send(github.port, 'github.com', '/x/y/releases/download/v1.2.3/other.bin');
+  const noAssets = await send(github.port, 'github.com', '/x/y/releases/download/bare/a.bin');
+  const forwarded = [
+    '/x/y/releases/download/draft-1/a.bin',
+    '/x/y/releases/download/v9/a.bin',
+    '/org/tool/releases/download/v1.2.3/app.aab',
+    '/x/y/releases/download/v1.2.3',
+    '/x/y/releases/download/%E0%A4/app.aab',
+  ];
+  const proxied = [];
+  for (const target of forwarded) proxied.push(await send(github.port, 'github.com', target));
+  await github.close();
+  await proxy.close();
+  assert.deepEqual([download.status, download.headers['content-type'], download.body.toString()], [200, 'application/x-aab', 'the bytes']);
+  assert.deepEqual([head.status, head.headers['content-length'], head.body.toString()], [200, '9', '']);
+  assert.equal(encoded.body.toString(), 'the bytes', 'escapes in the path decode to the tag and the name');
+  assert.deepEqual([empty.status, empty.headers['content-type'], empty.body.length], [200, 'application/octet-stream', 0]);
+  assert.equal(noAsset.status, 404, 'a release the state holds has no asset of that name: not asked of the proxy');
+  assert.equal(noAssets.status, 404, 'nor any asset');
+  for (const answer of proxied) assert.equal(answer.body.toString(), 'from the proxy');
+  assert.deepEqual(proxy.taken.map((taken) => taken.url), forwarded);
+  const downloads = github.entries.filter((entry) => entry.host === 'github.com');
+  assert.deepEqual(downloads.map((entry) => [entry.status, entry.outcome]), [
+    [200, 'served'], [200, 'served'], [200, 'served'], [200, 'served'], [404, 'not-found'], [404, 'not-found'],
+    ...forwarded.map(() => [200, 'forwarded']),
+  ]);
+});
+
 test('a release download the package proxy cannot answer is a 502, logged as an error with the reason', async () => {
   const { repos } = repositories();
   const closed = net.createServer();
@@ -738,7 +783,7 @@ test('GET /__state?repository= serves that repository flat, its refs from git; a
   const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
   const api = (method, target, body, host = 'api.github.com') => send(github.port, host, target, { method, body });
   await api('POST', '/repos/x/y/releases', JSON.stringify({ tag_name: 'v1.2.3', name: 'One', prerelease: true }));
-  await api('POST', '/repos/x/y/releases/1/assets?name=app.aab', 'bytes', 'uploads.github.com');
+  await send(github.port, 'uploads.github.com', '/repos/x/y/releases/1/assets?name=app.aab', { method: 'POST', body: 'bytes', headers: { 'content-type': 'application/octet-stream' } });
   github.state.pushes.push({ repository: 'x/y', ref: 'refs/heads/gh-pages', sha: commit }, { repository: 'x/other', ref: 'refs/heads/main', sha: commit });
   github.state.runs.push({ id: 1, repository: 'x/y', workflow: 'ci.yml', head_sha: commit, status: 'completed' });
   const view = await send(github.port, 'github.com', '/__state?repository=x/y');
