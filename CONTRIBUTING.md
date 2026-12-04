@@ -483,6 +483,22 @@ hosts, is a `501` logged as `undeclared`, and fails the scenario, naming it:
 FAIL release 1s: requests.undeclared: expected 0, got 1: POST api.github.com /graphql (act exited 1, its log: ...)
 ```
 
+act gives every job one token that can do anything, so what GitHub would let
+each job's token do comes from the **permissions resolver**,
+`scripts/integration/permissions.mjs`. Given the caller (`--caller FILE`), the
+checkout each `OWNER/NAME/.github/workflows/X.yml@REF` call reads
+(`--repository OWNER/NAME=DIR`, whatever the ref; a `./` call reads the
+repository its own file is in) and the repository default (`--default read`, a
+new repository's, or `write`), it prints every scope of every job as JSON,
+keyed by the name act logs the job under: `<caller's name or file name>/<job>`
+for the caller's own jobs, `<nearest calling job>/<called workflow's
+name>/<job>` for a called one, each job its `name:` (expressions evaluated) or
+key. It applies GitHub's rules: a job's block replaces the workflow's, a scope
+a block leaves out is `none`, a called workflow starts from its calling job's
+permissions and can only keep or lower them, at every level of nesting, and a
+request above that is an `::error::` naming the job and scope (exit 1), as
+GitHub refuses to start such a run.
+
 A scenario's `github.json` seeds its cell's fake GitHub: `releases`, `runs`,
 `dispatches`, `pulls`, `pushes` and `sarifs` start its state, and `refs`,
 `{"<owner>/<repository>": {"tags/v1.2.3": "<sha, ref or HEAD>"}}`, are written
