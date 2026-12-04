@@ -52,7 +52,7 @@
 // test/fake-github.test.mjs.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -77,8 +77,12 @@ import {
   QUERY_EXCERPT,
   refName,
   REQUIRES_AUTHENTICATION,
+  repositoryDirectory,
+  repositoryName,
   repositoryView,
   treeBytes,
+  untaggedName,
+  workflowDispatchInputs,
   workflowId,
 } from '../scripts/integration/fake-github-api.mjs';
 
@@ -121,10 +125,7 @@ function repositories(files = {}) {
   git(work, 'add', '-A');
   git(work, 'commit', '-q', '-m', 'first');
   for (const name of ['r', 'other']) execFileSync('git', ['clone', '-q', '--bare', work, path.join(root, 'o', `${name}.git`)]);
-  const repository = (owner, name) => {
-    const dir = path.join(root, owner, `${name}.git`);
-    return existsSync(dir) ? dir : null;
-  };
+  const repository = (owner, name) => repositoryDirectory(root, owner, name);
   const run = (dir, args) =>
     new Promise((resolve) => {
       execFile('git', args, { cwd: dir, encoding: 'buffer' }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr: stderr.toString() }));
@@ -580,7 +581,7 @@ test('workflows: looked up by a file name the default branch holds, their runs b
   assert.equal((await dispatch({ ref: 'main' }, 'o/missing')).status, 404, 'a repository not there');
   assert.deepEqual(state.dispatches, [], 'a refused dispatch records nothing');
 
-  branch(dir, 'release-please--main');
+  branch(dir, 'release-please--main', { '.github/workflows/ci.yml': 'on:\n  workflow_dispatch:\n    inputs:\n      a:\n        type: string\n' });
   git(dir, 'tag', 'v1', commit);
   for (const body of [{ ref: 'release-please--main', inputs: { a: '1' } }, { ref: 'main' }, { ref: 'v1' }, { ref: 'refs/heads/main' }]) {
     assert.equal((await dispatch(body)).status, 204, JSON.stringify(body));
@@ -620,6 +621,172 @@ test('declaresWorkflowDispatch reads the top-level on: key, inline or one level 
   ]) {
     assert.equal(declaresWorkflowDispatch(text), false, text);
   }
+});
+
+test('workflowDispatchInputs reads the inputs of the workflow_dispatch trigger in block form: none, required, defaulted; null without the trigger; flow-form inputs throw', () => {
+  for (const text of ['on: workflow_dispatch', 'on: [push, workflow_dispatch]', 'on:\n  - workflow_dispatch\n', 'on:\n  workflow_dispatch:\n', 'on:\n  workflow_dispatch: {}\n', 'on:\n  workflow_dispatch: null\n', DISPATCHABLE, 'on:\n  workflow_dispatch:\n    inputs: ~\n']) {
+    assert.deepEqual(workflowDispatchInputs(text), {}, text);
+  }
+  for (const text of ['on: push', 'on:\n', 'on:\n  push\n    branches: x\n  pull_request:\n']) assert.equal(workflowDispatchInputs(text), null, text);
+  const template = [
+    'name: CD',
+    'on:',
+    '  push:',
+    '    tags: ["v*"]',
+    '  workflow_dispatch:',
+    '    inputs:',
+    '      channel: # the update channel',
+    '        description: |',
+    '          Which channel',
+    '          required: true',
+    '        type: choice',
+    '        required: true',
+    '        default: internal',
+    '        options: [internal, beta]',
+    '      "ref":',
+    '        description: Commit, branch or tag',
+    '        required: True',
+    '      rollout:',
+    '        required: false',
+    "        default: '10'",
+    '      dry_run:',
+    'jobs:',
+    '  x:',
+    '    runs-on: ubuntu-latest',
+  ].join('\n');
+  assert.deepEqual(workflowDispatchInputs(template), {
+    channel: { required: true, defaulted: true },
+    ref: { required: true, defaulted: false },
+    rollout: { required: false, defaulted: true },
+    dry_run: { required: false, defaulted: false },
+  });
+  for (const text of ['on: { workflow_dispatch: { inputs: { a: {} } } }', 'on:\n  workflow_dispatch: { inputs: { a: {} } }\n', 'on:\n  workflow_dispatch:\n    inputs: { a: {} }\n']) {
+    assert.throws(() => workflowDispatchInputs(text), /only in block form/, text);
+  }
+  assert.deepEqual(workflowDispatchInputs('on:\n  workflow_dispatch: { }\n  push: {}\n'), {}, 'an empty flow mapping');
+  assert.deepEqual(workflowDispatchInputs('on:\n  workflow_dispatch: something\n'), {}, 'a value that names no inputs');
+});
+
+test('a dispatch passes only the inputs the workflow declares at its ref, and every required one without a default: GitHub 422 otherwise', async () => {
+  const declaring = 'on:\n  workflow_dispatch:\n    inputs:\n      tag:\n        required: true\n      channel:\n        required: true\n        default: internal\n      note:\n        type: string\n';
+  const { options, dir } = repositories({ '.github/workflows/cd.yml': declaring, '.github/workflows/plain.yml': 'on: workflow_dispatch\n' });
+  const { state, call } = api({}, options);
+  await call('GET', '/repos/o/r/actions/workflows/cd.yml');
+  await call('GET', '/repos/o/r/actions/workflows/plain.yml');
+  const dispatch = (workflow, body) => call('POST', `/repos/o/r/actions/workflows/${workflowId(workflow)}/dispatches`, { body });
+  const refused = async (workflow, body, message) => {
+    const answered = await dispatch(workflow, body);
+    assert.deepEqual([answered.status, answered.body.message, answered.body.documentation_url], [422, message, 'https://docs.github.com/rest/actions/workflows#create-a-workflow-dispatch-event'], JSON.stringify(body));
+  };
+  await refused('plain.yml', { ref: 'main', inputs: { x: '1' } }, 'Unexpected inputs provided: ["x"]');
+  await refused('cd.yml', { ref: 'main', inputs: { tag: 'v1', x: '1', y: '2' } }, 'Unexpected inputs provided: ["x","y"]');
+  await refused('cd.yml', { ref: 'main' }, "Required input 'tag' not provided");
+  await refused('cd.yml', { ref: 'main', inputs: { channel: 'beta' } }, "Required input 'tag' not provided");
+  for (const inputs of [null, ['tag'], 'tag=v1']) await refused('cd.yml', { ref: 'main', inputs }, `Invalid request.\n\nFor 'properties/inputs', ${JSON.stringify(inputs)} is not an object.`);
+  assert.deepEqual(state.dispatches, [], 'a refused dispatch records nothing');
+  assert.equal((await dispatch('cd.yml', { ref: 'main', inputs: { tag: 'v1' } })).status, 204, 'a defaulted required input may be left out, an optional one too');
+  assert.equal((await dispatch('cd.yml', { ref: 'main', inputs: { tag: 'v1', channel: 'beta', note: 'n' } })).status, 204);
+  assert.equal((await dispatch('plain.yml', { ref: 'main' })).status, 204, 'no inputs: an empty object');
+  branch(dir, 'later', { '.github/workflows/plain.yml': 'on:\n  workflow_dispatch:\n    inputs:\n      x:\n        required: false\n' });
+  assert.equal((await dispatch('plain.yml', { ref: 'later', inputs: { x: '1' } })).status, 204, 'the inputs are those of the file at the ref');
+  assert.deepEqual(state.dispatches.map((item) => [item.workflow, item.ref, item.inputs]), [
+    ['cd.yml', 'main', { tag: 'v1' }],
+    ['cd.yml', 'main', { tag: 'v1', channel: 'beta', note: 'n' }],
+    ['plain.yml', 'main', {}],
+    ['plain.yml', 'later', { x: '1' }],
+  ]);
+  branch(dir, 'flow', { '.github/workflows/plain.yml': 'on: { workflow_dispatch: { inputs: { x: {} } } }\n' });
+  await assert.rejects(dispatch('plain.yml', { ref: 'flow' }), /only in block form/, 'inputs it cannot read fail loudly');
+});
+
+test('repositoryDirectory finds a bare repository in any case, spelled as on disk, and only a whole name; repositoryName reads the canonical name back', () => {
+  const root = mkdtempSync(path.join(scratch, 'case-'));
+  mkdirSync(path.join(root, 'Blink', 'Mobile-App.git'), { recursive: true });
+  mkdirSync(path.join(root, 'Blink', 'other.git'), { recursive: true });
+  const found = path.join(root, 'Blink', 'Mobile-App.git');
+  for (const [owner, name] of [['Blink', 'Mobile-App'], ['blink', 'mobile-app'], ['BLINK', 'MOBILE-APP']]) assert.equal(repositoryDirectory(root, owner, name), found, `${owner}/${name}`);
+  assert.equal(repositoryName(found), 'Blink/Mobile-App');
+  for (const [owner, name] of [['blink', 'missing'], ['nobody', 'mobile-app'], ['..', 'x'], ['blink', '../other'], [undefined, 'x'], ['blink', 7]]) {
+    assert.equal(repositoryDirectory(root, owner, name), null, `${owner}/${name}`);
+  }
+  assert.equal(repositoryDirectory(path.join(root, 'none'), 'Blink', 'Mobile-App'), null, 'a directory of repositories that is not there');
+});
+
+test('owner and repository names are case-insensitive: REST paths, uploads and GraphQL variables reach the repository and its state, answered by its canonical name', async () => {
+  const { options, dir, commit } = repositories({ '.github/workflows/ci.yml': 'on: workflow_dispatch\n' });
+  const root = path.dirname(path.dirname(dir));
+  execFileSync('git', ['clone', '-q', '--bare', dir, path.join(root, 'Blink', 'Mobile-App.git')]);
+  const { state, call } = api({
+    pulls: [{ repository: 'blink/mobile-app', number: 1, title: 'seeded in lower case', headRefName: 'x' }],
+    runs: [{ id: 5, repository: 'BLINK/MOBILE-APP', workflow: 'ci.yml', head_sha: SHA, status: 'completed', conclusion: 'failure' }],
+    releases: [{ id: 3, repository: 'nobody/gone', tag_name: 'v0' }],
+  }, options);
+  assert.deepEqual([state.pulls[0].repository, state.runs[0].repository, state.releases[0].repository], ['Blink/Mobile-App', 'Blink/Mobile-App', 'nobody/gone'], 'a seed is keyed by the canonical name; a repository not there is left as given');
+  const repository = await call('GET', '/repos/blink/MOBILE-app');
+  assert.deepEqual([repository.status, repository.body.full_name], [200, 'Blink/Mobile-App']);
+  assert.equal((await call('GET', '/repos/Blink/Mobile-App/installation')).body.account.login, 'Blink');
+  assert.equal((await call('GET', '/repos/blink/mobile-app/installation')).body.account.login, 'Blink');
+  const created = await call('POST', '/repos/BLINK/mobile-APP/releases', { body: { tag_name: 'v1' } });
+  assert.deepEqual([created.status, created.body.html_url, created.body.url], [201, 'https://github.com/Blink/Mobile-App/releases/tag/v1', `https://api.github.com/repos/Blink/Mobile-App/releases/${created.body.id}`]);
+  assert.equal(state.releases.at(-1).repository, 'Blink/Mobile-App');
+  assert.equal((await call('GET', '/repos/blink/mobile-app/releases/tags/v1')).body.id, created.body.id);
+  assert.equal((await call('POST', '/repos/blink/mobile-app/releases', { body: { tag_name: 'v1' } })).status, 422, 'the same repository: its tag is taken');
+  const upload = await call('POST', `/repos/blink/MOBILE-APP/releases/${created.body.id}/assets?name=a.txt`, { body: 'a', headers: { host: 'uploads.github.com', authorization: TOKEN, 'content-type': 'text/plain' } });
+  assert.deepEqual([upload.status, upload.body.browser_download_url], [201, 'https://github.com/Blink/Mobile-App/releases/download/v1/a.txt']);
+  assert.equal((await call('GET', '/repos/blink/mobile-app/actions/runs')).body.total_count, 1);
+  assert.equal((await call('GET', '/repos/blink/mobile-app/pulls')).body[0].html_url, 'https://github.com/Blink/Mobile-App/pull/1');
+  assert.equal((await call('GET', '/repos/BLINK/MOBILE-APP/actions/workflows/ci.yml')).status, 200);
+  assert.equal((await call('POST', `/repos/blink/mobile-app/actions/workflows/${workflowId('ci.yml')}/dispatches`, { body: { ref: 'main' } })).status, 204);
+  assert.equal(state.dispatches.at(-1).repository, 'Blink/Mobile-App');
+  assert.equal((await call('GET', '/repos/blink/mobile-app/git/ref/heads/main')).body.object.sha, commit);
+  assert.equal((await call('GET', '/repos/fastlane/FASTLANE/releases')).status, 404, 'a repository not there keeps the spelling it was asked by');
+
+  const graphql = async (query, variables) => (await call('POST', '/graphql', { body: { query, variables } })).body;
+  assert.equal((await graphql('query RepositoryReleaseByTag { x }', { owner: 'blink', name: 'MOBILE-APP', tagName: 'v1' })).data.repository.release.databaseId, created.body.id);
+  assert.deepEqual((await graphql('query RepositoryReleaseList { x }', { owner: 'BLINK', name: 'mobile-app' })).data.repository.releases.nodes.map((node) => node.tagName), ['v1']);
+  assert.deepEqual((await graphql('query releases { x }', { owner: 'blink', repo: 'mobile-app' })).data.repository.releases.nodes.map((node) => node.url), ['https://github.com/Blink/Mobile-App/releases/tag/v1']);
+  assert.equal((await graphql('query PullRequestByNumber { x }', { owner: 'blink', repo: 'mobile-app', pr_number: 1 })).data.repository.pullRequest.url, 'https://github.com/Blink/Mobile-App/pull/1');
+  assert.equal((await graphql('query PullRequestProjectItems { x }', { owner: 'BLINK', name: 'MOBILE-APP', number: 1 })).data.repository.pullRequest.projectItems.totalCount, 0);
+  assert.equal((await graphql('query PullRequestSearch { x }', { q: 'repo:blink/MOBILE-APP is:open' })).data.search.issueCount, 1);
+  assert.equal((await graphql('query RepositoryReleaseList { x }', { owner: 'blink', name: 'missing' })).errors[0].message, "Could not resolve to a Repository with the name 'blink/missing'.");
+});
+
+test('drafts: their URLs name the untagged form until published; two drafts may share a tag_name, the first published takes the tag and publishing the second is a 422', async () => {
+  const { options, dir, commit } = repositories();
+  const { state, call } = api({}, options);
+  const first = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v1', draft: true } });
+  const second = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v1', draft: true } });
+  assert.deepEqual([first.status, second.status], [201, 201], 'a draft holds no tag, so another may name it');
+  const untagged = untaggedName({ repository: 'o/r', id: first.body.id });
+  assert.match(untagged, /^untagged-[0-9a-f]{20}$/);
+  assert.notEqual(untagged, untaggedName({ repository: 'o/r', id: second.body.id }), 'each draft its own');
+  assert.equal(first.body.html_url, `https://github.com/o/r/releases/tag/${untagged}`);
+  assert.equal(first.body.upload_url, `https://uploads.github.com/repos/o/r/releases/${first.body.id}/assets{?name,label}`, 'the upload URL names the id, draft or not');
+  const asset = await call('POST', `/repos/o/r/releases/${first.body.id}/assets?name=app.aab`, { body: 'x', headers: { host: 'uploads.github.com', authorization: TOKEN, 'content-type': 'application/octet-stream' } });
+  assert.equal(asset.body.browser_download_url, `https://github.com/o/r/releases/download/${untagged}/app.aab`);
+  const graphql = async (query, variables) => (await call('POST', '/graphql', { body: { query, variables } })).body;
+  assert.deepEqual((await graphql('query RepositoryReleaseByTag { x }', { owner: 'o', name: 'r', tagName: 'v1' })).data.repository.release, { databaseId: first.body.id, isDraft: true }, 'of two drafts, the first');
+
+  const published = await call('PATCH', `/repos/o/r/releases/${first.body.id}`, { body: { draft: false } });
+  assert.deepEqual([published.status, published.body.html_url, published.body.assets[0].browser_download_url], [200, 'https://github.com/o/r/releases/tag/v1', 'https://github.com/o/r/releases/download/v1/app.aab']);
+  assert.equal(git(dir, 'rev-parse', 'refs/tags/v1'), commit, 'publishing makes the tag');
+  assert.deepEqual((await graphql('query RepositoryReleaseByTag { x }', { owner: 'o', name: 'r', tagName: 'v1' })).data.repository.release, { databaseId: first.body.id, isDraft: false });
+  const third = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v1', draft: true } });
+  assert.deepEqual([third.status, third.body.errors], [422, [{ resource: 'Release', code: 'already_exists', field: 'tag_name' }]], 'a draft on a published release\'s tag (the conservative reading)');
+  const again = await call('PATCH', `/repos/o/r/releases/${second.body.id}`, { body: { draft: false } });
+  assert.deepEqual([again.status, again.body.errors], [422, [{ resource: 'Release', code: 'already_exists', field: 'tag_name' }]], 'the tag is taken');
+  assert.match(again.body.documentation_url, /update-a-release$/);
+  assert.equal(state.releases.find((item) => item.id === second.body.id).draft, true, 'and it stays a draft');
+  const renamed = await call('PATCH', `/repos/o/r/releases/${second.body.id}`, { body: { name: 'still a draft' } });
+  assert.equal(renamed.status, 200, 'an edit that does not publish is not judged by the tag');
+  const moved = await call('PATCH', `/repos/o/r/releases/${second.body.id}`, { body: { tag_name: 'v2', draft: false } });
+  assert.deepEqual([moved.status, moved.body.tag_name, git(dir, 'rev-parse', 'refs/tags/v2')], [200, 'v2', commit], 'published on a tag of its own');
+
+  const draft = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v3', draft: true } });
+  const release = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v3' } });
+  assert.equal(release.status, 201, "a published release may take a draft's tag_name");
+  assert.equal((await call('PATCH', `/repos/o/r/releases/${draft.body.id}`, { body: { draft: false } })).status, 422, 'and the draft can no longer be published on it');
+  assert.equal((await call('PATCH', `/repos/o/r/releases/${draft.body.id}`, { body: { tag_name: 'v1' } })).status, 422, "nor moved onto a published release's tag");
 });
 
 test('the App installation and its token, and SARIF uploads with their processing status; a repository not there is a 404, a SARIF upload without its commit, ref or SARIF a 422', async () => {
@@ -1168,7 +1335,7 @@ test("release-please's GraphQL: releases with their tags' commits, and a branch'
   const releases = await graphql('query releases($owner: String!) { x }', { owner: 'o', repo: 'r', num: 25 });
   assert.deepEqual(releases.repository.releases, {
     nodes: [
-      { name: '', tag: { name: 'v2.0.0' }, tagCommit: null, url: 'https://github.com/o/r/releases/tag/v2.0.0', description: '', isDraft: true },
+      { name: '', tag: { name: 'v2.0.0' }, tagCommit: null, url: `https://github.com/o/r/releases/tag/${untaggedName({ repository: 'o/r', id: 2 })}`, description: '', isDraft: true },
       { name: 'v1.0.0', tag: { name: 'v1.0.0' }, tagCommit: { oid: commit }, url: 'https://github.com/o/r/releases/tag/v1.0.0', description: 'notes', isDraft: false },
     ],
     pageInfo: { hasNextPage: false, endCursor: '2' },

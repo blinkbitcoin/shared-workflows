@@ -469,11 +469,23 @@ a published release in its own state, the `browser_download_url` its API gives
 for an asset a job uploaded, is served from that state (a `404` when the
 release has no such asset); any other is forwarded to the package proxy, which
 records and replays it like any download; the proxy answers `github.com` for
-those paths alone. Its releases keep GitHub's rules: a draft has no tag, and
-is not found by tag, until it is published; an edit that publishes a release
-or moves it to another tag makes that tag, and refuses one another release
-holds; `target_commitish` is a branch or a full commit sha; and a release or
-asset id is never given twice. As on GitHub, reading needs no credentials
+those paths alone. As on GitHub, an owner and a repository name are taken in
+any case on every host (git, codeload, release downloads, the REST paths,
+uploads and GraphQL's variables): `Blinkbitcoin/Shared-Workflows` reaches the
+same bare repository and the same state, and every answer names the
+repository as it was created. Its releases keep GitHub's rules: a draft has no
+tag, and is not found by tag, until it is published, its `html_url` and
+`browser_download_url` naming an `untagged-<20 hexadecimal digits>` form in
+place of the tag (a download of that form is a `404`); only a published
+release holds its tag, so two drafts may name one tag, and of the two the
+first published takes it and publishing the second is GitHub's `422
+already_exists`; an edit that publishes a release or moves it to another tag
+makes that tag, and refuses one another published release holds;
+`target_commitish` is a branch or a full commit sha; and a release or asset id
+is never given twice. A workflow dispatch takes only the inputs the workflow
+file's `workflow_dispatch` declares at the dispatched ref, and every required
+one without a default (GitHub's `422`s, `Unexpected inputs provided` and
+`Required input '<name>' not provided`). As on GitHub, reading needs no credentials
 (every repository it serves is public) and writing does: a push, or a `POST`,
 `PATCH`, `PUT` or `DELETE` to an API route (GraphQL included), without an
 `Authorization` header holding a token is a `401`, logged as `denied`, which

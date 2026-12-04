@@ -187,6 +187,21 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   setup cell's fake judges nothing: no job runs there. A matrix job's name in
   act's log carries its matrix values, which the resolver must give the same
   way, or its writes are forbidden.
+- The fake GitHub keeps GitHub's rules where a workflow could rely on them
+  and break there. An owner and a repository name are taken in any case, as
+  GitHub takes them: the repository is resolved once, to its directory and
+  its canonical name, wherever a request names it (git, codeload, release
+  downloads, REST paths, uploads, GraphQL variables, a seed), so state is
+  found whatever the spelling and answers name the repository as created. A
+  draft release names `untagged-<hash>` in its `html_url` and
+  `browser_download_url` until it is published, and holds no tag: two drafts
+  may name one, and publishing the second after the first is GitHub's `422
+  already_exists` (a draft on a published release's tag is refused too, the
+  conservative reading; not confirmed against GitHub). A dispatch is refused
+  with GitHub's `422` for an input the workflow's `workflow_dispatch` does
+  not declare at that ref, or a required one without a default left out; the
+  inputs are read in block form without a YAML library, and a flow-form
+  `inputs` fails the request loudly rather than being misjudged.
 - act creates an `act-toolcache` volume under that fixed name; teardown
   removes it. A script reading `job.workflow_sha` itself would get it empty
   under act; none does, and a test should hold that.

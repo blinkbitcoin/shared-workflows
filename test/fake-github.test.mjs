@@ -51,7 +51,7 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gzipSync } from 'node:zlib';
-import { initialState } from '../scripts/integration/fake-github-api.mjs';
+import { initialState, untaggedName } from '../scripts/integration/fake-github-api.mjs';
 import { USAGE, ZERO_SHA, actContainerName, createFakeGitHub, hasDotSegment, jobOf, main, pushedRefs } from '../scripts/integration/fake-github.mjs';
 import { createAuthority } from '../scripts/integration/fake-github-api.mjs';
 
@@ -810,6 +810,54 @@ test('GET /__state?repository= serves that repository flat, its refs from git; a
     databases: [],
   });
   for (const answer of [missing, traversal, bare]) assert.equal(answer.status, 404);
+});
+
+test('owner and repository names are case-insensitive on every host: git, codeload, release downloads and /__state reach the repository, which keeps its canonical name; a draft\'s untagged download is a 404', async () => {
+  const { repos } = repositories();
+  const commit = bareRepository(repos, 'Blink', 'Mobile-App');
+  const proxy = await standInProxy({ status: 200, headers: {}, body: 'from the proxy' });
+  const github = await fake({ reposDir: repos, proxyUrl: proxy.url });
+  const into = mkdtempSync(path.join(scratch, 'case-'));
+  await client(github.port, into, 'clone', '-q', `https://github.com:${github.port}/blink/mobile-app.git`, 'clone');
+  const work = path.join(into, 'clone');
+  git(work, 'commit', '-q', '--allow-empty', '-m', 'second');
+  await client(github.port, work, 'push', '-q', 'origin', 'HEAD:refs/heads/feature');
+  const tarball = await send(github.port, 'codeload.github.com', '/BLINK/MOBILE-APP/tar.gz/main');
+  const created = await send(github.port, 'api.github.com', '/repos/blink/mobile-app/releases', { method: 'POST', body: JSON.stringify({ tag_name: 'v1' }) });
+  const id = JSON.parse(created.body.toString()).id;
+  await send(github.port, 'uploads.github.com', `/repos/BLINK/Mobile-app/releases/${id}/assets?name=a.txt`, { method: 'POST', body: 'bytes', headers: { 'content-type': 'text/plain' } });
+  github.state.releases.push({ id: 9, repository: 'Blink/Mobile-App', tag_name: 'v2', draft: true, assets: [{ id: 90, name: 'b.txt', data: '' }] });
+  const download = await send(github.port, 'github.com', '/blink/MOBILE-APP/releases/download/v1/a.txt');
+  const draft = await send(github.port, 'github.com', `/blink/mobile-app/releases/download/${untaggedName({ repository: 'Blink/Mobile-App', id: 9 })}/b.txt`);
+  const view = await send(github.port, 'github.com', '/__state?repository=blink/MOBILE-APP');
+  await github.close();
+  await proxy.close();
+  assert.equal(git(path.join(repos, 'Blink/Mobile-App.git'), 'rev-parse', 'refs/heads/feature'), git(work, 'rev-parse', 'HEAD'), 'the push landed in the repository on disk');
+  assert.equal(git(work, 'rev-parse', 'HEAD~1'), commit);
+  assert.deepEqual(github.state.pushes.map((push) => push.repository), ['Blink/Mobile-App'], 'recorded by its canonical name');
+  assert.deepEqual([tarball.status, tarball.headers['content-disposition']], [200, 'attachment; filename=Mobile-App-main.tar.gz'], 'codeload names the directory as the repository was created');
+  assert.deepEqual([download.status, download.body.toString()], [200, 'bytes']);
+  assert.deepEqual([draft.status, draft.body.toString()], [404, 'Not Found'], "a draft's untagged download is not served, nor forwarded");
+  assert.deepEqual(proxy.taken, []);
+  const flat = JSON.parse(view.body.toString());
+  assert.deepEqual([flat.releases.map((release) => release.tag), flat.pushes.map((push) => push.ref), flat.refs['tags/v1']], [['v1', 'v2'], ['refs/heads/feature'], commit]);
+});
+
+test("main writes a seed's refs and resolves its runs by a repository named in any case, and keys them by the canonical name", async () => {
+  const { repos } = repositories();
+  const commit = bareRepository(repos, 'Blink', 'Mobile-App');
+  const seed = path.join(scratch, 'case-seed.json');
+  writeFileSync(seed, JSON.stringify({ refs: { 'blink/mobile-app': { 'tags/s1': 'HEAD' } }, runs: [{ id: 1, repository: 'BLINK/mobile-app', workflow: 'ci.yml', head_sha: 'HEAD', status: 'completed' }] }));
+  const stdout = sink();
+  let stop;
+  const stopped = new Promise((resolve) => { stop = resolve; });
+  const done = main([...flags(repos, path.join(scratch, 'case-seed.jsonl')), '--seed', seed, '--port', '0'], { stdout, stderr: sink(), stopped });
+  await until(() => stdout.text.startsWith('ready'), 'ready');
+  const state = await send(Number(/port=(\d+)/.exec(stdout.text)[1]), 'github.com', '/__state?repository=Blink/Mobile-App');
+  stop();
+  assert.equal(await done, 0);
+  const flat = JSON.parse(state.body.toString());
+  assert.deepEqual([flat.refs['tags/s1'], flat.runs.map((run) => run.head_sha)], [commit, [commit]]);
 });
 
 test('a path that tries to climb out of the repositories is undeclared, plain or percent-encoded', async () => {

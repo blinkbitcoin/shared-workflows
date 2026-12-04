@@ -52,7 +52,10 @@
 //   `?repository=<owner>/<repository>`, that repository's flat view, its refs
 //   read from the bare repository.
 //
-// A repository that is not under DIR, or a ref it does not hold, is a 404
+// An owner and a repository name are matched in any case, as on GitHub, and
+// the repository is named as spelled on disk after (repositoryDirectory in
+// fake-github-api.mjs). A repository that is not under DIR, or a ref it does
+// not hold, is a 404
 // (`not-found`). Anything else on any host is a 501 (`undeclared`), which
 // fails the scenario (run.sh): a request a workflow makes that nothing here
 // declares is never answered by accident. Git failing is a 500 (`error`).
@@ -81,14 +84,26 @@
 // and it stops on SIGTERM or SIGINT, exiting 0. Exit 2 is a usage error, 1 a
 // certificate or seed it cannot read or a port it cannot listen on.
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import https from 'node:https';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
 import { createHash } from 'node:crypto';
-import { allows, createApi, createAuthority, graphqlDetail, hasCredentials, initialState, NOT_ACCESSIBLE, repositoryView } from './fake-github-api.mjs';
+import {
+  allows,
+  createApi,
+  createAuthority,
+  graphqlDetail,
+  hasCredentials,
+  initialState,
+  NOT_ACCESSIBLE,
+  repositoryDirectory,
+  repositoryName,
+  repositoryView,
+  untaggedName,
+} from './fake-github-api.mjs';
 
 export const USAGE =
   'usage: fake-github.mjs --repos DIR --proxy URL --log FILE --cert FILE --key FILE [--seed FILE] [--port N] [--permissions FILE --addresses FILE]';
@@ -102,9 +117,6 @@ export const ZERO_SHA = '0'.repeat(40);
 
 /** An owner or repository name: no path separator, and no leading dot or dash. */
 const NAME = '[A-Za-z0-9_][A-Za-z0-9_.-]*?';
-
-/** NAME alone: the whole of an owner or repository name, whatever it came from (a path, a GraphQL variable). */
-const WHOLE_NAME = new RegExp(`^${NAME}$`);
 
 const GIT_SERVICE = new RegExp(`^/(${NAME})/(${NAME})(?:\\.git)?/(info/refs|git-upload-pack|git-receive-pack)$`);
 const RELEASE_DOWNLOAD = new RegExp(`^/${NAME}/${NAME}/releases/download/`);
@@ -294,15 +306,10 @@ function cgiAnswer(output) {
  * - GIT: the git it runs (the tests' stand-ins).
  */
 export function createFakeGitHub({ reposDir, proxyUrl, proxyCa, log, state, git = 'git', authority = createAuthority() }) {
-  // OWNER and NAME may come from a GraphQL request's variables, which no
-  // route pattern has checked: one that is not a whole name (`..`, a slash,
-  // an absolute path) names no repository, so nothing outside REPOSDIR is
-  // ever read or written.
-  const repository = (owner, name) => {
-    if (typeof owner !== 'string' || typeof name !== 'string' || !WHOLE_NAME.test(owner) || !WHOLE_NAME.test(name)) return null;
-    const dir = path.join(reposDir, owner, `${name}.git`);
-    return existsSync(dir) ? dir : null;
-  };
+  // An owner and a repository name in any case, a whole name alone
+  // (repositoryDirectory in fake-github-api.mjs): every host resolves its
+  // repository here, and names it canonically after (repositoryName).
+  const repository = (owner, name) => repositoryDirectory(reposDir, owner, name);
   const api = createApi(state, log, { repository, git: (dir, args) => runGit(git, args, { cwd: dir }), authority });
 
   return (req, res) => {
@@ -378,7 +385,7 @@ async function serveState(route) {
     const [sha, ref] = line.split(' ');
     return [ref.replace(/^refs\//, ''), sha];
   }));
-  replyJson(route.res, 200, repositoryView(route.state, wanted, refs));
+  replyJson(route.res, 200, repositoryView(route.state, repositoryName(dir), refs));
   route.note(200, 'served');
   return true;
 }
@@ -387,9 +394,12 @@ async function serveState(route) {
  * A release download of a published release the state holds, the
  * browser_download_url the API gives for an asset a job uploaded: the
  * asset's bytes (its headers alone for a HEAD), or a 404 when the release
- * has no asset of that name, as on GitHub. False for any other download,
- * which is the package proxy's: a release of the real github.com, or a path
- * whose escapes do not decode.
+ * has no asset of that name, as on GitHub. A draft's download names its
+ * untagged form (untaggedName in fake-github-api.mjs), which is a 404: a
+ * draft's asset is fetched through the API, as gh does, the browser URL
+ * serving no one who is not signed in to the web. The repository is matched
+ * in any case. False for any other download, which is the package proxy's:
+ * a release of the real github.com, or a path whose escapes do not decode.
  */
 function releaseAsset(route) {
   const match = RELEASE_ASSET.exec(route.pathname);
@@ -402,7 +412,14 @@ function releaseAsset(route) {
   } catch {
     return false;
   }
-  const release = route.state.releases.find((item) => item.repository === `${match[1]}/${match[2]}` && item.tag_name === tag && !item.draft);
+  const dir = route.repository(match[1], match[2]);
+  const repository = dir ? repositoryName(dir) : `${match[1]}/${match[2]}`;
+  const mine = route.state.releases.filter((item) => item.repository === repository);
+  if (mine.some((item) => item.draft && untaggedName(item) === tag)) {
+    route.notFound('Not Found');
+    return true;
+  }
+  const release = mine.find((item) => item.tag_name === tag && !item.draft);
   if (!release) return false;
   const asset = (release.assets ?? []).find((item) => item.name === name);
   if (!asset) {
@@ -435,6 +452,9 @@ async function github(route, proxyUrl, proxyCa) {
     route.notFound(`Repository not found: ${owner}/${name}`);
     return true;
   }
+  // The repository as spelled on disk: http-backend finds it under
+  // GIT_PROJECT_ROOT by that name alone, on a filesystem that minds case.
+  const repository = repositoryName(dir);
   const pushing = service === 'git-receive-pack' || new URLSearchParams(route.query).get('service') === 'git-receive-pack';
   if (pushing && !hasCredentials(req.headers.authorization)) {
     req.resume();
@@ -459,7 +479,7 @@ async function github(route, proxyUrl, proxyCa) {
     ...process.env,
     GIT_PROJECT_ROOT: route.reposDir,
     GIT_HTTP_EXPORT_ALL: '1',
-    PATH_INFO: `/${owner}/${name}.git/${service}`,
+    PATH_INFO: `/${repository}.git/${service}`,
     QUERY_STRING: route.query,
     REQUEST_METHOD: req.method,
     CONTENT_TYPE: req.headers['content-type'] ?? '',
@@ -482,7 +502,7 @@ async function github(route, proxyUrl, proxyCa) {
     forbid(route, grant, `${grant.who}: ${message}`, message);
     return true;
   }
-  if (service === 'git-receive-pack') await recordPushes(route, dir, `${owner}/${name}`, commands);
+  if (service === 'git-receive-pack') await recordPushes(route, dir, repository, commands);
   succeeded(result, 'http-backend');
   const answer = cgiAnswer(result.stdout);
   route.res.writeHead(answer.status, { ...answer.headers, 'content-length': answer.body.length });
@@ -571,7 +591,8 @@ async function codeload(route) {
     return true;
   }
   const commit = resolved.stdout.toString().trim();
-  const top = await codeloadDirectory(route, dir, name, ref, commit);
+  // codeload names the directory after the repository as created, whatever the URL's case.
+  const top = await codeloadDirectory(route, dir, path.basename(dir, '.git'), ref, commit);
   const archive = await runGit(route.git, ['archive', '--format=tar.gz', `--prefix=${top}/`, commit], { cwd: dir });
   succeeded(archive, 'archive');
   route.res.writeHead(200, {
@@ -611,8 +632,8 @@ async function codeloadDirectory(route, dir, name, ref, commit) {
 export async function seedRefs(reposDir, refs, git = 'git') {
   for (const [repository, wanted] of Object.entries(refs)) {
     const named = STATE_REPOSITORY.exec(repository);
-    const dir = named && path.join(reposDir, named[1], `${named[2]}.git`);
-    if (!dir || !existsSync(dir)) throw new Error(`the seed's refs name ${repository}, which is not a repository under ${reposDir}`);
+    const dir = named && repositoryDirectory(reposDir, named[1], named[2]);
+    if (!dir) throw new Error(`the seed's refs name ${repository}, which is not a repository under ${reposDir}`);
     for (const [ref, target] of Object.entries(wanted)) {
       const full = `refs/${ref}`;
       if ((await runGit(git, ['check-ref-format', full], { cwd: dir })).code !== 0) {
@@ -634,12 +655,12 @@ export async function seedRuns(reposDir, runs, git = 'git') {
   const resolved = [];
   for (const run of runs) {
     const named = STATE_REPOSITORY.exec(String(run.repository));
-    const dir = named && path.join(reposDir, named[1], `${named[2]}.git`);
+    const dir = named && repositoryDirectory(reposDir, named[1], named[2]);
     if (typeof run.head_sha !== 'string' || /^[0-9a-f]{7,64}$/i.test(run.head_sha)) {
       resolved.push(run);
       continue;
     }
-    const found = dir && existsSync(dir)
+    const found = dir
       ? await runGit(git, ['rev-parse', '--verify', '--quiet', `${run.head_sha}^{commit}`], { cwd: dir })
       : { code: 1 };
     if (found.code !== 0) throw new Error(`the seed's run ${run.id} has head_sha ${run.head_sha}, which does not resolve in ${run.repository}`);

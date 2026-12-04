@@ -22,7 +22,11 @@
 // was pushed cannot be reserved again, a ref the API makes can be cloned, and
 // publishing a release makes its tag when the repository lacks it: a create
 // that is not a draft, or an edit that publishes a draft or moves a published
-// release to another tag. A draft has no tag on GitHub until it is published.
+// release to another tag. A draft has no tag on GitHub until it is published:
+// its URLs name an untagged form (untaggedName), and two drafts may name one
+// tag, of which only the first published gets it.
+// An owner and a repository name are taken in any case, as on GitHub
+// (repositoryDirectory): state is keyed by the canonical name, as on disk.
 // Release and asset ids are never given twice, not even after a delete.
 // repositoryView gives one repository's flat view, which fake-github.mjs
 // serves at GET /__state?repository=<owner>/<repository>.
@@ -61,13 +65,52 @@
 // the version .github/workflows/pr-release.yml:133 runs; its trees, blobs,
 // commits and refs are read from and written into the bare repository.
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 /** An owner or repository name: no path separator, and no leading dot or dash. */
 const NAME = '[A-Za-z0-9_][A-Za-z0-9_.-]*?';
 const REPO = `^/repos/(${NAME})/(${NAME})`;
+
+/** NAME alone: the whole of an owner or repository name, whatever it came from (a path, a GraphQL variable). */
+const WHOLE_NAME = new RegExp(`^${NAME}$`);
+
+/** The entries of the directory DIR, none when it cannot be read. */
+function entriesOf(dir) {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The directory of the bare repository OWNER/NAME under REPOSDIR,
+ * REPOSDIR/<owner>/<name>.git, or null when it is not there. GitHub takes an
+ * owner and a repository name in any case (`Blinkbitcoin/React-Native-Mobile-Template`
+ * is the lower-case repository), so both are matched regardless of case, and
+ * the directory found is spelled as on disk: its canonical name, which
+ * repositoryName reads back. OWNER and NAME may come from a GraphQL
+ * request's variables, which no route pattern has checked: one that is not a
+ * whole name (`..`, a slash, an absolute path) names no repository, so
+ * nothing outside REPOSDIR is ever read or written.
+ */
+export function repositoryDirectory(reposDir, owner, name) {
+  if (typeof owner !== 'string' || typeof name !== 'string' || !WHOLE_NAME.test(owner) || !WHOLE_NAME.test(name)) return null;
+  const same = (wanted) => (entry) => entry.toLowerCase() === wanted.toLowerCase();
+  for (const ownerEntry of entriesOf(reposDir).filter(same(owner))) {
+    const found = entriesOf(path.join(reposDir, ownerEntry)).find(same(`${name}.git`));
+    if (found) return path.join(reposDir, ownerEntry, found);
+  }
+  return null;
+}
+
+/** The canonical `<owner>/<repository>` of the bare repository in DIR, `<owner>/<repository>.git`, as spelled on disk. */
+export function repositoryName(dir) {
+  return `${path.basename(path.dirname(dir))}/${path.basename(dir, '.git')}`;
+}
 
 /** The run id act gives every run (GITHUB_RUN_ID), and the workflow file the fake names for it: act's caller is not one it can see. */
 export const ACT_RUN_ID = 1;
@@ -357,6 +400,18 @@ const RELEASE_TIME = '2026-01-01T00:00:00Z';
 const RELEASE_AUTHOR = { login: 'github-actions[bot]', id: 41898282, node_id: 'MDM6Qm90NDE4OTgyODI=', type: 'Bot', site_admin: false };
 
 /**
+ * The tag a draft's URLs name in place of its tag_name, which it does not
+ * hold until it is published: GitHub's `untagged-` and 20 hexadecimal digits
+ * (`https://github.com/<owner>/<repository>/releases/tag/untagged-4e1d...`,
+ * the form seen in draft releases' html_url and browser_download_url; the
+ * digits are GitHub's own, so here a hash of the repository and the release
+ * id, stable for the draft's life).
+ */
+export function untaggedName(release) {
+  return `untagged-${createHash('sha1').update(`${release.repository}#${release.id}`).digest('hex').slice(0, 20)}`;
+}
+
+/**
  * A release as the REST API shows it, with every field GitHub always sends.
  * gh release view dereferences `published_at` of a release that is not a draft
  * (pkg/cmd/release/view/view.go:188, gh 2.105.0), so it is null only for a draft.
@@ -366,11 +421,13 @@ function releaseView(release) {
   const api = `https://api.github.com/repos/${release.repository}`;
   const createdAt = release.created_at ?? RELEASE_TIME;
   const author = release.author ?? RELEASE_AUTHOR;
+  // A draft's page and downloads name its untagged form until it is published.
+  const shownTag = release.draft ? untaggedName(release) : release.tag_name;
   return {
     url: `${api}/releases/${release.id}`,
     assets_url: `${api}/releases/${release.id}/assets`,
     upload_url: `https://uploads.github.com/repos/${release.repository}/releases/${release.id}/assets{?name,label}`,
-    html_url: `https://github.com/${owner}/${name}/releases/tag/${release.tag_name}`,
+    html_url: `https://github.com/${owner}/${name}/releases/tag/${shownTag}`,
     id: release.id,
     node_id: `RE_${release.id}`,
     author,
@@ -398,7 +455,7 @@ function releaseView(release) {
       download_count: asset.download_count ?? 0,
       created_at: asset.created_at ?? createdAt,
       updated_at: asset.updated_at ?? asset.created_at ?? createdAt,
-      browser_download_url: `https://github.com/${owner}/${name}/releases/download/${release.tag_name}/${asset.name}`,
+      browser_download_url: `https://github.com/${owner}/${name}/releases/download/${shownTag}/${asset.name}`,
     })),
   };
 }
@@ -430,29 +487,94 @@ function workflowView(file) {
   return { id: workflowId(file), name: file, path: `.github/workflows/${file}`, state: 'active' };
 }
 
+/** A YAML line without its comment: a `#` at the start or after a space opens one. */
+function uncommented(line) {
+  return line.replace(/(?:^|\s)#.*$/, '');
+}
+
+/** The indentation of LINE, in characters. */
+function indentOf(line) {
+  return /^\s*/.exec(line)[0].length;
+}
+
 /**
- * Whether a workflow file's TEXT declares the workflow_dispatch trigger,
- * which GitHub requires of a workflow it is asked to dispatch. Read from the
- * top-level `on:` key without a YAML parser (the fake runs on Node alone): a
- * value on its own line (`on: workflow_dispatch`, `on: [push,
- * workflow_dispatch]`, `on: { workflow_dispatch: {} }`), or else the keys or
- * sequence items one level under it.
+ * The keys of the YAML block mapping in LINES (comment-free and non-blank),
+ * its keys at the first line's indentation: each key to `{ value, children }`,
+ * VALUE what follows its colon on its own line and CHILDREN the lines more
+ * indented than it, up to the next key. A line at the keys' level that is not
+ * a key (a sequence item) is no key and takes no children.
  */
-export function declaresWorkflowDispatch(text) {
-  const lines = text.split(/\r?\n/);
+function blockMapping(lines) {
+  const keys = new Map();
+  const indent = lines.length > 0 ? indentOf(lines[0]) : 0;
+  let current = null;
+  for (const line of lines) {
+    if (indentOf(line) > indent) {
+      current?.children.push(line);
+      continue;
+    }
+    const key = /^\s*(["']?)([^"':\s][^"':]*?)\1\s*:(?:\s+(.*))?$/.exec(line);
+    current = key ? { value: (key[3] ?? '').trim(), children: [] } : null;
+    if (key) keys.set(key[2], current);
+  }
+  return keys;
+}
+
+/** A flow value the fake reads as an empty mapping: none, `{}`, `null` or `~`. */
+const EMPTY_VALUE = /^(?:|\{\s*\}|null|~)$/;
+
+/**
+ * The workflow_dispatch inputs a workflow file's TEXT declares, read from the
+ * top-level `on:` key without a YAML parser (the fake runs on Node alone):
+ * each input's name to `{ required, defaulted }`, an empty object for the
+ * trigger without inputs (`on: workflow_dispatch`, `on: [push,
+ * workflow_dispatch]`, `on: { workflow_dispatch: {} }`, a `- workflow_dispatch`
+ * item, `workflow_dispatch:` alone or with `inputs: {}`), or null when the
+ * workflow does not declare the trigger. The inputs are read in the block form
+ * every workflow here and in the template writes them (`inputs:`, a key per
+ * input, `required:` and `default:` under it); inputs written in flow form
+ * (`workflow_dispatch: { inputs: ... }`) throw, so the dispatch fails loudly
+ * (a 500) instead of judging inputs it cannot read.
+ */
+export function workflowDispatchInputs(text) {
+  const lines = text.split(/\r?\n/).map(uncommented).filter((line) => line.trim() !== '');
   const at = lines.findIndex((line) => /^(?:on|"on"|'on')\s*:/.test(line));
-  if (at < 0) return false;
-  const uncommented = (line) => line.replace(/(?:^|\s)#.*$/, '');
-  const inline = uncommented(lines[at].slice(lines[at].indexOf(':') + 1)).trim();
-  if (inline !== '') return /(?:^|[\s[{,])workflow_dispatch(?:$|[\s\]},:])/.test(inline);
+  if (at < 0) return null;
+  const unreadable = () => {
+    throw new Error('the fake reads workflow_dispatch inputs only in block form');
+  };
+  const inline = lines[at].slice(lines[at].indexOf(':') + 1).trim();
+  if (inline !== '') {
+    if (!/(?:^|[\s[{,])workflow_dispatch(?:$|[\s\]},:])/.test(inline)) return null;
+    return /\binputs\b/.test(inline) ? unreadable() : {};
+  }
   const children = [];
   for (const line of lines.slice(at + 1)) {
-    if (uncommented(line).trim() === '') continue;
     if (!/^(?:\s|-(?:\s|$))/.test(line)) break;
-    children.push(uncommented(line));
+    children.push(line);
   }
-  const indent = (line) => /^\s*/.exec(line)[0].length;
-  return children.some((line) => indent(line) === indent(children[0]) && /^\s*(?:-\s+)?["']?workflow_dispatch["']?\s*(?::|$)/.test(line));
+  if (children.some((line) => indentOf(line) === indentOf(children[0]) && /^\s*-\s+["']?workflow_dispatch["']?\s*$/.test(line))) return {};
+  const trigger = blockMapping(children).get('workflow_dispatch');
+  if (!trigger) return null;
+  if (!EMPTY_VALUE.test(trigger.value)) return /\binputs\b/.test(trigger.value) ? unreadable() : {};
+  const inputs = blockMapping(trigger.children).get('inputs');
+  if (!inputs) return {};
+  if (!EMPTY_VALUE.test(inputs.value)) unreadable();
+  return Object.fromEntries(
+    [...blockMapping(inputs.children)].map(([name, input]) => {
+      const fields = blockMapping(input.children);
+      return [name, { required: /^(?:true|True|TRUE)$/.test(fields.get('required')?.value ?? ''), defaulted: fields.has('default') }];
+    }),
+  );
+}
+
+/**
+ * Whether a workflow file's TEXT declares the workflow_dispatch trigger,
+ * which GitHub requires of a workflow it is asked to dispatch
+ * (workflowDispatchInputs reads it).
+ */
+export function declaresWorkflowDispatch(text) {
+  return workflowDispatchInputs(text) !== null;
 }
 
 /** A pull request as the REST API shows it (release-please reads it this way). */
@@ -523,11 +645,31 @@ function pullView(pull) {
  * body as a Buffer. It answers and logs through LOG (the fake's entry shape)
  * and returns true, or returns false for a route it does not declare.
  * REPOSITORY(owner, name) gives a bare repository's directory, or null when
- * it is not there; GIT(dir, args) runs git there and resolves to `{ code,
+ * it is not there: `<owner>/<name>.git` as spelled on disk, matched
+ * regardless of case (repositoryDirectory); GIT(dir, args) runs git there and resolves to `{ code,
  * stdout, stderr }` (fake-github.mjs passes its own runner). The refs and the
  * two routes actions/checkout asks are answered from the repository.
  */
 export function createApi(state, log, { repository = () => null, git: runGit, authority = createAuthority() } = {}) {
+  /**
+   * The canonical `[owner, name]` of the repository OWNER/NAME names in any
+   * case, as spelled on disk; null when it is not there. Every route and
+   * GraphQL operation resolves its repository through it, so a request in
+   * another case reaches the same directory and the same state, and every
+   * answer names the repository as it was created.
+   */
+  const canonical = (owner, name) => {
+    const dir = repository(owner, name);
+    return dir ? repositoryName(dir).split('/') : null;
+  };
+  // A seed may spell a repository in another case: its items are keyed by the
+  // canonical name from the start, as every item a route adds is.
+  for (const key of ['releases', 'runs', 'dispatches', 'pulls', 'pushes', 'sarifs', 'databases']) {
+    for (const item of state[key] ?? []) {
+      const found = typeof item.repository === 'string' && canonical(...item.repository.split('/'));
+      if (found) item.repository = found.join('/');
+    }
+  }
   /**
    * RUNGIT, except that an argument holding a NUL byte, which no program can
    * be given, fails as git does on a name it cannot read (exit 128): a ref,
@@ -694,7 +836,13 @@ export function createApi(state, log, { repository = () => null, git: runGit, au
       if (page > 1) links.push(`${at(1)}; rel="first"`, `${at(Math.min(page - 1, last))}; rel="prev"`);
       return answer(200, wrap(items.slice((page - 1) * perPage, page * perPage)), undefined, links.length > 0 ? { link: links.join(', ') } : {});
     };
-    const on = (method, pattern, scope) => declared(req.method === method ? new RegExp(`${REPO}${pattern}$`).exec(pathname) : null, scope);
+    /** A declared route of METHOD and PATTERN, its owner and repository made canonical when the repository is there. */
+    const on = (method, pattern, scope) => {
+      const matched = declared(req.method === method ? new RegExp(`${REPO}${pattern}$`).exec(pathname) : null, scope);
+      const found = matched && canonical(matched[1], matched[2]);
+      if (found) [matched[1], matched[2]] = found;
+      return matched;
+    };
     let route;
 
     if ((host === 'api.github.com' || host === 'uploads.github.com') && MALFORMED_ESCAPE.test(pathname)) return answer(400, INVALID_REQUEST);
@@ -764,7 +912,7 @@ export function createApi(state, log, { repository = () => null, git: runGit, au
     // gh pr view, gh pr edit (scripts/release/pr-store-notes.sh:87, :144),
     // gh pr list (scripts/release/resolve-version.sh:137) and gh release list
     // (scripts/ota/baseline.sh:27) ask GraphQL.
-    if (declared(req.method === 'POST' && pathname === '/graphql', graphqlScope(json(body)))) return graphql(state, json(body), answer, { repository, git, commitOf });
+    if (declared(req.method === 'POST' && pathname === '/graphql', graphqlScope(json(body)))) return graphql(state, json(body), answer, { repository, canonical, git, commitOf });
 
     // actions/checkout, before it clones: the repository and its hash algorithm.
     if ((route = on('GET', '(/hash-algorithm)?'))) {
@@ -854,6 +1002,13 @@ export function createApi(state, log, { repository = () => null, git: runGit, au
     // gh release create, scripts/release/release-assets.sh:260. A release
     // that is not a draft makes its tag at target_commitish (the default
     // branch by default) when the repository lacks it; a draft makes none.
+    // Only a published release holds its tag: two drafts may name one
+    // tag_name, and a release may name a draft's, but none may name the tag
+    // of a published release (GitHub's 422 already_exists; that a draft on a
+    // published release's tag is refused too is the conservative reading,
+    // not confirmed).
+    /** The release of the repository ROUTE names, other than EXCEPT, that holds the tag NAME: a published one. */
+    const holder = (match, name, except) => releaseIn(match, (item) => item !== except && !item.draft && item.tag_name === name);
     if ((route = on('POST', '/releases', 'contents'))) {
       const dir = repository(route[1], route[2]);
       if (!dir) return notFound();
@@ -861,7 +1016,7 @@ export function createApi(state, log, { repository = () => null, git: runGit, au
         const fields = only(json(body), CREATABLE);
         if (!fields.tag_name) return answer(422, { message: 'tag_name is required' });
         if (!(await validTag(dir, fields.tag_name))) return answer(422, validationFailed('Release', 'tag_name', 'invalid', 'releases/releases#create-a-release'));
-        if (releaseIn(route, (item) => item.tag_name === fields.tag_name)) {
+        if (holder(route, fields.tag_name)) {
           return answer(422, validationFailed('Release', 'tag_name', 'already_exists', 'releases/releases#create-a-release'));
         }
         if (!fields.draft && !(await makeTag(dir, fields))) return cannotMakeTag(fields);
@@ -872,8 +1027,10 @@ export function createApi(state, log, { repository = () => null, git: runGit, au
     }
     // gh release edit, scripts/release/release-assets.sh:251, :307, :327, :344.
     // An edit that publishes a draft, or moves a published release to another
-    // tag, makes that tag as a create does; a tag another release of the
-    // repository holds is refused, as on a create.
+    // tag, makes that tag as a create does; a tag another published release
+    // of the repository holds is refused, as on a create: so of two drafts of
+    // one tag_name the first published takes the tag, and publishing the
+    // second is GitHub's 422 already_exists.
     if ((route = on('PATCH', '/releases/(\\d+)', 'contents'))) {
       const dir = repository(route[1], route[2]);
       const release = releaseIn(route, (item) => item.id === Number(route[3]));
@@ -882,11 +1039,11 @@ export function createApi(state, log, { repository = () => null, git: runGit, au
         const fields = only(json(body), UPDATABLE);
         const next = { ...release, ...fields };
         const moved = next.tag_name !== release.tag_name;
+        const publishes = !next.draft && (Boolean(release.draft) || moved);
         if (moved && !(await validTag(dir, next.tag_name))) return answer(422, validationFailed('Release', 'tag_name', 'invalid', 'releases/releases#update-a-release'));
-        if (moved && releaseIn(route, (item) => item !== release && item.tag_name === next.tag_name)) {
+        if ((moved || publishes) && holder(route, next.tag_name, release)) {
           return answer(422, validationFailed('Release', 'tag_name', 'already_exists', 'releases/releases#update-a-release'));
         }
-        const publishes = !next.draft && (Boolean(release.draft) || moved);
         if (publishes && !(await makeTag(dir, next))) return cannotMakeTag(next);
         Object.assign(release, fields);
         return answer(200, releaseView(release));
@@ -1025,12 +1182,17 @@ export function createApi(state, log, { repository = () => null, git: runGit, au
       return runList(runsIn(route).filter((run) => run.workflow === file && (!parameters.has('head_sha') || run.head_sha === parameters.get('head_sha'))));
     }
     // gh workflow run: scripts/release/require-green-run.sh:65,
-    // scripts/release/dispatch-release-pr-ci.sh:43. GitHub dispatches the
-    // workflow file as it is at `ref`, a branch or tag name: no `ref`, or one
-    // the repository lacks, is a 422; a file that is not there at it a 404;
-    // and a file without the workflow_dispatch trigger a 422 (the REST
-    // documentation requires the trigger; the messages are GitHub's as
-    // remembered).
+    // scripts/release/dispatch-release-pr-ci.sh:43, scripts/release/dispatch-at-tag.sh:46.
+    // GitHub dispatches the workflow file as it is at `ref`, a branch or tag
+    // name: no `ref`, or one the repository lacks, is a 422; a file that is
+    // not there at it a 404; a file without the workflow_dispatch trigger a
+    // 422 (the REST documentation requires the trigger); and `inputs` must
+    // be an object naming only inputs the file's workflow_dispatch declares
+    // (`Unexpected inputs provided: ["x"]`, the names in a JSON array), and
+    // every required input without a default (`Required input 'x' not
+    // provided`), each a 422. The messages are GitHub's as remembered; the
+    // required one is not confirmed against a live answer. GitHub's limit of
+    // 25 inputs is on the workflow file, which a dispatch here never checks.
     if ((route = on('POST', '/actions/workflows/(\\d+)/dispatches', 'actions'))) {
       const dir = repository(route[1], route[2]);
       const file = dir && workflowOf(route);
@@ -1044,7 +1206,13 @@ export function createApi(state, log, { repository = () => null, git: runGit, au
       if (!commit) return refused(`No ref found for: ${ref}`);
       const text = await workflowText(dir, commit, file);
       if (text === null) return notFound();
-      if (!declaresWorkflowDispatch(text)) return refused("Workflow does not have 'workflow_dispatch' trigger");
+      const dispatchInputs = workflowDispatchInputs(text);
+      if (dispatchInputs === null) return refused("Workflow does not have 'workflow_dispatch' trigger");
+      if (typeof inputs !== 'object' || inputs === null || Array.isArray(inputs)) return refused(`Invalid request.\n\nFor 'properties/inputs', ${JSON.stringify(inputs)} is not an object.`);
+      const unexpected = Object.keys(inputs).filter((name) => !Object.hasOwn(dispatchInputs, name));
+      if (unexpected.length > 0) return refused(`Unexpected inputs provided: ${JSON.stringify(unexpected)}`);
+      const missing = Object.entries(dispatchInputs).find(([name, input]) => input.required && !input.defaulted && !Object.hasOwn(inputs, name));
+      if (missing) return refused(`Required input '${missing[0]}' not provided`);
       state.dispatches.push({ repository: full(route), workflow: file, ref, inputs });
       return answer(204);
     }
@@ -1397,7 +1565,8 @@ function searchTerms(q) {
   const terms = [];
   for (const { negated, qualifier, value } of words) {
     let term;
-    if (qualifier === 'repo') term = (pull) => pull.repository === value;
+    // GitHub's search takes a repository in any case, as its routes do.
+    if (qualifier === 'repo') term = (pull) => pull.repository.toLowerCase() === value.toLowerCase();
     else if ((qualifier === 'is' || qualifier === 'state') && value in states) term = (pull) => states[value].includes(pull.state ?? 'OPEN');
     else if (qualifier === 'label') term = (pull) => (pull.labels ?? []).includes(value);
     else if (['is', 'type', 'sort', 'in'].includes(qualifier)) continue;
@@ -1414,16 +1583,18 @@ function searchTerms(q) {
  * GraphQL: the operations gh and release-please send, by name; false for any
  * other. CONTEXT carries the repositories: `{ repository, git, commitOf }`.
  */
-async function graphql(state, request, answer, { repository, git, commitOf }) {
+async function graphql(state, request, answer, { repository, canonical, git, commitOf }) {
   const repositoryDir = repository;
   const variables = request.variables ?? {};
+  /** The `<owner>/<repository>` OWNER and NAME name: canonical when the repository is there, else as asked. */
+  const named = (owner, name) => (canonical(owner, name) ?? [owner, name]).join('/');
   const data = (value) => answer(200, { data: value });
   /** GitHub's answer for a repository that is not there: no data, and NOT_FOUND. */
   const repositoryNotFound = (repository) =>
     answer(200, { data: { repository: null }, errors: [{ type: 'NOT_FOUND', message: `Could not resolve to a Repository with the name '${repository}'.` }] });
   switch (operationName(request)) {
     case 'PullRequestByNumber': {
-      const repository = `${variables.owner}/${variables.repo}`;
+      const repository = named(variables.owner, variables.repo);
       const pull = state.pulls.find((item) => item.repository === repository && item.number === variables.pr_number);
       if (!pull) return answer(200, { data: { repository: { pullRequest: null } }, errors: [{ type: 'NOT_FOUND', message: `Could not resolve to a PullRequest with the number of ${variables.pr_number}.` }] });
       return data({ repository: { pullRequest: pullView(pull) } });
@@ -1447,7 +1618,7 @@ async function graphql(state, request, answer, { repository, git, commitOf }) {
     // api/queries_projects_v2.go:176, called at pkg/cmd/pr/shared/finder.go:289;
     // scripts/release/pr-store-notes.sh:144). None: the fake keeps no projects.
     case 'PullRequestProjectItems': {
-      const repository = `${variables.owner}/${variables.name}`;
+      const repository = named(variables.owner, variables.name);
       const pull = state.pulls.find((item) => item.repository === repository && item.number === variables.number);
       if (!pull) return answer(200, { data: { repository: { pullRequest: null } }, errors: [{ type: 'NOT_FOUND', message: `Could not resolve to a PullRequest with the number of ${variables.number}.` }] });
       return data({ repository: { pullRequest: { projectItems: { totalCount: 0, nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } });
@@ -1465,16 +1636,18 @@ async function graphql(state, request, answer, { repository, git, commitOf }) {
     // :172, :359): the release with that tag, its database id and whether it
     // is a draft, null when there is none.
     case 'RepositoryReleaseByTag': {
-      const repository = `${variables.owner}/${variables.name}`;
+      const repository = named(variables.owner, variables.name);
       if (!repositoryDir(variables.owner, variables.name)) return repositoryNotFound(repository);
-      const release = state.releases.find((item) => item.repository === repository && item.tag_name === variables.tagName);
+      // Of releases sharing the tag (drafts may), the published one, which holds it.
+      const tagged = state.releases.filter((item) => item.repository === repository && item.tag_name === variables.tagName);
+      const release = tagged.find((item) => !item.draft) ?? tagged[0];
       return data({ repository: { release: release ? { databaseId: release.id, isDraft: Boolean(release.draft) } : null } });
     }
     // gh release list (scripts/ota/baseline.sh:27): newest first, or oldest
     // with `direction: ASC` (gh release list --order asc), the latest marked
     // as GitHub marks it (latestRelease), a draft not published.
     case 'RepositoryReleaseList': {
-      const repository = `${variables.owner}/${variables.name}`;
+      const repository = named(variables.owner, variables.name);
       if (!repositoryDir(variables.owner, variables.name)) return repositoryNotFound(repository);
       const latest = latestRelease(state.releases, repository);
       const mine = state.releases.filter((release) => release.repository === repository);
@@ -1495,7 +1668,7 @@ async function graphql(state, request, answer, { repository, git, commitOf }) {
     // release-please's latest releases, RPA:47375: each with its tag's commit,
     // newest first; a draft's tag is not there until it is published.
     case 'releases': {
-      const repository = `${variables.owner}/${variables.repo}`;
+      const repository = named(variables.owner, variables.repo);
       const dir = repositoryDir(variables.owner, variables.repo);
       if (!dir) return repositoryNotFound(repository);
       const nodes = [];
