@@ -20,16 +20,22 @@ import {
   CHECKERS,
   ciScripts,
   defaultIo,
+  DEFAULT_GRANT,
+  effectiveGrant,
   fastlaneInput,
   formatResult,
+  grantedLevel,
+  grantProblems,
   HOSTED_MACOS,
   isProgram,
   main,
   parseArgs,
   parseMiseTools,
+  readCallerPermissions,
   readCallers,
   readConsumer,
   readContract,
+  readGrant,
   readInterfaces,
   readIosPlatform,
   readMakefile,
@@ -46,6 +52,7 @@ import {
   toggleOn,
   validateContract,
   UNREADABLE_WITH,
+  whenApplies,
   workingDirectoryInput,
   WORKFLOWS_PRESETS,
 } from './bin/check-contract.mjs';
@@ -86,6 +93,9 @@ function consumer({ files = {}, dirs = [], pkg = {}, callers = {}, stack = EXPO_
     inputs: callerInputs(callerList),
     fastlaneDirectory: fastlaneInput(callerInputs(callerList)),
     stack,
+    // What each workflow needs its caller to grant: nothing, unless a case
+    // hands in a table of its own, so no other case depends on the real one.
+    callerPermissions: { workflows: {} },
   };
 }
 
@@ -672,6 +682,222 @@ test('a stale runner blocks the contract check with its fix, and the summary kee
   assert.equal(check(readContract(), consumer({ callers: passing })).find((r) => r.req.id === 'hosted-runner.macos-runner').level, 'ok');
 });
 
+// --- what a calling job grants ------------------------------------------------
+
+// A hand-written table in the shape caller-permissions.json has, so these cases
+// do not move when the workflows' real needs do.
+const PERMISSIONS = {
+  workflows: {
+    'build-prepare.yml': {
+      always: { contents: 'read' },
+      when: [{ input: 'reserve-tag', is: 'true', default: false, grants: { contents: 'write' }, why: 'the Reserve tag step pushes the version tag' }],
+    },
+    'publish-production.yml': {
+      always: { contents: 'write', 'security-events': 'write', pages: 'write', 'id-token': 'write', actions: 'read' },
+      when: [],
+    },
+    'publish-store.yml': {
+      always: { contents: 'read' },
+      when: [
+        { input: 'notes', is: 'set', default: null, grants: { 'pull-requests': 'read' }, why: 'the notes step reads the merged pull requests' },
+        { input: 'promote', is: 'true', default: true, grants: { actions: 'write' }, why: 'the promote step dispatches a run' },
+      ],
+    },
+  },
+};
+
+/** A caller file: its top-level lines, then one job per [job, workflow, lines under the job]. */
+const grantCaller = (top, ...jobs) =>
+  `${top}jobs:\n${jobs.map(([job, workflow, body = '']) => `  ${job}:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/${workflow}@v0\n${body}`).join('')}`;
+
+/** One parsed call from a caller written by grantCaller. */
+const grantCall = (top, body, workflow = 'build-prepare.yml') => callerCalls([{ name: 'cd.yml', text: grantCaller(top, ['release', workflow, body]) }])[0];
+
+test('a permissions: value reads as a grant, in each form GitHub takes', () => {
+  assert.deepEqual(readGrant('read-all', () => assert.fail('no block')), { all: 'read', scopes: new Map() });
+  assert.deepEqual(readGrant('write-all', () => assert.fail('no block')), { all: 'write', scopes: new Map() });
+  assert.deepEqual(readGrant('{}', () => assert.fail('no block')), { all: null, scopes: new Map() });
+  assert.deepEqual(readGrant("{ contents: write, id-token: 'write' }", () => assert.fail('no block')), {
+    all: null,
+    scopes: new Map([['contents', 'write'], ['id-token', 'write']]),
+  });
+  const block = new Map([['contents', 'read # the checkout'], ['pages', "'write'"]]);
+  assert.deepEqual(readGrant('', () => block), { all: null, scopes: new Map([['contents', 'read'], ['pages', 'write']]) });
+  assert.deepEqual(readGrant('${{ inputs.permissions }}', () => assert.fail('no block')), { unreadable: '${{ inputs.permissions }}' });
+  assert.deepEqual(readGrant('{ contents: { nested: write } }', () => assert.fail('no block')), { unreadable: '{ contents: { nested: write } }' });
+});
+
+test("each calling job carries its own permissions: and the workflow's top-level ones, null where there are none", () => {
+  const text = `name: CD
+permissions: # the default for every job
+  contents: read
+  pages: write
+jobs:
+  block:
+    permissions:
+      contents: write # pushes the tag
+      # a comment line inside the block
+      id-token: write
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-prepare.yml@v0
+  flow:
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-prepare.yml@v0
+    permissions: { contents: write }
+  none:
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-prepare.yml@v0
+`;
+  const [block, flow, none] = callerCalls([{ name: 'cd.yml', text }]);
+  const top = { all: null, scopes: new Map([['contents', 'read'], ['pages', 'write']]) };
+  assert.deepEqual(block.permissions, { all: null, scopes: new Map([['contents', 'write'], ['id-token', 'write']]) });
+  assert.deepEqual(flow.permissions, { all: null, scopes: new Map([['contents', 'write']]) });
+  assert.equal(none.permissions, null);
+  for (const call of [block, flow, none]) assert.deepEqual(call.workflowPermissions, top);
+  assert.deepEqual(grantCall('permissions: write-all\n', '').workflowPermissions, { all: 'write', scopes: new Map() });
+  assert.equal(grantCall('on: push\n', '').workflowPermissions, null);
+});
+
+test("a job's own permissions: replace the workflow's, and with neither the repository default stands in", () => {
+  const replaced = grantCall('permissions:\n  pages: write\n', '    permissions:\n      contents: read\n');
+  assert.equal(effectiveGrant(replaced).source, "the job's permissions:");
+  assert.equal(grantedLevel(effectiveGrant(replaced).grant, 'pages'), 'none', 'the workflow grants pages, and the job block replaced it');
+  const inherited = grantCall('permissions:\n  pages: write\n', '');
+  assert.equal(effectiveGrant(inherited).source, "the workflow's top-level permissions:");
+  assert.equal(grantedLevel(effectiveGrant(inherited).grant, 'pages'), 'write');
+  const neither = effectiveGrant(grantCall('', ''));
+  assert.equal(neither.grant, DEFAULT_GRANT);
+  assert.match(neither.source, /^no permissions: in the job or the workflow, so the repository's default token setting decides; .* this family declares permissions instead$/);
+  assert.deepEqual(['contents', 'packages', 'metadata', 'pages'].map((scope) => grantedLevel(DEFAULT_GRANT, scope)), ['read', 'read', 'read', 'none']);
+});
+
+test('read-all and write-all give every scope their level, and a named scope overrides it', () => {
+  assert.equal(grantedLevel({ all: 'write', scopes: new Map() }, 'security-events'), 'write');
+  assert.equal(grantedLevel({ all: 'read', scopes: new Map([['pages', 'none']]) }, 'pages'), 'none');
+  assert.equal(grantedLevel({ all: null, scopes: new Map() }, 'contents'), 'none');
+});
+
+test('a when applies by the input the job passes, or by its default when it passes none, and an expression is decided by the run', () => {
+  const [reserve] = PERMISSIONS.workflows['build-prepare.yml'].when;
+  const [notes, promote] = PERMISSIONS.workflows['publish-store.yml'].when;
+  const passing = (value) => ({ with: new Map(value === undefined ? [] : [['reserve-tag', value], ['notes', value], ['promote', value]]), unreadable: false });
+  assert.equal(whenApplies(reserve, passing(undefined)), false, 'absent, the default false');
+  assert.equal(whenApplies(promote, passing(undefined)), true, 'absent, the default true');
+  assert.equal(whenApplies({ ...promote, default: 'true' }, passing(undefined)), true, 'a default written as a string');
+  assert.equal(whenApplies(notes, passing(undefined)), false, 'absent, a null default is not set');
+  assert.equal(whenApplies({ ...notes, default: 'auto' }, passing(undefined)), true, 'absent, a non-empty default is set');
+  for (const value of ['true', 'True', "'true'", 'true # reserve it']) assert.equal(whenApplies(reserve, passing(value)), true, value);
+  for (const value of ['false', "''"]) assert.equal(whenApplies(reserve, passing(value)), false, value);
+  assert.equal(whenApplies(notes, passing('fastlane/notes')), true);
+  assert.equal(whenApplies(notes, passing("''")), false);
+  assert.equal(whenApplies(reserve, passing('${{ inputs.reserve }}')), 'maybe');
+  assert.equal(whenApplies(notes, passing("'${{ vars.NOTES }}'")), 'maybe');
+  assert.equal(whenApplies(reserve, { with: new Map(), unreadable: true }), 'maybe', 'an inline with: this does not read');
+  assert.equal(whenApplies(reserve, { with: new Map([['reserve-tag', 'true']]), unreadable: true }), true);
+});
+
+test('each scope a grant falls short of is one sentence, naming the file, job, workflow, scope and both levels', () => {
+  const production = grantCall('permissions:\n  contents: read\n', '    permissions:\n      contents: write\n      actions: write\n      pages: read\n', 'publish-production.yml');
+  assert.deepEqual(grantProblems(production, PERMISSIONS.workflows['publish-production.yml']), [
+    "cd.yml (job release, calling publish-production.yml) needs security-events: write, and grants security-events: none (the job's permissions:)",
+    "cd.yml (job release, calling publish-production.yml) needs pages: write, and grants pages: read (the job's permissions:)",
+    "cd.yml (job release, calling publish-production.yml) needs id-token: write, and grants id-token: none (the job's permissions:)",
+  ]);
+  const everything = grantCall('', '    permissions: write-all\n', 'publish-production.yml');
+  assert.deepEqual(grantProblems(everything, PERMISSIONS.workflows['publish-production.yml']), [], 'write covers read');
+});
+
+test('a when that applies names its input and why, and one only the run decides reads as may need', () => {
+  const needs = PERMISSIONS.workflows['build-prepare.yml'];
+  const reserving = grantCall('permissions:\n  contents: read\n', '    with:\n      reserve-tag: true\n');
+  assert.deepEqual(grantProblems(reserving, needs), [
+    "cd.yml (job release, calling build-prepare.yml) needs contents: write when reserve-tag is true (the Reserve tag step pushes the version tag), and grants contents: read (the workflow's top-level permissions:)",
+  ]);
+  assert.deepEqual(grantProblems(grantCall('permissions:\n  contents: read\n', ''), needs), [], 'reserve-tag defaults to false');
+  const decided = grantCall('permissions:\n  contents: read\n', '    with:\n      reserve-tag: ${{ inputs.reserve }}\n');
+  assert.deepEqual(grantProblems(decided, needs), [
+    "cd.yml (job release, calling build-prepare.yml) may need contents: write when reserve-tag is true (the Reserve tag step pushes the version tag), and it passes reserve-tag: ${{ inputs.reserve }}, which only the run decides, and grants contents: read (the workflow's top-level permissions:)",
+  ]);
+  const inline = grantCall('', '    with: { reserve-tag: true }\n');
+  assert.deepEqual(grantProblems(inline, needs), [
+    "cd.yml (job release, calling build-prepare.yml) may need contents: write when reserve-tag is true (the Reserve tag step pushes the version tag), and its with: is written inline, which this does not read, and grants contents: read (no permissions: in the job or the workflow, so the repository's default token setting decides; read as GitHub's default for a new repository (contents, packages and metadata read), and this family declares permissions instead)",
+  ]);
+});
+
+test('a set input, and a scope the job surely needs, come before what it only may need', () => {
+  const needs = PERMISSIONS.workflows['publish-store.yml'];
+  const store = grantCall('', '    permissions:\n      contents: read\n    with:\n      notes: fastlane/notes\n      promote: ${{ inputs.promote }}\n', 'publish-store.yml');
+  assert.deepEqual(grantProblems(store, needs), [
+    "cd.yml (job release, calling publish-store.yml) needs pull-requests: read when notes is set (the notes step reads the merged pull requests), and grants pull-requests: none (the job's permissions:)",
+    "cd.yml (job release, calling publish-store.yml) may need actions: write when promote is true (the promote step dispatches a run), and it passes promote: ${{ inputs.promote }}, which only the run decides, and grants actions: none (the job's permissions:)",
+  ]);
+  // contents: the job surely needs read and may need write; read granted, so the may-need is what is named.
+  const both = { always: { contents: 'read' }, when: [{ input: 'reserve-tag', is: 'true', default: false, grants: { contents: 'write' }, why: 'it pushes' }] };
+  const maybe = grantCall('permissions: {}\n', '    with:\n      reserve-tag: ${{ inputs.reserve }}\n');
+  assert.deepEqual(grantProblems(maybe, both), [
+    "cd.yml (job release, calling build-prepare.yml) needs contents: read, and grants contents: none (the workflow's top-level permissions:)",
+  ], 'one finding per scope: the sure need, when it is short too');
+  const readOnly = grantCall('permissions:\n  contents: read\n', '    with:\n      reserve-tag: ${{ inputs.reserve }}\n');
+  assert.match(grantProblems(readOnly, both)[0], /may need contents: write when reserve-tag is true \(it pushes\)/);
+  assert.deepEqual(grantProblems(readOnly, {}), [], 'a workflow entry with neither always nor when needs nothing');
+});
+
+test('the strongest sure need of a scope is the one named, and a level GitHub does not grant counts as none', () => {
+  const needs = { always: { contents: 'write' }, when: [{ input: 'reserve-tag', is: 'true', default: true, grants: { contents: 'read' }, why: 'it reads' }] };
+  assert.deepEqual(grantProblems(grantCall('permissions:\n  contents: maintain\n', ''), needs), [
+    "cd.yml (job release, calling build-prepare.yml) needs contents: write, and grants contents: maintain (the workflow's top-level permissions:)",
+  ]);
+});
+
+test('the caller-permissions row passes every calling job that grants enough, and blocks naming each that does not', () => {
+  const row = req('caller-permissions.reusable-workflows');
+  const callers = {
+    'ci.yml': grantCaller('permissions:\n  contents: read\n', ['checks', 'check.yml'], ['prepare', 'build-prepare.yml', '    permissions:\n      contents: write\n    with:\n      reserve-tag: true\n']),
+    'cd-production.yml': grantCaller('permissions:\n  contents: read\n', ['production', 'publish-production.yml', '    permissions:\n      contents: write\n      security-events: write\n      actions: read\n']),
+  };
+  const c = { ...consumer({ callers }), callerPermissions: PERMISSIONS };
+  assert.deepEqual(checkRequirement(row, c), {
+    status: 'missing',
+    reason:
+      "cd-production.yml (job production, calling publish-production.yml) needs pages: write, and grants pages: none (the job's permissions:); " +
+      "cd-production.yml (job production, calling publish-production.yml) needs id-token: write, and grants id-token: none (the job's permissions:)",
+  });
+  const fixed = callers['cd-production.yml'].replace('      actions: read\n', '      actions: read\n      pages: write\n      id-token: write\n');
+  assert.deepEqual(checkRequirement(row, { ...consumer({ callers: { ...callers, 'cd-production.yml': fixed } }), callerPermissions: PERMISSIONS }), { status: 'ok', detail: undefined });
+  const result = check(readContract(), c).find((r) => r.req.id === row.id);
+  assert.equal(result.level, 'fail');
+  assert.match(formatResult(result), /^FAIL {2}permissions each calling job grants: cd-production\.yml \(job production, calling publish-production\.yml\) needs pages: write, .*\. Fix: Give each job that calls a shared workflow a permissions: block/);
+});
+
+test('a job whose permissions: this cannot read is named in the pass, and a workflow the table does not list needs nothing', () => {
+  const row = req('caller-permissions.reusable-workflows');
+  const callers = { 'cd.yml': grantCaller('', ['odd', 'publish-production.yml', '    permissions: ${{ inputs.permissions }}\n'], ['title', 'pr-title.yml']) };
+  assert.deepEqual(checkRequirement(row, { ...consumer({ callers }), callerPermissions: PERMISSIONS }), {
+    status: 'ok',
+    detail: 'cd.yml (job odd) grants permissions: ${{ inputs.permissions }}, which this does not read',
+  });
+});
+
+test('the table is read only when a job calls a shared workflow, and a missing one is a setup error naming the file', () => {
+  const row = req('caller-permissions.reusable-workflows');
+  const absent = path.join(tree(), 'caller-permissions.json');
+  const nothing = { ...consumer(), callerPermissions: undefined, callerPermissionsFile: absent };
+  assert.deepEqual(checkRequirement(row, nothing), { status: 'ok', detail: undefined });
+  const calling = { ...consumer({ callers: { 'ci.yml': grantCaller('', ['checks', 'check.yml']) } }), callerPermissions: undefined, callerPermissionsFile: absent };
+  assert.throws(() => checkRequirement(row, calling), (error) => error.message === `::error::${absent} is missing: check-contract reads from it what each reusable workflow needs its caller to grant. Reinstall @blinkbitcoin/app-tooling at the pinned commit`);
+});
+
+test('the table is refused when it is not JSON or has no workflows object, and read from the file named', () => {
+  const root = tree({ 'broken.json': '{', 'empty.json': '{}', 'null.json': '{"workflows": null}', 'table.json': JSON.stringify(PERMISSIONS) });
+  assert.throws(() => readCallerPermissions(path.join(root, 'broken.json')), new RegExp(`^Error: ::error::${path.join(root, 'broken.json')} is not valid JSON: `));
+  for (const name of ['empty.json', 'null.json']) {
+    assert.throws(() => readCallerPermissions(path.join(root, name)), { message: `::error::${path.join(root, name)} has no "workflows" object, so it says nothing about what a caller must grant` });
+  }
+  assert.deepEqual(readCallerPermissions(path.join(root, 'table.json')), PERMISSIONS);
+});
+
+// Needs the generated table beside contract.json, which the package ships.
+test('the table read by default is the one beside contract.json', () => {
+  assert.deepEqual(readCallerPermissions(), JSON.parse(readFileSync(new URL('./caller-permissions.json', import.meta.url), 'utf8')));
+});
+
 test('a config this repository does not have is skipped, not failed', () => {
   // A consumer with no biome.json does not use biome, so nothing of ours is in
   // its reach and there is nothing for it to exclude.
@@ -988,10 +1214,10 @@ function sink() {
 }
 
 /** Runs `main` against a real directory; the environment is empty unless given. */
-function runMain(argv, { env = {}, io, cwd = '/', contractFile } = {}) {
+function runMain(argv, { env = {}, io, cwd = '/', contractFile, callerPermissionsFile } = {}) {
   const stdout = sink();
   const stderr = sink();
-  const code = main(argv, { stdout, stderr, env, cwd, contractFile, ...(io ? { io } : {}) });
+  const code = main(argv, { stdout, stderr, env, cwd, contractFile, callerPermissionsFile, ...(io ? { io } : {}) });
   return { code, stdout: stdout.text, stderr: stderr.text };
 }
 
@@ -1403,6 +1629,17 @@ test('calling publish-badges.yml needs no gen:badges script, and a copy of the r
   const copied = badges({ 'package.json': '{}', 'scripts/badges/badge.mjs': '', 'scripts/badges/status-badge.test.mjs': '' });
   assert.deepEqual(copied.map((r) => [r.req.id, r.level]), [['no-copy.gen-badges', 'fail']]);
   assert.match(copied[0].reason, /scripts\/badges\/badge\.mjs, scripts\/badges\/status-badge\.test\.mjs are copies/);
+});
+
+test('main reads the caller-permissions table it is given, and stops naming a table that is not there', () => {
+  const caller = grantCaller('permissions:\n  contents: read\n', ['checks', 'check.yml'], ['production', 'publish-production.yml']);
+  const root = tree({ '.github/workflows/ci.yml': caller, 'table.json': JSON.stringify(PERMISSIONS) });
+  const { stdout } = runMain(['--root', root, '--profile', 'checks'], { callerPermissionsFile: path.join(root, 'table.json') });
+  assert.match(stdout, /^FAIL {2}permissions each calling job grants: ci\.yml \(job production, calling publish-production\.yml\) needs contents: write, and grants contents: read \(the workflow's top-level permissions:\); /m);
+  const absent = path.join(root, 'absent.json');
+  const missingTable = runMain(['--root', root, '--profile', 'checks'], { callerPermissionsFile: absent });
+  assert.equal(missingTable.code, 1);
+  assert.equal(missingTable.stderr, `::error::${absent} is missing: check-contract reads from it what each reusable workflow needs its caller to grant. Reinstall @blinkbitcoin/app-tooling at the pinned commit\n`);
 });
 
 test('a degraded-only consumer exits 0 and counts what degraded', () => {

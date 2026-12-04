@@ -49,7 +49,8 @@
         "ci-runs-make-ci",
         "no-copy",
         "tracked-dir",
-        "hosted-runner"
+        "hosted-runner",
+        "caller-permissions"
       ]
     },
     "workflowFile": {
@@ -94,7 +95,7 @@
         "kind": { "$ref": "#/$defs/kind" },
         "label": { "$ref": "#/$defs/nonEmptyString" },
         "target": {
-          "description": "What the kind checks for: one name, a list of them, or null where the kind takes none (one-pin).",
+          "description": "What the kind checks for: one name, a list of them, or null where the kind takes none (one-pin, caller-permissions).",
           "anyOf": [
             { "$ref": "#/$defs/nonEmptyString" },
             { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/nonEmptyString" } },

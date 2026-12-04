@@ -419,11 +419,37 @@ function blockText(lines, at, parent, style) {
 }
 
 /**
+ * A `permissions:` value as a grant, `{ all, scopes }`: `all` is the level
+ * `read-all` or `write-all` gives every scope (null otherwise), `scopes` maps
+ * each scope the value names to its level. `value` is what follows the colon,
+ * its comment dropped; `keys` gives the block mapping under it when that is
+ * empty. `{}` grants nothing, and so does a one-line flow mapping that names
+ * no scope. Anything else (an expression, a nested value) is
+ * `{ unreadable: value }`, never guessed at.
+ */
+export function readGrant(value, keys) {
+  if (value === 'read-all' || value === 'write-all') return { all: value.slice(0, -'-all'.length), scopes: new Map() };
+  const pairs = value === '' ? [...keys()].map(([scope, level]) => [scope, stripQuotes(level.replace(/(^|\s+)#.*$/, '').trim())]) : flowMapping(value);
+  if (pairs === null) return { unreadable: value };
+  return { all: null, scopes: new Map(pairs) };
+}
+
+/** The workflow's own top-level `permissions:`, as a grant, or null when it has none. */
+function topLevelPermissions(lines) {
+  const at = lines.findIndex((raw) => /^permissions:/.test(raw));
+  if (at === -1) return null;
+  return readGrant(lines[at].slice('permissions:'.length).replace(/(^|\s+)#.*$/, '').trim(), () => childKeys(lines, at, 0));
+}
+
+/**
  * Every job that calls a shared workflow, from the caller's text:
- * `{ file, job, workflow, with, secrets, reads, unreadable }`. `with` maps each
- * input to its raw YAML value; `secrets` is a Set of names, or null when the
- * job passes `secrets: inherit`; `reads` is the outputs of that job the file
- * reads (`needs.<job>.outputs.<name>`).
+ * `{ file, job, workflow, with, secrets, permissions, workflowPermissions,
+ * reads, unreadable }`. `with` maps each input to its raw YAML value; `secrets`
+ * is a Set of names, or null when the job passes `secrets: inherit`;
+ * `permissions` is the job's own `permissions:` and `workflowPermissions` the
+ * file's top-level one, each a grant (`readGrant`) or null where there is none;
+ * `reads` is the outputs of that job the file reads
+ * (`needs.<job>.outputs.<name>`).
  *
  * Hand-rolled, like the rest of this file, and conservative in the same way: a
  * `with:` or `secrets:` written inline as a flow mapping is not parsed, and the
@@ -441,11 +467,12 @@ export function callerCalls(callers) {
     }
     const jobsAt = lines.findIndex((raw) => /^jobs:\s*$/.test(raw));
     if (jobsAt === -1) continue;
+    const workflowPermissions = topLevelPermissions(lines);
     let jobIndent = null;
     let current = null;
     let propIndent = null;
     const finish = () => {
-      if (current?.workflow) calls.push({ ...current, reads: reads.get(current.job) ?? new Set() });
+      if (current?.workflow) calls.push({ ...current, workflowPermissions, reads: reads.get(current.job) ?? new Set() });
     };
     for (let i = jobsAt + 1; i < lines.length; i++) {
       const raw = lines[i];
@@ -457,7 +484,7 @@ export function callerCalls(callers) {
         finish();
         const job = /^\s*([A-Za-z0-9_-]+):\s*$/.exec(raw);
         current = job
-          ? { file: name, job: job[1], workflow: null, with: new Map(), blocks: new Map(), secrets: new Set(), unreadable: false }
+          ? { file: name, job: job[1], workflow: null, with: new Map(), blocks: new Map(), secrets: new Set(), permissions: null, unreadable: false }
           : null;
         propIndent = null;
         continue;
@@ -471,8 +498,13 @@ export function callerCalls(callers) {
         continue;
       }
       const pair = KEY_LINE.exec(raw);
-      if (!pair || (pair[1] !== 'with' && pair[1] !== 'secrets')) continue;
+      if (!pair) continue;
       const value = pair[2].replace(/(^|\s+)#.*$/, '').trim();
+      if (pair[1] === 'permissions') {
+        current.permissions = readGrant(value, () => childKeys(lines, i, indent));
+        continue;
+      }
+      if (pair[1] !== 'with' && pair[1] !== 'secrets') continue;
       if (pair[1] === 'secrets' && value === 'inherit') current.secrets = null;
       else if (value === '' || value === '{}') {
         const keys = childKeys(lines, i, indent, pair[1] === 'with' ? current.blocks : null);
@@ -774,6 +806,115 @@ export function staleHostedLabels(raw, runner) {
 }
 
 /**
+ * What each reusable workflow needs the job that calls it to grant, as
+ * `{ workflows: { 'x.yml': { always, when } } }`: `always` the scopes GitHub
+ * checks before it starts the run, `when` the ones a step needs only when the
+ * caller passes an input (`{ input, is: 'true' | 'set', default, grants, why }`).
+ * Generated from the workflows and shipped beside contract.json; a missing or
+ * malformed table is a broken install, and says so naming the file.
+ */
+export function readCallerPermissions(file = path.join(HERE, '..', 'caller-permissions.json')) {
+  let text;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    throw new Error(
+      `::error::${file} is missing: check-contract reads from it what each reusable workflow needs its caller to grant. Reinstall @blinkbitcoin/app-tooling at the pinned commit`,
+    );
+  }
+  let table;
+  try {
+    table = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`::error::${file} is not valid JSON: ${error.message}`);
+  }
+  if (typeof table?.workflows !== 'object' || table.workflows === null) {
+    throw new Error(`::error::${file} has no "workflows" object, so it says nothing about what a caller must grant`);
+  }
+  return table;
+}
+
+/**
+ * The token a job gets when neither it nor its workflow declares
+ * `permissions:`: GitHub's default for a new repository (the restricted
+ * setting). The repository's own setting decides in fact, and may be wider;
+ * this family's rule is to declare permissions, so that nothing rests on it.
+ */
+export const DEFAULT_GRANT = Object.freeze({ all: null, scopes: new Map([['contents', 'read'], ['packages', 'read'], ['metadata', 'read']]) });
+
+const LEVEL_RANK = { none: 0, read: 1, write: 2 };
+const rankOf = (level) => LEVEL_RANK[level] ?? 0;
+
+/** The level a grant gives one scope: what it names, else what read-all or write-all gives, else none. */
+export function grantedLevel(grant, scope) {
+  return grant.scopes.get(scope) ?? grant.all ?? 'none';
+}
+
+/**
+ * The grant a calling job runs with, and where it comes from: its own
+ * `permissions:`, which replaces the workflow's rather than adding to it; else
+ * the workflow's top-level one; else the repository's default.
+ */
+export function effectiveGrant(call) {
+  if (call.permissions) return { grant: call.permissions, source: "the job's permissions:" };
+  if (call.workflowPermissions) return { grant: call.workflowPermissions, source: "the workflow's top-level permissions:" };
+  return {
+    grant: DEFAULT_GRANT,
+    source:
+      "no permissions: in the job or the workflow, so the repository's default token setting decides; read as GitHub's default for a new repository (contents, packages and metadata read), and this family declares permissions instead",
+  };
+}
+
+/**
+ * Whether one `when` of the table applies to a call: `true`, `false`, or
+ * `'maybe'` when only the run can say - the job passes the input as an
+ * expression, or writes its `with:` inline where this does not read it. An
+ * input the job leaves out takes the workflow's default.
+ */
+export function whenApplies(need, call) {
+  const raw = call.with.get(need.input);
+  if (raw === undefined && call.unreadable) return 'maybe';
+  const value = raw === undefined ? need.default : stripQuotes(raw.replace(/(^|\s+)#.*$/, '').trim());
+  if (typeof value === 'string' && value.includes('${{')) return 'maybe';
+  if (need.is === 'true') return value === true || (typeof value === 'string' && value.toLowerCase() === 'true');
+  return typeof value === 'string' && value !== '';
+}
+
+/**
+ * Every scope a call's grant falls short of, one sentence each. Per scope the
+ * highest level the call surely needs (`always`, and each `when` that applies)
+ * is held against the grant first; only when that is met is the highest level
+ * it may need (a `when` decided at run time) held against it, as "may need".
+ */
+export function grantProblems(call, needs) {
+  const { grant, source } = effectiveGrant(call);
+  const wanted = [
+    ...Object.entries(needs.always ?? {}).map(([scope, level]) => ({ scope, level, applies: true })),
+    ...(needs.when ?? []).flatMap((need) =>
+      Object.entries(need.grants).map(([scope, level]) => ({ scope, level, need, applies: whenApplies(need, call) })),
+    ),
+  ].filter((entry) => entry.applies !== false);
+  const problems = [];
+  for (const scope of [...new Set(wanted.map((entry) => entry.scope))]) {
+    const granted = grantedLevel(grant, scope);
+    const strongest = (entries) => entries.reduce((best, entry) => (best === null || rankOf(entry.level) > rankOf(best.level) ? entry : best), null);
+    const sure = strongest(wanted.filter((entry) => entry.scope === scope && entry.applies === true));
+    const possible = strongest(wanted.filter((entry) => entry.scope === scope && entry.applies === 'maybe'));
+    const short = [sure, possible].find((entry) => entry !== null && rankOf(entry.level) > rankOf(granted));
+    if (!short) continue;
+    const verb = short.applies === true ? 'needs' : 'may need';
+    let condition = '';
+    if (short.need) {
+      const raw = call.with.get(short.need.input);
+      const decided = short.applies === 'maybe' ? (raw === undefined ? ', and its with: is written inline, which this does not read' : `, and it passes ${short.need.input}: ${raw}, which only the run decides`) : '';
+      condition = ` when ${short.need.input} is ${short.need.is === 'true' ? 'true' : 'set'} (${short.need.why})${decided}`;
+    }
+    problems.push(`${call.file} (job ${call.job}, calling ${call.workflow}) ${verb} ${scope}: ${short.level}${condition}, and grants ${scope}: ${granted} (${source})`);
+  }
+  return problems;
+}
+
+/**
  * The check for each requirement kind, as `kind -> (req, consumer) => { status,
  * reason }`, where `status` is ok | missing | skip. A new kind is one entry
  * here and its description in contract.json's `$schema-notes`; a row of any
@@ -848,6 +989,27 @@ export const CHECKERS = Object.freeze({
       }
     }
     return stale.length === 0 ? ok() : missing(stale.join('; '));
+  },
+
+  'caller-permissions': (_req, consumer) => {
+    // A called workflow can only narrow the token its caller hands it, never
+    // widen it. A job granting less than the called jobs declare gets a run
+    // GitHub refuses before any job starts; less than a step needs, a 403 in
+    // that step. The table is read only when there is a call to hold to it.
+    const calls = callerCalls(consumer.callers);
+    if (calls.length === 0) return ok();
+    const table = consumer.callerPermissions ?? readCallerPermissions(consumer.callerPermissionsFile);
+    const problems = [];
+    const unread = [];
+    for (const call of calls) {
+      const needs = table.workflows[call.workflow];
+      if (!needs) continue;
+      const { grant } = effectiveGrant(call);
+      if (grant.unreadable !== undefined) unread.push(`${call.file} (job ${call.job}) grants permissions: ${grant.unreadable}, which this does not read`);
+      else problems.push(...grantProblems(call, needs));
+    }
+    if (problems.length > 0) return missing(problems.join('; '));
+    return ok(unread.length > 0 ? unread.join('; ') : undefined);
   },
 
   'no-copy': (req, consumer) => {
@@ -1246,12 +1408,22 @@ export function parseArgs(argv, cwd = process.cwd()) {
  * The whole program, returning its exit code. Everything it touches outside
  * itself arrives through the second argument, so the tests run every path of
  * it in-process; the defaults are the real process. `cwd` is the root checked
- * when there is no `--root`, and `contractFile` the contract read, this
- * package's own contract.json unless given.
+ * when there is no `--root`, `contractFile` the contract read, this
+ * package's own contract.json unless given, and `callerPermissionsFile` the
+ * table of what each workflow needs its caller to grant, this package's own
+ * caller-permissions.json unless given.
  */
 export function main(
   argv,
-  { io = defaultIo, stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd(), contractFile } = {},
+  {
+    io = defaultIo,
+    stdout = process.stdout,
+    stderr = process.stderr,
+    env = process.env,
+    cwd = process.cwd(),
+    contractFile,
+    callerPermissionsFile,
+  } = {},
 ) {
   if (answerHelp(argv, import.meta.url, (text) => stdout.write(`${text}\n`))) return 0;
   // Every throw below is already a finished ::error:: line - an unreadable
@@ -1259,14 +1431,14 @@ export function main(
   // Printing the message and nothing else is the whole point of this file: a
   // node stack trace here would be the same failure it exists to replace.
   try {
-    return run(argv, { io, stdout, stderr, env, cwd, contractFile });
+    return run(argv, { io, stdout, stderr, env, cwd, contractFile, callerPermissionsFile });
   } catch (error) {
     stderr.write(`${error.message}\n`);
     return 1;
   }
 }
 
-function run(argv, { io, stdout, stderr, env, cwd, contractFile }) {
+function run(argv, { io, stdout, stderr, env, cwd, contractFile, callerPermissionsFile }) {
   const options = parseArgs(argv, cwd);
   const contract = readContract(contractFile);
   // A profile name with a typo matches no requirement, so every check would be
@@ -1277,6 +1449,7 @@ function run(argv, { io, stdout, stderr, env, cwd, contractFile }) {
     throw new Error(`::error::unknown profile(s): ${unknown.join(', ')} (known: ${Object.keys(contract.profiles).join(', ')})`);
   }
   const consumer = readConsumer(path.resolve(options.root), io, { nativeStack: options.nativeStack });
+  consumer.callerPermissionsFile = callerPermissionsFile;
   const results = [...check(contract, consumer, { profiles: options.profiles }), ...checkCalls(consumer, readInterfaces())];
 
   if (!options.json) stdout.write(`${stackLine(consumer.stack)}\n`);

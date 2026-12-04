@@ -128,6 +128,13 @@ test('a runner input reads as left out, or set to the hosted image of the pinned
   );
 });
 
+test('the caller permissions row reads as a grant on every calling job, not as its empty target', () => {
+  assert.equal(
+    targetOf({ kind: 'caller-permissions', target: null }),
+    'a `permissions:` on every job that calls a shared workflow, granting what that workflow needs',
+  );
+});
+
 test('one target reads as itself, whether or not it came as a list', () => {
   assert.equal(targetOf({ kind: 'package-script', target: 'check:types' }), '`check:types`');
   assert.equal(targetOf({ kind: 'package-script', target: ['check:types'] }), '`check:types`');

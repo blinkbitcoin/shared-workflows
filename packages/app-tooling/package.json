@@ -34,6 +34,7 @@
     "fastlane/lanes",
     "contract.json",
     "contract.schema.json",
+    "caller-permissions.json",
     "sync",
     "interfaces.json",
     "caller-permissions.json",

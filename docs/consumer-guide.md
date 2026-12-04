@@ -164,6 +164,8 @@ it does not produce. Each is a blocked finding named by file and job, such as
 publish-store.yml requires`. GitHub checks these only when a run starts, after
 the change merged, and a renamed output never fails at all: it reads as empty.
 A `with:` or `secrets:` written as an inline mapping is skipped, not guessed at.
+Each calling job is also held to the permissions the called workflow needs
+([The permissions a caller grants](#the-permissions-a-caller-grants)).
 
 **It is your repository that fails, never this one.** The check runs in your
 CI, from the version of shared-workflows your caller pins, so moving to a new
@@ -382,6 +384,47 @@ self-hosted label such as `macmini`, and an expression with no hosted label in
 it, such as `${{ vars.WORKFLOWS_MACOS_RUNNER }}`, all pass: what a repository
 variable holds is decided at run time, and a self-hosted Mac is yours to
 provision ([`docs/runners.md`](runners.md), "A self-hosted Mac").
+
+### The permissions a caller grants
+
+A called workflow can only narrow the token its caller hands it, never widen
+it. A job that grants less than the called jobs declare gets a run GitHub
+refuses before any job starts, with no job log to read; one that grants less
+than a step needs gets a 403 in that step. The
+`caller-permissions.reusable-workflows` row blocks both before the change
+merges. For every job that calls a shared workflow it reads what that workflow
+needs from `caller-permissions.json`, generated from the workflows and shipped
+beside `contract.json`: the scopes GitHub checks before the run starts, and the
+ones a step needs only when you pass an input (`build-prepare.yml` needs
+`contents: write` when `reserve-tag` is true). An input you leave out takes the
+workflow's default.
+
+The grant it holds that against is the job's own `permissions:`, else the
+workflow's top-level one. A job's block replaces the top-level one rather than
+adding to it, so a job that grants `pages: write` and nothing else has no
+`contents: read`. `read-all`, `write-all`, `{}` and a one-line
+`{ contents: write }` are read as GitHub reads them, and `write` covers `read`.
+A file that declares no `permissions:` at all runs with whatever the
+repository's default token setting gives; the check reads that as GitHub's
+default for a new repository (`contents`, `packages` and `metadata` read), and
+the finding says so. Declare permissions instead, as every caller in this guide
+does.
+
+Each finding names the file, the job, the called workflow, the scope, the level
+it needs and the level the job grants, and for a need that depends on an input,
+the input and the step that needs it:
+
+```
+FAIL  permissions each calling job grants: cd-production.yml (job production,
+      calling publish-production.yml) needs pages: write, and grants pages: none
+      (the job's permissions:). Fix: Give each job that calls a shared workflow a
+      permissions: block granting at least the level the finding names ...
+```
+
+An input passed as an expression (`reserve-tag: ${{ inputs.reserve }}`) is
+decided only by the run, so the finding reads "may need" and still blocks: the
+run that sets it to true is the one that would fail. A called workflow the
+table does not list is not checked.
 
 ### sync-tooling
 
