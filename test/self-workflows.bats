@@ -561,8 +561,15 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
   [ "$(yq -r '.jobs.scenarios.steps[] | select(.run == "bash scripts/integration/nightly.sh") | [.id, .env.CACHE_PRIMARY_KEY, .env.CACHE_MATCHED_KEY] | join("|")' "$INTEGRATION")" = 'scenarios|${{ steps.store.outputs.cache-primary-key }}|${{ steps.store.outputs.cache-matched-key }}' ] \
     || fail "nightly.sh is not told which store was restored against this run's key"
-  [ "$(yq -r '.jobs.scenarios.env.INTEGRATION_RUN_LIMIT_SECONDS' "$INTEGRATION")" = "0" ] || fail "the laptop's 600-second limit holds on one cell at a time"
-  [ "$(yq -r '.jobs.scenarios.env.INTEGRATION_NIGHTLY_SET' "$INTEGRATION")" = "default" ] || fail "the night runs a set other than default"
+  # Each tunable is the repository variable of its own name when defined, else
+  # the night's own value: no limit on one cell at a time, the default set, and
+  # run.sh's defaults for the ceilings and the cells at once.
+  local name want
+  for pair in INTEGRATION_RUN_LIMIT_SECONDS:"'0'" INTEGRATION_NIGHTLY_SET:"'default'" INTEGRATION_SCENARIO_TIMEOUT_SECONDS:"''" INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS:"''" INTEGRATION_JOBS:"''"; do
+    name="${pair%%:*}"
+    want="\${{ vars.$name || ${pair#*:} }}"
+    [ "$(yq -r ".jobs.scenarios.env.$name" "$INTEGRATION")" = "$want" ] || fail "$name is not $want: $(yq -r ".jobs.scenarios.env.$name" "$INTEGRATION")"
+  done
   ! check_prerequisites | grep -qx test-integration || fail "make check runs test-integration, which needs Docker"
 }
 

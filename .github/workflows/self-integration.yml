@@ -43,9 +43,16 @@ jobs:
     # time, about 2.5 times slower cold on 4 CPUs, plus building the images);
     # a night that records first runs twice. 150 covers that with margin.
     timeout-minutes: 150
+    # Each tunable takes the repository variable of the same name when one is
+    # defined (Settings → Secrets and variables → Actions → Variables), else
+    # the value after `||`; an empty one leaves run.sh's own default
+    # (scripts/integration/run.sh says what each means and its default).
     env:
-      INTEGRATION_RUN_LIMIT_SECONDS: '0'
-      INTEGRATION_NIGHTLY_SET: default
+      INTEGRATION_RUN_LIMIT_SECONDS: ${{ vars.INTEGRATION_RUN_LIMIT_SECONDS || '0' }}
+      INTEGRATION_NIGHTLY_SET: ${{ vars.INTEGRATION_NIGHTLY_SET || 'default' }}
+      INTEGRATION_SCENARIO_TIMEOUT_SECONDS: ${{ vars.INTEGRATION_SCENARIO_TIMEOUT_SECONDS || '' }}
+      INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS: ${{ vars.INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS || '' }}
+      INTEGRATION_JOBS: ${{ vars.INTEGRATION_JOBS || '' }}
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }

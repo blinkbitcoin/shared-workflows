@@ -103,6 +103,7 @@
 # job, filled from the first image to use it.
 #
 # Env: SET, INTEGRATION_JOBS, INTEGRATION_RUN_LIMIT_SECONDS,
+# INTEGRATION_SCENARIO_TIMEOUT_SECONDS, INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS,
 # INTEGRATION_KEEP_RUNS and INTEGRATION_ACCEPT_ANDROID_LICENSES, each described
 # where it is read. When the run ends,
 # prune-runs.sh keeps the newest INTEGRATION_KEEP_RUNS runs (10).
@@ -169,8 +170,20 @@ scenario_set="${SET:-default}"
 # stopped at its limit never reaches the post steps that fill the cache, and
 # the next run would be just as cold. A cold one keeps a higher timeoutSeconds
 # of its own: the Android build alone takes longer than the slow ceiling.
-default_ceiling=300
-slow_ceiling=1200
+# INTEGRATION_SCENARIO_TIMEOUT_SECONDS and INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS
+# move the two ceilings, 450 and 1200 by default (unset or empty takes the
+# default); the default set's is never above the slow one's. 450 leaves room
+# over check's and check-security's 160-270 s on an 18-CPU Mac whose load from
+# other work reached 13-18; at 30-55 they ran past 300. self-integration.yml
+# reads both from repository variables of the same names when they are defined.
+default_ceiling="${INTEGRATION_SCENARIO_TIMEOUT_SECONDS:-450}"
+slow_ceiling="${INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS:-1200}"
+[[ "$default_ceiling" =~ ^[1-9][0-9]*$ ]] ||
+  setup_error "INTEGRATION_SCENARIO_TIMEOUT_SECONDS=$default_ceiling: the most seconds a default-set scenario may run, a whole number from 1"
+[[ "$slow_ceiling" =~ ^[1-9][0-9]*$ ]] ||
+  setup_error "INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS=$slow_ceiling: the most seconds a slow-set or cold scenario may run, a whole number from 1"
+[ "$default_ceiling" -le "$slow_ceiling" ] ||
+  setup_error "INTEGRATION_SCENARIO_TIMEOUT_SECONDS=$default_ceiling is above INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS=$slow_ceiling: a cold act cache gets the slow ceiling, which must be the higher"
 case "$scenario_set" in
   default | slow) ;;
   *) setup_error "SET=$scenario_set: the sets are default and slow" ;;

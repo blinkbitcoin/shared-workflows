@@ -569,7 +569,7 @@ BODY
   docker_calls "rm -f $(cell_network stuck)-act" | grep -q . || fail "the act container was not stopped: $(stub_calls docker)"
 }
 
-@test "with a warm act cache, a scenario is stopped at its set's ceiling, 300s in the default set and 1200s in the slow one, or at a lower timeoutSeconds" {
+@test "with a warm act cache, a scenario is stopped at its set's ceiling, 450s in the default set and 1200s in the slow one, or at a lower timeoutSeconds" {
   scenario quick
   scenario capped
   printf '{"timeoutSeconds": 900, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/capped/expect.json"
@@ -585,16 +585,48 @@ BODY
   done
   run bash "$SCRIPT" quick capped tight long shorter
   [ "$status" -eq 0 ] || fail "status $status: $output"
-  contains "$output" "quick started on $(cell_network quick), stopped after 300s" || fail "quick's ceiling: $output"
-  contains "$output" "capped started on $(cell_network capped), stopped after 300s" || fail "a higher timeoutSeconds passed the default ceiling: $output"
+  contains "$output" "quick started on $(cell_network quick), stopped after 450s" || fail "quick's ceiling: $output"
+  contains "$output" "capped started on $(cell_network capped), stopped after 450s" || fail "a higher timeoutSeconds passed the default ceiling: $output"
   contains "$output" "tight started on $(cell_network tight), stopped after 120s" || fail "a lower timeoutSeconds was not kept: $output"
   contains "$output" "long started on $(cell_network long), stopped after 1200s" || fail "a slow scenario passed the slow ceiling: $output"
   contains "$output" "shorter started on $(cell_network shorter), stopped after 700s" || fail "a lower slow timeoutSeconds was not kept: $output"
   run_dir="$(the_run)"
-  for pair in quick:300 capped:300 tight:120 long:1200 shorter:700; do
+  for pair in quick:450 capped:450 tight:120 long:1200 shorter:700; do
     [ "$(cat "$run_dir/${pair%%:*}/limit")" = "${pair#*:}" ] || fail "${pair%%:*}'s limit file is not ${pair#*:}: $(cat "$run_dir/${pair%%:*}/limit")"
   done
   [ -z "$(docker_calls 'rm -f integration-')" ] || fail "a scenario within its limit was stopped: $(docker_calls 'rm -f')"
+}
+
+@test "the two ceilings move with INTEGRATION_SCENARIO_TIMEOUT_SECONDS and INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS, empty keeps each default, and a bad value is a setup error" {
+  scenario quick
+  scenario long
+  printf '{"set": "slow", "timeoutSeconds": 3600, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/long/expect.json"
+  for name in quick long; do
+    mkdir -p "$XDG_CACHE_HOME/shared-workflows-integration/actcache/$name"
+    touch "$XDG_CACHE_HOME/shared-workflows-integration/actcache/$name/.filled"
+  done
+  INTEGRATION_SCENARIO_TIMEOUT_SECONDS=600 INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS=1800 run bash "$SCRIPT" quick long
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "quick started on $(cell_network quick), stopped after 600s" || fail "the moved default ceiling: $output"
+  contains "$output" "long started on $(cell_network long), stopped after 1800s" || fail "the moved slow ceiling: $output"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  # Empty, as self-integration.yml passes an undefined repository variable.
+  INTEGRATION_SCENARIO_TIMEOUT_SECONDS='' INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS='' run bash "$SCRIPT" quick long
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  grep -qE "quick started on [^ ]+, stopped after 450s" <<< "$output" || fail "empty did not keep the default ceiling: $output"
+  grep -qE "long started on [^ ]+, stopped after 1200s" <<< "$output" || fail "empty did not keep the slow ceiling: $output"
+  local name
+  for bad in 0 -1 ten 1.5 010; do
+    for name in INTEGRATION_SCENARIO_TIMEOUT_SECONDS INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS; do
+      rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+      env "$name=$bad" bash "$SCRIPT" quick > "$BATS_TEST_TMPDIR/out" 2>&1 && fail "$name=$bad passed: $(cat "$BATS_TEST_TMPDIR/out")"
+      contains "$(cat "$BATS_TEST_TMPDIR/out")" "$name=$bad: the most seconds" || fail "$name=$bad not named: $(cat "$BATS_TEST_TMPDIR/out")"
+      [ ! -d "$WORKFLOWS_INTEGRATION_RUNS" ] || fail "$name=$bad started a run"
+    done
+  done
+  INTEGRATION_SCENARIO_TIMEOUT_SECONDS=1300 run bash "$SCRIPT" quick
+  [ "$status" -eq 2 ] || fail "a default ceiling above the slow one: status $status: $output"
+  contains "$output" "INTEGRATION_SCENARIO_TIMEOUT_SECONDS=1300 is above INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS=1200" || fail "the order is not named: $output"
 }
 
 @test "a cold act cache gets the slow ceiling, and is marked filled only by a run that ended before its limit" {
@@ -609,7 +641,7 @@ BODY
   [ -f "$actcache/quick/.filled" ] || fail "a run that ended was not marked filled"
   run bash "$SCRIPT" quick
   [ "$status" -eq 0 ] || fail "status $status: $output"
-  grep -qE "quick started on [^ ]+, stopped after 300s \(its log" <<< "$output" || fail "a filled cache is not held to the default ceiling: $output"
+  grep -qE "quick started on [^ ]+, stopped after 450s \(its log" <<< "$output" || fail "a filled cache is not held to the default ceiling: $output"
   FAKE_ACT_BLOCK=1 run bash "$SCRIPT" stuck
   [ "$status" -eq 1 ] || fail "status $status: $output"
   contains "$output" "stuck started on $(cell_network stuck), stopped after 1s, its act cache cold" || fail "a lower timeoutSeconds was not kept on a cold cache: $output"

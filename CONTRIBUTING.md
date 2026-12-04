@@ -305,7 +305,13 @@ run's key: `actions/cache` never saves over a key it restored exactly, so a
 fixed key would throw every re-record away and record again each night. The runner's
 4 CPUs and 16 GB give one cell at a time with every act cache cold, about 40
 minutes, so the job sets `INTEGRATION_RUN_LIMIT_SECONDS=0` (the 600 seconds a
-laptop replay is held to) and is held to its 150-minute timeout instead. A
+laptop replay is held to) and is held to its 150-minute timeout instead. Each of
+the run's settings there (`INTEGRATION_RUN_LIMIT_SECONDS`,
+`INTEGRATION_NIGHTLY_SET`, `INTEGRATION_SCENARIO_TIMEOUT_SECONDS`,
+`INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS`, `INTEGRATION_JOBS`) takes the
+repository variable of the same name when one is defined, so a night can be
+tuned without a commit; without one it keeps the workflow's value, or
+`run.sh`'s default. A
 failed night uploads `.integration/`, without the run repositories, as
 `integration-runs`.
 
@@ -323,7 +329,7 @@ error, or `timeout`, from the `result` file its cell writes when it ends, or
 `skipped` for one that needs KVM on a host without it); the
 **time**, elapsed while it runs and the cell's duration once it ends, with
 `/limit` when the cell's `limit` file says how long it may take
-(`142s/300s`); and the **detail**, the job and step it is in while running or,
+(`142s/450s`); and the **detail**, the job and step it is in while running or,
 for one that did not pass, the first failing job and step and the reason in
 its `result`. The header counts passed, failed, running and
 queued scenarios. Without a terminal it prints plain frames. For a
@@ -383,7 +389,10 @@ three slowest scenarios. A `--record` run waits on the real registries, so over
 is the default set's alone: a run that holds any slow-set scenario, by
 `SET=slow` or named on its own (`publish-internal` alone), has no whole-run
 limit, and says so; each slow scenario is bounded by its own `timeoutSeconds`. **Each scenario is stopped at its set's ceiling,
-300 seconds in the default set and 1200 in the slow one**, or at its
+450 seconds in the default set and 1200 in the slow one** (on a busy machine,
+move them with `INTEGRATION_SCENARIO_TIMEOUT_SECONDS` and
+`INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS`; the default set's may not be the
+higher), or at its
 `expect.json`'s `"timeoutSeconds": N` when that is lower, and fails as
 `timeout`; the line that says a cell started names its limit. These ceilings
 are for a warm act cache (below), one a run of the scenario filled to its end:
