@@ -14,7 +14,7 @@
 //     pulls: [{ repository, number, title, body, state, labels: [names],
 //               headRefName, baseRefName }],
 //     pushes: [...] (fake-github.mjs records them), sarifs: [{ repository,
-//              id, commit_sha, ref, tool_name }],
+//              id, commit_sha, ref, tool_names }],
 //     databases: [{ repository, id, language, name, commit_oid, size }] }
 //
 // Refs are not state: they live in the bare repositories, as on GitHub, where
@@ -186,6 +186,14 @@ function validationFailed(resource, field, code, documentation) {
   return { message: 'Validation Failed', errors: [{ resource, code, field }], documentation_url: `https://docs.github.com/rest/${documentation}`, status: '422' };
 }
 
+/**
+ * GitHub's 422 for a rule that is not one field's format: `code` custom, and
+ * a MESSAGE that says what was refused, on FIELD when there is one.
+ */
+function validationCustom(resource, message, documentation, field) {
+  return { message: 'Validation Failed', errors: [{ resource, code: 'custom', ...(field ? { field } : {}), message }], documentation_url: `https://docs.github.com/rest/${documentation}`, status: '422' };
+}
+
 /** The fields a release create may set; never its id, repository or assets. */
 const CREATABLE = ['tag_name', 'target_commitish', 'name', 'body', 'draft', 'prerelease', 'make_latest', 'discussion_category_name', 'generate_release_notes'];
 
@@ -309,6 +317,41 @@ function runView(run) {
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
   };
+}
+
+/** The conclusions of a finished run whose failed jobs can be re-run. */
+const RERUNNABLE = ['failure', 'cancelled', 'timed_out'];
+const RERUN_DOCUMENTATION = 'https://docs.github.com/rest/actions/workflow-runs#re-run-failed-jobs-from-a-workflow-run';
+const DISPATCH_DOCUMENTATION = 'https://docs.github.com/rest/actions/workflows#create-a-workflow-dispatch-event';
+
+/** A workflow as the REST API shows it, by its file name. */
+function workflowView(file) {
+  return { id: workflowId(file), name: file, path: `.github/workflows/${file}`, state: 'active' };
+}
+
+/**
+ * Whether a workflow file's TEXT declares the workflow_dispatch trigger,
+ * which GitHub requires of a workflow it is asked to dispatch. Read from the
+ * top-level `on:` key without a YAML parser (the fake runs on Node alone): a
+ * value on its own line (`on: workflow_dispatch`, `on: [push,
+ * workflow_dispatch]`, `on: { workflow_dispatch: {} }`), or else the keys or
+ * sequence items one level under it.
+ */
+export function declaresWorkflowDispatch(text) {
+  const lines = text.split(/\r?\n/);
+  const at = lines.findIndex((line) => /^(?:on|"on"|'on')\s*:/.test(line));
+  if (at < 0) return false;
+  const uncommented = (line) => line.replace(/(?:^|\s)#.*$/, '');
+  const inline = uncommented(lines[at].slice(lines[at].indexOf(':') + 1)).trim();
+  if (inline !== '') return /(?:^|[\s[{,])workflow_dispatch(?:$|[\s\]},:])/.test(inline);
+  const children = [];
+  for (const line of lines.slice(at + 1)) {
+    if (uncommented(line).trim() === '') continue;
+    if (!/^(?:\s|-(?:\s|$))/.test(line)) break;
+    children.push(uncommented(line));
+  }
+  const indent = (line) => /^\s*/.exec(line)[0].length;
+  return children.some((line) => indent(line) === indent(children[0]) && /^\s*(?:-\s+)?["']?workflow_dispatch["']?\s*(?::|$)/.test(line));
 }
 
 /** A pull request as the REST API shows it (release-please reads it this way). */
@@ -457,7 +500,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
       });
   };
 
-  /** Workflow ids gh has been given, back to their file names. */
+  /** Workflow ids gh has been given, as `<owner>/<repository>#<id>`, back to their file names. */
   const workflows = new Map();
 
   // The last release and asset ids given. GitHub never gives an id twice, so
@@ -508,9 +551,9 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     const queryAt = req.url.indexOf('?');
     const pathname = queryAt < 0 ? req.url : req.url.slice(0, queryAt);
     const parameters = new URLSearchParams(queryAt < 0 ? '' : req.url.slice(queryAt + 1));
-    const answer = (status, value, outcome = status === 404 ? 'not-found' : 'served') => {
+    const answer = (status, value, outcome = status === 404 ? 'not-found' : 'served', headers = {}) => {
       const text = value === undefined ? '' : JSON.stringify(value);
-      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text) });
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text), ...headers });
       res.end(text);
       log({ service: 'github', host, method: req.method, path: req.url, status, outcome });
       return true;
@@ -521,6 +564,28 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     const declared = (matched) => {
       if (matched && anonymousWrite) throw UNAUTHENTICATED;
       return matched;
+    };
+    /**
+     * ITEMS a page at a time, as GitHub's REST lists give them: `per_page` of
+     * them (30 unless asked, 100 at most) on page `page` (from 1), past the
+     * last page none, and a Link header naming the next and last pages, and
+     * the first and previous ones past the first, when there is more than one
+     * page. WRAP makes the body of a page.
+     */
+    const paged = (items, wrap = (page) => page) => {
+      const perPage = Math.min(Math.max(Math.trunc(Number(parameters.get('per_page'))) || 30, 1), 100);
+      const page = Math.max(Math.trunc(Number(parameters.get('page'))) || 1, 1);
+      const last = Math.max(Math.ceil(items.length / perPage), 1);
+      const at = (number) => {
+        const query = new URLSearchParams(parameters);
+        query.set('per_page', String(perPage));
+        query.set('page', String(number));
+        return `<https://api.github.com${pathname}?${query}>`;
+      };
+      const links = [];
+      if (page < last) links.push(`${at(page + 1)}; rel="next"`, `${at(last)}; rel="last"`);
+      if (page > 1) links.push(`${at(1)}; rel="first"`, `${at(Math.min(page - 1, last))}; rel="prev"`);
+      return answer(200, wrap(items.slice((page - 1) * perPage, page * perPage)), undefined, links.length > 0 ? { link: links.join(', ') } : {});
     };
     const on = (method, pattern) => declared(req.method === method ? new RegExp(`${REPO}${pattern}$`).exec(pathname) : null);
     let route;
@@ -650,7 +715,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     if ((route = on('GET', '/releases'))) {
       if (full(route) === 'fastlane/fastlane') return answer(200, [releaseView({ id: 1, repository: 'fastlane/fastlane', tag_name: FASTLANE_VERSION, name: FASTLANE_VERSION })]);
       if (!repository(route[1], route[2])) return notFound();
-      return answer(200, state.releases.filter((item) => item.repository === full(route)).toReversed().map(releaseView));
+      return paged(state.releases.filter((item) => item.repository === full(route)).toReversed().map(releaseView));
     }
     // Releases. gh release view, download, upload, edit and delete look a
     // release up by its tag first: scripts/release/release-assets.sh:114,
@@ -760,11 +825,15 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
 
     // Actions. scripts/ci/cancel-runs.sh:19 lists runs by head_sha and status.
     const runsIn = (match) => state.runs.filter((run) => run.repository === full(match));
+    /** RUNS as a runs list answers them, a page at a time, total_count all of them. */
+    const runList = (runs) => paged(runs.map(runView), (page) => ({ total_count: runs.length, workflow_runs: page }));
     if ((route = on('GET', '/actions/runs'))) {
-      const runs = runsIn(route).filter(
-        (run) => (!parameters.has('head_sha') || run.head_sha === parameters.get('head_sha')) && (!parameters.has('status') || run.status === parameters.get('status')),
+      if (!repository(route[1], route[2])) return notFound();
+      return runList(
+        runsIn(route).filter(
+          (run) => (!parameters.has('head_sha') || run.head_sha === parameters.get('head_sha')) && (!parameters.has('status') || run.status === parameters.get('status')),
+        ),
       );
-      return answer(200, { total_count: runs.length, workflow_runs: runs.map(runView) });
     }
     // gh run rerun reads the run first, scripts/release/retry.sh:39. So
     // does github/codeql-action (v4, bf58c2ac1f8060aa73f1225f461c80391348076a,
@@ -783,27 +852,47 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
       const head = await gitValue(dir, ['rev-parse', 'HEAD^{commit}']);
       return answer(200, runView({ id: ACT_RUN_ID, workflow: ACT_WORKFLOW, head_sha: head, status: 'in_progress' }));
     }
-    // scripts/ci/cancel-runs.sh:25.
+    // scripts/ci/cancel-runs.sh:25. A run that has finished cannot be
+    // cancelled: GitHub's 409 Conflict (the REST documentation lists it; the
+    // message is GitHub's as remembered), which cancel-runs.sh logs as
+    // "already finished?", and the run keeps its conclusion.
     if ((route = on('POST', '/actions/runs/(\\d+)/cancel'))) {
       const run = runOf(route);
       if (!run) return notFound();
+      if (run.status === 'completed') {
+        return answer(409, { message: 'Cannot cancel a workflow run that is completed.', documentation_url: 'https://docs.github.com/rest/actions/workflow-runs#cancel-a-workflow-run', status: '409' });
+      }
       Object.assign(run, { status: 'completed', conclusion: 'cancelled' });
       return answer(202, {});
     }
-    // gh run rerun --failed, scripts/release/retry.sh:39.
+    // gh run rerun --failed, scripts/release/retry.sh:39. Only a finished
+    // run with a job that did not succeed can have its failed jobs re-run;
+    // GitHub refuses one still going, or one that succeeded, with a 403
+    // (inferred, as are the messages).
     if ((route = on('POST', '/actions/runs/(\\d+)/rerun-failed-jobs'))) {
       const run = runOf(route);
       if (!run) return notFound();
+      if (run.status !== 'completed') return answer(403, { message: 'This workflow is already running', documentation_url: RERUN_DOCUMENTATION, status: '403' });
+      if (!RERUNNABLE.includes(run.conclusion)) return answer(403, { message: 'This workflow run has no failed jobs to re-run', documentation_url: RERUN_DOCUMENTATION, status: '403' });
       Object.assign(run, { status: 'queued', conclusion: null, reruns: (run.reruns ?? 0) + 1 });
       return answer(201, {});
     }
     // gh workflow run and gh run list --workflow resolve the workflow by its
     // file name first: scripts/release/require-green-run.sh:65, :83,
     // scripts/release/retry.sh:29, scripts/release/dispatch-release-pr-ci.sh:43.
+    // GitHub knows a workflow its default branch holds: any other file name is
+    // a 404, and gh then fails.
+    /** The text of the workflow FILE at REVISION in DIR, or null when it is not there. */
+    const workflowText = async (dir, revision, file) => {
+      const shown = await git(dir, ['cat-file', 'blob', `${revision}:.github/workflows/${file}`]);
+      return shown.code === 0 ? shown.stdout.toString() : null;
+    };
     if ((route = on('GET', '/actions/workflows/([^/]+\\.ya?ml)'))) {
+      const dir = repository(route[1], route[2]);
       const file = route[3];
-      workflows.set(workflowId(file), file);
-      return answer(200, { id: workflowId(file), name: file, path: `.github/workflows/${file}`, state: 'active' });
+      if (!dir || (await workflowText(dir, 'HEAD', file)) === null) return notFound();
+      workflows.set(`${full(route)}#${workflowId(file)}`, file);
+      return answer(200, workflowView(file));
     }
     // A workflow by its id: gh run rerun (scripts/release/retry.sh:39) reads
     // the run, then its workflow for the name (cli/cli v2.105.0,
@@ -811,25 +900,44 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     // pkg/cmd/workflow/shared/shared.go GetWorkflow,
     // `repos/{owner}/{repo}/actions/workflows/{id}`), and the rerun fails when
     // it cannot ("failed to get run: HTTP 501" in publish-retry's run). The id
-    // is one gh was given by file name, or the workflow of a seeded run.
+    // is one gh was given by file name in this repository, or the workflow of
+    // one of its seeded runs.
+    const workflowOf = (match) => {
+      const id = Number(match[3]);
+      return workflows.get(`${full(match)}#${id}`) ?? runsIn(match).find((run) => workflowId(run.workflow) === id)?.workflow;
+    };
     if ((route = on('GET', '/actions/workflows/(\\d+)'))) {
-      const id = Number(route[3]);
-      const file = workflows.get(id) ?? runsIn(route).find((run) => workflowId(run.workflow) === id)?.workflow;
-      return file ? answer(200, { id, name: file, path: `.github/workflows/${file}`, state: 'active' }) : notFound();
+      const file = workflowOf(route);
+      return file ? answer(200, workflowView(file)) : notFound();
     }
     // gh run list --workflow --commit: scripts/release/require-green-run.sh:83,
-    // scripts/release/retry.sh:29.
+    // scripts/release/retry.sh:29. A workflow it does not know is a 404.
     if ((route = on('GET', '/actions/workflows/(\\d+)/runs'))) {
-      const file = workflows.get(Number(route[3]));
-      const runs = runsIn(route).filter((run) => run.workflow === file && (!parameters.has('head_sha') || run.head_sha === parameters.get('head_sha')));
-      return answer(200, { total_count: runs.length, workflow_runs: runs.map(runView) });
+      const file = workflowOf(route);
+      if (!file) return notFound();
+      return runList(runsIn(route).filter((run) => run.workflow === file && (!parameters.has('head_sha') || run.head_sha === parameters.get('head_sha'))));
     }
     // gh workflow run: scripts/release/require-green-run.sh:65,
-    // scripts/release/dispatch-release-pr-ci.sh:43.
+    // scripts/release/dispatch-release-pr-ci.sh:43. GitHub dispatches the
+    // workflow file as it is at `ref`, a branch or tag name: no `ref`, or one
+    // the repository lacks, is a 422; a file that is not there at it a 404;
+    // and a file without the workflow_dispatch trigger a 422 (the REST
+    // documentation requires the trigger; the messages are GitHub's as
+    // remembered).
     if ((route = on('POST', '/actions/workflows/(\\d+)/dispatches'))) {
-      const file = workflows.get(Number(route[3]));
+      const dir = repository(route[1], route[2]);
+      const file = dir && workflowOf(route);
       if (!file) return notFound();
       const { ref, inputs = {} } = json(body);
+      const refused = (message) => answer(422, { message, documentation_url: DISPATCH_DOCUMENTATION, status: '422' });
+      if (typeof ref !== 'string' || ref === '' || ref.includes('\0')) return refused('Invalid request.\n\n"ref" wasn\'t supplied.');
+      const commit = ref.startsWith('refs/')
+        ? await commitOf(dir, ref)
+        : ((await commitOf(dir, `refs/heads/${ref}`)) ?? (await commitOf(dir, `refs/tags/${ref}`)));
+      if (!commit) return refused(`No ref found for: ${ref}`);
+      const text = await workflowText(dir, commit, file);
+      if (text === null) return notFound();
+      if (!declaresWorkflowDispatch(text)) return refused("Workflow does not have 'workflow_dispatch' trigger");
       state.dispatches.push({ repository: full(route), workflow: file, ref, inputs });
       return answer(204);
     }
@@ -838,6 +946,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     // .github/workflows/publish-github-release.yml:129): the installation of
     // the current repository, then a token for it.
     if ((route = on('GET', '/installation'))) {
+      if (!repository(route[1], route[2])) return notFound();
       return answer(200, { id: 1, app_slug: 'release-tagger', account: { login: route[1] } });
     }
     if (declared(req.method === 'POST' && /^\/app\/installations\/\d+\/access_tokens$/.test(pathname))) {
@@ -854,8 +963,14 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
 
     // github/codeql-action/upload-sarif, .github/workflows/check-security.yml:832:
     // the upload, then its processing status.
+    // GitHub requires the commit, the ref and the SARIF itself, of a
+    // repository that is there (the REST documentation; the message is
+    // GitHub's as remembered).
     if ((route = on('POST', '/code-scanning/sarifs'))) {
-      const { commit_sha, ref, tool_names } = json(body);
+      if (!repository(route[1], route[2])) return notFound();
+      const { commit_sha, ref, sarif, tool_names } = json(body);
+      const missing = [['commit_sha', OBJECT.test(commit_sha)], ['ref', typeof ref === 'string' && ref !== ''], ['sarif', typeof sarif === 'string' && sarif !== '']].find(([, given]) => !given);
+      if (missing) return answer(422, { message: `Invalid request.\n\n"${missing[0]}" wasn't supplied.`, documentation_url: 'https://docs.github.com/rest/code-scanning/code-scanning#upload-an-analysis-as-sarif-data', status: '422' });
       const id = `sarif-${state.sarifs.length + 1}`;
       state.sarifs.push({ repository: full(route), id, commit_sha, ref, tool_names });
       return answer(202, { id, url: `https://api.github.com/repos/${full(route)}/code-scanning/sarifs/${id}` });
@@ -886,21 +1001,41 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
 
     // release-please's pull requests, kept in the state's pulls: listed by
     // state, base and head (RPA:47228, RPA:18885), opened (RPA:18894), read
-    // (RPA:46943), updated (RPA:46961) and labelled (RPA:18835).
+    // (RPA:46943), updated (RPA:46961) and labelled (RPA:18835). The list
+    // comes newest first, GitHub's default (sort `created`, direction `desc`);
+    // the fake keeps no times, so every sort orders by number, ascending
+    // unless asked otherwise, as GitHub's other sorts are.
     const pullsIn = (match) => state.pulls.filter((pull) => pull.repository === full(match));
     if ((route = on('GET', '/pulls'))) {
+      if (!repository(route[1], route[2])) return notFound();
       const wanted = parameters.get('state') ?? 'open';
+      const sort = parameters.get('sort') ?? 'created';
+      const descending = (parameters.get('direction') ?? (sort === 'created' ? 'desc' : 'asc')) === 'desc';
       const pulls = pullsIn(route)
+        .toSorted((a, b) => (descending ? b.number - a.number : a.number - b.number))
         .map(pullRest)
         .filter((pull) => wanted === 'all' || pull.state === wanted)
         .filter((pull) => !parameters.has('base') || pull.base.ref === parameters.get('base'))
         .filter((pull) => !parameters.has('head') || pull.head.label === parameters.get('head'));
-      return answer(200, pulls);
+      return paged(pulls);
     }
+    // A pull request opens from a branch onto another, both in the
+    // repository, the head with a commit the base lacks: GitHub's 422 when
+    // either branch is not there, and when there is nothing between them.
     if ((route = on('POST', '/pulls'))) {
+      const dir = repository(route[1], route[2]);
+      if (!dir) return notFound();
       const { title, head = '', base, body: text = '' } = json(body);
       const branch = head.slice(head.indexOf(':') + 1);
       if (!title || !branch || !base) return answer(422, { message: 'Validation Failed: title, head and base are required' });
+      const documentation = 'pulls/pulls#create-a-pull-request';
+      const headCommit = await commitOf(dir, `refs/heads/${branch}`);
+      if (!headCommit) return answer(422, validationFailed('PullRequest', 'head', 'invalid', documentation));
+      const baseCommit = await commitOf(dir, `refs/heads/${base}`);
+      if (!baseCommit) return answer(422, validationFailed('PullRequest', 'base', 'invalid', documentation));
+      if ((await git(dir, ['merge-base', '--is-ancestor', headCommit, baseCommit])).code === 0) {
+        return answer(422, validationCustom('PullRequest', `No commits between ${base} and ${branch}`, documentation));
+      }
       if (pullsIn(route).some((pull) => (pull.state ?? 'OPEN') === 'OPEN' && pull.headRefName === branch)) {
         return answer(422, { message: `Validation Failed: A pull request already exists for ${head}` });
       }
@@ -914,13 +1049,23 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
       const pull = pullOf(route);
       return pull ? answer(200, pullRest(pull)) : notFound();
     }
+    // An update: a state of `open` or `closed` alone, a merged pull request
+    // never reopened (it stays merged when closed again), and a base that is
+    // a branch of the repository; GitHub's 422 for each, and nothing changed.
     if ((route = on('PATCH', '/pulls/(\\d+)'))) {
-      const pull = pullOf(route);
+      const dir = repository(route[1], route[2]);
+      const pull = dir && pullOf(route);
       if (!pull) return notFound();
       const fields = json(body);
+      const documentation = 'pulls/pulls#update-a-pull-request';
+      if ('state' in fields && !['open', 'closed'].includes(fields.state)) return answer(422, validationFailed('PullRequest', 'state', 'invalid', documentation));
+      if (fields.state === 'open' && pull.state === 'MERGED') {
+        return answer(422, validationCustom('PullRequest', 'state cannot be changed. The pull request has been merged.', documentation, 'state'));
+      }
+      if ('base' in fields && !(await commitOf(dir, `refs/heads/${fields.base}`))) return answer(422, validationFailed('PullRequest', 'base', 'invalid', documentation));
       for (const key of ['title', 'body']) if (key in fields) pull[key] = fields[key];
       if ('base' in fields) pull.baseRefName = fields.base;
-      if ('state' in fields) pull.state = fields.state === 'closed' ? 'CLOSED' : 'OPEN';
+      if ('state' in fields && pull.state !== 'MERGED') pull.state = fields.state === 'closed' ? 'CLOSED' : 'OPEN';
       return answer(200, pullRest(pull));
     }
     if ((route = on('POST', '/issues/(\\d+)/labels'))) {
@@ -946,7 +1091,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
           const [name, peeled, sha] = line.split('\0');
           return { name, commit: { sha: peeled || sha } };
         });
-      return answer(200, tags);
+      return paged(tags);
     }
     // A merge commit's files are its diff against its first parent, as GitHub lists them.
     if ((route = on('GET', '/commits/([0-9a-f]{40})'))) {
@@ -1105,6 +1250,47 @@ export function graphqlDetail(body) {
 }
 
 /**
+ * NODES as one page of a GraphQL connection: FIRST of them (every one when
+ * the query names no count) after the cursor AFTER, which is the count of
+ * nodes already given (pullRequestsSince's too), and the pageInfo that says
+ * whether more follow and where the page ends.
+ */
+function connectionPage(nodes, first, after) {
+  const skip = /^\d+$/.test(String(after)) ? Number(after) : 0;
+  const count = Number.isInteger(first) && first > 0 ? first : nodes.length;
+  const page = nodes.slice(skip, skip + count);
+  return { nodes: page, pageInfo: { hasNextPage: skip + count < nodes.length, endCursor: page.length > 0 ? String(skip + page.length) : null } };
+}
+
+/**
+ * The search text Q of `gh pr list` (PullRequestSearch) as tests a pull
+ * request must pass, one per term: `repo:`, `is:`/`state:` open, closed (a
+ * merged pull request is closed too) or merged, `label:` and its negation
+ * `-label:`, and free text, matched in the title and body (the title alone
+ * under `in:title`, the body alone under `in:body`). `is:pr`, `type:` and
+ * `sort:` do not narrow; another qualifier is read as free text.
+ */
+function searchTerms(q) {
+  const words = [...q.matchAll(/(-?)(?:(\w+):)?(?:"([^"]*)"|(\S+))/g)].map(([, negated, qualifier, quoted, bare]) => ({ negated: negated === '-', qualifier, value: quoted ?? bare }));
+  const where = words.find((word) => word.qualifier === 'in')?.value;
+  const states = { open: ['OPEN'], closed: ['CLOSED', 'MERGED'], merged: ['MERGED'] };
+  const terms = [];
+  for (const { negated, qualifier, value } of words) {
+    let term;
+    if (qualifier === 'repo') term = (pull) => pull.repository === value;
+    else if ((qualifier === 'is' || qualifier === 'state') && value in states) term = (pull) => states[value].includes(pull.state ?? 'OPEN');
+    else if (qualifier === 'label') term = (pull) => (pull.labels ?? []).includes(value);
+    else if (['is', 'type', 'sort', 'in'].includes(qualifier)) continue;
+    else {
+      const text = (qualifier ? `${qualifier}:${value}` : value).toLowerCase();
+      term = (pull) => [where !== 'body' && pull.title, where !== 'title' && pull.body].some((field) => typeof field === 'string' && field.toLowerCase().includes(text));
+    }
+    terms.push(negated ? (pull) => !term(pull) : term);
+  }
+  return terms;
+}
+
+/**
  * GraphQL: the operations gh and release-please send, by name; false for any
  * other. CONTEXT carries the repositories: `{ repository, git, commitOf }`.
  */
@@ -1130,16 +1316,11 @@ async function graphql(state, request, answer, { repository, git, commitOf }) {
       return data({ updatePullRequest: { __typename: 'UpdatePullRequestPayload' } });
     }
     case 'PullRequestSearch': {
-      const search = String(variables.q ?? '');
-      const repository = /repo:(\S+)/.exec(search)?.[1];
-      const labels = [...search.matchAll(/label:(?:"([^"]+)"|(\S+))/g)].map((match) => match[1] ?? match[2]);
-      const wanted = /(?:is|state):(open|closed|merged)/.exec(search)?.[1]?.toUpperCase();
-      const nodes = state.pulls
-        .filter((pull) => pull.repository === repository)
-        .filter((pull) => !wanted || (pull.state ?? 'OPEN') === wanted)
-        .filter((pull) => labels.every((label) => (pull.labels ?? []).includes(label)))
-        .map(pullView);
-      return data({ search: { issueCount: nodes.length, nodes, pageInfo: { hasNextPage: false, endCursor: null } } });
+      const terms = searchTerms(String(variables.q ?? ''));
+      const nodes = state.pulls.filter((pull) => terms.every((term) => term(pull))).map(pullView);
+      const order = /(?:^|\s)sort:(?:created|updated)-(asc|desc)(?:\s|$)/.exec(String(variables.q ?? ''))?.[1];
+      const sorted = order ? nodes.toSorted((a, b) => (order === 'asc' ? a.number - b.number : b.number - a.number)) : nodes;
+      return data({ search: { issueCount: sorted.length, ...connectionPage(sorted, variables.limit ?? variables.first, variables.endCursor ?? variables.after) } });
     }
     // gh pr edit's lookup of the pull request's project items, run beside
     // the PullRequestByNumber find (cli/cli v2.105.0,
@@ -1189,7 +1370,7 @@ async function graphql(state, request, answer, { repository, git, commitOf }) {
           publishedAt: view.published_at,
         };
       });
-      return data({ repository: { releases: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } });
+      return data({ repository: { releases: connectionPage(nodes, variables.perPage ?? variables.first, variables.endCursor ?? variables.after) } });
     }
     // release-please's latest releases, RPA:47375: each with its tag's commit,
     // newest first; a draft's tag is not there until it is published.
@@ -1203,7 +1384,7 @@ async function graphql(state, request, answer, { repository, git, commitOf }) {
         const view = releaseView(release);
         nodes.push({ name: view.name, tag: { name: view.tag_name }, tagCommit: oid ? { oid } : null, url: view.html_url, description: view.body, isDraft: view.draft });
       }
-      return data({ repository: { releases: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } });
+      return data({ repository: { releases: connectionPage(nodes, variables.num, variables.cursor) } });
     }
     // release-please's commits since a release, RPA:47863: a branch's
     // history from git, a page at a time, the cursor the count already given.
@@ -1215,8 +1396,14 @@ async function graphql(state, request, answer, { repository, git, commitOf }) {
       const head = await commitOf(dir, qualified.startsWith('refs/') ? qualified : `refs/heads/${qualified}`);
       if (!head) return data({ repository: { ref: null } });
       const skip = /^\d+$/.test(String(variables.cursor)) ? Number(variables.cursor) : 0;
-      const num = Number(variables.num) || 10;
+      const num = variables.num;
+      // `$num: Int!` gives the page's size: GitHub refuses a value that is not
+      // a whole number, and one past a connection's limit of 100.
+      if (!Number.isInteger(num) || num < 1 || num > 100) {
+        return answer(200, { errors: [{ message: `Variable $num of type Int! was provided invalid value ${JSON.stringify(num ?? null)}: a whole number from 1 to 100` }] });
+      }
       const log = await git(dir, ['log', '--format=%H%x1f%an%x1f%ae%x1f%B%x1e', `--skip=${skip}`, `--max-count=${num + 1}`, head]);
+      if (log.code !== 0) throw new Error(`git log exited ${log.code}: ${log.stderr}`);
       const commits = log.stdout
         .toString()
         .split('\x1e')

@@ -18,15 +18,22 @@
 // UTF-8 (404), a tree entry path that climbs out (422), repositoryView,
 // releases and
 // their assets (upload on uploads.github.com, download, the --clobber delete),
-// workflow runs (act's own run, the current one), reruns, cancels, workflow
-// lookups by file name or id and dispatches, the release list (fastlane's
+// workflow runs (act's own run, the current one), reruns (only of a finished
+// run with a failed job) and cancels (a finished run is a 409), workflow
+// lookups by a file name the default branch holds or by id, dispatches (a
+// `ref` the repository holds, whose workflow file is there and declares
+// workflow_dispatch), every list a page at a time with its Link header, and
+// GraphQL connections a page at a time, the release list (fastlane's
 // update check reads fastlane/fastlane's, a fixed answer), gh's
 // GraphQL operations for pull requests, their project items, the search
 // types, a release by its tag and the release list (its order, the latest
-// release, a repository that is not there; an unknown
-// operation is undeclared), the App installation token, SARIF uploads
+// release, a repository that is not there, its pages; an unknown
+// operation is undeclared; a pull request search by state, labels, negated
+// labels and free text), the App installation token, SARIF uploads
 // (upload-sarif's and codeql-action analyze's) and its status reports, the two
 // routes actions/checkout asks, release-please's calls (its pull requests,
+// opened only between two branches with a commit between them, a merged one
+// never reopened,
 // tags, commit files, branches, trees, blobs, the tree, commit and forced ref
 // update of a release pull request, and its two GraphQL queries), and every
 // route a 404 reaches. Then authentication (hasCredentials, and a write
@@ -41,11 +48,27 @@
 // test/fake-github.test.mjs.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { ACT_RUN_ID, ACT_WORKFLOW, createApi, FASTLANE_VERSION, graphqlDetail, hasCredentials, initialState, operationName, QUERY_EXCERPT, refName, REQUIRES_AUTHENTICATION, repositoryView, treeBytes, workflowId } from '../scripts/integration/fake-github-api.mjs';
+import {
+  ACT_RUN_ID,
+  ACT_WORKFLOW,
+  createApi,
+  declaresWorkflowDispatch,
+  FASTLANE_VERSION,
+  graphqlDetail,
+  hasCredentials,
+  initialState,
+  operationName,
+  QUERY_EXCERPT,
+  refName,
+  REQUIRES_AUTHENTICATION,
+  repositoryView,
+  treeBytes,
+  workflowId,
+} from '../scripts/integration/fake-github-api.mjs';
 
 const SHA = 'a'.repeat(40);
 /** The credentials every call carries unless it names its own headers: act's GITHUB_TOKEN, as gh sends it. */
@@ -58,19 +81,32 @@ function git(dir, ...args) {
   return execFileSync('git', ['-C', dir, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', ...args], { encoding: 'utf8' }).trim();
 }
 
+/** FILES (a path to its text, or null to remove it) written into the checkout WORK. */
+function writeFiles(work, files) {
+  for (const [file, text] of Object.entries(files)) {
+    const target = path.join(work, file);
+    if (text === null) {
+      rmSync(target);
+      continue;
+    }
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, text);
+  }
+}
+
 /**
- * Bare repositories o/r and o/other, each with one commit on main, and the
- * options createApi takes to reach them with the real git: `{ options, dir,
- * commit }`, DIR the directory of o/r.
+ * Bare repositories o/r and o/other, each with one commit on main holding
+ * a.txt and FILES, and the options createApi takes to reach them with the
+ * real git: `{ options, dir, commit }`, DIR the directory of o/r.
  */
 let made = 0;
-function repositories() {
+function repositories(files = {}) {
   made += 1;
   const root = path.join(scratch, `repos-${made}`);
   const work = path.join(root, 'work');
   execFileSync('git', ['init', '-q', '--initial-branch=main', work]);
-  writeFileSync(path.join(work, 'a.txt'), 'a\n');
-  git(work, 'add', 'a.txt');
+  writeFiles(work, { 'a.txt': 'a\n', ...files });
+  git(work, 'add', '-A');
   git(work, 'commit', '-q', '-m', 'first');
   for (const name of ['r', 'other']) execFileSync('git', ['clone', '-q', '--bare', work, path.join(root, 'o', `${name}.git`)]);
   const repository = (owner, name) => {
@@ -82,6 +118,18 @@ function repositories() {
       execFile('git', args, { cwd: dir, encoding: 'buffer' }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr: stderr.toString() }));
     });
   return { options: { repository, git: run }, dir: path.join(root, 'o/r.git'), commit: git(work, 'rev-parse', 'HEAD') };
+}
+
+/** A branch NAME of the bare repository DIR: a commit over main that writes FILES; its sha. */
+function branch(dir, name, files = {}) {
+  made += 1;
+  const work = path.join(scratch, `branch-${made}`);
+  execFileSync('git', ['clone', '-q', dir, work]);
+  writeFiles(work, files);
+  git(work, 'add', '-A');
+  git(work, 'commit', '-q', '--allow-empty', '-m', name);
+  execFileSync('git', ['-C', work, 'push', '-q', 'origin', `HEAD:refs/heads/${name}`]);
+  return git(work, 'rev-parse', 'HEAD');
 }
 
 /** The content type RES was answered with. */
@@ -390,27 +438,80 @@ test('releases: every response carries the fields GitHub always sends, a draft a
 });
 
 test('runs: list by head_sha and status, read one, cancel, rerun the failed jobs, and each one that is not there', async () => {
+  const { options } = repositories();
   const { state, call } = api({
     runs: [
       { id: 1, repository: 'o/r', workflow: 'ci.yml', head_sha: SHA, status: 'in_progress' },
       { id: 2, repository: 'o/r', workflow: 'ci.yml', head_sha: 'b'.repeat(40), status: 'completed', conclusion: 'failure', head_branch: 'x', event: 'pull_request' },
       { id: 3, repository: 'o/other', workflow: 'ci.yml', head_sha: SHA, status: 'in_progress' },
+      { id: 4, repository: 'o/r', workflow: 'ci.yml', head_sha: SHA, status: 'completed', conclusion: 'success' },
+      { id: 5, repository: 'o/r', workflow: 'ci.yml', head_sha: SHA, status: 'completed', conclusion: 'timed_out' },
     ],
-  });
-  assert.deepEqual((await call('GET', '/repos/o/r/actions/runs')).body.total_count, 2);
+  }, options);
+  assert.deepEqual((await call('GET', '/repos/o/r/actions/runs')).body.total_count, 4);
+  assert.equal((await call('GET', '/repos/o/missing/actions/runs')).status, 404, 'a repository not there');
   const listed = await call('GET', `/repos/o/r/actions/runs?head_sha=${SHA}&status=in_progress&per_page=100`);
   assert.deepEqual(listed.body.workflow_runs.map((run) => [run.id, run.head_branch, run.event, run.conclusion]), [[1, 'main', 'push', null]]);
   assert.equal((await call('GET', '/repos/o/r/actions/runs?status=queued')).body.total_count, 0);
   const one = await call('GET', '/repos/o/r/actions/runs/2');
   assert.deepEqual([one.body.conclusion, one.body.head_branch, one.body.path, one.body.workflow_id], ['failure', 'x', '.github/workflows/ci.yml', workflowId('ci.yml')]);
   assert.equal((await call('GET', '/repos/o/r/actions/runs/3')).status, 404);
+
   assert.equal((await call('POST', '/repos/o/r/actions/runs/1/cancel')).status, 202);
   assert.deepEqual([state.runs[0].status, state.runs[0].conclusion], ['completed', 'cancelled']);
+  const finished = await call('POST', '/repos/o/r/actions/runs/4/cancel');
+  assert.deepEqual([finished.status, finished.body.message], [409, 'Cannot cancel a workflow run that is completed.'], 'a finished run is a 409');
+  assert.deepEqual([state.runs[3].status, state.runs[3].conclusion], ['completed', 'success'], 'and keeps its conclusion');
+  assert.equal((await call('POST', '/repos/o/r/actions/runs/1/cancel')).status, 409, 'a run cancelled once is finished');
   assert.equal((await call('POST', '/repos/o/r/actions/runs/9/cancel')).status, 404);
+
   assert.equal((await call('POST', '/repos/o/r/actions/runs/2/rerun-failed-jobs')).status, 201);
-  assert.equal((await call('POST', '/repos/o/r/actions/runs/2/rerun-failed-jobs')).status, 201);
-  assert.deepEqual([state.runs[1].status, state.runs[1].conclusion, state.runs[1].reruns], ['queued', null, 2]);
+  assert.deepEqual([state.runs[1].status, state.runs[1].conclusion, state.runs[1].reruns], ['queued', null, 1]);
+  const running = await call('POST', '/repos/o/r/actions/runs/2/rerun-failed-jobs');
+  assert.deepEqual([running.status, running.body.message], [403, 'This workflow is already running'], 'a run re-queued is not finished');
+  const succeeded = await call('POST', '/repos/o/r/actions/runs/4/rerun-failed-jobs');
+  assert.deepEqual([succeeded.status, succeeded.body.message], [403, 'This workflow run has no failed jobs to re-run']);
+  assert.equal((await call('POST', '/repos/o/r/actions/runs/1/rerun-failed-jobs')).status, 201, 'a cancelled run');
+  assert.equal((await call('POST', '/repos/o/r/actions/runs/5/rerun-failed-jobs')).status, 201, 'a run that timed out');
+  assert.deepEqual(state.runs.map((run) => run.reruns), [1, 1, undefined, undefined, 1]);
   assert.equal((await call('POST', '/repos/o/r/actions/runs/9/rerun-failed-jobs')).status, 404);
+});
+
+test('lists come a page at a time: per_page (30 unless asked, 100 at most) and page, and a Link header to the others', async () => {
+  const { options, dir, commit } = repositories();
+  const runs = Array.from({ length: 5 }, (_, index) => ({ id: index + 1, repository: 'o/r', workflow: 'ci.yml', head_sha: SHA, status: 'completed', conclusion: 'success' }));
+  const releases = Array.from({ length: 31 }, (_, index) => ({ id: index + 1, repository: 'o/r', tag_name: `v${index + 1}` }));
+  const { call } = api({ runs, releases }, options);
+  const link = (url) => `<https://api.github.com${url}>`;
+
+  const first = await call('GET', '/repos/o/r/actions/runs?head_sha=' + SHA + '&per_page=2');
+  assert.deepEqual([first.body.total_count, first.body.workflow_runs.map((run) => run.id)], [5, [1, 2]]);
+  assert.equal(first.headers.link, `${link(`/repos/o/r/actions/runs?head_sha=${SHA}&per_page=2&page=2`)}; rel="next", ${link(`/repos/o/r/actions/runs?head_sha=${SHA}&per_page=2&page=3`)}; rel="last"`);
+  const middle = await call('GET', '/repos/o/r/actions/runs?per_page=2&page=2');
+  assert.deepEqual(middle.body.workflow_runs.map((run) => run.id), [3, 4]);
+  assert.equal(
+    middle.headers.link,
+    ['next', 'last', 'first', 'prev'].map((rel, index) => `${link(`/repos/o/r/actions/runs?per_page=2&page=${[3, 3, 1, 1][index]}`)}; rel="${rel}"`).join(', '),
+  );
+  const last = await call('GET', '/repos/o/r/actions/runs?per_page=2&page=3');
+  assert.deepEqual([last.body.workflow_runs.map((run) => run.id), last.headers.link.includes('rel="next"')], [[5], false]);
+  const past = await call('GET', '/repos/o/r/actions/runs?per_page=2&page=9');
+  assert.deepEqual([past.body.total_count, past.body.workflow_runs], [5, []], 'past the last page, none');
+  assert.match(past.headers.link, /page=3>; rel="prev"/);
+  assert.equal((await call('GET', '/repos/o/r/actions/runs')).headers.link, undefined, 'one page has no Link');
+
+  const defaults = await call('GET', '/repos/o/r/releases');
+  assert.deepEqual([defaults.body.length, defaults.body[0].tag_name], [30, 'v31'], '30 a page, newest first');
+  assert.match(defaults.headers.link, /\/repos\/o\/r\/releases\?per_page=30&page=2>; rel="next"/);
+  assert.deepEqual((await call('GET', '/repos/o/r/releases?page=2')).body.map((release) => release.tag_name), ['v1']);
+  assert.equal((await call('GET', '/repos/o/r/releases?per_page=500')).body.length, 31, 'at most 100 a page');
+  for (const query of ['?per_page=0', '?per_page=x&page=x', '?per_page=-5&page=-1']) {
+    assert.equal((await call('GET', `/repos/o/r/releases${query}`)).body[0].tag_name, 'v31', `${query} is the first page of the default size`);
+  }
+
+  for (const tag of ['t1', 't2', 't3']) git(dir, 'tag', tag, commit);
+  const tags = await call('GET', '/repos/o/r/tags?per_page=2&page=2');
+  assert.deepEqual([tags.body.map((tag) => tag.name), tags.headers.link.includes('rel="prev"')], [['t3'], true]);
 });
 
 test("runs: act's own run, which codeql-action reads for its analysis key, is the current run at HEAD; a seeded run of that id wins", async () => {
@@ -427,31 +528,100 @@ test("runs: act's own run, which codeql-action reads for its analysis key, is th
   assert.equal((await seeded.call('GET', `/repos/o/r/actions/runs/${ACT_RUN_ID}`)).body.path, '.github/workflows/ci.yml');
 });
 
-test('workflows: looked up by file name, their runs by commit, and a dispatch recorded; an id never looked up is a 404', async () => {
+const DISPATCHABLE = 'name: CI\non:\n  # started by hand too\n  push:\n  workflow_dispatch:\n    inputs: {}\n';
+
+test('workflows: looked up by a file name the default branch holds, their runs by commit, and a dispatch at a ref whose file has the trigger; each refusal', async () => {
+  const { options, dir, commit } = repositories({ '.github/workflows/ci.yml': DISPATCHABLE, '.github/workflows/push-only.yml': 'on: push\n' });
   const { state, call } = api({
     runs: [
       { id: 1, repository: 'o/r', workflow: 'ci.yml', head_sha: SHA, status: 'completed', conclusion: 'success' },
       { id: 2, repository: 'o/r', workflow: 'cd.yml', head_sha: SHA, status: 'completed', conclusion: 'success' },
     ],
-  });
+  }, options);
   const id = workflowId('ci.yml');
-  assert.equal((await call('POST', `/repos/o/r/actions/workflows/${id}/dispatches`, { body: { ref: 'main' } })).status, 404);
+  const dispatch = (body, repository = 'o/r', workflow = id) => call('POST', `/repos/${repository}/actions/workflows/${workflow}/dispatches`, { body });
+  assert.equal((await dispatch({ ref: 'main' }, 'o/r', workflowId('push-only.yml'))).status, 404, 'an id never looked up, of no seeded run');
   const workflow = await call('GET', '/repos/o/r/actions/workflows/ci.yml');
   assert.deepEqual(workflow.body, { id, name: 'ci.yml', path: '.github/workflows/ci.yml', state: 'active' });
+  assert.equal((await call('GET', '/repos/o/r/actions/workflows/nope.yml')).status, 404, 'a file the default branch lacks');
+  assert.equal((await call('GET', '/repos/o/missing/actions/workflows/ci.yml')).status, 404, 'a repository not there');
+  assert.equal((await call('GET', `/repos/o/other/actions/workflows/${id}`)).status, 404, 'an id looked up in another repository');
   assert.deepEqual((await call('GET', `/repos/o/r/actions/workflows/${id}/runs?head_sha=${SHA}`)).body.workflow_runs.map((run) => run.id), [1]);
   assert.equal((await call('GET', `/repos/o/r/actions/workflows/${id}/runs?head_sha=${'c'.repeat(40)}`)).body.total_count, 0);
   assert.equal((await call('GET', `/repos/o/r/actions/workflows/${id}/runs`)).body.total_count, 1);
-  assert.equal((await call('POST', `/repos/o/r/actions/workflows/${id}/dispatches`, { body: { ref: 'release-please--main', inputs: { a: '1' } } })).status, 204);
-  assert.equal((await call('POST', `/repos/o/r/actions/workflows/${id}/dispatches`, { body: { ref: 'main' } })).status, 204);
+  assert.equal((await call('GET', `/repos/o/r/actions/workflows/${workflowId('nope.yml')}/runs`)).status, 404, 'the runs of a workflow it does not know');
+
+  const refused = async (body, message) => {
+    const answered = await dispatch(body);
+    assert.deepEqual([answered.status, answered.body.message], [422, message], JSON.stringify(body));
+  };
+  for (const body of [{}, { ref: '' }, { ref: 7 }, { ref: 'ma\0in' }]) await refused(body, 'Invalid request.\n\n"ref" wasn\'t supplied.');
+  await refused({ ref: 'gone' }, 'No ref found for: gone');
+  await refused({ ref: 'refs/heads/gone' }, 'No ref found for: refs/heads/gone');
+  branch(dir, 'no-trigger', { '.github/workflows/ci.yml': 'on: push\n' });
+  await refused({ ref: 'no-trigger' }, "Workflow does not have 'workflow_dispatch' trigger");
+  branch(dir, 'no-file', { '.github/workflows/ci.yml': null });
+  assert.equal((await dispatch({ ref: 'no-file' })).status, 404, 'a file the ref lacks');
+  await call('GET', '/repos/o/r/actions/workflows/push-only.yml');
+  const pushOnly = await dispatch({ ref: 'main' }, 'o/r', workflowId('push-only.yml'));
+  assert.deepEqual([pushOnly.status, pushOnly.body.message], [422, "Workflow does not have 'workflow_dispatch' trigger"]);
+  assert.equal((await dispatch({ ref: 'main' }, 'o/missing')).status, 404, 'a repository not there');
+  assert.deepEqual(state.dispatches, [], 'a refused dispatch records nothing');
+
+  branch(dir, 'release-please--main');
+  git(dir, 'tag', 'v1', commit);
+  for (const body of [{ ref: 'release-please--main', inputs: { a: '1' } }, { ref: 'main' }, { ref: 'v1' }, { ref: 'refs/heads/main' }]) {
+    assert.equal((await dispatch(body)).status, 204, JSON.stringify(body));
+  }
   assert.deepEqual(state.dispatches, [
     { repository: 'o/r', workflow: 'ci.yml', ref: 'release-please--main', inputs: { a: '1' } },
     { repository: 'o/r', workflow: 'ci.yml', ref: 'main', inputs: {} },
+    { repository: 'o/r', workflow: 'ci.yml', ref: 'v1', inputs: {} },
+    { repository: 'o/r', workflow: 'ci.yml', ref: 'refs/heads/main', inputs: {} },
   ]);
 });
 
-test('the App installation and its token, and SARIF uploads with their processing status', async () => {
-  const { state, call } = api();
+test('declaresWorkflowDispatch reads the top-level on: key, inline or one level under it', () => {
+  for (const text of [
+    'on: workflow_dispatch',
+    'on: [push, workflow_dispatch]  # by hand too',
+    'on: { push: {}, workflow_dispatch: {} }',
+    '"on": workflow_dispatch',
+    "name: x\r\n'on':\r\n  workflow_dispatch:\r\njobs: {}\r\n",
+    DISPATCHABLE,
+    'on:\n  push:\n    branches: [main]\n\n  # a comment\n  workflow_dispatch: # a comment\njobs:\n',
+    'on:\n- push\n- workflow_dispatch\n',
+    'on:\n  - "workflow_dispatch"\n',
+  ]) {
+    assert.equal(declaresWorkflowDispatch(text), true, text);
+  }
+  for (const text of [
+    '',
+    'name: x\njobs:\n  workflow_dispatch:\n',
+    'on: push',
+    'on: [push] # workflow_dispatch',
+    'on: my_workflow_dispatch',
+    'on:\n  push:\n    workflow_dispatch:\n  pull_request:\n',
+    'on:\n  # workflow_dispatch:\n  push:\n',
+    'on:\n',
+    'on:\njobs:\n  workflow_dispatch:\n',
+  ]) {
+    assert.equal(declaresWorkflowDispatch(text), false, text);
+  }
+});
+
+test('the App installation and its token, and SARIF uploads with their processing status; a repository not there is a 404, a SARIF upload without its commit, ref or SARIF a 422', async () => {
+  const { options } = repositories();
+  const { state, call } = api({}, options);
   assert.deepEqual((await call('GET', '/repos/o/r/installation')).body.account, { login: 'o' });
+  assert.equal((await call('GET', '/repos/o/missing/installation')).status, 404);
+  const upload = { commit_sha: SHA, ref: 'refs/heads/main', sarif: 'H4sI' };
+  assert.equal((await call('POST', '/repos/o/missing/code-scanning/sarifs', { body: upload })).status, 404);
+  for (const [field, value] of [['commit_sha', undefined], ['commit_sha', 'short'], ['ref', undefined], ['ref', ''], ['sarif', undefined], ['sarif', 7]]) {
+    const refused = await call('POST', '/repos/o/r/code-scanning/sarifs', { body: { ...upload, [field]: value } });
+    assert.deepEqual([refused.status, refused.body.message], [422, `Invalid request.\n\n"${field}" wasn't supplied.`], `${field} ${value}`);
+  }
+  assert.deepEqual(state.sarifs, [], 'a refused upload records nothing');
   const token = await call('POST', '/app/installations/1/access_tokens', { body: {} });
   assert.deepEqual([token.status, token.body.token], [201, 'ghs_fake-installation-token']);
   const sarif = await call('POST', '/repos/o/r/code-scanning/sarifs', { body: { commit_sha: SHA, ref: 'refs/heads/main', sarif: 'H4sI', tool_names: ['semgrep'] } });
@@ -462,7 +632,8 @@ test('the App installation and its token, and SARIF uploads with their processin
 });
 
 test('a workflow by its id: one gh was given by file name, or the workflow of a seeded run; any other id is a 404', async () => {
-  const { call } = api({ runs: [{ id: 4242, repository: 'o/r', workflow: 'cd-beta.yml', head_sha: SHA, status: 'completed', conclusion: 'failure' }] });
+  const { options } = repositories({ '.github/workflows/ci.yml': DISPATCHABLE });
+  const { call } = api({ runs: [{ id: 4242, repository: 'o/r', workflow: 'cd-beta.yml', head_sha: SHA, status: 'completed', conclusion: 'failure' }] }, options);
   const seeded = await call('GET', `/repos/o/r/actions/workflows/${workflowId('cd-beta.yml')}`);
   assert.deepEqual([seeded.status, seeded.body], [200, { id: workflowId('cd-beta.yml'), name: 'cd-beta.yml', path: '.github/workflows/cd-beta.yml', state: 'active' }]);
   assert.equal((await call('GET', `/repos/o/r/actions/workflows/${workflowId('ci.yml')}`)).status, 404, 'never given, no run');
@@ -579,6 +750,8 @@ test('GraphQL: gh pr view, gh pr edit, gh pr list --label and gh release list, b
       { repository: 'o/r', number: 4, title: 'chore(main): release 1.2.0', body: 'old', labels: ['autorelease: pending'], headRefName: 'release-please--main' },
       { repository: 'o/r', number: 5, state: 'CLOSED', labels: ['autorelease: pending'] },
       { repository: 'o/r', number: 6 },
+      { repository: 'o/r', number: 7, state: 'MERGED', title: 'feat: a Merged thing', body: 'see the changelog', labels: ['autorelease: tagged'] },
+      { repository: 'o/other', number: 8, title: 'elsewhere' },
     ],
     releases: [
       { id: 1, repository: 'o/r', tag_name: 'v1.0.0' },
@@ -604,10 +777,29 @@ test('GraphQL: gh pr view, gh pr edit, gh pr list --label and gh release list, b
 
   const search = async (searchText) => (await graphql({ operationName: 'PullRequestSearch', variables: { q: searchText, limit: 30 } })).body.data.search.nodes.map((node) => node.number);
   assert.deepEqual(await search('repo:o/r is:pr is:open label:"autorelease: pending"'), [4]);
-  assert.deepEqual(await search('repo:o/r is:pr state:closed'), [5]);
+  assert.deepEqual(await search('repo:o/r is:pr state:closed'), [5, 7], 'a merged pull request is closed too');
+  assert.deepEqual(await search('repo:o/r is:merged'), [7]);
   assert.deepEqual(await search('repo:o/r is:pr label:other'), []);
-  assert.deepEqual(await search('repo:o/r is:pr'), [4, 5, 6]);
-  assert.deepEqual((await graphql({ operationName: 'PullRequestSearch' })).body.data.search.issueCount, 0);
+  assert.deepEqual(await search('repo:o/r is:pr'), [4, 5, 6, 7]);
+  assert.deepEqual(await search('repo:o/r is:pr -label:"autorelease: pending"'), [6, 7], 'a negated label leaves those out');
+  assert.deepEqual(await search('repo:o/r -is:open'), [5, 7]);
+  assert.deepEqual(await search('repo:o/r merged'), [7], 'free text in the title, whatever its case');
+  assert.deepEqual(await search('repo:o/r changelog'), [7], 'or the body');
+  assert.deepEqual(await search('repo:o/r changelog in:title'), []);
+  assert.deepEqual(await search('repo:o/r merged in:body'), []);
+  assert.deepEqual(await search('repo:o/r "a merged" in:title'), [7]);
+  assert.deepEqual(await search('repo:o/r author:me'), [], 'an unknown qualifier is free text');
+  assert.deepEqual(await search('repo:o/r feat:'), [7]);
+  assert.deepEqual(await search('repo:o/r type:pr sort:created-desc'), [7, 6, 5, 4]);
+  assert.deepEqual(await search('repo:o/r sort:updated-asc'), [4, 5, 6, 7]);
+  assert.deepEqual(await search('repo:o/other'), [8]);
+  assert.deepEqual((await graphql({ operationName: 'PullRequestSearch' })).body.data.search.issueCount, 5, 'no terms, every pull request');
+  const page = async (variables) => (await graphql({ operationName: 'PullRequestSearch', variables: { q: 'repo:o/r', ...variables } })).body.data.search;
+  const firstPage = await page({ limit: 3 });
+  assert.deepEqual([firstPage.issueCount, firstPage.nodes.map((node) => node.number), firstPage.pageInfo], [4, [4, 5, 6], { hasNextPage: true, endCursor: '3' }]);
+  const nextPage = await page({ limit: 3, endCursor: '3' });
+  assert.deepEqual([nextPage.nodes.map((node) => node.number), nextPage.pageInfo], [[7], { hasNextPage: false, endCursor: '4' }]);
+  assert.deepEqual((await page({ first: 1, after: '1' })).nodes.map((node) => node.number), [5]);
   // gh pr list --label as gh sends it (cli/cli v2.105.0, pkg/cmd/pr/list/http.go:53):
   // no operationName, its fragment before the operation.
   const fragmentFirst = await graphql({
@@ -624,6 +816,11 @@ test('GraphQL: gh pr view, gh pr edit, gh pr list --label and gh release list, b
   ], 'newest first; the latest is the newest published release that is not a pre-release; a draft has no publishedAt');
   assert.deepEqual((await releaseList({ direction: 'ASC' })).data.repository.releases.nodes.map((node) => node.tagName), ['v1.0.0', 'v1.1.0'], 'oldest first, asked for');
   assert.deepEqual((await releaseList({})).data.repository.releases.nodes.map((node) => node.tagName), ['v1.1.0', 'v1.0.0'], 'newest first by default');
+  const releasePage = async (variables) => (await graphql({ operationName: 'RepositoryReleaseList', variables: { owner: 'o', name: 'r', ...variables } })).body.data.repository.releases;
+  const firstReleases = await releasePage({ perPage: 1 });
+  assert.deepEqual([firstReleases.nodes.map((node) => node.tagName), firstReleases.pageInfo], [['v1.1.0'], { hasNextPage: true, endCursor: '1' }]);
+  assert.deepEqual((await releasePage({ perPage: 1, endCursor: '1' })).nodes.map((node) => node.tagName), ['v1.0.0']);
+  assert.deepEqual((await releasePage({ first: 5, after: '2' })), { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } });
   state.releases.push({ id: 4, repository: 'o/r', tag_name: 'v1.2.0', make_latest: 'false' }, { id: 5, repository: 'o/r', tag_name: 'v1.3.0', created_at: '2026-02-01T00:00:00Z' });
   const latest = (await releaseList({})).data.repository.releases.nodes;
   assert.deepEqual(latest.map((node) => [node.tagName, node.isLatest, node.createdAt]), [
@@ -713,6 +910,8 @@ test('anything else is undeclared: other paths, methods and hosts, and a request
 
 
 test("release-please's pull requests: listed by state, base and head, opened, read, updated and labelled", async () => {
+  const { options, dir } = repositories();
+  for (const name of ['release-please--main', 'seeded', 'old', 'next', 'other-head']) branch(dir, name);
   const { state, call } = api({
     pulls: [
       { repository: 'o/r', number: 3, title: 'merged', state: 'MERGED', headRefName: 'old', merge_commit_sha: SHA, labels: ['autorelease: tagged'] },
@@ -720,11 +919,16 @@ test("release-please's pull requests: listed by state, base and head, opened, re
       { repository: 'o/r', number: 1, headRefName: 'seeded' },
       { repository: 'o/other', number: 7, title: 'elsewhere' },
     ],
-  });
+  }, options);
   const numbers = async (query) => (await call('GET', `/repos/o/r/pulls${query}`)).body.map((pull) => pull.number);
   assert.deepEqual(await numbers(''), [1], 'open by default, a pull request without a state is open');
+  assert.deepEqual(await numbers('?state=all'), [3, 2, 1], 'newest first by default');
+  assert.deepEqual(await numbers('?state=all&direction=asc'), [1, 2, 3]);
+  assert.deepEqual(await numbers('?state=all&sort=updated'), [1, 2, 3], 'another sort is ascending unless asked');
   assert.deepEqual(await numbers('?state=closed&base=main&sort=updated&direction=desc'), [3, 2]);
   assert.deepEqual(await numbers('?state=closed&base=other'), []);
+  assert.deepEqual(await numbers('?state=all&per_page=1&page=2'), [2]);
+  assert.equal((await call('GET', '/repos/o/missing/pulls')).status, 404, 'a repository not there');
   const merged = (await call('GET', '/repos/o/r/pulls?state=all&head=o:old')).body;
   assert.deepEqual(merged, [
     {
@@ -756,7 +960,26 @@ test("release-please's pull requests: listed by state, base and head, opened, re
   for (const body of [{}, { title: 't', base: 'main' }, { title: 't', head: 'o:', base: 'main' }, { title: 't', head: 'x' }]) {
     assert.equal((await call('POST', '/repos/o/r/pulls', { body })).status, 422, JSON.stringify(body));
   }
-  assert.equal((await call('POST', '/repos/o/fresh/pulls', { body: { title: 't', head: 'x', base: 'main' } })).body.number, 1, 'numbered per repository');
+  const invalid = (field, documentation = 'create-a-pull-request') => ({
+    message: 'Validation Failed',
+    errors: [{ resource: 'PullRequest', code: 'invalid', field }],
+    documentation_url: `https://docs.github.com/rest/pulls/pulls#${documentation}`,
+    status: '422',
+  });
+  const opening = (head, base) => call('POST', '/repos/o/r/pulls', { body: { title: 't', head, base } });
+  const noHead = await opening('gone', 'main');
+  assert.deepEqual([noHead.status, noHead.body], [422, invalid('head')], 'a head branch that is not there');
+  const noBase = await opening('other-head', 'gone');
+  assert.deepEqual([noBase.status, noBase.body], [422, invalid('base')], 'a base branch that is not there');
+  for (const [head, base] of [['main', 'main'], ['main', 'next']]) {
+    const nothing = await opening(head, base);
+    assert.deepEqual([nothing.status, nothing.body.errors], [422, [{ resource: 'PullRequest', code: 'custom', message: `No commits between ${base} and ${head}` }]], `${head} onto ${base}`);
+  }
+  assert.equal((await call('POST', '/repos/o/missing/pulls', { body: { title: 't', head: 'x', base: 'main' } })).status, 404, 'a repository not there');
+  assert.equal(state.pulls.length, 6, 'a refused pull request is not recorded');
+  branch(options.repository('o', 'other'), 'x');
+  assert.equal((await call('POST', '/repos/o/other/pulls', { body: { title: 't', head: 'x', base: 'main' } })).body.number, 8, 'numbered per repository');
+  state.pulls.pop();
 
   assert.equal((await call('GET', '/repos/o/r/pulls/4')).body.body, 'notes');
   assert.equal((await call('GET', '/repos/o/r/pulls/7')).status, 404, 'number 7 is another repository');
@@ -764,7 +987,17 @@ test("release-please's pull requests: listed by state, base and head, opened, re
   assert.deepEqual([updated.status, updated.body.title, updated.body.body, updated.body.state, updated.body.base.ref], [200, 'chore(main): release 1.2.0', 'more', 'open', 'next']);
   assert.equal((await call('PATCH', '/repos/o/r/pulls/4', { body: { state: 'closed' } })).body.state, 'closed');
   assert.equal(state.pulls.find((pull) => pull.number === 4).title, 'chore(main): release 1.2.0', 'a field not sent is kept');
+  assert.equal((await call('PATCH', '/repos/o/r/pulls/4', { body: { state: 'open' } })).body.state, 'open', 'a closed pull request reopens');
   assert.equal((await call('PATCH', '/repos/o/r/pulls/9', { body: {} })).status, 404);
+  assert.equal((await call('PATCH', '/repos/o/missing/pulls/4', { body: {} })).status, 404, 'a repository not there');
+  const reopened = await call('PATCH', '/repos/o/r/pulls/3', { body: { state: 'open', title: 'not kept' } });
+  assert.deepEqual([reopened.status, reopened.body.errors], [422, [{ resource: 'PullRequest', code: 'custom', field: 'state', message: 'state cannot be changed. The pull request has been merged.' }]], 'a merged pull request never reopens');
+  const unknownState = await call('PATCH', '/repos/o/r/pulls/4', { body: { state: 'merged' } });
+  assert.deepEqual([unknownState.status, unknownState.body], [422, invalid('state', 'update-a-pull-request')]);
+  const noBranch = await call('PATCH', '/repos/o/r/pulls/4', { body: { base: 'gone', title: 'not kept' } });
+  assert.deepEqual([noBranch.status, noBranch.body], [422, invalid('base', 'update-a-pull-request')]);
+  assert.equal((await call('PATCH', '/repos/o/r/pulls/3', { body: { state: 'closed' } })).body.merged_at, '2026-01-01T00:00:00Z', 'closed again, it stays merged');
+  assert.deepEqual(state.pulls.filter((pull) => [3, 4].includes(pull.number)).map((pull) => [pull.title, pull.state]), [['merged', 'MERGED'], ['chore(main): release 1.2.0', 'OPEN']], 'a refused update changes nothing');
 
   const labelled = await call('POST', '/repos/o/r/issues/4/labels', { body: { labels: ['autorelease: pending', 'autorelease: pending'] } });
   assert.deepEqual([labelled.status, labelled.body], [200, [{ name: 'autorelease: pending' }]]);
@@ -926,8 +1159,11 @@ test("release-please's GraphQL: releases with their tags' commits, and a branch'
       { name: '', tag: { name: 'v2.0.0' }, tagCommit: null, url: 'https://github.com/o/r/releases/tag/v2.0.0', description: '', isDraft: true },
       { name: 'v1.0.0', tag: { name: 'v1.0.0' }, tagCommit: { oid: commit }, url: 'https://github.com/o/r/releases/tag/v1.0.0', description: 'notes', isDraft: false },
     ],
-    pageInfo: { hasNextPage: false, endCursor: null },
+    pageInfo: { hasNextPage: false, endCursor: '2' },
   });
+  const firstRelease = (await graphql('query releases { x }', { owner: 'o', repo: 'r', num: 1 })).repository.releases;
+  assert.deepEqual([firstRelease.nodes.map((node) => node.tag.name), firstRelease.pageInfo], [['v2.0.0'], { hasNextPage: true, endCursor: '1' }]);
+  assert.deepEqual((await graphql('query releases { x }', { owner: 'o', repo: 'r', num: 1, cursor: '1' })).repository.releases.nodes.map((node) => node.tag.name), ['v1.0.0']);
   const missing = (await call('POST', '/graphql', { body: { query: 'query releases { x }', variables: { owner: 'o', repo: 'missing' } } })).body;
   assert.deepEqual([missing.data.repository, missing.errors[0].type, missing.errors[0].message], [null, 'NOT_FOUND', "Could not resolve to a Repository with the name 'o/missing'."], 'a repository that is not there');
 
@@ -944,7 +1180,14 @@ test("release-please's GraphQL: releases with their tags' commits, and a branch'
   assert.deepEqual(first.pageInfo, { hasNextPage: true, endCursor: '2' });
   const second = (await graphql(since, { owner: 'o', repo: 'r', num: 2, targetBranch: 'refs/heads/main', cursor: '2' })).repository.ref.target.history;
   assert.deepEqual([second.nodes.map((node) => node.sha), second.pageInfo], [[commit], { hasNextPage: false, endCursor: '3' }]);
-  assert.equal((await graphql(since, { owner: 'o', repo: 'r', targetBranch: 'main' })).repository.ref.target.history.nodes.length, 3, 'ten a page by default');
+  assert.equal((await graphql(since, { owner: 'o', repo: 'r', num: 100, targetBranch: 'main' })).repository.ref.target.history.nodes.length, 3);
+  for (const num of [undefined, 0, 1.5, 101, '2']) {
+    const refused = await call('POST', '/graphql', { body: { query: since, variables: { owner: 'o', repo: 'r', num, targetBranch: 'main' } } });
+    assert.deepEqual([refused.status, refused.body.data], [200, undefined], `num ${num}`);
+    assert.match(refused.body.errors[0].message, /^Variable \$num of type Int! was provided invalid value .*: a whole number from 1 to 100$/);
+  }
+  const failing = api({}, { repository: options.repository, git: async (dir, args) => (args[0] === 'log' ? { code: 128, stdout: Buffer.alloc(0), stderr: 'bad object' } : options.git(dir, args)) });
+  await assert.rejects(failing.call('POST', '/graphql', { body: { query: since, variables: { owner: 'o', repo: 'r', num: 2, targetBranch: 'main' } } }), /git log exited 128: bad object/);
   assert.deepEqual(await graphql(since, { owner: 'o', repo: 'r', targetBranch: 'gone' }), { repository: { ref: null } });
   assert.deepEqual(await graphql(since, { owner: 'o', repo: 'r' }), { repository: { ref: null } });
   assert.deepEqual(await graphql(since, { owner: 'o', repo: 'missing', targetBranch: 'main' }), { repository: null });
