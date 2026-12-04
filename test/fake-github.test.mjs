@@ -1055,6 +1055,10 @@ test('a push by a token without contents: write is GitHub 403, forbidden; a chan
   ]);
   grant = { who: 'caller/Release', permissions: { contents: 'write' } };
   await client(github.port, work, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  const served = github.entries.filter((entry) => entry.outcome === 'served' && entry.method === 'POST');
+  const byService = (service) => served.filter((entry) => entry.path.endsWith(`/${service}`)).map((entry) => entry.job);
+  assert.deepEqual(byService('git-receive-pack'), ['caller/Release'], 'a served push names the job it was judged as');
+  assert.ok(byService('git-upload-pack').length > 0 && byService('git-upload-pack').every((job) => job === undefined), 'a fetch is judged as none');
   const plain = git(work, 'rev-parse', 'HEAD');
   mkdirSync(path.join(work, '.github/workflows'), { recursive: true });
   writeFileSync(path.join(work, '.github/workflows/ci.yml'), 'on: push\n');

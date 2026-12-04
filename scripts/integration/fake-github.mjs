@@ -487,7 +487,8 @@ async function github(route, proxyUrl, proxyCa) {
   const answer = cgiAnswer(result.stdout);
   route.res.writeHead(answer.status, { ...answer.headers, 'content-length': answer.body.length });
   route.res.end(answer.body);
-  route.note(answer.status, 'served');
+  // A judged push names its job, as a judged API write does; a fetch judges none.
+  route.note(answer.status, 'served', grant ? { job: grant.who } : {});
   return true;
 }
 
