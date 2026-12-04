@@ -851,8 +851,8 @@ lane_step_count() {
   grep -q 'REQUIRE_GREEN_DISPATCH_REF' "$f" \
     || fail "build-prepare does not wire require-green-dispatch into the gate"
   # The consumer guide is where a caller learns what to grant.
-  grep -q 'Every caller of `build-prepare.yml` must grant `actions: read`' "$REPO_ROOT/docs/consumer-guide.md" \
-    || fail "the consumer guide does not tell callers to grant actions: read"
+  grep -q 'A caller grants `actions: read` when' "$REPO_ROOT/docs/consumer-guide.md" \
+    || fail "the consumer guide does not tell callers when to grant actions: read"
   grep -q 'actions: write' "$REPO_ROOT/docs/consumer-guide.md" \
     || fail "the consumer guide does not tell callers dispatch needs actions: write"
 }
