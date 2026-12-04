@@ -21,6 +21,7 @@ jobs:
         env:
           REPOSITORY: ${{ github.repository }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
+          TOKEN: ${{ github.token }}
         run: |
           git init -q --initial-branch=gh-pages pages
           cd pages
@@ -29,7 +30,9 @@ jobs:
           echo '<svg/>' > badges/main/unit.svg
           git add .
           git -c user.name=integration -c user.email=integration@example.invalid commit -q -m "seed badges"
-          git push -q "https://github.com/$REPOSITORY.git" HEAD:refs/heads/gh-pages
+          # actions/checkout's persisted credentials, which a push needs: GitHub refuses an anonymous one.
+          credentials="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c "http.extraheader=AUTHORIZATION: basic $credentials" push -q "https://github.com/$REPOSITORY.git" HEAD:refs/heads/gh-pages
   closed:
     needs: seed
     uses: ./.github/workflows/pr-closed.yml

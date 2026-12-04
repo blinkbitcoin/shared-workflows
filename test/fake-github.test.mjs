@@ -10,8 +10,8 @@
 // repository and recorded in the state's pushes, a deletion recorded with
 // the zero sha, a refused push not recorded, and a push git fails after it
 // moved the refs recorded all the same (and answered 500); a repository that is not
-// there (404, not-found); the codeload tarball of a branch and of a commit,
-// unpacking to the commit's tree under `<repository>-<sha>/`, its headers for
+// there (404, not-found); the codeload tarball of a branch, a tag and a commit,
+// unpacking to the commit's tree under the directory codeload names, its headers for
 // a HEAD, and a ref that is not there (404); a release download forwarded to the package proxy with
 // its path, method and Host unchanged and its answer passed back, and a proxy
 // that cannot be reached (502); the two API routes actions/checkout asks
@@ -27,7 +27,11 @@
 // `..`, `%2e%2e` and absolute paths in the owner, the repository and the
 // path, on every host, for reading and for pushing, a GraphQL request's
 // owner and name, which no route pattern checks, and a release download
-// whose dot segments the forwarding URL would resolve (hasDotSegment).
+// whose dot segments the forwarding URL would resolve (hasDotSegment). A
+// push without credentials (a 401 Basic challenge, logged as denied, nothing
+// landing) beside an anonymous clone, a push deleting the default branch,
+// GraphQL owner and name that are not strings, the codeload directory of a
+// tag, a branch and a commit, and a log that cannot be written.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -122,15 +126,22 @@ async function fake(options) {
   return { port: server.address().port, entries, state, close };
 }
 
+/** The credentials a request carries unless it names its own: act's GITHUB_TOKEN, as gh sends it. */
+const TOKEN = 'token integration-fake-token';
+
+/** The header actions/checkout persists for git: `basic` of `x-access-token:<token>`. */
+const CHECKOUT_HEADER = `AUTHORIZATION: basic ${Buffer.from('x-access-token:integration-fake-token').toString('base64')}`;
+
 /**
  * Send a request to PORT as HOST asks for it, over TLS (SERVERNAME, by default
- * HOST, is the name the certificate is checked against); resolves to
- * `{ status, headers, body }`, or `{ error }` when the connection breaks.
+ * HOST, is the name the certificate is checked against), with TOKEN unless
+ * HEADERS gives its own authorization; resolves to `{ status, headers, body }`,
+ * or `{ error }` when the connection breaks.
  */
 function send(port, host, target, { method = 'GET', headers = {}, body, servername = host } = {}) {
   return new Promise((resolve) => {
     const request = https.request(
-      { host: '127.0.0.1', port, path: target, method, headers: { host, ...headers }, agent: false, ca: tlsFiles.ca, servername },
+      { host: '127.0.0.1', port, path: target, method, headers: { host, authorization: TOKEN, ...headers }, agent: false, ca: tlsFiles.ca, servername },
       (response) => {
         const chunks = [];
         response.on('data', (chunk) => chunks.push(chunk));
@@ -143,10 +154,16 @@ function send(port, host, target, { method = 'GET', headers = {}, body, serverna
 }
 
 /**
- * Git as a client of the fake on PORT: github.com resolves to it, and the test
- * authority is trusted. Asynchronous, since the fake answers in this process.
+ * Git as a client of the fake on PORT, with the credentials actions/checkout
+ * persists: github.com resolves to it, and the test authority is trusted.
+ * Asynchronous, since the fake answers in this process.
  */
 function client(port, dir, ...args) {
+  return anonymousClient(port, dir, '-c', `http.extraheader=${CHECKOUT_HEADER}`, ...args);
+}
+
+/** client, without the credentials actions/checkout persists. */
+function anonymousClient(port, dir, ...args) {
   return promisify(execFile)('git', ['-c', `http.curloptResolve=github.com:${port}:127.0.0.1`, '-C', dir, ...args], {
     encoding: 'utf8',
     env: { ...process.env, GIT_SSL_CAINFO: caFile, GIT_TERMINAL_PROMPT: '0' },
@@ -309,30 +326,45 @@ test('a repository that is not there is a 404, logged as not-found, on github.co
   ]);
 });
 
-test('the codeload tarball of a branch or a commit unpacks to the commit tree under <repository>-<sha>/, and a HEAD gets its headers', async () => {
+test('the codeload tarball of a ref unpacks to the commit tree under the directory codeload names, and a HEAD gets its headers', async () => {
   const { repos, commit } = repositories();
+  const bare = path.join(repos, 'x/y.git');
+  git(bare, 'update-ref', 'refs/heads/feature/x', commit);
+  git(bare, 'tag', 'v1.2.0', commit);
+  git(bare, 'tag', 'release', commit);
   const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
-  const byBranch = await send(github.port, 'codeload.github.com', '/x/y/tar.gz/main');
-  const byCommit = await send(github.port, 'codeload.github.com', `/x/y/tar.gz/${commit}`);
+  // codeload names a tag without its leading v, a branch with its slashes as dashes, and a commit by its full sha.
+  const asked = [
+    ['main', 'y-main'],
+    ['refs/heads/main', 'y-main'],
+    ['feature/x', 'y-feature-x'],
+    ['v1.2.0', 'y-1.2.0'],
+    ['refs/tags/v1.2.0', 'y-1.2.0'],
+    ['release', 'y-release'],
+    [commit, `y-${commit}`],
+    [commit.slice(0, 7), `y-${commit}`],
+  ];
+  const answers = [];
+  for (const [ref] of asked) answers.push(await send(github.port, 'codeload.github.com', `/x/y/tar.gz/${ref}`));
   const unknown = await send(github.port, 'codeload.github.com', '/x/y/tar.gz/no-such-ref');
   const head = await send(github.port, 'codeload.github.com', '/x/y/tar.gz/main', { method: 'HEAD' });
   await github.close();
   assert.equal(head.status, 200, 'pnpm asks with a HEAD before it fetches');
-  assert.equal(head.headers['content-length'], String(byBranch.body.length));
+  assert.equal(head.headers['content-length'], String(answers[0].body.length));
   assert.equal(head.body.length, 0);
-  for (const [what, answer] of [['branch', byBranch], ['commit', byCommit]]) {
-    assert.equal(answer.status, 200, what);
-    assert.equal(answer.headers['content-type'], 'application/x-gzip', what);
-    assert.equal(answer.headers['content-disposition'], `attachment; filename=y-${commit}.tar.gz`, what);
+  for (const [index, [ref, top]] of asked.entries()) {
+    const answer = answers[index];
+    assert.equal(answer.status, 200, ref);
+    assert.equal(answer.headers['content-type'], 'application/x-gzip', ref);
+    assert.equal(answer.headers['content-disposition'], `attachment; filename=${top}.tar.gz`, ref);
     const into = mkdtempSync(path.join(scratch, 'tarball-'));
     writeFileSync(path.join(into, 'y.tar.gz'), answer.body);
     execFileSync('tar', ['-xzf', 'y.tar.gz'], { cwd: into });
-    assert.equal(readFileSync(path.join(into, `y-${commit}`, 'src/a.txt'), 'utf8'), 'a\n', what);
-    assert.equal(readFileSync(path.join(into, `y-${commit}`, 'README.md'), 'utf8'), 'hello\n', what);
+    assert.equal(readFileSync(path.join(into, top, 'src/a.txt'), 'utf8'), 'a\n', ref);
+    assert.equal(readFileSync(path.join(into, top, 'README.md'), 'utf8'), 'hello\n', ref);
   }
-  assert.deepEqual(byBranch.body, byCommit.body, 'one commit is one tarball');
   assert.equal(unknown.status, 404);
-  assert.deepEqual(github.entries.map((entry) => entry.outcome), ['served', 'served', 'not-found', 'served']);
+  assert.deepEqual(github.entries.map((entry) => entry.outcome), [...asked.map(() => 'served'), 'not-found', 'served']);
 });
 
 /**
@@ -827,4 +859,74 @@ test('run as a program, it says ready, answers, and exits 0 on SIGTERM', async (
   assert.equal(await exited, 0);
   assert.equal(answer.status, 501);
   assert.equal(lines(log)[0].outcome, 'undeclared');
+});
+
+test('a push needs credentials: without them info/refs and git-receive-pack are a 401 Basic challenge, logged as denied, and nothing lands; a clone needs none', async () => {
+  const { repos, commit } = repositories();
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
+  const into = mkdtempSync(path.join(scratch, 'anonymous-'));
+  const url = `https://github.com:${github.port}/x/y`;
+  await anonymousClient(github.port, into, 'clone', '-q', url, 'work');
+  const work = path.join(into, 'work');
+  git(work, 'commit', '-q', '--allow-empty', '-m', 'anonymous');
+  await assert.rejects(anonymousClient(github.port, work, 'push', '-q', 'origin', 'HEAD:refs/heads/main'), /could not read Username|Authentication failed|401/);
+  const basicWithoutPassword = { authorization: `Basic ${Buffer.from('x-access-token:').toString('base64')}` };
+  const receivePack = await send(github.port, 'github.com', '/x/y.git/git-receive-pack', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-git-receive-pack-request', ...basicWithoutPassword },
+    body: '0000',
+  });
+  const advertisement = await send(github.port, 'github.com', '/x/y/info/refs?service=git-receive-pack', { headers: { authorization: '' } });
+  await github.close();
+  for (const answer of [receivePack, advertisement]) {
+    assert.equal(answer.status, 401);
+    assert.equal(answer.headers['www-authenticate'], 'Basic realm="GitHub"');
+  }
+  assert.equal(git(path.join(repos, 'x/y.git'), 'rev-parse', 'main'), commit, 'nothing landed');
+  assert.deepEqual(github.state.pushes, []);
+  const denied = github.entries.filter((entry) => entry.outcome === 'denied').map((entry) => `${entry.method} ${entry.path} ${entry.status}`);
+  assert.ok(denied.includes('GET /x/y/info/refs?service=git-receive-pack 401'), JSON.stringify(github.entries));
+  assert.ok(denied.includes('POST /x/y.git/git-receive-pack 401'), JSON.stringify(github.entries));
+  assert.ok(github.entries.some((entry) => entry.path.startsWith('/x/y/info/refs?service=git-upload-pack') && entry.status === 200), 'the clone was served');
+});
+
+test('git refuses a push that deletes the default branch', async () => {
+  const { repos, commit } = repositories();
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
+  const into = mkdtempSync(path.join(scratch, 'delete-main-'));
+  await client(github.port, into, 'clone', '-q', `https://github.com:${github.port}/x/y`, 'work');
+  await assert.rejects(client(github.port, path.join(into, 'work'), 'push', 'origin', ':refs/heads/main'), /deletion of the current branch prohibited/);
+  await github.close();
+  assert.equal(git(path.join(repos, 'x/y.git'), 'rev-parse', 'main'), commit);
+  assert.deepEqual(github.state.pushes, []);
+});
+
+test("a GraphQL request's owner or name that is not a string names no repository", async () => {
+  const { repos } = repositories();
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9' });
+  const answers = [];
+  for (const variables of [{ owner: ['x'], repo: 'y' }, { owner: 'x', repo: ['y'] }, { owner: 1, repo: 'y' }]) {
+    const answer = await send(github.port, 'api.github.com', '/graphql', { method: 'POST', body: JSON.stringify({ operationName: 'pullRequestsSince', variables: { ...variables, targetBranch: 'main' } }) });
+    answers.push([answer.status, JSON.parse(answer.body.toString())]);
+  }
+  await github.close();
+  for (const answer of answers) assert.deepEqual(answer, [200, { data: { repository: null } }]);
+});
+
+test('a log that cannot be written ends the connection and never takes the server down: after the answer, on a 501, and on a 500', async () => {
+  const { repos } = repositories();
+  const failing = { log: () => { throw new Error('the log is full'); } };
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9', ...failing });
+  const answered = await send(github.port, 'api.github.com', '/repos/x/missing');
+  const undeclared = await send(github.port, 'api.github.com', '/nothing-here');
+  await github.close();
+  const broken = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9', git: failingGit('symbolic-ref'), ...failing });
+  const failed = await send(broken.port, 'api.github.com', '/repos/x/y');
+  const after = await send(broken.port, 'github.com', '/__state');
+  await broken.close();
+  // Each answer was written before its log line failed, so it arrives or the
+  // connection ends under it; either way the process lives on to answer the next.
+  for (const [answer, status] of [[answered, 404], [undeclared, 501], [failed, 500], [after, 200]]) {
+    assert.ok(answer.status === status || answer.error, `${status}: ${JSON.stringify(answer.status ?? answer.error.code)}`);
+  }
 });

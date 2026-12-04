@@ -20,6 +20,7 @@ jobs:
       - name: Push a feature and a fix onto main
         env:
           REPOSITORY: ${{ github.repository }}
+          TOKEN: ${{ github.token }}
         run: |
           git clone -q --branch main "https://github.com/$REPOSITORY.git" repository
           cd repository
@@ -30,7 +31,9 @@ jobs:
           echo 'integration' > packages/app-tooling/integration-fix.txt
           git add packages/app-tooling/integration-fix.txt
           git "${identity[@]}" commit -q -m "fix(app-tooling): an integration fix"
-          git push -q origin HEAD:refs/heads/main
+          # actions/checkout's persisted credentials, which a push needs: GitHub refuses an anonymous one.
+          credentials="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c "http.extraheader=AUTHORIZATION: basic $credentials" push -q origin HEAD:refs/heads/main
   release:
     needs: seed
     uses: ./.github/workflows/pr-release.yml

@@ -23,6 +23,16 @@
 // repositoryView gives one repository's flat view, which fake-github.mjs
 // serves at GET /__state?repository=<owner>/<repository>.
 //
+// Writes need credentials, as on GitHub: a POST, PATCH, PUT or DELETE that
+// a route declares, GraphQL included (GitHub answers no GraphQL request
+// without them), carrying no Authorization header with a token in it
+// (hasCredentials) is GitHub's 401 `Requires authentication`, logged as
+// `denied`, before the route reads or changes anything. Any token is taken:
+// the fake checks that a client sent one, not which (act's GITHUB_TOKEN,
+// integration-fake-token, and the App installation token below are the ones
+// a run sends). A read (GET, HEAD) needs none: every repository here is
+// public, as the repository route says.
+//
 // Each route names the line that calls it. A route nothing here calls is not
 // declared: the handler returns false and the caller answers 501.
 // release-please-action is cited as RPA:<line>, a line of the dist/index.js of
@@ -70,12 +80,41 @@ export function workflowId(file) {
  * malformed escape never gets here (MALFORMED_ESCAPE).
  */
 export function refName(segment) {
+  return `refs/${decodedSegment(segment)}`;
+}
+
+/**
+ * A path SEGMENT with its escapes decoded (a branch name's `%2F` becomes the
+ * slash octokit encoded), or as it is when they do not decode to UTF-8.
+ */
+function decodedSegment(segment) {
   try {
-    return `refs/${decodeURIComponent(segment)}`;
+    return decodeURIComponent(segment);
   } catch {
-    return `refs/${segment}`;
+    return segment;
   }
 }
+
+/**
+ * Whether the Authorization header HEADER carries credentials: a `Bearer` or
+ * `token` scheme with a value (gh, octokit, release-please, an App's JWT), or
+ * `Basic` whose `user:password` has a password (actions/checkout's
+ * `x-access-token:<token>`, which git sends). Any non-empty token passes.
+ */
+export function hasCredentials(header) {
+  const [, scheme, value] = /^(bearer|token|basic)\s+(\S+)\s*$/i.exec(typeof header === 'string' ? header : '') ?? [];
+  if (!scheme) return false;
+  if (scheme.toLowerCase() !== 'basic') return true;
+  const pair = Buffer.from(value, 'base64').toString();
+  const colon = pair.indexOf(':');
+  return colon >= 0 && colon < pair.length - 1;
+}
+
+/** GitHub's answer to a write without credentials (`401`). */
+export const REQUIRES_AUTHENTICATION = { message: 'Requires authentication', documentation_url: 'https://docs.github.com/rest', status: '401' };
+
+/** Thrown by a declared route on a write without credentials; the handler answers it 401. */
+const UNAUTHENTICATED = Symbol('unauthenticated');
 
 /** The highest id in ITEMS plus one, at least 1. */
 function nextId(items) {
@@ -265,6 +304,14 @@ function pullRest(pull) {
 const OBJECT = /^[0-9a-f]{40}$/;
 
 /**
+ * The modes a tree entry may have (`POST /repos/{owner}/{repo}/git/trees` in the
+ * REST documentation), each with the type of object its sha must name: a file,
+ * an executable and a symbolic link name a blob, a subdirectory a tree, and a
+ * submodule a commit of another repository, which is not checked.
+ */
+const TREE_MODES = { 100644: 'blob', 100755: 'blob', 120000: 'blob', '040000': 'tree', 160000: null };
+
+/**
  * A tree object's bytes for ENTRIES (`{ name, mode, sha }`), in git's order:
  * by name, a tree's name as if it ended in a slash.
  */
@@ -306,7 +353,14 @@ function pullView(pull) {
  * stdout, stderr }` (fake-github.mjs passes its own runner). The refs and the
  * two routes actions/checkout asks are answered from the repository.
  */
-export function createApi(state, log, { repository = () => null, git } = {}) {
+export function createApi(state, log, { repository = () => null, git: runGit } = {}) {
+  /**
+   * RUNGIT, except that an argument holding a NUL byte, which no program can
+   * be given, fails as git does on a name it cannot read (exit 128): a ref,
+   * tag or message with one is then refused like any other bad value.
+   */
+  const git = (dir, args) =>
+    args.some((arg) => arg.includes('\0')) ? Promise.resolve({ code: 128, stdout: Buffer.alloc(0), stderr: 'an argument holds a NUL byte' }) : runGit(dir, args);
   /** Git's trimmed output for ARGS in DIR; throws, naming the command, when it fails. */
   const gitValue = async (dir, args) => {
     const result = await git(dir, args);
@@ -326,8 +380,12 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
     const found = await git(dir, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
     return found.code === 0 ? found.stdout.toString().trim() : null;
   };
+  /** The type of the object SHA in DIR (`commit`, `tag`, `tree`, `blob`), or empty when it is not there. */
+  const typeOf = async (dir, sha) => (await git(dir, ['cat-file', '-t', sha])).stdout.toString().trim();
   /** Whether the object SHA in DIR is of TYPE. */
-  const isType = async (dir, sha, type) => OBJECT.test(sha) && (await git(dir, ['cat-file', '-t', sha])).stdout.toString().trim() === type;
+  const isType = async (dir, sha, type) => OBJECT.test(sha) && (await typeOf(dir, sha)) === type;
+  /** A ref as the refs routes show it: an annotated tag's object is the tag, `type: 'tag'`. */
+  const refView = async (dir, ref, sha) => ({ ref, object: { sha, type: await typeOf(dir, sha) } });
   /** Write BYTES as an object of TYPE into DIR, through a file (the runner has no stdin); its sha. */
   const writeObject = async (dir, type, bytes) => {
     const scratch = mkdtempSync(path.join(tmpdir(), 'fake-github-object-'));
@@ -363,17 +421,17 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
       .split('\0')
       .filter(Boolean)
       .map((line) => {
-        const [meta, file] = line.split('\t');
-        const [mode, type, sha] = meta.split(' ');
-        return { path: file, mode, type, sha };
+        const tab = line.indexOf('\t');
+        const [mode, type, sha] = line.slice(0, tab).split(' ');
+        return { path: line.slice(tab + 1), mode, type, sha };
       });
   };
 
   /** Workflow ids gh has been given, back to their file names. */
   const workflows = new Map();
 
-  return async (req, res, body = Buffer.alloc(0)) => {
-    const host = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
+  const handle = async (req, res, body) => {
+    const host = hostOf(req);
     const queryAt = req.url.indexOf('?');
     const pathname = queryAt < 0 ? req.url : req.url.slice(0, queryAt);
     const parameters = new URLSearchParams(queryAt < 0 ? '' : req.url.slice(queryAt + 1));
@@ -385,7 +443,13 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
       return true;
     };
     const notFound = () => answer(404, { message: 'Not Found' });
-    const on = (method, pattern) => (req.method === method ? new RegExp(`${REPO}${pattern}$`).exec(pathname) : null);
+    const anonymousWrite = !['GET', 'HEAD'].includes(req.method) && !hasCredentials(req.headers.authorization);
+    /** MATCHED, a declared route; a write to it without credentials goes no further. */
+    const declared = (matched) => {
+      if (matched && anonymousWrite) throw UNAUTHENTICATED;
+      return matched;
+    };
+    const on = (method, pattern) => declared(req.method === method ? new RegExp(`${REPO}${pattern}$`).exec(pathname) : null);
     let route;
 
     if ((host === 'api.github.com' || host === 'uploads.github.com') && MALFORMED_ESCAPE.test(pathname)) return answer(400, INVALID_REQUEST);
@@ -445,7 +509,7 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
     // gh pr view, gh pr edit (scripts/release/pr-store-notes.sh:87, :144),
     // gh pr list (scripts/release/resolve-version.sh:137) and gh release list
     // (scripts/ota/baseline.sh:27) ask GraphQL.
-    if (req.method === 'POST' && pathname === '/graphql') return graphql(state, json(body), answer, { repository, git, commitOf });
+    if (declared(req.method === 'POST' && pathname === '/graphql')) return graphql(state, json(body), answer, { repository, git, commitOf });
 
     // actions/checkout, before it clones: the repository and its hash algorithm.
     if ((route = on('GET', '(/hash-algorithm)?'))) {
@@ -470,22 +534,28 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
       const dir = repository(route[1], route[2]);
       const ref = refName(route[3]);
       const sha = dir && (await refSha(dir, ref));
-      return sha ? answer(200, { ref, object: { sha, type: 'commit' } }) : notFound();
+      return sha ? answer(200, await refView(dir, ref, sha)) : notFound();
     }
     if ((route = on('POST', '/git/refs'))) {
       const dir = repository(route[1], route[2]);
       if (!dir) return notFound();
-      const { ref = '', sha = '' } = json(body);
-      const valid = ref.startsWith('refs/') && /^[0-9a-f]{40}$/.test(sha) && (await git(dir, ['check-ref-format', ref])).code === 0;
+      // GitHub takes a ref only as `refs/<kind>/<name>`: one that does not start
+      // with refs, or has fewer than two slashes, is refused.
+      const { ref, sha } = json(body);
+      const valid =
+        typeof ref === 'string' && /^refs\/[^/]+\/./.test(ref) && typeof sha === 'string' && OBJECT.test(sha) && (await git(dir, ['check-ref-format', ref])).code === 0;
       if (!valid) return answer(422, { message: 'Invalid request' });
       if (await refSha(dir, ref)) return answer(422, { message: 'Reference already exists' });
       if ((await git(dir, ['update-ref', ref, sha, ''])).code !== 0) return answer(422, { message: 'Object does not exist' });
-      return answer(201, { ref, object: { sha, type: 'commit' } });
+      return answer(201, await refView(dir, ref, sha));
     }
     if ((route = on('DELETE', '/git/refs/(.+)'))) {
       const dir = repository(route[1], route[2]);
       const ref = refName(route[3]);
       if (!dir || !(await refSha(dir, ref))) return answer(422, { message: 'Reference does not exist' });
+      // GitHub never deletes the default branch; a push that tries is refused
+      // by git itself (receive.denyDeleteCurrent).
+      if (ref === (await gitValue(dir, ['symbolic-ref', 'HEAD']))) return answer(422, { message: 'Cannot delete the default branch' });
       await gitValue(dir, ['update-ref', '-d', ref]);
       return answer(204);
     }
@@ -661,7 +731,7 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
     if ((route = on('GET', '/installation'))) {
       return answer(200, { id: 1, app_slug: 'release-tagger', account: { login: route[1] } });
     }
-    if (req.method === 'POST' && /^\/app\/installations\/\d+\/access_tokens$/.test(pathname)) {
+    if (declared(req.method === 'POST' && /^\/app\/installations\/\d+\/access_tokens$/.test(pathname))) {
       return answer(201, { token: 'ghs_fake-installation-token', expires_at: '2099-01-01T00:00:00Z', permissions: {}, repository_selection: 'selected' });
     }
 
@@ -769,16 +839,18 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
         });
       return answer(200, tags);
     }
+    // A merge commit's files are its diff against its first parent, as GitHub lists them.
     if ((route = on('GET', '/commits/([0-9a-f]{40})'))) {
       const dir = repository(route[1], route[2]);
       if (!dir || !(await isType(dir, route[3], 'commit'))) return notFound();
-      const files = await gitValue(dir, ['diff-tree', '--no-commit-id', '--name-only', '-r', '--root', '-z', route[3]]);
+      const files = await gitValue(dir, ['diff-tree', '--no-commit-id', '--name-only', '-r', '--root', '--diff-merges=first-parent', '-z', route[3]]);
       return answer(200, { sha: route[3], files: files.split('\0').filter(Boolean).map((filename) => ({ filename })) });
     }
     if ((route = on('GET', '/branches/(.+)'))) {
       const dir = repository(route[1], route[2]);
-      const sha = dir && (await commitOf(dir, `refs/heads/${route[3]}`));
-      return sha ? answer(200, { name: route[3], commit: { sha }, protected: false }) : notFound();
+      const branch = decodedSegment(route[3]);
+      const sha = dir && (await commitOf(dir, `refs/heads/${branch}`));
+      return sha ? answer(200, { name: branch, commit: { sha }, protected: false }) : notFound();
     }
     if ((route = on('GET', '/git/commits/([0-9a-f]{40})'))) {
       const dir = repository(route[1], route[2]);
@@ -788,7 +860,9 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
     }
     if ((route = on('GET', '/git/trees/(.+)'))) {
       const dir = repository(route[1], route[2]);
-      const commit = dir && (OBJECT.test(route[3]) ? route[3] : await commitOf(dir, `refs/heads/${route[3]}`));
+      // tree_sha is a sha, or a branch or tag name, its slashes sent as %2F.
+      const named = decodedSegment(route[3]);
+      const commit = dir && (OBJECT.test(named) ? named : ((await commitOf(dir, `refs/heads/${named}`)) ?? (await commitOf(dir, `refs/tags/${named}`))));
       const tree = commit && (await git(dir, ['rev-parse', '--verify', '--quiet', `${commit}^{tree}`]));
       if (!tree || tree.code !== 0) return notFound();
       const sha = tree.stdout.toString().trim();
@@ -811,20 +885,40 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
       const valid =
         (base === undefined || (await isType(dir, base, 'tree'))) &&
         Array.isArray(tree) &&
-        tree.every((entry) => entry.path && entry.mode && (typeof entry.content === 'string' || entry.sha === null || OBJECT.test(entry.sha)));
+        tree.every(
+          (entry) =>
+            typeof entry === 'object' && entry !== null && entry.path &&
+            Object.hasOwn(TREE_MODES, entry.mode) &&
+            ((typeof entry.content === 'string' && TREE_MODES[entry.mode] === 'blob') || entry.sha === null || OBJECT.test(entry.sha)),
+        );
       if (!valid) return answer(422, { message: 'Validation Failed: a tree entry or the base tree is not valid' });
       if (!tree.every((entry) => treePath(entry.path))) return answer(422, { message: 'tree.path contains a malformed path component' });
+      // Every sha must name an object of its mode's type (a missing one has
+      // none): git writes a tree over any sha, and GitHub refuses it.
+      for (const entry of tree) {
+        const wanted = TREE_MODES[entry.mode];
+        if (typeof entry.sha === 'string' && wanted && (await typeOf(dir, entry.sha)) !== wanted) {
+          return answer(422, { message: `Validation Failed: tree.sha ${entry.sha} is not a valid ${wanted}` });
+        }
+      }
       const files = new Map();
       if (base) for (const entry of await listTree(dir, base, true)) if (entry.type !== 'tree') files.set(entry.path, { mode: entry.mode, sha: entry.sha });
       for (const entry of tree) {
-        if (entry.sha === null) files.delete(entry.path);
-        else files.set(entry.path, { mode: entry.mode, sha: typeof entry.content === 'string' ? await writeObject(dir, 'blob', entry.content) : entry.sha });
+        // An entry replaces what was at its path, and a file there becoming a
+        // directory, or a directory a file, takes the other's entries with it.
+        for (const held of files.keys()) {
+          if (held === entry.path || held.startsWith(`${entry.path}/`) || entry.path.startsWith(`${held}/`)) files.delete(held);
+        }
+        if (entry.sha === null) continue;
+        // A subdirectory is written as git writes it, `40000`, without the zero.
+        const mode = entry.mode === '040000' ? '40000' : entry.mode;
+        files.set(entry.path, { mode, sha: typeof entry.content === 'string' ? await writeObject(dir, 'blob', entry.content) : entry.sha });
       }
       let sha;
       try {
         sha = await writeTree(dir, files);
       } catch {
-        return answer(422, { message: 'Validation Failed: the tree names an object that is not there' });
+        return answer(422, { message: 'Validation Failed: malformed tree' });
       }
       return answer(201, { sha, tree: await listTree(dir, sha, false), truncated: false });
     }
@@ -846,14 +940,32 @@ export function createApi(state, log, { repository = () => null, git } = {}) {
       const ref = refName(route[3]);
       const current = dir && (await refSha(dir, ref));
       if (!current) return answer(422, { message: 'Reference does not exist' });
-      const { sha = '', force = false } = json(body);
+      const { sha = '', force } = json(body);
       if (!OBJECT.test(sha)) return answer(422, { message: 'Invalid request' });
-      if (!force && (await git(dir, ['merge-base', '--is-ancestor', current, sha])).code !== 0) return answer(422, { message: 'Update is not a fast forward' });
+      if (force !== true && (await git(dir, ['merge-base', '--is-ancestor', current, sha])).code !== 0) return answer(422, { message: 'Update is not a fast forward' });
       if ((await git(dir, ['update-ref', ref, sha])).code !== 0) return answer(422, { message: 'Object does not exist' });
-      return answer(200, { ref, object: { sha, type: 'commit' } });
+      return answer(200, await refView(dir, ref, sha));
     }
     return false;
   };
+
+  return async (req, res, body = Buffer.alloc(0)) => {
+    try {
+      return await handle(req, res, body);
+    } catch (error) {
+      if (error !== UNAUTHENTICATED) throw error;
+      const text = JSON.stringify(REQUIRES_AUTHENTICATION);
+      res.writeHead(401, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text) });
+      res.end(text);
+      log({ service: 'github', host: hostOf(req), method: req.method, path: req.url, status: 401, outcome: 'denied' });
+      return true;
+    }
+  };
+}
+
+/** The host a request's Host header names, without its port, in lower case. */
+function hostOf(req) {
+  return (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase();
 }
 
 /**

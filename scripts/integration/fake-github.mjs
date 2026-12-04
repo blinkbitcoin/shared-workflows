@@ -13,16 +13,22 @@
 // - github.com/<owner>/<repository>[.git]/info/refs, /git-upload-pack and
 //   /git-receive-pack: git's smart HTTP, answered by `git http-backend`
 //   (GIT_PROJECT_ROOT=DIR, GIT_HTTP_EXPORT_ALL, the Git-Protocol header as
-//   GIT_PROTOCOL, so protocol v2 works, and http.receivepack on, so an
-//   anonymous push does). A push is recorded in the state's `pushes`, one
+//   GIT_PROTOCOL, so protocol v2 works, and http.receivepack on). A clone or
+//   fetch needs no credentials, as for a public repository on GitHub; a push
+//   does: its info/refs?service=git-receive-pack and its git-receive-pack
+//   without an Authorization header holding a token (hasCredentials in
+//   fake-github-api.mjs; actions/checkout's persisted `basic
+//   x-access-token:<token>` is one) are GitHub's 401 with a `WWW-Authenticate:
+//   Basic` challenge, logged as `denied`, so git asks for credentials and,
+//   with none, fails. A push is recorded in the state's `pushes`, one
 //   `{ repository, ref, sha }` for each ref it moved, the zero sha for a ref it
-//   deleted.
+//   deleted; git itself refuses to delete the default branch.
 // - github.com/<owner>/<repository>/releases/download/...: forwarded to the
 //   package proxy at URL, the path, the method and the Host header unchanged,
 //   which records or replays it like any download (package-proxy.mjs).
 // - codeload.github.com/<owner>/<repository>/tar.gz/<ref>: `git archive` of the
-//   ref's commit, under `<repository>-<sha>/`, as codeload serves it (a HEAD
-//   gets its headers).
+//   ref's commit, under the directory codeload names (codeloadDirectory), a
+//   HEAD getting its headers.
 // - api.github.com and uploads.github.com: the REST and GraphQL calls the
 //   workflows make, answered from the state (fake-github-api.mjs), among them
 //   the two actions/checkout asks before it clones, answered from the bare
@@ -42,7 +48,8 @@
 // `reason` beside an error, and a `detail` beside an undeclared GraphQL
 // request: its operation and the start of its query (graphqlDetail in
 // fake-github-api.mjs). The outcomes are served, not-found, forwarded,
-// undeclared and error.
+// denied (a push or an API write without credentials), undeclared and error.
+// An error after the answer's headers went out ends the connection instead.
 //
 // Once it listens it prints `ready port=N` on stdout (run.sh waits for it),
 // and it stops on SIGTERM or SIGINT, exiting 0. Exit 2 is a usage error, 1 a
@@ -54,7 +61,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
-import { createApi, graphqlDetail, initialState, repositoryView } from './fake-github-api.mjs';
+import { createApi, graphqlDetail, hasCredentials, initialState, repositoryView } from './fake-github-api.mjs';
 
 export const USAGE = 'usage: fake-github.mjs --repos DIR --proxy URL --log FILE --cert FILE --key FILE [--seed FILE] [--port N]';
 // --seed FILE: the scenario's github.json; `refs` (see seedRefs) is written
@@ -188,7 +195,7 @@ export function createFakeGitHub({ reposDir, proxyUrl, proxyCa, log, state, git 
   // an absolute path) names no repository, so nothing outside REPOSDIR is
   // ever read or written.
   const repository = (owner, name) => {
-    if (!WHOLE_NAME.test(String(owner)) || !WHOLE_NAME.test(String(name))) return null;
+    if (typeof owner !== 'string' || typeof name !== 'string' || !WHOLE_NAME.test(owner) || !WHOLE_NAME.test(name)) return null;
     const dir = path.join(reposDir, owner, `${name}.git`);
     return existsSync(dir) ? dir : null;
   };
@@ -220,19 +227,25 @@ export function createFakeGitHub({ reposDir, proxyUrl, proxyCa, log, state, git 
         return api(req, res, body);
       }, () => true);
     }
-    (handled ?? Promise.resolve(false)).then(
-      (answered) => {
-        if (answered === false) {
-          reply(res, 501, `not declared: ${req.method} ${host}${req.url} - the fake GitHub answers git, codeload, release downloads and the routes in scripts/integration/fake-github-api.mjs`);
-          // An undeclared GraphQL request names its operation: every one shares the one path.
-          note(501, 'undeclared', route.body && pathname === '/graphql' ? { detail: graphqlDetail(route.body) } : {});
-        }
-      },
-      (error) => {
-        reply(res, 500, `the fake GitHub failed: ${error.message}`);
-        note(500, 'error', { reason: error.message });
-      },
-    );
+    (handled ?? Promise.resolve(false))
+      .then(
+        (answered) => {
+          if (answered === false) {
+            reply(res, 501, `not declared: ${req.method} ${host}${req.url} - the fake GitHub answers git, codeload, release downloads and the routes in scripts/integration/fake-github-api.mjs`);
+            // An undeclared GraphQL request names its operation: every one shares the one path.
+            note(501, 'undeclared', route.body && pathname === '/graphql' ? { detail: graphqlDetail(route.body) } : {});
+          }
+        },
+        (error) => {
+          // Failing after the headers went out (writing the log line), there
+          // is no status left to give: the connection ends.
+          if (res.headersSent) return res.destroy();
+          reply(res, 500, `the fake GitHub failed: ${error.message}`);
+          note(500, 'error', { reason: error.message });
+        },
+      )
+      // The log itself failing never takes the server down with it.
+      .catch(() => res.destroy());
   };
 }
 
@@ -283,6 +296,14 @@ async function github(route, proxyUrl, proxyCa) {
   const dir = route.repository(owner, name);
   if (!dir) {
     route.notFound(`Repository not found: ${owner}/${name}`);
+    return true;
+  }
+  const pushing = service === 'git-receive-pack' || new URLSearchParams(route.query).get('service') === 'git-receive-pack';
+  if (pushing && !hasCredentials(req.headers.authorization)) {
+    req.resume();
+    route.res.writeHead(401, { 'www-authenticate': 'Basic realm="GitHub"', 'content-type': 'text/plain; charset=utf-8', 'content-length': 0 });
+    route.res.end();
+    route.note(401, 'denied');
     return true;
   }
   let body;
@@ -367,16 +388,33 @@ async function codeload(route) {
     return true;
   }
   const commit = resolved.stdout.toString().trim();
-  const archive = await runGit(route.git, ['archive', '--format=tar.gz', `--prefix=${name}-${commit}/`, commit], { cwd: dir });
+  const top = await codeloadDirectory(route, dir, name, ref, commit);
+  const archive = await runGit(route.git, ['archive', '--format=tar.gz', `--prefix=${top}/`, commit], { cwd: dir });
   succeeded(archive, 'archive');
   route.res.writeHead(200, {
     'content-type': 'application/x-gzip',
-    'content-disposition': `attachment; filename=${name}-${commit}.tar.gz`,
+    'content-disposition': `attachment; filename=${top}.tar.gz`,
     'content-length': archive.stdout.length,
   });
   route.res.end(archive.stdout);
   route.note(200, 'served');
   return true;
+}
+
+/**
+ * The directory codeload puts a tarball of REF under: `<repository>-<tag>` for
+ * a tag, without its leading `v` (`v1.2.0` gives `r-1.2.0`), `<repository>-<branch>`
+ * for a branch, its slashes as dashes, and `<repository>-<sha>` for a commit,
+ * the full COMMIT. REF may be qualified (`refs/tags/v1`); a tag wins over a
+ * branch of the same name, as in git.
+ */
+async function codeloadDirectory(route, dir, name, ref, commit) {
+  const exists = async (full) => (await runGit(route.git, ['show-ref', '--verify', '--quiet', full], { cwd: dir })).code === 0;
+  const short = ref.replace(/^refs\/(tags|heads)\//, '');
+  const tag = ref.startsWith('refs/tags/') || (!ref.startsWith('refs/heads/') && (await exists(`refs/tags/${short}`)));
+  if (tag) return `${name}-${short.replace(/^v(?=\d)/, '')}`;
+  if (ref.startsWith('refs/heads/') || (await exists(`refs/heads/${short}`))) return `${name}-${short.replaceAll('/', '-')}`;
+  return `${name}-${commit}`;
 }
 
 /**

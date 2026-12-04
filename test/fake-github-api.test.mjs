@@ -22,7 +22,14 @@
 // routes actions/checkout asks, release-please's calls (its pull requests,
 // tags, commit files, branches, trees, blobs, the tree, commit and forced ref
 // update of a release pull request, and its two GraphQL queries), and every
-// route a 404 reaches. The handler
+// route a 404 reaches. Then authentication (hasCredentials, and a write
+// without credentials a 401 logged as denied that changes nothing, a read and
+// an undeclared write unaffected), refs refused for a body of the wrong type,
+// fewer than two slashes, a NUL byte or the default branch, a force that is
+// not `true`, an annotated tag's type, branches and trees by an encoded or tag
+// name, a merge commit's first-parent files, a path with a tab, and a tree
+// whose shas must name their mode's type, with 040000 subdirectories and a
+// file and a directory replacing each other. The handler
 // mounted in the HTTPS server, and --seed, are covered in
 // test/fake-github.test.mjs.
 import assert from 'node:assert/strict';
@@ -31,9 +38,11 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { ACT_RUN_ID, ACT_WORKFLOW, createApi, FASTLANE_VERSION, graphqlDetail, initialState, operationName, QUERY_EXCERPT, refName, repositoryView, treeBytes, workflowId } from '../scripts/integration/fake-github-api.mjs';
+import { ACT_RUN_ID, ACT_WORKFLOW, createApi, FASTLANE_VERSION, graphqlDetail, hasCredentials, initialState, operationName, QUERY_EXCERPT, refName, REQUIRES_AUTHENTICATION, repositoryView, treeBytes, workflowId } from '../scripts/integration/fake-github-api.mjs';
 
 const SHA = 'a'.repeat(40);
+/** The credentials every call carries unless it names its own headers: act's GITHUB_TOKEN, as gh sends it. */
+const TOKEN = 'token integration-fake-token';
 const scratch = mkdtempSync(path.join(tmpdir(), 'fake-github-api-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -73,7 +82,10 @@ function written(res) {
   return res.headers['content-type'];
 }
 
-/** A handler over STATE, logging into ENTRIES, and a caller that resolves to `{ status, body, headers }`. */
+/**
+ * A handler over STATE, logging into ENTRIES, and a caller that resolves to
+ * `{ status, body, headers }`; a call sends TOKEN unless it gives its headers.
+ */
 function api(seed = {}, options) {
   const state = initialState(seed);
   const entries = [];
@@ -84,7 +96,7 @@ function api(seed = {}, options) {
       end(data) { this.data = data; },
     };
     const raw = body === undefined ? undefined : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
-    const handled = await handle({ method, url, headers: headers ?? { host: `${host}:443` } }, res, raw);
+    const handled = await handle({ method, url, headers: headers ?? { host: `${host}:443`, authorization: TOKEN } }, res, raw);
     if (!handled) return { handled };
     const text = Buffer.isBuffer(res.data) ? res.data.toString() : res.data;
     return { handled, status: res.status, headers: res.headers, text, body: text && written(res).includes('json') ? JSON.parse(text) : undefined };
@@ -375,7 +387,7 @@ test("codeql-action's database upload on uploads.github.com: answered 201 as Git
   const { state, call } = api({}, options);
   const url = (language, query) => `/repos/o/r/code-scanning/codeql/databases/${language}${query}`;
   const upload = (language, query, body, headers) => call('POST', url(language, query), { host: 'uploads.github.com', body, headers });
-  const first = await upload('javascript', `?name=javascript-database&commit_oid=${SHA}`, 'PK-zip', { host: 'uploads.github.com', 'content-type': 'application/zip' });
+  const first = await upload('javascript', `?name=javascript-database&commit_oid=${SHA}`, 'PK-zip', { host: 'uploads.github.com', authorization: TOKEN, 'content-type': 'application/zip' });
   assert.deepEqual([first.status, first.body], [
     201,
     {
@@ -739,8 +751,14 @@ test("release-please writes a release pull request's commit: a tree over a base,
     assert.deepEqual([climbing.status, climbing.body.message], [422, 'tree.path contains a malformed path component'], String(file));
   }
   assert.equal(git(dir, 'count-objects', '-v'), objectsBefore, 'a refused tree writes no object');
-  const malformed = await call('POST', '/repos/o/r/git/trees', { body: { tree: [{ path: 'x', mode: 'bogus', content: 'x' }] } });
-  assert.deepEqual([malformed.status, malformed.body.message], [422, 'Validation Failed: the tree names an object that is not there']);
+  // content is a file's: a subdirectory or a submodule names its object by sha.
+  for (const entry of [{ path: 'x', mode: 'bogus', content: 'x' }, { path: 'x', mode: '40000', content: 'x' }, { path: 'x', mode: '040000', content: 'x' }, { path: 'x', mode: '160000', content: 'x' }, null, 'x']) {
+    const refused = await call('POST', '/repos/o/r/git/trees', { body: { tree: [entry] } });
+    assert.deepEqual([refused.status, refused.body.message], [422, 'Validation Failed: a tree entry or the base tree is not valid'], JSON.stringify(entry));
+  }
+  // A name git cannot hold makes a tree git refuses.
+  const malformed = await call('POST', '/repos/o/r/git/trees', { body: { tree: [{ path: 'a\u0000b', mode: '100644', content: 'x' }] } });
+  assert.deepEqual([malformed.status, malformed.body.message], [422, 'Validation Failed: malformed tree']);
   assert.equal((await call('POST', '/repos/o/r/git/trees', { body: {} })).status, 201, 'an empty tree');
   assert.equal((await call('POST', '/repos/o/missing/git/trees', { body: { tree: [] } })).status, 404);
 
@@ -814,4 +832,132 @@ test('codeql-action init reads the repository properties and feature flags: none
   assert.deepEqual((await call('GET', '/repos/o/r/code-scanning/codeql-action/features?features=a,b')).body, {});
   assert.equal((await call('GET', '/repos/o/missing/properties/values')).status, 404);
   assert.equal((await call('GET', '/repos/o/missing/code-scanning/codeql-action/features')).status, 404);
+});
+
+test('hasCredentials takes a Bearer or token scheme with a value, or Basic with a password, and nothing else', () => {
+  const basic = (pair) => `Basic ${Buffer.from(pair).toString('base64')}`;
+  for (const header of ['token integration-fake-token', 'Bearer ghs_fake-installation-token', 'bearer eyJ.jwt', basic('x-access-token:integration-fake-token'), `basic ${Buffer.from('u:p').toString('base64')}`]) {
+    assert.equal(hasCredentials(header), true, header);
+  }
+  for (const header of [undefined, '', 'token', 'token ', 'Bearer  ', basic('x-access-token:'), basic('no-colon'), 'Digest abc', ['token x']]) {
+    assert.equal(hasCredentials(header), false, String(header));
+  }
+});
+
+test('a write without credentials is GitHub\'s 401, logged as denied, and changes nothing; a read needs none; an undeclared write stays undeclared', async () => {
+  const { options, dir, commit } = repositories();
+  const { state, entries, call } = api({ releases: [{ id: 1, repository: 'o/r', tag_name: 'v1', assets: [] }] }, options);
+  const anonymous = (host = 'api.github.com') => ({ host, headers: { host } });
+  const refused = [
+    ['POST', '/repos/o/r/git/refs', { ref: 'refs/tags/anonymous', sha: commit }],
+    ['PATCH', '/repos/o/r/git/refs/heads/main', { sha: commit, force: true }],
+    ['DELETE', '/repos/o/r/git/refs/heads%2Fmain'],
+    ['POST', '/repos/o/r/releases', { tag_name: 'v2' }],
+    ['PUT', '/repos/o/r/code-scanning/analysis/status', {}],
+    ['POST', '/graphql', { operationName: 'SearchType_enumValues' }],
+    ['POST', '/app/installations/1/access_tokens'],
+  ];
+  for (const [method, url, body] of refused) {
+    const answer = await call(method, url, { ...anonymous(), body });
+    assert.deepEqual([answer.status, answer.body], [401, REQUIRES_AUTHENTICATION], `${method} ${url}`);
+    assert.deepEqual(entries.at(-1), { service: 'github', host: 'api.github.com', method, path: url, status: 401, outcome: 'denied' });
+  }
+  const upload = await call('POST', '/repos/o/r/releases/1/assets?name=a.bin', { ...anonymous('uploads.github.com'), body: 'bytes' });
+  assert.equal(upload.status, 401);
+  assert.equal(entries.at(-1).host, 'uploads.github.com');
+  const emptyHeader = await call('POST', '/repos/o/r/git/refs', { headers: { host: 'api.github.com', authorization: '' }, body: { ref: 'refs/tags/anonymous', sha: commit } });
+  assert.equal(emptyHeader.status, 401, 'an empty Authorization header carries no token');
+  assert.throws(() => git(dir, 'rev-parse', '--verify', '--quiet', 'refs/tags/anonymous'), 'no ref was made');
+  assert.equal(git(dir, 'rev-parse', 'refs/heads/main'), commit, 'the default branch is still there');
+  assert.deepEqual([state.releases.length, state.releases[0].assets], [1, []], 'no release or asset was made');
+
+  assert.equal((await call('GET', '/repos/o/r', anonymous())).status, 200, 'a public repository reads without credentials');
+  assert.equal((await call('GET', '/repos/o/r/git/ref/heads/main', anonymous())).status, 200);
+  assert.equal((await call('POST', '/repos/o/r/issues', anonymous())).handled, false, 'an undeclared write is undeclared, not refused');
+  for (const authorization of ['Bearer ghs_fake-installation-token', `Basic ${Buffer.from('x-access-token:t').toString('base64')}`]) {
+    const made = await call('POST', '/repos/o/r/git/refs', { headers: { host: 'api.github.com', authorization }, body: { ref: `refs/tags/${authorization.split(' ')[0]}`, sha: commit } });
+    assert.equal(made.status, 201, authorization);
+  }
+});
+
+test('refs: a body field of the wrong type, a ref without two slashes, a NUL byte, the default branch and a force that is not true are refused; an annotated tag is a tag', async () => {
+  const { options, dir, commit } = repositories();
+  const { call } = api({}, options);
+  for (const body of [{ ref: 5, sha: commit }, { ref: null, sha: commit }, { ref: 'refs/tags/v1', sha: 5 }, { ref: 'refs/foo', sha: commit }, { ref: 'refs/heads/a\u0000b', sha: commit }]) {
+    const answer = await call('POST', '/repos/o/r/git/refs', { body });
+    assert.deepEqual([answer.status, answer.body.message], [422, 'Invalid request'], JSON.stringify(body));
+  }
+  assert.equal((await call('GET', '/repos/o/r/git/ref/heads%2Fa%00b')).status, 404);
+  assert.equal((await call('DELETE', '/repos/o/r/git/refs/heads%2Fa%00b')).status, 422);
+  assert.equal((await call('PATCH', '/repos/o/r/git/refs/heads%2Fa%00b', { body: { sha: commit } })).status, 422);
+  assert.match((await call('POST', '/repos/o/r/git/commits', { body: { message: 'a\u0000b', tree: git(dir, 'rev-parse', `${commit}^{tree}`) } })).body.message, /^Validation Failed: /);
+
+  const kept = await call('DELETE', '/repos/o/r/git/refs/heads%2Fmain');
+  assert.deepEqual([kept.status, kept.body.message], [422, 'Cannot delete the default branch']);
+  assert.equal(git(dir, 'rev-parse', 'refs/heads/main'), commit);
+
+  git(dir, 'update-ref', 'refs/heads/topic', commit);
+  const second = git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit-tree', `${commit}^{tree}`, '-m', 'unrelated');
+  const notForced = await call('PATCH', '/repos/o/r/git/refs/heads/topic', { body: { sha: second, force: 'false' } });
+  assert.deepEqual([notForced.status, notForced.body.message], [422, 'Update is not a fast forward'], 'only force: true forces');
+  const forced = await call('PATCH', '/repos/o/r/git/refs/heads/topic', { body: { sha: second, force: true } });
+  assert.deepEqual(forced.body, { ref: 'refs/heads/topic', object: { sha: second, type: 'commit' } });
+
+  git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'tag', '-a', '-m', 'annotated', 'v1', commit);
+  const tagObject = git(dir, 'rev-parse', 'refs/tags/v1');
+  assert.deepEqual((await call('GET', '/repos/o/r/git/ref/tags/v1')).body, { ref: 'refs/tags/v1', object: { sha: tagObject, type: 'tag' } });
+  assert.deepEqual((await call('POST', '/repos/o/r/git/refs', { body: { ref: 'refs/tags/v1-copy', sha: tagObject } })).body.object, { sha: tagObject, type: 'tag' });
+});
+
+test('branches and trees by a name with %2F or a tag name; a merge commit lists its first-parent diff; a path with a tab is whole', async () => {
+  const { options, dir, commit } = repositories();
+  const { call } = api({}, options);
+  git(dir, 'update-ref', 'refs/heads/release/1.x', commit);
+  git(dir, 'tag', 'v1', commit);
+  const tree = git(dir, 'rev-parse', `${commit}^{tree}`);
+  assert.deepEqual((await call('GET', '/repos/o/r/branches/release%2F1.x')).body, { name: 'release/1.x', commit: { sha: commit }, protected: false });
+  assert.equal((await call('GET', '/repos/o/r/git/trees/release%2F1.x')).body.sha, tree);
+  assert.equal((await call('GET', '/repos/o/r/git/trees/v1')).body.sha, tree, 'a tag name');
+  assert.equal((await call('GET', '/repos/o/r/branches/%E0%A4')).status, 404, 'escapes that are not UTF-8 name no branch');
+
+  // A side branch adding b.txt, merged into a main that added c.txt: the merge touched b.txt only.
+  const identity = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid'];
+  const blob = (text) => execFileSync('git', ['-C', dir, 'hash-object', '-w', '--stdin'], { input: text, encoding: 'utf8' }).trim();
+  const treeOf = (files) => execFileSync('git', ['-C', dir, 'mktree'], { input: files.map(([name, sha]) => `100644 blob ${sha}\t${name}\n`).join(''), encoding: 'utf8' }).trim();
+  const a = git(dir, 'rev-parse', `${commit}:a.txt`);
+  const [b, c] = [blob('b\n'), blob('c\n')];
+  const side = git(dir, ...identity, 'commit-tree', treeOf([['a.txt', a], ['b.txt', b]]), '-p', commit, '-m', 'side');
+  const main = git(dir, ...identity, 'commit-tree', treeOf([['a.txt', a], ['c.txt', c]]), '-p', commit, '-m', 'main');
+  const merge = git(dir, ...identity, 'commit-tree', treeOf([['a.txt', a], ['b.txt', b], ['c.txt', c]]), '-p', main, '-p', side, '-m', 'merge');
+  assert.deepEqual((await call('GET', `/repos/o/r/commits/${merge}`)).body, { sha: merge, files: [{ filename: 'b.txt' }] });
+
+  const tabbed = treeOf([['a\tb.txt', a]]);
+  assert.deepEqual((await call('GET', `/repos/o/r/git/trees/${tabbed}`)).body.tree, [{ path: 'a\tb.txt', mode: '100644', type: 'blob', sha: a }]);
+});
+
+test("a tree's shas must name objects of their mode's type; a subdirectory's mode is 040000; a file and a directory replace each other", async () => {
+  const { options, dir, commit } = repositories();
+  const { call } = api({}, options);
+  const base = git(dir, 'rev-parse', `${commit}^{tree}`);
+  const blob = git(dir, 'rev-parse', `${commit}:a.txt`);
+  for (const [entry, type] of [
+    [{ path: 'x', mode: '100644', sha: SHA }, 'blob'],
+    [{ path: 'x', mode: '100755', sha: base }, 'blob'],
+    [{ path: 'x', mode: '120000', sha: commit }, 'blob'],
+    [{ path: 'x', mode: '040000', sha: blob }, 'tree'],
+  ]) {
+    const refused = await call('POST', '/repos/o/r/git/trees', { body: { tree: [entry] } });
+    assert.deepEqual([refused.status, refused.body.message], [422, `Validation Failed: tree.sha ${entry.sha} is not a valid ${type}`], JSON.stringify(entry));
+  }
+  const listing = async (body) => {
+    const made = await call('POST', '/repos/o/r/git/trees', { body });
+    assert.equal(made.status, 201, JSON.stringify(body));
+    return git(dir, 'ls-tree', '-r', made.body.sha);
+  };
+  assert.equal(await listing({ tree: [{ path: 'sub', mode: '040000', sha: base }, { path: 'mod', mode: '160000', sha: SHA }] }), `160000 commit ${SHA}\tmod\n100644 blob ${blob}\tsub/a.txt`);
+  const b = execFileSync('git', ['-C', dir, 'hash-object', '--stdin'], { input: 'b\n', encoding: 'utf8' }).trim();
+  assert.equal(await listing({ base_tree: base, tree: [{ path: 'a.txt/b', mode: '100644', content: 'b\n' }] }), `100644 blob ${b}\ta.txt/b`, 'a file becomes a directory');
+  const nested = (await call('POST', '/repos/o/r/git/trees', { body: { tree: [{ path: 'd/c.txt', mode: '100644', sha: blob }, { path: 'd/e.txt', mode: '100644', sha: blob }, { path: 'f', mode: '100644', sha: blob }] } })).body.sha;
+  assert.equal(await listing({ base_tree: nested, tree: [{ path: 'd', mode: '100644', sha: blob }] }), `100644 blob ${blob}\td\n100644 blob ${blob}\tf`, 'a directory becomes a file');
+  assert.equal(await listing({ base_tree: nested, tree: [{ path: 'd', mode: '100644', sha: null }] }), `100644 blob ${blob}\tf`, 'a directory deleted whole');
 });

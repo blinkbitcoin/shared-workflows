@@ -451,12 +451,22 @@ The **fake GitHub** (`scripts/integration/fake-github.mjs`) joins the network as
 and serves those repositories: git over smart HTTP through `git http-backend`
 (protocol v2, and pushes, each recorded in its state, which `GET /__state`
 returns), `codeload.github.com/<owner>/<repository>/tar.gz/<ref>` as
-`git archive` under `<repository>-<sha>/`, and the two API routes
+`git archive` under the directory codeload names (`<repository>-<tag without
+its v>/`, `<repository>-<branch>/` or `<repository>-<sha>/`), and the two API routes
 `actions/checkout` asks before it clones: the repository, with its default
 branch from the bare repository's `HEAD`, and its hash algorithm. A release
 download (`github.com/<owner>/<repository>/releases/download/...`) is forwarded
 to the package proxy, which records and replays it like any download; the
-proxy answers `github.com` for those paths alone. Anything else, on any of its
+proxy answers `github.com` for those paths alone. As on GitHub, reading needs
+no credentials (every repository it serves is public) and writing does: a push,
+or a `POST`, `PATCH`, `PUT` or `DELETE` to an API route (GraphQL included),
+without an `Authorization` header holding a token is a `401` (a push gets the
+`WWW-Authenticate: Basic` challenge git answers with its credentials), logged
+as `denied`, which fails the scenario. Any token passes - act's
+`GITHUB_TOKEN`, `integration-fake-token`, reaches a job as `github.token`, and
+`actions/checkout` persists it for git - so a step that forgets `GH_TOKEN`, or
+pushes through a checkout with `persist-credentials: false`, fails here as it
+would there. Anything else, on any of its
 hosts, is a `501` logged as `undeclared`, and fails the scenario, naming it:
 
 ```text

@@ -133,6 +133,18 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   from the bare repository, which `actions/checkout` v7.0.1 takes, so no
   request of a checkout is undeclared. act's go-git clones the shallow action
   mirrors, sha pins under `refs/pins/`, tags and branches alike.
+- The fake GitHub requires credentials where GitHub does: a push
+  (`info/refs?service=git-receive-pack` and `git-receive-pack`) without an
+  `Authorization` header holding a token is a `401` with a
+  `WWW-Authenticate: Basic` challenge, and an API write (`POST`, `PATCH`,
+  `PUT`, `DELETE`, GraphQL included) a `401 Requires authentication`, each
+  logged as `denied`. It checks that a token was sent, not which: act passes
+  `GITHUB_TOKEN=integration-fake-token`, the App token the fake mints is
+  another, and permission scopes are not modelled. Reads stay anonymous, as
+  for a public repository. Before this, an anonymous push or write succeeded,
+  so a checkout that dropped its persisted credentials, or a step without
+  `GH_TOKEN` calling the API through curl or octokit, passed here and failed
+  on GitHub.
 - act creates an `act-toolcache` volume under that fixed name; teardown
   removes it. A script reading `job.workflow_sha` itself would get it empty
   under act; none does, and a test should hold that.
