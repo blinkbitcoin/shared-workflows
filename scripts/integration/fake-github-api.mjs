@@ -31,11 +31,28 @@
 // a route declares, GraphQL included (GitHub answers no GraphQL request
 // without them), carrying no Authorization header with a token in it
 // (hasCredentials) is GitHub's 401 `Requires authentication`, logged as
-// `denied`, before the route reads or changes anything. Any token is taken:
-// the fake checks that a client sent one, not which (act's GITHUB_TOKEN,
-// integration-fake-token, and the App installation token below are the ones
-// a run sends). A read (GET, HEAD) needs none: every repository here is
-// public, as the repository route says.
+// `denied`, before the route reads or changes anything. A read (GET, HEAD)
+// needs none: every repository here is public, as the repository route says.
+//
+// A write is also judged by what its token may do (createAuthority), as
+// GitHub does. Each write route names the GITHUB_TOKEN permission it needs
+// (the SCOPE of its `on(METHOD, PATTERN, SCOPE)`), from GitHub's
+// "Permissions required for GitHub Apps"
+// (https://docs.github.com/rest/authentication/permissions-required-for-github-apps)
+// and each endpoint's own page: releases, their assets, git refs, trees,
+// commits and a push `contents`; pull requests `pull-requests`; a label on a
+// pull request `issues` or `pull-requests` (either, as "Add labels to an
+// issue" lists); dispatches, cancels and reruns `actions`; SARIF, the
+// code-scanning analysis reports and CodeQL databases `security-events`; the
+// one GraphQL mutation, PullRequestUpdate, `pull-requests` (graphqlScope);
+// the App's access token request none (the App's JWT signs it). The
+// GITHUB_TOKEN (act's integration-fake-token) has the permissions of the job
+// that sent it (fake-github.mjs's jobOf works out which); the App
+// installation token those of the App (the seed's `app.permissions`, every
+// one by default) narrowed to the `permissions` its token request asked for.
+// A write the token may not make is GitHub's 403 `Resource not accessible by
+// integration`, logged as `forbidden` with the job in `job` and `detail`,
+// before the route reads or changes anything. Any other token is not judged.
 //
 // Each route names the line that calls it. A route nothing here calls is not
 // declared: the handler returns false and the caller answers 501.
@@ -119,6 +136,90 @@ export const REQUIRES_AUTHENTICATION = { message: 'Requires authentication', doc
 
 /** Thrown by a declared route on a write without credentials; the handler answers it 401. */
 const UNAUTHENTICATED = Symbol('unauthenticated');
+
+/** act's GITHUB_TOKEN in a run (run.sh's `-s GITHUB_TOKEN=`), judged by its job's permissions. */
+export const GITHUB_TOKEN = 'integration-fake-token';
+
+/** The App installation token the first access token request gets; the next ones end in -2, -3. */
+export const INSTALLATION_TOKEN = 'ghs_fake-installation-token';
+
+/** GitHub's answer to a write the token's permissions do not allow (`403`). */
+export const NOT_ACCESSIBLE = {
+  message: 'Resource not accessible by integration',
+  documentation_url: 'https://docs.github.com/rest',
+  status: '403',
+};
+
+/** Thrown by a declared route on a write its token may not make; the handler answers it 403. */
+export class Forbidden extends Error {
+  constructor(who, scope) {
+    super(`${who} has no ${[scope].flat().join(' or ')}: write`);
+    this.who = who;
+  }
+}
+
+/** The token an Authorization header HEADER carries: a Bearer or token value, or a Basic password; null for none. */
+export function tokenOf(header) {
+  const [, scheme, value] = /^(bearer|token|basic)\s+(\S+)\s*$/i.exec(typeof header === 'string' ? header : '') ?? [];
+  if (!scheme) return null;
+  if (scheme.toLowerCase() !== 'basic') return value;
+  const pair = Buffer.from(value, 'base64').toString();
+  return pair.includes(':') ? pair.slice(pair.indexOf(':') + 1) : null;
+}
+
+/**
+ * Whether PERMISSIONS (scope to `read` or `write`; null for every one) allow
+ * a write needing SCOPE, a scope or a list of which any one is enough. No
+ * scope is a write that needs none.
+ */
+export function allows(permissions, scope) {
+  if (!scope || permissions === null) return true;
+  return [scope].flat().some((name) => permissions[name] === 'write');
+}
+
+const RANK = { read: 1, write: 2 };
+
+/**
+ * Who may write what. `judge(req)` gives `{ who, permissions }` for a request
+ * whose token is judged (permissions null: every write), or null for a token
+ * that is not; `issue(requested)` an App installation token. JOBOF(req)
+ * judges the GITHUB_TOKEN (fake-github.mjs's jobOf, from the request's
+ * address); without it the GITHUB_TOKEN is not judged. APP is the seed's
+ * `app`: its `permissions`, absent for every one.
+ */
+export function createAuthority({ jobOf, app = {} } = {}) {
+  const granted = app.permissions ?? null;
+  const installations = new Map();
+  return {
+    async judge(req) {
+      const token = tokenOf(req.headers.authorization);
+      if (token === GITHUB_TOKEN) return jobOf ? jobOf(req) : null;
+      if (installations.has(token)) return { who: 'the App installation token', permissions: installations.get(token) };
+      return null;
+    },
+    /**
+     * A token for REQUESTED (an access token request's `permissions`): the
+     * App's own when it asks for none, else those it asks for, each within
+     * the App's (GitHub's 422 otherwise). `{ token, permissions }`, or
+     * `{ refused }` with GitHub's message.
+     */
+    issue(requested) {
+      const asked = requested && typeof requested === 'object' && Object.keys(requested).length > 0 ? requested : null;
+      if (asked && granted && Object.entries(asked).some(([scope, level]) => !((RANK[granted[scope]] ?? 0) >= (RANK[level] ?? 3)))) {
+        return { refused: 'The permissions requested are not granted to this installation.' };
+      }
+      const token = installations.size === 0 ? INSTALLATION_TOKEN : `${INSTALLATION_TOKEN}-${installations.size + 1}`;
+      const permissions = asked ?? granted;
+      installations.set(token, permissions);
+      return { token, permissions };
+    },
+  };
+}
+
+/** The permission a GraphQL REQUEST needs: PullRequestUpdate, a mutation, pull-requests; a query none. */
+export function graphqlScope(request) {
+  return operationName(request) === 'PullRequestUpdate' ? 'pull-requests' : null;
+}
 
 /** The highest id in ITEMS plus one, at least 1. */
 function nextId(items) {
@@ -426,7 +527,7 @@ function pullView(pull) {
  * stdout, stderr }` (fake-github.mjs passes its own runner). The refs and the
  * two routes actions/checkout asks are answered from the repository.
  */
-export function createApi(state, log, { repository = () => null, git: runGit } = {}) {
+export function createApi(state, log, { repository = () => null, git: runGit, authority = createAuthority() } = {}) {
   /**
    * RUNGIT, except that an argument holding a NUL byte, which no program can
    * be given, fails as git does on a name it cannot read (exit 128): a ref,
@@ -551,18 +652,24 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     const queryAt = req.url.indexOf('?');
     const pathname = queryAt < 0 ? req.url : req.url.slice(0, queryAt);
     const parameters = new URLSearchParams(queryAt < 0 ? '' : req.url.slice(queryAt + 1));
+    const write = !['GET', 'HEAD'].includes(req.method);
+    const anonymousWrite = write && !hasCredentials(req.headers.authorization);
+    const grant = write && !anonymousWrite ? await authority.judge(req) : null;
     const answer = (status, value, outcome = status === 404 ? 'not-found' : 'served', headers = {}) => {
       const text = value === undefined ? '' : JSON.stringify(value);
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text), ...headers });
       res.end(text);
-      log({ service: 'github', host, method: req.method, path: req.url, status, outcome });
+      log({ service: 'github', host, method: req.method, path: req.url, status, outcome, ...(grant ? { job: grant.who } : {}) });
       return true;
     };
     const notFound = () => answer(404, { message: 'Not Found' });
-    const anonymousWrite = !['GET', 'HEAD'].includes(req.method) && !hasCredentials(req.headers.authorization);
-    /** MATCHED, a declared route; a write to it without credentials goes no further. */
-    const declared = (matched) => {
+    /**
+     * MATCHED, a declared route; a write to it without credentials, or by a
+     * token without SCOPE (createAuthority), goes no further.
+     */
+    const declared = (matched, scope) => {
       if (matched && anonymousWrite) throw UNAUTHENTICATED;
+      if (matched && grant && !allows(grant.permissions, scope)) throw new Forbidden(grant.who, scope);
       return matched;
     };
     /**
@@ -587,7 +694,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
       if (page > 1) links.push(`${at(1)}; rel="first"`, `${at(Math.min(page - 1, last))}; rel="prev"`);
       return answer(200, wrap(items.slice((page - 1) * perPage, page * perPage)), undefined, links.length > 0 ? { link: links.join(', ') } : {});
     };
-    const on = (method, pattern) => declared(req.method === method ? new RegExp(`${REPO}${pattern}$`).exec(pathname) : null);
+    const on = (method, pattern, scope) => declared(req.method === method ? new RegExp(`${REPO}${pattern}$`).exec(pathname) : null, scope);
     let route;
 
     if ((host === 'api.github.com' || host === 'uploads.github.com') && MALFORMED_ESCAPE.test(pathname)) return answer(400, INVALID_REQUEST);
@@ -599,7 +706,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
       // gh release upload, scripts/release/release-assets.sh:172.
       // The release is the one of that id in the repository the path names:
       // the same id through another repository is a 404, as on GitHub.
-      if ((route = on('POST', '/releases/(\\d+)/assets'))) {
+      if ((route = on('POST', '/releases/(\\d+)/assets', 'contents'))) {
         const release = releaseIn(route, (item) => item.id === Number(route[3]));
         if (!release) return notFound();
         // GitHub refuses a second asset of one name, and one with no name, as
@@ -628,7 +735,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
       // 15 s and up when it fails. GitHub keeps one database per language, so
       // an upload replaces the language's last, and answers it as its
       // databases API lists it.
-      if ((route = on('POST', '/code-scanning/codeql/databases/([^/]+)'))) {
+      if ((route = on('POST', '/code-scanning/codeql/databases/([^/]+)', 'security-events'))) {
         if (!repository(route[1], route[2])) return notFound();
         const name = parameters.get('name');
         if (!name) return answer(422, { message: 'Validation Failed: name is required' });
@@ -657,7 +764,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     // gh pr view, gh pr edit (scripts/release/pr-store-notes.sh:87, :144),
     // gh pr list (scripts/release/resolve-version.sh:137) and gh release list
     // (scripts/ota/baseline.sh:27) ask GraphQL.
-    if (declared(req.method === 'POST' && pathname === '/graphql')) return graphql(state, json(body), answer, { repository, git, commitOf });
+    if (declared(req.method === 'POST' && pathname === '/graphql', graphqlScope(json(body)))) return graphql(state, json(body), answer, { repository, git, commitOf });
 
     // actions/checkout, before it clones: the repository and its hash algorithm.
     if ((route = on('GET', '(/hash-algorithm)?'))) {
@@ -682,7 +789,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
       const sha = dir && (await refSha(dir, ref));
       return sha ? answer(200, await refView(dir, ref, sha)) : notFound();
     }
-    if ((route = on('POST', '/git/refs'))) {
+    if ((route = on('POST', '/git/refs', 'contents'))) {
       const dir = repository(route[1], route[2]);
       if (!dir) return notFound();
       // GitHub takes a ref only as `refs/<kind>/<name>`: one that does not start
@@ -695,7 +802,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
       if ((await git(dir, ['update-ref', ref, sha, ''])).code !== 0) return answer(422, { message: 'Object does not exist' });
       return answer(201, await refView(dir, ref, sha));
     }
-    if ((route = on('DELETE', '/git/refs/(.+)'))) {
+    if ((route = on('DELETE', '/git/refs/(.+)', 'contents'))) {
       const dir = repository(route[1], route[2]);
       const ref = refName(route[3]);
       if (!dir || !(await refSha(dir, ref))) return answer(422, { message: 'Reference does not exist' });
@@ -747,7 +854,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     // gh release create, scripts/release/release-assets.sh:260. A release
     // that is not a draft makes its tag at target_commitish (the default
     // branch by default) when the repository lacks it; a draft makes none.
-    if ((route = on('POST', '/releases'))) {
+    if ((route = on('POST', '/releases', 'contents'))) {
       const dir = repository(route[1], route[2]);
       if (!dir) return notFound();
       return oneAtATime(async () => {
@@ -767,7 +874,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     // An edit that publishes a draft, or moves a published release to another
     // tag, makes that tag as a create does; a tag another release of the
     // repository holds is refused, as on a create.
-    if ((route = on('PATCH', '/releases/(\\d+)'))) {
+    if ((route = on('PATCH', '/releases/(\\d+)', 'contents'))) {
       const dir = repository(route[1], route[2]);
       const release = releaseIn(route, (item) => item.id === Number(route[3]));
       if (!dir || !release) return notFound();
@@ -786,7 +893,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
       });
     }
     // gh release delete, scripts/release/release-assets.sh:318.
-    if ((route = on('DELETE', '/releases/(\\d+)'))) {
+    if ((route = on('DELETE', '/releases/(\\d+)', 'contents'))) {
       const release = releaseIn(route, (item) => item.id === Number(route[3]));
       if (!release) return notFound();
       state.releases.splice(state.releases.indexOf(release), 1);
@@ -816,7 +923,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
       log({ service: 'github', host, method: req.method, path: req.url, status: 200, outcome: 'served' });
       return true;
     }
-    if ((route = on('DELETE', '/releases/assets/(\\d+)'))) {
+    if ((route = on('DELETE', '/releases/assets/(\\d+)', 'contents'))) {
       const found = assetIn(route);
       if (!found) return notFound();
       found.release.assets.splice(found.release.assets.indexOf(found.asset), 1);
@@ -856,7 +963,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     // cancelled: GitHub's 409 Conflict (the REST documentation lists it; the
     // message is GitHub's as remembered), which cancel-runs.sh logs as
     // "already finished?", and the run keeps its conclusion.
-    if ((route = on('POST', '/actions/runs/(\\d+)/cancel'))) {
+    if ((route = on('POST', '/actions/runs/(\\d+)/cancel', 'actions'))) {
       const run = runOf(route);
       if (!run) return notFound();
       if (run.status === 'completed') {
@@ -869,7 +976,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     // run with a job that did not succeed can have its failed jobs re-run;
     // GitHub refuses one still going, or one that succeeded, with a 403
     // (inferred, as are the messages).
-    if ((route = on('POST', '/actions/runs/(\\d+)/rerun-failed-jobs'))) {
+    if ((route = on('POST', '/actions/runs/(\\d+)/rerun-failed-jobs', 'actions'))) {
       const run = runOf(route);
       if (!run) return notFound();
       if (run.status !== 'completed') return answer(403, { message: 'This workflow is already running', documentation_url: RERUN_DOCUMENTATION, status: '403' });
@@ -924,7 +1031,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     // and a file without the workflow_dispatch trigger a 422 (the REST
     // documentation requires the trigger; the messages are GitHub's as
     // remembered).
-    if ((route = on('POST', '/actions/workflows/(\\d+)/dispatches'))) {
+    if ((route = on('POST', '/actions/workflows/(\\d+)/dispatches', 'actions'))) {
       const dir = repository(route[1], route[2]);
       const file = dir && workflowOf(route);
       if (!file) return notFound();
@@ -949,8 +1056,14 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
       if (!repository(route[1], route[2])) return notFound();
       return answer(200, { id: 1, app_slug: 'release-tagger', account: { login: route[1] } });
     }
+    // The token has the App's permissions, or those its `permissions` asks
+    // for (create-github-app-token's permission-* inputs), within the App's.
     if (declared(req.method === 'POST' && /^\/app\/installations\/\d+\/access_tokens$/.test(pathname))) {
-      return answer(201, { token: 'ghs_fake-installation-token', expires_at: '2099-01-01T00:00:00Z', permissions: {}, repository_selection: 'selected' });
+      const issued = authority.issue(json(body).permissions);
+      if (issued.refused) {
+        return answer(422, { message: issued.refused, documentation_url: 'https://docs.github.com/rest/apps/apps#create-an-installation-access-token-for-an-app', status: '422' });
+      }
+      return answer(201, { token: issued.token, expires_at: '2099-01-01T00:00:00Z', permissions: issued.permissions ?? {}, repository_selection: 'selected' });
     }
 
     // github/codeql-action/init@v4 (4.39.5, .github/workflows/check-code-scanning.yml:142),
@@ -966,7 +1079,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     // GitHub requires the commit, the ref and the SARIF itself, of a
     // repository that is there (the REST documentation; the message is
     // GitHub's as remembered).
-    if ((route = on('POST', '/code-scanning/sarifs'))) {
+    if ((route = on('POST', '/code-scanning/sarifs', 'security-events'))) {
       if (!repository(route[1], route[2])) return notFound();
       const { commit_sha, ref, sarif, tool_names } = json(body);
       const missing = [['commit_sha', OBJECT.test(commit_sha)], ['ref', typeof ref === 'string' && ref !== ''], ['sarif', typeof sarif === 'string' && sarif !== '']].find(([, given]) => !given);
@@ -986,8 +1099,8 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     // then polls through the sarifs route below (:190166). The upload lands in
     // `sarifs` beside upload-sarif's, its commit as `commit_sha`, which is
     // what check-code-scanning's `sarifs[0]` expectation reads.
-    if ((route = on('PUT', '/code-scanning/analysis/status'))) return repository(route[1], route[2]) ? answer(200, {}) : notFound();
-    if ((route = on('PUT', '/code-scanning/analysis'))) {
+    if ((route = on('PUT', '/code-scanning/analysis/status', 'security-events'))) return repository(route[1], route[2]) ? answer(200, {}) : notFound();
+    if ((route = on('PUT', '/code-scanning/analysis', 'security-events'))) {
       if (!repository(route[1], route[2])) return notFound();
       const { commit_oid, ref, tool_names } = json(body);
       const id = `sarif-${state.sarifs.length + 1}`;
@@ -1022,7 +1135,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     // A pull request opens from a branch onto another, both in the
     // repository, the head with a commit the base lacks: GitHub's 422 when
     // either branch is not there, and when there is nothing between them.
-    if ((route = on('POST', '/pulls'))) {
+    if ((route = on('POST', '/pulls', 'pull-requests'))) {
       const dir = repository(route[1], route[2]);
       if (!dir) return notFound();
       const { title, head = '', base, body: text = '' } = json(body);
@@ -1052,7 +1165,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     // An update: a state of `open` or `closed` alone, a merged pull request
     // never reopened (it stays merged when closed again), and a base that is
     // a branch of the repository; GitHub's 422 for each, and nothing changed.
-    if ((route = on('PATCH', '/pulls/(\\d+)'))) {
+    if ((route = on('PATCH', '/pulls/(\\d+)', 'pull-requests'))) {
       const dir = repository(route[1], route[2]);
       const pull = dir && pullOf(route);
       if (!pull) return notFound();
@@ -1068,7 +1181,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
       if ('state' in fields && pull.state !== 'MERGED') pull.state = fields.state === 'closed' ? 'CLOSED' : 'OPEN';
       return answer(200, pullRest(pull));
     }
-    if ((route = on('POST', '/issues/(\\d+)/labels'))) {
+    if ((route = on('POST', '/issues/(\\d+)/labels', ['issues', 'pull-requests']))) {
       const pull = pullOf(route);
       if (!pull) return notFound();
       const { labels = [] } = json(body);
@@ -1132,7 +1245,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     // What release-please writes, a release pull request's commit: a tree
     // over the base commit's (RPA:18610), the commit (RPA:18723) and the
     // branch moved to it, forced (RPA:18636).
-    if ((route = on('POST', '/git/trees'))) {
+    if ((route = on('POST', '/git/trees', 'contents'))) {
       const dir = repository(route[1], route[2]);
       if (!dir) return notFound();
       const { base_tree: base, tree = [] } = json(body);
@@ -1176,7 +1289,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
       }
       return answer(201, { sha, tree: await listTree(dir, sha, false), truncated: false });
     }
-    if ((route = on('POST', '/git/commits'))) {
+    if ((route = on('POST', '/git/commits', 'contents'))) {
       const dir = repository(route[1], route[2]);
       if (!dir) return notFound();
       const { message, tree, parents = [] } = json(body);
@@ -1189,7 +1302,7 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
       const sha = made.stdout.toString().trim();
       return answer(201, { sha, message, tree: { sha: tree }, parents: parents.map((parent) => ({ sha: parent })) });
     }
-    if ((route = on('PATCH', '/git/refs/(.+)'))) {
+    if ((route = on('PATCH', '/git/refs/(.+)', 'contents'))) {
       const dir = repository(route[1], route[2]);
       const ref = refName(route[3]);
       const current = dir && (await refSha(dir, ref));
@@ -1207,6 +1320,13 @@ export function createApi(state, log, { repository = () => null, git: runGit } =
     try {
       return await handle(req, res, body);
     } catch (error) {
+      if (error instanceof Forbidden) {
+        const text = JSON.stringify(NOT_ACCESSIBLE);
+        res.writeHead(403, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text) });
+        res.end(text);
+        log({ service: 'github', host: hostOf(req), method: req.method, path: req.url, status: 403, outcome: 'forbidden', job: error.who, detail: error.message });
+        return true;
+      }
       if (error !== UNAUTHENTICATED) throw error;
       const text = JSON.stringify(REQUIRES_AUTHENTICATION);
       res.writeHead(401, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text) });

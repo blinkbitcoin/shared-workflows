@@ -472,11 +472,26 @@ fails the scenario. A push's first request, its anonymous
 `info/refs?service=git-receive-pack`, gets the `WWW-Authenticate: Basic`
 challenge instead, logged as `challenged`, which fails nothing: git with
 credentials in the URL or a helper asks that way first and then again with
-them, and git with none fails the push on its own. Any token passes - act's
-`GITHUB_TOKEN`, `integration-fake-token`, reaches a job as `github.token`, and
-`actions/checkout` persists it for git - so a step that forgets `GH_TOKEN`, or
-pushes through a checkout with `persist-credentials: false`, fails here as it
-would there. Anything else, on any of its
+them, and git with none fails the push on its own. So a step that forgets
+`GH_TOKEN`, or pushes through a checkout with `persist-credentials: false`,
+fails here as it would there. A write also needs its job's permissions, as on
+GitHub: act gives every job one `GITHUB_TOKEN`, `integration-fake-token`, so
+the fake tells the jobs apart by the container a request comes from (run.sh
+records each container's address, and act names a job's container after the
+job), and judges the write by that job's permissions, which run.sh has
+`scripts/integration/permissions.mjs` work out from the caller and the
+workflows it calls before act starts. A write the job may not make - a
+release from a job granted `contents: read`, a push that changes a file under
+`.github/workflows/`, which no `GITHUB_TOKEN` may - is GitHub's `403 Resource
+not accessible by integration`, logged as `forbidden` with the job, which
+fails the scenario unless its `expect.json` counts it (`"requests":
+{"forbidden": 1}`, as `build-prepare-read-only` does). A called job asking
+for more than its caller grants fails the scenario before act runs, as GitHub
+refuses to start such a run. The App token `create-github-app-token` mints
+has the App's permissions: a scenario's `github.json` may narrow them
+(`"app": {"permissions": {"contents": "read"}}`; every one by default), and
+the action's `permission-*` inputs narrow its token further, as on GitHub
+(docs/decisions/0027-integration-tests-sealed-network.md). Anything else, on any of its
 hosts, is a `501` logged as `undeclared`, and fails the scenario, naming it:
 
 ```text
@@ -607,8 +622,8 @@ against its `expect.json`: the jobs' results, the artifacts, the GitHub state,
 the OTA state (`"ota": {"ios": [...], "android": [...], "manifests": [...]}`,
 each entry matched by the fields it gives) and the
 request counts, where the sink (beyond `sink-allowed`), the stores sink, and
-the proxy's and the fake GitHub's `missed`, `denied`, `undeclared`, `error`
-and `upstream-error` lines all default to 0. An answer upstream cut short
+the proxy's and the fake GitHub's `missed`, `denied`, `forbidden`,
+`undeclared`, `error` and `upstream-error` lines all default to 0. An answer upstream cut short
 partway through its body (an `upstream-error` with a status below 500 and a
 `reason`) is not counted when a later line for the same method, host and path
 in that cell was answered (`recorded`, `recorded-earlier`, `replayed` or

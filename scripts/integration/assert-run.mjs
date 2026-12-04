@@ -41,8 +41,11 @@
 //              every list needs each expected entry present, compared by the
 //              fields it gives.
 //   requests   { "<service>": N | ">=N" }. A service counts its lines;
-//              `denied`, `missed` and `undeclared` count lines with that
-//              outcome across services (`error` and `upstream-error` too).
+//              `denied`, `forbidden`, `missed` and `undeclared` count lines
+//              with that outcome across services (`error` and
+//              `upstream-error` too); `forbidden` is a write the token's
+//              permissions do not allow, named with its job, so a scenario
+//              that proves a refusal expects its count.
 //              `upstream-error` leaves out an answer cut short (a status
 //              below 500 with a `reason`: upstream closed the connection
 //              partway through the body) that a later line of the same
@@ -52,7 +55,7 @@
 //              still counts;
 //              `sink` counts the sink lines whose
 //              host sink-allowed does not list. `stores`, `undeclared`,
-//              `denied`, `missed`, `error`, `upstream-error` and `sink`
+//              `denied`, `forbidden`, `missed`, `error`, `upstream-error` and `sink`
 //              default to 0. A failed count names the requests (METHOD host
 //              path and the fake's detail, five at most).
 //   "<any>" anywhere in a github expectation matches any present value.
@@ -71,8 +74,8 @@ const FIELDS = ['jobs', 'artifacts', 'github', 'ota', 'requests'];
 const HARNESS_FIELDS = ['set', 'timeoutSeconds', 'needs', 'repository'];
 /** The lists of the OTA fake's state: each platform's updates, and the manifests asked for. */
 const OTA_FIELDS = ['ios', 'android', 'manifests'];
-const OUTCOME_COUNTS = ['denied', 'missed', 'undeclared', 'error', 'upstream-error'];
-const DEFAULT_REQUESTS = { stores: 0, undeclared: 0, denied: 0, missed: 0, error: 0, 'upstream-error': 0, sink: 0 };
+const OUTCOME_COUNTS = ['denied', 'forbidden', 'missed', 'undeclared', 'error', 'upstream-error'];
+const DEFAULT_REQUESTS = { stores: 0, undeclared: 0, denied: 0, forbidden: 0, missed: 0, error: 0, 'upstream-error': 0, sink: 0 };
 const NAMED_REQUESTS = 5;
 const NAMED_JOB_IDS = 10;
 const RECORD_HINT = 'run make test-integration ARGS=--record';

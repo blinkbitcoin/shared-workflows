@@ -114,7 +114,8 @@
 # WORKFLOWS_INTEGRATION_UPSTREAM - where the action mirrors and the fixture
 # consumer's template are fetched from (default: https://github.com);
 # WORKFLOWS_INTEGRATION_CONSUMER - the consumer.json the fixture consumer is
-# made from; WORKFLOWS_INTEGRATION_POLL_SECONDS - how long the run sleeps
+# made from; WORKFLOWS_INTEGRATION_PERMISSIONS_PROGRAM - the permissions
+# resolver (default: scripts/integration/permissions.mjs); WORKFLOWS_INTEGRATION_POLL_SECONDS - how long the run sleeps
 # between looks at a running act, a full queue or a cell it waits for (1, a
 # second; the tests poll faster, since their fake act ends at once).
 set -euo pipefail
@@ -151,6 +152,11 @@ done
 for tool in docker cksum yq git node; do
   command -v "$tool" > /dev/null 2>&1 || setup_error "missing command: $tool, which an integration run needs (mise install gives the tools .mise.toml pins)"
 done
+# The permissions resolver: each job's GITHUB_TOKEN permissions, which the
+# cell's fake GitHub judges every write by (run_cell).
+permissions_program="${WORKFLOWS_INTEGRATION_PERMISSIONS_PROGRAM:-$root/scripts/integration/permissions.mjs}"
+[ -f "$permissions_program" ] ||
+  setup_error "missing $permissions_program, the resolver of each job's GITHUB_TOKEN permissions the fake GitHub judges writes by (docs/decisions/0027-integration-tests-sealed-network.md)"
 
 # SET picks the scenarios a run with none named takes: default, or slow for
 # those whose expect.json says "set": "slow". A scenario named runs whatever its set.
@@ -857,9 +863,12 @@ openai_stub_volume=(--volume "$root/packages/app-tooling/lib/openai-stub.mjs:/pa
 # resolver sink, the package proxy (every cell shares the one on-disk cache,
 # whose writes are atomic) and the fake GitHub serving REPOSITORIES, with
 # --seed SEED when SEED is not empty. A scenario cell, which passes SEED even
-# empty, also gets the LLM fake, the stores sink and the OTA fake.
+# empty, also gets the LLM fake, the stores sink and the OTA fake, and its
+# fake GitHub judges the GITHUB_TOKEN by the job that sent it: the
+# resolver's permissions.json and record_addresses' job-addresses, both in
+# $fakes_dir, which it mounts at /integration/log.
 start_fakes() {
-  local repositories="$1" seed_volume=() seed_flag=()
+  local repositories="$1" seed_volume=() seed_flag=() judge=()
   sink_address=""
   start_fake sink "$runner_image" -- node /integration/scripts/resolver-sink.mjs --log /integration/log/sink.jsonl
   fake_address sink
@@ -888,12 +897,13 @@ start_fakes() {
     seed_volume=(--volume "$2:/integration/seed.json:ro")
     seed_flag=(--seed /integration/seed.json)
   fi
+  [ "$#" -lt 2 ] || judge=(--permissions /integration/log/permissions.json --addresses /integration/log/job-addresses)
   # The fake GitHub serves REPOSITORIES (scripts/integration/fake-github.mjs);
   # the test authority is there for the run to read its state over HTTPS.
   start_fake github "$runner_image" --volume "$repositories:/integration/repos" "${tls_volumes[@]}" \
     --volume "$ca_dir/ca.pem:/integration/tls/ca.pem:ro" ${seed_volume[@]+"${seed_volume[@]}"} "${github_hosts[@]}" -- \
     node /integration/scripts/fake-github.mjs --repos /integration/repos --proxy "https://$proxy_address" \
-    --log /integration/log/github.jsonl "${tls_flags[@]}" ${seed_flag[@]+"${seed_flag[@]}"}
+    --log /integration/log/github.jsonl "${tls_flags[@]}" ${seed_flag[@]+"${seed_flag[@]}"} ${judge[@]+"${judge[@]}"}
   fake_address github
   github_address="$address"
 
@@ -1117,6 +1127,38 @@ seed_action_cache() {
   done
 }
 
+# record_addresses NETWORK FILE - until it is killed, every $poll seconds,
+# append to FILE `ADDRESS NAME` for each container on NETWORK not yet
+# recorded at that address, and `ADDRESS -` for each address recorded whose
+# container has left, so the cell's fake GitHub can tell which act job a
+# request came from (jobOf in fake-github.mjs: act names a job's container
+# after the job). Polled from the host, which has the Docker socket: the fake
+# never gets it. A job's first write comes seconds after its container
+# starts, and the fake waits for an address it does not know yet; Docker
+# hands a network's addresses out in turn, so a container that left does not
+# lend its address to the next before a poll has marked it gone.
+record_addresses() {
+  local network="$1" file="$2" seen="" now ids id line address name
+  while :; do
+    ids="$(docker ps -q --no-trunc --filter "network=$network")" || ids=""
+    now=""
+    for id in $ids; do
+      line="$(docker inspect --format "{{(index .NetworkSettings.Networks \"$network\").IPAddress}} {{.Name}}" "$id" 2> /dev/null)" || continue
+      read -r address name <<< "$line"
+      [ -n "$address" ] && [ -n "$name" ] || continue
+      line="$address ${name#/}"
+      now+="$line"$'\n'
+      grep -qxF -- "$line" <<< "$seen" || printf '%s\n' "$line" >> "$file"
+    done
+    while read -r address name; do
+      [ -n "$address" ] || continue
+      awk -v address="$address" '$1 == address { found = 1 } END { exit !found }' <<< "$now" || printf '%s -\n' "$address" >> "$file"
+    done <<< "$seen"
+    seen="$now"
+    sleep "$poll"
+  done
+}
+
 # run_cell INDEX SCENARIO - SCENARIO on a network of its own with fakes of its
 # own: act's output in its act.jsonl, the fakes' lines in its requests.jsonl,
 # the fake GitHub's state in its github-state.json, the OTA fake's in its
@@ -1128,7 +1170,7 @@ run_cell() {
   local index="$1" scenario="$2" dir="$scenarios_dir/$2" out="$run_dir/$2"
   local started act_status=0 verdict=0 seconds limit seed="" event needs repository act_pid act_started timed_out=""
   local files=() devices="" substitutions=() word words resolutions ceiling set_of cold="" cell_consumer="$consumer_commit"
-  local cell_platform cell_image sdk_options=() container_options
+  local cell_platform cell_image sdk_options=() container_options recorder_pid permissions_status=0
   network="${cell_networks[$index]}"
   fakes_dir="$out/fakes"
   started="$(date +%s)"
@@ -1176,6 +1218,24 @@ run_cell() {
     log "integration: $scenario's consumer is $cell_consumer, $consumer_commit with its consumer-files"
   fi
   seed_action_cache "$out/repos" "$actcache/$scenario/actions"
+  # Each job's GITHUB_TOKEN permissions, as GitHub works them out from the
+  # caller and the workflows it calls in the snapshot (permissions.mjs). A
+  # called job asking for more than its caller grants is a run GitHub never
+  # starts: the scenario fails, naming it, and act does not run.
+  node "$permissions_program" --caller "$out/work/.github/workflows/$scenario-$run_id-$checkout_id.yml" \
+    --repository "blinkbitcoin/shared-workflows=$out/work" --default read \
+    > "$fakes_dir/permissions.json" 2> "$out/permissions.log" || permissions_status=$?
+  case "$permissions_status" in
+    0) ;;
+    1)
+      reason="$(sed 's/^::error:://' "$out/permissions.log" | paste -sd '|' - | sed 's/|/; /g')"
+      printf '1 %s GitHub would not start the run: %s (its log: %s/permissions.log)\n' "$(($(date +%s) - started))" "$reason" "$out" > "$out/result"
+      printf 'integration: %s ended: its permissions exceed what its callers grant\n' "$scenario" >&3
+      return 0
+      ;;
+    *) setup_error "scenario $scenario: $permissions_program exited $permissions_status: $(tr '\n' ' ' < "$out/permissions.log")" ;;
+  esac
+  : > "$fakes_dir/job-addresses"
   docker network create --internal "$network" > /dev/null || setup_error "could not create the network $network"
   [ ! -f "$dir/github.json" ] || seed="$dir/github.json"
   start_fakes "$out/repos" "$seed"
@@ -1186,6 +1246,8 @@ run_cell() {
     [ -z "$word" ] || substitutions+=("$word")
   done <<< "$words"
 
+  record_addresses "$network" "$fakes_dir/job-addresses" &
+  recorder_pid=$!
   # gh 2.105 sends sampled telemetry to cafe.github.com, a sink hit: GH_TELEMETRY=false turns it off (gh help environment).
   docker run --rm --name "$network-act" --network "$network" --dns "$sink_address" \
     -e ACT_DISABLE_VERSION_CHECK=1 \
@@ -1231,6 +1293,8 @@ run_cell() {
     sleep "$poll"
   done
   wait "$act_pid" || act_status=$?
+  kill "$recorder_pid" 2> /dev/null || true
+  wait "$recorder_pid" 2> /dev/null || true
   log "integration: act exited $act_status (its log: $out/act.jsonl)"
   [ -n "$timed_out" ] || touch "$actcache/$scenario/.filled" || warn "could not mark the act cache $actcache/$scenario filled"
 

@@ -33,7 +33,13 @@
 // push without credentials (a 401 Basic challenge, logged as denied, nothing
 // landing) beside an anonymous clone, a push deleting the default branch,
 // GraphQL owner and name that are not strings, the codeload directory of a
-// tag, a branch and a commit, and a log that cannot be written.
+// tag, a branch and a commit, and a log that cannot be written. Permissions:
+// actContainerName against a real run's container names; jobOf (a job's
+// container, another act container, a container that is not a job, the
+// loopback, an address recorded late, never or marked gone); a push without
+// contents: write, and one changing .github/workflows/ without workflows:
+// write, refused 403 as forbidden with its refs put back; and main's
+// --permissions and --addresses, and the seed's app.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -46,7 +52,8 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { initialState } from '../scripts/integration/fake-github-api.mjs';
-import { USAGE, ZERO_SHA, createFakeGitHub, hasDotSegment, main, pushedRefs } from '../scripts/integration/fake-github.mjs';
+import { USAGE, ZERO_SHA, actContainerName, createFakeGitHub, hasDotSegment, jobOf, main, pushedRefs } from '../scripts/integration/fake-github.mjs';
+import { createAuthority } from '../scripts/integration/fake-github-api.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = path.join(ROOT, 'scripts/integration/fake-github.mjs');
@@ -307,8 +314,8 @@ test('pushedRefs reads the commands of a receive-pack request and stops at the f
     pkt(`shallow ${a}\n`) + pkt(`${a} ${b} refs/heads/main\0report-status side-band-64k\n`) + pkt(`${ZERO_SHA} ${a} refs/tags/v1\n`) + '0000PACK',
   );
   assert.deepEqual(pushedRefs(body), [
-    { ref: 'refs/heads/main', sha: b },
-    { ref: 'refs/tags/v1', sha: a },
+    { ref: 'refs/heads/main', sha: b, old: a },
+    { ref: 'refs/tags/v1', sha: a, old: ZERO_SHA },
   ]);
   assert.deepEqual(pushedRefs(Buffer.from('zzzz')), []);
   assert.deepEqual(pushedRefs(Buffer.alloc(0)), []);
@@ -992,4 +999,118 @@ test('a log that cannot be written ends the connection and never takes the serve
   for (const [answer, status] of [[answered, 404], [undeclared, 501], [failed, 500], [after, 200]]) {
     assert.ok(answer.status === status || answer.error, `${status}: ${JSON.stringify(answer.status ?? answer.error.code)}`);
   }
+});
+
+test('actContainerName gives the names act 0.2.99 gave the job containers of a real run', () => {
+  assert.equal(actContainerName('caller/Checks/Secrets'), 'act-caller-Checks-Secrets-c84d161ec8c193f0ffefeb463ba61ec70f2ca39f559908d033becba073194cf0');
+  assert.equal(
+    actContainerName('Release iOS/Publish store/Store'),
+    'act-Release-iOS-Publish-store-Store-478a419cbcc038c4e7816b5c894e55199bfe97cb748e86b5a502cd191f6f9889',
+  );
+  assert.equal(actContainerName('x'.repeat(80)).length, 63 + 1 + 64, 'a long name is cut to 63 characters before its hash');
+});
+
+test('jobOf names the job whose container sent the request, from the last line for its address, and judges every other source', async () => {
+  const code = actContainerName('caller/Checks/Code');
+  let text = `10.0.0.5 ${actContainerName('caller/Checks/Docs')}\n10.0.0.5 ${code}\n10.0.0.6 act-stranger-0000\n10.0.0.7 integration-run-act\n10.0.0.8 ${code}\n10.0.0.8 -\n`;
+  const slept = [];
+  const judge = jobOf({
+    jobs: { 'caller/Checks/Code        ': { contents: 'write', workflows: 'write' }, 'caller/Checks/Docs': {} },
+    read: () => text,
+    wait: 3,
+    poll: 1,
+    sleep: async (ms) => slept.push(ms),
+  });
+  const from = (remoteAddress) => judge({ socket: { remoteAddress } });
+  assert.deepEqual(await from('::ffff:10.0.0.5'), { who: 'caller/Checks/Code', permissions: { contents: 'write' } }, 'the padding and workflows left out');
+  assert.deepEqual(await from('10.0.0.6'), { who: 'the act container act-stranger-0000, of no job the permissions name', permissions: {} });
+  assert.deepEqual(await from('10.0.0.7'), { who: 'unattributed', permissions: null });
+  assert.deepEqual(await from('127.0.0.1'), { who: 'unattributed', permissions: null });
+  assert.deepEqual(await from('::1'), { who: 'unattributed', permissions: null });
+  assert.deepEqual(slept, []);
+  assert.deepEqual(await from('10.0.0.8'), { who: 'an address no container was recorded at (10.0.0.8)', permissions: {} }, 'a container that left');
+  assert.deepEqual(slept, [1, 1, 1], 'looked for again until the wait ran out');
+  assert.deepEqual(await judge({}), { who: 'an address no container was recorded at (none)', permissions: {} });
+  // Recorded while it waits: found.
+  const late = jobOf({ jobs: { 'caller/Checks/Code': { contents: 'read' } }, read: () => text, wait: 5, poll: 1, sleep: async () => { text += `10.0.0.9 ${code}\n`; } });
+  assert.deepEqual(await late({ socket: { remoteAddress: '10.0.0.9' } }), { who: 'caller/Checks/Code', permissions: { contents: 'read' } });
+  // A file not written yet records nothing; the real sleep is used without one.
+  const unwritten = jobOf({ jobs: { a: null }, addresses: path.join(scratch, 'not-written'), wait: 1, poll: 1 });
+  assert.equal((await unwritten({ socket: { remoteAddress: '10.0.0.5' } })).who, 'an address no container was recorded at (10.0.0.5)');
+});
+
+test('a push by a token without contents: write is GitHub 403, forbidden; a change under .github/workflows/ without workflows: write is refused and put back', async () => {
+  const { repos, commit } = repositories();
+  let grant = { who: 'caller/Release', permissions: { contents: 'read' } };
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9', authority: createAuthority({ jobOf: async () => grant }) });
+  const into = mkdtempSync(path.join(scratch, 'push-forbidden-'));
+  const url = `https://github.com:${github.port}/x/y`;
+  await client(github.port, into, 'clone', '-q', url, 'work');
+  const work = path.join(into, 'work');
+  git(work, 'commit', '-q', '--allow-empty', '-m', 'plain');
+  await assert.rejects(client(github.port, work, 'push', '-q', 'origin', 'HEAD:refs/heads/main'), /403/);
+  assert.equal(git(path.join(repos, 'x/y.git'), 'rev-parse', 'main'), commit, 'nothing moved');
+  assert.deepEqual(github.entries.filter((entry) => entry.outcome === 'forbidden').map((entry) => [entry.status, entry.job, entry.detail]), [
+    [403, 'caller/Release', 'caller/Release has no contents: write'],
+  ]);
+  grant = { who: 'caller/Release', permissions: { contents: 'write' } };
+  await client(github.port, work, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  const plain = git(work, 'rev-parse', 'HEAD');
+  mkdirSync(path.join(work, '.github/workflows'), { recursive: true });
+  writeFileSync(path.join(work, '.github/workflows/ci.yml'), 'on: push\n');
+  git(work, 'add', '.github');
+  git(work, 'commit', '-q', '-m', 'a workflow');
+  await assert.rejects(client(github.port, work, 'push', '-q', 'origin', 'HEAD:refs/heads/main', 'HEAD:refs/heads/topic'), /403/);
+  assert.equal(git(path.join(repos, 'x/y.git'), 'rev-parse', 'main'), plain, 'main put back');
+  assert.throws(() => git(path.join(repos, 'x/y.git'), 'rev-parse', '--verify', '-q', 'refs/heads/topic'), 'the new branch removed');
+  assert.match(github.entries.at(-1).detail, /refusing to allow a GitHub App to create or update workflow `\.github\/workflows\/ci\.yml` without `workflows` permission/);
+  assert.equal(github.entries.at(-1).outcome, 'forbidden');
+  // A new branch at a commit another ref holds brings no change; a deletion none either.
+  await client(github.port, work, 'push', '-q', 'origin', `${plain}:refs/heads/plain`);
+  await client(github.port, work, 'push', '-q', 'origin', ':refs/heads/plain');
+  // The App's token with workflows: write may.
+  grant = { who: 'the App installation token', permissions: null };
+  await client(github.port, work, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  await github.close();
+  assert.equal(git(path.join(repos, 'x/y.git'), 'rev-parse', 'main'), git(work, 'rev-parse', 'HEAD'));
+  assert.deepEqual(github.state.pushes.map((push) => push.ref), ['refs/heads/main', 'refs/heads/plain', 'refs/heads/plain', 'refs/heads/main']);
+});
+
+test('main judges the GITHUB_TOKEN by --permissions and --addresses, and the App by the seed\'s app; one flag without the other is a usage error', async () => {
+  const { repos } = repositories();
+  const permissions = path.join(scratch, 'permissions.json');
+  const addresses = path.join(scratch, 'addresses');
+  writeFileSync(permissions, JSON.stringify({ jobs: { 'caller/Release': { contents: 'read' } } }));
+  writeFileSync(addresses, `127.0.0.2 ${actContainerName('caller/Release')}\n`);
+  const seed = path.join(scratch, 'app-seed.json');
+  writeFileSync(seed, JSON.stringify({ app: { permissions: { contents: 'read' } } }));
+  const usage = sink();
+  assert.equal(await main([...flags(repos, path.join(scratch, 'judged.jsonl')), '--permissions', permissions], { stdout: sink(), stderr: usage }), 2);
+  assert.match(usage.text, /--permissions FILE --addresses FILE/);
+  const empty = path.join(scratch, 'no-jobs.json');
+  writeFileSync(empty, '{}');
+  const bad = sink();
+  assert.equal(await main([...flags(repos, path.join(scratch, 'judged.jsonl')), '--permissions', empty, '--addresses', addresses, '--port', '0'], { stdout: sink(), stderr: bad }), 1);
+  assert.match(bad.text, /no-jobs\.json has no "jobs" object/);
+  const log = path.join(scratch, 'judged.jsonl');
+  const stdout = sink();
+  let stop;
+  const stopped = new Promise((resolve) => { stop = resolve; });
+  const done = main([...flags(repos, log), '--permissions', permissions, '--addresses', addresses, '--seed', seed, '--port', '0'], { stdout, stderr: sink(), stopped });
+  await until(() => stdout.text.startsWith('ready'), 'ready');
+  const port = Number(/port=(\d+)/.exec(stdout.text)[1]);
+  // The test's request comes from 127.0.0.1, the loopback: not a job.
+  const release = await send(port, 'api.github.com', '/repos/x/y/releases', { method: 'POST', body: JSON.stringify({ tag_name: 'v1' }) });
+  const token = await send(port, 'api.github.com', '/app/installations/1/access_tokens', { method: 'POST', body: '{}' });
+  const app = await send(port, 'api.github.com', '/repos/x/y/releases', {
+    method: 'POST',
+    headers: { authorization: `token ${JSON.parse(token.body.toString()).token}` },
+    body: JSON.stringify({ tag_name: 'v2' }),
+  });
+  stop();
+  assert.equal(await done, 0);
+  assert.equal(release.status, 201);
+  assert.deepEqual(JSON.parse(token.body.toString()).permissions, { contents: 'read' });
+  assert.equal(app.status, 403);
+  assert.deepEqual(lines(log).map((entry) => [entry.outcome, entry.job]), [['served', 'unattributed'], ['served', 'unattributed'], ['forbidden', 'the App installation token']]);
 });

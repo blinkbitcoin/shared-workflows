@@ -4,6 +4,7 @@
 // uploads.github.com inside the sealed network (docs/decisions/0027).
 //
 //   fake-github.mjs --repos DIR --proxy URL --log FILE --cert FILE --key FILE [--seed FILE] [--port N]
+//                   [--permissions FILE --addresses FILE]
 //
 // It serves the bare repositories under DIR, DIR/<owner>/<repository>.git: the
 // snapshot of this working tree (snapshot.sh), the fixture consumer
@@ -23,7 +24,14 @@
 //   with credentials in the URL or a helper asks anonymously, then again with
 //   them, so it is logged as `challenged`, which fails nothing; git with none
 //   fails the push itself. The receive-pack itself without them is logged as
-//   `denied`, which fails the scenario. A push is recorded in the state's `pushes`, one
+//   `denied`, which fails the scenario. A push by a token judged by its
+//   permissions (createAuthority in fake-github-api.mjs) needs `contents:
+//   write`, else both are GitHub's 403, logged as `forbidden`; and one that
+//   adds or changes a file under .github/workflows/ needs `workflows: write`,
+//   which a GITHUB_TOKEN never has: GitHub refuses it ("refusing to allow a
+//   GitHub App to create or update workflow ... without `workflows`
+//   permission"), so the refs it moved are put back and it is answered 403,
+//   `forbidden`. A push is recorded in the state's `pushes`, one
 //   `{ repository, ref, sha }` for each ref it moved, the zero sha for a ref it
 //   deleted; git itself refuses to delete the default branch.
 // - github.com/<owner>/<repository>/releases/download/<tag>/<name>: for a
@@ -55,7 +63,18 @@
 // request: its operation and the start of its query (graphqlDetail in
 // fake-github-api.mjs). The outcomes are served, not-found, forwarded,
 // challenged (a push's first, anonymous info/refs), denied (a receive-pack or
-// an API write without credentials), undeclared and error.
+// an API write without credentials), forbidden (a write the token's
+// permissions do not allow, with the job in `job`), undeclared and error.
+//
+// --permissions FILE and --addresses FILE judge the GITHUB_TOKEN by the job
+// that sent it, as GitHub does (jobOf). FILE of --permissions is the
+// resolver's `{ "jobs": { "<act job name>": { "<scope>": "read|write" } } }`
+// (scripts/integration/permissions.mjs; a scope it leaves out is none); the
+// --addresses file is run.sh's record of the containers on the cell's
+// network, `ADDRESS CONTAINER-NAME` lines, the last for an address holding,
+// `-` for one whose container left. act names each job's container after the
+// job (actContainerName), so a request's source address names its job.
+// Without the two, the GITHUB_TOKEN may write anything (the setup cell).
 // An error after the answer's headers went out ends the connection instead.
 //
 // Once it listens it prints `ready port=N` on stdout (run.sh waits for it),
@@ -68,11 +87,14 @@ import path from 'node:path';
 import { pipeline } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
-import { createApi, graphqlDetail, hasCredentials, initialState, repositoryView } from './fake-github-api.mjs';
+import { createHash } from 'node:crypto';
+import { allows, createApi, createAuthority, graphqlDetail, hasCredentials, initialState, NOT_ACCESSIBLE, repositoryView } from './fake-github-api.mjs';
 
-export const USAGE = 'usage: fake-github.mjs --repos DIR --proxy URL --log FILE --cert FILE --key FILE [--seed FILE] [--port N]';
+export const USAGE =
+  'usage: fake-github.mjs --repos DIR --proxy URL --log FILE --cert FILE --key FILE [--seed FILE] [--port N] [--permissions FILE --addresses FILE]';
 // --seed FILE: the scenario's github.json; `refs` (see seedRefs) is written
-// into the repositories before the fake says ready, every other key is state.
+// into the repositories before the fake says ready, `app` is the App's
+// (createAuthority), every other key is state.
 // A seeded run's head_sha of HEAD or a ref name becomes that commit (seedRuns).
 
 /** The sha git names a ref that is not there with: a deletion's new value. */
@@ -97,6 +119,80 @@ const CODELOAD_TARBALL = new RegExp(`^/(${NAME})/(${NAME})/tar\\.gz/([A-Za-z0-9_
  */
 export function hasDotSegment(pathname) {
   return pathname.split(/[\\/]/).some((segment) => /^(\.|%2e){1,2}$/i.test(segment));
+}
+
+/**
+ * The name act 0.2.99 gives the container of the job act's log calls JOB
+ * (its `job` field, `caller/Checks/Code`): createContainerName("act",
+ * RunContext.String()) in nektos/act's pkg/runner/run_context.go, each
+ * character that is not a letter or a digit a dash, `--` made `-` once, the
+ * first 63 characters without dashes at either end, then a dash and the
+ * SHA-256 of the whole. Checked against the containers of a real run
+ * (`act-caller-Checks-Secrets-c84d161e...`).
+ */
+export function actContainerName(job) {
+  const name = `act-${job}`.replace(/[^a-zA-Z0-9]/g, '-').replaceAll('--', '-');
+  const hash = createHash('sha256').update(name).digest('hex');
+  return `${name.slice(0, 63).replace(/^-+|-+$/g, '')}-${hash}`;
+}
+
+/** The milliseconds jobOf waits for an address it does not know yet to be recorded, and between looks. */
+export const ADDRESS_WAIT = 15_000;
+export const ADDRESS_POLL = 250;
+
+/**
+ * Judge the GITHUB_TOKEN by the job that sent it: a function from a request
+ * to `{ who, permissions }` (createAuthority in fake-github-api.mjs). JOBS is
+ * the resolver's `jobs`; READ(ADDRESSES, 'utf8'), the addresses file's text (run.sh's
+ * `ADDRESS CONTAINER-NAME` lines, the last for an address holding, `-` for a
+ * container that left). The request's source address names its container,
+ * and a job's container its job (actContainerName):
+ *
+ * - a job's container: that job's permissions (`workflows` left out: a
+ *   GITHUB_TOKEN never has it);
+ * - another `act-` container, a job no permissions name: none, so every write
+ *   is forbidden, never passed;
+ * - any other container on the network (act's own, a fake) or the loopback
+ *   (the harness, through `docker exec`): not a job, so `unattributed`, every
+ *   write allowed;
+ * - an address not recorded: looked for again every POLL ms for WAIT ms (a
+ *   job's first write can come before run.sh has written its line); still
+ *   not there, none, forbidden: it may be a job's.
+ */
+export function jobOf({ jobs, addresses, read = readFileSync, wait = ADDRESS_WAIT, poll = ADDRESS_POLL, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+  const byContainer = new Map(
+    Object.entries(jobs).map(([job, permissions]) => {
+      const { workflows, ...own } = permissions ?? {};
+      return [actContainerName(job.trimEnd()), { who: job.trimEnd(), permissions: own }];
+    }),
+  );
+  const containerAt = (address) => {
+    let text = '';
+    try {
+      text = read(addresses, 'utf8');
+    } catch {
+      // Not written yet: nothing recorded.
+    }
+    let name;
+    for (const line of text.split('\n')) {
+      const [at, container] = line.trim().split(/\s+/);
+      if (at === address) name = container;
+    }
+    return name === '-' ? undefined : name;
+  };
+  return async (req) => {
+    const address = String(req.socket?.remoteAddress ?? '').replace(/^::ffff:/, '');
+    if (/^127\./.test(address) || address === '::1') return { who: 'unattributed', permissions: null };
+    let name = containerAt(address);
+    for (let waited = 0; !name && waited < wait; waited += poll) {
+      await sleep(poll);
+      name = containerAt(address);
+    }
+    if (!name) return { who: `an address no container was recorded at (${address || 'none'})`, permissions: {} };
+    if (byContainer.has(name)) return byContainer.get(name);
+    if (name.startsWith('act-')) return { who: `the act container ${name}, of no job the permissions name`, permissions: {} };
+    return { who: 'unattributed', permissions: null };
+  };
 }
 
 /** Does nothing; a stream callback or error listener whose outcome is handled elsewhere. */
@@ -146,7 +242,7 @@ function succeeded(result, what) {
 }
 
 /**
- * The commands of a receive-pack request BODY: `{ ref, sha }` for each
+ * The commands of a receive-pack request BODY: `{ ref, sha, old }` for each
  * `<old> <new> <ref>` pkt-line before the flush, sha being the new value. A
  * `shallow` line is skipped; anything that is not a pkt-line ends the list.
  * git sends a push uncompressed, so BODY is read as it came.
@@ -158,8 +254,8 @@ export function pushedRefs(body) {
     const size = Number.parseInt(body.toString('latin1', offset, offset + 4), 16);
     if (!(size > 4)) break;
     const line = body.toString('latin1', offset + 4, offset + size).split('\0')[0];
-    const command = /^[0-9a-f]{40} ([0-9a-f]{40}) (\S+)/.exec(line);
-    if (command) commands.push({ ref: command[2], sha: command[1] });
+    const command = /^([0-9a-f]{40}) ([0-9a-f]{40}) (\S+)/.exec(line);
+    if (command) commands.push({ ref: command[3], sha: command[2], old: command[1] });
     offset += size;
   }
   return commands;
@@ -197,7 +293,7 @@ function cgiAnswer(output) {
  *   /__state, `pushes` growing with each push.
  * - GIT: the git it runs (the tests' stand-ins).
  */
-export function createFakeGitHub({ reposDir, proxyUrl, proxyCa, log, state, git = 'git' }) {
+export function createFakeGitHub({ reposDir, proxyUrl, proxyCa, log, state, git = 'git', authority = createAuthority() }) {
   // OWNER and NAME may come from a GraphQL request's variables, which no
   // route pattern has checked: one that is not a whole name (`..`, a slash,
   // an absolute path) names no repository, so nothing outside REPOSDIR is
@@ -207,7 +303,7 @@ export function createFakeGitHub({ reposDir, proxyUrl, proxyCa, log, state, git 
     const dir = path.join(reposDir, owner, `${name}.git`);
     return existsSync(dir) ? dir : null;
   };
-  const api = createApi(state, log, { repository, git: (dir, args) => runGit(git, args, { cwd: dir }) });
+  const api = createApi(state, log, { repository, git: (dir, args) => runGit(git, args, { cwd: dir }), authority });
 
   return (req, res) => {
     const host = hostOf(req.headers.host);
@@ -221,7 +317,7 @@ export function createFakeGitHub({ reposDir, proxyUrl, proxyCa, log, state, git 
       reply(res, 404, message);
       note(404, 'not-found');
     };
-    const route = { req, res, note, notFound, pathname, query, repository, reposDir, git, state };
+    const route = { req, res, note, notFound, pathname, query, repository, reposDir, git, state, authority };
     let handled;
     if (req.method === 'GET' && pathname === '/__state') {
       handled = serveState(route);
@@ -347,6 +443,12 @@ async function github(route, proxyUrl, proxyCa) {
     route.note(401, service === 'info/refs' ? 'challenged' : 'denied');
     return true;
   }
+  const grant = pushing ? await route.authority.judge(req) : null;
+  if (grant && !allows(grant.permissions, 'contents')) {
+    req.resume();
+    forbid(route, grant, `${grant.who} has no contents: write`, JSON.stringify(NOT_ACCESSIBLE));
+    return true;
+  }
   let body;
   try {
     body = await buffer(req);
@@ -372,13 +474,52 @@ async function github(route, proxyUrl, proxyCa) {
   // A receive-pack that fails after it has moved refs (a post-receive step,
   // a broken answer) still moved them: they are recorded before the failure
   // is answered, so the pushes say what the repository holds.
-  if (service === 'git-receive-pack') await recordPushes(route, dir, `${owner}/${name}`, pushedRefs(body));
+  const commands = service === 'git-receive-pack' ? pushedRefs(body) : [];
+  const workflow = grant && !allows(grant.permissions, 'workflows') ? await changedWorkflow(route, dir, commands) : null;
+  if (workflow) {
+    await putBack(route, dir, commands);
+    const message = `refusing to allow a GitHub App to create or update workflow \`${workflow}\` without \`workflows\` permission`;
+    forbid(route, grant, `${grant.who}: ${message}`, message);
+    return true;
+  }
+  if (service === 'git-receive-pack') await recordPushes(route, dir, `${owner}/${name}`, commands);
   succeeded(result, 'http-backend');
   const answer = cgiAnswer(result.stdout);
   route.res.writeHead(answer.status, { ...answer.headers, 'content-length': answer.body.length });
   route.res.end(answer.body);
   route.note(answer.status, 'served');
   return true;
+}
+
+/** Answer a push GRANT may not make 403 with TEXT, logged as `forbidden` with DETAIL. */
+function forbid(route, grant, detail, text) {
+  route.res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8', 'content-length': Buffer.byteLength(text) });
+  route.res.end(text);
+  route.note(403, 'forbidden', { job: grant.who, detail });
+}
+
+/**
+ * The first file under .github/workflows/ a commit COMMANDS brings into DIR
+ * adds, changes or removes, or null: of an update, the commits since its old
+ * value; of a new ref, those no other ref holds. A deletion brings none.
+ */
+async function changedWorkflow(route, dir, commands) {
+  for (const { ref, sha, old } of commands) {
+    if (sha === ZERO_SHA) continue;
+    const range = old === ZERO_SHA ? [sha, '--not', `--exclude=${ref}`, '--all'] : [sha, '--not', old];
+    const files = succeeded(await runGit(route.git, ['log', '--format=', '--name-only', ...range], { cwd: dir }), 'log');
+    const file = files.split('\n').find((line) => line.startsWith('.github/workflows/'));
+    if (file) return file;
+  }
+  return null;
+}
+
+/** Put each ref of COMMANDS in DIR back where it was before the push: deleted when it was not there. */
+async function putBack(route, dir, commands) {
+  for (const { ref, old } of commands) {
+    const args = old === ZERO_SHA ? ['update-ref', '-d', ref] : ['update-ref', ref, old];
+    succeeded(await runGit(route.git, args, { cwd: dir }), 'update-ref');
+  }
 }
 
 /**
@@ -538,6 +679,8 @@ export async function main(argv, { stdout = process.stdout, stderr = process.std
         key: { type: 'string' },
         seed: { type: 'string' },
         port: { type: 'string', default: '443' },
+        permissions: { type: 'string' },
+        addresses: { type: 'string' },
       },
     }));
   } catch (error) {
@@ -546,14 +689,20 @@ export async function main(argv, { stdout = process.stdout, stderr = process.std
   }
   const listenPort = port(values.port);
   const complete = values.repos && values.proxy && values.log && values.cert && values.key;
-  if (!complete || listenPort === null || !URL.canParse(values.proxy)) {
+  if (!complete || listenPort === null || !URL.canParse(values.proxy) || !values.permissions !== !values.addresses) {
     stderr.write(`${USAGE}\n`);
     return 2;
   }
   const file = values.log;
   let server;
   try {
-    const { refs = {}, ...collections } = values.seed ? JSON.parse(readFileSync(values.seed, 'utf8')) : {};
+    const { refs = {}, app = {}, ...collections } = values.seed ? JSON.parse(readFileSync(values.seed, 'utf8')) : {};
+    let judgeJob;
+    if (values.permissions) {
+      const { jobs } = JSON.parse(readFileSync(values.permissions, 'utf8'));
+      if (typeof jobs !== 'object' || jobs === null) throw new Error(`${values.permissions} has no "jobs" object`);
+      judgeJob = jobOf({ jobs, addresses: values.addresses });
+    }
     await seedRefs(values.repos, refs);
     if (Array.isArray(collections.runs)) collections.runs = await seedRuns(values.repos, collections.runs);
     const handler = createFakeGitHub({
@@ -561,6 +710,7 @@ export async function main(argv, { stdout = process.stdout, stderr = process.std
       proxyUrl: values.proxy,
       log: (entry) => append(file, `${JSON.stringify(entry)}\n`),
       state: initialState(collections),
+      authority: createAuthority({ jobOf: judgeJob, app }),
     });
     server = https.createServer({ cert: readFileSync(values.cert), key: readFileSync(values.key) }, handler);
   } catch (error) {

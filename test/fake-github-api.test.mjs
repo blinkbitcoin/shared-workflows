@@ -38,7 +38,11 @@
 // update of a release pull request, and its two GraphQL queries), and every
 // route a 404 reaches. Then authentication (hasCredentials, and a write
 // without credentials a 401 logged as denied that changes nothing, a read and
-// an undeclared write unaffected), refs refused for a body of the wrong type,
+// an undeclared write unaffected), the token permissions (tokenOf, allows,
+// graphqlScope, createAuthority's judging and App tokens narrowed or refused,
+// a write the job may not make a 403 logged as forbidden with its job that
+// changes nothing, a label by either scope, a GraphQL query needing none),
+// refs refused for a body of the wrong type,
 // fewer than two slashes, a NUL byte or the default branch, a force that is
 // not `true`, an annotated tag's type, branches and trees by an encoded or tag
 // name, a merge commit's first-parent files, a path with a tab, and a tree
@@ -55,7 +59,15 @@ import { after, test } from 'node:test';
 import {
   ACT_RUN_ID,
   ACT_WORKFLOW,
+  allows,
   createApi,
+  createAuthority,
+  Forbidden,
+  GITHUB_TOKEN,
+  graphqlScope,
+  INSTALLATION_TOKEN,
+  NOT_ACCESSIBLE,
+  tokenOf,
   declaresWorkflowDispatch,
   FASTLANE_VERSION,
   graphqlDetail,
@@ -1341,4 +1353,70 @@ test("a tree's shas must name objects of their mode's type; a subdirectory's mod
   const nested = (await call('POST', '/repos/o/r/git/trees', { body: { tree: [{ path: 'd/c.txt', mode: '100644', sha: blob }, { path: 'd/e.txt', mode: '100644', sha: blob }, { path: 'f', mode: '100644', sha: blob }] } })).body.sha;
   assert.equal(await listing({ base_tree: nested, tree: [{ path: 'd', mode: '100644', sha: blob }] }), `100644 blob ${blob}\td\n100644 blob ${blob}\tf`, 'a directory becomes a file');
   assert.equal(await listing({ base_tree: nested, tree: [{ path: 'd', mode: '100644', sha: null }] }), `100644 blob ${blob}\tf`, 'a directory deleted whole');
+});
+
+test('tokenOf reads the token of every scheme; allows holds a write to its scope, any one of a list, or none', () => {
+  assert.equal(tokenOf('token abc'), 'abc');
+  assert.equal(tokenOf('Bearer abc'), 'abc');
+  assert.equal(tokenOf(`basic ${Buffer.from('x-access-token:abc').toString('base64')}`), 'abc');
+  assert.equal(tokenOf(`basic ${Buffer.from('nocolon').toString('base64')}`), null);
+  assert.equal(tokenOf(undefined), null);
+  assert.equal(allows(null, 'contents'), true);
+  assert.equal(allows({}, null), true);
+  assert.equal(allows({ contents: 'read' }, 'contents'), false);
+  assert.equal(allows({ 'pull-requests': 'write' }, ['issues', 'pull-requests']), true);
+  assert.equal(graphqlScope({ query: 'mutation PullRequestUpdate($input: X!) { a }' }), 'pull-requests');
+  assert.equal(graphqlScope({ query: 'query PullRequestByNumber { a }' }), null);
+  assert.equal(new Forbidden('job', ['issues', 'pull-requests']).message, 'job has no issues or pull-requests: write');
+});
+
+test('createAuthority judges the GITHUB_TOKEN by its job, an installation token by what it was issued, and no other token', async () => {
+  const request = (token) => ({ headers: { authorization: `token ${token}` } });
+  assert.equal(await createAuthority().judge(request(GITHUB_TOKEN)), null, 'without jobOf the GITHUB_TOKEN is not judged');
+  const authority = createAuthority({ jobOf: async () => ({ who: 'caller/x', permissions: {} }), app: { permissions: { contents: 'write', issues: 'read' } } });
+  assert.deepEqual(await authority.judge(request(GITHUB_TOKEN)), { who: 'caller/x', permissions: {} });
+  assert.equal(await authority.judge(request('a-personal-token')), null);
+  assert.deepEqual(authority.issue(undefined), { token: INSTALLATION_TOKEN, permissions: { contents: 'write', issues: 'read' } });
+  assert.deepEqual(authority.issue({ contents: 'read' }), { token: `${INSTALLATION_TOKEN}-2`, permissions: { contents: 'read' } });
+  for (const asked of [{ issues: 'write' }, { actions: 'read' }, { contents: 'admin' }]) {
+    assert.match(authority.issue(asked).refused, /not granted to this installation/, JSON.stringify(asked));
+  }
+  assert.deepEqual(await authority.judge(request(`${INSTALLATION_TOKEN}-2`)), { who: 'the App installation token', permissions: { contents: 'read' } });
+  assert.deepEqual(createAuthority().issue({}), { token: INSTALLATION_TOKEN, permissions: null }, 'an App with no permissions seeded has every one');
+});
+
+test('a write the token may not make is GitHub 403, logged forbidden with its job, and changes nothing; one it may is logged with its job', async () => {
+  const { options, dir, commit } = repositories();
+  let permissions = { contents: 'read', 'pull-requests': 'write' };
+  const authority = createAuthority({ jobOf: async () => ({ who: 'caller/Release/Release', permissions }), app: { permissions: { contents: 'write' } } });
+  const { state, entries, call } = api({ pulls: [{ repository: 'o/r', number: 1, title: 't', labels: [], state: 'OPEN' }] }, { ...options, authority });
+  const refused = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v1' } });
+  assert.deepEqual([refused.status, refused.body], [403, NOT_ACCESSIBLE]);
+  assert.deepEqual(state.releases, []);
+  assert.deepEqual(
+    { ...entries.at(-1) },
+    { service: 'github', host: 'api.github.com', method: 'POST', path: '/repos/o/r/releases', status: 403, outcome: 'forbidden', job: 'caller/Release/Release', detail: 'caller/Release/Release has no contents: write' },
+  );
+  assert.equal((await call('POST', '/repos/o/r/git/refs', { body: { ref: 'refs/tags/v1', sha: commit } })).status, 403);
+  assert.throws(() => git(dir, 'rev-parse', '--verify', '-q', 'refs/tags/v1'));
+  assert.equal((await call('POST', '/repos/o/r/issues/1/labels', { body: { labels: ['a'] } })).status, 200, 'pull-requests: write labels a pull request');
+  assert.equal(entries.at(-1).job, 'caller/Release/Release');
+  const mutation = { query: 'mutation PullRequestUpdate($input: UpdatePullRequestInput!) { updatePullRequest(input: $input) { __typename } }', variables: { input: { pullRequestId: 'none' } } };
+  assert.equal((await call('POST', '/graphql', { body: mutation })).status, 200);
+  permissions = {};
+  assert.equal((await call('POST', '/graphql', { body: mutation })).status, 403);
+  assert.equal((await call('POST', '/graphql', { body: { query: 'query PullRequestByNumber { a }', variables: { owner: 'o', repo: 'r', pr_number: 1 } } })).status, 200, 'a query needs no write');
+  assert.equal((await call('POST', '/repos/o/r/actions/runs/1/cancel')).status, 403);
+  assert.equal((await call('GET', '/repos/o/r/git/ref/heads/main')).status, 200, 'a read is not judged');
+  assert.equal(entries.at(-1).job, undefined);
+  // The App's token, narrowed by its request, then judged by what it got.
+  const narrowed = await call('POST', '/app/installations/1/access_tokens', { body: { permissions: { contents: 'read' } } });
+  assert.deepEqual([narrowed.status, narrowed.body.permissions], [201, { contents: 'read' }]);
+  const tooWide = await call('POST', '/app/installations/1/access_tokens', { body: { permissions: { actions: 'write' } } });
+  assert.equal(tooWide.status, 422);
+  const app = { host: 'api.github.com:443', authorization: `token ${narrowed.body.token}` };
+  assert.equal((await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v1' }, headers: app })).status, 403);
+  const full = await call('POST', '/app/installations/1/access_tokens', { body: {} });
+  assert.deepEqual(full.body.permissions, { contents: 'write' });
+  assert.equal((await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v1' }, headers: { ...app, authorization: `token ${full.body.token}` } })).status, 201);
 });

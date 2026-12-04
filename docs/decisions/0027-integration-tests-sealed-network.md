@@ -141,13 +141,52 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   receive-pack and the API write are logged as `denied`, which fails the
   scenario; the `info/refs` challenge is logged as `challenged`, which does
   not, because git with credentials in the URL or a helper asks anonymously
-  first and answers the challenge, and git with none fails the push itself. It checks that a token was sent, not which: act passes
-  `GITHUB_TOKEN=integration-fake-token`, the App token the fake mints is
-  another, and permission scopes are not modelled. Reads stay anonymous, as
-  for a public repository. Before this, an anonymous push or write succeeded,
-  so a checkout that dropped its persisted credentials, or a step without
-  `GH_TOKEN` calling the API through curl or octokit, passed here and failed
-  on GitHub.
+  first and answers the challenge, and git with none fails the push itself.
+  Reads stay anonymous, as for a public repository. Before this, an anonymous
+  push or write succeeded, so a checkout that dropped its persisted
+  credentials, or a step without `GH_TOKEN` calling the API through curl or
+  octokit, passed here and failed on GitHub.
+- The fake GitHub judges a write by what its token may do, as GitHub does.
+  act gives every job the one token, `GITHUB_TOKEN=integration-fake-token`,
+  so which token was sent says nothing; which job sent it does. Before act
+  starts, run.sh has the permissions resolver
+  (`scripts/integration/permissions.mjs --caller <the caller copy>
+  --repository blinkbitcoin/shared-workflows=<the cell's clone> --default
+  read`) work out each job's `GITHUB_TOKEN` permissions from the caller and
+  the workflows it calls, into the cell's `fakes/permissions.json`; a called
+  job asking for more than its caller grants is a run GitHub never starts,
+  so the scenario fails naming it and act does not run. While act runs,
+  run.sh polls the containers on the cell's network from the host (the fake
+  never gets the Docker socket) into `fakes/job-addresses`, `ADDRESS NAME`
+  lines and `ADDRESS -` for a container that left. act 0.2.99 names a job's
+  container `createContainerName("act", <the job's name in act's log>)`
+  (dashes for every other character, cut to 63, then the SHA-256 of the
+  whole: checked against a real run's containers), so the fake hashes each
+  job of `permissions.json` the same way and reads a request's source
+  address as its job. Each write route names the permission it needs, from
+  GitHub's "Permissions required for GitHub Apps": `contents` for releases,
+  assets, refs, trees, commits and a push; `pull-requests` for pull requests
+  and the `PullRequestUpdate` mutation; `issues` or `pull-requests` for a
+  label; `actions` for dispatches, cancels and reruns; `security-events` for
+  SARIF, code-scanning reports and CodeQL databases. A push that adds or
+  changes a file under `.github/workflows/` also needs `workflows`, which a
+  `GITHUB_TOKEN` never has: GitHub refuses it, and the fake puts the refs back
+  and refuses it too. A write its job may not make is GitHub's
+  `403 Resource not accessible by integration`, logged as `forbidden` with
+  the job, which fails the scenario unless its `expect.json` expects the
+  count (`build-prepare-read-only` does: the v0.6.0 break, a caller granting
+  `contents: read` to build-prepare's tag reservation). The App installation
+  token the fake mints for `create-github-app-token` is judged by the App's
+  permissions instead: the seed's `app.permissions` (every one when absent),
+  narrowed to the `permissions` its token request asks for, a request beyond
+  the App's being GitHub's 422. An address no container was recorded at
+  after a 15 s wait, or an `act-` container of no job the resolver named, may
+  be a job's, so its writes are forbidden; the loopback (the run reading
+  `/__state` through `docker exec`) and the other containers (act's own, the
+  fakes) are not jobs, and their writes pass, logged as `unattributed`. The
+  setup cell's fake judges nothing: no job runs there. A matrix job's name in
+  act's log carries its matrix values, which the resolver must give the same
+  way, or its writes are forbidden.
 - act creates an `act-toolcache` volume under that fixed name; teardown
   removes it. A script reading `job.workflow_sha` itself would get it empty
   under act; none does, and a test should hold that.

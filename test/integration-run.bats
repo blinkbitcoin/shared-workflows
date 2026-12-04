@@ -72,6 +72,11 @@
 # jobs key that names none. The run looks at a running act every
 # WORKFLOWS_INTEGRATION_POLL_SECONDS (a second by default, its own test); the
 # rest poll every 0.05 s, since a second a run was most of this file's time.
+# Also covered: each cell's permissions resolver run over its caller, its
+# output and the job addresses record_addresses polls (a container recorded
+# once, then marked gone) handed to the cell's fake GitHub and not the setup
+# cell's, a ceiling violation failing the scenario without act, and a missing
+# or broken resolver a setup error.
 # The real run is the task report's.
 
 bats_require_minimum_version 1.5.0
@@ -116,6 +121,17 @@ setup() {
   LOCK="$XDG_CACHE_HOME/shared-workflows-integration/$CHECKOUT_ID.lock"
   export FAKE_STATE="$BATS_TEST_TMPDIR/fake-state"
   mkdir -p "$FAKE_STATE"
+  # The permissions resolver: records its arguments, prints no jobs, and exits
+  # FAKE_PERMISSIONS_STATUS with its ::error:: line.
+  export WORKFLOWS_INTEGRATION_PERMISSIONS_PROGRAM="$BATS_TEST_TMPDIR/permissions.mjs"
+  cat > "$WORKFLOWS_INTEGRATION_PERMISSIONS_PROGRAM" <<'NODE'
+import { appendFileSync } from 'node:fs';
+appendFileSync(`${process.env.FAKE_STATE}/permissions-calls`, `${process.argv.slice(2).join(' ')}\n`);
+const status = Number(process.env.FAKE_PERMISSIONS_STATUS ?? 0);
+if (status === 0) process.stdout.write('{"jobs":{}}\n');
+else process.stderr.write('::error::the nested job release asks for contents: write, and its caller grants contents: read\n');
+process.exitCode = status;
+NODE
   # The fake Docker. `network ls` lists $FAKE_STATE/networks; `ps` lists
   # $FAKE_STATE/containers; a fake container's state is $FAKE_STATE/fake-state
   # (default running); `info --format` answers FAKE_NCPU for {{.NCPU}} and
@@ -184,6 +200,8 @@ case "$1" in
   inspect)
     case "$*" in
       *State.Status*) cat "$FAKE_STATE/fake-state" 2>/dev/null || echo running ;;
+      # record_addresses' look: $FAKE_STATE/address-<id>, `ADDRESS /NAME`.
+      *'IPAddress}} {{.Name}}'*) for last; do :; done; cat "$FAKE_STATE/address-$last" 2>/dev/null || exit 1 ;;
       *IPAddress*) echo 10.0.0.2 ;;
       *) for last; do :; done; echo "/$last" ;;
     esac
@@ -2065,4 +2083,54 @@ runner_of() { act_call "$1" | grep -oE 'ubuntu-latest=[^ ]+' | sed 's/^ubuntu-la
   [ "$status" -eq 0 ] || fail "status $status: $output"
   contains "$(act_call emulator)" "--container-options --dns 10.0.0.2 --device /dev/kvm -v $XDG_CACHE_HOME/shared-workflows-integration/android-sdk:/opt/android-sdk " ||
     fail "not both: $(act_call emulator)"
+}
+
+@test "each cell runs the permissions resolver over its caller, and its fake GitHub judges writes by it and the job addresses" {
+  export FAKE_ACT_BLOCK=1
+  run_in_background() { bash "$SCRIPT" hello > "$BATS_TEST_TMPDIR/out" 2>&1; }
+  run_in_background &
+  local pid=$!
+  wait_for 30 "act to start" test -f "$FAKE_STATE/act-started"
+  local cell addresses
+  cell="$(cell_network hello)"
+  addresses="$(the_run)/hello/fakes/job-addresses"
+  # A job's container joins the network, then leaves it.
+  printf '10.0.0.9 /act-caller-hello-0123\n' > "$FAKE_STATE/address-job-1"
+  printf 'job-1\nbroken\n' > "$FAKE_STATE/containers"
+  wait_for 30 "the job's address recorded" grep -qx '10.0.0.9 act-caller-hello-0123' "$addresses"
+  : > "$FAKE_STATE/containers"
+  wait_for 30 "the job's address marked gone" grep -qx '10.0.0.9 -' "$addresses"
+  touch "$FAKE_STATE/release"
+  wait "$pid" || fail "the run failed: $(cat "$BATS_TEST_TMPDIR/out")"
+  [ "$(grep -c '10.0.0.9 act-caller-hello-0123' "$addresses")" -eq 1 ] || fail "recorded more than once: $(cat "$addresses")"
+  local calls
+  calls="$(cat "$FAKE_STATE/permissions-calls")"
+  [[ "$calls" =~ ^--caller\ .*/hello/work/\.github/workflows/hello-[0-9TZ]+-$CHECKOUT_ID\.yml\ --repository\ blinkbitcoin/shared-workflows=.*/hello/work\ --default\ read$ ]] ||
+    fail "the resolver's arguments: $calls"
+  [ "$(cat "$(the_run)/hello/fakes/permissions.json")" = '{"jobs":{}}' ] || fail "permissions.json: $(cat "$(the_run)/hello/fakes/permissions.json")"
+  contains "$(docker_calls "run -d --name $cell-github")" "--permissions /integration/log/permissions.json --addresses /integration/log/job-addresses" ||
+    fail "the cell's fake GitHub does not judge: $(docker_calls "run -d --name $cell-github")"
+  contains "$(docker_calls "run -d --name $(the_network)-github")" "--permissions" &&
+    fail "the setup cell's fake GitHub judges: $(docker_calls "run -d --name $(the_network)-github")"
+  true
+}
+
+@test "a caller whose jobs ask for more than their callers grant fails the scenario without act, naming the resolver's error; any other resolver failure is a setup error" {
+  FAKE_PERMISSIONS_STATUS=1 run bash "$SCRIPT" hello
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "FAIL hello" || fail "no FAIL line: $output"
+  contains "$output" "GitHub would not start the run: the nested job release asks for contents: write, and its caller grants contents: read" ||
+    fail "the resolver's error not named: $output"
+  [ -z "$(docker_calls 'run --rm --name' | grep -- '-act ' || true)" ] || fail "act ran: $(docker_calls 'run --rm')"
+  FAKE_PERMISSIONS_STATUS=2 run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "exited 2" || fail "the setup error does not name the exit: $output"
+}
+
+@test "a missing permissions resolver is a setup error naming it, before anything starts" {
+  rm "$WORKFLOWS_INTEGRATION_PERMISSIONS_PROGRAM"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "missing $WORKFLOWS_INTEGRATION_PERMISSIONS_PROGRAM, the resolver" || fail "not named: $output"
+  [ -z "$(docker_calls 'network create')" ] || fail "a network was created: $(docker_calls 'network create')"
 }

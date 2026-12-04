@@ -246,7 +246,7 @@ describe('assertRun', () => {
     assert.deepEqual(assertRun(other.runDir, { jobs: {} }, []).failures, []);
   });
 
-  test('requests default to zero for stores, undeclared, denied, missed and sink, and name the count', () => {
+  test('requests default to zero for stores, undeclared, denied, forbidden, missed and sink, and name the count', () => {
     const { runDir } = fixture({
       run: run({
         'requests.jsonl': lines([
@@ -280,6 +280,19 @@ describe('assertRun', () => {
     assert.deepEqual(passed.failures, [], 'challenged, then answered with credentials');
     const denied = assertRun(fixture({ run: run({ 'requests.jsonl': lines([challenged, github('POST', '/o/r/git-receive-pack', 'denied')]) }) }).runDir, { jobs: {} }, []);
     assert.deepEqual(denied.failures, ['requests.denied: expected 0, got 1: POST github.com /o/r/git-receive-pack']);
+  });
+
+  test('a write the fake GitHub forbade fails the scenario, naming the request and its job, unless expect.json expects that count', () => {
+    const forbidden = {
+      service: 'github', host: 'api.github.com', method: 'POST', path: '/repos/o/r/releases', status: 403, outcome: 'forbidden',
+      job: 'caller/Publish GitHub release/Release', detail: 'caller/Publish GitHub release/Release has no contents: write',
+    };
+    const { runDir } = fixture({ run: run({ 'requests.jsonl': lines([forbidden]) }) });
+    assert.deepEqual(assertRun(runDir, { jobs: {} }, []).failures, [
+      'requests.forbidden: expected 0, got 1: POST api.github.com /repos/o/r/releases (caller/Publish GitHub release/Release has no contents: write)',
+    ]);
+    const expected = assertRun(runDir, { jobs: {}, requests: { forbidden: 1 } }, []);
+    assert.deepEqual([expected.failures, expected.requests.forbidden], [[], 1]);
   });
 
   test('an answer cut short counts as an upstream-error unless a later request for the same thing was answered', () => {
