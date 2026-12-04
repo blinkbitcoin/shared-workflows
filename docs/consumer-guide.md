@@ -2079,8 +2079,9 @@ and `OPENAI_API_KEY` (all optional — the two API keys are only needed when the
 [store notes](#store-notes) are drafted with an LLM; the provider, model and
 base URL are non-secret and belong in `environment-variables`).
 
-> **Every caller of `build-prepare.yml` must grant `actions: read` on the calling
-> job**, on top of `contents: read`:
+> **A caller of `build-prepare.yml` grants on the calling job what the inputs it
+> sets use**, on top of `contents: read`; with `require-green-workflow`, as here,
+> that is `actions: read`:
 >
 > ```yaml
 >   prepare:
@@ -2092,9 +2093,12 @@ base URL are non-secret and belong in `environment-variables`).
 >
 > The `prepare` job declares **no** job-level `permissions:`, and the workflow
 > has no top-level block either (a block at either level replaces the caller's
-> grant), so the job inherits the caller's. Every caller of `build-prepare.yml` must grant `actions: read` (for
-> `gh run list` in the `require-green-workflow` gate), and `actions: write`
-> when it sets `require-green-dispatch` (for `gh workflow run`). A static block
+> grant), so the job inherits the caller's. A caller grants `actions: read` when
+> it sets `require-green-workflow` (for `gh run list` in that gate), `actions:
+> write` when it sets `require-green-dispatch` (for `gh workflow run`), and
+> `contents: write` when it sets `reserve-tag` (for the tag it creates). The
+> contract's `caller-permissions` row checks each of these against the inputs a
+> calling job passes. A static block
 > cannot say "read, or write when asked", and a called job may never request
 > more than the caller granted, so inheriting is what lets each caller grant
 > exactly what it uses. A caller that grants too little fails in the gate step
