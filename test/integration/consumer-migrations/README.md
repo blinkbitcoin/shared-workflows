@@ -6,7 +6,7 @@ before it pins `@blinkbitcoin/app-tooling` to the snapshot, in name order, with
 
 They take the template at the commit `test/integration/consumer.json` names
 (3ca933f, Expo SDK 57) to the template's adoption branch,
-`feat/adopt-app-tooling-next` at 6f1a83f: Expo SDK 58 and React Native 0.88,
+`feat/adopt-app-tooling-next` at 4b7dd66: Expo SDK 58 and React Native 0.88,
 the advisories accounted for, Markdown and YAML formatted with the Biome preset,
 and the tests, anchors and configuration that go with it. They leave out what
 the pin step itself does, so the harness still tests it:
@@ -71,6 +71,15 @@ relocked (`pnpm update --depth 100 cross-spawn --lockfile-only
 the lockfile is in 0001 and 0008 and the other three paths are in 0002. Applied
 in name order to 3ca933f, those three match 6f1a83f.
 
+0010 is the template's 4b7dd66, `git diff 6f1a83f 4b7dd66`, a commit on the
+adoption branch after 6f1a83f: the production caller keeps `pages: write` and
+`id-token: write` outside the `init:web` markers, since GitHub checks a called
+job's permissions before the run starts, even with `web` off, with the init and
+release-workflow tests and the two docs that said otherwise. None of it is the
+pin step's. It applies after 0009, since `cd-production.yml` is in 0006 and 0007
+and the docs and tests are in 0004 and 0005. Applied in name order to 3ca933f,
+every path it touches matches 4b7dd66.
+
 | Patch | Paths | Stands in for the template's |
 | --- | --- | --- |
 | `0001-move-to-expo-sdk-58-and-its-dependencies.patch` | `package.json`, `pnpm-lock.yaml`, `app.config.ts`, `tsconfig.json`, `src/` | 671418f and 9309cf9 (dependency upgrades), 3758449 (the platform versions preset, `expo-build-properties`, TypeScript 7's `paths`), 235a95e (ws and terser), 5ed13b2 (Expo SDK 58, React Native 0.88 and the source and tests it changes), 53c6400 (metro-config 0.88.1, expo-dev-client 58.0.21), 829d6ec (GraphQL codegen and yoga), and the `src/` parts of fec8903 and c977735 |
@@ -82,6 +91,7 @@ in name order to 3ca933f, those three match 6f1a83f.
 | `0007-take-the-shared-eoas-pin.patch` | `.github/workflows/cd-{internal,beta,production,ota-hotfix}.yml`, `docs/ota.md` | d945e08 (the release callers stop passing `ota-cli-version: ${{ vars.OTA_CLI_VERSION }}`, which overrode the shared workflows' eoas 3.2.8 default with an empty string when the variable was unset; `docs/ota.md` drops the variable) |
 | `0008-take-expo-sdk-58-1.patch` | `package.json`, `pnpm-lock.yaml` | 8313b57 (`expo` ~58.1.1, `@expo/metro-runtime` ~58.0.18, `expo-dev-client` 58.0.22, `expo-router` ~58.0.34, `@expo/fingerprint` ~0.22.0, and the lockfile; not `@playwright/test`, which the pin step writes) |
 | `0009-take-cross-spawn-7-1-2.patch` | `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `osv-scanner.toml`, `docs/security.md` | 6f1a83f (cross-spawn 7.1.2 and the end of its advisory's acceptance; not commitlint, knip or oxlint, which the pin step writes) |
+| `0010-keep-the-pages-grants-without-a-website.patch` | `.github/workflows/cd-production.yml`, `docs/decisions/0026-cd-pipelines-from-shared-workflows.md`, `docs/template-usage.md`, `scripts/init.test.mjs`, `scripts/release-workflows.test.mjs` | 4b7dd66 (the Pages grants stay for an app without a website) |
 
 To regenerate the set when the adoption branch moves, in a scratch clone of the
 template at the branch's new head:
