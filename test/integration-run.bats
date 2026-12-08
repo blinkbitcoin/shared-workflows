@@ -1000,6 +1000,29 @@ BODY
   [ ! -e "$LOCK" ] || fail "the lock is still there"
 }
 
+@test "a stopped run leaves no process behind, the cell's job address poller included" {
+  require_cmd node
+  # A name no other test runs, so pgrep finds this run's processes alone.
+  scenario lingering
+  polled() { docker_calls "ps -q --no-trunc --filter network=$(cell_network lingering)" | grep -q .; }
+  ended() { ! pgrep -f "$SCRIPT lingering" > /dev/null; }
+  export PID_FILE="$BATS_TEST_TMPDIR/run.pid"
+  # shellcheck disable=SC2016 # the single quotes hold JavaScript
+  FAKE_ACT_BLOCK=1 node -e '
+    const child = require("node:child_process").spawn(process.argv[1], process.argv.slice(2), { stdio: "inherit" });
+    require("node:fs").writeFileSync(process.env.PID_FILE, String(child.pid));
+    child.on("exit", (code) => process.exit(code ?? 1));' bash "$SCRIPT" lingering > "$BATS_TEST_TMPDIR/out" 2>&1 &
+  local launcher=$! status=0
+  wait_for 60 "the act container to start" test -f "$FAKE_STATE/act-started"
+  wait_for 60 "the job address poller to look at the cell's network" polled
+  kill -TERM "$(cat "$PID_FILE")"
+  touch "$FAKE_STATE/release"
+  wait "$launcher" || status=$?
+  [ "$status" -eq 143 ] || fail "status $status: $(cat "$BATS_TEST_TMPDIR/out")"
+  # A poller left behind looked at docker every second, for days, one per stopped cell.
+  wait_for 10 "every process of the run to end" ended || fail "still running: $(pgrep -fl "$SCRIPT lingering")"
+}
+
 @test "a fake that is not running fails the run with exit 2, naming it, and the network is removed" {
   echo exited > "$FAKE_STATE/fake-state"
   run bash "$SCRIPT" hello

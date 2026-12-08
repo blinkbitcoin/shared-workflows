@@ -1152,7 +1152,11 @@ seed_action_cache() {
 # lend its address to the next before a poll has marked it gone.
 record_addresses() {
   local network="$1" file="$2" seen="" now ids id line address name
-  while :; do
+  # Only while the run lives: $$ is run.sh's own pid in every subshell. The
+  # cell stops this when act ends, but a run stopped by a signal kills the cell
+  # first, and a loop of its own would go on looking at docker every second,
+  # for days.
+  while kill -0 "$$" 2> /dev/null; do
     ids="$(docker ps -q --no-trunc --filter "network=$network")" || ids=""
     now=""
     for id in $ids; do
