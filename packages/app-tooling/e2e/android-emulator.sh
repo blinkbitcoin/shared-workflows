@@ -40,11 +40,9 @@ case "${1:-}" in
     # Metro and the consumer's mock API both live on the host; the emulator
     # reaches them through reversed ports rather than 10.0.2.2 so the app's
     # localhost URLs work unchanged.
-    # The app's own port on the emulator, onto the host's (the same unless a shared
-    # build keeps the defaults; see e2e-metro.sh).
-    adb reverse "tcp:$WORKFLOWS_DEVICE_METRO_PORT" "tcp:$WORKFLOWS_METRO_PORT"
+    adb reverse "tcp:$WORKFLOWS_METRO_PORT" "tcp:$WORKFLOWS_METRO_PORT"
     if [ -n "$WORKFLOWS_MOCK_API_PORT" ]; then
-      adb reverse "tcp:$WORKFLOWS_DEVICE_MOCK_API_PORT" "tcp:$WORKFLOWS_MOCK_API_PORT"
+      adb reverse "tcp:$WORKFLOWS_MOCK_API_PORT" "tcp:$WORKFLOWS_MOCK_API_PORT"
     fi
     # The default 256K main buffer wraps within a couple of minutes on the
     # emulator, losing the app-launch window from the post-mortem dump.
