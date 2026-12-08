@@ -14,7 +14,13 @@ WORKFLOWS_METRO_PORT="${WORKFLOWS_METRO_PORT:-8081}"
 # Metro's 8081 at offset 1: the template derives every port from one base so
 # two checkouts can run side by side, and its mock server moved from 4000.
 WORKFLOWS_MOCK_API_PORT="${WORKFLOWS_MOCK_API_PORT-8082}"
-export WORKFLOWS_METRO_PORT WORKFLOWS_MOCK_API_PORT
+# The ports the app itself uses on an Android emulator, each reversed onto the host
+# port above. They are the host ports unless set: a debug build that keeps the
+# defaults (8081, 8082) serves every checkout, each reversing its own host ports
+# (`ports`: a block per worktree) onto them, so no checkout needs its own build.
+WORKFLOWS_DEVICE_METRO_PORT="${WORKFLOWS_DEVICE_METRO_PORT:-$WORKFLOWS_METRO_PORT}"
+WORKFLOWS_DEVICE_MOCK_API_PORT="${WORKFLOWS_DEVICE_MOCK_API_PORT:-$WORKFLOWS_MOCK_API_PORT}"
+export WORKFLOWS_METRO_PORT WORKFLOWS_MOCK_API_PORT WORKFLOWS_DEVICE_METRO_PORT WORKFLOWS_DEVICE_MOCK_API_PORT
 
 # workflows_metro_background COMMAND [ARG...] - start Metro in the background,
 # the one contract both stacks' metro-start.sh share. nohup + a pid file so the
