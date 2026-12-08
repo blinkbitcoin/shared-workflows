@@ -65,7 +65,8 @@
 // `reason` beside an error, and a `detail` beside an undeclared GraphQL
 // request: its operation and the start of its query (graphqlDetail in
 // fake-github-api.mjs). The outcomes are served, not-found, forwarded,
-// challenged (a push's first, anonymous info/refs), denied (a receive-pack or
+// abandoned (forwarded, but the client closed before the package proxy
+// answered: mise gives up on a download after 30 seconds), challenged (a push's first, anonymous info/refs), denied (a receive-pack or
 // an API write without credentials), forbidden (a write the token's
 // permissions do not allow, with the job in `job`), undeclared and error.
 //
@@ -556,7 +557,12 @@ async function recordPushes(route, dir, repository, commands) {
   }
 }
 
-/** Forward the request to the package proxy, the path, method and Host unchanged, and pass its answer back. */
+/**
+ * Forward the request to the package proxy, the path, method and Host
+ * unchanged, and pass its answer back. A client that closed before the answer
+ * came gets none: the answer is read to its end, so the proxy still stores it,
+ * and the fake goes on serving (piping into the closed response throws).
+ */
 function forward({ req, res, note }, proxyUrl, proxyCa) {
   const failed = (error) => {
     reply(res, 502, `could not reach the package proxy at ${proxyUrl}: ${error.message}`);
@@ -567,6 +573,11 @@ function forward({ req, res, note }, proxyUrl, proxyCa) {
     { method: req.method, headers: req.headers, ca: proxyCa, servername: hostOf(req.headers.host) },
     (answer) => {
       upstream.off('error', failed).on('error', ignore);
+      if (res.destroyed) {
+        answer.resume();
+        note(answer.statusCode, 'abandoned', { reason: 'the client closed before the package proxy answered' });
+        return;
+      }
       res.writeHead(answer.statusCode, answer.headers);
       pipeline(answer, res, ignore);
       note(answer.statusCode, 'forwarded');

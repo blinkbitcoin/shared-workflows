@@ -415,6 +415,51 @@ test('a release download is forwarded to the package proxy with its path, method
   ]);
 });
 
+test('a client that closes before the package proxy answers gets nothing, the answer is read to its end, and the fake goes on serving', async () => {
+  const { repos } = repositories();
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  let drained;
+  const read = new Promise((resolve) => { drained = resolve; });
+  const proxy = https.createServer({ cert: tlsFiles.cert, key: tlsFiles.key }, async (req, res) => {
+    if (req.url.startsWith('/org/jdk/')) await held;
+    res.writeHead(200, { 'content-type': 'application/octet-stream' });
+    res.end('x'.repeat(256 * 1024), drained);
+  });
+  await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  // The fake's own server, to see the client's connection close on its side.
+  const entries = [];
+  const handler = createFakeGitHub({ log: (entry) => entries.push(entry), state: initialState(), proxyCa: tlsFiles.ca, reposDir: repos, proxyUrl: `https://127.0.0.1:${proxy.address().port}` });
+  const server = https.createServer({ cert: tlsFiles.cert, key: tlsFiles.key }, handler);
+  let closed = 0;
+  server.on('secureConnection', (socket) => socket.on('close', () => { closed += 1; }));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const slow = '/org/jdk/releases/download/v17/jdk.tar.gz';
+  const gaveUp = new Promise((resolve) => {
+    const request = https.request(
+      { host: '127.0.0.1', port, path: slow, headers: { host: 'github.com' }, agent: false, ca: tlsFiles.ca, servername: 'github.com' },
+      () => resolve('answered'),
+    );
+    request.on('error', () => resolve('closed'));
+    request.end();
+    proxy.once('request', () => request.destroy());
+  });
+  assert.equal(await gaveUp, 'closed');
+  await until(() => closed === 1, "the client's connection closed on the fake's side");
+  release();
+  await read;
+  await until(() => entries.length === 1, 'the abandoned line');
+  const after = await send(port, 'github.com', '/org/tool/releases/download/v1/tool.tar.gz');
+  await new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
+  await new Promise((resolve) => { proxy.closeAllConnections(); proxy.close(() => resolve()); });
+  assert.equal(after.status, 200, 'the fake still serves');
+  assert.deepEqual(entries, [
+    { service: 'github', host: 'github.com', method: 'GET', path: slow, status: 200, outcome: 'abandoned', reason: 'the client closed before the package proxy answered' },
+    { service: 'github', host: 'github.com', method: 'GET', path: '/org/tool/releases/download/v1/tool.tar.gz', status: 200, outcome: 'forwarded' },
+  ]);
+});
+
 test("a release download of a published release the fake holds is served from its state, the browser_download_url the API gives; a draft's, another release's and a path that does not decode go to the package proxy", async () => {
   const { repos } = repositories();
   const proxy = await standInProxy({ status: 200, headers: { 'content-type': 'application/octet-stream' }, body: 'from the proxy' });
