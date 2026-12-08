@@ -46,7 +46,7 @@ pure-bash fallback).
 | `WORKFLOWS_MAESTRO_INCLUDE_TAGS` | (none) | Passed as `--include-tags` only when set; the consumer's `config.yaml` normally carries `includeTags` already. |
 | `WORKFLOWS_MAESTRO_EXCLUDE_TAGS` | (none) | Passed as `--exclude-tags` only when set. |
 | `WORKFLOWS_SUITE_TIMEOUT_MINUTES` | `10` | Per-attempt bound enforced inside the script (`maestro-bound.sh`), so forensics still run on a hang. |
-| `WORKFLOWS_METRO_PORT` | `8081` | Metro port; also the port reversed into the Android emulator. |
+| `WORKFLOWS_METRO_PORT` | `8081` | Metro port; also the port reversed into the Android emulator. On another port (a checkout's own, from `ports`), `app-launch.sh` points a bare Android debug build at it through its `debug_http_host` preference, so one build built for 8081 serves every checkout. |
 | `WORKFLOWS_METRO_WAIT_SECONDS` | `180` | How long `metro-wait.sh` waits for Metro to report `packager-status:running`, in real seconds measured on the clock (polled every 2s; the last poll may run past it by its own 5s timeout at most). No workflow sets it; it is there for the tests and for a slow local machine. A Metro whose pid has exited fails at once instead. |
 | `WORKFLOWS_MOCK_API_PORT` | `8082` | Host-side mock-API port also reversed into the Android emulator by `android-emulator.sh prepare`. The template's port base (8080) plus its mock-API offset, as Metro's default is offset 1. Set it empty to reverse nothing but Metro. |
 | `WORKFLOWS_OUT` | `${RUNNER_TEMP:-/tmp}/workflows` | Every artifact this family writes: `metro.log`, `metro.pid`, `sim-udid`, `<scheme>.app.tar`, `maestro/`, `forensics/`, videos. |

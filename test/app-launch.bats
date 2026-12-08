@@ -202,3 +202,41 @@ launch() { run bash "$REPO_ROOT/scripts/e2e/app-launch.sh" "$@"; }
   [ "$status" -eq 0 ] || fail "status $status; output: $output"
   grep -q 'xcrun simctl openurl SIM-UDID bareapp://expo-development-client/' "$CALLS" || fail "$(cat "$CALLS")"
 }
+
+# One debug build serves every checkout: it keeps the default Metro port, and a run
+# whose Metro listens elsewhere tells the app where before starting it.
+point_at_metro_stub() {
+  cat >> "$bin/adb" <<'STUB'
+case "$*" in
+  *"run-as"*"cat > "*) cat > "$BATS_TEST_TMPDIR/prefs-written" ;;
+  *"run-as"*"cat shared_prefs"*) printf '%s\r\n' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>" '<map>' '    <boolean name="fps_debug" value="true" />' '    <string name="debug_http_host">localhost:9999</string>' '</map>' ;;
+esac
+STUB
+}
+
+@test "a bare Android launch on Metro's default port leaves the app's preferences alone" {
+  point_at_metro_stub
+  printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
+  ( sleep 1; printf ' BUNDLE  ./index.js\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  WORKFLOWS_NATIVE_STACK_INPUT=bare GITHUB_WORKSPACE="$FIXTURES/consumer-bare" WORKING_DIRECTORY=. WORKFLOWS_DEV_CLIENT=false launch android
+  wait
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  ! grep -q 'run-as' "$CALLS" || fail "the preferences were touched on the default port: $(cat "$CALLS")"
+}
+
+@test "a bare Android launch on a checkout's own Metro port points the app at it, keeping its other preferences" {
+  point_at_metro_stub
+  printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
+  ( sleep 1; printf ' BUNDLE  ./index.js\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  WORKFLOWS_METRO_PORT=33631 WORKFLOWS_NATIVE_STACK_INPUT=bare GITHUB_WORKSPACE="$FIXTURES/consumer-bare" \
+    WORKING_DIRECTORY=. WORKFLOWS_DEV_CLIENT=false launch android
+  wait
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  written="$(cat "$BATS_TEST_TMPDIR/prefs-written")"
+  contains "$written" '<string name="debug_http_host">localhost:33631</string>' || fail "written: $written"
+  contains "$written" '<boolean name="fps_debug" value="true" />' || fail "another preference was lost: $written"
+  [ "$(grep -c debug_http_host <<<"$written")" -eq 1 ] || fail "the old host was kept beside the new one: $written"
+  write_line="$(grep -n 'cat > shared_prefs' "$CALLS" | cut -d: -f1)"
+  start_line="$(grep -n 'am start -n' "$CALLS" | cut -d: -f1)"
+  [ "$write_line" -lt "$start_line" ] || fail "the app started before it was pointed at Metro: $(cat "$CALLS")"
+}
