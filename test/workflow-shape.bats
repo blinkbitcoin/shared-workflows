@@ -2314,3 +2314,16 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
   done
   [ "$(yq -r '.on.workflow_call.inputs."app-env-file".default' "$f")" = ".env" ] || fail "publish-internal.yml's app-env-file default"
 }
+
+# A self-hosted macOS runner keeps ~/Library/Caches/CocoaPods warm between jobs
+# (scripts/runner/job-cleanup.sh caps it); restoring it there is pointless and
+# saving it would upload every repository's pods, so both steps skip themselves.
+@test "test-e2e.yml's CocoaPods restore and save skip self-hosted runners" {
+  require_cmd yq
+  local f="$REPO_ROOT/.github/workflows/test-e2e.yml" name cond
+  for name in "Restore CocoaPods" "Save CocoaPods"; do
+    cond="$(yq -r ".jobs[].steps[]? | select(.name == \"$name\") | .if" "$f")"
+    [ -n "$cond" ] || fail "test-e2e.yml has no step named '$name' - was it renamed?"
+    contains "$cond" "&& runner.environment != 'self-hosted' }}" || fail "'$name' runs on self-hosted runners: if is '$cond'"
+  done
+}

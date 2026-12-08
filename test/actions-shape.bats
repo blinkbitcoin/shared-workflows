@@ -56,12 +56,17 @@ setup() {
 # change, a stale store under the exact key every later job hits. And the key
 # hashed '**/pnpm-lock.yaml', which also matched .workflows/'s fixture
 # lockfiles, so a fixture change moved every consumer's key.
+#
+# On a self-hosted runner the store is local, kept warm between jobs and capped
+# by scripts/runner/job-cleanup.sh; a cache miss there would upload the whole
+# store, other repositories' packages included, so the step skips itself.
 @test "setup caches the pnpm store only for a job that installs, keyed on the consumer's own lockfile" {
   a="$REPO_ROOT/.github/actions/setup/action.yml"
-  for name in "Resolve pnpm store path" "Cache pnpm store"; do
-    cond="$(yq -r ".runs.steps[] | select(.name == \"$name\") | .if" "$a")"
-    [ "$cond" = "inputs.install == 'true'" ] || fail "'$name' is not gated on install: if is '$cond'"
-  done
+  cond="$(yq -r '.runs.steps[] | select(.name == "Resolve pnpm store path") | .if' "$a")"
+  [ "$cond" = "inputs.install == 'true'" ] || fail "'Resolve pnpm store path' is not gated on install: if is '$cond'"
+  cond="$(yq -r '.runs.steps[] | select(.name == "Cache pnpm store") | .if' "$a")"
+  [ "$cond" = "inputs.install == 'true' && runner.environment != 'self-hosted'" ] ||
+    fail "'Cache pnpm store' is not gated on install and off self-hosted runners: if is '$cond'"
   key="$(yq -r '.runs.steps[] | select(.name == "Cache pnpm store") | .with.key' "$a")"
   [ "$key" = 'pnpm-${{ runner.os }}-${{ steps.store.outputs.lock-hash }}' ] || fail "unexpected pnpm cache key: $key"
   not_contains "$(cat "$a")" "hashFiles(" || fail "setup hashes files by glob again"

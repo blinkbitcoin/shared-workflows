@@ -79,8 +79,11 @@ runs:
       env:
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
       run: bash "${{ github.action_path }}/../../../scripts/ci/pnpm-store-path.sh"
+    # Not on a self-hosted runner: its local store is already warm and kept
+    # between jobs (scripts/runner/job-cleanup.sh caps it), and a cache miss
+    # would upload the whole store, other repositories' packages included.
     - name: Cache pnpm store
-      if: inputs.install == 'true'
+      if: inputs.install == 'true' && runner.environment != 'self-hosted'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.store.outputs.path }}

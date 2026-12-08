@@ -272,9 +272,14 @@ jobs:
       - name: Prebuild (ios)
         if: ${{ steps.restore.outputs.cache-hit != 'true' }}
         run: bash "$WORKFLOWS_DIR/scripts/native/prebuild.sh" ios
+      # Not on a self-hosted runner: its ~/Library/Caches/CocoaPods is kept warm
+      # between jobs (scripts/runner/job-cleanup.sh caps it), and saving it would
+      # upload every repository's pods. Skipping ios/Pods there costs little: the
+      # iOS app cache above still applies, and on a miss pod install rebuilds
+      # ios/Pods from the warm download cache.
       - name: Restore CocoaPods
         id: pods
-        if: ${{ steps.restore.outputs.cache-hit != 'true' }}
+        if: ${{ steps.restore.outputs.cache-hit != 'true' && runner.environment != 'self-hosted' }}
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -304,8 +309,9 @@ jobs:
             ${{ inputs.working-directory }}/ios/build/Build/Products/${{ inputs.ios-configuration }}-iphonesimulator
             ${{ inputs.working-directory }}/ios/*.xcworkspace
           key: ${{ steps.keys.outputs.ios-key }}-${{ inputs.ios-configuration }}
+      # Not on a self-hosted runner, for the same reason as Restore CocoaPods.
       - name: Save CocoaPods
-        if: ${{ steps.restore.outputs.cache-hit != 'true' && steps.pods.outputs.cache-hit != 'true' && github.ref == inputs.default-branch }}
+        if: ${{ steps.restore.outputs.cache-hit != 'true' && steps.pods.outputs.cache-hit != 'true' && github.ref == inputs.default-branch && runner.environment != 'self-hosted' }}
         uses: actions/cache/save@v6
         with:
           path: |
