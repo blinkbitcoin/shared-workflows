@@ -70,3 +70,8 @@ export SETUP_ANDROID_AVD_DEVICE="pixel_10"
 export COCOAPODS_VERSION="1.17.0"
 # The simulator `scripts/setup/ios.sh --boot` creates if none exists.
 export IOS_SIMULATOR_DEVICE_TYPE_PREFIX="com.apple.CoreSimulator.SimDeviceType.iPhone-"
+# The GitHub Actions runner scripts/runner/host-setup.sh installs on a self-hosted Mac.
+export ACTIONS_RUNNER_VERSION="2.338.2"
+# SHA-256 of the osx-arm64 runner tarball of that release, from the osx-arm64
+# block of the release notes (github.com/actions/runner, tag v2.338.2).
+export ACTIONS_RUNNER_SHA256="25a065af409ffa317ab4d5a3b614dd15fc9c40f2172bc1b35a1b1258e919a388"

@@ -246,6 +246,19 @@
       "name": "IOS_SIMULATOR_DEVICE_TYPE_PREFIX",
       "value": "com.apple.CoreSimulator.SimDeviceType.iPhone-",
       "comment": ["The simulator `scripts/setup/ios.sh --boot` creates if none exists."]
+    },
+    {
+      "name": "ACTIONS_RUNNER_VERSION",
+      "value": "2.338.2",
+      "comment": ["The GitHub Actions runner scripts/runner/host-setup.sh installs on a self-hosted Mac."]
+    },
+    {
+      "name": "ACTIONS_RUNNER_SHA256",
+      "value": "25a065af409ffa317ab4d5a3b614dd15fc9c40f2172bc1b35a1b1258e919a388",
+      "comment": [
+        "SHA-256 of the osx-arm64 runner tarball of that release, from the osx-arm64",
+        "block of the release notes (github.com/actions/runner, tag v2.338.2)."
+      ]
     }
   ]
 }

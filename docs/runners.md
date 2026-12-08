@@ -99,6 +99,103 @@ the machine must provide it:
   you choose. A job that runs out of disk fails in the middle of a build, not
   with a clear message.
 
+## Self-hosted macOS runner
+
+A dedicated Apple Silicon Mac can run the iOS simulator E2E jobs directly, with
+no virtual machines. Two scripts set it up and keep it clean; no workflow
+changes, because an app only points its `macos-runner` input at the runner's
+label.
+
+**Requirements.**
+
+- Apple Silicon (arm64).
+- A dedicated macOS user for the runner, set to log in automatically (System
+  Settings, Users and Groups, Automatically log in as). The simulator needs a
+  logged-in GUI session, and the runner service is a LaunchAgent in it.
+- FileVault off, so the automatic login happens after a restart instead of the
+  Mac waiting at the login window.
+- At least 150 GB free on `/` at first setup.
+- Xcode installed, selected and past its first launch (`scripts/setup/ios.sh`
+  checks this and prints the commands that need an administrator password).
+
+**Get a registration token.** From the Runners page of the organisation's or
+repository's Settings, Actions, Runners, "New self-hosted runner", or:
+
+```sh
+gh api -X POST orgs/<organisation>/actions/runners/registration-token --jq .token
+# a repository runner: repos/<owner>/<repository>/actions/runners/registration-token
+```
+
+The token lasts an hour and is spent once the runner is registered.
+
+**Run the setup** as the runner's user, logged in at the Mac, from a checkout of
+this repository:
+
+```sh
+RUNNER_URL=https://github.com/<organisation> \
+RUNNER_REGISTRATION_TOKEN=<token> \
+  bash scripts/runner/host-setup.sh --yes
+```
+
+`scripts/runner/host-setup.sh` checks the machine (arm64, disk, automatic
+login, a GUI session), keeps it awake (`pmset`) and turns off automatic macOS
+updates, installs the toolchain and checks Xcode through
+`scripts/setup/toolchain.sh` and `ios.sh`, installs the actions runner pinned
+in `packages/app-tooling/versions.json` (`ACTIONS_RUNNER_VERSION`, its
+checksum verified), installs the job hooks, registers the runner and starts it
+as a service. Optional: `RUNNER_NAME` (default `hostname -s`), `RUNNER_LABELS`
+(default `macos-runner`, comma-separated for more), `RUNNER_GROUP`,
+`RUNNER_DIR` (default `~/actions-runner`) and `RUNNER_MIN_FREE_GB` (default
+60). Without `--yes` it asks before each change. Run it again any time: on a
+ready Mac it changes nothing and prints only `ok` lines, and once the runner is
+registered it needs no token.
+
+**Point an app at it** with the repository variable `MACOS_RUNNER=<label>`
+(`macos-runner` by default), which the caller passes as `macos-runner` (above).
+Add the label to the app's `.github/actionlint.yaml` (previous section).
+
+**What the job hooks clean.** `scripts/runner/job-cleanup.sh`, copied into
+`RUNNER_DIR/hooks`, runs before and after every job, so each job starts on a
+machine as clean as a hosted runner, keeping only the toolchain, Xcode and the
+simulator runtimes:
+
+- every simulator shut down and erased (the runtimes and device definitions
+  stay);
+- Xcode's DerivedData, the CoreSimulator caches, the CocoaPods download cache
+  and Maestro's test output;
+- the pnpm store: kept between jobs it grows with every repository and the
+  setup action would upload all of it to the cache, so it is emptied and
+  `actions/cache` restores it, as on a hosted runner;
+- after the job, its `RUNNER_TEMP` and its workspace;
+- this user's entries in `$TMPDIR` older than a day (Metro and haste caches).
+
+It deletes only inside `$HOME` and `RUNNER_DIR/_work` (and the user's own old
+entries in `$TMPDIR`). Before a job, if `/` still has less than
+`RUNNER_MIN_FREE_GB` free after cleaning, the job fails at once, naming the
+free space and what to remove: clearer than a build dying halfway with a full
+disk. After a job, a cleanup problem is a warning; it never fails a job that
+passed.
+
+**Remove or upgrade the runner.** The runner updates itself; `host-setup.sh`
+never replaces a configured runner. To move to a new pin, or to take the Mac
+out of service:
+
+```sh
+cd ~/actions-runner
+./svc.sh stop && ./svc.sh uninstall
+./config.sh remove --token <a removal token from the Runners page>
+```
+
+then, to come back, re-run `host-setup.sh` with a new registration token.
+
+**Security.** Jobs share one machine and run with the runner user's rights, so
+one job can read what another left, and anyone who can run a workflow on the
+runner can run code on the Mac. Use it only for private repositories, or a
+runner group limited to them; never for a public repository, where a pull
+request from a fork could run on it. Put no signing keys, App Store Connect
+credentials or other secrets on the Mac, and keep the jobs that need them
+(`build-ios.yml`, `publish-store.yml`) on hosted runners.
+
 ## KVM (Android emulator, Linux)
 
 `enable-kvm.sh` installs a udev rule so the `/dev/kvm` node is group-writable
