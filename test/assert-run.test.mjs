@@ -265,7 +265,7 @@ describe('assertRun', () => {
       'requests.stores: expected 0, got 1: POST api.appstoreconnect.apple.com /v1',
       'requests.undeclared: expected 0, got 2: (no host); POST api.github.com /graphql (operation RepositoryFindRef: query RepositoryFindRef { x })',
       'requests.denied: expected 0, got 1: GET registry.npmjs.org /x',
-      'requests.missed: expected 0, got 1: GET registry.npmjs.org /x (run make test-integration ARGS=--record)',
+      'requests.missed: expected 0, got 1: GET registry.npmjs.org /x (run make test-integration ARGS=--record-missing)',
       'requests.error: expected 0, got 1: (no host)',
       'requests.upstream-error: expected 0, got 1: (no host)',
       'requests.sink: expected 0, got 2: GET evil.test /; (no host)',
@@ -299,7 +299,7 @@ describe('assertRun', () => {
     const at = (method, outcome, extra = {}) => ({ ...proxy(outcome), method, path: '/@graphql-tools%2Fdelegate', ...extra });
     const cut = (method = 'GET', extra = {}) => at(method, 'upstream-error', { reason: 'aborted', ...extra });
     // publish-badges in run 10: npm closed the connection mid-body, pnpm retried, and the retry was recorded.
-    for (const outcome of ['recorded', 'recorded-earlier', 'replayed', 'served']) {
+    for (const outcome of ['recorded', 'recorded-earlier', 'revalidated', 'replayed', 'served']) {
       const { runDir } = fixture({ run: run({ 'requests.jsonl': lines([at('HEAD', 'recorded'), cut(), at('GET', outcome)]) }) });
       const result = assertRun(runDir, { jobs: {} }, []);
       assert.deepEqual(result.failures, [], outcome);

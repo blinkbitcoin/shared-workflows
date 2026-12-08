@@ -1,7 +1,8 @@
 // scripts/integration/package-proxy.mjs: the package proxy of an integration
 // run, which answers as the package registries inside the sealed network,
-// recording the real answers once (--mode record) and replaying them
-// afterwards (--mode replay).
+// recording the real answers once (--mode record), adding only what a
+// recording lacks (--mode record-missing), and replaying them afterwards
+// (--mode replay).
 //
 // Covered here: the cache key (the method, the host, the path with its query
 // string and the Accept, lower-cased and without the whitespace around commas
@@ -82,6 +83,7 @@ import {
   cacheKey,
   canonicalBody,
   canonicalJson,
+  changesUpstream,
   TEMPORARY_MAX_AGE_MS,
   createPackageProxy,
   inLiveOrder,
@@ -104,7 +106,7 @@ const scratch = mkdtempSync(path.join(tmpdir(), 'package-proxy-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 const ALLOW = ['registry.npmjs.org', 'nodejs.org', 'repo1.maven.org'];
-const MISS = (method, where) => `not recorded: ${method} ${where} - run make test-integration ARGS=--record`;
+const MISS = (method, where) => `not recorded: ${method} ${where} - run make test-integration ARGS=--record-missing`;
 
 // The test authority and a server certificate for the hosts the TLS tests use,
 // made by the run's own script.
@@ -845,6 +847,141 @@ test('recording again refreshes an entry', async () => {
   await replaying.close();
   assert.equal(replayed.body.toString(), 'version 2');
   assert.equal(readdirSync(dir).length, 1);
+});
+
+/** Record every URL of ROUTES (URL to answer) into a fresh cache through a record-mode proxy for ALLOW; resolves to the cache directory. */
+async function recorded(routes, allow = ALLOW) {
+  const dir = cacheDir();
+  const recording = await proxy('record', { dir, fetchImpl: upstream(routes).fetchImpl, allow });
+  for (const url of Object.keys(routes)) {
+    const { hostname, pathname } = new URL(url);
+    await send(recording.port, hostname, pathname);
+  }
+  await recording.close();
+  return dir;
+}
+
+test('changesUpstream is an npm package document or sigstore TUF metadata asked by GET or HEAD, never a tarball, a POST or another host', () => {
+  assert.equal(changesUpstream('GET', 'registry.npmjs.org', '/is-number'), true);
+  assert.equal(changesUpstream('HEAD', 'registry.npmjs.org', '/@scope%2fname'), true);
+  assert.equal(changesUpstream('GET', 'registry.npmjs.org', '/is-number/-/is-number-7.0.0.tgz'), false);
+  assert.equal(changesUpstream('POST', 'registry.npmjs.org', '/-/npm/v1/security/advisories/bulk'), false);
+  assert.equal(changesUpstream('POST', 'registry.npmjs.org', '/is-number'), false);
+  assert.equal(changesUpstream('GET', 'tuf-repo-cdn.sigstore.dev', '/timestamp.json'), true);
+  assert.equal(changesUpstream('GET', 'nodejs.org', '/dist/index.json'), false);
+});
+
+test('record-missing answers what the recording holds from it without asking upstream, and records what it lacks', async () => {
+  const tarball = 'https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz';
+  const dir = await recorded({ [tarball]: { body: BINARY }, 'https://nodejs.org/dist/index.json': { body: '[]' } });
+  const remote = upstream({
+    [tarball]: { body: 'not this' },
+    'https://nodejs.org/dist/index.json': { body: 'nor this' },
+    'https://registry.npmjs.org/is-odd/-/is-odd-3.0.1.tgz': { body: 'new' },
+  });
+  const filling = await proxy('record-missing', { dir, fetchImpl: remote.fetchImpl });
+  const held = await send(filling.port, 'registry.npmjs.org', '/is-number/-/is-number-7.0.0.tgz');
+  const index = await send(filling.port, 'nodejs.org', '/dist/index.json');
+  const lacked = await send(filling.port, 'registry.npmjs.org', '/is-odd/-/is-odd-3.0.1.tgz');
+  await filling.close();
+  assert.deepEqual(held.body, BINARY);
+  assert.equal(index.body.toString(), '[]');
+  assert.equal(lacked.body.toString(), 'new');
+  assert.deepEqual(remote.calls.map((call) => call.url), ['https://registry.npmjs.org/is-odd/-/is-odd-3.0.1.tgz'], 'upstream asked for what was missing alone');
+  assert.deepEqual(filling.entries.map((entry) => entry.outcome), ['replayed', 'replayed', 'recorded']);
+  const replaying = await proxy('replay', { dir });
+  const later = await send(replaying.port, 'registry.npmjs.org', '/is-odd/-/is-odd-3.0.1.tgz');
+  await replaying.close();
+  assert.equal(later.body.toString(), 'new', 'what it recorded is in the recording');
+});
+
+test('record-missing asks for a recorded package document again with its ETag and Last-Modified, and answers a 304 from the recording', async () => {
+  const modified = 'Mon, 07 Dec 2026 10:00:00 GMT';
+  const dir = await recorded({ 'https://registry.npmjs.org/is-number': { headers: { etag: '"v1"', 'last-modified': modified, 'content-type': 'application/json' }, body: '{"v":1}' } });
+  const remote = upstream({ 'https://registry.npmjs.org/is-number': { status: 304, headers: { etag: '"v1"' }, body: '' } });
+  const filling = await proxy('record-missing', { dir, fetchImpl: remote.fetchImpl });
+  // The client's own validator is never what goes up: the stored answer's is.
+  const answer = await send(filling.port, 'registry.npmjs.org', '/is-number', { headers: { 'if-none-match': '"the client\'s"' } });
+  const again = await send(filling.port, 'registry.npmjs.org', '/is-number');
+  await filling.close();
+  assert.equal(answer.status, 200);
+  assert.equal(answer.body.toString(), '{"v":1}');
+  assert.equal(answer.headers.etag, '"v1"');
+  assert.equal(again.body.toString(), '{"v":1}');
+  assert.equal(remote.calls.length, 1, 'asked once per recording');
+  assert.equal(remote.calls[0].headers['if-none-match'], '"v1"');
+  assert.equal(remote.calls[0].headers['if-modified-since'], modified);
+  assert.deepEqual(
+    filling.entries.map(({ outcome, status, key }) => ({ outcome, status, key })),
+    [
+      { outcome: 'revalidated', status: 200, key: cacheKey('GET', 'registry.npmjs.org', '/is-number') },
+      { outcome: 'recorded-earlier', status: 200, key: cacheKey('GET', 'registry.npmjs.org', '/is-number') },
+    ],
+  );
+  assert.equal(readdirSync(dir).length, 1, 'no 304 is stored');
+});
+
+test('record-missing asks with the Last-Modified alone when the recorded answer has no ETag', async () => {
+  const modified = 'Mon, 07 Dec 2026 10:00:00 GMT';
+  const dir = await recorded({ 'https://tuf-repo-cdn.sigstore.dev/timestamp.json': { headers: { 'last-modified': modified }, body: '{"signed":{}}' } }, ['tuf-repo-cdn.sigstore.dev']);
+  const remote = upstream({ 'https://tuf-repo-cdn.sigstore.dev/timestamp.json': { status: 304, body: '' } });
+  const filling = await proxy('record-missing', { dir, fetchImpl: remote.fetchImpl, allow: ['tuf-repo-cdn.sigstore.dev'] });
+  const answer = await send(filling.port, 'tuf-repo-cdn.sigstore.dev', '/timestamp.json');
+  await filling.close();
+  assert.equal(answer.body.toString(), '{"signed":{}}');
+  assert.equal(remote.calls[0].headers['if-modified-since'], modified);
+  assert.equal(remote.calls[0].headers['if-none-match'], undefined);
+  assert.deepEqual(filling.entries.map((entry) => entry.outcome), ['revalidated']);
+});
+
+test('record-missing records a package document that changed upstream over the recorded one', async () => {
+  const dir = await recorded({ 'https://registry.npmjs.org/is-number': { headers: { etag: '"v1"' }, body: '{"v":1}' } });
+  const remote = upstream({ 'https://registry.npmjs.org/is-number': { headers: { etag: '"v2"' }, body: '{"v":2}' } });
+  const filling = await proxy('record-missing', { dir, fetchImpl: remote.fetchImpl });
+  const answer = await send(filling.port, 'registry.npmjs.org', '/is-number');
+  await filling.close();
+  assert.equal(answer.body.toString(), '{"v":2}');
+  assert.equal(remote.calls[0].headers['if-none-match'], '"v1"');
+  assert.deepEqual(filling.entries.map((entry) => entry.outcome), ['recorded']);
+  const replaying = await proxy('replay', { dir });
+  const later = await send(replaying.port, 'registry.npmjs.org', '/is-number');
+  await replaying.close();
+  assert.equal(later.body.toString(), '{"v":2}');
+});
+
+test('record-missing asks for a recorded document whole when it has no ETag or Last-Modified, or is not a 200', async () => {
+  const dir = await recorded({
+    'https://registry.npmjs.org/plain': { body: 'old' },
+    'https://registry.npmjs.org/gone': { status: 404, headers: { etag: '"404"' }, body: 'not found' },
+  });
+  const remote = upstream({ 'https://registry.npmjs.org/plain': { body: 'new' }, 'https://registry.npmjs.org/gone': { body: 'back' } });
+  const filling = await proxy('record-missing', { dir, fetchImpl: remote.fetchImpl });
+  const plain = await send(filling.port, 'registry.npmjs.org', '/plain');
+  const gone = await send(filling.port, 'registry.npmjs.org', '/gone');
+  await filling.close();
+  assert.deepEqual([plain.body.toString(), gone.body.toString()], ['new', 'back']);
+  for (const call of remote.calls) {
+    assert.equal(call.headers['if-none-match'], undefined, call.url);
+    assert.equal(call.headers['if-modified-since'], undefined, call.url);
+  }
+});
+
+test('record-missing asks again whole when the recorded entry is gone by the time upstream answers 304', async () => {
+  const dir = await recorded({ 'https://registry.npmjs.org/is-number': { headers: { etag: '"v1"' }, body: '{"v":1}' } });
+  const file = path.join(dir, cacheKey('GET', 'registry.npmjs.org', '/is-number'));
+  const remote = upstream({
+    'https://registry.npmjs.org/is-number': (request) => {
+      if (!request.headers['if-none-match']) return { headers: { etag: '"v1"' }, body: '{"v":"whole"}' };
+      rmSync(file);
+      return { status: 304, body: '' };
+    },
+  });
+  const filling = await proxy('record-missing', { dir, fetchImpl: remote.fetchImpl });
+  const answer = await send(filling.port, 'registry.npmjs.org', '/is-number');
+  await filling.close();
+  assert.equal(answer.body.toString(), '{"v":"whole"}');
+  assert.equal(remote.calls.length, 2);
+  assert.deepEqual(filling.entries.map((entry) => entry.outcome), ['recorded']);
 });
 
 test('one recording asks upstream once per entry: a request while it records waits for it, a later one is answered from it', async () => {
@@ -1952,7 +2089,7 @@ test('main refuses an unknown flag, a missing or unknown mode, a missing file fl
     assert.equal(await main(argv, { stderr, stdout: sink() }), 2, argv.join(' '));
     assert.match(stderr.text, /usage: package-proxy\.mjs/);
   }
-  assert.match(USAGE, /--mode record\|replay/);
+  assert.match(USAGE, /--mode record\|record-missing\|replay/);
 });
 
 test('main refuses an --upstream-dns that is not an address with exit 2', async () => {
@@ -2046,6 +2183,13 @@ test('main records over TLS through the fetch it is given, logs to its file, and
     { service: 'proxy', host: 'registry.npmjs.org', method: 'GET', path: '/is-number', status: 200, outcome: 'recorded', accept: '', key: cacheKey('GET', 'registry.npmjs.org', '/is-number') },
   ]);
   assert.equal(readdirSync(path.join(scratch, 'main-cache-record')).length, 1);
+});
+
+test('main takes --mode record-missing', async () => {
+  const running = await started([...flags('record-missing'), '--port', '0'], { fetchImpl: upstream().fetchImpl });
+  running.stop();
+  assert.equal(await running.done, 0);
+  assert.match(running.line, /mode=record-missing/);
 });
 
 test('main replays from its cache directory, creating it when it is missing', async () => {

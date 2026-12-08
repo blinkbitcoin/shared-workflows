@@ -13,7 +13,7 @@ import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 
 export const USAGE =
-  'usage: package-proxy.mjs --mode record|replay --cache DIR --log FILE --cert FILE --key FILE [--allow HOST]... [--port N] [--upstream-dns ADDRESS]... [--missed-bodies DIR] [--snapshot-commit SHA]\n' +
+  'usage: package-proxy.mjs --mode record|record-missing|replay --cache DIR --log FILE --cert FILE --key FILE [--allow HOST]... [--port N] [--upstream-dns ADDRESS]... [--missed-bodies DIR] [--snapshot-commit SHA]\n' +
   '       package-proxy.mjs --mode tuf-expiry --cache DIR';
 
 /** How many redirects one request may follow before it is an upstream error. */
@@ -157,7 +157,7 @@ const DROPPED_REQUEST = new Set([
  * (or `recorded-earlier`) line of the same method and path says whether the
  * two differ by Accept or by something the log does not show.
  */
-const KEYED_OUTCOMES = new Set(['recorded', 'recorded-earlier', 'missed']);
+const KEYED_OUTCOMES = new Set(['recorded', 'recorded-earlier', 'revalidated', 'missed']);
 
 /** Does nothing; a stream callback or error listener whose outcome is handled elsewhere. */
 function ignore() {}
@@ -426,6 +426,14 @@ export async function recordedTufExpiry(cacheDir) {
  *   stored and logged `recorded`; any other is passed through and not
  *   stored, and it, an upstream that cannot be reached (502) or an answer cut
  *   short is logged `upstream-error`, with a `reason` where there is one.
+ * - MODE `record-missing`: records only what CACHEDIR lacks. An entry it holds
+ *   is answered from it, logged `replayed`, upstream never asked; one it
+ *   lacks is recorded as in MODE `record`. An entry that changes upstream
+ *   while its request stays the same (`changesUpstream`: npm's package
+ *   documents and sigstore's TUF metadata) is asked for again with the
+ *   stored answer's ETag and Last-Modified: a 304 is answered from the
+ *   stored entry, logged `revalidated`, and anything else is recorded over it.
+ *   Its waiters and later requests are answered as in MODE `record`.
  * - A transient upstream failure (a lookup timeout, a refused or reset
  *   connection, a 502, 503 or 504) is tried again after each of RETRYDELAYS
  *   milliseconds (`fetchWithRetries`); only the last failure is answered and
@@ -472,7 +480,8 @@ export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl, retr
 
 /**
  * Read REQ's body whole, make its cache key, and answer it from the cache in
- * MODE `replay` or from upstream in MODE `record`. A request whose body breaks
+ * MODE `replay`, from upstream in MODE `record`, or from either in MODE
+ * `record-missing`. A request whose body breaks
  * off before its end gets no answer: its client is gone.
  */
 async function answer(req, res, { host, note: noteRequest, mode, cacheDir, allowed, fetchImpl, retryDelays, session, missedDir, snapshotCommit }) {
@@ -506,10 +515,44 @@ async function answer(req, res, { host, note: noteRequest, mode, cacheDir, allow
   // request timeout ("error decoding response body", ERR_PNPM_META_FETCH_FAIL).
   // Replayed from this recording: a miss there is never logged, but asked for again.
   const earlier = (status, _replayed, where, extra) => note(status, 'recorded-earlier', where, extra);
+  let validators = null;
+  if (mode === 'record-missing') {
+    if (!changesUpstream(req.method, host, req.url)) {
+      if (await replay(req, res, { host, file, note, order: shaped.order, answerMiss: false })) return;
+    } else {
+      validators = await storedValidators(file);
+    }
+  }
   await answerRecording(req, res, {
     host, file, session, note, earlier, order: shaped.order,
-    fetch: () => record(req, res, { host, file, note, allowed, fetchImpl, retryDelays, body: shaped.upstream, order: shaped.order, rewritten: shaped.upstream !== body }),
+    fetch: () => record(req, res, { host, file, note, allowed, fetchImpl, retryDelays, body: shaped.upstream, order: shaped.order, rewritten: shaped.upstream !== body, validators }),
   });
+}
+
+/**
+ * Whether a recorded answer to METHOD HOST TARGET can go out of date while the
+ * request stays the same: an npm package document, which gains every version
+ * published after it was recorded (a tarball, under `/-/`, never changes), and
+ * sigstore's TUF metadata, whose timestamp expires within days. A recording
+ * that kept a stale one would lack the version a new pin names.
+ */
+export function changesUpstream(method, host, target) {
+  if (!BODILESS.has(method)) return false;
+  if (host === 'tuf-repo-cdn.sigstore.dev') return true;
+  return host === 'registry.npmjs.org' && !target.includes('/-/');
+}
+
+/**
+ * The conditional request headers that ask upstream whether FILE's answer is
+ * still current: its ETag as If-None-Match and its Last-Modified as
+ * If-Modified-Since. Null when FILE holds no whole 200 answer with either.
+ */
+async function storedValidators(file) {
+  const entry = await readEntry(file);
+  if (entry?.meta.status !== 200) return null;
+  const { etag, 'last-modified': lastModified } = Object(entry.meta.headers);
+  if (!etag && !lastModified) return null;
+  return { ...(etag ? { 'if-none-match': etag } : {}), ...(lastModified ? { 'if-modified-since': lastModified } : {}) };
 }
 
 /**
@@ -636,7 +679,7 @@ async function replay(req, res, { host, file: keyed, note, order, answerMiss = t
   if (!entry) {
     if (!answerMiss) return false;
     const kept = keep ? await keep() : {};
-    reply(res, 599, `not recorded: ${req.method} ${host}${req.url} - run make test-integration ARGS=--record`);
+    reply(res, 599, `not recorded: ${req.method} ${host}${req.url} - run make test-integration ARGS=--record-missing`);
     note(599, 'missed', undefined, kept);
     return false;
   }
@@ -679,9 +722,13 @@ async function replay(req, res, { host, file: keyed, note, order, answerMiss = t
  * in FILE, else to how it failed, for `failAgain`: `{ stored: false, status,
  * outcome, message, where, extra }`, with `cut` for an answer cut short.
  */
-async function record(req, res, { host, file, note, allowed, fetchImpl, retryDelays, body, order, rewritten }) {
+async function record(req, res, context) {
+  const { host, file, note, allowed, fetchImpl, retryDelays, order, rewritten, validators = null } = context;
+  let { body } = context;
   const first = `https://${host}${req.url}`;
-  let headers = { ...without(req.headers, DROPPED_REQUEST), 'accept-encoding': 'identity' };
+  // The client's own conditional headers are dropped (DROPPED_REQUEST); these
+  // are the stored answer's, and their 304 is never stored.
+  let headers = { ...without(req.headers, DROPPED_REQUEST), ...validators, 'accept-encoding': 'identity' };
   // A body rewritten into its canonical form goes up as plain JSON.
   if (rewritten) delete headers['content-encoding'];
   const fail = (status, outcome, message, where, extra) => {
@@ -698,6 +745,13 @@ async function record(req, res, { host, file, note, allowed, fetchImpl, retryDel
       answer = await fetchWithRetries(fetchImpl, { method, url, headers, body }, retryDelays);
     } catch (error) {
       return upstreamError(`${url}: ${error.message}${error.tries > 1 ? ` (after ${error.tries} tries)` : ''}`);
+    }
+    if (validators && answer.status === 304) {
+      answer.body.resume();
+      const revalidated = (status, _replayed, where, extra) => note(status, 'revalidated', where, extra);
+      if (await replay(req, res, { host, file, note: revalidated, order, answerMiss: false })) return { stored: true };
+      // The entry went between the question and the answer: ask for it whole.
+      return record(req, res, { ...context, validators: null });
     }
     const location = REDIRECTS.has(answer.status) ? answer.headers.location : undefined;
     if (!location) return keep(req, res, { answer, file, note, first, url, order });
@@ -945,7 +999,7 @@ export async function main(
   }
   const listenPort = port(values.port);
   const complete = values.cache && values.log && values.cert && values.key;
-  if (!['record', 'replay'].includes(values.mode) || !complete || listenPort === null) {
+  if (!['record', 'record-missing', 'replay'].includes(values.mode) || !complete || listenPort === null) {
     stderr.write(`${USAGE}\n`);
     return 2;
   }

@@ -50,7 +50,7 @@
 //              below 500 with a `reason`: upstream closed the connection
 //              partway through the body) that a later line of the same
 //              service, method, host and path shows the client's retry got:
-//              `recorded`, `recorded-earlier`, `replayed` or `served`. A cut
+//              `recorded`, `recorded-earlier`, `revalidated`, `replayed` or `served`. A cut
 //              with no such retry, and every 5xx or unreachable upstream,
 //              still counts;
 //              `sink` counts the sink lines whose
@@ -78,7 +78,7 @@ const OUTCOME_COUNTS = ['denied', 'forbidden', 'missed', 'undeclared', 'error', 
 const DEFAULT_REQUESTS = { stores: 0, undeclared: 0, denied: 0, forbidden: 0, missed: 0, error: 0, 'upstream-error': 0, sink: 0 };
 const NAMED_REQUESTS = 5;
 const NAMED_JOB_IDS = 10;
-const RECORD_HINT = 'run make test-integration ARGS=--record';
+const RECORD_HINT = 'run make test-integration ARGS=--record-missing';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const show = (value) => (value === undefined ? 'none' : JSON.stringify(value));
@@ -198,7 +198,7 @@ function checkJob(name, expected, { results, pathsById }) {
 }
 
 /** The outcomes of a request that got its answer: stored, or answered from a store. */
-const ANSWERED = ['recorded', 'recorded-earlier', 'replayed', 'served'];
+const ANSWERED = ['recorded', 'recorded-earlier', 'revalidated', 'replayed', 'served'];
 
 /** Whether ENTRY is an answer cut short partway through its body: a status below 500 with a reason. */
 const cutShort = (entry) => entry.outcome === 'upstream-error' && typeof entry.reason === 'string' && entry.status < 500;

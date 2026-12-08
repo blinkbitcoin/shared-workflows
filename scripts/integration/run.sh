@@ -4,7 +4,7 @@
 # local fake or the resolver sink
 # (docs/decisions/0027-integration-tests-sealed-network.md).
 #
-# Usage: run.sh [--record] [--refresh-cache] [SCENARIO...]
+# Usage: run.sh [--record | --record-missing] [--refresh-cache] [SCENARIO...]
 #
 # A SCENARIO is a directory under test/integration/scenarios holding caller.yml
 # (the workflow act runs; no top-level `name:`, see below), event.json and
@@ -13,6 +13,10 @@
 # --record refreshes the recorded downloads instead of replaying them, and
 # fetches the tags and branches of the mirrored actions again, and starts from
 # empty act caches (below), so what it records is what a cold run asks for.
+# --record-missing does the same, but downloads only what the recording lacks:
+# what it holds is answered from it, and an npm package document or sigstore's
+# TUF metadata, which change upstream, is asked again only if it has changed
+# (package-proxy.mjs). A dependency change records in minutes, not a gigabyte.
 # --refresh-cache empties the act caches of the scenarios it runs, and nothing else.
 #
 # Each scenario keeps one act cache of its own across runs,
@@ -125,7 +129,7 @@ source "$(dirname "$0")/../lib/android-sdk.sh"
 source "$(dirname "$0")/../lib/lock.sh"
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-usage="usage: run.sh [--record] [--refresh-cache] [SCENARIO...]"
+usage="usage: run.sh [--record | --record-missing] [--refresh-cache] [SCENARIO...]"
 
 # setup_error MESSAGE - a usage or setup error: exit 2, which a failed
 # scenario's 1 never is.
@@ -141,6 +145,10 @@ for arg in "$@"; do
   case "$arg" in
     --record)
       downloads=record
+      refresh_cache=1
+      ;;
+    --record-missing)
+      downloads=record-missing
       refresh_cache=1
       ;;
     --refresh-cache) refresh_cache=1 ;;
@@ -731,7 +739,7 @@ done
 
 remove_toolcache
 
-# The act caches outlive the run; --refresh-cache and --record empty the run's.
+# The act caches outlive the run; --refresh-cache, --record and --record-missing empty the run's.
 for scenario in "${scenarios_wanted[@]}"; do
   if [ -n "$refresh_cache" ]; then
     rm -rf "${actcache:?}/$scenario" || setup_error "could not empty the act cache $actcache/$scenario - remove it by hand"
@@ -749,9 +757,9 @@ docker network create --internal "integration-$run_id-$checkout_id" > /dev/null 
   setup_error "could not create the network integration-$run_id-$checkout_id"
 network="integration-$run_id-$checkout_id"
 # Recording needs the real registries, which the sealed network cannot reach,
-# so with --record the package proxy alone also joins an ordinary network of
+# so with --record or --record-missing the package proxy alone also joins an ordinary network of
 # the run's own. A replay has none: nothing in it has a route out.
-if [ "$downloads" = record ]; then
+if [ "$downloads" != replay ]; then
   docker network create "integration-egress-$run_id-$checkout_id" > /dev/null ||
     setup_error "could not create the network integration-egress-$run_id-$checkout_id, which the package proxy records through"
   egress="integration-egress-$run_id-$checkout_id"
@@ -840,7 +848,7 @@ fake_address() {
 
 # The package proxy answers as every package host: from the downloads recorded
 # under the user's cache, or, with --record, from the real hosts as it records
-# them (scripts/integration/package-proxy.mjs). Its upstream lookups go to a
+# them, or with --record-missing, from either (scripts/integration/package-proxy.mjs). Its upstream lookups go to a
 # public resolver, never Docker's, which would answer with the proxy itself.
 # github.com is on its allow list but not among its names: the fake GitHub
 # answers as github.com and forwards the release downloads to it, the only
@@ -856,7 +864,7 @@ if [ "$downloads" = replay ]; then
     setup_error "could not read the recorded sigstore metadata under $proxy_cache"
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   if [ -n "$tuf_expires" ] && [[ "$tuf_expires" < "$now" ]]; then
-    setup_error "recorded sigstore metadata expired on $tuf_expires; re-record with ARGS=--record"
+    setup_error "recorded sigstore metadata expired on $tuf_expires; record it again with ARGS=--record-missing"
   fi
 fi
 allow=(--allow github.com)
@@ -1008,7 +1016,7 @@ explain_unserved() {
   leaked="$(listed host)"
   [ -z "$leaked" ] || unserved_reasons+=("reached hosts nothing serves: $leaked")
   missed="$(listed missed)"
-  [ -z "$missed" ] || unserved_reasons+=("the package proxy has not recorded $missed - run make test-integration ARGS=--record")
+  [ -z "$missed" ] || unserved_reasons+=("the package proxy has not recorded $missed - run make test-integration ARGS=--record-missing")
   denied="$(listed denied)"
   [ -z "$denied" ] || unserved_reasons+=("the package proxy refused $denied: no package host it answers for")
   undeclared="$(listed undeclared)"
@@ -1042,10 +1050,11 @@ kill_reason() {
 group "Pin the fixture consumer"
 mark_requests > "$run_dir/.marks"
 consumer_status=0
-# --record has consumer.sh pin the consumer again instead of reusing its cache;
-# otherwise the variable is unset, whatever the caller's environment holds.
+# A recording has consumer.sh pin the consumer again instead of reusing its
+# cache, so the pin's requests are in it; otherwise the variable is unset,
+# whatever the caller's environment holds.
 consumer_refresh=()
-[ "$downloads" != record ] || consumer_refresh=(WORKFLOWS_INTEGRATION_CONSUMER_REFRESH=1)
+[ "$downloads" = replay ] || consumer_refresh=(WORKFLOWS_INTEGRATION_CONSUMER_REFRESH=1)
 consumer_commit="$(env -u WORKFLOWS_INTEGRATION_CONSUMER_REFRESH ${consumer_refresh[@]+"${consumer_refresh[@]}"} \
   WORKFLOWS_INTEGRATION_NETWORK="$network" WORKFLOWS_INTEGRATION_RUNNER_IMAGE="$runner_image" \
   WORKFLOWS_INTEGRATION_PROXY_ADDRESS="$proxy_address" WORKFLOWS_INTEGRATION_GITHUB_ADDRESS="$github_address" \
@@ -1551,7 +1560,7 @@ if [ -n "$slow_held" ]; then
   log "integration: no whole-run limit, the run holds slow-set scenarios ($slow_held), each bounded by its own timeoutSeconds"
 elif [ "${#runnable[@]}" -gt 0 ] && [ "$run_limit" -gt 0 ] && [ "$run_seconds" -gt "$run_limit" ]; then
   slowest="$(printf '%s\n' "${table[@]}" | env LC_ALL=C sort -rn | sed -n '1,3p' | awk '{ printf "%s%s (%ss)", (NR > 1 ? ", " : ""), $2, $1 }')"
-  if [ "$downloads" = record ]; then
+  if [ "$downloads" != replay ]; then
     printf '::warning::the default set took %ss to record, over the %ss a replay is held to; the slowest: %s\n' "$run_seconds" "$run_limit" "$slowest" >&2
   else
     printf '::error::the default set took %ss, over the %ss limit (the default set'"'"'s alone; a slow-set scenario has only its own timeoutSeconds); the slowest: %s\n' "$run_seconds" "$run_limit" "$slowest" >&2

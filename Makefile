@@ -137,7 +137,7 @@ test-smoke-local-android: ## test-smoke-local, then the unsigned Android build s
 # Not part of `check`: it needs Docker, builds two images the first time, and
 # runs each scenario's workflow under act on a network with no route out. See
 # CONTRIBUTING.md, "Running the integration tests".
-test-integration: ## Run the isolated integration scenarios in containers (SCENARIO=name for one, SET=slow for the slow set, ARGS=--record to refresh the recorded downloads, ARGS=--refresh-cache to empty the act caches first)
+test-integration: ## Run the isolated integration scenarios in containers (SCENARIO=name for one, SET=slow for the slow set, ARGS=--record to refresh the recorded downloads, ARGS=--record-missing to record only what they lack, ARGS=--refresh-cache to empty the act caches first)
 	SET='$(SET)' $(MISE) bash scripts/integration/run.sh $(ARGS) $(SCENARIO)
 # Not part of `check`: a live view of the newest run under .integration/, for a
 # second terminal while `make test-integration` runs. See CONTRIBUTING.md,

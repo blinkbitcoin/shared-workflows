@@ -271,6 +271,7 @@ make test-integration                  # the default set: every scenario under t
 make test-integration SET=slow         # the slow set: the scenarios whose expect.json says "set": "slow"
 make test-integration SCENARIO=hello   # one, whatever its set
 make test-integration ARGS=--record    # refresh the recorded downloads, from empty act caches
+make test-integration ARGS=--record-missing  # record only what the recording lacks, from empty act caches
 make test-integration ARGS=--refresh-cache  # empty the act caches of the scenarios run, then run them
 ```
 
@@ -606,7 +607,7 @@ by what its restored metadata cache holds, so a replayed abbreviated
 `registry.npmjs.org` request with no entry of its own is answered from the
 full document of the same URL, a superset of it (never the other way round),
 and so is a `*/*` request, which the registry answers with that document. Each
-`recorded`, `recorded-earlier` and `missed` line of `requests.jsonl` carries
+`recorded`, `recorded-earlier`, `revalidated` and `missed` line of `requests.jsonl` carries
 the `accept` and the `key` it was keyed on, so a miss can be set beside its
 recording. Nothing in the run has a route out. `ARGS=--record` gives the proxy
 alone a second, ordinary network for the run, through which it asks the real
@@ -622,7 +623,7 @@ it has not recorded, or one for a host off its list, fails the scenario,
 naming it:
 
 ```text
-FAIL npm 1s: requests.missed: expected 0, got 1: GET registry.npmjs.org /is-number (run make test-integration ARGS=--record) (act exited 1, its log: ...)
+FAIL npm 1s: requests.missed: expected 0, got 1: GET registry.npmjs.org /is-number (run make test-integration ARGS=--record-missing) (act exited 1, its log: ...)
 ```
 
 Recording asks the registries for every body unencoded, so the cache holds
@@ -632,6 +633,24 @@ one is answered from it and logged `recorded-earlier`. Every job of a cell
 asks for the same ~2,700 full npm documents, over a gigabyte unencoded, and
 asked once per job they filled the line until pnpm gave up on 30 MB tarballs
 after its 60-second request timeout (`error decoding response body`).
+
+`ARGS=--record-missing` records only what the store lacks, for when a
+dependency moved: like `--record` it starts from empty act caches and pins the
+consumer again, so every request a cold run makes is asked, but an entry the
+store holds is answered from it (`replayed`) and only a missing one goes
+upstream. Two kinds of entry change upstream while their request stays the
+same: an npm package document gains every version published since, and
+sigstore's TUF timestamp expires within days. Those are asked again with the
+stored answer's `ETag` and `Last-Modified`; an unchanged one costs a 304 and is
+answered from the store (`revalidated`), a changed one is recorded over it. A
+full `--record` downloads about 1.1 GB, all but about 130 MB of it npm package
+documents (pnpm's `minimumReleaseAge` and `trustPolicy` read every version's
+publish time and provenance, which only the full document has), and on a
+connection of a few megabytes a second the largest of them, 28 MB, does not
+arrive inside pnpm's 60 seconds. `--record-missing` downloads the documents
+that changed and the packages that are new. It keeps the mirrored actions'
+tags where they are, and what it holds is refreshed only by a full `--record`,
+which the nightly job runs whenever its inputs change.
 
 **The verdict is `scripts/integration/assert-run.mjs`'s, not act's exit
 status.** Once act ends, the run writes the cell's `github-state.json` (the
@@ -647,8 +666,8 @@ the proxy's and the fake GitHub's `missed`, `denied`, `forbidden`,
 `undeclared`, `error` and `upstream-error` lines all default to 0. An answer upstream cut short
 partway through its body (an `upstream-error` with a status below 500 and a
 `reason`) is not counted when a later line for the same method, host and path
-in that cell was answered (`recorded`, `recorded-earlier`, `replayed` or
-`served`): the client retried and got it. A cut with no such retry, a 5xx and
+in that cell was answered (`recorded`, `recorded-earlier`, `revalidated`,
+`replayed` or `served`): the client retried and got it. A cut with no such retry, a 5xx and
 an unreachable upstream still count. So a scenario that expects a job
 to fail passes when it fails; the result line still names act's exit status
 beside any failure.
@@ -659,7 +678,7 @@ scenario its cell's `fakes/`, `repos/`, `cell.log` (everything the cell
 printed), `act.jsonl` (act's `--json` log), `artifacts/`, `github-state.json`,
 `ota-state.json`, `verdict.json` (assert-run's) and `requests.jsonl`, its own
 cell's fakes' lines (the proxy's carry an `outcome`: `recorded`,
-`recorded-earlier`, `replayed`, `denied`, `missed` or `upstream-error`; the
+`recorded-earlier`, `revalidated`, `replayed`, `denied`, `missed` or `upstream-error`; the
 fake GitHub's `served`, `not-found`, `forwarded`, `undeclared` or `error`),
 and `consumer-requests.jsonl`, the lines from the fixture consumer's pin. The
 script exits 0 when every scenario passed, 1 when one failed (or the default

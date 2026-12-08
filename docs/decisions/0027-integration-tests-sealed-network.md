@@ -210,7 +210,8 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   out, so `scripts/integration/run.sh` refuses a caller, or a workflow it
   calls locally, that declares one (no workflow here does), and a call in the
   remote form, which act would fetch and run without that check.
-- Recording the package registries needs a route out, so `--record` gives
+- Recording the package registries needs a route out, so `--record` (and
+  `--record-missing`, which asks only for what the store lacks) gives
   the package proxy alone a second, ordinary bridge network for the run,
   removed with it; a replay has none. The proxy resolves upstream names
   through a public resolver (`1.1.1.1` by default), never Docker's, which

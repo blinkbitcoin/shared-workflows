@@ -1221,6 +1221,30 @@ exec /bin/cat \"\$@\""
   contains "$output" "downloads: record" || fail "the mode is not named: $output"
 }
 
+@test "--record-missing records like --record, cold act caches, the consumer pinned again and a route out, but keeps the mirrored tags and an expired sigstore timestamp does not stop it" {
+  export WORKFLOWS_INTEGRATION_UPSTREAM="file://$BATS_TEST_TMPDIR/upstream"
+  local upstream="$BATS_TEST_TMPDIR/upstream/org/tool" old network actcache="$XDG_CACHE_HOME/shared-workflows-integration/actcache"
+  upstream_action org/tool v1
+  old="$(git -C "$upstream" rev-parse HEAD)"
+  scenario uses $'on: workflow_dispatch\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: org/tool@v1'
+  run bash "$SCRIPT" uses
+  [ "$status" -eq 0 ] || fail "first run: $status $output"
+  upstream_action org/tool v1
+  printf 'cached\n' > "$actcache/uses/bolt.db"
+  tuf_timestamp 2020-01-02T03:04:05Z
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  : > "$(stub_log docker)"
+  run bash "$SCRIPT" --record-missing uses
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "downloads: record-missing" || fail "the mode is not named: $output"
+  [ ! -e "$actcache/uses/bolt.db" ] || fail "it ran on a warm act cache"
+  [ "$(cat "$FAKE_STATE/consumer-refresh")" = 1 ] || fail "the consumer was not pinned again: $(cat "$FAKE_STATE/consumer-refresh")"
+  network="$(the_network)"
+  contains "$(docker_calls "run -d --name $network-proxy")" "--mode record-missing" || fail "the proxy's mode: $(docker_calls 'run -d')"
+  docker_calls 'network create integration-egress-' | grep -q . || fail "no route out: $(docker_calls 'network create')"
+  [ "$(sed -n 1p "$(the_run)/actions.txt")" = "org/tool@v1 $old" ] || fail "it fetched the moved tag: $(cat "$(the_run)/actions.txt")"
+}
+
 @test "a sink entry fails the scenario, naming the host, and lands in its requests.jsonl" {
   scenario leaky
   FAKE_ACT_SINK_HOSTS="leak.example.org" run bash "$SCRIPT" leaky
@@ -1631,7 +1655,7 @@ proxy_lines() {
   FAKE_ACT_SINK_LINES="$lines" run bash "$SCRIPT" fetches
   [ "$status" -eq 1 ] || fail "status $status: $output"
   contains "$output" "FAIL fetches" || fail "no FAIL line: $output"
-  contains "$output" "requests.missed: expected 0, got 1: GET registry.npmjs.org /is-number (run make test-integration ARGS=--record)" ||
+  contains "$output" "requests.missed: expected 0, got 1: GET registry.npmjs.org /is-number (run make test-integration ARGS=--record-missing)" ||
     fail "the miss is not named: $output"
   not_contains "$(grep FAIL <<< "$output")" "is-odd" || fail "a replayed request is named: $output"
   not_contains "$(grep FAIL <<< "$output")" "requests.sink" || fail "the miss is reported as a sink host: $output"
@@ -1646,7 +1670,7 @@ proxy_lines() {
   local result
   result="$(grep '^FAIL fetches' <<< "$output")"
   contains "$result" "act exited 1" || fail "act's exit is not named: $result"
-  contains "$result" "requests.missed: expected 0, got 1: GET registry.npmjs.org /is-number (run make test-integration ARGS=--record)" ||
+  contains "$result" "requests.missed: expected 0, got 1: GET registry.npmjs.org /is-number (run make test-integration ARGS=--record-missing)" ||
     fail "the miss is not named: $result"
 }
 
@@ -1924,7 +1948,7 @@ consumer_files() {
   FAKE_PIN_MISSED=1 FAKE_PIN_BROKEN=1 run bash "$SCRIPT" hello
   [ "$status" -eq 2 ] || fail "status $status: $output"
   contains "$output" "could not pin the fixture consumer to the snapshot" || fail "the phase is not named: $output"
-  contains "$output" "the package proxy has not recorded GET registry.npmjs.org/pnpm - run make test-integration ARGS=--record" || fail "the miss is not named: $output"
+  contains "$output" "the package proxy has not recorded GET registry.npmjs.org/pnpm - run make test-integration ARGS=--record-missing" || fail "the miss is not named: $output"
   contains "$output" "$(the_run)/consumer-requests.jsonl" || fail "its requests are not named: $output"
   [ -z "$(docker_calls 'run --rm --name')" ] || fail "a scenario ran"
   docker_calls "network rm $(the_network)" | grep -q . || fail "network not removed: $(stub_calls docker)"
@@ -2011,7 +2035,7 @@ tuf_timestamp() {
   tuf_timestamp 2020-01-02T03:04:05Z
   run bash "$SCRIPT" hello
   [ "$status" -eq 2 ] || fail "status $status: $output"
-  contains "$output" "recorded sigstore metadata expired on 2020-01-02T03:04:05Z; re-record with ARGS=--record" || fail "no expiry message: $output"
+  contains "$output" "recorded sigstore metadata expired on 2020-01-02T03:04:05Z; record it again with ARGS=--record-missing" || fail "no expiry message: $output"
   [ -z "$(docker_calls 'run --rm --name' | grep -F -- '-act ')" ] || fail "a cell started: $(stub_calls docker)"
   run bash "$SCRIPT" --record hello
   [ "$status" -eq 0 ] || fail "--record was stopped: $output"
