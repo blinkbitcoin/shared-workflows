@@ -10,7 +10,7 @@
 // mise activated and `APP_PORT_BASE=8090 make dev` moves every service. The table
 // is the family's (Metro +1, mock API +2, web preview +3) unless the `ports`
 // section of app-tooling.json names another: `base`, `services` and `apiPath`.
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { ConfigError, portTable, readSection } from '../lib/config.mjs';
 import { isProgram } from '../lib/is-program.mjs';
@@ -49,12 +49,22 @@ export function main(
   }
   try {
     const table = portTable(readSection(root, 'ports', read));
-    log((shell ? envLines(env, table) : tableLines(env, table)).join('\n'));
+    // The real path: a checkout reached through a symlink keeps its own base.
+    const checkout = realpathOr(root);
+    log((shell ? envLines(env, table, checkout) : tableLines(env, table, checkout)).join('\n'));
     return 0;
   } catch (e) {
     if (!(e instanceof ConfigError || e instanceof PortError)) throw e;
     error(`ports: ${e.message}`);
     return 2;
+  }
+}
+
+function realpathOr(dir) {
+  try {
+    return realpathSync(dir);
+  } catch {
+    return dir;
   }
 }
 

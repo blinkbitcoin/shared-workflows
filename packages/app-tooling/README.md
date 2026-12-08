@@ -49,7 +49,7 @@ exports is there for its own tests, and may change in any release.
 
 | Import | Exports |
 |---|---|
-| `@blinkbitcoin/app-tooling/ports` | `resolvePorts`, `baseFrom`, `portFrom`, `mockApiUrl`, `envLines`, `tableLines`, `BASE_VAR`, `BASE_DEFAULT`, `SERVICES`, `PortError` ([Ports and the web export](#ports-and-the-web-export)), typed |
+| `@blinkbitcoin/app-tooling/ports` | `resolvePorts`, `baseFrom`, `defaultBase`, `worktreeBase`, `portFrom`, `mockApiUrl`, `envLines`, `tableLines`, `BASE_VAR`, `BASE_DEFAULT`, `SERVICES`, `WORKTREE_BASE_FIRST`, `WORKTREE_BASE_STEP`, `WORKTREE_BASE_SLOTS`, `PortError` ([Ports and the web export](#ports-and-the-web-export)), typed |
 | `@blinkbitcoin/app-tooling/check-ports` | `main`: `check-ports` run in-process, `main(argv, io)` returning the exit code |
 | `@blinkbitcoin/app-tooling/llm` | `adapterFor`, `KEY_ENV`, `EFFORTS`, `parseEffort`, `parseExtraParams` ([`gen-store-notes`](#gen-store-notes)) |
 | `@blinkbitcoin/app-tooling/llm-request` | `thinks`, `mergeRequest`, `unfence` |
@@ -454,13 +454,23 @@ check-ports           # fail on a tracked file that hardcodes one of them
 build-web [args]      # expo export --platform web, then dist/404.html
 ```
 
-Every port derives from `APP_PORT_BASE` (default 8080) plus a fixed offset: Metro +1
-(8081 is Expo's own default), the mock API +2 and the web preview +3, each with its own
-override variable (`METRO_PORT`, `MOCK_API_PORT`, `WEB_PREVIEW_PORT`). Eval-ing
-`ports --sh` in a Makefile's run targets works in a shell with no mise activated, and
+Every port derives from `APP_PORT_BASE` plus a fixed offset: Metro +1 (8081 is Expo's
+own default), the mock API +2 and the web preview +3, each with its own override
+variable (`METRO_PORT`, `MOCK_API_PORT`, `WEB_PREVIEW_PORT`). Eval-ing `ports --sh` in a
+Makefile's run targets works in a shell with no mise activated, and
 `APP_PORT_BASE=8090 make dev` moves everything. `mise` exports only the base: a
 mirrored `METRO_PORT` in the environment looks like a deliberate override, so the base
 would silently stop moving anything.
+
+When nothing sets the base, it depends on where `ports` runs. On CI (`CI` set) it is
+8080, the ports the shared E2E workflow reverses into the emulator. Anywhere else it is
+the checkout's own: a hash of the folder's real path picks one of 2,900 blocks of ten
+ports from 20000 to 48999 (`worktreeBase`). Two worktrees, or two agents each in their
+own, never fight over Metro or the mock API, and a worktree keeps the same ports from
+run to run. A `ports.base` in `app-tooling.json` or an exported `APP_PORT_BASE` still
+wins, which also settles the rare pair of worktrees that hash to the same block. So a
+mise config that exports a fixed default (`APP_PORT_BASE = "…default(value='8080')"`)
+turns this off; leave the base unset there to keep it.
 
 An app with other services names its own table in the `ports` section of
 `app-tooling.json`: `base`, `services` (each with `offset`, `env` and `what`) and
