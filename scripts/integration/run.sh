@@ -157,6 +157,19 @@ for arg in "$@"; do
   esac
 done
 
+# A recording fetches over the machine's own connection, often a hundredth of
+# a GitHub runner's, and the clients' timeouts are a whole request's, set for
+# the runner: mise gives up on a download after 30 seconds (a 192 MB JDK at
+# 2.5 MB/s takes 77) and pnpm on a request after 60, with the line shared by
+# dozens. So a recording's jobs and its pin step get timeouts the cell's own
+# limit bounds instead; a replay, from disk, keeps the clients' own, and its
+# jobs are held to them.
+fetch_timeout_ms=1800000
+recording_env=()
+if [ "$downloads" != replay ]; then
+  recording_env=(--env MISE_HTTP_TIMEOUT=30m --env "PNPM_CONFIG_FETCH_TIMEOUT=$fetch_timeout_ms" --env "NPM_CONFIG_FETCH_TIMEOUT=$fetch_timeout_ms")
+fi
+
 # A missing tool is a setup error (exit 2), like Docker not running.
 for tool in docker cksum yq git node; do
   command -v "$tool" > /dev/null 2>&1 || setup_error "missing command: $tool, which an integration run needs (mise install gives the tools .mise.toml pins)"
@@ -1059,11 +1072,12 @@ group "Pin the fixture consumer"
 mark_requests > "$run_dir/.marks"
 consumer_status=0
 # A recording has consumer.sh pin the consumer again instead of reusing its
-# cache, so the pin's requests are in it; otherwise the variable is unset,
-# whatever the caller's environment holds.
+# cache, so the pin's requests are in it, with pnpm's timeout raised as its
+# jobs' are (recording_env); otherwise both variables are unset, whatever the
+# caller's environment holds.
 consumer_refresh=()
-[ "$downloads" = replay ] || consumer_refresh=(WORKFLOWS_INTEGRATION_CONSUMER_REFRESH=1)
-consumer_commit="$(env -u WORKFLOWS_INTEGRATION_CONSUMER_REFRESH ${consumer_refresh[@]+"${consumer_refresh[@]}"} \
+[ "$downloads" = replay ] || consumer_refresh=(WORKFLOWS_INTEGRATION_CONSUMER_REFRESH=1 "WORKFLOWS_INTEGRATION_FETCH_TIMEOUT=$fetch_timeout_ms")
+consumer_commit="$(env -u WORKFLOWS_INTEGRATION_CONSUMER_REFRESH -u WORKFLOWS_INTEGRATION_FETCH_TIMEOUT ${consumer_refresh[@]+"${consumer_refresh[@]}"} \
   WORKFLOWS_INTEGRATION_NETWORK="$network" WORKFLOWS_INTEGRATION_RUNNER_IMAGE="$runner_image" \
   WORKFLOWS_INTEGRATION_PROXY_ADDRESS="$proxy_address" WORKFLOWS_INTEGRATION_GITHUB_ADDRESS="$github_address" \
   WORKFLOWS_INTEGRATION_PROXY_LOG="$fakes_dir/proxy.jsonl" \
@@ -1310,6 +1324,7 @@ run_cell() {
     --action-cache-path /integration/actcache/actions \
     -s GITHUB_TOKEN=integration-fake-token \
     --env GH_TELEMETRY=false --env DO_NOT_TRACK=1 \
+    ${recording_env[@]+"${recording_env[@]}"} \
     ${sdk_options[@]+"${sdk_options[@]}"} \
     ${files[@]+"${files[@]}"} \
     ${substitutions[@]+"${substitutions[@]}"} \

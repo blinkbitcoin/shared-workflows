@@ -638,7 +638,12 @@ directory of marks, `.checked/<run id>` in the store: an entry any of them
 fetched upstream, recorded or revalidated, is marked there, and every other
 proxy of the run answers it from the store (`recorded-earlier`), so a run asks
 upstream once per entry, not once per scenario. The run removes its marks
-when it ends.
+when it ends. A recording also fetches over this machine's own connection,
+where a whole request outlasts the timeouts the clients keep for a GitHub
+runner (mise gives a download 30 seconds, pnpm a request 60), so its jobs and
+its pin step get 30 minutes instead (`MISE_HTTP_TIMEOUT`,
+`PNPM_CONFIG_FETCH_TIMEOUT` and `NPM_CONFIG_FETCH_TIMEOUT`, bounded by each
+scenario's own limit); a replay, served from disk, keeps the clients' own.
 
 `ARGS=--record-missing` records only what the store lacks, for when a
 dependency moved: like `--record` it starts from empty act caches and pins the

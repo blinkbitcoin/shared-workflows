@@ -1630,6 +1630,23 @@ proxy_lines() {
   [ -z "$(docker_calls 'network connect')" ] || fail "the proxy was given a route out: $(docker_calls 'network connect')"
 }
 
+@test "a recording's jobs and pin step get timeouts its own connection can meet; a replay's keep the clients' own, whatever the caller's environment holds" {
+  run bash "$SCRIPT" --record-missing hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local act pin
+  act="$(docker_calls "run --rm --name $(cell_network hello)-act")"
+  contains "$act" "--env MISE_HTTP_TIMEOUT=30m --env PNPM_CONFIG_FETCH_TIMEOUT=1800000 --env NPM_CONFIG_FETCH_TIMEOUT=1800000 " || fail "the jobs' timeouts: $act"
+  pin="$(docker_calls fix-tooling-pin)"
+  contains "$pin" "-e PNPM_CONFIG_FETCH_TIMEOUT=1800000 -e NPM_CONFIG_FETCH_TIMEOUT=1800000 " || fail "the pin step's timeout: $pin"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  : > "$(stub_log docker)"
+  WORKFLOWS_INTEGRATION_FETCH_TIMEOUT=5 WORKFLOWS_INTEGRATION_CONSUMER_REFRESH=1 run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "replay: $status $output"
+  act="$(docker_calls "run --rm --name $(cell_network hello)-act")"
+  not_contains "$act" "TIMEOUT" || fail "a replay's jobs: $act"
+  not_contains "$(docker_calls run)" "FETCH_TIMEOUT" || fail "a replay's containers: $(docker_calls run)"
+}
+
 @test "a recording's proxies, one per cell, share the run's marks of what they fetched, removed with the run; a replay's have none" {
   local cache="$XDG_CACHE_HOME/shared-workflows-integration/proxy" run_id
   mkdir -p "$cache/.checked/20200101T000000Z"

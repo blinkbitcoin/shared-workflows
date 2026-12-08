@@ -208,6 +208,20 @@ at_main() { git -C "$TARGET" show "main:$1"; }
   contains "$call" "--add-host codeload.github.com:10.0.0.4" || fail "codeload: $call"
   contains "$call" "-v $REPO_ROOT:$REPO_ROOT:ro" || fail "this checkout, read-only: $call"
   contains "$call" " integration-runner:test " || fail "the image: $call"
+  not_contains "$call" "FETCH_TIMEOUT" || fail "pnpm's own timeout was replaced: $call"
+}
+
+@test "WORKFLOWS_INTEGRATION_FETCH_TIMEOUT gives pnpm in the pin step that timeout, under both spellings" {
+  WORKFLOWS_INTEGRATION_FETCH_TIMEOUT=1800000 run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
+  contains "$(stub_calls docker)" "-e PNPM_CONFIG_FETCH_TIMEOUT=1800000 -e NPM_CONFIG_FETCH_TIMEOUT=1800000 " || fail "the timeout: $(stub_calls docker)"
+}
+
+@test "a WORKFLOWS_INTEGRATION_FETCH_TIMEOUT that is not a number of milliseconds fails before the pin step, naming it" {
+  WORKFLOWS_INTEGRATION_FETCH_TIMEOUT=30m run --separate-stderr bash "$SCRIPT" "$CACHE" "$REPOS" "$SNAPSHOT"
+  [ "$status" -ne 0 ] || fail "accepted 30m: $output $stderr"
+  contains "$stderr" "WORKFLOWS_INTEGRATION_FETCH_TIMEOUT" || fail "not named: $stderr"
+  [ "$(pins)" -eq 0 ] || fail "the pin program ran: $(stub_calls docker)"
 }
 
 @test "a failed lockfile refresh fails, naming the package proxy's log, and writes no consumer" {

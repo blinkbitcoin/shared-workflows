@@ -37,6 +37,10 @@
 #   WORKFLOWS_INTEGRATION_PROXY_LOG       the package proxy's request log, named
 #                                         when the lockfile refresh fails
 # WORKFLOWS_INTEGRATION_CONSUMER names another consumer.json (the tests').
+# WORKFLOWS_INTEGRATION_FETCH_TIMEOUT, milliseconds, replaces pnpm's own
+# request timeout in the pin step (PNPM_CONFIG_FETCH_TIMEOUT and the npm
+# spelling): a recording sets it, since it fetches over the machine's own
+# connection, where a large package outlasts the 60 seconds pnpm allows.
 #
 # Before the pin, every *.patch in test/integration/consumer-migrations/ (or
 # WORKFLOWS_INTEGRATION_MIGRATIONS, for the tests) is applied to the template,
@@ -336,6 +340,11 @@ done
 
 # corepack enable installs its shims into $HOME/bin, which must exist.
 mkdir -p "$scratch/home/bin"
+timeouts=()
+if [ -n "${WORKFLOWS_INTEGRATION_FETCH_TIMEOUT:-}" ]; then
+  require_uint WORKFLOWS_INTEGRATION_FETCH_TIMEOUT:"milliseconds pnpm waits on one request in the pin step"
+  timeouts=(-e "PNPM_CONFIG_FETCH_TIMEOUT=$WORKFLOWS_INTEGRATION_FETCH_TIMEOUT" -e "NPM_CONFIG_FETCH_TIMEOUT=$WORKFLOWS_INTEGRATION_FETCH_TIMEOUT")
+fi
 log "consumer: pinning @blinkbitcoin/app-tooling to $snapshot in$callers"
 pin_status=0
 docker run --rm --network "$WORKFLOWS_INTEGRATION_NETWORK" \
@@ -344,7 +353,7 @@ docker run --rm --network "$WORKFLOWS_INTEGRATION_NETWORK" \
   --add-host "github.com:$WORKFLOWS_INTEGRATION_GITHUB_ADDRESS" \
   --add-host "codeload.github.com:$WORKFLOWS_INTEGRATION_GITHUB_ADDRESS" \
   -v "$root:$root:ro" -v "$scratch:$scratch" \
-  -e "HOME=$scratch/home" -e COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+  -e "HOME=$scratch/home" -e COREPACK_ENABLE_DOWNLOAD_PROMPT=0 ${timeouts[@]+"${timeouts[@]}"} \
   -w "$work" \
   "$WORKFLOWS_INTEGRATION_RUNNER_IMAGE" \
   bash -c 'corepack enable --install-directory "$HOME/bin" && PATH="$HOME/bin:$PATH" && exec node "$0" --root "$1"' \
