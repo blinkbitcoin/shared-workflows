@@ -209,6 +209,7 @@ point_at_metro_stub() {
   cat >> "$bin/adb" <<'STUB'
 case "$*" in
   *"run-as"*"cat > "*) cat > "$BATS_TEST_TMPDIR/prefs-written" ;;
+  *"getprop ro.kernel.qemu"*) printf '%s\r\n' "${ADB_QEMU:-0}" ;;
   *"run-as"*"cat shared_prefs"*) printf '%s\r\n' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>" '<map>' '    <boolean name="fps_debug" value="true" />' '    <string name="debug_http_host">localhost:9999</string>' '</map>' ;;
 esac
 STUB
@@ -239,4 +240,16 @@ STUB
   write_line="$(grep -n 'cat > shared_prefs' "$CALLS" | cut -d: -f1)"
   start_line="$(grep -n 'am start -n' "$CALLS" | cut -d: -f1)"
   [ "$write_line" -lt "$start_line" ] || fail "the app started before it was pointed at Metro: $(cat "$CALLS")"
+}
+
+@test "on an emulator the app is pointed at the host's loopback alias, which needs no reverse" {
+  point_at_metro_stub
+  printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
+  ( sleep 1; printf ' BUNDLE  ./index.js\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  ADB_QEMU=1 WORKFLOWS_METRO_PORT=33631 WORKFLOWS_NATIVE_STACK_INPUT=bare GITHUB_WORKSPACE="$FIXTURES/consumer-bare" \
+    WORKING_DIRECTORY=. WORKFLOWS_DEV_CLIENT=false launch android
+  wait
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  contains "$(cat "$BATS_TEST_TMPDIR/prefs-written")" '<string name="debug_http_host">10.0.2.2:33631</string>' \
+    || fail "written: $(cat "$BATS_TEST_TMPDIR/prefs-written")"
 }

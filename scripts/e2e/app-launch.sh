@@ -36,21 +36,24 @@ YAML
 # reverse` never sees. When this run's Metro listens elsewhere - a checkout's own
 # port from `ports`, with one build serving every checkout - tell the app where:
 # React Native reads its dev server host from the debug_http_host preference, the
-# one its dev menu's "Change bundle location" writes. localhost, so the reverse
-# android-emulator.sh set up carries it, on an emulator and a USB device alike. The
-# app's other preferences are kept; it must not be running, or it writes its own
-# copy back over this one.
+# one its dev menu's "Change bundle location" writes. On an emulator that host is
+# 10.0.2.2, the host's loopback, reached directly: Maestro clears `adb reverse` when it
+# sets up its driver, so a flow that restarts the app would otherwise lose Metro. A
+# USB device has no such alias and gets localhost, carried by the reverse. The app's
+# other preferences are kept; it must not be running, or it writes its own copy back
+# over this one.
 workflows_point_android_at_metro() { # <app id>
-  local prefs="shared_prefs/$1_preferences.xml" current
+  local prefs="shared_prefs/$1_preferences.xml" current host=localhost
+  [ "$(adb shell getprop ro.kernel.qemu 2>/dev/null | tr -d '\r')" = 1 ] && host=10.0.2.2
   current="$(adb shell "run-as $1 cat $prefs 2>/dev/null" | tr -d '\r' || true)"
   current="$(printf '%s\n' "$current" | grep -v 'name="debug_http_host"' | grep -v '^<?xml' | grep -v '^</\?map' || true)"
   {
     printf '%s\n' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>" '<map>'
     [ -z "$current" ] || printf '%s\n' "$current"
-    printf '    <string name="debug_http_host">localhost:%s</string>\n' "$WORKFLOWS_METRO_PORT"
+    printf '    <string name="debug_http_host">%s:%s</string>\n' "$host" "$WORKFLOWS_METRO_PORT"
     printf '%s\n' '</map>'
   } | adb shell "run-as $1 sh -c 'mkdir -p shared_prefs && cat > $prefs'"
-  log "pointed $1 at Metro on localhost:$WORKFLOWS_METRO_PORT (debug_http_host)"
+  log "pointed $1 at Metro on $host:$WORKFLOWS_METRO_PORT (debug_http_host)"
 }
 
 platform="$(workflows_platform "${1:-}")"
