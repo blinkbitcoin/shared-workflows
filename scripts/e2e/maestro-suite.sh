@@ -85,6 +85,12 @@ run_maestro_suite() {
   # step's timeout-minutes and cost another suite's worth of wall clock.
   if [ "$status" -ne 0 ] && [ "$status" -ne 124 ]; then
     warn "Maestro suite failed (status $status) - rerunning the suite once"
+    # The platform's chance to restore what a failed attempt can take with it (an adb
+    # reconnect drops the Android port reverses); a failure here leaves the retry to
+    # show it.
+    if declare -F workflows_before_retry >/dev/null; then
+      workflows_before_retry || warn "workflows_before_retry failed"
+    fi
     status=0
     group "maestro test ($display_name, retry)"
     bounded_maestro "$bound" maestro "${args[@]}" || status=$?

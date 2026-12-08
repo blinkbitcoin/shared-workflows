@@ -163,6 +163,15 @@ STUB
   contains "$output" "status 0" || fail "output: $output"
 }
 
+@test "run: a platform's workflows_before_retry runs between the attempts, and its failure does not stop the rerun" {
+  MAESTRO_STATUSES="1 0" in_suite_shell 'workflows_before_retry() { echo "before-retry" >> "$CALLS"; return 3; }; prepare_maestro_suite; run_maestro_suite android Android --; echo "status $?"'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(grep -v '^curl' "$CALLS" | grep -E '^(maestro|before-retry)' | cut -d' ' -f1 | tr '\n' ' ')" = "maestro before-retry maestro " ] \
+    || fail "the hook did not run between the attempts: $(cat "$CALLS")"
+  contains "$output" "::warning::workflows_before_retry failed" || fail "output: $output"
+  contains "$output" "status 0" || fail "output: $output"
+}
+
 @test "run: a suite that fails twice returns the rerun's status, without the report check" {
   MAESTRO_STATUSES="1 2" in_suite_shell 'prepare_maestro_suite; run_maestro_suite android Android --; echo "status $?"'
   [ "$status" -eq 0 ] || fail "the snippet itself failed: $output"
