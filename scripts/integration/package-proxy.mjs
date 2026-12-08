@@ -13,7 +13,7 @@ import { parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 
 export const USAGE =
-  'usage: package-proxy.mjs --mode record|record-missing|replay --cache DIR --log FILE --cert FILE --key FILE [--allow HOST]... [--port N] [--upstream-dns ADDRESS]... [--missed-bodies DIR] [--snapshot-commit SHA]\n' +
+  'usage: package-proxy.mjs --mode record|record-missing|replay --cache DIR --log FILE --cert FILE --key FILE [--allow HOST]... [--port N] [--upstream-dns ADDRESS]... [--missed-bodies DIR] [--snapshot-commit SHA] [--checked-for RUN]\n' +
   '       package-proxy.mjs --mode tuf-expiry --cache DIR';
 
 /** How many redirects one request may follow before it is an upstream error. */
@@ -434,6 +434,13 @@ export async function recordedTufExpiry(cacheDir) {
  *   stored answer's ETag and Last-Modified: a 304 is answered from the
  *   stored entry, logged `revalidated`, and anything else is recorded over it.
  *   Its waiters and later requests are answered as in MODE `record`.
+ * - CHECKEDDIR, when given (`--checked-for RUN`: CACHEDIR/.checked/RUN), is
+ *   shared by every proxy of one run, each scenario's cell having its own: an
+ *   entry one of them fetched upstream in MODE `record` or `record-missing`,
+ *   recorded or revalidated, leaves an empty file named for its key there, and
+ *   any proxy of the run answers an entry so marked from CACHEDIR, logged
+ *   `recorded-earlier`, instead of asking upstream again. Without it each
+ *   cell's proxy asked for every package document of the run once more.
  * - A transient upstream failure (a lookup timeout, a refused or reset
  *   connection, a 502, 503 or 504) is tried again after each of RETRYDELAYS
  *   milliseconds (`fetchWithRetries`); only the last failure is answered and
@@ -449,7 +456,7 @@ export async function recordedTufExpiry(cacheDir) {
  *   bytes as they came over the wire coming back; it follows no redirect.
  *   `upstreamFetch` is the real one.
  */
-export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl, retryDelays = RETRY_DELAYS_MS, missedDir = null, snapshotCommit = '' }) {
+export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl, retryDelays = RETRY_DELAYS_MS, missedDir = null, snapshotCommit = '', checkedDir = null }) {
   const allowed = new Set(allow.map((host) => host.toLowerCase()));
   const answered = [...allowed].map((host) => (ALLOWED_PATHS.has(host) ? `${host} (${ALLOWED_PATHS.get(host).what} alone)` : host)).join(', ');
   // Record mode's own memory: the entries this proxy has stored, and those it
@@ -472,7 +479,7 @@ export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl, retr
       note(403, 'denied');
       return;
     }
-    answer(req, res, { host, note, mode, cacheDir, allowed, fetchImpl, retryDelays, session, missedDir, snapshotCommit });
+    answer(req, res, { host, note, mode, cacheDir, allowed, fetchImpl, retryDelays, session, missedDir, snapshotCommit, checkedDir });
   };
   handler.inFlight = session.inFlight;
   return handler;
@@ -484,7 +491,7 @@ export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl, retr
  * `record-missing`. A request whose body breaks
  * off before its end gets no answer: its client is gone.
  */
-async function answer(req, res, { host, note: noteRequest, mode, cacheDir, allowed, fetchImpl, retryDelays, session, missedDir, snapshotCommit }) {
+async function answer(req, res, { host, note: noteRequest, mode, cacheDir, allowed, fetchImpl, retryDelays, session, missedDir, snapshotCommit, checkedDir }) {
   let body;
   try {
     body = await buffer(req);
@@ -516,17 +523,42 @@ async function answer(req, res, { host, note: noteRequest, mode, cacheDir, allow
   // Replayed from this recording: a miss there is never logged, but asked for again.
   const earlier = (status, _replayed, where, extra) => note(status, 'recorded-earlier', where, extra);
   let validators = null;
-  if (mode === 'record-missing') {
-    if (!changesUpstream(req.method, host, req.url)) {
-      if (await replay(req, res, { host, file, note, order: shaped.order, answerMiss: false })) return;
-    } else {
-      validators = await storedValidators(file);
-    }
+  if (mode === 'record-missing' && !changesUpstream(req.method, host, req.url)) {
+    if (await replay(req, res, { host, file, note, order: shaped.order, answerMiss: false })) return;
   }
+  // Fetched upstream by another proxy of this run: answered from what it stored.
+  const checked = checkedDir ? path.join(checkedDir, key) : null;
+  if (checked && (await marked(checked))) {
+    if (await replay(req, res, { host, file, note: earlier, order: shaped.order, answerMiss: false })) return;
+  }
+  if (mode === 'record-missing') validators = await storedValidators(file);
   await answerRecording(req, res, {
     host, file, session, note, earlier, order: shaped.order,
-    fetch: () => record(req, res, { host, file, note, allowed, fetchImpl, retryDelays, body: shaped.upstream, order: shaped.order, rewritten: shaped.upstream !== body, validators }),
+    fetch: async () => {
+      const outcome = await record(req, res, { host, file, note, allowed, fetchImpl, retryDelays, body: shaped.upstream, order: shaped.order, rewritten: shaped.upstream !== body, validators });
+      if (outcome.stored && checked) await mark(checked);
+      return outcome;
+    },
   });
+}
+
+/** Whether FILE, the mark another proxy of the run leaves for an entry it fetched, is there. */
+async function marked(file) {
+  return stat(file).then(() => true, () => false);
+}
+
+/**
+ * Leave FILE, the mark that this run fetched its entry, once the entry is
+ * whole. One that cannot be written costs the run's other proxies one more
+ * question upstream, never an answer.
+ */
+async function mark(file) {
+  try {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, '');
+  } catch {
+    // Asked again by the next proxy instead.
+  }
 }
 
 /**
@@ -987,6 +1019,7 @@ export async function main(
         'upstream-dns': { type: 'string', multiple: true, default: ['1.1.1.1', '8.8.8.8'] },
         'missed-bodies': { type: 'string' },
         'snapshot-commit': { type: 'string', default: '' },
+        'checked-for': { type: 'string', default: '' },
       },
     }));
   } catch (error) {
@@ -999,7 +1032,10 @@ export async function main(
   }
   const listenPort = port(values.port);
   const complete = values.cache && values.log && values.cert && values.key;
-  if (!['record', 'record-missing', 'replay'].includes(values.mode) || !complete || listenPort === null) {
+  const run = values['checked-for'];
+  // A run's id names a directory under the cache, so it is one plain name.
+  const runName = run === '' || /^[A-Za-z0-9][A-Za-z0-9-]*$/.test(run);
+  if (!['record', 'record-missing', 'replay'].includes(values.mode) || !complete || listenPort === null || !runName) {
     stderr.write(`${USAGE}\n`);
     return 2;
   }
@@ -1022,6 +1058,7 @@ export async function main(
       fetchImpl: fetchImpl ?? upstreamFetch({ lookup: resolverLookup(resolver) }),
       missedDir: values['missed-bodies'] ?? null,
       snapshotCommit: values['snapshot-commit'],
+      checkedDir: run ? path.join(values.cache, '.checked', run) : null,
     });
     server = https.createServer({ cert: readFileSync(values.cert), key: readFileSync(values.key) }, handler);
   } catch (error) {

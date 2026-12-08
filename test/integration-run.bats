@@ -219,6 +219,20 @@ case "$1" in
         [ -z "${FAKE_PIN_BROKEN:-}" ] || { echo "ERR_PNPM_FETCH_599 GET https://registry.npmjs.org/pnpm" >&2; exit 1; }
         exit 0
         ;;
+      *" -d "*"--checked-for "*)
+        # A recording proxy: it leaves the run's marks under its cache, as the real one does.
+        cache="" run="" previous=""
+        for word; do
+          if [ "$previous" = -v ]; then
+            case "$word" in *:/integration/cache) cache="${word%:/integration/cache}" ;; esac
+          fi
+          [ "$previous" != --checked-for ] || run="$word"
+          previous="$word"
+        done
+        mkdir -p "$cache/.checked/$run" && touch "$cache/.checked/$run/mark"
+        printf '%s\n' "$cache/.checked/$run" >> "$FAKE_STATE/marks"
+        echo fake-container-id
+        ;;
       *" -d "*) echo fake-container-id ;;
       *"test -e /host-dev/kvm"*) [ -n "${FAKE_KVM:-}" ] || exit 1 ;;
       # The Android SDK's readiness check (FAKE_SDK_READY: provisioned) and
@@ -1614,6 +1628,24 @@ proxy_lines() {
   contains "$(docker_calls "run -d --name $(cell_network hello)-proxy")" "-v $XDG_CACHE_HOME/shared-workflows-integration/proxy:/integration/cache " ||
     fail "the cell's proxy does not share the cache: $(docker_calls 'run -d')"
   [ -z "$(docker_calls 'network connect')" ] || fail "the proxy was given a route out: $(docker_calls 'network connect')"
+}
+
+@test "a recording's proxies, one per cell, share the run's marks of what they fetched, removed with the run; a replay's have none" {
+  local cache="$XDG_CACHE_HOME/shared-workflows-integration/proxy" run_id
+  mkdir -p "$cache/.checked/20200101T000000Z"
+  run bash "$SCRIPT" --record-missing hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  run_id="$(basename "$(the_run)")"
+  contains "$(docker_calls "run -d --name $(the_network)-proxy")" "--checked-for $run_id" || fail "the setup proxy: $(docker_calls 'run -d')"
+  contains "$(docker_calls "run -d --name $(cell_network hello)-proxy")" "--checked-for $run_id" || fail "the cell's proxy: $(docker_calls 'run -d')"
+  grep -qxF "$cache/.checked/$run_id" "$FAKE_STATE/marks" || fail "no proxy marked under the run: $(cat "$FAKE_STATE/marks" 2>/dev/null)"
+  [ ! -e "$cache/.checked/$run_id" ] || fail "the run's marks outlived it"
+  [ -d "$cache/.checked/20200101T000000Z" ] || fail "another run's marks were removed"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  : > "$(stub_log docker)"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "replay: $status $output"
+  not_contains "$(docker_calls "run -d --name $(the_network)-proxy")" "--checked-for" || fail "a replay's proxy marks: $(docker_calls 'run -d')"
 }
 
 @test "--record gives the proxy alone a second, ordinary network to record through, removed with the run" {

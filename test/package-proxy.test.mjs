@@ -2,7 +2,8 @@
 // run, which answers as the package registries inside the sealed network,
 // recording the real answers once (--mode record), adding only what a
 // recording lacks (--mode record-missing), and replaying them afterwards
-// (--mode replay).
+// (--mode replay); a run's proxies share marks of what they fetched
+// (--checked-for), so another cell's proxy answers those from the store.
 //
 // Covered here: the cache key (the method, the host, the path with its query
 // string and the Accept, lower-cased and without the whitespace around commas
@@ -173,9 +174,9 @@ function upstream(routes = {}) {
  * logged it, so `close` first waits until every request it took is logged
  * (`settle: false` for a request that is never logged).
  */
-async function proxy(mode, { dir = cacheDir(), fetchImpl = upstream().fetchImpl, allow = ALLOW, retryDelays = [], missedDir, snapshotCommit } = {}) {
+async function proxy(mode, { dir = cacheDir(), fetchImpl = upstream().fetchImpl, allow = ALLOW, retryDelays = [], missedDir, snapshotCommit, checkedDir } = {}) {
   const entries = [];
-  const handler = createPackageProxy({ allow, mode, cacheDir: dir, log: (entry) => entries.push(entry), fetchImpl, retryDelays, missedDir, snapshotCommit });
+  const handler = createPackageProxy({ allow, mode, cacheDir: dir, log: (entry) => entries.push(entry), fetchImpl, retryDelays, missedDir, snapshotCommit, checkedDir });
   let taken = 0;
   const server = http.createServer((req, res) => {
     taken += 1;
@@ -982,6 +983,64 @@ test('record-missing asks again whole when the recorded entry is gone by the tim
   assert.equal(answer.body.toString(), '{"v":"whole"}');
   assert.equal(remote.calls.length, 2);
   assert.deepEqual(filling.entries.map((entry) => entry.outcome), ['recorded']);
+});
+
+test('with a checked directory, an entry one proxy of the run recorded is answered from the store by another, upstream asked once', async () => {
+  const dir = cacheDir();
+  const checkedDir = path.join(scratch, `checked-${caches}`, 'run-1');
+  const remote = upstream({ 'https://registry.npmjs.org/expo': { headers: { 'content-type': 'application/json' }, body: '{"name":"expo"}' } });
+  const first = await proxy('record', { dir, fetchImpl: remote.fetchImpl, checkedDir });
+  await send(first.port, 'registry.npmjs.org', '/expo');
+  await first.close();
+  const second = await proxy('record', { dir, fetchImpl: remote.fetchImpl, checkedDir });
+  const answer = await send(second.port, 'registry.npmjs.org', '/expo');
+  await second.close();
+  assert.equal(answer.body.toString(), '{"name":"expo"}');
+  assert.equal(answer.headers['content-type'], 'application/json');
+  assert.equal(remote.calls.length, 1, 'the second proxy of the run never asked upstream');
+  assert.deepEqual(second.entries.map((entry) => entry.outcome), ['recorded-earlier']);
+  assert.ok(existsSync(path.join(checkedDir, cacheKey('GET', 'registry.npmjs.org', '/expo'))), 'the mark is named for the key');
+  const otherRun = await proxy('record', { dir, fetchImpl: remote.fetchImpl, checkedDir: path.join(path.dirname(checkedDir), 'run-2') });
+  await send(otherRun.port, 'registry.npmjs.org', '/expo');
+  await otherRun.close();
+  assert.equal(remote.calls.length, 2, 'another run asks again');
+});
+
+test('with a checked directory, a package document one proxy of the run revalidated is not asked again by another', async () => {
+  const dir = await recorded({ 'https://registry.npmjs.org/is-number': { headers: { etag: '"v1"' }, body: '{"v":1}' } });
+  const checkedDir = path.join(scratch, `checked-${caches}`, 'run-1');
+  const remote = upstream({ 'https://registry.npmjs.org/is-number': { status: 304, body: '' } });
+  const outcomes = [];
+  for (let cell = 0; cell < 3; cell += 1) {
+    const filling = await proxy('record-missing', { dir, fetchImpl: remote.fetchImpl, checkedDir });
+    const answer = await send(filling.port, 'registry.npmjs.org', '/is-number');
+    await filling.close();
+    assert.equal(answer.body.toString(), '{"v":1}');
+    outcomes.push(...filling.entries.map((entry) => entry.outcome));
+  }
+  assert.equal(remote.calls.length, 1);
+  assert.deepEqual(outcomes, ['revalidated', 'recorded-earlier', 'recorded-earlier']);
+});
+
+test('a mark whose entry is gone is asked upstream again, and one that cannot be written still answers', async () => {
+  const dir = cacheDir();
+  const root = path.join(scratch, `checked-${caches}`);
+  const checkedDir = path.join(root, 'run-1');
+  const remote = upstream({ 'https://registry.npmjs.org/expo': { body: 'expo' } });
+  mkdirSync(checkedDir, { recursive: true });
+  writeFileSync(path.join(checkedDir, cacheKey('GET', 'registry.npmjs.org', '/expo')), '');
+  const lost = await proxy('record', { dir, fetchImpl: remote.fetchImpl, checkedDir });
+  const answer = await send(lost.port, 'registry.npmjs.org', '/expo');
+  await lost.close();
+  assert.equal(answer.body.toString(), 'expo');
+  assert.deepEqual(lost.entries.map((entry) => entry.outcome), ['recorded']);
+  // A file where the run's directory would be: the mark cannot be made.
+  writeFileSync(path.join(root, 'run-2'), '');
+  const unmarked = await proxy('record', { dir: cacheDir(), fetchImpl: remote.fetchImpl, checkedDir: path.join(root, 'run-2') });
+  const kept = await send(unmarked.port, 'registry.npmjs.org', '/expo');
+  await unmarked.close();
+  assert.equal(kept.body.toString(), 'expo');
+  assert.deepEqual(unmarked.entries.map((entry) => entry.outcome), ['recorded']);
 });
 
 test('one recording asks upstream once per entry: a request while it records waits for it, a later one is answered from it', async () => {
@@ -2073,9 +2132,11 @@ function flags(mode, extra = []) {
   ];
 }
 
-test('main refuses an unknown flag, a missing or unknown mode, a missing file flag and a port that is not one, with exit 2', async () => {
+test('main refuses an unknown flag, a missing or unknown mode, a missing file flag, a port that is not one and a --checked-for that is not one plain name, with exit 2', async () => {
   const cases = [
     [...flags('replay'), '--fast'],
+    [...flags('record'), '--checked-for', '../run'],
+    [...flags('record'), '--checked-for', '.hidden'],
     [],
     flags('mirror'),
     flags('replay').filter((word, index, all) => word !== '--cache' && all[index - 1] !== '--cache'),
@@ -2090,6 +2151,7 @@ test('main refuses an unknown flag, a missing or unknown mode, a missing file fl
     assert.match(stderr.text, /usage: package-proxy\.mjs/);
   }
   assert.match(USAGE, /--mode record\|record-missing\|replay/);
+  assert.match(USAGE, /\[--checked-for RUN\]/);
 });
 
 test('main refuses an --upstream-dns that is not an address with exit 2', async () => {
@@ -2190,6 +2252,18 @@ test('main takes --mode record-missing', async () => {
   running.stop();
   assert.equal(await running.done, 0);
   assert.match(running.line, /mode=record-missing/);
+});
+
+test('main marks what a run fetched under the cache, in .checked/<--checked-for>', async () => {
+  const cache = mkdtempSync(path.join(scratch, 'main-checked-'));
+  const remote = upstream({ 'https://registry.npmjs.org/is-number': { body: '{}' } });
+  const argv = [...flags('record'), '--port', '0', '--checked-for', '20261208T125014Z'];
+  argv[argv.indexOf('--cache') + 1] = cache;
+  const running = await started(argv, { fetchImpl: remote.fetchImpl });
+  await send(running.port, 'registry.npmjs.org', '/is-number', { secure: true });
+  await until(() => existsSync(path.join(cache, '.checked', '20261208T125014Z', cacheKey('GET', 'registry.npmjs.org', '/is-number'))), 'the mark');
+  running.stop();
+  assert.equal(await running.done, 0);
 });
 
 test('main replays from its cache directory, creating it when it is missing', async () => {

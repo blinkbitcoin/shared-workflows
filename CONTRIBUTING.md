@@ -632,7 +632,13 @@ a request for an entry it is recording waits for that recording, and a later
 one is answered from it and logged `recorded-earlier`. Every job of a cell
 asks for the same ~2,700 full npm documents, over a gigabyte unencoded, and
 asked once per job they filled the line until pnpm gave up on 30 MB tarballs
-after its 60-second request timeout (`error decoding response body`).
+after its 60-second request timeout (`error decoding response body`). Each
+scenario's cell has a proxy of its own, and a recording's proxies share one
+directory of marks, `.checked/<run id>` in the store: an entry any of them
+fetched upstream, recorded or revalidated, is marked there, and every other
+proxy of the run answers it from the store (`recorded-earlier`), so a run asks
+upstream once per entry, not once per scenario. The run removes its marks
+when it ends.
 
 `ARGS=--record-missing` records only what the store lacks, for when a
 dependency moved: like `--record` it starts from empty act caches and pins the

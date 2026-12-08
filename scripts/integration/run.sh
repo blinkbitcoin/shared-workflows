@@ -563,8 +563,12 @@ cleanup() {
     remove_toolcache
     endgroup
   fi
-  # On every exit path, a signal's included: whatever the run left by name.
+  # On every exit path, a signal's included: whatever the run left by name,
+  # and the marks its proxies shared of what they fetched (start_fakes).
   remove_run_leftovers
+  if [ -n "${proxy_cache:-}" ] && [ -n "${run_id:-}" ]; then
+    rm -rf "${proxy_cache:?}/.checked/$run_id" || warn "could not remove $proxy_cache/.checked/$run_id, the marks of what this run fetched"
+  fi
   # This run is written; the newest INTEGRATION_KEEP_RUNS stay, and never one
   # another process is still writing.
   if [ -n "${run_dir:-}" ]; then
@@ -902,11 +906,15 @@ start_fakes() {
   # keys without (--snapshot-commit), so a new snapshot replays the recording.
   local missed="${fakes_dir%/*}/missed-bodies"
   mkdir -p "$missed" || setup_error "could not make $missed, where the package proxy keeps the bodies it missed"
+  # A recording's proxies, one per cell, share the run's marks of what one of
+  # them already fetched upstream, so each entry is asked for once a run.
+  local checked=()
+  [ "$downloads" = replay ] || checked=(--checked-for "$run_id")
   start_fake proxy "$runner_image" --volume "$proxy_cache:/integration/cache" "${tls_volumes[@]}" \
     --volume "$missed:/integration/missed-bodies" "${package_hosts[@]}" -- \
     node /integration/scripts/package-proxy.mjs --mode "$downloads" --cache /integration/cache \
     --log /integration/log/proxy.jsonl --missed-bodies /integration/missed-bodies \
-    --snapshot-commit "$snapshot" "${tls_flags[@]}" "${allow[@]}"
+    --snapshot-commit "$snapshot" ${checked[@]+"${checked[@]}"} "${tls_flags[@]}" "${allow[@]}"
   if [ -n "$egress" ]; then
     docker network connect "$egress" "$network-proxy" > /dev/null ||
       setup_error "could not connect the package proxy to $egress, the network it records through"
