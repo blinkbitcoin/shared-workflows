@@ -23,6 +23,9 @@
 #   RUNNER_DIR                 default: $HOME/actions-runner
 #   RUNNER_MIN_FREE_GB         default: 60, the free disk the job-started hook
 #                              demands before every job
+#   RUNNER_PNPM_STORE_CAP_GB, RUNNER_COCOAPODS_CAP_GB, RUNNER_DERIVED_DATA_CAP_GB
+#                              defaults: 20, 10 and 30, the sizes past which the
+#                              job hooks empty the cache they name
 # For the tests: HOST_SETUP_SCRIPTS, the directory holding toolchain.sh and
 # ios.sh (default: scripts/setup beside this script).
 set -euo pipefail
@@ -47,7 +50,10 @@ RUNNER_DIR="${RUNNER_DIR:-$HOME/actions-runner}"
 RUNNER_LABELS="${RUNNER_LABELS:-macos-runner}"
 RUNNER_GROUP="${RUNNER_GROUP:-}"
 RUNNER_MIN_FREE_GB="${RUNNER_MIN_FREE_GB:-60}"
-require_uint RUNNER_MIN_FREE_GB
+RUNNER_PNPM_STORE_CAP_GB="${RUNNER_PNPM_STORE_CAP_GB:-20}"
+RUNNER_COCOAPODS_CAP_GB="${RUNNER_COCOAPODS_CAP_GB:-10}"
+RUNNER_DERIVED_DATA_CAP_GB="${RUNNER_DERIVED_DATA_CAP_GB:-30}"
+require_uint RUNNER_MIN_FREE_GB RUNNER_PNPM_STORE_CAP_GB RUNNER_COCOAPODS_CAP_GB RUNNER_DERIVED_DATA_CAP_GB
 if [ -z "${RUNNER_NAME:-}" ]; then
   RUNNER_NAME="$(hostname -s)"
 fi
@@ -251,6 +257,9 @@ set_env_line() {
 set_env_line ACTIONS_RUNNER_HOOK_JOB_STARTED "$hooks/job-started.sh"
 set_env_line ACTIONS_RUNNER_HOOK_JOB_COMPLETED "$hooks/job-completed.sh"
 set_env_line RUNNER_MIN_FREE_GB "$RUNNER_MIN_FREE_GB"
+set_env_line RUNNER_PNPM_STORE_CAP_GB "$RUNNER_PNPM_STORE_CAP_GB"
+set_env_line RUNNER_COCOAPODS_CAP_GB "$RUNNER_COCOAPODS_CAP_GB"
+set_env_line RUNNER_DERIVED_DATA_CAP_GB "$RUNNER_DERIVED_DATA_CAP_GB"
 
 step "registration"
 if [ "$configured" = 1 ]; then

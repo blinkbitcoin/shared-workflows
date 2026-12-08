@@ -145,8 +145,8 @@ in `packages/app-tooling/versions.json` (`ACTIONS_RUNNER_VERSION`, its
 checksum verified), installs the job hooks, registers the runner and starts it
 as a service. Optional: `RUNNER_NAME` (default `hostname -s`), `RUNNER_LABELS`
 (default `macos-runner`, comma-separated for more), `RUNNER_GROUP`,
-`RUNNER_DIR` (default `~/actions-runner`) and `RUNNER_MIN_FREE_GB` (default
-60). Without `--yes` it asks before each change. Run it again any time: on a
+`RUNNER_DIR` (default `~/actions-runner`), `RUNNER_MIN_FREE_GB` (default
+60) and the three cache caps below. Without `--yes` it asks before each change. Run it again any time: on a
 ready Mac it changes nothing and prints only `ok` lines, and once the runner is
 registered it needs no token.
 
@@ -155,26 +155,45 @@ registered it needs no token.
 Add the label to the app's `.github/actionlint.yaml` (previous section).
 
 **What the job hooks clean.** `scripts/runner/job-cleanup.sh`, copied into
-`RUNNER_DIR/hooks`, runs before and after every job, so each job starts on a
-machine as clean as a hosted runner, keeping only the toolchain, Xcode and the
-simulator runtimes:
+`RUNNER_DIR/hooks`, runs before and after every job. Each job starts on a
+machine as clean as a hosted runner, except for the toolchain, Xcode, the
+simulator runtimes and three caches kept warm between jobs.
+
+Cleaned every job:
 
 - every simulator shut down and erased (the runtimes and device definitions
   stay);
-- Xcode's DerivedData, the CoreSimulator caches, the CocoaPods download cache
-  and Maestro's test output;
-- the pnpm store: kept between jobs it grows with every repository and the
-  setup action would upload all of it to the cache, so it is emptied and
-  `actions/cache` restores it, as on a hosted runner;
+- the CoreSimulator caches and Maestro's test output;
 - after the job, its `RUNNER_TEMP` and its workspace;
 - this user's entries in `$TMPDIR` older than a day (Metro and haste caches).
 
-It deletes only inside `$HOME` and `RUNNER_DIR/_work` (and the user's own old
-entries in `$TMPDIR`). Before a job, if `/` still has less than
-`RUNNER_MIN_FREE_GB` free after cleaning, the job fails at once, naming the
-free space and what to remove: clearer than a build dying halfway with a full
-disk. After a job, a cleanup problem is a warning; it never fails a job that
-passed.
+Kept between jobs, each measured with `du -sk` and emptied, alone, once it
+grows past its cap (whole gigabytes, set in the runner's `.env`):
+
+| Cache | Setting | Default |
+|---|---|---|
+| The pnpm store | `RUNNER_PNPM_STORE_CAP_GB` | 20 |
+| CocoaPods' download cache (`~/Library/Caches/CocoaPods`) | `RUNNER_COCOAPODS_CAP_GB` | 10 |
+| Xcode's DerivedData | `RUNNER_DERIVED_DATA_CAP_GB` | 30 |
+
+`host-setup.sh` writes the three settings to `.env` (from the environment, or
+the defaults) and keeps every other line there. A cache `du` cannot measure is
+left alone and reported. A malformed setting fails the next job at its start;
+after a job it is a warning, and that cache is left alone.
+
+Because these caches stay warm, the workflows skip their `actions/cache` steps
+for them on a self-hosted runner (`runner.environment == 'self-hosted'`): the
+setup action's "Cache pnpm store", and `test-e2e.yml`'s "Restore CocoaPods" and
+"Save CocoaPods". On a cache miss those would upload the whole local store,
+other repositories' packages included. The iOS app cache still applies there;
+when it misses, `pod install` rebuilds `ios/Pods` from the warm download cache.
+
+The hooks delete only inside `$HOME` and `RUNNER_DIR/_work` (and the user's
+own old entries in `$TMPDIR`). Before a job, if `/` has less than
+`RUNNER_MIN_FREE_GB` free after cleaning, all three kept caches are emptied;
+if it is still short, the job fails at once, naming the free space and what to
+remove: clearer than a build dying halfway with a full disk. After a job, a
+cleanup problem is a warning; it never fails a job that passed.
 
 **Remove or upgrade the runner.** The runner updates itself; `host-setup.sh`
 never replaces a configured runner. To move to a new pin, or to take the Mac

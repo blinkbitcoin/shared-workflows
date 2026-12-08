@@ -1,16 +1,19 @@
 #!/usr/bin/env bats
 # scripts/runner/job-cleanup.sh - the job-started and job-completed hooks of a
-# self-hosted macOS runner. Run against fakes of df, xcrun, pnpm and rm (the
+# self-hosted macOS runner. Run against fakes of df, du, xcrun, pnpm and rm (the
 # fake rm runs the real one, so what it removed is both logged and gone), with
 # HOME, RUNNER_DIR and TMPDIR under $BATS_TEST_TMPDIR.
 #
 # Covers: a missing or unknown phase; the cleaning at start (simulators shut
-# down and erased, DerivedData, the CoreSimulator caches, the CocoaPods cache,
-# Maestro's test output and the pnpm store emptied, RUNNER_TEMP left alone) and
-# at completion (RUNNER_TEMP but its file commands, and GITHUB_WORKSPACE); the
-# phase timed; the disk gate at start (failing under the default and under
-# RUNNER_MIN_FREE_GB, passing above it, a malformed minimum, no reading from
-# df); completion exiting 0 whatever goes wrong, even when the script stops
+# down and erased, the CoreSimulator caches and Maestro's test output emptied,
+# RUNNER_TEMP left alone) and at completion (RUNNER_TEMP but its file commands,
+# and GITHUB_WORKSPACE); the three kept caches (DerivedData, CocoaPods, the pnpm
+# store) kept under their caps, each emptied alone over its cap, the caps
+# overridable, a du failure leaving the cache alone as a problem, a malformed
+# cap dying at start and warning at completion; the phase timed; the disk gate
+# at start (every kept cache emptied when short, then passing or failing; failing
+# under the default and under RUNNER_MIN_FREE_GB, passing above it, a malformed
+# minimum, no reading from df); completion exiting 0 whatever goes wrong, even when the script stops
 # early; rm only ever inside $HOME, RUNNER_DIR/_work and TMPDIR, a workspace
 # outside _work and a symbolic link out of $HOME left alone; nothing run for a
 # missing path, a missing xcrun or pnpm; pnpm printing no store; TMPDIR's old
@@ -26,15 +29,39 @@ setup() {
   BASE="$(cd "$BATS_TEST_TMPDIR" && pwd -P)"
   export HOME="$BASE/home" RUNNER_DIR="$BASE/runner" TMPDIR="$BASE/tmp"
   mkdir -p "$HOME" "$RUNNER_DIR/_work" "$TMPDIR"
-  unset RUNNER_TEMP GITHUB_WORKSPACE RUNNER_MIN_FREE_GB GITHUB_STEP_SUMMARY
-  # df -k /: FAKE_FREE_KB free (100 GB unless a test says otherwise), or nothing
-  # at all with FAKE_DF_FAIL.
+  unset RUNNER_TEMP GITHUB_WORKSPACE RUNNER_MIN_FREE_GB GITHUB_STEP_SUMMARY \
+    RUNNER_PNPM_STORE_CAP_GB RUNNER_COCOAPODS_CAP_GB RUNNER_DERIVED_DATA_CAP_GB
+  export FREE_FILE="$BASE/free-kb"
+  # df -k /: FAKE_FREE_KB free (100 GB unless a test says otherwise), or what
+  # the fake rm wrote to $FREE_FILE once it ran; nothing at all with FAKE_DF_FAIL.
   stub_cmd df '[ -z "${FAKE_DF_FAIL:-}" ] || exit 1
-printf "Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/disk3s1 1 1 %s 1%% /\n" "${FAKE_FREE_KB:-104857600}"'
+free="$(cat "$FREE_FILE" 2>/dev/null || echo "${FAKE_FREE_KB:-104857600}")"
+printf "Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/disk3s1 1 1 %s 1%% /\n" "$free"'
+  # du -sk DIRECTORY: FAKE_DU_<DERIVED|COCOAPODS|PNPM>_KB kilobytes (1 MB unless
+  # a test says otherwise), or a failure with FAKE_DU_FAIL_<the same>.
+  stub_cmd du - <<'EOF'
+case "$2" in
+  */DerivedData) name=DERIVED ;;
+  */CocoaPods) name=COCOAPODS ;;
+  *) name=PNPM ;;
+esac
+failure="FAKE_DU_FAIL_$name" size="FAKE_DU_${name}_KB"
+[ -z "${!failure:-}" ] || exit 1
+printf '%s\t%s\n' "${!size:-1024}" "$2"
+EOF
   stub_cmd xcrun '[ -z "${FAKE_XCRUN_FAIL:-}" ] || exit 1'
   stub_cmd pnpm 'printf "%s\n" "${FAKE_PNPM_STORE-$HOME/Library/pnpm/store/v10}"'
-  stub_cmd rm 'exec /bin/rm "$@"'
+  # Removing frees space: with FAKE_FREE_AFTER_KB, df reports it from then on.
+  stub_cmd rm '[ -z "${FAKE_FREE_AFTER_KB:-}" ] || echo "$FAKE_FREE_AFTER_KB" >"$FREE_FILE"
+exec /bin/rm "$@"'
+  DERIVED="$HOME/Library/Developer/Xcode/DerivedData"
+  COCOAPODS="$HOME/Library/Caches/CocoaPods"
+  STORE="$HOME/Library/pnpm/store/v10"
 }
+
+# fill_caches: something in each of the three kept caches.
+fill_caches() { fill "$DERIVED" "$COCOAPODS" "$STORE"; }
+GB=1048576
 
 cleanup() { run bash "$SCRIPT" "$@" </dev/null; }
 
@@ -72,16 +99,23 @@ rm_inside_roots() {
   contains "$output" "(got 'finished')" || fail "output: $output"
 }
 
-@test "at start: simulators erased and the caches emptied, the job's temporary directory left alone" {
-  local caches=("$HOME/Library/Developer/Xcode/DerivedData" "$HOME/Library/Developer/CoreSimulator/Caches"
-    "$HOME/Library/Caches/CocoaPods" "$HOME/.maestro/tests" "$HOME/Library/pnpm/store/v10")
-  fill "${caches[@]}" "$RUNNER_DIR/_work/_temp"
+@test "at start: simulators erased, the per-job caches emptied, the kept caches and the job's temporary directory left alone" {
+  local cleaned=("$HOME/Library/Developer/CoreSimulator/Caches" "$HOME/.maestro/tests")
+  fill "${cleaned[@]}" "$RUNNER_DIR/_work/_temp"
+  fill_caches
   RUNNER_TEMP="$RUNNER_DIR/_work/_temp" cleanup started
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   local directory
-  for directory in "${caches[@]}"; do
+  for directory in "${cleaned[@]}"; do
     empty "$directory" || fail "not emptied: $directory ($(ls -A "$directory"))"
   done
+  for directory in "$DERIVED" "$COCOAPODS" "$STORE"; do
+    [ -f "$directory/file" ] || fail "a kept cache was emptied: $directory"
+  done
+  contains "$output" "Xcode DerivedData: 0 GB of its 30 GB cap ($DERIVED)" || fail "output: $output"
+  contains "$output" "CocoaPods cache: 0 GB of its 10 GB cap ($COCOAPODS)" || fail "output: $output"
+  contains "$output" "pnpm store: 0 GB of its 20 GB cap ($STORE)" || fail "output: $output"
+  [ "$(stub_calls du | sort)" = "$(printf '%s\n' "-sk $COCOAPODS" "-sk $DERIVED" "-sk $STORE" | sort)" ] || fail "du: $(stub_calls du)"
   [ -f "$RUNNER_DIR/_work/_temp/file" ] || fail "RUNNER_TEMP was cleaned at start"
   [ "$(stub_calls xcrun)" = $'simctl shutdown all\nsimctl erase all' ] || fail "xcrun: $(stub_calls xcrun)"
   [ "$(stub_calls pnpm)" = "store path" ] || fail "pnpm: $(stub_calls pnpm)"
@@ -108,7 +142,7 @@ rm_inside_roots() {
 @test "at start, too little disk after cleaning fails the job, naming the space and what to remove" {
   FAKE_FREE_KB=$((20 * 1048576)) cleanup started
   [ "$status" -eq 1 ] || fail "exited $status: $output"
-  contains "$output" "::error::only 20 GB free on / after cleaning; this runner needs 60 GB (RUNNER_MIN_FREE_GB)" || fail "output: $output"
+  contains "$output" "::error::only 20 GB free on / after cleaning and emptying the caches; this runner needs 60 GB (RUNNER_MIN_FREE_GB)" || fail "output: $output"
   contains "$output" "xcrun simctl runtime delete" || fail "output: $output"
 }
 
@@ -156,7 +190,8 @@ rm_inside_roots() {
   fill "$outside"
   mkdir -p "$HOME/Library/Developer/Xcode"
   ln -s "$outside" "$HOME/Library/Developer/Xcode/DerivedData"
-  GITHUB_WORKSPACE="$outside" RUNNER_TEMP="$RUNNER_DIR" cleanup completed
+  # Over its cap, so the link would be emptied if it pointed inside HOME.
+  FAKE_DU_DERIVED_KB=$((40 * GB)) GITHUB_WORKSPACE="$outside" RUNNER_TEMP="$RUNNER_DIR" cleanup completed
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ -f "$outside/file" ] && [ -d "$outside/sub" ] || fail "something outside the roots was removed"
   contains "$output" "::warning::not cleaning $HOME/Library/Developer/Xcode/DerivedData: it is not inside $(cd "$HOME" && pwd -P)" || fail "output: $output"
@@ -224,4 +259,88 @@ rm_inside_roots() {
   GITHUB_WORKSPACE="$workspace" run bash "$runner/hooks/runner/job-cleanup.sh" completed </dev/null
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   empty "$workspace" || fail "workspace holds: $(ls -A "$workspace")"
+}
+
+@test "each kept cache over its cap is emptied, and only that one" {
+  local over kept name
+  for over in DERIVED COCOAPODS PNPM; do
+    fill_caches
+    : >"$(stub_log rm)"
+    env "FAKE_DU_${over}_KB=$((50 * GB))" bash "$SCRIPT" completed </dev/null >"$BASE/out" 2>&1 || fail "exited $?: $(cat "$BASE/out")"
+    for name in DERIVED COCOAPODS PNPM; do
+      case "$name" in DERIVED) kept="$DERIVED" ;; COCOAPODS) kept="$COCOAPODS" ;; PNPM) kept="$STORE" ;; esac
+      if [ "$name" = "$over" ]; then
+        empty "$kept" || fail "$name over its cap was not emptied: $(cat "$BASE/out")"
+      else
+        [ -f "$kept/file" ] || fail "$name under its cap was emptied when $over was over: $(cat "$BASE/out")"
+      fi
+    done
+    grep -q "emptied the .* it was over its [0-9]* GB cap" "$BASE/out" || fail "not logged: $(cat "$BASE/out")"
+    ! grep -q '::warning::' "$BASE/out" || fail "warned: $(cat "$BASE/out")"
+  done
+  rm_inside_roots
+}
+
+@test "a cache at its cap is kept, and the caps come from the environment" {
+  fill_caches
+  FAKE_DU_DERIVED_KB=$((30 * GB)) FAKE_DU_PNPM_KB=$((6 * GB)) RUNNER_PNPM_STORE_CAP_GB=5 RUNNER_DERIVED_DATA_CAP_GB=30 \
+    RUNNER_COCOAPODS_CAP_GB=0 cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ -f "$DERIVED/file" ] || fail "DerivedData at its cap was emptied: $output"
+  empty "$STORE" || fail "the pnpm store over a 5 GB cap was kept: $output"
+  empty "$COCOAPODS" || fail "CocoaPods over a 0 GB cap was kept: $output"
+  contains "$output" "Xcode DerivedData: 30 GB of its 30 GB cap" || fail "output: $output"
+  contains "$output" "emptied the pnpm store: it was over its 5 GB cap" || fail "output: $output"
+}
+
+@test "du failing leaves that cache alone and reports a problem" {
+  fill_caches
+  FAKE_DU_FAIL_COCOAPODS=1 FAKE_DU_DERIVED_KB=$((50 * GB)) cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ -f "$COCOAPODS/file" ] || fail "the unmeasured cache was emptied"
+  contains "$output" "::warning::could not measure the CocoaPods cache ($COCOAPODS) with du; left it alone" || fail "output: $output"
+  contains "$output" "::warning::1 cleanup steps had a problem" || fail "output: $output"
+  empty "$DERIVED" || fail "the other caches were not still capped: $output"
+}
+
+@test "a malformed cap fails the start, and at completion warns and leaves that cache alone" {
+  local name
+  for name in RUNNER_PNPM_STORE_CAP_GB RUNNER_COCOAPODS_CAP_GB RUNNER_DERIVED_DATA_CAP_GB; do
+    ! env "$name=big" bash "$SCRIPT" started </dev/null >"$BASE/out" 2>&1 || fail "$name=big passed the start"
+    grep -qF "::error::$name must be a whole number of gigabytes (got 'big'); fix it in the runner's .env" "$BASE/out" || fail "$name: $(cat "$BASE/out")"
+    ! grep -q '::group::' "$BASE/out" || fail "cleaned before refusing: $(cat "$BASE/out")"
+  done
+  fill_caches
+  RUNNER_DERIVED_DATA_CAP_GB=big FAKE_DU_DERIVED_KB=$((50 * GB)) cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "::warning::RUNNER_DERIVED_DATA_CAP_GB must be a whole number of gigabytes (got 'big')" || fail "output: $output"
+  contains "$output" "::warning::1 cleanup steps had a problem" || fail "output: $output"
+  [ -f "$DERIVED/file" ] || fail "the cache with a malformed cap was emptied"
+  [ -f "$COCOAPODS/file" ] || fail "a cache under its cap was emptied"
+}
+
+@test "at start with too little disk every kept cache is emptied, and the job passes once there is enough" {
+  fill_caches
+  FAKE_FREE_KB=$((40 * GB)) FAKE_FREE_AFTER_KB=$((90 * GB)) cleanup started
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  { empty "$DERIVED" && empty "$COCOAPODS" && empty "$STORE"; } || fail "not every cache was emptied: $output"
+  contains "$output" "only 40 GB free on /, under the 60 GB a job needs: emptying every kept cache" || fail "output: $output"
+  contains "$output" "emptied the pnpm store for the free space" || fail "output: $output"
+  contains "$output" "90 GB free on /, at least the 60 GB a job needs" || fail "output: $output"
+  rm_inside_roots
+}
+
+@test "at start, still too little disk after emptying every kept cache fails the job" {
+  fill_caches
+  FAKE_FREE_KB=$((40 * GB)) FAKE_FREE_AFTER_KB=$((50 * GB)) cleanup started
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  { empty "$DERIVED" && empty "$COCOAPODS" && empty "$STORE"; } || fail "not every cache was emptied: $output"
+  contains "$output" "::error::only 50 GB free on / after cleaning and emptying the caches; this runner needs 60 GB" || fail "output: $output"
+}
+
+@test "at completion low disk empties no kept cache" {
+  fill_caches
+  FAKE_FREE_KB=$((1 * GB)) cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  { [ -f "$DERIVED/file" ] && [ -f "$COCOAPODS/file" ] && [ -f "$STORE/file" ]; } || fail "a cache was emptied: $output"
 }

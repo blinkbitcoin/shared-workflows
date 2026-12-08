@@ -9,7 +9,7 @@
 # second run sees what the first one changed.
 #
 # Covers every die: an unknown argument; no RUNNER_URL; a malformed
-# RUNNER_MIN_FREE_GB; not Apple Silicon; no reading from df; too little disk at
+# RUNNER_MIN_FREE_GB or cache cap; not Apple Silicon; no reading from df; too little disk at
 # first setup (and not once configured); automatic login not set (never changed,
 # even with --yes); no GUI session; a change refused without --yes; no pins to
 # copy; toolchain.sh or ios.sh failing; a failed download, a checksum mismatch
@@ -18,7 +18,8 @@
 # no registration token; config.sh failing; a login zsh failing or printing
 # nothing; svc.sh install, start or restart failing; and mktemp failing. And:
 # the first run end to end; the second run, which only prints ok; the token in
-# no written file; an existing .env keeping its other lines; a runner group;
+# no written file; an existing .env keeping its other lines; the cache caps
+# written to .env; a runner group;
 # RUNNER_NAME from hostname; a running service restarted for new settings; and
 # the installed hook wrappers running the cleanup from RUNNER_DIR.
 #
@@ -33,6 +34,7 @@ setup() {
   mkdir -p "$HOME" "$STATE" "$HOST_SETUP_SCRIPTS"
   : >"$CALLS"
   unset RUNNER_DIR RUNNER_NAME RUNNER_LABELS RUNNER_GROUP RUNNER_MIN_FREE_GB RUNNER_REGISTRATION_TOKEN \
+    RUNNER_PNPM_STORE_CAP_GB RUNNER_COCOAPODS_CAP_GB RUNNER_DERIVED_DATA_CAP_GB \
     SETUP_YES GITHUB_STEP_SUMMARY MISE_DATA_DIR
   # Not exported: the script's own default, $HOME/actions-runner.
   RUNNER_DIR="$HOME/actions-runner"
@@ -143,10 +145,26 @@ first_run() { RUNNER_REGISTRATION_TOKEN=token-for-the-first-run host_setup --yes
   contains "$output" "missing required environment variable: RUNNER_URL (the organisation or repository URL" || fail "output: $output"
 }
 
-@test "a malformed RUNNER_MIN_FREE_GB is refused" {
+@test "a malformed RUNNER_MIN_FREE_GB or cache cap is refused" {
   RUNNER_MIN_FREE_GB=plenty host_setup --yes
   [ "$status" -eq 1 ] || fail "exited $status: $output"
   contains "$output" "RUNNER_MIN_FREE_GB must be a non-negative integer (got 'plenty')" || fail "output: $output"
+  local name
+  for name in RUNNER_PNPM_STORE_CAP_GB RUNNER_COCOAPODS_CAP_GB RUNNER_DERIVED_DATA_CAP_GB; do
+    env "$name=big" bash "$SCRIPT" --yes </dev/null >"$BASE/out" 2>&1 && fail "$name=big was accepted"
+    grep -qF "$name must be a non-negative integer (got 'big')" "$BASE/out" || fail "$name: $(cat "$BASE/out")"
+  done
+}
+
+@test "the cache caps from the environment reach .env, keeping its other lines" {
+  mkdir -p "$RUNNER_DIR"
+  printf 'LANG=en_US.UTF-8\nRUNNER_PNPM_STORE_CAP_GB=99\n' >"$RUNNER_DIR/.env"
+  RUNNER_PNPM_STORE_CAP_GB=40 RUNNER_COCOAPODS_CAP_GB=5 RUNNER_DERIVED_DATA_CAP_GB=50 first_run
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  grep -qx 'LANG=en_US.UTF-8' "$RUNNER_DIR/.env" || fail ".env: $(cat "$RUNNER_DIR/.env")"
+  [ "$(grep '^RUNNER_PNPM_STORE_CAP_GB=' "$RUNNER_DIR/.env")" = RUNNER_PNPM_STORE_CAP_GB=40 ] || fail ".env: $(cat "$RUNNER_DIR/.env")"
+  grep -qx 'RUNNER_COCOAPODS_CAP_GB=5' "$RUNNER_DIR/.env" || fail ".env: $(cat "$RUNNER_DIR/.env")"
+  grep -qx 'RUNNER_DERIVED_DATA_CAP_GB=50' "$RUNNER_DIR/.env" || fail ".env: $(cat "$RUNNER_DIR/.env")"
 }
 
 @test "an Intel Mac is refused" {
@@ -216,6 +234,9 @@ first_run() { RUNNER_REGISTRATION_TOKEN=token-for-the-first-run host_setup --yes
   grep -qx "ACTIONS_RUNNER_HOOK_JOB_STARTED=$RUNNER_DIR/hooks/job-started.sh" "$RUNNER_DIR/.env" || fail ".env: $(cat "$RUNNER_DIR/.env")"
   grep -qx "ACTIONS_RUNNER_HOOK_JOB_COMPLETED=$RUNNER_DIR/hooks/job-completed.sh" "$RUNNER_DIR/.env" || fail ".env: $(cat "$RUNNER_DIR/.env")"
   grep -qx "RUNNER_MIN_FREE_GB=60" "$RUNNER_DIR/.env" || fail ".env: $(cat "$RUNNER_DIR/.env")"
+  grep -qx "RUNNER_PNPM_STORE_CAP_GB=20" "$RUNNER_DIR/.env" || fail ".env: $(cat "$RUNNER_DIR/.env")"
+  grep -qx "RUNNER_COCOAPODS_CAP_GB=10" "$RUNNER_DIR/.env" || fail ".env: $(cat "$RUNNER_DIR/.env")"
+  grep -qx "RUNNER_DERIVED_DATA_CAP_GB=30" "$RUNNER_DIR/.env" || fail ".env: $(cat "$RUNNER_DIR/.env")"
   [ "$(calls config.sh)" = "config.sh --unattended --url https://github.com/example-organisation --token token-for-the-first-run --name mac-one --labels macos-runner --work _work --replace" ] ||
     fail "config.sh: $(calls config.sh)"
   [ "$(calls svc.sh | grep -v status)" = $'svc.sh install\nsvc.sh start' ] || fail "svc.sh: $(calls svc.sh)"
