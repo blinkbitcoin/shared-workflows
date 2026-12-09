@@ -97,7 +97,8 @@ the machine must provide it:
   (`xcrun simctl shutdown all && xcrun simctl erase all`), deletes
   `~/Library/Developer/Xcode/DerivedData`, and prunes the caches over a size
   you choose. A job that runs out of disk fails in the middle of a build, not
-  with a clear message.
+  with a clear message. The setup in the next section does this for you: its
+  job hooks clean before and after every job.
 
 ## Self-hosted macOS runner
 
@@ -137,11 +138,14 @@ work directory (so its checkouts are its own), its own job hooks and its own
 | `WORKFLOWS_SIM_NAME` | `<name>-<i>` | `ios-simulator.sh pick` uses that simulator and no other; the job hooks erase only it |
 | `WORKFLOWS_PORT_OFFSET` | `100 * (i - 1)`: 0, 100, 200, ... | the E2E scripts, which add it to Metro's port (8081, 8181, 8281, ...) and the mock API's (8082, 8182, 8282, ... or the `mock-api-port` input plus the offset) |
 
-Runner 1 keeps the ports one runner always had. The `.env` holds the offset and
+Runner 1 keeps the ports one runner always had. The block of ports `ports`
+gives each checkout does not keep runners apart: it is derived off CI only, and
+on CI every checkout keeps the base 8080, so the offset is what separates them. The `.env` holds the offset and
 not the ports: `test-e2e.yml` sets `WORKFLOWS_MOCK_API_PORT` from its input at
 job level, which beats a runner's `.env`, while no workflow sets the offset. A
 setup run removes the port lines an earlier setup wrote. Each runner's simulator is an
-iPhone created on the newest iOS runtime with
+iPhone created on the newest iOS runtime, which must be the pinned iOS SDK's
+(`ios-simulator.sh pick` takes a device on no other), with
 `xcrun simctl create <name>-<i> <iPhone device type> <runtime>`, the newest
 device type `IOS_SIMULATOR_DEVICE_TYPE_PREFIX` matches; an existing device of
 that name is kept. Lowering `--runners` removes the runners past it: their
@@ -185,7 +189,8 @@ Two things the runners still share, by design or by limit:
 - FileVault off, so the automatic login happens after a restart instead of the
   Mac waiting at the login window.
 - At least 150 GB free on `/` at first setup.
-- Xcode installed, selected and past its first launch (host mode;
+- Xcode installed, selected and past its first launch, with the pinned iOS
+  SDK's simulator runtime (host mode; the previous section names both;
   `scripts/setup/ios.sh` checks this and prints the commands that need an
   administrator password).
 - Remote Login on (System Settings, General, Sharing), with your ssh key in the
@@ -353,8 +358,9 @@ cache caps below. Without `--yes` it asks before each change. Run it again any
 time: on a ready Mac it changes nothing and prints only `ok` lines, and once
 the runners are registered it needs no token.
 
-**Point an app at it** with the repository variable `MACOS_RUNNER=<label>`
-(`macos-runner` by default), which the caller passes as `macos-runner` (above).
+**Point an app at it** with the repository variable
+`WORKFLOWS_MACOS_RUNNER=<label>` (`macos-runner` by default), which the caller
+passes as `macos-runner` (above).
 Add the label to the app's `.github/actionlint.yaml` (previous section).
 
 **What the job hooks clean.** `scripts/runner/job-cleanup.sh`, copied into

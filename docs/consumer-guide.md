@@ -3711,9 +3711,13 @@ Metro's port), so a flow launching it is what passes the mock API port. A
 debug app launched plainly, bare or Expo without the dev client, is also given
 `-RCT_jsLocation localhost:<Metro port>`, which React Native's
 `RCTBundleURLProvider` reads as the packager's address, so it loads its bundle
-from this job's Metro and not from port 8081. The Android
-emulator needs nothing: the base ports the APK calls are reversed onto the
-moved ones. An app that does none of this still works on hosted runners, and
+from this job's Metro and not from port 8081. On Android, `app-launch.sh`
+points a debug build at the moved Metro through its `debug_http_host`
+preference (at 10.0.2.2 on an emulator), as it does for a checkout's own port,
+and each moved port is reversed onto itself. No reverse maps a base port the
+APK calls onto a moved one, since an emulator asks for Metro at 10.0.2.2, which
+`adb reverse` never sees, so an Android app reaches a moved mock API only
+through the port a flow's `launchApp` arguments give it. An app that does none of this still works on hosted runners, and
 on a self-hosted Mac as long as no two of its mock API jobs run at the same
 time.
 
