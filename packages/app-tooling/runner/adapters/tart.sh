@@ -27,6 +27,14 @@
 #   ~/Library/LaunchAgents/macos-runner.tart.slot<i>.plist and .disk-clean.plist
 #   /etc/newsyslog.d/macos-runner-tart.conf   rotation of ~/Library/Logs/macos-runner
 #   the Tart image macos-runner-<Xcode>-<date>-<inputs>
+#
+# Overrides, for the tests (defaults in brackets):
+#   RUNNER_APPLICATIONS_DIR   where tart.app goes [/Applications]
+#   RUNNER_BIN_DIR            where the tart link goes [/usr/local/bin]
+#   RUNNER_LAUNCH_AGENTS_DIR  where the slot plists go [~/Library/LaunchAgents]
+#   RUNNER_NEWSYSLOG_DIR      where log rotation goes [/etc/newsyslog.d]
+#   RUNNER_MISE_DIRS          where to look for mise [~/.local/bin /opt/homebrew/bin /usr/local/bin]
+#   RUNNER_SLOT_STOP_SECONDS  how long to wait for slot VMs to stop on unload [180]
 # shellcheck shell=bash
 
 tart_adapter_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
