@@ -1285,8 +1285,8 @@ one mental model). The exception is `pr-closed.yml`, which declares
 | `unused` | `true` | Run `check:unused` |
 | `spell` | `true` | Run `check:spell` |
 | `docs` | `true` | Run `check:docs` with `EVENT_NAME`, `BASE_REF` and `PR_AUTHOR` in the environment — the consumer's docs gate (freshness heuristic, command table, table widths, diagram parsing). `PR_AUTHOR` is what lets the consumer exempt a bot's dependency bump from a "docs not updated" warning |
-| `generated` | `false` | Run the consumer's `check:generated`, or, when it ships none, `gen:i18n` and `gen:graphql` (whichever it has) + a clean-tree assertion over the paths below. The `Generated` job is skipped outright while this is off |
-| `i18n-paths` | `''` (`src/i18n/locales`) | Space-separated pathspecs `gen:i18n` writes, which the `generated` fallback asserts are clean. Empty keeps the default. Unused when the consumer ships `check:generated` |
+| `generated` | `false` | Run the consumer's `check:generated`, or, when it ships none, `gen:i18n` and `gen:graphql` (whichever it has) + an assertion that they changed nothing under the paths below, compared with the tree just before they ran. The `Generated` job is skipped outright while this is off |
+| `i18n-paths` | `''` (`src/i18n/locales`) | Space-separated pathspecs `gen:i18n` writes, which the `generated` fallback asserts the generator left unchanged. Empty keeps the default. Unused when the consumer ships `check:generated` |
 | `graphql-paths` | `''` (`src/graphql/generated`) | Space-separated pathspecs `gen:graphql` writes, as `i18n-paths` (a bare app's codegen may write `app/graphql/generated.ts`) |
 | `expo-health` | `true` | Run the consumer's `check:expo-health`, or `scripts/checks/expo-health.sh` when it ships none: `expo install --check` as a warning, then `expo-doctor` with its version check off. **Expo stack only**: on a bare app the step passes with a notice naming the stack, so the default needs no change |
 | `audit` | `true` | Run the consumer's `check:audit`, or `pnpm audit --prod` at `audit-level` when it ships none |
@@ -3594,8 +3594,10 @@ read as "no such script". No `package.json` at all is read that way.
 That seam exists because the two implementations had already drifted. `audit.sh`
 ran `pnpm audit` while the template's `check:audit` also checks lockfile
 provenance, so that half ran on developer machines and in no CI job.
-`checks/generated.sh` catches an untracked new catalog through `assert_clean_paths`
-where the template's script, a bare `git diff`, did not. And the Expo health
+`checks/generated.sh` catches an untracked new catalog where the template's
+script, a bare `git diff`, did not. It compares with the working tree as it was
+just before the generator ran, not with HEAD, so up-to-date output you have not
+committed yet passes locally; in CI the two are the same. And the Expo health
 check ran `expo-doctor` alone, and went red on an Expo patch published the same
 day, where the template's script reported SDK drift as a warning and let
 Expo doctor's other checks decide. The fallback now does exactly that, and

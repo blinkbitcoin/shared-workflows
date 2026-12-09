@@ -4,12 +4,13 @@
 # scripts/checks/generated.sh: the generated-file drift gate this repository
 # runs for a consumer that ships no `check:generated` script of its own. It runs
 # the consumer's `gen:i18n` and `gen:graphql` scripts, whichever it has, through
-# run-script.sh, then fails when one left a modified or untracked file under its
-# paths (I18N_PATHS, default src/i18n/locales; GRAPHQL_PATHS, default
+# run-script.sh, then fails when one modified, deleted or added a file under its
+# paths, compared with the working tree just before it ran rather than with HEAD (I18N_PATHS, default src/i18n/locales; GRAPHQL_PATHS, default
 # src/graphql/generated).
 #
 # Covered here: both generators clean, a modified and an untracked output of
-# each, a generator that fails, a consumer with only one generator, one with
+# each, a deleted output, up-to-date output that is not committed yet and stale
+# output that is not committed either, a generator that fails, a consumer with only one generator, one with
 # neither, one with no scripts key or no package.json, one whose package.json
 # does not parse, the path overrides (one path and several), no git or node on
 # PATH, and a working directory that does not exist.
@@ -106,14 +107,14 @@ run gen:graphql" ] || fail "expected 'pnpm run gen:i18n' then 'pnpm run gen:grap
   stub_pnpm_writing src/i18n/locales/en/messages.po
   run bash "$SCRIPT"
   [ "$status" -eq 1 ] || fail "expected exit 1, got $status: $output"
-  contains "$output" "::error::gen:i18n produced uncommitted or untracked changes in: src/i18n/locales" \
+  contains "$output" "::error::gen:i18n changed its output in: src/i18n/locales" \
     || fail "the error does not name the generator and the checked path: $output"
   contains "$output" "run \"pnpm run gen:i18n\" and commit the result" || fail "the error does not say what to run: $output"
   contains "$output" "messages.po" || fail "the diff summary does not name the file: $output"
 }
 
 @test "an untracked catalog is caught and named, not just a modified one" {
-  # assert_clean_paths catches a NEW file where a bare `git diff` would not -
+  # The gate catches a NEW file where a bare `git diff` would not -
   # the difference the consumer guide calls out.
   git_consumer
   stub_pnpm_writing src/i18n/locales/de/messages.po
@@ -129,7 +130,7 @@ run gen:graphql" ] || fail "expected 'pnpm run gen:i18n' then 'pnpm run gen:grap
   stub_pnpm_writing src/graphql/generated/graphql.ts
   run bash "$SCRIPT"
   [ "$status" -eq 1 ] || fail "expected exit 1, got $status: $output"
-  contains "$output" "::error::gen:graphql produced uncommitted or untracked changes in: src/graphql/generated" \
+  contains "$output" "::error::gen:graphql changed its output in: src/graphql/generated" \
     || fail "the error does not name the generator and the checked path: $output"
 }
 
@@ -141,12 +142,50 @@ run gen:graphql" ] || fail "expected 'pnpm run gen:i18n' then 'pnpm run gen:grap
   contains "$output" "new.ts" || fail "the untracked file is not named: $output"
 }
 
+@test "output deleted by the generator fails the gate" {
+  git_consumer
+  commit_file src/i18n/locales/old/messages.po
+  cat > "$STUB/pnpm" <<'SH'
+#!/usr/bin/env bash
+rm -f "$PWD/src/i18n/locales/old/messages.po"
+SH
+  chmod +x "$STUB/pnpm"
+  PATH="$STUB:$PATH" run bash "$SCRIPT"
+  [ "$status" -eq 1 ] || fail "a deleted output must fail the gate: $output"
+  contains "$output" "old/messages.po" || fail "the deleted file is not named: $output"
+}
+
+@test "up-to-date output that is not committed yet passes" {
+  # A developer runs the gate before committing: the generator rewrites what is
+  # already there, so nothing changes, and the gate must not ask for a commit.
+  stub_pnpm
+  git_consumer
+  commit_file src/i18n/locales/en/messages.po
+  printf 'edited\n' > "$CONSUMER/src/i18n/locales/en/messages.po"
+  printf 'new\n' > "$CONSUMER/src/i18n/locales/fr.po"
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ] || fail "uncommitted, up-to-date output must pass: $output"
+  run git -C "$CONSUMER" status --porcelain
+  contains "$output" "messages.po" || fail "the uncommitted edit was lost: $output"
+  contains "$output" "fr.po" || fail "the untracked file was lost: $output"
+}
+
+@test "stale output that is not committed either still fails" {
+  git_consumer
+  commit_file src/i18n/locales/en/messages.po
+  printf 'edited\n' > "$CONSUMER/src/i18n/locales/en/messages.po"
+  stub_pnpm_writing src/i18n/locales/en/messages.po
+  run bash "$SCRIPT"
+  [ "$status" -eq 1 ] || fail "output the generator changes must fail, committed or not: $output"
+  contains "$output" "messages.po" || fail "the file is not named: $output"
+}
+
 @test "a generator that fails fails the gate before any drift is checked" {
   stub_pnpm
   git_consumer
   WORKFLOWS_TEST_FAILING_SCRIPT="gen:i18n" run bash "$SCRIPT"
   [ "$status" -ne 0 ] || fail "a failing generator must fail the gate: $output"
-  not_contains "$output" "uncommitted or untracked" || fail "it reached the drift check anyway: $output"
+  not_contains "$output" "changed its output" || fail "it reached the drift check anyway: $output"
   run cat "$CALLS"
   [ "$output" = "run gen:i18n" ] || fail "gen:graphql ran after gen:i18n failed: $output"
 }
@@ -208,7 +247,7 @@ run gen:graphql" ] || fail "expected 'pnpm run gen:i18n' then 'pnpm run gen:grap
   stub_pnpm_writing locales/en.json
   I18N_PATHS="locales" run bash "$SCRIPT"
   [ "$status" -eq 1 ] || fail "a change under the configured path must fail the gate: $output"
-  contains "$output" "changes in: locales " || fail "the error does not name the configured path: $output"
+  contains "$output" "changed its output in: locales " || fail "the error does not name the configured path: $output"
 
   git_consumer '{"scripts":{"gen:graphql":"true"}}'
   stub_pnpm_writing src/graphql/generated/graphql.ts
@@ -222,13 +261,13 @@ run gen:graphql" ] || fail "expected 'pnpm run gen:i18n' then 'pnpm run gen:grap
   stub_pnpm_writing src/i18n/locales/en/messages.po
   I18N_PATHS="" GRAPHQL_PATHS="" run bash "$SCRIPT"
   [ "$status" -eq 1 ] || fail "an empty I18N_PATHS must check the default path: $output"
-  contains "$output" "changes in: src/i18n/locales" || fail "the default path is not named: $output"
+  contains "$output" "changed its output in: src/i18n/locales" || fail "the default path is not named: $output"
 
   git_consumer '{"scripts":{"gen:graphql":"true"}}'
   stub_pnpm_writing src/graphql/generated/graphql.ts
   GRAPHQL_PATHS="" run bash "$SCRIPT"
   [ "$status" -eq 1 ] || fail "an empty GRAPHQL_PATHS must check the default path: $output"
-  contains "$output" "changes in: src/graphql/generated" || fail "the default GraphQL path is not named: $output"
+  contains "$output" "changed its output in: src/graphql/generated" || fail "the default GraphQL path is not named: $output"
 }
 
 @test "the paths take several space-separated entries and check each" {
@@ -236,13 +275,13 @@ run gen:graphql" ] || fail "expected 'pnpm run gen:i18n' then 'pnpm run gen:grap
   stub_pnpm_writing app/locales/fr.po
   I18N_PATHS="src/i18n/locales app/locales" run bash "$SCRIPT"
   [ "$status" -eq 1 ] || fail "a change under the second path must fail the gate: $output"
-  contains "$output" "changes in: src/i18n/locales app/locales" || fail "the error does not name both paths: $output"
+  contains "$output" "changed its output in: src/i18n/locales app/locales" || fail "the error does not name both paths: $output"
 
   git_consumer '{"scripts":{"gen:graphql":"true"}}'
   stub_pnpm_writing app/gql/types.ts
   GRAPHQL_PATHS="src/graphql/generated app/gql" run bash "$SCRIPT"
   [ "$status" -eq 1 ] || fail "a change under the second GraphQL path must fail the gate: $output"
-  contains "$output" "changes in: src/graphql/generated app/gql" || fail "the error does not name both paths: $output"
+  contains "$output" "changed its output in: src/graphql/generated app/gql" || fail "the error does not name both paths: $output"
 }
 
 @test "no git or no node on PATH names the missing command" {
