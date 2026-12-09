@@ -165,7 +165,9 @@ Two things the runners still share, by design or by limit:
   is the same on every runner. The app is told its ports when it is launched:
   `app-launch.sh` passes `-WORKFLOWS_MOCK_API_PORT` and `-WORKFLOWS_METRO_PORT`
   as launch arguments (and `-RCT_jsLocation` to a bare debug app), and the
-  Maestro suite gets both as variables for a flow's `launchApp`. An app reads
+  Maestro suite gets both as variables for a flow's `launchApp` (the mock API
+  port empty when the mock API is off); `make test-launch-arguments` proves
+  both routes on a real simulator. An app reads
   the port with React Native's `Settings.get` on iOS
   ([consumer guide](consumer-guide.md#running-beside-other-jobs-on-a-self-hosted-mac)).
   An app that ignores it still calls its built-in port from every runner: two

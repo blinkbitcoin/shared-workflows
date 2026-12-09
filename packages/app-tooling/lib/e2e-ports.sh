@@ -50,3 +50,36 @@ workflows_resolve_ports() {
   WORKFLOWS_PORTS_RESOLVED=1
   export WORKFLOWS_METRO_PORT WORKFLOWS_MOCK_API_PORT WORKFLOWS_PORTS_RESOLVED
 }
+
+# workflows_ios_launch_arguments [JS_LOCATION] - set the array
+# `launch_arguments` to the ports as iOS launch arguments, for
+# `xcrun simctl launch UDID APP_ID "${launch_arguments[@]}"`: each `-Key value`
+# pair lands in the app's NSUserDefaults argument domain, which React Native's
+# `Settings.get` reads. The mock API port only when the mock API is on; with
+# JS_LOCATION `true` also `-RCT_jsLocation localhost:<Metro port>`, the
+# packager address a bare debug app's RCTBundleURLProvider reads. app-launch.sh
+# launches with it, and scripts/self/test-launch-arguments.sh proves on a real
+# simulator that the values reach the app.
+workflows_ios_launch_arguments() {
+  launch_arguments=()
+  [ -z "$WORKFLOWS_MOCK_API_PORT" ] || launch_arguments+=(-WORKFLOWS_MOCK_API_PORT "$WORKFLOWS_MOCK_API_PORT")
+  launch_arguments+=(-WORKFLOWS_METRO_PORT "$WORKFLOWS_METRO_PORT")
+  [ "${1:-}" != true ] || launch_arguments+=(-RCT_jsLocation "localhost:$WORKFLOWS_METRO_PORT")
+}
+
+# workflows_maestro_port_arguments - set the array `maestro_port_arguments` to
+# the ports as `maestro test` variables (`-e NAME=value`), which a flow forwards
+# with `launchApp: { arguments: { WORKFLOWS_MOCK_API_PORT: ${WORKFLOWS_MOCK_API_PORT} } }`.
+# The mock API port is passed empty when the mock API is off, never left out:
+# Maestro renders a variable it was not given as the text `undefined`, so the
+# guide's flow would launch the app with `-WORKFLOWS_MOCK_API_PORT undefined`,
+# a port the app's `port ? ... : fallback` takes for a real one.
+# scripts/self/test-launch-arguments.sh found that on a real simulator, and
+# proves there that a flow's relaunch delivers both. maestro-suite.sh passes them.
+workflows_maestro_port_arguments() {
+  # shellcheck disable=SC2034 # the caller's array
+  maestro_port_arguments=(
+    -e "WORKFLOWS_MOCK_API_PORT=$WORKFLOWS_MOCK_API_PORT"
+    -e "WORKFLOWS_METRO_PORT=$WORKFLOWS_METRO_PORT"
+  )
+}

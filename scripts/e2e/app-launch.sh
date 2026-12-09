@@ -111,14 +111,12 @@ dev_client_scheme() {
 # this job's Metro. A deep link (the dev client) takes no launch arguments; its
 # URL carries the Metro port.
 ios_launch_arguments() {
-  launch_arguments=()
-  [ -z "$WORKFLOWS_MOCK_API_PORT" ] || launch_arguments+=(-WORKFLOWS_MOCK_API_PORT "$WORKFLOWS_MOCK_API_PORT")
-  launch_arguments+=(-WORKFLOWS_METRO_PORT "$WORKFLOWS_METRO_PORT")
+  local stack js_location=false
   if [ "$needs_metro" = true ]; then
-    local stack
     stack="$(bash "$WORKFLOWS_LIB_DIR/native-stack.sh")" || exit 1
-    [ "$stack" != bare ] || launch_arguments+=(-RCT_jsLocation "localhost:$WORKFLOWS_METRO_PORT")
+    [ "$stack" != bare ] || js_location=true
   fi
+  workflows_ios_launch_arguments "$js_location"
 }
 
 if [ "$platform" = ios ]; then
@@ -141,6 +139,7 @@ if [ "$platform" = ios ]; then
     xcrun simctl openurl "$udid" "$url"
     workflows_confirm_ios_open "$app_id"
   else
+    # shellcheck disable=SC2154 # set by workflows_ios_launch_arguments (scripts/lib/e2e-ports.sh)
     xcrun simctl launch "$udid" "$app_id" ${launch_arguments[@]+"${launch_arguments[@]}"}
   fi
 else

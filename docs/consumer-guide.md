@@ -3703,7 +3703,8 @@ export const apiUrl = port ? `http://localhost:${port}` : process.env.EXPO_PUBLI
 ```
 
 A flow that relaunches the app forwards the same value, which the suite passes
-to Maestro as a variable (with `WORKFLOWS_METRO_PORT`):
+to Maestro as a variable (with `WORKFLOWS_METRO_PORT`; empty when the mock API
+is off, so the app falls back as above):
 `- launchApp: { arguments: { WORKFLOWS_MOCK_API_PORT: ${WORKFLOWS_MOCK_API_PORT} } }`.
 A dev client opened by deep link gets no launch arguments (its URL carries
 Metro's port), so a flow launching it is what passes the mock API port. A bare

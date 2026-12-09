@@ -65,9 +65,10 @@ run_maestro_suite() {
   # The ports this job's servers listen on, for a flow to hand the app on
   # launchApp (arguments: WORKFLOWS_MOCK_API_PORT: ${WORKFLOWS_MOCK_API_PORT}):
   # the build may have run on another runner, so the app cannot know them.
-  [ -z "$WORKFLOWS_MOCK_API_PORT" ] || args+=(-e "WORKFLOWS_MOCK_API_PORT=$WORKFLOWS_MOCK_API_PORT")
+  local maestro_port_arguments
+  workflows_maestro_port_arguments
   args+=(
-    -e "WORKFLOWS_METRO_PORT=$WORKFLOWS_METRO_PORT"
+    "${maestro_port_arguments[@]}"
     --debug-output "$out"
     --flatten-debug-output
     --format junit

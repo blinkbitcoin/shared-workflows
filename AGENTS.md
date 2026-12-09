@@ -50,6 +50,7 @@ scripts/self/       this repo's own upkeep (check-version-pins, render-versions,
                     render-caller-permissions,
                     tag-major, smoke-android-sdk (the Android SDK the harness provisions), package-copies, pack-app-tooling,
                     render-contract-table, check-store-notes-section, changed-gates, test-fastlane,
+                    test-launch-arguments (the E2E ports on a real simulator),
                     test-group, which splits the bats suite into CI's three groups, and
                     time-step and timing-report, which time make check)
 scripts/integration/ the isolated integration tests' own parts: run (the harness behind make
@@ -132,6 +133,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
 | `make test-integration` | Run the workflow scenarios under `test/integration/scenarios` with act, in containers on a Docker network with no route out, where every outside host is a local fake (`SCENARIO=<name>` for one, `SET=slow` for the slow set, `ARGS=--record` to refresh the recorded downloads, `ARGS=--record-missing` to record only what they lack, `ARGS=--refresh-cache` to empty the act caches of the scenarios run first); each run's logs in `.integration/<run>/`; Docker required, not part of `check` (CONTRIBUTING.md, "Running the integration tests") |
 | `make prune-integration-caches` | Free the integration harness's caches: act caches of scenarios gone or unused for 14 days, proxy entries not served or recorded for 14 days, action checkouts no run's `actions.txt` names, consumer pins not reused for 14 days (`INTEGRATION_PRUNE_DAYS`); refused while a run is in progress; not part of `check` |
 | `make watch-integration` | Watch the newest integration run live in a second terminal, one line per scenario: state, time against its ceiling, and the job and step it is in (`ARGS='--run <dir>'`, `ARGS=--once`); not part of `check` |
+| `make test-launch-arguments` | Prove on a real iOS simulator, with the pinned Maestro, that the E2E ports reach an app at launch (`scripts/self/test-launch-arguments.sh`) — Xcode and `scripts/ci/maestro-install.sh`'s Maestro required; not part of `check` |
 | `make report-timing` | Show where the last check or test run spent its time: each target, the 20 slowest tests and suites, from the newest run under `.timing/` |
 | `make report-run-timing` | Show where a GitHub Actions run spent its time - queues, slowest steps, critical path - with `trace-run` and your own `gh` login (`RUN=<run URL>`, `ARGS='--logs --compare <run>'`); not part of `check` |
 | `make check-dependency-age` | Fail when a pinned development dependency (`sync/dev-dependencies/package.json`, app-tooling's own `devDependencies`) or a tool `versions.json` pins is past its age limit, 90 days, while a newer release exists, read from the npm registry and GitHub releases with `check-dependency-age`; needs the network, so not part of `check` (`self-dependency-age.yml` runs it weekly) |

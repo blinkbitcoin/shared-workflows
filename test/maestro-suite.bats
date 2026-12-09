@@ -217,9 +217,10 @@ STUB
 
 # A flow hands the app the ports this job's servers listen on (launchApp
 # arguments), because the build may have run on another runner: Maestro gets
-# them as -e variables, moved by the runner's offset, and no mock API variable
-# when the mock API is turned off.
-@test "run: the job's effective ports go to Maestro as variables, and an empty mock API port as none" {
+# them as -e variables, moved by the runner's offset, and an empty mock API
+# variable when the mock API is turned off: left out, Maestro would hand the
+# app the text `undefined` (scripts/self/test-launch-arguments.sh, leg 3).
+@test "run: the job's effective ports go to Maestro as variables, and an empty mock API port as an empty one" {
   WORKFLOWS_PORT_OFFSET=100 in_suite_shell 'prepare_maestro_suite; run_maestro_suite ios iOS --; echo "status $?"'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$(maestro_calls)" "-e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT=8182 -e WORKFLOWS_METRO_PORT=8181 --debug-output" ||
@@ -227,6 +228,6 @@ STUB
   : > "$CALLS"
   WORKFLOWS_MOCK_API_PORT='' in_suite_shell 'prepare_maestro_suite; run_maestro_suite ios iOS --; echo "status $?"'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  contains "$(maestro_calls)" "-e APP_ID=com.example.app -e WORKFLOWS_METRO_PORT=8081 --debug-output" || fail "maestro: $(maestro_calls)"
-  not_contains "$(maestro_calls)" "WORKFLOWS_MOCK_API_PORT" || fail "a mock API port was passed with the mock API off: $(maestro_calls)"
+  contains "$(maestro_calls)" "-e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT= -e WORKFLOWS_METRO_PORT=8081 --debug-output" ||
+    fail "the mock API off must pass an empty WORKFLOWS_MOCK_API_PORT: $(maestro_calls)"
 }

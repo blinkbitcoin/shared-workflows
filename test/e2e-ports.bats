@@ -72,3 +72,26 @@ PRINT='printf "%s|%s|%s\n" "$WORKFLOWS_METRO_PORT" "$WORKFLOWS_MOCK_API_PORT" "$
   [ "$status" -eq 1 ] || fail "a mock API port past 65535 was let through: $output"
   contains "$output" "mock API 66000" || fail "output: $output"
 }
+
+# The arguments the ports reach the app by, built once for app-launch.sh and
+# maestro-suite.sh, and for scripts/self/test-launch-arguments.sh, which proves
+# them on a real simulator.
+@test "the iOS launch arguments: the mock API port when on, Metro's always, RCT_jsLocation when asked" {
+  local print='printf "<%s>" "${launch_arguments[@]}"'
+  WORKFLOWS_PORT_OFFSET=100 ports_env "workflows_resolve_ports; workflows_ios_launch_arguments; $print"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ "$output" = "<-WORKFLOWS_MOCK_API_PORT><8182><-WORKFLOWS_METRO_PORT><8181>" ] || fail "got '$output'"
+  WORKFLOWS_PORT_OFFSET=100 ports_env "workflows_resolve_ports; workflows_ios_launch_arguments true; $print"
+  [ "$output" = "<-WORKFLOWS_MOCK_API_PORT><8182><-WORKFLOWS_METRO_PORT><8181><-RCT_jsLocation><localhost:8181>" ] || fail "got '$output'"
+  WORKFLOWS_MOCK_API_PORT='' ports_env "workflows_resolve_ports; workflows_ios_launch_arguments false; $print"
+  [ "$output" = "<-WORKFLOWS_METRO_PORT><8081>" ] || fail "the mock API off still passed a port: '$output'"
+}
+
+@test "the Maestro variables: both ports, the mock API's empty when it is off" {
+  local print='printf "<%s>" "${maestro_port_arguments[@]}"'
+  WORKFLOWS_PORT_OFFSET=100 ports_env "workflows_resolve_ports; workflows_maestro_port_arguments; $print"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ "$output" = "<-e><WORKFLOWS_MOCK_API_PORT=8182><-e><WORKFLOWS_METRO_PORT=8181>" ] || fail "got '$output'"
+  WORKFLOWS_MOCK_API_PORT='' ports_env "workflows_resolve_ports; workflows_maestro_port_arguments; $print"
+  [ "$output" = "<-e><WORKFLOWS_MOCK_API_PORT=><-e><WORKFLOWS_METRO_PORT=8081>" ] || fail "got '$output'"
+}

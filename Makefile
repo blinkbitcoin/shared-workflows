@@ -148,6 +148,12 @@ watch-integration: ## Watch the newest integration run live, one line per scenar
 # shrinks. See CONTRIBUTING.md, "Running the integration tests".
 prune-integration-caches: ## Remove integration caches unused for 14 days: act caches of gone or idle scenarios, unserved proxy entries, unnamed action checkouts, old consumer pins (INTEGRATION_PRUNE_DAYS to change the days)
 	$(MISE) bash scripts/integration/prune-caches.sh
+# Not part of `check`: needs Xcode, an iOS simulator runtime and the pinned
+# Maestro (bash scripts/ci/maestro-install.sh), and takes a few minutes. The
+# proof that the E2E ports reach an iOS app at launch: a one-file app on a
+# simulator of its own, read back with Maestro (scripts/self/test-launch-arguments.sh).
+test-launch-arguments: ## Prove on a real iOS simulator, with the pinned Maestro, that the E2E ports reach an app at launch
+	$(MISE) bash scripts/self/test-launch-arguments.sh
 # Where a GitHub Actions run spent its time, read with your own gh login:
 # make report-run-timing RUN=<run URL> [ARGS='--logs --compare <run URL>'].
 # The check is make's own, so an empty RUN names the variable, not just the usage.
@@ -171,4 +177,4 @@ setup-hooks: ## Install the git hooks (lefthook) - affects the whole clone, not 
 	$(MISE) lefthook install
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
-.PHONY: check-ci check-secrets report-timing test test-unit test-package test-scripts test-fastlane check-version-pins check-tool-versions check-spell check test-smoke-local test-smoke-local-android test-integration prune-integration-caches report-run-timing check-dependency-age setup-hooks help
+.PHONY: check-ci check-secrets report-timing test test-unit test-package test-scripts test-fastlane check-version-pins check-tool-versions check-spell check test-smoke-local test-smoke-local-android test-launch-arguments test-integration prune-integration-caches report-run-timing check-dependency-age setup-hooks help
