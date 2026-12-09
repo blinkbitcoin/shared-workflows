@@ -7,7 +7,7 @@
 # moved under $BATS_TEST_TMPDIR.
 #
 # Covers adapter_check (the slot limit, mise, the App identifiers and key, the
-# image or its Xcode archive), adapter_setup (a fresh Mac, a ready one that
+# image, passed in or kept, or its Xcode archive), adapter_setup (a fresh Mac, a ready one that
 # prints only ok lines, a lowered count, changed scripts, a bad Tart download,
 # a failed build), adapter_status and adapter_remove.
 
@@ -116,6 +116,19 @@ set_up_once() {
   in_adapter adapter_check
   [ "$status" -eq 0 ] && contains "$output" "image macos-runner-built" && contains "$output" "ok    Tart $TART_VERSION" ||
     fail "present image: $output"
+}
+
+@test "check and setup: a RUNNER_IMAGE passed in, as remote-setup.sh passes it, is used and kept in runner.env" {
+  unset RUNNER_XCODE_XIP
+  printf '[{"Name":"macos-runner-passed","Running":false}]' > "$VMS_JSON"
+  RUNNER_IMAGE=macos-runner-passed in_adapter adapter_check
+  [ "$status" -eq 0 ] && contains "$output" "image macos-runner-passed" || fail "the passed image was not used: $output"
+  RUNNER_IMAGE=macos-runner-passed in_adapter adapter_setup
+  [ "$status" -eq 0 ] || fail "failed: $output"
+  grep -qx RUNNER_IMAGE=macos-runner-passed "$RUNNER_HOME/runner.env" || fail "runner.env: $(cat "$RUNNER_HOME/runner.env")"
+  not_contains "$(cat "$ORDER")" "mise exec" || fail "built an image although the passed one exists: $(cat "$ORDER")"
+  in_adapter adapter_check
+  [ "$status" -eq 0 ] && contains "$output" "image macos-runner-passed" || fail "the kept image was not read again: $output"
 }
 
 @test "setup on a fresh Mac installs Tart, writes everything, builds the image and loads the agents" {

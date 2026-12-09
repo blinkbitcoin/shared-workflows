@@ -96,7 +96,6 @@ tart_agent_label() { printf '%s.%s\n' "$tart_label_prefix" "$1"; }
 
 adapter_check() {
   local count app_id installation_id image xip
-  step "tart mode"
   count="${RUNNER_COUNT:-1}"
   [ "$count" -le "$tart_max_slots" ] ||
     die "the tart mode runs at most $tart_max_slots virtual machines, not $count: Apple's macOS licence allows two macOS virtual machines per Mac, and the Virtualization framework refuses a third"
@@ -119,7 +118,7 @@ adapter_check() {
     die "no $tart_keychain_item key for App $app_id in the login keychain"
   fi
   ok "GitHub App $app_id (installation $installation_id), its key is in the keychain"
-  image="$(tart_config_value RUNNER_IMAGE)"
+  image="$(tart_setting RUNNER_IMAGE "")"
   if tart_image_present "$image"; then
     ok "image $image"
   else
@@ -159,7 +158,7 @@ tart_config() {
     RUNNER_APP_INSTALLATION_ID RUNNER_MIN_FREE_GB RUNNER_PNPM_STORE_CAP_GB RUNNER_COCOAPODS_CAP_GB \
     RUNNER_VM_CPU RUNNER_VM_MEMORY_GB RUNNER_RETRY_SECONDS; do
     case "$key" in
-      RUNNER_IMAGE) value="${tart_built_image:-$(tart_config_value RUNNER_IMAGE)}" ;;
+      RUNNER_IMAGE) value="${tart_built_image:-$(tart_setting RUNNER_IMAGE "")}" ;;
       RUNNER_GROUP) value="${RUNNER_GROUP:-}" ;;
       RUNNER_VM_CPU) value="$(tart_setting "$key" 6)" ;;
       RUNNER_VM_MEMORY_GB) value="$(tart_setting "$key" 24)" ;;
@@ -419,7 +418,8 @@ adapter_remove() {
   fi
 
   step "$RUNNER_HOME"
-  rm -rf "${RUNNER_HOME:?}"
+  local home="$RUNNER_HOME"
+  rm -rf "${home:?}"
   ok "removed $RUNNER_HOME"
   info "Tart stays in $tart_applications_dir, and the App's key in the keychain; to remove the key too:"
   info "security delete-generic-password -s $tart_keychain_item"

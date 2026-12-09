@@ -18,8 +18,9 @@
 # records the mode; the second run, which only prints ok; the adapter
 # functions called in order with the inputs exported and each mode's default
 # RUNNER_HOME; --status, before and after a setup, changing nothing; --remove,
-# which uses the recorded mode and then forgets it; and a run from the shipped
-# payload with no .mise.toml.
+# which uses the recorded mode and then forgets it; a run from the shipped
+# payload with no .mise.toml; and tart mode end to end with the real tart
+# adapter: no token, a re-run keeping runner.env's count, --status, --remove.
 #
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
 load test_helper
@@ -278,4 +279,64 @@ adapter_setup $HOME/macos-runner/recorder 4 mac-one macos-runner 1" ] || fail "c
     "\"$RUNNER_NODE_VERSION\" \"$RUNNER_PNPM_VERSION\" \"$RUNNER_RUBY_VERSION\" " ] ||
     fail "toolchain pins: $(cat "$RUNNER_HOME/toolchain/.mise.toml")"
   cmp -s "$RUNNER_HOME/1/hooks/runner/job-cleanup.sh" "$payload/runner/job-cleanup.sh" || fail "the hook is not the payload's"
+}
+
+# tart_fakes: what the real tart adapter needs beyond the fake Mac: tart (an
+# image built, every other call recorded), mise, the keychain, ssh-keygen, the
+# App client, and every fixed path it writes moved under $BASE.
+tart_fakes() {
+  export VMS_JSON="$BASE/vms.json" TART_SCRIPTS_DIR="$BASE/tart-scripts" FAKE_TART_VERSION="$TART_VERSION"
+  export RUNNER_APPLICATIONS_DIR="$BASE/applications" RUNNER_BIN_DIR="$BATS_TEST_TMPDIR/stub-bin" \
+    RUNNER_LAUNCH_AGENTS_DIR="$BASE/agents" RUNNER_NEWSYSLOG_DIR="$BASE/newsyslog"
+  mkdir -p "$TART_SCRIPTS_DIR" "$RUNNER_NEWSYSLOG_DIR"
+  printf '[{"Name":"macos-runner-26.1-built","Running":false}]' >"$VMS_JSON"
+  stub_cmd tart 'case "$1" in --version) echo "$FAKE_TART_VERSION" ;; list) cat "$VMS_JSON" ;; *) echo "tart $*" >>"$CALLS" ;; esac'
+  stub_cmd mise 'echo "mise $*" >>"$CALLS"'
+  stub_cmd security
+  stub_cmd ssh-keygen 'while [ $# -gt 1 ]; do shift; done; echo key >"$1"; echo "ssh-ed25519 AAAA" >"$1.pub"'
+  printf 'echo "github-app $*" >>"$CALLS"\n' >"$TART_SCRIPTS_DIR/github-app.sh"
+}
+
+@test "tart mode end to end through the seam: no token, set up, the count kept, status, remove" {
+  tart_fakes
+  local tart_home="$HOME/macos-runner/tart" agent
+  RUNNER_MODE=tart RUNNER_COUNT=2 RUNNER_APP_ID=12 RUNNER_APP_INSTALLATION_ID=34 RUNNER_IMAGE=macos-runner-26.1-built \
+    host_setup --yes
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(grep -c '==> tart mode' <<<"$output")" = 1 ] || fail "the mode's step header is not printed once: $output"
+  contains "$output" "ok    GitHub App 12 (installation 34), its key is in the keychain" || fail "output: $output"
+  [ "$(cat "$HOME/.macos-runner/mode")" = tart ] || fail "mode: $(cat "$HOME/.macos-runner/mode")"
+  for line in RUNNER_URL=https://github.com/example-organisation RUNNER_NAME=mac-one RUNNER_COUNT=2 \
+    RUNNER_IMAGE=macos-runner-26.1-built RUNNER_APP_ID=12 RUNNER_APP_INSTALLATION_ID=34; do
+    grep -qx "$line" "$tart_home/runner.env" || fail "no $line in runner.env: $(cat "$tart_home/runner.env")"
+  done
+  for agent in slot1 slot2 disk-clean; do
+    [ -f "$RUNNER_LAUNCH_AGENTS_DIR/macos-runner.tart.$agent.plist" ] || fail "no $agent agent: $(ls "$RUNNER_LAUNCH_AGENTS_DIR")"
+  done
+  [ ! -e "$HOME/actions-runners" ] || fail "the host adapter ran"
+  [ -z "$(calls config.sh)" ] || fail "registered a runner with a token: $(calls config.sh)"
+
+  # A re-run with nothing but the URL keeps both slots and the App from runner.env.
+  host_setup --yes
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  grep -qx RUNNER_COUNT=2 "$tart_home/runner.env" || fail "the count was not kept: $(cat "$tart_home/runner.env")"
+  [ -f "$RUNNER_LAUNCH_AGENTS_DIR/macos-runner.tart.slot2.plist" ] || fail "slot 2 was unloaded"
+
+  RUNNER_COUNT=3 host_setup --yes
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "Apple's macOS licence allows two" || fail "output: $output"
+
+  unset RUNNER_URL
+  host_setup --status
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  { contains "$output" "mode:     tart" && contains "$output" "slot 1  not loaded, idle; last job: none yet" &&
+    contains "$output" "slot 2" && contains "$output" "image   macos-runner-26.1-built"; } || fail "status: $output"
+
+  host_setup --remove --yes
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$(calls github-app)" "github-app --config $tart_home/runner.env remove mac-one-slot" || fail "calls: $(cat "$CALLS")"
+  contains "$(calls tart)" "tart delete macos-runner-26.1-built" || fail "the image stayed: $(cat "$CALLS")"
+  [ ! -e "$tart_home" ] && [ ! -e "$HOME/.macos-runner/mode" ] || fail "left $tart_home or the mode behind"
+  [ -z "$(ls "$RUNNER_LAUNCH_AGENTS_DIR")" ] || fail "agents left: $(ls "$RUNNER_LAUNCH_AGENTS_DIR")"
+  contains "$output" "ok    removed the tart runners" || fail "output: $output"
 }

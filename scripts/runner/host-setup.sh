@@ -101,6 +101,11 @@ esac
 RUNNER_HOME="${RUNNER_HOME:-$default_home}"
 RUNNER_LABELS="${RUNNER_LABELS:-macos-runner}"
 RUNNER_GROUP="${RUNNER_GROUP:-}"
+# A tart re-run without a count keeps the one in runner.env, as remote-setup.sh
+# keeps the host runners' count from the runners on the Mac.
+if [ -z "${RUNNER_COUNT:-}" ] && [ "$RUNNER_MODE" = tart ] && [ -f "$RUNNER_HOME/runner.env" ]; then
+  RUNNER_COUNT="$(sed -n 's/^RUNNER_COUNT=//p' "$RUNNER_HOME/runner.env" | tail -n 1)"
+fi
 RUNNER_COUNT="${RUNNER_COUNT:-1}"
 RUNNER_MIN_FREE_GB="${RUNNER_MIN_FREE_GB:-60}"
 RUNNER_PNPM_STORE_CAP_GB="${RUNNER_PNPM_STORE_CAP_GB:-20}"
