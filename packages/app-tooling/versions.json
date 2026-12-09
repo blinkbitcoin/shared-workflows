@@ -130,6 +130,16 @@
         "apps run; the two pins move together, and sync-files.test.mjs fails when they differ."
       ],
       "release": { "repository": "biomejs/biome", "tagPrefix": "@biomejs/biome@" }
+    },
+    {
+      "tool": "packer",
+      "version": "1.16.3",
+      "comment": [
+        "Builds the Tart runner image (scripts/runner/tart/runner.pkr.hcl): the tart mode",
+        "installs it on the Mac through mise, and test/runner-tart-image-build.bats",
+        "validates the template with it."
+      ],
+      "release": { "repository": "hashicorp/packer", "tagPrefix": "v" }
     }
   ],
   "shell": [
@@ -270,6 +280,61 @@
       ]
     },
     { "name": "RUNNER_PNPM_VERSION", "tool": "pnpm" },
-    { "name": "RUNNER_RUBY_VERSION", "tool": "ruby" }
+    { "name": "RUNNER_RUBY_VERSION", "tool": "ruby" },
+    {
+      "name": "TART_VERSION",
+      "value": "2.42.0",
+      "comment": ["The tart mode of the self-hosted macOS runner (scripts/runner/adapters/tart.sh): the pins below."]
+    },
+    {
+      "name": "TART_SHA256",
+      "value": "a95dda214b5f676298430d665a8174992e6b300dd20c653385b60481ae819ddf",
+      "comment": [
+        "SHA-256 of that release's tart.tar.gz (github.com/cirruslabs/tart, tag 2.42.0),",
+        "the digest GitHub lists for the asset."
+      ]
+    },
+    {
+      "name": "RUNNER_BASE_IMAGE",
+      "value": "ghcr.io/cirruslabs/macos-tahoe-vanilla",
+      "comment": [
+        "The plain macOS image the runner image is built from, pulled by the digest",
+        "below alone: Tart accepts name@sha256:... or name:tag, never both."
+      ]
+    },
+    {
+      "name": "RUNNER_BASE_IMAGE_SHA256",
+      "value": "eeec54bfe1f076e27786c5d92b89187a05b1d109b5071eb2dcdf02d596e34640",
+      "comment": [
+        "ghcr.io's Docker-Content-Digest for RUNNER_BASE_MACOS_VERSION's tag (a HEAD request",
+        "on /v2/cirruslabs/macos-tahoe-vanilla/manifests/26.6.2 with a pull token from",
+        "https://ghcr.io/token?scope=repository:cirruslabs/macos-tahoe-vanilla:pull)."
+      ]
+    },
+    {
+      "name": "RUNNER_BASE_MACOS_VERSION",
+      "value": "26.6.2",
+      "comment": ["The tag that digest was read from, kept here because the image reference cannot carry it."]
+    },
+    {
+      "name": "PACKER_VERSION",
+      "tool": "packer",
+      "comment": ["The Packer the tart mode installs through mise: the mise entry's version."]
+    },
+    {
+      "name": "PACKER_TART_PLUGIN_VERSION",
+      "value": "1.21.0",
+      "comment": ["The Packer plugin for Tart (github.com/cirruslabs/packer-plugin-tart), installed before each build."]
+    },
+    {
+      "name": "HOMEBREW_VERSION",
+      "value": "7.0.20",
+      "comment": ["The Homebrew the runner image installs, from the release's Homebrew.pkg (github.com/Homebrew/brew)."]
+    },
+    {
+      "name": "HOMEBREW_PKG_SHA256",
+      "value": "2da4a1ab742b699ae0fc7e4861736dce835cf119702965c67281bd114f31cf53",
+      "comment": ["SHA-256 of that release's Homebrew.pkg, the digest GitHub lists for the asset."]
+    }
   ]
 }

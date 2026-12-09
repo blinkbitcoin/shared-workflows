@@ -81,3 +81,25 @@ export ACTIONS_RUNNER_SHA256="25a065af409ffa317ab4d5a3b614dd15fc9c40f2172bc1b35a
 export RUNNER_NODE_VERSION="26"
 export RUNNER_PNPM_VERSION="12"
 export RUNNER_RUBY_VERSION="3.3"
+# The tart mode of the self-hosted macOS runner (scripts/runner/adapters/tart.sh): the pins below.
+export TART_VERSION="2.42.0"
+# SHA-256 of that release's tart.tar.gz (github.com/cirruslabs/tart, tag 2.42.0),
+# the digest GitHub lists for the asset.
+export TART_SHA256="a95dda214b5f676298430d665a8174992e6b300dd20c653385b60481ae819ddf"
+# The plain macOS image the runner image is built from, pulled by the digest
+# below alone: Tart accepts name@sha256:... or name:tag, never both.
+export RUNNER_BASE_IMAGE="ghcr.io/cirruslabs/macos-tahoe-vanilla"
+# ghcr.io's Docker-Content-Digest for RUNNER_BASE_MACOS_VERSION's tag (a HEAD request
+# on /v2/cirruslabs/macos-tahoe-vanilla/manifests/26.6.2 with a pull token from
+# https://ghcr.io/token?scope=repository:cirruslabs/macos-tahoe-vanilla:pull).
+export RUNNER_BASE_IMAGE_SHA256="eeec54bfe1f076e27786c5d92b89187a05b1d109b5071eb2dcdf02d596e34640"
+# The tag that digest was read from, kept here because the image reference cannot carry it.
+export RUNNER_BASE_MACOS_VERSION="26.6.2"
+# The Packer the tart mode installs through mise: the mise entry's version.
+export PACKER_VERSION="1.16.3"
+# The Packer plugin for Tart (github.com/cirruslabs/packer-plugin-tart), installed before each build.
+export PACKER_TART_PLUGIN_VERSION="1.21.0"
+# The Homebrew the runner image installs, from the release's Homebrew.pkg (github.com/Homebrew/brew).
+export HOMEBREW_VERSION="7.0.20"
+# SHA-256 of that release's Homebrew.pkg, the digest GitHub lists for the asset.
+export HOMEBREW_PKG_SHA256="2da4a1ab742b699ae0fc7e4861736dce835cf119702965c67281bd114f31cf53"

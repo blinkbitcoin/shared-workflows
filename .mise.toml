@@ -46,4 +46,8 @@ ruby = "3.3"
 # wants. The `@biomejs/biome` pin in sync/dev-dependencies/package.json is the version
 # apps run; the two pins move together, and sync-files.test.mjs fails when they differ.
 "npm:@biomejs/biome" = "2.6.9"
+# Builds the Tart runner image (scripts/runner/tart/runner.pkr.hcl): the tart mode
+# installs it on the Mac through mise, and test/runner-tart-image-build.bats
+# validates the template with it.
+packer = "1.16.3"
 # versions:end
