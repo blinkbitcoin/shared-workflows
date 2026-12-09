@@ -36,10 +36,34 @@ esac
 EOF
   # launchctl print gui/<uid>[/SERVICE]: a GUI session unless FAKE_NO_GUI; a
   # service is loaded there once its svc.sh started it.
+  # launchctl, aware of the domain: only the logged-in screen session's,
+  # gui/<this uid>, holds the services ($STATE/loaded-<label>); any other
+  # domain fails, so a call into the ssh session's own is caught.
   stub_cmd launchctl - <<'EOF'
 [ -z "${FAKE_NO_GUI:-}" ] || exit 1
-case "$2" in
-  gui/*/*) [ -f "$STATE/loaded-${2##*/}" ] ;;
+gui="gui/$(id -u)"
+case "$1" in
+  print)
+    case "$2" in
+      "$gui") exit 0 ;;
+      "$gui"/*)
+        [ -f "$STATE/loaded-${2##*/}" ] || exit 113
+        if [ -f "$STATE/stopped-${2##*/}" ]; then echo "state = not running"; else echo "state = running"; fi ;;
+      *) exit 1 ;;
+    esac ;;
+  kickstart)
+    [ "$2" = -k ] && [ "${3%/*}" = "$gui" ] && [ -f "$STATE/loaded-${3##*/}" ] || exit 1
+    [ -z "${FAKE_KICKSTART_FAIL:-}" ] || exit 1 ;;
+  bootstrap)
+    [ "$2" = "$gui" ] || exit 1
+    [ -z "${FAKE_BOOTSTRAP_FAIL:-}" ] || exit 5
+    label="${3##*/}"
+    touch "$STATE/loaded-${label%.plist}" ;;
+  bootout)
+    [ "${2%/*}" = "$gui" ] || exit 1
+    [ -f "$STATE/loaded-${2##*/}" ] || exit 3
+    /bin/rm -f "$STATE/loaded-${2##*/}" ;;
+  *) exit 1 ;;
 esac
 EOF
   stub_cmd pmset - <<'EOF'
@@ -95,6 +119,7 @@ case "$1 ${2:-} ${3:-}" in
     [ -z "${FAKE_SIMCTL_CREATE_FAIL:-}" ] || exit 1
     touch "$STATE/sims/$2"
     printf 'UDID-%s\n' "$2" ;;
+  "delete unavailable "*) printf 'simctl delete unavailable\n' >>"$CALLS" ;;
   delete*) [ -f "$STATE/sims/$2" ] && /bin/rm -f "$STATE/sims/$2" ;;
 esac
 EOF
@@ -116,26 +141,22 @@ if [ "$1" = remove ]; then /bin/rm -f .runner; exit 0; fi
 while [ $# -gt 0 ]; do case "$1" in --name) name="$2"; shift 2 ;; *) shift ;; esac; done
 printf '{"agentName":"%s"}\n' "$name" >.runner
 EOF
+  # svc.sh: install writes the plist and .service, as the real one does;
+  # start, stop and status act on the caller's own launchd domain, which over
+  # ssh is not the screen session's, so the setup must never call them: they
+  # fail here, recorded.
   cat >"$TEMPLATE/svc.sh" <<'EOF'
 #!/bin/bash
 runner="${PWD##*/}"
 printf 'svc.sh %s in %s\n' "$*" "$runner" >>"$CALLS"
+plist="$HOME/Library/LaunchAgents/actions.runner.example.$runner.plist"
 case "$1" in
-  status)
-    if [ ! -f "$STATE/svc-$runner-installed" ]; then echo "not installed"
-    elif [ -f "$STATE/svc-$runner-started" ]; then printf 'Started:\n123 0 actions.runner\n'
-    else echo Stopped; fi ;;
   install)
     [ -z "${FAKE_SVC_INSTALL_FAIL:-}" ] || exit 1
-    touch "$STATE/svc-$runner-installed"
-    echo "$HOME/Library/LaunchAgents/actions.runner.example.$runner.plist" >.service ;;
-  start)
-    [ -z "${FAKE_SVC_START_FAIL:-}" ] || exit 1
-    touch "$STATE/svc-$runner-started" "$STATE/loaded-actions.runner.example.$runner" ;;
-  stop)
-    [ -z "${FAKE_SVC_STOP_FAIL:-}" ] || exit 1
-    /bin/rm -f "$STATE/svc-$runner-started" "$STATE/loaded-actions.runner.example.$runner" ;;
-  uninstall) /bin/rm -f "$STATE/svc-$runner-installed" ;;
+    mkdir -p "${plist%/*}" && echo plist >"$plist"
+    echo "$plist" >.service ;;
+  uninstall) /bin/rm -f "$plist" .service ;;
+  *) echo "svc.sh $1 acts on the caller's launchd domain" >&2; exit 1 ;;
 esac
 EOF
   cat >"$TEMPLATE/bin/Runner.Listener" <<'EOF'
@@ -160,7 +181,9 @@ plant_runner() {
   cp -R "$TEMPLATE/." "$dir/"
   printf '{"agentName":"mac-one-%s"}\n' "$1" >"$dir/.runner"
   printf 'WORKFLOWS_SIM_NAME=mac-one-%s\n' "$1" >"$dir/.env"
+  mkdir -p "$HOME/Library/LaunchAgents"
+  echo plist >"$HOME/Library/LaunchAgents/actions.runner.example.$1.plist"
   echo "$HOME/Library/LaunchAgents/actions.runner.example.$1.plist" >"$dir/.service"
-  touch "$STATE/svc-$1-installed" "$STATE/svc-$1-started" "$STATE/loaded-actions.runner.example.$1" "$STATE/sims/mac-one-$1"
+  touch "$STATE/loaded-actions.runner.example.$1" "$STATE/sims/mac-one-$1"
   printf 'host\n' >"$HOME/.macos-runner/mode"
 }

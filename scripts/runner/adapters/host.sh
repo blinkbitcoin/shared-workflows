@@ -30,7 +30,17 @@
 #
 # Lowering RUNNER_COUNT removes the runners past it: their services are
 # uninstalled, they are unregistered (RUNNER_REMOVAL_TOKEN), and their
-# simulators and directories deleted.
+# simulators and directories deleted. A runner whose busy mark says it is
+# running a job is never removed or restarted: it is skipped with a warning,
+# and the next run does it.
+#
+# Each service is a LaunchAgent in the logged-in screen session's launchd
+# domain, gui/<uid>, where the simulator works. The setup runs over ssh, whose
+# own domain is not that one, so it never uses svc.sh start, stop or status
+# (launchctl load, unload and list act on the caller's domain): it reads the
+# state with launchctl print gui/<uid>/<label>, restarts with launchctl
+# kickstart -k and loads with launchctl bootstrap gui/<uid>, the label read
+# from the runner's .service.
 # shellcheck shell=bash
 
 host_runner_scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -38,17 +48,20 @@ host_runner_scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 # tests.
 host_setup_scripts="${HOST_SETUP_SCRIPTS:-$host_runner_scripts/../setup}"
 host_changed=0
+# The runners skipped because they were running a job, for the summary.
+host_skipped=()
 
 # host_dir I: runner I's directory.
 host_dir() { printf '%s\n' "$RUNNER_HOME/$1"; }
 
 # host_list: the index of every runner directory in RUNNER_HOME, ascending,
-# in host_found.
+# in host_found. A runner directory has a numeric name and holds the runner's
+# config.sh: anything else there is not this adapter's, and never deleted.
 host_list() {
   local entry name
   host_found=()
   for entry in "$RUNNER_HOME"/*; do
-    [ -d "$entry" ] || continue
+    [ -d "$entry" ] && [ -f "$entry/config.sh" ] || continue
     name="${entry##*/}"
     case "$name" in '' | *[!0-9]* | 0*) continue ;; esac
     host_found+=("$name")
@@ -229,6 +242,10 @@ host_install_runners() {
 # the newest iOS runtime with the newest iPhone device type when there is none.
 host_simulator() {
   local name="$1" devices runtimes runtime types device_type udid
+  # A device whose runtime went (an Xcode upgrade, simctl runtime delete) is
+  # unavailable: deleted here, so a new one of the same name never stands
+  # beside it.
+  xcrun simctl delete unavailable >/dev/null 2>&1 || warn "xcrun simctl could not delete the unavailable simulators"
   devices="$(xcrun simctl list devices available)" || die "xcrun simctl could not list the simulators"
   if printf '%s\n' "$devices" | grep -qF -- "    $name ("; then
     ok "simulator $name"
@@ -247,33 +264,74 @@ host_simulator() {
   ok "created the simulator $name ($udid: $device_type on $runtime)"
 }
 
-# host_service DIRECTORY: its service installed and running, restarted when
-# the runner's files changed.
+# host_label DIRECTORY: its service's launchd label, from the plist path that
+# svc.sh install records in .service; empty when there is none.
+host_label() {
+  local plist
+  plist="$(cat "$1/.service" 2>/dev/null)" || plist=""
+  plist="${plist##*/}"
+  printf '%s\n' "${plist%.plist}"
+}
+
+# host_service_state DIRECTORY: its service as the logged-in screen session's
+# launchd domain sees it, by its exact label: "not installed", "running",
+# "loaded, not running" or "not loaded in the logged-in screen session".
+host_service_state() {
+  local label printed
+  label="$(host_label "$1")"
+  if [ -z "$label" ]; then
+    echo "not installed"
+  elif printed="$(launchctl print "gui/$(id -u)/$label" 2>/dev/null)"; then
+    case "$printed" in *"state = running"*) echo running ;; *) echo "loaded, not running" ;; esac
+  else
+    echo "not loaded in the logged-in screen session"
+  fi
+}
+
+# host_busy I: 0 while runner I's busy mark, which its job-started hook writes
+# and its job-completed hook removes, is under a day old (job-cleanup.sh).
+host_busy() {
+  local mark="$HOME/.macos-runner/busy/$1"
+  [ -f "$mark" ] && [ -n "$(find "$mark" -mmin -1440 2>/dev/null)" ]
+}
+
+# host_service DIRECTORY I: its service installed and loaded in gui/<uid>,
+# restarted when its .env or .path changed (the runner reads them only at
+# start), unless runner I is running a job: then the restart waits, recorded
+# in .restart-pending, for the next run.
 host_service() {
-  local dir="$1" status
-  status="$( (cd "$dir" && ./svc.sh status 2>&1) || true)"
-  case "$status" in
-    *"not installed"*)
-      (cd "$dir" && ./svc.sh install) || die "svc.sh install failed in $dir"
-      ok "installed the service"
-      status="$( (cd "$dir" && ./svc.sh status 2>&1) || true)"
-      ;;
-    *) ok "the service is installed" ;;
-  esac
-  case "$status" in
-    *Started*)
-      if [ "$host_changed" = 1 ]; then
-        (cd "$dir" && ./svc.sh stop && ./svc.sh start) || die "could not restart the service in $dir to read the new settings"
-        ok "restarted the service to read the new settings"
-      else
-        ok "the service is running"
-      fi
-      ;;
-    *)
-      (cd "$dir" && ./svc.sh start) || die "svc.sh start failed in $dir"
-      ok "started the service"
-      ;;
-  esac
+  local dir="$1" index="$2" label plist uid domain
+  uid="$(id -u)"
+  domain="gui/$uid"
+  label="$(host_label "$dir")"
+  plist="$(cat "$dir/.service" 2>/dev/null)" || plist=""
+  if [ -z "$label" ] || [ ! -f "$plist" ]; then
+    (cd "$dir" && ./svc.sh install) || die "svc.sh install failed in $dir"
+    label="$(host_label "$dir")"
+    plist="$(cat "$dir/.service" 2>/dev/null)" || plist=""
+    [ -n "$label" ] || die "svc.sh install in $dir recorded no service in .service"
+    ok "installed the service $label"
+  else
+    ok "the service $label is installed"
+  fi
+  [ "$host_changed" = 0 ] || touch "$dir/.restart-pending"
+  if launchctl print "$domain/$label" >/dev/null 2>&1; then
+    if [ ! -f "$dir/.restart-pending" ]; then
+      ok "the service runs in the logged-in screen session ($domain)"
+    elif host_busy "$index"; then
+      warn "runner $index is running a job: its restart to read the new settings waits; run the setup again once it is idle"
+      host_skipped+=("$RUNNER_NAME-$index (restart)")
+    else
+      launchctl kickstart -k "$domain/$label" || die "could not restart $label in $domain to read the new settings"
+      rm -f "$dir/.restart-pending"
+      ok "restarted the service to read the new settings"
+    fi
+  elif launchctl bootstrap "$domain" "$plist"; then
+    rm -f "$dir/.restart-pending"
+    ok "loaded the service in the logged-in screen session ($domain)"
+  else
+    warn "could not load $label into the logged-in screen session ($domain). Is $(id -un) logged in at the Mac's screen? Reboot it (automatic login loads the service there), or log in at the screen and run the setup again"
+  fi
 }
 
 # host_setup_runner I LOGIN_PATH: runner I's hooks, simulator, .env,
@@ -283,6 +341,8 @@ host_setup_runner() {
   dir="$(host_dir "$index")"
   name="$RUNNER_NAME-$index"
   host_changed=0
+# The runners skipped because they were running a job, for the summary.
+host_skipped=()
   step "runner $index: $name"
   hooks="$dir/hooks"
   host_write_if_changed "$hooks/runner/job-cleanup.sh" 755 <"$host_runner_scripts/job-cleanup.sh"
@@ -292,6 +352,9 @@ host_setup_runner() {
     host_write_if_changed "$hooks/job-$phase.sh" 755 \
       "$(printf '#!/usr/bin/env bash\nexec bash "$(dirname "$0")/runner/job-cleanup.sh" %s' "$phase")"$'\n'
   done
+  # The runner reads a hook afresh for every job: a changed hook needs no
+  # restart. Only .env and .path, which it reads at start, do.
+  host_changed=0
   host_simulator "$name"
   host_set_env_line "$dir" ACTIONS_RUNNER_HOOK_JOB_STARTED "$hooks/job-started.sh"
   host_set_env_line "$dir" ACTIONS_RUNNER_HOOK_JOB_COMPLETED "$hooks/job-completed.sh"
@@ -318,19 +381,26 @@ host_setup_runner() {
     ok "registered $name with $RUNNER_URL"
   fi
   host_write_if_changed "$dir/.path" 644 "$login_path"
-  host_service "$dir"
+  host_service "$dir" "$index"
 }
 
-# host_remove_runner I: runner I's service stopped and uninstalled, the runner
-# unregistered, its simulator and directory deleted.
+# host_remove_runner I: runner I's service unloaded and uninstalled, the
+# runner unregistered, its simulator and directory deleted. Returns 1, having
+# changed nothing, while runner I is running a job.
 host_remove_runner() {
-  local index="$1" dir
+  local index="$1" dir label
   dir="$(host_dir "$index")"
   step "remove runner $index ($dir)"
-  if [ -x "$dir/svc.sh" ]; then
-    (cd "$dir" && ./svc.sh stop) >/dev/null 2>&1 || true
+  if host_busy "$index"; then
+    warn "runner $index is running a job, so it is not removed now; run this again once it is idle"
+    host_skipped+=("$RUNNER_NAME-$index (removal)")
+    return 1
+  fi
+  label="$(host_label "$dir")"
+  if [ -n "$label" ]; then
+    launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1 || true
     (cd "$dir" && ./svc.sh uninstall) >/dev/null 2>&1 || true
-    ok "stopped and uninstalled its service"
+    ok "unloaded and uninstalled its service $label"
   fi
   if [ -f "$dir/.runner" ]; then
     require_env RUNNER_REMOVAL_TOKEN:"gh api -X POST orgs/<organisation>/actions/runners/remove-token --jq .token"
@@ -366,14 +436,13 @@ adapter_setup() {
 
   for ((index = 1; index <= RUNNER_COUNT; index++)); do
     host_setup_runner "$index" "$login_path"
-    running="stopped"
-    case "$( (cd "$(host_dir "$index")" && ./svc.sh status 2>&1) || true)" in *Started*) running="running" ;; esac
+    running="$(host_service_state "$(host_dir "$index")")"
     summary+=("$RUNNER_NAME-$index $running, Metro $((8081 + 100 * (index - 1))), mock API $((8082 + 100 * (index - 1)))")
   done
 
   host_list
   for index in "${host_found[@]+"${host_found[@]}"}"; do
-    [ "$index" -le "$RUNNER_COUNT" ] || host_remove_runner "$index"
+    [ "$index" -le "$RUNNER_COUNT" ] || host_remove_runner "$index" || true
   done
 
   free="$(free_gb /)" || die "could not read the free disk space on / from df"
@@ -381,10 +450,11 @@ adapter_setup() {
   for running in "${summary[@]}"; do ok "$running"; done
   ok "labels $RUNNER_LABELS"
   ok "$free GB free on /"
+  [ "${#host_skipped[@]}" -eq 0 ] || warn "left for a later run, as they were running a job: ${host_skipped[*]}"
 }
 
 adapter_status() {
-  local index dir name service gui state result log newest busy work
+  local index dir name state result log newest busy work
   host_list
   if [ "${#host_found[@]}" = 0 ]; then
     step "no runners in $RUNNER_HOME"
@@ -393,22 +463,15 @@ adapter_status() {
     dir="$(host_dir "$index")"
     name="$(sed -n 's/.*"agentName"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$dir/.runner" 2>/dev/null | head -n 1)" || name=""
     step "runner $index: ${name:-not registered} ($dir)"
-    state="$( (cd "$dir" && ./svc.sh status 2>&1) || true)"
+    state="$(host_service_state "$dir")"
     case "$state" in
-      *"not installed"*) state="service not installed" ;;
-      *Started*) state="running" ;;
-      *) state="stopped" ;;
+      "not installed") state="service not installed" ;;
+      running | "loaded, not running") state="$state, in the logged-in screen session" ;;
     esac
-    gui="not in the logged-in screen session"
-    service="$(cat "$dir/.service" 2>/dev/null)" || service=""
-    service="${service##*/}"
-    service="${service%.plist}"
-    if [ -n "$service" ] && launchctl print "gui/$(id -u)/$service" >/dev/null 2>&1; then
-      gui="in the logged-in screen session"
-    fi
     busy=""
-    [ ! -f "$HOME/.macos-runner/busy/$index" ] || busy=", running a job"
-    ok "state     $state, $gui$busy"
+    ! host_busy "$index" || busy=", running a job"
+    [ ! -f "$dir/.restart-pending" ] || busy="$busy, a restart pending"
+    ok "state     $state$busy"
     newest=""
     for log in "$dir/_diag"/Worker_*.log; do
       [ -f "$log" ] || continue
@@ -441,8 +504,11 @@ adapter_remove() {
     ok "no runners in $RUNNER_HOME"
   fi
   for index in "${host_found[@]+"${host_found[@]}"}"; do
-    host_remove_runner "$index"
+    host_remove_runner "$index" || true
   done
+  # The toolchain stays while a runner that is left still uses it.
+  [ "${#host_skipped[@]}" -eq 0 ] ||
+    die "${host_skipped[*]} running a job, so left in place with the toolchain; run --remove again once idle"
   local home="$RUNNER_HOME"
   rm -rf "${home:?}/toolchain"
   rmdir "$home" 2>/dev/null || true

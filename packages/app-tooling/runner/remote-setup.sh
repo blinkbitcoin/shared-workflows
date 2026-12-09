@@ -306,8 +306,30 @@ token_permission() {
   if [ -n "$repository" ]; then
     printf 'admin rights on the repository %s/%s\n' "$owner" "$repository"
   else
-    printf 'an owner of the organisation %s\n' "$owner"
+    printf 'an owner of the organisation %s, and a gh login with the admin:org scope (gh auth refresh -h github.com -s admin:org)\n' "$owner"
   fi
+}
+
+# The minted tokens, empty until minted.
+registration_token="" removal_token=""
+
+# ssh_with_tokens ARGUMENT...: ssh, with each minted token sent as an
+# LC_MACOS_RUNNER_* environment variable (SendEnv: macOS's sshd accepts LC_*
+# by default) rather than in an argument, so it is in neither this machine's
+# process list nor the remote command line. Exported only in this subshell.
+ssh_with_tokens() {
+  (
+    send=()
+    if [ -n "$registration_token" ]; then
+      export LC_MACOS_RUNNER_REGISTRATION_TOKEN="$registration_token"
+      send+=(-o SendEnv=LC_MACOS_RUNNER_REGISTRATION_TOKEN)
+    fi
+    if [ -n "$removal_token" ]; then
+      export LC_MACOS_RUNNER_REMOVAL_TOKEN="$removal_token"
+      send+=(-o SendEnv=LC_MACOS_RUNNER_REMOVAL_TOKEN)
+    fi
+    exec ssh ${send[@]+"${send[@]}"} "$@"
+  )
 }
 
 # Host mode only: its tokens and its online check go through your gh login.
@@ -349,17 +371,19 @@ if [ "$action" = remove ]; then
   require_cmd ssh
   read_facts "$host_home"
   assignments=()
-  if [ "${recorded_mode:-host}" = host ]; then
+  # A removal token only when a runner is registered: none is needed to
+  # delete runners that never were.
+  if [ "${recorded_mode:-host}" = host ] && printf '%s\n' "$runner_lines" | grep -q $'\037yes\037'; then
     require_gh_login
     removal_token="$(mint_token remove-token)" ||
       die "could not mint a removal token for $url; it needs $(token_permission)"
-    assignments+=("RUNNER_REMOVAL_TOKEN=$(printf '%q' "$removal_token")")
   fi
   [ -z "${RUNNER_HOME:-}" ] || assignments+=("RUNNER_HOME=$(home_word "$RUNNER_HOME")")
-  # The token is visible in the Mac's process list while config.sh runs, as it
-  # is whenever config.sh is given one; it lasts an hour.
+  # The token goes as an environment variable (ssh_with_tokens). On the Mac it
+  # is visible in the process list only while config.sh runs, as it is
+  # whenever config.sh is given one; it lasts an hour.
   status=0
-  ssh -t "$host" "cd \"\$HOME\"/$(printf '%q' "$runner_home/current") && env ${assignments[*]+"${assignments[*]}"} bash runner/host-setup.sh --remove" ||
+  ssh_with_tokens -t "$host" "cd \"\$HOME\"/$(printf '%q' "$runner_home/current") && env ${assignments[*]+"${assignments[*]}"} bash runner/host-setup.sh --remove" ||
     status=$?
   if [ "$status" != 0 ]; then
     printf '::error::removing the runners on %s failed above (exit %s)\n' "$host" "$status" >&2
@@ -444,12 +468,10 @@ if [ "$mode" = host ]; then
   if [ "$need_registration" = 1 ]; then
     registration_token="$(mint_token registration-token)" ||
       die "could not mint a registration token for $url; it needs $(token_permission)"
-    assignments+=("RUNNER_REGISTRATION_TOKEN=$(printf '%q' "$registration_token")")
   fi
   if [ "$need_removal" = 1 ]; then
     removal_token="$(mint_token remove-token)" ||
       die "could not mint a removal token for $url, to unregister the runners past $count; it needs $(token_permission)"
-    assignments+=("RUNNER_REMOVAL_TOKEN=$(printf '%q' "$removal_token")")
   fi
 fi
 [ -z "$count" ] || assignments+=("RUNNER_COUNT=$count")
@@ -487,10 +509,11 @@ yes_flag=""
 
 group "Set up the runners on $host"
 # ssh -t gives host-setup.sh a terminal, so its questions reach you. The
-# tokens are briefly visible in the Mac's process list, as they are for
-# config.sh anyway; they last an hour.
+# tokens go as environment variables (ssh_with_tokens); on the Mac they are
+# visible in the process list only while config.sh runs, as they are whenever
+# config.sh is given one; they last an hour.
 status=0
-ssh -t "$host" "cd \"\$HOME\"/$(printf '%q' "$runner_home/current") && env ${assignments[*]} bash runner/host-setup.sh$yes_flag" ||
+ssh_with_tokens -t "$host" "cd \"\$HOME\"/$(printf '%q' "$runner_home/current") && env ${assignments[*]+"${assignments[*]}"} bash runner/host-setup.sh$yes_flag" ||
   status=$?
 endgroup
 if [ "$status" != 0 ]; then

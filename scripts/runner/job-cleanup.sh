@@ -23,22 +23,27 @@
 # Several runners on one Mac, under one user (scripts/runner/adapters/host.sh),
 # share $HOME, so the hooks keep out of each other's way:
 #   - each runner's .env names its own simulator, WORKFLOWS_SIM_NAME, and only
-#     that one is shut down and erased (unset: every simulator, the single
-#     runner's way);
+#     that one is shut down and erased, by the identifier of the available
+#     device of that name (unset: every simulator, the single runner's way);
 #   - each runner marks itself busy at start, in
 #     ~/.macos-runner/busy/<RUNNER_INDEX> (default 1), holding its process id
 #     and the time, and clears the mark at completion; a mark older than 24
 #     hours is stale and ignored;
 #   - what the runners share (the CoreSimulator caches, Maestro's test output
 #     and the three kept caches) is emptied only while this hook holds
-#     ~/.macos-runner/cache-lock (a directory: mkdir either makes it or fails)
-#     and no other runner is busy. A cap overrun is then skipped, with a log
-#     line, until a later hook finds the Mac idle; the low-disk gate at start
-#     fails the job, naming the free space, when it cannot empty them. The busy
-#     mark is written under the same lock, so no job starts while a cache is
-#     being emptied. A hook waits up to RUNNER_CACHE_LOCK_WAIT_SECONDS (default
-#     600) for the lock, and takes over one older than an hour, which a hook
-#     that died left behind.
+#     ~/.macos-runner/cache-lock (a directory: mkdir either makes it or fails,
+#     holding the holder's process id) and no other runner is busy. The lock
+#     is held only for the busy mark's write and for those shared deletions,
+#     never for this runner's own cleaning. A cap overrun is skipped, with a
+#     log line, until a later hook finds the Mac idle; the low-disk gate at
+#     start fails the job, naming the free space, when it cannot empty them.
+#     The busy mark is written under the same lock, so no job starts while a
+#     cache is being emptied: a start hook that cannot have the lock within
+#     RUNNER_CACHE_LOCK_WAIT_SECONDS (default 600) fails the job rather than
+#     start it beside the emptying (a completion hook leaves the shared caches
+#     alone instead). A lock whose process has exited, or that is older than
+#     the last boot, is a hook's that died, and is taken over: moved aside
+#     first, which only one of two waiters can do.
 # Kept between jobs, each measured with du -sk and emptied, alone, once it
 # grows past its cap (whole gigabytes, from the runner's .env):
 #   the pnpm store      RUNNER_PNPM_STORE_CAP_GB    default 20
@@ -68,9 +73,8 @@ state="$HOME/.macos-runner"
 busy_dir="$state/busy"
 lock="$state/cache-lock"
 lock_held=0
-# How old, in minutes, a busy mark and the lock are when they count as stale.
+# How old, in minutes, a busy mark is when it counts as stale.
 busy_stale_minutes=1440
-lock_stale_minutes=60
 index="${RUNNER_INDEX:-1}"
 case "$index" in
   '' | *[!0-9]*) die "RUNNER_INDEX must be a whole number (got '$index'); fix it in the runner's .env" ;;
@@ -82,9 +86,17 @@ case "$lock_wait" in
 esac
 now="$(date +%s)"
 
+# release_lock: let the cache lock go, when this hook holds it.
+release_lock() {
+  [ "$lock_held" = 1 ] || return 0
+  unlink "$lock/pid" 2>/dev/null || true
+  rmdir "$lock" 2>/dev/null || true
+  lock_held=0
+}
+
 on_exit() {
   local status=$?
-  [ "$lock_held" = 0 ] || rmdir "$lock" 2>/dev/null || true
+  release_lock
   # A start that fails runs no job, so this runner is not busy after all.
   if [ "$phase" = started ] && [ "$status" -ne 0 ]; then rm -f "$mark"; fi
   if [ "$phase" = completed ]; then
@@ -174,36 +186,77 @@ older_than() {
   [ -n "$found" ]
 }
 
+# boot_time: the last boot, in seconds since the epoch, or nothing where
+# sysctl has no kern.boottime.
+boot_time() {
+  sysctl -n kern.boottime 2>/dev/null | sed -n 's/.*{ sec = \([0-9]*\).*/\1/p' || true
+}
+
+# modified PATH: when PATH last changed, in seconds since the epoch.
+modified() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || true; }
+
+# lock_stale: the lock was left by a hook that is gone: its process has
+# exited, it is older than the last boot (a process id is reused after one),
+# or it holds no process id a minute after it was made.
+lock_stale() {
+  local holder booted made
+  holder="$(cat "$lock/pid" 2>/dev/null || true)"
+  made="$(modified "$lock")"
+  booted="$(boot_time)"
+  if [ -n "$booted" ] && [ -n "$made" ] && [ "$made" -lt "$booted" ]; then
+    lock_reason="it is older than the last boot"
+    return 0
+  fi
+  if [ -n "$holder" ]; then
+    kill -0 "$holder" 2>/dev/null && return 1
+    lock_reason="its hook, process $holder, has exited"
+    return 0
+  fi
+  older_than "$lock" 1 || return 1
+  lock_reason="it holds no process id"
+}
+
 # take_lock: hold the cache lock, waiting up to lock_wait seconds for another
-# hook to let it go, and taking over one an hour old, which a hook that died
-# left behind. The lock is the directory itself: mkdir makes it or fails.
+# hook to let it go, and taking over a stale one; 1 when the wait ran out, 2
+# when there is no place for the lock at all. The lock is the directory
+# itself: mkdir makes it or fails. A stale lock is moved aside before it is
+# removed; of two waiters taking it over, the one whose move fails waits on.
 take_lock() {
   local waited=0
-  mkdir -p "$state" 2>/dev/null || return 1
+  [ "$lock_held" = 0 ] || return 0
+  mkdir -p "$state" 2>/dev/null || return 2
   while ! mkdir "$lock" 2>/dev/null; do
-    if older_than "$lock" "$lock_stale_minutes"; then
-      log "taking over $lock: it is more than an hour old"
-      rmdir "$lock" 2>/dev/null || return 1
+    if lock_stale && mv "$lock" "$lock.stale.$$" 2>/dev/null; then
+      log "took over $lock: $lock_reason"
+      rm -rf "$lock.stale.$$"
       continue
     fi
     [ "$waited" -lt "$lock_wait" ] || return 1
     sleep 1
     waited=$((waited + 1))
   done
+  echo "$$" >"$lock/pid"
   lock_held=1
 }
 
 # other_busy: the other runners' fresh busy marks, in busy_others; a stale one
-# is named in the log and passed over.
+# (over a day old, or older than the last boot, which ended its job) is named
+# in the log and passed over.
 other_busy() {
-  local file entry
+  local file entry booted made
   busy_others=""
+  booted="$(boot_time)"
   for file in "$busy_dir"/*; do
     [ -f "$file" ] || continue
     entry="${file##*/}"
     [ "$entry" != "$index" ] || continue
     if older_than "$file" "$busy_stale_minutes"; then
       log "passing over runner $entry's busy mark: it is more than 24 hours old ($file)"
+      continue
+    fi
+    made="$(modified "$file")"
+    if [ -n "$booted" ] && [ -n "$made" ] && [ "$made" -lt "$booted" ]; then
+      log "passing over runner $entry's busy mark: it is older than the last boot ($file)"
       continue
     fi
     busy_others="${busy_others:+$busy_others, }$entry"
@@ -223,32 +276,51 @@ shared_blocked() {
 }
 
 group "Clean the runner (job $phase)"
-take_lock || problem "could not take $lock; leaving the shared caches alone"
-if [ "$phase" = started ]; then
-  { mkdir -p "$busy_dir" && printf '%s %s\n' "$PPID" "$now" >"$mark"; } || problem "could not mark runner $index busy in $mark"
-else
-  rm -f "$mark"
-fi
-shared_blocked
-
-before="$(free_kilobytes)"
-log "free on / before: $((${before:-0} / 1048576)) GB"
-
+# This runner's own simulator first, outside the lock.
 sim_name="${WORKFLOWS_SIM_NAME:-}"
 if command -v xcrun >/dev/null 2>&1; then
   # Keeps the runtimes and the device definitions; wipes the apps and their data.
   if [ -n "$sim_name" ]; then
-    # Shutting down a device that is already down fails; erase says whether
-    # it is down now.
-    xcrun simctl shutdown "$sim_name" >/dev/null 2>&1 || true
-    xcrun simctl erase "$sim_name" >/dev/null 2>&1 || problem "xcrun simctl erase $sim_name failed"
-    log "shut down and erased this runner's simulator, $sim_name"
+    # By its identifier: an unavailable device of the same name (its runtime
+    # gone) may stand beside it, and a name could mean either.
+    devices="$(xcrun simctl list devices available 2>/dev/null)" || devices=""
+    sim_udid="$(printf '%s\n' "$devices" | awk -v prefix="    $sim_name (" '
+      index($0, prefix) == 1 { rest = substr($0, length(prefix) + 1); print substr(rest, 1, index(rest, ")") - 1); exit }')"
+    if [ -z "$sim_udid" ]; then
+      problem "no available simulator named $sim_name to erase; the runner setup creates it"
+    else
+      # Shutting down a device that is already down fails; erase says whether
+      # it is down now.
+      xcrun simctl shutdown "$sim_udid" >/dev/null 2>&1 || true
+      xcrun simctl erase "$sim_udid" >/dev/null 2>&1 || problem "xcrun simctl erase $sim_udid ($sim_name) failed"
+      log "shut down and erased this runner's simulator, $sim_name ($sim_udid)"
+    fi
   else
     xcrun simctl shutdown all >/dev/null 2>&1 || problem "xcrun simctl shutdown all failed"
     xcrun simctl erase all >/dev/null 2>&1 || problem "xcrun simctl erase all failed"
     log "shut down and erased every simulator"
   fi
 fi
+
+if [ "$phase" = started ]; then
+  # Under the lock: a hook emptying a shared cache holds it, so this job
+  # does not start until that is done.
+  lock_status=0
+  take_lock || lock_status=$?
+  case "$lock_status" in
+    0) ;;
+    2) problem "could not take $lock; leaving the shared caches alone" ;;
+    *) die "another runner's hook held $lock for over $lock_wait seconds, emptying a cache this job would use; the job is not started beside it. Re-run the job" ;;
+  esac
+  { mkdir -p "$busy_dir" && printf '%s %s\n' "$PPID" "$now" >"$mark"; } || problem "could not mark runner $index busy in $mark"
+else
+  rm -f "$mark"
+  take_lock || problem "could not take $lock; leaving the shared caches alone"
+fi
+shared_blocked
+
+before="$(free_kilobytes)"
+log "free on / before: $((${before:-0} / 1048576)) GB"
 
 if [ -z "$blocked" ]; then
   remove_contents "$HOME/Library/Developer/CoreSimulator/Caches" "$home"
@@ -258,9 +330,8 @@ else
 fi
 
 # The three kept caches, as parallel lists: a name, a directory and a cap.
-# Xcode keeps one DerivedData directory per project path, and each runner
-# checks its projects out under its own work directory, so two runners never
-# build into the same one.
+# DerivedData is one directory every runner builds into, so it is shared like
+# the others and emptied only when no other runner is busy.
 cache_names=("Xcode DerivedData" "CocoaPods cache")
 cache_paths=("$HOME/Library/Developer/Xcode/DerivedData" "$HOME/Library/Caches/CocoaPods")
 cache_caps=("$derived_data_cap" "$cocoapods_cap")
@@ -298,9 +369,11 @@ cap_cache() {
     log "emptied the $name: it was over its $cap GB cap"
   fi
 }
-for index in "${!cache_names[@]}"; do
-  cap_cache "${cache_names[index]}" "${cache_paths[index]}" "${cache_caps[index]}"
+for cache_index in "${!cache_names[@]}"; do
+  cap_cache "${cache_names[cache_index]}" "${cache_paths[cache_index]}" "${cache_caps[cache_index]}"
 done
+# The rest is this runner's own: no lock needed.
+release_lock
 
 if [ "$phase" = completed ]; then
   # _runner_file_commands holds this very step's GITHUB_ENV and GITHUB_OUTPUT
@@ -325,20 +398,30 @@ if [ -n "$tmp" ] && [ -d "$tmp" ]; then
 fi
 
 after="$(free_kilobytes)"
-# Before a job, the kept caches give way to the free space the job needs.
+# Before a job, the kept caches give way to the free space the job needs: under
+# the lock again, and only while no other runner is busy.
 emptied_note="after cleaning and emptying the caches"
-if [ "$phase" = started ] && [ -n "$after" ] && [ "$((after / 1048576))" -lt "$minimum" ] && [ -n "$blocked" ]; then
-  log "only $((after / 1048576)) GB free on /, under the $minimum GB a job needs, and the kept caches cannot be emptied: $blocked"
-  emptied_note="after cleaning, with the kept caches left alone ($blocked)"
-elif [ "$phase" = started ] && [ -n "$after" ] && [ "$((after / 1048576))" -lt "$minimum" ]; then
-  log "only $((after / 1048576)) GB free on /, under the $minimum GB a job needs: emptying every kept cache"
-  for index in "${!cache_names[@]}"; do
-    if [ -d "${cache_paths[index]}" ]; then
-      remove_contents "${cache_paths[index]}" "$home"
-      log "emptied the ${cache_names[index]} for the free space"
-    fi
-  done
-  after="$(free_kilobytes)"
+if [ "$phase" = started ] && [ -n "$after" ] && [ "$((after / 1048576))" -lt "$minimum" ]; then
+  if take_lock; then
+    shared_blocked
+  else
+    blocked="another runner's hook held $lock for over $lock_wait seconds"
+  fi
+  if [ -n "$blocked" ]; then
+    release_lock
+    log "only $((after / 1048576)) GB free on /, under the $minimum GB a job needs, and the kept caches cannot be emptied: $blocked"
+    emptied_note="after cleaning, with the kept caches left alone ($blocked)"
+  else
+    log "only $((after / 1048576)) GB free on /, under the $minimum GB a job needs: emptying every kept cache"
+    for cache_index in "${!cache_names[@]}"; do
+      if [ -d "${cache_paths[cache_index]}" ]; then
+        remove_contents "${cache_paths[cache_index]}" "$home"
+        log "emptied the ${cache_names[cache_index]} for the free space"
+      fi
+    done
+    release_lock
+    after="$(free_kilobytes)"
+  fi
 fi
 if [ -n "$before" ] && [ -n "$after" ]; then
   log "free on / after: $((after / 1048576)) GB (freed $(((after - before) / 1024)) MB)"

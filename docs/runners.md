@@ -128,8 +128,8 @@ then host mode.
 **Host mode, several runners.** Runner `i` (1, 2, ...) is named
 `<name>-<i>` (`--name`, default the Mac's `hostname -s`) and lives in
 `~/actions-runners/<i>` (`RUNNER_HOME`), with its own launchd service, its own
-work directory (so its checkouts and their DerivedData are its own), its own
-job hooks and its own `.env`, which the runner hands to every job:
+work directory (so its checkouts are its own), its own job hooks and its own
+`.env`, which the runner hands to every job:
 
 | Variable | Runner `i` | Read by |
 |---|---|---|
@@ -198,7 +198,9 @@ once, so the GUI session exists. Everything after that is done from your laptop.
 **Set it up from your laptop** with `pnpm exec setup-macos-runner`, from an
 app that has the app-tooling package installed. In host mode, log in with `gh`
 as someone who may register runners (an organisation owner, or a repository
-admin for a repository runner); tart mode needs no `gh` login, because each
+admin for a repository runner); an organisation's tokens also need the
+`admin:org` scope on that login, which `gh auth login` does not ask for by
+default (`gh auth refresh -h github.com -s admin:org` adds it); tart mode needs no `gh` login, because each
 slot registers its runner itself with a GitHub App
 ([`runners-tart.md`](runners-tart.md)), and `--status` never uses `gh`:
 
@@ -222,7 +224,12 @@ the Mac with `scp` (the Mac needs no access to GitHub for it), mints with your
 `gh` login a registration token only while a runner is unregistered and a
 removal token only when one is to go (tart mode needs neither), runs
 `host-setup.sh` (below) there over `ssh -t`, so its questions reach you without
-`--yes`, and then checks the runners. In tart mode it reads each slot's state
+`--yes`, and then checks the runners. The tokens go to the Mac as the
+environment variables `LC_MACOS_RUNNER_REGISTRATION_TOKEN` and
+`LC_MACOS_RUNNER_REMOVAL_TOKEN` (`ssh -o SendEnv`; macOS's sshd accepts
+`LC_*` by default), never as an argument, so neither your laptop's process
+list nor the remote command line shows them; on the Mac they are visible only
+to `config.sh`, which takes its token as an argument, and they last an hour. In tart mode it reads each slot's state
 on the Mac over ssh until every slot is loaded and its latest just-in-time
 registration succeeded, and exits 1 with the slot's error line when one failed
 ([`runners-tart.md`](runners-tart.md), "How the setup is verified"). In host
@@ -230,10 +237,24 @@ mode it checks two things. That each service runs in
 the logged-in screen session, where the simulator works: if not, it warns and
 exits 0 (reboot the Mac, and automatic login starts it there; or log in at the
 screen and run `cd ~/actions-runners/<i> && ./svc.sh stop && ./svc.sh start`
-from Terminal). And that GitHub lists every runner as online within 60 seconds
+from Terminal, which is in that session). And that GitHub lists every runner as online within 60 seconds
 (`REMOTE_SETUP_WAIT_SECONDS`): if not, it exits 1 and points at
 `~/Library/Logs/actions.runner.*/` on the Mac. `RUNNER_HOME` (default
 `actions-runners`, relative to the Mac's home, or absolute) moves the runners.
+
+Each runner's service is a LaunchAgent in the logged-in screen session's
+launchd domain, `gui/<uid>`. The setup runs over ssh, whose own domain is not
+that one, so it never uses `svc.sh start`, `stop` or `status`, which act on the
+caller's domain: it reads a service's state with
+`launchctl print gui/<uid>/<label>`, restarts it with `launchctl kickstart -k`
+and loads it with `launchctl bootstrap gui/<uid>`, the label taken from the
+runner's `.service`. A runner restarts only when its `.env` or `.path`
+changed, which it reads at start, not for a changed hook, which it reads for
+every job; and never while it runs a job (its busy mark, below, is under a day
+old): the restart then waits, recorded in its `.restart-pending`, for the next
+run. Lowering `--runners` likewise skips a busy runner with a warning, and the
+next run removes it; `--remove` removes every idle runner, keeps a busy one
+and the toolchain, and fails naming it.
 
 **Where the files land on the Mac.** The tarball is unpacked into
 `~/macos-runner/<version>`, and `~/macos-runner/current` points at it;
@@ -312,11 +333,14 @@ repository's `.mise.toml`), installs the actions runner pinned
 in `packages/app-tooling/versions.json` (`ACTIONS_RUNNER_VERSION`, its
 checksum verified, downloaded once for every runner), and for each runner its
 job hooks, simulator and `.env`, registers it and starts it as a service.
-Optional: `RUNNER_MODE` (`host` or `tart`), `RUNNER_COUNT` (default 1; in tart mode, the count
-`runner.env` already holds),
+Optional: `RUNNER_MODE` (`host` or `tart`), `RUNNER_COUNT` (default: in host
+mode the highest runner directory there is, 1 on a new Mac; in tart mode, the
+count `runner.env` already holds),
 `RUNNER_NAME` (the prefix, default `hostname -s`), `RUNNER_LABELS` (default
 `macos-runner`, comma-separated for more), `RUNNER_GROUP`, `RUNNER_HOME`
-(default `~/actions-runners`), `RUNNER_MIN_FREE_GB` (default 60) and the three
+(default `~/actions-runners`; an absolute path, neither `/` nor the home
+itself, and only its numbered directories holding a `config.sh` are runners
+the setup may delete), `RUNNER_MIN_FREE_GB` (default 60) and the three
 cache caps below. Without `--yes` it asks before each change. Run it again any
 time: on a ready Mac it changes nothing and prints only `ok` lines, and once
 the runners are registered it needs no token.
@@ -332,8 +356,10 @@ simulator runtimes and three caches kept warm between jobs.
 
 Cleaned every job:
 
-- the runner's own simulator (`WORKFLOWS_SIM_NAME`) shut down and erased, or,
-  without it, every simulator (the runtimes and device definitions stay);
+- the runner's own simulator (`WORKFLOWS_SIM_NAME`) shut down and erased, by
+  the identifier of the available device of that name, or, without it, every
+  simulator (the runtimes and device definitions stay); the setup deletes the
+  unavailable devices, whose runtime went, before it creates one;
 - the CoreSimulator caches and Maestro's test output, which the runners share
   (below);
 - after the job, its `RUNNER_TEMP` and its workspace;
@@ -357,17 +383,21 @@ job at its start; after a job it is a warning, and that cache is left alone.
 hooks keep out of each other's way. Each runner marks itself busy at the start
 of a job, in `~/.macos-runner/busy/<RUNNER_INDEX>` (its process id and the
 time), and clears the mark when the job completes; a mark more than 24 hours
-old is stale and passed over. What the runners share (the three kept caches,
-the CoreSimulator caches and Maestro's test output) is emptied only while the
-hook holds `~/.macos-runner/cache-lock`, a directory `mkdir` either makes or
-fails to, and no other runner is busy. Otherwise a cache over its cap is
-skipped, with a log line, until a hook finds the Mac idle. The busy mark is
-written under the same lock, so no job starts while a cache is being emptied.
-A hook waits up to `RUNNER_CACHE_LOCK_WAIT_SECONDS` (default 600) for the
-lock, and takes over one more than an hour old, which a hook that died left
-behind. DerivedData needs none of this between runners: Xcode keeps one
-directory per project path, and each runner's checkouts are under its own work
-directory.
+old, or older than the last boot, is stale and passed over. What the runners share (the three kept caches,
+DerivedData among them, the CoreSimulator caches and Maestro's test output) is
+emptied only while the hook holds `~/.macos-runner/cache-lock`, a directory
+`mkdir` either makes or fails to, holding the hook's process id, and no other
+runner is busy. Otherwise a cache over its cap is skipped, with a log line,
+until a hook finds the Mac idle. The lock is held only for the busy mark's
+write and those shared deletions, never for a runner's own simulator or
+workspace. The busy mark is written under the same lock, so no job starts
+while a cache is being emptied: a hook waits up to
+`RUNNER_CACHE_LOCK_WAIT_SECONDS` (default 600) for it, and a start that still
+cannot have it fails the job (re-run it) rather than start beside the
+emptying; a completion leaves the shared caches alone instead. A lock whose
+process has exited, or that is older than the last boot, was left by a hook
+that died and is taken over: moved aside first, which only one of two waiters
+can do.
 
 Because these caches stay warm, the workflows skip their `actions/cache` steps
 for them on a self-hosted runner (`runner.environment == 'self-hosted'`): the
@@ -387,7 +417,8 @@ problem is a warning; it never fails a job that passed.
 **Remove or upgrade the runners.** The runners update themselves;
 `host-setup.sh` never replaces a registered runner. To move to a new pin, or to
 take the Mac out of service, run `setup-macos-runner <host> <URL> --remove`
-(above), or at the Mac `host-setup.sh --remove` with a removal token; then, to
+(above; it mints a removal token only when a runner is registered), or at the
+Mac `host-setup.sh --remove` with a removal token; then, to
 come back, run `setup-macos-runner` again, which mints a new registration
 token, or `host-setup.sh` with one.
 

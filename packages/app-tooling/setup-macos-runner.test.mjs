@@ -83,4 +83,8 @@ test('main answers --help with its usage on stdout and exit 0, before anything e
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +setup-macos-runner(?: |$)/m);
   assert.match(out.join(''), /bump the package in the app and run it again/);
+  // Every flag remote-setup.sh takes is in the usage.
+  for (const flag of ['--mode', '--runners', '--labels', '--name', '--group', '--vm-cpus', '--vm-memory-gb', '--yes', '--status', '--remove']) {
+    assert.match(out.join(''), new RegExp(`${flag}\\b`), `${flag} is not in the usage`);
+  }
 });

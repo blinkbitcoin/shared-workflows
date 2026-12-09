@@ -13,11 +13,15 @@
 # only ok lines; an existing simulator kept; no iOS runtime, no iPhone device
 # type, simctl failing to list or create; the download failing, its checksum,
 # its unpack, mktemp; config.sh failing; labels and a group; a login zsh failing
-# or printing nothing, a PATH that has mise's shims; svc.sh install, start and
-# restart failing; a restart for new settings; an existing .env keeping its
+# or printing nothing, a PATH that has mise's shims; svc.sh install failing; the
+# service loaded, restarted and read only in the screen session's launchd
+# domain, gui/<uid>, by the label in .service, and a failed load warning; a
+# restart for new settings, never for a hook alone, and deferred while the
+# runner is busy; an existing .env keeping its
 # lines; the token in no file; a runner that updated itself; the hook wrappers
 # finding their runner; lowering RUNNER_COUNT removing the runners past it, and
-# config.sh failing to unregister one); adapter_status (no runners; each
+# config.sh failing to unregister one, a busy one left for the next run; only a
+# numbered directory with config.sh counted as a runner); adapter_status (no runners; each
 # runner's name, state, GUI session, busy mark, last job and work directory;
 # the disk and the shared caches); and adapter_remove (every runner, the
 # toolchain and RUNNER_HOME; nothing to remove; an unregistered runner needing
@@ -123,10 +127,13 @@ set_up() {
       fail "simulator $index: $(stub_calls xcrun)"
     [ "$(calls config.sh | grep " in $index$")" = "config.sh --unattended --url https://github.com/example-organisation --token token-for-the-first-run --name mac-one-$index --labels macos-runner --work _work --replace in $index" ] ||
       fail "config.sh: $(calls config.sh)"
-    [ "$(calls svc.sh | grep " in $index$" | grep -v status)" = $'svc.sh install in '"$index"$'\nsvc.sh start in '"$index" ] || fail "svc.sh: $(calls svc.sh)"
+    [ "$(calls svc.sh | grep " in $index$")" = "svc.sh install in $index" ] || fail "svc.sh: $(calls svc.sh)"
+    stub_calls launchctl | grep -qx "bootstrap gui/$(id -u) $HOME/Library/LaunchAgents/actions.runner.example.$index.plist" ||
+      fail "not loaded into the screen session's domain: $(stub_calls launchctl)"
     [ "$(cat "$dir/.path")" = "$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/bin:/bin" ] || fail ".path: $(cat "$dir/.path")"
     contains "$output" "ok    mac-one-$index running, Metro $((8081 + 100 * (index - 1))), mock API $((8082 + 100 * (index - 1)))" || fail "output: $output"
   done
+  calls simctl | grep -qx "simctl delete unavailable" || fail "unavailable simulators were not deleted first: $(calls simctl)"
   traced "$output" "Install the GitHub Actions runner $ACTIONS_RUNNER_VERSION" || fail "download not timed: $output"
   traced "$output" "Install the toolchain and check Xcode" || fail "toolchain not timed: $output"
   contains "$output" "ok    labels macos-runner" || fail "output: $output"
@@ -138,6 +145,7 @@ set_up() {
   set_up
   [ "$status" -eq 0 ] || fail "first run exited $status: $output"
   : >"$CALLS"
+  : >"$(stub_log launchctl)"
   : >"$(stub_log curl)"
   : >"$(stub_log xcrun)"
   in_adapter 'adapter_check; adapter_setup'
@@ -153,7 +161,8 @@ set_up() {
   [ -z "$(stub_calls curl)" ] || fail "downloaded: $(stub_calls curl)"
   ! stub_calls xcrun | grep -q create || fail "a simulator was created again: $(stub_calls xcrun)"
   [ -z "$(calls config.sh)" ] || fail "registered again: $(calls config.sh)"
-  [ "$(calls svc.sh | grep -v status || true)" = "" ] || fail "svc.sh: $(calls svc.sh)"
+  [ -z "$(calls svc.sh)" ] || fail "svc.sh: $(calls svc.sh)"
+  ! stub_calls launchctl | grep -qE "^(kickstart|bootstrap|bootout)" || fail "launchctl changed a service: $(stub_calls launchctl)"
   contains "$output" "ok    simulator mac-one-2" || fail "output: $output"
 }
 
@@ -216,6 +225,7 @@ set_up() {
   [ "$status" -eq 1 ] || fail "exited $status: $output"
   contains "$output" "config.sh could not register mac-one-1 with https://github.com/example-organisation (an expired token" || fail "output: $output"
   : >"$CALLS"
+  : >"$(stub_log launchctl)"
   RUNNER_GROUP=private-repositories RUNNER_LABELS=macos-runner,xcode-26 set_up
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$(calls config.sh)" "--name mac-one-1 --labels macos-runner,xcode-26 --runnergroup private-repositories --work _work" ||
@@ -234,24 +244,83 @@ set_up() {
   [ "$(cat "$RUNNER_HOME/1/.path")" = "$HOME/.local/share/mise/shims:/usr/bin" ] || fail ".path: $(cat "$RUNNER_HOME/1/.path")"
 }
 
-@test "svc.sh install, start or restart failing is refused, and a running service is restarted for new settings" {
+@test "svc.sh install failing is refused, and the service is loaded, restarted and read in the screen session's domain, gui/<uid>" {
+  local gui label
+  gui="gui/$(id -u)"
+  label=actions.runner.example.1
   FAKE_SVC_INSTALL_FAIL=1 set_up
   [ "$status" -eq 1 ] || fail "exited $status: $output"
   contains "$output" "svc.sh install failed in $RUNNER_HOME/1" || fail "output: $output"
-  FAKE_SVC_START_FAIL=1 set_up
-  [ "$status" -eq 1 ] || fail "exited $status: $output"
-  contains "$output" "svc.sh start failed in $RUNNER_HOME/1" || fail "output: $output"
+  # A Mac where nobody is logged in at the screen: bootstrap fails, and the
+  # setup says what to do rather than dying.
+  FAKE_BOOTSTRAP_FAIL=1 set_up
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "warn  could not load $label into the logged-in screen session ($gui). Is $(id -un) logged in at the Mac's screen?" ||
+    fail "output: $output"
+  contains "$output" "mac-one-1 not loaded in the logged-in screen session" || fail "output: $output"
   set_up
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  FAKE_SVC_STOP_FAIL=1 RUNNER_MIN_FREE_GB=70 in_adapter adapter_setup
+  contains "$output" "ok    loaded the service in the logged-in screen session ($gui)" || fail "output: $output"
+  contains "$output" "ok    mac-one-1 running" || fail "output: $output"
+  # New settings: a kickstart in gui/<uid>, never svc.sh stop and start.
+  FAKE_KICKSTART_FAIL=1 RUNNER_MIN_FREE_GB=70 in_adapter adapter_setup
   [ "$status" -eq 1 ] || fail "exited $status: $output"
-  contains "$output" "could not restart the service in $RUNNER_HOME/1 to read the new settings" || fail "output: $output"
+  contains "$output" "could not restart $label in $gui to read the new settings" || fail "output: $output"
+  [ -f "$RUNNER_HOME/1/.restart-pending" ] || fail "the failed restart was not kept for the next run"
   : >"$CALLS"
-  RUNNER_MIN_FREE_GB=80 in_adapter adapter_setup
+  : >"$(stub_log launchctl)"
+  RUNNER_MIN_FREE_GB=70 in_adapter adapter_setup
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$(calls svc.sh | grep -v status)" = $'svc.sh stop in 1\nsvc.sh start in 1' ] || fail "svc.sh: $(calls svc.sh)"
+  stub_calls launchctl | grep -qx "kickstart -k $gui/$label" || fail "launchctl: $(stub_calls launchctl)"
+  [ -z "$(calls svc.sh)" ] || fail "svc.sh: $(calls svc.sh)"
   contains "$output" "ok    restarted the service to read the new settings" || fail "output: $output"
-  grep -qx "RUNNER_MIN_FREE_GB=80" "$RUNNER_HOME/1/.env" || fail ".env: $(cat "$RUNNER_HOME/1/.env")"
+  [ ! -e "$RUNNER_HOME/1/.restart-pending" ] || fail "the pending restart stayed"
+  grep -qx "RUNNER_MIN_FREE_GB=70" "$RUNNER_HOME/1/.env" || fail ".env: $(cat "$RUNNER_HOME/1/.env")"
+  # A service loaded but not running is reported so.
+  touch "$STATE/stopped-$label"
+  RUNNER_MIN_FREE_GB=70 in_adapter adapter_setup
+  contains "$output" "mac-one-1 loaded, not running" || fail "output: $output"
+}
+
+@test "a changed hook alone restarts nothing: the runner reads its hooks for every job" {
+  set_up
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$RUNNER_HOME/1/hooks/job-started.sh"
+  : >"$CALLS"
+  : >"$(stub_log launchctl)"
+  in_adapter adapter_setup
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "ok    wrote" || fail "the hook was not rewritten: $output"
+  ! stub_calls launchctl | grep -q kickstart || fail "restarted for a hook: $(stub_calls launchctl)"
+  not_contains "$output" "restarted" || fail "output: $output"
+}
+
+@test "a runner running a job is never restarted: the restart waits for the next run" {
+  set_up
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  mkdir -p "$HOME/.macos-runner/busy"
+  printf '1 2\n' >"$HOME/.macos-runner/busy/1"
+  : >"$CALLS"
+  : >"$(stub_log launchctl)"
+  RUNNER_MIN_FREE_GB=70 in_adapter adapter_setup
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  ! stub_calls launchctl | grep -q kickstart || fail "a busy runner was restarted: $(stub_calls launchctl)"
+  contains "$output" "warn  runner 1 is running a job: its restart to read the new settings waits" || fail "output: $output"
+  contains "$output" "warn  left for a later run, as they were running a job: mac-one-1 (restart)" || fail "output: $output"
+  [ -f "$RUNNER_HOME/1/.restart-pending" ] || fail "the restart was not kept for later"
+  # The next run, idle and with nothing new written, still restarts it.
+  /bin/rm -f "$HOME/.macos-runner/busy/1"
+  in_adapter adapter_setup
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  stub_calls launchctl | grep -q kickstart || fail "the pending restart never came: $(stub_calls launchctl)"
+  # A busy mark over a day old is a hook that died, not a job.
+  set_up
+  printf '1 2\n' >"$HOME/.macos-runner/busy/1"
+  touch -t 202001010000 "$HOME/.macos-runner/busy/1"
+  : >"$CALLS"
+  : >"$(stub_log launchctl)"
+  RUNNER_MIN_FREE_GB=75 in_adapter adapter_setup
+  stub_calls launchctl | grep -q kickstart || fail "a stale busy mark held the restart back: $(stub_calls launchctl)"
 }
 
 @test "an existing .env keeps its other lines and loses a stale hook, and the token is in no file" {
@@ -317,25 +386,35 @@ set_up() {
   contains "$output" "shut down and erased this runner's simulator, mac-one-1" || fail "output: $output"
 }
 
-@test "lowering RUNNER_COUNT unregisters the runners past it and deletes their simulators and directories" {
+@test "lowering RUNNER_COUNT unregisters the runners past it and deletes their simulators and directories, and leaves a busy one for later" {
   set_up 3
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   mkdir -p "$HOME/.macos-runner/busy"
   printf '1 2\n' >"$HOME/.macos-runner/busy/3"
   : >"$CALLS"
+  : >"$(stub_log launchctl)"
   RUNNER_COUNT=1 RUNNER_REMOVAL_TOKEN=removal-token in_adapter 'adapter_check; adapter_setup'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  local index
-  for index in 2 3; do
-    [ ! -e "$RUNNER_HOME/$index" ] || fail "runner $index's directory stayed"
-    [ ! -e "$STATE/sims/mac-one-$index" ] || fail "runner $index's simulator stayed"
-    calls config.sh | grep -qx "config.sh remove --token removal-token in $index" || fail "config.sh: $(calls config.sh)"
-    calls svc.sh | grep -qx "svc.sh uninstall in $index" || fail "svc.sh: $(calls svc.sh)"
-    contains "$output" "ok    deleted the simulator mac-one-$index" || fail "output: $output"
-  done
-  [ ! -e "$HOME/.macos-runner/busy/3" ] || fail "a removed runner's busy mark stayed"
+  [ ! -e "$RUNNER_HOME/2" ] || fail "runner 2's directory stayed"
+  [ ! -e "$STATE/sims/mac-one-2" ] || fail "runner 2's simulator stayed"
+  calls config.sh | grep -qx "config.sh remove --token removal-token in 2" || fail "config.sh: $(calls config.sh)"
+  stub_calls launchctl | grep -qx "bootout gui/$(id -u)/actions.runner.example.2" || fail "launchctl: $(stub_calls launchctl)"
+  calls svc.sh | grep -qx "svc.sh uninstall in 2" || fail "svc.sh: $(calls svc.sh)"
+  contains "$output" "ok    deleted the simulator mac-one-2" || fail "output: $output"
+  # Runner 3 is running a job: kept, untouched, named.
+  [ -f "$RUNNER_HOME/3/.runner" ] && [ -e "$STATE/sims/mac-one-3" ] || fail "a busy runner was removed"
+  ! calls config.sh | grep -q " in 3$" || fail "a busy runner was unregistered: $(calls config.sh)"
+  contains "$output" "warn  runner 3 is running a job, so it is not removed now" || fail "output: $output"
+  contains "$output" "warn  left for a later run, as they were running a job: mac-one-3 (removal)" || fail "output: $output"
   [ -f "$RUNNER_HOME/1/.runner" ] && [ -e "$STATE/sims/mac-one-1" ] || fail "runner 1 was touched"
   [ -d "$RUNNER_HOME/toolchain" ] || fail "the toolchain was removed"
+  # Idle now: the next run removes it, and its mark.
+  printf '1 2\n' >"$HOME/.macos-runner/busy/3"
+  touch -t 202001010000 "$HOME/.macos-runner/busy/3"
+  RUNNER_COUNT=1 RUNNER_REMOVAL_TOKEN=removal-token in_adapter 'adapter_check; adapter_setup'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ ! -e "$RUNNER_HOME/3" ] || fail "runner 3's directory stayed"
+  [ ! -e "$HOME/.macos-runner/busy/3" ] || fail "a removed runner's busy mark stayed"
 }
 
 @test "a runner config.sh cannot unregister is kept, and one with no simulator left is still removed" {
@@ -372,9 +451,9 @@ set_up() {
   printf '[2026-12-02 INFO JobRunner] Job e2e completed with result: Succeeded\n' >"$RUNNER_HOME/1/_diag/Worker_20261202-000000-utc.log"
   touch -t 202001010000 "$RUNNER_HOME/1/_diag/Worker_20261201-000000-utc.log"
   printf '1 2\n' >"$HOME/.macos-runner/busy/1"
-  touch "$STATE/svc-2-installed"
-  /bin/rm -f "$STATE/svc-2-started" "$STATE/loaded-actions.runner.example.2"
+  /bin/rm -f "$STATE/loaded-actions.runner.example.2"
   : >"$CALLS"
+  : >"$(stub_log launchctl)"
   in_adapter adapter_status
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$output" "==> runner 1: mac-one-1 ($RUNNER_HOME/1)" || fail "output: $output"
@@ -382,13 +461,14 @@ set_up() {
   contains "$output" "ok    last job  Succeeded" || fail "output: $output"
   contains "$output" "ok    work      1.5G" || fail "output: $output"
   contains "$output" "==> runner 2: mac-one-2" || fail "output: $output"
-  contains "$output" "ok    state     stopped, not in the logged-in screen session" || fail "output: $output"
+  contains "$output" "ok    state     not loaded in the logged-in screen session" || fail "output: $output"
   contains "$output" "ok    last job  unknown" || fail "output: $output"
   contains "$output" "==> runner 10: not registered ($RUNNER_HOME/10)" || fail "output: $output"
   contains "$output" "ok    state     service not installed" || fail "output: $output"
   [ "$(printf '%s\n' "$output" | grep -o '^==> runner [0-9]*' | tr '\n' ' ')" = "==> runner 1 ==> runner 2 ==> runner 10 " ] ||
     fail "not in order: $output"
-  [ -z "$(calls svc.sh | grep -v status || true)" ] || fail "status changed something: $(calls svc.sh)"
+  [ -z "$(calls svc.sh)" ] || fail "status changed something: $(calls svc.sh)"
+  ! stub_calls launchctl | grep -qvE "^print gui/$(id -u)/" || fail "status read another domain, or changed something: $(stub_calls launchctl)"
 }
 
 @test "adapter_remove unregisters every runner and deletes them, their simulators and the toolchain" {
@@ -409,8 +489,32 @@ set_up() {
 
 @test "adapter_remove needs no token for a runner that never registered" {
   mkdir -p "$RUNNER_HOME/1"
+  cp -R "$TEMPLATE/." "$RUNNER_HOME/1/"
   in_adapter adapter_remove
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ ! -e "$RUNNER_HOME" ] || fail "RUNNER_HOME stayed"
   [ -z "$(calls config.sh)" ] || fail "config.sh ran: $(calls config.sh)"
+}
+
+@test "only a numbered directory holding config.sh is a runner: anything else in RUNNER_HOME is never deleted" {
+  mkdir -p "$RUNNER_HOME/1" "$RUNNER_HOME/12"
+  echo kept >"$RUNNER_HOME/1/notes"
+  cp -R "$TEMPLATE/." "$RUNNER_HOME/12/"
+  in_adapter adapter_remove
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ -f "$RUNNER_HOME/1/notes" ] || fail "a directory without config.sh was deleted"
+  [ ! -e "$RUNNER_HOME/12" ] || fail "the runner was kept"
+}
+
+@test "adapter_remove leaves a runner running a job, and the toolchain, and fails naming it" {
+  set_up 2
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  mkdir -p "$HOME/.macos-runner/busy"
+  printf '1 2\n' >"$HOME/.macos-runner/busy/2"
+  RUNNER_REMOVAL_TOKEN=removal-token in_adapter adapter_remove
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  [ ! -e "$RUNNER_HOME/1" ] || fail "the idle runner stayed"
+  [ -f "$RUNNER_HOME/2/.runner" ] || fail "the busy runner was removed"
+  [ -d "$RUNNER_HOME/toolchain" ] || fail "the toolchain went while a runner still uses it"
+  contains "$output" "FAIL  mac-one-2 (removal) running a job, so left in place with the toolchain; run --remove again once idle" || fail "output: $output"
 }

@@ -19,7 +19,9 @@
 # functions called in order with the inputs exported and each mode's default
 # RUNNER_HOME; --status, before and after a setup, changing nothing; --remove,
 # which uses the recorded mode and then forgets it; a run from the shipped
-# payload with no .mise.toml; and tart mode end to end with the real tart
+# payload with no .mise.toml; RUNNER_HOME relative, / or the home refused; a
+# host re-run without a count keeping the runners there are; the tokens, from
+# either name, kept out of every child's environment; and tart mode end to end with the real tart
 # adapter: no token, a re-run keeping runner.env's count, --status, --remove.
 #
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
@@ -225,6 +227,48 @@ adapter_setup $HOME/macos-runner/recorder 4 mac-one macos-runner 1" ] || fail "c
   contains "$(cat "$CALLS")" "adapter_setup $HOME/macos-runner/tart 1 " || fail "calls: $(cat "$CALLS")"
 }
 
+@test "RUNNER_HOME must be absolute, and neither / nor the home itself" {
+  local home
+  for home in actions-runners ./runners / "$HOME" "$HOME/"; do
+    RUNNER_HOME="$home" host_setup --yes
+    [ "$status" -eq 1 ] || fail "RUNNER_HOME=$home was accepted: $output"
+    contains "$output" "RUNNER_HOME must be" || fail "RUNNER_HOME=$home: $output"
+  done
+  [ -z "$(stub_calls sudo)" ] || fail "changed the machine: $(stub_calls sudo)"
+}
+
+@test "a host re-run without a count keeps the runners there are, counting only directories holding config.sh" {
+  recording_payload host
+  mkdir -p "$RUNNER_HOME/1" "$RUNNER_HOME/3" "$RUNNER_HOME/7" "$RUNNER_HOME/toolchain"
+  touch "$RUNNER_HOME/1/config.sh" "$RUNNER_HOME/3/config.sh" "$RUNNER_HOME/toolchain/config.sh"
+  unset RUNNER_COUNT
+  run bash "$PAYLOAD_SCRIPT" --yes </dev/null
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$(cat "$CALLS")" "adapter_setup $RUNNER_HOME 3 " || fail "calls: $(cat "$CALLS")"
+  : >"$CALLS"
+  RUNNER_COUNT=1 run bash "$PAYLOAD_SCRIPT" --yes </dev/null
+  contains "$(cat "$CALLS")" "adapter_setup $RUNNER_HOME 1 " || fail "a given count was overridden: $(cat "$CALLS")"
+  /bin/rm -rf "$RUNNER_HOME"
+  : >"$CALLS"
+  run bash "$PAYLOAD_SCRIPT" --yes </dev/null
+  contains "$(cat "$CALLS")" "adapter_setup $RUNNER_HOME 1 " || fail "no runners did not default to 1: $(cat "$CALLS")"
+}
+
+@test "a token, sent as RUNNER_* or as the LC_MACOS_RUNNER_* ssh sends, reaches the adapter and no program it starts" {
+  recording_payload recorder
+  cat >>"$BASE/payload/runner/adapters/recorder.sh" <<'EOF'
+adapter_setup() {
+  printf 'shell %s %s\n' "${RUNNER_REGISTRATION_TOKEN:-none}" "${RUNNER_REMOVAL_TOKEN:-none}" >>"$CALLS"
+  printf 'child %s\n' "$(env | grep -c 'sent-registration\|plain-removal' || true)" >>"$CALLS"
+}
+EOF
+  LC_MACOS_RUNNER_REGISTRATION_TOKEN=sent-registration RUNNER_REMOVAL_TOKEN=plain-removal RUNNER_MODE=recorder \
+    run bash "$PAYLOAD_SCRIPT" --yes </dev/null
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  grep -qx "shell sent-registration plain-removal" "$CALLS" || fail "calls: $(cat "$CALLS")"
+  grep -qx "child 0" "$CALLS" || fail "a token was exported to a child: $(cat "$CALLS")"
+}
+
 @test "an adapter's failing check stops the setup before the Mac is changed" {
   recording_payload recorder
   RUNNER_MODE=recorder FAKE_CHECK_FAIL=1 run bash "$PAYLOAD_SCRIPT" --yes </dev/null
@@ -331,7 +375,7 @@ tart_fakes() {
   unset RUNNER_URL
   host_setup --status
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  { contains "$output" "mode:     tart" && contains "$output" "slot 1  7 CPUs, 28 GB; not loaded, idle; last job: none yet" &&
+  { contains "$output" "mode:     tart" && contains "$output" "slot 1  7 CPUs, 28 GB; loaded, idle; last job: none yet" &&
     contains "$output" "slot 2" && contains "$output" "image   macos-runner-26.1-built"; } || fail "status: $output"
 
   host_setup --remove --yes

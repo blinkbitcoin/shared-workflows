@@ -39,11 +39,17 @@
 #                              read from the environment, never written anywhere
 #   RUNNER_REMOVAL_TOKEN       needed to unregister a runner: by --remove, and
 #                              when RUNNER_COUNT drops
+#                              Each token may come as LC_MACOS_RUNNER_<the same
+#                              name without RUNNER_> instead, which is how
+#                              remote-setup.sh sends it over ssh; either way it
+#                              is taken out of the environment at once, so no
+#                              program this script starts inherits it.
 #   RUNNER_NAME                the name prefix, runner i is <RUNNER_NAME>-<i>;
 #                              default: hostname -s
 #   RUNNER_LABELS              default: macos-runner (comma-separated for more)
 #   RUNNER_GROUP               optional: an organisation's runner group
-#   RUNNER_HOME                where the adapter keeps its runners; default
+#   RUNNER_HOME                where the adapter keeps its runners, an absolute
+#                              path other than / and $HOME; default
 #                              $HOME/actions-runners (host), $HOME/macos-runner/tart (tart)
 #   RUNNER_MIN_FREE_GB         default: 60, the free disk the job-started hook
 #                              demands before every job
@@ -74,6 +80,17 @@ for arg in "$@"; do
 done
 export SETUP_YES="${SETUP_YES:-0}"
 
+# The tokens, from RUNNER_<KIND>_TOKEN or LC_MACOS_RUNNER_<KIND>_TOKEN, kept as
+# plain shell variables: unset first, so the assignment does not export them
+# to every program the setup runs (config.sh is given its token itself).
+for variable in RUNNER_REGISTRATION_TOKEN RUNNER_REMOVAL_TOKEN; do
+  sent="LC_MACOS_$variable"
+  token="${!variable:-${!sent:-}}"
+  unset "$variable" "$sent"
+  [ -z "$token" ] || printf -v "$variable" '%s' "$token"
+done
+unset token sent
+
 state="$HOME/.macos-runner"
 mode_file="$state/mode"
 recorded_mode=""
@@ -99,12 +116,33 @@ case "$RUNNER_MODE" in
   *) default_home="$HOME/macos-runner/$RUNNER_MODE" ;;
 esac
 RUNNER_HOME="${RUNNER_HOME:-$default_home}"
+# The adapters delete under RUNNER_HOME: a relative path would depend on where
+# this runs, and / or the home itself is never theirs.
+case "$RUNNER_HOME" in
+  /*) ;;
+  *) die "RUNNER_HOME must be an absolute path (got $RUNNER_HOME), such as $default_home" ;;
+esac
+RUNNER_HOME="${RUNNER_HOME%/}"
+case "$RUNNER_HOME" in
+  "" | "${HOME%/}") die "RUNNER_HOME must be a directory of its own, not ${RUNNER_HOME:-/} (default: $default_home)" ;;
+esac
 RUNNER_LABELS="${RUNNER_LABELS:-macos-runner}"
 RUNNER_GROUP="${RUNNER_GROUP:-}"
 # A tart re-run without a count keeps the one in runner.env, as remote-setup.sh
 # keeps the host runners' count from the runners on the Mac.
 if [ -z "${RUNNER_COUNT:-}" ] && [ "$RUNNER_MODE" = tart ] && [ -f "$RUNNER_HOME/runner.env" ]; then
   RUNNER_COUNT="$(sed -n 's/^RUNNER_COUNT=//p' "$RUNNER_HOME/runner.env" | tail -n 1)"
+fi
+# A host re-run without a count keeps the runners there are: the highest
+# runner directory's index, never 1 and the others removed.
+if [ -z "${RUNNER_COUNT:-}" ] && [ "$RUNNER_MODE" = host ]; then
+  for entry in "$RUNNER_HOME"/*/config.sh; do
+    [ -f "$entry" ] || continue
+    entry="${entry%/config.sh}"
+    entry="${entry##*/}"
+    case "$entry" in '' | *[!0-9]* | 0*) continue ;; esac
+    [ "$entry" -le "${RUNNER_COUNT:-0}" ] || RUNNER_COUNT="$entry"
+  done
 fi
 RUNNER_COUNT="${RUNNER_COUNT:-1}"
 RUNNER_MIN_FREE_GB="${RUNNER_MIN_FREE_GB:-60}"

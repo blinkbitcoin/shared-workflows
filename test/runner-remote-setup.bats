@@ -94,15 +94,23 @@ EOF
   stub_cmd scp '[ -z "${FAKE_SCP_FAIL:-}" ] || exit 1
 case "$3" in *"${FAKE_SCP_FAIL_ON:-<none>}"*) exit 1 ;; esac
 if [ -n "${FAKE_SCP_CORRUPT:-}" ]; then echo "not a tarball" >"$MAC_HOME/${3#*:}"; else cp "$2" "$MAC_HOME/${3#*:}"; fi'
-  # ssh: log the call (the token masked, as it is never to land in a file) and
-  # its stdin, then run the command on the "Mac".
+  # ssh: log the call (the token masked, as it is never to land in a file,
+  # and a token in an argument noted in $BASE/token-in-arguments) and its
+  # stdin, then run the command on the "Mac", which, as sshd does, gets only
+  # the LC_MACOS_RUNNER_* variables an -o SendEnv= names.
   cat >"$BATS_TEST_TMPDIR/stub-bin/ssh" <<'EOF'
 #!/bin/bash
 call="$*"
 printf '%s\n' "${call//$FAKE_TOKEN/<token>}" >>"$SSH_LOG"
+case "$call" in *"$FAKE_TOKEN"*) echo "$call" >>"$BASE/token-in-arguments" ;; esac
 [ -z "${FAKE_SSH_FAIL:-}" ] || exit 255
 case "$call" in *"${FAKE_SSH_FAIL_ON:-<none>}"*) exit 255 ;; esac
-while [ "$#" -gt 0 ]; do case "$1" in -*) shift ;; *) break ;; esac; done
+for variable in LC_MACOS_RUNNER_REGISTRATION_TOKEN LC_MACOS_RUNNER_REMOVAL_TOKEN; do
+  case " $call " in *" SendEnv=$variable "*) ;; *) unset "$variable" ;; esac
+done
+while [ "$#" -gt 0 ]; do
+  case "$1" in -o) shift 2 ;; -*) shift ;; *) break ;; esac
+done
 shift
 cd "$MAC_HOME" && HOME="$MAC_HOME" exec bash -c "$*"
 EOF
@@ -118,8 +126,11 @@ EOF
   cat >"$LAPTOP/scripts/runner/host-setup.sh" <<'EOF'
 #!/usr/bin/env bash
 set -eu
+# A token as the real one reads it: RUNNER_<KIND>_TOKEN or the LC_MACOS_ one.
 token() {
-  if [ -z "${!1+x}" ]; then echo unset; elif [ "${!1}" = "$FAKE_TOKEN" ]; then echo passed; else echo wrong; fi
+  local sent="LC_MACOS_$1" value
+  value="${!1-${!sent-}}"
+  if [ -z "${!1+x}" ] && [ -z "${!sent+x}" ]; then echo unset; elif [ "$value" = "$FAKE_TOKEN" ]; then echo passed; else echo wrong; fi
 }
 printf 'args=%s\nurl=%s\nmode=%s\ncount=%s\nname=%s\nlabels=%s\ngroup=%s\nhome=%s\ntoken=%s\nremoval=%s\nxip=%s\nimage=%s\napp=%s\ninstallation=%s\nvm_cpu=%s\nvm_memory=%s\n' \
   "$*" "${RUNNER_URL-<unset>}" "${RUNNER_MODE-<unset>}" "${RUNNER_COUNT-<unset>}" "${RUNNER_NAME-<unset>}" \
@@ -357,6 +368,7 @@ shipped() {
   PATH="$path" laptop_setup mac https://github.com/example-owner --mode host
   { [ "$status" -eq 1 ] && contains "$output" "missing command: gh"; } || fail "no gh: $status $output"
   [ -z "$(stub_calls scp)" ] || fail "shipped: $(stub_calls scp)"
+  mac_runners 1
   PATH="$path" run bash "$SCRIPT" mac https://github.com/example-owner --remove
   { [ "$status" -eq 1 ] && contains "$output" "missing command: gh"; } || fail "remove without gh: $status $output"
   [ ! -e "$MAC_HOME/host-setup.record" ] || fail "host-setup ran"
@@ -386,7 +398,7 @@ shipped() {
   [ "$(record mode)" = host ] && [ "$(record count)" = 1 ] || fail "record: $(cat "$MAC_HOME/host-setup.record")"
   { [ "$(record name)" = "<unset>" ] && [ "$(record home)" = "<unset>" ] && [ "$(record args)" = "" ]; } ||
     fail "record: $(cat "$MAC_HOME/host-setup.record")"
-  grep -q '^-t mac cd "$HOME"/macos-runner/current && env RUNNER_URL=.* bash runner/host-setup.sh$' "$SSH_LOG" ||
+  grep -q '^-o SendEnv=LC_MACOS_RUNNER_REGISTRATION_TOKEN -t mac cd "$HOME"/macos-runner/current && env RUNNER_URL=.* bash runner/host-setup.sh$' "$SSH_LOG" ||
     fail "ssh calls: $(cat "$SSH_LOG")"
   stub_calls launchctl | grep -qx "print gui/$(id -u)/actions.runner.example.mac-one-1" || fail "launchctl: $(stub_calls launchctl)"
   { contains "$output" "runner   mac-one-1  online  macos-runner,self-hosted" && contains "$output" "mode     host" &&
@@ -505,10 +517,11 @@ shipped() {
 
 @test "a failed token mint names the permission it needs" {
   FAKE_MINT_FAIL=1 laptop_setup mac https://github.com/example-owner
-  { [ "$status" -eq 1 ] && contains "$output" "it needs an owner of the organisation example-owner"; } ||
+  { [ "$status" -eq 1 ] && contains "$output" "it needs an owner of the organisation example-owner, and a gh login with the admin:org scope (gh auth refresh -h github.com -s admin:org)"; } ||
     fail "organisation: $status $output"
   FAKE_MINT_FAIL=1 laptop_setup mac https://github.com/example-owner/example-repository
-  { [ "$status" -eq 1 ] && contains "$output" "it needs admin rights on the repository example-owner/example-repository"; } ||
+  { [ "$status" -eq 1 ] && contains "$output" "it needs admin rights on the repository example-owner/example-repository" &&
+    not_contains "$output" "admin:org"; } ||
     fail "repository: $status $output"
   mac_runners 2
   FAKE_MINT_FAIL=1 laptop_setup mac https://github.com/example-owner --runners 1
@@ -543,6 +556,23 @@ shipped() {
     fail "record: $(cat "$MAC_HOME/host-setup.record")"
   stub_calls gh | grep -qx 'api -X POST orgs/example-owner/actions/runners/remove-token --jq .token' || fail "gh: $(stub_calls gh)"
   [ ! -e "$MAC_HOME/actions-runners/2" ] || fail "the fake host-setup kept runner 2"
+}
+
+@test "the tokens reach the Mac only as the LC_ variables ssh sends, never in an argument" {
+  mac_runners 2
+  rm "$MAC_HOME/actions-runners/1/.runner"
+  laptop_setup mac https://github.com/example-owner --runners 1
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(record token)" = passed ] && [ "$(record removal)" = passed ] || fail "record: $(cat "$MAC_HOME/host-setup.record")"
+  [ ! -e "$BASE/token-in-arguments" ] || fail "a token was an argument to ssh: $(cat "$BASE/token-in-arguments")"
+  grep -q -- "-o SendEnv=LC_MACOS_RUNNER_REGISTRATION_TOKEN -o SendEnv=LC_MACOS_RUNNER_REMOVAL_TOKEN -t mac" "$SSH_LOG" ||
+    fail "ssh: $(cat "$SSH_LOG")"
+  # Not exported to the rest of the run: only the one ssh carries them.
+  ! grep -q "SendEnv" <(grep -v -- "-t mac" "$SSH_LOG") || fail "another ssh sent a token: $(cat "$SSH_LOG")"
+  laptop_setup mac https://github.com/example-owner --remove
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(record removal)" = passed ] || fail "record: $(cat "$MAC_HOME/host-setup.record")"
+  [ ! -e "$BASE/token-in-arguments" ] || fail "a token was an argument to ssh: $(cat "$BASE/token-in-arguments")"
 }
 
 @test "the tokens are in no file and not on stdout" {
@@ -752,7 +782,7 @@ EOF
     fail "gh calls: $(stub_calls gh)"
   [ "$(record args)" = --remove ] && [ "$(record removal)" = passed ] && [ "$(record home)" = "$MAC_HOME/actions-runners" ] ||
     fail "record: $(cat "$MAC_HOME/host-setup.record")"
-  grep -q '^-t mac ' "$SSH_LOG" || fail "no terminal: $(cat "$SSH_LOG")"
+  grep -q '^-o SendEnv=LC_MACOS_RUNNER_REMOVAL_TOKEN -t mac ' "$SSH_LOG" || fail "no terminal: $(cat "$SSH_LOG")"
   contains "$output" "Removed the runners of https://github.com/example-owner from mac." || fail "output: $output"
   contains "$output" "The runner files (~/macos-runner) and the toolchain stay on the Mac." || fail "output: $output"
   not_contains "$output" "$FAKE_TOKEN" || fail "the token is in the output"
@@ -767,6 +797,16 @@ EOF
   not_contains "$(stub_calls gh)" token || fail "minted a token: $(stub_calls gh)"
 }
 
+@test "--remove in host mode with no runner registered mints no token and needs no gh login" {
+  shipped
+  mkdir -p "$MAC_HOME/actions-runners/1" "$MAC_HOME/.macos-runner"
+  echo host >"$MAC_HOME/.macos-runner/mode"
+  FAKE_GH_LOGGED_OUT=1 run bash "$SCRIPT" mac https://github.com/example-owner --remove
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(record removal)" = unset ] || fail "record: $(cat "$MAC_HOME/host-setup.record")"
+  not_contains "$(stub_calls gh 2>/dev/null || true)" token || fail "minted a token: $(stub_calls gh)"
+}
+
 @test "--remove fails with host-setup.sh's status" {
   shipped
   FAKE_HOST_SETUP_STATUS=4 run bash "$SCRIPT" mac https://github.com/example-owner --remove
@@ -776,6 +816,7 @@ EOF
 
 @test "--remove stops when the removal token cannot be minted or gh is not logged in" {
   shipped
+  mac_runners 1
   FAKE_MINT_FAIL=1 run bash "$SCRIPT" mac https://github.com/example-owner/example-repository --remove
   { [ "$status" -eq 1 ] && contains "$output" "could not mint a removal token" &&
     contains "$output" "admin rights on the repository example-owner/example-repository"; } || fail "mint: $status $output"

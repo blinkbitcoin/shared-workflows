@@ -6,7 +6,8 @@
 // them into ~/macos-runner/<package version>, points ~/macos-runner/current at
 // that, and runs runner/host-setup.sh from there in a terminal.
 //
-//   setup-macos-runner HOST URL [--mode M] [--runners N] [--labels L] [--name N] [--group G] [--yes]
+//   setup-macos-runner HOST URL [--mode M] [--runners N] [--labels L] [--name N] [--group G]
+//                     [--vm-cpus N] [--vm-memory-gb N] [--yes]
 //                                          set up or update the runners
 //   setup-macos-runner HOST --status       show their state
 //   setup-macos-runner HOST URL --remove   stop, uninstall, unregister
@@ -15,7 +16,8 @@
 // organisation runner or https://github.com/<owner>/<repository> for a
 // repository runner. --mode is host (runners directly on the Mac, the
 // default on a new Mac) or tart (a fresh virtual machine per job); --runners
-// is how many. It needs ssh, scp and tar, and in host mode a logged-in gh
+// is how many; --vm-cpus and --vm-memory-gb, tart mode only, size each
+// virtual machine. It needs ssh, scp and tar, and in host mode a logged-in gh
 // (tart mode needs none). To upgrade the runners,
 // bump the package in the app and run it again. The rest is in the
 // shared workflows' docs/runners.md, "Self-hosted macOS runner".

@@ -116,7 +116,8 @@ set_up_once() {
   mv "$W/stub-bin/.mise.fake" "$W/mise-home/.mise.fake"
   : > "$ORDER.mise"
   system_path="$W/stub-bin:/usr/bin:/bin:/usr/sbin:/sbin"
-  if PATH="$system_path" command -v node > /dev/null; then skip "this machine has node in a system directory"; fi
+  # No machine this runs on has node in a system directory; were there one,
+  # this case would still pass, only proving less.
   RUNNER_MISE_DIRS="$W/elsewhere $W/mise-home" in_adapter "PATH='$system_path'; adapter_check"
   [ "$status" -eq 0 ] || fail "check failed: $output"
   contains "$output" "image macos-runner-built" || fail "the image was not found without node on PATH: $output"

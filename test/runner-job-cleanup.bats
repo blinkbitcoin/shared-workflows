@@ -58,8 +58,15 @@ failure="FAKE_DU_FAIL_$name" size="FAKE_DU_${name}_KB"
 [ -z "${!failure:-}" ] || exit 1
 printf '%s\t%s\n' "${!size:-1024}" "$2"
 EOF
+  # xcrun simctl: the available devices, mac-one-20 among them to show that
+  # mac-one-2 is matched whole; FAKE_SHUTDOWN_FAIL and FAKE_ERASE_FAIL fail
+  # those, and FAKE_XCRUN_FAIL every call.
   stub_cmd xcrun '[ -z "${FAKE_XCRUN_FAIL:-}" ] || exit 1
-[ "$2" != shutdown ] || [ -z "${FAKE_SHUTDOWN_FAIL:-}" ]'
+case "$2 ${3:-}" in
+  "list devices") printf "== Devices ==\n-- iOS 18.2 --\n    mac-one-20 (UDID-20) (Shutdown)\n    mac-one-1 (UDID-1) (Shutdown)\n    mac-one-2 (UDID-2) (Booted)\n" ;;
+  "shutdown "*) [ -z "${FAKE_SHUTDOWN_FAIL:-}" ] ;;
+  "erase "*) [ -z "${FAKE_ERASE_FAIL:-}" ] ;;
+esac'
   stub_cmd pnpm 'printf "%s\n" "${FAKE_PNPM_STORE-$HOME/Library/pnpm/store/v10}"'
   # Removing frees space: with FAKE_FREE_AFTER_KB, df reports it from then on.
   stub_cmd rm '[ -z "${FAKE_FREE_AFTER_KB:-}" ] || echo "$FAKE_FREE_AFTER_KB" >"$FREE_FILE"
@@ -71,7 +78,7 @@ exec /bin/rm "$@"'
 }
 
 # removed: what the fake rm was given, but the busy mark completion clears.
-removed() { stub_calls rm | grep -v "$STATE/busy/" || true; }
+removed() { stub_calls rm | grep -v "$STATE/busy/\|$STATE/cache-lock" || true; }
 
 # busy INDEX [STAMP]: another runner's busy mark, fresh unless STAMP (touch -t)
 # says when it was written.
@@ -367,15 +374,18 @@ rm_inside_roots() {
   { [ -f "$DERIVED/file" ] && [ -f "$COCOAPODS/file" ] && [ -f "$STORE/file" ]; } || fail "a cache was emptied: $output"
 }
 
-@test "with WORKFLOWS_SIM_NAME only that simulator is shut down and erased" {
+@test "with WORKFLOWS_SIM_NAME only that simulator is shut down and erased, by the identifier of the available device of that name" {
   WORKFLOWS_SIM_NAME=mac-one-2 FAKE_SHUTDOWN_FAIL=1 cleanup started
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$(stub_calls xcrun)" = $'simctl shutdown mac-one-2\nsimctl erase mac-one-2' ] || fail "xcrun: $(stub_calls xcrun)"
-  contains "$output" "shut down and erased this runner's simulator, mac-one-2" || fail "output: $output"
+  [ "$(stub_calls xcrun)" = $'simctl list devices available\nsimctl shutdown UDID-2\nsimctl erase UDID-2' ] || fail "xcrun: $(stub_calls xcrun)"
+  contains "$output" "shut down and erased this runner's simulator, mac-one-2 (UDID-2)" || fail "output: $output"
   not_contains "$output" "::warning::" || fail "a device already down was a problem: $output"
-  WORKFLOWS_SIM_NAME=mac-one-2 FAKE_XCRUN_FAIL=1 cleanup completed
+  WORKFLOWS_SIM_NAME=mac-one-2 FAKE_ERASE_FAIL=1 cleanup completed
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  contains "$output" "::warning::xcrun simctl erase mac-one-2 failed" || fail "output: $output"
+  contains "$output" "::warning::xcrun simctl erase UDID-2 (mac-one-2) failed" || fail "output: $output"
+  WORKFLOWS_SIM_NAME=mac-one-3 cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "::warning::no available simulator named mac-one-3 to erase" || fail "output: $output"
 }
 
 @test "a start marks the runner busy under its index, and its completion clears the mark" {
@@ -430,6 +440,16 @@ rm_inside_roots() {
   contains "$output" "::error::only 40 GB free on / after cleaning, with the kept caches left alone (runner 2 is running a job); this runner needs 60 GB" || fail "output: $output"
 }
 
+@test "a busy mark older than the last boot is passed over: the reboot ended its job" {
+  busy 2 "$(date -v-1H +%Y%m%d%H%M)"
+  stub_cmd sysctl 'echo "{ sec = $(date +%s), usec = 0 } now"'
+  fill_caches
+  FAKE_DU_PNPM_KB=$((50 * GB)) cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  empty "$STORE" || fail "the store over its cap was kept: $output"
+  contains "$output" "passing over runner 2's busy mark: it is older than the last boot" || fail "output: $output"
+}
+
 @test "a busy mark more than a day old is passed over" {
   busy 2 202001010000
   fill_caches
@@ -450,15 +470,87 @@ rm_inside_roots() {
   [ -d "$STATE/cache-lock" ] || fail "another hook's lock was removed"
 }
 
-@test "a lock more than an hour old is taken over, and released" {
+@test "a lock whose hook has exited, or that is older than the last boot, is taken over and released" {
   mkdir -p "$STATE/cache-lock"
-  touch -t 202001010000 "$STATE/cache-lock"
+  sleep 0 &
+  dead=$!
+  wait "$dead"
+  echo "$dead" >"$STATE/cache-lock/pid"
   fill_caches
   RUNNER_CACHE_LOCK_WAIT_SECONDS=0 FAKE_DU_COCOAPODS_KB=$((50 * GB)) cleanup completed
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   empty "$COCOAPODS" || fail "the cache over its cap was kept: $output"
-  contains "$output" "taking over $STATE/cache-lock: it is more than an hour old" || fail "output: $output"
+  contains "$output" "took over $STATE/cache-lock: its hook, process $dead, has exited" || fail "output: $output"
   [ ! -d "$STATE/cache-lock" ] || fail "the lock was left behind"
+  ! ls -d "$STATE"/cache-lock.stale.* >/dev/null 2>&1 || fail "the stale lock was left aside"
+  # A process id reused after a reboot: the lock predates the boot. (Where
+  # sysctl has no boot time, an old lock with no process id is stale too.)
+  mkdir -p "$STATE/cache-lock"
+  echo "$$" >"$STATE/cache-lock/pid"
+  touch -t 202001010000 "$STATE/cache-lock"
+  if sysctl -n kern.boottime >/dev/null 2>&1; then
+    fill_caches
+    RUNNER_CACHE_LOCK_WAIT_SECONDS=0 FAKE_DU_COCOAPODS_KB=$((50 * GB)) cleanup completed
+    contains "$output" "took over $STATE/cache-lock: it is older than the last boot" || fail "output: $output"
+  fi
+  rm -rf "$STATE/cache-lock"
+  mkdir -p "$STATE/cache-lock"
+  touch -t 202001010000 "$STATE/cache-lock"
+  RUNNER_CACHE_LOCK_WAIT_SECONDS=0 cleanup completed
+  contains "$output" "took over $STATE/cache-lock:" || fail "an old lock with no process id was kept: $output"
+}
+
+@test "a lock a live hook holds is never taken over, and it records the holder's process id" {
+  mkdir -p "$STATE/cache-lock"
+  echo "$$" >"$STATE/cache-lock/pid"
+  touch -t 202001010000 "$STATE/cache-lock"
+  # A boot time older than the lock, so only the process id decides.
+  stub_cmd sysctl 'echo "{ sec = 1, usec = 0 } Thu Jan  1 00:00:01 1970"'
+  RUNNER_CACHE_LOCK_WAIT_SECONDS=1 cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "could not take $STATE/cache-lock" || fail "a live hook's lock was taken: $output"
+  [ "$(cat "$STATE/cache-lock/pid")" = "$$" ] || fail "the holder's lock was touched"
+  rm -rf "$STATE/cache-lock"
+  # The lock this hook takes holds its own process id while it is held.
+  stub_cmd du 'cat "$HOME/.macos-runner/cache-lock/pid" >"$HOME/pid-under-lock"; printf "1\t%s\n" "$2"'
+  fill_caches
+  cleanup completed
+  [ -s "$HOME/pid-under-lock" ] || fail "the lock held no process id"
+  [ ! -d "$STATE/cache-lock" ] || fail "the lock was left behind"
+}
+
+# Of two waiters taking over one stale lock, only one can move it aside.
+@test "a stale lock another waiter moved first is waited on, not taken twice" {
+  mkdir -p "$STATE/cache-lock"
+  touch -t 202001010000 "$STATE/cache-lock"
+  stub_cmd mv 'exit 1'
+  RUNNER_CACHE_LOCK_WAIT_SECONDS=1 cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  not_contains "$output" "took over" || fail "took a lock it could not move: $output"
+  contains "$output" "could not take $STATE/cache-lock" || fail "output: $output"
+}
+
+# The busy mark is written under the lock: a start that cannot have it does
+# not start the job beside a hook emptying the caches.
+@test "a start that cannot have the lock within the wait fails the job, and leaves no busy mark" {
+  mkdir -p "$STATE/cache-lock"
+  echo "$$" >"$STATE/cache-lock/pid"
+  RUNNER_CACHE_LOCK_WAIT_SECONDS=1 cleanup started
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "::error::another runner's hook held $STATE/cache-lock for over 1 seconds, emptying a cache this job would use; the job is not started beside it" ||
+    fail "output: $output"
+  [ ! -e "$STATE/busy/1" ] || fail "a busy mark was left"
+}
+
+@test "the lock is held only for the shared caches, not for this runner's own workspace" {
+  mkdir -p "$RUNNER_DIR/_work/repo"
+  echo x >"$RUNNER_DIR/_work/repo/file"
+  stub_cmd rm '[ ! -d "$HOME/.macos-runner/cache-lock" ] || echo "$*" >>"$HOME/under-lock"
+exec /bin/rm "$@"'
+  GITHUB_WORKSPACE="$RUNNER_DIR/_work/repo" cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ ! -e "$RUNNER_DIR/_work/repo/file" ] || fail "the workspace was not emptied"
+  ! grep -q "_work" "$HOME/under-lock" 2>/dev/null || fail "the workspace was emptied under the lock: $(cat "$HOME/under-lock")"
 }
 
 @test "no place for the shared state is a problem, and the job still starts" {
