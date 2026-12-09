@@ -95,13 +95,26 @@ tart_used_gb() {
 
 tart_vms_json() { tart list --format json --source local; }
 
+# tart_with_mise COMMAND [ARGUMENT...] - run COMMAND with the tools RUNNER_HOME's
+# .mise.toml pins (node) on its PATH, through `mise exec -C RUNNER_HOME`, when
+# there is one and mise is found; otherwise as it is. The setup runs over a
+# non-login ssh, whose PATH has no node, and mise's shims resolve a version
+# only inside RUNNER_HOME; under launchd the same call finds node either way.
+tart_with_mise() {
+  if [ -n "${RUNNER_HOME:-}" ] && [ -f "$RUNNER_HOME/.mise.toml" ] && command -v mise > /dev/null 2>&1; then
+    mise exec -C "$RUNNER_HOME" -- "$@"
+  else
+    "$@"
+  fi
+}
+
 # tart_vm_names [FILTER] - the local virtual machines' names, one per line:
 # all, `slot<i>` (that slot's), `slots` (every slot's), `stopped-slots`,
 # `images` (the runner images) or `running-slots`.
 tart_vm_names() {
   local filter="${1:-all}" json
   json="$(tart_vms_json)" || return 1
-  printf '%s' "$json" | node -e '
+  printf '%s' "$json" | tart_with_mise node -e '
     let vms;
     try { vms = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch { process.exit(2); }
     const [filter, images] = process.argv.slice(1);

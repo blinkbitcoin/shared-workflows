@@ -291,7 +291,8 @@ tart_fakes() {
   mkdir -p "$TART_SCRIPTS_DIR" "$RUNNER_NEWSYSLOG_DIR"
   printf '[{"Name":"macos-runner-26.1-built","Running":false}]' >"$VMS_JSON"
   stub_cmd tart 'case "$1" in --version) echo "$FAKE_TART_VERSION" ;; list) cat "$VMS_JSON" ;; *) echo "tart $*" >>"$CALLS" ;; esac'
-  stub_cmd mise 'echo "mise $*" >>"$CALLS"'
+  # mise exec -C DIR -- COMMAND runs COMMAND, as with node on PATH.
+  stub_cmd mise 'echo "mise $*" >>"$CALLS"; if [ "$1 ${2:-}" = "exec -C" ]; then cd "$3" && shift 4 && exec "$@"; fi'
   stub_cmd security
   stub_cmd ssh-keygen 'while [ $# -gt 1 ]; do shift; done; echo key >"$1"; echo "ssh-ed25519 AAAA" >"$1.pub"'
   printf 'echo "github-app $*" >>"$CALLS"\n' >"$TART_SCRIPTS_DIR/github-app.sh"

@@ -11,10 +11,19 @@
 #   Images         every runner image but RUNNER_IMAGE and the newest other one
 #   Tart cache     Tart's pull cache, to a space budget
 #   Shared cache   a cache directory over its cap is emptied, only while no slot
-#                  holds a machine, behind the cache-cleaning marker the slots wait on
+#                  holds a machine, behind the cache-cleaning marker the slots wait on:
+#                  the marker is written before the look for a busy slot, and a
+#                  slot claims its machine before it looks for the marker, so of
+#                  the two one always sees the other
 #   Build leftovers  what a killed image build left in RUNNER_HOME/build
 #   Homebrew       brew cleanup, when Homebrew is installed
 #   Snapshots      APFS local snapshots, which keep a deleted machine's blocks
+#
+# One run at a time: the hourly one and a slot's low-disk one would otherwise
+# delete the same machines and race on the marker. A run that finds another
+# one's lock (RUNNER_HOME/state/disk-clean.lock, holding its process id) says
+# so and exits 0; a lock whose process is gone is a killed run's and is taken
+# over.
 set -euo pipefail
 # shellcheck source=scripts/runner/tart/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -33,6 +42,7 @@ done
 [ -n "$config" ] || die "no --config (usage: disk-clean.sh --config FILE)"
 tart_load_config "$config"
 cleaning_marker="$RUNNER_STATE_DIR/cache-cleaning"
+lock="$RUNNER_STATE_DIR/disk-clean.lock"
 # Tart's pull cache keeps the base image a build starts from: one is enough.
 tart_cache_budget_gb=150
 
@@ -93,9 +103,12 @@ clean_shared_cache() {
     cap="${pair#*:}"
     used="$(tart_used_gb "$RUNNER_CACHE_DIR/$name")" || return 1
     [ "$used" -gt "$cap" ] || { echo "$name: $used GB, cap $cap GB"; continue; }
-    slots_idle "$name over its cap of $cap GB," || continue
-    echo "$name: $used GB, over its cap of $cap GB: emptying it"
     mkdir -p "$RUNNER_STATE_DIR" && : > "$cleaning_marker" || return 1
+    if ! slots_idle "$name over its cap of $cap GB,"; then
+      rm -f "$cleaning_marker"
+      continue
+    fi
+    echo "$name: $used GB, over its cap of $cap GB: emptying it"
     if ! { rm -rf "${cache_dir:?}/$name" && mkdir -m 777 "$cache_dir/$name"; }; then
       rm -f "$cleaning_marker"
       return 1
@@ -123,6 +136,33 @@ clean_snapshots() {
   remaining="$(tmutil listlocalsnapshots /)" || return 1
   [ -z "$remaining" ] || warn "local snapshots remain: $remaining"
 }
+
+# take_lock - 0 once this run holds the lock; 1 while another live run does.
+# The holder's process id is in it; an empty one younger than a minute is a
+# run that has made the lock and not yet written it. A stale lock is moved
+# aside before it is taken, which only one of two takers can do.
+take_lock() {
+  local holder
+  mkdir -p "$RUNNER_STATE_DIR" || die "cannot create $RUNNER_STATE_DIR"
+  if ! mkdir "$lock" 2> /dev/null; then
+    holder="$(cat "$lock/pid" 2> /dev/null || true)"
+    if [ -n "$holder" ] && kill -0 "$holder" 2> /dev/null; then
+      echo "another disk-clean.sh (process $holder) is running; leaving the disk to it"
+      return 1
+    fi
+    if [ -z "$holder" ] && [ -n "$(find "$lock" -maxdepth 0 -mmin -1 2> /dev/null)" ]; then
+      echo "another disk-clean.sh is starting; leaving the disk to it"
+      return 1
+    fi
+    echo "taking over the lock of a disk-clean.sh that is gone${holder:+ (process $holder)}"
+    mv "$lock" "$lock.stale.$$" 2> /dev/null || return 1
+    rm -rf "$lock.stale.$$"
+    mkdir "$lock" 2> /dev/null || return 1
+  fi
+  echo "$$" > "$lock/pid"
+  trap 'rm -rf "$lock"' EXIT
+}
+take_lock || exit 0
 
 failed=()
 run_cleaner() {

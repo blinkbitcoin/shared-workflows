@@ -105,14 +105,19 @@ and `scp` to the Mac are needed.
 
 **How the setup is verified.** After `host-setup.sh` succeeds, the laptop
 reads each slot's state on the Mac over ssh, every two seconds for up to
-`REMOTE_SETUP_WAIT_SECONDS` (default 60), until every slot's agent is loaded
-and its latest registration (`slot<i>.last-register`, below) succeeded, after
-which its runner waits for a job. A registration that failed during this
-setup, from a wrong App identifier, installation identifier or key, fails the
-run at once with exit 1 and the slot's error line, the one its log holds. One
-that failed before the setup is waited out, since the setup may have fixed
-it; if no new registration replaces it in time, or a slot never loads or never
-registers (its waiting reason is shown), the run exits 1 too. When `gh` is
+`REMOTE_SETUP_WAIT_SECONDS` (default 60), until every slot's agent is loaded,
+its latest registration (`slot<i>.last-register`, below) succeeded, and it
+has started that runner in its virtual machine (`slot<i>.ready`, written once
+the shared cache is mounted and writable there), after which the runner waits
+for a job. A registration that failed during this setup, from a wrong App
+identifier, installation identifier or key, fails the run at once with exit 1
+and the slot's error line, the one its log holds. So does a failure after the
+registration, in the clone, the boot or the cache mount (`slot<i>.last`):
+such a slot would take no job at all, so the setup does not report success
+while it fails. One that failed before the setup is waited out, since the
+setup may have fixed it; if nothing newer replaces it in time, or a slot never
+loads, never registers (its waiting reason is shown) or never starts its
+runner, the run exits 1 too. When `gh` is
 installed and logged in, the same wait also looks on GitHub for a runner named
 `<RUNNER_NAME>-slot*` or carrying every label in `RUNNER_LABELS`. Finding none
 is only a warning: a just-in-time runner is listed only while its registration
@@ -129,15 +134,27 @@ needs from you:
    into a file. The check prints the command; run it on the Mac (at the
    screen or over ssh), then delete the `.pem`:
    `security add-generic-password -U -s macos-runner-github-app -a "<App identifier>" -w "$(base64 -i <key.pem>)"`.
+   The key, in base64, is in `security`'s arguments while it runs, for a
+   moment, where another process on the Mac could read it from the process
+   list: run it while no one else is logged in to the Mac. (`security`'s own
+   prompt, `-w` given no value, would keep it out of the arguments, but it
+   cuts a value as long as a key short.)
    `scripts/runner/tart/github-app.sh` signs the App's token request from the
    keychain through a pipe.
 3. **The Xcode archive**, when no image is built yet.
+
+The setup runs over a non-login ssh, whose `PATH` holds only the system's
+directories: it finds `mise` where it installs itself (`~/.local/bin`,
+`/opt/homebrew/bin`, `/usr/local/bin`) and runs node through
+`mise exec -C RUNNER_HOME`, which reads the pins in `RUNNER_HOME/.mise.toml`.
 
 Then `adapter_setup` installs the pinned Tart (its checksum checked), makes
 `RUNNER_HOME` and its key, writes `runner.env`, installs node and Packer
 through mise, copies the scripts the agents run into `RUNNER_HOME/scripts/`,
 builds the image if `runner.env` names none that exists, installs the log
-rotation, and loads one LaunchAgent per slot and the hourly cleaner. A second
+rotation, and loads one LaunchAgent per slot (`ProcessType` `Interactive`, so
+launchd does not throttle the virtual machine's CPU and disk as it does a
+background job) and the hourly cleaner (`Background`). A second
 run on a ready Mac prints only `ok` lines. A changed script reloads the agents,
 which cancels a running job; a changed setting does not, because each slot
 reads `runner.env` again before every job.
@@ -150,7 +167,7 @@ reads `runner.env` again before every job.
 | `RUNNER_HOME/.mise.toml` | node and Packer, the agents' tools |
 | `RUNNER_HOME/scripts/` | the copies of `slot.sh`, `disk-clean.sh`, `github-app.sh` and their libraries that launchd runs |
 | `RUNNER_HOME/cache/` | the shared cache: `pnpm-store/` and `cocoapods/`, mounted into every machine at `/opt/runner-cache` |
-| `RUNNER_HOME/state/` | per slot: the machine it holds (`slot<i>`), why it waits (`slot<i>.waiting`), its last job (`slot<i>.last`), its latest registration (`slot<i>.last-register`: `ok <time>` or `failed <time> <message>`, the time in UTC, never the configuration) |
+| `RUNNER_HOME/state/` | per slot: the machine it holds (`slot<i>`, written before it looks at the cache, which is its claim), why it waits (`slot<i>.waiting`), its latest outcome (`slot<i>.last`: `succeeded <time> <machine>` or `failed <time> <message>`), its latest registration (`slot<i>.last-register`: `ok <time>` or `failed <time> <message>`, never the configuration) and when its runner last started (`slot<i>.ready`: `ready <time> <machine>`), each time in UTC; and the cleaner's `disk-clean.lock` and `cache-cleaning` marker |
 | `RUNNER_HOME/ssh/id_ed25519` | the key the image trusts; the slots log in to each machine with it |
 | `~/Library/Logs/macos-runner/` | `slot<i>.log`, `disk-clean.log`, and launchd's own `slot<i>.launchd.log` |
 | `/etc/newsyslog.d/macos-runner-tart.conf` | rotation of the slot and cleaner logs |
@@ -185,32 +202,50 @@ more and about 100 GB the first time; its output is kept in
 `RUNNER_HOME/build.log`.
 
 **A new image** (a new Xcode, or a pin moved): set `RUNNER_IMAGE=` empty in
-`runner.env` and run the setup again with `RUNNER_XCODE_XIP`. Running jobs
-finish on the old image; the next job clones the new one. The hourly cleaner
-then keeps the current image and the most recently used other one, and
-deletes the rest.
+`runner.env` and run the setup again at once with `RUNNER_XCODE_XIP`; until
+it runs, each slot stops at its next iteration with an error in its log, and
+launchd starts it again. The build boots a virtual machine of its own, and
+every loaded slot keeps one running while it waits for a job, so with two
+slots the build's would be a third, which the Virtualization framework
+refuses. So the setup asks, then unloads the slot agents (a job running at
+that moment is cancelled; run it when none is), waits for their machines to
+be deleted, builds, and loads the slots again. No job runs on the Mac during
+the build, an hour or more; the next job clones the new image. The hourly
+cleaner then keeps the current image and the most recently used other one,
+and deletes the rest.
 
 ## How a slot runs a job
 
 `scripts/runner/tart/slot.sh <i>` loops, each iteration in named phases:
 
 - **Recover** deletes any machine of its own a crash left.
-- **Gate** waits while the cleaner empties the shared cache, then checks the
-  free space. Below `RUNNER_MIN_FREE_GB` it runs the cleaner, and if the
-  space is still short it takes no job: it prints an `::error::` line, records
-  `low disk` as its waiting reason and tries again after
-  `RUNNER_RETRY_SECONDS`. No runner is registered meanwhile.
+- **Gate** checks the free space. Below `RUNNER_MIN_FREE_GB` it runs the
+  cleaner, and if the space is still short it takes no job: it prints an
+  `::error::` line, records `low disk` as its waiting reason and tries again
+  after `RUNNER_RETRY_SECONDS`. No runner is registered meanwhile.
+- **Shared cache** writes the slot's state file, its claim, and only then
+  looks for the cleaner's `cache-cleaning` marker, waiting (without the
+  claim) while there is one. The cleaner writes its marker before it looks
+  for a claimed or running slot, so of a slot and a cleaner starting
+  together one always sees the other, and a cache is never emptied under a
+  job.
 - **Register** mints a just-in-time configuration for the runner
   `<RUNNER_NAME>-slot<i>-<time>-<process>-<iteration>`, and records the
   outcome in `slot<i>.last-register`: `ok <time>`, or `failed <time>` and the
   last line `github-app.sh` printed on stderr.
-- **Clone** writes the slot's state file first, then clones and sizes the
-  machine, so a crash mid-clone still leaves its name for the next Recover.
-- **Boot** starts it with the shared cache as a virtiofs share and waits for
-  its address and ssh.
-- **Job** sends the configuration over ssh's stdin, never in an argument.
-  The machine mounts the cache, checks that it can write to it, and runs
-  `run.sh --jitconfig`, which takes one job and exits.
+- **Clone** clones and sizes the machine; the state file is already there,
+  so a crash mid-clone still leaves its name for the next Recover.
+- **Boot** starts it with the shared cache as a virtiofs share,
+  `--dir RUNNER_HOME/cache:tag=runner-cache`, and waits for its address and
+  ssh. The share has no name on purpose: Tart (`Run.swift`) shares an
+  unnamed directory that is alone on its tag as the directory itself, and
+  makes a named one a subdirectory of the mount, `runner-cache/pnpm-store`.
+- **Mount** mounts that tag at `/opt/runner-cache` in the machine and checks
+  that `pnpm-store` and `cocoapods` are there and writable. A failure is
+  recorded in `slot<i>.last` with the machine's own error line, which names
+  what the mount holds instead; on success the slot writes `slot<i>.ready`.
+- **Job** sends the configuration over ssh's stdin, never in an argument,
+  and runs `run.sh --jitconfig`, which takes one job and exits.
 - **Cleanup** stops and deletes the machine, on success, failure, a timeout
   or a signal.
 
@@ -238,7 +273,7 @@ removes the key.
 | Machines a crash, `kill -9` or a reboot left | The slot's Recover deletes its own; the cleaner deletes any stopped `slot*` machine no live slot owns. |
 | Images (about 60 to 100 GB each) | The cleaner keeps the current and the most recently used other one. |
 | Tart's pull cache | Pruned to 150 GB by the cleaner; emptied by `--remove`. |
-| The shared cache | `RUNNER_PNPM_STORE_CAP_GB` and `RUNNER_COCOAPODS_CAP_GB`: a directory over its cap is emptied, only while no slot holds a machine, behind a `cache-cleaning` marker the slots wait on. A cache can always be rebuilt. |
+| The shared cache | `RUNNER_PNPM_STORE_CAP_GB` and `RUNNER_COCOAPODS_CAP_GB`: a directory over its cap is emptied, only while no slot holds a machine or a claim, behind a `cache-cleaning` marker the slots wait on. One cleaner runs at a time (`state/disk-clean.lock`, holding its process id; a lock whose process is gone is taken over). A cache can always be rebuilt. |
 | A killed image build | Its directory under `RUNNER_HOME/build/` is removed after a day. |
 | Homebrew's cache, logs | `brew cleanup` when Homebrew is installed; newsyslog rotates the logs. |
 | APFS local snapshots | Thinned, or a deleted machine would not free its space. |
@@ -259,7 +294,9 @@ against fakes. Check on the first run:
 - that the image builds from the vanilla base (the disk grows to 120 GB with
   the recovery partition deleted), and that Homebrew's package installs
   non-interactively;
-- that a job can write to `/opt/runner-cache` in the machine;
+- that `/opt/runner-cache` in the machine holds `pnpm-store` and `cocoapods`
+  themselves, not a `runner-cache` directory around them, and that a job can
+  write to both (the Mount phase fails naming what it found otherwise);
 - that the runners appear on the Runners page while a job runs, and leave it
   after;
 - `tart run --net-softnet`, which would keep the machines off the Mac's local

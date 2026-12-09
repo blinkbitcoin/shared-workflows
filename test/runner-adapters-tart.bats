@@ -27,7 +27,8 @@ setup() {
     RUNNER_MIN_FREE_GB=60 RUNNER_PNPM_STORE_CAP_GB=20 RUNNER_COCOAPODS_CAP_GB=10 \
     RUNNER_APP_ID=4242 RUNNER_APP_INSTALLATION_ID=7 RUNNER_XCODE_XIP="$W/downloads/Xcode_26.1.xip" \
     RUNNER_APPLICATIONS_DIR="$W/apps" RUNNER_BIN_DIR="$W/stub-bin" RUNNER_LAUNCH_AGENTS_DIR="$W/agents" \
-    RUNNER_NEWSYSLOG_DIR="$W/newsyslog" TART_SCRIPTS_DIR="$W/scripts" SETUP_YES=1 SETUP_RETRY_DELAY=0
+    RUNNER_NEWSYSLOG_DIR="$W/newsyslog" TART_SCRIPTS_DIR="$W/scripts" SETUP_YES=1 SETUP_RETRY_DELAY=0 \
+    RUNNER_MISE_DIRS="$W/no-mise-here" RUNNER_SLOT_STOP_SECONDS=4
   echo archive > "$RUNNER_XCODE_XIP"
   export ORDER="$W/order.log" VMS_JSON="$W/vms.json"
   : > "$ORDER"
@@ -41,9 +42,18 @@ case "$1" in
   *) echo "tart $*" >> "$ORDER"; [ "$1 $2" != "delete ${DELETE_FAILS:-}" ] || exit 1 ;;
 esac
 BODY
+  # mise exec -C DIR -- COMMAND runs COMMAND in DIR with REAL_NODE_DIR on its
+  # PATH, as mise puts the pinned node there; plain mise exec is the build.
+  export REAL_NODE_DIR
+  REAL_NODE_DIR="$(dirname "$(command -v node)")"
   stub_cmd mise - << 'BODY'
 case "$1" in
-  exec) echo "mise exec in $PWD: ${*:3}" >> "$ORDER"; [ -z "${BUILD_FAILS:-}" ] || exit 1
+  exec)
+    if [ "${2:-}" = -C ]; then
+      echo "mise exec -C $3: $5 ${6%%$'\n'*}" >> "$ORDER.mise"
+      cd "$3" && shift 4 && PATH="$REAL_NODE_DIR:$PATH" exec "$@"
+    fi
+    echo "mise exec in $PWD: ${*:3}" >> "$ORDER"; [ -z "${BUILD_FAILS:-}" ] || exit 1
         echo "::group::Build image"; [ -n "${BUILD_SILENT:-}" ] || echo "RUNNER_IMAGE=macos-runner-built" ;;
   ls) [ -z "${MISE_MISSING:-}" ] || echo "packer 1" ;;
   *) echo "mise $*" >> "$ORDER" ;;
@@ -72,7 +82,7 @@ in_adapter() {
 # A Tart release tarball holding tart.app, and its checksum.
 tart_tarball() {
   mkdir -p "$W/tarball/tart.app/Contents/MacOS"
-  printf '#!/bin/sh\necho %s\n' "$TART_VERSION" > "$W/tarball/tart.app/Contents/MacOS/tart"
+  printf '#!/bin/sh\ncase "$1" in list) echo "[]" ;; *) echo %s ;; esac\n' "$TART_VERSION" > "$W/tarball/tart.app/Contents/MacOS/tart"
   chmod +x "$W/tarball/tart.app/Contents/MacOS/tart"
   (cd "$W/tarball" && tar -czf "$W/tart.tar.gz" tart.app)
   shasum -a 256 "$W/tart.tar.gz" | cut -d' ' -f1
@@ -93,7 +103,31 @@ set_up_once() {
 
 @test "check: without mise it dies naming how to install it" {
   in_adapter "PATH='$W/stub-bin:/usr/bin:/bin'; rm '$W/stub-bin/mise'; adapter_check"
-  [ "$status" -ne 0 ] && contains "$output" "mise is not installed" || fail "message: $output"
+  [ "$status" -ne 0 ] && contains "$output" "mise is not on PATH nor in any of $W/no-mise-here" && contains "$output" "brew install mise" ||
+    fail "message: $output"
+}
+
+# Over a non-login ssh the PATH is the system's: mise installed by Homebrew or
+# its own script is not on it, and node is nowhere but behind mise.
+@test "check, setup, status and remove find mise where it installs itself, and node through mise exec, on the system PATH alone" {
+  set_up_once
+  mkdir -p "$W/mise-home"
+  mv "$W/stub-bin/mise" "$W/mise-home/mise"
+  mv "$W/stub-bin/.mise.fake" "$W/mise-home/.mise.fake"
+  : > "$ORDER.mise"
+  system_path="$W/stub-bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  ! PATH="$system_path" command -v node > /dev/null || skip "this machine has node in a system directory"
+  RUNNER_MISE_DIRS="$W/elsewhere $W/mise-home" in_adapter "PATH='$system_path'; adapter_check"
+  [ "$status" -eq 0 ] || fail "check failed: $output"
+  contains "$output" "image macos-runner-built" || fail "the image was not found without node on PATH: $output"
+  grep -q "^mise exec -C $RUNNER_HOME: node -e" "$ORDER.mise" || fail "node not run through mise: $(cat "$ORDER.mise")"
+  RUNNER_MISE_DIRS="$W/mise-home" in_adapter "PATH='$system_path'; adapter_status"
+  [ "$status" -eq 0 ] || fail "status failed: $output"
+  not_contains "$output" "(missing)" || fail "status lost the image: $output"
+  RUNNER_MISE_DIRS="$W/mise-home" in_adapter "PATH='$system_path'; adapter_remove"
+  [ "$status" -eq 0 ] || fail "remove failed: $output"
+  contains "$(cat "$ORDER")" "github-app --config $RUNNER_HOME/runner.env remove mini-slot" || fail "not unregistered: $(cat "$ORDER")"
+  grep -q "^mise exec -C $RUNNER_HOME: bash $W/scripts/github-app.sh" "$ORDER.mise" || fail "github-app.sh not run through mise: $(cat "$ORDER.mise")"
 }
 
 @test "check: no App identifiers dies with the fix; ones kept in runner.env are enough" {
@@ -113,6 +147,7 @@ set_up_once() {
   KEY_MISSING=44 in_adapter adapter_check
   [ "$status" -ne 0 ] || fail "passed"
   contains "$output" 'security add-generic-password -U -s macos-runner-github-app -a "4242" -w "$(base64 -i <key.pem>)"' || fail "no command: $output"
+  contains "$output" "is in security's arguments while it runs, for a moment" || fail "the command's exposure is not said: $output"
 }
 
 @test "check: a missing image needs the Xcode archive; a present image does not" {
@@ -190,6 +225,12 @@ RUNNER_RETRY_SECONDS=300" ] || fail "wrong configuration: $config"
     <string>--config</string>
     <string>$RUNNER_HOME/runner.env</string>" || fail "wrong slot arguments: $slot2"
   contains "$slot2" "<key>ExitTimeOut</key>" && contains "$slot2" "<key>KeepAlive</key>" || fail "slot is not kept alive: $slot2"
+  # Unspecified, launchd throttles the job's CPU and I/O, and the virtual
+  # machine with it.
+  contains "$slot2" "<key>ProcessType</key>
+  <string>Interactive</string>" || fail "the slot is not Interactive: $slot2"
+  contains "$(cat "$W/agents/macos-runner.tart.disk-clean.plist")" "<key>ProcessType</key>
+  <string>Background</string>" || fail "the cleaner is not Background"
   contains "$(cat "$W/agents/macos-runner.tart.disk-clean.plist")" "<integer>3600</integer>" || fail "cleaner not hourly"
 }
 
@@ -378,4 +419,83 @@ sizes() {
   [ -e "$RUNNER_HOME/runner.env" ] || fail "files removed anyway"
   DELETE_FAILS=macos-runner-built in_adapter adapter_remove
   [ "$status" -ne 0 ] && contains "$output" "could not delete macos-runner-built" || fail "delete: $output"
+}
+
+# The build boots a virtual machine of its own, and a loaded slot keeps one
+# running while it waits for a job: with two slots the build's would be a third.
+@test "a rebuild unloads the slots and waits for their machines before Packer runs, then loads them again" {
+  set_up_once
+  sed -i.bak 's/^RUNNER_IMAGE=.*/RUNNER_IMAGE=/' "$RUNNER_HOME/runner.env"
+  printf '[{"Name":"macos-runner-built","Running":false}]' > "$VMS_JSON"
+  in_adapter adapter_setup
+  [ "$status" -eq 0 ] || fail "failed: $output"
+  bootout="$(grep -n "launchctl bootout gui/$(id -u)/macos-runner.tart.slot2" "$ORDER" | head -n 1 | cut -d: -f1)"
+  build="$(grep -n '^mise exec in' "$ORDER" | head -n 1 | cut -d: -f1)"
+  [ -n "$bootout" ] && [ -n "$build" ] && [ "$bootout" -lt "$build" ] || fail "built before the slots were unloaded: $(cat "$ORDER")"
+  [ "$(grep -c "launchctl bootstrap gui/$(id -u) $W/agents/macos-runner.tart.slot" "$ORDER")" -eq 2 ] || fail "slots not loaded again: $(cat "$ORDER")"
+  contains "$output" "no slot machine runs" || fail "no wait: $output"
+}
+
+@test "a slot machine that keeps running after the unload stops the rebuild, naming it; a failing tart list too" {
+  set_up_once
+  sed -i.bak 's/^RUNNER_IMAGE=.*/RUNNER_IMAGE=/' "$RUNNER_HOME/runner.env"
+  printf '[{"Name":"slot1-9","Running":true}]' > "$VMS_JSON"
+  in_adapter adapter_setup
+  [ "$status" -ne 0 ] && contains "$output" "slot machines still run 4s after their agents were unloaded (slot1-9)" || fail "message: $output"
+  not_contains "$(cat "$ORDER")" "mise exec in" || fail "built anyway: $(cat "$ORDER")"
+  LIST_FAILS=1 in_adapter adapter_setup
+  [ "$status" -ne 0 ] && contains "$output" "tart list failed, so the slot machines cannot be waited for" || fail "list: $output"
+}
+
+@test "a Tart download that fails, will not unpack or holds no tart.app dies naming it" {
+  rm "$W/stub-bin/tart"
+  stub_cmd curl 'exit 22'
+  RUNNER_BIN_DIR="$W/bin" in_adapter "TART_SHA256=0; adapter_setup"
+  [ "$status" -ne 0 ] && contains "$output" "could not download https://github.com/cirruslabs/tart/releases/download/$TART_VERSION/tart.tar.gz" ||
+    fail "download: $output"
+  stub_cmd curl 'while [ $# -gt 0 ]; do case "$1" in -o) cp "$BATS_TEST_TMPDIR/tart.tar.gz" "$2"; shift ;; esac; shift; done'
+  echo "not a tarball" > "$W/tart.tar.gz"
+  sha="$(shasum -a 256 "$W/tart.tar.gz" | cut -d' ' -f1)"
+  RUNNER_BIN_DIR="$W/bin" in_adapter "TART_SHA256=$sha; adapter_setup"
+  [ "$status" -ne 0 ] && contains "$output" "could not unpack the Tart tarball" || fail "unpack: $output"
+  mkdir -p "$W/empty-tarball/other" && (cd "$W/empty-tarball" && tar -czf "$W/tart.tar.gz" other)
+  sha="$(shasum -a 256 "$W/tart.tar.gz" | cut -d' ' -f1)"
+  RUNNER_BIN_DIR="$W/bin" in_adapter "TART_SHA256=$sha; adapter_setup"
+  [ "$status" -ne 0 ] && contains "$output" "the Tart tarball holds no tart.app/Contents/MacOS/tart" || fail "no app: $output"
+  [ ! -e "$W/apps/tart.app" ] || fail "installed anyway"
+}
+
+@test "ssh-keygen, mise trust and mise install failing each die naming what failed" {
+  stub_cmd ssh-keygen 'exit 1'
+  in_adapter adapter_setup
+  [ "$status" -ne 0 ] && contains "$output" "ssh-keygen could not make $RUNNER_HOME/ssh/id_ed25519" || fail "ssh-keygen: $output"
+  stub_cmd ssh-keygen 'while [ $# -gt 1 ]; do shift; done; echo key > "$1"; echo "ssh-ed25519 AAAA" > "$1.pub"'
+  stub_cmd mise 'case "$1" in trust) exit 1 ;; esac'
+  in_adapter adapter_setup
+  [ "$status" -ne 0 ] && contains "$output" "mise would not trust $RUNNER_HOME/.mise.toml" || fail "trust: $output"
+  stub_cmd mise 'case "$1" in ls) echo "packer 1" ;; install) exit 1 ;; esac'
+  in_adapter adapter_setup
+  [ "$status" -ne 0 ] && contains "$output" "mise could not install node and Packer" || fail "install: $output"
+}
+
+@test "a log rotation that cannot be written, and an agent launchd will not load, each die naming the file" {
+  set_up_once
+  rm "$W/newsyslog/macos-runner-tart.conf"
+  chmod a-w "$W/newsyslog"
+  in_adapter adapter_setup
+  chmod u+w "$W/newsyslog"
+  [ "$status" -ne 0 ] && contains "$output" "could not write $W/newsyslog/macos-runner-tart.conf" || fail "newsyslog: $output"
+  stub_cmd launchctl 'echo "launchctl $*" >> "$ORDER"; case "$1" in print | bootstrap) exit 1 ;; esac'
+  in_adapter adapter_setup
+  [ "$status" -ne 0 ] && contains "$output" "could not load macos-runner.tart.slot1 from $W/agents/macos-runner.tart.slot1.plist" ||
+    fail "bootstrap: $output"
+}
+
+@test "remove warns when Tart's pull cache cannot be emptied, and goes on" {
+  set_up_once
+  stub_cmd tart 'case "$1" in list) echo "[]" ;; prune) exit 1 ;; esac'
+  in_adapter adapter_remove
+  [ "$status" -eq 0 ] || fail "failed: $output"
+  contains "$output" "could not empty Tart's pull cache" || fail "no warning: $output"
+  [ ! -e "$RUNNER_HOME" ] || fail "files left"
 }

@@ -76,8 +76,17 @@ if [ "${*: -1}" = true ]; then
   [ "$(grep -c '^ssh-probe$' "$ORDER")" -gt "$PROBE_FAILS" ] || exit 255
   exit 0
 fi
+# The mount (no configuration line first) and then the job; MOUNT_STATUS and
+# MOUNT_ERROR are the mount's exit and stderr.
+input="$(cat)"
+if [ "${input%%$'\n'*}" != "read -r jit" ]; then
+  echo ssh-mount >> "$ORDER"
+  printf '%s\n' "$input" > "$SSH_STDIN.mount"
+  [ -z "${MOUNT_ERROR:-}" ] || printf '%s\n' "$MOUNT_ERROR" >&2
+  exit "${MOUNT_STATUS:-0}"
+fi
 echo ssh >> "$ORDER"
-cat > "$SSH_STDIN"
+printf '%s\n' "$input" > "$SSH_STDIN"
 [ "$SSH_HANG" -eq 0 ] || exec sleep 30
 exit "$SSH_STATUS"
 BODY
@@ -130,7 +139,7 @@ no_jit_in_arguments() {
   # tart run is a background process: its line may land after tart ip's, so it
   # is held only to come after the set and before the stop.
   steps="$(grep -v '^github-app\|^tart run' "$ORDER" | awk '{ print $1 " " $2 }' | paste -sd, -)"
-  [ "$steps" = "tart clone,tart set,tart ip,ssh-probe ,ssh ,tart stop,tart delete" ] || fail "wrong order: $steps"
+  [ "$steps" = "tart clone,tart set,tart ip,ssh-probe ,ssh-mount ,ssh ,tart stop,tart delete" ] || fail "wrong order: $steps"
   line_of() { grep -n "^$1" "$ORDER" | head -n 1 | cut -d: -f1; }
   [ "$(line_of 'tart set')" -lt "$(line_of 'tart run')" ] && [ "$(line_of 'tart run')" -lt "$(line_of 'tart stop')" ] ||
     fail "tart run out of place: $(order)"
@@ -138,23 +147,27 @@ no_jit_in_arguments() {
   grep -q "^pid=[0-9]* vm=slot1-" "$BATS_TEST_TMPDIR/state-at-clone" || fail "no state file when the clone ran"
   no_jit_in_arguments || fail "configuration leaked"
   [ "$(head -n 2 "$SSH_STDIN" | tail -n 1)" = "$JIT" ] || fail "configuration not on ssh stdin: $(cat "$SSH_STDIN")"
-  grep -q 'mount_virtiofs runner-cache /opt/runner-cache' "$SSH_STDIN" || fail "no cache mount: $(cat "$SSH_STDIN")"
+  grep -q 'mount_virtiofs runner-cache /opt/runner-cache' "$SSH_STDIN.mount" || fail "no cache mount: $(cat "$SSH_STDIN.mount")"
+  ! grep -q "$JIT" "$SSH_STDIN.mount" || fail "the configuration went to the mount"
   [ "$(head -n 1 "$SSH_STDIN")" = "read -r jit" ] || fail "the first line does not read the configuration: $(cat "$SSH_STDIN")"
   grep -q 'exec ./run.sh --jitconfig "\$jit"' "$SSH_STDIN" || fail "no run.sh: $(cat "$SSH_STDIN")"
-  grep -q 'touch "\$dir/.writable"' "$SSH_STDIN" || fail "no check that the cache is writable: $(cat "$SSH_STDIN")"
-  grep -q '^succeeded .*: slot1-' "$RUNNER_STATE_DIR/slot1.last" || fail "no last result: $(cat "$RUNNER_STATE_DIR/slot1.last")"
+  grep -q 'touch "\$dir/.writable"' "$SSH_STDIN.mount" || fail "no check that the cache is writable: $(cat "$SSH_STDIN.mount")"
+  grep -q '^succeeded [0-9-]*T[0-9:]*Z slot1-' "$RUNNER_STATE_DIR/slot1.last" || fail "no last result: $(cat "$RUNNER_STATE_DIR/slot1.last")"
+  grep -qx 'ready [0-9-]*T[0-9:]*Z slot1-[0-9-]*' "$RUNNER_STATE_DIR/slot1.ready" || fail "no ready record: $(cat "$RUNNER_STATE_DIR/slot1.ready")"
   grep -qx 'ok [0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z' "$RUNNER_STATE_DIR/slot1.last-register" ||
     fail "no registration recorded: $(cat "$RUNNER_STATE_DIR/slot1.last-register")"
   ! grep -rq "$JIT" "$RUNNER_STATE_DIR" || fail "the configuration is in a state file: $(grep -rl "$JIT" "$RUNNER_STATE_DIR")"
   tart_calls="$(stub_calls tart)"
   [[ "$tart_calls" == *"set slot1-"*" --cpu 6 --memory 24576"* ]] || fail "wrong set: $tart_calls"
   [[ "$tart_calls" == *"clone macos-runner-image slot1-"* ]] || fail "wrong clone: $tart_calls"
-  [[ "$tart_calls" == *"--no-graphics --dir runner-cache:$RUNNER_CACHE_DIR:tag=runner-cache"* ]] || fail "wrong run: $tart_calls"
+  # Unnamed, so Tart shares the directory itself under the tag, not a
+  # directory of shares (Run.swift, VZSingleDirectoryShare).
+  [[ "$tart_calls" == *"--no-graphics --dir $RUNNER_CACHE_DIR:tag=runner-cache"* ]] || fail "wrong run: $tart_calls"
   [[ "$tart_calls" == *"ip slot1-"*" --wait 180"* ]] || fail "wrong ip: $tart_calls"
   ssh_calls="$(stub_calls ssh)"
   [[ "$ssh_calls" == *"-i $RUNNER_HOST_KEY "*"BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=6 admin@192.168.64.9 true"* ]] || fail "wrong probe: $ssh_calls"
   [[ "$ssh_calls" == *"-i $RUNNER_HOST_KEY "*"BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=6 admin@192.168.64.9 bash -s"* ]] || fail "wrong ssh: $ssh_calls"
-  for phase in Recover Gate Register Clone Boot Job Cleanup; do
+  for phase in Recover Gate "Shared cache" Register Clone Boot Mount Job Cleanup; do
     traced "$output" "$phase" || fail "phase $phase not traced: $output"
   done
 }
@@ -283,7 +296,7 @@ BODY
   run bash "$SCRIPT" 1 --once --config "$CONFIG"
   [ "$status" -eq 1 ] || fail "expected 1, got $status: $output"
   [[ "$output" == *"the job ended with status 1"* ]] || fail "no message: $output"
-  grep -q '^failed .*: slot 1: the job ended with status 1$' "$RUNNER_STATE_DIR/slot1.last" || fail "no last result: $(cat "$RUNNER_STATE_DIR/slot1.last")"
+  grep -q '^failed [0-9-]*T[0-9:]*Z slot 1: the job ended with status 1$' "$RUNNER_STATE_DIR/slot1.last" || fail "no last result: $(cat "$RUNNER_STATE_DIR/slot1.last")"
   [ "$(tail -n 2 "$ORDER" | awk '{ print $1 " " $2 }' | paste -sd, -)" = "tart stop,tart delete" ] || fail "not cleaned: $(order)"
   [ ! -e "$RUNNER_STATE_DIR/slot1" ] || fail "state left"
 }
@@ -544,7 +557,7 @@ BODY
   ! grep -q . "$ORDER" || fail "did something: $(order)"
 }
 
-@test "the remote job stops before run.sh when the shared cache is not writable" {
+@test "the remote mount stops before run.sh when the shared cache is not writable or not there" {
   run bash "$SCRIPT" 1 --once --config "$CONFIG"
   [ "$status" -eq 0 ] || fail "failed: $output"
   # Run what the virtual machine would, with the cache paths moved here and
@@ -553,13 +566,71 @@ BODY
   stub_cmd sudo
   printf '#!/bin/bash\necho "run.sh $*" >> "%s"\n' "$ORDER" > "$BATS_TEST_TMPDIR/vm/actions-runner/run.sh"
   as_fakes "$BATS_TEST_TMPDIR/vm/actions-runner/run.sh"
-  sed "s|/opt/runner-cache|$BATS_TEST_TMPDIR/opt/runner-cache|g" "$SSH_STDIN" > "$BATS_TEST_TMPDIR/job.sh"
-  run env HOME="$BATS_TEST_TMPDIR/vm" bash -c 'bash -s < "$1"' _ "$BATS_TEST_TMPDIR/job.sh"
+  sed "s|/opt/runner-cache|$BATS_TEST_TMPDIR/opt/runner-cache|g" "$SSH_STDIN.mount" > "$BATS_TEST_TMPDIR/mount.sh"
+  run env HOME="$BATS_TEST_TMPDIR/vm" bash -c 'bash -s < "$1"' _ "$BATS_TEST_TMPDIR/mount.sh"
+  [ "$status" -eq 3 ] || fail "expected 3, got $status: $output"
+  contains "$output" "cocoapods is missing in the virtual machine, which holds: pnpm-store" || fail "no listing: $output"
+  # The bug: a named share nests the cache one level down, as runner-cache/.
+  rm -rf "$BATS_TEST_TMPDIR/opt/runner-cache/pnpm-store"
+  mkdir -p "$BATS_TEST_TMPDIR/opt/runner-cache/runner-cache/pnpm-store"
+  run env HOME="$BATS_TEST_TMPDIR/vm" bash -c 'bash -s < "$1"' _ "$BATS_TEST_TMPDIR/mount.sh"
+  [ "$status" -eq 3 ] || fail "a nested cache passed: $status: $output"
+  contains "$output" "pnpm-store is missing in the virtual machine, which holds: runner-cache" || fail "nesting not shown: $output"
+  rm -rf "$BATS_TEST_TMPDIR/opt/runner-cache/runner-cache"
+  mkdir -p "$BATS_TEST_TMPDIR/opt/runner-cache/pnpm-store" "$BATS_TEST_TMPDIR/opt/runner-cache/cocoapods"
+  chmod a-w "$BATS_TEST_TMPDIR/opt/runner-cache/cocoapods"
+  run env HOME="$BATS_TEST_TMPDIR/vm" bash -c 'bash -s < "$1"' _ "$BATS_TEST_TMPDIR/mount.sh"
+  chmod u+w "$BATS_TEST_TMPDIR/opt/runner-cache/cocoapods"
   [ "$status" -eq 3 ] || fail "expected 3, got $status: $output"
   contains "$output" "cocoapods is not writable in the virtual machine: run chmod -R a+rwX on the host cache directory" || fail "no fix: $output"
-  ! grep -q '^run.sh' "$ORDER" || fail "run.sh ran: $(order)"
-  mkdir -p "$BATS_TEST_TMPDIR/opt/runner-cache/cocoapods"
-  run env HOME="$BATS_TEST_TMPDIR/vm" bash -c 'bash -s < "$1"' _ "$BATS_TEST_TMPDIR/job.sh"
+  run env HOME="$BATS_TEST_TMPDIR/vm" bash -c 'bash -s < "$1"' _ "$BATS_TEST_TMPDIR/mount.sh"
   [ "$status" -eq 0 ] || fail "a writable cache failed: $output"
+  run env HOME="$BATS_TEST_TMPDIR/vm" bash -c 'bash -s < "$1"' _ "$SSH_STDIN"
+  [ "$status" -eq 0 ] || fail "the job failed: $output"
   grep -q "^run.sh --jitconfig $JIT$" "$ORDER" || fail "run.sh not given the configuration: $(order)"
+}
+
+@test "a mount that fails records its error in slot<i>.last, runs no job, and deletes the machine" {
+  export MOUNT_STATUS=3 MOUNT_ERROR="::error::/opt/runner-cache/pnpm-store is missing in the virtual machine, which holds: runner-cache - the host cache directory is not what is mounted there"
+  run bash "$SCRIPT" 1 --once --config "$CONFIG"
+  [ "$status" -eq 1 ] || fail "expected 1, got $status: $output"
+  ! grep -q '^ssh$' "$ORDER" || fail "the job ran: $(order)"
+  [ ! -e "$SSH_STDIN" ] || fail "the configuration was sent"
+  grep -qx "failed [0-9-]*T[0-9:]*Z slot 1: the shared cache is not usable in slot1-[0-9-]* (status 3): /opt/runner-cache/pnpm-store is missing in the virtual machine, which holds: runner-cache - the host cache directory is not what is mounted there" \
+    "$RUNNER_STATE_DIR/slot1.last" || fail "wrong record: $(cat "$RUNNER_STATE_DIR/slot1.last")"
+  [ ! -e "$RUNNER_STATE_DIR/slot1.ready" ] || fail "a failed mount recorded as ready"
+  grep -q '^tart delete slot1-' "$ORDER" || fail "not deleted: $(order)"
+  [ ! -e "$RUNNER_STATE_DIR/slot1" ] || fail "state left"
+  export MOUNT_ERROR=""
+  run bash "$SCRIPT" 1 --once --config "$CONFIG"
+  grep -q 'not usable in slot1-[0-9-]* (status 3): the mount printed no error$' "$RUNNER_STATE_DIR/slot1.last" ||
+    fail "wrong record: $(cat "$RUNNER_STATE_DIR/slot1.last")"
+}
+
+# disk-clean.sh writes its marker and then looks for a busy slot; the slot
+# writes its state file and then looks for the marker. Of the two, one sees
+# the other, so the cache is never emptied under a slot that went on.
+@test "the slot claims its machine before it looks for the cache-cleaning marker, and gives the claim back while it waits" {
+  mkdir -p "$RUNNER_STATE_DIR"
+  touch "$RUNNER_STATE_DIR/cache-cleaning"
+  export RUNNER_CACHE_WAIT_SECONDS=1
+  # find is how the slot looks for the marker: record whether it had claimed.
+  real_find="$(command -v find)"
+  stub_cmd find "[ ! -e \"\$RUNNER_STATE_DIR/slot1\" ] || echo 'claimed at the marker check' >> \"\$ORDER\"; exec $real_find \"\$@\""
+  bash "$SCRIPT" 1 --once --config "$CONFIG" > "$BATS_TEST_TMPDIR/out" 2>&1 &
+  pid=$!
+  wait_for 20 "the waiting reason" grep -q '^cache being emptied$' "$RUNNER_STATE_DIR/slot1.waiting"
+  grep -q '^claimed at the marker check$' "$ORDER" || fail "the slot looked for the marker before it claimed: $(order)"
+  [ ! -e "$RUNNER_STATE_DIR/slot1" ] || fail "the slot kept its claim while it waited: $(cat "$RUNNER_STATE_DIR/slot1")"
+  rm "$RUNNER_STATE_DIR/cache-cleaning"
+  wait "$pid" || true
+  grep -q "^pid=[0-9]* vm=slot1-" "$BATS_TEST_TMPDIR/state-at-clone" || fail "no claim when the clone ran"
+  grep -q '^ssh$' "$ORDER" || fail "no job: $(order)"
+}
+
+@test "a claim whose registration fails is given back" {
+  export JIT_STATUS=1
+  run bash "$SCRIPT" 1 --once --config "$CONFIG"
+  [ "$status" -eq 1 ] || fail "expected 1, got $status: $output"
+  [ ! -e "$RUNNER_STATE_DIR/slot1" ] || fail "the claim outlived the iteration: $(cat "$RUNNER_STATE_DIR/slot1")"
 }

@@ -150,6 +150,14 @@ if [ "$RUNNER_MODE" = tart ]; then
       '') echo "ok $(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$tart/state/slot$i.last-register" ;;
       *) echo "$FAKE_REGISTER" >"$tart/state/slot$i.last-register" ;;
     esac
+    # Its runner started (FAKE_READY: default now; none writes none), and its
+    # latest outcome, FAKE_LAST, when set.
+    case "${FAKE_READY:-}" in
+      none) rm -f "$tart/state/slot$i.ready" ;;
+      '') echo "ready $(date -u +%Y-%m-%dT%H:%M:%SZ) slot$i-1" >"$tart/state/slot$i.ready" ;;
+      *) echo "$FAKE_READY" >"$tart/state/slot$i.ready" ;;
+    esac
+    [ -z "${FAKE_LAST:-}" ] || echo "$FAKE_LAST" >"$tart/state/slot$i.last"
   done
   exit 0
 fi
@@ -810,7 +818,7 @@ EOF
   [ "$(cat "$BATS_TEST_TMPDIR/slot-looks")" -ge 2 ] || fail "looked $(cat "$BATS_TEST_TMPDIR/slot-looks") times"
   contains "$output" "slot     1  registration failed at 2000-01-01T00:00:00Z: minting the App token failed: HTTP 404" ||
     fail "summary: $output"
-  contains "$output" "::warning::not every slot registered on mac after 3s; look at ~/Library/Logs/macos-runner/slot<i>.log there" ||
+  contains "$output" "::warning::not every slot registered and started its runner on mac after 3s; look at ~/Library/Logs/macos-runner/slot<i>.log there" ||
     fail "no warning: $output"
   not_contains "$output" "::error::slot 1" || fail "an old failure counted as this setup's: $output"
 }
@@ -825,7 +833,38 @@ EOF
   FAKE_REGISTER=none FAKE_SLOT_WAITING="low disk: 40 GB free" laptop_setup mac https://github.com/example-owner --mode tart
   { [ "$status" -eq 1 ] && contains "$output" "slot     1  not registered yet (waiting: low disk: 40 GB free)"; } ||
     fail "unregistered: $status $output"
-  contains "$output" "not every slot registered on mac after 0s" || fail "no warning: $output"
+  contains "$output" "not every slot registered and started its runner on mac after 0s" || fail "no warning: $output"
+}
+
+# The bug this was written for: a slot registered, then every job exited in
+# the virtual machine before run.sh, and the setup reported success. The
+# verification now waits for the runner to start, and a slot's failure after
+# its registration is reported with the slot's own error line.
+@test "a slot that registered but failed to start its runner during the setup fails it with the slot's recorded error" {
+  FAKE_READY=none FAKE_LAST="failed 2999-01-01T00:00:00Z slot 1: the shared cache is not usable in slot1-1 (status 3): /opt/runner-cache/pnpm-store is missing in the virtual machine" \
+    REMOTE_SETUP_WAIT_SECONDS=30 laptop_setup mac https://github.com/example-owner --mode tart
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "::error::slot 1: the shared cache is not usable in slot1-1 (status 3): /opt/runner-cache/pnpm-store is missing in the virtual machine" ||
+    fail "no error line: $output"
+  contains "$output" "slot     1  registered at " && contains "$output" "starting its virtual machine; failed at 2999-01-01T00:00:00Z" ||
+    fail "summary: $output"
+  contains "$output" "could not start it, and takes no job until that is fixed" || fail "no explanation: $output"
+  [ "$(cat "$BATS_TEST_TMPDIR/slot-looks")" = 1 ] || fail "looked $(cat "$BATS_TEST_TMPDIR/slot-looks") times"
+  not_contains "$output" "github   " || fail "checked GitHub after a failure: $output"
+}
+
+@test "a registered slot whose runner has not started is waited for; a start older than the registration does not count" {
+  FAKE_READY=none REMOTE_SETUP_WAIT_SECONDS=0 laptop_setup mac https://github.com/example-owner --mode tart
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "starting its virtual machine" || fail "summary: $output"
+  contains "$output" "not every slot registered and started its runner on mac after 0s" || fail "no warning: $output"
+  FAKE_READY="ready 2000-01-01T00:00:00Z slot1-1" laptop_setup mac https://github.com/example-owner --mode tart
+  { [ "$status" -eq 1 ] && contains "$output" "starting its virtual machine"; } || fail "an old start counted: $status $output"
+  # A failure from before the setup, followed by a start, is history.
+  FAKE_LAST="failed 2000-01-01T00:00:00Z slot 1: the job ended with status 3" laptop_setup mac https://github.com/example-owner --mode tart
+  [ "$status" -eq 0 ] || fail "an old failure failed the setup: $output"
+  contains "$output" "its runner started at " || fail "summary: $output"
+  not_contains "$output" "::error::" || fail "an error: $output"
 }
 
 @test "a Mac without runner.env, or ssh failing while the slots are read, fails the verification" {

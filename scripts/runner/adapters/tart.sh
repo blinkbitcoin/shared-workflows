@@ -43,11 +43,32 @@ tart_bin_dir="${RUNNER_BIN_DIR:-/usr/local/bin}"
 tart_agents_dir="${RUNNER_LAUNCH_AGENTS_DIR:-$HOME/Library/LaunchAgents}"
 tart_newsyslog_dir="${RUNNER_NEWSYSLOG_DIR:-/etc/newsyslog.d}"
 tart_log_dir="$HOME/Library/Logs/macos-runner"
+# The Tart this installs is called by name: over a non-login ssh its directory
+# need not be on PATH.
+case ":$PATH:" in *":$tart_bin_dir:"*) ;; *) PATH="$PATH:$tart_bin_dir" && export PATH ;; esac
 tart_changed=0
 # Set once the scripts launchd runs have changed, so every agent is reloaded.
 tart_reload=0
 # The image adapter_setup has just built, until runner.env names it.
 tart_built_image=""
+# Where mise installs itself, for a PATH without it: the setup runs over a
+# non-login ssh, whose PATH is the system's alone.
+tart_mise_dirs="${RUNNER_MISE_DIRS:-$HOME/.local/bin /opt/homebrew/bin /usr/local/bin}"
+
+# tart_find_mise - 0 when mise is on PATH, or in one of tart_mise_dirs, which
+# is then put on PATH; 1 when it is in neither.
+tart_find_mise() {
+  local dir
+  command -v mise > /dev/null 2>&1 && return 0
+  for dir in $tart_mise_dirs; do
+    if [ -x "$dir/mise" ]; then
+      PATH="$dir:$PATH"
+      export PATH
+      return 0
+    fi
+  done
+  return 1
+}
 tart_vm_cpus=""
 tart_vm_memory_gb=""
 
@@ -141,8 +162,8 @@ adapter_check() {
   count="${RUNNER_COUNT:-1}"
   [ "$count" -le "$tart_max_slots" ] ||
     die "the tart mode runs at most $tart_max_slots virtual machines, not $count: Apple's macOS licence allows two macOS virtual machines per Mac, and the Virtualization framework refuses a third"
-  command -v mise > /dev/null ||
-    die "mise is not installed; it brings node and Packer here. Install it (brew install mise, or curl https://mise.run | sh), then re-run"
+  tart_find_mise ||
+    die "mise is not on PATH nor in any of $tart_mise_dirs; it brings node and Packer here. Install it (brew install mise, or curl https://mise.run | sh), then re-run"
   app_id="$(tart_setting RUNNER_APP_ID "")"
   installation_id="$(tart_setting RUNNER_APP_INSTALLATION_ID "")"
   if [ -z "$app_id" ] || [ -z "$installation_id" ]; then
@@ -157,6 +178,11 @@ adapter_check() {
     printf '  here, at the Mac or over ssh, then delete the .pem and re-run:\n\n'
     # shellcheck disable=SC2016 # a command for the user to run
     printf '    security add-generic-password -U -s %s -a "%s" -w "$(base64 -i <key.pem>)"\n\n' "$tart_keychain_item" "$app_id"
+    printf '  The key, in base64, is in security'\''s arguments while it runs, for a moment, where\n'
+    printf '  another process on the Mac could read it from the process list: run it while no\n'
+    printf '  one else is logged in. (security'\''s own prompt, -w with no value, cuts a value as\n'
+    printf '  long as a key short.)\n\n'
+
     die "no $tart_keychain_item key for App $app_id in the login keychain"
   fi
   ok "GitHub App $app_id (installation $installation_id), its key is in the keychain"
@@ -287,6 +313,25 @@ tart_newsyslog() {
   printf '%s/disk-clean.log  %s:staff  644  7  10240  *  J\n' "$tart_log_dir" "$(id -un)"
 }
 
+# tart_slots_stopped - 0 when no slot machine runs; tart_running_slots holds
+# the ones that do.
+tart_running_slots=""
+tart_slots_stopped() {
+  tart_running_slots="$(tart_vm_names running-slots)" || return 1
+  [ -z "$tart_running_slots" ]
+}
+
+# tart_stop_slots - unload every slot agent, and wait for the slots to delete
+# their machines (each has ExitTimeOut, 120 s, to do so).
+tart_stop_slots() {
+  local slot
+  for slot in $(seq 1 "$tart_max_slots"); do tart_unload_agent "slot$slot"; done
+  tart_vm_names running-slots > /dev/null || die "tart list failed, so the slot machines cannot be waited for"
+  wait_until "${RUNNER_SLOT_STOP_SECONDS:-180}" 2 tart_slots_stopped ||
+    die "slot machines still run ${RUNNER_SLOT_STOP_SECONDS:-180}s after their agents were unloaded (${tart_running_slots:-tart list failed}); stop them with tart stop, then re-run"
+  ok "no slot machine runs"
+}
+
 adapter_setup() {
   local installed scripts_home file slot count newsyslog_target content
   count="${RUNNER_COUNT:-1}"
@@ -347,7 +392,12 @@ adapter_setup() {
   if tart_image_present "$(tart_config_value RUNNER_IMAGE)"; then
     ok "$(tart_config_value RUNNER_IMAGE)"
   else
-    consent "Build the runner image from $RUNNER_XCODE_XIP (an hour or more, and about 100 GB)"
+    consent "Build the runner image from $RUNNER_XCODE_XIP (an hour or more, and about 100 GB); the slots are stopped for it, and a job running now is cancelled"
+    # The build boots a virtual machine of its own, and each loaded slot keeps
+    # one running while it waits for a job: with two, the build's would be a
+    # third, which the Virtualization framework refuses. The LaunchAgents step
+    # below loads the slots again.
+    tart_stop_slots
     # No group here: image-build.sh opens its own, and groups do not nest.
     tart_build_image
     ok "built $(tart_config_value RUNNER_IMAGE)"
@@ -370,7 +420,7 @@ adapter_setup() {
     if [ "$slot" -le "$count" ]; then
       tart_load_agent "slot$slot" "$(tart_plist "$(tart_agent_label "slot$slot")" "$scripts_home/runner/tart/slot.sh" \
         "$slot --config $RUNNER_HOME/runner.env" \
-        "$(printf '  <key>KeepAlive</key>\n  <true/>\n  <key>RunAtLoad</key>\n  <true/>\n  <key>ExitTimeOut</key>\n  <integer>120</integer>\n')" \
+        "$(printf '  <key>KeepAlive</key>\n  <true/>\n  <key>RunAtLoad</key>\n  <true/>\n  <key>ExitTimeOut</key>\n  <integer>120</integer>\n  <key>ProcessType</key>\n  <string>Interactive</string>\n')" \
         "$tart_log_dir/slot$slot.launchd.log")"
     else
       tart_unload_agent "slot$slot"
@@ -378,12 +428,13 @@ adapter_setup() {
   done
   tart_load_agent disk-clean "$(tart_plist "$(tart_agent_label disk-clean)" "$scripts_home/runner/tart/disk-clean.sh" \
     "--config $RUNNER_HOME/runner.env" \
-    "$(printf '  <key>StartInterval</key>\n  <integer>3600</integer>\n  <key>RunAtLoad</key>\n  <false/>\n')" \
+    "$(printf '  <key>StartInterval</key>\n  <integer>3600</integer>\n  <key>RunAtLoad</key>\n  <false/>\n  <key>ProcessType</key>\n  <string>Background</string>\n')" \
     "$tart_log_dir/disk-clean.log")"
 }
 
 adapter_status() {
   local slot label state vm uid names last registration loaded image
+  tart_find_mise || true
   uid="$(id -u)"
   if [ ! -f "$RUNNER_HOME/runner.env" ]; then
     info "no tart runner in $RUNNER_HOME"
@@ -424,6 +475,7 @@ adapter_status() {
 
 adapter_remove() {
   local slot names name config="$RUNNER_HOME/runner.env" newsyslog_target="$tart_newsyslog_dir/macos-runner-tart.conf"
+  tart_find_mise || true
   step "LaunchAgents"
   for slot in $(seq 1 "$tart_max_slots"); do tart_unload_agent "slot$slot"; done
   tart_unload_agent disk-clean
@@ -447,7 +499,7 @@ adapter_remove() {
   if [ -f "$config" ]; then
     local prefix
     prefix="$(tart_config_value RUNNER_NAME)-slot"
-    if bash "$TART_SCRIPTS_DIR/github-app.sh" --config "$config" remove "$prefix"; then
+    if tart_with_mise bash "$TART_SCRIPTS_DIR/github-app.sh" --config "$config" remove "$prefix"; then
       ok "no runner named $prefix* is registered"
     else
       warn "could not unregister the runners named $prefix*; remove them on the Runners page of $(tart_config_value RUNNER_URL)"

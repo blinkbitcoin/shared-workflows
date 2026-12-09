@@ -258,7 +258,9 @@ case "$action" in
       if launchctl print "gui/$(id -u)/macos-runner.tart.slot$slot" >/dev/null 2>&1; then loaded=yes; fi
       record="$(cat "$dir/state/slot$slot.last-register" 2>/dev/null || true)"
       waiting="$(cat "$dir/state/slot$slot.waiting" 2>/dev/null || true)"
-      printf "slot=%s\037%s\037%s\037%s\n" "$slot" "$loaded" "$record" "$waiting"
+      last="$(cat "$dir/state/slot$slot.last" 2>/dev/null || true)"
+      ready="$(cat "$dir/state/slot$slot.ready" 2>/dev/null || true)"
+      printf "slot=%s\037%s\037%s\037%s\037%s\037%s\n" "$slot" "$loaded" "$record" "$waiting" "$last" "$ready"
     done
     ;;
   size)
@@ -499,13 +501,18 @@ remote prune "$runner_home" "$kept_versions" ||
   warn "could not delete the runner files older than the newest $kept_versions versions in ~/$runner_home on $host"
 
 tart_home="${RUNNER_HOME:-macos-runner/tart}"
-slot_states=() slot_failures=() slot_name="" slot_labels=""
-# slots_registered - 0 once every slot is loaded and its latest registration
-# succeeded, or as soon as one failed during this setup (slot_failures); 1
-# while one is still to come. slot_states holds each slot's line.
+slot_states=() slot_failures=() start_failures=() slot_name="" slot_labels=""
+# slots_registered - 0 once every slot is loaded, registered and has started
+# its runner in its virtual machine (slot<i>.ready, written once the shared
+# cache is mounted and writable there, newer than the registration), or as
+# soon as one failed during this setup: its registration (slot_failures), or
+# what came after it, the clone, the boot or the mount (start_failures, from
+# slot<i>.last, when it is newer than the slot's last start); 1 while one is
+# still to come. slot_states holds each slot's line. Every time is UTC in one
+# fixed format, so lexical order is time order.
 slots_registered() {
-  local listing lines slot loaded record waiting state rest when message all=0
-  slot_states=() slot_failures=()
+  local listing lines slot loaded record waiting last ready state rest when message registered_at ready_at all=0
+  slot_states=() slot_failures=() start_failures=()
   if ! listing="$(remote slots "$tart_home")"; then
     slot_states=("?"$'\037'"could not read the slots' state on $host over ssh")
     return 1
@@ -517,22 +524,43 @@ slots_registered() {
     slot_states=("?"$'\037'"no runner.env in $tart_home on $host")
     return 1
   fi
-  while IFS=$'\037' read -r slot loaded record waiting; do
+  while IFS=$'\037' read -r slot loaded record waiting last ready; do
     [ -n "$slot" ] || continue
+    ready_at=""
+    case "$ready" in "ready "*) rest="${ready#ready }" && ready_at="${rest%% *}" ;; esac
     case "$record" in
-      "ok "*) state="registered at ${record#ok }, waiting for a job or running one" ;;
+      "ok "*)
+        registered_at="${record#ok }"
+        if [ -n "$ready_at" ] && [[ ! "$ready_at" < "$registered_at" ]]; then
+          state="registered at $registered_at, its runner started at $ready_at, waiting for a job or running one"
+        else
+          state="registered at $registered_at, starting its virtual machine"
+          all=1
+        fi
+        ;;
       "failed "*)
         rest="${record#failed }"
         when="${rest%% *}"
         message="${rest#* }"
         state="registration failed at $when: $message"
         all=1
-        # Lexical order is time order for this fixed UTC format.
         [[ "$when" < "$setup_started" ]] || slot_failures+=("slot $slot: $message")
         ;;
       *)
         state="not registered yet${waiting:+ (waiting: $waiting)}"
         all=1
+        ;;
+    esac
+    case "$last" in
+      "failed "*)
+        rest="${last#failed }"
+        when="${rest%% *}"
+        message="${rest#* }"
+        # A failure after the slot's last start that this setup saw happen.
+        if [[ ! "$when" < "$setup_started" ]] && [[ "$when" > "$ready_at" ]]; then
+          state="$state; failed at $when: $message"
+          start_failures+=("$message")
+        fi
         ;;
     esac
     if [ "$loaded" != yes ]; then
@@ -541,7 +569,7 @@ slots_registered() {
     fi
     slot_states+=("$slot"$'\037'"$state")
   done <<<"$lines"
-  [ "${#slot_failures[@]}" -eq 0 ] || return 0
+  [ "${#slot_failures[@]}" -eq 0 ] && [ "${#start_failures[@]}" -eq 0 ] || return 0
   return "$all"
 }
 listed_runner=""
@@ -568,7 +596,7 @@ if [ "$mode" = tart ]; then
   if wait_until "$wait_seconds" 2 slots_registered; then registered=1; fi
   waited="$wait_until_elapsed"
   github=""
-  if [ "$registered" = 1 ] && [ "${#slot_failures[@]}" -eq 0 ]; then
+  if [ "$registered" = 1 ] && [ "${#slot_failures[@]}" -eq 0 ] && [ "${#start_failures[@]}" -eq 0 ]; then
     if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
       remaining=$((wait_seconds - waited))
       [ "$remaining" -ge 0 ] || remaining=0
@@ -593,8 +621,14 @@ if [ "$mode" = tart ]; then
     printf '(docs/runners-tart.md), then re-run; each slot logs to ~/Library/Logs/macos-runner/slot<i>.log on %s.\n' "$host"
     exit 1
   fi
+  if [ "${#start_failures[@]}" -gt 0 ]; then
+    for line in "${start_failures[@]}"; do printf '::error::%s\n' "$line" >&2; done
+    printf 'A slot registered its runner but could not start it, and takes no job until that is fixed;\n'
+    printf 'each slot logs to ~/Library/Logs/macos-runner/slot<i>.log on %s (docs/runners-tart.md, "How a slot runs a job").\n' "$host"
+    exit 1
+  fi
   if [ "$registered" != 1 ]; then
-    warn "not every slot registered on $host after ${wait_seconds}s; look at ~/Library/Logs/macos-runner/slot<i>.log there"
+    warn "not every slot registered and started its runner on $host after ${wait_seconds}s; look at ~/Library/Logs/macos-runner/slot<i>.log there"
     exit 1
   fi
   case "$github" in

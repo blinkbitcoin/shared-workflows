@@ -42,7 +42,10 @@ case "$method $url" in
   "POST "*/access_tokens) status="${TOKEN_STATUS:-201}"; body="$TOKEN_BODY" ;;
   "POST "*/generate-jitconfig) status="${JIT_STATUS:-201}"; body="$JIT_BODY" ;;
   "GET "*/runner-groups*) status=200; body='{"runner_groups":[{"id":1,"name":"Default"},{"id":12,"name":"ios"}]}' ;;
-  "GET "*/runners*) status="${LIST_STATUS:-200}"; body="$LIST_BODY" ;;
+  "GET "*/runners*)
+    status="${LIST_STATUS:-200}"; body="$LIST_BODY"
+    # LIST_PAGES: a directory holding page N's body as the file N.
+    [ -z "${LIST_PAGES:-}" ] || body="$(cat "$LIST_PAGES/${url##*page=}" 2>/dev/null || echo '{"runners":[]}')" ;;
   "DELETE "*/runners/*) status="${DELETE_STATUS:-204}"; body='' ;;
   *) status=404; body='{}' ;;
 esac
@@ -164,6 +167,25 @@ app() { run --separate-stderr bash "$SCRIPT" --config "$CONFIG" "$@"; }
   contains "$calls" "-X DELETE" && contains "$calls" "/orgs/example/actions/runners/5" && contains "$calls" "/orgs/example/actions/runners/7" ||
     fail "not deleted: $calls"
   not_contains "$calls" "/runners/6" || fail "another host's runner deleted: $calls"
+}
+
+@test "remove reads every page of runners before it deletes, past the first hundred" {
+  export LIST_PAGES="$BATS_TEST_TMPDIR/pages"
+  mkdir -p "$LIST_PAGES"
+  node -e '
+    const page = (from, n, named) => JSON.stringify({ runners: Array.from({ length: n }, (_, i) => ({ id: from + i, name: named(from + i) })) });
+    const fs = require("fs");
+    fs.writeFileSync(process.argv[1] + "/1", page(1, 100, (i) => (i === 3 ? "mini-slot1-a" : "other-" + i)));
+    fs.writeFileSync(process.argv[1] + "/2", page(101, 2, (i) => (i === 102 ? "mini-slot2-b" : "other-" + i)));
+  ' "$LIST_PAGES"
+  app remove mini-slot
+  [ "$status" -eq 0 ] || fail "failed: $output $stderr"
+  [ "$output" = $'unregistered mini-slot1-a\nunregistered mini-slot2-b' ] || fail "stdout: $output"
+  calls="$(stub_calls curl)"
+  contains "$calls" "runners?per_page=100&page=2" || fail "second page not read: $calls"
+  not_contains "$calls" "page=3" || fail "read past the last page: $calls"
+  [ "$(printf '%s\n' "$calls" | grep -n 'page=2' | cut -d: -f1)" -lt "$(printf '%s\n' "$calls" | grep -n 'DELETE' | head -n 1 | cut -d: -f1)" ] ||
+    fail "deleted before every page was read: $calls"
 }
 
 @test "remove with nothing registered changes nothing, and a list that is not one dies" {

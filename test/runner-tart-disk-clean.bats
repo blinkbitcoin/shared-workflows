@@ -37,7 +37,10 @@ EOF
 JSON
   stub_cmd tart - << 'BODY'
 case "$1" in
-  list) [ -z "${LIST_FAILS:-}" ] || exit 1; cat "$VMS_JSON" ;;
+  list)
+    [ -z "${LIST_FAILS:-}" ] || exit 1
+    [ ! -e "$STATE/cache-cleaning" ] || echo "list with the marker" >> "$ORDER"
+    cat "$VMS_JSON" ;;
   delete) echo "delete $2" >> "$ORDER"; [ "$2" != "${DELETE_FAILS:-}" ] || exit 1 ;;
   prune) echo "prune $*" >> "$ORDER"; exit "${PRUNE_STATUS:-0}" ;;
 esac
@@ -105,6 +108,10 @@ clean() { run bash "$SCRIPT" --config "$CONFIG"; }
   [ "$status" -eq 0 ] || fail "busy failed: $output"
   contains "$output" "pnpm-store over its cap of 20 GB, deferred: a job is running" || fail "no deferral: $output"
   [ -e "$HOME_DIR/cache/pnpm-store/x" ] || fail "emptied while busy"
+  # The marker is up while the cleaner looks for a busy slot, and taken down
+  # when it finds one: a slot claims first and looks for it second.
+  grep -q '^list with the marker$' "$ORDER" || fail "looked for a busy slot before writing the marker: $(cat "$ORDER")"
+  [ ! -e "$STATE/cache-cleaning" ] || fail "the marker was left after the deferral"
   # tart list fails: busy cannot be told, so the cleaner fails and the rest still run.
   LIST_FAILS=1 PNPM_GB=25 clean
   [ "$status" -eq 0 ] || fail "undecided failed the script: $output"
@@ -181,4 +188,38 @@ clean() { run bash "$SCRIPT" --config "$CONFIG"; }
   run bash "$SCRIPT" --bogus
   [ "$status" -ne 0 ] && contains "$output" "unknown argument: --bogus" || fail "unknown: $output"
   ! grep -q . "$ORDER" || fail "did something: $(cat "$ORDER")"
+}
+
+@test "a run that finds a live run's lock leaves the disk to it, and a dead run's lock is taken over and removed" {
+  mkdir -p "$STATE/disk-clean.lock"
+  echo "$$" > "$STATE/disk-clean.lock/pid"
+  clean
+  [ "$status" -eq 0 ] || fail "failed: $output"
+  contains "$output" "another disk-clean.sh (process $$) is running; leaving the disk to it" || fail "no message: $output"
+  ! grep -q '^delete' "$ORDER" || fail "cleaned beside a live run: $(cat "$ORDER")"
+  [ "$(cat "$STATE/disk-clean.lock/pid")" = "$$" ] || fail "the live run's lock was touched"
+  # A lock made a moment ago and not yet written is a run starting.
+  rm "$STATE/disk-clean.lock/pid"
+  clean
+  contains "$output" "another disk-clean.sh is starting" || fail "an unwritten fresh lock was taken: $output"
+  # A process that has exited.
+  sleep 0 & dead=$!
+  wait "$dead"
+  echo "$dead" > "$STATE/disk-clean.lock/pid"
+  clean
+  [ "$status" -eq 0 ] || fail "failed: $output"
+  contains "$output" "taking over the lock of a disk-clean.sh that is gone (process $dead)" || fail "no takeover: $output"
+  grep -q '^delete slot1-1-1-1$' "$ORDER" || fail "did not clean: $(cat "$ORDER")"
+  [ ! -e "$STATE/disk-clean.lock" ] || fail "the lock was left"
+  ! ls "$STATE"/disk-clean.lock.stale.* > /dev/null 2>&1 || fail "the stale lock was left aside"
+}
+
+@test "a lock that cannot be moved aside leaves the disk alone" {
+  mkdir -p "$STATE/disk-clean.lock"
+  touch -t 202001010000 "$STATE/disk-clean.lock"
+  stub_cmd mv 'exit 1'
+  clean
+  [ "$status" -eq 0 ] || fail "failed: $output"
+  contains "$output" "taking over the lock of a disk-clean.sh that is gone" || fail "no attempt: $output"
+  ! grep -q '^delete' "$ORDER" || fail "cleaned without the lock: $(cat "$ORDER")"
 }

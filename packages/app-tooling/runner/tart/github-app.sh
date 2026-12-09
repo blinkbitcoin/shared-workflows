@@ -123,10 +123,19 @@ call "minting the App token" POST "$api/app/installations/$RUNNER_APP_INSTALLATI
 token="$(field 'r.token')" || die "minting the App token failed: the response has no token"
 
 if [ "$command" = remove ]; then
-  call "listing the runners" GET "$runners_api/runners?per_page=100" "$token"
-  listed=0
-  ids="$(PREFIX="$argument" field 'r.runners.filter((x) => x.name.startsWith(process.env.PREFIX)).map((x) => x.id + " " + x.name).join("\n")')" || listed=$?
-  [ "$listed" -le 1 ] || die "listing the runners failed: the response has no runners list: $(head -c 300 "$work/response")"
+  # Every page first, then the deletes: deleting while paging would move
+  # runners from a later page onto one already read.
+  ids="" page=1
+  while :; do
+    call "listing the runners" GET "$runners_api/runners?per_page=100&page=$page" "$token"
+    listed=0
+    found="$(PREFIX="$argument" field 'r.runners.filter((x) => x.name.startsWith(process.env.PREFIX)).map((x) => x.id + " " + x.name).join("\n")')" || listed=$?
+    [ "$listed" -le 1 ] || die "listing the runners failed: the response has no runners list: $(head -c 300 "$work/response")"
+    ids="${ids:+$ids$'\n'}$found"
+    count="$(field 'r.runners.length')"
+    [ "$count" -ge 100 ] || break
+    page=$((page + 1))
+  done
   while IFS=' ' read -r id name; do
     [ -n "$id" ] || continue
     call "unregistering $name" DELETE "$runners_api/runners/$id" "$token"

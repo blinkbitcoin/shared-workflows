@@ -51,22 +51,35 @@ RUNNER_CACHE_WAIT_SECONDS="${RUNNER_CACHE_WAIT_SECONDS:-10}"
 require_uint RUNNER_SLEEP_SECONDS RUNNER_SSH_READY_SECONDS RUNNER_STOP_TIMEOUT_SECONDS RUNNER_CACHE_WAIT_SECONDS
 log_dir="${RUNNER_LOG_DIR-$HOME/Library/Logs/macos-runner}"
 
-# What runs in the virtual machine, as its admin user: `bash -s` reads it from
-# ssh's stdin after a first line, `read -r jit`, that reads the just-in-time
-# configuration from the line below it, so it is never in an argument.
-# The shared cache is mounted first, and has to be writable: virtiofs shows
-# the host's owners, and the guest's admin is not the host's user.
+# What runs in the virtual machine, as its admin user, in two ssh calls.
+#
+# First the shared cache is mounted, and has to hold both caches, writable:
+# virtiofs shows the host's owners, and the guest's admin is not the host's
+# user. `tart run --dir PATH:tag=runner-cache` shares the one unnamed directory
+# under that tag, so it is mounted as is: the guest's /opt/runner-cache is the
+# host's cache directory. (A named share, NAME:PATH, would be a directory
+# NAME under the mount point instead: Tart's Run.swift makes a
+# VZMultipleDirectoryShare of every share that has a name.) Its failure is
+# recorded in slot<i>.last, and the setup's verification reports it.
 # shellcheck disable=SC2016 # expanded in the virtual machine
-remote_job='set -eu
+remote_mount='set -eu
 sudo mkdir -p /opt/runner-cache
 sudo mount_virtiofs runner-cache /opt/runner-cache
 for dir in /opt/runner-cache/pnpm-store /opt/runner-cache/cocoapods; do
+  if [ ! -d "$dir" ]; then
+    echo "::error::$dir is missing in the virtual machine, which holds: $(ls -A /opt/runner-cache | tr "\n" " ")- the host cache directory is not what is mounted there" >&2
+    exit 3
+  fi
   if ! touch "$dir/.writable" 2>/dev/null; then
     echo "::error::$dir is not writable in the virtual machine: run chmod -R a+rwX on the host cache directory" >&2
     exit 3
   fi
-done
-cd ~/actions-runner
+done'
+# Then the runner: `bash -s` reads this from ssh's stdin after a first line,
+# `read -r jit`, that reads the just-in-time configuration from the line below
+# it, so it is never in an argument.
+# shellcheck disable=SC2016 # expanded in the virtual machine
+remote_job='cd ~/actions-runner
 exec ./run.sh --jitconfig "$jit"'
 
 work="$(mktemp -d)"
@@ -79,6 +92,8 @@ iteration=0
 waiting_file=""
 last_file=""
 register_file=""
+ready_file=""
+claimed=""
 ssh_options=()
 
 runner_sleep() {
@@ -131,7 +146,12 @@ slot_cleanup_machine() {
     end_process "$ip_pid"
     ip_pid=""
   fi
-  [ -n "$current_vm" ] || return 0
+  if [ -z "$current_vm" ]; then
+    # Claimed but never cloned: only the state file to take back.
+    [ -z "$claimed" ] || tart_state_clear "$slot"
+    claimed=""
+    return 0
+  fi
   if ! tart stop "$current_vm" && [ -n "$run_pid" ]; then
     kill "$run_pid" 2> /dev/null || true
   fi
@@ -144,6 +164,8 @@ slot_cleanup_machine() {
   else
     warn "slot $slot: could not delete $current_vm; the next iteration retries"
   fi
+  # Either way the claim is settled: cleared, or kept for the next Recover.
+  claimed=""
   current_vm=""
 }
 trap 'slot_cleanup; rm -rf "$work"' EXIT
@@ -161,6 +183,7 @@ slot_load_config() {
   waiting_file="$RUNNER_STATE_DIR/slot$slot.waiting"
   last_file="$RUNNER_STATE_DIR/slot$slot.last"
   register_file="$RUNNER_STATE_DIR/slot$slot.last-register"
+  ready_file="$RUNNER_STATE_DIR/slot$slot.ready"
   mkdir -p "$RUNNER_STATE_DIR" || die "slot $slot: cannot create $RUNNER_STATE_DIR"
   ssh_options=(-i "$RUNNER_HOST_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes
     -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=6)
@@ -174,9 +197,14 @@ cache_cleaning() {
 
 ssh_ready() { ssh "${ssh_options[@]}" "admin@$1" true < /dev/null; }
 
+utc_now() { date -u '+%Y-%m-%dT%H:%M:%SZ'; }
+
+# slot_failed MESSAGE - warn, and record `failed TIME MESSAGE` in slot<i>.last
+# (TIME in UTC, as in the registration record), which --status shows and the
+# setup's verification reports when it is newer than the slot's last start.
 slot_failed() {
   warn "$*"
-  printf 'failed %s: %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" > "$last_file"
+  printf 'failed %s %s\n' "$(utc_now)" "$*" > "$last_file"
   iteration_status=1
 }
 
@@ -187,7 +215,7 @@ slot_failed() {
 # goes to its stdout, so it is never part of the record.
 slot_registered() {
   local when
-  when="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  when="$(utc_now)"
   if [ "$1" = ok ]; then
     printf 'ok %s\n' "$when" > "$register_file"
   else
@@ -195,16 +223,26 @@ slot_registered() {
   fi
 }
 
-# register_error FILE - the last non-empty line of FILE, without its
-# annotation prefix, on one line of at most 300 characters.
-register_error() {
+# last_error FILE WHO - the last non-empty line of FILE, without its
+# annotation prefix, on one line of at most 300 characters; "WHO printed no
+# error" when there is none.
+last_error() {
   local line
   line="$(sed -e 's/^::error:://' -e '/^[[:space:]]*$/d' "$1" | tail -n 1 | cut -c 1-300)"
-  printf '%s\n' "${line:-github-app.sh printed no error}"
+  printf '%s\n' "${line:-$2 printed no error}"
+}
+
+# slot_claim VM - the state file, written before the slot looks at the
+# cache-cleaning marker: disk-clean.sh writes that marker before it looks for a
+# busy slot, so of a slot and a cleaner that start together, one always sees
+# the other.
+slot_claim() {
+  tart_state_write "$slot" "$1"
+  claimed=1
 }
 
 slot_iteration() {
-  local leftovers leftover free vm jit ip job_status register_status message
+  local leftovers leftover free vm jit ip job_status register_status message mount_status
 
   group Recover
   leftovers="$(tart_vm_names "slot$slot")" || { slot_failed "slot $slot: could not list its virtual machines"; return 0; }
@@ -218,12 +256,6 @@ slot_iteration() {
   endgroup
 
   group Gate
-  if cache_cleaning; then
-    echo "the shared cache is being emptied: waiting before taking a job"
-    echo "cache being emptied" > "$waiting_file"
-    while cache_cleaning; do runner_sleep "$RUNNER_CACHE_WAIT_SECONDS"; done
-    rm -f "$waiting_file"
-  fi
   free="$(tart_free_gb /)" || { slot_failed "slot $slot: could not read the free space"; return 0; }
   endgroup
   if [ "$free" -lt "$RUNNER_MIN_FREE_GB" ]; then
@@ -238,16 +270,34 @@ slot_iteration() {
     fi
     endgroup
   fi
+  # The slot claims its machine first and only then looks for the marker, so a
+  # cleaner that wrote it before this claim is waited for, and one that writes
+  # it after sees the claim and leaves the cache alone.
+  vm="$(tart_vm_name "$slot" "$iteration")"
+  group "Shared cache"
+  slot_claim "$vm"
+  if cache_cleaning; then
+    echo "the shared cache is being emptied: waiting before taking a job"
+    while :; do
+      tart_state_clear "$slot"
+      claimed=""
+      echo "cache being emptied" > "$waiting_file"
+      while cache_cleaning; do runner_sleep "$RUNNER_CACHE_WAIT_SECONDS"; done
+      slot_claim "$vm"
+      cache_cleaning || break
+    done
+    rm -f "$waiting_file"
+  fi
+  endgroup
 
   group Register
-  vm="$(tart_vm_name "$slot" "$iteration")"
   register_status=0
   # shellcheck disable=SC2153 # tart_load_config exports RUNNER_NAME
   jit="$(bash "$TART_SCRIPTS_DIR/github-app.sh" --config "$config" jit "$RUNNER_NAME-$vm" 2> "$work/register-error")" ||
     register_status=$?
   cat "$work/register-error" >&2
   if [ "$register_status" -ne 0 ]; then
-    message="$(register_error "$work/register-error")"
+    message="$(last_error "$work/register-error" github-app.sh)"
     slot_registered failed "$message"
     slot_failed "slot $slot: could not mint a just-in-time runner configuration"
     return 0
@@ -256,17 +306,16 @@ slot_iteration() {
   endgroup
 
   group Clone
-  # The state file first: a crash during the clone still leaves the name for
-  # the next Recover and for disk-clean.sh to find.
+  # The state file is already written (the claim): a crash during the clone
+  # still leaves the name for the next Recover and for disk-clean.sh to find.
   current_vm="$vm"
-  tart_state_write "$slot" "$vm"
   tart clone "$RUNNER_IMAGE" "$vm" || { slot_failed "slot $slot: could not clone $RUNNER_IMAGE"; return 0; }
   tart set "$vm" --cpu "$RUNNER_VM_CPU" --memory "$((RUNNER_VM_MEMORY_GB * 1024))" ||
     { slot_failed "slot $slot: could not size $vm"; return 0; }
   endgroup
 
   group Boot
-  tart run "$vm" --no-graphics --dir "runner-cache:$RUNNER_CACHE_DIR:tag=runner-cache" &
+  tart run "$vm" --no-graphics --dir "$RUNNER_CACHE_DIR:tag=runner-cache" &
   run_pid=$!
   tart ip "$vm" --wait 180 > "$work/ip" &
   ip_pid=$!
@@ -280,6 +329,20 @@ slot_iteration() {
   fi
   endgroup
 
+  group Mount
+  ssh "${ssh_options[@]}" "admin@$ip" 'bash -s' <<< "$remote_mount" 2> "$work/mount-error" &
+  job_pid=$!
+  mount_status=0
+  wait "$job_pid" || mount_status=$?
+  job_pid=""
+  cat "$work/mount-error" >&2
+  if [ "$mount_status" -ne 0 ]; then
+    slot_failed "slot $slot: the shared cache is not usable in $vm (status $mount_status): $(last_error "$work/mount-error" "the mount")"
+    return 0
+  fi
+  printf 'ready %s %s\n' "$(utc_now)" "$vm" > "$ready_file"
+  endgroup
+
   group Job
   printf 'read -r jit\n%s\n%s\n' "$jit" "$remote_job" | ssh "${ssh_options[@]}" "admin@$ip" 'bash -s' &
   job_pid=$!
@@ -288,7 +351,7 @@ slot_iteration() {
   wait "$job_pid" || job_status=$?
   job_pid=""
   [ "$job_status" -eq 0 ] || { slot_failed "slot $slot: the job ended with status $job_status"; return 0; }
-  printf 'succeeded %s: %s\n' "$(date '+%Y-%m-%d %H:%M')" "$vm" > "$last_file"
+  printf 'succeeded %s %s\n' "$(utc_now)" "$vm" > "$last_file"
   endgroup
 }
 
