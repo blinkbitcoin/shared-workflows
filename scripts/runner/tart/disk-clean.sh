@@ -87,7 +87,7 @@ slots_idle() {
 }
 
 clean_shared_cache() {
-  local pair name cap used undecided=0
+  local pair name cap used undecided=0 cache_dir="$RUNNER_CACHE_DIR"
   for pair in "pnpm-store:$RUNNER_PNPM_STORE_CAP_GB" "cocoapods:$RUNNER_COCOAPODS_CAP_GB"; do
     name="${pair%%:*}"
     cap="${pair#*:}"
@@ -96,7 +96,7 @@ clean_shared_cache() {
     slots_idle "$name over its cap of $cap GB," || continue
     echo "$name: $used GB, over its cap of $cap GB: emptying it"
     mkdir -p "$RUNNER_STATE_DIR" && : > "$cleaning_marker" || return 1
-    if ! { rm -rf "${RUNNER_CACHE_DIR:?}/$name" && mkdir -m 777 "$RUNNER_CACHE_DIR/$name"; }; then
+    if ! { rm -rf "${cache_dir:?}/$name" && mkdir -m 777 "$cache_dir/$name"; }; then
       rm -f "$cleaning_marker"
       return 1
     fi

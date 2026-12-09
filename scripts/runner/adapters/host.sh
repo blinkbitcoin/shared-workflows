@@ -427,8 +427,9 @@ adapter_remove() {
   for index in "${host_found[@]+"${host_found[@]}"}"; do
     host_remove_runner "$index"
   done
-  rm -rf "${RUNNER_HOME:?}/toolchain"
-  rmdir "$RUNNER_HOME" 2>/dev/null || true
+  local home="$RUNNER_HOME"
+  rm -rf "${home:?}/toolchain"
+  rmdir "$home" 2>/dev/null || true
   rm -rf "$HOME/.macos-runner/busy"
   ok "the toolchain mise installed, Xcode and the shared caches stay on the Mac"
 }
