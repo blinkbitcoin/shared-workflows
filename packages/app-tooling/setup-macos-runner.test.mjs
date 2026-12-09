@@ -33,6 +33,18 @@ test('main runs it with the arguments, the terminal and its own name, and return
   ]);
 });
 
+test('main passes --mode and --runners on as they are', () => {
+  const calls = [];
+  main(['mac', 'https://github.com/example-owner', '--mode', 'tart', '--runners', '2'], {
+    run: (command, args) => {
+      calls.push(args);
+      return { status: 0 };
+    },
+    env: {},
+  });
+  assert.deepEqual(calls, [[REMOTE_SETUP, 'mac', 'https://github.com/example-owner', '--mode', 'tart', '--runners', '2']]);
+});
+
 test('a run killed by a signal is a failure, not a pass', () => {
   assert.equal(main([], { run: () => ({ status: null, signal: 'SIGTERM' }) }), 1);
 });
@@ -62,7 +74,7 @@ test('as a command it reaches the Mac over ssh and passes on its exit status', (
   assert.equal(readFileSync(log, 'utf8'), 'mac\n');
   const failed = spawnSync(process.execPath, [BIN, 'mac', '--status'], { encoding: 'utf8', env: { ...env, FAKE_SSH_STATUS: '255' } });
   assert.equal(failed.status, 1);
-  assert.match(failed.stderr, /could not read the runner's state on mac over ssh/);
+  assert.match(failed.stderr, /could not read the runners' state on mac over ssh/);
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', () => {

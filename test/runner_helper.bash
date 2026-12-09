@@ -1,0 +1,166 @@
+# shellcheck shell=bash
+# The Mac that test/runner-host-setup.bats and test/runner-adapters-host.bats
+# set runners up on: fakes of uname, df, du, defaults, launchctl, pmset, sudo,
+# softwareupdate, sysctl, hostname, curl, shasum, tar, zsh, pnpm, xcode-select
+# and xcrun, of the setup scripts the host adapter calls (HOST_SETUP_SCRIPTS),
+# and of the runner's own config.sh, svc.sh and bin/Runner.Listener, which the
+# fake tar unpacks into a runner directory. HOME is under $BATS_TEST_TMPDIR;
+# the fakes keep the machine's state (power, update settings, each runner's
+# service, the simulators) in $STATE, so a second run sees what the first one
+# changed. Load it after test_helper and call runner_fakes from setup().
+
+runner_fakes() {
+  BASE="$(cd "$BATS_TEST_TMPDIR" && pwd -P)"
+  export HOME="$BASE/home" STATE="$BASE/state" CALLS="$BASE/calls"
+  export HOST_SETUP_SCRIPTS="$BASE/setup-scripts" TEMPLATE="$BASE/runner-template"
+  mkdir -p "$HOME" "$STATE/sims" "$HOST_SETUP_SCRIPTS"
+  : >"$CALLS"
+  unset RUNNER_HOME RUNNER_NAME RUNNER_LABELS RUNNER_GROUP RUNNER_MIN_FREE_GB RUNNER_REGISTRATION_TOKEN \
+    RUNNER_REMOVAL_TOKEN RUNNER_PNPM_STORE_CAP_GB RUNNER_COCOAPODS_CAP_GB RUNNER_DERIVED_DATA_CAP_GB \
+    RUNNER_MODE RUNNER_COUNT SETUP_YES GITHUB_STEP_SUMMARY MISE_DATA_DIR
+  export RUNNER_URL=https://github.com/example-organisation RUNNER_NAME=mac-one SETUP_RETRY_DELAY=0
+  export FAKE_AUTOLOGIN_USER
+  FAKE_AUTOLOGIN_USER="$(id -un)"
+
+  stub_cmd uname 'if [ "$1" = -m ]; then echo "${FAKE_ARCH:-arm64}"; else echo Darwin; fi'
+  stub_cmd df '[ -z "${FAKE_DF_FAIL:-}" ] || exit 1
+printf "Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/disk3s1 1 1 %s 1%% /\n" "${FAKE_FREE_KB:-209715200}"'
+  stub_cmd du 'printf "1.5G\t%s\n" "$2"'
+  stub_cmd defaults - <<'EOF'
+case "$1 $2" in
+  "read /Library/Preferences/com.apple.loginwindow") [ -n "$FAKE_AUTOLOGIN_USER" ] && echo "$FAKE_AUTOLOGIN_USER" ;;
+  "read /Library/Preferences/com.apple.SoftwareUpdate") cat "$STATE/update-$3" 2>/dev/null ;;
+  "write /Library/Preferences/com.apple.SoftwareUpdate") echo 0 >"$STATE/update-$3" ;;
+  *) exit 1 ;;
+esac
+EOF
+  # launchctl print gui/<uid>[/SERVICE]: a GUI session unless FAKE_NO_GUI; a
+  # service is loaded there once its svc.sh started it.
+  stub_cmd launchctl - <<'EOF'
+[ -z "${FAKE_NO_GUI:-}" ] || exit 1
+case "$2" in
+  gui/*/*) [ -f "$STATE/loaded-${2##*/}" ] ;;
+esac
+EOF
+  stub_cmd pmset - <<'EOF'
+if [ "$1" = -g ]; then
+  if [ -f "$STATE/awake" ]; then printf ' sleep 0\n disksleep 0\n displaysleep 0\n'; else printf ' sleep 1\n disksleep 10\n displaysleep 10\n'; fi
+else
+  touch "$STATE/awake"
+fi
+EOF
+  stub_cmd sudo 'exec "$@"'
+  stub_cmd softwareupdate
+  stub_cmd hostname 'echo mac-from-hostname'
+  stub_cmd sysctl 'case "$2" in hw.ncpu) printf "%s\n" "${FAKE_CORES-16}" ;; hw.memsize) printf "%s\n" "${FAKE_MEMORY-68719476736}" ;; esac'
+  stub_cmd xcode-select 'printf "%s\n" "${FAKE_DEVELOPER_DIR-/Applications/Xcode.app/Contents/Developer}"'
+  # curl -o FILE URL: a stand-in archive at FILE, or a failure.
+  stub_cmd curl - <<'EOF'
+[ -z "${FAKE_CURL_FAIL:-}" ] || exit 22
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) shift ;; esac; done
+echo archive >"$out"
+EOF
+  stub_cmd shasum 'echo "${FAKE_SHA:-$ACTIONS_RUNNER_SHA256}  $3"'
+  # tar -xzf ARCHIVE -C DIRECTORY: the runner template into DIRECTORY.
+  stub_cmd tar - <<'EOF'
+[ -z "${FAKE_TAR_FAIL:-}" ] || exit 1
+[ "$3" = -C ] && [ -d "$4" ] || exit 2
+cp -R "$TEMPLATE/." "$4/"
+EOF
+  stub_cmd zsh 'if [ -n "${FAKE_ZSH_FAIL:-}" ]; then exit 1; fi; printf %s "${FAKE_LOGIN_PATH-/opt/homebrew/bin:/usr/bin:/bin}"'
+  stub_cmd pnpm 'echo "$HOME/Library/pnpm/store/v10"'
+  # xcrun simctl: the simulators are the files in $STATE/sims, named after
+  # each device; two iOS runtimes and three device types to choose from.
+  stub_cmd xcrun - <<'EOF'
+[ "$1" = simctl ] || exit 0
+shift
+case "$1 ${2:-} ${3:-}" in
+  "list devices available")
+    [ -z "${FAKE_SIMCTL_LIST_FAIL:-}" ] || exit 1
+    printf '== Devices ==\n-- iOS 18.2 --\n'
+    for sim in "$STATE"/sims/*; do [ -f "$sim" ] && printf '    %s (UDID-%s) (Shutdown)\n' "${sim##*/}" "${sim##*/}"; done
+    exit 0 ;;
+  "list runtimes available")
+    [ -z "${FAKE_NO_RUNTIME:-}" ] || { printf '== Runtimes ==\nwatchOS 11.2 (11.2 - 22S99) - com.apple.CoreSimulator.SimRuntime.watchOS-11-2\n'; exit 0; }
+    printf '== Runtimes ==\niOS 17.5 (17.5 - 21F79) - com.apple.CoreSimulator.SimRuntime.iOS-17-5\n'
+    printf 'iOS 18.2 (18.2 - 22C150) - com.apple.CoreSimulator.SimRuntime.iOS-18-2\n'
+    printf 'watchOS 11.2 (11.2 - 22S99) - com.apple.CoreSimulator.SimRuntime.watchOS-11-2\n' ;;
+  "list devicetypes "*)
+    printf '== Device Types ==\n'
+    # FAKE_IPHONES: none, old (iPhone 15 only) or both (the default).
+    [ "${FAKE_IPHONES:-both}" = none ] || printf 'iPhone 15 (com.apple.CoreSimulator.SimDeviceType.iPhone-15)\n'
+    [ "${FAKE_IPHONES:-both}" != both ] || printf 'iPhone 16 Pro (com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro)\n'
+    printf 'iPad Air 11-inch (M2) (com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M2)\n' ;;
+  create*)
+    [ -z "${FAKE_SIMCTL_CREATE_FAIL:-}" ] || exit 1
+    touch "$STATE/sims/$2"
+    printf 'UDID-%s\n' "$2" ;;
+  delete*) [ -f "$STATE/sims/$2" ] && /bin/rm -f "$STATE/sims/$2" ;;
+esac
+EOF
+
+  local name
+  for name in toolchain ios; do
+    printf 'printf "%%s %%s in %%s\\n" %s.sh "$*" "$PWD" >>"$CALLS"\nexit "${FAKE_%s_STATUS:-0}"\n' \
+      "$name" "$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')" >"$HOST_SETUP_SCRIPTS/$name.sh"
+  done
+
+  # The runner's own scripts. Each runner directory keeps its service's state
+  # under its own name in $STATE, so one runner's service is not another's.
+  mkdir -p "$TEMPLATE/bin"
+  cat >"$TEMPLATE/config.sh" <<'EOF'
+#!/bin/bash
+printf 'config.sh %s in %s\n' "$*" "${PWD##*/}" >>"$CALLS"
+[ -z "${FAKE_CONFIG_FAIL:-}" ] || exit 1
+if [ "$1" = remove ]; then /bin/rm -f .runner; exit 0; fi
+while [ $# -gt 0 ]; do case "$1" in --name) name="$2"; shift 2 ;; *) shift ;; esac; done
+printf '{"agentName":"%s"}\n' "$name" >.runner
+EOF
+  cat >"$TEMPLATE/svc.sh" <<'EOF'
+#!/bin/bash
+runner="${PWD##*/}"
+printf 'svc.sh %s in %s\n' "$*" "$runner" >>"$CALLS"
+case "$1" in
+  status)
+    if [ ! -f "$STATE/svc-$runner-installed" ]; then echo "not installed"
+    elif [ -f "$STATE/svc-$runner-started" ]; then printf 'Started:\n123 0 actions.runner\n'
+    else echo Stopped; fi ;;
+  install)
+    [ -z "${FAKE_SVC_INSTALL_FAIL:-}" ] || exit 1
+    touch "$STATE/svc-$runner-installed"
+    echo "$HOME/Library/LaunchAgents/actions.runner.example.$runner.plist" >.service ;;
+  start)
+    [ -z "${FAKE_SVC_START_FAIL:-}" ] || exit 1
+    touch "$STATE/svc-$runner-started" "$STATE/loaded-actions.runner.example.$runner" ;;
+  stop)
+    [ -z "${FAKE_SVC_STOP_FAIL:-}" ] || exit 1
+    /bin/rm -f "$STATE/svc-$runner-started" "$STATE/loaded-actions.runner.example.$runner" ;;
+  uninstall) /bin/rm -f "$STATE/svc-$runner-installed" ;;
+esac
+EOF
+  cat >"$TEMPLATE/bin/Runner.Listener" <<'EOF'
+#!/bin/bash
+echo "${FAKE_INSTALLED_VERSION:-$ACTIONS_RUNNER_VERSION}"
+EOF
+  as_fakes "$TEMPLATE/config.sh" "$TEMPLATE/svc.sh" "$TEMPLATE/bin/Runner.Listener"
+  # shellcheck source=scripts/lib/versions.sh
+  . "$REPO_ROOT/scripts/lib/versions.sh"
+}
+
+# calls PROGRAM: the lines the fake runner scripts and setup scripts logged
+# for PROGRAM (config.sh, svc.sh, toolchain.sh, ios.sh).
+calls() { grep "^$1 " "$CALLS" || true; }
+
+# plant_runner I: runner I already unpacked and registered in
+# ~/actions-runners/I, its simulator made and its service installed and
+# running, and the Mac recorded as set up in host mode.
+plant_runner() {
+  local dir="$HOME/actions-runners/$1"
+  mkdir -p "$dir" "$HOME/.macos-runner"
+  cp -R "$TEMPLATE/." "$dir/"
+  printf '{"agentName":"mac-one-%s"}\n' "$1" >"$dir/.runner"
+  printf 'WORKFLOWS_SIM_NAME=mac-one-%s\n' "$1" >"$dir/.env"
+  echo "$HOME/Library/LaunchAgents/actions.runner.example.$1.plist" >"$dir/.service"
+  touch "$STATE/svc-$1-installed" "$STATE/svc-$1-started" "$STATE/loaded-actions.runner.example.$1" "$STATE/sims/mac-one-$1"
+  printf 'host\n' >"$HOME/.macos-runner/mode"
+}

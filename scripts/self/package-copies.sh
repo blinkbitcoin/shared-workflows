@@ -93,6 +93,7 @@ copies=(
   scripts/runner/remote-setup.sh:runner/remote-setup.sh
   scripts/runner/host-setup.sh:runner/host-setup.sh
   scripts/runner/job-cleanup.sh:runner/job-cleanup.sh
+  scripts/runner/adapters/host.sh:runner/adapters/host.sh
   .github/zizmor.yml:zizmor.yml
   LICENSE:LICENSE
 )

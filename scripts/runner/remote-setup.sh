@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Set up, update, inspect or remove the self-hosted macOS runner on a Mac over
+# Set up, update, inspect or remove the self-hosted macOS runners on a Mac over
 # ssh, from a laptop. An app runs it as `pnpm exec setup-macos-runner`, from
 # the app-tooling package it has installed; a contributor runs
 # scripts/runner/remote-setup.sh from a checkout of this repository, which is
@@ -12,31 +12,48 @@
 # needs no access to GitHub for it. <version> is the package's version, or in a
 # checkout `git describe --always --dirty` (a tag and commit count when there
 # is a tag, then the short commit, and -dirty for uncommitted changes, which
-# are shipped too). It mints the registration token with your own `gh` login
-# when the runner is not yet registered, runs runner/host-setup.sh from
-# ~/macos-runner/current in a terminal, keeps the newest two versions there and
-# deletes older ones, and checks that the runner came online.
+# are shipped too). It mints the tokens the runners need with your own `gh`
+# login, runs runner/host-setup.sh from ~/macos-runner/current in a terminal,
+# keeps the newest two versions there and deletes older ones, and checks that
+# the runners came online.
 #
-#   remote-setup.sh HOST URL [--labels L] [--name N] [--group G] [--yes]   set up or update the runner
-#   remote-setup.sh HOST --status                                           show its state
-#   remote-setup.sh HOST URL --remove                                       stop, uninstall, unregister
+#   remote-setup.sh HOST URL [--mode M] [--runners N] [--labels L] [--name N] [--group G] [--yes]
+#                                         set up or update the runners
+#   remote-setup.sh HOST --status         show their state
+#   remote-setup.sh HOST URL --remove     stop, uninstall, unregister
 #
 # HOST is anything ssh accepts: an alias from ~/.ssh/config, or user@host.
 # URL is https://github.com/<owner> for an organisation runner, or
 # https://github.com/<owner>/<repository> for a repository runner.
-# --labels, --name and --group apply when the runner registers (host-setup.sh's
-# RUNNER_LABELS, RUNNER_NAME and RUNNER_GROUP); --yes makes the changes
-# host-setup.sh would otherwise ask about.
+# --mode picks the adapter (host-setup.sh's RUNNER_MODE): host, the runners
+# directly on the Mac, or tart, a fresh virtual machine per job. Without it,
+# the mode the Mac is set up in, or host on a new Mac. --runners is how many
+# (RUNNER_COUNT): in host mode, without it, as many as the Mac has, or 1;
+# fewer than it has removes the rest. In host mode the registration token is
+# minted when a runner is not registered yet, and a removal token when one is
+# to go; tart mode registers each job's runner itself, with a GitHub App.
+# --labels, --name and --group apply when a runner registers (host-setup.sh's
+# RUNNER_LABELS, RUNNER_NAME, the prefix of each runner's name, and
+# RUNNER_GROUP); --yes makes the changes host-setup.sh would otherwise ask
+# about.
 #
 # Environment:
 #   REMOTE_RUNNER_HOME         where the runner files are unpacked on the Mac,
 #                              relative to its home (default macos-runner)
-#   RUNNER_DIR                 the runner's directory on the Mac, relative to its
-#                              home or absolute (default actions-runner)
-#   REMOTE_SETUP_WAIT_SECONDS  how long to wait for the runner to show as online
+#   RUNNER_HOME                where the adapter keeps its runners on the Mac,
+#                              relative to its home or absolute (default
+#                              actions-runners in host mode, macos-runner/tart in tart mode)
+#   REMOTE_SETUP_WAIT_SECONDS  how long to wait for the runners to show as online
 #                              on GitHub (default 60)
 #   REMOTE_SETUP_COMMAND       the name the usage shows (default remote-setup.sh);
 #                              the package's setup-macos-runner sets it
+# and for tart mode, passed on to the Mac when set:
+#   RUNNER_XCODE_XIP           the Xcode .xip the image is built with: a file on
+#                              this laptop is copied to ~/<REMOTE_RUNNER_HOME>/xcode/
+#                              on the Mac first (once: a copy of the same size
+#                              is kept); anything else is taken as a path on the Mac
+#   RUNNER_IMAGE, RUNNER_APP_ID, RUNNER_APP_INSTALLATION_ID
+#                              as docs/runners-tart.md describes them
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 . "$here/../lib/common.sh"
@@ -44,26 +61,29 @@ here="$(cd "$(dirname "$0")" && pwd -P)"
 command_name="${REMOTE_SETUP_COMMAND:-remote-setup.sh}"
 usage() {
   printf 'usage:\n' >&2
-  printf '  %s HOST URL [--labels L] [--name N] [--group G] [--yes]   set up or update the runner\n' "$command_name" >&2
-  printf '  %s HOST --status                                           show its state\n' "$command_name" >&2
-  printf '  %s HOST URL --remove                                       stop, uninstall, unregister\n' "$command_name" >&2
+  printf '  %s HOST URL [--mode M] [--runners N] [--labels L] [--name N] [--group G] [--yes]\n' "$command_name" >&2
+  printf '      set up or update the runners (M: host or tart)\n' >&2
+  printf '  %s HOST --status         show their state\n' "$command_name" >&2
+  printf '  %s HOST URL --remove     stop, uninstall, unregister\n' "$command_name" >&2
   die "$1"
 }
 
-mode=setup host="" url="" labels="" name="" runner_group="" yes=0
+action=setup host="" url="" labels="" name="" runner_group="" yes=0 mode="" runners=""
 positionals=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --status | --remove)
-      [ "$mode" = setup ] || usage "--status and --remove do not go together"
-      mode="${1#--}"
+      [ "$action" = setup ] || usage "--status and --remove do not go together"
+      action="${1#--}"
       ;;
-    --labels | --name | --group)
+    --labels | --name | --group | --mode | --runners)
       [ "$#" -ge 2 ] && [ -n "$2" ] || usage "$1 needs a value"
       case "$1" in
         --labels) labels="$2" ;;
         --name) name="$2" ;;
         --group) runner_group="$2" ;;
+        --mode) mode="$2" ;;
+        --runners) runners="$2" ;;
       esac
       shift
       ;;
@@ -77,14 +97,21 @@ done
 host="${positionals[0]:-}"
 url="${positionals[1]:-}"
 [ -n "$host" ] || usage "no HOST given"
-if [ "$mode" != status ]; then
+if [ "$action" != status ]; then
   [ -n "$url" ] || usage "no URL given"
 fi
+case "$mode" in
+  '' | host | tart) ;;
+  *) usage "--mode must be host or tart (got '$mode')" ;;
+esac
+case "$runners" in
+  '') ;;
+  *[!0-9]* | 0*) usage "--runners must be a whole number, at least 1 (got '$runners')" ;;
+esac
 
 runner_home="${REMOTE_RUNNER_HOME:-macos-runner}"
-runner_dir="${RUNNER_DIR:-actions-runner}"
 REMOTE_SETUP_WAIT_SECONDS="${REMOTE_SETUP_WAIT_SECONDS:-60}"
-require_uint REMOTE_SETUP_WAIT_SECONDS:"seconds to wait for the runner to show as online"
+require_uint REMOTE_SETUP_WAIT_SECONDS:"seconds to wait for the runners to show as online"
 wait_seconds="$REMOTE_SETUP_WAIT_SECONDS"
 case "$runner_home" in
   '' | /*) die "REMOTE_RUNNER_HOME must be a path relative to the Mac's home (got '$runner_home')" ;;
@@ -94,7 +121,7 @@ esac
 kept_versions=2
 
 # The owner, and the repository when the URL names one; api is the REST path
-# both the token and the runner list hang off.
+# both the tokens and the runner list hang off.
 owner="" repository="" api=""
 if [ -n "$url" ]; then
   pattern='^https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*)(/([A-Za-z0-9._-]+))?/?$'
@@ -118,7 +145,7 @@ fi
 remote_script='set -euo pipefail
 action="$1"
 under_home() { case "$1" in /*) printf "%s\n" "$1" ;; *) printf "%s\n" "$HOME/$1" ;; esac; }
-# The service name svc.sh recorded: RUNNER_DIR/.service holds the plist path.
+# The service name svc.sh recorded: .service in a runner directory holds the plist path.
 service_name() {
   local plist
   plist="$(cat "$1/.service" 2>/dev/null)" || return 1
@@ -148,7 +175,9 @@ case "$action" in
     ;;
   prune)
     # Keeps the active version and the newest others up to the count, by when
-    # each was unpacked; deletes the rest and names each one.
+    # each was unpacked; deletes the rest and names each one. Only a version
+    # holds runner/host-setup.sh: what else lives here (the tart runners, the
+    # Xcode archive) is never touched.
     home="$HOME/$2" keep="$3"
     active="$(readlink "$home/current" 2>/dev/null || true)"
     kept=0
@@ -156,7 +185,7 @@ case "$action" in
     entries="$(ls -t "$home")"
     while IFS= read -r entry; do
       case "$entry" in "" | current | "$active") continue ;; esac
-      [ -d "$home/$entry" ] && [ ! -L "$home/$entry" ] || continue
+      [ -d "$home/$entry" ] && [ ! -L "$home/$entry" ] && [ -f "$home/$entry/runner/host-setup.sh" ] || continue
       if [ "$kept" -lt "$keep" ]; then
         kept=$((kept + 1))
       else
@@ -165,51 +194,38 @@ case "$action" in
       fi
     done <<<"$entries"
     ;;
-  configured)
-    if [ -f "$(under_home "$2")/.runner" ]; then echo yes; else echo no; fi
-    ;;
   facts)
+    # The recorded mode, then one line per runner directory of a host-mode
+    # RUNNER_HOME: its index, whether it is registered, its name, its service
+    # and whether that runs in the GUI session, separated by the unit
+    # separator.
     dir="$(under_home "$2")"
-    service="$(service_name "$dir")" || service=""
-    printf "service=%s\n" "$service"
-    # agentName from the JSON in .runner; a byte order mark before it is
-    # passed over by the leading .*
-    runner="$(sed -n "s/.*\"agentName\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$dir/.runner" 2>/dev/null | head -n 1)" || runner=""
-    printf "runner=%s\n" "$runner"
-    if in_gui_session "$dir"; then echo gui=yes; else echo gui=no; fi
+    printf "mode=%s\n" "$(cat "$HOME/.macos-runner/mode" 2>/dev/null || true)"
+    for entry in "$dir"/*; do
+      index="${entry##*/}"
+      case "$index" in "" | *[!0-9]* | 0*) continue ;; esac
+      [ -d "$entry" ] || continue
+      registered=no
+      [ ! -f "$entry/.runner" ] || registered=yes
+      # agentName from the JSON in .runner; a byte order mark before it is
+      # passed over by the leading .*
+      runner="$(sed -n "s/.*\"agentName\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$entry/.runner" 2>/dev/null | head -n 1)" || runner=""
+      service="$(service_name "$entry")" || service=""
+      gui=no
+      if in_gui_session "$entry"; then gui=yes; fi
+      printf "runner=%s\037%s\037%s\037%s\037%s\n" "$index" "$registered" "$runner" "$service" "$gui"
+    done
+    ;;
+  size)
+    # The size in bytes of a file under the home, or nothing.
+    if [ -f "$HOME/$2" ]; then wc -c <"$HOME/$2" | tr -d " "; fi
     ;;
   status)
-    home="$HOME/$2" dir="$(under_home "$3")"
+    home="$HOME/$2"
     printf "version:  %s\n" "$(readlink "$home/current" 2>/dev/null || echo "no runner files at $home/current")"
-    if [ -x "$dir/svc.sh" ]; then
-      echo "service:"
-      (cd "$dir" && ./svc.sh status 2>&1 || true) | sed "s/^/  /"
-    else
-      printf "service:  no runner in %s\n" "$dir"
-    fi
-    if in_gui_session "$dir"; then
-      echo "GUI:      the service runs in the logged-in screen session"
-    else
-      echo "GUI:      the service is not running in the logged-in screen session"
-    fi
-    echo "disk:"
-    df -h / 2>&1 | sed "s/^/  /" || true
-    store="$HOME/Library/pnpm/store"
-    if command -v pnpm >/dev/null 2>&1; then store="$(pnpm store path 2>/dev/null || echo "$store")"; fi
-    echo "caches:"
-    for pair in "pnpm store|$store" "CocoaPods|$HOME/Library/Caches/CocoaPods" "DerivedData|$HOME/Library/Developer/Xcode/DerivedData"; do
-      path="${pair#*|}"
-      size=0
-      if [ -e "$path" ]; then size="$(du -sh "$path" 2>/dev/null | cut -f1 || true)"; fi
-      printf "  %-12s %s\n" "${pair%%|*}" "${size:-0}"
-    done
-    log="$(ls -t "$dir/_diag"/Runner_*.log 2>/dev/null | head -n 1 || true)"
-    if [ -n "$log" ]; then
-      printf "log:      %s\n" "$log"
-      tail -n 5 "$log" | sed "s/^/  /" || true
-    else
-      echo "log:      no Runner_*.log in $dir/_diag"
-    fi
+    [ -d "$home/current" ] || exit 0
+    if [ -n "$3" ]; then export RUNNER_HOME="$(under_home "$3")"; fi
+    cd "$home/current" && bash runner/host-setup.sh --status
     ;;
 esac'
 
@@ -221,13 +237,13 @@ remote() {
   ssh "$host" "bash -s --$words" <<<"$remote_script"
 }
 
-# The runner directory as a word for a command the Mac's login shell reads:
-# its home spelled "$HOME", so it expands there, not here.
-runner_dir_word() {
+# home_word PATH - PATH as a word for a command the Mac's login shell reads: a
+# relative one under its home, spelled "$HOME", so it expands there, not here.
+home_word() {
   # shellcheck disable=SC2016 # "$HOME" is for the Mac's shell
-  case "$runner_dir" in
-    /*) printf '%q\n' "$runner_dir" ;;
-    *) printf '"$HOME"/%q\n' "$runner_dir" ;;
+  case "$1" in
+    /*) printf '%q\n' "$1" ;;
+    *) printf '"$HOME"/%q\n' "$1" ;;
   esac
 }
 
@@ -251,27 +267,55 @@ require_gh_login() {
   gh auth status >/dev/null 2>&1 || die "gh is not logged in to GitHub; run gh auth login, then re-run"
 }
 
-if [ "$mode" = status ]; then
+# read_facts HOME - the Mac's recorded mode in recorded_mode, and its host-mode
+# runners under HOME in runner_lines, one per line, its fields separated by the
+# unit separator (octal 037), which no field holds and which, unlike a tab,
+# read does not merge when a field is empty; the highest index
+# in highest.
+read_facts() {
+  local facts line index
+  facts="$(remote facts "$1")" || die "could not read the runners' state on $host over ssh"
+  recorded_mode="$(printf '%s\n' "$facts" | sed -n 's/^mode=//p')"
+  runner_lines="$(printf '%s\n' "$facts" | sed -n 's/^runner=//p')"
+  highest=0
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    index="${line%%$'\037'*}"
+    [ "$index" -le "$highest" ] || highest="$index"
+  done <<<"$runner_lines"
+}
+
+if [ "$action" = status ]; then
   require_cmd ssh
-  remote status "$runner_home" "$runner_dir" || die "could not read the runner's state on $host over ssh"
+  remote status "$runner_home" "${RUNNER_HOME:-}" || die "could not read the runners' state on $host over ssh"
   exit 0
 fi
 
-if [ "$mode" = remove ]; then
+# The runners' directory on the Mac in host mode, for the facts read here; the
+# Mac's host-setup.sh has the same default.
+host_home="${RUNNER_HOME:-actions-runners}"
+
+if [ "$action" = remove ]; then
   require_cmd ssh gh
   require_gh_login
-  removal_token="$(mint_token remove-token)" ||
-    die "could not mint a removal token for $url; it needs $(token_permission)"
-  dir_word="$(runner_dir_word)"
+  read_facts "$host_home"
+  assignments=()
+  if [ "${recorded_mode:-host}" = host ]; then
+    removal_token="$(mint_token remove-token)" ||
+      die "could not mint a removal token for $url; it needs $(token_permission)"
+    assignments+=("RUNNER_REMOVAL_TOKEN=$(printf '%q' "$removal_token")")
+  fi
+  [ -z "${RUNNER_HOME:-}" ] || assignments+=("RUNNER_HOME=$(home_word "$RUNNER_HOME")")
   # The token is visible in the Mac's process list while config.sh runs, as it
-  # is whenever config.sh is given one; it is single-use and lasts an hour.
+  # is whenever config.sh is given one; it lasts an hour.
   status=0
-  ssh -t "$host" "cd $dir_word && { ./svc.sh stop || true; ./svc.sh uninstall || true; ./config.sh remove --token $(printf '%q' "$removal_token"); }" || status=$?
+  ssh -t "$host" "cd \"\$HOME\"/$(printf '%q' "$runner_home/current") && env ${assignments[*]+"${assignments[*]}"} bash runner/host-setup.sh --remove" ||
+    status=$?
   if [ "$status" != 0 ]; then
-    printf '::error::removing the runner on %s failed above (exit %s)\n' "$host" "$status" >&2
+    printf '::error::removing the runners on %s failed above (exit %s)\n' "$host" "$status" >&2
     exit "$status"
   fi
-  printf 'Removed the runner from %s and its service from %s.\n' "$url" "$host"
+  printf 'Removed the runners of %s from %s.\n' "$url" "$host"
   printf 'The runner files (~/%s) and the toolchain stay on the Mac.\n' "$runner_home"
   exit 0
 fi
@@ -317,27 +361,73 @@ remote ship "$runner_home" "$version" || die "could not unpack the runner files 
 endgroup
 printf 'Shipped %s to %s:~/%s/%s\n' "$version" "$host" "$runner_home" "$version"
 
-configured="$(remote configured "$runner_dir")" || die "could not ask $host whether the runner is registered"
-assignments=("RUNNER_URL=$(printf '%q' "$url")")
-if [ "$configured" != yes ]; then
-  registration_token="$(mint_token registration-token)" ||
-    die "could not mint a registration token for $url; it needs $(token_permission)"
-  assignments+=("RUNNER_REGISTRATION_TOKEN=$(printf '%q' "$registration_token")")
+read_facts "$host_home"
+mode="${mode:-${recorded_mode:-host}}"
+if [ -n "$recorded_mode" ] && [ "$mode" != "$recorded_mode" ]; then
+  die "$host is set up in $recorded_mode mode; remove it first ($command_name $host $url --remove), then set up $mode"
 fi
+assignments=("RUNNER_URL=$(printf '%q' "$url")" "RUNNER_MODE=$mode")
+count="$runners"
+
+if [ "$mode" = host ]; then
+  if [ -z "$count" ]; then
+    count="$highest"
+    [ "$count" -ge 1 ] || count=1
+  fi
+  need_registration=0 need_removal=0
+  for ((index = 1; index <= count; index++)); do
+    printf '%s\n' "$runner_lines" | grep -q "^$index"$'\037'"yes"$'\037' || need_registration=1
+  done
+  while IFS=$'\037' read -r index registered _; do
+    [ -n "$index" ] || continue
+    if [ "$index" -gt "$count" ] && [ "$registered" = yes ]; then need_removal=1; fi
+  done <<<"$runner_lines"
+  if [ "$need_registration" = 1 ]; then
+    registration_token="$(mint_token registration-token)" ||
+      die "could not mint a registration token for $url; it needs $(token_permission)"
+    assignments+=("RUNNER_REGISTRATION_TOKEN=$(printf '%q' "$registration_token")")
+  fi
+  if [ "$need_removal" = 1 ]; then
+    removal_token="$(mint_token remove-token)" ||
+      die "could not mint a removal token for $url, to unregister the runners past $count; it needs $(token_permission)"
+    assignments+=("RUNNER_REMOVAL_TOKEN=$(printf '%q' "$removal_token")")
+  fi
+fi
+[ -z "$count" ] || assignments+=("RUNNER_COUNT=$count")
 [ -z "$name" ] || assignments+=("RUNNER_NAME=$(printf '%q' "$name")")
 [ -z "$labels" ] || assignments+=("RUNNER_LABELS=$(printf '%q' "$labels")")
 [ -z "$runner_group" ] || assignments+=("RUNNER_GROUP=$(printf '%q' "$runner_group")")
-if [ -n "${RUNNER_DIR:-}" ]; then
-  dir_word="$(runner_dir_word)"
-  assignments+=("RUNNER_DIR=$dir_word")
+[ -z "${RUNNER_HOME:-}" ] || assignments+=("RUNNER_HOME=$(home_word "$RUNNER_HOME")")
+
+if [ "$mode" = tart ]; then
+  if [ -n "${RUNNER_XCODE_XIP:-}" ] && [ -f "$RUNNER_XCODE_XIP" ]; then
+    xip="$runner_home/xcode/${RUNNER_XCODE_XIP##*/}"
+    local_size="$(wc -c <"$RUNNER_XCODE_XIP" | tr -d ' ')" || die "could not read the size of $RUNNER_XCODE_XIP"
+    remote_size="$(remote size "$xip")" || die "could not ask $host about ~/$xip"
+    if [ "$remote_size" = "$local_size" ]; then
+      log "the Mac already has $xip, the size of $RUNNER_XCODE_XIP, in its home; not copying it again"
+    else
+      group "Copy the Xcode archive to $host"
+      # shellcheck disable=SC2029 # quoted here to expand there
+      ssh "$host" "mkdir -p \"\$HOME\"/$(printf '%q' "${xip%/*}")" || die "could not create ~/${xip%/*} on $host"
+      scp -q "$RUNNER_XCODE_XIP" "$host:$xip" || die "could not copy $RUNNER_XCODE_XIP to $host"
+      endgroup
+    fi
+    assignments+=("RUNNER_XCODE_XIP=$(home_word "$xip")")
+  elif [ -n "${RUNNER_XCODE_XIP:-}" ]; then
+    assignments+=("RUNNER_XCODE_XIP=$(printf '%q' "$RUNNER_XCODE_XIP")")
+  fi
+  for variable in RUNNER_IMAGE RUNNER_APP_ID RUNNER_APP_INSTALLATION_ID; do
+    [ -z "${!variable:-}" ] || assignments+=("$variable=$(printf '%q' "${!variable}")")
+  done
 fi
 yes_flag=""
 [ "$yes" != 1 ] || yes_flag=" --yes"
 
-group "Set up the runner on $host"
+group "Set up the runners on $host"
 # ssh -t gives host-setup.sh a terminal, so its questions reach you. The
-# registration token is briefly visible in the Mac's process list, as it is
-# for config.sh anyway; it is single-use and lasts an hour.
+# tokens are briefly visible in the Mac's process list, as they are for
+# config.sh anyway; they last an hour.
 status=0
 ssh -t "$host" "cd \"\$HOME\"/$(printf '%q' "$runner_home/current") && env ${assignments[*]} bash runner/host-setup.sh$yes_flag" ||
   status=$?
@@ -349,44 +439,65 @@ fi
 remote prune "$runner_home" "$kept_versions" ||
   warn "could not delete the runner files older than the newest $kept_versions versions in ~/$runner_home on $host"
 
-group "Verify the runner"
-facts="$(remote facts "$runner_dir")" || die "could not read the runner's service and name on $host"
-service="$(printf '%s\n' "$facts" | sed -n 's/^service=//p')"
-runner_name="$(printf '%s\n' "$facts" | sed -n 's/^runner=//p')"
-gui="$(printf '%s\n' "$facts" | sed -n 's/^gui=//p')"
-[ -n "$runner_name" ] || die "no agentName in $runner_dir/.runner on $host; host-setup.sh did not register the runner"
-if [ "$gui" != yes ]; then
-  warn "the runner service${service:+ ($service)} is not running in the logged-in screen session on $host, where the simulator works"
-  printf '  Reboot the Mac: automatic login starts the service in that session. Or log in\n'
-  printf '  at its screen and run from Terminal: cd ~/%s && ./svc.sh stop && ./svc.sh start\n' "$runner_dir"
-fi
-
-runner_status="not found" runner_labels="${labels:-macos-runner}"
-# runner_online - whether GitHub lists runner_name as online; it records the
-# status and labels it saw for the summary.
-runner_online() {
-  local listing line
-  listing="$(gh api --paginate "$api/actions/runners" \
-    --jq '.runners[] | [.name, .status, ([.labels[].name] | join(","))] | @tsv')" || return 1
-  line="$(printf '%s\n' "$listing" | awk -F '\t' -v name="$runner_name" '$1 == name { print; exit }')"
-  [ -n "$line" ] || return 1
-  runner_status="$(printf '%s\n' "$line" | cut -f2)"
-  runner_labels="$(printf '%s\n' "$line" | cut -f3)"
-  [ "$runner_status" = online ]
-}
-online=0
-if wait_until "$wait_seconds" 5 runner_online; then online=1; fi
-endgroup
-
-cat <<EOF
+if [ "$mode" != host ]; then
+  cat <<EOF
 
 host     $host
-runner   $runner_name
-labels   $runner_labels
-status   $runner_status
+mode     $mode
 version  $version
+Each job registers its own runner, so none is online until a job runs.
+See the slots with: $command_name $host --status
 EOF
+  exit 0
+fi
+
+group "Verify the runners"
+read_facts "$host_home"
+names=()
+for ((index = 1; index <= count; index++)); do
+  line="$(printf '%s\n' "$runner_lines" | grep "^$index"$'\037' || true)"
+  IFS=$'\037' read -r _ _ runner_name service gui <<<"$line"
+  [ -n "$runner_name" ] || die "no agentName in $host_home/$index/.runner on $host; host-setup.sh did not register runner $index"
+  names+=("$runner_name")
+  if [ "$gui" != yes ]; then
+    warn "the service of $runner_name${service:+ ($service)} is not running in the logged-in screen session on $host, where the simulator works"
+    printf '  Reboot the Mac: automatic login starts the service in that session. Or log in\n'
+    printf '  at its screen and run from Terminal: cd ~/%s/%s && ./svc.sh stop && ./svc.sh start\n' "$host_home" "$index"
+  fi
+done
+
+# runners_online - whether GitHub lists every one of names as online; it
+# records the status and labels it saw for each in states, for the summary.
+states=()
+runners_online() {
+  local listing line runner all=0
+  listing="$(gh api --paginate "$api/actions/runners" \
+    --jq '.runners[] | [.name, .status, ([.labels[].name] | join(","))] | @tsv')" || return 1
+  states=()
+  for runner in "${names[@]}"; do
+    line="$(printf '%s\n' "$listing" | awk -F '\t' -v name="$runner" '$1 == name { print; exit }')"
+    if [ -z "$line" ]; then
+      states+=("$runner"$'\037'"not found"$'\037'"${labels:-macos-runner}")
+      all=1
+      continue
+    fi
+    states+=("$(printf '%s' "$line" | tr '\t' '\037')")
+    [ "$(printf '%s\n' "$line" | cut -f2)" = online ] || all=1
+  done
+  return "$all"
+}
+online=0
+if wait_until "$wait_seconds" 5 runners_online; then online=1; fi
+endgroup
+
+printf '\nhost     %s\nmode     host\nversion  %s\n' "$host" "$version"
+offline=""
+for line in "${states[@]+"${states[@]}"}"; do
+  IFS=$'\037' read -r runner_name runner_status runner_labels <<<"$line"
+  printf 'runner   %s  %s  %s\n' "$runner_name" "$runner_status" "$runner_labels"
+  [ "$runner_status" = online ] || offline="${offline:+$offline, }$runner_name"
+done
 if [ "$online" != 1 ]; then
-  warn "$runner_name is not online on $url after ${wait_seconds}s; look at ~/Library/Logs/${service:-<service name>}/ on $host"
+  warn "${offline:-the runners} not online on $url after ${wait_seconds}s; look at ~/Library/Logs/actions.runner.*/ on $host"
   exit 1
 fi

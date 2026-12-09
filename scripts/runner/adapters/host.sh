@@ -1,0 +1,434 @@
+#!/usr/bin/env bash
+# The host adapter of scripts/runner/host-setup.sh: RUNNER_COUNT GitHub
+# Actions runners directly on the Mac, under the one macOS user host-setup.sh
+# runs as, running jobs at the same time without colliding. Sourced by
+# host-setup.sh, never run; it defines adapter_check, adapter_setup,
+# adapter_status and adapter_remove, and reads the inputs host-setup.sh has
+# already validated (RUNNER_URL, RUNNER_COUNT, RUNNER_NAME, RUNNER_LABELS,
+# RUNNER_GROUP, RUNNER_HOME, RUNNER_MIN_FREE_GB, the three cache caps, and the
+# tokens).
+#
+# Runner i (1, 2, ...) is named <RUNNER_NAME>-<i> and lives in RUNNER_HOME/<i>
+# (default ~/actions-runners/<i>), with its own launchd service (svc.sh), its
+# own work directory (so its checkouts and their DerivedData are its own), its
+# own job hooks in RUNNER_HOME/<i>/hooks, and its own .env, which the runner
+# hands to every job:
+#   RUNNER_INDEX             i, which names its busy mark (job-cleanup.sh)
+#   WORKFLOWS_SIM_NAME       <RUNNER_NAME>-<i>, its own iPhone simulator, created
+#                            here on the newest iOS runtime; ios-simulator.sh
+#                            pick uses it and no other, job-cleanup.sh erases it
+#   WORKFLOWS_METRO_PORT     8081 + 100 * (i - 1): 8081, 8181, 8281, ...
+#   WORKFLOWS_MOCK_API_PORT  8082 + 100 * (i - 1): 8082, 8182, 8282, ...
+#   the two hook variables, RUNNER_MIN_FREE_GB and the three cache caps
+# Runner 1 keeps the ports a single runner always had. Maestro needs nothing
+# per runner: from 2.x, `maestro test` lets the system pick a free port for its
+# iOS driver unless --driver-host-port names one. The toolchain (mise's node,
+# pnpm and ruby, CocoaPods) is installed once, from RUNNER_HOME/toolchain.
+#
+# Lowering RUNNER_COUNT removes the runners past it: their services are
+# uninstalled, they are unregistered (RUNNER_REMOVAL_TOKEN), and their
+# simulators and directories deleted.
+# shellcheck shell=bash
+
+host_runner_scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# The directory holding toolchain.sh and ios.sh; HOST_SETUP_SCRIPTS is for the
+# tests.
+host_setup_scripts="${HOST_SETUP_SCRIPTS:-$host_runner_scripts/../setup}"
+host_changed=0
+
+# host_dir I: runner I's directory.
+host_dir() { printf '%s\n' "$RUNNER_HOME/$1"; }
+
+# host_list: the index of every runner directory in RUNNER_HOME, ascending,
+# in host_found.
+host_list() {
+  local entry name
+  host_found=()
+  for entry in "$RUNNER_HOME"/*; do
+    [ -d "$entry" ] || continue
+    name="${entry##*/}"
+    case "$name" in '' | *[!0-9]* | 0*) continue ;; esac
+    host_found+=("$name")
+  done
+  if [ "${#host_found[@]}" -gt 1 ]; then
+    # Read on a line of its own, then split: a sort failing inside a loop's
+    # input would go unnoticed.
+    local sorted
+    sorted="$(printf '%s\n' "${host_found[@]}" | sort -n)" || die "could not sort the runner directories of $RUNNER_HOME"
+    # shellcheck disable=SC2206 # numbers only, split on the newlines
+    host_found=($sorted)
+  fi
+}
+
+# host_write_if_changed FILE MODE [CONTENT]: FILE holds CONTENT (or stdin),
+# written only when it differs; a write marks the runner changed.
+host_write_if_changed() {
+  local file="$1" mode="$2" staging
+  staging="$(mktemp)" || die "could not create a temporary file for $file"
+  if [ "$#" -ge 3 ]; then printf '%s' "$3" >"$staging"; else cat >"$staging"; fi
+  if cmp -s "$staging" "$file"; then
+    rm -f "$staging"
+    ok "$file"
+    return 0
+  fi
+  mkdir -p "$(dirname "$file")"
+  chmod "$mode" "$staging"
+  mv -f "$staging" "$file"
+  host_changed=1
+  ok "wrote $file"
+}
+
+# host_set_env_line DIRECTORY KEY VALUE: KEY=VALUE in DIRECTORY/.env, keeping
+# its other lines.
+host_set_env_line() {
+  local file="$1/.env" key="$2" value="$3" kept
+  if grep -qxF "$key=$value" "$file" 2>/dev/null; then
+    ok "$key in .env"
+    return 0
+  fi
+  kept="$(grep -v "^$key=" "$file" 2>/dev/null || true)"
+  host_write_if_changed "$file" 644 "${kept:+$kept$'\n'}$key=$value"$'\n' >/dev/null
+  ok "set $key in .env"
+}
+
+host_version_newer() {
+  local IFS=. index
+  local -a a b
+  read -r -a a <<<"$1"
+  read -r -a b <<<"$2"
+  for index in 0 1 2; do
+    [ "${a[index]:-0}" -eq "${b[index]:-0}" ] 2>/dev/null && continue
+    [ "${a[index]:-0}" -gt "${b[index]:-0}" ] 2>/dev/null
+    return
+  done
+  return 1
+}
+
+# host_installed DIRECTORY: the runner version installed there, in
+# host_version (empty when none).
+host_installed() {
+  host_version=""
+  if [ -x "$1/bin/Runner.Listener" ]; then
+    host_version="$("$1/bin/Runner.Listener" --version 2>/dev/null || true)"
+  fi
+}
+
+# host_env_value DIRECTORY KEY: KEY's value in DIRECTORY/.env, in host_value.
+host_env_value() {
+  host_value="$(sed -n "s/^$2=//p" "$1/.env" 2>/dev/null | head -n 1)" || host_value=""
+}
+
+adapter_check() {
+  local developer_dir index dir registered_missing=0 surplus_registered=0
+  developer_dir="$(xcode-select -p 2>/dev/null || true)"
+  case "$developer_dir" in
+    *.app/Contents/Developer) ok "Xcode selected: $developer_dir" ;;
+    "") die "Xcode is not installed. Install it from the App Store, then: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer" ;;
+    *) die "the Command Line Tools are selected ($developer_dir), not Xcode. Run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer" ;;
+  esac
+
+  for ((index = 1; index <= RUNNER_COUNT; index++)); do
+    dir="$(host_dir "$index")"
+    if [ ! -f "$dir/.runner" ]; then
+      registered_missing=1
+      continue
+    fi
+    host_installed "$dir"
+    if [ "$host_version" = "$ACTIONS_RUNNER_VERSION" ] || { [ -n "$host_version" ] && host_version_newer "$host_version" "$ACTIONS_RUNNER_VERSION"; }; then
+      continue
+    fi
+    printf '  a configured runner is never replaced here. To move it to %s:\n\n' "$ACTIONS_RUNNER_VERSION"
+    printf '    cd %s && ./svc.sh stop && ./svc.sh uninstall\n' "$dir"
+    printf '    ./config.sh remove --token <a removal token from the Runners page>\n\n'
+    printf '  then re-run this script with a new RUNNER_REGISTRATION_TOKEN.\n'
+    die "the configured runner in $dir is ${host_version:-of an unknown version}, not the pinned $ACTIONS_RUNNER_VERSION"
+  done
+  [ "$registered_missing" = 0 ] ||
+    require_env RUNNER_REGISTRATION_TOKEN:"from the Runners page of the organisation's or repository's Settings > Actions, or gh api -X POST orgs/<organisation>/actions/runners/registration-token --jq .token"
+
+  host_list
+  for index in "${host_found[@]+"${host_found[@]}"}"; do
+    [ "$index" -gt "$RUNNER_COUNT" ] || continue
+    [ ! -f "$(host_dir "$index")/.runner" ] || surplus_registered=1
+  done
+  [ "$surplus_registered" = 0 ] ||
+    require_env RUNNER_REMOVAL_TOKEN:"RUNNER_COUNT dropped, so the runners past it are unregistered: gh api -X POST orgs/<organisation>/actions/runners/remove-token --jq .token"
+
+  ok "$RUNNER_COUNT runner$([ "$RUNNER_COUNT" = 1 ] || printf s) in $RUNNER_HOME"
+}
+
+# host_toolchain: mise's node, pnpm and ruby at the pins, CocoaPods, and a
+# check of Xcode and the iOS runtime, from one toolchain directory.
+host_toolchain() {
+  local toolchain="$RUNNER_HOME/toolchain" yes_flag=()
+  step "toolchain and Xcode"
+  host_write_if_changed "$toolchain/.mise.toml" 644 \
+    "$(printf '# Written by scripts/runner/adapters/host.sh from the pins of lib/versions.sh.\n[tools]\nnode = "%s"\npnpm = "%s"\nruby = "%s"' \
+      "$RUNNER_NODE_VERSION" "$RUNNER_PNPM_VERSION" "$RUNNER_RUBY_VERSION")"$'\n'
+  # shellcheck disable=SC2016  # a comment in the Makefile, not an expansion
+  host_write_if_changed "$toolchain/Makefile" 644 \
+    "$(printf '# Written by scripts/runner/adapters/host.sh: toolchain.sh runs `make install`\n# when there is one, and the runner has no dependencies of its own.\ninstall:\n\t@true')"$'\n'
+  [ "$SETUP_YES" != 1 ] || yes_flag=(--yes)
+  group "Install the toolchain and check Xcode"
+  (cd "$toolchain" && bash "$host_setup_scripts/toolchain.sh" "${yes_flag[@]+"${yes_flag[@]}"}") ||
+    die "toolchain.sh failed; fix what it named and re-run"
+  (cd "$toolchain" && bash "$host_setup_scripts/ios.sh" "${yes_flag[@]+"${yes_flag[@]}"}") ||
+    die "ios.sh failed; fix what it named and re-run"
+  endgroup
+}
+
+# host_install_runners: the pinned runner in every runner directory that is
+# not registered and does not have it, from one verified download.
+host_install_runners() {
+  local index dir needed=() download archive url
+  step "GitHub Actions runner $ACTIONS_RUNNER_VERSION"
+  for ((index = 1; index <= RUNNER_COUNT; index++)); do
+    dir="$(host_dir "$index")"
+    host_installed "$dir"
+    if [ "$host_version" = "$ACTIONS_RUNNER_VERSION" ]; then
+      ok "runner $host_version in $dir"
+    elif [ -f "$dir/.runner" ]; then
+      # adapter_check let only a newer one through: it updated itself.
+      ok "runner $host_version in $dir (updated itself past the pinned $ACTIONS_RUNNER_VERSION)"
+    else
+      needed+=("$dir")
+    fi
+  done
+  [ "${#needed[@]}" -gt 0 ] || return 0
+  consent "Download the GitHub Actions runner $ACTIONS_RUNNER_VERSION into ${needed[*]}"
+  group "Install the GitHub Actions runner $ACTIONS_RUNNER_VERSION"
+  download="$(mktemp -d)" || die "could not create a temporary directory for the runner download"
+  # shellcheck disable=SC2064 # the directory is known now, and only now
+  trap "rm -rf '$download'" EXIT
+  archive="actions-runner-osx-arm64-$ACTIONS_RUNNER_VERSION.tar.gz"
+  url="https://github.com/actions/runner/releases/download/v$ACTIONS_RUNNER_VERSION/$archive"
+  retry 3 curl -fsSL -o "$download/$archive" "$url" || die "could not download $url"
+  sha_ok 256 "$ACTIONS_RUNNER_SHA256" "$download/$archive" ||
+    die "refusing an unverified runner download: $archive does not match ACTIONS_RUNNER_SHA256"
+  for dir in "${needed[@]}"; do
+    mkdir -p "$dir"
+    tar -xzf "$download/$archive" -C "$dir" || die "could not unpack $archive into $dir"
+  done
+  endgroup
+  for dir in "${needed[@]}"; do ok "runner $ACTIONS_RUNNER_VERSION in $dir"; done
+}
+
+# host_simulator NAME: an available iPhone simulator called NAME, created on
+# the newest iOS runtime with the newest iPhone device type when there is none.
+host_simulator() {
+  local name="$1" devices runtimes runtime types device_type udid
+  devices="$(xcrun simctl list devices available)" || die "xcrun simctl could not list the simulators"
+  if printf '%s\n' "$devices" | grep -qF -- "    $name ("; then
+    ok "simulator $name"
+    return 0
+  fi
+  # simctl lists the runtimes oldest first, and the device types in the
+  # order Apple released them.
+  runtimes="$(xcrun simctl list runtimes available)" || die "xcrun simctl could not list the runtimes"
+  runtime="$(printf '%s\n' "$runtimes" | awk '/^iOS / { id = $NF } END { print id }')"
+  [ -n "$runtime" ] || die "no iOS simulator runtime to create $name on; ios.sh downloads one (xcodebuild -downloadPlatform iOS)"
+  types="$(xcrun simctl list devicetypes)" || die "xcrun simctl could not list the device types"
+  device_type="$(printf '%s\n' "$types" | awk -v prefix="$IOS_SIMULATOR_DEVICE_TYPE_PREFIX" '
+    { id = $NF; gsub(/[()]/, "", id) } index(id, prefix) == 1 { last = id } END { print last }')"
+  [ -n "$device_type" ] || die "no iPhone device type ($IOS_SIMULATOR_DEVICE_TYPE_PREFIX...) to create $name with"
+  udid="$(xcrun simctl create "$name" "$device_type" "$runtime")" || die "xcrun simctl could not create the simulator $name"
+  ok "created the simulator $name ($udid: $device_type on $runtime)"
+}
+
+# host_service DIRECTORY: its service installed and running, restarted when
+# the runner's files changed.
+host_service() {
+  local dir="$1" status
+  status="$( (cd "$dir" && ./svc.sh status 2>&1) || true)"
+  case "$status" in
+    *"not installed"*)
+      (cd "$dir" && ./svc.sh install) || die "svc.sh install failed in $dir"
+      ok "installed the service"
+      status="$( (cd "$dir" && ./svc.sh status 2>&1) || true)"
+      ;;
+    *) ok "the service is installed" ;;
+  esac
+  case "$status" in
+    *Started*)
+      if [ "$host_changed" = 1 ]; then
+        (cd "$dir" && ./svc.sh stop && ./svc.sh start) || die "could not restart the service in $dir to read the new settings"
+        ok "restarted the service to read the new settings"
+      else
+        ok "the service is running"
+      fi
+      ;;
+    *)
+      (cd "$dir" && ./svc.sh start) || die "svc.sh start failed in $dir"
+      ok "started the service"
+      ;;
+  esac
+}
+
+# host_setup_runner I LOGIN_PATH: runner I's hooks, simulator, .env,
+# registration, PATH and service.
+host_setup_runner() {
+  local index="$1" login_path="$2" dir name hooks phase group_flag=()
+  dir="$(host_dir "$index")"
+  name="$RUNNER_NAME-$index"
+  host_changed=0
+  step "runner $index: $name"
+  hooks="$dir/hooks"
+  host_write_if_changed "$hooks/runner/job-cleanup.sh" 755 <"$host_runner_scripts/job-cleanup.sh"
+  host_write_if_changed "$hooks/lib/common.sh" 644 <"$host_runner_scripts/../lib/common.sh"
+  for phase in started completed; do
+    # shellcheck disable=SC2016  # expanded by the wrapper when the runner runs it
+    host_write_if_changed "$hooks/job-$phase.sh" 755 \
+      "$(printf '#!/usr/bin/env bash\nexec bash "$(dirname "$0")/runner/job-cleanup.sh" %s' "$phase")"$'\n'
+  done
+  host_simulator "$name"
+  host_set_env_line "$dir" ACTIONS_RUNNER_HOOK_JOB_STARTED "$hooks/job-started.sh"
+  host_set_env_line "$dir" ACTIONS_RUNNER_HOOK_JOB_COMPLETED "$hooks/job-completed.sh"
+  host_set_env_line "$dir" RUNNER_INDEX "$index"
+  host_set_env_line "$dir" WORKFLOWS_SIM_NAME "$name"
+  host_set_env_line "$dir" WORKFLOWS_METRO_PORT "$((8081 + 100 * (index - 1)))"
+  host_set_env_line "$dir" WORKFLOWS_MOCK_API_PORT "$((8082 + 100 * (index - 1)))"
+  host_set_env_line "$dir" RUNNER_MIN_FREE_GB "$RUNNER_MIN_FREE_GB"
+  host_set_env_line "$dir" RUNNER_PNPM_STORE_CAP_GB "$RUNNER_PNPM_STORE_CAP_GB"
+  host_set_env_line "$dir" RUNNER_COCOAPODS_CAP_GB "$RUNNER_COCOAPODS_CAP_GB"
+  host_set_env_line "$dir" RUNNER_DERIVED_DATA_CAP_GB "$RUNNER_DERIVED_DATA_CAP_GB"
+
+  if [ -f "$dir/.runner" ]; then
+    ok "registered ($dir/.runner); RUNNER_NAME, RUNNER_LABELS and RUNNER_GROUP apply only at registration"
+  else
+    [ -z "$RUNNER_GROUP" ] || group_flag=(--runnergroup "$RUNNER_GROUP")
+    (cd "$dir" && ./config.sh --unattended --url "$RUNNER_URL" --token "$RUNNER_REGISTRATION_TOKEN" \
+      --name "$name" --labels "$RUNNER_LABELS" "${group_flag[@]+"${group_flag[@]}"}" --work _work --replace) ||
+      die "config.sh could not register $name with $RUNNER_URL (an expired token is the usual cause: tokens last an hour)"
+    ok "registered $name with $RUNNER_URL"
+  fi
+  host_write_if_changed "$dir/.path" 644 "$login_path"
+  host_service "$dir"
+}
+
+# host_remove_runner I: runner I's service stopped and uninstalled, the runner
+# unregistered, its simulator and directory deleted.
+host_remove_runner() {
+  local index="$1" dir
+  dir="$(host_dir "$index")"
+  step "remove runner $index ($dir)"
+  if [ -x "$dir/svc.sh" ]; then
+    (cd "$dir" && ./svc.sh stop) >/dev/null 2>&1 || true
+    (cd "$dir" && ./svc.sh uninstall) >/dev/null 2>&1 || true
+    ok "stopped and uninstalled its service"
+  fi
+  if [ -f "$dir/.runner" ]; then
+    require_env RUNNER_REMOVAL_TOKEN:"gh api -X POST orgs/<organisation>/actions/runners/remove-token --jq .token"
+    (cd "$dir" && ./config.sh remove --token "$RUNNER_REMOVAL_TOKEN") ||
+      die "config.sh could not unregister the runner in $dir (an expired token is the usual cause: tokens last an hour)"
+    ok "unregistered it"
+  fi
+  host_env_value "$dir" WORKFLOWS_SIM_NAME
+  if [ -n "$host_value" ]; then
+    if xcrun simctl delete "$host_value" >/dev/null 2>&1; then
+      ok "deleted the simulator $host_value"
+    else
+      ok "no simulator $host_value to delete"
+    fi
+  fi
+  rm -rf "${dir:?}"
+  rm -f "$HOME/.macos-runner/busy/$index"
+  ok "deleted $dir"
+}
+
+adapter_setup() {
+  local index login_path shims free running summary=()
+  host_toolchain
+  host_install_runners
+
+  login_path="$(zsh -lc 'printf %s "$PATH"')" || die "a login zsh could not print its PATH"
+  [ -n "$login_path" ] || die "a login zsh printed an empty PATH"
+  shims="${MISE_DATA_DIR:-$HOME/.local/share/mise}/shims"
+  case ":$login_path:" in
+    *":$shims:"*) ;;
+    *) login_path="$shims:$login_path" ;;
+  esac
+
+  for ((index = 1; index <= RUNNER_COUNT; index++)); do
+    host_setup_runner "$index" "$login_path"
+    running="stopped"
+    case "$( (cd "$(host_dir "$index")" && ./svc.sh status 2>&1) || true)" in *Started*) running="running" ;; esac
+    summary+=("$RUNNER_NAME-$index $running, Metro $((8081 + 100 * (index - 1))), mock API $((8082 + 100 * (index - 1)))")
+  done
+
+  host_list
+  for index in "${host_found[@]+"${host_found[@]}"}"; do
+    [ "$index" -le "$RUNNER_COUNT" ] || host_remove_runner "$index"
+  done
+
+  free="$(free_gb /)" || die "could not read the free disk space on / from df"
+  step "The runners are ready"
+  for running in "${summary[@]}"; do ok "$running"; done
+  ok "labels $RUNNER_LABELS"
+  ok "$free GB free on /"
+}
+
+adapter_status() {
+  local index dir name service gui state result log newest busy work
+  host_list
+  if [ "${#host_found[@]}" = 0 ]; then
+    step "no runners in $RUNNER_HOME"
+  fi
+  for index in "${host_found[@]+"${host_found[@]}"}"; do
+    dir="$(host_dir "$index")"
+    name="$(sed -n 's/.*"agentName"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$dir/.runner" 2>/dev/null | head -n 1)" || name=""
+    step "runner $index: ${name:-not registered} ($dir)"
+    state="$( (cd "$dir" && ./svc.sh status 2>&1) || true)"
+    case "$state" in
+      *"not installed"*) state="service not installed" ;;
+      *Started*) state="running" ;;
+      *) state="stopped" ;;
+    esac
+    gui="not in the logged-in screen session"
+    service="$(cat "$dir/.service" 2>/dev/null)" || service=""
+    service="${service##*/}"
+    service="${service%.plist}"
+    if [ -n "$service" ] && launchctl print "gui/$(id -u)/$service" >/dev/null 2>&1; then
+      gui="in the logged-in screen session"
+    fi
+    busy=""
+    [ ! -f "$HOME/.macos-runner/busy/$index" ] || busy=", running a job"
+    ok "state     $state, $gui$busy"
+    newest=""
+    for log in "$dir/_diag"/Worker_*.log; do
+      [ -f "$log" ] || continue
+      if [ -z "$newest" ] || [ "$log" -nt "$newest" ]; then newest="$log"; fi
+    done
+    result=""
+    if [ -n "$newest" ]; then
+      result="$(sed -n 's/.*completed with result: \([A-Za-z]*\).*/\1/p' "$newest" | tail -n 1)" || result=""
+    fi
+    ok "last job  ${result:-unknown}"
+    work="$(du -sh "$dir/_work" 2>/dev/null | cut -f1)" || work=""
+    ok "work      ${work:-empty}"
+  done
+  step "disk and the shared caches"
+  ok "$(free_gb / || printf 'unknown') GB free on /"
+  local store="$HOME/Library/pnpm/store" pair path size
+  if command -v pnpm >/dev/null 2>&1; then store="$(cd "$HOME" && pnpm store path 2>/dev/null)" || store="$HOME/Library/pnpm/store"; fi
+  for pair in "pnpm store|$store" "CocoaPods|$HOME/Library/Caches/CocoaPods" "DerivedData|$HOME/Library/Developer/Xcode/DerivedData"; do
+    path="${pair#*|}"
+    size=""
+    if [ -e "$path" ]; then size="$(du -sh "$path" 2>/dev/null | cut -f1)" || size=""; fi
+    ok "$(printf '%-12s %s' "${pair%%|*}" "${size:-0}")"
+  done
+}
+
+adapter_remove() {
+  local index
+  host_list
+  if [ "${#host_found[@]}" = 0 ]; then
+    ok "no runners in $RUNNER_HOME"
+  fi
+  for index in "${host_found[@]+"${host_found[@]}"}"; do
+    host_remove_runner "$index"
+  done
+  rm -rf "${RUNNER_HOME:?}/toolchain"
+  rmdir "$RUNNER_HOME" 2>/dev/null || true
+  rm -rf "$HOME/.macos-runner/busy"
+  ok "the toolchain mise installed, Xcode and the shared caches stay on the Mac"
+}
