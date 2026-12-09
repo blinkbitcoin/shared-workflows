@@ -5,7 +5,9 @@
 #                    the runtime of the pinned iOS SDK (IOS_SDK_VERSION), never
 #                    an older one. Runner images rotate generations, so no
 #                    model is hardcoded: an already-booted device wins, then the
-#                    newest iPhone.
+#                    newest iPhone. With WORKFLOWS_SIM_NAME set (a self-hosted
+#                    runner's .env), the available device of that name on that
+#                    runtime, and no other.
 #   wait             block until the picked device finished booting
 #   install <src>    install the .app (tar from ios-pack.sh, or a .app dir)
 #   record start|stop screen recording to $WORKFLOWS_OUT/ios.mp4
@@ -77,22 +79,34 @@ case "${1:-}" in
     runtime="com.apple.CoreSimulator.SimRuntime.iOS-${IOS_SDK_VERSION//./-}"
     every_device="$(xcrun simctl list -j devices available)"
     devices="$(printf '%s' "$every_device" | jq --arg rt "$runtime" '{devices: (.devices | with_entries(select(.key == $rt or (.key | startswith($rt + "-")))))}')"
-    # Prefer a device that is already up (a developer Mac, and a warm runner):
-    # booting a second one costs a minute and confuses `simctl ... booted`.
-    udid="$(printf '%s' "$devices" | jq -r '
-      [.devices[][] | select(.isAvailable and .state == "Booted" and (.name | startswith("iPhone")))] | .[0].udid // ""')"
-    if [ -z "$udid" ]; then
+    if [ -n "${WORKFLOWS_SIM_NAME:-}" ]; then
+      # A Mac running several runners gives each its own simulator, named in
+      # the runner's .env (scripts/runner/adapters/host.sh): this one, never
+      # another runner's, even when that one is booted.
+      udid="$(printf '%s' "$devices" | jq -r --arg name "$WORKFLOWS_SIM_NAME" '
+        [.devices[][] | select(.isAvailable and .name == $name)] | .[0].udid // ""')"
+      [ -n "$udid" ] || {
+        xcrun simctl list devices available >&2
+        die "no available simulator named '$WORKFLOWS_SIM_NAME' on iOS $IOS_SDK_VERSION, the pinned iOS SDK's runtime ($runtime) (WORKFLOWS_SIM_NAME, from the runner's .env); re-run the runner setup, which creates it"
+      }
+    else
+      # Prefer a device that is already up (a developer Mac, and a warm runner):
+      # booting a second one costs a minute and confuses `simctl ... booted`.
       udid="$(printf '%s' "$devices" | jq -r '
-        [.devices[][] | select(.isAvailable and (.name | test("iPhone 1[5-9]|iPhone 2")))] | .[0].udid // ""')"
+        [.devices[][] | select(.isAvailable and .state == "Booted" and (.name | startswith("iPhone")))] | .[0].udid // ""')"
+      if [ -z "$udid" ]; then
+        udid="$(printf '%s' "$devices" | jq -r '
+          [.devices[][] | select(.isAvailable and (.name | test("iPhone 1[5-9]|iPhone 2")))] | .[0].udid // ""')"
+      fi
+      if [ -z "$udid" ]; then
+        udid="$(printf '%s' "$devices" | jq -r '
+          [.devices[][] | select(.isAvailable and (.name | startswith("iPhone")))] | .[0].udid // ""')"
+      fi
+      [ -n "$udid" ] || {
+        xcrun simctl list devices available >&2
+        die "no available iPhone simulator on iOS $IOS_SDK_VERSION, the pinned iOS SDK's runtime ($runtime), on this machine. On a runner, the macos-runner input must be $IOS_RUNNER; on a Mac, run: bash node_modules/@blinkbitcoin/app-tooling/setup/ios.sh --boot"
+      }
     fi
-    if [ -z "$udid" ]; then
-      udid="$(printf '%s' "$devices" | jq -r '
-        [.devices[][] | select(.isAvailable and (.name | startswith("iPhone")))] | .[0].udid // ""')"
-    fi
-    [ -n "$udid" ] || {
-      xcrun simctl list devices available >&2
-      die "no available iPhone simulator on iOS $IOS_SDK_VERSION, the pinned iOS SDK's runtime ($runtime), on this machine. On a runner, the macos-runner input must be $IOS_RUNNER; on a Mac, run: bash node_modules/@blinkbitcoin/app-tooling/setup/ios.sh --boot"
-    }
     name="$(printf '%s' "$devices" | jq -r --arg u "$udid" '[.devices[][] | select(.udid == $u)] | .[0].name')"
     log "Using simulator: $name ($udid)"
     printf '%s\n' "$udid" > "$WORKFLOWS_OUT/sim-udid"
