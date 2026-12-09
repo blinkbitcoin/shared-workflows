@@ -94,6 +94,14 @@ copies=(
   scripts/runner/host-setup.sh:runner/host-setup.sh
   scripts/runner/job-cleanup.sh:runner/job-cleanup.sh
   scripts/runner/adapters/host.sh:runner/adapters/host.sh
+  scripts/runner/adapters/tart.sh:runner/adapters/tart.sh
+  scripts/runner/tart/lib.sh:runner/tart/lib.sh
+  scripts/runner/tart/slot.sh:runner/tart/slot.sh
+  scripts/runner/tart/github-app.sh:runner/tart/github-app.sh
+  scripts/runner/tart/disk-clean.sh:runner/tart/disk-clean.sh
+  scripts/runner/tart/image-build.sh:runner/tart/image-build.sh
+  scripts/runner/tart/vm-provision.sh:runner/tart/vm-provision.sh
+  scripts/runner/tart/runner.pkr.hcl:runner/tart/runner.pkr.hcl
   .github/zizmor.yml:zizmor.yml
   LICENSE:LICENSE
 )

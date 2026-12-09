@@ -9,14 +9,14 @@ load test_helper
 @test "the package's release scripts are the ones the workflows run" {
   run bash "$REPO_ROOT/scripts/self/package-copies.sh"
   [ "$status" -eq 0 ] || fail "stale copies: $output"
-  contains "$output" "package copies ok (62 files)" || fail "output: $output"
+  contains "$output" "package copies ok (70 files)" || fail "output: $output"
 }
 
 # A tree of its own, so the cases below can change originals and copies freely.
 tree() {
   tree="$BATS_TEST_TMPDIR/tree"
   mkdir -p "$tree/scripts/self" "$tree/scripts/lib" "$tree/scripts/release" "$tree/scripts/checks" "$tree/scripts/ci" "$tree/scripts/hooks" \
-    "$tree/scripts/security/lib" "$tree/scripts/security/rules" "$tree/scripts/setup" "$tree/scripts/e2e" "$tree/scripts/native/expo" "$tree/scripts/native/bare" "$tree/scripts/runner/adapters" "$tree/.github"
+    "$tree/scripts/security/lib" "$tree/scripts/security/rules" "$tree/scripts/setup" "$tree/scripts/e2e" "$tree/scripts/native/expo" "$tree/scripts/native/bare" "$tree/scripts/runner/adapters" "$tree/scripts/runner/tart" "$tree/.github"
   cp "$REPO_ROOT/scripts/self/package-copies.sh" "$tree/scripts/self/"
   cp "$REPO_ROOT"/scripts/lib/{common,release-env,shared-env,git-clean,versions,e2e-env,e2e-app,e2e-ios,e2e-maestro,e2e-metro,expo-config,native-stack}.sh "$tree/scripts/lib/"
   cp "$REPO_ROOT"/scripts/native/expo/{app-config,fingerprint}.sh "$tree/scripts/native/expo/"
@@ -34,7 +34,9 @@ tree() {
   cp "$REPO_ROOT/scripts/security/semgrepignore" "$tree/scripts/security/"
   cp "$REPO_ROOT"/scripts/e2e/{ios-maestro,android-maestro,app-launch,ios-simulator,android-emulator,collect-forensics,maestro-bound,maestro-suite,wait-for-http}.sh "$tree/scripts/e2e/"
   cp "$REPO_ROOT"/scripts/runner/{remote-setup,host-setup,job-cleanup}.sh "$tree/scripts/runner/"
-  cp "$REPO_ROOT/scripts/runner/adapters/host.sh" "$tree/scripts/runner/adapters/"
+  cp "$REPO_ROOT"/scripts/runner/adapters/{host,tart}.sh "$tree/scripts/runner/adapters/"
+  cp "$REPO_ROOT"/scripts/runner/tart/{lib,slot,github-app,disk-clean,image-build,vm-provision}.sh \
+    "$REPO_ROOT/scripts/runner/tart/runner.pkr.hcl" "$tree/scripts/runner/tart/"
   cp "$REPO_ROOT/.github/zizmor.yml" "$tree/.github/"
   cp "$REPO_ROOT/LICENSE" "$tree/"
 }
@@ -43,7 +45,7 @@ tree() {
   tree
   run bash "$tree/scripts/self/package-copies.sh" --write
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  contains "$output" "copied 62 files into packages/app-tooling" || fail "output: $output"
+  contains "$output" "copied 70 files into packages/app-tooling" || fail "output: $output"
   for rel in release/resolve-version.sh release/build-info.sh release/build-info.mjs checks/generated.sh checks/secrets.sh \
     checks/run-script.sh checks/expo-health.sh ci/check-ci.sh ci/maestro-install.sh hooks/install-if-lockfile-changed.sh \
     lib/common.sh lib/release-env.sh lib/git-clean.sh lib/versions.sh security/scan.sh security/code.sh \
@@ -53,7 +55,8 @@ tree() {
     lib/shared-env.sh lib/e2e-app.sh lib/e2e-ios.sh lib/e2e-maestro.sh lib/e2e-metro.sh \
     lib/expo-config.sh lib/native-stack.sh native/expo/app-config.sh native/expo/fingerprint.sh \
     native/bare/app-config.sh native/bare/fingerprint.sh runner/remote-setup.sh runner/host-setup.sh runner/job-cleanup.sh \
-    runner/adapters/host.sh; do
+    runner/adapters/host.sh runner/adapters/tart.sh runner/tart/lib.sh runner/tart/slot.sh runner/tart/github-app.sh \
+    runner/tart/disk-clean.sh runner/tart/image-build.sh runner/tart/vm-provision.sh runner/tart/runner.pkr.hcl; do
     cmp -s "$tree/scripts/$rel" "$tree/packages/app-tooling/$rel" || fail "packages/app-tooling/$rel is not a copy"
   done
   cmp -s "$tree/.github/zizmor.yml" "$tree/packages/app-tooling/zizmor.yml" || fail "packages/app-tooling/zizmor.yml is not a copy"

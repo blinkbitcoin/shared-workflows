@@ -1170,7 +1170,11 @@ pnpm exec setup-macos-runner <host> <url> --remove         # stop, uninstall and
   and Metro port; `tart` runs a fresh Tart virtual machine per job, at most
   two at once. Without `--mode` the Mac keeps the mode it is set up in;
   another mode needs `--remove` first. `runner/adapters/` holds one adapter
-  per mode, which `runner/host-setup.sh` sources.
+  per mode, which `runner/host-setup.sh` sources. Tart mode reads
+  `RUNNER_XCODE_XIP`, `RUNNER_APP_ID`, `RUNNER_APP_INSTALLATION_ID` and
+  `RUNNER_IMAGE` from the laptop's environment, mints no runner token, and
+  keeps its slot loop, image build and cleaner in `runner/tart/`
+  (`docs/runners-tart.md` in shared-workflows).
 
 - **What it ships:** `runner/`, `lib/` and `setup/` from the installed package,
   as a tarball over scp. The Mac unpacks it into `~/macos-runner/<version>`,
