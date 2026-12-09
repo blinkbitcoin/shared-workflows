@@ -76,7 +76,9 @@ EOF
   stub_cmd sudo 'exec "$@"'
   stub_cmd softwareupdate
   stub_cmd hostname 'echo mac-from-hostname'
-  stub_cmd sysctl 'case "$2" in hw.ncpu) printf "%s\n" "${FAKE_CORES-16}" ;; hw.memsize) printf "%s\n" "${FAKE_MEMORY-68719476736}" ;; esac'
+  # kern.boottime: FAKE_BOOT_TIME seconds since the epoch, or nothing unset.
+  stub_cmd sysctl 'case "$2" in hw.ncpu) printf "%s\n" "${FAKE_CORES-16}" ;; hw.memsize) printf "%s\n" "${FAKE_MEMORY-68719476736}" ;;
+  kern.boottime) [ -z "${FAKE_BOOT_TIME:-}" ] || printf "{ sec = %s, usec = 0 } Thu Jan  1 00:00:00 1970\n" "$FAKE_BOOT_TIME" ;; esac'
   stub_cmd xcode-select 'printf "%s\n" "${FAKE_DEVELOPER_DIR-/Applications/Xcode.app/Contents/Developer}"'
   # curl -o FILE URL: a stand-in archive at FILE, or a failure.
   stub_cmd curl - <<'EOF'

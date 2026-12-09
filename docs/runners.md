@@ -227,9 +227,17 @@ removal token only when one is to go (tart mode needs neither), runs
 `--yes`, and then checks the runners. The tokens go to the Mac as the
 environment variables `LC_MACOS_RUNNER_REGISTRATION_TOKEN` and
 `LC_MACOS_RUNNER_REMOVAL_TOKEN` (`ssh -o SendEnv`; macOS's sshd accepts
-`LC_*` by default), never as an argument, so neither your laptop's process
-list nor the remote command line shows them; on the Mac they are visible only
-to `config.sh`, which takes its token as an argument, and they last an hour. In tart mode it reads each slot's state
+`LC_*` by default, through `AcceptEnv LANG LC_*` in
+`/etc/ssh/sshd_config.d/100-macos.conf`, and a Mac whose sshd does not drops
+them, which the setup's missing-token error names), never as an argument, so
+neither your laptop's process list nor the remote command line shows them. On
+the Mac `host-setup.sh` takes them out of the environment it passes on, so no
+program it starts inherits them, and `config.sh` has its token as an argument
+while it runs. They are not secret from the Mac's own user, though: macOS keeps
+a process's starting environment readable to that user and to root (`ps -E`),
+so the remote shell and `host-setup.sh` show them for the setup's lifetime,
+and in host mode that user is the one every runner's jobs run as. They last an
+hour. In tart mode it reads each slot's state
 on the Mac over ssh until every slot is loaded and its latest just-in-time
 registration succeeded, and exits 1 with the slot's error line when one failed
 ([`runners-tart.md`](runners-tart.md), "How the setup is verified"). In host
@@ -396,8 +404,11 @@ while a cache is being emptied: a hook waits up to
 cannot have it fails the job (re-run it) rather than start beside the
 emptying; a completion leaves the shared caches alone instead. A lock whose
 process has exited, or that is older than the last boot, was left by a hook
-that died and is taken over: moved aside first, which only one of two waiters
-can do.
+that died and is taken over: moved aside, then judged again where it was
+moved, so that of two waiters taking it over at once only one removes it,
+and the other gives back the live lock its move carried off. The setup's
+busy check (`host-setup.sh`, before it restarts or removes a runner) passes
+over a stale mark the same way.
 
 Because these caches stay warm, the workflows skip their `actions/cache` steps
 for them on a self-hosted runner (`runner.environment == 'self-hosted'`): the

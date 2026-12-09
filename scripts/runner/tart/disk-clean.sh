@@ -23,7 +23,7 @@
 # delete the same machines and race on the marker. A run that finds another
 # one's lock (RUNNER_HOME/state/disk-clean.lock, holding its process id) says
 # so and exits 0; a lock whose process is gone is a killed run's and is taken
-# over.
+# over, by one run only when two try at once.
 set -euo pipefail
 # shellcheck source=scripts/runner/tart/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -137,26 +137,48 @@ clean_snapshots() {
   [ -z "$remaining" ] || warn "local snapshots remain: $remaining"
 }
 
+# lock_gone DIRECTORY - the lock at DIRECTORY is a run's that is gone: the
+# process it names has exited, or it names none a minute after it was made (an
+# empty one younger than that is a run that has made the lock and not yet
+# written it). The process id it names is in lock_holder.
+lock_gone() {
+  lock_holder="$(cat "$1/pid" 2> /dev/null || true)"
+  if [ -n "$lock_holder" ]; then
+    if kill -0 "$lock_holder" 2> /dev/null; then return 1; fi
+    return 0
+  fi
+  [ -z "$(find "$1" -maxdepth 0 -mmin -1 2> /dev/null)" ]
+}
+
 # take_lock - 0 once this run holds the lock; 1 while another live run does.
-# The holder's process id is in it; an empty one younger than a minute is a
-# run that has made the lock and not yet written it. A stale lock is moved
-# aside before it is taken, which only one of two takers can do.
+# A lock that is gone is moved aside and judged again: between the first look
+# and the move, another run may have taken it over and made its own, which the
+# move carries off. A moved lock that no longer names the gone run, or is no
+# longer gone, is that run's live lock: it is given back and the disk left to it.
 take_lock() {
-  local holder
+  local gone_holder aside="$lock.stale.$$"
   mkdir -p "$RUNNER_STATE_DIR" || die "cannot create $RUNNER_STATE_DIR"
   if ! mkdir "$lock" 2> /dev/null; then
-    holder="$(cat "$lock/pid" 2> /dev/null || true)"
-    if [ -n "$holder" ] && kill -0 "$holder" 2> /dev/null; then
-      echo "another disk-clean.sh (process $holder) is running; leaving the disk to it"
+    if ! lock_gone "$lock"; then
+      if [ -n "$lock_holder" ]; then
+        echo "another disk-clean.sh (process $lock_holder) is running; leaving the disk to it"
+      else
+        echo "another disk-clean.sh is starting; leaving the disk to it"
+      fi
       return 1
     fi
-    if [ -z "$holder" ] && [ -n "$(find "$lock" -maxdepth 0 -mmin -1 2> /dev/null)" ]; then
-      echo "another disk-clean.sh is starting; leaving the disk to it"
+    gone_holder="$lock_holder"
+    echo "taking over the lock of a disk-clean.sh that is gone${gone_holder:+ (process $gone_holder)}"
+    mv "$lock" "$aside" 2> /dev/null || return 1
+    if ! lock_gone "$aside" || [ "$lock_holder" != "$gone_holder" ]; then
+      if [ ! -e "$lock" ] && mv "$aside" "$lock" 2> /dev/null; then
+        echo "another disk-clean.sh took the lock over first; gave it back and left the disk to it"
+      else
+        echo "another disk-clean.sh took the lock over first; could not give it back, it is left at $aside"
+      fi
       return 1
     fi
-    echo "taking over the lock of a disk-clean.sh that is gone${holder:+ (process $holder)}"
-    mv "$lock" "$lock.stale.$$" 2> /dev/null || return 1
-    rm -rf "$lock.stale.$$"
+    rm -rf "$aside"
     mkdir "$lock" 2> /dev/null || return 1
   fi
   echo "$$" > "$lock/pid"

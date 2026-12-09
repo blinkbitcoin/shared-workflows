@@ -31,7 +31,9 @@
 # mode refusing to start without it; the tart slots verified on the Mac: every
 # slot registered, one that registers after a poll, a registration failed
 # during the setup (exit 1 with its message), one failed before it that never
-# recovers, a slot never loaded and no runner.env; the optional GitHub check
+# recovers, a slot never loaded and no runner.env, a slot still starting its
+# virtual machine when the wait ends named apart, and the wait's 300-second
+# tart default and its override; the optional GitHub check
 # skipped without a gh login, finding a slot runner by name or label, and
 # finding none (a warning, exit 0); host-setup failing; the GUI domain check failing (a
 # warning, exit 0); every runner online, online after a poll, and one never
@@ -839,6 +841,19 @@ EOF
   contains "$output" "Removed the runners of https://github.com/example-owner from mac." || fail "output: $output"
 }
 
+# A slot clones, boots, connects to and mounts its virtual machine before it
+# counts, which a 60-second wait sized for a registration alone cut short.
+@test "tart mode waits 300 seconds for the slots by default, and REMOTE_SETUP_WAIT_SECONDS overrides it" {
+  unset REMOTE_SETUP_WAIT_SECONDS
+  laptop_setup mac https://github.com/example-owner --mode tart
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "waiting up to 300s for every slot to register and start its virtual machine (REMOTE_SETUP_WAIT_SECONDS)" ||
+    fail "not the tart default: $output"
+  REMOTE_SETUP_WAIT_SECONDS=7 laptop_setup mac https://github.com/example-owner --mode tart
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "waiting up to 7s for every slot" || fail "the override was not used: $output"
+}
+
 @test "a slot registration that failed during the setup fails it with the slot's error line" {
   FAKE_REGISTER="failed 2999-01-01T00:00:00Z minting the App token failed: HTTP 401: Bad credentials" \
     REMOTE_SETUP_WAIT_SECONDS=30 laptop_setup mac https://github.com/example-owner --mode tart --runners 2
@@ -895,10 +910,18 @@ EOF
 }
 
 @test "a registered slot whose runner has not started is waited for; a start older than the registration does not count" {
-  FAKE_READY=none REMOTE_SETUP_WAIT_SECONDS=0 laptop_setup mac https://github.com/example-owner --mode tart
+  FAKE_READY=none REMOTE_SETUP_WAIT_SECONDS=0 laptop_setup mac https://github.com/example-owner --mode tart --runners 2
   [ "$status" -eq 1 ] || fail "exited $status: $output"
   contains "$output" "starting its virtual machine" || fail "summary: $output"
-  contains "$output" "not every slot registered and started its runner on mac after 0s" || fail "no warning: $output"
+  # Named for what it is: registered, and still booting when the wait ended.
+  contains "$output" "::warning::slot 1 2 registered its runner but was still starting its virtual machine on mac after 0s (the clone, the boot, ssh and the cache mount); it may yet come up: see with remote-setup.sh mac --status, or give it longer with REMOTE_SETUP_WAIT_SECONDS" ||
+    fail "no starting warning: $output"
+  not_contains "$output" "not every slot registered" || fail "a starting slot was reported as not registered: $output"
+  # A starting slot whose agent is not loaded is not only starting.
+  FAKE_READY=none FAKE_SLOTS_UNLOADED=1 laptop_setup mac https://github.com/example-owner --mode tart
+  { [ "$status" -eq 1 ] && contains "$output" "not every slot registered and started its runner on mac after 0s"; } ||
+    fail "unloaded and starting: $status $output"
+  not_contains "$output" "still starting its virtual machine" || fail "an unloaded slot was called starting: $output"
   FAKE_READY="ready 2000-01-01T00:00:00Z slot1-1" laptop_setup mac https://github.com/example-owner --mode tart
   { [ "$status" -eq 1 ] && contains "$output" "starting its virtual machine"; } || fail "an old start counted: $status $output"
   # A failure from before the setup, followed by a start, is history.

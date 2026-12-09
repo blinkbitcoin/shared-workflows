@@ -9,7 +9,7 @@
 # Covers adapter_check (the slot limit, mise, the App identifiers and key, the
 # image, passed in or kept, or its Xcode archive), adapter_setup (a fresh Mac, a ready one that
 # prints only ok lines, a lowered count, changed scripts, a bad Tart download,
-# a failed build), adapter_status and adapter_remove, and the size of each
+# a failed build, an image gone since the check with no archive), adapter_status and adapter_remove, and the size of each
 # virtual machine (tart_size_vms) against a fake sysctl: the defaults on a
 # 12-core 32 GB Mac (the fake's default) and an 8-core 16 GB one, with one and
 # two slots, a size passed in overriding a kept one and the kept one surviving
@@ -149,6 +149,18 @@ set_up_once() {
   [ "$status" -ne 0 ] || fail "passed"
   contains "$output" 'security add-generic-password -U -s macos-runner-github-app -a "4242" -w "$(base64 -i <key.pem>)"' || fail "no command: $output"
   contains "$output" "is in security's arguments while it runs, for a moment" || fail "the command's exposure is not said: $output"
+}
+
+# The check saw the image, or the archive, and the setup a moment later sees
+# neither: it names the flag rather than crash on an unset variable.
+@test "setup: an image gone since the check, with no Xcode archive, dies naming RUNNER_XCODE_XIP" {
+  unset RUNNER_XCODE_XIP
+  in_adapter adapter_setup
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "is not built, and building it needs Xcode: download Xcode_<version>.xip from https://developer.apple.com/download/all/ and pass its path on this Mac as RUNNER_XCODE_XIP" ||
+    fail "no message: $output"
+  not_contains "$output" "unbound variable" || fail "crashed: $output"
+  not_contains "$output" "Build the runner image" || fail "asked to build from nothing: $output"
 }
 
 @test "check: a missing image needs the Xcode archive; a present image does not" {

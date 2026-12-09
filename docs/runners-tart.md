@@ -105,7 +105,10 @@ and `scp` to the Mac are needed.
 
 **How the setup is verified.** After `host-setup.sh` succeeds, the laptop
 reads each slot's state on the Mac over ssh, every two seconds for up to
-`REMOTE_SETUP_WAIT_SECONDS` (default 60), until every slot's agent is loaded,
+`REMOTE_SETUP_WAIT_SECONDS` (default 300 in tart mode, where each slot clones,
+boots, connects to and mounts a virtual machine before it counts; two guests
+booting at once on a first setup, after an image build or after the agents
+reload commonly take 30 to 90 seconds), until every slot's agent is loaded,
 its latest registration (`slot<i>.last-register`, below) succeeded, and it
 has started that runner in its virtual machine (`slot<i>.ready`, written once
 the shared cache is mounted and writable there), after which the runner waits
@@ -117,7 +120,10 @@ such a slot would take no job at all, so the setup does not report success
 while it fails. One that failed before the setup is waited out, since the
 setup may have fixed it; if nothing newer replaces it in time, or a slot never
 loads, never registers (its waiting reason is shown) or never starts its
-runner, the run exits 1 too. When `gh` is
+runner, the run exits 1 too. A slot that registered and was still starting
+its virtual machine when the wait ran out gets its own warning, since it may
+yet come up: `--status` shows whether it did, and a larger
+`REMOTE_SETUP_WAIT_SECONDS` waits longer. When `gh` is
 installed and logged in, the same wait also looks on GitHub for a runner named
 `<RUNNER_NAME>-slot*` or carrying every label in `RUNNER_LABELS`. Finding none
 is only a warning: a just-in-time runner is listed only while its registration
@@ -251,6 +257,14 @@ and deletes the rest.
 
 The slot reopens its log at every iteration, so newsyslog can rotate it.
 
+**Address leases.** Every clone has a new MAC address, and the Mac's NAT
+(Internet Sharing's DHCP server) leases each one an address for a day, from
+about 253 of them. A day of short jobs, or a slot failing fast in a loop, can
+use them up, and the slot then fails with `did not boot: no IP address`. The
+setup does not change this host setting; Tart's FAQ recommends a shorter
+lease, which you set once on the Mac:
+`sudo defaults write /Library/Preferences/SystemConfiguration/com.apple.InternetSharing.default.plist bootpd -dict DHCPLeaseTimeSecs -int 600`.
+
 ## Status and removal
 
 `setup-macos-runner <host> --status` prints each slot (its
@@ -273,7 +287,7 @@ removes the key.
 | Machines a crash, `kill -9` or a reboot left | The slot's Recover deletes its own; the cleaner deletes any stopped `slot*` machine no live slot owns. |
 | Images (about 60 to 100 GB each) | The cleaner keeps the current and the most recently used other one. |
 | Tart's pull cache | Pruned to 150 GB by the cleaner; emptied by `--remove`. |
-| The shared cache | `RUNNER_PNPM_STORE_CAP_GB` and `RUNNER_COCOAPODS_CAP_GB`: a directory over its cap is emptied, only while no slot holds a machine or a claim, behind a `cache-cleaning` marker the slots wait on. One cleaner runs at a time (`state/disk-clean.lock`, holding its process id; a lock whose process is gone is taken over). A cache can always be rebuilt. |
+| The shared cache | `RUNNER_PNPM_STORE_CAP_GB` and `RUNNER_COCOAPODS_CAP_GB`: a directory over its cap is emptied, only while no slot holds a machine or a claim, behind a `cache-cleaning` marker the slots wait on. One cleaner runs at a time (`state/disk-clean.lock`, holding its process id; a lock whose process is gone is taken over, by one cleaner only when two try at once). A cache can always be rebuilt. |
 | A killed image build | Its directory under `RUNNER_HOME/build/` is removed after a day. |
 | Homebrew's cache, logs | `brew cleanup` when Homebrew is installed; newsyslog rotates the logs. |
 | APFS local snapshots | Thinned, or a deleted machine would not free its space. |

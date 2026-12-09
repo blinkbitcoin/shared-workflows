@@ -17,7 +17,8 @@
 # service loaded, restarted and read only in the screen session's launchd
 # domain, gui/<uid>, by the label in .service, and a failed load warning; a
 # restart for new settings, never for a hook alone, and deferred while the
-# runner is busy; an existing .env keeping its
+# runner is busy (not for a mark older than the last boot), every deferred
+# runner named in the summary; an existing .env keeping its
 # lines; the token in no file; a runner that updated itself; the hook wrappers
 # finding their runner; lowering RUNNER_COUNT removing the runners past it, and
 # config.sh failing to unregister one, a busy one left for the next run; only a
@@ -81,7 +82,7 @@ set_up() {
   in_adapter adapter_check
   [ "$status" -eq 1 ] || fail "exited $status: $output"
   contains "$output" "missing required environment variable: RUNNER_REGISTRATION_TOKEN" || fail "output: $output"
-  contains "$output" "gh api -X POST orgs/<organisation>/actions/runners/registration-token --jq .token" || fail "output: $output"
+  contains "$output" "gh api -X POST orgs/<organisation>/actions/runners/registration-token --jq .token; when remote-setup.sh minted it, it was sent over ssh and dropped: this Mac's sshd must accept LC_* variables (AcceptEnv LANG LC_*, which macOS sets by default in /etc/ssh/sshd_config.d/100-macos.conf)" || fail "no AcceptEnv hint: $output"
   plant_runner 1
   in_adapter adapter_check
   [ "$status" -eq 0 ] || fail "a registered runner wanted a token: $output"
@@ -93,6 +94,7 @@ set_up() {
   in_adapter adapter_check
   [ "$status" -eq 1 ] || fail "exited $status: $output"
   contains "$output" "missing required environment variable: RUNNER_REMOVAL_TOKEN (RUNNER_COUNT dropped" || fail "output: $output"
+  contains "$output" "remove-token --jq .token; when remote-setup.sh minted it, it was sent over ssh and dropped: this Mac's sshd must accept LC_* variables (AcceptEnv LANG LC_*, which macOS sets by default in /etc/ssh/sshd_config.d/100-macos.conf)" || fail "no AcceptEnv hint: $output"
   RUNNER_COUNT=2 in_adapter adapter_check
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$output" "ok    2 runners in $RUNNER_HOME" || fail "output: $output"
@@ -323,6 +325,35 @@ set_up() {
   stub_calls launchctl | grep -q kickstart || fail "a stale busy mark held the restart back: $(stub_calls launchctl)"
 }
 
+@test "a busy mark older than the last boot is a job the reboot ended: the restart goes ahead" {
+  set_up
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  mkdir -p "$HOME/.macos-runner/busy"
+  printf '1 2\n' >"$HOME/.macos-runner/busy/1"
+  # A boot before the mark: a job is still running.
+  : >"$(stub_log launchctl)"
+  FAKE_BOOT_TIME=1 RUNNER_MIN_FREE_GB=70 in_adapter adapter_setup
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  ! stub_calls launchctl | grep -q kickstart || fail "a busy runner was restarted: $(stub_calls launchctl)"
+  # A boot after the mark, as an hour from now is.
+  : >"$(stub_log launchctl)"
+  FAKE_BOOT_TIME=$(($(date +%s) + 3600)) in_adapter adapter_setup
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  stub_calls launchctl | grep -q kickstart || fail "a mark from before the boot held the restart back: $(stub_calls launchctl)"
+  not_contains "$output" "is running a job" || fail "output: $output"
+}
+
+@test "the summary names every runner left for a later run, not only the last" {
+  set_up 2
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  mkdir -p "$HOME/.macos-runner/busy"
+  printf '1 2\n' >"$HOME/.macos-runner/busy/1"
+  printf '1 2\n' >"$HOME/.macos-runner/busy/2"
+  RUNNER_COUNT=2 RUNNER_MIN_FREE_GB=70 in_adapter adapter_setup
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "warn  left for a later run, as they were running a job: mac-one-1 (restart) mac-one-2 (restart)" || fail "output: $output"
+}
+
 @test "an existing .env keeps its other lines and loses a stale hook, and the token is in no file" {
   mkdir -p "$RUNNER_HOME/1"
   printf 'LANG=en_US.UTF-8\nACTIONS_RUNNER_HOOK_JOB_STARTED=/old/hook.sh\nCUSTOM=kept\n' >"$RUNNER_HOME/1/.env"
@@ -476,7 +507,7 @@ set_up() {
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   in_adapter adapter_remove
   [ "$status" -eq 1 ] || fail "removed without a token: $output"
-  contains "$output" "missing required environment variable: RUNNER_REMOVAL_TOKEN" || fail "output: $output"
+  contains "$output" "missing required environment variable: RUNNER_REMOVAL_TOKEN (gh api -X POST orgs/<organisation>/actions/runners/remove-token --jq .token; when remote-setup.sh minted it, it was sent over ssh and dropped: this Mac's sshd must accept LC_* variables (AcceptEnv LANG LC_*, which macOS sets by default in /etc/ssh/sshd_config.d/100-macos.conf)" || fail "no AcceptEnv hint: $output"
   RUNNER_REMOVAL_TOKEN=removal-token in_adapter adapter_remove
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ ! -e "$RUNNER_HOME" ] || fail "RUNNER_HOME stayed: $(ls -A "$RUNNER_HOME")"

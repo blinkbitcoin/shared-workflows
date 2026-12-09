@@ -59,8 +59,9 @@
 #                              relative to its home or absolute (default
 #                              actions-runners in host mode, macos-runner/tart in tart mode)
 #   REMOTE_SETUP_WAIT_SECONDS  how long to wait for the runners to show as online
-#                              on GitHub, or in tart mode for every slot to
-#                              register (default 60)
+#                              on GitHub (default 60), or in tart mode for every
+#                              slot to register and start its virtual machine
+#                              (default 300: a clone, a boot, ssh and the mount)
 #   REMOTE_SETUP_COMMAND       the name the usage shows (default remote-setup.sh);
 #                              the package's setup-macos-runner sets it
 # and for tart mode, passed on to the Mac when set:
@@ -138,9 +139,10 @@ if [ -n "$vm_cpus$vm_memory_gb" ] && [ "$action" != setup ]; then
 fi
 
 runner_home="${REMOTE_RUNNER_HOME:-macos-runner}"
-REMOTE_SETUP_WAIT_SECONDS="${REMOTE_SETUP_WAIT_SECONDS:-60}"
-require_uint REMOTE_SETUP_WAIT_SECONDS:"seconds to wait for the runners to show as online, or the slots to register"
-wait_seconds="$REMOTE_SETUP_WAIT_SECONDS"
+# The wait's default depends on the mode, known once the Mac is asked.
+wait_seconds="${REMOTE_SETUP_WAIT_SECONDS:-}"
+[ -z "$wait_seconds" ] ||
+  require_uint REMOTE_SETUP_WAIT_SECONDS:"seconds to wait for the runners to show as online, or the slots to start"
 case "$runner_home" in
   '' | /*) die "REMOTE_RUNNER_HOME must be a path relative to the Mac's home (got '$runner_home')" ;;
 esac
@@ -379,9 +381,9 @@ if [ "$action" = remove ]; then
       die "could not mint a removal token for $url; it needs $(token_permission)"
   fi
   [ -z "${RUNNER_HOME:-}" ] || assignments+=("RUNNER_HOME=$(home_word "$RUNNER_HOME")")
-  # The token goes as an environment variable (ssh_with_tokens). On the Mac it
-  # is visible in the process list only while config.sh runs, as it is
-  # whenever config.sh is given one; it lasts an hour.
+  # The token goes as an environment variable (ssh_with_tokens), out of every
+  # command line but config.sh's. The Mac's own user can still read it in the
+  # setup's starting environment (ps -E) while it runs; it lasts an hour.
   status=0
   ssh_with_tokens -t "$host" "cd \"\$HOME\"/$(printf '%q' "$runner_home/current") && env ${assignments[*]+"${assignments[*]}"} bash runner/host-setup.sh --remove" ||
     status=$?
@@ -430,6 +432,12 @@ setup_started="$mac_now"
 mode="${mode:-${recorded_mode:-host}}"
 if [ -n "$recorded_mode" ] && [ "$mode" != "$recorded_mode" ]; then
   die "$host is set up in $recorded_mode mode; remove it first ($command_name $host $url --remove), then set up $mode"
+fi
+# Host mode waits for a runner to show as online; tart mode for each slot to
+# register, clone, boot two macOS guests at once, connect and mount, which on
+# a first setup, after an image build or after the agents reload takes minutes.
+if [ -z "$wait_seconds" ]; then
+  if [ "$mode" = tart ]; then wait_seconds=300; else wait_seconds=60; fi
 fi
 if [ -n "$vm_cpus$vm_memory_gb" ] && [ "$mode" != tart ]; then
   usage "--vm-cpus and --vm-memory-gb size the tart virtual machines; they go with --mode tart, not $mode mode"
@@ -509,9 +517,9 @@ yes_flag=""
 
 group "Set up the runners on $host"
 # ssh -t gives host-setup.sh a terminal, so its questions reach you. The
-# tokens go as environment variables (ssh_with_tokens); on the Mac they are
-# visible in the process list only while config.sh runs, as they are whenever
-# config.sh is given one; they last an hour.
+# tokens go as environment variables (ssh_with_tokens), out of every command
+# line but config.sh's. The Mac's own user can still read them in the setup's
+# starting environment (ps -E) while it runs; they last an hour.
 status=0
 ssh_with_tokens -t "$host" "cd \"\$HOME\"/$(printf '%q' "$runner_home/current") && env ${assignments[*]+"${assignments[*]}"} bash runner/host-setup.sh$yes_flag" ||
   status=$?
@@ -534,8 +542,8 @@ slot_states=() slot_failures=() start_failures=() slot_name="" slot_labels=""
 # still to come. slot_states holds each slot's line. Every time is UTC in one
 # fixed format, so lexical order is time order.
 slots_registered() {
-  local listing lines slot loaded record waiting last ready state rest when message registered_at ready_at all=0
-  slot_states=() slot_failures=() start_failures=()
+  local listing lines slot loaded record waiting last ready state rest when message registered_at ready_at starting all=0
+  slot_states=() slot_failures=() start_failures=() slots_starting=() slots_pending=0
   if ! listing="$(remote slots "$tart_home")"; then
     slot_states=("?"$'\037'"could not read the slots' state on $host over ssh")
     return 1
@@ -549,7 +557,7 @@ slots_registered() {
   fi
   while IFS=$'\037' read -r slot loaded record waiting last ready; do
     [ -n "$slot" ] || continue
-    ready_at=""
+    ready_at="" starting=0
     case "$ready" in "ready "*) rest="${ready#ready }" && ready_at="${rest%% *}" ;; esac
     case "$record" in
       "ok "*)
@@ -558,7 +566,7 @@ slots_registered() {
           state="registered at $registered_at, its runner started at $ready_at, waiting for a job or running one"
         else
           state="registered at $registered_at, starting its virtual machine"
-          all=1
+          starting=1
         fi
         ;;
       "failed "*)
@@ -566,12 +574,12 @@ slots_registered() {
         when="${rest%% *}"
         message="${rest#* }"
         state="registration failed at $when: $message"
-        all=1
+        all=1 slots_pending=1
         [[ "$when" < "$setup_started" ]] || slot_failures+=("slot $slot: $message")
         ;;
       *)
         state="not registered yet${waiting:+ (waiting: $waiting)}"
-        all=1
+        all=1 slots_pending=1
         ;;
     esac
     case "$last" in
@@ -583,12 +591,18 @@ slots_registered() {
         if [[ ! "$when" < "$setup_started" ]] && [[ "$when" > "$ready_at" ]]; then
           state="$state; failed at $when: $message"
           start_failures+=("$message")
+          starting=0
         fi
         ;;
     esac
     if [ "$loaded" != yes ]; then
       state="not loaded; $state"
+      all=1 slots_pending=1
+    fi
+    # A slot that is only still starting is named apart from one not there yet.
+    if [ "$starting" = 1 ]; then
       all=1
+      [ "$loaded" != yes ] || slots_starting+=("$slot")
     fi
     slot_states+=("$slot"$'\037'"$state")
   done <<<"$lines"
@@ -615,6 +629,7 @@ slot_runner_listed() {
 
 if [ "$mode" = tart ]; then
   group "Verify the slots"
+  echo "waiting up to ${wait_seconds}s for every slot to register and start its virtual machine (REMOTE_SETUP_WAIT_SECONDS)"
   registered=0
   if wait_until "$wait_seconds" 2 slots_registered; then registered=1; fi
   waited="$wait_until_elapsed"
@@ -651,7 +666,12 @@ if [ "$mode" = tart ]; then
     exit 1
   fi
   if [ "$registered" != 1 ]; then
-    warn "not every slot registered and started its runner on $host after ${wait_seconds}s; look at ~/Library/Logs/macos-runner/slot<i>.log there"
+    if [ "${#slots_starting[@]}" -gt 0 ]; then
+      warn "slot ${slots_starting[*]} registered its runner but was still starting its virtual machine on $host after ${wait_seconds}s (the clone, the boot, ssh and the cache mount); it may yet come up: see with $command_name $host --status, or give it longer with REMOTE_SETUP_WAIT_SECONDS"
+    fi
+    # Any other slot, or no state read at all, is named by the general warning.
+    [ "$slots_pending" = 0 ] && [ "${#slots_starting[@]}" -gt 0 ] ||
+      warn "not every slot registered and started its runner on $host after ${wait_seconds}s; look at ~/Library/Logs/macos-runner/slot<i>.log there"
     exit 1
   fi
   case "$github" in

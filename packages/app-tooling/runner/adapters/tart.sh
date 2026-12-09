@@ -158,7 +158,7 @@ tart_size_vms() {
 tart_agent_label() { printf '%s.%s\n' "$tart_label_prefix" "$1"; }
 
 adapter_check() {
-  local count app_id installation_id image xip
+  local count app_id installation_id image
   count="${RUNNER_COUNT:-1}"
   [ "$count" -le "$tart_max_slots" ] ||
     die "the tart mode runs at most $tart_max_slots virtual machines, not $count: Apple's macOS licence allows two macOS virtual machines per Mac, and the Virtualization framework refuses a third"
@@ -191,10 +191,8 @@ adapter_check() {
   if tart_image_present "$image"; then
     ok "image $image"
   else
-    xip="${RUNNER_XCODE_XIP:-}"
-    [ -n "$xip" ] && [ -f "$xip" ] ||
-      die "the runner image${image:+ $image} is not built, and building it needs Xcode: download Xcode_<version>.xip from https://developer.apple.com/download/all/ and pass its path on this Mac as RUNNER_XCODE_XIP${xip:+ (no file at $xip)}"
-    ok "image to build from $xip"
+    tart_require_xip "$image"
+    ok "image to build from $tart_xip"
   fi
   if [ "$(tart_installed_version)" = "$TART_VERSION" ]; then
     ok "Tart $TART_VERSION"
@@ -239,6 +237,15 @@ tart_config() {
   done
 }
 
+# tart_require_xip IMAGE: the Xcode archive IMAGE is to be built from, in
+# tart_xip; a die naming RUNNER_XCODE_XIP when it is unset or no file.
+tart_require_xip() {
+  local image="$1"
+  tart_xip="${RUNNER_XCODE_XIP:-}"
+  [ -n "$tart_xip" ] && [ -f "$tart_xip" ] ||
+    die "the runner image${image:+ $image} is not built, and building it needs Xcode: download Xcode_<version>.xip from https://developer.apple.com/download/all/ and pass its path on this Mac as RUNNER_XCODE_XIP${tart_xip:+ (no file at $tart_xip)}"
+}
+
 # Runs image-build.sh under mise, so its packer is the pinned one, and records
 # the image it names in runner.env. Its output is kept in build.log.
 tart_build_image() {
@@ -246,7 +253,7 @@ tart_build_image() {
   work="$RUNNER_HOME/build/$(date +%Y%m%d%H%M%S)"
   mkdir -p "$RUNNER_HOME/build"
   (cd "$RUNNER_HOME" && mise exec -- bash "$TART_SCRIPTS_DIR/image-build.sh" \
-    --xip "$RUNNER_XCODE_XIP" --host-key "$RUNNER_HOME/ssh/id_ed25519.pub" --work "$work") | tee "$output" ||
+    --xip "$tart_xip" --host-key "$RUNNER_HOME/ssh/id_ed25519.pub" --work "$work") | tee "$output" ||
     die "the image build failed; its output is in $output"
   image="$(sed -n 's/^RUNNER_IMAGE=//p' "$output" | tail -n 1)"
   [ -n "$image" ] || die "the image build printed no RUNNER_IMAGE line; its output is in $output"
@@ -392,7 +399,9 @@ adapter_setup() {
   if tart_image_present "$(tart_config_value RUNNER_IMAGE)"; then
     ok "$(tart_config_value RUNNER_IMAGE)"
   else
-    consent "Build the runner image from $RUNNER_XCODE_XIP (an hour or more, and about 100 GB); the slots are stopped for it, and a job running now is cancelled"
+    # The check found the image or the archive; either may have gone since.
+    tart_require_xip "$(tart_config_value RUNNER_IMAGE)"
+    consent "Build the runner image from $tart_xip (an hour or more, and about 100 GB); the slots are stopped for it, and a job running now is cancelled"
     # The build boots a virtual machine of its own, and each loaded slot keeps
     # one running while it waits for a job: with two, the build's would be a
     # third, which the Virtualization framework refuses. The LaunchAgents step

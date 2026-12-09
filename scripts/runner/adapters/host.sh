@@ -10,7 +10,7 @@
 #
 # Runner i (1, 2, ...) is named <RUNNER_NAME>-<i> and lives in RUNNER_HOME/<i>
 # (default ~/actions-runners/<i>), with its own launchd service (svc.sh), its
-# own work directory (so its checkouts and their DerivedData are its own), its
+# own work directory (so its checkouts are its own; DerivedData is shared), its
 # own job hooks in RUNNER_HOME/<i>/hooks, and its own .env, which the runner
 # hands to every job:
 #   RUNNER_INDEX             i, which names its busy mark (job-cleanup.sh)
@@ -50,6 +50,10 @@ host_setup_scripts="${HOST_SETUP_SCRIPTS:-$host_runner_scripts/../setup}"
 host_changed=0
 # The runners skipped because they were running a job, for the summary.
 host_skipped=()
+# Added to a missing token's hint: remote-setup.sh sends each token over ssh
+# as an LC_MACOS_RUNNER_* variable (SendEnv), which an sshd drops without a
+# word unless it accepts LC_*.
+host_token_hint="; when remote-setup.sh minted it, it was sent over ssh and dropped: this Mac's sshd must accept LC_* variables (AcceptEnv LANG LC_*, which macOS sets by default in /etc/ssh/sshd_config.d/100-macos.conf)"
 
 # host_dir I: runner I's directory.
 host_dir() { printf '%s\n' "$RUNNER_HOME/$1"; }
@@ -169,7 +173,7 @@ adapter_check() {
     die "the configured runner in $dir is ${host_version:-of an unknown version}, not the pinned $ACTIONS_RUNNER_VERSION"
   done
   [ "$registered_missing" = 0 ] ||
-    require_env RUNNER_REGISTRATION_TOKEN:"from the Runners page of the organisation's or repository's Settings > Actions, or gh api -X POST orgs/<organisation>/actions/runners/registration-token --jq .token"
+    require_env RUNNER_REGISTRATION_TOKEN:"from the Runners page of the organisation's or repository's Settings > Actions, or gh api -X POST orgs/<organisation>/actions/runners/registration-token --jq .token$host_token_hint"
 
   host_list
   for index in "${host_found[@]+"${host_found[@]}"}"; do
@@ -177,7 +181,7 @@ adapter_check() {
     [ ! -f "$(host_dir "$index")/.runner" ] || surplus_registered=1
   done
   [ "$surplus_registered" = 0 ] ||
-    require_env RUNNER_REMOVAL_TOKEN:"RUNNER_COUNT dropped, so the runners past it are unregistered: gh api -X POST orgs/<organisation>/actions/runners/remove-token --jq .token"
+    require_env RUNNER_REMOVAL_TOKEN:"RUNNER_COUNT dropped, so the runners past it are unregistered: gh api -X POST orgs/<organisation>/actions/runners/remove-token --jq .token$host_token_hint"
 
   ok "$RUNNER_COUNT runner$([ "$RUNNER_COUNT" = 1 ] || printf s) in $RUNNER_HOME"
 }
@@ -289,10 +293,14 @@ host_service_state() {
 }
 
 # host_busy I: 0 while runner I's busy mark, which its job-started hook writes
-# and its job-completed hook removes, is under a day old (job-cleanup.sh).
+# and its job-completed hook removes, is under a day old and newer than the
+# last boot, which ended any job that wrote it (as job-cleanup.sh judges it).
 host_busy() {
-  local mark="$HOME/.macos-runner/busy/$1"
-  [ -f "$mark" ] && [ -n "$(find "$mark" -mmin -1440 2>/dev/null)" ]
+  local mark="$HOME/.macos-runner/busy/$1" booted made
+  [ -f "$mark" ] && [ -n "$(find "$mark" -mmin -1440 2>/dev/null)" ] || return 1
+  booted="$(sysctl -n kern.boottime 2>/dev/null | sed -n 's/.*{ sec = \([0-9]*\).*/\1/p')" || booted=""
+  made="$(stat -f %m "$mark" 2>/dev/null || stat -c %Y "$mark" 2>/dev/null)" || made=""
+  [ -z "$booted" ] || [ -z "$made" ] || [ "$made" -ge "$booted" ]
 }
 
 # host_service DIRECTORY I: its service installed and loaded in gui/<uid>,
@@ -341,8 +349,6 @@ host_setup_runner() {
   dir="$(host_dir "$index")"
   name="$RUNNER_NAME-$index"
   host_changed=0
-# The runners skipped because they were running a job, for the summary.
-host_skipped=()
   step "runner $index: $name"
   hooks="$dir/hooks"
   host_write_if_changed "$hooks/runner/job-cleanup.sh" 755 <"$host_runner_scripts/job-cleanup.sh"
@@ -403,7 +409,7 @@ host_remove_runner() {
     ok "unloaded and uninstalled its service $label"
   fi
   if [ -f "$dir/.runner" ]; then
-    require_env RUNNER_REMOVAL_TOKEN:"gh api -X POST orgs/<organisation>/actions/runners/remove-token --jq .token"
+    require_env RUNNER_REMOVAL_TOKEN:"gh api -X POST orgs/<organisation>/actions/runners/remove-token --jq .token$host_token_hint"
     (cd "$dir" && ./config.sh remove --token "$RUNNER_REMOVAL_TOKEN") ||
       die "config.sh could not unregister the runner in $dir (an expired token is the usual cause: tokens last an hour)"
     ok "unregistered it"

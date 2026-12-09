@@ -42,8 +42,10 @@
 #     RUNNER_CACHE_LOCK_WAIT_SECONDS (default 600) fails the job rather than
 #     start it beside the emptying (a completion hook leaves the shared caches
 #     alone instead). A lock whose process has exited, or that is older than
-#     the last boot, is a hook's that died, and is taken over: moved aside
-#     first, which only one of two waiters can do.
+#     the last boot, is a hook's that died, and is taken over: moved aside,
+#     and judged again once aside, so that of two waiters taking it over at
+#     once only one removes it, and the other gives back the live lock it
+#     moved. A hook lets go only of a lock that still holds its process id.
 # Kept between jobs, each measured with du -sk and emptied, alone, once it
 # grows past its cap (whole gigabytes, from the runner's .env):
 #   the pnpm store      RUNNER_PNPM_STORE_CAP_GB    default 20
@@ -89,8 +91,11 @@ now="$(date +%s)"
 # release_lock: let the cache lock go, when this hook holds it.
 release_lock() {
   [ "$lock_held" = 1 ] || return 0
-  unlink "$lock/pid" 2>/dev/null || true
-  rmdir "$lock" 2>/dev/null || true
+  # Only a lock that is still this hook's: never another hook's.
+  if [ "$(cat "$lock/pid" 2>/dev/null || true)" = "$$" ]; then
+    unlink "$lock/pid" 2>/dev/null || true
+    rmdir "$lock" 2>/dev/null || true
+  fi
   lock_held=0
 }
 
@@ -195,42 +200,63 @@ boot_time() {
 # modified PATH: when PATH last changed, in seconds since the epoch.
 modified() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || true; }
 
-# lock_stale: the lock was left by a hook that is gone: its process has
-# exited, it is older than the last boot (a process id is reused after one),
-# or it holds no process id a minute after it was made.
+# lock_stale DIRECTORY: the lock at DIRECTORY was left by a hook that is gone:
+# its process has exited, it is older than the last boot (a process id is
+# reused after one), or it holds no process id a minute after it was made.
+# The process id it holds is in lock_holder, the reason in lock_reason.
 lock_stale() {
-  local holder booted made
-  holder="$(cat "$lock/pid" 2>/dev/null || true)"
-  made="$(modified "$lock")"
+  local booted made
+  lock_holder="$(cat "$1/pid" 2>/dev/null || true)"
+  made="$(modified "$1")"
   booted="$(boot_time)"
   if [ -n "$booted" ] && [ -n "$made" ] && [ "$made" -lt "$booted" ]; then
     lock_reason="it is older than the last boot"
     return 0
   fi
-  if [ -n "$holder" ]; then
-    kill -0 "$holder" 2>/dev/null && return 1
-    lock_reason="its hook, process $holder, has exited"
+  if [ -n "$lock_holder" ]; then
+    kill -0 "$lock_holder" 2>/dev/null && return 1
+    lock_reason="its hook, process $lock_holder, has exited"
     return 0
   fi
-  older_than "$lock" 1 || return 1
+  older_than "$1" 1 || return 1
   lock_reason="it holds no process id"
+}
+
+# take_over: remove a stale lock, and only that one; 1 when there is none to
+# take. Judging the lock and moving it aside are two steps, and in between
+# another waiter may take the stale lock over and make its own, which the move
+# would then carry off. So the lock moved aside is judged again: when it no
+# longer names the stale holder, or is no longer stale, it is another hook's
+# live lock, and it is given back and waited on.
+take_over() {
+  local stale_holder aside="$lock.stale.$$"
+  lock_stale "$lock" || return 1
+  stale_holder="$lock_holder"
+  mv "$lock" "$aside" 2>/dev/null || return 1
+  if lock_stale "$aside" && [ "$lock_holder" = "$stale_holder" ]; then
+    log "took over $lock: $lock_reason"
+    rm -rf "$aside"
+    return 0
+  fi
+  if [ ! -e "$lock" ] && mv "$aside" "$lock" 2>/dev/null; then
+    log "gave $lock back: another hook took the stale lock over first"
+  else
+    log "could not give $lock back to the hook that took it over first; it is left at $aside"
+  fi
+  return 1
 }
 
 # take_lock: hold the cache lock, waiting up to lock_wait seconds for another
 # hook to let it go, and taking over a stale one; 1 when the wait ran out, 2
 # when there is no place for the lock at all. The lock is the directory
-# itself: mkdir makes it or fails. A stale lock is moved aside before it is
-# removed; of two waiters taking it over, the one whose move fails waits on.
+# itself: mkdir makes it or fails. A stale lock is taken over (take_over);
+# of two waiters taking it over at once, only one removes it.
 take_lock() {
   local waited=0
   [ "$lock_held" = 0 ] || return 0
   mkdir -p "$state" 2>/dev/null || return 2
   while ! mkdir "$lock" 2>/dev/null; do
-    if lock_stale && mv "$lock" "$lock.stale.$$" 2>/dev/null; then
-      log "took over $lock: $lock_reason"
-      rm -rf "$lock.stale.$$"
-      continue
-    fi
+    take_over && continue
     [ "$waited" -lt "$lock_wait" ] || return 1
     sleep 1
     waited=$((waited + 1))

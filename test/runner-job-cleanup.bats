@@ -25,7 +25,9 @@
 # index refused; another runner's fresh mark skipping a cap overrun and the
 # shared caches, and failing a short start naming why, while a stale one is
 # passed over; the lock released after every run, a held one leaving the
-# shared caches alone after its wait, an hour-old one taken over, and a
+# shared caches alone after its wait, an hour-old one taken over, two waiters
+# taking one over at once (the second giving back the live lock it moved, or
+# naming it when it cannot), another hook's lock never let go, and a
 # malformed wait refused; and no place for that state only a problem.
 #
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
@@ -528,6 +530,70 @@ rm_inside_roots() {
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   not_contains "$output" "took over" || fail "took a lock it could not move: $output"
   contains "$output" "could not take $STATE/cache-lock" || fail "output: $output"
+}
+
+# Two waiters taking over one stale lock at once: both judge it stale, then
+# the other waiter moves it aside and makes its own lock before this one's
+# move, which carries off that live lock instead. The fake mv plays the other
+# waiter, once, just before the real move.
+@test "of two waiters taking over one stale lock at once, the second gives back the live lock it moved" {
+  mkdir -p "$STATE/cache-lock"
+  sleep 0 &
+  dead=$!
+  wait "$dead"
+  echo "$dead" >"$STATE/cache-lock/pid"
+  export RIVAL_PID="$$" RIVAL_DONE="$BASE/rival-done"
+  stub_cmd mv 'if [ ! -e "$RIVAL_DONE" ]; then
+  : >"$RIVAL_DONE"
+  /bin/mv "$1" "$1.stale.rival" && /bin/rm -rf "$1.stale.rival"
+  /bin/mkdir "$1" && echo "$RIVAL_PID" >"$1/pid"
+fi
+exec /bin/mv "$@"'
+  fill_caches
+  RUNNER_CACHE_LOCK_WAIT_SECONDS=1 FAKE_DU_COCOAPODS_KB=$((50 * GB)) cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ -e "$RIVAL_DONE" ] || fail "the other waiter never ran"
+  not_contains "$output" "took over" || fail "took over the other waiter's live lock: $output"
+  contains "$output" "gave $STATE/cache-lock back: another hook took the stale lock over first" || fail "output: $output"
+  contains "$output" "could not take $STATE/cache-lock" || fail "output: $output"
+  [ "$(cat "$STATE/cache-lock/pid")" = "$RIVAL_PID" ] || fail "the other waiter's lock was not given back"
+  [ -f "$COCOAPODS/file" ] || fail "a cache was emptied beside the other waiter"
+  ! ls -d "$STATE"/cache-lock.stale.* >/dev/null 2>&1 || fail "a lock was left aside"
+}
+
+# When a third hook made the lock before the moved one could go back, the
+# moved one is left aside, named, rather than moved into the third's.
+@test "a live lock that cannot be given back is left aside and named" {
+  mkdir -p "$STATE/cache-lock"
+  sleep 0 &
+  dead=$!
+  wait "$dead"
+  echo "$dead" >"$STATE/cache-lock/pid"
+  export RIVAL_PID="$$" RIVAL_DONE="$BASE/rival-done"
+  # The first move plays the other waiter; the second, the give-back, finds
+  # a third hook's lock there first.
+  stub_cmd mv 'if [ ! -e "$RIVAL_DONE" ]; then
+  : >"$RIVAL_DONE"
+  /bin/mv "$1" "$1.stale.rival" && /bin/rm -rf "$1.stale.rival"
+  /bin/mkdir "$1" && echo "$RIVAL_PID" >"$1/pid"
+  exec /bin/mv "$@"
+fi
+/bin/mkdir -p "$2" && echo "$RIVAL_PID" >"$2/pid"
+exit 1'
+  RUNNER_CACHE_LOCK_WAIT_SECONDS=0 cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "could not give $STATE/cache-lock back to the hook that took it over first; it is left at $STATE/cache-lock.stale." || fail "output: $output"
+  not_contains "$output" "took over" || fail "took over a live lock: $output"
+}
+
+# A hook lets go only of a lock that still holds its own process id.
+@test "a hook leaves alone a lock that no longer holds its process id" {
+  stub_cmd du 'echo "$RIVAL_PID" >"$HOME/.macos-runner/cache-lock/pid"; printf "1\t%s\n" "$2"'
+  export RIVAL_PID="$$"
+  fill_caches
+  cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(cat "$STATE/cache-lock/pid")" = "$RIVAL_PID" ] || fail "another hook's lock was let go"
 }
 
 # The busy mark is written under the lock: a start that cannot have it does

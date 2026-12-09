@@ -214,6 +214,52 @@ clean() { run bash "$SCRIPT" --config "$CONFIG"; }
   ! ls "$STATE"/disk-clean.lock.stale.* > /dev/null 2>&1 || fail "the stale lock was left aside"
 }
 
+# Two runs taking over one dead run's lock at once: the other run moves it
+# aside and makes its own lock just before this one's move, which carries off
+# that live lock instead. The fake mv plays the other run, once.
+@test "of two runs taking over a dead run's lock at once, the second gives back the live lock it moved" {
+  mkdir -p "$STATE/disk-clean.lock"
+  sleep 0 & dead=$!
+  wait "$dead"
+  echo "$dead" > "$STATE/disk-clean.lock/pid"
+  export RIVAL_PID="$$" RIVAL_DONE="$BATS_TEST_TMPDIR/rival-done"
+  stub_cmd mv 'if [ ! -e "$RIVAL_DONE" ]; then
+  : > "$RIVAL_DONE"
+  /bin/mv "$1" "$1.stale.rival" && /bin/rm -rf "$1.stale.rival"
+  /bin/mkdir "$1" && echo "$RIVAL_PID" > "$1/pid"
+fi
+exec /bin/mv "$@"'
+  clean
+  [ "$status" -eq 0 ] || fail "failed: $output"
+  [ -e "$RIVAL_DONE" ] || fail "the other run never ran"
+  contains "$output" "another disk-clean.sh took the lock over first; gave it back and left the disk to it" || fail "output: $output"
+  ! grep -q '^delete' "$ORDER" || fail "cleaned beside the other run: $(cat "$ORDER")"
+  [ "$(cat "$STATE/disk-clean.lock/pid")" = "$RIVAL_PID" ] || fail "the other run's lock was not given back"
+  ! ls "$STATE"/disk-clean.lock.stale.* > /dev/null 2>&1 || fail "a lock was left aside"
+}
+
+@test "a live lock that cannot be given back is left aside and named, and the disk left alone" {
+  mkdir -p "$STATE/disk-clean.lock"
+  sleep 0 & dead=$!
+  wait "$dead"
+  echo "$dead" > "$STATE/disk-clean.lock/pid"
+  export RIVAL_PID="$$" RIVAL_DONE="$BATS_TEST_TMPDIR/rival-done"
+  # The first move plays the other run; the give-back finds a third run's
+  # lock there first.
+  stub_cmd mv 'if [ ! -e "$RIVAL_DONE" ]; then
+  : > "$RIVAL_DONE"
+  /bin/mv "$1" "$1.stale.rival" && /bin/rm -rf "$1.stale.rival"
+  /bin/mkdir "$1" && echo "$RIVAL_PID" > "$1/pid"
+  exec /bin/mv "$@"
+fi
+/bin/mkdir -p "$2" && echo "$RIVAL_PID" > "$2/pid"
+exit 1'
+  clean
+  [ "$status" -eq 0 ] || fail "failed: $output"
+  contains "$output" "could not give it back, it is left at $STATE/disk-clean.lock.stale." || fail "output: $output"
+  ! grep -q '^delete' "$ORDER" || fail "cleaned without the lock: $(cat "$ORDER")"
+}
+
 @test "a lock that cannot be moved aside leaves the disk alone" {
   mkdir -p "$STATE/disk-clean.lock"
   touch -t 202001010000 "$STATE/disk-clean.lock"
