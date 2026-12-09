@@ -114,7 +114,7 @@ The runners themselves are a plug-in adapter's, chosen with `--mode`:
 | Mode | What runs a job | How many at once |
 |---|---|---|
 | `host` (the default) | a GitHub runner directly on the Mac, under one macOS user | `--runners N`, no maximum |
-| `tart` | a fresh Tart virtual machine per job, thrown away after it | at most 2 |
+| `tart` | a fresh Tart virtual machine per job, thrown away after it | at most 2, each sized with `--vm-cpus N` and `--vm-memory-gb N` (default: the Mac's cores and memory shared between them) |
 
 `scripts/runner/host-setup.sh` does what every mode shares (the checks, keeping
 the Mac awake, automatic updates off) and then sources
@@ -203,6 +203,7 @@ slot registers its runner itself with a GitHub App
 pnpm exec setup-macos-runner <host> https://github.com/<organisation> --runners 2 --yes
 # a repository runner: https://github.com/<owner>/<repository>
 # optional: --mode host|tart --labels macos-runner,big --name mac-one --group <runner group>
+# tart mode only: --vm-cpus N --vm-memory-gb N, each virtual machine's size
 ```
 
 A contributor runs `scripts/runner/remote-setup.sh` with the same arguments from

@@ -31,8 +31,9 @@ third. `--runners` above 2 is refused before anything changes.
 ## What you need
 
 - **An Apple Silicon Mac** used for nothing else, with at least 32 GB of RAM
-  (64 GB recommended) and a 1 TB disk. Each virtual machine gets 6 cores and
-  24 GB by default (`RUNNER_VM_CPU`, `RUNNER_VM_MEMORY_GB` in `runner.env`).
+  (64 GB recommended) and a 1 TB disk. Each virtual machine's size is set
+  from the laptop, or worked out from the Mac ("Sizing the virtual machines"
+  below).
   The checks the host mode makes apply too: automatic login of the runner's
   user, a GUI session, sleep and automatic updates off.
 - **mise** (`brew install mise`): the mode installs node and Packer through
@@ -76,6 +77,27 @@ as a path on the Mac. `RUNNER_IMAGE` names an image already on the Mac to use
 instead of building one. No registration token is minted: the slots register
 through the App. Without `--runners`, a later run keeps the count `runner.env`
 holds; without `--mode`, the mode the Mac is set up in.
+
+### Sizing the virtual machines
+
+`--vm-cpus N` and `--vm-memory-gb N` (whole numbers, at least 1; tart mode
+only, refused with any other mode, `--status` or `--remove`) give each slot's
+virtual machine its CPUs and GB of memory. They are written to `runner.env` as
+`RUNNER_VM_CPU` and `RUNNER_VM_MEMORY_GB`, and a later run without them keeps
+those values. When neither a flag nor `runner.env` gives one, the setup works it
+out on the Mac from `sysctl -n hw.ncpu` and `hw.memsize`:
+
+- CPUs per virtual machine = max(1, floor((cores - 2) / slots));
+- memory per virtual machine = max(1, floor((memory in GB - 8) / slots)).
+
+That leaves two cores and 8 GB to macOS and Tart: a 12-core 32 GB Mac gives two
+slots 5 CPUs and 12 GB each, and one slot 10 and 24. The setup stops, naming
+the largest size that fits, when the slots together want more CPUs than the Mac
+has cores, or more memory than it has less 4 GB; a size kept for one slot can
+be too large for two, so raising `--runners` may need smaller sizes passed with
+it. Under 4 CPUs or 8 GB per virtual machine it warns that iOS builds will be
+slow. Each slot reads `runner.env` before every job, so a new size applies from
+the next job on.
 
 **Tart mode needs no `gh` login** on the laptop, for the setup, `--status` or
 `--remove`: nothing it does uses a registration or removal token. Only `ssh`
@@ -196,8 +218,8 @@ The slot reopens its log at every iteration, so newsyslog can rotate it.
 
 ## Status and removal
 
-`setup-macos-runner <host> --status` prints each slot (loaded or
-not, the machine it runs, why it waits, its last job, its latest
+`setup-macos-runner <host> --status` prints each slot (its
+virtual machine's CPUs and memory, loaded or not, the machine it runs, why it waits, its last job, its latest
 registration), the image, the shared cache against its caps, and the free
 space. It changes nothing and needs no `gh`.
 

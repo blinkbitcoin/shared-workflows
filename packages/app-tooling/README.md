@@ -1160,7 +1160,7 @@ clone of shared-workflows:
 
 ```sh
 pnpm exec setup-macos-runner <host> https://github.com/<owner>[/<repository>] [--mode host|tart] [--runners N] \
-  [--labels L] [--name N] [--group G] [--yes]
+  [--labels L] [--name N] [--group G] [--vm-cpus N] [--vm-memory-gb N] [--yes]
 pnpm exec setup-macos-runner <host> --status               # the active version, the mode, each runner, disk and caches
 pnpm exec setup-macos-runner <host> <url> --remove         # stop, uninstall and unregister the runners
 ```
@@ -1172,7 +1172,9 @@ pnpm exec setup-macos-runner <host> <url> --remove         # stop, uninstall and
   another mode needs `--remove` first. `runner/adapters/` holds one adapter
   per mode, which `runner/host-setup.sh` sources. Tart mode reads
   `RUNNER_XCODE_XIP`, `RUNNER_APP_ID`, `RUNNER_APP_INSTALLATION_ID` and
-  `RUNNER_IMAGE` from the laptop's environment, mints no runner token, and
+  `RUNNER_IMAGE` from the laptop's environment, sizes each virtual machine
+  with `--vm-cpus` and `--vm-memory-gb` (by default from the Mac's cores and
+  memory, shared between the slots), mints no runner token, and
   keeps its slot loop, image build and cleaner in `runner/tart/`
   (`docs/runners-tart.md` in shared-workflows).
 

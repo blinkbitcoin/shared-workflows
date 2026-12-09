@@ -12,7 +12,9 @@
 #       runner just in time; kept in RUNNER_HOME/runner.env once given
 #   RUNNER_XCODE_XIP  Apple's Xcode_<version>.xip on this Mac, needed only when
 #       the image has to be built
-#   RUNNER_VM_CPU, RUNNER_VM_MEMORY_GB  each virtual machine's size (6 and 24)
+#   RUNNER_VM_CPU, RUNNER_VM_MEMORY_GB  each virtual machine's CPUs and GB of
+#       memory (remote-setup.sh's --vm-cpus, --vm-memory-gb); kept in runner.env
+#       once given, and on the first setup computed from the Mac (tart_size_vms)
 # The GitHub App's private key goes into the login keychain, by a command
 # adapter_check prints; it is never in a file.
 #
@@ -46,6 +48,8 @@ tart_changed=0
 tart_reload=0
 # The image adapter_setup has just built, until runner.env names it.
 tart_built_image=""
+tart_vm_cpus=""
+tart_vm_memory_gb=""
 
 # tart_config_value KEY - KEY's value in RUNNER_HOME/runner.env; empty when
 # the file or the key is missing.
@@ -92,6 +96,44 @@ tart_image_present() {
   printf '%s\n' "$names" | grep -qxF "$image"
 }
 
+# tart_size_vms - set tart_vm_cpus and tart_vm_memory_gb, the CPUs and GB of
+# memory each slot's virtual machine gets: RUNNER_VM_CPU and
+# RUNNER_VM_MEMORY_GB as passed in (remote-setup.sh's --vm-cpus and
+# --vm-memory-gb), else as runner.env keeps them, else from this Mac: its
+# cores less 2, and its memory less 8 GB, shared between the slots, at least 1
+# each. Dies when the slots together want more than the Mac has (every core,
+# and its memory less 4 GB for macOS), naming what fits; warns below 4 CPUs or
+# 8 GB, where an iOS build is slow. Computed once, outside any $(...), so its
+# die stops the setup.
+tart_size_vms() {
+  local count cores bytes memory_gb default_cpus default_memory cpu_fit memory_fit
+  [ -z "$tart_vm_cpus" ] || return 0
+  count="${RUNNER_COUNT:-1}"
+  cores="$(sysctl -n hw.ncpu 2> /dev/null)" || cores=""
+  bytes="$(sysctl -n hw.memsize 2> /dev/null)" || bytes=""
+  case "$cores" in '' | *[!0-9]*) die "could not read the number of cores (sysctl -n hw.ncpu) to size the virtual machines" ;; esac
+  case "$bytes" in '' | *[!0-9]*) die "could not read the memory size (sysctl -n hw.memsize) to size the virtual machines" ;; esac
+  memory_gb=$((bytes / 1073741824))
+  default_cpus=$(((cores - 2) / count))
+  [ "$default_cpus" -ge 1 ] || default_cpus=1
+  default_memory=$(((memory_gb - 8) / count))
+  [ "$default_memory" -ge 1 ] || default_memory=1
+  tart_vm_cpus="$(tart_setting RUNNER_VM_CPU "$default_cpus")"
+  tart_vm_memory_gb="$(tart_setting RUNNER_VM_MEMORY_GB "$default_memory")"
+  RUNNER_VM_CPU="$tart_vm_cpus" RUNNER_VM_MEMORY_GB="$tart_vm_memory_gb" require_uint RUNNER_VM_CPU RUNNER_VM_MEMORY_GB
+  [ "$tart_vm_cpus" -ge 1 ] && [ "$tart_vm_memory_gb" -ge 1 ] ||
+    die "each virtual machine needs at least 1 CPU and 1 GB (got $tart_vm_cpus CPUs, $tart_vm_memory_gb GB)"
+  cpu_fit=$((cores / count))
+  memory_fit=$(((memory_gb - 4) / count))
+  [ $((count * tart_vm_cpus)) -le "$cores" ] ||
+    die "$count virtual machines of $tart_vm_cpus CPUs want $((count * tart_vm_cpus)), and this Mac has $cores cores: at most $cpu_fit each fit (--vm-cpus $cpu_fit)"
+  [ $((count * tart_vm_memory_gb)) -le $((memory_gb - 4)) ] ||
+    die "$count virtual machines of $tart_vm_memory_gb GB want $((count * tart_vm_memory_gb)) GB, and this Mac has $memory_gb GB, 4 of them for macOS: at most $memory_fit GB each fit (--vm-memory-gb $memory_fit)"
+  [ "$tart_vm_cpus" -ge 4 ] && [ "$tart_vm_memory_gb" -ge 8 ] ||
+    warn "each virtual machine gets $tart_vm_cpus CPUs and $tart_vm_memory_gb GB, under 4 CPUs or 8 GB: iOS builds will be slow"
+  ok "each of $count virtual machines gets $tart_vm_cpus CPUs and $tart_vm_memory_gb GB ($cores cores, $memory_gb GB on this Mac)"
+}
+
 tart_agent_label() { printf '%s.%s\n' "$tart_label_prefix" "$1"; }
 
 adapter_check() {
@@ -118,6 +160,7 @@ adapter_check() {
     die "no $tart_keychain_item key for App $app_id in the login keychain"
   fi
   ok "GitHub App $app_id (installation $installation_id), its key is in the keychain"
+  tart_size_vms
   image="$(tart_setting RUNNER_IMAGE "")"
   if tart_image_present "$image"; then
     ok "image $image"
@@ -160,8 +203,8 @@ tart_config() {
     case "$key" in
       RUNNER_IMAGE) value="${tart_built_image:-$(tart_setting RUNNER_IMAGE "")}" ;;
       RUNNER_GROUP) value="${RUNNER_GROUP:-}" ;;
-      RUNNER_VM_CPU) value="$(tart_setting "$key" 6)" ;;
-      RUNNER_VM_MEMORY_GB) value="$(tart_setting "$key" 24)" ;;
+      RUNNER_VM_CPU) value="$tart_vm_cpus" ;;
+      RUNNER_VM_MEMORY_GB) value="$tart_vm_memory_gb" ;;
       RUNNER_RETRY_SECONDS) value="$(tart_setting "$key" 300)" ;;
       RUNNER_COUNT) value="${RUNNER_COUNT:-1}" ;;
       *) value="$(tart_setting "$key" "")" ;;
@@ -274,6 +317,7 @@ adapter_setup() {
   fi
 
   step "configuration"
+  tart_size_vms
   tart_write "$RUNNER_HOME/runner.env" 600 "$(tart_config)"$'\n'
 
   step "node and Packer (mise)"
@@ -366,7 +410,8 @@ adapter_status() {
     registration="none yet"
     [ ! -f "$RUNNER_STATE_DIR/slot$slot.last-register" ] ||
       registration="$(cat "$RUNNER_STATE_DIR/slot$slot.last-register")"
-    printf '  slot %s  %s, %s; last job: %s; last registration: %s\n' "$slot" "$loaded" "$state" "$last" "$registration"
+    printf '  slot %s  %s CPUs, %s GB; %s, %s; last job: %s; last registration: %s\n' "$slot" "$RUNNER_VM_CPU" \
+      "$RUNNER_VM_MEMORY_GB" "$loaded" "$state" "$last" "$registration"
   done
   image="$RUNNER_IMAGE"
   printf '%s\n' "$names" | grep -qxF "$image" || image="$image (missing)"

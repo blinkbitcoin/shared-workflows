@@ -9,7 +9,12 @@
 # Covers adapter_check (the slot limit, mise, the App identifiers and key, the
 # image, passed in or kept, or its Xcode archive), adapter_setup (a fresh Mac, a ready one that
 # prints only ok lines, a lowered count, changed scripts, a bad Tart download,
-# a failed build), adapter_status and adapter_remove.
+# a failed build), adapter_status and adapter_remove, and the size of each
+# virtual machine (tart_size_vms) against a fake sysctl: the defaults on a
+# 12-core 32 GB Mac (the fake's default) and an 8-core 16 GB one, with one and
+# two slots, a size passed in overriding a kept one and the kept one surviving
+# a re-run, sizes too large for the Mac, the warning below 4 CPUs or 8 GB, and
+# an unreadable sysctl or kept value.
 
 load test_helper
 
@@ -45,6 +50,12 @@ case "$1" in
 esac
 BODY
   stub_cmd security 'exit "${KEY_MISSING:-0}"'
+  # sysctl -n hw.ncpu / hw.memsize: FAKE_CORES (12) and FAKE_MEMORY_GB (32), or
+  # FAKE_MEMSIZE as printed.
+  stub_cmd sysctl 'case "$2" in
+  hw.ncpu) printf "%s\n" "${FAKE_CORES-12}" ;;
+  hw.memsize) printf "%s\n" "${FAKE_MEMSIZE-$((${FAKE_MEMORY_GB:-32} * 1073741824))}" ;;
+esac'
   stub_cmd launchctl 'echo "launchctl $*" >> "$ORDER"; [ "$1" != print ] || exit "${NOT_LOADED:-0}"'
   stub_cmd ssh-keygen 'while [ $# -gt 1 ]; do shift; done; echo key > "$1"; echo "ssh-ed25519 AAAA" > "$1.pub"'
   stub_cmd sudo 'echo "sudo $*" >> "$ORDER"; exec "$@"'
@@ -155,8 +166,8 @@ RUNNER_APP_INSTALLATION_ID=7
 RUNNER_MIN_FREE_GB=60
 RUNNER_PNPM_STORE_CAP_GB=20
 RUNNER_COCOAPODS_CAP_GB=10
-RUNNER_VM_CPU=6
-RUNNER_VM_MEMORY_GB=24
+RUNNER_VM_CPU=5
+RUNNER_VM_MEMORY_GB=12
 RUNNER_RETRY_SECONDS=300" ] || fail "wrong configuration: $config"
   contains "$(cat "$RUNNER_HOME/.mise.toml")" "packer = \"$PACKER_VERSION\"" || fail "no Packer pin"
   grep -q "^mise install --yes$" "$ORDER" || fail "tools not installed: $(cat "$ORDER")"
@@ -241,15 +252,94 @@ RUNNER_RETRY_SECONDS=300" ] || fail "wrong configuration: $config"
   stub_cmd df 'printf "Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x 1 1 %s 1%% /\n" "$((321 * 1048576))"'
   NOT_LOADED=1 in_adapter adapter_status
   [ "$status" -eq 0 ] || fail "failed: $output"
-  [ "$output" = "  slot 1  not loaded, running slot1-9; last job: succeeded 2026-12-09 10:00: slot1-8; last registration: ok 2026-12-09T09:59:00Z
-  slot 2  not loaded, waiting: low disk: 40 GB free; last job: none yet; last registration: failed 2026-12-09T10:00:00Z minting the App token failed: HTTP 401
+  [ "$output" = "  slot 1  5 CPUs, 12 GB; not loaded, running slot1-9; last job: succeeded 2026-12-09 10:00: slot1-8; last registration: ok 2026-12-09T09:59:00Z
+  slot 2  5 CPUs, 12 GB; not loaded, waiting: low disk: 40 GB free; last job: none yet; last registration: failed 2026-12-09T10:00:00Z minting the App token failed: HTTP 401
   image   macos-runner-built (missing)
   cache   pnpm store 2 GB of 20, CocoaPods 2 GB of 10
   free    321 GB on /, a slot waits below 60" ] || fail "wrong status: $output"
   rm "$RUNNER_HOME/state/slot2.waiting" "$RUNNER_HOME/state/slot2.last-register"
   in_adapter adapter_status
-  contains "$output" "slot 2  loaded, idle; last job: none yet; last registration: none yet" || fail "idle slot: $output"
+  contains "$output" "slot 2  5 CPUs, 12 GB; loaded, idle; last job: none yet; last registration: none yet" || fail "idle slot: $output"
   [ -z "$(grep -v '^launchctl print' "$ORDER")" ] || fail "status changed something: $(cat "$ORDER")"
+}
+
+# sizes - the CPUs and GB tart_size_vms settles on, as "CPUS GB".
+sizes() {
+  in_adapter 'tart_size_vms; echo "sizes $tart_vm_cpus $tart_vm_memory_gb"'
+  [ "$status" -eq 0 ] || fail "sizing failed: $output"
+  printf '%s\n' "$output" | sed -n 's/^sizes //p'
+}
+
+@test "size: a 12-core 32 GB Mac gives two slots 5 CPUs and 12 GB each, and one slot 10 and 24" {
+  [ "$(sizes)" = "5 12" ] || fail "two slots: $(sizes)"
+  [ "$(RUNNER_COUNT=1 sizes)" = "10 24" ] || fail "one slot: $(RUNNER_COUNT=1 sizes)"
+  in_adapter adapter_check
+  [ "$status" -eq 0 ] && contains "$output" "each of 2 virtual machines gets 5 CPUs and 12 GB (12 cores, 32 GB on this Mac)" ||
+    fail "check: $output"
+  not_contains "$output" "slow" || fail "warned: $output"
+}
+
+@test "size: an 8-core 16 GB Mac gives two slots 3 CPUs and 4 GB with a warning, and one slot 6 and 8 without" {
+  export FAKE_CORES=8 FAKE_MEMORY_GB=16
+  in_adapter 'tart_size_vms; echo "sizes $tart_vm_cpus $tart_vm_memory_gb"'
+  [ "$status" -eq 0 ] && contains "$output" "sizes 3 4" || fail "two slots: $output"
+  contains "$output" "warn  each virtual machine gets 3 CPUs and 4 GB, under 4 CPUs or 8 GB: iOS builds will be slow" ||
+    fail "no warning: $output"
+  RUNNER_COUNT=1 in_adapter 'tart_size_vms; echo "sizes $tart_vm_cpus $tart_vm_memory_gb"'
+  [ "$status" -eq 0 ] && contains "$output" "sizes 6 8" || fail "one slot: $output"
+  not_contains "$output" "slow" || fail "warned for one slot: $output"
+  RUNNER_VM_CPU=3 RUNNER_COUNT=1 in_adapter tart_size_vms
+  [ "$status" -eq 0 ] && contains "$output" "gets 3 CPUs and 8 GB, under 4 CPUs or 8 GB: iOS builds will be slow" ||
+    fail "few CPUs alone did not warn: $output"
+}
+
+@test "size: sizes passed in are written to runner.env, override kept ones, and are kept on a re-run without them" {
+  set_up_once
+  grep -qx RUNNER_VM_CPU=5 "$RUNNER_HOME/runner.env" && grep -qx RUNNER_VM_MEMORY_GB=12 "$RUNNER_HOME/runner.env" ||
+    fail "defaults not written: $(cat "$RUNNER_HOME/runner.env")"
+  RUNNER_VM_CPU=4 RUNNER_VM_MEMORY_GB=10 in_adapter adapter_setup
+  [ "$status" -eq 0 ] || fail "failed: $output"
+  grep -qx RUNNER_VM_CPU=4 "$RUNNER_HOME/runner.env" && grep -qx RUNNER_VM_MEMORY_GB=10 "$RUNNER_HOME/runner.env" ||
+    fail "passed sizes not written: $(cat "$RUNNER_HOME/runner.env")"
+  # On a Mac whose defaults now differ, the kept sizes still win.
+  FAKE_CORES=16 FAKE_MEMORY_GB=64 in_adapter adapter_setup
+  [ "$status" -eq 0 ] || fail "failed: $output"
+  grep -qx RUNNER_VM_CPU=4 "$RUNNER_HOME/runner.env" && grep -qx RUNNER_VM_MEMORY_GB=10 "$RUNNER_HOME/runner.env" ||
+    fail "kept sizes not kept: $(cat "$RUNNER_HOME/runner.env")"
+  contains "$output" "each of 2 virtual machines gets 4 CPUs and 10 GB (16 cores, 64 GB on this Mac)" || fail "output: $output"
+}
+
+@test "size: more CPUs or memory than the Mac has dies naming what fits, before anything is written" {
+  RUNNER_VM_CPU=7 in_adapter adapter_check
+  [ "$status" -ne 0 ] || fail "7 CPUs twice passed: $output"
+  contains "$output" "2 virtual machines of 7 CPUs want 14, and this Mac has 12 cores: at most 6 each fit (--vm-cpus 6)" ||
+    fail "CPUs: $output"
+  RUNNER_VM_MEMORY_GB=15 in_adapter adapter_setup
+  [ "$status" -ne 0 ] || fail "15 GB twice passed: $output"
+  contains "$output" "2 virtual machines of 15 GB want 30 GB, and this Mac has 32 GB, 4 of them for macOS: at most 14 GB each fit (--vm-memory-gb 14)" ||
+    fail "memory: $output"
+  [ ! -e "$RUNNER_HOME/runner.env" ] || fail "runner.env written: $(cat "$RUNNER_HOME/runner.env")"
+  # A size kept for one slot is too large for two.
+  mkdir -p "$RUNNER_HOME"
+  printf 'RUNNER_VM_CPU=10\nRUNNER_VM_MEMORY_GB=24\n' > "$RUNNER_HOME/runner.env"
+  in_adapter tart_size_vms
+  [ "$status" -ne 0 ] && contains "$output" "at most 6 each fit (--vm-cpus 6)" || fail "kept size: $output"
+  [ "$(RUNNER_VM_CPU=6 RUNNER_VM_MEMORY_GB=14 sizes)" = "6 14" ] || fail "the largest that fits was refused"
+}
+
+@test "size: an unreadable sysctl, or a kept size that is not a whole number of at least 1, dies" {
+  FAKE_CORES="" in_adapter tart_size_vms
+  [ "$status" -ne 0 ] && contains "$output" "could not read the number of cores (sysctl -n hw.ncpu)" || fail "cores: $output"
+  FAKE_MEMSIZE=lots in_adapter tart_size_vms
+  [ "$status" -ne 0 ] && contains "$output" "could not read the memory size (sysctl -n hw.memsize)" || fail "memory: $output"
+  mkdir -p "$RUNNER_HOME"
+  echo RUNNER_VM_CPU=six > "$RUNNER_HOME/runner.env"
+  in_adapter tart_size_vms
+  [ "$status" -ne 0 ] && contains "$output" "RUNNER_VM_CPU must be a non-negative integer (got 'six')" || fail "six: $output"
+  echo RUNNER_VM_MEMORY_GB=0 > "$RUNNER_HOME/runner.env"
+  in_adapter tart_size_vms
+  [ "$status" -ne 0 ] && contains "$output" "each virtual machine needs at least 1 CPU and 1 GB (got 5 CPUs, 0 GB)" ||
+    fail "zero: $output"
 }
 
 @test "remove unloads the agents, deletes the machines and images, unregisters, and removes the files" {

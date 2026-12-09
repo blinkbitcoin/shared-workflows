@@ -307,7 +307,8 @@ tart_fakes() {
   contains "$output" "ok    GitHub App 12 (installation 34), its key is in the keychain" || fail "output: $output"
   [ "$(cat "$HOME/.macos-runner/mode")" = tart ] || fail "mode: $(cat "$HOME/.macos-runner/mode")"
   for line in RUNNER_URL=https://github.com/example-organisation RUNNER_NAME=mac-one RUNNER_COUNT=2 \
-    RUNNER_IMAGE=macos-runner-26.1-built RUNNER_APP_ID=12 RUNNER_APP_INSTALLATION_ID=34; do
+    RUNNER_IMAGE=macos-runner-26.1-built RUNNER_APP_ID=12 RUNNER_APP_INSTALLATION_ID=34 \
+    RUNNER_VM_CPU=7 RUNNER_VM_MEMORY_GB=28; do
     grep -qx "$line" "$tart_home/runner.env" || fail "no $line in runner.env: $(cat "$tart_home/runner.env")"
   done
   for agent in slot1 slot2 disk-clean; do
@@ -329,7 +330,7 @@ tart_fakes() {
   unset RUNNER_URL
   host_setup --status
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  { contains "$output" "mode:     tart" && contains "$output" "slot 1  not loaded, idle; last job: none yet" &&
+  { contains "$output" "mode:     tart" && contains "$output" "slot 1  7 CPUs, 28 GB; not loaded, idle; last job: none yet" &&
     contains "$output" "slot 2" && contains "$output" "image   macos-runner-26.1-built"; } || fail "status: $output"
 
   host_setup --remove --yes

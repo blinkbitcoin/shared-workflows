@@ -28,7 +28,8 @@
 # is only a warning, since a just-in-time runner is listed only while its
 # registration or job is live.
 #
-#   remote-setup.sh HOST URL [--mode M] [--runners N] [--labels L] [--name N] [--group G] [--yes]
+#   remote-setup.sh HOST URL [--mode M] [--runners N] [--labels L] [--name N] [--group G]
+#                   [--vm-cpus N] [--vm-memory-gb N] [--yes]
 #                                         set up or update the runners
 #   remote-setup.sh HOST --status         show their state
 #   remote-setup.sh HOST URL --remove     stop, uninstall, unregister
@@ -46,7 +47,10 @@
 # --labels, --name and --group apply when a runner registers (host-setup.sh's
 # RUNNER_LABELS, RUNNER_NAME, the prefix of each runner's name, and
 # RUNNER_GROUP); --yes makes the changes host-setup.sh would otherwise ask
-# about.
+# about. --vm-cpus and --vm-memory-gb, tart mode only, size each slot's
+# virtual machine (RUNNER_VM_CPU and RUNNER_VM_MEMORY_GB in its runner.env);
+# without them the Mac keeps the sizes runner.env holds, or on the first setup
+# divides its own cores and memory between the slots (docs/runners-tart.md).
 #
 # Environment:
 #   REMOTE_RUNNER_HOME         where the runner files are unpacked on the Mac,
@@ -73,14 +77,15 @@ here="$(cd "$(dirname "$0")" && pwd -P)"
 command_name="${REMOTE_SETUP_COMMAND:-remote-setup.sh}"
 usage() {
   printf 'usage:\n' >&2
-  printf '  %s HOST URL [--mode M] [--runners N] [--labels L] [--name N] [--group G] [--yes]\n' "$command_name" >&2
-  printf '      set up or update the runners (M: host or tart)\n' >&2
+  printf '  %s HOST URL [--mode M] [--runners N] [--labels L] [--name N] [--group G]\n' "$command_name" >&2
+  printf '      [--vm-cpus N] [--vm-memory-gb N] [--yes]\n' >&2
+  printf '      set up or update the runners (M: host or tart; the --vm- sizes are for tart only)\n' >&2
   printf '  %s HOST --status         show their state\n' "$command_name" >&2
   printf '  %s HOST URL --remove     stop, uninstall, unregister\n' "$command_name" >&2
   die "$1"
 }
 
-action=setup host="" url="" labels="" name="" runner_group="" yes=0 mode="" runners=""
+action=setup host="" url="" labels="" name="" runner_group="" yes=0 mode="" runners="" vm_cpus="" vm_memory_gb=""
 positionals=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -88,7 +93,7 @@ while [ "$#" -gt 0 ]; do
       [ "$action" = setup ] || usage "--status and --remove do not go together"
       action="${1#--}"
       ;;
-    --labels | --name | --group | --mode | --runners)
+    --labels | --name | --group | --mode | --runners | --vm-cpus | --vm-memory-gb)
       [ "$#" -ge 2 ] && [ -n "$2" ] || usage "$1 needs a value"
       case "$1" in
         --labels) labels="$2" ;;
@@ -96,6 +101,8 @@ while [ "$#" -gt 0 ]; do
         --group) runner_group="$2" ;;
         --mode) mode="$2" ;;
         --runners) runners="$2" ;;
+        --vm-cpus) vm_cpus="$2" ;;
+        --vm-memory-gb) vm_memory_gb="$2" ;;
       esac
       shift
       ;;
@@ -120,6 +127,15 @@ case "$runners" in
   '') ;;
   *[!0-9]* | 0*) usage "--runners must be a whole number, at least 1 (got '$runners')" ;;
 esac
+case "$vm_cpus" in
+  *[!0-9]* | 0*) usage "--vm-cpus must be a whole number, at least 1 (got '$vm_cpus')" ;;
+esac
+case "$vm_memory_gb" in
+  *[!0-9]* | 0*) usage "--vm-memory-gb must be a whole number of GB, at least 1 (got '$vm_memory_gb')" ;;
+esac
+if [ -n "$vm_cpus$vm_memory_gb" ] && [ "$action" != setup ]; then
+  usage "--vm-cpus and --vm-memory-gb size the tart virtual machines at setup, not with --$action"
+fi
 
 runner_home="${REMOTE_RUNNER_HOME:-macos-runner}"
 REMOTE_SETUP_WAIT_SECONDS="${REMOTE_SETUP_WAIT_SECONDS:-60}"
@@ -389,6 +405,9 @@ mode="${mode:-${recorded_mode:-host}}"
 if [ -n "$recorded_mode" ] && [ "$mode" != "$recorded_mode" ]; then
   die "$host is set up in $recorded_mode mode; remove it first ($command_name $host $url --remove), then set up $mode"
 fi
+if [ -n "$vm_cpus$vm_memory_gb" ] && [ "$mode" != tart ]; then
+  usage "--vm-cpus and --vm-memory-gb size the tart virtual machines; they go with --mode tart, not $mode mode"
+fi
 [ "$mode" != host ] || require_gh_login
 
 work="$(mktemp -d)" || die "could not create a temporary directory"
@@ -458,6 +477,8 @@ if [ "$mode" = tart ]; then
   for variable in RUNNER_IMAGE RUNNER_APP_ID RUNNER_APP_INSTALLATION_ID; do
     [ -z "${!variable:-}" ] || assignments+=("$variable=$(printf '%q' "${!variable}")")
   done
+  [ -z "$vm_cpus" ] || assignments+=("RUNNER_VM_CPU=$vm_cpus")
+  [ -z "$vm_memory_gb" ] || assignments+=("RUNNER_VM_MEMORY_GB=$vm_memory_gb")
 fi
 yes_flag=""
 [ "$yes" != 1 ] || yes_flag=" --yes"

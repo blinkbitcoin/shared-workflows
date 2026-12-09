@@ -11,7 +11,7 @@
 # and pnpm are fakes.
 #
 # Covers every exit path: no HOST, a bad URL, an unknown flag, a flag without
-# its value, a bad --mode or --runners, --status with --remove, --remove without
+# its value, a bad --mode, --runners, --vm-cpus or --vm-memory-gb, --status with --remove, --remove without
 # a URL, too many arguments, a malformed REMOTE_SETUP_WAIT_SECONDS or
 # REMOTE_RUNNER_HOME; gh not logged in; no version to name the files by, from a
 # package.json or from git; packing, scp, unpacking and ssh failing; the first
@@ -25,7 +25,9 @@
 # tokens in no file and not on stdout; values with spaces and quotes; another
 # mode than the Mac's refused; tart mode with no tokens, its settings passed
 # on, and the Xcode archive copied once, or named on the Mac, or failing to
-# copy; tart setup, --remove and --status with no gh on PATH at all, and host
+# copy; --vm-cpus and --vm-memory-gb passed on as RUNNER_VM_CPU and
+# RUNNER_VM_MEMORY_GB in tart mode and refused in host mode, with --status and
+# with --remove; tart setup, --remove and --status with no gh on PATH at all, and host
 # mode refusing to start without it; the tart slots verified on the Mac: every
 # slot registered, one that registers after a poll, a registration failed
 # during the setup (exit 1 with its message), one failed before it that never
@@ -52,7 +54,7 @@ setup() {
   printf '[user]\n\tname = Test\n\temail = test@example.com\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n' \
     >"$GIT_CONFIG_GLOBAL"
   unset REMOTE_RUNNER_HOME REMOTE_SETUP_COMMAND RUNNER_HOME FAKE_RUNNER_NAMES GITHUB_STEP_SUMMARY \
-    RUNNER_XCODE_XIP RUNNER_IMAGE RUNNER_APP_ID RUNNER_APP_INSTALLATION_ID
+    RUNNER_XCODE_XIP RUNNER_IMAGE RUNNER_APP_ID RUNNER_APP_INSTALLATION_ID RUNNER_VM_CPU RUNNER_VM_MEMORY_GB
   # One look at GitHub unless a test says otherwise, so a broken case fails fast.
   export REMOTE_SETUP_WAIT_SECONDS=0
 
@@ -119,11 +121,12 @@ set -eu
 token() {
   if [ -z "${!1+x}" ]; then echo unset; elif [ "${!1}" = "$FAKE_TOKEN" ]; then echo passed; else echo wrong; fi
 }
-printf 'args=%s\nurl=%s\nmode=%s\ncount=%s\nname=%s\nlabels=%s\ngroup=%s\nhome=%s\ntoken=%s\nremoval=%s\nxip=%s\nimage=%s\napp=%s\ninstallation=%s\n' \
+printf 'args=%s\nurl=%s\nmode=%s\ncount=%s\nname=%s\nlabels=%s\ngroup=%s\nhome=%s\ntoken=%s\nremoval=%s\nxip=%s\nimage=%s\napp=%s\ninstallation=%s\nvm_cpu=%s\nvm_memory=%s\n' \
   "$*" "${RUNNER_URL-<unset>}" "${RUNNER_MODE-<unset>}" "${RUNNER_COUNT-<unset>}" "${RUNNER_NAME-<unset>}" \
   "${RUNNER_LABELS-<unset>}" "${RUNNER_GROUP-<unset>}" "${RUNNER_HOME-<unset>}" "$(token RUNNER_REGISTRATION_TOKEN)" \
   "$(token RUNNER_REMOVAL_TOKEN)" "${RUNNER_XCODE_XIP-<unset>}" "${RUNNER_IMAGE-<unset>}" "${RUNNER_APP_ID-<unset>}" \
-  "${RUNNER_APP_INSTALLATION_ID-<unset>}" >"$HOME/host-setup.record"
+  "${RUNNER_APP_INSTALLATION_ID-<unset>}" "${RUNNER_VM_CPU-<unset>}" "${RUNNER_VM_MEMORY_GB-<unset>}" \
+  >"$HOME/host-setup.record"
 [ "${FAKE_HOST_SETUP_STATUS:-0}" = 0 ] || exit "$FAKE_HOST_SETUP_STATUS"
 home="${RUNNER_HOME:-$HOME/actions-runners}"
 case "$*" in
@@ -259,7 +262,45 @@ shipped() {
     run bash "$SCRIPT" mac https://github.com/example-owner --runners "$bad"
     { [ "$status" -eq 1 ] && contains "$output" "--runners must be a whole number, at least 1 (got '$bad')"; } ||
       fail "runners $bad: $status $output"
+    run bash "$SCRIPT" mac https://github.com/example-owner --mode tart --vm-cpus "$bad"
+    { [ "$status" -eq 1 ] && contains "$output" "--vm-cpus must be a whole number, at least 1 (got '$bad')"; } ||
+      fail "vm-cpus $bad: $status $output"
+    run bash "$SCRIPT" mac https://github.com/example-owner --mode tart --vm-memory-gb "$bad"
+    { [ "$status" -eq 1 ] && contains "$output" "--vm-memory-gb must be a whole number of GB, at least 1 (got '$bad')"; } ||
+      fail "vm-memory-gb $bad: $status $output"
   done
+}
+
+@test "--vm-cpus and --vm-memory-gb are passed on in tart mode, and only when given" {
+  export FAKE_GH_LOGGED_OUT=1
+  laptop_setup mac https://github.com/example-owner --mode tart --vm-cpus 4 --vm-memory-gb 10
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(record vm_cpu)" = 4 ] && [ "$(record vm_memory)" = 10 ] || fail "record: $(cat "$MAC_HOME/host-setup.record")"
+  laptop_setup mac https://github.com/example-owner --vm-memory-gb 12
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(record vm_cpu)" = "<unset>" ] && [ "$(record vm_memory)" = 12 ] || fail "record: $(cat "$MAC_HOME/host-setup.record")"
+  laptop_setup mac https://github.com/example-owner
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(record vm_cpu)" = "<unset>" ] && [ "$(record vm_memory)" = "<unset>" ] ||
+    fail "record: $(cat "$MAC_HOME/host-setup.record")"
+}
+
+@test "--vm-cpus and --vm-memory-gb are refused outside tart mode, and with --status or --remove" {
+  laptop_setup mac https://github.com/example-owner --mode host --vm-cpus 4
+  { [ "$status" -eq 1 ] && contains "$output" "--vm-cpus and --vm-memory-gb size the tart virtual machines; they go with --mode tart, not host mode"; } ||
+    fail "host mode: $status $output"
+  [ ! -e "$MAC_HOME/host-setup.record" ] || fail "host-setup ran"
+  # A Mac set up in host mode, with no --mode: still host.
+  mac_runners 1
+  laptop_setup mac https://github.com/example-owner --vm-memory-gb 8
+  { [ "$status" -eq 1 ] && contains "$output" "not host mode"; } || fail "kept host mode: $status $output"
+  [ ! -e "$MAC_HOME/host-setup.record" ] || fail "host-setup ran"
+  run bash "$SCRIPT" mac --status --vm-cpus 4
+  { [ "$status" -eq 1 ] && contains "$output" "size the tart virtual machines at setup, not with --status"; } ||
+    fail "status: $status $output"
+  run bash "$SCRIPT" mac https://github.com/example-owner --remove --vm-memory-gb 8
+  { [ "$status" -eq 1 ] && contains "$output" "size the tart virtual machines at setup, not with --remove"; } ||
+    fail "remove: $status $output"
 }
 
 @test "--remove and setup without a URL are refused" {
