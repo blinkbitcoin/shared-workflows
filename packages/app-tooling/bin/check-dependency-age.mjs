@@ -68,12 +68,14 @@
 // later stage of alpha, beta, rc (`7.1.0-rc`); a nightly channel (`dev`,
 // `next`) counts only against a pin on that channel.
 //
-// A runtime dependency pinned to a prerelease (`2.0.0-beta.3` in
-// `dependencies` or `optionalDependencies`) is a decision about what ships, so
-// it fails until a rule below names it with its reason, stale or not; a
+// A runtime dependency whose spec names a prerelease (`2.0.0-beta.3`, or a
+// range from one, `^2.0.0-beta5`, in `dependencies` or `optionalDependencies`)
+// is a decision about what ships, so it fails until a rule below names it with
+// its reason, stale or not (lib/runtime-prereleases.mjs, the rule the
+// contract's runtime-prereleases row applies on every pull request too); a
 // development one, a tool or a flake input may be a prerelease freely. A rule
-// with the prerelease's `version` makes each move to another prerelease a
-// decision again, and a stable pin retires it.
+// with the prerelease's `version` (or the whole range) makes each move to
+// another prerelease a decision again, and a stable pin retires it.
 //
 // Exceptions are rules in the `dependencyAge` section of app-tooling.json under
 // --root (lib/config.mjs): `{ "name", "reason", "version"?, "until"? }`, `*`
@@ -93,6 +95,7 @@ import { parseArgs } from 'node:util';
 import { dependencyAgeExceptions, readSection } from '../lib/config.mjs';
 import { flakePins, flakeVerdict } from '../lib/flake-age.mjs';
 import { isProgram } from '../lib/is-program.mjs';
+import { allows, lapsed, nameMatches, prereleaseIn, prereleaseRule } from '../lib/runtime-prereleases.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 
 const DAY = 86_400_000;
@@ -203,7 +206,8 @@ export function packagePins(manifest, file, { allDev = false, devOnly = false } 
   const pins = [];
   for (const [field, kind] of fields) {
     for (const [name, spec] of Object.entries(manifest[field] ?? {})) {
-      pins.push({ source: 'npm', file, kind: allDev ? 'dev' : kind, ...parsePin(name, spec) });
+      const shipped = !allDev && kind === 'runtime';
+      pins.push({ source: 'npm', file, kind: shipped ? kind : 'dev', spec, prerelease: shipped ? prereleaseIn(spec) : null, ...parsePin(name, spec) });
     }
   }
   return pins;
@@ -386,14 +390,7 @@ export async function githubReleases(pin, token, fetchImpl) {
   return { pinnedDate: new Date(release.published_at), releases: counting };
 }
 
-/** Whether `name` matches a rule's name, `*` standing for any run of characters. */
-export function nameMatches(pattern, name) {
-  const escaped = pattern.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'));
-  return new RegExp(`^${escaped.join('.*')}$`).test(name);
-}
-
-/** Whether a rule's `until` day is over at `now` (the day itself still holds). */
-const lapsed = (rule, now) => rule.until !== undefined && now > Date.parse(`${rule.until}T23:59:59.999Z`);
+export { nameMatches };
 
 /**
  * The first rule for `pin`: one whose name matches the pin's (or, for an
@@ -407,13 +404,19 @@ export function ruleFor(pin, rules) {
   );
 }
 
+/** A runtime prerelease's verdict: `allowed` by a rule that has not lapsed, else `prerelease`. */
+function shippedVerdict(pin, rules, now) {
+  const rule = prereleaseRule(pin.name, pin.spec, pin.prerelease, rules);
+  return { pin, status: allows(rule, now) ? 'allowed' : 'prerelease', rule };
+}
+
 /**
  * The verdict on one pin: skipped, ok, stale, or held (stale, by a rule that
- * has not lapsed); a runtime prerelease within its limit is `prerelease` with
- * no rule for it and `allowed` with one.
+ * has not lapsed); a runtime prerelease that is not stale (a range has no
+ * age) is `prerelease` with no rule for it and `allowed` with one.
  */
 export async function checkPin(pin, options, { fetch: fetchImpl, token, now }) {
-  if (pin.skip) return { pin, status: 'skipped' };
+  if (pin.skip) return pin.prerelease ? shippedVerdict(pin, options.rules, now) : { pin, status: 'skipped' };
   const { days: limitDays, cooldown: cooldownDays } = options.limits[pin.kind];
   let verdict;
   if (pin.source === 'flake') {
@@ -425,14 +428,10 @@ export async function checkPin(pin, options, { fetch: fetchImpl, token, now }) {
     verdict = { pinnedDate, ...assess({ pinned: pin.version, pinnedDate, releases, now, limitDays, cooldownDays, patchCooldownDays: options.patchCooldownDays }) };
   }
   const rule = ruleFor(pin, options.rules);
-  const holds = rule !== undefined && !lapsed(rule, now);
-  let status = verdict.stale ? (holds ? 'held' : 'stale') : 'ok';
-  if (status === 'ok' && runtimePrerelease(pin)) status = holds ? 'allowed' : 'prerelease';
-  return { pin, status, rule, limitDays, ...verdict };
+  const holds = allows(rule, now);
+  if (!verdict.stale && pin.prerelease) return { ...shippedVerdict(pin, options.rules, now), limitDays, ...verdict };
+  return { pin, status: verdict.stale ? (holds ? 'held' : 'stale') : 'ok', rule, limitDays, ...verdict };
 }
-
-/** Whether a pin is a prerelease that ships: an npm runtime dependency with a prerelease part. */
-export const runtimePrerelease = (pin) => pin.source === 'npm' && pin.kind === 'runtime' && pin.version.pre.length > 0;
 
 const day = (date) => date.toISOString().slice(0, 10);
 
@@ -449,11 +448,11 @@ export function formatResult(result) {
   if (status === 'skipped') return `  skipped  ${label(pin)}: ${pin.skip}`;
   if (status === 'prerelease') {
     return (
-      `  PRERELEASE ${label(pin)} ${pin.version.text} is a prerelease among the runtime dependencies: ` +
+      `  PRERELEASE ${label(pin)} ${pin.prerelease.range} is a prerelease among the runtime dependencies: ` +
       'pin a stable release, or name it in the dependencyAge section of app-tooling.json with the reason it ships'
     );
   }
-  if (status === 'allowed') return `  allowed  ${label(pin)} ${pin.version.text}, a prerelease that ships: ${result.rule.reason}`;
+  if (status === 'allowed') return `  allowed  ${label(pin)} ${pin.prerelease.range}, a prerelease that ships: ${result.rule.reason}`;
   const line =
     `${label(pin)} ${result.pinnedText ?? pin.version.text} (${day(result.pinnedDate)}) is ${result.age} days old; ` +
     `newer: ${result.newest.version.text} (${day(result.newest.date)}); limit ${result.limitDays} days for a ${pin.kind} dependency`;

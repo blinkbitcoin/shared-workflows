@@ -142,6 +142,7 @@ is a warning in the report, not a failure. See
 | `check:release` | only if you set `release: true` | check.yml (release) |
 | `@commitlint/cli` | optional — a fallback runs | check.yml (commits), pr-title.yml |
 | `package.json` | required | the shared presets and checks, which are written and tested against these versions |
+| a reason in `app-tooling.json` for each prerelease in `dependencies` or `optionalDependencies` | required | check-dependency-age.yml, which fails the same prereleases weekly; this row fails one on the pull request that adds it, or on the pin bump that brings in the rule |
 | `Gemfile` | only if you set `release: true` | check.yml (release) via bundler-cache, and scripts/release/fastlane.sh |
 | every gate CI runs, reachable from `make ci` | required | check.yml and test-unit.yml, against your Makefile |
 | every gate `make ci` runs, run by CI | required | your Makefile, against check.yml and test-unit.yml |

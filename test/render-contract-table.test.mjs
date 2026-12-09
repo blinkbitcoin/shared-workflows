@@ -125,6 +125,13 @@ test('a native project directory reads as committed to git', () => {
   );
 });
 
+test('the runtime prereleases row reads as the reason it asks for', () => {
+  assert.equal(
+    targetOf({ kind: 'runtime-prereleases', target: 'package.json' }),
+    'a reason in `app-tooling.json` for each prerelease in `dependencies` or `optionalDependencies`',
+  );
+});
+
 test('a runner input reads as left out, or set to the hosted image of the pinned Xcode or a self-hosted label', () => {
   assert.equal(
     targetOf({ kind: 'hosted-runner', target: 'macos-runner' }),

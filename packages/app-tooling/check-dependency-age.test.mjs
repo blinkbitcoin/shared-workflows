@@ -255,7 +255,7 @@ test('a runtime prerelease fails until an exception names it, a development one 
     [`${REGISTRY}/typescript`]: npmDocument({ '7.1.0-beta': 10 }),
   };
   const manifest = {
-    dependencies: { wallet: '2.0.0-beta.3', charts: '4.0.0-beta' },
+    dependencies: { wallet: '2.0.0-beta.3', charts: '4.0.0-beta', screenguard: '^2.0.0-beta5' },
     optionalDependencies: { maps: '3.0.0-rc.1' },
     devDependencies: { '@typescript/native': 'npm:typescript@7.1.0-beta' },
   };
@@ -267,6 +267,9 @@ test('a runtime prerelease fails until an exception names it, a development one 
       '  PRERELEASE wallet 2.0.0-beta.3 is a prerelease among the runtime dependencies: ' +
         'pin a stable release, or name it in the dependencyAge section of app-tooling.json with the reason it ships',
       '  STALE    charts 4.0.0-beta (2026-08-23) is 100 days old; newer: 4.0.0 (2026-10-22); limit 30 days for a runtime dependency',
+      // A range has no age, but its prerelease bound is what the lockfile holds.
+      '  PRERELEASE screenguard ^2.0.0-beta5 is a prerelease among the runtime dependencies: ' +
+        'pin a stable release, or name it in the dependencyAge section of app-tooling.json with the reason it ships',
       '  PRERELEASE maps 3.0.0-rc.1 is a prerelease among the runtime dependencies: ' +
         'pin a stable release, or name it in the dependencyAge section of app-tooling.json with the reason it ships',
       '',
@@ -275,7 +278,7 @@ test('a runtime prerelease fails until an exception names it, a development one 
   assert.equal(
     bare.stderr,
     '::error::1 pinned versions are older than their limit while a newer release exists: charts\n' +
-      '::error::2 runtime dependencies are prereleases no dependencyAge exception names: wallet, maps\n',
+      '::error::3 runtime dependencies are prereleases no dependencyAge exception names: wallet, screenguard, maps\n',
   );
 
   const named = await run(
@@ -311,8 +314,18 @@ test('a runtime prerelease fails until an exception names it, a development one 
     [
       '--root',
       tree({
-        'package.json': { dependencies: { wallet: '2.0.0-beta.3' }, devDependencies: { '@typescript/native': 'npm:typescript@7.1.0-beta' } },
-        'app-tooling.json': { dependencyAge: { exceptions: [{ name: 'wallet', reason: 'the beta API' }] } },
+        'package.json': {
+          dependencies: { wallet: '2.0.0-beta.3', screenguard: '^2.0.0-beta5' },
+          devDependencies: { '@typescript/native': 'npm:typescript@7.1.0-beta' },
+        },
+        'app-tooling.json': {
+          dependencyAge: {
+            exceptions: [
+              { name: 'wallet', reason: 'the beta API' },
+              { name: 'screenguard', version: '^2.0.0-beta5', reason: 'the 2.0 screen protection' },
+            ],
+          },
+        },
       }),
     ],
     { routes },
@@ -321,7 +334,8 @@ test('a runtime prerelease fails until an exception names it, a development one 
   assert.equal(
     allowed.stdout,
     '  allowed  wallet 2.0.0-beta.3, a prerelease that ships: the beta API\n' +
-      'dependency ages ok (2 checked, 0 held, 1 prerelease(s) allowed, 0 skipped)\n',
+      '  allowed  screenguard ^2.0.0-beta5, a prerelease that ships: the 2.0 screen protection\n' +
+      'dependency ages ok (3 checked, 0 held, 2 prerelease(s) allowed, 0 skipped)\n',
   );
 
   const moved = await run(

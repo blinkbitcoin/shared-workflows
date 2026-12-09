@@ -50,6 +50,7 @@
         "no-copy",
         "tracked-dir",
         "file-mentions",
+        "runtime-prereleases",
         "hosted-runner",
         "caller-permissions"
       ]

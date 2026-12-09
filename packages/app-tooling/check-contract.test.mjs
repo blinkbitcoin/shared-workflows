@@ -66,7 +66,7 @@ const EXPO_STACK = { stack: 'expo', reason: 'expo is a dependency and git tracks
 const BARE_STACK = { stack: 'bare', reason: 'expo is not a dependency in package.json' };
 // What the program prints first for a temporary directory with no expo dependency.
 const BARE_LINE = 'native stack: bare (expo is not a dependency in package.json)';
-function consumer({ files = {}, dirs = [], pkg = {}, callers = {}, stack = EXPO_STACK, tracked = [] } = {}) {
+function consumer({ files = {}, dirs = [], pkg = {}, callers = {}, stack = EXPO_STACK, tracked = [], now = Date.parse('2026-12-01T12:00:00Z') } = {}) {
   const io = {
     tracked: (_root, dir) => tracked.includes(dir),
     read: (file) => (file in files ? files[file] : null),
@@ -96,6 +96,7 @@ function consumer({ files = {}, dirs = [], pkg = {}, callers = {}, stack = EXPO_
     // What each workflow needs its caller to grant: nothing, unless a case
     // hands in a table of its own, so no other case depends on the real one.
     callerPermissions: { workflows: {} },
+    now,
   };
 }
 
@@ -2175,6 +2176,27 @@ test('a release row naming a leaf and its pipeline applies to a caller of either
   // A caller of the beta pipeline builds nothing, so neither project is asked for.
   const beta = check(readContract(), consumer({ callers: { 'cd.yml': caller('publish-beta.yml') }, stack: BARE_STACK }));
   assert.equal(beta.find((r) => r.req.id === 'tracked-dir.ios-build').level, 'skip');
+});
+
+test('a prerelease that ships needs a dependencyAge exception, on every pull request, as the weekly age check asks', () => {
+  const row = (pkg, files = {}) => check(readContract(), consumer({ pkg, files })).find((r) => r.req.id === 'runtime-prereleases.package-json');
+  const stable = row({ dependencies: { react: '19.2.0' }, devDependencies: { typescript: '7.1.0-beta' } });
+  assert.deepEqual([stable.level, stable.detail], ['ok', undefined], 'a development prerelease needs no reason');
+  const pkg = { dependencies: { screenguard: '^2.0.0-beta5' }, optionalDependencies: { maps: '3.0.0-rc.1' } };
+  const unnamed = row(pkg);
+  assert.deepEqual(
+    [unnamed.level, unnamed.reason],
+    ['fail', 'no dependencyAge exception in app-tooling.json allows screenguard ^2.0.0-beta5 (dependencies), maps 3.0.0-rc.1 (optionalDependencies)'],
+  );
+  const exceptions = (list) => ({ 'app-tooling.json': JSON.stringify({ dependencyAge: { exceptions: list } }) });
+  const lapsed = row(pkg, exceptions([{ name: 'screenguard', reason: 'the 2.0 API' }, { name: 'maps', reason: 'was waiting', until: '2026-11-30' }]));
+  assert.deepEqual([lapsed.level, lapsed.reason], ['fail', 'no dependencyAge exception in app-tooling.json allows maps 3.0.0-rc.1 (optionalDependencies; its exception lapsed on 2026-11-30)']);
+  const named = row(pkg, exceptions([{ name: 'screenguard', version: '^2.0.0-beta5', reason: 'the 2.0 API' }, { name: 'maps', version: '3.0.0-rc.1', reason: 'the rc fixes offline tiles' }]));
+  assert.deepEqual([named.level, named.detail], ['ok', '2 allowed']);
+  // The next beta is a decision again: the exception names the one before it.
+  assert.equal(row({ dependencies: { screenguard: '^2.0.0-beta6' } }, exceptions([{ name: 'screenguard', version: '^2.0.0-beta5', reason: 'r' }])).level, 'fail');
+  const broken = row(pkg, { 'app-tooling.json': '{ "dependencyAge": { "exceptions": [{ "name": "maps" }] } }' });
+  assert.deepEqual([broken.level, broken.reason], ['fail', 'app-tooling.json: "dependencyAge.exceptions[0]" needs a reason: a non-empty string']);
 });
 
 // android/app/build.gradle as the React Native template writes it, and as a

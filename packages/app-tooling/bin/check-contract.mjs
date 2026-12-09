@@ -34,6 +34,8 @@ import { isTracked, resolveNativeStack } from '../lib/native-stack.mjs';
 import { pinProblems } from '../lib/pin.mjs';
 import { describeDevDependencyDrift, devDependencyDrift, readDevDependencies, wantedDevDependencies } from '../lib/sync-dependencies.mjs';
 import { answerHelp } from '../lib/usage.mjs';
+import { dependencyAgeExceptions, readSection } from '../lib/config.mjs';
+import { runtimePrereleases } from '../lib/runtime-prereleases.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -95,6 +97,8 @@ export function readConsumer(repository, io = defaultIo, { nativeStack = '' } = 
     // The rule every consumer of lib/native-stack.mjs applies; git is asked
     // only when no input decides.
     stack: resolveNativeStack({ input, dependencies: deps, iosTracked: input === '' && io.tracked(root, 'ios') }),
+    // The day an exception's `until` is read against.
+    now: Date.now(),
   };
 }
 
@@ -1069,6 +1073,24 @@ export const CHECKERS = Object.freeze({
     return absent.length === 0
       ? ok()
       : missing(`${consumer.fastlaneDirectory}/ defines no lane named ${absent.join(', ')}`);
+  },
+
+  // The rule check-dependency-age applies weekly, offline here so it fails on
+  // the pull request that adds a prerelease (lib/runtime-prereleases.mjs).
+  'runtime-prereleases': (req, consumer) => {
+    let rules;
+    try {
+      rules = dependencyAgeExceptions(readSection(consumer.root, 'dependencyAge', consumer.io.read));
+    } catch (error) {
+      return missing(error.message);
+    }
+    const shipped = runtimePrereleases(consumer.pkg, rules, consumer.now);
+    const unnamed = shipped.filter((entry) => !entry.allowed);
+    if (unnamed.length > 0) {
+      const each = unnamed.map((entry) => `${entry.name} ${entry.range} (${entry.field}${entry.rule ? `; its exception lapsed on ${entry.rule.until}` : ''})`);
+      return missing(`no dependencyAge exception in app-tooling.json allows ${each.join(', ')}`);
+    }
+    return ok(shipped.length > 0 ? `${shipped.length} allowed` : undefined);
   },
 
   'make-ci-reaches-ci': (req, consumer) => {

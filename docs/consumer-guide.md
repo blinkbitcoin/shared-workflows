@@ -4774,11 +4774,15 @@ pnpm exec check-dependency-age --runtime-days 14     # a tighter limit for what 
   prerelease on its channel or a later stage, is past the limit; a range has no
   age and is skipped with a note. A stable pin never goes stale for a
   prerelease: a package that only ships betas holds nobody back.
-- **A prerelease that ships:** a runtime dependency pinned to a prerelease
-  (`"wallet-sdk": "2.0.0-beta.3"` in `dependencies`) fails the run until an
-  exception names it with the reason it ships, stale or not; a development
-  dependency may be a prerelease freely. Give the exception the prerelease's
-  `version`, so the next beta is a decision again:
+- **A prerelease that ships:** a runtime dependency whose version names a
+  prerelease, exact or as a range bound (`"wallet-sdk": "2.0.0-beta.3"`,
+  `"^2.0.0-beta5"`, in `dependencies` or `optionalDependencies`), fails the run
+  until an exception names it with the reason it ships, stale or not; a
+  development dependency may be a prerelease freely. The contract's
+  `runtime-prereleases.package-json` row applies the same rule offline, so the
+  Contract job fails on the pull request that adds one, not a week later. Give
+  the exception the prerelease's `version` (or the whole range, `^2.0.0-beta5`),
+  so the next beta is a decision again:
 
   ```json
   { "name": "wallet-sdk", "version": "2.0.0-beta.3", "reason": "the 2.0 API the wallet needs ships only as a beta", "until": "2027-03-01" }

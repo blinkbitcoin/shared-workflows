@@ -912,12 +912,15 @@ rather than with the change. On a laptop it is `make check-dependency-age`.
   rc (`7.1.0-rc`); a nightly channel (`dev`, `next`) counts only against a pin
   on that channel, so a beta is not stale because nightlies ship every day.
 - **A prerelease that ships:** a runtime dependency (`dependencies`,
-  `optionalDependencies`) pinned to a prerelease (`2.0.0-beta.3`) fails the
-  run, stale or not, until an exception below names it with the reason it
-  ships; it is then printed as allowed. A development dependency, a tool or a
-  flake input may be a prerelease without one, and `--dev` counts every
-  dependency as development. An exception with the prerelease's `version`
-  makes each move to another prerelease a decision again.
+  `optionalDependencies`) whose spec names a prerelease, exact (`2.0.0-beta.3`)
+  or as a range bound (`^2.0.0-beta5`), fails the run, stale or not, until an
+  exception below names it with the reason it ships; it is then printed as
+  allowed. A development dependency, a tool or a flake input may be a
+  prerelease without one, and `--dev` counts every dependency as development.
+  An exception with the prerelease's `version` (or the whole range) makes each
+  move to another prerelease a decision again. `lib/runtime-prereleases.mjs`
+  holds the rule, and `check-contract`'s `runtime-prereleases` row applies it
+  offline on every pull request.
 - **Held pins:** the `dependencyAge` section of `app-tooling.json` under
   `--root` (`lib/config.mjs`) lists exceptions, each
   `{ "name", "reason", "version"?, "until"? }`. A stale pin one matches is

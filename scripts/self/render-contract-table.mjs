@@ -58,6 +58,7 @@ function needOnEitherStack(req) {
  */
 export function targetOf(req) {
   if (req.kind === 'one-pin') return 'one shared-workflows commit for every call, package and lockfile entry';
+  if (req.kind === 'runtime-prereleases') return 'a reason in `app-tooling.json` for each prerelease in `dependencies` or `optionalDependencies`';
   if (req.kind === 'caller-permissions') return 'a `permissions:` on every job that calls a shared workflow, granting what that workflow needs';
   const all = Array.isArray(req.target) ? req.target : [req.target];
   const quoted = all.map((t) => `\`${t}\``);
