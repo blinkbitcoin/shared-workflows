@@ -1,5 +1,5 @@
 {
-  "$comment": "The one pinned tool table for every repo on the baseline, and the only file in shared-workflows a tool or platform version is edited in; the npm packages an app takes are pinned in sync/dev-dependencies/package.json, where Dependabot moves them; lefthook is in both, and a test holds the two equal, so Dependabot's bump of the package fails until this file moves with it. `tools` is what check-tool-versions checks, here and in every consumer: match 'exact' means the whole version must agree; 'major' means only the major, for runtimes pinned loosely on purpose. `release` names the GitHub repository a tool is released from and its tag prefix, so check-dependency-age can read each release's date (make check-dependency-age): a pin may lag a newer release by at most 90 days; a 'major' entry has none, as no one release is pinned. `platforms` is what every app is built with and runs on (its own comment). `mise` and `shell` are shared-workflows' own: scripts/self/render-versions.mjs --write generates the [tools] block of its .mise.toml from `mise`, in order, and scripts/lib/versions.sh (with the package's copy, lib/versions.sh) from `shell`, in order. An entry with `tool` takes that tool's version from `tools`, so it is written once; an entry with `platform` (shell) takes its value from `platforms`; an entry with `version` (mise) or `value` (shell) pins something only shared-workflows uses. `comment` lines are written above the entry, an empty line as a bare '#'. `make check-version-pins` fails when a generated file has drifted from this one.",
+  "$comment": "The one pinned tool table for every repo on the baseline, and the only file in shared-workflows a tool or platform version is edited in; the npm packages an app takes are pinned in sync/dev-dependencies/package.json, where Dependabot moves them; lefthook is in both, and a test holds the two equal, so Dependabot's bump of the package fails until this file moves with it. `tools` is what check-tool-versions checks, here and in every consumer: match 'exact' means the whole version must agree; 'major' means only the major, for runtimes pinned loosely on purpose. `release` names the GitHub repository a tool is released from and its tag prefix, so check-dependency-age can read each release's date (make check-dependency-age): a pin may lag a newer release by at most 90 days; a 'major' entry has none, as no one release is pinned. `platforms` is what every app is built with and runs on (its own comment). `mise` and `shell` are shared-workflows' own: scripts/self/render-versions.mjs --write generates the [tools] block of its .mise.toml from `mise`, in order, and scripts/lib/versions.sh (with the package's copy, lib/versions.sh) from `shell`, in order. An entry with `tool` takes that tool's version from `tools` (a `shell` entry naming a tool outside `tools` takes it from that tool's `mise` entry), so it is written once; an entry with `platform` (shell) takes its value from `platforms`; an entry with `version` (mise) or `value` (shell) pins something only shared-workflows uses. `comment` lines are written above the entry, an empty line as a bare '#'. `make check-version-pins` fails when a generated file has drifted from this one.",
   "tools": {
     "actionlint": { "version": "1.7.12", "args": ["-version"], "match": "exact", "release": { "repository": "rhysd/actionlint", "tagPrefix": "v" } },
     "shellcheck": { "version": "0.11.0", "args": ["--version"], "match": "exact", "release": { "repository": "koalaman/shellcheck", "tagPrefix": "v" } },
@@ -259,6 +259,17 @@
         "SHA-256 of the osx-arm64 runner tarball of that release, from the osx-arm64",
         "block of the release notes (github.com/actions/runner, tag v2.338.2)."
       ]
-    }
+    },
+    {
+      "name": "RUNNER_NODE_VERSION",
+      "tool": "node",
+      "comment": [
+        "The node, pnpm and Ruby the runner's toolchain installs, which",
+        "scripts/runner/host-setup.sh writes into its .mise.toml: the pins of this",
+        "repository's own .mise.toml, here so the runner payload needs no .mise.toml."
+      ]
+    },
+    { "name": "RUNNER_PNPM_VERSION", "tool": "pnpm" },
+    { "name": "RUNNER_RUBY_VERSION", "tool": "ruby" }
   ]
 }

@@ -75,3 +75,9 @@ export ACTIONS_RUNNER_VERSION="2.338.2"
 # SHA-256 of the osx-arm64 runner tarball of that release, from the osx-arm64
 # block of the release notes (github.com/actions/runner, tag v2.338.2).
 export ACTIONS_RUNNER_SHA256="25a065af409ffa317ab4d5a3b614dd15fc9c40f2172bc1b35a1b1258e919a388"
+# The node, pnpm and Ruby the runner's toolchain installs, which
+# scripts/runner/host-setup.sh writes into its .mise.toml: the pins of this
+# repository's own .mise.toml, here so the runner payload needs no .mise.toml.
+export RUNNER_NODE_VERSION="26"
+export RUNNER_PNPM_VERSION="12"
+export RUNNER_RUBY_VERSION="3.3"

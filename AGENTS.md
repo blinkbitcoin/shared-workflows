@@ -36,8 +36,9 @@ scripts/release/    version and store notes resolution, fastlane invocation, rel
 scripts/security/   check-security.yml: one scanner runner per job and their lib/runner.sh,
                     scan.sh (every job, then the verdict), and the CI bridges
                     (settings, artifact-prefix, run-job, verdict, label-sarif, binaries-fetch)
-scripts/runner/     a self-hosted macOS runner: host-setup (the Mac, the runner, its service)
-                    and job-cleanup (the job-started and job-completed hooks)
+scripts/runner/     a self-hosted macOS runner: host-setup (the Mac, the runner, its service),
+                    job-cleanup (the job-started and job-completed hooks) and remote-setup
+                    (ships them to the Mac over ssh and runs host-setup there)
 scripts/setup/      a consumer's machine setup (toolchain, android, ios, all), pins in lib/versions.sh
                     (generated from packages/app-tooling/versions.json)
 scripts/web/        web export, Playwright install and run
@@ -92,6 +93,7 @@ packages/           app-tooling (tooling any repo installs; presets/ holds the p
                     e2e/ the Maestro suite runner copies, bin/serve-dist.mjs the web preview,
                     bin/trace-run.mjs where a GitHub Actions run spent its time,
                     bin/check-dependency-age.mjs the age limit on pinned versions,
+                    runner/ the macOS runner script copies bin/setup-macos-runner.mjs ships,
                     fixtures/template/ the template's files, before and after)
 deploy/ota/         the self-hosted OTA update server (Docker Compose), only needed with OTA on
 docs/               consumer-guide, adopting-an-existing-repo, release-runbook, ota, security,

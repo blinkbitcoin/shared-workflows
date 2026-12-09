@@ -11,8 +11,8 @@
 # Covers every die: an unknown argument; no RUNNER_URL; a malformed
 # RUNNER_MIN_FREE_GB or cache cap; not Apple Silicon; no reading from df; too little disk at
 # first setup (and not once configured); automatic login not set (never changed,
-# even with --yes); no GUI session; a change refused without --yes; no pins to
-# copy; toolchain.sh or ios.sh failing; a failed download, a checksum mismatch
+# even with --yes); no GUI session; a change refused without --yes;
+# toolchain.sh or ios.sh failing; a failed download, a checksum mismatch
 # and a failed unpack; a configured runner at an older or unknown version
 # (refused, never upgraded; a newer one is a runner that updated itself);
 # no registration token; config.sh failing; a login zsh failing or printing
@@ -21,7 +21,8 @@
 # no written file; an existing .env keeping its other lines; the cache caps
 # written to .env; a runner group;
 # RUNNER_NAME from hostname; a running service restarted for new settings; and
-# the installed hook wrappers running the cleanup from RUNNER_DIR.
+# the installed hook wrappers running the cleanup from RUNNER_DIR; and a run
+# from the shipped payload (runner/, lib/, setup/) with no .mise.toml.
 #
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
 load test_helper
@@ -408,14 +409,15 @@ first_run() { RUNNER_REGISTRATION_TOKEN=token-for-the-first-run host_setup --yes
   contains "$output" "could not restart the service to read the new settings" || fail "output: $output"
 }
 
-@test "no pins to copy from the checkout's .mise.toml is refused" {
-  local checkout="$BASE/checkout"
-  mkdir -p "$checkout/scripts"
-  cp -R "$REPO_ROOT/scripts/runner" "$REPO_ROOT/scripts/lib" "$REPO_ROOT/scripts/setup" "$checkout/scripts/"
-  printf '[tools]\nshellcheck = "0.11.0"\n' >"$checkout/.mise.toml"
-  run bash "$checkout/scripts/runner/host-setup.sh" --yes </dev/null
-  [ "$status" -eq 1 ] || fail "exited $status: $output"
-  contains "$output" "no node, pnpm or ruby pin in $checkout/.mise.toml" || fail "output: $output"
+@test "it runs from the shipped payload alone, its pins from lib/versions.sh with no .mise.toml" {
+  local payload="$BASE/payload"
+  mkdir -p "$payload"
+  cp -R "$REPO_ROOT/scripts/runner" "$REPO_ROOT/scripts/lib" "$REPO_ROOT/scripts/setup" "$payload/"
+  RUNNER_REGISTRATION_TOKEN=token-for-the-first-run run bash "$payload/runner/host-setup.sh" --yes </dev/null
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(sed -nE 's/^(node|pnpm|ruby) = //p' "$RUNNER_DIR/toolchain/.mise.toml" | tr '\n' ' ')" = \
+    "\"$RUNNER_NODE_VERSION\" \"$RUNNER_PNPM_VERSION\" \"$RUNNER_RUBY_VERSION\" " ] ||
+    fail "toolchain pins: $(cat "$RUNNER_DIR/toolchain/.mise.toml")"
 }
 
 @test "mktemp failing is refused, for a written file and for the download" {

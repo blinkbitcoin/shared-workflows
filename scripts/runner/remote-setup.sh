@@ -1,10 +1,21 @@
 #!/usr/bin/env bash
 # Set up, update, inspect or remove the self-hosted macOS runner on a Mac over
-# ssh, from a laptop with a checkout of this repository. It ships the checkout's
-# HEAD commit to the Mac as a git bundle (the Mac needs no access to GitHub for
-# it), mints the registration token with your own `gh` login when the runner is
-# not yet registered, runs scripts/runner/host-setup.sh there in a terminal and
-# checks that the runner came online.
+# ssh, from a laptop. An app runs it as `pnpm exec setup-macos-runner`, from
+# the app-tooling package it has installed; a contributor runs
+# scripts/runner/remote-setup.sh from a checkout of this repository, which is
+# the same thing.
+#
+# It packs the runner files from the tree it sits in (runner/, lib/ and setup/:
+# the package's root, or a checkout's scripts/, as they are on disk) into a
+# tarball, copies it to the Mac with scp, unpacks it into
+# ~/macos-runner/<version> and points ~/macos-runner/current at it, so the Mac
+# needs no access to GitHub for it. <version> is the package's version, or in a
+# checkout `git describe --always --dirty` (a tag and commit count when there
+# is a tag, then the short commit, and -dirty for uncommitted changes, which
+# are shipped too). It mints the registration token with your own `gh` login
+# when the runner is not yet registered, runs runner/host-setup.sh from
+# ~/macos-runner/current in a terminal, keeps the newest two versions there and
+# deletes older ones, and checks that the runner came online.
 #
 #   remote-setup.sh HOST URL [--labels L] [--name N] [--group G] [--yes]   set up or update the runner
 #   remote-setup.sh HOST --status                                           show its state
@@ -18,23 +29,24 @@
 # host-setup.sh would otherwise ask about.
 #
 # Environment:
-#   REMOTE_CHECKOUT            where the checkout lives on the Mac, relative to
-#                              its home (default shared-workflows)
+#   REMOTE_RUNNER_HOME         where the runner files are unpacked on the Mac,
+#                              relative to its home (default macos-runner)
 #   RUNNER_DIR                 the runner's directory on the Mac, relative to its
 #                              home or absolute (default actions-runner)
 #   REMOTE_SETUP_WAIT_SECONDS  how long to wait for the runner to show as online
 #                              on GitHub (default 60)
+#   REMOTE_SETUP_COMMAND       the name the usage shows (default remote-setup.sh);
+#                              the package's setup-macos-runner sets it
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 . "$here/../lib/common.sh"
 
+command_name="${REMOTE_SETUP_COMMAND:-remote-setup.sh}"
 usage() {
-  cat >&2 <<'EOF'
-usage:
-  remote-setup.sh HOST URL [--labels L] [--name N] [--group G] [--yes]   set up or update the runner
-  remote-setup.sh HOST --status                                           show its state
-  remote-setup.sh HOST URL --remove                                       stop, uninstall, unregister
-EOF
+  printf 'usage:\n' >&2
+  printf '  %s HOST URL [--labels L] [--name N] [--group G] [--yes]   set up or update the runner\n' "$command_name" >&2
+  printf '  %s HOST --status                                           show its state\n' "$command_name" >&2
+  printf '  %s HOST URL --remove                                       stop, uninstall, unregister\n' "$command_name" >&2
   die "$1"
 }
 
@@ -69,14 +81,17 @@ if [ "$mode" != status ]; then
   [ -n "$url" ] || usage "no URL given"
 fi
 
-checkout="${REMOTE_CHECKOUT:-shared-workflows}"
+runner_home="${REMOTE_RUNNER_HOME:-macos-runner}"
 runner_dir="${RUNNER_DIR:-actions-runner}"
 REMOTE_SETUP_WAIT_SECONDS="${REMOTE_SETUP_WAIT_SECONDS:-60}"
 require_uint REMOTE_SETUP_WAIT_SECONDS:"seconds to wait for the runner to show as online"
 wait_seconds="$REMOTE_SETUP_WAIT_SECONDS"
-case "$checkout" in
-  '' | /*) die "REMOTE_CHECKOUT must be a path relative to the Mac's home (got '$checkout')" ;;
+case "$runner_home" in
+  '' | /*) die "REMOTE_RUNNER_HOME must be a path relative to the Mac's home (got '$runner_home')" ;;
 esac
+# How many unpacked versions stay on the Mac after a successful setup: the
+# active one and the one before it, to go back to.
+kept_versions=2
 
 # The owner, and the repository when the URL names one; api is the REST path
 # both the token and the runner list hang off.
@@ -96,7 +111,7 @@ if [ -n "$url" ]; then
   fi
 fi
 
-# The commands run on the Mac, one script for every read and the shipping,
+# The commands run on the Mac, one script for every read, the unpacking and the pruning,
 # chosen by its first argument. It is sent on ssh's stdin (`bash -s`), so no
 # quoting is nested: its arguments are quoted once, with printf %q.
 # shellcheck disable=SC2016 # expanded on the Mac, not here
@@ -119,14 +134,36 @@ in_gui_session() {
 }
 case "$action" in
   ship)
-    checkout="$HOME/$2" bundle="$HOME/$2.bundle"
-    trap "rm -f \"$bundle\"" EXIT
-    if [ ! -d "$checkout/.git" ]; then
-      git -c advice.detachedHead=false clone --quiet "$bundle" "$checkout"
-    else
-      git -C "$checkout" fetch --quiet "$bundle" HEAD
-      git -c advice.detachedHead=false -C "$checkout" checkout --quiet --detach FETCH_HEAD
-    fi
+    # Unpacked beside the versions first, then moved into place, so a failed
+    # unpack leaves current and every version as they were.
+    home="$HOME/$2" version="$3" archive="$HOME/$2.tar.gz" staging=""
+    trap "rm -f \"$archive\"; [ -z \"\$staging\" ] || rm -rf \"\$staging\"" EXIT
+    mkdir -p "$home"
+    staging="$(mktemp -d "$home/.unpack.XXXXXX")"
+    tar -xzf "$archive" -C "$staging"
+    rm -rf "${home:?}/$version"
+    mv "$staging" "$home/$version"
+    staging=""
+    ln -sfn "$version" "$home/current"
+    ;;
+  prune)
+    # Keeps the active version and the newest others up to the count, by when
+    # each was unpacked; deletes the rest and names each one.
+    home="$HOME/$2" keep="$3"
+    active="$(readlink "$home/current" 2>/dev/null || true)"
+    kept=0
+    [ -z "$active" ] || kept=1
+    entries="$(ls -t "$home")"
+    while IFS= read -r entry; do
+      case "$entry" in "" | current | "$active") continue ;; esac
+      [ -d "$home/$entry" ] && [ ! -L "$home/$entry" ] || continue
+      if [ "$kept" -lt "$keep" ]; then
+        kept=$((kept + 1))
+      else
+        rm -rf "${home:?}/$entry"
+        printf "removed %s\n" "$entry"
+      fi
+    done <<<"$entries"
     ;;
   configured)
     if [ -f "$(under_home "$2")/.runner" ]; then echo yes; else echo no; fi
@@ -142,8 +179,8 @@ case "$action" in
     if in_gui_session "$dir"; then echo gui=yes; else echo gui=no; fi
     ;;
   status)
-    checkout="$HOME/$2" dir="$(under_home "$3")"
-    printf "commit:   %s\n" "$(git -C "$checkout" log -1 --oneline 2>/dev/null || echo "no checkout at $checkout")"
+    home="$HOME/$2" dir="$(under_home "$3")"
+    printf "version:  %s\n" "$(readlink "$home/current" 2>/dev/null || echo "no runner files at $home/current")"
     if [ -x "$dir/svc.sh" ]; then
       echo "service:"
       (cd "$dir" && ./svc.sh status 2>&1 || true) | sed "s/^/  /"
@@ -216,7 +253,7 @@ require_gh_login() {
 
 if [ "$mode" = status ]; then
   require_cmd ssh
-  remote status "$checkout" "$runner_dir" || die "could not read the runner's state on $host over ssh"
+  remote status "$runner_home" "$runner_dir" || die "could not read the runner's state on $host over ssh"
   exit 0
 fi
 
@@ -235,30 +272,50 @@ if [ "$mode" = remove ]; then
     exit "$status"
   fi
   printf 'Removed the runner from %s and its service from %s.\n' "$url" "$host"
-  printf 'The checkout (~/%s) and the toolchain stay on the Mac.\n' "$checkout"
+  printf 'The runner files (~/%s) and the toolchain stay on the Mac.\n' "$runner_home"
   exit 0
 fi
 
 # Setup.
-require_cmd ssh scp git gh
-repository_root="$(git -C "$here/../.." rev-parse --show-toplevel)" ||
-  die "$here/../.. is not a git checkout"
-changes="$(git -C "$repository_root" status --porcelain)" || die "git status failed in $repository_root"
-[ -z "$changes" ] ||
-  die "the checkout in $repository_root has uncommitted changes; commit or stash them first, because only commits are shipped to the Mac"
+require_cmd ssh scp tar gh
+payload_root="$(cd "$here/.." && pwd -P)"
+
+# payload_version - the name of the version directory on the Mac: the version
+# in package.json when this runs from the installed package, which has one
+# beside runner/; in a checkout, `git describe --always --dirty`. Called
+# through $(...), so a failure returns and the caller dies.
+payload_version() {
+  local version
+  if [ -f "$payload_root/package.json" ]; then
+    version="$(sed -nE 's/^  "version": *"([^"]+)".*/\1/p' "$payload_root/package.json")" || return 1
+  else
+    version="$(git -C "$payload_root" describe --always --dirty 2>/dev/null)" || return 1
+  fi
+  [[ "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || return 1
+  printf '%s\n' "$version"
+}
+if [ -f "$payload_root/package.json" ]; then
+  version="$(payload_version)" || die "no version in $payload_root/package.json to name the runner files by"
+else
+  require_cmd git
+  version="$(payload_version)" ||
+    die "git describe could not name a version for $payload_root; run this from a git checkout, or from the app-tooling package"
+  log "shipping the runner files in $payload_root as they are on disk, uncommitted changes included"
+fi
 require_gh_login
 
 work="$(mktemp -d)" || die "could not create a temporary directory"
 trap 'rm -rf "$work"' EXIT
 
-group "Ship the checkout"
-git -C "$repository_root" bundle create --quiet "$work/checkout.bundle" HEAD ||
-  die "git bundle could not pack HEAD of $repository_root"
-scp -q "$work/checkout.bundle" "$host:$checkout.bundle" || die "could not copy the bundle to $host"
-remote ship "$checkout" || die "could not check the bundle out into ~/$checkout on $host"
-commit="$(git -C "$repository_root" log -1 --format='%h %s')"
+group "Ship the runner files"
+# COPYFILE_DISABLE keeps macOS tar from adding a ._ file of extended
+# attributes beside each file.
+env COPYFILE_DISABLE=1 tar -czf "$work/runner.tar.gz" -C "$payload_root" runner lib setup ||
+  die "could not pack runner/, lib/ and setup/ of $payload_root"
+scp -q "$work/runner.tar.gz" "$host:$runner_home.tar.gz" || die "could not copy the runner files to $host"
+remote ship "$runner_home" "$version" || die "could not unpack the runner files into ~/$runner_home/$version on $host"
 endgroup
-printf 'Shipped %s to %s:~/%s\n' "$commit" "$host" "$checkout"
+printf 'Shipped %s to %s:~/%s/%s\n' "$version" "$host" "$runner_home" "$version"
 
 configured="$(remote configured "$runner_dir")" || die "could not ask $host whether the runner is registered"
 assignments=("RUNNER_URL=$(printf '%q' "$url")")
@@ -282,13 +339,15 @@ group "Set up the runner on $host"
 # registration token is briefly visible in the Mac's process list, as it is
 # for config.sh anyway; it is single-use and lasts an hour.
 status=0
-ssh -t "$host" "cd \"\$HOME\"/$(printf '%q' "$checkout") && env ${assignments[*]} bash scripts/runner/host-setup.sh$yes_flag" ||
+ssh -t "$host" "cd \"\$HOME\"/$(printf '%q' "$runner_home/current") && env ${assignments[*]} bash runner/host-setup.sh$yes_flag" ||
   status=$?
 endgroup
 if [ "$status" != 0 ]; then
   printf '::error::the setup on %s failed above (exit %s)\n' "$host" "$status" >&2
   exit "$status"
 fi
+remote prune "$runner_home" "$kept_versions" ||
+  warn "could not delete the runner files older than the newest $kept_versions versions in ~/$runner_home on $host"
 
 group "Verify the runner"
 facts="$(remote facts "$runner_dir")" || die "could not read the runner's service and name on $host"
@@ -325,7 +384,7 @@ host     $host
 runner   $runner_name
 labels   $runner_labels
 status   $runner_status
-commit   $commit
+version  $version
 EOF
 if [ "$online" != 1 ]; then
   warn "$runner_name is not online on $url after ${wait_seconds}s; look at ~/Library/Logs/${service:-<service name>}/ on $host"

@@ -1152,6 +1152,34 @@ pnpm exec doctor                                                              # 
   then names `pnpm exec check-contract` for everything else CI holds the app
   to, rather than repeating it.
 
+### The self-hosted macOS runner
+
+`setup-macos-runner` turns a dedicated Apple Silicon Mac into the self-hosted
+runner the iOS E2E jobs can run on, over ssh from the app's laptop, with no
+clone of shared-workflows:
+
+```sh
+pnpm exec setup-macos-runner <host> https://github.com/<owner>[/<repository>] [--labels L] [--name N] [--group G] [--yes]
+pnpm exec setup-macos-runner <host> --status               # the active version, service, disk, caches and log
+pnpm exec setup-macos-runner <host> <url> --remove         # stop, uninstall and unregister the runner
+```
+
+- **What it ships:** `runner/`, `lib/` and `setup/` from the installed package,
+  as a tarball over scp. The Mac unpacks it into `~/macos-runner/<version>`,
+  the package's version, and `~/macos-runner/current` points at it.
+  `runner/host-setup.sh` runs from there in a terminal. After a successful
+  setup the newest two versions stay and older ones are deleted.
+- **Upgrading:** bump the package in the app and run it again. The runner on
+  the Mac is always the version of the package the app pins.
+- **What it needs:** ssh, scp and tar on the laptop, and a `gh` login that may
+  mint runner tokens for the URL. `REMOTE_RUNNER_HOME` (default
+  `macos-runner`, under the Mac's home) moves the unpacked files, and
+  `RUNNER_DIR` the runner itself.
+- **The copies:** `runner/` is a byte-identical copy of `scripts/runner/` in
+  shared-workflows, which a contributor runs as
+  `scripts/runner/remote-setup.sh` from a checkout. The full guide is
+  shared-workflows' `docs/runners.md`, "Self-hosted macOS runner".
+
 ## End-to-end suites
 
 `e2e/` holds byte-identical copies of the scripts `test-e2e.yml` runs on the

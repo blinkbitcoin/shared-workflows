@@ -126,6 +126,15 @@ test('an entry naming a platform pin takes it from platforms, and is refused bes
   assert.throws(() => renderShell({ shell: [{ name: 'X', platform: 'ios.xcode' }] }), /which is not in platforms/);
 });
 
+test('a shell entry naming a tool outside tools takes the version of its mise entry, and may not also set its own', () => {
+  const table = { ...fixed(FIXTURE), shell: [{ name: 'ACT_VERSION', tool: 'act' }] };
+  assert.match(renderShell(table), /^export ACT_VERSION="0\.2\.89"$/m);
+  assert.throws(() => renderShell({ ...table, shell: [{ name: 'ACT_VERSION', tool: 'act', value: '1' }] }), /shell\[0\] \(ACT_VERSION\) names the tool act, whose version is in mise, and also sets its own value; keep one/);
+  // A mise entry without a tool, or without a version of its own, pins nothing for a shell entry.
+  const unpinned = { ...table, mise: [{ version: '1' }, { tool: 'act' }] };
+  assert.throws(() => renderShell(unpinned), /shell\[0\] \(ACT_VERSION\) names act, which is not in tools, and sets no value/);
+});
+
 test('an entry with neither a tool nor a value of its own is refused', () => {
   assert.throws(() => renderShell(withEntry('shell', { name: 'LOST' })), /shell\[0\] \(LOST\) has neither tool nor value/);
 });

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Turn a dedicated Apple Silicon Mac into a self-hosted GitHub Actions runner
-# for iOS simulator E2E, running directly on the Mac (no virtual machines). Run
-# it from a checkout of this repository, as the user the runner will run as,
-# logged in at the Mac's own screen:
+# for iOS simulator E2E, running directly on the Mac (no virtual machines).
+# remote-setup.sh (the app-tooling package's setup-macos-runner) ships it to the
+# Mac with runner/, lib/ and setup/ beside it and runs it there; on the Mac
+# itself, run it from such a tree (a checkout's scripts/ is one), as the user
+# the runner will run as, logged in at the Mac's own screen:
 #
 #   RUNNER_URL=https://github.com/<organisation> \
 #   RUNNER_REGISTRATION_TOKEN=<token> \
@@ -58,7 +60,6 @@ if [ -z "${RUNNER_NAME:-}" ]; then
   RUNNER_NAME="$(hostname -s)"
 fi
 setup_scripts="${HOST_SETUP_SCRIPTS:-$here/../setup}"
-repository_root="$(cd "$here/../.." && pwd -P)"
 first_setup_free_gb=150
 # Set when a hook or .env changes, so a running service is restarted to read them.
 runner_changed=0
@@ -162,14 +163,14 @@ fi
 
 # toolchain.sh and ios.sh set up an app's root: they read its .mise.toml, and
 # toolchain.sh ends with the app's `make install`. The runner has no app, so
-# it gets a directory of its own, with this repository's node, pnpm and Ruby
-# pins and an install target with nothing to install.
+# it gets a directory of its own, with the node, pnpm and Ruby pins of
+# lib/versions.sh (the same as this repository's .mise.toml, which the runner
+# payload does not carry) and an install target with nothing to install.
 step "toolchain and Xcode"
 toolchain="$RUNNER_DIR/toolchain"
-mise_pins="$(grep -E '^(node|pnpm|ruby) = ' "$repository_root/.mise.toml")" ||
-  die "no node, pnpm or ruby pin in $repository_root/.mise.toml"
 write_if_changed "$toolchain/.mise.toml" 644 \
-  "$(printf '# Written by scripts/runner/host-setup.sh from the pins of its .mise.toml.\n[tools]\n%s' "$mise_pins")"$'\n'
+  "$(printf '# Written by scripts/runner/host-setup.sh from the pins of lib/versions.sh.\n[tools]\nnode = "%s"\npnpm = "%s"\nruby = "%s"' \
+    "$RUNNER_NODE_VERSION" "$RUNNER_PNPM_VERSION" "$RUNNER_RUBY_VERSION")"$'\n'
 # shellcheck disable=SC2016  # a comment in the Makefile, not an expansion
 write_if_changed "$toolchain/Makefile" 644 \
   "$(printf '# Written by scripts/runner/host-setup.sh: toolchain.sh runs `make install`\n# when there is one, and the runner has no dependencies of its own.\ninstall:\n\t@true')"$'\n'
@@ -228,8 +229,8 @@ else
 fi
 
 # The hook and the one library it sources are copied in the repository's own
-# layout (runner/ beside lib/), so the hook works wherever this checkout is,
-# or after it is gone. The runner calls a hook with no arguments, so each
+# layout (runner/ beside lib/), so the hook works wherever this copy is, or
+# after it is gone. The runner calls a hook with no arguments, so each
 # phase has a two-line wrapper that names it.
 step "job hooks"
 hooks="$RUNNER_DIR/hooks"

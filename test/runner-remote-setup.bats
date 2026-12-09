@@ -1,24 +1,30 @@
 #!/usr/bin/env bats
 # scripts/runner/remote-setup.sh - sets up, inspects or removes the runner on a
-# Mac over ssh, from a laptop checkout. The laptop is a real git repository in
-# $BATS_TEST_TMPDIR holding a copy of the script, scripts/lib/common.sh and a
-# fake scripts/runner/host-setup.sh that records what it was given. The Mac is
-# a directory, MAC_HOME: the fake ssh runs the remote command there with bash,
-# HOME set to it, so the bundle really is cloned and fetched by git; the fake
-# scp copies into it. gh, launchctl and pnpm are fakes, and so are the runner's
-# svc.sh and config.sh for --status and --remove.
+# Mac over ssh, from a laptop. The laptop is a real git repository in
+# $BATS_TEST_TMPDIR holding a copy of the script, scripts/lib/common.sh, a
+# scripts/setup/ and a fake scripts/runner/host-setup.sh that records what it
+# was given; one case lays the same files out as the installed package, with a
+# package.json. The Mac is a directory, MAC_HOME: the fake ssh runs the remote
+# command there with bash, HOME set to it, so the tarball really is unpacked
+# into a version directory and current repointed; the fake scp copies into it.
+# gh, launchctl and pnpm are fakes, and so are the runner's svc.sh and
+# config.sh for --status and --remove.
 #
 # Covers every exit path: no HOST, a bad URL, an unknown flag, a flag without
 # its value, --status with --remove, --remove without a URL, too many
-# arguments, a malformed REMOTE_SETUP_WAIT_SECONDS or REMOTE_CHECKOUT; a dirty
-# tree; gh not logged in; scp and ssh failing; the first clone and the update;
-# the token minted only when .runner is missing, through the organisation's
-# and the repository's API paths, and its mint failing; the token in no file
-# and not on stdout; values with spaces and quotes; host-setup failing; the
-# GUI domain check failing (a warning, exit 0); the runner online, online
-# after a poll, and never online (exit 1); --status, and its ssh failing;
-# --remove with stop failing, with config.sh failing, and its mint failing;
-# and the local temporary directory removed.
+# arguments, a malformed REMOTE_SETUP_WAIT_SECONDS or REMOTE_RUNNER_HOME; gh not
+# logged in; no version to name the files by, from a package.json or from git;
+# packing, scp, unpacking and ssh failing; the first run and an update (a new
+# version directory, current repointed, the oldest versions pruned down to
+# two, and a failed prune only a warning); the version from a checkout, dirty
+# included, and from the package; the token minted only when .runner is
+# missing, through the organisation's and the repository's API paths, and its
+# mint failing; the token in no file and not on stdout; values with spaces and
+# quotes; host-setup failing; the GUI domain check failing (a warning, exit 0);
+# the runner online, online after a poll, and never online (exit 1); --status
+# with the active version, and its ssh failing; --remove with stop failing,
+# with config.sh failing, and its mint failing; the usage under the package's
+# command name; and the local temporary directory removed.
 #
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
 load test_helper
@@ -32,7 +38,7 @@ setup() {
   mkdir -p "$MAC_HOME" "$TMPDIR"
   printf '[user]\n\tname = Test\n\temail = test@example.com\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n' \
     >"$GIT_CONFIG_GLOBAL"
-  unset REMOTE_CHECKOUT RUNNER_DIR FAKE_RUNNER_NAME GITHUB_STEP_SUMMARY
+  unset REMOTE_RUNNER_HOME REMOTE_SETUP_COMMAND RUNNER_DIR FAKE_RUNNER_NAME GITHUB_STEP_SUMMARY
   # One look at GitHub unless a test says otherwise, so a broken case fails fast.
   export REMOTE_SETUP_WAIT_SECONDS=0
 
@@ -54,7 +60,7 @@ EOF
   stub_cmd launchctl '[ -z "${FAKE_NO_GUI:-}" ]'
   stub_cmd pnpm 'echo "$HOME/pnpm-store"'
   stub_cmd scp '[ -z "${FAKE_SCP_FAIL:-}" ] || exit 1
-cp "$2" "$MAC_HOME/${3#*:}"'
+if [ -n "${FAKE_SCP_CORRUPT:-}" ]; then echo "not a tarball" >"$MAC_HOME/${3#*:}"; else cp "$2" "$MAC_HOME/${3#*:}"; fi'
   # ssh: log the call (the token masked, as it is never to land in a file) and
   # its stdin, then run the command on the "Mac".
   cat >"$BATS_TEST_TMPDIR/stub-bin/ssh" <<'EOF'
@@ -62,13 +68,15 @@ cp "$2" "$MAC_HOME/${3#*:}"'
 call="$*"
 printf '%s\n' "${call//$FAKE_TOKEN/<token>}" >>"$SSH_LOG"
 [ -z "${FAKE_SSH_FAIL:-}" ] || exit 255
+case "$call" in *"${FAKE_SSH_FAIL_ON:-<none>}"*) exit 255 ;; esac
 while [ "$#" -gt 0 ]; do case "$1" in -*) shift ;; *) break ;; esac; done
 shift
 cd "$MAC_HOME" && HOME="$MAC_HOME" exec bash -c "$*"
 EOF
   as_fakes "$BATS_TEST_TMPDIR/stub-bin/ssh"
 
-  mkdir -p "$LAPTOP/scripts/runner" "$LAPTOP/scripts/lib"
+  mkdir -p "$LAPTOP/scripts/runner" "$LAPTOP/scripts/lib" "$LAPTOP/scripts/setup"
+  echo 'echo the setup library' >"$LAPTOP/scripts/setup/lib.sh"
   cp "$SCRIPT" "$LAPTOP/scripts/runner/remote-setup.sh"
   cp "$REPO_ROOT/scripts/lib/common.sh" "$LAPTOP/scripts/lib/common.sh"
   cat >"$LAPTOP/scripts/runner/host-setup.sh" <<'EOF'
@@ -95,6 +103,11 @@ EOF
 }
 
 laptop_setup() { run bash "$LAPTOP/scripts/runner/remote-setup.sh" "$@" </dev/null; }
+# The version a run from the laptop's checkout ships: its short commit, as git
+# describe names it with no tag.
+laptop_version() { git -C "$LAPTOP" rev-parse --short HEAD; }
+# The version directories on the Mac, sorted, each followed by a space.
+versions() { find "$MAC_HOME/macos-runner" -mindepth 1 -maxdepth 1 -type d ! -name '.*' -exec basename {} \; | sort | tr '\n' ' '; }
 record() { sed -n "s/^$1=//p" "$MAC_HOME/host-setup.record"; }
 mac_runner() {
   mkdir -p "$MAC_HOME/actions-runner"
@@ -158,18 +171,31 @@ EOF
   [ "$status" -eq 1 ] && contains "$output" "no URL given" || fail "setup: $status $output"
 }
 
-@test "a malformed REMOTE_SETUP_WAIT_SECONDS or an absolute REMOTE_CHECKOUT is refused" {
-  REMOTE_SETUP_WAIT_SECONDS=soon run bash "$SCRIPT" mac https://github.com/example-owner
-  [ "$status" -eq 1 ] && contains "$output" "REMOTE_SETUP_WAIT_SECONDS" || fail "wait: $status $output"
-  REMOTE_CHECKOUT=/opt/checkout run bash "$SCRIPT" mac https://github.com/example-owner
-  [ "$status" -eq 1 ] && contains "$output" "REMOTE_CHECKOUT must be a path relative" || fail "checkout: $status $output"
+@test "the usage names the command it was run as" {
+  REMOTE_SETUP_COMMAND=setup-macos-runner run bash "$SCRIPT"
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "setup-macos-runner HOST URL [--labels L]" && contains "$output" "setup-macos-runner HOST --status" ||
+    fail "usage: $output"
+  not_contains "$output" "remote-setup.sh" || fail "usage: $output"
 }
 
-@test "a dirty tree is refused before anything is shipped" {
-  echo change >"$LAPTOP/untracked"
-  laptop_setup mac https://github.com/example-owner
-  [ "$status" -eq 1 ] || fail "exited $status: $output"
-  contains "$output" "commit or stash them first" || fail "output: $output"
+@test "a malformed REMOTE_SETUP_WAIT_SECONDS or an absolute REMOTE_RUNNER_HOME is refused" {
+  REMOTE_SETUP_WAIT_SECONDS=soon run bash "$SCRIPT" mac https://github.com/example-owner
+  [ "$status" -eq 1 ] && contains "$output" "REMOTE_SETUP_WAIT_SECONDS" || fail "wait: $status $output"
+  REMOTE_RUNNER_HOME=/opt/runner run bash "$SCRIPT" mac https://github.com/example-owner
+  [ "$status" -eq 1 ] && contains "$output" "REMOTE_RUNNER_HOME must be a path relative to the Mac's home (got '/opt/runner')" ||
+    fail "absolute: $status $output"
+}
+
+@test "a checkout git cannot describe, or a package.json without a version, is refused before anything is shipped" {
+  local plain="$BASE/plain"
+  mkdir -p "$plain"
+  cp -R "$LAPTOP/scripts/." "$plain/"
+  GIT_CEILING_DIRECTORIES="$BASE" run bash "$plain/runner/remote-setup.sh" mac https://github.com/example-owner </dev/null
+  [ "$status" -eq 1 ] && contains "$output" "git describe could not name a version for $plain" || fail "git: $status $output"
+  echo '{ "name": "app-tooling" }' >"$plain/package.json"
+  run bash "$plain/runner/remote-setup.sh" mac https://github.com/example-owner </dev/null
+  [ "$status" -eq 1 ] && contains "$output" "no version in $plain/package.json" || fail "package: $status $output"
   [ ! -s "$SSH_LOG" ] || fail "ssh ran: $(cat "$SSH_LOG")"
 }
 
@@ -180,13 +206,21 @@ EOF
   [ ! -s "$SSH_LOG" ] || fail "ssh ran: $(cat "$SSH_LOG")"
 }
 
-@test "the first run clones, mints a token, runs host-setup and finds the runner online" {
+@test "the first run unpacks the files, mints a token, runs host-setup and finds the runner online" {
   laptop_setup mac https://github.com/example-owner/
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$(git -C "$MAC_HOME/shared-workflows" rev-parse HEAD)" = "$(git -C "$LAPTOP" rev-parse HEAD)" ] ||
-    fail "the Mac's checkout is not the laptop's HEAD"
-  [ ! -e "$MAC_HOME/shared-workflows.bundle" ] || fail "the bundle was left on the Mac"
-  contains "$output" "Shipped $(git -C "$LAPTOP" log -1 --format='%h first commit')" || fail "no commit line: $output"
+  local version
+  version="$(laptop_version)"
+  [ "$(readlink "$MAC_HOME/macos-runner/current")" = "$version" ] || fail "current: $(ls -l "$MAC_HOME/macos-runner")"
+  [ "$(versions)" = "$version " ] || fail "versions: $(versions)"
+  local file
+  for file in runner/remote-setup.sh runner/host-setup.sh lib/common.sh setup/lib.sh; do
+    cmp -s "$MAC_HOME/macos-runner/$version/$file" "$LAPTOP/scripts/$file" || fail "$file was not shipped"
+  done
+  [ -z "$(find "$MAC_HOME/macos-runner/" -name '._*' -o -name '.unpack.*')" ] || fail "left over: $(ls -A "$MAC_HOME/macos-runner")"
+  [ ! -e "$MAC_HOME/macos-runner.tar.gz" ] || fail "the tarball was left on the Mac"
+  contains "$output" "Shipped $version to mac:~/macos-runner/$version" || fail "no version line: $output"
+  contains "$output" "as they are on disk, uncommitted changes included" || fail "no checkout note: $output"
   stub_calls gh | grep -qx 'api -X POST orgs/example-owner/actions/runners/registration-token --jq .token' ||
     fail "gh calls: $(stub_calls gh)"
   stub_calls gh | grep -q '^api --paginate orgs/example-owner/actions/runners ' || fail "gh calls: $(stub_calls gh)"
@@ -194,31 +228,94 @@ EOF
   [ "$(record token)" = passed ] || fail "token: $(record token)"
   [ "$(record name)" = "<unset>" ] && [ "$(record dir)" = "<unset>" ] && [ "$(record args)" = "" ] ||
     fail "record: $(cat "$MAC_HOME/host-setup.record")"
-  grep -q '^-t mac cd "$HOME"/shared-workflows && env RUNNER_URL=' "$SSH_LOG" || fail "ssh calls: $(cat "$SSH_LOG")"
+  grep -q '^-t mac cd "$HOME"/macos-runner/current && env RUNNER_URL=.* bash runner/host-setup.sh$' "$SSH_LOG" ||
+    fail "ssh calls: $(cat "$SSH_LOG")"
   stub_calls launchctl | grep -qx "print gui/$(id -u)/actions.runner.example.mac-one" || fail "launchctl: $(stub_calls launchctl)"
   contains "$output" "runner   mac-one" && contains "$output" "status   online" &&
-    contains "$output" "labels   macos-runner,self-hosted" || fail "summary: $output"
+    contains "$output" "labels   macos-runner,self-hosted" && contains "$output" "version  $version" || fail "summary: $output"
   not_contains "$output" "not running in the logged-in screen session" || fail "warned: $output"
   local group
-  for group in "Ship the checkout" "Set up the runner on mac" "Verify the runner"; do
+  for group in "Ship the runner files" "Set up the runner on mac" "Verify the runner"; do
     traced "$output" "$group" || fail "no timed group $group: $output"
   done
 }
 
-@test "a re-run fetches the new commit into the existing checkout and mints no token" {
+@test "an update unpacks a new version, repoints current, keeps two versions and mints no token" {
   laptop_setup mac https://github.com/example-owner --yes
   [ "$status" -eq 0 ] || fail "first run exited $status: $output"
-  git -C "$MAC_HOME/shared-workflows" checkout -q -b some-branch
+  local first second third
+  first="$(laptop_version)"
+  touch -t 202601010000 "$MAC_HOME/macos-runner/$first"
   git -C "$LAPTOP" commit -q --allow-empty -m "second commit"
+  second="$(laptop_version)"
   : >"$(stub_log gh)"
   laptop_setup mac https://github.com/example-owner --yes
   [ "$status" -eq 0 ] || fail "second run exited $status: $output"
-  [ "$(git -C "$MAC_HOME/shared-workflows" log -1 --format=%s)" = "second commit" ] ||
-    fail "the Mac has $(git -C "$MAC_HOME/shared-workflows" log -1 --oneline)"
-  [ ! -e "$MAC_HOME/shared-workflows.bundle" ] || fail "the bundle was left on the Mac"
+  [ "$(readlink "$MAC_HOME/macos-runner/current")" = "$second" ] || fail "current: $(ls -l "$MAC_HOME/macos-runner")"
+  [ "$(versions)" = "$(printf '%s\n' "$first" "$second" | sort | tr '\n' ' ')" ] || fail "versions: $(versions)"
   not_contains "$(stub_calls gh)" registration-token || fail "minted a token: $(stub_calls gh)"
   [ "$(record token)" = unset ] || fail "token: $(record token)"
   [ "$(record args)" = --yes ] || fail "args: $(record args)"
+  touch -t 202601020000 "$MAC_HOME/macos-runner/$second"
+  echo "echo changed" >"$LAPTOP/scripts/setup/lib.sh"
+  third="$(laptop_version)-dirty"
+  laptop_setup mac https://github.com/example-owner --yes
+  [ "$status" -eq 0 ] || fail "third run exited $status: $output"
+  [ "$(readlink "$MAC_HOME/macos-runner/current")" = "$third" ] || fail "current: $(ls -l "$MAC_HOME/macos-runner")"
+  [ "$(cat "$MAC_HOME/macos-runner/$third/setup/lib.sh")" = "echo changed" ] || fail "the uncommitted change was not shipped"
+  [ "$(versions)" = "$(printf '%s\n' "$second" "$third" | sort | tr '\n' ' ')" ] || fail "versions: $(versions)"
+  contains "$output" "removed $first" || fail "no pruning line: $output"
+}
+
+@test "from the installed package the version is the package's, and git is not needed" {
+  local package="$BASE/package"
+  mkdir -p "$package"
+  cp -R "$LAPTOP/scripts/." "$package/"
+  printf '{\n  "name": "app-tooling",\n  "version": "9.8.7",\n  "type": "module"\n}\n' >"$package/package.json"
+  stub_cmd git 'exit 1'
+  run bash "$package/runner/remote-setup.sh" mac https://github.com/example-owner </dev/null
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(readlink "$MAC_HOME/macos-runner/current")" = 9.8.7 ] || fail "current: $(ls -l "$MAC_HOME/macos-runner")"
+  [ -f "$MAC_HOME/macos-runner/9.8.7/runner/host-setup.sh" ] || fail "nothing unpacked"
+  [ ! -e "$MAC_HOME/macos-runner/9.8.7/package.json" ] || fail "package.json was shipped"
+  contains "$output" "Shipped 9.8.7 to mac:~/macos-runner/9.8.7" && contains "$output" "version  9.8.7" || fail "output: $output"
+  not_contains "$output" "uncommitted changes included" || fail "a checkout note from the package: $output"
+  [ -z "$(stub_calls git)" ] || fail "git ran: $(stub_calls git)"
+}
+
+@test "a re-run of the same version replaces its files" {
+  laptop_setup mac https://github.com/example-owner
+  [ "$status" -eq 0 ] || fail "first run exited $status: $output"
+  local version
+  version="$(laptop_version)"
+  echo stale >"$MAC_HOME/macos-runner/$version/stale"
+  laptop_setup mac https://github.com/example-owner
+  [ "$status" -eq 0 ] || fail "second run exited $status: $output"
+  [ ! -e "$MAC_HOME/macos-runner/$version/stale" ] || fail "the old files were kept"
+  [ "$(versions)" = "$version " ] || fail "versions: $(versions)"
+}
+
+@test "a failed unpack leaves current and the versions as they were, and nothing half-written" {
+  laptop_setup mac https://github.com/example-owner
+  [ "$status" -eq 0 ] || fail "first run exited $status: $output"
+  local version
+  version="$(laptop_version)"
+  git -C "$LAPTOP" commit -q --allow-empty -m "second commit"
+  FAKE_SCP_CORRUPT=1 laptop_setup mac https://github.com/example-owner
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "could not unpack the runner files into ~/macos-runner/$(laptop_version) on mac" || fail "output: $output"
+  [ "$(readlink "$MAC_HOME/macos-runner/current")" = "$version" ] || fail "current: $(ls -l "$MAC_HOME/macos-runner")"
+  [ "$(versions)" = "$version " ] || fail "versions: $(versions)"
+  [ -z "$(find "$MAC_HOME/macos-runner/" -name '.unpack.*')" ] || fail "left over: $(ls -A "$MAC_HOME/macos-runner")"
+  [ ! -e "$MAC_HOME/macos-runner.tar.gz" ] || fail "the tarball was left on the Mac"
+}
+
+@test "a failed prune is a warning, and the setup still succeeds" {
+  FAKE_SSH_FAIL_ON=prune laptop_setup mac https://github.com/example-owner
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "::warning::could not delete the runner files older than the newest 2 versions in ~/macos-runner on mac" ||
+    fail "no warning: $output"
+  contains "$output" "status   online" || fail "summary: $output"
 }
 
 @test "a repository URL uses the repository's API paths" {
@@ -268,11 +365,11 @@ EOF
   not_contains "$(stub_calls gh)" registration-token || fail "minted a token: $(stub_calls gh)"
 }
 
-@test "an absolute RUNNER_DIR and REMOTE_CHECKOUT are used as given" {
+@test "an absolute RUNNER_DIR and a nested REMOTE_RUNNER_HOME are used as given" {
   mkdir -p "$MAC_HOME/work"
-  RUNNER_DIR="$MAC_HOME/elsewhere" REMOTE_CHECKOUT=work/checkout laptop_setup mac https://github.com/example-owner
+  RUNNER_DIR="$MAC_HOME/elsewhere" REMOTE_RUNNER_HOME=work/runner laptop_setup mac https://github.com/example-owner
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ -d "$MAC_HOME/work/checkout/.git" ] || fail "no checkout in work/checkout"
+  [ "$(readlink "$MAC_HOME/work/runner/current")" = "$(laptop_version)" ] || fail "no runner files in work/runner"
   [ "$(record dir)" = "$MAC_HOME/elsewhere" ] || fail "dir: $(record dir)"
 }
 
@@ -283,11 +380,16 @@ EOF
   not_contains "$output" "Verify the runner" || fail "verified anyway: $output"
 }
 
-@test "scp or ssh failing while shipping stops the run" {
+@test "packing, scp or ssh failing while shipping stops the run" {
+  stub_cmd tar 'exit 1'
+  laptop_setup mac https://github.com/example-owner
+  [ "$status" -eq 1 ] && contains "$output" "could not pack runner/, lib/ and setup/ of $LAPTOP/scripts" || fail "tar: $status $output"
+  rm "$BATS_TEST_TMPDIR/stub-bin/tar"
   FAKE_SCP_FAIL=1 laptop_setup mac https://github.com/example-owner
-  [ "$status" -eq 1 ] && contains "$output" "could not copy the bundle to mac" || fail "scp: $status $output"
+  [ "$status" -eq 1 ] && contains "$output" "could not copy the runner files to mac" || fail "scp: $status $output"
   FAKE_SSH_FAIL=1 laptop_setup mac https://github.com/example-owner
-  [ "$status" -eq 1 ] && contains "$output" "could not check the bundle out" || fail "ssh: $status $output"
+  [ "$status" -eq 1 ] && contains "$output" "could not unpack the runner files into ~/macos-runner/" || fail "ssh: $status $output"
+  [ ! -e "$MAC_HOME/host-setup.record" ] || fail "host-setup ran"
 }
 
 @test "a service outside the GUI session is a warning with the fix, and exits 0" {
@@ -336,9 +438,10 @@ EOF
   [ -z "$(ls -A "$TMPDIR")" ] || fail "left behind after a failure: $(ls -A "$TMPDIR")"
 }
 
-@test "--status prints the commit, service, GUI session, disk, caches and log" {
+@test "--status prints the active version, service, GUI session, disk, caches and log" {
   runner_scripts
-  git clone -q "$LAPTOP" "$MAC_HOME/shared-workflows"
+  mkdir -p "$MAC_HOME/macos-runner/1.2.3" "$MAC_HOME/macos-runner/1.2.2"
+  ln -s 1.2.3 "$MAC_HOME/macos-runner/current"
   mkdir -p "$MAC_HOME/Library/Caches/CocoaPods" "$MAC_HOME/actions-runner/_diag"
   echo pods >"$MAC_HOME/Library/Caches/CocoaPods/file"
   printf 'old\n' >"$MAC_HOME/actions-runner/_diag/Runner_20261201-000000-utc.log"
@@ -346,7 +449,7 @@ EOF
   printf 'line %s\n' 1 2 3 4 5 6 7 >"$MAC_HOME/actions-runner/_diag/Runner_20261209-000000-utc.log"
   run bash "$SCRIPT" mac --status
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  contains "$output" "commit:   $(git -C "$LAPTOP" log -1 --oneline)" || fail "commit: $output"
+  contains "$output" "version:  1.2.3" || fail "version: $output"
   contains "$output" "Started:" || fail "service: $output"
   contains "$output" "the service runs in the logged-in screen session" || fail "GUI: $output"
   contains "$output" "Filesystem" || fail "disk: $output"
@@ -362,7 +465,7 @@ EOF
 @test "--status on a Mac with nothing set up says so, and exits 0" {
   FAKE_NO_GUI=1 run bash "$SCRIPT" mac --status
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  contains "$output" "no checkout at $MAC_HOME/shared-workflows" || fail "commit: $output"
+  contains "$output" "no runner files at $MAC_HOME/macos-runner/current" || fail "version: $output"
   contains "$output" "no runner in $MAC_HOME/actions-runner" || fail "service: $output"
   contains "$output" "not running in the logged-in screen session" || fail "GUI: $output"
   contains "$output" "no Runner_*.log in $MAC_HOME/actions-runner/_diag" || fail "log: $output"
@@ -382,7 +485,7 @@ EOF
   [ "$(cat "$MAC_HOME/runner-calls")" = "$(printf 'svc.sh stop\nsvc.sh uninstall\nconfig.sh remove --token token=passed')" ] ||
     fail "runner calls: $(cat "$MAC_HOME/runner-calls")"
   grep -q '^-t mac ' "$SSH_LOG" || fail "no terminal: $(cat "$SSH_LOG")"
-  contains "$output" "The checkout (~/shared-workflows) and the toolchain stay on the Mac." || fail "output: $output"
+  contains "$output" "The runner files (~/macos-runner) and the toolchain stay on the Mac." || fail "output: $output"
   not_contains "$output" "$FAKE_TOKEN" || fail "the token is in the output"
 }
 

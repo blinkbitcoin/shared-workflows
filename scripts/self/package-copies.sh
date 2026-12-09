@@ -9,11 +9,14 @@
 # and its machine setup scripts/setup/. The E2E runners and build-info.sh ask the
 # consumer's native stack for its identifiers and fingerprint, so
 # lib/native-stack.sh and each stack's app-config and fingerprint entry points
-# (native/expo/, native/bare/) ride along too. A consumer runs the same ones on a laptop (`make
+# (native/expo/, native/bare/) ride along too. An app sets up its self-hosted
+# macOS runner with the package's setup-macos-runner, which ships runner/,
+# lib/ and setup/ from the package to the Mac, so scripts/runner/ rides along
+# as runner/. A consumer runs the same ones on a laptop (`make
 # version`, `make check`), where it has the package and not this repository.
 # The package therefore carries them, with the libraries they source and the
 # Node programs they run (build-info.sh's build-info.mjs), at the
-# same relative paths (release/, checks/, ci/, security/, setup/ and native/ beside lib/, as under
+# same relative paths (release/, checks/, ci/, security/, setup/, native/ and runner/ beside lib/, as under
 # scripts/), so each copy runs unchanged. check-ci.sh's default zizmor policy,
 # .github/zizmor.yml here, rides along as zizmor.yml at the package root, and so
 # does the repository's LICENSE: npm packs a LICENSE only from the package
@@ -87,6 +90,9 @@ copies=(
   scripts/native/expo/fingerprint.sh:native/expo/fingerprint.sh
   scripts/native/bare/app-config.sh:native/bare/app-config.sh
   scripts/native/bare/fingerprint.sh:native/bare/fingerprint.sh
+  scripts/runner/remote-setup.sh:runner/remote-setup.sh
+  scripts/runner/host-setup.sh:runner/host-setup.sh
+  scripts/runner/job-cleanup.sh:runner/job-cleanup.sh
   .github/zizmor.yml:zizmor.yml
   LICENSE:LICENSE
 )

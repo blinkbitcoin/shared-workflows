@@ -102,9 +102,10 @@ the machine must provide it:
 ## Self-hosted macOS runner
 
 A dedicated Apple Silicon Mac can run the iOS simulator E2E jobs directly, with
-no virtual machines. Three scripts set it up and keep it clean; no workflow
-changes, because an app only points its `macos-runner` input at the runner's
-label.
+no virtual machines. Three scripts set it up and keep it clean, and the
+app-tooling package ships them, so an app sets its runner up without a clone of
+this repository; no workflow changes, because an app only points its
+`macos-runner` input at the runner's label.
 
 **Requirements.**
 
@@ -124,55 +125,75 @@ label.
 automatically, turn FileVault off and Remote Login on, and log in as that user
 once, so the GUI session exists. Everything after that is done from your laptop.
 
-**Set it up from your laptop** with `scripts/runner/remote-setup.sh`, from a
-clean checkout of this repository, logged in with `gh` as someone who may
-register runners (an organisation owner, or a repository admin for a
+**Set it up from your laptop** with `pnpm exec setup-macos-runner`, from an
+app that has the app-tooling package installed, logged in with `gh` as someone
+who may register runners (an organisation owner, or a repository admin for a
 repository runner):
 
 ```sh
-scripts/runner/remote-setup.sh <host> https://github.com/<organisation> --yes
+pnpm exec setup-macos-runner <host> https://github.com/<organisation> --yes
 # a repository runner: https://github.com/<owner>/<repository>
 # optional: --labels macos-runner,big --name mac-one --group <runner group>
 ```
 
+A contributor runs `scripts/runner/remote-setup.sh` with the same arguments from
+a checkout of this repository: `setup-macos-runner` is the package's copy of
+that script, and both do the same thing.
+
 `<host>` is anything `ssh` accepts: an alias from `~/.ssh/config`, or
-`user@host`. It ships the checkout's `HEAD` commit to the Mac as a git bundle
-(into `~/shared-workflows`, or `REMOTE_CHECKOUT`; the Mac needs no access to
-GitHub for it, and uncommitted changes are refused because a bundle carries only
-commits), mints a registration token with your `gh` login only when the runner
-is not yet registered, runs `host-setup.sh` (below) there over `ssh -t`, so its
-questions reach you without `--yes`, and then checks two things. That the
-service runs in the logged-in screen session, where the simulator works: if not,
-it warns and exits 0 (reboot the Mac, and automatic login starts it there; or
-log in at the screen and run `cd ~/actions-runner && ./svc.sh stop && ./svc.sh
-start` from Terminal). And that GitHub lists the runner as online within 60
-seconds (`REMOTE_SETUP_WAIT_SECONDS`): if not, it exits 1 and points at
+`user@host`. It packs `runner/`, `lib/` and `setup/` from where it runs (the
+installed package, or the checkout's `scripts/`) into a tarball, copies it to
+the Mac with `scp` (the Mac needs no access to GitHub for it), mints a
+registration token with your `gh` login only when the runner is not yet
+registered, runs `host-setup.sh` (below) there over `ssh -t`, so its questions
+reach you without `--yes`, and then checks two things. That the service runs in
+the logged-in screen session, where the simulator works: if not, it warns and
+exits 0 (reboot the Mac, and automatic login starts it there; or log in at the
+screen and run `cd ~/actions-runner && ./svc.sh stop && ./svc.sh start` from
+Terminal). And that GitHub lists the runner as online within 60 seconds
+(`REMOTE_SETUP_WAIT_SECONDS`): if not, it exits 1 and points at
 `~/Library/Logs/<service name>/` on the Mac. `RUNNER_DIR` (default
 `actions-runner`, relative to the Mac's home) moves the runner.
 
-Re-run the same command to update: it ships the new commit, mints no token for
-a registered runner, and `host-setup.sh` changes only what drifted.
+**Where the files land on the Mac.** The tarball is unpacked into
+`~/macos-runner/<version>`, and `~/macos-runner/current` points at it;
+`host-setup.sh` runs from `~/macos-runner/current/runner/`.
+`REMOTE_RUNNER_HOME` (default `macos-runner`, relative to the Mac's home) moves
+them. The version is the package's version when it runs from the package, and
+`git describe --always --dirty` in a checkout: a tag and the commits since it
+when there is one, then the short commit, and `-dirty` when the checkout has
+uncommitted changes, which are shipped too (it says so). After a successful
+setup the newest two versions stay, the active one and the one before it, and
+older ones are deleted. The job hooks are copied out of it into the runner's
+directory, so a deleted version never breaks a running runner.
+
+**Upgrade** by bumping the app-tooling package in the app and running the same
+command again: it ships the new version, mints no token for a registered runner,
+and `host-setup.sh` changes only what drifted. The runner on the Mac follows the
+package version the app pins.
 
 ```sh
-scripts/runner/remote-setup.sh <host> --status
+pnpm exec setup-macos-runner <host> --status
 ```
 
-prints the commit on the Mac, `svc.sh status`, whether the service is in the GUI
-session, free disk, the sizes of the three kept caches (below) and the end of
-the runner's newest `_diag/Runner_*.log`. It changes nothing and needs no token.
+prints the version active on the Mac, `svc.sh status`, whether the service is
+in the GUI session, free disk, the sizes of the three kept caches (below) and
+the end of the runner's newest `_diag/Runner_*.log`. It changes nothing and
+needs no token.
 
 ```sh
-scripts/runner/remote-setup.sh <host> https://github.com/<organisation> --remove
+pnpm exec setup-macos-runner <host> https://github.com/<organisation> --remove
 ```
 
 stops and uninstalls the service and unregisters the runner, with a removal
-token minted by your `gh` login; the checkout and the toolchain stay. To move
-from a scratch repository to the organisation, remove it with the repository's
-URL, then set it up again with the organisation's.
+token minted by your `gh` login; the files in `~/macos-runner` and the toolchain
+stay. To move from a scratch repository to the organisation, remove it with the
+repository's URL, then set it up again with the organisation's.
 
 **What runs on the Mac.** `scripts/runner/host-setup.sh` is what
 `remote-setup.sh` runs; run it directly when you sit at the Mac, as the
-runner's user, from a checkout of this repository. It needs a registration
+runner's user, from `~/macos-runner/current` (`bash runner/host-setup.sh`) or
+from a checkout of this repository. It needs a registration
 token while the runner is unregistered, from the Runners page of the
 organisation's or repository's Settings, Actions, Runners, "New self-hosted
 runner", or:
@@ -193,7 +214,9 @@ RUNNER_REGISTRATION_TOKEN=<token> \
 `scripts/runner/host-setup.sh` checks the machine (arm64, disk, automatic
 login, a GUI session), keeps it awake (`pmset`) and turns off automatic macOS
 updates, installs the toolchain and checks Xcode through
-`scripts/setup/toolchain.sh` and `ios.sh`, installs the actions runner pinned
+`scripts/setup/toolchain.sh` and `ios.sh` (with the node, pnpm and Ruby pins of
+`lib/versions.sh`, `RUNNER_NODE_VERSION` and its two siblings, the same as this
+repository's `.mise.toml`), installs the actions runner pinned
 in `packages/app-tooling/versions.json` (`ACTIONS_RUNNER_VERSION`, its
 checksum verified), installs the job hooks, registers the runner and starts it
 as a service. Optional: `RUNNER_NAME` (default `hostname -s`), `RUNNER_LABELS`
@@ -250,7 +273,7 @@ cleanup problem is a warning; it never fails a job that passed.
 
 **Remove or upgrade the runner.** The runner updates itself; `host-setup.sh`
 never replaces a configured runner. To move to a new pin, or to take the Mac
-out of service, run `remote-setup.sh <host> <URL> --remove` (above), or at the
+out of service, run `setup-macos-runner <host> <URL> --remove` (above), or at the
 Mac:
 
 ```sh
@@ -259,7 +282,7 @@ cd ~/actions-runner
 ./config.sh remove --token <a removal token from the Runners page>
 ```
 
-then, to come back, run `remote-setup.sh` again, which mints a new
+then, to come back, run `setup-macos-runner` again, which mints a new
 registration token, or `host-setup.sh` with one.
 
 **Security.** Jobs share one machine and run with the runner user's rights, so
