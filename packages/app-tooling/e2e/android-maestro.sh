@@ -25,11 +25,11 @@ prepare_maestro_suite
 bash "$HERE/android-emulator.sh" prepare || die "android-emulator.sh prepare failed"
 bash "$HERE/android-emulator.sh" record start || true
 
-# shellcheck disable=SC2329  # invoked by the EXIT trap below
 # Before the suite's one retry: an adb reconnect during the failed attempt drops the
 # port reverses, and an app restarted without them cannot reach Metro.
 workflows_before_retry() { bash "$HERE/android-emulator.sh" reverse; }
 
+# shellcheck disable=SC2329  # invoked by the EXIT trap below
 cleanup() {
   bash "$HERE/android-emulator.sh" record stop || true
   bash "$HERE/collect-forensics.sh" android || true
