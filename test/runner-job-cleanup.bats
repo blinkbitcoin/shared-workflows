@@ -18,7 +18,15 @@
 # outside _work and a symbolic link out of $HOME left alone; nothing run for a
 # missing path, a missing xcrun or pnpm; pnpm printing no store; TMPDIR's old
 # entries removed and new ones kept, and TMPDIR set to / refused; and RUNNER_DIR
-# found from the hook's own place when unset.
+# found from the hook's own place when unset. For several runners on one Mac:
+# only WORKFLOWS_SIM_NAME's simulator erased (its shutdown failing tolerated,
+# its erase failing a problem); the busy mark written at start, cleared at
+# completion and after a failed start, under RUNNER_INDEX or 1, a malformed
+# index refused; another runner's fresh mark skipping a cap overrun and the
+# shared caches, and failing a short start naming why, while a stale one is
+# passed over; the lock released after every run, a held one leaving the
+# shared caches alone after its wait, an hour-old one taken over, and a
+# malformed wait refused; and no place for that state only a problem.
 #
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
 load test_helper
@@ -30,7 +38,8 @@ setup() {
   export HOME="$BASE/home" RUNNER_DIR="$BASE/runner" TMPDIR="$BASE/tmp"
   mkdir -p "$HOME" "$RUNNER_DIR/_work" "$TMPDIR"
   unset RUNNER_TEMP GITHUB_WORKSPACE RUNNER_MIN_FREE_GB GITHUB_STEP_SUMMARY \
-    RUNNER_PNPM_STORE_CAP_GB RUNNER_COCOAPODS_CAP_GB RUNNER_DERIVED_DATA_CAP_GB
+    RUNNER_PNPM_STORE_CAP_GB RUNNER_COCOAPODS_CAP_GB RUNNER_DERIVED_DATA_CAP_GB \
+    WORKFLOWS_SIM_NAME RUNNER_INDEX RUNNER_CACHE_LOCK_WAIT_SECONDS
   export FREE_FILE="$BASE/free-kb"
   # df -k /: FAKE_FREE_KB free (100 GB unless a test says otherwise), or what
   # the fake rm wrote to $FREE_FILE once it ran; nothing at all with FAKE_DF_FAIL.
@@ -49,7 +58,8 @@ failure="FAKE_DU_FAIL_$name" size="FAKE_DU_${name}_KB"
 [ -z "${!failure:-}" ] || exit 1
 printf '%s\t%s\n' "${!size:-1024}" "$2"
 EOF
-  stub_cmd xcrun '[ -z "${FAKE_XCRUN_FAIL:-}" ] || exit 1'
+  stub_cmd xcrun '[ -z "${FAKE_XCRUN_FAIL:-}" ] || exit 1
+[ "$2" != shutdown ] || [ -z "${FAKE_SHUTDOWN_FAIL:-}" ]'
   stub_cmd pnpm 'printf "%s\n" "${FAKE_PNPM_STORE-$HOME/Library/pnpm/store/v10}"'
   # Removing frees space: with FAKE_FREE_AFTER_KB, df reports it from then on.
   stub_cmd rm '[ -z "${FAKE_FREE_AFTER_KB:-}" ] || echo "$FAKE_FREE_AFTER_KB" >"$FREE_FILE"
@@ -57,6 +67,18 @@ exec /bin/rm "$@"'
   DERIVED="$HOME/Library/Developer/Xcode/DerivedData"
   COCOAPODS="$HOME/Library/Caches/CocoaPods"
   STORE="$HOME/Library/pnpm/store/v10"
+  STATE="$HOME/.macos-runner"
+}
+
+# removed: what the fake rm was given, but the busy mark completion clears.
+removed() { stub_calls rm | grep -v "$STATE/busy/" || true; }
+
+# busy INDEX [STAMP]: another runner's busy mark, fresh unless STAMP (touch -t)
+# says when it was written.
+busy() {
+  mkdir -p "$STATE/busy"
+  printf '4242 0\n' >"$STATE/busy/$1"
+  [ -z "${2:-}" ] || touch -t "$2" "$STATE/busy/$1"
 }
 
 # fill_caches: something in each of the three kept caches.
@@ -198,7 +220,7 @@ rm_inside_roots() {
   contains "$output" "::warning::not cleaning $outside: it is not inside" || fail "output: $output"
   contains "$output" "::warning::not cleaning $RUNNER_DIR: it is not inside" || fail "the runner directory itself was not refused: $output"
   [ -d "$RUNNER_DIR/_work" ] || fail "the runner's _work was removed"
-  [ -z "$(stub_calls rm)" ] || fail "rm ran: $(stub_calls rm)"
+  [ -z "$(removed)" ] || fail "rm ran: $(removed)"
 }
 
 @test "a workspace with no _work directory to hold it is refused" {
@@ -213,7 +235,7 @@ rm_inside_roots() {
 @test "nothing runs for a missing path, a missing xcrun or a missing pnpm" {
   local tools="$BATS_TEST_TMPDIR/tools" tool
   mkdir -p "$tools"
-  for tool in dirname find awk id; do ln -s "$(command -v "$tool")" "$tools/$tool"; done
+  for tool in dirname find awk id date mkdir rmdir; do ln -s "$(command -v "$tool")" "$tools/$tool"; done
   run env PATH="$BATS_TEST_TMPDIR/stub-bin-only:$tools" /bin/bash "$SCRIPT" completed </dev/null
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   not_contains "$output" "erased every simulator" || fail "output: $output"
@@ -221,7 +243,7 @@ rm_inside_roots() {
   # And with every fake on PATH but no directory to clean, rm never runs.
   cleanup completed
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ -z "$(stub_calls rm)" ] || fail "rm ran: $(stub_calls rm)"
+  [ -z "$(removed)" ] || fail "rm ran: $(removed)"
   not_contains "$output" "::warning::" || fail "output: $output"
 }
 
@@ -245,7 +267,7 @@ rm_inside_roots() {
   TMPDIR=/ cleanup completed
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$output" "::warning::not cleaning TMPDIR: it is /" || fail "output: $output"
-  [ -z "$(stub_calls rm)" ] || fail "rm ran: $(stub_calls rm)"
+  [ -z "$(removed)" ] || fail "rm ran: $(removed)"
 }
 
 @test "unset, RUNNER_DIR is the directory two levels above the hook, as host-setup.sh lays it out" {
@@ -343,4 +365,108 @@ rm_inside_roots() {
   FAKE_FREE_KB=$((1 * GB)) cleanup completed
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   { [ -f "$DERIVED/file" ] && [ -f "$COCOAPODS/file" ] && [ -f "$STORE/file" ]; } || fail "a cache was emptied: $output"
+}
+
+@test "with WORKFLOWS_SIM_NAME only that simulator is shut down and erased" {
+  WORKFLOWS_SIM_NAME=mac-one-2 FAKE_SHUTDOWN_FAIL=1 cleanup started
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(stub_calls xcrun)" = $'simctl shutdown mac-one-2\nsimctl erase mac-one-2' ] || fail "xcrun: $(stub_calls xcrun)"
+  contains "$output" "shut down and erased this runner's simulator, mac-one-2" || fail "output: $output"
+  not_contains "$output" "::warning::" || fail "a device already down was a problem: $output"
+  WORKFLOWS_SIM_NAME=mac-one-2 FAKE_XCRUN_FAIL=1 cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "::warning::xcrun simctl erase mac-one-2 failed" || fail "output: $output"
+}
+
+@test "a start marks the runner busy under its index, and its completion clears the mark" {
+  RUNNER_INDEX=3 cleanup started
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ -f "$STATE/busy/3" ] || fail "no busy mark: $(ls -A "$STATE/busy" 2>&1)"
+  read -r process stamp <"$STATE/busy/3"
+  [[ "$process" =~ ^[0-9]+$ ]] && [[ "$stamp" =~ ^[0-9]+$ ]] || fail "the mark holds: $(cat "$STATE/busy/3")"
+  [ ! -d "$STATE/cache-lock" ] || fail "the lock was left behind"
+  RUNNER_INDEX=3 cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ ! -e "$STATE/busy/3" ] || fail "the mark stayed after completion"
+  [ ! -d "$STATE/cache-lock" ] || fail "the lock was left behind"
+  cleanup started
+  [ -f "$STATE/busy/1" ] || fail "without RUNNER_INDEX the mark is not runner 1's: $(ls -A "$STATE/busy")"
+}
+
+@test "a failed start clears its busy mark, and a malformed index or lock wait is refused" {
+  FAKE_FREE_KB=$((20 * GB)) RUNNER_INDEX=2 cleanup started
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  [ ! -e "$STATE/busy/2" ] || fail "a start that failed left its runner busy"
+  [ ! -d "$STATE/cache-lock" ] || fail "the lock was left behind"
+  RUNNER_INDEX=two cleanup started
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "::error::RUNNER_INDEX must be a whole number (got 'two')" || fail "output: $output"
+  RUNNER_CACHE_LOCK_WAIT_SECONDS=soon cleanup started
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "::error::RUNNER_CACHE_LOCK_WAIT_SECONDS must be a whole number of seconds (got 'soon')" || fail "output: $output"
+}
+
+@test "while another runner is busy, a cap overrun and the shared caches are left alone" {
+  busy 2
+  fill_caches
+  fill "$HOME/Library/Developer/CoreSimulator/Caches" "$HOME/.maestro/tests"
+  RUNNER_INDEX=1 FAKE_DU_DERIVED_KB=$((50 * GB)) cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ -f "$DERIVED/file" ] || fail "a cache was emptied while runner 2 was busy"
+  [ -f "$HOME/Library/Developer/CoreSimulator/Caches/file" ] || fail "the CoreSimulator caches were emptied while runner 2 was busy"
+  [ -f "$HOME/.maestro/tests/file" ] || fail "Maestro's test output was emptied while runner 2 was busy"
+  contains "$output" "skipped emptying the Xcode DerivedData, over its 30 GB cap: runner 2 is running a job" || fail "output: $output"
+  contains "$output" "left the CoreSimulator caches and Maestro's test output alone: runner 2 is running a job" || fail "output: $output"
+  not_contains "$output" "::warning::" || fail "a skip was a problem: $output"
+  [ -f "$STATE/busy/2" ] || fail "another runner's mark was removed"
+}
+
+@test "while another runner is busy, a start short of disk fails naming the space and why the caches stayed" {
+  busy 2
+  fill_caches
+  FAKE_FREE_KB=$((40 * GB)) cleanup started
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  [ -f "$DERIVED/file" ] && [ -f "$STORE/file" ] || fail "a cache was emptied while runner 2 was busy"
+  contains "$output" "::error::only 40 GB free on / after cleaning, with the kept caches left alone (runner 2 is running a job); this runner needs 60 GB" || fail "output: $output"
+}
+
+@test "a busy mark more than a day old is passed over" {
+  busy 2 202001010000
+  fill_caches
+  FAKE_DU_PNPM_KB=$((50 * GB)) cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  empty "$STORE" || fail "the store over its cap was kept: $output"
+  contains "$output" "passing over runner 2's busy mark: it is more than 24 hours old" || fail "output: $output"
+}
+
+@test "a lock another hook holds leaves the shared caches alone once the wait is over" {
+  mkdir -p "$STATE/cache-lock"
+  fill_caches
+  RUNNER_CACHE_LOCK_WAIT_SECONDS=1 FAKE_DU_COCOAPODS_KB=$((50 * GB)) cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ -f "$COCOAPODS/file" ] || fail "a cache was emptied without the lock"
+  contains "$output" "::warning::could not take $STATE/cache-lock; leaving the shared caches alone" || fail "output: $output"
+  contains "$output" "skipped emptying the CocoaPods cache, over its 10 GB cap: another runner's hook held $STATE/cache-lock for over 1 seconds" || fail "output: $output"
+  [ -d "$STATE/cache-lock" ] || fail "another hook's lock was removed"
+}
+
+@test "a lock more than an hour old is taken over, and released" {
+  mkdir -p "$STATE/cache-lock"
+  touch -t 202001010000 "$STATE/cache-lock"
+  fill_caches
+  RUNNER_CACHE_LOCK_WAIT_SECONDS=0 FAKE_DU_COCOAPODS_KB=$((50 * GB)) cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  empty "$COCOAPODS" || fail "the cache over its cap was kept: $output"
+  contains "$output" "taking over $STATE/cache-lock: it is more than an hour old" || fail "output: $output"
+  [ ! -d "$STATE/cache-lock" ] || fail "the lock was left behind"
+}
+
+@test "no place for the shared state is a problem, and the job still starts" {
+  printf 'not a directory\n' >"$STATE"
+  fill_caches
+  cleanup started
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "::warning::could not take $STATE/cache-lock; leaving the shared caches alone" || fail "output: $output"
+  contains "$output" "::warning::could not mark runner 1 busy in $STATE/busy/1" || fail "output: $output"
+  [ -f "$DERIVED/file" ] || fail "a cache was touched without the lock"
 }
