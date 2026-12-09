@@ -184,7 +184,11 @@ async function proxy(mode, { dir = cacheDir(), fetchImpl = upstream().fetchImpl,
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const close = async ({ settle = true } = {}) => {
-    if (settle) await until(() => entries.length >= taken, 'every request to be logged');
+    if (settle) {
+      await until(() => entries.length >= taken, 'every request to be logged');
+      // An answer goes on after its log line: its mark for the run's other proxies.
+      await handler.idle();
+    }
     await new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
   };
   return { port: server.address().port, close, entries, dir };

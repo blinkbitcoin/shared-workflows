@@ -463,6 +463,9 @@ export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl, retr
   // is fetching from upstream now, each with the promise of its outcome
   // (`record`). The handler carries the second as `inFlight`, for the tests.
   const session = { stored: new Set(), inFlight: new Map() };
+  // Every answer still working: one goes on after its client has the body, to
+  // rename its entry into place and leave its mark for the run's other proxies.
+  const pending = new Set();
 
   const handler = (req, res) => {
     const host = hostOf(req.headers.host);
@@ -479,9 +482,15 @@ export function createPackageProxy({ allow, mode, cacheDir, log, fetchImpl, retr
       note(403, 'denied');
       return;
     }
-    answer(req, res, { host, note, mode, cacheDir, allowed, fetchImpl, retryDelays, session, missedDir, snapshotCommit, checkedDir });
+    const work = answer(req, res, { host, note, mode, cacheDir, allowed, fetchImpl, retryDelays, session, missedDir, snapshotCommit, checkedDir });
+    pending.add(work);
+    work.finally(() => pending.delete(work));
   };
   handler.inFlight = session.inFlight;
+  // Resolves once every answer begun so far has finished, its mark included:
+  // what a caller closing the proxy waits for before another proxy of the run
+  // reads the marks.
+  handler.idle = () => Promise.allSettled([...pending]).then(() => undefined);
   return handler;
 }
 
