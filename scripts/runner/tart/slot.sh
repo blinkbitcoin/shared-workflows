@@ -103,7 +103,25 @@ end_vm_process() {
   wait "$1" 2> /dev/null || true
 }
 
+# A signal during the cleanup is held until the cleanup ends: run from the
+# trap, it would stop and delete the same machine a second time.
+slot_cleaning=0
+slot_stop_status=""
 slot_cleanup() {
+  slot_cleaning=1
+  slot_cleanup_machine
+  slot_cleaning=0
+  [ -z "$slot_stop_status" ] || exit "$slot_stop_status"
+}
+slot_signal() {
+  if [ "$slot_cleaning" = 1 ]; then
+    slot_stop_status="$1"
+    return 0
+  fi
+  slot_cleanup
+  exit "$1"
+}
+slot_cleanup_machine() {
   if [ -n "$job_pid" ]; then
     end_process "$job_pid"
     job_pid=""
@@ -128,8 +146,8 @@ slot_cleanup() {
   current_vm=""
 }
 trap 'slot_cleanup; rm -rf "$work"' EXIT
-trap 'slot_cleanup; exit 130' INT
-trap 'slot_cleanup; exit 143' TERM
+trap 'slot_signal 130' INT
+trap 'slot_signal 143' TERM
 
 slot_open_log() {
   [ -n "$log_dir" ] || return 0

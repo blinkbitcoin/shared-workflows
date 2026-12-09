@@ -61,7 +61,11 @@ case "$1" in
     ;;
   stop) echo "tart stop $2" >> "$ORDER"; exit "$STOP_STATUS" ;;
   set) echo "tart set $2" >> "$ORDER"; exit "$SET_STATUS" ;;
-  delete) echo "tart delete $2" >> "$ORDER"; exit "$DELETE_STATUS" ;;
+  delete)
+    echo "tart delete $2" >> "$ORDER"
+    # DELETE_WAITS: hold the delete until the test releases it.
+    while [ -n "${DELETE_WAITS:-}" ] && [ ! -e "$BATS_TEST_TMPDIR/release-delete" ]; do sleep 0.1; done
+    exit "$DELETE_STATUS" ;;
   clone) echo "tart clone $3" >> "$ORDER"; [ -z "${CLONE_SECONDS:-}" ] || { echo $$ > "$BATS_TEST_TMPDIR/clone-pid"; sleep "$CLONE_SECONDS"; }; [ ! -e "$RUNNER_STATE_DIR/slot${3:4:1}" ] || cp "$RUNNER_STATE_DIR/slot${3:4:1}" "$BATS_TEST_TMPDIR/state-at-clone" ;;
   *) echo "tart $1 ${2:-}" >> "$ORDER" ;;
 esac
@@ -274,6 +278,20 @@ BODY
   wait "$pid" || status=$?
   [ "$status" -eq 143 ] || fail "expected 143, got $status: $(cat "$BATS_TEST_TMPDIR/out")"
   [ "$(grep -c '^tart delete' "$ORDER")" -eq 1 ] || fail "cleanup not idempotent: $(order)"
+  [ ! -e "$RUNNER_STATE_DIR/slot1" ] || fail "state left"
+}
+
+@test "a TERM during the cleanup lets it finish, deletes the machine once and then exits 143" {
+  export DELETE_WAITS=1
+  bash "$SCRIPT" 1 --once --config "$CONFIG" > "$BATS_TEST_TMPDIR/out" 2>&1 &
+  pid=$!
+  wait_for 20 "the delete" grep -q '^tart delete slot1-' "$ORDER"
+  kill -TERM "$pid"
+  touch "$BATS_TEST_TMPDIR/release-delete"
+  status=0
+  wait "$pid" || status=$?
+  [ "$status" -eq 143 ] || fail "expected 143, got $status: $(cat "$BATS_TEST_TMPDIR/out")"
+  [ "$(grep -c '^tart delete' "$ORDER")" -eq 1 ] || fail "deleted twice: $(order)"
   [ ! -e "$RUNNER_STATE_DIR/slot1" ] || fail "state left"
 }
 
