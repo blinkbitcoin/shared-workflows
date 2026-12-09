@@ -15,8 +15,9 @@
 // organisation runner or https://github.com/<owner>/<repository> for a
 // repository runner. --mode is host (runners directly on the Mac, the
 // default on a new Mac) or tart (a fresh virtual machine per job); --runners
-// is how many. It needs ssh, scp, tar and a logged-in gh. To upgrade the
-// runners, bump the package in the app and run it again. The rest is in the
+// is how many. It needs ssh, scp and tar, and in host mode a logged-in gh
+// (tart mode needs none). To upgrade the runners,
+// bump the package in the app and run it again. The rest is in the
 // shared workflows' docs/runners.md, "Self-hosted macOS runner".
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';

@@ -12,10 +12,21 @@
 # needs no access to GitHub for it. <version> is the package's version, or in a
 # checkout `git describe --always --dirty` (a tag and commit count when there
 # is a tag, then the short commit, and -dirty for uncommitted changes, which
-# are shipped too). It mints the tokens the runners need with your own `gh`
-# login, runs runner/host-setup.sh from ~/macos-runner/current in a terminal,
-# keeps the newest two versions there and deletes older ones, and checks that
-# the runners came online.
+# are shipped too). It runs runner/host-setup.sh from ~/macos-runner/current
+# in a terminal, keeps the newest two versions there and deletes older ones,
+# and checks the runners.
+#
+# Only host mode needs `gh`, logged in: it mints the registration and removal
+# tokens with your own login, and checks that the runners came online on
+# GitHub. Tart mode needs no gh login, and --status never uses gh: each slot
+# registers its own runner just in time with a GitHub App. After a tart setup
+# it reads each slot's state on the Mac over ssh until every slot is loaded and
+# its latest registration succeeded (the runner then waits for a job), and
+# exits 1 with the slot's error line when one failed during this setup, such as
+# a wrong App identifier, installation identifier or key. When gh is installed
+# and logged in, it also looks for a slot's runner on GitHub; not finding one
+# is only a warning, since a just-in-time runner is listed only while its
+# registration or job is live.
 #
 #   remote-setup.sh HOST URL [--mode M] [--runners N] [--labels L] [--name N] [--group G] [--yes]
 #                                         set up or update the runners
@@ -44,7 +55,8 @@
 #                              relative to its home or absolute (default
 #                              actions-runners in host mode, macos-runner/tart in tart mode)
 #   REMOTE_SETUP_WAIT_SECONDS  how long to wait for the runners to show as online
-#                              on GitHub (default 60)
+#                              on GitHub, or in tart mode for every slot to
+#                              register (default 60)
 #   REMOTE_SETUP_COMMAND       the name the usage shows (default remote-setup.sh);
 #                              the package's setup-macos-runner sets it
 # and for tart mode, passed on to the Mac when set:
@@ -111,7 +123,7 @@ esac
 
 runner_home="${REMOTE_RUNNER_HOME:-macos-runner}"
 REMOTE_SETUP_WAIT_SECONDS="${REMOTE_SETUP_WAIT_SECONDS:-60}"
-require_uint REMOTE_SETUP_WAIT_SECONDS:"seconds to wait for the runners to show as online"
+require_uint REMOTE_SETUP_WAIT_SECONDS:"seconds to wait for the runners to show as online, or the slots to register"
 wait_seconds="$REMOTE_SETUP_WAIT_SECONDS"
 case "$runner_home" in
   '' | /*) die "REMOTE_RUNNER_HOME must be a path relative to the Mac's home (got '$runner_home')" ;;
@@ -201,6 +213,7 @@ case "$action" in
     # separator.
     dir="$(under_home "$2")"
     printf "mode=%s\n" "$(cat "$HOME/.macos-runner/mode" 2>/dev/null || true)"
+    printf "now=%s\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     for entry in "$dir"/*; do
       index="${entry##*/}"
       case "$index" in "" | *[!0-9]* | 0*) continue ;; esac
@@ -214,6 +227,22 @@ case "$action" in
       gui=no
       if in_gui_session "$entry"; then gui=yes; fi
       printf "runner=%s\037%s\037%s\037%s\037%s\n" "$index" "$registered" "$runner" "$service" "$gui"
+    done
+    ;;
+  slots)
+    dir="$(under_home "$2")"
+    [ -f "$dir/runner.env" ] || exit 0
+    for key in RUNNER_COUNT RUNNER_NAME RUNNER_LABELS; do
+      printf "%s=%s\n" "$key" "$(sed -n "s/^$key=//p" "$dir/runner.env" | tail -n 1)"
+    done
+    count="$(sed -n "s/^RUNNER_COUNT=//p" "$dir/runner.env" | tail -n 1)"
+    case "$count" in "" | *[!0-9]*) count=1 ;; esac
+    for ((slot = 1; slot <= count; slot++)); do
+      loaded=no
+      if launchctl print "gui/$(id -u)/macos-runner.tart.slot$slot" >/dev/null 2>&1; then loaded=yes; fi
+      record="$(cat "$dir/state/slot$slot.last-register" 2>/dev/null || true)"
+      waiting="$(cat "$dir/state/slot$slot.waiting" 2>/dev/null || true)"
+      printf "slot=%s\037%s\037%s\037%s\n" "$slot" "$loaded" "$record" "$waiting"
     done
     ;;
   size)
@@ -263,7 +292,9 @@ token_permission() {
   fi
 }
 
+# Host mode only: its tokens and its online check go through your gh login.
 require_gh_login() {
+  require_cmd gh
   gh auth status >/dev/null 2>&1 || die "gh is not logged in to GitHub; run gh auth login, then re-run"
 }
 
@@ -276,6 +307,7 @@ read_facts() {
   local facts line index
   facts="$(remote facts "$1")" || die "could not read the runners' state on $host over ssh"
   recorded_mode="$(printf '%s\n' "$facts" | sed -n 's/^mode=//p')"
+  mac_now="$(printf '%s\n' "$facts" | sed -n 's/^now=//p')"
   runner_lines="$(printf '%s\n' "$facts" | sed -n 's/^runner=//p')"
   highest=0
   while IFS= read -r line; do
@@ -296,11 +328,11 @@ fi
 host_home="${RUNNER_HOME:-actions-runners}"
 
 if [ "$action" = remove ]; then
-  require_cmd ssh gh
-  require_gh_login
+  require_cmd ssh
   read_facts "$host_home"
   assignments=()
   if [ "${recorded_mode:-host}" = host ]; then
+    require_gh_login
     removal_token="$(mint_token remove-token)" ||
       die "could not mint a removal token for $url; it needs $(token_permission)"
     assignments+=("RUNNER_REMOVAL_TOKEN=$(printf '%q' "$removal_token")")
@@ -321,7 +353,7 @@ if [ "$action" = remove ]; then
 fi
 
 # Setup.
-require_cmd ssh scp tar gh
+require_cmd ssh scp tar
 payload_root="$(cd "$here/.." && pwd -P)"
 
 # payload_version - the name of the version directory on the Mac: the version
@@ -346,7 +378,18 @@ else
     die "git describe could not name a version for $payload_root; run this from a git checkout, or from the app-tooling package"
   log "shipping the runner files in $payload_root as they are on disk, uncommitted changes included"
 fi
-require_gh_login
+
+# The mode first, from the Mac, so that only host mode asks for a gh login and
+# a mode change is refused before anything is shipped. now= is the Mac's clock
+# before the setup: a slot's failed registration from before it may be one this
+# setup fixes.
+read_facts "$host_home"
+setup_started="$mac_now"
+mode="${mode:-${recorded_mode:-host}}"
+if [ -n "$recorded_mode" ] && [ "$mode" != "$recorded_mode" ]; then
+  die "$host is set up in $recorded_mode mode; remove it first ($command_name $host $url --remove), then set up $mode"
+fi
+[ "$mode" != host ] || require_gh_login
 
 work="$(mktemp -d)" || die "could not create a temporary directory"
 trap 'rm -rf "$work"' EXIT
@@ -361,11 +404,6 @@ remote ship "$runner_home" "$version" || die "could not unpack the runner files 
 endgroup
 printf 'Shipped %s to %s:~/%s/%s\n' "$version" "$host" "$runner_home" "$version"
 
-read_facts "$host_home"
-mode="${mode:-${recorded_mode:-host}}"
-if [ -n "$recorded_mode" ] && [ "$mode" != "$recorded_mode" ]; then
-  die "$host is set up in $recorded_mode mode; remove it first ($command_name $host $url --remove), then set up $mode"
-fi
 assignments=("RUNNER_URL=$(printf '%q' "$url")" "RUNNER_MODE=$mode")
 count="$runners"
 
@@ -439,15 +477,114 @@ fi
 remote prune "$runner_home" "$kept_versions" ||
   warn "could not delete the runner files older than the newest $kept_versions versions in ~/$runner_home on $host"
 
-if [ "$mode" != host ]; then
-  cat <<EOF
+tart_home="${RUNNER_HOME:-macos-runner/tart}"
+slot_states=() slot_failures=() slot_name="" slot_labels=""
+# slots_registered - 0 once every slot is loaded and its latest registration
+# succeeded, or as soon as one failed during this setup (slot_failures); 1
+# while one is still to come. slot_states holds each slot's line.
+slots_registered() {
+  local listing lines slot loaded record waiting state rest when message all=0
+  slot_states=() slot_failures=()
+  if ! listing="$(remote slots "$tart_home")"; then
+    slot_states=("?"$'\037'"could not read the slots' state on $host over ssh")
+    return 1
+  fi
+  slot_name="$(printf '%s\n' "$listing" | sed -n 's/^RUNNER_NAME=//p')"
+  slot_labels="$(printf '%s\n' "$listing" | sed -n 's/^RUNNER_LABELS=//p')"
+  lines="$(printf '%s\n' "$listing" | sed -n 's/^slot=//p')"
+  if [ -z "$lines" ]; then
+    slot_states=("?"$'\037'"no runner.env in $tart_home on $host")
+    return 1
+  fi
+  while IFS=$'\037' read -r slot loaded record waiting; do
+    [ -n "$slot" ] || continue
+    case "$record" in
+      "ok "*) state="registered at ${record#ok }, waiting for a job or running one" ;;
+      "failed "*)
+        rest="${record#failed }"
+        when="${rest%% *}"
+        message="${rest#* }"
+        state="registration failed at $when: $message"
+        all=1
+        # Lexical order is time order for this fixed UTC format.
+        [[ "$when" < "$setup_started" ]] || slot_failures+=("slot $slot: $message")
+        ;;
+      *)
+        state="not registered yet${waiting:+ (waiting: $waiting)}"
+        all=1
+        ;;
+    esac
+    if [ "$loaded" != yes ]; then
+      state="not loaded; $state"
+      all=1
+    fi
+    slot_states+=("$slot"$'\037'"$state")
+  done <<<"$lines"
+  [ "${#slot_failures[@]}" -eq 0 ] || return 0
+  return "$all"
+}
+listed_runner=""
+# slot_runner_listed - 0 when GitHub lists a runner named <name>-slot..., or
+# one with every label the slots register with; listed_runner holds it.
+slot_runner_listed() {
+  local listing
+  listing="$(gh api --paginate "$api/actions/runners" \
+    --jq '.runners[] | [.name, .status, ([.labels[].name] | join(","))] | @tsv')" || return 1
+  listed_runner="$(printf '%s\n' "$listing" | awk -F '\t' -v prefix="$slot_name-slot" -v labels="$slot_labels" '
+    $1 == "" { next }
+    index($1, prefix) == 1 { print; exit }
+    labels != "" {
+      n = split(labels, wanted, ","); have = "," $3 ","; found = 1
+      for (i = 1; i <= n; i++) if (index(have, "," wanted[i] ",") == 0) found = 0
+      if (found) { print; exit }
+    }')"
+  [ -n "$listed_runner" ]
+}
 
-host     $host
-mode     $mode
-version  $version
-Each job registers its own runner, so none is online until a job runs.
-See the slots with: $command_name $host --status
-EOF
+if [ "$mode" = tart ]; then
+  group "Verify the slots"
+  registered=0
+  if wait_until "$wait_seconds" 2 slots_registered; then registered=1; fi
+  waited="$wait_until_elapsed"
+  github=""
+  if [ "$registered" = 1 ] && [ "${#slot_failures[@]}" -eq 0 ]; then
+    if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+      remaining=$((wait_seconds - waited))
+      [ "$remaining" -ge 0 ] || remaining=0
+      if wait_until "$remaining" 5 slot_runner_listed; then
+        github="$(printf '%s' "$listed_runner" | tr '\t' ' ')"
+      else
+        github=missing
+      fi
+    else
+      github=skipped
+    fi
+  fi
+  endgroup
+
+  printf '\nhost     %s\nmode     tart\nversion  %s\n' "$host" "$version"
+  for line in "${slot_states[@]+"${slot_states[@]}"}"; do
+    printf 'slot     %s  %s\n' "${line%%$'\037'*}" "${line#*$'\037'}"
+  done
+  if [ "${#slot_failures[@]}" -gt 0 ]; then
+    for line in "${slot_failures[@]}"; do printf '::error::%s\n' "$line" >&2; done
+    printf 'A slot could not register its runner. Check the GitHub App identifiers and its key\n'
+    printf '(docs/runners-tart.md), then re-run; each slot logs to ~/Library/Logs/macos-runner/slot<i>.log on %s.\n' "$host"
+    exit 1
+  fi
+  if [ "$registered" != 1 ]; then
+    warn "not every slot registered on $host after ${wait_seconds}s; look at ~/Library/Logs/macos-runner/slot<i>.log there"
+    exit 1
+  fi
+  case "$github" in
+    skipped) printf 'github   check skipped: no gh login (tart mode does not need one)\n' ;;
+    missing)
+      printf 'github   no runner named %s-slot* or labelled %s listed on %s\n' "$slot_name" "$slot_labels" "$url"
+      warn "no slot runner is listed on $url; a just-in-time runner is listed only while its registration or job is live, so between jobs this can be normal"
+      ;;
+    *) printf 'github   %s\n' "$github" ;;
+  esac
+  printf 'See the slots with: %s %s --status\n' "$command_name" "$host"
   exit 0
 fi
 

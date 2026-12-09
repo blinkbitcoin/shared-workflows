@@ -23,9 +23,15 @@
 # registered, the count kept from the Mac without --runners, through the
 # organisation's and the repository's API paths, and a mint failing; the
 # tokens in no file and not on stdout; values with spaces and quotes; another
-# mode than the Mac's refused; tart mode with no tokens and no GitHub check,
-# its settings passed on, and the Xcode archive copied once, or named on the
-# Mac, or failing to copy; host-setup failing; the GUI domain check failing (a
+# mode than the Mac's refused; tart mode with no tokens, its settings passed
+# on, and the Xcode archive copied once, or named on the Mac, or failing to
+# copy; tart setup, --remove and --status with no gh on PATH at all, and host
+# mode refusing to start without it; the tart slots verified on the Mac: every
+# slot registered, one that registers after a poll, a registration failed
+# during the setup (exit 1 with its message), one failed before it that never
+# recovers, a slot never loaded and no runner.env; the optional GitHub check
+# skipped without a gh login, finding a slot runner by name or label, and
+# finding none (a warning, exit 0); host-setup failing; the GUI domain check failing (a
 # warning, exit 0); every runner online, online after a poll, and one never
 # online (exit 1); a runner with no name; --status through host-setup, on a Mac
 # with nothing set up, and its ssh failing; --remove in host mode with a removal
@@ -70,7 +76,18 @@ case "$*" in
   *) exit 1 ;;
 esac
 EOF
-  stub_cmd launchctl '[ -z "${FAKE_NO_GUI:-}" ]'
+  # launchctl: a tart slot's agent counts as loaded from look
+  # FAKE_SLOTS_LOADED_AT on (default the first; never with FAKE_SLOTS_UNLOADED).
+  stub_cmd launchctl - <<'EOF'
+case "$*" in
+  *macos-runner.tart.slot*)
+    [ -z "${FAKE_SLOTS_UNLOADED:-}" ] || exit 1
+    looks=$(( $(cat "$BATS_TEST_TMPDIR/slot-looks" 2>/dev/null || echo 0) + 1 ))
+    echo "$looks" >"$BATS_TEST_TMPDIR/slot-looks"
+    [ "$looks" -ge "${FAKE_SLOTS_LOADED_AT:-1}" ] ;;
+  *) [ -z "${FAKE_NO_GUI:-}" ] ;;
+esac
+EOF
   stub_cmd pnpm 'echo "$HOME/pnpm-store"'
   stub_cmd scp '[ -z "${FAKE_SCP_FAIL:-}" ] || exit 1
 case "$3" in *"${FAKE_SCP_FAIL_ON:-<none>}"*) exit 1 ;; esac
@@ -115,6 +132,24 @@ case "$*" in
 esac
 mkdir -p "$HOME/.macos-runner"
 echo "$RUNNER_MODE" >"$HOME/.macos-runner/mode"
+if [ "$RUNNER_MODE" = tart ]; then
+  # As the real adapter and slots leave it: runner.env, and each slot's latest
+  # registration, FAKE_REGISTER (default ok now; none writes none).
+  tart="${RUNNER_HOME:-$HOME/macos-runner/tart}"
+  count="${RUNNER_COUNT:-$(sed -n 's/^RUNNER_COUNT=//p' "$tart/runner.env" 2>/dev/null || true)}"
+  mkdir -p "$tart/state"
+  printf 'RUNNER_COUNT=%s\nRUNNER_NAME=%s\nRUNNER_LABELS=%s\n' "${count:-1}" "${RUNNER_NAME:-mac-one}" \
+    "${RUNNER_LABELS:-macos-runner}" >"$tart/runner.env"
+  [ -z "${FAKE_SLOT_WAITING:-}" ] || echo "$FAKE_SLOT_WAITING" >"$tart/state/slot1.waiting"
+  for ((i = 1; i <= ${count:-1}; i++)); do
+    case "${FAKE_REGISTER:-}" in
+      none) rm -f "$tart/state/slot$i.last-register" ;;
+      '') echo "ok $(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$tart/state/slot$i.last-register" ;;
+      *) echo "$FAKE_REGISTER" >"$tart/state/slot$i.last-register" ;;
+    esac
+  done
+  exit 0
+fi
 [ "$RUNNER_MODE" = host ] || exit 0
 count="${RUNNER_COUNT:-1}"
 for ((i = 1; i <= count; i++)); do
@@ -149,6 +184,36 @@ mac_runners() {
   done
   mkdir -p "$MAC_HOME/.macos-runner"
   echo "${2:-host}" >"$MAC_HOME/.macos-runner/mode"
+}
+# without_gh - print PATH with every gh taken off it: the fake's directory
+# keeps its other fakes, and a directory that also holds a real gh is replaced
+# by links to everything in it but gh.
+without_gh() {
+  local dir entry kept="" shadow="$BASE/without-gh" dirs
+  mkdir -p "$shadow"
+  IFS=: read -r -a dirs <<<"$PATH"
+  for dir in "${dirs[@]}"; do
+    if [ "$dir" = "$BATS_TEST_TMPDIR/stub-bin" ] || [ ! -e "$dir/gh" ]; then
+      kept="${kept:+$kept:}$dir"
+      continue
+    fi
+    for entry in "$dir"/*; do
+      [ "${entry##*/}" = gh ] || [ -e "$shadow/${entry##*/}" ] || ln -s "$entry" "$shadow/${entry##*/}"
+    done
+    kept="${kept:+$kept:}$shadow"
+  done
+  printf '%s\n' "$kept"
+}
+# no_gh - take the fake gh away and print a PATH where no gh is found.
+no_gh() {
+  rm -f "$BATS_TEST_TMPDIR/stub-bin/gh"
+  local path
+  path="$(without_gh)"
+  if PATH="$path" command -v gh >/dev/null; then
+    echo "gh is still on PATH: $(PATH="$path" command -v gh)" >&2
+    return 1
+  fi
+  printf '%s\n' "$path"
 }
 # shipped: runner files on the Mac, as a first setup leaves them.
 shipped() {
@@ -232,11 +297,20 @@ shipped() {
   [ ! -s "$SSH_LOG" ] || fail "ssh ran: $(cat "$SSH_LOG")"
 }
 
-@test "gh not logged in is refused with the fix" {
+@test "host mode with gh not logged in, or with no gh, is refused with the fix before anything is shipped" {
   FAKE_GH_LOGGED_OUT=1 laptop_setup mac https://github.com/example-owner
   [ "$status" -eq 1 ] || fail "exited $status: $output"
   contains "$output" "run gh auth login" || fail "output: $output"
-  [ ! -s "$SSH_LOG" ] || fail "ssh ran: $(cat "$SSH_LOG")"
+  [ -z "$(stub_calls scp)" ] || fail "shipped: $(stub_calls scp)"
+  [ ! -e "$MAC_HOME/host-setup.record" ] || fail "host-setup ran"
+  local path
+  path="$(no_gh)" || fail "could not take gh off PATH"
+  PATH="$path" laptop_setup mac https://github.com/example-owner --mode host
+  { [ "$status" -eq 1 ] && contains "$output" "missing command: gh"; } || fail "no gh: $status $output"
+  [ -z "$(stub_calls scp)" ] || fail "shipped: $(stub_calls scp)"
+  PATH="$path" run bash "$SCRIPT" mac https://github.com/example-owner --remove
+  { [ "$status" -eq 1 ] && contains "$output" "missing command: gh"; } || fail "remove without gh: $status $output"
+  [ ! -e "$MAC_HOME/host-setup.record" ] || fail "host-setup ran"
 }
 
 @test "the first run unpacks the files, mints a token, runs host-setup in host mode and finds the runner online" {
@@ -469,7 +543,8 @@ shipped() {
   [ ! -e "$MAC_HOME/host-setup.record" ] || fail "host-setup ran"
 }
 
-@test "tart mode mints no token, passes its settings on and checks nothing on GitHub" {
+@test "tart mode mints no token, passes its settings on, verifies the slots and without a gh login skips GitHub" {
+  export FAKE_GH_LOGGED_OUT=1
   RUNNER_XCODE_XIP=/Users/Shared/Xcode_26.1.xip RUNNER_IMAGE=macos-runner-26.1 RUNNER_APP_ID=12 RUNNER_APP_INSTALLATION_ID=34 \
     laptop_setup mac https://github.com/example-owner --mode tart --runners 2
   [ "$status" -eq 0 ] || fail "exited $status: $output"
@@ -481,6 +556,13 @@ shipped() {
   not_contains "$(stub_calls gh)" token || fail "minted a token: $(stub_calls gh)"
   not_contains "$(stub_calls gh)" paginate || fail "looked for runners on GitHub: $(stub_calls gh)"
   { contains "$output" "mode     tart" && contains "$output" "remote-setup.sh mac --status"; } || fail "summary: $output"
+  local slot
+  for slot in 1 2; do
+    contains "$output" "slot     $slot  registered at " || fail "slot $slot: $output"
+  done
+  contains "$output" "waiting for a job or running one" || fail "summary: $output"
+  contains "$output" "github   check skipped: no gh login (tart mode does not need one)" || fail "no skip line: $output"
+  traced "$output" "Verify the slots" || fail "the verification was not timed: $output"
   # The Mac now records tart, so a run without --mode stays in it.
   laptop_setup mac https://github.com/example-owner
   [ "$status" -eq 0 ] || fail "exited $status: $output"
@@ -527,7 +609,7 @@ shipped() {
   rm "$BATS_TEST_TMPDIR/stub-bin/tar"
   FAKE_SCP_FAIL=1 laptop_setup mac https://github.com/example-owner
   { [ "$status" -eq 1 ] && contains "$output" "could not copy the runner files to mac"; } || fail "scp: $status $output"
-  FAKE_SSH_FAIL=1 laptop_setup mac https://github.com/example-owner
+  FAKE_SSH_FAIL_ON=" ship " laptop_setup mac https://github.com/example-owner
   { [ "$status" -eq 1 ] && contains "$output" "could not unpack the runner files into ~/macos-runner/"; } || fail "ssh: $status $output"
   [ ! -e "$MAC_HOME/host-setup.record" ] || fail "host-setup ran"
 }
@@ -584,7 +666,7 @@ EOF
   [ -z "$(ls -A "$TMPDIR")" ] || fail "left behind after a failure: $(ls -A "$TMPDIR")"
 }
 
-@test "--status prints the active version and what host-setup.sh --status prints" {
+@test "--status prints the active version and what host-setup.sh --status prints, with no gh needed" {
   shipped
   RUNNER_HOME="my runners" run bash "$SCRIPT" mac --status
   [ "$status" -eq 0 ] || fail "exited $status: $output"
@@ -594,6 +676,10 @@ EOF
   not_contains "$(stub_calls gh)" "api" || fail "gh was called: $(stub_calls gh)"
   run bash "$SCRIPT" mac --status
   [ "$(record home)" = "<unset>" ] || fail "home: $(record home)"
+  local path
+  path="$(no_gh)" || fail "could not take gh off PATH"
+  PATH="$path" run bash "$SCRIPT" mac --status
+  { [ "$status" -eq 0 ] && contains "$output" "the status host-setup printed"; } || fail "without gh: $status $output"
 }
 
 @test "--status on a Mac with nothing set up says so, and exits 0" {
@@ -647,4 +733,88 @@ EOF
   FAKE_GH_LOGGED_OUT=1 run bash "$SCRIPT" mac https://github.com/example-owner --remove
   { [ "$status" -eq 1 ] && contains "$output" "run gh auth login"; } || fail "login: $status $output"
   [ ! -e "$MAC_HOME/host-setup.record" ] || fail "host-setup ran"
+}
+
+@test "tart setup and --remove succeed with no gh on PATH at all" {
+  local path
+  path="$(no_gh)" || fail "could not take gh off PATH"
+  PATH="$path" laptop_setup mac https://github.com/example-owner --mode tart
+  [ "$status" -eq 0 ] || fail "setup exited $status: $output"
+  { contains "$output" "slot     1  registered at " && contains "$output" "github   check skipped: no gh login"; } ||
+    fail "summary: $output"
+  [ "$(record mode)" = tart ] || fail "record: $(cat "$MAC_HOME/host-setup.record")"
+  PATH="$path" run bash "$SCRIPT" mac https://github.com/example-owner --remove
+  [ "$status" -eq 0 ] || fail "remove exited $status: $output"
+  [ "$(record args)" = --remove ] && [ "$(record removal)" = unset ] || fail "record: $(cat "$MAC_HOME/host-setup.record")"
+  contains "$output" "Removed the runners of https://github.com/example-owner from mac." || fail "output: $output"
+}
+
+@test "a slot registration that failed during the setup fails it with the slot's error line" {
+  FAKE_REGISTER="failed 2999-01-01T00:00:00Z minting the App token failed: HTTP 401: Bad credentials" \
+    REMOTE_SETUP_WAIT_SECONDS=30 laptop_setup mac https://github.com/example-owner --mode tart --runners 2
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "::error::slot 1: minting the App token failed: HTTP 401: Bad credentials" || fail "slot 1: $output"
+  contains "$output" "::error::slot 2: minting the App token failed: HTTP 401: Bad credentials" || fail "slot 2: $output"
+  contains "$output" "slot     1  registration failed at 2999-01-01T00:00:00Z: minting the App token failed" || fail "summary: $output"
+  contains "$output" "Check the GitHub App identifiers and its key" || fail "no fix: $output"
+  # It stopped at the first look, without waiting the 30 seconds out.
+  [ "$(cat "$BATS_TEST_TMPDIR/slot-looks")" = 2 ] || fail "looked $(cat "$BATS_TEST_TMPDIR/slot-looks") times"
+  not_contains "$output" "github   " || fail "checked GitHub after a failure: $output"
+}
+
+@test "a failure from before the setup is waited out, and fails only when no new registration replaces it" {
+  FAKE_REGISTER="failed 2000-01-01T00:00:00Z minting the App token failed: HTTP 404" REMOTE_SETUP_WAIT_SECONDS=3 \
+    laptop_setup mac https://github.com/example-owner --mode tart
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  [ "$(cat "$BATS_TEST_TMPDIR/slot-looks")" -ge 2 ] || fail "looked $(cat "$BATS_TEST_TMPDIR/slot-looks") times"
+  contains "$output" "slot     1  registration failed at 2000-01-01T00:00:00Z: minting the App token failed: HTTP 404" ||
+    fail "summary: $output"
+  contains "$output" "::warning::not every slot registered on mac after 3s; look at ~/Library/Logs/macos-runner/slot<i>.log there" ||
+    fail "no warning: $output"
+  not_contains "$output" "::error::slot 1" || fail "an old failure counted as this setup's: $output"
+}
+
+@test "a slot not loaded or not registered yet is polled until it is, or fails after the wait" {
+  FAKE_SLOTS_LOADED_AT=2 REMOTE_SETUP_WAIT_SECONDS=10 laptop_setup mac https://github.com/example-owner --mode tart
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(cat "$BATS_TEST_TMPDIR/slot-looks")" = 2 ] || fail "looked $(cat "$BATS_TEST_TMPDIR/slot-looks") times"
+  contains "$output" "slot     1  registered at " || fail "summary: $output"
+  FAKE_SLOTS_UNLOADED=1 laptop_setup mac https://github.com/example-owner --mode tart
+  { [ "$status" -eq 1 ] && contains "$output" "slot     1  not loaded; registered at "; } || fail "unloaded: $status $output"
+  FAKE_REGISTER=none FAKE_SLOT_WAITING="low disk: 40 GB free" laptop_setup mac https://github.com/example-owner --mode tart
+  { [ "$status" -eq 1 ] && contains "$output" "slot     1  not registered yet (waiting: low disk: 40 GB free)"; } ||
+    fail "unregistered: $status $output"
+  contains "$output" "not every slot registered on mac after 0s" || fail "no warning: $output"
+}
+
+@test "a Mac without runner.env, or ssh failing while the slots are read, fails the verification" {
+  cat >"$LAPTOP/scripts/runner/host-setup.sh" <<'EOF'
+#!/usr/bin/env bash
+mkdir -p "$HOME/.macos-runner" && echo "$RUNNER_MODE" >"$HOME/.macos-runner/mode"
+EOF
+  git -C "$LAPTOP" commit -q -am "host-setup that writes no runner.env"
+  laptop_setup mac https://github.com/example-owner --mode tart
+  { [ "$status" -eq 1 ] && contains "$output" "slot     ?  no runner.env in macos-runner/tart on mac"; } || fail "no runner.env: $status $output"
+  FAKE_SSH_FAIL_ON=" slots " laptop_setup mac https://github.com/example-owner --mode tart
+  { [ "$status" -eq 1 ] && contains "$output" "slot     ?  could not read the slots' state on mac over ssh"; } || fail "ssh: $status $output"
+}
+
+@test "with a gh login, the GitHub check finds a slot runner by name or label, and finding none is a warning" {
+  FAKE_RUNNER_NAMES="mac-one-slot1-1765000000-4242-1" laptop_setup mac https://github.com/example-owner/example-repository --mode tart
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  stub_calls gh | grep -q '^api --paginate repos/example-owner/example-repository/actions/runners ' || fail "gh: $(stub_calls gh)"
+  not_contains "$(stub_calls gh)" token || fail "minted a token: $(stub_calls gh)"
+  contains "$output" "github   mac-one-slot1-1765000000-4242-1 online macos-runner,self-hosted" || fail "by name: $output"
+  FAKE_RUNNER_NAMES="elsewhere-1" laptop_setup mac https://github.com/example-owner --labels macos-runner,self-hosted
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "github   elsewhere-1 online macos-runner,self-hosted" || fail "by label: $output"
+  FAKE_RUNNER_STATUS=absent laptop_setup mac https://github.com/example-owner
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "github   no runner named mac-one-slot* or labelled macos-runner listed on https://github.com/example-owner" ||
+    fail "summary: $output"
+  contains "$output" "::warning::no slot runner is listed on https://github.com/example-owner; a just-in-time runner is listed only while its registration or job is live, so between jobs this can be normal" ||
+    fail "no warning: $output"
+  stub_cmd gh 'case "$*" in "auth status") exit 0 ;; *) exit 1 ;; esac'
+  laptop_setup mac https://github.com/example-owner
+  { [ "$status" -eq 0 ] && contains "$output" "::warning::no slot runner is listed"; } || fail "listing failed: $status $output"
 }

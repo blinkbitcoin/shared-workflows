@@ -339,7 +339,7 @@ adapter_setup() {
 }
 
 adapter_status() {
-  local slot label state vm uid names last loaded image
+  local slot label state vm uid names last registration loaded image
   uid="$(id -u)"
   if [ ! -f "$RUNNER_HOME/runner.env" ]; then
     info "no tart runner in $RUNNER_HOME"
@@ -363,7 +363,10 @@ adapter_status() {
     fi
     last="none yet"
     [ ! -f "$RUNNER_STATE_DIR/slot$slot.last" ] || last="$(cat "$RUNNER_STATE_DIR/slot$slot.last")"
-    printf '  slot %s  %s, %s; last job: %s\n' "$slot" "$loaded" "$state" "$last"
+    registration="none yet"
+    [ ! -f "$RUNNER_STATE_DIR/slot$slot.last-register" ] ||
+      registration="$(cat "$RUNNER_STATE_DIR/slot$slot.last-register")"
+    printf '  slot %s  %s, %s; last job: %s; last registration: %s\n' "$slot" "$loaded" "$state" "$last" "$registration"
   done
   image="$RUNNER_IMAGE"
   printf '%s\n' "$names" | grep -qxF "$image" || image="$image (missing)"

@@ -7,7 +7,7 @@
 # and the slots read again at the top of every iteration. Its directory is
 # RUNNER_HOME, and everything the runner keeps lives under it:
 #   cache/   the shared host cache, mounted into every virtual machine
-#   state/   each slot's state, last result and waiting reason
+#   state/   each slot's state, last result, last registration and waiting reason
 #   ssh/     the key the image trusts, which the slots log in with
 # shellcheck shell=bash
 tart_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

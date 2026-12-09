@@ -234,19 +234,21 @@ RUNNER_RETRY_SECONDS=300" ] || fail "wrong configuration: $config"
   printf 'pid=1 vm=slot1-9\n' > "$RUNNER_HOME/state/slot1"
   echo "succeeded 2026-12-09 10:00: slot1-8" > "$RUNNER_HOME/state/slot1.last"
   echo "low disk: 40 GB free" > "$RUNNER_HOME/state/slot2.waiting"
+  echo "failed 2026-12-09T10:00:00Z minting the App token failed: HTTP 401" > "$RUNNER_HOME/state/slot2.last-register"
+  echo "ok 2026-12-09T09:59:00Z" > "$RUNNER_HOME/state/slot1.last-register"
   printf '[{"Name":"slot1-9","Running":true}]' > "$VMS_JSON"
   stub_cmd du 'printf "%s\t%s\n" "$((2 * 1048576))" "$2"'
   stub_cmd df 'printf "Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x 1 1 %s 1%% /\n" "$((321 * 1048576))"'
   NOT_LOADED=1 in_adapter adapter_status
   [ "$status" -eq 0 ] || fail "failed: $output"
-  [ "$output" = "  slot 1  not loaded, running slot1-9; last job: succeeded 2026-12-09 10:00: slot1-8
-  slot 2  not loaded, waiting: low disk: 40 GB free; last job: none yet
+  [ "$output" = "  slot 1  not loaded, running slot1-9; last job: succeeded 2026-12-09 10:00: slot1-8; last registration: ok 2026-12-09T09:59:00Z
+  slot 2  not loaded, waiting: low disk: 40 GB free; last job: none yet; last registration: failed 2026-12-09T10:00:00Z minting the App token failed: HTTP 401
   image   macos-runner-built (missing)
   cache   pnpm store 2 GB of 20, CocoaPods 2 GB of 10
   free    321 GB on /, a slot waits below 60" ] || fail "wrong status: $output"
-  rm "$RUNNER_HOME/state/slot2.waiting"
+  rm "$RUNNER_HOME/state/slot2.waiting" "$RUNNER_HOME/state/slot2.last-register"
   in_adapter adapter_status
-  contains "$output" "slot 2  loaded, idle" || fail "idle slot: $output"
+  contains "$output" "slot 2  loaded, idle; last job: none yet; last registration: none yet" || fail "idle slot: $output"
   [ -z "$(grep -v '^launchctl print' "$ORDER")" ] || fail "status changed something: $(cat "$ORDER")"
 }
 

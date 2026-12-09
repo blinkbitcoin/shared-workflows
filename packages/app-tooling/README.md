@@ -1183,8 +1183,12 @@ pnpm exec setup-macos-runner <host> <url> --remove         # stop, uninstall and
   setup the newest two versions stay and older ones are deleted.
 - **Upgrading:** bump the package in the app and run it again. The runners on
   the Mac are always the version of the package the app pins.
-- **What it needs:** ssh, scp and tar on the laptop, and a `gh` login that may
-  mint runner tokens for the URL. `REMOTE_RUNNER_HOME` (default
+- **What it needs:** ssh, scp and tar on the laptop, and in host mode a `gh`
+  login that may mint runner tokens for the URL. Tart mode needs no `gh`
+  login: it verifies the setup by reading each slot's latest registration on
+  the Mac over ssh, and looks for a slot runner on GitHub only when `gh` is
+  logged in (a warning if none is listed). `--status` never uses `gh`.
+  `REMOTE_RUNNER_HOME` (default
   `macos-runner`, under the Mac's home) moves the unpacked files, and
   `RUNNER_HOME` (default `actions-runners` in host mode) the runners.
 - **The copies:** `runner/` is a byte-identical copy of `scripts/runner/` in

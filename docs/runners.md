@@ -193,9 +193,11 @@ automatically, turn FileVault off and Remote Login on, and log in as that user
 once, so the GUI session exists. Everything after that is done from your laptop.
 
 **Set it up from your laptop** with `pnpm exec setup-macos-runner`, from an
-app that has the app-tooling package installed, logged in with `gh` as someone
-who may register runners (an organisation owner, or a repository admin for a
-repository runner):
+app that has the app-tooling package installed. In host mode, log in with `gh`
+as someone who may register runners (an organisation owner, or a repository
+admin for a repository runner); tart mode needs no `gh` login, because each
+slot registers its runner itself with a GitHub App
+([`runners-tart.md`](runners-tart.md)), and `--status` never uses `gh`:
 
 ```sh
 pnpm exec setup-macos-runner <host> https://github.com/<organisation> --runners 2 --yes
@@ -216,7 +218,11 @@ the Mac with `scp` (the Mac needs no access to GitHub for it), mints with your
 `gh` login a registration token only while a runner is unregistered and a
 removal token only when one is to go (tart mode needs neither), runs
 `host-setup.sh` (below) there over `ssh -t`, so its questions reach you without
-`--yes`, and then, in host mode, checks two things. That each service runs in
+`--yes`, and then checks the runners. In tart mode it reads each slot's state
+on the Mac over ssh until every slot is loaded and its latest just-in-time
+registration succeeded, and exits 1 with the slot's error line when one failed
+([`runners-tart.md`](runners-tart.md), "How the setup is verified"). In host
+mode it checks two things. That each service runs in
 the logged-in screen session, where the simulator works: if not, it warns and
 exits 0 (reboot the Mac, and automatic login starts it there; or log in at the
 screen and run `cd ~/actions-runners/<i> && ./svc.sh stop && ./svc.sh start`

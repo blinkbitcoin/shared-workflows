@@ -86,8 +86,11 @@ BODY
   export TART_SCRIPTS_DIR="$BATS_TEST_TMPDIR/scripts"
   mkdir -p "$TART_SCRIPTS_DIR"
   # Called through bash, so plain files: no mode, no fresh executable.
-  printf '%s\n' 'echo "github-app $*" >> "$ORDER"' '[ "$JIT_STATUS" -eq 0 ] || exit "$JIT_STATUS"' 'echo "$JIT"' \
-    > "$TART_SCRIPTS_DIR/github-app.sh"
+  # JIT_ERROR: what it prints on stderr when JIT_STATUS fails it.
+  export JIT_ERROR="::error::minting the App token failed: HTTP 401: Bad credentials"
+  printf '%s\n' 'echo "github-app $*" >> "$ORDER"' \
+    '[ "$JIT_STATUS" -eq 0 ] || { [ -z "$JIT_ERROR" ] || printf "a retry note\n%s\n\n" "$JIT_ERROR" >&2; exit "$JIT_STATUS"; }' \
+    'echo "$JIT"' > "$TART_SCRIPTS_DIR/github-app.sh"
   printf '%s\n' 'echo "disk-clean $*" >> "$ORDER"' '[ ! -e "$RUNNER_STATE_DIR"/slot1 ] && [ ! -e "$RUNNER_STATE_DIR"/slot2 ] || echo "state during clean" >> "$ORDER"' '[ -z "${CLEAN_FREES:-}" ] || echo "$CLEAN_FREES" > "$FREE_FILE"' 'echo "free: 1 GB"' \
     > "$TART_SCRIPTS_DIR/disk-clean.sh"
 }
@@ -140,6 +143,9 @@ no_jit_in_arguments() {
   grep -q 'exec ./run.sh --jitconfig "\$jit"' "$SSH_STDIN" || fail "no run.sh: $(cat "$SSH_STDIN")"
   grep -q 'touch "\$dir/.writable"' "$SSH_STDIN" || fail "no check that the cache is writable: $(cat "$SSH_STDIN")"
   grep -q '^succeeded .*: slot1-' "$RUNNER_STATE_DIR/slot1.last" || fail "no last result: $(cat "$RUNNER_STATE_DIR/slot1.last")"
+  grep -qx 'ok [0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z' "$RUNNER_STATE_DIR/slot1.last-register" ||
+    fail "no registration recorded: $(cat "$RUNNER_STATE_DIR/slot1.last-register")"
+  ! grep -rq "$JIT" "$RUNNER_STATE_DIR" || fail "the configuration is in a state file: $(grep -rl "$JIT" "$RUNNER_STATE_DIR")"
   tart_calls="$(stub_calls tart)"
   [[ "$tart_calls" == *"set slot1-"*" --cpu 6 --memory 24576"* ]] || fail "wrong set: $tart_calls"
   [[ "$tart_calls" == *"clone macos-runner-image slot1-"* ]] || fail "wrong clone: $tart_calls"
@@ -229,6 +235,22 @@ BODY
   grep -q '^github-app' "$ORDER" || fail "github-app not called: $(order)"
   ! grep -q 'tart' "$ORDER" || fail "tart called: $(order)"
   [[ "$output" == *"slot 1: could not mint a just-in-time runner configuration"* ]] || fail "no message: $output"
+  [[ "$output" == *"::error::minting the App token failed: HTTP 401: Bad credentials"* ]] || fail "github-app.sh's error is not in the log: $output"
+  grep -qx 'failed [0-9-]*T[0-9:]*Z minting the App token failed: HTTP 401: Bad credentials' "$RUNNER_STATE_DIR/slot1.last-register" ||
+    fail "no failed registration recorded: $(cat "$RUNNER_STATE_DIR/slot1.last-register")"
+  ! grep -rq "$JIT" "$RUNNER_STATE_DIR" || fail "the configuration is in a state file"
+}
+
+@test "a github-app failure with nothing on stderr is recorded as such, and a later success replaces it" {
+  export JIT_STATUS=1 JIT_ERROR=""
+  run bash "$SCRIPT" 1 --once --config "$CONFIG"
+  [ "$status" -eq 1 ] || fail "expected 1, got $status: $output"
+  grep -qx 'failed [0-9-]*T[0-9:]*Z github-app.sh printed no error' "$RUNNER_STATE_DIR/slot1.last-register" ||
+    fail "wrong record: $(cat "$RUNNER_STATE_DIR/slot1.last-register")"
+  export JIT_STATUS=0
+  run bash "$SCRIPT" 1 --once --config "$CONFIG"
+  [ "$status" -eq 0 ] || fail "failed: $output"
+  grep -q '^ok ' "$RUNNER_STATE_DIR/slot1.last-register" || fail "not replaced: $(cat "$RUNNER_STATE_DIR/slot1.last-register")"
 }
 
 @test "a failing clone deletes what it may have left and takes no job" {

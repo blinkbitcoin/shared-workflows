@@ -78,6 +78,7 @@ iteration_status=0
 iteration=0
 waiting_file=""
 last_file=""
+register_file=""
 ssh_options=()
 
 runner_sleep() {
@@ -159,6 +160,7 @@ slot_load_config() {
   tart_load_config "$config"
   waiting_file="$RUNNER_STATE_DIR/slot$slot.waiting"
   last_file="$RUNNER_STATE_DIR/slot$slot.last"
+  register_file="$RUNNER_STATE_DIR/slot$slot.last-register"
   mkdir -p "$RUNNER_STATE_DIR" || die "slot $slot: cannot create $RUNNER_STATE_DIR"
   ssh_options=(-i "$RUNNER_HOST_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes
     -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=6)
@@ -178,8 +180,31 @@ slot_failed() {
   iteration_status=1
 }
 
+# slot_registered ok | failed MESSAGE - record the latest just-in-time
+# registration in slot<i>.last-register, which remote-setup.sh reads after a
+# setup: `ok TIME` or `failed TIME MESSAGE`, TIME in UTC (2026-12-09T10:00:00Z).
+# MESSAGE is github-app.sh's last line on stderr; the configuration it mints
+# goes to its stdout, so it is never part of the record.
+slot_registered() {
+  local when
+  when="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  if [ "$1" = ok ]; then
+    printf 'ok %s\n' "$when" > "$register_file"
+  else
+    printf 'failed %s %s\n' "$when" "$2" > "$register_file"
+  fi
+}
+
+# register_error FILE - the last non-empty line of FILE, without its
+# annotation prefix, on one line of at most 300 characters.
+register_error() {
+  local line
+  line="$(sed -e 's/^::error:://' -e '/^[[:space:]]*$/d' "$1" | tail -n 1 | cut -c 1-300)"
+  printf '%s\n' "${line:-github-app.sh printed no error}"
+}
+
 slot_iteration() {
-  local leftovers leftover free vm jit ip job_status
+  local leftovers leftover free vm jit ip job_status register_status message
 
   group Recover
   leftovers="$(tart_vm_names "slot$slot")" || { slot_failed "slot $slot: could not list its virtual machines"; return 0; }
@@ -216,9 +241,18 @@ slot_iteration() {
 
   group Register
   vm="$(tart_vm_name "$slot" "$iteration")"
+  register_status=0
   # shellcheck disable=SC2153 # tart_load_config exports RUNNER_NAME
-  jit="$(bash "$TART_SCRIPTS_DIR/github-app.sh" --config "$config" jit "$RUNNER_NAME-$vm")" ||
-    { slot_failed "slot $slot: could not mint a just-in-time runner configuration"; return 0; }
+  jit="$(bash "$TART_SCRIPTS_DIR/github-app.sh" --config "$config" jit "$RUNNER_NAME-$vm" 2> "$work/register-error")" ||
+    register_status=$?
+  cat "$work/register-error" >&2
+  if [ "$register_status" -ne 0 ]; then
+    message="$(register_error "$work/register-error")"
+    slot_registered failed "$message"
+    slot_failed "slot $slot: could not mint a just-in-time runner configuration"
+    return 0
+  fi
+  slot_registered ok
   endgroup
 
   group Clone

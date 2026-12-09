@@ -77,6 +77,26 @@ instead of building one. No registration token is minted: the slots register
 through the App. Without `--runners`, a later run keeps the count `runner.env`
 holds; without `--mode`, the mode the Mac is set up in.
 
+**Tart mode needs no `gh` login** on the laptop, for the setup, `--status` or
+`--remove`: nothing it does uses a registration or removal token. Only `ssh`
+and `scp` to the Mac are needed.
+
+**How the setup is verified.** After `host-setup.sh` succeeds, the laptop
+reads each slot's state on the Mac over ssh, every two seconds for up to
+`REMOTE_SETUP_WAIT_SECONDS` (default 60), until every slot's agent is loaded
+and its latest registration (`slot<i>.last-register`, below) succeeded, after
+which its runner waits for a job. A registration that failed during this
+setup, from a wrong App identifier, installation identifier or key, fails the
+run at once with exit 1 and the slot's error line, the one its log holds. One
+that failed before the setup is waited out, since the setup may have fixed
+it; if no new registration replaces it in time, or a slot never loads or never
+registers (its waiting reason is shown), the run exits 1 too. When `gh` is
+installed and logged in, the same wait also looks on GitHub for a runner named
+`<RUNNER_NAME>-slot*` or carrying every label in `RUNNER_LABELS`. Finding none
+is only a warning: a just-in-time runner is listed only while its registration
+or job is live, so between jobs that is normal. Without a `gh` login the run
+prints one line saying it skipped that check.
+
 `host-setup.sh` on the Mac checks everything before it changes anything
 (`adapter_check`), and stops with the command to run at the first thing it
 needs from you:
@@ -108,7 +128,7 @@ reads `runner.env` again before every job.
 | `RUNNER_HOME/.mise.toml` | node and Packer, the agents' tools |
 | `RUNNER_HOME/scripts/` | the copies of `slot.sh`, `disk-clean.sh`, `github-app.sh` and their libraries that launchd runs |
 | `RUNNER_HOME/cache/` | the shared cache: `pnpm-store/` and `cocoapods/`, mounted into every machine at `/opt/runner-cache` |
-| `RUNNER_HOME/state/` | per slot: the machine it holds (`slot<i>`), why it waits (`slot<i>.waiting`), its last job (`slot<i>.last`) |
+| `RUNNER_HOME/state/` | per slot: the machine it holds (`slot<i>`), why it waits (`slot<i>.waiting`), its last job (`slot<i>.last`), its latest registration (`slot<i>.last-register`: `ok <time>` or `failed <time> <message>`, the time in UTC, never the configuration) |
 | `RUNNER_HOME/ssh/id_ed25519` | the key the image trusts; the slots log in to each machine with it |
 | `~/Library/Logs/macos-runner/` | `slot<i>.log`, `disk-clean.log`, and launchd's own `slot<i>.launchd.log` |
 | `/etc/newsyslog.d/macos-runner-tart.conf` | rotation of the slot and cleaner logs |
@@ -159,7 +179,9 @@ deletes the rest.
   `low disk` as its waiting reason and tries again after
   `RUNNER_RETRY_SECONDS`. No runner is registered meanwhile.
 - **Register** mints a just-in-time configuration for the runner
-  `<RUNNER_NAME>-slot<i>-<time>-<process>-<iteration>`.
+  `<RUNNER_NAME>-slot<i>-<time>-<process>-<iteration>`, and records the
+  outcome in `slot<i>.last-register`: `ok <time>`, or `failed <time>` and the
+  last line `github-app.sh` printed on stderr.
 - **Clone** writes the slot's state file first, then clones and sizes the
   machine, so a crash mid-clone still leaves its name for the next Recover.
 - **Boot** starts it with the shared cache as a virtiofs share and waits for
@@ -175,8 +197,9 @@ The slot reopens its log at every iteration, so newsyslog can rotate it.
 ## Status and removal
 
 `setup-macos-runner <host> --status` prints each slot (loaded or
-not, the machine it runs, why it waits, its last job), the image, the shared
-cache against its caps, and the free space. It changes nothing.
+not, the machine it runs, why it waits, its last job, its latest
+registration), the image, the shared cache against its caps, and the free
+space. It changes nothing and needs no `gh`.
 
 `setup-macos-runner <host> <URL> --remove` unloads the agents, deletes the
 slot machines, the runner images and Tart's pull cache, unregisters every
