@@ -10,7 +10,7 @@
 # of its own, and reads them back with Maestro:
 #
 #   Leg 1  simctl launch with the arguments app-launch.sh builds
-#          (workflows_ios_launch_arguments, a bare debug launch), read back by
+#          (workflows_ios_launch_arguments, a plain debug launch), read back by
 #          a flow that does not relaunch.
 #   Leg 2  a flow that relaunches with launchApp (clearState) and forwards the
 #          ports as the consumer guide documents, run with the variables

@@ -286,8 +286,9 @@ STUB
 }
 
 # RCTBundleURLProvider reads RCT_jsLocation (host:port) from NSUserDefaults as
-# the packager's location, so a bare debug app loads its bundle from this
-# job's Metro on the moved port. An Expo app is left to its own launcher.
+# the packager's location, so a debug app launched plainly loads its bundle
+# from this job's Metro on the moved port, bare or Expo. A dev client opened by
+# its deep link is told Metro's port in the URL instead.
 @test "a bare debug launch also points RCT_jsLocation at this job's Metro" {
   unset WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED WORKFLOWS_MOCK_API_PORT
   printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
@@ -299,14 +300,17 @@ STUB
     fail "launch: $(cat "$CALLS")"
 }
 
-@test "an Expo debug launch gets no RCT_jsLocation, and a dev client deep link carries Metro's port in its URL alone" {
+# The bug: only a bare app got RCT_jsLocation, so an Expo app built without the
+# dev client asked port 8081 on a runner whose Metro was on 8181, and found
+# another runner's Metro or none.
+@test "an Expo debug launch without the dev client also gets RCT_jsLocation, and a dev client deep link carries Metro's port in its URL alone" {
   unset WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED WORKFLOWS_MOCK_API_PORT
   printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
   ( sleep 1; printf 'Bundled 100ms\n' >> "$WORKFLOWS_OUT/metro.log" ) &
   WORKFLOWS_PORT_OFFSET=100 WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=false launch ios
   wait
   [ "$status" -eq 0 ] || fail "status $status; output: $output"
-  [ "$(grep '^xcrun ' "$CALLS")" = "xcrun simctl launch SIM-UDID com.example.app -WORKFLOWS_MOCK_API_PORT 8182 -WORKFLOWS_METRO_PORT 8181" ] ||
+  [ "$(grep '^xcrun ' "$CALLS")" = "xcrun simctl launch SIM-UDID com.example.app -WORKFLOWS_MOCK_API_PORT 8182 -WORKFLOWS_METRO_PORT 8181 -RCT_jsLocation localhost:8181" ] ||
     fail "launch: $(cat "$CALLS")"
   : > "$CALLS"
   rm "$WORKFLOWS_OUT/metro.log"
@@ -316,4 +320,31 @@ STUB
   [ "$status" -eq 0 ] || fail "status $status; output: $output"
   [ "$(grep '^xcrun ' "$CALLS")" = "xcrun simctl openurl SIM-UDID exampleapp://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8181" ] ||
     fail "deep link: $(cat "$CALLS")"
+}
+
+# On a hosted runner (offset 0) the value is React Native's own default, so a
+# plain Debug launch is told exactly what it would have guessed.
+@test "a hosted bare debug launch at offset 0 carries the base ports and RCT_jsLocation, exactly" {
+  unset WORKFLOWS_PORT_OFFSET WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED WORKFLOWS_MOCK_API_PORT
+  printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
+  ( sleep 1; printf ' BUNDLE  ./index.js\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  WORKFLOWS_NATIVE_STACK_INPUT=bare WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=false launch ios
+  wait
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  [ "$(grep '^xcrun ' "$CALLS")" = "xcrun simctl launch SIM-UDID com.example.app -WORKFLOWS_MOCK_API_PORT 8082 -WORKFLOWS_METRO_PORT 8081 -RCT_jsLocation localhost:8081" ] ||
+    fail "launch: $(cat "$CALLS")"
+}
+
+# The launch arguments do not depend on the native stack, so the launch never
+# resolves it: a stack that cannot be resolved does not stop a launch that
+# does not need it.
+@test "an iOS launch does not resolve the native stack" {
+  unset WORKFLOWS_PORT_OFFSET WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED WORKFLOWS_MOCK_API_PORT
+  printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
+  ( sleep 1; printf 'Bundled 100ms\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  WORKFLOWS_NATIVE_STACK_INPUT=neither WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=false launch ios
+  wait
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  grep -q '^xcrun simctl launch SIM-UDID com.example.app .*-RCT_jsLocation localhost:8081$' "$CALLS" ||
+    fail "launch: $(cat "$CALLS")"
 }

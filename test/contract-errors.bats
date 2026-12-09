@@ -27,6 +27,10 @@ CONTRACT_BOUNDARY=(
 # The same list, for the node cases below: they read it from process.env.
 BOUNDARY="${CONTRACT_BOUNDARY[*]}"
 export BOUNDARY
+# Scripts that link some of their failures to the guide without being a
+# boundary: their anchors are checked all the same.
+ANCHORED="$BOUNDARY scripts/lib/e2e-ports.sh"
+export ANCHORED
 
 @test "every failure at a contract boundary carries a fix" {
   local offenders=""
@@ -41,7 +45,7 @@ export BOUNDARY
   [ -z "$offenders" ] || fail "these contract-boundary scripts still use bare die:$offenders"
 }
 
-@test "the boundary scripts point at a real anchor in the consumer guide" {
+@test "the boundary scripts, and every other script that links the guide, point at a real anchor in it" {
   # A link to an anchor that does not exist is worse than no link: it reads as
   # an answer and lands on the top of a 1700-line document.
   run node -e '
@@ -54,8 +58,10 @@ export BOUNDARY
       ),
     );
     const bad = [];
-    for (const rel of process.env.BOUNDARY.trim().split(/\s+/)) {
+    for (const rel of process.env.ANCHORED.trim().split(/\s+/)) {
       const text = fs.readFileSync(`${root}/${rel}`, "utf8");
+      const found = [...text.matchAll(/die_fix[\s\S]*?"([a-z0-9-]+)"\s*$/gm)];
+      if (rel.includes("e2e-ports") && found.length < 2) bad.push(`${rel} -> fewer anchors than its two die_fix calls`);
       for (const [, anchor] of text.matchAll(/die_fix[\s\S]*?"([a-z0-9-]+)"\s*$/gm)) {
         if (!anchors.has(anchor)) bad.push(`${rel} -> #${anchor}`);
       }

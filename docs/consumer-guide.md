@@ -3707,9 +3707,11 @@ to Maestro as a variable (with `WORKFLOWS_METRO_PORT`; empty when the mock API
 is off, so the app falls back as above):
 `- launchApp: { arguments: { WORKFLOWS_MOCK_API_PORT: ${WORKFLOWS_MOCK_API_PORT} } }`.
 A dev client opened by deep link gets no launch arguments (its URL carries
-Metro's port), so a flow launching it is what passes the mock API port. A bare
-debug app is also given `-RCT_jsLocation localhost:<Metro port>`, which React
-Native's `RCTBundleURLProvider` reads as the packager's address. The Android
+Metro's port), so a flow launching it is what passes the mock API port. A
+debug app launched plainly, bare or Expo without the dev client, is also given
+`-RCT_jsLocation localhost:<Metro port>`, which React Native's
+`RCTBundleURLProvider` reads as the packager's address, so it loads its bundle
+from this job's Metro and not from port 8081. The Android
 emulator needs nothing: the base ports the APK calls are reversed onto the
 moved ones. An app that does none of this still works on hosted runners, and
 on a self-hosted Mac as long as no two of its mock API jobs run at the same

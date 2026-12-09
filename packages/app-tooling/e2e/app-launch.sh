@@ -106,16 +106,16 @@ dev_client_scheme() {
 # Native's Settings.get('KEY') reads, so an app can call the mock API its own
 # runner started (several runners on one Mac each add WORKFLOWS_PORT_OFFSET).
 # The build cannot carry them: it may run on another runner than this job.
-# A bare debug app also gets RCT_jsLocation, which RCTBundleURLProvider reads
-# from NSUserDefaults as the packager's host:port, so it loads its bundle from
-# this job's Metro. A deep link (the dev client) takes no launch arguments; its
-# URL carries the Metro port.
+# A debug app launched plainly also gets RCT_jsLocation, which
+# RCTBundleURLProvider reads from NSUserDefaults as the packager's host:port,
+# so it loads its bundle from this job's Metro. That holds for a bare app and
+# for an Expo app built without the dev client alike: Expo's AppDelegate asks
+# the same provider, which would otherwise guess port 8081, another runner's
+# Metro or none. A deep link (the dev client) takes no launch arguments; its
+# URL carries the Metro port. Nothing here resolves the native stack.
 ios_launch_arguments() {
-  local stack js_location=false
-  if [ "$needs_metro" = true ]; then
-    stack="$(bash "$WORKFLOWS_LIB_DIR/native-stack.sh")" || exit 1
-    [ "$stack" != bare ] || js_location=true
-  fi
+  local js_location=false
+  [ "$needs_metro" != true ] || [ "$WORKFLOWS_DEV_CLIENT" = true ] || js_location=true
   workflows_ios_launch_arguments "$js_location"
 }
 

@@ -30,7 +30,7 @@ workflows_resolve_ports() {
     '' | *[!0-9]*)
       die_fix "WORKFLOWS_PORT_OFFSET must be a whole number (got '$offset')" \
         "WORKFLOWS_PORT_OFFSET comes from a self-hosted runner's .env, which scripts/runner/adapters/host.sh writes as 100 * (i - 1) for runner i; rerun the runner setup, or remove the line to use offset 0" \
-        e2e-workflow-test-e2eyml
+        "running-beside-other-jobs-on-a-self-hosted-mac"
       ;;
   esac
   case "$metro" in
@@ -39,7 +39,8 @@ workflows_resolve_ports() {
   case "$mock" in
     *[!0-9]*) die_fix "WORKFLOWS_MOCK_API_PORT must be a port number or empty (got '$mock')" \
       "set test-e2e.yml's mock-api-port input to a port number, or to '' to turn the mock API off" \
-      e2e-workflow-test-e2eyml ;;
+      "test-e2eyml"
+      ;;
   esac
   WORKFLOWS_METRO_PORT="$((10#$metro + 10#$offset))"
   [ -z "$mock" ] || mock="$((10#$mock + 10#$offset))"
@@ -57,7 +58,7 @@ workflows_resolve_ports() {
 # pair lands in the app's NSUserDefaults argument domain, which React Native's
 # `Settings.get` reads. The mock API port only when the mock API is on; with
 # JS_LOCATION `true` also `-RCT_jsLocation localhost:<Metro port>`, the
-# packager address a bare debug app's RCTBundleURLProvider reads. app-launch.sh
+# packager address a debug app's RCTBundleURLProvider reads, bare or Expo. app-launch.sh
 # launches with it, and scripts/self/test-launch-arguments.sh proves on a real
 # simulator that the values reach the app.
 workflows_ios_launch_arguments() {

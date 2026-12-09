@@ -164,7 +164,8 @@ Two things the runners still share, by design or by limit:
   different runners, so no port is built into the `.app` and the iOS cache key
   is the same on every runner. The app is told its ports when it is launched:
   `app-launch.sh` passes `-WORKFLOWS_MOCK_API_PORT` and `-WORKFLOWS_METRO_PORT`
-  as launch arguments (and `-RCT_jsLocation` to a bare debug app), and the
+  as launch arguments (and `-RCT_jsLocation` to a debug app launched without the
+  dev client, bare or Expo), and the
   Maestro suite gets both as variables for a flow's `launchApp` (the mock API
   port empty when the mock API is off); `make test-launch-arguments` proves
   both routes on a real simulator. An app reads
