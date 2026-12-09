@@ -562,10 +562,11 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   [ "$(yq -r '.jobs.scenarios.steps[] | select(.run == "bash scripts/integration/nightly.sh") | [.id, .env.CACHE_PRIMARY_KEY, .env.CACHE_MATCHED_KEY] | join("|")' "$INTEGRATION")" = 'scenarios|${{ steps.store.outputs.cache-primary-key }}|${{ steps.store.outputs.cache-matched-key }}' ] \
     || fail "nightly.sh is not told which store was restored against this run's key"
   # Each tunable is the repository variable of its own name when defined, else
-  # the night's own value: no limit on one cell at a time, the default set, and
-  # run.sh's defaults for the ceilings and the cells at once.
+  # the night's own value: no limit on one cell at a time, the default set,
+  # run.sh's defaults for the ceilings and the cells at once, and no load limit
+  # on a runner that runs nothing else.
   local name want
-  for pair in INTEGRATION_RUN_LIMIT_SECONDS:"'0'" INTEGRATION_NIGHTLY_SET:"'default'" INTEGRATION_SCENARIO_TIMEOUT_SECONDS:"''" INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS:"''" INTEGRATION_JOBS:"''"; do
+  for pair in INTEGRATION_RUN_LIMIT_SECONDS:"'0'" INTEGRATION_NIGHTLY_SET:"'default'" INTEGRATION_SCENARIO_TIMEOUT_SECONDS:"''" INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS:"''" INTEGRATION_JOBS:"''" INTEGRATION_MAX_LOAD:"'0'"; do
     name="${pair%%:*}"
     want="\${{ vars.$name || ${pair#*:} }}"
     [ "$(yq -r ".jobs.scenarios.env.$name" "$INTEGRATION")" = "$want" ] || fail "$name is not $want: $(yq -r ".jobs.scenarios.env.$name" "$INTEGRATION")"

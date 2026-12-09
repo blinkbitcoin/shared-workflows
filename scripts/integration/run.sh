@@ -106,7 +106,7 @@
 # One run takes one platform: act mounts one act-toolcache volume into every
 # job, filled from the first image to use it.
 #
-# Env: SET, INTEGRATION_JOBS, INTEGRATION_RUN_LIMIT_SECONDS,
+# Env: SET, INTEGRATION_JOBS, INTEGRATION_MAX_LOAD, INTEGRATION_RUN_LIMIT_SECONDS,
 # INTEGRATION_SCENARIO_TIMEOUT_SECONDS, INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS,
 # INTEGRATION_KEEP_RUNS and INTEGRATION_ACCEPT_ANDROID_LICENSES, each described
 # where it is read. When the run ends,
@@ -227,6 +227,12 @@ keep_runs="${INTEGRATION_KEEP_RUNS:-10}"
 # from Docker below, where the cells start). Checked now too.
 [ -z "${INTEGRATION_JOBS:-}" ] || [[ "$INTEGRATION_JOBS" =~ ^[1-9][0-9]*$ ]] ||
   setup_error "INTEGRATION_JOBS=$INTEGRATION_JOBS: the most cells to run at once, a whole number from 1"
+# INTEGRATION_MAX_LOAD: the host's 5-minute load average above which a run
+# does not start (the default is half the host's CPUs, worked out where Docker
+# is checked below); 0 starts whatever the load. Checked now too.
+max_load="${INTEGRATION_MAX_LOAD:-}"
+[ -z "$max_load" ] || [[ "$max_load" =~ ^(0|[1-9][0-9]*)$ ]] ||
+  setup_error "INTEGRATION_MAX_LOAD=$max_load: the host's 5-minute load average above which a run does not start, a whole number, 0 for no limit"
 poll="${WORKFLOWS_INTEGRATION_POLL_SECONDS:-1}"
 [[ "$poll" =~ ^([1-9][0-9]*(\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$ ]] ||
   setup_error "WORKFLOWS_INTEGRATION_POLL_SECONDS=$poll: the seconds between looks at a running cell, a number above 0"
@@ -429,6 +435,41 @@ declared_jobs() {
 # The working tree the run snapshots.
 source_dir="${WORKFLOWS_INTEGRATION_REPOSITORY:-$root}"
 docker info > /dev/null 2>&1 || setup_error "Docker is not running - the integration run needs a Docker daemon"
+
+# host_load - the host's 5-minute load average, the second of the three
+# uptime gives ("load average: 0.50, 0.40, 0.30" on Linux, "load averages:
+# 0.50 0.40 0.30" on macOS); empty when uptime gives none.
+host_load() {
+  local text
+  text="$(uptime 2> /dev/null)" || return 0
+  printf '%s\n' "$text" | sed -n 's/.*load averages*: *//p' | tr -d ',' | awk '{ print $2 }'
+}
+# A busy host does not fail a run at once: it makes every container create and
+# remove take minutes, and act gives a job container's removal 60 seconds, past
+# which act exits 1 and the jobs after it never run. A replay failed so at a
+# load of 18 on 18 CPUs (pr-closed, 2026-12-08: creates of 83 and 97 s, a
+# removal over 60), green on the same tree once the host was quiet. Refused
+# here, before the lock and the snapshot, the run says why in a second rather
+# than failing a scenario twenty minutes in. The 5-minute average, not the
+# 1-minute one: a spike that passes is not the load a run of many minutes meets.
+if [ "$max_load" != 0 ]; then
+  host_cpus="$(getconf _NPROCESSORS_ONLN 2> /dev/null)" || host_cpus=""
+  limit_why="INTEGRATION_MAX_LOAD"
+  if [ -z "$max_load" ] && [[ "$host_cpus" =~ ^[1-9][0-9]*$ ]]; then
+    max_load=$(((host_cpus + 1) / 2))
+    limit_why="half of its $host_cpus CPUs"
+  fi
+  load="$(host_load)"
+  if [ -z "$max_load" ]; then
+    warn "integration: the host's CPU count is unknown, so its load is not checked; set INTEGRATION_MAX_LOAD to check it"
+  elif ! [[ "$load" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    warn "integration: uptime gave no load average, so the host's load is not checked"
+  elif awk -v load="$load" -v limit="$max_load" 'BEGIN { exit !(load > limit) }'; then
+    setup_error "the host's 5-minute load average is $load, over the $max_load a run starts under ($limit_why): its cells' containers would take minutes to create and remove, and act fails a job whose container is not removed within 60 seconds. Wait for the load to fall (top names what is busy), or set INTEGRATION_MAX_LOAD to a higher limit, 0 for none"
+  else
+    log "integration: the host's 5-minute load average is $load, under the $max_load a run starts under ($limit_why)"
+  fi
+fi
 
 # The hosts the run's TLS fakes answer for, all on one server certificate.
 # Each fake joins the network under its own names as it starts.

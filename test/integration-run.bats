@@ -279,6 +279,11 @@ while [ "$#" -gt 0 ]; do
 done
 exit 0
 BODY
+  # The host's load, as macOS's uptime gives it: FAKE_UPTIME is the whole
+  # line, by default a quiet host. FAKE_HOST_CPUS is what getconf gives for
+  # the CPUs, 8 by default; FAKE_GETCONF_DOWN makes it fail.
+  stub_cmd uptime 'printf "%s\n" "${FAKE_UPTIME-10:00  up 1 day, 4 users, load averages: 0.50 0.40 0.30}"'
+  stub_cmd getconf '[ -z "${FAKE_GETCONF_DOWN:-}" ] || exit 1; printf "%s\n" "${FAKE_HOST_CPUS:-8}"'
 }
 
 teardown() {
@@ -1179,6 +1184,64 @@ exec /bin/cat \"\$@\""
   FAKE_DOCKER_DOWN=1 run bash "$SCRIPT" hello
   [ "$status" -eq 2 ] || fail "status $status: $output"
   contains "$output" "Docker" || fail "Docker is not named: $output"
+}
+
+@test "a run on a busy host stops before the lock, naming the load, the limit and the way past it" {
+  FAKE_UPTIME='10:00  up 1 day, 4 users, load averages: 2.00 4.01 9.00' run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "the host's 5-minute load average is 4.01, over the 4 a run starts under (half of its 8 CPUs)" || fail "not named: $output"
+  contains "$output" "set INTEGRATION_MAX_LOAD to a higher limit, 0 for none" || fail "no way past it: $output"
+  [ ! -e "$LOCK" ] || fail "took the lock"
+  not_contains "$(stub_calls docker)" "network create" || fail "made a network: $(stub_calls docker)"
+  [ ! -d "$WORKFLOWS_INTEGRATION_RUNS" ] || [ -z "$(ls -A "$WORKFLOWS_INTEGRATION_RUNS")" ] || fail "started a run: $(ls -A "$WORKFLOWS_INTEGRATION_RUNS")"
+}
+
+@test "a load at the limit starts, and says what it read; an odd CPU count rounds the half up" {
+  FAKE_HOST_CPUS=9 FAKE_UPTIME='10:00  up 1 day, load averages: 9.00 5.00 1.00' run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "the host's 5-minute load average is 5.00, under the 5 a run starts under (half of its 9 CPUs)" || fail "not said: $output"
+}
+
+@test "Linux's uptime, with commas between the averages, is read the same way" {
+  FAKE_UPTIME=' 10:00:00 up 3 days,  2:01,  1 user,  load average: 0.10, 6.50, 0.20' run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "load average is 6.50, over the 4" || fail "not read: $output"
+}
+
+@test "INTEGRATION_MAX_LOAD sets the limit, and 0 starts whatever the load without asking" {
+  FAKE_UPTIME='load averages: 30.00 30.00 30.00' INTEGRATION_MAX_LOAD=40 run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "load average is 30.00, under the 40 a run starts under (INTEGRATION_MAX_LOAD)" || fail "not said: $output"
+  FAKE_UPTIME='load averages: 30.00 30.00 30.00' INTEGRATION_MAX_LOAD=20 run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "over the 20 a run starts under (INTEGRATION_MAX_LOAD)" || fail "not named: $output"
+  : > "$(stub_log uptime)"
+  FAKE_UPTIME='load averages: 30.00 30.00 30.00' INTEGRATION_MAX_LOAD=0 run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ -z "$(stub_calls uptime)" ] || fail "read the load anyway: $(stub_calls uptime)"
+  not_contains "$output" "load average" || fail "spoke of the load: $output"
+}
+
+@test "an INTEGRATION_MAX_LOAD that is not a whole number exits 2 before Docker is asked" {
+  for bad in abc -1 1.5 07; do
+    : > "$(stub_log docker)"
+    INTEGRATION_MAX_LOAD="$bad" run bash "$SCRIPT" hello
+    [ "$status" -eq 2 ] || fail "INTEGRATION_MAX_LOAD=$bad: status $status: $output"
+    contains "$output" "INTEGRATION_MAX_LOAD=$bad: the host's 5-minute load average above which a run does not start, a whole number, 0 for no limit" || fail "$bad not named: $output"
+    [ -z "$(stub_calls docker)" ] || fail "asked Docker for $bad: $(stub_calls docker)"
+  done
+}
+
+@test "a load or CPU count that cannot be read warns and starts" {
+  FAKE_UPTIME='' run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "::warning::integration: uptime gave no load average, so the host's load is not checked" || fail "no warning: $output"
+  FAKE_GETCONF_DOWN=1 run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "::warning::integration: the host's CPU count is unknown, so its load is not checked; set INTEGRATION_MAX_LOAD to check it" || fail "no warning: $output"
+  # With a limit of its own, the CPU count is not needed.
+  FAKE_GETCONF_DOWN=1 FAKE_UPTIME='load averages: 9.00 9.00 9.00' INTEGRATION_MAX_LOAD=4 run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
 }
 
 @test "with no scenario named, every scenario runs" {

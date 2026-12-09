@@ -309,7 +309,8 @@ minutes, so the job sets `INTEGRATION_RUN_LIMIT_SECONDS=0` (the 600 seconds a
 laptop replay is held to) and is held to its 150-minute timeout instead. Each of
 the run's settings there (`INTEGRATION_RUN_LIMIT_SECONDS`,
 `INTEGRATION_NIGHTLY_SET`, `INTEGRATION_SCENARIO_TIMEOUT_SECONDS`,
-`INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS`, `INTEGRATION_JOBS`) takes the
+`INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS`, `INTEGRATION_JOBS`,
+`INTEGRATION_MAX_LOAD`) takes the
 repository variable of the same name when one is defined, so a night can be
 tuned without a commit; without one it keeps the workflow's value, or
 `run.sh`'s default. A
@@ -361,7 +362,13 @@ OTA fake (`fake-ota.mjs`, answering as `updates.integration.test` for the app
   `INTEGRATION_JOBS` overrides it; a cell over the cap queues and says so, and its timeout counts from its
   own start. A job the kernel killed, a `Killed` line or exit 137 in act's
   log, fails its cell as `killed (out of memory?)` with the job named, in the
-  watcher and the summary alike):
+  watcher and the summary alike. **A run does not start on a busy host**: when
+  the host's 5-minute load average is over half its CPUs, it stops with exit 2
+  before the lock, naming the load and the limit. Other work on the host makes
+  every container create and remove take minutes, and act fails a job whose
+  container is not removed within 60 seconds, so a run started anyway fails a
+  scenario twenty minutes in (a `pr-closed` replay did, at a load of 18 on 18
+  CPUs). `INTEGRATION_MAX_LOAD` sets another limit, `0` none):
   its own copy of the run's repositories (`git clone --mirror`, objects
   hardlinked) with the pinned consumer, the snapshot and the action mirrors,
   seeded from the scenario's `github.json` when it has one, and its

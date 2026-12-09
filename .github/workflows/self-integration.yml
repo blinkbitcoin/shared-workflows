@@ -22,6 +22,8 @@ name: Self integration
 # GitHub's runner has 4 CPUs and 16 GB, so run.sh runs one cell at a time, with
 # every act cache cold; INTEGRATION_RUN_LIMIT_SECONDS=0 lifts the 600 seconds a
 # replay is held to on a laptop, and timeout-minutes is the ceiling here.
+# INTEGRATION_MAX_LOAD=0 starts the run whatever the load: the runner runs
+# nothing else, and its own setup steps are what loads it.
 # The slow set (the Android E2E scenario, which needs KVM) is not run yet: once
 # it exists, INTEGRATION_NIGHTLY_SET becomes "default slow".
 on:
@@ -53,6 +55,7 @@ jobs:
       INTEGRATION_SCENARIO_TIMEOUT_SECONDS: ${{ vars.INTEGRATION_SCENARIO_TIMEOUT_SECONDS || '' }}
       INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS: ${{ vars.INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS || '' }}
       INTEGRATION_JOBS: ${{ vars.INTEGRATION_JOBS || '' }}
+      INTEGRATION_MAX_LOAD: ${{ vars.INTEGRATION_MAX_LOAD || '0' }}
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
