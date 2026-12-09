@@ -401,7 +401,8 @@ output and secret, the full caller examples, and the gotchas encoded here so
 they do not have to be rediscovered. The rest explain the parts that surprise
 people — [**cache keys**](docs/cache-keys.md) (what invalidates a cache),
 [**forensics**](docs/forensics.md) (what a failed E2E run leaves behind),
-[**runners**](docs/runners.md) (labels, billing, KVM, disk).
+[**runners**](docs/runners.md) (labels, billing, KVM, disk, the self-hosted
+Mac) and its [**tart mode**](docs/runners-tart.md) (a fresh virtual machine per job).
 
 [**Release runbook**](docs/release-runbook.md) is everything between a merged
 PR and users having it: the release steps, versions and build numbers, store

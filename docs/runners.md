@@ -202,7 +202,7 @@ that script, and both do the same thing.
 `<host>` is anything `ssh` accepts: an alias from `~/.ssh/config`, or
 `user@host`. Without `--mode` it keeps the mode the Mac is set up in (host on a
 new Mac); without `--runners`, in host mode, the number of runners the Mac has
-(1 on a new Mac). It packs `runner/`, `lib/` and `setup/` from where it runs (the
+(1 on a new Mac), and in tart mode the count its `runner.env` holds. It packs `runner/`, `lib/` and `setup/` from where it runs (the
 installed package, or the checkout's `scripts/`) into a tarball, copies it to
 the Mac with `scp` (the Mac needs no access to GitHub for it), mints with your
 `gh` login a registration token only while a runner is unregistered and a
@@ -227,7 +227,8 @@ when there is one, then the short commit, and `-dirty` when the checkout has
 uncommitted changes, which are shipped too (it says so). After a successful
 setup the newest two versions stay, the active one and the one before it, and
 older ones are deleted; nothing else there is touched (tart mode keeps its
-runners in `~/macos-runner/tart`). The job hooks are copied out of it into each
+runners in `~/macos-runner/tart`, and an Xcode archive copied from the laptop
+in `~/macos-runner/xcode`). The job hooks are copied out of it into each
 runner's directory, so a deleted version never breaks a running runner.
 
 **Upgrade** by bumping the app-tooling package in the app and running the same
@@ -293,7 +294,8 @@ repository's `.mise.toml`), installs the actions runner pinned
 in `packages/app-tooling/versions.json` (`ACTIONS_RUNNER_VERSION`, its
 checksum verified, downloaded once for every runner), and for each runner its
 job hooks, simulator and `.env`, registers it and starts it as a service.
-Optional: `RUNNER_MODE` (`host` or `tart`), `RUNNER_COUNT` (default 1),
+Optional: `RUNNER_MODE` (`host` or `tart`), `RUNNER_COUNT` (default 1; in tart mode, the count
+`runner.env` already holds),
 `RUNNER_NAME` (the prefix, default `hostname -s`), `RUNNER_LABELS` (default
 `macos-runner`, comma-separated for more), `RUNNER_GROUP`, `RUNNER_HOME`
 (default `~/actions-runners`), `RUNNER_MIN_FREE_GB` (default 60) and the three

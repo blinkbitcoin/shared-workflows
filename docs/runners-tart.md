@@ -64,10 +64,18 @@ From the laptop, once:
 
 ```sh
 RUNNER_APP_ID=<App identifier> RUNNER_APP_INSTALLATION_ID=<installation identifier> \
-RUNNER_XCODE_XIP=/path/on/the/mac/Xcode_26.1.xip \
+RUNNER_XCODE_XIP=/path/to/Xcode_26.1.xip \
   pnpm exec setup-macos-runner <host> https://github.com/<organisation> \
   --mode tart --runners 2 --labels macos-26-tart --group ios-e2e
 ```
+
+`RUNNER_XCODE_XIP` is a path on the laptop or on the Mac. A file on the laptop
+is copied to `~/macos-runner/xcode/` on the Mac (once: a copy of the same size
+there is kept), and the setup reads it from there; any other path is passed on
+as a path on the Mac. `RUNNER_IMAGE` names an image already on the Mac to use
+instead of building one. No registration token is minted: the slots register
+through the App. Without `--runners`, a later run keeps the count `runner.env`
+holds; without `--mode`, the mode the Mac is set up in.
 
 `host-setup.sh` on the Mac checks everything before it changes anything
 (`adapter_check`), and stops with the command to run at the first thing it
@@ -166,7 +174,7 @@ The slot reopens its log at every iteration, so newsyslog can rotate it.
 
 ## Status and removal
 
-`setup-macos-runner <host> --status --mode tart` prints each slot (loaded or
+`setup-macos-runner <host> --status` prints each slot (loaded or
 not, the machine it runs, why it waits, its last job), the image, the shared
 cache against its caps, and the free space. It changes nothing.
 

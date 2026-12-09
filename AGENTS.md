@@ -38,8 +38,10 @@ scripts/security/   check-security.yml: one scanner runner per job and their lib
                     (settings, artifact-prefix, run-job, verdict, label-sarif, binaries-fetch)
 scripts/runner/     self-hosted macOS runners: host-setup (the Mac, then the mode's adapter),
                     adapters/ (one per mode: host, runners directly on the Mac; tart, a
-                    virtual machine per job), job-cleanup (the job-started and job-completed
-                    hooks) and remote-setup (ships them to the Mac over ssh and runs host-setup there)
+                    virtual machine per job), tart/ (the tart mode's slot loop, disk cleaner,
+                    GitHub App client, image build and Packer template), job-cleanup (the
+                    job-started and job-completed hooks) and remote-setup (ships them to the
+                    Mac over ssh and runs host-setup there)
 scripts/setup/      a consumer's machine setup (toolchain, android, ios, all), pins in lib/versions.sh
                     (generated from packages/app-tooling/versions.json)
 scripts/web/        web export, Playwright install and run

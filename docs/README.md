@@ -33,6 +33,7 @@ rest explain the parts of it that surprise people.
 | [cache-keys.md](cache-keys.md) | Each cache's key shape, what invalidates it, and the restore/save split |
 | [forensics.md](forensics.md) | The artifacts an E2E job uploads on iOS and Android, what is in each, and retention; the Timings table and `trace:` lines every job leaves |
 | [runners.md](runners.md) | Runner labels, macOS billing at 10x, self-hosted notes and a self-hosted Mac, KVM and disk pressure |
+| [runners-tart.md](runners-tart.md) | The self-hosted Mac's tart mode: one fresh Tart virtual machine per job, at most two, its image, its GitHub App, its slots and its disk |
 
 ## Elsewhere in the repo
 
