@@ -119,6 +119,10 @@ test('a row narrower than its profile names the workflow it waits for', () => {
 
 test('a native project directory reads as committed to git', () => {
   assert.equal(targetOf({ kind: 'tracked-dir', target: 'ios' }), '`ios`, committed to git');
+  assert.equal(
+    targetOf({ kind: 'file-mentions', target: ['A', 'B', 'C'], files: ['app/build.gradle', 'app/build.gradle.kts'] }),
+    '`app/build.gradle` or `app/build.gradle.kts` mentioning `A`, `B` and `C`',
+  );
 });
 
 test('a runner input reads as left out, or set to the hosted image of the pinned Xcode or a self-hosted label', () => {

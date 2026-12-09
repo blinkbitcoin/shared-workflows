@@ -73,6 +73,7 @@ export function targetOf(req) {
   if (req.kind === 'lane-environment') return `lanes that read only these \`${req.prefix}*\` names: ${joined}`;
   if (req.kind === 'no-copy') return `no ${joined}`;
   if (req.kind === 'tracked-dir') return `${joined}, committed to git`;
+  if (req.kind === 'file-mentions') return `${req.files.map((file) => `\`${file}\``).join(' or ')} mentioning ${joined}`;
   if (req.kind === 'hosted-runner') return `${joined} left out, or set to the pinned Xcode's hosted image or a self-hosted label`;
   return joined;
 }

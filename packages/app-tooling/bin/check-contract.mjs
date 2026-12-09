@@ -1044,6 +1044,19 @@ export const CHECKERS = Object.freeze({
   'tracked-dir': (req, consumer) =>
     consumer.io.tracked(consumer.root, req.target) ? ok() : missing(`git tracks nothing under ${req.target}/`),
 
+  'file-mentions': (req, consumer) => {
+    // A value a workflow hands the build, such as the Gradle properties the
+    // Android lane signs with, that the app's own file never reads: the build
+    // goes on without it and signs with whatever the file says instead. A
+    // textual scan, like the lane kind's: it finds a name that is missing, and
+    // claims no more than that.
+    const file = req.files.find((candidate) => consumer.io.exists(path.join(consumer.root, candidate)));
+    if (file === undefined) return missing(`no ${req.files.join(' or ')}`);
+    const text = consumer.io.read(path.join(consumer.root, file)) ?? '';
+    const absent = req.target.filter((name) => !text.includes(name));
+    return absent.length === 0 ? ok(file) : missing(`${file} never mentions ${absent.join(', ')}`);
+  },
+
   lane: (req, consumer) => {
     // A textual scan of <fastlane-directory>/**.rb, not a Ruby parse: enough to catch a
     // lane that was never written, and honest about being no more than that.

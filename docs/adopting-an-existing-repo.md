@@ -235,6 +235,7 @@ is a warning in the report, not a failure. See
 | `@expo/fingerprint` | required (Expo apps only) | build-prepare.yml and publish-ota.yml, through scripts/lib/release-env.sh |
 | `ios`, committed to git | required (bare React Native apps only, when you call `build-ios.yml` or `publish-internal.yml`) | build-ios.yml, on the bare stack (and publish-internal.yml, which calls it) |
 | `android`, committed to git | required (bare React Native apps only, when you call `build-android.yml` or `publish-internal.yml`) | build-android.yml, on the bare stack (and publish-internal.yml, which calls it) |
+| `android/app/build.gradle` or `android/app/build.gradle.kts` mentioning `ANDROID_UPLOAD_STORE_FILE`, `ANDROID_UPLOAD_STORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS` and `ANDROID_UPLOAD_KEY_PASSWORD` | required (bare React Native apps only, when you call `build-android.yml` or `publish-internal.yml`) | build-android.yml, on the bare stack (and publish-internal.yml, which calls it): the Android lane signs the release build by passing the upload key as these four Gradle properties, and passes none on an unsigned build |
 
 <!-- contract-table:end -->
 

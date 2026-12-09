@@ -3990,6 +3990,61 @@ android {
 }
 ```
 
+### A bare app's release signing
+
+`build-android.yml`'s `build` lane signs the release build with the upload key
+by passing it to Gradle as four properties, and passes none of them on an
+unsigned build (`android-signing-enabled: false`):
+
+| Gradle property | From the secret |
+| --- | --- |
+| `ANDROID_UPLOAD_STORE_FILE` | `ANDROID_UPLOAD_KEYSTORE_BASE64`, decoded to a file on the runner |
+| `ANDROID_UPLOAD_STORE_PASSWORD` | `ANDROID_UPLOAD_KEYSTORE_PASSWORD` |
+| `ANDROID_UPLOAD_KEY_ALIAS` | `ANDROID_UPLOAD_KEY_ALIAS` |
+| `ANDROID_UPLOAD_KEY_PASSWORD` | `ANDROID_UPLOAD_KEY_PASSWORD` |
+
+An Expo app gets the signing config that reads them from its config plugin at
+prebuild (the template's `with-android-release-signing`). A bare app commits
+its `android/`, so its `android/app/build.gradle` reads them itself. The React
+Native template's own release config does not: it signs with the debug
+keystore, or with a hard-coded `release.keystore`, which fails the build when
+the file is not committed and signs every release with that key when it is.
+Read the properties, and fall back to the debug signing config when they are
+absent, so the unsigned build still builds and `verify-android` finds the
+debug signature it expects there:
+
+```groovy
+// android/app/build.gradle
+def uploadKeystore = project.findProperty('ANDROID_UPLOAD_STORE_FILE')
+
+android {
+    signingConfigs {
+        release {
+            if (uploadKeystore) {
+                storeFile file(uploadKeystore)
+                storePassword project.property('ANDROID_UPLOAD_STORE_PASSWORD')
+                keyAlias project.property('ANDROID_UPLOAD_KEY_ALIAS')
+                keyPassword project.property('ANDROID_UPLOAD_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            // No upload key: the debug keystore, which the unsigned tier expects.
+            signingConfig uploadKeystore ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+}
+```
+
+The contract check's `file-mentions.android-release-signing` row fails a bare
+app whose `android/app/build.gradle` (or `build.gradle.kts`) does not mention
+all four names, when its callers call `build-android.yml` or
+`publish-internal.yml`. It is a textual scan: it finds a name the file never
+mentions, and cannot tell whether the release build type uses the config that
+reads it. What proves the key is `verify-android`'s `signing-cert` check, once
+`ANDROID_UPLOAD_CERT_SHA256` is in `build-android.yml`'s `environment-variables`.
+
 ## `.workflows/` ignore list for consumers
 
 Every job self-checks-out this repo into `.workflows/` at `$GITHUB_WORKSPACE/.workflows`

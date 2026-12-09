@@ -2070,7 +2070,13 @@ test('the contract tags exactly the Expo rows expo, and the committed-project ro
     'package-dep.fingerprint',
     'package-dep.expo-build-properties',
   ]);
-  assert.deepEqual(tagged('bare'), ['tracked-dir.ios-e2e', 'tracked-dir.android-e2e', 'tracked-dir.ios-build', 'tracked-dir.android-build']);
+  assert.deepEqual(tagged('bare'), [
+    'tracked-dir.ios-e2e',
+    'tracked-dir.android-e2e',
+    'tracked-dir.ios-build',
+    'tracked-dir.android-build',
+    'file-mentions.android-release-signing',
+  ]);
   for (const r of readContract().requirements.filter((x) => x.kind === 'tracked-dir')) {
     assert.ok(['ios', 'android'].includes(r.target), `${r.id}: a native project directory`);
   }
@@ -2169,6 +2175,44 @@ test('a release row naming a leaf and its pipeline applies to a caller of either
   // A caller of the beta pipeline builds nothing, so neither project is asked for.
   const beta = check(readContract(), consumer({ callers: { 'cd.yml': caller('publish-beta.yml') }, stack: BARE_STACK }));
   assert.equal(beta.find((r) => r.req.id === 'tracked-dir.ios-build').level, 'skip');
+});
+
+// android/app/build.gradle as the React Native template writes it, and as a
+// bare app that reads the upload key the Android lane passes.
+const HARD_CODED_SIGNING = "signingConfigs {\n  release {\n    storeFile file('release.keystore')\n    storePassword 'android'\n  }\n}\n";
+const PROPERTY_SIGNING = [
+  "def uploadKeystore = project.findProperty('ANDROID_UPLOAD_STORE_FILE')",
+  "storePassword project.property('ANDROID_UPLOAD_STORE_PASSWORD')",
+  "keyAlias project.property('ANDROID_UPLOAD_KEY_ALIAS')",
+  "keyPassword project.property('ANDROID_UPLOAD_KEY_PASSWORD')",
+].join('\n');
+
+test('a bare app that builds Android must read the four upload-key properties the lane signs with', () => {
+  const signing = (files, callers = { 'cd.yml': caller('build-android.yml') }, stack = BARE_STACK) =>
+    check(readContract(), consumer({ callers, stack, files, tracked: ['android'] })).find((r) => r.req.id === 'file-mentions.android-release-signing');
+  const fine = signing({ 'android/app/build.gradle': PROPERTY_SIGNING });
+  assert.deepEqual([fine.level, fine.detail], ['ok', 'android/app/build.gradle']);
+  // The Kotlin form is read when there is no Groovy one.
+  assert.equal(signing({ 'android/app/build.gradle.kts': PROPERTY_SIGNING }).detail, 'android/app/build.gradle.kts');
+  const hard = signing({ 'android/app/build.gradle': HARD_CODED_SIGNING });
+  assert.deepEqual(
+    [hard.level, hard.reason],
+    ['fail', 'android/app/build.gradle never mentions ANDROID_UPLOAD_STORE_FILE, ANDROID_UPLOAD_STORE_PASSWORD, ANDROID_UPLOAD_KEY_ALIAS, ANDROID_UPLOAD_KEY_PASSWORD'],
+  );
+  // One name missing is named alone.
+  const partial = signing({ 'android/app/build.gradle': PROPERTY_SIGNING.replace('ANDROID_UPLOAD_KEY_ALIAS', 'UPLOAD_ALIAS') });
+  assert.equal(partial.reason, 'android/app/build.gradle never mentions ANDROID_UPLOAD_KEY_ALIAS');
+  // The Groovy file wins when both are there, as Gradle reads only one.
+  const both = signing({ 'android/app/build.gradle': HARD_CODED_SIGNING, 'android/app/build.gradle.kts': PROPERTY_SIGNING });
+  assert.equal(both.level, 'fail');
+  assert.deepEqual([signing({}).level, signing({}).reason], ['fail', 'no android/app/build.gradle or android/app/build.gradle.kts']);
+  // There but unreadable (a directory by that name) mentions nothing.
+  const unreadable = check(readContract(), consumer({ callers: { 'cd.yml': caller('build-android.yml') }, stack: BARE_STACK, dirs: ['android/app/build.gradle'] }));
+  assert.match(unreadable.find((r) => r.req.id === 'file-mentions.android-release-signing').reason, /^android\/app\/build\.gradle never mentions ANDROID_UPLOAD_STORE_FILE, /);
+  // The pipeline that calls the build is held to it too; a caller of neither, and an Expo app, are not.
+  assert.equal(signing({}, { 'cd.yml': caller('publish-internal.yml') }).level, 'fail');
+  assert.equal(signing({}, { 'cd.yml': caller('build-ios.yml') }).level, 'skip');
+  assert.equal(signing({}, { 'cd.yml': caller('build-android.yml') }, EXPO_STACK).level, 'skip');
 });
 
 test('the default io asks git which directories it tracks', () => {

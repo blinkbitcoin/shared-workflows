@@ -654,7 +654,9 @@ the promotions in `cd-beta`, and the release, phased and rollout lanes in
 
 **The unsigned tier still builds and still verifies.** Gradle falls back to the
 debug keystore (the app's signing config does that; the template's
-`with-android-release-signing` plugin warns when it does),
+`with-android-release-signing` plugin warns when it does, and a bare app writes
+it into its own `android/app/build.gradle`, as the consumer guide's
+"A bare app's release signing" shows),
 and the iOS lane archives without a signing identity. `verify-android.sh`
 reports `signing-cert` as `skip`, checks everything else, and is passed
 `--expect-debug-signing`, so an APK that is unsigned or signed by anything but
