@@ -286,6 +286,7 @@ test('plan is what main applies: nothing for an app that has it all', () => {
     appToolingMissing: false,
     platformFiles: { edits: [], manual: [] },
     tsconfig: [],
+    runners: [],
     eslint: { files: [], packages: [], globalsKeptFor: [], scripts: [] },
     workspace: { text: null, added: [], manual: null },
   });
@@ -397,6 +398,23 @@ test('a tsconfig.json TypeScript 7 refuses is a step for a human: --check and th
   assert.equal(code, 0);
   assert.ok(stepped(log, 'tsconfig.json\'s paths entry "@/*" points at "src/*", which TypeScript 7 refuses: write it "./src/*"'), log.join('\n'));
   assert.equal(readFileSync(path.join(dir, 'tsconfig.json'), 'utf8'), tsconfig);
+});
+
+test('a caller on an older hosted macOS image is a step for a human: --check and the run both name it, and the workflow is left as it is', () => {
+  const stale = call('test-e2e.yml', "    with:\n      macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'macos-26' }}\n");
+  // The row is a checks row: it holds an app that calls check.yml, whose Contract job runs it.
+  const checks = call('check.yml');
+  const dir = app(BARE, { 'ci.yml': stale, 'checks.yml': checks });
+  const checked = run(['--check'], dir);
+  assert.equal(checked.code, 1);
+  const named = "ci.yml (job a, calling test-e2e.yml) passes macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'macos-26' }}, and macos-26 is a GitHub-hosted image without Xcode";
+  assert.ok(checked.error.some((line) => line.startsWith(named) && line.includes(': pass macos-runner: xcode-27')), checked.error.join('\n'));
+  const { code, log } = run([], dir);
+  assert.equal(code, 0);
+  assert.ok(stepped(log, named), log.join('\n'));
+  assert.equal(readFileSync(path.join(dir, '.github', 'workflows', 'ci.yml'), 'utf8'), stale);
+  const current = app(BARE, { 'ci.yml': call('test-e2e.yml', "    with:\n      macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}\n"), 'checks.yml': checks });
+  assert.ok(!run([], current).log.some((line) => line.includes('macos-runner')), 'the pinned family is not a step');
 });
 
 test('--help prints the header comment', () => {

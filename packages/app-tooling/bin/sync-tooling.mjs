@@ -234,7 +234,8 @@ export function notAClone(dir, io) {
  * to pnpm (null when it is on pnpm), whether it lacks this package, and the
  * platform versions in its own files (`{ edits, manual }`,
  * lib/sync-platform-files.mjs), and each step TypeScript 7 needs in its
- * tsconfig.json (lib/sync-tsconfig.mjs), and the ESLint configuration,
+ * tsconfig.json (lib/sync-tsconfig.mjs), each caller that passes an older
+ * hosted macOS image as macos-runner, and the ESLint configuration,
  * packages and scripts to remove or rewrite (lib/sync-eslint.mjs).
  *
  * The CI callers it would create are counted as there already: they decide the
@@ -313,9 +314,22 @@ export function plan(given, contract, devDependencies) {
     appToolingMissing: consumer.deps[PACKAGE] === undefined,
     platformFiles: platformFilesPlan(consumer.stack.stack, consumer.root, consumer.io),
     tsconfig: tsconfigManual(consumer.root, consumer.io),
+    runners: staleRunners(results),
     eslint,
     workspace: workspaceWithBuilds(consumer.io.read(path.join(consumer.root, WORKSPACE)), devDependencies.allowBuilds),
   };
+}
+
+/**
+ * Each call the contract's hosted-runner row fails, with its fix: a caller
+ * that passes an older GitHub-hosted macOS image (`macos-26`, or one as the
+ * fallback of `${{ vars.X || 'macos-26' }}`). A workflow file is the app's, so
+ * this is a step for a human, never an edit.
+ */
+function staleRunners(results) {
+  return results
+    .filter(({ req, level }) => req.kind === 'hosted-runner' && level === 'fail')
+    .map(({ req, reason }) => `${reason}: ${req.fix.charAt(0).toLowerCase()}${req.fix.slice(1)}`);
 }
 
 /** The version of `name` in the app's node_modules, or null. */
@@ -355,9 +369,9 @@ function viaPnpm(changes) {
  * problem is a line `--check` fails on; `manual` is the part of them a run
  * cannot fix, the required scripts with no shared command, the looping ones
  * with none, and the platform versions a program cannot write (an Expo
- * configuration, the iOS scene lifecycle) and what TypeScript 7 refuses in the
- * app's tsconfig.json (lib/sync-tsconfig.mjs); each note is a script the app keeps
- * as its own.
+ * configuration, the iOS scene lifecycle), what TypeScript 7 refuses in the
+ * app's tsconfig.json (lib/sync-tsconfig.mjs) and a caller on an older hosted
+ * macOS image; each note is a script the app keeps as its own.
  */
 export function describePlan(changes) {
   const manual = [
@@ -365,6 +379,7 @@ export function describePlan(changes) {
     ...changes.loops.filter((loop) => loop.want === null).map((loop) => `${looping(loop)}: give it a command of its own`),
     ...changes.platformFiles.manual,
     ...changes.tsconfig,
+    ...changes.runners,
     ...(changes.workspace.manual ? [changes.workspace.manual] : []),
   ];
   return {

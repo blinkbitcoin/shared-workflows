@@ -610,11 +610,16 @@ Some changes are a program or a choice, so `sync-tooling` lists them among
 its numbered next steps and still exits 0: the sync is applied, and its last
 line says `sync-tooling: done: N steps left`. It exits 1 only on a failure
 (an install, a git lookup, an app it cannot read), and 2 on a bad argument.
-`--check` and `doctor` fail on these steps until they are made, and so does
-the pull request's Contract job; `fix-tooling-pin` (which moves the pin,
-installs and runs `sync-tooling`, and opens no pull request itself) exits 1 on
-them the same way. An app taking the release that brought the platform versions and
-TypeScript 7 makes three:
+`--check` and `doctor` fail on these steps until they are made, and
+`fix-tooling-pin` (which moves the pin, installs and runs `sync-tooling`, and
+opens no pull request itself) exits 1 on them the same way. CI fails on them
+in different jobs, not all in the Contract job: the first step below holds back
+`expo-build-properties`, which a Contract row requires; the `tsconfig.json`
+steps fail the Code job's Types step once `check:types` is the shared command,
+which runs TypeScript 7 (an app's own `check:types` keeps the TypeScript it
+installs); and the last fails the Contract job's `macos-runner` row. An app
+taking the release that brought the platform versions, TypeScript 7 and
+Xcode 27 makes four:
 
 1. Export `app.config.ts` through `withPlatformVersions`
    ([Platform versions](#platform-versions)):
@@ -638,6 +643,17 @@ TypeScript 7 makes three:
 
 3. Start every `paths` target with `./`, as in the line above: `"src/*"` becomes
    `"./src/*"`.
+
+4. Move each caller that passes `macos-runner` with an older GitHub-hosted
+   image, as the value or as its expression's fallback, to the pinned one
+   ([The macOS runner](#the-macos-runner)):
+
+   ```yaml
+   # before
+   macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'macos-26' }}
+   # after
+   macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}
+   ```
 
 Until the first is done, `sync-tooling` adds `expo-build-properties` with
 `pnpm add` at the version the app's Expo SDK bundles, instead of `expo install`,
