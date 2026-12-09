@@ -144,11 +144,13 @@ on CI every checkout keeps the base 8080, so the offset is what separates them. 
 not the ports: `test-e2e.yml` sets `WORKFLOWS_MOCK_API_PORT` from its input at
 job level, which beats a runner's `.env`, while no workflow sets the offset. A
 setup run removes the port lines an earlier setup wrote. Each runner's simulator is an
-iPhone created on the newest iOS runtime, which must be the pinned iOS SDK's
-(`ios-simulator.sh pick` takes a device on no other), with
+iPhone created on the pinned iOS SDK's runtime (`ios-simulator.sh pick` takes a
+device on no other, so a newer installed runtime is never used; a missing
+pinned runtime stops the setup, and `scripts/setup/ios.sh` installs it), with
 `xcrun simctl create <name>-<i> <iPhone device type> <runtime>`, the newest
 device type `IOS_SIMULATOR_DEVICE_TYPE_PREFIX` matches; an existing device of
-that name is kept. Lowering `--runners` removes the runners past it: their
+that name on that runtime is kept, and one on another runtime is deleted and
+created again, unless that runner is running a job. Lowering `--runners` removes the runners past it: their
 services are uninstalled, they are unregistered (with a removal token
 `setup-macos-runner` mints), and their simulators and directories deleted.
 The toolchain is installed once, from `~/actions-runners/toolchain`.

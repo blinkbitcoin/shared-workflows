@@ -103,13 +103,20 @@ shift
 case "$1 ${2:-} ${3:-}" in
   "list devices available")
     [ -z "${FAKE_SIMCTL_LIST_FAIL:-}" ] || exit 1
-    printf '== Devices ==\n-- iOS 18.2 --\n'
-    for sim in "$STATE"/sims/*; do [ -f "$sim" ] && printf '    %s (UDID-%s) (Shutdown)\n' "${sim##*/}" "${sim##*/}"; done
+    printf '== Devices ==\n'
+    # A simulator file holds the runtime it was created on (empty: the pinned one).
+    for sim in "$STATE"/sims/*; do
+      [ -f "$sim" ] || continue
+      id="$(cat "$sim")"; id="${id:-com.apple.CoreSimulator.SimRuntime.iOS-${IOS_SDK_VERSION//./-}}"
+      version="${id##*iOS-}"
+      printf -- '-- iOS %s --\n    %s (UDID-%s) (Shutdown)\n' "${version//-/.}" "${sim##*/}" "${sim##*/}"
+    done
     exit 0 ;;
   "list runtimes available")
     [ -z "${FAKE_NO_RUNTIME:-}" ] || { printf '== Runtimes ==\nwatchOS 11.2 (11.2 - 22S99) - com.apple.CoreSimulator.SimRuntime.watchOS-11-2\n'; exit 0; }
     printf '== Runtimes ==\niOS 17.5 (17.5 - 21F79) - com.apple.CoreSimulator.SimRuntime.iOS-17-5\n'
-    printf 'iOS 18.2 (18.2 - 22C150) - com.apple.CoreSimulator.SimRuntime.iOS-18-2\n'
+    [ -n "${FAKE_NO_PINNED_RUNTIME:-}" ] || printf 'iOS %s (%s - 22C150) - com.apple.CoreSimulator.SimRuntime.iOS-%s\n' "$IOS_SDK_VERSION" "$IOS_SDK_VERSION" "${IOS_SDK_VERSION//./-}"
+    [ -z "${FAKE_NEWER_RUNTIME:-}" ] || printf 'iOS 99.0 (99.0 - 99A1) - com.apple.CoreSimulator.SimRuntime.iOS-99-0\n'
     printf 'watchOS 11.2 (11.2 - 22S99) - com.apple.CoreSimulator.SimRuntime.watchOS-11-2\n' ;;
   "list devicetypes "*)
     printf '== Device Types ==\n'
@@ -119,7 +126,7 @@ case "$1 ${2:-} ${3:-}" in
     printf 'iPad Air 11-inch (M2) (com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M2)\n' ;;
   create*)
     [ -z "${FAKE_SIMCTL_CREATE_FAIL:-}" ] || exit 1
-    touch "$STATE/sims/$2"
+    printf "%s" "$4" >"$STATE/sims/$2"
     printf 'UDID-%s\n' "$2" ;;
   "delete unavailable "*) printf 'simctl delete unavailable\n' >>"$CALLS" ;;
   delete*) [ -f "$STATE/sims/$2" ] && /bin/rm -f "$STATE/sims/$2" ;;

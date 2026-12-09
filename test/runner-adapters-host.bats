@@ -11,7 +11,9 @@
 # end to end: one download, each runner's directory, hooks, .env with its index,
 # simulator and ports, registration, PATH and service; a second run printing
 # only ok lines; an existing simulator kept; no iOS runtime, no iPhone device
-# type, simctl failing to list or create; the download failing, its checksum,
+# type, simctl failing to list or create; the simulator on the pinned iOS runtime
+# even when a newer one is installed, a missing pinned runtime refused with the
+# fix, a simulator on another runtime replaced unless its runner is busy; the download failing, its checksum,
 # its unpack, mktemp; config.sh failing; labels and a group; a login zsh failing
 # or printing nothing, a PATH that has mise's shims; svc.sh install failing; the
 # service loaded, restarted and read only in the screen session's launchd
@@ -125,7 +127,7 @@ set_up() {
     grep -qx "RUNNER_PNPM_STORE_CAP_GB=20" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
     grep -qx "RUNNER_COCOAPODS_CAP_GB=10" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
     grep -qx "RUNNER_DERIVED_DATA_CAP_GB=30" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
-    stub_calls xcrun | grep -qx "simctl create mac-one-$index com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro com.apple.CoreSimulator.SimRuntime.iOS-18-2" ||
+    stub_calls xcrun | grep -qx "simctl create mac-one-$index com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro com.apple.CoreSimulator.SimRuntime.iOS-${IOS_SDK_VERSION//./-}" ||
       fail "simulator $index: $(stub_calls xcrun)"
     [ "$(calls config.sh | grep " in $index$")" = "config.sh --unattended --url https://github.com/example-organisation --token token-for-the-first-run --name mac-one-$index --labels macos-runner --work _work --replace in $index" ] ||
       fail "config.sh: $(calls config.sh)"
@@ -171,10 +173,10 @@ set_up() {
 @test "simulators: no iOS runtime, no iPhone device type, or simctl failing is refused" {
   FAKE_NO_RUNTIME=1 set_up
   [ "$status" -eq 1 ] || fail "exited $status: $output"
-  contains "$output" "no iOS simulator runtime to create mac-one-1 on" || fail "output: $output"
+  contains "$output" "no iOS ${IOS_SDK_VERSION} simulator runtime" || fail "output: $output"
   FAKE_IPHONES=old set_up
   [ "$status" -eq 0 ] || fail "an older iPhone type was not used: $output"
-  stub_calls xcrun | grep -qx "simctl create mac-one-1 com.apple.CoreSimulator.SimDeviceType.iPhone-15 com.apple.CoreSimulator.SimRuntime.iOS-18-2" ||
+  stub_calls xcrun | grep -qx "simctl create mac-one-1 com.apple.CoreSimulator.SimDeviceType.iPhone-15 com.apple.CoreSimulator.SimRuntime.iOS-${IOS_SDK_VERSION//./-}" ||
     fail "xcrun: $(stub_calls xcrun)"
   /bin/rm -f "$STATE/sims/mac-one-1"
   FAKE_IPHONES=none in_adapter adapter_setup
@@ -548,4 +550,41 @@ set_up() {
   [ -f "$RUNNER_HOME/2/.runner" ] || fail "the busy runner was removed"
   [ -d "$RUNNER_HOME/toolchain" ] || fail "the toolchain went while a runner still uses it"
   contains "$output" "FAIL  mac-one-2 (removal) running a job, so left in place with the toolchain; run --remove again once idle" || fail "output: $output"
+}
+
+@test "simulators: created on the pinned iOS runtime, not the newest one installed" {
+  FAKE_NEWER_RUNTIME=1 set_up
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  stub_calls xcrun | grep -qx "simctl create mac-one-1 com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro com.apple.CoreSimulator.SimRuntime.iOS-${IOS_SDK_VERSION//./-}" ||
+    fail "xcrun: $(stub_calls xcrun)"
+  ! stub_calls xcrun | grep -q "iOS-99-0" || fail "the newer runtime was used: $(stub_calls xcrun)"
+}
+
+@test "simulators: a missing pinned runtime is refused with the fix, whatever else is installed" {
+  FAKE_NEWER_RUNTIME=1 FAKE_NO_PINNED_RUNTIME=1 set_up
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "no iOS ${IOS_SDK_VERSION} simulator runtime (com.apple.CoreSimulator.SimRuntime.iOS-${IOS_SDK_VERSION//./-}), the pinned iOS SDK's, to create mac-one-1 on; scripts/setup/ios.sh installs it" || fail "output: $output"
+  ! stub_calls xcrun | grep -q "simctl create" || fail "a simulator was created: $(stub_calls xcrun)"
+}
+
+@test "simulators: one on another runtime is deleted and created again on the pinned one" {
+  set_up
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  printf 'com.apple.CoreSimulator.SimRuntime.iOS-99-0' >"$STATE/sims/mac-one-1"
+  in_adapter adapter_setup
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "deleted the simulator mac-one-1, which was not on iOS ${IOS_SDK_VERSION}" || fail "output: $output"
+  [ "$(cat "$STATE/sims/mac-one-1")" = "com.apple.CoreSimulator.SimRuntime.iOS-${IOS_SDK_VERSION//./-}" ] || fail "runtime: $(cat "$STATE/sims/mac-one-1")"
+}
+
+@test "simulators: one on another runtime is kept while its runner is busy" {
+  set_up
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  printf 'com.apple.CoreSimulator.SimRuntime.iOS-99-0' >"$STATE/sims/mac-one-1"
+  mkdir -p "$HOME/.macos-runner/busy"
+  printf '1 2\n' >"$HOME/.macos-runner/busy/1"
+  in_adapter adapter_setup
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "runner 1 is running a job" || fail "output: $output"
+  [ "$(cat "$STATE/sims/mac-one-1")" = "com.apple.CoreSimulator.SimRuntime.iOS-99-0" ] || fail "replaced while busy"
 }

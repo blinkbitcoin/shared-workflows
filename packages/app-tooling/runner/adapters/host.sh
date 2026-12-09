@@ -15,7 +15,7 @@
 # hands to every job:
 #   RUNNER_INDEX             i, which names its busy mark (job-cleanup.sh)
 #   WORKFLOWS_SIM_NAME       <RUNNER_NAME>-<i>, its own iPhone simulator, created
-#                            here on the newest iOS runtime; ios-simulator.sh
+#                            here on the pinned iOS SDK's runtime; ios-simulator.sh
 #                            pick uses it and no other, job-cleanup.sh erases it
 #   WORKFLOWS_PORT_OFFSET    100 * (i - 1): 0, 100, 200, ..., which
 #                            scripts/lib/e2e-ports.sh adds to Metro's 8081 and
@@ -242,24 +242,44 @@ host_install_runners() {
   for dir in "${needed[@]}"; do ok "runner $ACTIONS_RUNNER_VERSION in $dir"; done
 }
 
-# host_simulator NAME: an available iPhone simulator called NAME, created on
-# the newest iOS runtime with the newest iPhone device type when there is none.
+# host_simulator NAME INDEX: an available iPhone simulator called NAME, on the
+# pinned iOS SDK's runtime (IOS_SDK_VERSION: iOS-27-2, or a patch of it such as
+# iOS-27-2-1, as ios-simulator.sh pick reads it) with the newest iPhone device
+# type, created when there is none. One on another runtime is deleted and
+# created again, unless runner INDEX is busy: its job is using it.
 host_simulator() {
-  local name="$1" devices runtimes runtime types device_type udid
+  local name="$1" index="$2" devices runtimes runtime prefix types device_type udid on_pinned
+  prefix="com.apple.CoreSimulator.SimRuntime.iOS-${IOS_SDK_VERSION//./-}"
   # A device whose runtime went (an Xcode upgrade, simctl runtime delete) is
   # unavailable: deleted here, so a new one of the same name never stands
   # beside it.
   xcrun simctl delete unavailable >/dev/null 2>&1 || warn "xcrun simctl could not delete the unavailable simulators"
   devices="$(xcrun simctl list devices available)" || die "xcrun simctl could not list the simulators"
-  if printf '%s\n' "$devices" | grep -qF -- "    $name ("; then
-    ok "simulator $name"
-    return 0
-  fi
+  # simctl heads each runtime's devices with "-- iOS 27.2 --".
+  on_pinned="$(printf '%s\n' "$devices" | awk -v name="$name" -v sdk="$IOS_SDK_VERSION" '
+    /^-- / { version = $3; next }
+    index($0, "    " name " (") == 1 { found = 1; if (version == sdk || index(version, sdk ".") == 1) pinned = 1 }
+    END { print found ? (pinned ? "yes" : "wrong") : "none" }')"
+  case "$on_pinned" in
+    yes)
+      ok "simulator $name"
+      return 0
+      ;;
+    wrong)
+      if host_busy "$index"; then
+        warn "simulator $name is not on iOS $IOS_SDK_VERSION, the pinned iOS SDK's runtime, but runner $index is running a job; run this again once it is idle"
+        return 0
+      fi
+      xcrun simctl delete "$name" >/dev/null 2>&1 || die "xcrun simctl could not delete the simulator $name, which is not on iOS $IOS_SDK_VERSION, the pinned iOS SDK's runtime"
+      ok "deleted the simulator $name, which was not on iOS $IOS_SDK_VERSION, the pinned iOS SDK's runtime"
+      ;;
+  esac
   # simctl lists the runtimes oldest first, and the device types in the
   # order Apple released them.
   runtimes="$(xcrun simctl list runtimes available)" || die "xcrun simctl could not list the runtimes"
-  runtime="$(printf '%s\n' "$runtimes" | awk '/^iOS / { id = $NF } END { print id }')"
-  [ -n "$runtime" ] || die "no iOS simulator runtime to create $name on; ios.sh downloads one (xcodebuild -downloadPlatform iOS)"
+  runtime="$(printf '%s\n' "$runtimes" | awk -v exact="$prefix" '
+    /^iOS / { if ($NF == exact || index($NF, exact "-") == 1) id = $NF } END { print id }')"
+  [ -n "$runtime" ] || die "no iOS $IOS_SDK_VERSION simulator runtime ($prefix), the pinned iOS SDK's, to create $name on; scripts/setup/ios.sh installs it (bash node_modules/@blinkbitcoin/app-tooling/setup/ios.sh)"
   types="$(xcrun simctl list devicetypes)" || die "xcrun simctl could not list the device types"
   device_type="$(printf '%s\n' "$types" | awk -v prefix="$IOS_SIMULATOR_DEVICE_TYPE_PREFIX" '
     { id = $NF; gsub(/[()]/, "", id) } index(id, prefix) == 1 { last = id } END { print last }')"
@@ -361,7 +381,7 @@ host_setup_runner() {
   # The runner reads a hook afresh for every job: a changed hook needs no
   # restart. Only .env and .path, which it reads at start, do.
   host_changed=0
-  host_simulator "$name"
+  host_simulator "$name" "$index"
   host_set_env_line "$dir" ACTIONS_RUNNER_HOOK_JOB_STARTED "$hooks/job-started.sh"
   host_set_env_line "$dir" ACTIONS_RUNNER_HOOK_JOB_COMPLETED "$hooks/job-completed.sh"
   host_set_env_line "$dir" RUNNER_INDEX "$index"
