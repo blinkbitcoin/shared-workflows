@@ -392,8 +392,10 @@ cell's act output goes to its own `act.jsonl`, and the run prints a line as
 each cell starts and ends. When every cell has ended, the run prints a table of
 scenario, result and seconds, and the whole run's seconds. **A replay of the
 default set must finish within 600 seconds**: a run over it fails, naming the
-three slowest scenarios. A `--record` run waits on the real registries, so over
-600 seconds it only warns (`::warning::`), naming the same three. The limit
+three slowest scenarios, each with its two longest phases (`check-security
+(343s: Start the fakes 250.0s, Run act 80.1s)`). A `--record` run waits on the
+real registries, so over 600 seconds it only warns (`::warning::`), naming the
+same three. The limit
 is the default set's alone: a run that holds any slow-set scenario, by
 `SET=slow` or named on its own (`publish-internal` alone), has no whole-run
 limit, and says so; each slow scenario is bounded by its own `timeoutSeconds`. **Each scenario is stopped at its set's ceiling,
@@ -693,7 +695,9 @@ beside any failure.
 Each run writes `.integration/<UTC run id>/` (gitignored):
 `fakes/<name>.jsonl` with every request the setup cell's fakes saw, and per
 scenario its cell's `fakes/`, `repos/`, `cell.log` (everything the cell
-printed), `act.jsonl` (act's `--json` log), `artifacts/`, `github-state.json`,
+printed, with a `trace:` line for each phase: copying the repositories, seeding
+the action cache, working out the permissions, starting the fakes, resolving
+the actions, running act and reading the verdict), `act.jsonl` (act's `--json` log), `artifacts/`, `github-state.json`,
 `ota-state.json`, `verdict.json` (assert-run's) and `requests.jsonl`, its own
 cell's fakes' lines (the proxy's carry an `outcome`: `recorded`,
 `recorded-earlier`, `revalidated`, `replayed`, `denied`, `missed` or `upstream-error`; the

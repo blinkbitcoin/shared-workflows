@@ -1255,6 +1255,17 @@ record_addresses() {
 # verdict, not act's exit status, deciding. Writes `STATUS SECONDS [REASON]`
 # to its result file (STATUS 0 passed, 1 failed, 2 setup error); its progress
 # lines go to descriptor 3.
+# cell_phases OUT - the cell's two longest phases, from the trace lines its
+# groups wrote to its cell.log ("Start the fakes 250.0s, Run act 80.1s");
+# nothing when it has none, as for a cell stopped before its first phase.
+cell_phases() {
+  local traces
+  [ -f "$1/cell.log" ] || return 0
+  traces="$(sed -n 's/^trace: \(.*\) \([0-9][0-9]*\.[0-9]\)s$/\2 \1/p' "$1/cell.log" | env LC_ALL=C sort -rn | sed -n '1,2p')"
+  [ -n "$traces" ] || return 0
+  awk '{ seconds = $1; $1 = ""; sub(/^ /, ""); printf "%s%s %ss", (NR > 1 ? ", " : ""), $0, seconds }' <<< "$traces"
+}
+
 run_cell() {
   local index="$1" scenario="$2" dir="$scenarios_dir/$2" out="$run_dir/$2"
   local started act_status=0 verdict=0 seconds limit seed="" event needs repository act_pid act_started timed_out=""
@@ -1299,6 +1310,9 @@ run_cell() {
   [ ! -f "$dir/secrets.env" ] || files+=(--secret-file /integration/scenario/secrets.env)
   [ ! -f "$dir/vars.env" ] || files+=(--var-file /integration/scenario/vars.env)
   mkdir -p "$out/artifacts" "$fakes_dir" "$out/repos" "$out/expected"
+  # Each phase of the cell is a group, so its cell.log ends in a trace line per
+  # phase and the run's summary names where a slow cell spent its time.
+  group "Copy the repositories"
   copy_repositories "$out/repos"
   # Before the fake GitHub starts: its seed's refs (HEAD, main) resolve in
   # these copies, so they name the scenario's own consumer commit.
@@ -1306,7 +1320,9 @@ run_cell() {
     cell_consumer="$(overlay_consumer_files "$scenario" "$dir/consumer-files" "$out/repos" "$out/consumer")" || exit 2
     log "integration: $scenario's consumer is $cell_consumer, $consumer_commit with its consumer-files"
   fi
+  group "Seed the action cache"
   seed_action_cache "$out/repos" "$actcache/$scenario/actions"
+  group "Work out the permissions"
   # Each job's GITHUB_TOKEN permissions, as GitHub works them out from the
   # caller and the workflows it calls in the snapshot (permissions.mjs). A
   # called job asking for more than its caller grants is a run GitHub never
@@ -1314,6 +1330,7 @@ run_cell() {
   node "$permissions_program" --caller "$out/work/.github/workflows/$scenario-$run_id-$checkout_id.yml" \
     --repository "blinkbitcoin/shared-workflows=$out/work" --default read \
     > "$fakes_dir/permissions.json" 2> "$out/permissions.log" || permissions_status=$?
+  endgroup
   case "$permissions_status" in
     0) ;;
     1)
@@ -1325,9 +1342,11 @@ run_cell() {
     *) setup_error "scenario $scenario: $permissions_program exited $permissions_status: $(tr '\n' ' ' < "$out/permissions.log")" ;;
   esac
   : > "$fakes_dir/job-addresses"
+  group "Start the fakes"
   docker network create --internal "$network" > /dev/null || setup_error "could not create the network $network"
   [ ! -f "$dir/github.json" ] || seed="$dir/github.json"
   start_fakes "$out/repos" "$seed"
+  group "Resolve the actions"
   words="$(artifact_substitutions "$out/work")"
   resolutions="$(action_resolutions "$words")"
   words="$words"$'\n'"$resolutions"
@@ -1335,6 +1354,7 @@ run_cell() {
     [ -z "$word" ] || substitutions+=("$word")
   done <<< "$words"
 
+  group "Run act"
   record_addresses "$network" "$fakes_dir/job-addresses" &
   recorder_pid=$!
   # gh 2.105 sends sampled telemetry to cafe.github.com, a sink hit: GH_TELEMETRY=false turns it off (gh help environment).
@@ -1387,6 +1407,7 @@ run_cell() {
   wait "$recorder_pid" 2> /dev/null || true
   log "integration: act exited $act_status (its log: $out/act.jsonl)"
   [ -n "$timed_out" ] || touch "$actcache/$scenario/.filled" || warn "could not mark the act cache $actcache/$scenario filled"
+  group "Read the verdict"
 
   # Every line in the cell's fakes' logs is the scenario's own.
   : > "$out/requests.jsonl"
@@ -1408,6 +1429,7 @@ run_cell() {
     setup_error "could not read $dir/expect.json"
   [ ! -f "$dir/sink-allowed" ] || cp "$dir/sink-allowed" "$out/expected/sink-allowed"
   node "$root/scripts/integration/assert-run.mjs" "$out" "$out/expected" > "$out/verdict.log" 2>&1 || verdict=$?
+  endgroup
   seconds=$(($(date +%s) - started))
   if [ -n "$timed_out" ]; then
     printf 'timeout %s timeout: act still running after %ss, its container stopped (its log: %s/act.jsonl)\n' "$seconds" "$limit" "$out" > "$out/result"
@@ -1545,6 +1567,9 @@ for scenario in ${runnable[@]+"${runnable[@]}"}; do
   (
     trap 'touch "$run_dir/$scenario/cell-ended"' EXIT
     trap - INT TERM HUP
+    # The cells run side by side: their phases' timings stay in each cell.log,
+    # never as interleaved rows of the job's Timings table.
+    unset GITHUB_STEP_SUMMARY
     if [ "${#waits[@]}" -gt 0 ]; then
       printf 'integration: %s waits for %s, whose act job containers it shares (%s)\n' \
         "$scenario" "$(printf '%s\n' "${waited[@]}" | paste -sd, -)" "$shared" >&3
@@ -1623,7 +1648,12 @@ done
 if [ -n "$slow_held" ]; then
   log "integration: no whole-run limit, the run holds slow-set scenarios ($slow_held), each bounded by its own timeoutSeconds"
 elif [ "${#runnable[@]}" -gt 0 ] && [ "$run_limit" -gt 0 ] && [ "$run_seconds" -gt "$run_limit" ]; then
-  slowest="$(printf '%s\n' "${table[@]}" | env LC_ALL=C sort -rn | sed -n '1,3p' | awk '{ printf "%s%s (%ss)", (NR > 1 ? ", " : ""), $2, $1 }')"
+  top="$(printf '%s\n' "${table[@]}" | env LC_ALL=C sort -rn | sed -n '1,3p')"
+  slowest=""
+  while read -r seconds scenario _; do
+    phases="$(cell_phases "$run_dir/$scenario")"
+    slowest="${slowest:+$slowest, }$scenario (${seconds}s${phases:+: $phases})"
+  done <<< "$top"
   if [ "$downloads" != replay ]; then
     printf '::warning::the default set took %ss to record, over the %ss a replay is held to; the slowest: %s\n' "$run_seconds" "$run_limit" "$slowest" >&2
   else

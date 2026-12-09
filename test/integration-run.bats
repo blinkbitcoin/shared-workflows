@@ -479,6 +479,19 @@ exec /bin/date "$@"
 BODY
 }
 
+@test "each cell times its phases into its own cell.log, never into the job's Timings table" {
+  scenario a
+  export GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary.md"
+  : > "$GITHUB_STEP_SUMMARY"
+  run bash "$SCRIPT" a
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  log="$(cat "$(the_run)/a/cell.log")"
+  for phase in "Copy the repositories" "Seed the action cache" "Work out the permissions" "Start the fakes" "Resolve the actions" "Run act" "Read the verdict"; do
+    traced "$log" "$phase" || fail "no trace of $phase: $log"
+  done
+  not_contains "$(cat "$GITHUB_STEP_SUMMARY")" "Run act" || fail "a cell wrote to the step summary: $(cat "$GITHUB_STEP_SUMMARY")"
+}
+
 @test "a default set over 600 seconds fails, naming the three slowest scenarios; the slow set has no such limit" {
   slow_clock
   scenario a
@@ -488,8 +501,11 @@ BODY
   run bash "$SCRIPT" a b c d
   [ "$status" -eq 1 ] || fail "status $status: $output"
   contains "$output" "over the 600s limit (the default set's alone; a slow-set scenario has only its own timeoutSeconds); the slowest: " || fail "the limit is not named: $output"
-  [ "$(grep 'the slowest:' <<< "$output" | grep -o '([0-9]*s)' | wc -l | tr -d ' ')" -eq 3 ] || fail "not three named: $output"
+  [ "$(grep 'the slowest:' <<< "$output" | grep -oE '\([0-9]+s(\)|: )' | wc -l | tr -d ' ')" -eq 3 ] || fail "not three named: $output"
   contains "$output" "PASS a" || fail "a scenario itself failed: $output"
+  # Each named scenario carries its two longest phases, from its cell.log.
+  [ "$(grep 'the slowest:' <<< "$output" | grep -oE '\([0-9]+s: [A-Z][a-z ]+ [0-9]+\.[0-9]s, [A-Z][a-z ]+ [0-9]+\.[0-9]s\)' | wc -l | tr -d ' ')" -eq 3 ] ||
+    fail "the phases are not named: $output"
   rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
   printf '{"set": "slow", "timeoutSeconds": 5000, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/a/expect.json"
   printf '{"set": "slow", "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/b/expect.json"
@@ -524,7 +540,7 @@ BODY
   grep -qE '^\(the whole run\) +[0-9]+$' <<< "$output" || fail "no whole-run time: $output"
   contains "$output" "::warning::the default set took " || fail "no warning: $output"
   contains "$output" "to record, over the 600s a replay is held to; the slowest: " || fail "the limit is not named: $output"
-  [ "$(grep 'the slowest:' <<< "$output" | grep -o '([0-9]*s)' | wc -l | tr -d ' ')" -eq 3 ] || fail "not three named: $output"
+  [ "$(grep 'the slowest:' <<< "$output" | grep -oE '\([0-9]+s(\)|: )' | wc -l | tr -d ' ')" -eq 3 ] || fail "not three named: $output"
   not_contains "$output" "::error::" || fail "a slow recording is an error: $output"
 }
 
