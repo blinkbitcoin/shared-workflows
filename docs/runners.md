@@ -135,10 +135,12 @@ job hooks and its own `.env`, which the runner hands to every job:
 |---|---|---|
 | `RUNNER_INDEX` | `i` | the job hooks: the runner's busy mark |
 | `WORKFLOWS_SIM_NAME` | `<name>-<i>` | `ios-simulator.sh pick` uses that simulator and no other; the job hooks erase only it |
-| `WORKFLOWS_METRO_PORT` | `8081 + 100 * (i - 1)`: 8081, 8181, 8281, ... | Metro and the dev client deep link |
-| `WORKFLOWS_MOCK_API_PORT` | `8082 + 100 * (i - 1)`: 8082, 8182, 8282, ... | the mock API, unless the workflow sets it (below) |
+| `WORKFLOWS_PORT_OFFSET` | `100 * (i - 1)`: 0, 100, 200, ... | the E2E scripts, which add it to Metro's port (8081, 8181, 8281, ...) and the mock API's (8082, 8182, 8282, ... or the `mock-api-port` input plus the offset) |
 
-Runner 1 keeps the ports one runner always had. Each runner's simulator is an
+Runner 1 keeps the ports one runner always had. The `.env` holds the offset and
+not the ports: `test-e2e.yml` sets `WORKFLOWS_MOCK_API_PORT` from its input at
+job level, which beats a runner's `.env`, while no workflow sets the offset. A
+setup run removes the port lines an earlier setup wrote. Each runner's simulator is an
 iPhone created on the newest iOS runtime with
 `xcrun simctl create <name>-<i> <iPhone device type> <runtime>`, the newest
 device type `IOS_SIMULATOR_DEVICE_TYPE_PREFIX` matches; an existing device of
@@ -157,13 +159,19 @@ Two things the runners still share, by design or by limit:
   `MAESTRO_VERSION`), `maestro test` asks the system for a free port for its
   XCTest driver unless `--driver-host-port` names one, so two runners never
   meet there.
-- **The mock API port.** `test-e2e.yml` sets `WORKFLOWS_MOCK_API_PORT` from its
-  `mock-api-port` input (default 8082), which wins over the runner's `.env`,
-  and an app usually builds its mock API's address into the binary. Two runners
-  running the iOS suite of an app with a mock API at the same time therefore
-  both use that port, and the second one's mock API cannot start. Until the
-  workflow takes the port from the runner, give such an app one runner, or a
-  runner label of its own.
+- **The mock API's address in the app.** Each runner's mock API listens on its
+  own port, but `build-ios` and `ios` are separate jobs that can land on
+  different runners, so no port is built into the `.app` and the iOS cache key
+  is the same on every runner. The app is told its ports when it is launched:
+  `app-launch.sh` passes `-WORKFLOWS_MOCK_API_PORT` and `-WORKFLOWS_METRO_PORT`
+  as launch arguments (and `-RCT_jsLocation` to a bare debug app), and the
+  Maestro suite gets both as variables for a flow's `launchApp`. An app reads
+  the port with React Native's `Settings.get` on iOS
+  ([consumer guide](consumer-guide.md#running-beside-other-jobs-on-a-self-hosted-mac)).
+  An app that ignores it still calls its built-in port from every runner: two
+  of its mock API jobs on one Mac at the same time collide, and the second one
+  fails or talks to the first one's mock API. Give such an app one runner, or a
+  runner label of its own, until it reads the port at launch.
 
 **Requirements.**
 

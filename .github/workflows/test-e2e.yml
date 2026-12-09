@@ -141,7 +141,9 @@ on:
           Host port the mock API listens on: reversed into the Android emulator so
           the app's localhost URLs work unchanged, and the one mock-api-command is
           waited for on. 8082 is the family's port base (8080) plus the mock API's
-          offset; empty disables the reverse and the wait.
+          offset; empty disables the reverse and the wait. A self-hosted
+          runner's WORKFLOWS_PORT_OFFSET is added to it, and the iOS app is
+          given the result at launch.
         type: string
         default: '8082'
       mock-api-command:

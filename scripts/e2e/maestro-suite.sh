@@ -61,8 +61,13 @@ run_maestro_suite() {
   # unbound under `set -u`.
   local args=(test "$flows" --platform "$platform" ${device_arguments[@]+"${device_arguments[@]}"})
   [ -f "$flows/config.yaml" ] && args+=(--config "$flows/config.yaml")
+  args+=(-e "APP_ID=$(workflows_app_id "$platform")")
+  # The ports this job's servers listen on, for a flow to hand the app on
+  # launchApp (arguments: WORKFLOWS_MOCK_API_PORT: ${WORKFLOWS_MOCK_API_PORT}):
+  # the build may have run on another runner, so the app cannot know them.
+  [ -z "$WORKFLOWS_MOCK_API_PORT" ] || args+=(-e "WORKFLOWS_MOCK_API_PORT=$WORKFLOWS_MOCK_API_PORT")
   args+=(
-    -e "APP_ID=$(workflows_app_id "$platform")"
+    -e "WORKFLOWS_METRO_PORT=$WORKFLOWS_METRO_PORT"
     --debug-output "$out"
     --flatten-debug-output
     --format junit

@@ -2327,3 +2327,21 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
     contains "$cond" "&& runner.environment != 'self-hosted' }}" || fail "'$name' runs on self-hosted runners: if is '$cond'"
   done
 }
+
+# The port offset belongs to a self-hosted runner's .env, and job-level env
+# beats a runner's .env: a workflow that set WORKFLOWS_PORT_OFFSET would put
+# every runner on a Mac back on the same ports. The test jobs need the mock
+# API's base; the build job does not, because nothing bakes a port into the app
+# (it is told its ports at launch, by app-launch.sh and the Maestro variables).
+@test "test-e2e.yml gives the test jobs the mock API's base, the build job none, and no workflow sets the port offset" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/test-e2e.yml"
+  for job in ios android; do
+    [ "$(yq -r ".jobs.\"$job\".env.WORKFLOWS_MOCK_API_PORT" "$f")" = '${{ inputs.mock-api-port }}' ] ||
+      fail "test-e2e.yml's $job job does not set WORKFLOWS_MOCK_API_PORT from the mock-api-port input"
+  done
+  [ "$(yq -r '.jobs."build-ios".env.WORKFLOWS_MOCK_API_PORT' "$f")" = null ] ||
+    fail "test-e2e.yml's build-ios job sets WORKFLOWS_MOCK_API_PORT, but the build bakes in no port"
+  run grep -rnE '^[[:space:]]*WORKFLOWS_PORT_OFFSET[[:space:]]*:|WORKFLOWS_PORT_OFFSET=' "$REPO_ROOT/.github/workflows" "$REPO_ROOT/.github/actions"
+  [ "$status" -eq 1 ] || fail "a workflow or action sets WORKFLOWS_PORT_OFFSET, which belongs to the runner's .env: $output"
+}

@@ -113,8 +113,8 @@ set_up() {
     grep -qx "ACTIONS_RUNNER_HOOK_JOB_COMPLETED=$dir/hooks/job-completed.sh" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
     grep -qx "RUNNER_INDEX=$index" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
     grep -qx "WORKFLOWS_SIM_NAME=mac-one-$index" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
-    grep -qx "WORKFLOWS_METRO_PORT=$((8081 + 100 * (index - 1)))" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
-    grep -qx "WORKFLOWS_MOCK_API_PORT=$((8082 + 100 * (index - 1)))" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
+    grep -qx "WORKFLOWS_PORT_OFFSET=$((100 * (index - 1)))" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
+    ! grep -qE '^WORKFLOWS_(METRO|MOCK_API)_PORT=' "$dir/.env" || fail ".env $index writes a port, not only the offset: $(cat "$dir/.env")"
     grep -qx "RUNNER_MIN_FREE_GB=60" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
     grep -qx "RUNNER_PNPM_STORE_CAP_GB=20" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
     grep -qx "RUNNER_COCOAPODS_CAP_GB=10" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
@@ -266,6 +266,32 @@ set_up() {
   local found
   found="$(grep -rlF token-for-the-first-run "$HOME" "$STATE" || true)"
   [ -z "$found" ] || fail "the token was written to: $found"
+}
+
+# An .env from before the offset holds the ports themselves; left there, the
+# offset would be added on top of them (8182 + 100 on runner 2).
+@test "an .env from an earlier setup loses its port lines and keeps the offset" {
+  mkdir -p "$RUNNER_HOME/1" "$RUNNER_HOME/2"
+  printf 'CUSTOM=kept\nWORKFLOWS_METRO_PORT=8081\nWORKFLOWS_MOCK_API_PORT=8082\n' >"$RUNNER_HOME/1/.env"
+  printf 'WORKFLOWS_METRO_PORT=8181\nWORKFLOWS_MOCK_API_PORT=8182\n' >"$RUNNER_HOME/2/.env"
+  set_up 2
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  local index
+  for index in 1 2; do
+    ! grep -qE '^WORKFLOWS_(METRO|MOCK_API)_PORT=' "$RUNNER_HOME/$index/.env" || fail ".env $index kept a port: $(cat "$RUNNER_HOME/$index/.env")"
+    grep -qx "WORKFLOWS_PORT_OFFSET=$((100 * (index - 1)))" "$RUNNER_HOME/$index/.env" || fail ".env $index: $(cat "$RUNNER_HOME/$index/.env")"
+  done
+  grep -qx 'CUSTOM=kept' "$RUNNER_HOME/1/.env" || fail ".env 1: $(cat "$RUNNER_HOME/1/.env")"
+  contains "$output" "ok    removed WORKFLOWS_METRO_PORT from .env" || fail "output: $output"
+  contains "$output" "ok    removed WORKFLOWS_MOCK_API_PORT from .env" || fail "output: $output"
+}
+
+@test "an .env holding nothing but a stale port is left empty, not with a blank line" {
+  mkdir -p "$RUNNER_HOME/1"
+  printf 'WORKFLOWS_MOCK_API_PORT=8082\n' >"$RUNNER_HOME/1/.env"
+  in_adapter 'host_changed=0; host_unset_env_line "$RUNNER_HOME/1" WORKFLOWS_MOCK_API_PORT; host_unset_env_line "$RUNNER_HOME/1" WORKFLOWS_MOCK_API_PORT'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ ! -s "$RUNNER_HOME/1/.env" ] || fail ".env: $(cat "$RUNNER_HOME/1/.env")"
 }
 
 @test "a registered runner that updated itself is kept as it is" {

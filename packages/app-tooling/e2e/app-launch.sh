@@ -101,8 +101,29 @@ dev_client_scheme() {
   printf '%s\n' "$scheme"
 }
 
+# The ports this job's Metro and mock API listen on, as iOS launch arguments:
+# `-KEY value` lands in the app's NSUserDefaults argument domain, which React
+# Native's Settings.get('KEY') reads, so an app can call the mock API its own
+# runner started (several runners on one Mac each add WORKFLOWS_PORT_OFFSET).
+# The build cannot carry them: it may run on another runner than this job.
+# A bare debug app also gets RCT_jsLocation, which RCTBundleURLProvider reads
+# from NSUserDefaults as the packager's host:port, so it loads its bundle from
+# this job's Metro. A deep link (the dev client) takes no launch arguments; its
+# URL carries the Metro port.
+ios_launch_arguments() {
+  launch_arguments=()
+  [ -z "$WORKFLOWS_MOCK_API_PORT" ] || launch_arguments+=(-WORKFLOWS_MOCK_API_PORT "$WORKFLOWS_MOCK_API_PORT")
+  launch_arguments+=(-WORKFLOWS_METRO_PORT "$WORKFLOWS_METRO_PORT")
+  if [ "$needs_metro" = true ]; then
+    local stack
+    stack="$(bash "$WORKFLOWS_LIB_DIR/native-stack.sh")" || exit 1
+    [ "$stack" != bare ] || launch_arguments+=(-RCT_jsLocation "localhost:$WORKFLOWS_METRO_PORT")
+  fi
+}
+
 if [ "$platform" = ios ]; then
   udid="$(workflows_sim_udid)"
+  ios_launch_arguments
   if [ "$WORKFLOWS_DEV_CLIENT" = "true" ]; then
     scheme="$(dev_client_scheme)"
     url="$scheme://expo-development-client/?url=http%3A%2F%2Flocalhost%3A$WORKFLOWS_METRO_PORT"
@@ -120,7 +141,7 @@ if [ "$platform" = ios ]; then
     xcrun simctl openurl "$udid" "$url"
     workflows_confirm_ios_open "$app_id"
   else
-    xcrun simctl launch "$udid" "$app_id"
+    xcrun simctl launch "$udid" "$app_id" ${launch_arguments[@]+"${launch_arguments[@]}"}
   fi
 else
   if [ "$WORKFLOWS_DEV_CLIENT" = "true" ]; then

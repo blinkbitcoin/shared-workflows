@@ -17,8 +17,11 @@
 #   WORKFLOWS_SIM_NAME       <RUNNER_NAME>-<i>, its own iPhone simulator, created
 #                            here on the newest iOS runtime; ios-simulator.sh
 #                            pick uses it and no other, job-cleanup.sh erases it
-#   WORKFLOWS_METRO_PORT     8081 + 100 * (i - 1): 8081, 8181, 8281, ...
-#   WORKFLOWS_MOCK_API_PORT  8082 + 100 * (i - 1): 8082, 8182, 8282, ...
+#   WORKFLOWS_PORT_OFFSET    100 * (i - 1): 0, 100, 200, ..., which
+#                            scripts/lib/e2e-ports.sh adds to Metro's 8081 and
+#                            the mock API's port (8082 unless the workflow's
+#                            mock-api-port input moves it): 8081, 8181, 8281, ...
+#                            and 8082, 8182, 8282, ...
 #   the two hook variables, RUNNER_MIN_FREE_GB and the three cache caps
 # Runner 1 keeps the ports a single runner always had. Maestro needs nothing
 # per runner: from 2.x, `maestro test` lets the system pick a free port for its
@@ -89,6 +92,15 @@ host_set_env_line() {
   kept="$(grep -v "^$key=" "$file" 2>/dev/null || true)"
   host_write_if_changed "$file" 644 "${kept:+$kept$'\n'}$key=$value"$'\n' >/dev/null
   ok "set $key in .env"
+}
+
+# host_unset_env_line DIRECTORY KEY: drop KEY from DIRECTORY/.env, if it is there.
+host_unset_env_line() {
+  local file="$1/.env" key="$2" kept
+  grep -q "^$key=" "$file" 2>/dev/null || return 0
+  kept="$(grep -v "^$key=" "$file" || true)"
+  host_write_if_changed "$file" 644 "${kept:+$kept$'\n'}" >/dev/null
+  ok "removed $key from .env"
 }
 
 host_version_newer() {
@@ -285,8 +297,12 @@ host_setup_runner() {
   host_set_env_line "$dir" ACTIONS_RUNNER_HOOK_JOB_COMPLETED "$hooks/job-completed.sh"
   host_set_env_line "$dir" RUNNER_INDEX "$index"
   host_set_env_line "$dir" WORKFLOWS_SIM_NAME "$name"
-  host_set_env_line "$dir" WORKFLOWS_METRO_PORT "$((8081 + 100 * (index - 1)))"
-  host_set_env_line "$dir" WORKFLOWS_MOCK_API_PORT "$((8082 + 100 * (index - 1)))"
+  host_set_env_line "$dir" WORKFLOWS_PORT_OFFSET "$((100 * (index - 1)))"
+  # Ports themselves are no longer written: a job-level WORKFLOWS_MOCK_API_PORT
+  # overrode them, and one left from an earlier setup would have the offset
+  # added on top of it.
+  host_unset_env_line "$dir" WORKFLOWS_METRO_PORT
+  host_unset_env_line "$dir" WORKFLOWS_MOCK_API_PORT
   host_set_env_line "$dir" RUNNER_MIN_FREE_GB "$RUNNER_MIN_FREE_GB"
   host_set_env_line "$dir" RUNNER_PNPM_STORE_CAP_GB "$RUNNER_PNPM_STORE_CAP_GB"
   host_set_env_line "$dir" RUNNER_COCOAPODS_CAP_GB "$RUNNER_COCOAPODS_CAP_GB"

@@ -38,7 +38,7 @@ suite() { run bash "$REPO_ROOT/scripts/e2e/ios-maestro.sh"; }
 @test "runs the flows on the picked simulator with the app id, debug output and a junit report" {
   suite
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$(cat "$CALLS")" = "maestro test .maestro --platform ios --udid SIM-1 -e APP_ID=com.example.app --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml" ] \
+  [ "$(cat "$CALLS")" = "maestro test .maestro --platform ios --udid SIM-1 -e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT=8082 -e WORKFLOWS_METRO_PORT=8081 --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml" ] \
     || fail "calls: $(cat "$CALLS")"
   contains "$output" "iOS: Maestro ran 3 flow(s)" || fail "output: $output"
 }
@@ -134,7 +134,7 @@ suite() { run bash "$REPO_ROOT/scripts/e2e/ios-maestro.sh"; }
 @test "the caller's arguments go to maestro test last, after every flag the script sets" {
   run bash "$REPO_ROOT/scripts/e2e/ios-maestro.sh" --include-tags smoke
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$(cat "$CALLS")" = "maestro test .maestro --platform ios --udid SIM-1 -e APP_ID=com.example.app --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml --include-tags smoke" ] \
+  [ "$(cat "$CALLS")" = "maestro test .maestro --platform ios --udid SIM-1 -e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT=8082 -e WORKFLOWS_METRO_PORT=8081 --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml --include-tags smoke" ] \
     || fail "calls: $(cat "$CALLS")"
 }
 

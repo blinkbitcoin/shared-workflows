@@ -12,7 +12,8 @@
 #   e2e-ios.sh      the simulator a run addresses and its unified-log filter
 #   e2e-maestro.sh  flows, the suite bound, the driver-startup timeout and
 #                   the check that a suite ran
-#   e2e-metro.sh    Metro in the background and the mock API's port
+#   e2e-metro.sh    Metro in the background and the mock API's port, both
+#                   moved by the runner's offset in e2e-ports.sh
 # and then makes the run's side effects once, in workflows_e2e_init.
 # shellcheck shell=bash
 

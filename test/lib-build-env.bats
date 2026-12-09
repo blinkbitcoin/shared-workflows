@@ -103,3 +103,13 @@ only_bash_on_path() {
   [ "$status" -eq 0 ] || fail "could not find the validator from another directory: $output"
   grep -qx 'A=1' "$GITHUB_ENV" || fail "A missing: $(cat "$GITHUB_ENV")"
 }
+
+# The build cannot know the E2E job's ports, which may run on another runner,
+# so nothing here rewrites a value naming one: the app is told its ports at
+# launch (scripts/e2e/app-launch.sh). A port offset changes nothing either.
+@test "a value naming {mock-api-port} or {metro-port} is published as given, whatever the port offset" {
+  WORKFLOWS_PORT_OFFSET=100 WORKFLOWS_BUILD_ENV='{"A":"http://localhost:{mock-api-port}","B":"{metro-port}"}' publish_build_env
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  grep -qx 'A=http://localhost:{mock-api-port}' "$GITHUB_ENV" || fail "A: $(cat "$GITHUB_ENV")"
+  grep -qx 'B={metro-port}' "$GITHUB_ENV" || fail "B: $(cat "$GITHUB_ENV")"
+}

@@ -253,3 +253,67 @@ STUB
   contains "$(cat "$BATS_TEST_TMPDIR/prefs-written")" '<string name="debug_http_host">10.0.2.2:33631</string>' \
     || fail "written: $(cat "$BATS_TEST_TMPDIR/prefs-written")"
 }
+
+# --- the ports, at launch ----------------------------------------------------
+#
+# The build and the test job can run on different runners, so the app is told
+# this job's ports when it is launched: `-KEY value` launch arguments, which
+# land in NSUserDefaults' argument domain where React Native's Settings.get
+# reads them. A hosted runner (offset 0) gets them too, with the base ports.
+
+@test "a hosted iOS launch carries the base ports as launch arguments, exactly" {
+  unset WORKFLOWS_PORT_OFFSET WORKFLOWS_MOCK_API_PORT WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED
+  WORKFLOWS_IOS_CONFIGURATION=Release WORKFLOWS_DEV_CLIENT=false launch ios
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  [ "$(grep '^xcrun ' "$CALLS")" = "xcrun simctl launch SIM-UDID com.example.app -WORKFLOWS_MOCK_API_PORT 8082 -WORKFLOWS_METRO_PORT 8081" ] ||
+    fail "launch: $(cat "$CALLS")"
+}
+
+@test "with an offset the launch arguments are the moved ports, and the mock API port follows its setting" {
+  unset WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED
+  WORKFLOWS_PORT_OFFSET=100 WORKFLOWS_MOCK_API_PORT=9000 WORKFLOWS_IOS_CONFIGURATION=Release WORKFLOWS_DEV_CLIENT=false launch ios
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  [ "$(grep '^xcrun ' "$CALLS")" = "xcrun simctl launch SIM-UDID com.example.app -WORKFLOWS_MOCK_API_PORT 9100 -WORKFLOWS_METRO_PORT 8181" ] ||
+    fail "launch: $(cat "$CALLS")"
+}
+
+@test "with no mock API port the launch carries no mock API argument" {
+  unset WORKFLOWS_PORT_OFFSET WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED
+  WORKFLOWS_MOCK_API_PORT='' WORKFLOWS_IOS_CONFIGURATION=Release WORKFLOWS_DEV_CLIENT=false launch ios
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  [ "$(grep '^xcrun ' "$CALLS")" = "xcrun simctl launch SIM-UDID com.example.app -WORKFLOWS_METRO_PORT 8081" ] ||
+    fail "launch: $(cat "$CALLS")"
+}
+
+# RCTBundleURLProvider reads RCT_jsLocation (host:port) from NSUserDefaults as
+# the packager's location, so a bare debug app loads its bundle from this
+# job's Metro on the moved port. An Expo app is left to its own launcher.
+@test "a bare debug launch also points RCT_jsLocation at this job's Metro" {
+  unset WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED WORKFLOWS_MOCK_API_PORT
+  printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
+  ( sleep 1; printf ' BUNDLE  ./index.js\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  WORKFLOWS_PORT_OFFSET=200 WORKFLOWS_NATIVE_STACK_INPUT=bare WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=false launch ios
+  wait
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  [ "$(grep '^xcrun ' "$CALLS")" = "xcrun simctl launch SIM-UDID com.example.app -WORKFLOWS_MOCK_API_PORT 8282 -WORKFLOWS_METRO_PORT 8281 -RCT_jsLocation localhost:8281" ] ||
+    fail "launch: $(cat "$CALLS")"
+}
+
+@test "an Expo debug launch gets no RCT_jsLocation, and a dev client deep link carries Metro's port in its URL alone" {
+  unset WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED WORKFLOWS_MOCK_API_PORT
+  printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
+  ( sleep 1; printf 'Bundled 100ms\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  WORKFLOWS_PORT_OFFSET=100 WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=false launch ios
+  wait
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  [ "$(grep '^xcrun ' "$CALLS")" = "xcrun simctl launch SIM-UDID com.example.app -WORKFLOWS_MOCK_API_PORT 8182 -WORKFLOWS_METRO_PORT 8181" ] ||
+    fail "launch: $(cat "$CALLS")"
+  : > "$CALLS"
+  rm "$WORKFLOWS_OUT/metro.log"
+  export EXPO_CONFIG_JSON="$BATS_TEST_TMPDIR/expo.json"
+  printf '{"scheme":"exampleapp"}\n' > "$EXPO_CONFIG_JSON"
+  METRO_STATUS=packager-status:running WORKFLOWS_PORT_OFFSET=100 WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=true launch ios
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  [ "$(grep '^xcrun ' "$CALLS")" = "xcrun simctl openurl SIM-UDID exampleapp://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8181" ] ||
+    fail "deep link: $(cat "$CALLS")"
+}

@@ -49,7 +49,7 @@ source "$REPO_ROOT/scripts/e2e/maestro-suite.sh"
 
 maestro_calls() { grep '^maestro ' "$CALLS"; }
 default_call() {
-  printf '%s' "maestro test .maestro --platform $1 -e APP_ID=com.example.app --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml"
+  printf '%s' "maestro test .maestro --platform $1 -e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT=8082 -e WORKFLOWS_METRO_PORT=8081 --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml"
 }
 
 @test "prepare: exports the default driver timeout, enters the consumer and creates the output directory" {
@@ -114,7 +114,7 @@ default_call() {
 @test "run: device arguments follow --platform, inside the consumer, under the exported driver timeout" {
   in_suite_shell 'prepare_maestro_suite; run_maestro_suite ios iOS --udid SIM-1 --; echo "status $?"'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$(maestro_calls)" = "maestro test .maestro --platform ios --udid SIM-1 -e APP_ID=com.example.app --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml" ] \
+  [ "$(maestro_calls)" = "maestro test .maestro --platform ios --udid SIM-1 -e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT=8082 -e WORKFLOWS_METRO_PORT=8081 --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml" ] \
     || fail "maestro: $(maestro_calls)"
   contains "$(cat "$CALLS")" "cwd $(cd "$GITHUB_WORKSPACE" && pwd -P) timeout 300000" || fail "calls: $(cat "$CALLS")"
   contains "$output" "iOS: Maestro ran 3 flow(s)" || fail "output: $output"
@@ -135,7 +135,7 @@ STUB
   WORKFLOWS_MAESTRO_INCLUDE_TAGS=smoke WORKFLOWS_MAESTRO_EXCLUDE_TAGS=slow \
     in_suite_shell 'prepare_maestro_suite; run_maestro_suite ios iOS --udid SIM-1 --'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$(maestro_calls)" = "maestro test .maestro --platform ios --udid SIM-1 --config .maestro/config.yaml -e APP_ID=com.example.app --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml --include-tags smoke --exclude-tags slow" ] \
+  [ "$(maestro_calls)" = "maestro test .maestro --platform ios --udid SIM-1 --config .maestro/config.yaml -e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT=8082 -e WORKFLOWS_METRO_PORT=8081 --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml --include-tags smoke --exclude-tags slow" ] \
     || fail "maestro: $(maestro_calls)"
 }
 
@@ -213,4 +213,20 @@ STUB
   contains "$output" "run_maestro_suite: no -- before the Maestro test arguments" || fail "output: $output"
   not_contains "$output" "carried on" || fail "output: $output"
   [ ! -s "$CALLS" ] || fail "maestro ran: $(cat "$CALLS")"
+}
+
+# A flow hands the app the ports this job's servers listen on (launchApp
+# arguments), because the build may have run on another runner: Maestro gets
+# them as -e variables, moved by the runner's offset, and no mock API variable
+# when the mock API is turned off.
+@test "run: the job's effective ports go to Maestro as variables, and an empty mock API port as none" {
+  WORKFLOWS_PORT_OFFSET=100 in_suite_shell 'prepare_maestro_suite; run_maestro_suite ios iOS --; echo "status $?"'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$(maestro_calls)" "-e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT=8182 -e WORKFLOWS_METRO_PORT=8181 --debug-output" ||
+    fail "maestro: $(maestro_calls)"
+  : > "$CALLS"
+  WORKFLOWS_MOCK_API_PORT='' in_suite_shell 'prepare_maestro_suite; run_maestro_suite ios iOS --; echo "status $?"'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$(maestro_calls)" "-e APP_ID=com.example.app -e WORKFLOWS_METRO_PORT=8081 --debug-output" || fail "maestro: $(maestro_calls)"
+  not_contains "$(maestro_calls)" "WORKFLOWS_MOCK_API_PORT" || fail "a mock API port was passed with the mock API off: $(maestro_calls)"
 }

@@ -1211,8 +1211,9 @@ bash $e2e/android-maestro.sh [maestro arguments] # install the debug APK, revers
 - **Ports and hooks:** `WORKFLOWS_METRO_PORT` (default 8081),
   `WORKFLOWS_MOCK_API_PORT` (8082, reversed into the emulator) and
   `WORKFLOWS_E2E_SETUP_SCRIPT` / `WORKFLOWS_E2E_TEARDOWN_SCRIPT`, scripts
-  relative to the app's root run around the suite. Nothing here derives a port:
-  an app exports its own before calling these.
+  relative to the app's root run around the suite. Nothing here derives a port
+  beyond adding `WORKFLOWS_PORT_OFFSET` (default 0) to both: an app exports its
+  own before calling these.
 - **Metro you started yourself** writes no `metro.log`; when it answers on its
   port, `app-launch.sh` launches without waiting for the bundle receipt.
 - **The app id and URL scheme** come from the app's native stack, unless

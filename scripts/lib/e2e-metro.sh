@@ -6,15 +6,17 @@
 # shellcheck shell=bash
 
 source "$(dirname "${BASH_SOURCE[0]}")/shared-env.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/e2e-ports.sh"
 
-WORKFLOWS_METRO_PORT="${WORKFLOWS_METRO_PORT:-8081}"
-# Host-side mock API the E2E setup hook starts. Reversed into the emulator so
-# the app's localhost URLs work unchanged; empty disables the reverse entirely.
+# Metro at WORKFLOWS_METRO_PORT (8081). The host-side mock API the E2E setup
+# hook starts at WORKFLOWS_MOCK_API_PORT, reversed into the emulator so the
+# app's localhost URLs work unchanged; empty disables the reverse entirely.
 # 8082 is the template's port base (8080) plus its mock-API offset, beside
 # Metro's 8081 at offset 1: the template derives every port from one base so
 # two checkouts can run side by side, and its mock server moved from 4000.
-WORKFLOWS_MOCK_API_PORT="${WORKFLOWS_MOCK_API_PORT-8082}"
-export WORKFLOWS_METRO_PORT WORKFLOWS_MOCK_API_PORT
+# Both move by the runner's WORKFLOWS_PORT_OFFSET, applied once however often
+# this is sourced (scripts/lib/e2e-ports.sh).
+workflows_resolve_ports
 
 # workflows_metro_background COMMAND [ARG...] - start Metro in the background,
 # the one contract both stacks' metro-start.sh share. nohup + a pid file so the

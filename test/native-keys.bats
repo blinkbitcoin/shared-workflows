@@ -122,3 +122,22 @@ load test_helper
   [ -n "$prefix" ] || fail "no pods-restore-key: $output"
   case "$key" in "$prefix"*) ;; *) fail "key $key does not start with prefix $prefix" ;; esac
 }
+
+# The iOS key is a digest of environment-variables exactly as given: a port
+# offset, or a value naming {mock-api-port}, never changes it, so a hosted
+# runner's key is the one it always had and every runner on a Mac shares one
+# .app. The expected key is computed the way native-keys.sh always has.
+@test "the iOS key digests environment-variables as given, whatever the port offset" {
+  unset GITHUB_OUTPUT WORKFLOWS_MOCK_API_PORT WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED
+  hash=$(bash "$REPO_ROOT/scripts/ci/native-hash.sh" "$FIXTURES/consumer")
+  for json in '{"API_URL":"http://localhost:8082"}' '{"API_URL":"http://localhost:{mock-api-port}"}'; do
+    digest="$(printf '%s' "$json" | shasum -a 256 | cut -c1-8)"
+    for offset in '' 0 100 oops; do
+      run env WORKFLOWS_PORT_OFFSET="$offset" RUNNER_OS=macOS RUNNER_ARCH=ARM64 XCODE='' BUILD_ENV="$json" \
+        bash "$REPO_ROOT/scripts/ci/native-keys.sh" "$FIXTURES/consumer"
+      [ "$status" -eq 0 ] || fail "offset '$offset' exited $status: $output"
+      printf '%s\n' "$output" | grep -qx "ios-key=ios-app-v1-macOS-ARM64-xcodedefault-$hash-env$digest" ||
+        fail "offset '$offset', $json: $output"
+    done
+  done
+}

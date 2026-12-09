@@ -59,7 +59,7 @@ maestro_calls() { grep '^maestro ' "$CALLS"; }
   contains "$calls" "adb reverse tcp:8081 tcp:8081" || fail "calls: $calls"
   contains "$calls" "adb reverse tcp:8082 tcp:8082" || fail "calls: $calls"
   contains "$calls" "adb shell am start -n com.example.app/.MainActivity" || fail "calls: $calls"
-  [ "$(maestro_calls)" = "maestro test .maestro --platform android -e APP_ID=com.example.app --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml" ] \
+  [ "$(maestro_calls)" = "maestro test .maestro --platform android -e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT=8082 -e WORKFLOWS_METRO_PORT=8081 --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml" ] \
     || fail "maestro: $(maestro_calls)"
   contains "$output" "Android: Maestro ran 2 flow(s)" || fail "output: $output"
 }
@@ -146,7 +146,7 @@ maestro_calls() { grep '^maestro ' "$CALLS"; }
 @test "the caller's arguments go to maestro test last, after every flag the script sets" {
   run bash "$REPO_ROOT/scripts/e2e/android-maestro.sh" --include-tags smoke --exclude-tags slow
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$(maestro_calls)" = "maestro test .maestro --platform android -e APP_ID=com.example.app --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml --include-tags smoke --exclude-tags slow" ] \
+  [ "$(maestro_calls)" = "maestro test .maestro --platform android -e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT=8082 -e WORKFLOWS_METRO_PORT=8081 --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml --include-tags smoke --exclude-tags slow" ] \
     || fail "maestro: $(maestro_calls)"
 }
 

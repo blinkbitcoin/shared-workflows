@@ -84,6 +84,7 @@ copies=(
   scripts/lib/e2e-ios.sh:lib/e2e-ios.sh
   scripts/lib/e2e-maestro.sh:lib/e2e-maestro.sh
   scripts/lib/e2e-metro.sh:lib/e2e-metro.sh
+  scripts/lib/e2e-ports.sh:lib/e2e-ports.sh
   scripts/lib/expo-config.sh:lib/expo-config.sh
   scripts/lib/native-stack.sh:lib/native-stack.sh
   scripts/native/expo/app-config.sh:native/expo/app-config.sh
