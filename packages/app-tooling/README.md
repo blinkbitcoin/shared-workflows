@@ -911,6 +911,13 @@ rather than with the change. On a laptop it is `make check-dependency-age`.
   channel (`7.1.0-beta.2`, `7.2.0-beta`) or on a later stage of alpha, beta,
   rc (`7.1.0-rc`); a nightly channel (`dev`, `next`) counts only against a pin
   on that channel, so a beta is not stale because nightlies ship every day.
+- **A prerelease that ships:** a runtime dependency (`dependencies`,
+  `optionalDependencies`) pinned to a prerelease (`2.0.0-beta.3`) fails the
+  run, stale or not, until an exception below names it with the reason it
+  ships; it is then printed as allowed. A development dependency, a tool or a
+  flake input may be a prerelease without one, and `--dev` counts every
+  dependency as development. An exception with the prerelease's `version`
+  makes each move to another prerelease a decision again.
 - **Held pins:** the `dependencyAge` section of `app-tooling.json` under
   `--root` (`lib/config.mjs`) lists exceptions, each
   `{ "name", "reason", "version"?, "until"? }`. A stale pin one matches is
@@ -923,8 +930,9 @@ rather than with the change. On a laptop it is `make check-dependency-age`.
   one is a usage error.
 - **Output and exit codes:** one line per stale pin - the package, its version
   and publish date, its age, the newest release that counts and its date, and
-  the limit for its kind - then a `::error::` line naming them, and exit 1. 0
-  when nothing is stale; 2 on a usage error, or a registry or network error,
+  the limit for its kind - and one per runtime prerelease no exception names,
+  then a `::error::` line for each kind naming them, and exit 1. 0 when nothing
+  is stale or unnamed; 2 on a usage error, or a registry or network error,
   which the message names.
 
 shared-workflows runs it weekly over its own development dependencies only:

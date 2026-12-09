@@ -1,7 +1,7 @@
 // bin/check-dependency-age.mjs: a pin older than its limit while a newer
 // release exists. Covered: version precedence and the prerelease rule, the
 // verdict (stale, still the newest, young, exactly at the limit, a newer
-// release inside its cooldown),
+// release inside its cooldown), a runtime prerelease no exception names,
 // package.json classification (runtime at 30 days, dev at 90, --dev,
 // --dev-only, the limit flags), npm aliases and skipped specs, exception rules from app-tooling.json (by name, pattern, alias and version, until their day, and the ones that do nothing), versions.json
 // tools against GitHub releases (major-only skipped, a pin read by its own tag,
@@ -245,6 +245,100 @@ test('a prerelease pinned through an alias is read as the package it names', asy
   const released = await run(['--root', root], { routes: { [`${REGISTRY}/typescript`]: npmDocument({ ...nightly, '7.1.0': 8 }) } });
   assert.equal(released.code, 1);
   assert.match(released.stdout, /STALE {4}@typescript\/native \(npm:typescript\) 7\.1\.0-beta \(2026-08-03\) is 120 days old; newer: 7\.1\.0 /);
+});
+
+test('a runtime prerelease fails until an exception names it, a development one never does, and a stale one stays stale', async () => {
+  const routes = {
+    [`${REGISTRY}/wallet`]: npmDocument({ '1.9.0': 300, '2.0.0-beta.3': 10 }),
+    [`${REGISTRY}/maps`]: npmDocument({ '3.0.0-rc.1': 5 }),
+    [`${REGISTRY}/charts`]: npmDocument({ '4.0.0-beta': 100, '4.0.0': 40 }),
+    [`${REGISTRY}/typescript`]: npmDocument({ '7.1.0-beta': 10 }),
+  };
+  const manifest = {
+    dependencies: { wallet: '2.0.0-beta.3', charts: '4.0.0-beta' },
+    optionalDependencies: { maps: '3.0.0-rc.1' },
+    devDependencies: { '@typescript/native': 'npm:typescript@7.1.0-beta' },
+  };
+  const bare = await run(['--root', tree({ 'package.json': manifest })], { routes });
+  assert.equal(bare.code, 1);
+  assert.equal(
+    bare.stdout,
+    [
+      '  PRERELEASE wallet 2.0.0-beta.3 is a prerelease among the runtime dependencies: ' +
+        'pin a stable release, or name it in the dependencyAge section of app-tooling.json with the reason it ships',
+      '  STALE    charts 4.0.0-beta (2026-08-23) is 100 days old; newer: 4.0.0 (2026-10-22); limit 30 days for a runtime dependency',
+      '  PRERELEASE maps 3.0.0-rc.1 is a prerelease among the runtime dependencies: ' +
+        'pin a stable release, or name it in the dependencyAge section of app-tooling.json with the reason it ships',
+      '',
+    ].join('\n'),
+  );
+  assert.equal(
+    bare.stderr,
+    '::error::1 pinned versions are older than their limit while a newer release exists: charts\n' +
+      '::error::2 runtime dependencies are prereleases no dependencyAge exception names: wallet, maps\n',
+  );
+
+  const named = await run(
+    [
+      '--root',
+      tree({
+        'package.json': { dependencies: { wallet: '2.0.0-beta.3' }, optionalDependencies: { maps: '3.0.0-rc.1' } },
+        'app-tooling.json': {
+          dependencyAge: {
+            exceptions: [
+              { name: 'wallet', version: '2.0.0-beta.3', reason: 'the self-custodial wallet needs the beta API' },
+              { name: 'maps', reason: 'was waiting on the rc', until: '2026-11-30' },
+            ],
+          },
+        },
+      }),
+    ],
+    { routes },
+  );
+  assert.equal(named.code, 1, 'a lapsed exception allows nothing');
+  assert.equal(
+    named.stdout,
+    [
+      '  allowed  wallet 2.0.0-beta.3, a prerelease that ships: the self-custodial wallet needs the beta API',
+      '  PRERELEASE maps 3.0.0-rc.1 is a prerelease among the runtime dependencies: ' +
+        'pin a stable release, or name it in the dependencyAge section of app-tooling.json with the reason it ships',
+      '  note     the dependencyAge exception "maps" lapsed on 2026-11-30; renew it with a reason or move the pin',
+      '',
+    ].join('\n'),
+  );
+
+  const allowed = await run(
+    [
+      '--root',
+      tree({
+        'package.json': { dependencies: { wallet: '2.0.0-beta.3' }, devDependencies: { '@typescript/native': 'npm:typescript@7.1.0-beta' } },
+        'app-tooling.json': { dependencyAge: { exceptions: [{ name: 'wallet', reason: 'the beta API' }] } },
+      }),
+    ],
+    { routes },
+  );
+  assert.equal(allowed.code, 0, allowed.stdout);
+  assert.equal(
+    allowed.stdout,
+    '  allowed  wallet 2.0.0-beta.3, a prerelease that ships: the beta API\n' +
+      'dependency ages ok (2 checked, 0 held, 1 prerelease(s) allowed, 0 skipped)\n',
+  );
+
+  const moved = await run(
+    [
+      '--root',
+      tree({
+        'package.json': { dependencies: { wallet: '1.9.0' } },
+        'app-tooling.json': { dependencyAge: { exceptions: [{ name: 'wallet', reason: 'the beta API' }] } },
+      }),
+    ],
+    { routes },
+  );
+  assert.equal(moved.code, 0, moved.stdout);
+  assert.match(moved.stdout, /note {5}the dependencyAge exception "wallet" holds nothing stale; it can go/);
+
+  const asDev = await run(['--root', tree({ 'package.json': { dependencies: { wallet: '2.0.0-beta.3' } } }), '--dev'], { routes });
+  assert.equal(asDev.code, 0, `--dev counts every dependency as development: ${asDev.stdout}`);
 });
 
 test('deprecated versions, versions without a date and keys that are not versions never count', async () => {

@@ -4772,8 +4772,18 @@ pnpm exec check-dependency-age --runtime-days 14     # a tighter limit for what 
 - **Prereleases, aliases, ranges:** an `npm:` alias is read as the package it
   names; a prerelease pin is stale when a higher stable release, or a higher
   prerelease on its channel or a later stage, is past the limit; a range has no
-  age and is skipped with a note.
-- **Exit codes:** 1 when a pin is stale, 2 on a usage, registry or network
+  age and is skipped with a note. A stable pin never goes stale for a
+  prerelease: a package that only ships betas holds nobody back.
+- **A prerelease that ships:** a runtime dependency pinned to a prerelease
+  (`"wallet-sdk": "2.0.0-beta.3"` in `dependencies`) fails the run until an
+  exception names it with the reason it ships, stale or not; a development
+  dependency may be a prerelease freely. Give the exception the prerelease's
+  `version`, so the next beta is a decision again:
+
+  ```json
+  { "name": "wallet-sdk", "version": "2.0.0-beta.3", "reason": "the 2.0 API the wallet needs ships only as a beta", "until": "2027-03-01" }
+  ```
+- **Exit codes:** 1 when a pin is stale or a runtime prerelease is unnamed, 2 on a usage, registry or network
   error, 0 otherwise.
 
 The packages `sync-tooling` writes into an app are held to the development

@@ -68,6 +68,13 @@
 // later stage of alpha, beta, rc (`7.1.0-rc`); a nightly channel (`dev`,
 // `next`) counts only against a pin on that channel.
 //
+// A runtime dependency pinned to a prerelease (`2.0.0-beta.3` in
+// `dependencies` or `optionalDependencies`) is a decision about what ships, so
+// it fails until a rule below names it with its reason, stale or not; a
+// development one, a tool or a flake input may be a prerelease freely. A rule
+// with the prerelease's `version` makes each move to another prerelease a
+// decision again, and a stable pin retires it.
+//
 // Exceptions are rules in the `dependencyAge` section of app-tooling.json under
 // --root (lib/config.mjs): `{ "name", "reason", "version"?, "until"? }`, `*`
 // in a name matching any run of characters (`expo-*`, for the packages an Expo
@@ -400,7 +407,11 @@ export function ruleFor(pin, rules) {
   );
 }
 
-/** The verdict on one pin: skipped, ok, stale, or held (stale, by a rule that has not lapsed). */
+/**
+ * The verdict on one pin: skipped, ok, stale, or held (stale, by a rule that
+ * has not lapsed); a runtime prerelease within its limit is `prerelease` with
+ * no rule for it and `allowed` with one.
+ */
 export async function checkPin(pin, options, { fetch: fetchImpl, token, now }) {
   if (pin.skip) return { pin, status: 'skipped' };
   const { days: limitDays, cooldown: cooldownDays } = options.limits[pin.kind];
@@ -415,9 +426,13 @@ export async function checkPin(pin, options, { fetch: fetchImpl, token, now }) {
   }
   const rule = ruleFor(pin, options.rules);
   const holds = rule !== undefined && !lapsed(rule, now);
-  const status = verdict.stale ? (holds ? 'held' : 'stale') : 'ok';
+  let status = verdict.stale ? (holds ? 'held' : 'stale') : 'ok';
+  if (status === 'ok' && runtimePrerelease(pin)) status = holds ? 'allowed' : 'prerelease';
   return { pin, status, rule, limitDays, ...verdict };
 }
+
+/** Whether a pin is a prerelease that ships: an npm runtime dependency with a prerelease part. */
+export const runtimePrerelease = (pin) => pin.source === 'npm' && pin.kind === 'runtime' && pin.version.pre.length > 0;
 
 const day = (date) => date.toISOString().slice(0, 10);
 
@@ -432,6 +447,13 @@ export function formatResult(result) {
   const { pin, status } = result;
   if (status === 'ok') return null;
   if (status === 'skipped') return `  skipped  ${label(pin)}: ${pin.skip}`;
+  if (status === 'prerelease') {
+    return (
+      `  PRERELEASE ${label(pin)} ${pin.version.text} is a prerelease among the runtime dependencies: ` +
+      'pin a stable release, or name it in the dependencyAge section of app-tooling.json with the reason it ships'
+    );
+  }
+  if (status === 'allowed') return `  allowed  ${label(pin)} ${pin.version.text}, a prerelease that ships: ${result.rule.reason}`;
   const line =
     `${label(pin)} ${result.pinnedText ?? pin.version.text} (${day(result.pinnedDate)}) is ${result.age} days old; ` +
     `newer: ${result.newest.version.text} (${day(result.newest.date)}); limit ${result.limitDays} days for a ${pin.kind} dependency`;
@@ -449,7 +471,9 @@ export function ruleNotes(rules, results, now) {
     const matched = results.filter((result) => result.rule === rule);
     if (lapsed(rule, now)) notes.push(`  note     ${what} lapsed on ${rule.until}; renew it with a reason or move the pin`);
     else if (matched.length === 0) notes.push(`  note     ${what} matches no pin; it can go`);
-    else if (!matched.some((result) => result.status === 'held')) notes.push(`  note     ${what} holds nothing stale; it can go`);
+    else if (!matched.some((result) => result.status === 'held' || result.status === 'allowed')) {
+      notes.push(`  note     ${what} holds nothing stale; it can go`);
+    }
   }
   return notes;
 }
@@ -494,14 +518,21 @@ export async function main(
   }
   for (const note of ruleNotes(options.rules, results, now)) stdout.write(`${note}\n`);
   const count = (status) => results.filter((result) => result.status === status).length;
-  const stale = results.filter((result) => result.status === 'stale');
-  if (stale.length > 0) {
-    const names = stale.map((result) => result.pin.name).join(', ');
-    stderr.write(`::error::${stale.length} pinned versions are older than their limit while a newer release exists: ${names}\n`);
-    return 1;
+  const names = (status) =>
+    results
+      .filter((result) => result.status === status)
+      .map((result) => result.pin.name)
+      .join(', ');
+  if (count('stale') > 0) {
+    stderr.write(`::error::${count('stale')} pinned versions are older than their limit while a newer release exists: ${names('stale')}\n`);
   }
+  if (count('prerelease') > 0) {
+    stderr.write(`::error::${count('prerelease')} runtime dependencies are prereleases no dependencyAge exception names: ${names('prerelease')}\n`);
+  }
+  if (count('stale') + count('prerelease') > 0) return 1;
   const checked = results.length - count('skipped');
-  stdout.write(`dependency ages ok (${checked} checked, ${count('held')} held, ${count('skipped')} skipped)\n`);
+  const allowed = count('allowed') > 0 ? `, ${count('allowed')} prerelease(s) allowed` : '';
+  stdout.write(`dependency ages ok (${checked} checked, ${count('held')} held${allowed}, ${count('skipped')} skipped)\n`);
   return 0;
 }
 
