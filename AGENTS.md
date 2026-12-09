@@ -36,9 +36,10 @@ scripts/release/    version and store notes resolution, fastlane invocation, rel
 scripts/security/   check-security.yml: one scanner runner per job and their lib/runner.sh,
                     scan.sh (every job, then the verdict), and the CI bridges
                     (settings, artifact-prefix, run-job, verdict, label-sarif, binaries-fetch)
-scripts/runner/     a self-hosted macOS runner: host-setup (the Mac, the runner, its service),
-                    job-cleanup (the job-started and job-completed hooks) and remote-setup
-                    (ships them to the Mac over ssh and runs host-setup there)
+scripts/runner/     self-hosted macOS runners: host-setup (the Mac, then the mode's adapter),
+                    adapters/ (one per mode: host, runners directly on the Mac; tart, a
+                    virtual machine per job), job-cleanup (the job-started and job-completed
+                    hooks) and remote-setup (ships them to the Mac over ssh and runs host-setup there)
 scripts/setup/      a consumer's machine setup (toolchain, android, ios, all), pins in lib/versions.sh
                     (generated from packages/app-tooling/versions.json)
 scripts/web/        web export, Playwright install and run

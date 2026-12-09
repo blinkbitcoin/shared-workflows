@@ -101,27 +101,86 @@ the machine must provide it:
 
 ## Self-hosted macOS runner
 
-A dedicated Apple Silicon Mac can run the iOS simulator E2E jobs directly, with
-no virtual machines. Three scripts set it up and keep it clean, and the
-app-tooling package ships them, so an app sets its runner up without a clone of
-this repository; no workflow changes, because an app only points its
-`macos-runner` input at the runner's label.
+A dedicated Apple Silicon Mac can run the iOS simulator E2E jobs. The scripts
+under `scripts/runner/` set it up and keep it clean, and the app-tooling package
+ships them, so an app sets its runners up without a clone of this repository;
+no workflow changes, because an app only points its `macos-runner` input at the
+runners' label.
+
+### Modes
+
+The runners themselves are a plug-in adapter's, chosen with `--mode`:
+
+| Mode | What runs a job | How many at once |
+|---|---|---|
+| `host` (the default) | a GitHub runner directly on the Mac, under one macOS user | `--runners N`, no maximum |
+| `tart` | a fresh Tart virtual machine per job, thrown away after it | at most 2 |
+
+`scripts/runner/host-setup.sh` does what every mode shares (the checks, keeping
+the Mac awake, automatic updates off) and then sources
+`scripts/runner/adapters/<mode>.sh`, which defines `adapter_check`,
+`adapter_setup`, `adapter_status` and `adapter_remove`. The Mac records its mode
+in `~/.macos-runner/mode`; setting up another one is refused until `--remove`
+has run. Tart mode, its image and its GitHub App are described in
+[`runners-tart.md`](runners-tart.md); the rest of this section is about both,
+then host mode.
+
+**Host mode, several runners.** Runner `i` (1, 2, ...) is named
+`<name>-<i>` (`--name`, default the Mac's `hostname -s`) and lives in
+`~/actions-runners/<i>` (`RUNNER_HOME`), with its own launchd service, its own
+work directory (so its checkouts and their DerivedData are its own), its own
+job hooks and its own `.env`, which the runner hands to every job:
+
+| Variable | Runner `i` | Read by |
+|---|---|---|
+| `RUNNER_INDEX` | `i` | the job hooks: the runner's busy mark |
+| `WORKFLOWS_SIM_NAME` | `<name>-<i>` | `ios-simulator.sh pick` uses that simulator and no other; the job hooks erase only it |
+| `WORKFLOWS_METRO_PORT` | `8081 + 100 * (i - 1)`: 8081, 8181, 8281, ... | Metro and the dev client deep link |
+| `WORKFLOWS_MOCK_API_PORT` | `8082 + 100 * (i - 1)`: 8082, 8182, 8282, ... | the mock API, unless the workflow sets it (below) |
+
+Runner 1 keeps the ports one runner always had. Each runner's simulator is an
+iPhone created on the newest iOS runtime with
+`xcrun simctl create <name>-<i> <iPhone device type> <runtime>`, the newest
+device type `IOS_SIMULATOR_DEVICE_TYPE_PREFIX` matches; an existing device of
+that name is kept. Lowering `--runners` removes the runners past it: their
+services are uninstalled, they are unregistered (with a removal token
+`setup-macos-runner` mints), and their simulators and directories deleted.
+The toolchain is installed once, from `~/actions-runners/toolchain`.
+
+An iOS E2E job wants about four cores and 8 GB of memory (Xcode, the simulator
+and Metro together), so the setup warns when `--runners` is more than a quarter
+of the cores or one per 8 GB; it is allowed, but the jobs slow each other down.
+
+Two things the runners still share, by design or by limit:
+
+- **Maestro's iOS driver port.** Nothing to do: from Maestro 2.x (the pinned
+  `MAESTRO_VERSION`), `maestro test` asks the system for a free port for its
+  XCTest driver unless `--driver-host-port` names one, so two runners never
+  meet there.
+- **The mock API port.** `test-e2e.yml` sets `WORKFLOWS_MOCK_API_PORT` from its
+  `mock-api-port` input (default 8082), which wins over the runner's `.env`,
+  and an app usually builds its mock API's address into the binary. Two runners
+  running the iOS suite of an app with a mock API at the same time therefore
+  both use that port, and the second one's mock API cannot start. Until the
+  workflow takes the port from the runner, give such an app one runner, or a
+  runner label of its own.
 
 **Requirements.**
 
 - Apple Silicon (arm64).
-- A dedicated macOS user for the runner, set to log in automatically (System
+- A dedicated macOS user for the runners, set to log in automatically (System
   Settings, Users and Groups, Automatically log in as). The simulator needs a
-  logged-in GUI session, and the runner service is a LaunchAgent in it.
+  logged-in GUI session, and each runner service is a LaunchAgent in it.
 - FileVault off, so the automatic login happens after a restart instead of the
   Mac waiting at the login window.
 - At least 150 GB free on `/` at first setup.
-- Xcode installed, selected and past its first launch (`scripts/setup/ios.sh`
-  checks this and prints the commands that need an administrator password).
+- Xcode installed, selected and past its first launch (host mode;
+  `scripts/setup/ios.sh` checks this and prints the commands that need an
+  administrator password).
 - Remote Login on (System Settings, General, Sharing), with your ssh key in the
   runner user's `~/.ssh/authorized_keys`.
 
-**Once, at the Mac's screen:** create the runner's user, set it to log in
+**Once, at the Mac's screen:** create the runners' user, set it to log in
 automatically, turn FileVault off and Remote Login on, and log in as that user
 once, so the GUI session exists. Everything after that is done from your laptop.
 
@@ -131,9 +190,9 @@ who may register runners (an organisation owner, or a repository admin for a
 repository runner):
 
 ```sh
-pnpm exec setup-macos-runner <host> https://github.com/<organisation> --yes
+pnpm exec setup-macos-runner <host> https://github.com/<organisation> --runners 2 --yes
 # a repository runner: https://github.com/<owner>/<repository>
-# optional: --labels macos-runner,big --name mac-one --group <runner group>
+# optional: --mode host|tart --labels macos-runner,big --name mac-one --group <runner group>
 ```
 
 A contributor runs `scripts/runner/remote-setup.sh` with the same arguments from
@@ -141,19 +200,22 @@ a checkout of this repository: `setup-macos-runner` is the package's copy of
 that script, and both do the same thing.
 
 `<host>` is anything `ssh` accepts: an alias from `~/.ssh/config`, or
-`user@host`. It packs `runner/`, `lib/` and `setup/` from where it runs (the
+`user@host`. Without `--mode` it keeps the mode the Mac is set up in (host on a
+new Mac); without `--runners`, in host mode, the number of runners the Mac has
+(1 on a new Mac). It packs `runner/`, `lib/` and `setup/` from where it runs (the
 installed package, or the checkout's `scripts/`) into a tarball, copies it to
-the Mac with `scp` (the Mac needs no access to GitHub for it), mints a
-registration token with your `gh` login only when the runner is not yet
-registered, runs `host-setup.sh` (below) there over `ssh -t`, so its questions
-reach you without `--yes`, and then checks two things. That the service runs in
+the Mac with `scp` (the Mac needs no access to GitHub for it), mints with your
+`gh` login a registration token only while a runner is unregistered and a
+removal token only when one is to go (tart mode needs neither), runs
+`host-setup.sh` (below) there over `ssh -t`, so its questions reach you without
+`--yes`, and then, in host mode, checks two things. That each service runs in
 the logged-in screen session, where the simulator works: if not, it warns and
 exits 0 (reboot the Mac, and automatic login starts it there; or log in at the
-screen and run `cd ~/actions-runner && ./svc.sh stop && ./svc.sh start` from
-Terminal). And that GitHub lists the runner as online within 60 seconds
+screen and run `cd ~/actions-runners/<i> && ./svc.sh stop && ./svc.sh start`
+from Terminal). And that GitHub lists every runner as online within 60 seconds
 (`REMOTE_SETUP_WAIT_SECONDS`): if not, it exits 1 and points at
-`~/Library/Logs/<service name>/` on the Mac. `RUNNER_DIR` (default
-`actions-runner`, relative to the Mac's home) moves the runner.
+`~/Library/Logs/actions.runner.*/` on the Mac. `RUNNER_HOME` (default
+`actions-runners`, relative to the Mac's home, or absolute) moves the runners.
 
 **Where the files land on the Mac.** The tarball is unpacked into
 `~/macos-runner/<version>`, and `~/macos-runner/current` points at it;
@@ -164,82 +226,96 @@ them. The version is the package's version when it runs from the package, and
 when there is one, then the short commit, and `-dirty` when the checkout has
 uncommitted changes, which are shipped too (it says so). After a successful
 setup the newest two versions stay, the active one and the one before it, and
-older ones are deleted. The job hooks are copied out of it into the runner's
-directory, so a deleted version never breaks a running runner.
+older ones are deleted; nothing else there is touched (tart mode keeps its
+runners in `~/macos-runner/tart`). The job hooks are copied out of it into each
+runner's directory, so a deleted version never breaks a running runner.
 
 **Upgrade** by bumping the app-tooling package in the app and running the same
-command again: it ships the new version, mints no token for a registered runner,
-and `host-setup.sh` changes only what drifted. The runner on the Mac follows the
-package version the app pins.
+command again: it ships the new version, mints no token for registered runners,
+and `host-setup.sh` changes only what drifted. The runners on the Mac follow
+the package version the app pins.
 
 ```sh
 pnpm exec setup-macos-runner <host> --status
 ```
 
-prints the version active on the Mac, `svc.sh status`, whether the service is
-in the GUI session, free disk, the sizes of the three kept caches (below) and
-the end of the runner's newest `_diag/Runner_*.log`. It changes nothing and
-needs no token.
+prints the version active on the Mac and what `host-setup.sh --status` prints:
+the mode, and from the adapter each runner's name, state (running, stopped, or
+no service), whether its service is in the GUI session, whether it is running a
+job, its last job's result (from its newest `_diag/Worker_*.log`) and the size of
+its work directory, then the free disk and the sizes of the three kept caches
+(below). It changes nothing and needs no token.
 
 ```sh
 pnpm exec setup-macos-runner <host> https://github.com/<organisation> --remove
 ```
 
-stops and uninstalls the service and unregisters the runner, with a removal
-token minted by your `gh` login; the files in `~/macos-runner` and the toolchain
-stay. To move from a scratch repository to the organisation, remove it with the
-repository's URL, then set it up again with the organisation's.
+runs `host-setup.sh --remove`, which calls the adapter's `adapter_remove`: in
+host mode it stops and uninstalls each service, unregisters each runner with a
+removal token minted by your `gh` login, and deletes their simulators, their
+directories and the toolchain directory. The files in `~/macos-runner`, what
+mise installed, Xcode and the caches stay. To move from a scratch repository to
+the organisation, remove it with the repository's URL, then set it up again
+with the organisation's; to change mode, remove it, then set it up with the
+other `--mode`.
 
 **What runs on the Mac.** `scripts/runner/host-setup.sh` is what
 `remote-setup.sh` runs; run it directly when you sit at the Mac, as the
-runner's user, from `~/macos-runner/current` (`bash runner/host-setup.sh`) or
-from a checkout of this repository. It needs a registration
-token while the runner is unregistered, from the Runners page of the
+runners' user, from `~/macos-runner/current` (`bash runner/host-setup.sh`) or
+from a checkout of this repository. In host mode it needs a registration
+token while a runner is unregistered, from the Runners page of the
 organisation's or repository's Settings, Actions, Runners, "New self-hosted
 runner", or:
 
 ```sh
 gh api -X POST orgs/<organisation>/actions/runners/registration-token --jq .token
 # a repository runner: repos/<owner>/<repository>/actions/runners/registration-token
+# to unregister (--remove, or a lower RUNNER_COUNT): .../actions/runners/remove-token
 ```
 
-The token lasts an hour and is spent once the runner is registered.
+A token lasts an hour.
 
 ```sh
 RUNNER_URL=https://github.com/<organisation> \
-RUNNER_REGISTRATION_TOKEN=<token> \
+RUNNER_REGISTRATION_TOKEN=<token> RUNNER_COUNT=2 \
   bash scripts/runner/host-setup.sh --yes
+bash scripts/runner/host-setup.sh --status
+RUNNER_REMOVAL_TOKEN=<token> bash scripts/runner/host-setup.sh --remove
 ```
 
 `scripts/runner/host-setup.sh` checks the machine (arm64, disk, automatic
-login, a GUI session), keeps it awake (`pmset`) and turns off automatic macOS
-updates, installs the toolchain and checks Xcode through
+login, a GUI session), runs the adapter's check before it changes anything,
+keeps the Mac awake (`pmset`), turns off automatic macOS updates and hands over
+to the adapter. The host adapter installs the toolchain and checks Xcode through
 `scripts/setup/toolchain.sh` and `ios.sh` (with the node, pnpm and Ruby pins of
 `lib/versions.sh`, `RUNNER_NODE_VERSION` and its two siblings, the same as this
 repository's `.mise.toml`), installs the actions runner pinned
 in `packages/app-tooling/versions.json` (`ACTIONS_RUNNER_VERSION`, its
-checksum verified), installs the job hooks, registers the runner and starts it
-as a service. Optional: `RUNNER_NAME` (default `hostname -s`), `RUNNER_LABELS`
-(default `macos-runner`, comma-separated for more), `RUNNER_GROUP`,
-`RUNNER_DIR` (default `~/actions-runner`), `RUNNER_MIN_FREE_GB` (default
-60) and the three cache caps below. Without `--yes` it asks before each change. Run it again any time: on a
-ready Mac it changes nothing and prints only `ok` lines, and once the runner is
-registered it needs no token.
+checksum verified, downloaded once for every runner), and for each runner its
+job hooks, simulator and `.env`, registers it and starts it as a service.
+Optional: `RUNNER_MODE` (`host` or `tart`), `RUNNER_COUNT` (default 1),
+`RUNNER_NAME` (the prefix, default `hostname -s`), `RUNNER_LABELS` (default
+`macos-runner`, comma-separated for more), `RUNNER_GROUP`, `RUNNER_HOME`
+(default `~/actions-runners`), `RUNNER_MIN_FREE_GB` (default 60) and the three
+cache caps below. Without `--yes` it asks before each change. Run it again any
+time: on a ready Mac it changes nothing and prints only `ok` lines, and once
+the runners are registered it needs no token.
 
 **Point an app at it** with the repository variable `MACOS_RUNNER=<label>`
 (`macos-runner` by default), which the caller passes as `macos-runner` (above).
 Add the label to the app's `.github/actionlint.yaml` (previous section).
 
 **What the job hooks clean.** `scripts/runner/job-cleanup.sh`, copied into
-`RUNNER_DIR/hooks`, runs before and after every job. Each job starts on a
+each runner's `hooks/`, runs before and after every job. Each job starts on a
 machine as clean as a hosted runner, except for the toolchain, Xcode, the
 simulator runtimes and three caches kept warm between jobs.
 
 Cleaned every job:
 
-- every simulator shut down and erased (the runtimes and device definitions
-  stay);
-- the CoreSimulator caches and Maestro's test output;
+- the runner's own simulator (`WORKFLOWS_SIM_NAME`) shut down and erased, or,
+  without it, every simulator (the runtimes and device definitions stay);
+- the CoreSimulator caches and Maestro's test output, which the runners share
+  (below);
 - after the job, its `RUNNER_TEMP` and its workspace;
 - this user's entries in `$TMPDIR` older than a day (Metro and haste caches).
 
@@ -252,10 +328,26 @@ grows past its cap (whole gigabytes, set in the runner's `.env`):
 | CocoaPods' download cache (`~/Library/Caches/CocoaPods`) | `RUNNER_COCOAPODS_CAP_GB` | 10 |
 | Xcode's DerivedData | `RUNNER_DERIVED_DATA_CAP_GB` | 30 |
 
-`host-setup.sh` writes the three settings to `.env` (from the environment, or
-the defaults) and keeps every other line there. A cache `du` cannot measure is
-left alone and reported. A malformed setting fails the next job at its start;
-after a job it is a warning, and that cache is left alone.
+The host adapter writes the three settings to each `.env` (from the
+environment, or the defaults) and keeps every other line there. A cache `du`
+cannot measure is left alone and reported. A malformed setting fails the next
+job at its start; after a job it is a warning, and that cache is left alone.
+
+**Several runners, one set of caches.** The runners share `$HOME`, so the
+hooks keep out of each other's way. Each runner marks itself busy at the start
+of a job, in `~/.macos-runner/busy/<RUNNER_INDEX>` (its process id and the
+time), and clears the mark when the job completes; a mark more than 24 hours
+old is stale and passed over. What the runners share (the three kept caches,
+the CoreSimulator caches and Maestro's test output) is emptied only while the
+hook holds `~/.macos-runner/cache-lock`, a directory `mkdir` either makes or
+fails to, and no other runner is busy. Otherwise a cache over its cap is
+skipped, with a log line, until a hook finds the Mac idle. The busy mark is
+written under the same lock, so no job starts while a cache is being emptied.
+A hook waits up to `RUNNER_CACHE_LOCK_WAIT_SECONDS` (default 600) for the
+lock, and takes over one more than an hour old, which a hook that died left
+behind. DerivedData needs none of this between runners: Xcode keeps one
+directory per project path, and each runner's checkouts are under its own work
+directory.
 
 Because these caches stay warm, the workflows skip their `actions/cache` steps
 for them on a self-hosted runner (`runner.environment == 'self-hosted'`): the
@@ -264,30 +356,24 @@ setup action's "Cache pnpm store", and `test-e2e.yml`'s "Restore CocoaPods" and
 other repositories' packages included. The iOS app cache still applies there;
 when it misses, `pod install` rebuilds `ios/Pods` from the warm download cache.
 
-The hooks delete only inside `$HOME` and `RUNNER_DIR/_work` (and the user's
+The hooks delete only inside `$HOME` and the runner's `_work` (and the user's
 own old entries in `$TMPDIR`). Before a job, if `/` has less than
-`RUNNER_MIN_FREE_GB` free after cleaning, all three kept caches are emptied;
-if it is still short, the job fails at once, naming the free space and what to
-remove: clearer than a build dying halfway with a full disk. After a job, a
-cleanup problem is a warning; it never fails a job that passed.
+`RUNNER_MIN_FREE_GB` free after cleaning, all three kept caches are emptied
+(when no other runner is busy); if it is still short, the job fails at once,
+naming the free space and what to remove, or which runner kept the caches:
+clearer than a build dying halfway with a full disk. After a job, a cleanup
+problem is a warning; it never fails a job that passed.
 
-**Remove or upgrade the runner.** The runner updates itself; `host-setup.sh`
-never replaces a configured runner. To move to a new pin, or to take the Mac
-out of service, run `setup-macos-runner <host> <URL> --remove` (above), or at the
-Mac:
+**Remove or upgrade the runners.** The runners update themselves;
+`host-setup.sh` never replaces a registered runner. To move to a new pin, or to
+take the Mac out of service, run `setup-macos-runner <host> <URL> --remove`
+(above), or at the Mac `host-setup.sh --remove` with a removal token; then, to
+come back, run `setup-macos-runner` again, which mints a new registration
+token, or `host-setup.sh` with one.
 
-```sh
-cd ~/actions-runner
-./svc.sh stop && ./svc.sh uninstall
-./config.sh remove --token <a removal token from the Runners page>
-```
-
-then, to come back, run `setup-macos-runner` again, which mints a new
-registration token, or `host-setup.sh` with one.
-
-**Security.** Jobs share one machine and run with the runner user's rights, so
+**Security.** Jobs share one machine and, in host mode, one user's rights, so
 one job can read what another left, and anyone who can run a workflow on the
-runner can run code on the Mac. Use it only for private repositories, or a
+runners can run code on the Mac. Use it only for private repositories, or a
 runner group limited to them; never for a public repository, where a pull
 request from a fork could run on it. Put no signing keys, App Store Connect
 credentials or other secrets on the Mac, and keep the jobs that need them

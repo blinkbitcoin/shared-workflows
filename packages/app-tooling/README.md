@@ -1155,26 +1155,34 @@ pnpm exec doctor                                                              # 
 ### The self-hosted macOS runner
 
 `setup-macos-runner` turns a dedicated Apple Silicon Mac into the self-hosted
-runner the iOS E2E jobs can run on, over ssh from the app's laptop, with no
+runners the iOS E2E jobs can run on, over ssh from the app's laptop, with no
 clone of shared-workflows:
 
 ```sh
-pnpm exec setup-macos-runner <host> https://github.com/<owner>[/<repository>] [--labels L] [--name N] [--group G] [--yes]
-pnpm exec setup-macos-runner <host> --status               # the active version, service, disk, caches and log
-pnpm exec setup-macos-runner <host> <url> --remove         # stop, uninstall and unregister the runner
+pnpm exec setup-macos-runner <host> https://github.com/<owner>[/<repository>] [--mode host|tart] [--runners N] \
+  [--labels L] [--name N] [--group G] [--yes]
+pnpm exec setup-macos-runner <host> --status               # the active version, the mode, each runner, disk and caches
+pnpm exec setup-macos-runner <host> <url> --remove         # stop, uninstall and unregister the runners
 ```
+
+- **Modes:** `host` (the default on a new Mac) runs `--runners N` GitHub
+  runners directly on the Mac, each with its own directory, service, simulator
+  and Metro port; `tart` runs a fresh Tart virtual machine per job, at most
+  two at once. Without `--mode` the Mac keeps the mode it is set up in;
+  another mode needs `--remove` first. `runner/adapters/` holds one adapter
+  per mode, which `runner/host-setup.sh` sources.
 
 - **What it ships:** `runner/`, `lib/` and `setup/` from the installed package,
   as a tarball over scp. The Mac unpacks it into `~/macos-runner/<version>`,
   the package's version, and `~/macos-runner/current` points at it.
   `runner/host-setup.sh` runs from there in a terminal. After a successful
   setup the newest two versions stay and older ones are deleted.
-- **Upgrading:** bump the package in the app and run it again. The runner on
-  the Mac is always the version of the package the app pins.
+- **Upgrading:** bump the package in the app and run it again. The runners on
+  the Mac are always the version of the package the app pins.
 - **What it needs:** ssh, scp and tar on the laptop, and a `gh` login that may
   mint runner tokens for the URL. `REMOTE_RUNNER_HOME` (default
   `macos-runner`, under the Mac's home) moves the unpacked files, and
-  `RUNNER_DIR` the runner itself.
+  `RUNNER_HOME` (default `actions-runners` in host mode) the runners.
 - **The copies:** `runner/` is a byte-identical copy of `scripts/runner/` in
   shared-workflows, which a contributor runs as
   `scripts/runner/remote-setup.sh` from a checkout. The full guide is
@@ -1190,7 +1198,7 @@ installed and Metro running:
 
 ```sh
 e2e=node_modules/@blinkbitcoin/app-tooling/e2e
-bash $e2e/ios-simulator.sh pick                  # the booted iPhone simulator, remembered in WORKFLOWS_OUT
+bash $e2e/ios-simulator.sh pick                  # the booted iPhone simulator (or WORKFLOWS_SIM_NAME's), remembered in WORKFLOWS_OUT
 bash $e2e/app-launch.sh ios                      # the dev client's deep link to Metro
 bash $e2e/ios-maestro.sh [maestro arguments]     # the suite, retried once, junit in WORKFLOWS_OUT
 bash $e2e/android-maestro.sh [maestro arguments] # install the debug APK, reverse the ports, launch, run, forensics
