@@ -125,6 +125,10 @@ on:
         description: 'Flat JSON object of non-secret build environment variables published before prebuild, the lanes and the scripts (e.g. {"OTA_ENABLED":"true","EXPO_UPDATES_URL":"https://..."}). Keys must be UPPER_SNAKE and anything that reads as a credential is refused - this is a workflow input, so GitHub neither masks nor hides it'
         type: string
         default: '{}'
+      app-env-file:
+        description: "Where the APP_ENV_FILE secret is written for the build, relative to working-directory: the dotenv file the app reads its build-time values from (react-native-config's ENVFILE, Expo's .env). It must not be a file the repository commits"
+        type: string
+        default: '.env'
     secrets:
       consumer-token:
         description: PAT with read access to a private consumer repository; falls back to the caller's github.token (works for a public consumer)
@@ -143,6 +147,9 @@ on:
         required: false
       PLAY_SERVICE_ACCOUNT_JSON:
         description: Google Play service account JSON (raw); decode-secrets.sh also writes it to a file and exports PLAY_SERVICE_ACCOUNT_JSON_PATH
+        required: false
+      APP_ENV_FILE:
+        description: "The app's build-time env file, its whole text (NAME=value lines): written to app-env-file before prebuild, each value masked, and removed after the build lane"
         required: false
 permissions:
   contents: read
@@ -239,6 +246,13 @@ jobs:
         env:
           WORKFLOWS_BUILD_ENV: ${{ inputs.environment-variables }}
         run: bash "$WORKFLOWS_DIR/scripts/release/build-env.sh"
+      # Before prebuild: Expo reads .env while it generates the native
+      # projects, and react-native-config reads ENVFILE in the build itself.
+      - name: Write the app env file
+        env:
+          WORKFLOWS_APP_ENV: ${{ secrets.APP_ENV_FILE }}
+          WORKFLOWS_APP_ENV_FILE: ${{ inputs.app-env-file }}
+        run: bash "$WORKFLOWS_DIR/scripts/release/app-env-file.sh" write
       # Before the lane, not inside it: the `android build` lane needs
       # bundletool to derive the universal APK from the .aab, and no runner
       # image ships it. Failing here costs seconds; failing inside the lane
@@ -280,6 +294,11 @@ jobs:
           # fastlane.sh appends $LANE_ARGS to the lane arguments.
           LANE_ARGS: ${{ !inputs.android-signing-enabled && 'skip_signing:true' || '' }}
         run: bash "$WORKFLOWS_DIR/scripts/release/fastlane.sh" android build
+      # Straight after the build that read it, passed or failed, so no later
+      # step (and no later job on a self-hosted runner) finds it.
+      - name: Remove the app env file
+        if: ${{ always() }}
+        run: bash "$WORKFLOWS_DIR/scripts/release/app-env-file.sh" remove
       # Between build and verify: the digests describe what the lane just
       # produced, and verify is the step that checks the apk it is about to
       # publish against them. The enriched copy lives beside the binaries and is

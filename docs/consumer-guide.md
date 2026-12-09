@@ -2126,10 +2126,11 @@ app, a check of the committed `ios/` for a bare one.
 | `build-info-artifact` | `build-info` | Artifact downloaded for `build-info.json` and the store notes |
 | `ipa-artifact` / `dsym-artifact` | `ios-ipa` / `ios-dsym` | Upload names |
 | `environment-variables` | `{}` | Non-secret build environment, published before prebuild — see [`environment-variables`](#environment-variables) |
+| `app-env-file` | `.env` | Where the `APP_ENV_FILE` secret is written before prebuild, relative to `working-directory`, and removed after the build lane — see [The app's env file](#the-apps-env-file) |
 
 No outputs. Secrets (all optional): `consumer-token`, `MATCH_PASSWORD`,
 `MATCH_GIT_URL`, `MATCH_GIT_BASIC_AUTHORIZATION`, `ASC_KEY_ID`,
-`ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`.
+`ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APP_ENV_FILE`.
 
 The job's bound is 90 minutes, and the three steps that hang carry their own:
 `Pod install` 10, `Fastlane ios build` 40 and `Fastlane ios verify` 10, about
@@ -2161,11 +2162,12 @@ Prebuild → `fastlane android build` → `fastlane android verify`, on
 | `bundletool-version` | `1.18.3` | bundletool release downloaded before the lane runs (the `android build` lane derives the universal APK from the .aab with it, and no runner image ships it). Kept equal to `scripts/lib/versions.sh` by `scripts/self/check-version-pins.sh` |
 | `bundletool-sha256` | `''` | Expected sha256 of the jar; empty skips verification. Google publishes no checksum file alongside the release, so pinning the bytes is opt-in |
 | `environment-variables` | `{}` | Non-secret build environment, published before prebuild — see [`environment-variables`](#environment-variables). Put `ANDROID_UPLOAD_CERT_SHA256` here: the `android verify` lane forwards it to the package's `verify-android.sh` as `--cert-sha256`, which turns "the aab is signed" into "the aab is signed by the expected key" |
+| `app-env-file` | `.env` | Where the `APP_ENV_FILE` secret is written before prebuild, relative to `working-directory`, and removed after the build lane — see [The app's env file](#the-apps-env-file) |
 
 No outputs. Secrets (all optional): `consumer-token`,
 `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`,
 `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`,
-`PLAY_SERVICE_ACCOUNT_JSON`. The apk and the mapping file upload with
+`PLAY_SERVICE_ACCOUNT_JSON`, `APP_ENV_FILE`. The apk and the mapping file upload with
 `if: !cancelled()` — without the mapping, every Play crash report for that
 build is permanently unreadable, so it must survive a failed `verify`.
 
@@ -2709,6 +2711,40 @@ So `STORE_NOTES_LLM_PROVIDER` / `STORE_NOTES_LLM_MODEL` /
 `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` are declared secrets on
 `build-prepare.yml` and `pr-store-notes.yml`.
 
+### The app's env file
+
+A value the app needs at build time that must stay out of the repository, such
+as an API key react-native-config compiles in, goes in the `APP_ENV_FILE`
+secret: the whole text of the app's env file, `NAME=value` lines, pasted as it
+is. `build-ios.yml`, `build-android.yml` and `publish-internal.yml` (which
+passes it to both) take it, with the `app-env-file` input, the path to write it
+to, relative to `working-directory` and `.env` by default.
+
+The build writes the file before prebuild, readable by the runner user alone,
+masks each value in the log and logs only the names, and removes the file
+right after the build lane, whether the build passed or not. Without the
+secret nothing is written. A path outside the app's directory, a directory the
+checkout does not have, a file the repository already commits, and a secret
+with no `NAME=value` line each fail the job before the build, naming the fix.
+
+```yaml
+# cd-internal.yml's internal job, in a react-native-config app
+    with:
+      app-env-file: .env.ci
+      # react-native-config reads the file ENVFILE names.
+      environment-variables: '{"ENVFILE":".env.ci"}'
+    secrets:
+      APP_ENV_FILE: ${{ secrets.APP_ENV_FILE }}
+```
+
+The secret is a GitHub secret: a repository one, or an environment one where
+`stage-environment` gives the internal and production builds different values.
+The values end up inside the app (react-native-config writes them into
+`BuildConfig` and the iOS plist), so this keeps them out of the repository and
+the logs, not out of the binary: a value that must stay secret from users does
+not belong in an app at all. A non-secret value goes in
+[`environment-variables`](#environment-variables) instead.
+
 ### Preparing from a release tag
 
 `build-prepare.yml`'s `release-tag` changes three things together, and they only
@@ -3197,6 +3233,7 @@ it up.
 | `android-package` | (required) | Android application id |
 | `build-number-offset` | `1000` | Added to the commit count to make the build number. A number, so a caller passes fromJSON(vars.X \|\| '1000') for an unset variable |
 | `environment-variables` | `{}` | JSON object of non-secret variables for the prebuild, the lanes and the consumer scripts (APP_VARIANT, OTA_ENABLED, EXPO_UPDATES_URL, EXPO_APP_ID, the EXPO_PUBLIC_* values), also forwarded to the OTA job's `publish-ota.yml`, so its fingerprint gate and `eoas` resolve the configuration this build was fingerprinted with. It is a workflow input, so unmasked: build-env.sh refuses a key that looks like a credential |
+| `app-env-file` | `.env` | Where both builds write the `APP_ENV_FILE` secret, relative to `working-directory` — see [The app's env file](#the-apps-env-file) |
 | `app-variant` | `production` | The APP_VARIANT value the store lanes run under |
 | `green-workflow` | `ci.yml` | The caller's CI workflow file that must be green for this commit before anything builds |
 | `stage-environment` | `internal` | The GitHub environment the build and store jobs run in |
@@ -3214,7 +3251,7 @@ it up.
 | `ota-cli-version` | `3.2.8` | Exact `eoas` version for the OTA publish, forwarded to `publish-ota.yml`, defaulting to the one this release pins (`OTA_CLI_VERSION` in `packages/app-tooling/versions.json`), so pass one only to override it. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI) |
 | `manifest-url` | `''` | Update server manifest URL for the smoke check after a publish (empty skips it) |
 
-Secrets, all optional: `consumer-token`, `MATCH_PASSWORD`, `MATCH_GIT_URL`, `MATCH_GIT_BASIC_AUTHORIZATION`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`, `HUAWEI_CLIENT_ID`, `HUAWEI_CLIENT_SECRET`, `OTA_PUBLISH_TOKEN`. The caller grants `contents: write` and `actions: read`.
+Secrets, all optional: `consumer-token`, `MATCH_PASSWORD`, `MATCH_GIT_URL`, `MATCH_GIT_BASIC_AUTHORIZATION`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`, `HUAWEI_CLIENT_ID`, `HUAWEI_CLIENT_SECRET`, `OTA_PUBLISH_TOKEN`, `APP_ENV_FILE`. The caller grants `contents: write` and `actions: read`.
 
 ```yaml
 # .github/workflows/cd-internal.yml

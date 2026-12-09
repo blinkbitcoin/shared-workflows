@@ -111,7 +111,7 @@ guide_yaml_block() {
 # The bare consumer's callers are the guide's "Expo or bare" examples, held the
 # same way: what a bare app copies is what the fixture is.
 @test "the guide's bare caller examples match the bare fixture's workflow files byte for byte" {
-  for spec in ci:22 cd-internal:23; do
+  for spec in ci:23 cd-internal:24; do
     wf="${spec%:*}"
     n="${spec##*:}"
     file="$BARE/.github/workflows/$wf.yml"

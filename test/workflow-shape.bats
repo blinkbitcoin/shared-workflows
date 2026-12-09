@@ -383,7 +383,10 @@ lane_step_count() {
           step_env=$(yq -r "[.jobs.\"$j\".steps[]? | select((.run? // \"\") | test(\"release/fastlane.sh\"))][$i] | (.env // {}) | keys | .[]" "$w")
           for s in $declared; do
             case "$s" in
-              consumer-token) continue ;;
+              # APP_ENV_FILE reaches the build as the file app-env-file.sh
+              # writes, never as a lane's environment (each test of it is in
+              # "each build writes the app env file ...").
+              consumer-token | APP_ENV_FILE) continue ;;
             esac
             printf '%s\n%s\n' "$job_env" "$step_env" | grep -qxF "$s" \
               || fail "$(basename "$w"): secret $s is declared but never reaches the [$step_name] step env"
@@ -2274,4 +2277,40 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
     done <<<"$calls"
   done
   [ "$scanning" -gt 0 ] || fail "found no Setup step in check-security.yml"
+}
+
+# The APP_ENV_FILE secret is written before prebuild (Expo reads .env while it
+# generates the projects) and removed straight after the build lane, whatever
+# its result, so no later step or job finds it; and publish-internal.yml hands
+# both builds the secret and the path its caller gives.
+@test "each build writes the app env file before prebuild and removes it after its build lane, always" {
+  require_cmd yq
+  for platform in ios android; do
+    f="$REPO_ROOT/.github/workflows/build-$platform.yml"
+    names="$(yq -r '.jobs.build.steps[].name' "$f")"
+    at() { grep -nxF "$1" <<<"$names" | cut -d: -f1; }
+    write_at="$(at 'Write the app env file')"
+    remove_at="$(at 'Remove the app env file')"
+    lane_at="$(at "Fastlane $platform build")"
+    [ -n "$write_at" ] && [ -n "$remove_at" ] || fail "build-$platform.yml lacks a step: $names"
+    [ "$write_at" -gt "$(at 'Publish environment-variables')" ] || fail "build-$platform.yml writes it before publishing environment-variables"
+    [ "$write_at" -lt "$(at "Prebuild ($platform)")" ] || fail "build-$platform.yml writes it after prebuild"
+    [ "$remove_at" -eq $((lane_at + 1)) ] || fail "build-$platform.yml does not remove it straight after its build lane"
+    step="$(yq -r '.jobs.build.steps[] | select(.name == "Write the app env file") | [.env.WORKFLOWS_APP_ENV, .env.WORKFLOWS_APP_ENV_FILE, .run] | join("|")' "$f")"
+    # shellcheck disable=SC2016 # the expressions are GitHub's, not the shell's
+    [ "$step" = '${{ secrets.APP_ENV_FILE }}|${{ inputs.app-env-file }}|bash "$WORKFLOWS_DIR/scripts/release/app-env-file.sh" write' ] || fail "build-$platform.yml writes: $step"
+    step="$(yq -r '.jobs.build.steps[] | select(.name == "Remove the app env file") | [.if, .run] | join("|")' "$f")"
+    # shellcheck disable=SC2016
+    [ "$step" = '${{ always() }}|bash "$WORKFLOWS_DIR/scripts/release/app-env-file.sh" remove' ] || fail "build-$platform.yml removes: $step"
+    [ "$(yq -r '.on.workflow_call.inputs."app-env-file".default' "$f")" = ".env" ] || fail "build-$platform.yml's app-env-file default"
+    [ "$(yq -r '.on.workflow_call.secrets.APP_ENV_FILE.required' "$f")" = "false" ] || fail "build-$platform.yml's APP_ENV_FILE is not optional"
+  done
+  f="$REPO_ROOT/.github/workflows/publish-internal.yml"
+  for job in build-ios build-android; do
+    # shellcheck disable=SC2016
+    [ "$(yq -r ".jobs.\"$job\".with.\"app-env-file\"" "$f")" = '${{ inputs.app-env-file }}' ] || fail "$job is not given app-env-file"
+    # shellcheck disable=SC2016
+    [ "$(yq -r ".jobs.\"$job\".secrets.APP_ENV_FILE" "$f")" = '${{ secrets.APP_ENV_FILE }}' ] || fail "$job is not given APP_ENV_FILE"
+  done
+  [ "$(yq -r '.on.workflow_call.inputs."app-env-file".default' "$f")" = ".env" ] || fail "publish-internal.yml's app-env-file default"
 }

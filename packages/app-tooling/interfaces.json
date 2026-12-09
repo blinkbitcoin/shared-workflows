@@ -106,6 +106,10 @@
         "environment-variables": {
           "type": "string",
           "required": false
+        },
+        "app-env-file": {
+          "type": "string",
+          "required": false
         }
       },
       "secrets": {
@@ -125,6 +129,9 @@
           "required": false
         },
         "PLAY_SERVICE_ACCOUNT_JSON": {
+          "required": false
+        },
+        "APP_ENV_FILE": {
           "required": false
         }
       },
@@ -223,6 +230,10 @@
         "environment-variables": {
           "type": "string",
           "required": false
+        },
+        "app-env-file": {
+          "type": "string",
+          "required": false
         }
       },
       "secrets": {
@@ -245,6 +256,9 @@
           "required": false
         },
         "ASC_KEY_P8_BASE64": {
+          "required": false
+        },
+        "APP_ENV_FILE": {
           "required": false
         }
       },
@@ -1301,6 +1315,10 @@
           "type": "string",
           "required": false
         },
+        "app-env-file": {
+          "type": "string",
+          "required": false
+        },
         "app-variant": {
           "type": "string",
           "required": false
@@ -1407,6 +1425,9 @@
           "required": false
         },
         "HUAWEI_CLIENT_SECRET": {
+          "required": false
+        },
+        "APP_ENV_FILE": {
           "required": false
         },
         "OTA_PUBLISH_TOKEN": {

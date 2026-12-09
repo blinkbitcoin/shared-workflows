@@ -828,6 +828,7 @@ you want a reviewer between a token and production.
 | `APP_REVIEW_EMAIL`, `APP_REVIEW_FIRST_NAME`, `APP_REVIEW_LAST_NAME`, `APP_REVIEW_PHONE` | iOS `promote_beta` and `release_production` lanes | The contact Apple reaches for review questions |
 | `APP_REVIEW_DEMO_USER`, `APP_REVIEW_DEMO_PASSWORD` | same | A working login for the reviewer; omit both if the app needs no account |
 | `APP_REVIEW_NOTES` | same | Free-text notes for the reviewer |
+| `APP_ENV_FILE` | Optional. iOS and Android builds, through `publish-internal.yml` | The whole text of the env file the app reads its build-time values from (`NAME=value` lines), pasted as it is. The build writes it to the `app-env-file` input's path (default `.env`) before prebuild, masks each value, and removes it after the build lane. Make it an environment secret where internal and production differ. The values end up inside the app, so this keeps them out of the repository and the logs, not out of the binary. See [The app's env file](consumer-guide.md#the-apps-env-file) |
 
 `push-to-github.sh --plan` covers
 the secrets above too, reporting the same three statuses per name without

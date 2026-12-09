@@ -68,6 +68,10 @@ on:
         description: 'JSON object of non-secret variables for the prebuild, the lanes and the consumer scripts (APP_VARIANT, OTA_ENABLED, EXPO_UPDATES_URL, the EXPO_PUBLIC_* values). It is a workflow input, so unmasked: build-env.sh refuses a key that looks like a credential'
         type: string
         default: '{}'
+      app-env-file:
+        description: "Where both builds write the APP_ENV_FILE secret, relative to working-directory (build-ios.yml's and build-android.yml's app-env-file)"
+        type: string
+        default: '.env'
       app-variant:
         description: The APP_VARIANT value the store lanes run under
         type: string
@@ -181,6 +185,9 @@ on:
       HUAWEI_CLIENT_SECRET:
         description: Huawei AppGallery Connect API client secret
         required: false
+      APP_ENV_FILE:
+        description: "The app's build-time env file, its whole text, which both builds write to app-env-file and remove after the build lane"
+        required: false
       OTA_PUBLISH_TOKEN:
         description: Update server publish token
         required: false
@@ -248,8 +255,10 @@ jobs:
       stage: internal
       xcode-version: ${{ inputs.xcode-version }}
       environment-variables: ${{ inputs.environment-variables }}
+      app-env-file: ${{ inputs.app-env-file }}
     secrets:
       consumer-token: ${{ secrets.consumer-token }}
+      APP_ENV_FILE: ${{ secrets.APP_ENV_FILE }}
       MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
       MATCH_GIT_URL: ${{ secrets.MATCH_GIT_URL }}
       MATCH_GIT_BASIC_AUTHORIZATION: ${{ secrets.MATCH_GIT_BASIC_AUTHORIZATION }}
@@ -281,8 +290,10 @@ jobs:
       android-package: ${{ inputs.android-package }}
       stage: internal
       environment-variables: ${{ inputs.environment-variables }}
+      app-env-file: ${{ inputs.app-env-file }}
     secrets:
       consumer-token: ${{ secrets.consumer-token }}
+      APP_ENV_FILE: ${{ secrets.APP_ENV_FILE }}
       ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
       ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
       ANDROID_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
