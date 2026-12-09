@@ -549,11 +549,13 @@ shipped() {
 }
 
 @test "a runner that never comes online exits 1 after the wait, pointing at the logs" {
-  FAKE_RUNNER_STATUS=offline REMOTE_SETUP_WAIT_SECONDS=1 laptop_setup mac https://github.com/example-owner
+  # Three seconds, not one: the first poll alone can cross a one-second
+  # deadline on a loaded machine, and then there is no second.
+  FAKE_RUNNER_STATUS=offline REMOTE_SETUP_WAIT_SECONDS=3 laptop_setup mac https://github.com/example-owner
   [ "$status" -eq 1 ] || fail "exited $status: $output"
   [ "$(cat "$BATS_TEST_TMPDIR/polls")" -ge 2 ] || fail "polled $(cat "$BATS_TEST_TMPDIR/polls") times"
   contains "$output" "runner   mac-one-1  offline" || fail "summary: $output"
-  { contains "$output" "mac-one-1 not online on https://github.com/example-owner after 1s" &&
+  { contains "$output" "mac-one-1 not online on https://github.com/example-owner after 3s" &&
     contains "$output" "~/Library/Logs/actions.runner.*/ on mac"; } || fail "no hint: $output"
   FAKE_RUNNER_STATUS=absent laptop_setup mac https://github.com/example-owner
   { [ "$status" -eq 1 ] && contains "$output" "runner   mac-one-1  not found"; } || fail "absent: $status $output"
