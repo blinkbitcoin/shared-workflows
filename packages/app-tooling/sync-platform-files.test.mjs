@@ -136,3 +136,31 @@ test('a bare app\'s Info.plist is the one its Xcode project names, never build o
     'named in four forms, said once; the extension named with no file behind it is said too',
   );
 });
+
+// A test target's Info.plist has no scene manifest and needs none: it is a
+// bundle, not an app. Its build settings say so (a unit test bundle has
+// TEST_HOST and BUNDLE_LOADER, a UI test bundle TEST_TARGET_NAME), and a
+// plist that spells its package type out says so too. The app's own block, in
+// the same file, is still read; $(PRODUCT_BUNDLE_PACKAGE_TYPE), which current
+// Xcode templates write for apps and tests alike, decides nothing.
+test('a test target\'s Info.plist is not an app\'s, by its build settings or its package type', () => {
+  const block = (settings) => `\t\tbuildSettings = {\n${settings.map((line) => `\t\t\t\t${line}\n`).join('')}\t\t\t};\n`;
+  const pbxproj = [
+    block(['INFOPLIST_FILE = App/Info.plist;', 'PRODUCT_NAME = App;']),
+    block(['BUNDLE_LOADER = "$(TEST_HOST)";', 'INFOPLIST_FILE = AppTests/Info.plist;', 'TEST_HOST = "$(BUILT_PRODUCTS_DIR)/App.app/App";']),
+    block(['INFOPLIST_FILE = AppUITests/Info.plist;', 'TEST_TARGET_NAME = App;']),
+    block(['INFOPLIST_FILE = Bundle/Info.plist;']),
+  ].join('');
+  const plist = (type) => `<dict><key>CFBundlePackageType</key><string>${type}</string></dict>`;
+  const root = app({
+    'ios/App.xcodeproj/project.pbxproj': pbxproj,
+    'ios/App/Info.plist': plist('$(PRODUCT_BUNDLE_PACKAGE_TYPE)'),
+    'ios/AppTests/Info.plist': plist('$(PRODUCT_BUNDLE_PACKAGE_TYPE)'),
+    'ios/AppUITests/Info.plist': plist('$(PRODUCT_BUNDLE_PACKAGE_TYPE)'),
+    'ios/Bundle/Info.plist': plist('BNDL'),
+  });
+  assert.deepEqual(
+    platformFilesPlan('bare', root, defaultIo, VERSIONS).manual.map((line) => line.split(':')[0]),
+    ['ios/App/Info.plist has no UIApplicationSceneManifest'],
+  );
+});
