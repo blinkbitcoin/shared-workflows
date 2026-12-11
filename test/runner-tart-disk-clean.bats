@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
 # scripts/runner/tart/disk-clean.sh: each cleaner (orphan machines, images,
-# Tart's cache, the shared cache caps, build leftovers, Homebrew, snapshots),
+# Tart's cache, the shared cache caps, emptied with the marker up while no slot
+# is busy and the marker kept up while one is, build leftovers, Homebrew, snapshots),
 # that one failing never stops the rest, and its usage errors, against fake
 # tart, du, df, brew and tmutil on PATH.
 
@@ -45,8 +46,7 @@ case "$1" in
   prune) echo "prune $*" >> "$ORDER"; exit "${PRUNE_STATUS:-0}" ;;
 esac
 BODY
-  # du reports PNPM_GB for the pnpm store and PODS_GB for CocoaPods, and
-  # records whether the cleaning marker was there while it emptied.
+  # du reports PNPM_GB for the pnpm store and PODS_GB for CocoaPods.
   stub_cmd du - << 'BODY'
 case "$2" in
   */pnpm-store) gb="${PNPM_GB:-1}" ;;
@@ -93,31 +93,50 @@ clean() { run bash "$SCRIPT" --config "$CONFIG"; }
   printf '[]' > "$VMS_JSON"
   echo keep > "$HOME_DIR/cache/cocoapods/x"
   echo gone > "$HOME_DIR/cache/pnpm-store/x"
+  # rm records whether the marker was up while it emptied the store: a slot
+  # that came by mid-way would otherwise take a job on a half-emptied cache.
+  stub_cmd rm 'case "$*" in *cache/pnpm-store*) if [ -e "$STATE/cache-cleaning" ]; then echo "rm store with the marker" >> "$ORDER"; else echo "rm store without the marker" >> "$ORDER"; fi ;; esac
+exec /bin/rm "$@"'
   PNPM_GB=25 clean
   [ "$status" -eq 0 ] || fail "failed: $output"
   contains "$output" "pnpm-store: 25 GB, over its cap of 20 GB: emptying it" || fail "no emptying: $output"
+  grep -qx 'rm store with the marker' "$ORDER" && ! grep -q 'rm store without the marker' "$ORDER" ||
+    fail "the store was emptied without the marker up: $(cat "$ORDER")"
   [ ! -e "$HOME_DIR/cache/pnpm-store/x" ] && [ -d "$HOME_DIR/cache/pnpm-store" ] || fail "the store was not emptied and remade"
   [ "$(stat -c %a "$HOME_DIR/cache/pnpm-store" 2> /dev/null || stat -f %Lp "$HOME_DIR/cache/pnpm-store")" = 777 ] || fail "the store is not writable by the guest"
   [ -e "$HOME_DIR/cache/cocoapods/x" ] || fail "the cache under its cap was emptied"
   [ ! -e "$STATE/cache-cleaning" ] || fail "the marker was left"
 }
 
-@test "a cache over its cap is left alone while a slot is busy, and when busy cannot be told" {
+# A slot holds its claim while it waits in its machine for a job, so a busy
+# slot is the usual case: the marker stays up, every slot finishing its job
+# waits at it instead of taking another, and the slot that frees the last
+# claim runs disk-clean.sh at its Gate, which then finds no slot busy.
+@test "a cache over its cap is left alone while a slot is busy, with the marker kept up for the slots to drain; and when busy cannot be told" {
   echo stays > "$HOME_DIR/cache/pnpm-store/x"
   PNPM_GB=25 clean
   [ "$status" -eq 0 ] || fail "busy failed: $output"
-  contains "$output" "pnpm-store over its cap of 20 GB, deferred: a job is running" || fail "no deferral: $output"
+  contains "$output" "pnpm-store over its cap of 20 GB, deferred: a job is running; the slots take no new job until it is emptied" || fail "no deferral: $output"
   [ -e "$HOME_DIR/cache/pnpm-store/x" ] || fail "emptied while busy"
-  # The marker is up while the cleaner looks for a busy slot, and taken down
-  # when it finds one: a slot claims first and looks for it second.
+  # The marker is up while the cleaner looks for a busy slot: a slot claims
+  # first and looks for it second.
   grep -q '^list with the marker$' "$ORDER" || fail "looked for a busy slot before writing the marker: $(cat "$ORDER")"
-  [ ! -e "$STATE/cache-cleaning" ] || fail "the marker was left after the deferral"
-  # tart list fails: busy cannot be told, so the cleaner fails and the rest still run.
+  [ -e "$STATE/cache-cleaning" ] || fail "the marker was taken down after the deferral"
+  # Once no slot is busy, the next run empties it and takes the marker down.
+  printf '[]' > "$VMS_JSON"
+  PNPM_GB=25 clean
+  [ "$status" -eq 0 ] || fail "idle failed: $output"
+  [ ! -e "$HOME_DIR/cache/pnpm-store/x" ] || fail "not emptied once idle: $output"
+  [ ! -e "$STATE/cache-cleaning" ] || fail "the marker was left after the emptying"
+  # tart list fails: busy cannot be told, so the cleaner fails, the marker
+  # comes down rather than hold the slots on a guess, and the rest still run.
+  echo stays > "$HOME_DIR/cache/pnpm-store/x"
   LIST_FAILS=1 PNPM_GB=25 clean
   [ "$status" -eq 0 ] || fail "undecided failed the script: $output"
   contains "$output" "cannot tell whether a job is running, pnpm-store over its cap of 20 GB, deferred" || fail "no undecided line: $output"
   contains "$output" "failed: Orphan VMs, Images, Shared cache" || fail "failures not named: $output"
   [ -e "$HOME_DIR/cache/pnpm-store/x" ] || fail "emptied while undecided"
+  [ ! -e "$STATE/cache-cleaning" ] || fail "the marker was left while busy could not be told"
 }
 
 @test "a cache that cannot be emptied fails its cleaner and clears the marker" {

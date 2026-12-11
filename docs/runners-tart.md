@@ -237,13 +237,16 @@ and deletes the rest.
 - **Gate** checks the free space. Below `RUNNER_MIN_FREE_GB` it runs the
   cleaner, and if the space is still short it takes no job: it prints an
   `::error::` line, records `low disk` as its waiting reason and tries again
-  after `RUNNER_RETRY_SECONDS`. No runner is registered meanwhile.
+  after `RUNNER_RETRY_SECONDS`. No runner is registered meanwhile. Otherwise
+  it measures the shared cache, and runs the cleaner when a directory is over
+  its cap: here, between jobs, the slot holds no claim.
 - **Shared cache** writes the slot's state file, its claim, and only then
   looks for the cleaner's `cache-cleaning` marker, waiting (without the
   claim) while there is one. The cleaner writes its marker before it looks
   for a claimed or running slot, so of a slot and a cleaner starting
   together one always sees the other, and a cache is never emptied under a
-  job.
+  job. A cleaner that finds a slot busy leaves its marker up, so the slots
+  drain to it one job at a time.
 - **Register** mints a just-in-time configuration for the runner
   `<RUNNER_NAME>-slot<i>-<time>-<process>-<iteration>`, and records the
   outcome in `slot<i>.last-register`: `ok <time>`, or `failed <time>` and the
@@ -296,7 +299,7 @@ removes the key.
 | Machines a crash, `kill -9` or a reboot left | The slot's Recover deletes its own; the cleaner deletes any stopped `slot*` machine no live slot owns. |
 | Images (about 60 to 100 GB each) | The cleaner keeps the current and the most recently used other one. |
 | Tart's pull cache | Pruned to 150 GB by the cleaner; emptied by `--remove`. |
-| The shared cache | `RUNNER_PNPM_STORE_CAP_GB` and `RUNNER_COCOAPODS_CAP_GB`: a directory over its cap is emptied, only while no slot holds a machine or a claim, behind a `cache-cleaning` marker the slots wait on. One cleaner runs at a time (`state/disk-clean.lock`, holding its process id; a lock whose process is gone is taken over, by one cleaner only when two try at once). A cache can always be rebuilt. |
+| The shared cache | `RUNNER_PNPM_STORE_CAP_GB` and `RUNNER_COCOAPODS_CAP_GB`: a directory over its cap is emptied, only while no slot holds a machine or a claim, behind a `cache-cleaning` marker the slots wait on. A slot holds its claim while it waits in its machine for a job, so one is nearly always busy: the cleaner then leaves the marker up, each slot waits at it once its job ends instead of taking another, and a slot measures the caches at its Gate, between jobs and unclaimed, and runs the cleaner when one is over, so the run that finds the slots idle empties it. The drain costs a slot's capacity while it waits, at most an hour (an older marker no longer holds a slot). One cleaner runs at a time (`state/disk-clean.lock`, holding its process id; a lock whose process is gone is taken over, by one cleaner only when two try at once). A cache can always be rebuilt. |
 | A killed image build | Its directory under `RUNNER_HOME/build/` is removed after a day. |
 | Homebrew's cache, logs | `brew cleanup` when Homebrew is installed; newsyslog rotates the logs. |
 | APFS local snapshots | Thinned, or a deleted machine would not free its space. |

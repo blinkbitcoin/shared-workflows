@@ -195,6 +195,14 @@ cache_cleaning() {
   [ -n "$(find "$RUNNER_STATE_DIR/cache-cleaning" -mmin -60 2> /dev/null)" ]
 }
 
+# caches_over_cap - 0 when a shared cache directory is over its cap. A du that
+# fails counts as under it: the hourly cleaner names that failure.
+caches_over_cap() {
+  local used
+  used="$(tart_used_gb "$RUNNER_CACHE_DIR/pnpm-store")" && [ "$used" -gt "$RUNNER_PNPM_STORE_CAP_GB" ] && return 0
+  used="$(tart_used_gb "$RUNNER_CACHE_DIR/cocoapods")" && [ "$used" -gt "$RUNNER_COCOAPODS_CAP_GB" ]
+}
+
 ssh_ready() { ssh "${ssh_options[@]}" "admin@$1" true < /dev/null; }
 
 utc_now() { date -u '+%Y-%m-%dT%H:%M:%SZ'; }
@@ -269,6 +277,15 @@ slot_iteration() {
       return 0
     fi
     endgroup
+  elif caches_over_cap; then
+    # A slot holds its claim from the clone until its job ends, waiting for
+    # the job inside its machine, so the hourly cleaner nearly always finds
+    # one busy. Here, between jobs and unclaimed, the slot asks for the caps:
+    # disk-clean.sh empties the cache when no slot is busy, and otherwise
+    # leaves the cache-cleaning marker up, so each slot waits at its claim
+    # below once its job ends, until the last one's run finds them all idle.
+    echo "a shared cache is over its cap: disk-clean.sh empties it once no slot holds a machine"
+    bash "$TART_SCRIPTS_DIR/disk-clean.sh" --config "$config" || warn "slot $slot: disk-clean.sh failed"
   fi
   # The slot claims its machine first and only then looks for the marker, so a
   # cleaner that wrote it before this claim is waited for, and one that writes

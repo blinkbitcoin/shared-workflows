@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
-# scripts/runner/tart/slot.sh: the slot loop (recover, gate, register, clone,
+# scripts/runner/tart/slot.sh: the slot loop (recover, gate, with the cleaner
+# run for low disk or for a shared cache over its cap, register, clone,
 # boot, job, cleanup), its signals, its log and its configuration reloads,
 # against fake tart, ssh, df and du on PATH, and stub github-app.sh and
 # disk-clean.sh in TART_SCRIPTS_DIR.
@@ -231,6 +232,36 @@ BODY
   ! grep -q 'state during clean' "$ORDER" || fail "the slot held a state file while disk-clean.sh ran"
   [ ! -e "$RUNNER_STATE_DIR/slot1" ] || fail "state left: $(cat "$RUNNER_STATE_DIR/slot1")"
   [ ! -e "$RUNNER_STATE_DIR/slot1.waiting" ] || fail "waiting reason left"
+}
+
+# Each slot holds a claim from its clone until its job ends, and waits for a
+# job inside its machine, so the hourly cleaner nearly always finds one busy
+# and defers the caps. The slot asks for them itself at its Gate, unclaimed.
+@test "a shared cache over its cap runs disk-clean.sh at the Gate, before the claim; one under it does not" {
+  mkdir -p "$RUNNER_CACHE_DIR/pnpm-store" "$RUNNER_CACHE_DIR/cocoapods"
+  # The fake du reports 3 GB for each.
+  echo RUNNER_PNPM_STORE_CAP_GB=2 >> "$CONFIG"
+  run bash "$SCRIPT" 1 --once --config "$CONFIG"
+  [ "$status" -eq 0 ] || fail "failed: $output"
+  grep -q "^disk-clean --config $CONFIG$" "$ORDER" || fail "the cleaner did not run for the cap: $(order)"
+  ! grep -q 'state during clean' "$ORDER" || fail "the slot held a claim while disk-clean.sh ran"
+  [[ "$output" == *"a shared cache is over its cap: disk-clean.sh empties it once no slot holds a machine"* ]] || fail "no line: $output"
+  grep -q '^ssh$' "$ORDER" || fail "no job after the cleaning: $(order)"
+  : > "$ORDER"
+  sed -i.bak 's/^RUNNER_PNPM_STORE_CAP_GB=2$/RUNNER_COCOAPODS_CAP_GB=2/' "$CONFIG"
+  run bash "$SCRIPT" 1 --once --config "$CONFIG"
+  grep -q '^disk-clean' "$ORDER" || fail "the cleaner did not run for the CocoaPods cap: $(order)"
+  : > "$ORDER"
+  sed -i.bak '/^RUNNER_COCOAPODS_CAP_GB=/d' "$CONFIG"
+  run bash "$SCRIPT" 1 --once --config "$CONFIG"
+  [ "$status" -eq 0 ] || fail "failed: $output"
+  ! grep -q '^disk-clean' "$ORDER" || fail "the cleaner ran with every cache under its cap: $(order)"
+  # du failing is no reason to clean: the hourly cleaner names it.
+  echo RUNNER_PNPM_STORE_CAP_GB=2 >> "$CONFIG"
+  stub_cmd du 'exit 1'
+  run bash "$SCRIPT" 1 --once --config "$CONFIG"
+  [ "$status" -eq 0 ] || fail "failed: $output"
+  ! grep -q '^disk-clean' "$ORDER" || fail "the cleaner ran on an unmeasured cache: $(order)"
 }
 
 @test "a failing df takes no job" {

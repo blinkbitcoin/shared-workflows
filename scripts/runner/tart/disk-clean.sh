@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Give back the disk the Tart runner uses: launchd runs it hourly (the agent
 # macos-runner.tart.disk-clean), and a slot runs it before it clones when the
-# free space is below RUNNER_MIN_FREE_GB.
+# free space is below RUNNER_MIN_FREE_GB or a shared cache is over its cap.
 #
 #   disk-clean.sh --config FILE
 #
@@ -14,7 +14,10 @@
 #                  holds a machine, behind the cache-cleaning marker the slots wait on:
 #                  the marker is written before the look for a busy slot, and a
 #                  slot claims its machine before it looks for the marker, so of
-#                  the two one always sees the other
+#                  the two one always sees the other. While a slot is busy the
+#                  marker stays up, so the slots drain: each waits once its job
+#                  ends, and the last one's Gate runs this again
+#                  (clean_shared_cache)
 #   Build leftovers  what a killed image build left in RUNNER_HOME/build
 #   Homebrew       brew cleanup, when Homebrew is installed
 #   Snapshots      APFS local snapshots, which keep a deleted machine's blocks
@@ -85,26 +88,37 @@ clean_images() {
 
 clean_tart_cache() { tart prune --entries caches --space-budget "$tart_cache_budget_gb"; }
 
-# slots_idle WHAT - 0 when no slot holds a machine; otherwise says WHAT waits.
+# slots_idle WHAT - 0 when no slot holds a machine; 1 when one does, which
+# says WHAT waits for it; 2 when it cannot tell, a warning.
 slots_idle() {
   local status=0
   tart_any_slot_busy || status=$?
   case "$status" in
-    0) echo "$1 deferred: a job is running"; return 1 ;;
+    0) echo "$1 deferred: a job is running; the slots take no new job until it is emptied"; return 1 ;;
     1) return 0 ;;
-    *) warn "cannot tell whether a job is running, $1 deferred"; undecided=1; return 1 ;;
+    *) warn "cannot tell whether a job is running, $1 deferred"; undecided=1; return 2 ;;
   esac
 }
 
+# A cache over its cap while a slot is busy keeps the marker up: each slot
+# holds its claim while it waits in its machine for a job, so one is nearly
+# always busy, and a marker taken down again would leave the cap to chance.
+# Kept up, it holds every slot at its claim once its job ends; the slot that
+# ends the last one runs this again from its Gate and finds them all idle. A
+# marker an hour old no longer holds a slot (slot.sh, cache_cleaning).
 clean_shared_cache() {
-  local pair name cap used undecided=0 cache_dir="$RUNNER_CACHE_DIR"
+  local pair name cap used undecided=0 idle cache_dir="$RUNNER_CACHE_DIR"
   for pair in "pnpm-store:$RUNNER_PNPM_STORE_CAP_GB" "cocoapods:$RUNNER_COCOAPODS_CAP_GB"; do
     name="${pair%%:*}"
     cap="${pair#*:}"
     used="$(tart_used_gb "$RUNNER_CACHE_DIR/$name")" || return 1
     [ "$used" -gt "$cap" ] || { echo "$name: $used GB, cap $cap GB"; continue; }
     mkdir -p "$RUNNER_STATE_DIR" && : > "$cleaning_marker" || return 1
-    if ! slots_idle "$name over its cap of $cap GB,"; then
+    idle=0
+    slots_idle "$name over its cap of $cap GB," || idle=$?
+    if [ "$idle" -eq 1 ]; then
+      continue
+    elif [ "$idle" -ne 0 ]; then
       rm -f "$cleaning_marker"
       continue
     fi
