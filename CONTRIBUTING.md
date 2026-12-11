@@ -421,7 +421,8 @@ second run finds the pnpm store, mise's tools and Gradle's caches warm, as
 CI's GitHub Actions cache is, and the first run on a machine, or after
 `--refresh-cache`, is cold. It is one per scenario, never shared, because act
 0.2.99's cache server keeps its index in one bbolt database (`bolt.db`) that
-one process at a time holds locked. A run's cleanup leaves the caches;
+one process at a time holds locked; every checkout on the machine reaches the
+same caches, so the run lock is the machine's (below). A run's cleanup leaves the caches;
 `ARGS=--refresh-cache` empties those of the scenarios it runs, and
 `ARGS=--record` does the same, so what it records is everything a cold run
 asks for. The slow set builds Android once: `publish-internal` calls `build-android.yml`
@@ -658,22 +659,33 @@ scenario's own limit); a replay, served from disk, keeps the clients' own.
 dependency moved: like `--record` it starts from empty act caches and pins the
 consumer again, so every request a cold run makes is asked, but an entry the
 store holds is answered from it (`replayed`) and only a missing one goes
-upstream. Two kinds of entry change upstream while their request stays the
-same: an npm package document gains every version published since, and
-sigstore's TUF timestamp expires within days. Those are asked again with the
-stored answer's `ETag` and `Last-Modified`; an unchanged one costs a 304 and is
-answered from the store (`revalidated`), a changed one is recorded over it. A
+upstream, except a listing. A listing changes upstream while its request stays
+the same, so it is asked for again: an npm package document, Bundler's compact
+index (`index.rubygems.org/info/<gem>`, `/versions`), PyPI's simple index, a
+Maven repository's `maven-metadata.xml`, Gradle's and Node.js's version lists,
+mise's release listings (`mise.jdx.dev`, `mise-versions.jdx.dev`,
+`mise-java.jdx.dev`), sigstore's TUF metadata, whose timestamp expires within
+days, and what the Semgrep, Expo, React Native Directory and osv.dev APIs
+answer. `LISTINGS` in `scripts/integration/package-proxy.mjs` says, host by
+host, which paths are listings. What never changes once published (a tarball,
+a gem, a wheel, an artifact or download of one version, a release asset) is
+replayed, and a request with a body is keyed on that body, so a dependency that
+moved asks with another one, which is missing and recorded. A test fails when a
+host on the allow list is in neither `LISTINGS` nor `UNCHANGING_HOSTS`. A
+listing is asked again with the stored answer's `ETag` and `Last-Modified`; an
+unchanged one costs a 304 and is answered from the store (`revalidated`), and a
+changed one, or one stored without either, is recorded over it. A
 full `--record` downloads about 1.1 GB, all but about 130 MB of it npm package
 documents (pnpm's `minimumReleaseAge` and `trustPolicy` read every version's
 publish time and provenance, which only the full document has), and on a
 connection of a few megabytes a second the largest of them, 28 MB, does not
-arrive inside pnpm's 60 seconds. `--record-missing` downloads the documents
+arrive inside pnpm's 60 seconds. `--record-missing` downloads the listings
 that changed and the packages that are new. It keeps the mirrored actions'
 tags where they are, and what it holds is refreshed only by a full `--record`,
 which the nightly job runs whenever its inputs change.
 
-**The verdict is `scripts/integration/assert-run.mjs`'s, not act's exit
-status.** Once act ends, the run writes the cell's `github-state.json` (the
+**The verdict is `scripts/integration/assert-run.mjs`'s and act's exit
+status together.** Once act ends, the run writes the cell's `github-state.json` (the
 fake GitHub's `GET /__state?repository=<consumer repository>`, read from
 inside the cell) and its `ota-state.json` (the OTA fake's `GET /__state`: each
 platform's updates with their branch, runtime version and status, and every
@@ -688,9 +700,14 @@ partway through its body (an `upstream-error` with a status below 500 and a
 `reason`) is not counted when a later line for the same method, host and path
 in that cell was answered (`recorded`, `recorded-earlier`, `revalidated`,
 `replayed` or `served`): the client retried and got it. A cut with no such retry, a 5xx and
-an unreachable upstream still count. So a scenario that expects a job
-to fail passes when it fails; the result line still names act's exit status
-beside any failure.
+an unreachable upstream still count. A scenario passes when every expectation holds and act exits 0.
+act exiting non-zero passes only when a job `expect.json` names failed, as it
+expects: a scenario that expects a job to fail passes when it fails. A failed
+job `expect.json` does not name fails the scenario, naming it (`jobs
+expect.json does not name failed: caller/Check security/Code`), even when every
+job it names held, as `check-security`'s verdict job does beside a crashed
+scanner; so does act failing with no job it names failed. The result line
+names act's exit status beside any failure.
 
 Each run writes `.integration/<UTC run id>/` (gitignored):
 `fakes/<name>.jsonl` with every request the setup cell's fakes saw, and per
@@ -715,28 +732,36 @@ is a reusable workflow called in the remote form
 run without that check: a scenario calls the snapshot's own,
 `./.github/workflows/X.yml`.
 
-One run per checkout at a time: a second is refused while the first is alive,
-and a run killed outright leaves a lock (`scripts/lib/lock.sh`'s, taken
-without waiting) the next run clears, removing the
-networks and containers it left. Two runs that start together after such a
+One run on the machine at a time, from whichever checkout or worktree: a
+second is refused at once while the first is alive, naming the first's
+checkout and pid (`run.lock` and `run.holder` under
+`~/.cache/shared-workflows-integration/`), and saying to wait for it. Every
+run shares what lives there and in Docker by fixed names: each scenario's act
+cache, the containers of called workflows' jobs (act names them after the
+calling job, never the caller's file), the test authority's directory and the
+`act-toolcache` volume, so two runs at once would remove each other's under
+them. A run killed outright leaves its lock (`scripts/lib/lock.sh`'s, taken
+without waiting); the next run takes it over, naming the killed run's pid and
+checkout, and removes the networks and containers that checkout's run left.
+Two runs that start together after such a
 crash cannot both clear it: only the one that makes
-`<lock>.takeover-<dead pid>` (beside the lock under
-`~/.cache/shared-workflows-integration/`) removes the lock, and only while it
+`<lock>.takeover-<dead pid>` (beside the lock)
+removes the lock, and only while it
 still names that pid, so the other stops as already running. A run killed
 in that instant leaves the takeover directory, and the next run says to
-remove it. The run removes every cell's containers and
-network when it ends, passes, fails or is stopped with Ctrl-C or SIGTERM, and
+remove it. Each cell removes its own containers and network as it ends, so a
+cell waiting for a free slot finds its memory free, and the run removes any a
+cell left when it ends, passes, fails or is stopped with Ctrl-C or SIGTERM, and
 then every container still named `integration-<run>-` and every network of
-the run, so a `docker run` the signal cut short leaves nothing. Runs from
-different checkouts can overlap. Every network ends in a number derived from
-the checkout's path (a cell's is `integration-<run>-<scenario>-<number>`), and each
-scenario's caller runs under a file name of its own, since act names its job
-containers after the workflow (so a caller has no top-level `name:`; the
-script refuses one). The one thing they share is the `act-toolcache` volume,
-whose name act 0.2.99 fixes: each run removes it before it starts and after
-it ends, and Docker refuses while another run's job is using it. A job
-therefore starts with that tool cache empty or holding what a job of a run
-still in flight put there, never anything older. It is not
+the run, so a `docker run` the signal cut short leaves nothing. Every network
+ends in a number derived from the checkout's path (a cell's is
+`integration-<run>-<scenario>-<number>`), so a run clears only its own
+checkout's leftovers, and each scenario's caller runs under a file name of its
+own, since act names the caller's own job containers after the workflow (so a
+caller has no top-level `name:`; the script refuses one). The `act-toolcache`
+volume's name act 0.2.99 fixes: each run removes it before it starts and after
+it ends, so a job starts with that tool cache empty or holding what a job of
+the same run put there, never anything older. It is not
 kept per scenario like the act cache: act fixes its name and mounts it at
 `/opt/hostedtoolcache` itself, so a second mount there collides with act's,
 and CI keeps nothing in the tool cache between jobs either; what CI carries

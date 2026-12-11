@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import http from 'node:http';
 import https from 'node:https';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -116,6 +117,68 @@ test('loggedHandler logs the host without its port, in lower case, and (no name)
     { service: 'x', host: 'api.example.com', method: 'GET', path: '/p', status: 204 },
     { service: 'x', host: '(no name)', method: 'GET', path: '/p', status: 204 },
   ]);
+});
+
+test('loggedHandler answers a handler that rejects or throws with 500, logs it as an error, and goes on answering', async () => {
+  const logged = [];
+  const handler = loggedHandler('x', async (request, response) => {
+    if (request.url === '/rejects') throw new Error('no such file');
+    response.writeHead(204);
+    response.end();
+  }, (entry) => logged.push(entry));
+  const throwing = loggedHandler('y', () => { throw new Error('at once'); }, (entry) => logged.push(entry));
+  const server = http.createServer((request, response) => (request.url === '/throws' ? throwing : handler)(request, response));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const ask = (target) => fetch(`http://127.0.0.1:${server.address().port}${target}`).then(async (answer) => [answer.status, await answer.text()]);
+  try {
+    assert.deepEqual(await ask('/rejects'), [500, 'the fake x failed: no such file\n']);
+    assert.deepEqual(await ask('/throws'), [500, 'the fake y failed: at once\n']);
+    assert.deepEqual(await ask('/fine'), [204, '']);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+  assert.deepEqual(logged.map(({ host, ...entry }) => entry), [
+    { service: 'x', method: 'GET', path: '/rejects', status: 500, outcome: 'error', reason: 'no such file' },
+    { service: 'y', method: 'GET', path: '/throws', status: 500, outcome: 'error', reason: 'at once' },
+    { service: 'x', method: 'GET', path: '/fine', status: 204 },
+  ]);
+});
+
+test('loggedHandler ends the connection of a handler that fails after its headers went out, and logs that once', async () => {
+  const logged = [];
+  let failed;
+  const done = new Promise((resolve) => { failed = resolve; });
+  const handler = loggedHandler('x', async (request, response) => {
+    response.writeHead(200, { 'content-length': '10' });
+    response.write('half');
+    throw new Error('broke off');
+  }, (entry) => { logged.push(entry); failed(); });
+  const server = http.createServer(handler);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    await assert.rejects(fetch(`http://127.0.0.1:${server.address().port}/half`).then((answer) => answer.text()));
+    await done;
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+  assert.deepEqual(logged.map(({ host, ...entry }) => entry), [
+    { service: 'x', method: 'GET', path: '/half', status: 200, outcome: 'error', reason: 'broke off' },
+  ]);
+});
+
+test('loggedHandler ends the connection when the log of a failed request fails too', { timeout: 10_000 }, async () => {
+  const { EventEmitter } = await import('node:events');
+  // Ended once for the failed handler, and once more by the guard the failed log reaches.
+  let destroyed;
+  const gone = new Promise((resolve) => { destroyed = resolve; });
+  let ends = 0;
+  const response = Object.assign(new EventEmitter(), { statusCode: 200, headersSent: true, destroy() { ends += 1; if (ends === 2) destroyed(); } });
+  const handler = loggedHandler('x', () => Promise.reject(new Error('broke off')), () => { throw new Error('disk full'); });
+  handler({ headers: {}, method: 'GET', url: '/p' }, response);
+  await gone;
+  assert.equal(ends, 2);
 });
 
 test('a usage error exits 2 naming the usage', async () => {

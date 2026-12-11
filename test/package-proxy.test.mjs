@@ -77,6 +77,7 @@ import { gzipSync } from 'node:zlib';
 import {
   ABBREVIATED_METADATA,
   FULL_METADATA,
+  LISTINGS,
   LOOKUP_TTL_MS,
   MAX_REDIRECTS,
   RETRY_DELAYS_MS,
@@ -86,6 +87,7 @@ import {
   canonicalJson,
   changesUpstream,
   TEMPORARY_MAX_AGE_MS,
+  UNCHANGING_HOSTS,
   createPackageProxy,
   inLiveOrder,
   main,
@@ -172,7 +174,9 @@ function upstream(routes = {}) {
  * A proxy in MODE over plain HTTP (retrying nothing unless RETRYDELAYS says so) on loopback, logging into an array. A client
  * told the length of an answer has it all before the proxy has stored and
  * logged it, so `close` first waits until every request it took is logged
- * (`settle: false` for a request that is never logged).
+ * (`settle: false` for a request that is never logged). `taken()` counts the
+ * requests the server has handed to the proxy, and `idle()` resolves once
+ * every answer begun so far has ended (the handler's own).
  */
 async function proxy(mode, { dir = cacheDir(), fetchImpl = upstream().fetchImpl, allow = ALLOW, retryDelays = [], missedDir, snapshotCommit, checkedDir } = {}) {
   const entries = [];
@@ -191,7 +195,7 @@ async function proxy(mode, { dir = cacheDir(), fetchImpl = upstream().fetchImpl,
     }
     await new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });
   };
-  return { port: server.address().port, close, entries, dir };
+  return { port: server.address().port, close, entries, dir, taken: () => taken, idle: handler.idle };
 }
 
 /**
@@ -569,6 +573,50 @@ test('an osv querybatch answer cut short breaks the client connection and is not
   assert.deepEqual(readdirSync(dir), []);
 });
 
+test('an osv querybatch answer that cannot be stored breaks the client connection, is logged with the reason, and the proxy goes on answering', async () => {
+  const remote = upstream({
+    'POST https://api.osv.dev/v1/querybatch': () => ({ body: JSON.stringify({ results: [{ about: 'a' }, { about: 'b' }] }) }),
+  });
+  // A directory where the entry goes, so the temporary file is written and
+  // cannot be renamed into place; a full disk fails the same way. The proxy once exited on it.
+  const dir = cacheDir();
+  const body = JSON.stringify({ queries: [{ a: 2 }, { a: 1 }] });
+  const key = cacheKey('POST', 'api.osv.dev', '/v1/querybatch', '', canonicalBody('api.osv.dev', '/v1/querybatch', Buffer.from(body)).key);
+  mkdirSync(path.join(dir, key, 'occupied'), { recursive: true });
+  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl, allow: OSV });
+  const unstored = await send(recording.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body });
+  const again = await send(recording.port, 'api.osv.dev', '/v1/querybatch', { method: 'POST', body });
+  await recording.close();
+  for (const answer of [unstored, again]) assert.ok(answer.error, 'the client connection broken');
+  assert.deepEqual(recording.entries.map((entry) => [entry.status, entry.outcome]), [[200, 'upstream-error'], [200, 'upstream-error']]);
+  assert.match(recording.entries[0].reason, /rename/);
+  assert.equal(remote.calls.length, 2, 'nothing stored, so the second request asked upstream again');
+  assert.deepEqual(readdirSync(dir), [key], 'no temporary file left behind');
+});
+
+test('a request waiting for an osv querybatch recording that could not be stored has its connection broken too', async () => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const remote = upstream({
+    'POST https://api.osv.dev/v1/querybatch': async () => { await held; return { body: JSON.stringify({ results: [{ about: 'a' }] }) }; },
+  });
+  const entries = [];
+  const handler = createPackageProxy({
+    allow: OSV, mode: 'record', cacheDir: path.join(scratch, 'no-such-osv-cache-2', 'below'), log: (entry) => entries.push(entry), fetchImpl: remote.fetchImpl, retryDelays: [],
+  });
+  const both = [exchange('api.osv.dev', '/v1/querybatch', { method: 'POST', body: '{"queries":[{"a":1}]}' }), exchange('api.osv.dev', '/v1/querybatch', { method: 'POST', body: '{"queries":[{"a":1}]}' })];
+  for (const { req, res } of both) handler(req, res);
+  await until(() => remote.calls.length > 0, 'the fetch');
+  release();
+  const answers = await Promise.all(both.map(({ done }) => done));
+  await until(() => entries.length === 2, 'both requests to be logged');
+  for (const answer of answers) assert.ok(answer.error, 'the connection broken');
+  assert.equal(remote.calls.length, 1, 'the waiter did not ask upstream again');
+  assert.deepEqual(entries.map((entry) => entry.outcome), ['upstream-error', 'upstream-error']);
+  assert.match(entries[1].reason, /ENOENT/);
+  assert.equal(handler.inFlight.size, 0);
+});
+
 test('normalAccept lowers the Accept and drops the whitespace around commas and semicolons; none is empty', () => {
   assert.equal(
     normalAccept(' Application/VND.npm.install-v1+json ; q=1.0 ,  application/json ;q=0.8, */*  '),
@@ -866,31 +914,121 @@ async function recorded(routes, allow = ALLOW) {
   return dir;
 }
 
-test('changesUpstream is an npm package document or sigstore TUF metadata asked by GET or HEAD, never a tarball, a POST or another host', () => {
-  assert.equal(changesUpstream('GET', 'registry.npmjs.org', '/is-number'), true);
-  assert.equal(changesUpstream('HEAD', 'registry.npmjs.org', '/@scope%2fname'), true);
-  assert.equal(changesUpstream('GET', 'registry.npmjs.org', '/is-number/-/is-number-7.0.0.tgz'), false);
+test('changesUpstream is a listing asked by GET or HEAD: a package document or index, a release listing, an API answer or TUF metadata; never a versioned artifact or a POST', () => {
+  const changing = [
+    ['registry.npmjs.org', '/is-number'],
+    ['registry.npmjs.org', '/@scope%2fname'],
+    ['index.rubygems.org', '/info/fastlane'],
+    ['index.rubygems.org', '/versions'],
+    ['rubygems.org', '/specs.4.8.gz'],
+    ['rubygems.org', '/api/v1/dependencies?gems=fastlane'],
+    ['pypi.org', '/simple/semgrep/'],
+    ['pypi.org', '/pypi/semgrep/json'],
+    ['repo.maven.apache.org', '/maven2/com/facebook/react/react-android/maven-metadata.xml'],
+    ['repo1.maven.org', '/maven2/org/x/y/maven-metadata.xml.sha1'],
+    ['maven.google.com', '/master-index.xml'],
+    ['maven.google.com', '/androidx/core/group-index.xml'],
+    ['dl.google.com', '/dl/android/maven2/com/android/tools/build/gradle/maven-metadata.xml'],
+    ['dl.google.com', '/android/repository/repository2-3.xml'],
+    ['plugins.gradle.org', '/m2/org/x/y/maven-metadata.xml'],
+    ['plugins-artifacts.gradle.org', '/org/x/y/maven-metadata.xml'],
+    ['repo.reactnative.dev', '/com/facebook/react/react-android/maven-metadata.xml'],
+    ['services.gradle.org', '/versions/current'],
+    ['nodejs.org', '/dist/index.json'],
+    ['nodejs.org', '/dist/latest-v24.x/SHASUMS256.txt'],
+    ['mise.jdx.dev', '/releases.tsv'],
+    ['mise-versions.jdx.dev', '/data/node'],
+    ['mise-java.jdx.dev', '/jvm/ga/linux/aarch64.json'],
+    ['storage.googleapis.com', '/chrome-for-testing-public/LATEST_RELEASE_STABLE'],
+    ['tuf-repo-cdn.sigstore.dev', '/timestamp.json'],
+    ['semgrep.dev', '/c/p/secrets'],
+    ['reactnative.directory', '/api/libraries/check?packages=expo'],
+    ['api.expo.dev', '/v2/versions/latest'],
+    ['exp.host', '/--/api/v2/project/configuration/schema/58.0.0'],
+    ['api.osv.dev', '/v1/vulns/GHSA-3g3m-2fjr-6pw4'],
+  ];
+  for (const [host, target] of changing) {
+    assert.equal(changesUpstream('GET', host, target), true, `${host}${target}`);
+    assert.equal(changesUpstream('HEAD', host, target), true, `HEAD ${host}${target}`);
+  }
+  const unchanging = [
+    ['registry.npmjs.org', '/is-number/-/is-number-7.0.0.tgz'],
+    ['index.rubygems.org', '/gems/fastlane-2.228.0.gem'],
+    ['rubygems.org', '/gems/fastlane-2.228.0.gem'],
+    ['rubygems.org', '/quick/Marshal.4.8/fastlane-2.228.0.gemspec.rz'],
+    ['repo.maven.apache.org', '/maven2/com/facebook/react/react-android/0.80.0/react-android-0.80.0.aar'],
+    ['repo1.maven.org', '/maven2/org/x/y/1.0/y-1.0.pom?maven-metadata.xml'],
+    ['dl.google.com', '/dl/android/maven2/com/android/tools/build/gradle/8.0.0/gradle-8.0.0.jar'],
+    ['dl.google.com', '/android/repository/platform-tools-latest-linux.zip'],
+    ['services.gradle.org', '/distributions/gradle-8.14-bin.zip'],
+    ['nodejs.org', '/dist/v24.23.0/node-v24.23.0-linux-arm64.tar.gz'],
+    ['nodejs.org', '/download/release/v24.23.0/SHASUMS256.txt'],
+    ['mise.jdx.dev', '/v2026.1.0/mise-v2026.1.0-linux-x64'],
+    ['storage.googleapis.com', '/chrome-for-testing-public/158.0.8127.88/linux-arm64/chrome-linux-arm64.zip'],
+    ['github.com', '/jdx/mise/releases/download/v2026.1.0/mise-v2026.1.0-linux-x64'],
+    ['files.pythonhosted.org', '/packages/99/91/semgrep.whl'],
+    ['downloads.gradle.org', '/distributions/gradle-8.14-bin.zip'],
+    ['evil.example', '/anything'],
+  ];
+  for (const [host, target] of unchanging) assert.equal(changesUpstream('GET', host, target), false, `${host}${target}`);
+  // A request with a body is keyed on it: one that moved asks with another body, a miss.
   assert.equal(changesUpstream('POST', 'registry.npmjs.org', '/-/npm/v1/security/advisories/bulk'), false);
   assert.equal(changesUpstream('POST', 'registry.npmjs.org', '/is-number'), false);
-  assert.equal(changesUpstream('GET', 'tuf-repo-cdn.sigstore.dev', '/timestamp.json'), true);
-  assert.equal(changesUpstream('GET', 'nodejs.org', '/dist/index.json'), false);
+  assert.equal(changesUpstream('POST', 'api.osv.dev', '/v1/querybatch'), false);
+});
+
+test('every host on the run\'s allow list is either a host of listings or one that serves only what never changes, never both', () => {
+  const runScript = readFileSync(path.join(ROOT, 'scripts/integration/run.sh'), 'utf8');
+  const list = /^package_hosts=\(([^)]*)\)/m.exec(runScript);
+  assert.ok(list, 'run.sh declares package_hosts');
+  // github.com is on the allow list beside them (`allow=(--allow github.com)`).
+  const hosts = ['github.com', ...list[1].split(/\s+/).filter(Boolean)];
+  assert.ok(hosts.length > 20, `read ${hosts.length} hosts`);
+  for (const host of hosts) {
+    assert.ok(LISTINGS.has(host) !== UNCHANGING_HOSTS.has(host), `${host}: in LISTINGS or UNCHANGING_HOSTS, and in one of them alone`);
+  }
+  for (const host of [...LISTINGS.keys(), ...UNCHANGING_HOSTS]) assert.ok(hosts.includes(host), `${host} is on the allow list`);
+});
+
+test('record-missing asks for a recorded listing again: Bundler\'s compact index, PyPI\'s simple index, mise\'s release listings, and records what changed', async () => {
+  const allow = ['index.rubygems.org', 'pypi.org', 'mise-versions.jdx.dev', 'rubygems.org', 'nodejs.org'];
+  const listings = ['https://index.rubygems.org/info/fastlane', 'https://pypi.org/simple/semgrep/', 'https://mise-versions.jdx.dev/data/node', 'https://nodejs.org/dist/index.json'];
+  const gem = 'https://rubygems.org/gems/fastlane-2.228.0.gem';
+  const dir = await recorded(Object.fromEntries([...listings, gem].map((url) => [url, { headers: { etag: '"old"' }, body: 'old' }])), allow);
+  const remote = upstream(Object.fromEntries([...listings, gem].map((url) => [url, { headers: { etag: '"new"' }, body: 'new' }])));
+  const filling = await proxy('record-missing', { dir, fetchImpl: remote.fetchImpl, allow });
+  const answers = [];
+  for (const url of [...listings, gem]) {
+    const { hostname, pathname } = new URL(url);
+    answers.push((await send(filling.port, hostname, pathname)).body.toString());
+  }
+  await filling.close();
+  assert.deepEqual(answers, ['new', 'new', 'new', 'new', 'old'], 'every listing as upstream has it now, the gem of one version as recorded');
+  assert.deepEqual(remote.calls.map((call) => call.url), listings, 'upstream asked for the listings alone');
+  for (const call of remote.calls) assert.equal(call.headers['if-none-match'], '"old"', `${call.url} asked with the stored ETag`);
+  // A recording logs once stored, after its client has the body: the lines come in no fixed order.
+  assert.deepEqual(
+    filling.entries.map((entry) => `${entry.host}${entry.path} ${entry.outcome}`).sort(),
+    [...listings.map((url) => `${url.slice('https://'.length)} recorded`), 'rubygems.org/gems/fastlane-2.228.0.gem replayed'].sort(),
+  );
 });
 
 test('record-missing answers what the recording holds from it without asking upstream, and records what it lacks', async () => {
   const tarball = 'https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz';
-  const dir = await recorded({ [tarball]: { body: BINARY }, 'https://nodejs.org/dist/index.json': { body: '[]' } });
+  const release = 'https://nodejs.org/dist/v24.23.0/SHASUMS256.txt';
+  const dir = await recorded({ [tarball]: { body: BINARY }, [release]: { body: 'sums' } });
   const remote = upstream({
     [tarball]: { body: 'not this' },
-    'https://nodejs.org/dist/index.json': { body: 'nor this' },
+    [release]: { body: 'nor this' },
     'https://registry.npmjs.org/is-odd/-/is-odd-3.0.1.tgz': { body: 'new' },
   });
   const filling = await proxy('record-missing', { dir, fetchImpl: remote.fetchImpl });
   const held = await send(filling.port, 'registry.npmjs.org', '/is-number/-/is-number-7.0.0.tgz');
-  const index = await send(filling.port, 'nodejs.org', '/dist/index.json');
+  const sums = await send(filling.port, 'nodejs.org', '/dist/v24.23.0/SHASUMS256.txt');
   const lacked = await send(filling.port, 'registry.npmjs.org', '/is-odd/-/is-odd-3.0.1.tgz');
   await filling.close();
   assert.deepEqual(held.body, BINARY);
-  assert.equal(index.body.toString(), '[]');
+  assert.equal(sums.body.toString(), 'sums');
   assert.equal(lacked.body.toString(), 'new');
   assert.deepEqual(remote.calls.map((call) => call.url), ['https://registry.npmjs.org/is-odd/-/is-odd-3.0.1.tgz'], 'upstream asked for what was missing alone');
   assert.deepEqual(filling.entries.map((entry) => entry.outcome), ['replayed', 'replayed', 'recorded']);
@@ -1074,14 +1212,15 @@ test('one recording asks upstream once per entry: a request while it records wai
 
 /**
  * A request for HANDLER called directly, with no server between: REQ a
- * bodiless request for TARGET as HOST asks it, RES a stream standing in for
+ * request for TARGET as HOST asks it, by METHOD (a GET by default) with BODY
+ * when given, RES a stream standing in for
  * the response, and DONE resolving to `{ status, body }`, or `{ error,
  * status }` once RES is destroyed. Two of them handed over in one tick reach
  * the proxy in the same turn of the event loop, which no pair of sockets can
  * promise.
  */
-function exchange(host, target) {
-  const req = Object.assign(Readable.from([]), { method: 'GET', url: target, headers: { host } });
+function exchange(host, target, { method = 'GET', body } = {}) {
+  const req = Object.assign(Readable.from(body ? [Buffer.from(body)] : []), { method, url: target, headers: { host } });
   const res = new PassThrough();
   res.writeHead = (status) => {
     res.status = status;
@@ -1607,18 +1746,22 @@ test('a request waiting for a recording that got a 429 is answered the same way,
   let release;
   const held = new Promise((resolve) => { release = resolve; });
   const remote = upstream({ 'https://registry.npmjs.org/limited': async () => { await held; return { status: 429, body: 'slow down' }; } });
-  const recording = await proxy('record', { dir, fetchImpl: remote.fetchImpl });
-  const first = send(recording.port, 'registry.npmjs.org', '/limited');
-  await until(() => remote.calls.length === 1, 'the first request to go upstream');
-  const second = send(recording.port, 'registry.npmjs.org', '/limited');
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  const entries = [];
+  const handler = createPackageProxy({ allow: ALLOW, mode: 'record', cacheDir: dir, log: (entry) => entries.push(entry), fetchImpl: remote.fetchImpl, retryDelays: [] });
+  // Handed over in one tick, the second is a waiter whatever the machine's
+  // load: no pair of sockets, and no wait of any length, can promise that.
+  const both = [exchange('registry.npmjs.org', '/limited'), exchange('registry.npmjs.org', '/limited')];
+  for (const { req, res } of both) handler(req, res);
+  await until(() => remote.calls.length > 0, 'the first request to go upstream');
   release();
-  const answers = await Promise.all([first, second]);
-  await recording.close();
+  const answers = await Promise.all(both.map(({ done }) => done));
+  await until(() => entries.length === 2, 'both requests to be logged');
   assert.deepEqual(answers.map((answer) => answer.status), [429, 429]);
+  assert.equal(answers[0].body.toString(), 'slow down');
   assert.equal(answers[1].body.toString(), 'upstream error: https://registry.npmjs.org/limited answered 429');
   assert.equal(remote.calls.length, 1);
-  assert.deepEqual(recording.entries.map((entry) => entry.outcome), ['upstream-error', 'upstream-error']);
+  assert.deepEqual(entries.map((entry) => entry.outcome), ['upstream-error', 'upstream-error']);
+  assert.equal(handler.inFlight.size, 0);
   assert.deepEqual(readdirSync(dir), []);
 });
 
@@ -1759,9 +1902,11 @@ test('a client that goes away before its request is read is not answered or logg
   const socket = net.connect(recording.port, '127.0.0.1');
   await new Promise((resolve) => socket.once('connect', resolve));
   socket.write('POST /-/npm/v1/security/audits HTTP/1.1\r\nhost: registry.npmjs.org\r\ncontent-length: 100\r\n\r\nshort');
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  // The proxy has the request, its body still owed, before the client goes.
+  await until(() => recording.taken() === 1, 'the proxy to take the request');
   socket.destroy();
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  // Every answer begun has ended: whatever the proxy did with a body that broke off, it has done.
+  await recording.idle();
   await recording.close({ settle: false });
   assert.equal(remote.calls.length, 0);
   assert.deepEqual(recording.entries, []);

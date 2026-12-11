@@ -272,6 +272,11 @@ test('requestUploadUrl refuses what the server refuses', async () => {
     ['platform=ios&runtimeVersion=rt-1', 'null', 'No file names provided'],
     ['platform=ios&runtimeVersion=rt-1', JSON.stringify({ files: [] }), 'No file names provided'],
     ['platform=ios&runtimeVersion=rt-1', JSON.stringify({ files: filesFor('ios').filter((file) => file.role !== 'launch') }), 'a publish needs a launch asset'],
+    // A file or source map with no path: a 400 naming it, never a TypeError that takes the request down.
+    ['platform=ios&runtimeVersion=rt-1', JSON.stringify({ files: [{ role: 'launch', hash: 'h' }] }), 'Invalid file: every file and the source map need a path'],
+    ['platform=ios&runtimeVersion=rt-1', JSON.stringify({ files: [null, ...filesFor('ios')] }), 'Invalid file: every file and the source map need a path'],
+    ['platform=ios&runtimeVersion=rt-1', JSON.stringify({ files: [{ ...filesFor('ios')[2], path: '' }] }), 'Invalid file: every file and the source map need a path'],
+    ['platform=ios&runtimeVersion=rt-1', JSON.stringify({ files: filesFor('ios'), sourcemap: { hash: 's1' } }), 'Invalid file: every file and the source map need a path'],
   ];
   for (const [query, payload, message] of cases) {
     const response = await ask(fake.port, 'POST', `/${APP}/requestUploadUrl/internal?${query}`, { headers: AUTH, body: payload });
@@ -280,6 +285,9 @@ test('requestUploadUrl refuses what the server refuses', async () => {
   }
   assert.deepEqual(JSON.parse((await ask(fake.port, 'GET', '/__state')).text).ota.ios, [], 'nothing refused is recorded');
   assert.equal(await fake.stop(), 0);
+  // Each refusal was answered and logged, and the fake was still there to answer the state.
+  const logged = readFileSync(fake.log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.deepEqual(logged.map((entry) => entry.status), [...cases.map(() => 400), 200]);
 });
 
 test('uploadLocalFile and markUpdateAsUploaded refuse what the server refuses', async () => {

@@ -51,14 +51,37 @@ export function fixedAnswer(body) {
  * passed to LOG as each response finishes: the host from the Host header,
  * without its port and in lower case, or NO_NAME without one. HANDLER gets
  * that host as its third argument.
+ *
+ * A HANDLER that throws, or returns a promise that rejects, fails that one
+ * request, never the fake: it is answered 500 naming the error, or, when its
+ * headers already went out, its connection is ended, and either way its entry
+ * carries `outcome: 'error'` and the `reason`, which assert-run counts.
  */
 export function loggedHandler(service, handler, log) {
   return (request, response) => {
     const host = (request.headers.host ?? '').replace(/:\d+$/, '').toLowerCase() || NO_NAME;
+    const entry = () => ({ service, host, method: request.method, path: request.url, status: response.statusCode });
+    let failure = {};
     response.on('finish', () => {
-      log({ service, host, method: request.method, path: request.url, status: response.statusCode });
+      log({ ...entry(), ...failure });
     });
-    handler(request, response, host);
+    // The executor runs HANDLER at once, and turns a throw into a rejection.
+    new Promise((resolve) => {
+      resolve(handler(request, response, host));
+    })
+      .catch((error) => {
+        failure = { outcome: 'error', reason: error.message };
+        if (response.headersSent) {
+          // No status is left to give: the connection ends, and no finish logs it.
+          response.destroy();
+          log({ ...entry(), ...failure });
+          return;
+        }
+        response.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
+        response.end(`the fake ${service} failed: ${error.message}\n`);
+      })
+      // The log itself failing never takes the fake down with it.
+      .catch(() => response.destroy());
   };
 }
 

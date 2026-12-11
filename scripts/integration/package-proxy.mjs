@@ -429,8 +429,9 @@ export async function recordedTufExpiry(cacheDir) {
  * - MODE `record-missing`: records only what CACHEDIR lacks. An entry it holds
  *   is answered from it, logged `replayed`, upstream never asked; one it
  *   lacks is recorded as in MODE `record`. An entry that changes upstream
- *   while its request stays the same (`changesUpstream`: npm's package
- *   documents and sigstore's TUF metadata) is asked for again with the
+ *   while its request stays the same (`changesUpstream`: a listing, such as
+ *   an npm package document, Bundler's compact index, PyPI's simple index,
+ *   mise's release listings or sigstore's TUF metadata) is asked for again with the
  *   stored answer's ETag and Last-Modified: a 304 is answered from the
  *   stored entry, logged `revalidated`, and anything else is recorded over it.
  *   Its waiters and later requests are answered as in MODE `record`.
@@ -570,17 +571,91 @@ async function mark(file) {
   }
 }
 
+/** Every path of the host is a listing. */
+const EVERY_PATH = () => true;
+
+/** A Maven repository's listings: a module's maven-metadata.xml (and its checksums), and Google Maven's indexes. */
+const MAVEN_LISTING = (pathname) => /\/(?:maven-metadata\.xml[^/]*|master-index\.xml|group-index\.xml)$/.test(pathname);
+
+/** RubyGems: everything but a gem or gemspec of one version (the compact index's /info/<gem> and /versions, the specs files, the API). */
+const RUBYGEMS_LISTING = (pathname) => !/^\/(?:gems|quick|downloads)\//.test(pathname);
+
+/**
+ * The hosts on the allow list that serve a listing, an answer that changes
+ * upstream while its request stays the same, each with a test of the path
+ * that is true for one: what versions or releases exist, what an API says
+ * today, or metadata that expires. A recording that kept a stale one would
+ * lack the version a new pin names, and replay it to every later run.
+ *
+ * - registry.npmjs.org: a package document gains every version published
+ *   after it was recorded; a tarball (under `/-/`) never changes.
+ * - index.rubygems.org and rubygems.org: Bundler's compact index
+ *   (`/info/<gem>`, `/versions`) and the specs files; a `.gem` never changes.
+ * - pypi.org: the simple index and the JSON API, every path; the files are on
+ *   files.pythonhosted.org.
+ * - The Maven repositories: maven-metadata.xml, and Google Maven's
+ *   master-index.xml and group-index.xml; dl.google.com also serves the
+ *   Android SDK's repository listings (`/android/repository/*.xml`). An
+ *   artifact of one version never changes.
+ * - services.gradle.org: everything but `/distributions/`, the versions API above all.
+ * - nodejs.org: everything but a release's own directory (`/dist/v24.1.0/`):
+ *   `/dist/index.json`, `/dist/latest-*`.
+ * - mise.jdx.dev: everything but a release's own files (`/v2026.1.0/...`), its
+ *   releases.tsv above all; mise-versions.jdx.dev and mise-java.jdx.dev are
+ *   listings of releases, every path.
+ * - storage.googleapis.com: everything but a Chrome for Testing version's own
+ *   downloads (`/chrome-for-testing-public/<version>/`).
+ * - tuf-repo-cdn.sigstore.dev: TUF metadata, whose timestamp expires within days.
+ * - semgrep.dev (its rule packs), reactnative.directory, api.expo.dev and
+ *   exp.host (what an SDK bundles, its configuration schema) are APIs whose
+ *   answers change, and api.osv.dev's advisories are amended after they are
+ *   published: every path.
+ */
+export const LISTINGS = new Map([
+  ['registry.npmjs.org', (pathname) => !pathname.includes('/-/')],
+  ['index.rubygems.org', RUBYGEMS_LISTING],
+  ['rubygems.org', RUBYGEMS_LISTING],
+  ['pypi.org', EVERY_PATH],
+  ['repo.maven.apache.org', MAVEN_LISTING],
+  ['repo1.maven.org', MAVEN_LISTING],
+  ['maven.google.com', MAVEN_LISTING],
+  ['dl.google.com', (pathname) => MAVEN_LISTING(pathname) || /^\/android\/repository\/.*\.xml$/.test(pathname)],
+  ['plugins.gradle.org', MAVEN_LISTING],
+  ['plugins-artifacts.gradle.org', MAVEN_LISTING],
+  ['repo.reactnative.dev', MAVEN_LISTING],
+  ['services.gradle.org', (pathname) => !pathname.startsWith('/distributions/')],
+  ['nodejs.org', (pathname) => !/^\/(?:dist|download\/release)\/v\d/.test(pathname)],
+  ['mise.jdx.dev', (pathname) => !/^\/v\d/.test(pathname)],
+  ['mise-versions.jdx.dev', EVERY_PATH],
+  ['mise-java.jdx.dev', EVERY_PATH],
+  ['storage.googleapis.com', (pathname) => !/^\/chrome-for-testing-public\/\d/.test(pathname)],
+  ['tuf-repo-cdn.sigstore.dev', EVERY_PATH],
+  ['semgrep.dev', EVERY_PATH],
+  ['reactnative.directory', EVERY_PATH],
+  ['api.expo.dev', EVERY_PATH],
+  ['exp.host', EVERY_PATH],
+  ['api.osv.dev', EVERY_PATH],
+]);
+
+/**
+ * The hosts on the allow list that serve only what never changes once
+ * published: release assets and package files, each named by its version or
+ * its hash.
+ */
+export const UNCHANGING_HOSTS = new Set([
+  'github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com',
+  'files.pythonhosted.org', 'downloads.gradle.org',
+]);
+
 /**
  * Whether a recorded answer to METHOD HOST TARGET can go out of date while the
- * request stays the same: an npm package document, which gains every version
- * published after it was recorded (a tarball, under `/-/`, never changes), and
- * sigstore's TUF metadata, whose timestamp expires within days. A recording
- * that kept a stale one would lack the version a new pin names.
+ * request stays the same: a GET or a HEAD of a listing (LISTINGS). A request
+ * with a body never is: it is keyed on its body, so a dependency that moved
+ * asks with another body, which is a miss and recorded.
  */
 export function changesUpstream(method, host, target) {
   if (!BODILESS.has(method)) return false;
-  if (host === 'tuf-repo-cdn.sigstore.dev') return true;
-  return host === 'registry.npmjs.org' && !target.includes('/-/');
+  return LISTINGS.get(host)?.(target.split('?', 1)[0]) ?? false;
 }
 
 /**
@@ -890,8 +965,9 @@ function cutShort(note, status, error) {
 /**
  * Store ANSWER to a `positional` request as it came, in the sorted order its
  * queries went up in, and pass it on to RES with its results in the order the
- * client asked in (`inLiveOrder`). An answer cut short breaks the client
- * connection and is not stored.
+ * client asked in (`inLiveOrder`). An answer cut short, or one that cannot be
+ * stored, breaks the client connection and is logged `upstream-error` with
+ * the reason.
  */
 async function keepReordered(res, { answer, file, note, headers, metaLine, order }) {
   let body;
@@ -904,8 +980,16 @@ async function keepReordered(res, { answer, file, note, headers, metaLine, order
   const temporary = `${file}.${randomUUID()}.tmp`;
   // Read whole, the body's own length is what the entry records, so a reader can tell it whole.
   const meta = metaLine({ ...headers, 'content-length': String(body.length) });
-  await writeFile(temporary, Buffer.concat([Buffer.from(meta), body]));
-  await rename(temporary, file);
+  try {
+    await writeFile(temporary, Buffer.concat([Buffer.from(meta), body]));
+    await rename(temporary, file);
+  } catch (error) {
+    // A cache that cannot be written (a full disk, a directory gone) fails
+    // this request as `keep` fails it, logged with the reason; never the proxy.
+    await rm(temporary, { force: true });
+    res.destroy();
+    return cutShort(note, answer.status, error);
+  }
   note(answer.status, 'recorded');
   const live = inLiveOrder(body, order);
   res.writeHead(answer.status, { ...headers, 'content-length': String(live.length) });

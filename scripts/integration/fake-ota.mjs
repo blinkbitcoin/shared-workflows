@@ -220,12 +220,17 @@ export function createFakeOta({ appId, token, state }) {
     }
     const files = Array.isArray(body?.files) ? body.files : [];
     if (files.length === 0) return plain(response, 400, 'No file names provided');
-    if (!files.some((file) => file.role === 'launch')) return plain(response, 400, 'a publish needs a launch asset');
-
-    const updateId = state.updates.length + 1;
     // The real server asks only for what its content store lacks; the fake
     // asks for every file, and the source map when one is sent.
     const wanted = body.sourcemap ? [...files, body.sourcemap] : files;
+    // Each is named by its path below: an entry without one (an eoas whose
+    // body changed shape) is refused here, never a TypeError that fails the request.
+    if (!wanted.every((file) => typeof file?.path === 'string' && file.path !== '')) {
+      return plain(response, 400, 'Invalid file: every file and the source map need a path');
+    }
+    if (!files.some((file) => file.role === 'launch')) return plain(response, 400, 'a publish needs a launch asset');
+
+    const updateId = state.updates.length + 1;
     const uploadRequests = wanted.map((file) => ({
       requestUploadUrl: `${origin}/${appId}/uploadLocalFile`,
       fileName: file.path.split('/').pop(),
