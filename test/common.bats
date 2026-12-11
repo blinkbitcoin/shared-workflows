@@ -731,11 +731,15 @@ trace: second 0.5s" ] || fail "stderr: $(cat "$BATS_TEST_TMPDIR/err")"
   [ "$out" = "::endgroup::" ] || fail "stdout: $out"
 }
 @test "without EPOCHREALTIME (bash 3.2, macOS's /bin/bash) the clock is bash's whole SECONDS" {
-  unset EPOCHREALTIME GITHUB_STEP_SUMMARY
-  SECONDS=1000
-  group "Install app on simulator" > /dev/null
-  SECONDS=1004
-  err="$(endgroup 2>&1 >/dev/null)" || fail "endgroup failed"
+  # Unset in a subshell: bats times each test with EPOCHREALTIME in this very
+  # process, and under bash 5.3 an empty one kills it before it reports.
+  err="$(
+    unset EPOCHREALTIME GITHUB_STEP_SUMMARY
+    SECONDS=1000
+    group "Install app on simulator" > /dev/null
+    SECONDS=1004
+    endgroup 2>&1 >/dev/null
+  )" || fail "endgroup failed"
   # SECONDS counts on from each assignment, so a second may tick between the
   # assignment and endgroup's read of it.
   case "$err" in
