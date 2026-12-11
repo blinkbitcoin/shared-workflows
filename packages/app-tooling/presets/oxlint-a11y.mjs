@@ -174,47 +174,54 @@ const localValue = (identifier) => {
 /**
  * Visible text, or a name, somewhere in these children: a text component with
  * content, a named element, an element's text prop, or text written straight
- * in (a string, a translation call, `children` passed through). A variable
+ * in (a string, a translation call or tagged template, `children` passed
+ * through). A variable
  * counts by what it holds when the component declares it; any other (`{icon}`
  * from props) does not: it is as likely an element as text.
+ *
+ * `seen` holds the values of the variables followed to get here, so variables
+ * that hold each other (`var a = b; var b = a`) end with no text rather than
+ * going round for ever.
  */
-const childrenHaveText = (children, options) =>
+const childrenHaveText = (children, options, seen = new Set()) =>
   children.some((child) => {
     if (child.type === 'JSXText') return child.value.trim() !== '';
-    if (child.type === 'JSXExpressionContainer') return expressionHasText(child.expression, options);
-    if (child.type === 'JSXFragment') return childrenHaveText(child.children, options);
-    if (child.type === 'JSXElement') return elementHasText(child, options);
+    if (child.type === 'JSXExpressionContainer') return expressionHasText(child.expression, options, seen);
+    if (child.type === 'JSXFragment') return childrenHaveText(child.children, options, seen);
+    if (child.type === 'JSXElement') return elementHasText(child, options, seen);
     return false;
   });
 
 const drawsNothing = (node) => (node.type === 'Literal' && (node.value === null || node.value === false)) || (node.type === 'Identifier' && node.name === 'undefined');
 
-const expressionHasText = (expression, options) => {
+const expressionHasText = (expression, options, seen) => {
   switch (expression.type) {
     case 'Literal':
       return typeof expression.value === 'string' && expression.value.trim() !== '';
     case 'TemplateLiteral':
     case 'CallExpression':
+    case 'TaggedTemplateExpression':
       return true;
     case 'Identifier': {
       if (expression.name === 'children') return true;
       const value = localValue(expression);
-      return !!value && expressionHasText(value, options);
+      return !!value && !seen.has(value) && expressionHasText(value, options, new Set([...seen, value]));
     }
     case 'MemberExpression':
-      return expression.property.name === 'children';
+      // `props.children` or `props['children']`.
+      return (expression.computed ? expression.property.value : expression.property.name) === 'children';
     case 'JSXElement':
-      return elementHasText(expression, options);
+      return elementHasText(expression, options, seen);
     case 'JSXFragment':
-      return childrenHaveText(expression.children, options);
+      return childrenHaveText(expression.children, options, seen);
     case 'LogicalExpression':
-      return expressionHasText(expression.right, options);
+      return expressionHasText(expression.right, options, seen);
     case 'ConditionalExpression': {
       // Each branch that draws something has to name it: a spinner in place of
       // the label leaves the control without one. A branch that draws nothing
       // is `a && b`.
       const drawn = [expression.consequent, expression.alternate].filter((branch) => !drawsNothing(branch));
-      return drawn.length > 0 && drawn.every((branch) => expressionHasText(branch, options));
+      return drawn.length > 0 && drawn.every((branch) => expressionHasText(branch, options, seen));
     }
     default:
       return false;
@@ -233,14 +240,14 @@ const textBeside = (children, options) =>
     return textContentIn([child]);
   });
 
-const elementHasText = (element, options) => {
+const elementHasText = (element, options, seen) => {
   if (hidesDescendants(element)) return false;
   if (options.textComponents.includes(nameOf(element))) return textContentIn(element.children);
   return (
     options.namedComponents.includes(nameOf(element)) ||
     hasOwnName(element, options) ||
     hasValue(element, options.textProps) ||
-    childrenHaveText(element.children, options)
+    childrenHaveText(element.children, options, seen)
   );
 };
 

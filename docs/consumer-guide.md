@@ -4468,7 +4468,8 @@ It fails on:
   passes). A control is named by a name prop (`accessibilityLabel`,
   `aria-label`, `accessibilityLabelledBy`, `aria-labelledby`), by a text prop
   (`title`, `text`, `label`), or by visible text inside it: a `Text` with
-  content, a string, a call (`t('send')`), `children` passed through, or a
+  content, a string, a call or a tagged template (`t('send')`, `` t`send` ``),
+  `children` passed through (`props.children`, `props['children']`), or a
   variable the component declares as such. Each branch of a condition that
   draws something has to carry the text: `{loading ? <Spinner /> : <Text>Send</Text>}`
   leaves the control nameless while it loads;

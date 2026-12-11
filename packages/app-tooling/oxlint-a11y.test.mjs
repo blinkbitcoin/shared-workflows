@@ -53,6 +53,8 @@ tester.run('accessible-name: controls', rule, {
     '<Chip onPress={go}>{t("send")}</Chip>',
     '<Pressable onPress={go}>{children}</Pressable>',
     '<Pressable onPress={go}>{props.children}</Pressable>',
+    "<Pressable onPress={go}>{props['children']}</Pressable>",
+    '<Chip onPress={go}>{t`send`}</Chip>',
     // A text prop, a named or labelled element inside.
     '<Button title={t("send")} onPress={go} />',
     '<Row text="Send" onPress={go} />',
@@ -72,6 +74,8 @@ tester.run('accessible-name: controls', rule, {
     'function A() { const content = <Text>Send</Text>; return <Pressable onPress={go}>{content}</Pressable> }',
     'function A() { let other; const content = <Text>Send</Text>; return <Pressable onPress={go}>{content}</Pressable> }',
     'function A() { const a = <Pressable onPress={go}>{content}</Pressable>; const content = <Text>Send</Text>; return a }',
+    // The same variable twice is no cycle: each use reads what it holds.
+    'function A() { const label = <Text>Send</Text>; return <Pressable onPress={go}>{ready ? label : label}</Pressable> }',
     // Spreads: a label function, props passed through, an object that names or hides it.
     { code: '<Pressable onPress={go} {...labelled(t("a"))} />', options: [{ labelFunctions: ['labelled'] }] },
     '<Pressable onPress={go} {...props} />',
@@ -131,6 +135,12 @@ tester.run('accessible-name: controls', rule, {
     'function A({ content }) { return <Pressable onPress={go}>{content}</Pressable> }',
     'function A() { let content; return <Pressable onPress={go}>{content}</Pressable> }',
     'const content = <Pressable onPress={go}>{content}</Pressable>',
+    // Variables that hold each other: the rule stops where it came round, with no name.
+    'function A() { var a = b; var b = a; return <Pressable onPress={go}>{a}</Pressable> }',
+    'function A() { var a = <View>{b}</View>; var b = <View>{a}</View>; return <Pressable onPress={go}>{a}</Pressable> }',
+    // A key that is not `children`, read by name or computed.
+    '<Pressable onPress={go}>{props[key]}</Pressable>',
+    "<Pressable onPress={go}>{props['icon']}</Pressable>",
     // Spreads that do not name it in every case.
     '<Pressable onPress={go} {...testProps("close")} />',
     '<Pressable onPress={go} {...a.labelled("close")} />',
