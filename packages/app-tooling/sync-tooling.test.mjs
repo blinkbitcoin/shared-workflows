@@ -287,7 +287,7 @@ test('plan is what main applies: nothing for an app that has it all', () => {
     platformFiles: { edits: [], manual: [] },
     tsconfig: [],
     runners: [],
-    eslint: { files: [], packages: [], globalsKeptFor: [], scripts: [] },
+    eslint: { files: [], packages: [], globalsKeptFor: [], scripts: [], configKey: false },
     workspace: { text: null, added: [], manual: null },
   });
 });
@@ -435,8 +435,12 @@ test('an ESLint configuration is deleted and the packages only ESLint uses dropp
   const eslintOnly = { eslint: '^9.0.0', 'eslint-config-expo': '~10.0.0', globals: '^16.0.0', '@eslint/js': '^9.0.0' };
   const dir = app({ ...BARE, devDependencies: { ...eslintOnly, 'eslint-plugin-expo': devDependencies.pins['eslint-plugin-expo'] } });
   writeFileSync(path.join(dir, 'eslint.config.mjs'), "import globals from 'globals';\nexport default [];\n");
+  writeFileSync(path.join(dir, '.eslintignore'), 'node_modules\n');
+  writeFileSync(path.join(dir, 'package.json'), `${JSON.stringify({ ...read(dir), eslintConfig: { root: true } }, null, 2)}\n`);
   const expected = [
     "eslint.config.mjs is an ESLint configuration, which oxlint and Biome replace: sync-tooling deletes it; carry the app's own rules to oxlint.config.mts or biome.json first",
+    ".eslintignore is an ESLint configuration, which oxlint and Biome replace: sync-tooling deletes it; carry the app's own rules to oxlint.config.mts or biome.json first",
+    'package.json holds an eslintConfig, which oxlint and Biome replace: sync-tooling drops it; carry the app\'s own rules to oxlint.config.mts or biome.json first',
     ...Object.keys(eslintOnly).map((name) => `${name} is only for ESLint, which oxlint and Biome replace: sync-tooling drops it from devDependencies`),
   ];
   const checked = run(['--check'], dir);
@@ -449,7 +453,10 @@ test('an ESLint configuration is deleted and the packages only ESLint uses dropp
   assert.equal(code, 0);
   assert.equal(existsSync(path.join(dir, 'eslint.config.mjs')), false);
   assert.ok(log.includes('deleted eslint.config.mjs: oxlint and Biome replace ESLint'));
+  assert.equal(existsSync(path.join(dir, '.eslintignore')), false);
+  assert.ok(log.includes('dropped the eslintConfig key from package.json: oxlint and Biome replace ESLint'));
   const pkg = read(dir);
+  assert.equal(pkg.eslintConfig, undefined);
   for (const name of Object.keys(eslintOnly)) {
     assert.equal(pkg.devDependencies[name], undefined, name);
     assert.ok(log.includes(`dropped ${name} from devDependencies: oxlint and Biome replace ESLint`), name);

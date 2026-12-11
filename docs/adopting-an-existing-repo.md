@@ -279,7 +279,8 @@ oxlint and Biome replace ESLint in this family
 ([the decision](decisions/0026-oxlint-for-react-and-expo-rules.md)): the oxlint
 preset carries the rules Expo's ESLint preset enabled that Biome has no rule
 for, and Biome keeps the rest. `pnpm exec sync-tooling` deletes an
-`eslint.config.*` or a legacy `.eslintrc*` and drops `eslint`, `eslint-config-expo`, `globals` and the
+`eslint.config.*` or a legacy `.eslintrc*` (with any `.eslintignore` and
+`package.json` `eslintConfig`) and drops `eslint`, `eslint-config-expo`, `globals` and the
 other ESLint-only packages, rewrites each script that still runs `eslint` (the
 shared command of its name, or the script without its `eslint` commands), and
 the contract's `no-copy.eslint-configuration`

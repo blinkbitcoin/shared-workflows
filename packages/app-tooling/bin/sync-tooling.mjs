@@ -406,6 +406,9 @@ export function describePlan(changes) {
       ...(changes.makefile.text === null ? [] : [changes.makefile.created ? 'Makefile is missing; the shared one includes sync/app.mk' : 'the Makefile does not hold the gates CI runs for this app, between # app-tooling:start and # app-tooling:end']),
       ...changes.platformFiles.edits.map((edit) => `${edit.path} is below the platform versions: sync-tooling raises ${edit.change}`),
       ...changes.eslint.files.map((file) => `${file} is an ESLint configuration, which oxlint and Biome replace: sync-tooling deletes it; carry the app's own rules to oxlint.config.mts or biome.json first`),
+      ...(changes.eslint.configKey
+        ? ["package.json holds an eslintConfig, which oxlint and Biome replace: sync-tooling drops it; carry the app's own rules to oxlint.config.mts or biome.json first"]
+        : []),
       ...changes.eslint.packages.map(({ name, field }) => `${name} is only for ESLint, which oxlint and Biome replace: sync-tooling drops it from ${field}`),
       ...changes.eslint.scripts.map(describeEslintScript),
     ],
@@ -715,7 +718,7 @@ export function main(
     return 0;
   }
 
-  const changed = added.length > 0 || unlooped.length > 0 || changes.drift.length > 0 || changes.eslint.packages.length > 0 || changes.eslint.scripts.length > 0;
+  const changed = added.length > 0 || unlooped.length > 0 || changes.drift.length > 0 || changes.eslint.packages.length > 0 || changes.eslint.scripts.length > 0 || changes.eslint.configKey;
   if (changed) {
     const pkg = withoutEslint(applyDevDependencies(consumer.pkg, changes.drift), changes.eslint);
     pkg.scripts = withEslintScripts({ ...consumer.scripts, ...changes.missingScripts, ...Object.fromEntries(unlooped.map((loop) => [loop.name, loop.want])) }, changes.eslint.scripts);
@@ -723,6 +726,7 @@ export function main(
     for (const name of added) log(`added the "${name}" script`);
     for (const loop of unlooped) log(`set the "${loop.name}" script to the shared "${loop.want}": "${loop.have}" looped through sync/app.mk`);
     for (const entry of changes.drift) log(`${entry.name} ${entry.have === null ? 'added at' : `${entry.have} ->`} ${entry.want}`);
+    if (changes.eslint.configKey) log('dropped the eslintConfig key from package.json: oxlint and Biome replace ESLint');
     for (const { name, field } of changes.eslint.packages) log(`dropped ${name} from ${field}: oxlint and Biome replace ESLint`);
     for (const { name, have, want } of changes.eslint.scripts) {
       log(want === null ? `deleted the "${name}" script ("${have}"): it ran only ESLint` : `the "${name}" script: "${have}" -> "${want}": oxlint and Biome replace ESLint`);

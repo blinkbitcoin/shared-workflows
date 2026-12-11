@@ -573,12 +573,14 @@ It arrives in the next release after shared-workflows v0.30.0 and app-tooling
   clone instead ([below](#trying-an-unreleased-app-tooling-locally)).
 - **ESLint, which oxlint and Biome replace.** An `eslint.config.*` (`.js`,
   `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`) or a legacy `.eslintrc*` (the
-  `.eslintrc.js` React Native's own template writes) is deleted, and `eslint`,
+  `.eslintrc.js` React Native's own template writes) is deleted with any
+  `.eslintignore`, an `eslintConfig` key leaves `package.json`, and `eslint`,
   `eslint-config-expo`, `globals`, every other `eslint-config-*` and
   `eslint-plugin-*`, every scoped `@scope/eslint-config*` and
-  `@scope/eslint-plugin*` (`@react-native/eslint-config`) and every
-  `@eslint/*` package dropped from `dependencies`
-  and `devDependencies`. `eslint-plugin-expo` stays: the oxlint preset loads it
+  `@scope/eslint-plugin*` (`@react-native/eslint-config`), every
+  `@eslint/*` and `@typescript-eslint/*` package, `typescript-eslint`,
+  `@babel/eslint-parser` and `@babel/eslint-plugin` are dropped from
+  `dependencies` and `devDependencies`. `eslint-plugin-expo` stays: the oxlint preset loads it
   as a JavaScript plugin. `globals` stays too while a file other than the
   ESLint configuration imports it, and the run names that file. A script that
   still runs `eslint` would fail once it is gone (and knip reports the binary
