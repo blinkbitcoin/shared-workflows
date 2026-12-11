@@ -40,8 +40,8 @@
 // contents: write, and one changing .github/workflows/ without workflows:
 // write, refused 403 as forbidden with its refs put back, judged against the
 // default branch's tip as it was before the push (a new tag at an older
-// commit, two new refs at once, an orphan branch, a default branch with no
-// commit); and main's
+// commit, two new refs at once, the default branch and a new branch removing
+// a workflow, an orphan branch, a default branch with no commit); and main's
 // --permissions and --addresses, and the seed's app.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
@@ -1176,7 +1176,7 @@ test('a push by a token without contents: write is GitHub 403, forbidden; a chan
   assert.deepEqual(github.state.pushes.map((push) => push.ref), ['refs/heads/main', 'refs/heads/plain', 'refs/heads/plain', 'refs/heads/main']);
 });
 
-test("a push is held to the workflows rule against the default branch's tip as it was before the push: a new tag at an older commit, two new refs at once, an orphan branch, a repository whose default branch has no commit", async () => {
+test("a push is held to the workflows rule against the default branch's tip as it was before the push: a new tag at an older commit, two new refs at once, a removal, an orphan branch, a repository whose default branch has no commit", async () => {
   const { repos } = repositories();
   const bare = path.join(repos, 'x/y.git');
   const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9', authority: createAuthority({ jobOf: async () => ({ who: 'caller/Release', permissions: { contents: 'write' } }) }) });
@@ -1214,6 +1214,15 @@ test("a push is held to the workflows rule against the default branch's tip as i
   git(work, 'commit', '-q', '-am', 'a second change');
   await refused(['HEAD:refs/heads/x', 'HEAD:refs/tags/v1'], 'two new refs at once');
   assert.deepEqual([exists('refs/heads/x'), exists('refs/tags/v1')], [false, false], 'both put back');
+  // A removal is a workflow change too: of the default branch moved past it, and of a new branch whose commits bring it.
+  const tipBefore = git(bare, 'rev-parse', 'main');
+  git(work, 'rm', '-q', '.github/workflows/ci.yml');
+  git(work, 'commit', '-q', '-m', 'the workflow removed');
+  await refused(['HEAD:refs/heads/main'], 'the default branch moved to a commit that removes a workflow');
+  assert.equal(git(bare, 'rev-parse', 'main'), tipBefore, 'main put back');
+  await refused(['HEAD:refs/heads/z'], 'a new branch whose commit removes a workflow');
+  assert.equal(exists('refs/heads/z'), false, 'put back');
+  git(work, 'reset', '-q', '--hard', 'HEAD~1');
   // An orphan branch holds no workflow: it brings none, as a badge publish does every day.
   git(work, 'checkout', '-q', '--orphan', 'gh-pages');
   git(work, 'rm', '-rq', '--cached', '.');

@@ -43,8 +43,10 @@
 // a write the job may not make a 403 logged as forbidden with its job that
 // changes nothing, a label by either scope, a GraphQL query needing none),
 // GitHub's workflows rule (workflowChange, and a ref or a release's tag made
-// or moved to a commit whose workflows differ from the default branch's tip
-// refused 403 without workflows: write), a dispatch's choice and boolean values,
+// or moved to a commit whose workflows differ from the default branch's tip,
+// a ref moved to a commit that removes one and a new ref at a commit no ref
+// holds that removes one refused 403 without workflows: write, a new ref at
+// a commit another ref holds not), a dispatch's choice and boolean values,
 // refs refused for a body of the wrong type,
 // fewer than two slashes, a NUL byte or the default branch, a force that is
 // not `true`, an annotated tag's type, branches and trees by an encoded or tag
@@ -1634,7 +1636,7 @@ test('a write the token may not make is GitHub 403, logged forbidden with its jo
   assert.equal((await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v1' }, headers: { ...app, authorization: `token ${full.body.token}` } })).status, 201);
 });
 
-test('workflowChange: the first workflow file a commit adds or changes against the tip, every one with no tip; none it lacks, and none for what is not a commit; git failing throws', async () => {
+test('workflowChange: the first workflow file a commit adds or changes against the tip, every one with no tip, then one it removes against the old value or in a commit no ref holds; none it merely lacks, and none for what is not a commit; git failing throws', async () => {
   const { options, dir, commit } = repositories({ '.github/workflows/ci.yml': 'on: push\n', 'b.txt': 'b\n' });
   const run = options.git;
   assert.equal(await workflowChange(run, dir, commit, commit), null, 'the tip itself');
@@ -1648,7 +1650,15 @@ test('workflowChange: the first workflow file a commit adds or changes against t
   assert.equal(await workflowChange(run, dir, 'refs/heads/changed', commit), '.github/workflows/ci.yml', 'a ref name peels to its commit');
   assert.equal(await workflowChange(run, dir, changed, commit), '.github/workflows/ci.yml');
   const removed = branch(dir, 'removed', { '.github/workflows/ci.yml': null });
-  assert.equal(await workflowChange(run, dir, removed, commit), null, 'a removed workflow brings nothing');
+  assert.equal(await workflowChange(run, dir, removed, commit), null, 'a new ref at a commit another ref holds: its removal is no change against the tip');
+  assert.equal(await workflowChange(run, dir, removed, commit, { old: commit }), '.github/workflows/ci.yml', 'a ref moved from a commit with the workflow to one without it');
+  assert.equal(await workflowChange(run, dir, commit, commit, { old: removed }), null, 'a ref moved back to the tip removes nothing');
+  assert.equal(
+    await workflowChange(run, dir, removed, commit, { moved: ['refs/heads/removed'] }),
+    '.github/workflows/ci.yml',
+    'a commit the push brings that removes a workflow, its own ref excluded',
+  );
+  assert.equal(await workflowChange(run, dir, removed, commit, { moved: ['refs/heads/removed'], held: [removed] }), null, 'a commit the repository held before brings nothing');
   const tree = git(dir, 'rev-parse', `${commit}^{tree}`);
   for (const target of [tree, SHA]) assert.equal(await workflowChange(run, dir, target, commit), null, `${target} is not a commit`);
   const failing = async (cwd, args) => (args[0] === 'rev-parse' ? run(cwd, args) : { code: 2, stdout: Buffer.alloc(0), stderr: 'broke' });
@@ -1657,7 +1667,7 @@ test('workflowChange: the first workflow file a commit adds or changes against t
   assert.equal(workflowRefusal('.github/workflows/x.yml'), 'refusing to allow a GitHub App to create or update workflow `.github/workflows/x.yml` without `workflows` permission');
 });
 
-test("the workflows rule: a judged token without workflows: write may not make or move a ref, or a release's tag, to a commit whose workflows differ from the default branch's tip", async () => {
+test("the workflows rule: a judged token without workflows: write may not make or move a ref, or a release's tag, to a commit whose workflows differ from the default branch's tip, or remove one", async () => {
   const { options, dir, commit: old } = repositories({ '.github/workflows/ci.yml': 'on: push\n' });
   // main moves on with a workflow change: the old commit's workflows now differ from the tip.
   const tip = branch(dir, 'main', { '.github/workflows/ci.yml': 'on: pull_request\n' });
@@ -1688,6 +1698,15 @@ test("the workflows rule: a judged token without workflows: write may not make o
   assert.equal((await call('POST', '/repos/o/r/git/refs', { body: { ref: 'refs/heads/topic', sha: tip } })).status, 201, 'a ref at the tip itself');
   await forbidden('PATCH', '/repos/o/r/git/refs/heads/topic', { sha: old, force: true }, 'a ref moved to the older commit');
   assert.equal(tagOf('heads/topic'), tip);
+  // A removal is a workflow change too: of a ref moved off a commit that holds
+  // the workflow, and of a commit no ref holds yet.
+  const removed = branch(dir, 'removed', { '.github/workflows/ci.yml': null });
+  await forbidden('PATCH', '/repos/o/r/git/refs/heads/topic', { sha: removed }, 'a ref moved to a commit that removes the workflow');
+  assert.equal(tagOf('heads/topic'), tip);
+  const loose = await call('POST', '/repos/o/r/git/commits', { body: { message: 'loose', tree: git(dir, 'rev-parse', `${removed}^{tree}`), parents: [tip] } });
+  await forbidden('POST', '/repos/o/r/git/refs', { ref: 'refs/heads/loose', sha: loose.body.sha }, 'a new ref at a commit no ref holds that removes the workflow');
+  assert.equal(tagOf('heads/loose'), null);
+  assert.equal((await call('POST', '/repos/o/r/git/refs', { body: { ref: 'refs/heads/copy', sha: removed } })).status, 201, 'a new ref at a commit another ref holds');
   assert.equal((await call('POST', '/repos/o/r/git/refs', { body: { ref: 'refs/tags/v3', sha: SHA } })).status, 422, 'an object not there is still a 422');
   // A tag that is there is made by no one: the release on a reserved tag is created (reserve-tag.sh's design).
   git(dir, 'tag', 'v1', old);

@@ -61,9 +61,10 @@
 // also held to GitHub's workflows rule (workflowChange,
 // docs/decisions/app-0017-build-tag-reserved-at-push.md) wherever the API
 // makes or moves a ref: POST and PATCH of git/refs, and a release that makes
-// its tag. A commit whose workflow files differ from the default branch's tip
-// is the same 403, logged `forbidden` with the file in `detail`, and nothing
-// is made; a push is held to it in fake-github.mjs.
+// its tag. A commit whose workflow files differ from the default branch's tip,
+// or a move or a commit no ref holds that removes a workflow file, is the same
+// 403, logged `forbidden` with the file in `detail`, and nothing is made; a
+// push is held to it in fake-github.mjs.
 //
 // Each route names the line that calls it. A route nothing here calls is not
 // declared: the handler returns false and the caller answers 501.
@@ -224,25 +225,46 @@ export function workflowRefusal(file) {
  * GitHub's workflows rule (docs/decisions/app-0017-build-tag-reserved-at-push.md):
  * a token without `workflows` permission may not create or move a ref (a
  * branch, a tag, the tag a release makes) to a commit whose workflow files
- * differ from the default branch's tip. The first file under
- * .github/workflows/ that the commit TARGET peels to in DIR adds or changes
- * against BASE, the tip's commit (every one it holds when BASE is null: the
- * default branch has no commit yet); null when there is none, or when TARGET
- * names no commit. A file the commit lacks brings nothing: an orphan gh-pages
- * branch, which holds no workflow, is pushed with GITHUB_TOKEN as any
- * badge publish does. GIT(dir, args) resolves to `{ code, stdout, stderr }`;
- * throws, naming the command, when git fails.
+ * differ from the default branch's tip, nor remove one.
+ *
+ * The first file under .github/workflows/ that the commit TARGET peels to in
+ * DIR adds or changes against BASE, the tip's commit (every one it holds when
+ * BASE is null: the default branch has no commit yet); then the first it
+ * removes against OLD, the ref's commit before the move (none for a new ref);
+ * then the first a commit removes that TARGET brings: one no ref holds, the
+ * refs MOVED (the push's own, already moved) left out and the commits HELD
+ * (their values before it) counted as held. Null when there is none, or when
+ * TARGET names no commit.
+ *
+ * GitHub documents the permission as adding and updating workflow files, and
+ * a file as allowed without it when the same path and contents are on another
+ * branch; it says nothing of removing one. So removals are refused, the
+ * stricter reading, since the fake must not let through what GitHub might
+ * refuse. What is known to pass stays passing: an orphan gh-pages branch,
+ * which holds no workflow and whose commits remove none, is pushed with
+ * GITHUB_TOKEN as any badge publish does, and so is a new ref at a commit the
+ * repository already holds. GIT(dir, args) resolves to `{ code, stdout,
+ * stderr }`; throws, naming the command, when git fails.
  */
-export async function workflowChange(git, dir, target, base) {
+export async function workflowChange(git, dir, target, base, { old = null, moved = [], held = [] } = {}) {
   const peeled = await git(dir, ['rev-parse', '--verify', '--quiet', `${target}^{commit}`]);
   if (peeled.code !== 0) return null;
   const commit = peeled.stdout.toString().trim();
-  const args = base
-    ? ['diff', '--name-only', '-z', '--no-renames', '--diff-filter=AMT', base, commit, '--', WORKFLOWS_DIRECTORY]
-    : ['ls-tree', '-r', '-z', '--name-only', commit, '--', WORKFLOWS_DIRECTORY];
-  const listed = await git(dir, args);
-  if (listed.code !== 0) throw new Error(`git ${args[0]} exited ${listed.code}: ${listed.stderr}`);
-  return listed.stdout.toString().split('\0').find(Boolean) ?? null;
+  const listings = [
+    base
+      ? ['diff', '--name-only', '-z', '--no-renames', '--diff-filter=AMT', base, commit, '--', WORKFLOWS_DIRECTORY]
+      : ['ls-tree', '-r', '-z', '--name-only', commit, '--', WORKFLOWS_DIRECTORY],
+    ...(old ? [['diff', '--name-only', '-z', '--no-renames', '--diff-filter=D', old, commit, '--', WORKFLOWS_DIRECTORY]] : []),
+    ['log', '--format=', '--name-only', '-z', '--no-renames', '--diff-filter=D', commit, '--not', ...held, ...moved.map((ref) => `--exclude=${ref}`), '--all', '--', WORKFLOWS_DIRECTORY],
+  ];
+  for (const args of listings) {
+    const listed = await git(dir, args);
+    if (listed.code !== 0) throw new Error(`git ${args[0]} exited ${listed.code}: ${listed.stderr}`);
+    // A path under .github/workflows/ starts with no white space; log's blank format lines do.
+    const file = listed.stdout.toString().split('\0').map((name) => name.trim()).find(Boolean);
+    if (file) return file;
+  }
+  return null;
 }
 
 /** The token an Authorization header HEADER carries: a Bearer or token value, or a Basic password; null for none. */
@@ -857,13 +879,14 @@ export function createApi(state, log, { repository = () => null, git: runGit, au
   const defaultTip = async (dir) => commitOf(dir, await gitValue(dir, ['symbolic-ref', 'HEAD']));
   /**
    * GitHub's workflows rule (workflowChange) for a ref GRANT's token creates
-   * or moves in DIR to TARGET: a Forbidden naming the workflow file when the
-   * token has no `workflows: write` and TARGET's workflow files differ from
-   * the default branch's tip. A token not judged (GRANT null) may.
+   * or moves in DIR to TARGET, from OLD when it moves one: a Forbidden naming
+   * the workflow file when the token has no `workflows: write` and TARGET's
+   * workflow files differ from the default branch's tip, or the move or a
+   * commit no ref holds removes one. A token not judged (GRANT null) may.
    */
-  const checkWorkflows = async (grant, dir, target) => {
+  const checkWorkflows = async (grant, dir, target, old = null) => {
     if (!grant || allows(grant.permissions, 'workflows')) return;
-    const file = await workflowChange(git, dir, target, await defaultTip(dir));
+    const file = await workflowChange(git, dir, target, await defaultTip(dir), { old });
     if (file) throw new Forbidden(grant.who, 'workflows', `${grant.who}: ${workflowRefusal(file)}`);
   };
   /**
@@ -1580,7 +1603,7 @@ export function createApi(state, log, { repository = () => null, git: runGit, au
       const { sha = '', force } = json(body);
       if (!OBJECT.test(sha)) return answer(422, { message: 'Invalid request' });
       if (force !== true && (await git(dir, ['merge-base', '--is-ancestor', current, sha])).code !== 0) return answer(422, { message: 'Update is not a fast forward' });
-      await checkWorkflows(grant, dir, sha);
+      await checkWorkflows(grant, dir, sha, current);
       if ((await git(dir, ['update-ref', ref, sha])).code !== 0) return answer(422, { message: 'Object does not exist' });
       return answer(200, await refView(dir, ref, sha));
     }

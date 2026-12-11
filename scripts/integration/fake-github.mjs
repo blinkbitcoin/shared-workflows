@@ -28,7 +28,8 @@
 //   permissions (createAuthority in fake-github-api.mjs) needs `contents:
 //   write`, else both are GitHub's 403, logged as `forbidden`; and one that
 //   creates or moves a ref to a commit whose workflow files differ from the
-//   default branch's tip (one under .github/workflows/ it adds or changes;
+//   default branch's tip, or that removes one (one under .github/workflows/
+//   it adds or changes, or a removal by the move or a commit it brings;
 //   workflowChange in fake-github-api.mjs, the rule the API's refs and
 //   releases are held to too) needs `workflows: write`, which a GITHUB_TOKEN
 //   never has: GitHub refuses it ("refusing to allow a GitHub App to create or
@@ -528,9 +529,11 @@ function forbid(route, grant, detail, text) {
  * The first workflow file a ref of COMMANDS, a push into DIR, is created or
  * moved to against GitHub's workflows rule (workflowChange in
  * fake-github-api.mjs): one its commit adds or changes against the default
- * branch's tip, or null. The push has already moved the refs, so the tip is
- * the one before it: the default branch's old value when the push moved it.
- * A deletion brings none.
+ * branch's tip, one it removes against the ref's old value, or one a commit
+ * the push brings removes; or null. The push has already moved the refs, so
+ * the tip is the one before it (the default branch's old value when the push
+ * moved it), and a commit the push brings is one no ref but the push's own
+ * holds, nor any ref's old value. A deleted ref brings none.
  */
 async function changedWorkflow(route, dir, commands) {
   const git = (cwd, args) => runGit(route.git, args, { cwd });
@@ -539,9 +542,11 @@ async function changedWorkflow(route, dir, commands) {
   const current = moved ? null : await git(dir, ['rev-parse', '--verify', '--quiet', `${defaultBranch}^{commit}`]);
   const before = moved ? moved.old : current.code === 0 ? current.stdout.toString().trim() : ZERO_SHA;
   const tip = before === ZERO_SHA ? null : before;
-  for (const { sha } of commands) {
+  const refs = commands.map((command) => command.ref);
+  const held = commands.map((command) => command.old).filter((old) => old !== ZERO_SHA);
+  for (const { sha, old } of commands) {
     if (sha === ZERO_SHA) continue;
-    const file = await workflowChange(git, dir, sha, tip);
+    const file = await workflowChange(git, dir, sha, tip, { old: old === ZERO_SHA ? null : old, moved: refs, held });
     if (file) return file;
   }
   return null;
