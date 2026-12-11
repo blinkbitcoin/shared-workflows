@@ -913,7 +913,9 @@ rather than with the change. On a laptop it is `make check-dependency-age`.
   on that channel, so a beta is not stale because nightlies ship every day.
 - **A prerelease that ships:** a runtime dependency (`dependencies`,
   `optionalDependencies`) whose spec names a prerelease, exact (`2.0.0-beta.3`)
-  or as a range bound (`^2.0.0-beta5`), fails the run, stale or not, until an
+  or as a range bound (`^2.0.0-beta5`, or an upper bound such as
+  `<2.0.0-rc.1`, which takes 2.0.0's earlier prereleases; only `<2.0.0-0`
+  takes none), fails the run, stale or not, until an
   exception below names it with the reason it ships; it is then printed as
   allowed. A development dependency, a tool or a flake input may be a
   prerelease without one, and `--dev` counts every dependency as development.

@@ -4943,7 +4943,9 @@ pnpm exec check-dependency-age --runtime-days 14     # a tighter limit for what 
   prerelease: a package that only ships betas holds nobody back.
 - **A prerelease that ships:** a runtime dependency whose version names a
   prerelease, exact or as a range bound (`"wallet-sdk": "2.0.0-beta.3"`,
-  `"^2.0.0-beta5"`, in `dependencies` or `optionalDependencies`), fails the run
+  `"^2.0.0-beta5"`, or an upper bound such as `"<2.0.0-rc.1"`, which takes
+  2.0.0's earlier prereleases; only `<2.0.0-0` takes none, in `dependencies`
+  or `optionalDependencies`), fails the run
   until an exception names it with the reason it ships, stale or not; a
   development dependency may be a prerelease freely. The contract's
   `runtime-prereleases.package-json` row applies the same rule offline, so the
