@@ -20,15 +20,18 @@ setup() {
   echo archive > "$XCODE_XIP"
   : > "$ORDER"
   # The fake Homebrew: shellenv puts a directory on PATH the toolchain check reads.
-  printf '#!/bin/bash\necho "brew $*" >> "%s"\n[ "$1" != shellenv ] || echo "export HOMEBREW_PREFIX=%s/brew"\n' "$ORDER" "$W" > "$VM_BREW"
+  printf '#!/bin/bash\necho "brew $*" >> "%s"\n[ "$1" != shellenv ] || [ -z "${BREW_FAIL:-}" ] || exit 1\n[ "$1" != shellenv ] || echo "export HOMEBREW_PREFIX=%s/brew"\n' "$ORDER" "$W" > "$VM_BREW"
   as_fakes "$VM_BREW"
   printf 'echo "toolchain.sh $* in $PWD, HOMEBREW_PREFIX=${HOMEBREW_PREFIX:-}" >> "%s"\nexit "${TOOLCHAIN_STATUS:-0}"\n' "$ORDER" > "$W/setup/toolchain.sh"
   printf 'echo "ios.sh $* in $PWD" >> "%s"\nexit "${IOS_STATUS:-0}"\n' "$ORDER" > "$W/setup/ios.sh"
   stub_cmd xip '[ -n "${XIP_FAILS:-}" ] && exit 1; [ -n "${XIP_EMPTY:-}" ] || mkdir -p Xcode.app/Contents'
-  stub_cmd defaults 'echo "${APP_VERSION:-26.1}"'
-  stub_cmd sudo 'echo "sudo $*" >> "$ORDER"; case "$1" in xcode-select|xcodebuild|installer) exit 0 ;; esac; exec "$@"'
+  stub_cmd defaults '[ -z "${DEFAULTS_FAIL:-}" ] || exit 1; echo "${APP_VERSION:-26.1}"'
+  # SUDO_FAIL: fail the call that starts with it ("mv", "xcodebuild -license", "tee").
+  stub_cmd sudo 'echo "sudo $*" >> "$ORDER"; case "$* " in "${SUDO_FAIL:-no such call} "*) exit 1 ;; esac; case "$1" in xcode-select|xcodebuild|installer) exit 0 ;; esac; exec "$@"'
   stub_cmd xcodebuild 'echo "xcodebuild $*" >> "$ORDER"; exit "${PLATFORM_STATUS:-0}"'
-  stub_cmd curl 'while [ $# -gt 0 ]; do case "$1" in -o) : > "$2"; shift ;; esac; shift; done; exit "${CURL_STATUS:-0}"'
+  # CURL_FAIL_FOR: fail only the download whose address holds it.
+  stub_cmd curl '[ -z "${CURL_FAIL_FOR:-}" ] || case "$*" in *"$CURL_FAIL_FOR"*) exit 1 ;; esac
+while [ $# -gt 0 ]; do case "$1" in -o) : > "$2"; shift ;; esac; shift; done; exit "${CURL_STATUS:-0}"'
   stub_cmd shasum - << 'BODY'
 case "$3" in
   *.pkg) printf '%s  %s\n' "${BREW_SHA:-$HOMEBREW_PKG_SHA256}" "$3" ;;
@@ -37,7 +40,8 @@ esac
 BODY
   stub_cmd tar 'echo "tar $*" >> "$ORDER"; exit "${TAR_STATUS:-0}"'
   stub_cmd xcrun 'echo "xcrun $*" >> "$ORDER"'
-  stub_cmd zsh 'printf %s "${LOGIN_PATH-/opt/homebrew/bin:/usr/bin:/bin}"'
+  stub_cmd zsh '[ -z "${ZSH_FAIL:-}" ] || exit 1
+printf %s "${LOGIN_PATH-/opt/homebrew/bin:/usr/bin:/bin}"'
 }
 
 # provision - one run, from a fresh archive and no Xcode yet, as Packer would.
@@ -127,6 +131,49 @@ ruby = \"$RUNNER_RUBY_VERSION\"" ] || fail "wrong toolchain: $(cat "$W/home/tool
   rm "$VM_BREW"
   provision
   [ "$status" -ne 0 ] && contains "$output" "no Homebrew at $VM_BREW" || fail "no brew: $output"
+}
+
+# Each of these steps fails alone, and the run stops there naming it.
+@test "a failing Xcode step dies naming it, and the later steps never run" {
+  DEFAULTS_FAIL=1 provision
+  [ "$status" -ne 0 ] && contains "$output" "cannot read the version of " || fail "defaults: $output"
+  SUDO_FAIL="mv" provision
+  [ "$status" -ne 0 ] && contains "$output" "could not move Xcode to $W/applications/Xcode_26.1.app" || fail "mv: $output"
+  SUDO_FAIL="xcode-select" provision
+  [ "$status" -ne 0 ] && contains "$output" "xcode-select could not select $W/applications/Xcode_26.1.app" || fail "xcode-select: $output"
+  [ -z "$(grep '^sudo xcodebuild' "$ORDER")" ] || fail "went on past xcode-select: $(order)"
+  : > "$ORDER"
+  SUDO_FAIL="xcodebuild -license" provision
+  [ "$status" -ne 0 ] && contains "$output" "could not accept the Xcode licence" || fail "licence: $output"
+  ! grep -q 'runFirstLaunch' "$ORDER" || fail "went on past the licence: $(order)"
+  SUDO_FAIL="xcodebuild -runFirstLaunch" provision
+  [ "$status" -ne 0 ] && contains "$output" "Xcode's first launch failed" || fail "first launch: $output"
+}
+
+@test "a failing Homebrew installer or shellenv dies naming it" {
+  SUDO_FAIL="installer" provision
+  [ "$status" -ne 0 ] && contains "$output" "the Homebrew installer failed" || fail "installer: $output"
+  BREW_FAIL=1 provision
+  [ "$status" -ne 0 ] && contains "$output" "$VM_BREW shellenv failed" || fail "shellenv: $output"
+  ! grep -q '^toolchain.sh' "$ORDER" || fail "the toolchain ran after shellenv failed"
+}
+
+@test "a failing Actions runner download dies naming it, though Homebrew downloaded" {
+  source "$REPO_ROOT/scripts/lib/versions.sh"
+  CURL_FAIL_FOR="actions-runner" provision
+  [ "$status" -ne 0 ] && contains "$output" "could not download the Actions runner from https://github.com/actions/runner/releases/download/v$ACTIONS_RUNNER_VERSION/" || fail "runner: $output"
+  contains "$(stub_calls curl)" "Homebrew.pkg" || fail "Homebrew was not downloaded first: $(stub_calls curl)"
+  ! grep -q '^tar ' "$ORDER" || fail "unpacked after a failed download"
+}
+
+@test "a login zsh that fails dies naming it" {
+  ZSH_FAIL=1 provision
+  [ "$status" -ne 0 ] && contains "$output" "a login zsh could not print its PATH" || fail "zsh: $output"
+}
+
+@test "an sshd configuration that cannot be written dies naming the file" {
+  SUDO_FAIL="tee" provision
+  [ "$status" -ne 0 ] && contains "$output" "could not write $W/etc/ssh/sshd_config.d/100-macos-runner.conf" || fail "sshd: $output"
 }
 
 @test "missing template variables are all named at once" {

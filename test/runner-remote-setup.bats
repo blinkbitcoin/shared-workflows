@@ -10,7 +10,7 @@
 # directory and current repointed; the fake scp copies into it. gh, launchctl
 # and pnpm are fakes.
 #
-# Covers every exit path: no HOST, a bad URL, an unknown flag, a flag without
+# Covers every exit path (the laptop's temporary directory and the Xcode archive's size unreadable included): no HOST, a bad URL, an unknown flag, a flag without
 # its value, a bad --mode, --runners, --vm-cpus or --vm-memory-gb, --status with --remove, --remove without
 # a URL, too many arguments, a malformed REMOTE_SETUP_WAIT_SECONDS or
 # REMOTE_RUNNER_HOME; gh not logged in; no version to name the files by, from a
@@ -650,6 +650,26 @@ shipped() {
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ "$(record mode)" = tart ] && [ "$(record count)" = "<unset>" ] && [ "$(record xip)" = "<unset>" ] ||
     fail "record: $(cat "$MAC_HOME/host-setup.record")"
+}
+
+@test "no temporary directory on the laptop stops the run before anything is shipped" {
+  stub_cmd mktemp '[ "$*" != "-d" ] || exit 1
+exec /usr/bin/mktemp "$@"'
+  laptop_setup mac https://github.com/example-owner --mode tart
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "could not create a temporary directory" || fail "output: $output"
+  [ -z "$(stub_calls scp)" ] || fail "scp ran: $(stub_calls scp)"
+  [ ! -e "$MAC_HOME/host-setup.record" ] || fail "host-setup ran"
+}
+
+@test "tart mode stops when the size of the Xcode archive cannot be read" {
+  local xip="$BASE/Xcode_26.1.xip"
+  printf 'an Xcode archive\n' >"$xip"
+  stub_cmd wc 'exit 1'
+  RUNNER_XCODE_XIP="$xip" laptop_setup mac https://github.com/example-owner --mode tart
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "could not read the size of $xip" || fail "output: $output"
+  [ ! -e "$MAC_HOME/macos-runner/xcode/Xcode_26.1.xip" ] || fail "the archive was copied"
 }
 
 @test "tart mode copies an Xcode archive on the laptop to the Mac once, and stops when it cannot" {

@@ -16,6 +16,16 @@ setup() {
   KEY_B64="$(openssl base64 -A -in "$BATS_TEST_TMPDIR/key.pem")"
   export KEY_B64 WORKFLOWS_RETRY_DELAY_SECONDS=0
   stub_cmd security 'printf "%s" "$KEY_B64"'
+  # mktemp is told to make its directory under TMPDIR (macOS ignores TMPDIR
+  # for a bare `mktemp -d`), so the script's work directory is one place.
+  stub_cmd mktemp '[ "$*" = "-d" ] || exec /usr/bin/mktemp "$@"
+exec /usr/bin/mktemp -d "$TMPDIR/work.XXXXXX"'
+  # openssl does the base64 and the signing, so a key file would have to exist
+  # when it runs; the fake looks for one at every call, then runs the real tool.
+  OPENSSL_REAL="$(command -v openssl)"
+  export OPENSSL_REAL
+  stub_cmd openssl 'grep -rlE "PRIVATE KEY|LS0tLS1CRUdJTi" "$TMPDIR" >> "$BATS_TEST_TMPDIR/key-files" 2> /dev/null || true
+exec "$OPENSSL_REAL" "$@"'
   # curl answers by method and URL: TOKEN_STATUS, JIT_STATUS, LIST_STATUS and
   # DELETE_STATUS choose the HTTP status. It writes the body to the -o file,
   # prints the status for -w, and saves its stdin and request body.
@@ -81,6 +91,7 @@ app() { run --separate-stderr bash "$SCRIPT" --config "$CONFIG" "$@"; }
   [ ! -s "$BATS_TEST_TMPDIR/key-files" ] || fail "a key file existed while the script ran: $(cat "$BATS_TEST_TMPDIR/key-files")"
   [ -z "$(grep -rl "PRIVATE KEY" "$TMPDIR" 2> /dev/null)" ] || fail "a key file is left under $TMPDIR"
   [ "$(stub_calls curl | wc -l | tr -d ' ')" -ge 1 ] || fail "curl never ran, so the check saw nothing"
+  contains "$(stub_calls openssl)" "dgst -sha256 -sign" || fail "openssl never signed, so the check saw nothing: $(stub_calls openssl)"
 }
 
 @test "jit prints the encoded configuration alone on stdout, from the organisation's endpoint" {

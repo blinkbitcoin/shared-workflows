@@ -151,7 +151,11 @@ images: macos-runner-26.1-20261209-abcdef0"
   [ "$status" -eq 0 ] && [[ "$output" =~ ^pid=[0-9]+\ vm=slot1-9$ ]] || fail "wrong state: $output"
   mkdir -p "$BATS_TEST_TMPDIR/state"
   printf 'pid=%s vm=slot1-live\n' "$$" > "$BATS_TEST_TMPDIR/state/slot1"
-  printf 'pid=999999 vm=slot2-dead\n' > "$BATS_TEST_TMPDIR/state/slot2"
+  # A pid that is dead for certain: a process started here and reaped.
+  sleep 0 &
+  dead=$!
+  wait "$dead"
+  printf 'pid=%s vm=slot2-dead\n' "$dead" > "$BATS_TEST_TMPDIR/state/slot2"
   in_lib "export RUNNER_STATE_DIR='$BATS_TEST_TMPDIR/state'; tart_state_live_vms"
   [ "$status" -eq 0 ] && [ "$output" = slot1-live ] || fail "wrong live machines: $output"
   in_lib "export RUNNER_STATE_DIR='$BATS_TEST_TMPDIR/state'; tart_state_clear 1; ls \$RUNNER_STATE_DIR"

@@ -241,19 +241,46 @@ rm_inside_roots() {
   [ -f "$RUNNER_DIR/elsewhere/file" ] || fail "removed"
 }
 
-@test "nothing runs for a missing path, a missing xcrun or a missing pnpm" {
-  local tools="$BATS_TEST_TMPDIR/tools" tool
-  mkdir -p "$tools"
-  for tool in dirname find awk id date mkdir rmdir; do ln -s "$(command -v "$tool")" "$tools/$tool"; done
+# tools_without DIRECTORY NAME...: DIRECTORY holding a link to every tool the
+# script uses, but not the NAMEs given, so `command -v NAME` finds nothing.
+tools_without() {
+  local directory="$1" tool path
+  shift
+  mkdir -p "$directory"
+  for tool in dirname find awk id date mkdir rmdir rm cat sed stat touch sysctl sleep ls mv ln head tr sort grep basename mktemp uname; do
+    case " $* " in *" $tool "*) continue ;; esac
+    path="$(command -v "$tool" || true)"
+    [ -z "$path" ] || ln -s "$path" "$directory/$tool"
+  done
+}
+
+@test "nothing runs for a missing path or a missing xcrun" {
+  local tools="$BATS_TEST_TMPDIR/tools"
+  tools_without "$tools"
   run env PATH="$BATS_TEST_TMPDIR/stub-bin-only:$tools" /bin/bash "$SCRIPT" completed </dev/null
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   not_contains "$output" "erased every simulator" || fail "output: $output"
   not_contains "$output" "emptied" || fail "output: $output"
+  not_contains "$output" "cleanup stopped with status" || fail "the script stopped early: $output"
   # And with every fake on PATH but no directory to clean, rm never runs.
   cleanup completed
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ -z "$(removed)" ] || fail "rm ran: $(removed)"
   not_contains "$output" "::warning::" || fail "output: $output"
+}
+
+@test "without pnpm the store is never measured or emptied, and nothing is warned" {
+  local tools="$BATS_TEST_TMPDIR/tools"
+  tools_without "$tools"
+  /bin/rm -f "$BATS_TEST_TMPDIR/stub-bin/pnpm"
+  fill_caches
+  PATH="$BATS_TEST_TMPDIR/stub-bin:$tools" command -v pnpm >/dev/null && fail "pnpm is still on PATH"
+  FAKE_DU_DERIVED_KB=$((40 * GB)) FAKE_DU_PNPM_KB=$((90 * GB)) run env PATH="$BATS_TEST_TMPDIR/stub-bin:$tools" /bin/bash "$SCRIPT" completed </dev/null
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  not_contains "$output" "::warning::" || fail "output: $output"
+  contains "$output" "Xcode DerivedData" || fail "the other caches were not handled: $output"
+  empty "$DERIVED" || fail "DerivedData over its cap was kept"
+  [ -f "$STORE/file" ] || fail "the pnpm store was emptied without pnpm to name it"
 }
 
 @test "pnpm printing no store is a warning, not a guess" {

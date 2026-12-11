@@ -241,6 +241,35 @@ BODY
   ! grep -q 'github-app' "$ORDER" || fail "went on: $(order)"
 }
 
+@test "a df that fails after the cleaning takes no job, and the cleaning ran" {
+  free_gb 40
+  stub_cmd df '[ "$(wc -l < "$BATS_TEST_TMPDIR/stub-calls/df.log")" -le 1 ] || exit 1
+printf "Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x 1 1 %s 1%% /\n" "$(cat "$FREE_FILE")"'
+  run bash "$SCRIPT" 1 --once --config "$CONFIG"
+  [ "$status" -eq 1 ] || fail "expected 1, got $status: $output"
+  grep -q '^disk-clean' "$ORDER" || fail "cleaner not run: $(order)"
+  [[ "$output" == *"slot 1: could not read the free space"* ]] || fail "no message: $output"
+  ! grep -q 'github-app' "$ORDER" || fail "went on: $(order)"
+  [ ! -e "$RUNNER_STATE_DIR/slot1" ] || fail "state left"
+}
+
+@test "a log directory that cannot be created stops the slot naming it" {
+  : > "$BATS_TEST_TMPDIR/not-a-directory"
+  RUNNER_LOG_DIR="$BATS_TEST_TMPDIR/not-a-directory/logs" run bash "$SCRIPT" 1 --once --config "$CONFIG"
+  [ "$status" -eq 1 ] || fail "expected 1, got $status: $output"
+  [[ "$output" == *"slot 1: cannot create $BATS_TEST_TMPDIR/not-a-directory/logs"* ]] || fail "no message: $output"
+  [ ! -s "$ORDER" ] || fail "went on: $(order)"
+}
+
+@test "a state directory that cannot be created stops the slot naming it" {
+  # The configuration puts the state under its own directory, as `state`.
+  : > "$HOME_DIR/state"
+  run bash "$SCRIPT" 1 --once --config "$CONFIG"
+  [ "$status" -eq 1 ] || fail "expected 1, got $status: $output"
+  [[ "$output" == *"slot 1: cannot create $HOME_DIR/state"* ]] || fail "no message: $output"
+  [ ! -s "$ORDER" ] || fail "went on: $(order)"
+}
+
 @test "a github-app failure clones nothing" {
   export JIT_STATUS=1
   run bash "$SCRIPT" 1 --once --config "$CONFIG"
@@ -404,6 +433,8 @@ BODY
   echo "low disk" > "$RUNNER_STATE_DIR/slot1.waiting"
   export JIT_STATUS=1
   run bash "$SCRIPT" 1 --once --config "$CONFIG"
+  [ "$status" -eq 1 ] || fail "expected 1, got $status: $output"
+  [[ "$output" == *"could not mint a just-in-time runner configuration"* ]] || fail "the slot did not get as far as the registration: $output"
   [ ! -e "$RUNNER_STATE_DIR/slot1.waiting" ] || fail "stale waiting reason kept"
 }
 
@@ -603,6 +634,7 @@ BODY
   [ ! -e "$RUNNER_STATE_DIR/slot1" ] || fail "state left"
   export MOUNT_ERROR=""
   run bash "$SCRIPT" 1 --once --config "$CONFIG"
+  [ "$status" -eq 1 ] || fail "expected 1, got $status: $output"
   grep -q 'not usable in slot1-[0-9-]* (status 3): the mount printed no error$' "$RUNNER_STATE_DIR/slot1.last" ||
     fail "wrong record: $(cat "$RUNNER_STATE_DIR/slot1.last")"
 }
