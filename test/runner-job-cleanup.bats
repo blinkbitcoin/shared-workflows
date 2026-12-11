@@ -22,10 +22,13 @@
 # only WORKFLOWS_SIM_NAME's simulator erased (its shutdown failing tolerated,
 # its erase failing a problem); the busy mark written at start, cleared at
 # completion and after a failed start, under RUNNER_INDEX or 1, a malformed
-# index refused; another runner's fresh mark skipping a cap overrun and the
-# shared caches, and failing a short start naming why, while a stale one is
-# passed over; the lock released after every run, a held one leaving the
-# shared caches alone after its wait, an hour-old one taken over, two waiters
+# index refused; another runner's fresh mark skipping a cap overrun, the
+# shared caches and TMPDIR's old entries, and failing a short start naming
+# why, while a stale one is passed over; TMPDIR pruned under the lock; the
+# lock released after every run, a held one leaving the shared caches alone
+# after its wait, one whose hook exited, one older than the last boot and one
+# holding no process id (with a boot time and without) each taken over under
+# its own reason, against a fake sysctl, two waiters
 # taking one over at once (the second giving back the live lock it moved, or
 # naming it when it cannot), another hook's lock never let go, and a
 # malformed wait refused; and no place for that state only a problem.
@@ -70,6 +73,11 @@ case "$2 ${3:-}" in
   "erase "*) [ -z "${FAKE_ERASE_FAIL:-}" ] ;;
 esac'
   stub_cmd pnpm 'printf "%s\n" "${FAKE_PNPM_STORE-$HOME/Library/pnpm/store/v10}"'
+  # sysctl -n kern.boottime: FAKE_BOOT_TIME (seconds since the epoch), or no
+  # boot time at all, as on Linux; never the machine's own, which would decide
+  # a case differently on a Mac and in CI.
+  stub_cmd sysctl '[ -n "${FAKE_BOOT_TIME:-}" ] || exit 1
+printf "{ sec = %s, usec = 0 } Thu Jan  1 00:00:00 1970\n" "$FAKE_BOOT_TIME"'
   # Removing frees space: with FAKE_FREE_AFTER_KB, df reports it from then on.
   stub_cmd rm '[ -z "${FAKE_FREE_AFTER_KB:-}" ] || echo "$FAKE_FREE_AFTER_KB" >"$FREE_FILE"
 exec /bin/rm "$@"'
@@ -299,6 +307,30 @@ tools_without() {
   rm_inside_roots
 }
 
+# Every runner on the Mac runs as one user, so TMPDIR is theirs together: a
+# day-old metro-cache there can be another runner's live Metro cache.
+@test "while another runner is busy, TMPDIR's old entries are left alone" {
+  busy 2
+  fill "$TMPDIR/metro-cache"
+  touch -t 202001010000 "$TMPDIR/metro-cache"
+  RUNNER_INDEX=1 cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ -f "$TMPDIR/metro-cache/file" ] || fail "TMPDIR was pruned while runner 2 was busy"
+  contains "$output" "left TMPDIR's old entries alone: runner 2 is running a job" || fail "output: $output"
+  not_contains "$output" "::warning::" || fail "a skip was a problem: $output"
+}
+
+@test "TMPDIR is pruned under the cache lock, like the other shared caches" {
+  fill "$TMPDIR/metro-cache"
+  touch -t 202001010000 "$TMPDIR/metro-cache"
+  stub_cmd rm '[ ! -d "$HOME/.macos-runner/cache-lock" ] || echo "$*" >>"$HOME/under-lock"
+exec /bin/rm "$@"'
+  cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ ! -e "$TMPDIR/metro-cache" ] || fail "the day-old entry is still there"
+  grep -q "$TMPDIR/metro-cache" "$HOME/under-lock" 2>/dev/null || fail "TMPDIR was pruned without the lock: $(cat "$HOME/under-lock" 2>/dev/null)"
+}
+
 @test "TMPDIR set to / is refused" {
   TMPDIR=/ cleanup completed
   [ "$status" -eq 0 ] || fail "exited $status: $output"
@@ -473,9 +505,8 @@ tools_without() {
   # BSD date takes -v, GNU date -d; neither knows the other.
   hour_ago="$(date -v-1H +%Y%m%d%H%M 2>/dev/null || date -d '1 hour ago' +%Y%m%d%H%M)"
   busy 2 "$hour_ago"
-  stub_cmd sysctl 'echo "{ sec = $(date +%s), usec = 0 } now"'
   fill_caches
-  FAKE_DU_PNPM_KB=$((50 * GB)) cleanup completed
+  FAKE_BOOT_TIME="$(date +%s)" FAKE_DU_PNPM_KB=$((50 * GB)) cleanup completed
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   empty "$STORE" || fail "the store over its cap was kept: $output"
   contains "$output" "passing over runner 2's busy mark: it is older than the last boot" || fail "output: $output"
@@ -508,27 +539,34 @@ tools_without() {
   wait "$dead"
   echo "$dead" >"$STATE/cache-lock/pid"
   fill_caches
-  RUNNER_CACHE_LOCK_WAIT_SECONDS=0 FAKE_DU_COCOAPODS_KB=$((50 * GB)) cleanup completed
+  # A boot long before the lock, so only the exited process decides.
+  FAKE_BOOT_TIME=1 RUNNER_CACHE_LOCK_WAIT_SECONDS=0 FAKE_DU_COCOAPODS_KB=$((50 * GB)) cleanup completed
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   empty "$COCOAPODS" || fail "the cache over its cap was kept: $output"
   contains "$output" "took over $STATE/cache-lock: its hook, process $dead, has exited" || fail "output: $output"
   [ ! -d "$STATE/cache-lock" ] || fail "the lock was left behind"
   ! ls -d "$STATE"/cache-lock.stale.* >/dev/null 2>&1 || fail "the stale lock was left aside"
-  # A process id reused after a reboot: the lock predates the boot. (Where
-  # sysctl has no boot time, an old lock with no process id is stale too.)
+  # A process id reused after a reboot: the lock, naming a live process,
+  # predates the boot.
   mkdir -p "$STATE/cache-lock"
   echo "$$" >"$STATE/cache-lock/pid"
   touch -t 202001010000 "$STATE/cache-lock"
-  if sysctl -n kern.boottime >/dev/null 2>&1; then
-    fill_caches
-    RUNNER_CACHE_LOCK_WAIT_SECONDS=0 FAKE_DU_COCOAPODS_KB=$((50 * GB)) cleanup completed
-    contains "$output" "took over $STATE/cache-lock: it is older than the last boot" || fail "output: $output"
-  fi
-  rm -rf "$STATE/cache-lock"
-  mkdir -p "$STATE/cache-lock"
-  touch -t 202001010000 "$STATE/cache-lock"
-  RUNNER_CACHE_LOCK_WAIT_SECONDS=0 cleanup completed
-  contains "$output" "took over $STATE/cache-lock:" || fail "an old lock with no process id was kept: $output"
+  fill_caches
+  FAKE_BOOT_TIME="$(date +%s)" RUNNER_CACHE_LOCK_WAIT_SECONDS=0 FAKE_DU_COCOAPODS_KB=$((50 * GB)) cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "took over $STATE/cache-lock: it is older than the last boot" || fail "output: $output"
+  empty "$COCOAPODS" || fail "the cache over its cap was kept: $output"
+}
+
+@test "a lock that holds no process id a minute after it was made is taken over, with a boot time or without one" {
+  for boot in 1 ""; do
+    mkdir -p "$STATE/cache-lock"
+    touch -t 202001010000 "$STATE/cache-lock"
+    FAKE_BOOT_TIME="$boot" RUNNER_CACHE_LOCK_WAIT_SECONDS=0 cleanup completed
+    [ "$status" -eq 0 ] || fail "exited $status (boot time '$boot'): $output"
+    contains "$output" "took over $STATE/cache-lock: it holds no process id" || fail "an old lock with no process id (boot time '$boot'): $output"
+    [ ! -d "$STATE/cache-lock" ] || fail "the lock was left behind (boot time '$boot')"
+  done
 }
 
 @test "a lock a live hook holds is never taken over, and it records the holder's process id" {
@@ -536,8 +574,7 @@ tools_without() {
   echo "$$" >"$STATE/cache-lock/pid"
   touch -t 202001010000 "$STATE/cache-lock"
   # A boot time older than the lock, so only the process id decides.
-  stub_cmd sysctl 'echo "{ sec = 1, usec = 0 } Thu Jan  1 00:00:01 1970"'
-  RUNNER_CACHE_LOCK_WAIT_SECONDS=1 cleanup completed
+  FAKE_BOOT_TIME=1 RUNNER_CACHE_LOCK_WAIT_SECONDS=1 cleanup completed
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$output" "could not take $STATE/cache-lock" || fail "a live hook's lock was taken: $output"
   [ "$(cat "$STATE/cache-lock/pid")" = "$$" ] || fail "the holder's lock was touched"

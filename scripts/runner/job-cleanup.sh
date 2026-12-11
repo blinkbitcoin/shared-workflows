@@ -18,7 +18,8 @@
 #            always exits 0, so a cleanup problem never turns a passed job red.
 #
 # Cleaned every job: the simulators (shut down and erased), the CoreSimulator
-# caches, Maestro's test output, and TMPDIR entries more than a day old.
+# caches, Maestro's test output, and TMPDIR entries more than a day old (the
+# last three shared by every runner of the Mac, below).
 #
 # Several runners on one Mac, under one user (scripts/runner/adapters/host.sh),
 # share $HOME, so the hooks keep out of each other's way:
@@ -29,10 +30,11 @@
 #     ~/.macos-runner/busy/<RUNNER_INDEX> (default 1), holding its process id
 #     and the time, and clears the mark at completion; a mark older than 24
 #     hours is stale and ignored;
-#   - what the runners share (the CoreSimulator caches, Maestro's test output
-#     and the three kept caches) is emptied only while this hook holds
-#     ~/.macos-runner/cache-lock (a directory: mkdir either makes it or fails,
-#     holding the holder's process id) and no other runner is busy. The lock
+#   - what the runners share (the CoreSimulator caches, Maestro's test
+#     output, TMPDIR's old entries and the three kept caches) is emptied only
+#     while this hook holds ~/.macos-runner/cache-lock (a directory: mkdir
+#     either makes it or fails, holding the holder's process id) and no other
+#     runner is busy. The lock
 #     is held only for the busy mark's write and for those shared deletions,
 #     never for this runner's own cleaning. A cap overrun is skipped, with a
 #     log line, until a later hook finds the Mac idle; the low-disk gate at
@@ -398,6 +400,26 @@ cap_cache() {
 for cache_index in "${!cache_names[@]}"; do
   cap_cache "${cache_names[cache_index]}" "${cache_paths[cache_index]}" "${cache_caps[cache_index]}"
 done
+
+# Metro's and Jest's haste caches, and whatever else a job left in the
+# per-user temporary directory, once it is a day old. Every runner on the Mac
+# runs as this user, so TMPDIR is shared too: a metro-cache keeps the time it
+# was made while another runner's Metro uses it, so it is pruned only under
+# the lock and while no other runner is busy.
+tmp="${TMPDIR:-}"
+if [ -n "$tmp" ] && [ -d "$tmp" ]; then
+  tmp_real="$(cd "$tmp" && pwd -P)"
+  if [ "$tmp_real" = / ]; then
+    problem "not cleaning TMPDIR: it is /"
+  elif [ -n "$blocked" ]; then
+    log "left TMPDIR's old entries alone: $blocked"
+  else
+    user="$(id -un)"
+    find "$tmp_real" -mindepth 1 -maxdepth 1 -user "$user" -mtime +0 -exec rm -rf {} + ||
+      problem "could not remove the old entries of $tmp"
+    log "removed this user's entries older than a day from $tmp"
+  fi
+fi
 # The rest is this runner's own: no lock needed.
 release_lock
 
@@ -408,20 +430,6 @@ if [ "$phase" = completed ]; then
   remove_contents "${GITHUB_WORKSPACE:-}" "$work"
 fi
 
-# Metro's and Jest's haste caches, and whatever else a job left in the
-# per-user temporary directory, once it is a day old.
-tmp="${TMPDIR:-}"
-if [ -n "$tmp" ] && [ -d "$tmp" ]; then
-  tmp_real="$(cd "$tmp" && pwd -P)"
-  if [ "$tmp_real" = / ]; then
-    problem "not cleaning TMPDIR: it is /"
-  else
-    user="$(id -un)"
-    find "$tmp_real" -mindepth 1 -maxdepth 1 -user "$user" -mtime +0 -exec rm -rf {} + ||
-      problem "could not remove the old entries of $tmp"
-    log "removed this user's entries older than a day from $tmp"
-  fi
-fi
 
 after="$(free_kilobytes)"
 # Before a job, the kept caches give way to the free space the job needs: under

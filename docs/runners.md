@@ -394,7 +394,8 @@ Cleaned every job:
 - the CoreSimulator caches and Maestro's test output, which the runners share
   (below);
 - after the job, its `RUNNER_TEMP` and its workspace;
-- this user's entries in `$TMPDIR` older than a day (Metro and haste caches).
+- this user's entries in `$TMPDIR` older than a day (Metro and haste caches),
+  which the runners share too (below).
 
 Kept between jobs, each measured with `du -sk` and emptied, alone, once it
 grows past its cap (whole gigabytes, set in the runner's `.env`):
@@ -415,7 +416,8 @@ hooks keep out of each other's way. Each runner marks itself busy at the start
 of a job, in `~/.macos-runner/busy/<RUNNER_INDEX>` (its process id and the
 time), and clears the mark when the job completes; a mark more than 24 hours
 old, or older than the last boot, is stale and passed over. What the runners share (the three kept caches,
-DerivedData among them, the CoreSimulator caches and Maestro's test output) is
+DerivedData among them, the CoreSimulator caches, Maestro's test output and
+`$TMPDIR`, where a day-old `metro-cache` may be another runner's live one) is
 emptied only while the hook holds `~/.macos-runner/cache-lock`, a directory
 `mkdir` either makes or fails to, holding the hook's process id, and no other
 runner is busy. Otherwise a cache over its cap is skipped, with a log line,
