@@ -95,7 +95,7 @@ checking before you move the pin.
 
 ### Moving to a version that pins Xcode 27 and Android 37
 
-This version changes three things a caller written from an older guide has to
+This version changes four things a caller written from an older guide has to
 follow, all in the same pin bump:
 
 - **The macOS runner.** Every `macos-runner` default moves from `macos-26` to
@@ -124,6 +124,15 @@ follow, all in the same pin bump:
   `@blinkbitcoin/app-tooling/expo/platform-versions`. The `Contract` job is red
   until `pnpm exec sync-tooling` has run; each row's fix says the rest
   ([sync-tooling](#sync-tooling), [Platform versions](#platform-versions)).
+- **The UIKit scene lifecycle.** An iOS app built with the iOS 27 SDK that has
+  not adopted it does not launch: UIKit stops it with a breakpoint trap before
+  any of its code runs, which an E2E run reports as an app that never asked
+  Metro for its bundle. Expo SDK 58 adopts it in what prebuild writes, so an
+  Expo app moves to SDK 58. A bare app adds a `SceneDelegate` that creates the
+  window and starts React Native, takes deep links in
+  `scene:openURLContexts:`, and is named in `Info.plist` under
+  `UIApplicationSceneManifest`. `verify-ios`'s `scene-lifecycle` row fails a
+  release build whose `Info.plist` names no scene delegate.
 
 ## The contract check
 

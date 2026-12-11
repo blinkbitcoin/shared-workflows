@@ -17,7 +17,7 @@
 # an .ipa; every usage error and a missing artifact (2); a repository root that
 # does not exist (2); and each FAIL (1) - no .app, an unsupported artifact, an
 # .ipa unzip cannot read, no Info.plist, a wrong version, build number or
-# bundle identifier, no executable, a simulator slice, codesign rejecting the
+# bundle identifier, no scene delegate, no executable, a simulator slice, codesign rejecting the
 # app, an ad-hoc signature, no provisioning profile, get-task-allow, OTA not
 # matching OTA_ENABLED, no update URL, a missing or stale fingerprint, the wrong
 # channel, a text bundle naming Metro, an EXPO_PUBLIC_* value not inlined, a
@@ -80,6 +80,9 @@ try:
 except Exception:
     sys.exit(1)
 for part in key.split("."):
+    if isinstance(value, list) and part.isdigit() and int(part) < len(value):
+        value = value[int(part)]
+        continue
     if not isinstance(value, dict) or part not in value:
         sys.exit(1)
     value = value[part]
@@ -152,10 +155,12 @@ RELEASE=(APP_VERSION=1.2.3 APP_BUILD_NUMBER=42 IOS_BUNDLE_ID=sv.blink.reactnativ
 # expo (a plist to copy in as Expo.plist), fingerprint, executable, plist (no
 # to leave Info.plist out), at (the directory to put it in), xcode (DTXcode,
 # the pinned Xcode by default), sdk (DTPlatformVersion) and minimum
-# (MinimumOSVersion), the pinned ones by default. Prints its path.
+# (MinimumOSVersion), the pinned ones by default, and scene (the scene
+# delegate's class, SceneDelegate by default; empty for no scene manifest).
+# Prints its path.
 fake_app() {
   local version=1.2.3 build=42 bundle_id=sv.blink.reactnativemobiletemplate arch=arm64 bundle=hermes expo='' \
-    fingerprint='' executable=Fake plist=yes at="$dir" xcode sdk="$IOS_SDK_VERSION" minimum="$IOS_DEPLOYMENT_TARGET" pair
+    fingerprint='' executable=Fake plist=yes at="$dir" xcode sdk="$IOS_SDK_VERSION" minimum="$IOS_DEPLOYMENT_TARGET" scene=SceneDelegate pair
   # 27.2 is DTXcode 2720.
   xcode="$(printf '%02d%d0' "${IOS_XCODE_VERSION%%.*}" "${IOS_XCODE_VERSION#*.}")"
   for pair in "$@"; do
@@ -174,6 +179,7 @@ fake_app() {
       [ -z "$xcode" ] || printf '<key>DTXcode</key><string>%s</string>\n' "$xcode"
       [ -z "$sdk" ] || printf '<key>DTPlatformVersion</key><string>%s</string>\n' "$sdk"
       [ -z "$minimum" ] || printf '<key>MinimumOSVersion</key><string>%s</string>\n' "$minimum"
+      [ -z "$scene" ] || printf '<key>UIApplicationSceneManifest</key><dict><key>UISceneConfigurations</key><dict><key>UIWindowSceneSessionRoleApplication</key><array><dict><key>UISceneDelegateClassName</key><string>%s</string></dict></array></dict></dict>\n' "$scene"
       printf '</dict></plist>\n'
     } > "$app/Info.plist"
   fi
@@ -251,10 +257,11 @@ PY
   contains "$output" "ok xcode: Xcode $IOS_XCODE_VERSION (>= $IOS_XCODE_VERSION)" || fail "xcode: $output"
   contains "$output" "ok ios-sdk: iOS SDK $IOS_SDK_VERSION (>= $IOS_SDK_VERSION)" || fail "ios-sdk: $output"
   contains "$output" "ok minimum-ios: minimum iOS $IOS_DEPLOYMENT_TARGET (>= $IOS_DEPLOYMENT_TARGET)" || fail "minimum-ios: $output"
+  contains "$output" "ok scene-lifecycle: scene delegate SceneDelegate" || fail "scene-lifecycle: $output"
   contains "$output" 'ok ota: no updates configuration, matching OTA_ENABLED=false' || fail "ota: $output"
   contains "$output" 'ok hermes: Hermes bytecode' || fail "hermes: $output"
   contains "$output" 'ok dev-server: no development markers' || fail "dev-server: $output"
-  contains "$output" 'iOS artifact verification — 17 checks, 0 failed' || fail "tally: $output"
+  contains "$output" 'iOS artifact verification — 18 checks, 0 failed' || fail "tally: $output"
 }
 
 @test "the .app inside an .xcarchive is found and verified" {
@@ -409,12 +416,12 @@ PY
   verify "${RELEASE[@]}" "$app" --no-signing
   [ "$status" -eq 0 ] || fail "status $status: $output"
   local check
-  for check in version build-number bundle-id xcode ios-sdk minimum-ios; do
+  for check in version build-number bundle-id xcode ios-sdk minimum-ios scene-lifecycle; do
     contains "$output" "skip $check: requires plutil, which is not on PATH" || fail "$check: $output"
   done
   verify "${RELEASE[@]}" "$app" --no-signing --strict
   [ "$status" -eq 1 ] || fail "--strict: status $status: $output"
-  for check in version build-number bundle-id xcode ios-sdk minimum-ios; do
+  for check in version build-number bundle-id xcode ios-sdk minimum-ios scene-lifecycle; do
     contains "$output" "FAIL $check: requires plutil, which is not on PATH (--strict)" || fail "$check: $output"
   done
 }
@@ -438,6 +445,23 @@ PY
   contains "$output" "FAIL xcode: Xcode 26.1 is older than $IOS_XCODE_VERSION, the pinned one: App Store Connect refuses an upload built with less" || fail "$output"
   contains "$output" "FAIL ios-sdk: iOS SDK 26.1 is older than $IOS_SDK_VERSION, the pinned one" || fail "$output"
   contains "$output" "FAIL minimum-ios: minimum iOS 16.4 is older than $IOS_DEPLOYMENT_TARGET, the pinned one: the app would install on an iOS without what it uses" || fail "$output"
+}
+
+@test "a build whose Info.plist names no scene delegate fails scene-lifecycle: the iOS 27 SDK would stop it at launch" {
+  local app
+  app="$(fake_app scene=)"
+  verify "${RELEASE[@]}" "$app" --no-signing
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "FAIL scene-lifecycle: Info.plist names no scene delegate (UIApplicationSceneManifest): built with the iOS 27 SDK, the app stops at launch" || fail "$output"
+  # Only that row: the rest of the build is sound.
+  [ "$(grep -c '^FAIL' <<< "$output")" = 1 ] || fail "another row failed: $output"
+  # A bare app's delegate, named without its module, passes too.
+  app="$(fake_app at="$BATS_TEST_TMPDIR/bare" scene=SceneDelegate)"
+  verify "${RELEASE[@]}" "$app" --no-signing
+  [ "$status" -eq 0 ] || fail "bare: status $status: $output"
+  app="$(fake_app at="$BATS_TEST_TMPDIR/expo" 'scene=$(PRODUCT_MODULE_NAME).SceneDelegate')"
+  verify "${RELEASE[@]}" "$app" --no-signing
+  contains "$output" 'ok scene-lifecycle: scene delegate $(PRODUCT_MODULE_NAME).SceneDelegate' || fail "expo: $output"
 }
 
 @test "a newer Xcode, with its patch release, passes" {

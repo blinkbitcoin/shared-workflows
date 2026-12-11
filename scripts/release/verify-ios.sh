@@ -14,7 +14,8 @@
 # be wrong about a build *after* it succeeded is checked here: the wrong
 # version, a simulator slice, a debug JS bundle pointing at a laptop's Metro,
 # OTA silently off, a missing EXPO_PUBLIC_ value, an Xcode, iOS SDK or minimum
-# iOS older than the pinned one (versions.json platforms.ios).
+# iOS older than the pinned one (versions.json platforms.ios), no UIKit scene
+# lifecycle (an app built with the iOS 27 SDK that would not launch).
 #
 # Prints one `status check: detail` line per check (ok | warn | skip | FAIL),
 # mirrors the list into $GITHUB_STEP_SUMMARY when CI set it, and exits 1 if
@@ -155,6 +156,21 @@ if vc_require_cmd_for plutil xcode ios-sdk minimum-ios; then
   vc_verdict xcode "$(vc_version_at_least_verdict Xcode "$(vc_xcode_version_from_dtxcode "$(plist_value DTXcode)")" "$IOS_XCODE_VERSION" 'App Store Connect refuses an upload built with less')"
   vc_verdict ios-sdk "$(vc_version_at_least_verdict 'iOS SDK' "$(plist_value DTPlatformVersion)" "$IOS_SDK_VERSION" 'App Store Connect refuses an upload built against less')"
   vc_verdict minimum-ios "$(vc_version_at_least_verdict 'minimum iOS' "$(plist_value MinimumOSVersion)" "$IOS_DEPLOYMENT_TARGET" 'the app would install on an iOS without what it uses')"
+fi
+
+# --- scene lifecycle --------------------------------------------------------
+# Built with the iOS 27 SDK (every build here, as ios-sdk holds it), an app
+# that has not adopted UIKit's scene lifecycle does not launch: UIKit stops it
+# with a breakpoint trap before any of its code runs. The scene manifest naming
+# a delegate is what adopting it declares. Expo SDK 58 writes it; a bare app
+# adds a SceneDelegate of its own.
+if vc_require_cmd_for plutil scene-lifecycle; then
+  scene_delegate="$(plist_value UIApplicationSceneManifest.UISceneConfigurations.UIWindowSceneSessionRoleApplication.0.UISceneDelegateClassName)"
+  if [ -n "$scene_delegate" ]; then
+    vc_ok scene-lifecycle "scene delegate $scene_delegate"
+  else
+    vc_fail scene-lifecycle "Info.plist names no scene delegate (UIApplicationSceneManifest): built with the iOS 27 SDK, the app stops at launch. An Expo app takes it from Expo SDK 58; a bare app adds a SceneDelegate (docs/consumer-guide.md, \"Moving to a version that pins Xcode 27 and Android 37\")"
+  fi
 fi
 
 # --- architecture -----------------------------------------------------------

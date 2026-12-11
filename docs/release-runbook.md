@@ -999,7 +999,8 @@ nobody supplied stay skips in every mode.
 `verify-ios.sh <path> [--no-signing] [--dsym <path>] [--strict]` takes an `.ipa`, an
 `.xcarchive`, or the `.app` inside one, and checks the Info.plist version, build
 number and bundle id against `APP_VERSION` / `APP_BUILD_NUMBER` /
-`IOS_BUNDLE_ID`; that `lipo` reports arm64 and nothing else; the signature, the
+`IOS_BUNDLE_ID`; that `Info.plist` names a scene delegate, without which an
+app built with the iOS 27 SDK does not launch; that `lipo` reports arm64 and nothing else; the signature, the
 embedded provisioning profile and `get-task-allow` (skipped under
 `--no-signing`, which is what a local unsigned archive needs); that
 `Expo.plist`'s `EXUpdatesEnabled` agrees with `OTA_ENABLED`, and that an
