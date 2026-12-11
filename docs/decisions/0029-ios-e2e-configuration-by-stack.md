@@ -110,6 +110,9 @@ the stack is known, in the build job, so the iOS job reads the build job's
 output, never the raw input. The iOS cache key already carries the
 configuration, so the first Release run builds once and is cached after that.
 
-What is run for real: Self smoke runs the template, an Expo app, on a hosted
-runner. No bare app's iOS E2E runs on a runner here; the bare paths are covered
-by the scripts' tests against fakes and the `consumer-bare` fixture.
+What is run for real: Self smoke runs both stacks on hosted runners. The
+template, an Expo app, takes the Release default; `react-native-mobile-template-bare`,
+a bare React Native test app in the same owner, takes the Debug default and
+loads its bundle from `react-native start`, with no dev client. Each passes no
+`ios-configuration`, so each runs what a caller of its stack gets. The scripts'
+tests against fakes and the `consumer-bare` fixture cover the rest.

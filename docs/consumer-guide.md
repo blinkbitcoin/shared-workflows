@@ -1208,8 +1208,9 @@ false`), and passes it to the consumer's `actions/checkout` step as `token: ${{
 secrets.consumer-token || github.token }}`. For a **public** consumer
 repository this is never needed — the default `github.token` has read access
 and every example above omits `secrets:` entirely. It exists for
-`self-smoke.yml`, whose target defaults to the public
-`blinkbitcoin/react-native-mobile-template` but could point at a private
+`self-smoke.yml`, whose targets default to the public
+`blinkbitcoin/react-native-mobile-template` and
+`blinkbitcoin/react-native-mobile-template-bare` but could point at a private
 repository: in that case, add a repo secret (e.g. `SMOKE_TOKEN`, a PAT with
 read access to the target repo) and pass it through:
 
@@ -3886,7 +3887,8 @@ paths**, not package.json script names, run via `bash` by
   they are the local-run path. Setting both the env var and the workflow input
   runs the hook twice.)
 - `self-smoke.yml` passes neither hook: it starts the template's mock
-  GraphQL API with `mock-api-command: pnpm dev:api` instead. The `ci.yml`
+  GraphQL API with `mock-api-command: pnpm dev:api` instead, and the bare
+  test app's (`react-native-mobile-template-bare`) mock API the same way. The `ci.yml`
   caller above passes `scripts/e2e/ci-mock-api-up.sh` /
   `scripts/e2e/ci-mock-api-down.sh`, two scripts the template ships.
   A consumer that does not ship them must leave both inputs empty, or

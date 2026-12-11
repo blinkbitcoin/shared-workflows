@@ -132,6 +132,64 @@ RELEASE="$REPO_ROOT/.github/workflows/self-release.yml"
     fail "environment-variables is not the mock API's URL for the template and empty otherwise: $variables"
 }
 
+# The bare React Native path (committed ios/ and android/, no dev client, Debug
+# loading from `react-native start`) runs for real only here: against a bare test
+# app, beside the template, under the same schedule and dispatch rules.
+SMOKE="$REPO_ROOT/.github/workflows/self-smoke.yml"
+BARE_REPOSITORY="\${{ inputs.bare-repository || format('{0}/react-native-mobile-template-bare', github.repository_owner) }}"
+
+@test "self-smoke runs the bare test app's Checks, Unit and E2E from the owner's repository" {
+  local job
+  for job in checks-bare unit-bare e2e-bare; do
+    [ "$(yq -r ".jobs.\"$job\".with.repository" "$SMOKE")" = "$BARE_REPOSITORY" ] ||
+      fail "$job does not take the bare app from the input or the owner's repository"
+    [ "$(yq -r ".jobs.\"$job\".with.ref" "$SMOKE")" = "\${{ inputs.bare-ref || 'main' }}" ] ||
+      fail "$job does not take the bare app's ref from the input or main"
+  done
+  [ "$(yq -r '.jobs."checks-bare".uses' "$SMOKE")" = ./.github/workflows/check.yml ] || fail "checks-bare does not call check.yml"
+  [ "$(yq -r '.jobs."unit-bare".uses' "$SMOKE")" = ./.github/workflows/test-unit.yml ] || fail "unit-bare does not call test-unit.yml"
+  [ "$(yq -r '.jobs."e2e-bare".uses' "$SMOKE")" = ./.github/workflows/test-e2e.yml ] || fail "e2e-bare does not call test-e2e.yml"
+}
+
+# On the weekly schedule there is no inputs context: a gate on inputs.bare
+# alone would read null and skip every bare job without a word.
+@test "self-smoke's bare jobs run on the schedule, and on a dispatch only when bare is on" {
+  local job condition
+  [ "$(yq -r '.on.workflow_dispatch.inputs.bare.default' "$SMOKE")" = true ] || fail "bare is not on by default"
+  for job in checks-bare unit-bare e2e-bare; do
+    condition="$(yq -r ".jobs.\"$job\".if" "$SMOKE")"
+    contains "$condition" "github.event_name != 'workflow_dispatch' || inputs.bare" ||
+      fail "$job does not run on the schedule and on a dispatch with bare on: $condition"
+  done
+  for job in unit-bare e2e-bare; do
+    condition="$(yq -r ".jobs.\"$job\".if" "$SMOKE")"
+    contains "$condition" "!inputs.contract-only" || fail "$job ignores contract-only: $condition"
+  done
+  [ "$(yq -r '.jobs."checks-bare".with."contract-only"' "$SMOKE")" = "$(yq -r '.jobs.checks.with."contract-only"' "$SMOKE")" ] ||
+    fail "checks-bare does not pass contract-only as checks does"
+}
+
+@test "self-smoke's bare E2E is the bare caller's: Debug, no dev client, its own mock API" {
+  local key
+  [ "$(yq -r '.jobs."e2e-bare".with."native-stack"' "$SMOKE")" = bare ] || fail "e2e-bare does not say the bare stack"
+  [ "$(yq -r '.jobs."e2e-bare".with."dev-client"' "$SMOKE")" = false ] || fail "e2e-bare does not turn the dev client off"
+  [ "$(yq -r '.jobs."e2e-bare".with."mock-api-command"' "$SMOKE")" = "pnpm dev:api" ] || fail "e2e-bare does not start the app's mock API"
+  for key in ios android; do
+    [ "$(yq -r ".jobs.\"e2e-bare\".with.$key" "$SMOKE")" = "$(yq -r ".jobs.e2e.with.$key" "$SMOKE")" ] ||
+      fail "e2e-bare's $key differs from e2e's"
+  done
+  for key in ios-configuration environment-variables; do
+    [ "$(yq -r ".jobs.\"e2e-bare\".with | has(\"$key\")" "$SMOKE")" = false ] ||
+      fail "e2e-bare sets $key, so it does not run what a bare caller gets by default"
+  done
+}
+
+@test "self-smoke's bare jobs name no organisation" {
+  local named
+  named="$(yq -r '.jobs | with_entries(select(.key | test("-bare$"))) | .. | select(tag == "!!str")' "$SMOKE" | grep -c blinkbitcoin || true)"
+  [ "$named" = 0 ] || fail "a bare job names the organisation $named time(s)"
+}
+
 # Attesting needs an OIDC token to sign with and the right to store the
 # attestation; publishing needs packages. A job-level block replaces the
 # top-level one, so contents: read is declared again here or checkout fails.
