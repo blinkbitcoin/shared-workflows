@@ -4,7 +4,7 @@
 // is today and the file the template switches to under the same stand-ins, and
 // compares what the two produce.
 //
-// `stubModules({ 'eslint/config': 'eslint-config.mjs' })` maps a bare
+// `stubModules({ oxlint: 'oxlint.mjs' })` maps a bare
 // specifier; a function value picks the file from the importing module's URL,
 // so one test can load a preset twice against two different stand-ins.
 // module.registerHooks covers both `import` and `require`.

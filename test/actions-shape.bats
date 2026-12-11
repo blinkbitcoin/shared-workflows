@@ -56,12 +56,17 @@ setup() {
 # change, a stale store under the exact key every later job hits. And the key
 # hashed '**/pnpm-lock.yaml', which also matched .workflows/'s fixture
 # lockfiles, so a fixture change moved every consumer's key.
+#
+# On a self-hosted runner the store is local, kept warm between jobs and capped
+# by scripts/runner/job-cleanup.sh; a cache miss there would upload the whole
+# store, other repositories' packages included, so the step skips itself.
 @test "setup caches the pnpm store only for a job that installs, keyed on the consumer's own lockfile" {
   a="$REPO_ROOT/.github/actions/setup/action.yml"
-  for name in "Resolve pnpm store path" "Cache pnpm store"; do
-    cond="$(yq -r ".runs.steps[] | select(.name == \"$name\") | .if" "$a")"
-    [ "$cond" = "inputs.install == 'true'" ] || fail "'$name' is not gated on install: if is '$cond'"
-  done
+  cond="$(yq -r '.runs.steps[] | select(.name == "Resolve pnpm store path") | .if' "$a")"
+  [ "$cond" = "inputs.install == 'true'" ] || fail "'Resolve pnpm store path' is not gated on install: if is '$cond'"
+  cond="$(yq -r '.runs.steps[] | select(.name == "Cache pnpm store") | .if' "$a")"
+  [ "$cond" = "inputs.install == 'true' && runner.environment != 'self-hosted'" ] ||
+    fail "'Cache pnpm store' is not gated on install and off self-hosted runners: if is '$cond'"
   key="$(yq -r '.runs.steps[] | select(.name == "Cache pnpm store") | .with.key' "$a")"
   [ "$key" = 'pnpm-${{ runner.os }}-${{ steps.store.outputs.lock-hash }}' ] || fail "unexpected pnpm cache key: $key"
   not_contains "$(cat "$a")" "hashFiles(" || fail "setup hashes files by glob again"
@@ -85,9 +90,23 @@ setup() {
     || fail "the skip step does not read the skip-tools input"
   [ "$(yq -r '.runs.steps[] | select(.id == "skip") | .env.RUBY_ENABLED' "$a")" = '${{ inputs.ruby-enabled }}' ] \
     || fail "the skip step does not read the ruby-enabled input"
+  [ "$(yq -r '.runs.steps[] | select(.id == "skip") | .env.SECURITY_TOOLS' "$a")" = '${{ inputs.security-tools }}' ] \
+    || fail "the skip step does not read the security-tools input"
   key="$(yq -r ".runs.steps[$mise_at].with.cache_key" "$a")"
   [ "$key" = '{{default}}${{ steps.skip.outputs.cache-key-suffix }}' ] || fail "unexpected mise cache key: $key"
   [ "$(yq -r '.inputs."skip-tools".default' "$a")" = "" ] || fail "skip-tools must default to nothing skipped"
+}
+
+# The security scanners are opt-in: semgrep's pip install alone cost every job
+# that never scans about 40 seconds. Off by default, so a new job that forgets
+# the input pays nothing, and only a scanning job asks (workflow-shape.bats
+# holds which jobs those are).
+@test "setup leaves the security scanners out unless security-tools asks for them" {
+  a="$REPO_ROOT/.github/actions/setup/action.yml"
+  [ "$(yq -r '.inputs."security-tools".default' "$a")" = "false" ] \
+    || fail "security-tools must default to 'false', the scanners left out"
+  contains "$(yq -r '.inputs."security-tools".description' "$a")" "cache key" \
+    || fail "the security-tools description does not say the cache key follows it"
 }
 
 # Dependabot's `directory: /` reads .github/workflows/ and a root action.yml
@@ -97,6 +116,19 @@ setup() {
   dirs="$(yq -r '.updates[] | select(.package-ecosystem == "github-actions") | .directories[]' "$cfg")"
   printf '%s\n' "$dirs" | grep -qx '/' || fail "the workflows are not watched: $dirs"
   printf '%s\n' "$dirs" | grep -qxF '/.github/actions/*' || fail "the composite actions are not watched: $dirs"
+}
+
+@test "dependabot proposes a shared npm patch after 1 day and a minor or major after 7, as fixes that release the package" {
+  cfg="$REPO_ROOT/.github/dependabot.yml"
+  npm='.updates[] | select(.package-ecosystem == "npm")'
+  [ "$(yq -r "[$npm] | length" "$cfg")" -eq 1 ] || fail "not exactly one npm entry"
+  dir="$(yq -r "$npm | .directory" "$cfg")"
+  [ "$dir" = "/packages/app-tooling/sync/dev-dependencies" ] || fail "the npm entry watches $dir"
+  [ -f "$REPO_ROOT$dir/package.json" ] || fail "no package.json at $dir"
+  [ "$(yq -r "$npm | .cooldown.default-days" "$cfg")" = "7" ] || fail "the npm cooldown is not 7 days"
+  [ "$(yq -r "$npm | .cooldown.semver-patch-days" "$cfg")" = "1" ] || fail "the npm patch cooldown is not 1 day"
+  [ "$(yq -r "$npm | .commit-message.prefix" "$cfg")" = "fix(app-tooling)" ] \
+    || fail "an npm bump must be a fix(app-tooling) commit, or release-please never releases it"
 }
 
 @test "maestro restores the CLI everywhere and saves it only when the caller says so" {

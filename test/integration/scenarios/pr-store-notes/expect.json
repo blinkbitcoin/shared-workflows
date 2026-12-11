@@ -1,0 +1,18 @@
+{
+  "jobs": {
+    "draft": "success",
+    "verify": "success"
+  },
+  "github": {
+    "pulls": [
+      {
+        "number": 7,
+        "title": "chore(main): release 0.10.3",
+        "state": "OPEN"
+      }
+    ]
+  },
+  "requests": {
+    "llm": ">=1"
+  }
+}

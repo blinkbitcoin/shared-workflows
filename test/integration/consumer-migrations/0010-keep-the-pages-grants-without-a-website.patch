@@ -1,0 +1,167 @@
+diff --git a/.github/workflows/cd-production.yml b/.github/workflows/cd-production.yml
+index b7f0ee5..008f5c6 100644
+--- a/.github/workflows/cd-production.yml
++++ b/.github/workflows/cd-production.yml
+@@ -65,12 +65,13 @@ jobs:
+       actions: read
+       # The security gate uploads its verdict to code scanning.
+       security-events: write
+-      # init:web-start
+       # The web redeploy's `deploy` job needs these, and a called job can only
+-      # narrow the caller's token, never widen it.
++      # narrow the caller's token, never widen it. GitHub checks every called
++      # job's permissions before the run starts, a job `web: false` skips
++      # included, so an app without a website keeps them too; without them
++      # every production run is refused at startup.
+       pages: write
+       id-token: write
+-      # init:web-end
+     with:
+       tag: ${{ inputs.tag }}
+       action: ${{ inputs.action }}
+diff --git a/docs/decisions/0026-cd-pipelines-from-shared-workflows.md b/docs/decisions/0026-cd-pipelines-from-shared-workflows.md
+index e9ea589..1dacf5b 100644
+--- a/docs/decisions/0026-cd-pipelines-from-shared-workflows.md
++++ b/docs/decisions/0026-cd-pipelines-from-shared-workflows.md
+@@ -32,9 +32,11 @@ and `publish-store-listing.yml`. The hotfix is one call to `publish-ota.yml`.
+   evaluates each pipeline the way GitHub decides it. `scripts/release-workflows.test.mjs`
+   here holds what a caller still decides: the groups, the permissions, the
+   inputs, the dispatch chain around them, the beta gate and the push filter.
+-- **`make init --no-web`** removes the `web` input and the two Pages scopes
+-  that go with it, marked together in `cd-production.yml`, instead of deleting
+-  a job.
++- **`make init --no-web`** removes the `web` input from `cd-production.yml`
++  instead of deleting a job. The two Pages scopes stay: GitHub checks a called
++  job's permissions before the run starts, the web redeploy's included when
++  `web` is off, so without them every production run would be refused. (They
++  were once marked with the input, and that is the mistake this corrects.)
+ 
+ This supersedes where 0011, 0013, 0016 and 0017 name jobs and files; their
+ decisions (dispatch the chain, queue per commit, name jobs by purpose, reserve
+diff --git a/docs/template-usage.md b/docs/template-usage.md
+index 2c4aec2..ef2498d 100644
+--- a/docs/template-usage.md
++++ b/docs/template-usage.md
+@@ -120,7 +120,9 @@ spelled out for readers (`AGENTS.md`, `CONTRIBUTING.md`, `docs/quality.md`,
+ `.github/PULL_REQUEST_TEMPLATE.md`) — and `knip.json`'s `playwright` plugin; and
+ removes the marker-delimited web blocks from `app.config.ts` (the `web` key and
+ the `experiments.baseUrl` that `ci-web.yml` sets for GitHub Pages),
+-`metro.config.js`, `.github/workflows/cd-production.yml` (the `web` job) and `.github/workflows/cd-release.yml` (its
++`metro.config.js`, `.github/workflows/cd-production.yml` (the `web` and `web-base-url` inputs; its
++`pages: write` and `id-token: write` grants stay, because GitHub checks a called
++job's permissions before the run starts, even one `web: false` skips) and `.github/workflows/cd-release.yml` (its
+ dispatch of `ci-web.yml` at a cut release, with the docs that describe it), the
+ web rows from the docs (the runbook's `github-pages` environment among them), the Pages half of `docs/ci.md`'s badge-branch paragraph
+ (the ruleset exemption stays), the `react-dom` ignore from
+diff --git a/scripts/init.test.mjs b/scripts/init.test.mjs
+index b3c96c5..9eac8e8 100644
+--- a/scripts/init.test.mjs
++++ b/scripts/init.test.mjs
+@@ -16,12 +16,28 @@ import {
+   symlinkSync,
+   writeFileSync,
+ } from 'node:fs';
++import { createRequire } from 'node:module';
+ import { tmpdir } from 'node:os';
+ import path from 'node:path';
+ import { PassThrough, Writable } from 'node:stream';
+ import test, { after, describe } from 'node:test';
+ import { fileURLToPath } from 'node:url';
+ 
++// The scopes cd-production.yml's `production` job grants: its `permissions:`
++// block's `scope: level` lines, comments skipped.
++const productionGrants = (workflow) => {
++  const job = workflow.slice(workflow.indexOf('\n  production:\n'));
++  const block = job.slice(job.indexOf('\n    permissions:\n') + '\n    permissions:\n'.length);
++  const grants = {};
++  for (const line of block.split('\n')) {
++    if (/^ {6}#/.test(line)) continue;
++    const scope = /^ {6}([a-z-]+): ([a-z]+)$/.exec(line);
++    if (!scope) break;
++    grants[scope[1]] = scope[2];
++  }
++  return grants;
++};
++
+ import {
+   applyTokens,
+   buildPlan,
+@@ -864,14 +880,33 @@ describe('init --yes --no-web', async () => {
+       assert.doesNotMatch(readFileSync(path.join(root, rel), 'utf8'), /init:web-(start|end)/, rel);
+     }
+     assert.doesNotMatch(readFileSync(path.join(root, 'app.config.ts'), 'utf8'), /^\s*web: \{/m);
+-    // The web redeploy is an input of the production pipeline, with the two
+-    // Pages scopes it needs; all three go with their markers.
++    // The web redeploy is two inputs of the production pipeline; both go with
++    // their markers.
+     assert.doesNotMatch(
+       readFileSync(path.join(root, '.github/workflows/cd-production.yml'), 'utf8'),
+-      /^ {6}(?:web|web-base-url|pages|id-token):/m,
++      /^ {6}(?:web|web-base-url):/m,
+     );
+   });
+ 
++  // GitHub checks a called job's permissions before the run starts, even a job
++  // `web: false` skips, so the caller still grants everything the shared
++  // contract says publish-production.yml always needs, the Pages scopes included.
++  test('keeps every grant the production pipeline always needs, with no website', () => {
++    const always = createRequire(import.meta.url)(
++      '@blinkbitcoin/app-tooling/caller-permissions.json',
++    ).workflows['publish-production.yml'].always;
++    const granted = productionGrants(
++      readFileSync(path.join(root, '.github/workflows/cd-production.yml'), 'utf8'),
++    );
++    assert.ok(always.pages && always['id-token'], 'the contract no longer names the Pages scopes');
++    for (const [scope, level] of Object.entries(always)) {
++      assert.ok(
++        granted[scope] === level || granted[scope] === 'write',
++        `cd-production.yml grants ${scope}: ${granted[scope] ?? 'nothing'}, and publish-production.yml needs ${level}`,
++      );
++    }
++  });
++
+   // Metro's web fixes come from the shared preset, which leaves them out when told.
+   test('tells the Metro preset there is no web target', () => {
+     const metro = readFileSync(path.join(root, 'metro.config.js'), 'utf8');
+diff --git a/scripts/release-workflows.test.mjs b/scripts/release-workflows.test.mjs
+index 075b3b7..4a97bb6 100644
+--- a/scripts/release-workflows.test.mjs
++++ b/scripts/release-workflows.test.mjs
+@@ -495,29 +495,23 @@ describe('the CD callers are thin', () => {
+     assert.equal(with_['ios-phased-release'], '${{ inputs.ios_phased_release }}');
+   });
+ 
+-  test('the production caller grants what the pipeline asks for, and no more of the Pages scopes than the web input needs', () => {
++  test('the production caller grants what the pipeline asks for, the Pages scopes included with the web input or without it', () => {
+     const production = only('cd-production.yml');
++    // GitHub checks every called job's permissions before the run starts, the
++    // web redeploy's included when `web` is off, so `make init --no-web`
++    // removes the web input and leaves both Pages scopes.
+     assert.deepEqual(
+       {
+         contents: production.permissions.contents,
+         actions: production.permissions.actions,
+         events: production.permissions['security-events'],
++        pages: production.permissions.pages,
++        idToken: production.permissions['id-token'],
+       },
+-      { contents: 'write', actions: 'read', events: 'write' },
+-    );
+-    // Both Pages scopes and the web input are marked together, so `make init
+-    // --no-web` removes them as one: all three are there, or none is.
+-    const web = [
+-      production.permissions.pages,
+-      production.permissions['id-token'],
+-      production.with.web,
+-    ];
+-    assert.ok(
+-      web.every((value) => value !== undefined) || web.every((value) => value === undefined),
+-      `the Pages scopes and the web input must come and go together: ${web}`,
++      { contents: 'write', actions: 'read', events: 'write', pages: 'write', idToken: 'write' },
+     );
+     if (production.with.web !== undefined) {
+-      assert.deepEqual(web, ['write', 'write', true]);
++      assert.equal(production.with.web, true);
+     }
+   });
+ 

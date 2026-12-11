@@ -36,7 +36,7 @@ tracked_ios() {
 }
 
 @test "rule 1: the input decides, and the module says so" {
-  package_json '{"dependencies":{"expo":"57.0.0"}}'
+  package_json '{"dependencies":{"expo":"58.1.2"}}'
   for value in expo bare; do
     WORKFLOWS_NATIVE_STACK_INPUT="$value" stack
     [ "$status" -eq 0 ] || fail "$value: exited $status: $output"
@@ -46,7 +46,7 @@ tracked_ios() {
 }
 
 @test "rule 2: expo as a dependency and no tracked ios/ is the Expo stack" {
-  package_json '{"devDependencies":{"expo":"57.0.0"}}'
+  package_json '{"devDependencies":{"expo":"58.1.2"}}'
   stack
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$output" "native stack: expo (expo is a dependency and git tracks no ios/)" || fail "output: $output"
@@ -54,7 +54,7 @@ tracked_ios() {
 }
 
 @test "rule 3: a tracked ios/, or no expo dependency, is the bare stack" {
-  package_json '{"dependencies":{"expo":"57.0.0"}}'
+  package_json '{"dependencies":{"expo":"58.1.2"}}'
   tracked_ios
   stack
   contains "$output" "native stack: bare (git tracks ios/, so the native projects are committed source)" || fail "output: $output"

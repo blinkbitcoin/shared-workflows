@@ -30,8 +30,23 @@ const dump = (dir) => JSON.parse(execFileSync('lefthook', ['dump', '--format', '
 test("the template's future lefthook.yml runs today's hooks", () => {
   const today = dump(repository('today', { file: path.join(FIXTURES, 'today.yml') }));
   const { extends: extended, ...future } = dump(repository('future', { file: path.join(FIXTURES, 'future.yml') }));
-  assert.deepEqual(extended, ['node_modules/@blinkbitcoin/app-tooling/expo/lefthook.yml']);
+  assert.deepEqual(extended, ['node_modules/@blinkbitcoin/app-tooling/presets/lefthook.yml']);
+  // The preset widens two globs (no directory in them); everything else is today's.
+  const OXLINT_GLOB = ['*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'];
+  const BIOME_GLOB = ['*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,graphql}'];
+  const { commands } = future['pre-commit'];
+  assert.deepEqual(commands.oxlint.glob, OXLINT_GLOB);
+  assert.deepEqual(commands.biome.glob, BIOME_GLOB);
+  commands.oxlint.glob = today['pre-commit'].commands.oxlint.glob;
+  commands.biome.glob = today['pre-commit'].commands.biome.glob;
   assert.deepStrictEqual(future, today);
+});
+
+test('no pre-commit glob in the preset names a directory, so a layout cannot creep back in', () => {
+  const { future } = { future: dump(repository('layout', { file: path.join(FIXTURES, 'future.yml') })) };
+  const globs = Object.values(future['pre-commit'].commands).flatMap((command) => command.glob ?? []);
+  assert.ok(globs.length > 0, 'the commands name globs');
+  for (const glob of globs) assert.ok(!glob.includes('/'), `${glob} names a directory`);
 });
 
 test("the shared file wins over an app's key, and an app can still add one or switch a command off", () => {
@@ -40,17 +55,17 @@ test("the shared file wins over an app's key, and an app can still add one or sw
       'override',
       [
         'extends:',
-        '  - node_modules/@blinkbitcoin/app-tooling/expo/lefthook.yml',
+        '  - node_modules/@blinkbitcoin/app-tooling/presets/lefthook.yml',
         'pre-commit:',
         '  commands:',
-        '    eslint:',
+        '    oxlint:',
         "      glob: 'app/**'",
         '      skip: true',
         '',
       ].join('\n'),
     ),
   );
-  const { eslint } = config['pre-commit'].commands;
-  assert.deepEqual(eslint.glob, ['src/**/*.{ts,tsx}'], 'the shared glob wins');
-  assert.equal(eslint.skip, true, "the app's skip is kept");
+  const { oxlint } = config['pre-commit'].commands;
+  assert.deepEqual(oxlint.glob, ['*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'], 'the shared glob wins');
+  assert.equal(oxlint.skip, true, "the app's skip is kept");
 });

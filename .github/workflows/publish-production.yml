@@ -34,7 +34,7 @@ on:
       macos-runner:
         description: Runner label for macOS jobs
         type: string
-        default: 'macos-26'
+        default: 'xcode-27'
       native-cache-version:
         description: Native cache key prefix
         type: string
@@ -112,7 +112,17 @@ on:
         type: string
         default: ''
       store-uploads-enabled:
-        description: Whether the store jobs run. Off, the pipeline still builds, verifies and publishes its artifacts, so a repository with no store credentials works
+        description: Whether the store jobs run. Off, no store is touched, and the security scan, the GitHub release, the stage record, OTA and the web deploy still run as their own inputs ask, so a repository with no store credentials works
+        type: boolean
+        default: false
+      dry-run:
+        description: >-
+          Run every store job without touching a store. Each publish-store.yml
+          call gets it as its own dry-run input, which sets DRY_RUN=1 for the
+          lane: the package's store_action (fastlane/lanes/shared.rb) logs every
+          App Store Connect, Google Play and AppGallery call and returns canned
+          data instead of making it. The store jobs still run only when
+          store-uploads-enabled is on; off, a release behaves exactly as without it
         type: boolean
         default: false
       huawei-uploads-enabled:
@@ -128,9 +138,9 @@ on:
         type: boolean
         default: false
       ota-cli-version:
-        description: Pinned OTA CLI version (empty takes publish-ota.yml's default)
+        description: Exact eoas version for the OTA publish; the default is the one this release of shared-workflows pins (packages/app-tooling/versions.json). Empty fails the publish (scripts/ota/publish.sh refuses an unpinned CLI)
         type: string
-        default: ''
+        default: '3.2.8'
       manifest-url:
         description: Update server manifest URL for the smoke check after a publish (empty skips it)
         type: string
@@ -261,6 +271,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: ios
       lane: release_production
+      dry-run: ${{ inputs.dry-run }}
       environment: ${{ inputs.stage-environment }}
       artifacts: build-info
       environment-variables: ${{ format('{{"APP_VARIANT":{0},"IOS_PHASED_RELEASE":{1}}}', toJSON(inputs.app-variant), toJSON(format('{0}', inputs.ios-phased-release))) }}
@@ -300,6 +311,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: android
       lane: release_production
+      dry-run: ${{ inputs.dry-run }}
       environment: ${{ inputs.stage-environment }}
       artifacts: build-info
       environment-variables: ${{ format('{{"APP_VARIANT":{0},"PLAY_ROLLOUT":{1},"PLAY_UPDATE_PRIORITY":{2}}}', toJSON(inputs.app-variant), toJSON(inputs.play-rollout-percent), toJSON(inputs.play-update-priority)) }}
@@ -336,6 +348,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: android
       lane: upload_huawei
+      dry-run: ${{ inputs.dry-run }}
       environment: ${{ inputs.stage-environment }}
       # The build info and the store notes from build-info, and the bundle from
       # the release on the tag; both land in the same assets directory.
@@ -374,6 +387,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: ios
       lane: phased
+      dry-run: ${{ inputs.dry-run }}
       lane-arguments: action:${{ inputs.action == 'halt' && 'pause' || inputs.action }}
       environment: ${{ inputs.stage-environment }}
       artifacts: build-info
@@ -406,6 +420,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: android
       lane: rollout
+      dry-run: ${{ inputs.dry-run }}
       lane-arguments: percent:${{ inputs.action == 'complete' && '100' || inputs.play-rollout-percent }}
       environment: ${{ inputs.stage-environment }}
       artifacts: build-info
@@ -436,6 +451,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: android
       lane: halt
+      dry-run: ${{ inputs.dry-run }}
       environment: ${{ inputs.stage-environment }}
       artifacts: build-info
       environment-variables: ${{ format('{{"APP_VARIANT":{0}}}', toJSON(inputs.app-variant)) }}
@@ -522,9 +538,11 @@ jobs:
       rollout: 100
       environment: ${{ inputs.stage-environment }}
       ota-cli-version: ${{ inputs.ota-cli-version }}
+      # The build's own, so the fingerprint gate and eoas see the configuration
+      # the store build was fingerprinted with.
+      environment-variables: ${{ inputs.environment-variables }}
       baseline-tag: ${{ inputs.tag }}
       manifest-url: ${{ inputs.manifest-url }}
-      runtime-version: ${{ needs.prepare.outputs.fingerprint-ios }}
     secrets:
       consumer-token: ${{ secrets.consumer-token }}
       OTA_PUBLISH_TOKEN: ${{ secrets.OTA_PUBLISH_TOKEN }}

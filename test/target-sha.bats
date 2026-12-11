@@ -47,17 +47,35 @@ target_sha() { run bash "$REPO_ROOT/scripts/release/target-sha.sh" "$@"; }
   grep -qx "sha=$annotated" "$GITHUB_OUTPUT" || fail "the tag object's own sha leaked through: $(cat "$GITHUB_OUTPUT")"
 }
 
-@test "no tag falls back to GITHUB_SHA" {
+# GITHUB_SHA is the caller's commit; a caller that checks out another
+# repository or ref must still get the commit that was checked out.
+@test "no tag uses the checked-out HEAD, not GITHUB_SHA" {
   GITHUB_SHA=cafecafe target_sha ''
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  grep -qx "sha=cafecafe" "$GITHUB_OUTPUT" || fail "did not use GITHUB_SHA: $(cat "$GITHUB_OUTPUT")"
+  grep -qx "sha=$HEAD_SHA" "$GITHUB_OUTPUT" || fail "did not use HEAD: $(cat "$GITHUB_OUTPUT")"
+  grep -qx "WORKFLOWS_SHA=$HEAD_SHA" "$GITHUB_ENV" || fail "wrong WORKFLOWS_SHA: $(cat "$GITHUB_ENV")"
   contains "$output" "no release tag" || fail "unexpected message: $output"
 }
 
-@test "no tag and no GITHUB_SHA falls back to HEAD" {
+@test "no tag and a GITHUB_SHA that is another real commit still uses HEAD" {
+  GITHUB_SHA="$TAG_SHA" target_sha
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$TAG_SHA" != "$HEAD_SHA" ] || fail "the fixture does not distinguish the two commits"
+  grep -qx "sha=$HEAD_SHA" "$GITHUB_OUTPUT" || fail "followed GITHUB_SHA: $(cat "$GITHUB_OUTPUT")"
+}
+
+@test "no tag and no GITHUB_SHA uses HEAD" {
   target_sha
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   grep -qx "sha=$HEAD_SHA" "$GITHUB_OUTPUT" || fail "did not use HEAD: $(cat "$GITHUB_OUTPUT")"
+}
+
+@test "no tag and a checkout without a commit is fatal, naming the directory" {
+  git init -q -b main "$BATS_TEST_TMPDIR/empty"
+  WORKING_DIRECTORY=empty GITHUB_SHA="$HEAD_SHA" target_sha
+  [ "$status" -ne 0 ] || fail "accepted an empty repository: $output"
+  contains "$output" "HEAD does not resolve to a commit in " && contains "$output" "/empty - " || fail "unexpected message: $output"
+  [ ! -s "$GITHUB_OUTPUT" ] || fail "published a sha anyway: $(cat "$GITHUB_OUTPUT")"
 }
 
 # The fetch fallback: no remote to fetch from, so it fails silently and the

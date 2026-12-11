@@ -1,0 +1,8 @@
+{
+  "jobs": {
+    "prepare": "failure"
+  },
+  "requests": {
+    "forbidden": 1
+  }
+}

@@ -152,9 +152,10 @@ one the job shows:
 - a line in the log, after the group closes, in a fixed format:
   `trace: Pod install 252.3s` (the phase's name, then seconds to a tenth).
 
-The `trace:` lines are there to be read by a program: `trace-run`, coming in
-`@blinkbitcoin/app-tooling`, reads them from a run's logs and puts every job's
-phases side by side. A phase that failed has no `trace:` line and no row: its
+The `trace:` lines are there to be read by a program: `trace-run`, a program
+`@blinkbitcoin/app-tooling` ships (`pnpm exec trace-run <run URL> --logs` in an
+app, `make report-run-timing RUN=<run URL> ARGS=--logs` here), reads them from a
+run's logs and puts every job's phases side by side. A phase that failed has no `trace:` line and no row: its
 group stays open, so the log ends inside the phase that failed.
 
 The helpers are `group` and `endgroup` in `scripts/lib/common.sh`; a new long

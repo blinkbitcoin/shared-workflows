@@ -7,6 +7,9 @@
 load test_helper
 
 setup() {
+  # The ports are the job's own: a runner's .env (WORKFLOWS_PORT_OFFSET) or a
+  # developer's shell must not move the ports these tests assert.
+  unset WORKFLOWS_PORT_OFFSET WORKFLOWS_METRO_PORT WORKFLOWS_MOCK_API_PORT WORKFLOWS_PORTS_RESOLVED
   export WORKFLOWS_OUT="$BATS_TEST_TMPDIR/out"
   mkdir -p "$WORKFLOWS_OUT"
   export WORKFLOWS_SIM_UDID=SIM-UDID
@@ -28,6 +31,12 @@ STUB
   # applicationId resolves to.
   cat >> "$bin/adb" <<'STUB'
 case "$*" in
+  *"getprop ro.build.version.sdk"*) printf '%s\r\n' "${ADB_SDK:-}" ;;
+  *"pm grant"*)
+    if [ -n "${ADB_GRANT_REFUSED:-}" ]; then
+      printf 'Exception occurred while executing grant:\r\njava.lang.SecurityException: Package %s has not requested permission android.permission.ACCESS_LOCAL_NETWORK\r\n' "$4" >&2
+      exit 255
+    fi ;;
   *"resolve-activity"*)
     if [ -n "${ADB_LAUNCHER+x}" ]; then printf '%s\r\n' "$ADB_LAUNCHER"; else printf 'priority=0 preferredOrder=0\r\n%s/.MainActivity\r\n' "${!#}"; fi ;;
 esac
@@ -49,6 +58,19 @@ STUB
 }
 
 launch() { run bash "$REPO_ROOT/scripts/e2e/app-launch.sh" "$@"; }
+
+# feed_receipt_after_launch LINE - append LINE to metro.log in the background,
+# but only once the script has started the app. The script counts the log's
+# lines before it launches and reads only what follows, so a line appended
+# before that count would be taken for old output and never seen. Polls for
+# the launch call, never a fixed sleep: a busy machine overruns any fixed wait.
+feed_receipt_after_launch() {
+  local line="$1"
+  (
+    wait_for 30 "the script to launch the app" grep -qE 'simctl launch|adb shell am start -n' "$CALLS" || exit 1
+    printf '%b' "$line" >> "$WORKFLOWS_OUT/metro.log"
+  ) &
+}
 
 # The bug this file was written for: test-e2e.yml stopped starting Metro for a
 # Release build (it embeds its bundle and never asks for one), and the launch
@@ -79,7 +101,7 @@ launch() { run bash "$REPO_ROOT/scripts/e2e/app-launch.sh" "$@"; }
 
 @test "a Debug iOS launch reports the bundle Metro served" {
   printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
-  ( sleep 1; printf 'iOS Bundled 500ms index.js\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  feed_receipt_after_launch 'iOS Bundled 500ms index.js\n'
   WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=false launch ios
   wait
   [ "$status" -eq 0 ] || fail "status $status; output: $output"
@@ -112,6 +134,36 @@ launch() { run bash "$REPO_ROOT/scripts/e2e/app-launch.sh" "$@"; }
     fail "did not open the deep link: $(cat "$CALLS")"
 }
 
+@test "on Android 37 the app is granted the local network before the dev client launches, so no dialog waits for a tap" {
+  export EXPO_CONFIG_JSON="$BATS_TEST_TMPDIR/expo.json"
+  printf '{"scheme":"exampleapp"}\n' > "$EXPO_CONFIG_JSON"
+  ADB_SDK=37 METRO_STATUS=packager-status:running WORKFLOWS_DEV_CLIENT=true launch android
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  contains "$output" "granted com.example.app android.permission.ACCESS_LOCAL_NETWORK" || fail "output: $output"
+  local grant start
+  grant="$(grep -n 'adb shell pm grant com.example.app android.permission.ACCESS_LOCAL_NETWORK' "$CALLS" | cut -d: -f1)"
+  start="$(grep -n 'adb shell am start' "$CALLS" | cut -d: -f1)"
+  [ -n "$grant" ] && [ -n "$start" ] && [ "$grant" -lt "$start" ] || fail "not granted before the launch: $(cat "$CALLS")"
+}
+
+@test "an app that does not declare the local network permission still launches, and the refusal is logged" {
+  ADB_SDK=37 ADB_GRANT_REFUSED=1 METRO_STATUS=packager-status:running WORKFLOWS_DEV_CLIENT=false launch android
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  contains "$output" "did not grant com.example.app android.permission.ACCESS_LOCAL_NETWORK, which it does not declare: java.lang.SecurityException" ||
+    fail "output: $output"
+  grep -q 'adb shell am start -n com.example.app/.MainActivity' "$CALLS" || fail "did not launch: $(cat "$CALLS")"
+}
+
+@test "an emulator older than Android 37 is not asked for the local network permission, and one whose level is unreadable is" {
+  ADB_SDK=36 METRO_STATUS=packager-status:running WORKFLOWS_DEV_CLIENT=false launch android
+  [ "$status" -eq 0 ] || fail "36: status $status; output: $output"
+  not_contains "$(cat "$CALLS")" "pm grant" || fail "36: asked anyway: $(cat "$CALLS")"
+  : > "$CALLS"
+  ADB_SDK='' METRO_STATUS=packager-status:running WORKFLOWS_DEV_CLIENT=false launch android
+  [ "$status" -eq 0 ] || fail "unreadable: status $status; output: $output"
+  grep -q 'adb shell pm grant com.example.app android.permission.ACCESS_LOCAL_NETWORK' "$CALLS" || fail "unreadable: not asked: $(cat "$CALLS")"
+}
+
 @test "something else answering on the Metro port is not Metro" {
   METRO_STATUS='<html>not metro</html>' WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=false launch ios
   [ "$status" -ne 0 ] || fail "launched against a server that is not Metro; output: $output"
@@ -139,7 +191,7 @@ launch() { run bash "$REPO_ROOT/scripts/e2e/app-launch.sh" "$@"; }
 
 @test "a bare app is launched plainly on iOS, and the CLI Metro's BUNDLE line is the receipt" {
   printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
-  ( sleep 1; printf ' BUNDLE  ./index.js\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  feed_receipt_after_launch ' BUNDLE  ./index.js\n'
   WORKFLOWS_NATIVE_STACK_INPUT=bare WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=false launch ios
   wait
   [ "$status" -eq 0 ] || fail "status $status; output: $output"
@@ -151,7 +203,7 @@ launch() { run bash "$REPO_ROOT/scripts/e2e/app-launch.sh" "$@"; }
 @test "the bare fixture's Android app is launched by its applicationId, with no expo anywhere" {
   unset WORKFLOWS_APP_ID WORKFLOWS_NATIVE_STACK_INPUT
   printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
-  ( sleep 1; printf ' BUNDLE  ./index.js\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  feed_receipt_after_launch ' BUNDLE  ./index.js\n'
   GITHUB_WORKSPACE="$FIXTURES/consumer-bare" WORKING_DIRECTORY=. WORKFLOWS_DEV_CLIENT=false launch android
   wait
   [ "$status" -eq 0 ] || fail "status $status; output: $output"
@@ -164,7 +216,7 @@ launch() { run bash "$REPO_ROOT/scripts/e2e/app-launch.sh" "$@"; }
 # sv.blink.terminal runs com.blinkterminalapp.MainActivity).
 @test "a bare Android launch starts the activity the package declares, whatever its namespace" {
   printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
-  ( sleep 1; printf ' BUNDLE  ./index.js\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  feed_receipt_after_launch ' BUNDLE  ./index.js\n'
   ADB_LAUNCHER=com.example.app/com.other.namespace.MainActivity WORKFLOWS_NATIVE_STACK_INPUT=bare \
     GITHUB_WORKSPACE="$FIXTURES/consumer-bare" WORKING_DIRECTORY=. WORKFLOWS_DEV_CLIENT=false launch android
   wait
@@ -201,4 +253,150 @@ launch() { run bash "$REPO_ROOT/scripts/e2e/app-launch.sh" "$@"; }
     GITHUB_WORKSPACE="$app" WORKING_DIRECTORY=. WORKFLOWS_DEV_CLIENT=true launch ios
   [ "$status" -eq 0 ] || fail "status $status; output: $output"
   grep -q 'xcrun simctl openurl SIM-UDID bareapp://expo-development-client/' "$CALLS" || fail "$(cat "$CALLS")"
+}
+
+# One debug build serves every checkout: it keeps the default Metro port, and a run
+# whose Metro listens elsewhere tells the app where before starting it.
+point_at_metro_stub() {
+  cat >> "$bin/adb" <<'STUB'
+case "$*" in
+  *"run-as"*"cat > "*) cat > "$BATS_TEST_TMPDIR/prefs-written" ;;
+  *"getprop ro.kernel.qemu"*) printf '%s\r\n' "${ADB_QEMU:-0}" ;;
+  *"run-as"*"cat shared_prefs"*) printf '%s\r\n' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>" '<map>' '    <boolean name="fps_debug" value="true" />' '    <string name="debug_http_host">localhost:9999</string>' '</map>' ;;
+esac
+STUB
+}
+
+@test "a bare Android launch on Metro's default port leaves the app's preferences alone" {
+  point_at_metro_stub
+  printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
+  feed_receipt_after_launch ' BUNDLE  ./index.js\n'
+  WORKFLOWS_NATIVE_STACK_INPUT=bare GITHUB_WORKSPACE="$FIXTURES/consumer-bare" WORKING_DIRECTORY=. WORKFLOWS_DEV_CLIENT=false launch android
+  wait
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  ! grep -q 'run-as' "$CALLS" || fail "the preferences were touched on the default port: $(cat "$CALLS")"
+}
+
+@test "a bare Android launch on a checkout's own Metro port points the app at it, keeping its other preferences" {
+  point_at_metro_stub
+  printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
+  feed_receipt_after_launch ' BUNDLE  ./index.js\n'
+  WORKFLOWS_METRO_PORT=33631 WORKFLOWS_NATIVE_STACK_INPUT=bare GITHUB_WORKSPACE="$FIXTURES/consumer-bare" \
+    WORKING_DIRECTORY=. WORKFLOWS_DEV_CLIENT=false launch android
+  wait
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  written="$(cat "$BATS_TEST_TMPDIR/prefs-written")"
+  contains "$written" '<string name="debug_http_host">localhost:33631</string>' || fail "written: $written"
+  contains "$written" '<boolean name="fps_debug" value="true" />' || fail "another preference was lost: $written"
+  [ "$(grep -c debug_http_host <<<"$written")" -eq 1 ] || fail "the old host was kept beside the new one: $written"
+  write_line="$(grep -n 'cat > shared_prefs' "$CALLS" | cut -d: -f1)"
+  start_line="$(grep -n 'am start -n' "$CALLS" | cut -d: -f1)"
+  [ "$write_line" -lt "$start_line" ] || fail "the app started before it was pointed at Metro: $(cat "$CALLS")"
+}
+
+@test "on an emulator the app is pointed at the host's loopback alias, which needs no reverse" {
+  point_at_metro_stub
+  printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
+  feed_receipt_after_launch ' BUNDLE  ./index.js\n'
+  ADB_QEMU=1 WORKFLOWS_METRO_PORT=33631 WORKFLOWS_NATIVE_STACK_INPUT=bare GITHUB_WORKSPACE="$FIXTURES/consumer-bare" \
+    WORKING_DIRECTORY=. WORKFLOWS_DEV_CLIENT=false launch android
+  wait
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  contains "$(cat "$BATS_TEST_TMPDIR/prefs-written")" '<string name="debug_http_host">10.0.2.2:33631</string>' \
+    || fail "written: $(cat "$BATS_TEST_TMPDIR/prefs-written")"
+}
+
+# --- the ports, at launch ----------------------------------------------------
+#
+# The build and the test job can run on different runners, so the app is told
+# this job's ports when it is launched: `-KEY value` launch arguments, which
+# land in NSUserDefaults' argument domain where React Native's Settings.get
+# reads them. A hosted runner (offset 0) gets them too, with the base ports.
+
+@test "a hosted iOS launch carries the base ports as launch arguments, exactly" {
+  unset WORKFLOWS_PORT_OFFSET WORKFLOWS_MOCK_API_PORT WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED
+  WORKFLOWS_IOS_CONFIGURATION=Release WORKFLOWS_DEV_CLIENT=false launch ios
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  [ "$(grep '^xcrun ' "$CALLS")" = "xcrun simctl launch SIM-UDID com.example.app -WORKFLOWS_MOCK_API_PORT 8082 -WORKFLOWS_METRO_PORT 8081" ] ||
+    fail "launch: $(cat "$CALLS")"
+}
+
+@test "with an offset the launch arguments are the moved ports, and the mock API port follows its setting" {
+  unset WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED
+  WORKFLOWS_PORT_OFFSET=100 WORKFLOWS_MOCK_API_PORT=9000 WORKFLOWS_IOS_CONFIGURATION=Release WORKFLOWS_DEV_CLIENT=false launch ios
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  [ "$(grep '^xcrun ' "$CALLS")" = "xcrun simctl launch SIM-UDID com.example.app -WORKFLOWS_MOCK_API_PORT 9100 -WORKFLOWS_METRO_PORT 8181" ] ||
+    fail "launch: $(cat "$CALLS")"
+}
+
+@test "with no mock API port the launch carries no mock API argument" {
+  unset WORKFLOWS_PORT_OFFSET WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED
+  WORKFLOWS_MOCK_API_PORT='' WORKFLOWS_IOS_CONFIGURATION=Release WORKFLOWS_DEV_CLIENT=false launch ios
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  [ "$(grep '^xcrun ' "$CALLS")" = "xcrun simctl launch SIM-UDID com.example.app -WORKFLOWS_METRO_PORT 8081" ] ||
+    fail "launch: $(cat "$CALLS")"
+}
+
+# RCTBundleURLProvider reads RCT_jsLocation (host:port) from NSUserDefaults as
+# the packager's location, so a debug app launched plainly loads its bundle
+# from this job's Metro on the moved port, bare or Expo. A dev client opened by
+# its deep link is told Metro's port in the URL instead.
+@test "a bare debug launch also points RCT_jsLocation at this job's Metro" {
+  unset WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED WORKFLOWS_MOCK_API_PORT
+  printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
+  feed_receipt_after_launch ' BUNDLE  ./index.js\n'
+  WORKFLOWS_PORT_OFFSET=200 WORKFLOWS_NATIVE_STACK_INPUT=bare WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=false launch ios
+  wait
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  [ "$(grep '^xcrun ' "$CALLS")" = "xcrun simctl launch SIM-UDID com.example.app -WORKFLOWS_MOCK_API_PORT 8282 -WORKFLOWS_METRO_PORT 8281 -RCT_jsLocation localhost:8281" ] ||
+    fail "launch: $(cat "$CALLS")"
+}
+
+# The bug: only a bare app got RCT_jsLocation, so an Expo app built without the
+# dev client asked port 8081 on a runner whose Metro was on 8181, and found
+# another runner's Metro or none.
+@test "an Expo debug launch without the dev client also gets RCT_jsLocation, and a dev client deep link carries Metro's port in its URL alone" {
+  unset WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED WORKFLOWS_MOCK_API_PORT
+  printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
+  feed_receipt_after_launch 'Bundled 100ms\n'
+  WORKFLOWS_PORT_OFFSET=100 WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=false launch ios
+  wait
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  [ "$(grep '^xcrun ' "$CALLS")" = "xcrun simctl launch SIM-UDID com.example.app -WORKFLOWS_MOCK_API_PORT 8182 -WORKFLOWS_METRO_PORT 8181 -RCT_jsLocation localhost:8181" ] ||
+    fail "launch: $(cat "$CALLS")"
+  : > "$CALLS"
+  rm "$WORKFLOWS_OUT/metro.log"
+  export EXPO_CONFIG_JSON="$BATS_TEST_TMPDIR/expo.json"
+  printf '{"scheme":"exampleapp"}\n' > "$EXPO_CONFIG_JSON"
+  METRO_STATUS=packager-status:running WORKFLOWS_PORT_OFFSET=100 WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=true launch ios
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  [ "$(grep '^xcrun ' "$CALLS")" = "xcrun simctl openurl SIM-UDID exampleapp://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8181" ] ||
+    fail "deep link: $(cat "$CALLS")"
+}
+
+# On a hosted runner (offset 0) the value is React Native's own default, so a
+# plain Debug launch is told exactly what it would have guessed.
+@test "a hosted bare debug launch at offset 0 carries the base ports and RCT_jsLocation, exactly" {
+  unset WORKFLOWS_PORT_OFFSET WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED WORKFLOWS_MOCK_API_PORT
+  printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
+  feed_receipt_after_launch ' BUNDLE  ./index.js\n'
+  WORKFLOWS_NATIVE_STACK_INPUT=bare WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=false launch ios
+  wait
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  [ "$(grep '^xcrun ' "$CALLS")" = "xcrun simctl launch SIM-UDID com.example.app -WORKFLOWS_MOCK_API_PORT 8082 -WORKFLOWS_METRO_PORT 8081 -RCT_jsLocation localhost:8081" ] ||
+    fail "launch: $(cat "$CALLS")"
+}
+
+# The launch arguments do not depend on the native stack, so the launch never
+# resolves it: a stack that cannot be resolved does not stop a launch that
+# does not need it.
+@test "an iOS launch does not resolve the native stack" {
+  unset WORKFLOWS_PORT_OFFSET WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED WORKFLOWS_MOCK_API_PORT
+  printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
+  feed_receipt_after_launch 'Bundled 100ms\n'
+  WORKFLOWS_NATIVE_STACK_INPUT=neither WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=false launch ios
+  wait
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  grep -q '^xcrun simctl launch SIM-UDID com.example.app .*-RCT_jsLocation localhost:8081$' "$CALLS" ||
+    fail "launch: $(cat "$CALLS")"
 }

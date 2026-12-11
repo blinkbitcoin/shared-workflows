@@ -1,0 +1,240 @@
+diff --git a/.env.development b/.env.development
+index 9317f44..7f9770e 100644
+--- a/.env.development
++++ b/.env.development
+@@ -8,5 +8,5 @@ EXPO_PUBLIC_WEB_DOMAIN=
+ EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE=false
+ 
+ # Build-time only (read by app.config.ts and CI; NEVER prefixed EXPO_PUBLIC_):
+-# APP_VARIANT=development|production   OTA_ENABLED=false   EXPO_UPDATES_URL=
++# APP_VARIANT=development|production   OTA_ENABLED=false   EXPO_UPDATES_URL=   EXPO_APP_ID=
+ # APP_VERSION / APP_BUILD_NUMBER are set by CI.
+diff --git a/.env.example b/.env.example
+index 252425e..0a5a928 100644
+--- a/.env.example
++++ b/.env.example
+@@ -8,7 +8,7 @@ EXPO_PUBLIC_WEB_DOMAIN=
+ EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE=false
+ 
+ # Build-time only (read by app.config.ts and CI; NEVER prefixed EXPO_PUBLIC_):
+-# APP_VARIANT=development|production   OTA_ENABLED=false   EXPO_UPDATES_URL=
++# APP_VARIANT=development|production   OTA_ENABLED=false   EXPO_UPDATES_URL=   EXPO_APP_ID=
+ # APP_VERSION / APP_BUILD_NUMBER are set by CI.
+ 
+ # Release only, read by fastlane and scripts/release/* (NEVER prefixed
+diff --git a/.env.production b/.env.production
+index 64a3abe..ee96c8d 100644
+--- a/.env.production
++++ b/.env.production
+@@ -5,5 +5,5 @@ EXPO_PUBLIC_WEB_DOMAIN=
+ EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE=false
+ 
+ # Build-time only (read by app.config.ts and CI; NEVER prefixed EXPO_PUBLIC_):
+-# APP_VARIANT=development|production   OTA_ENABLED=false   EXPO_UPDATES_URL=
++# APP_VARIANT=development|production   OTA_ENABLED=false   EXPO_UPDATES_URL=   EXPO_APP_ID=
+ # APP_VERSION / APP_BUILD_NUMBER are set by CI.
+diff --git a/.github/workflows/cd-beta.yml b/.github/workflows/cd-beta.yml
+index cda90e5..80e1587 100644
+--- a/.github/workflows/cd-beta.yml
++++ b/.github/workflows/cd-beta.yml
+@@ -57,6 +57,7 @@ jobs:
+         {"APP_VARIANT":"production",
+         "OTA_ENABLED":"${{ vars.OTA_ENABLED }}",
+         "EXPO_UPDATES_URL":"${{ vars.EXPO_UPDATES_URL }}",
++        "EXPO_APP_ID":"${{ vars.EXPO_APP_ID }}",
+         "EXPO_PUBLIC_API_URL":"${{ vars.EXPO_PUBLIC_API_URL }}",
+         "EXPO_PUBLIC_APP_NAME":"${{ vars.EXPO_PUBLIC_APP_NAME }}",
+         "EXPO_PUBLIC_WEB_DOMAIN":"${{ vars.EXPO_PUBLIC_WEB_DOMAIN }}",
+diff --git a/.github/workflows/cd-internal.yml b/.github/workflows/cd-internal.yml
+index f95553a..ec38371 100644
+--- a/.github/workflows/cd-internal.yml
++++ b/.github/workflows/cd-internal.yml
+@@ -79,6 +79,7 @@ jobs:
+         {"APP_VARIANT":"production",
+         "OTA_ENABLED":"${{ vars.OTA_ENABLED }}",
+         "EXPO_UPDATES_URL":"${{ vars.EXPO_UPDATES_URL }}",
++        "EXPO_APP_ID":"${{ vars.EXPO_APP_ID }}",
+         "ANDROID_UPLOAD_CERT_SHA256":"${{ vars.ANDROID_UPLOAD_CERT_SHA256 }}",
+         "STORE_NOTES_INCLUDE_CHANGELOG":"${{ vars.STORE_NOTES_INCLUDE_CHANGELOG }}",
+         "EXPO_PUBLIC_API_URL":"${{ vars.EXPO_PUBLIC_API_URL }}",
+diff --git a/.github/workflows/cd-production.yml b/.github/workflows/cd-production.yml
+index b368101..f8f30cc 100644
+--- a/.github/workflows/cd-production.yml
++++ b/.github/workflows/cd-production.yml
+@@ -102,6 +102,7 @@ jobs:
+         {"APP_VARIANT":"production",
+         "OTA_ENABLED":"${{ vars.OTA_ENABLED }}",
+         "EXPO_UPDATES_URL":"${{ vars.EXPO_UPDATES_URL }}",
++        "EXPO_APP_ID":"${{ vars.EXPO_APP_ID }}",
+         "EXPO_PUBLIC_API_URL":"${{ vars.EXPO_PUBLIC_API_URL }}",
+         "EXPO_PUBLIC_APP_NAME":"${{ vars.EXPO_PUBLIC_APP_NAME }}",
+         "EXPO_PUBLIC_WEB_DOMAIN":"${{ vars.EXPO_PUBLIC_WEB_DOMAIN }}",
+diff --git a/app-tooling.json b/app-tooling.json
+index 4eccdd6..63223bc 100644
+--- a/app-tooling.json
++++ b/app-tooling.json
+@@ -52,7 +52,8 @@
+         "env": {
+           "APP_VARIANT": "production",
+           "APP_VERSION": "1.2.3",
+-          "APP_BUILD_NUMBER": "42"
++          "APP_BUILD_NUMBER": "42",
++          "EXPO_APP_ID": "example-app-id"
+         },
+         "assert": [
+           {
+@@ -133,6 +134,16 @@
+             "file": "android/app/src/main/AndroidManifest.xml",
+             "absent": "expo.modules.updates.CODE_SIGNING_CERTIFICATE",
+             "message": "AndroidManifest carries a code-signing certificate with OTA off"
++          },
++          {
++            "file": "ios/*/Supporting/Expo.plist",
++            "absent": "expo-app-id",
++            "message": "Expo.plist carries an expo-app-id update request header with OTA off"
++          },
++          {
++            "file": "android/app/src/main/AndroidManifest.xml",
++            "absent": "expo-app-id",
++            "message": "AndroidManifest carries an expo-app-id update request header with OTA off"
+           }
+         ]
+       },
+@@ -143,7 +154,8 @@
+           "APP_VERSION": "1.2.3",
+           "APP_BUILD_NUMBER": "42",
+           "OTA_ENABLED": "true",
+-          "EXPO_UPDATES_URL": "https://updates.example.com/manifest"
++          "EXPO_UPDATES_URL": "https://updates.example.com/manifest",
++          "EXPO_APP_ID": "example-app-id"
+         },
+         "assert": [
+           {
+@@ -180,6 +192,16 @@
+             "file": "android/app/src/main/AndroidManifest.xml",
+             "contains": "expo.modules.updates.CODE_SIGNING_CERTIFICATE",
+             "message": "AndroidManifest lacks the code-signing certificate meta-data with OTA on"
++          },
++          {
++            "file": "ios/*/Supporting/Expo.plist",
++            "pattern": "<key>expo-app-id</key>\\s*<string>example-app-id</string>",
++            "message": "Expo.plist lacks the expo-app-id update request header with OTA on"
++          },
++          {
++            "file": "android/app/src/main/AndroidManifest.xml",
++            "contains": "expo-app-id&quot;:&quot;example-app-id&quot;",
++            "message": "AndroidManifest lacks the expo-app-id update request header with OTA on"
+           }
+         ]
+       }
+diff --git a/app.config.ts b/app.config.ts
+index 4ad990d..97ae95f 100644
+--- a/app.config.ts
++++ b/app.config.ts
+@@ -65,7 +65,13 @@ export default ({ config }: ConfigContext): ExpoConfig =>
+           ...(process.env.EXPO_UPDATES_URL ? { url: process.env.EXPO_UPDATES_URL } : {}),
+           checkAutomatically: 'ON_LOAD',
+           fallbackToCacheTimeout: 0,
+-          requestHeaders: { 'expo-channel-name': 'production' },
++          // An expo-open-ota server (eoas 3.x) files every update under an app and
++          // refuses a request without `expo-app-id`; it comes from EXPO_APP_ID, the
++          // same build-time source as the URL, and is left out when unset.
++          requestHeaders: {
++            'expo-channel-name': 'production',
++            ...(process.env.EXPO_APP_ID ? { 'expo-app-id': process.env.EXPO_APP_ID } : {}),
++          },
+           // Public certificate; the private key lives in the release secret
+           // store and signs manifests at publish time. See certs/README.md.
+           codeSigningCertificate: './certs/expo-updates-cert.pem',
+diff --git a/docs/ota.md b/docs/ota.md
+index 383c599..6efe518 100644
+--- a/docs/ota.md
++++ b/docs/ota.md
+@@ -30,7 +30,7 @@ One variable, `OTA_ENABLED`, read in three places:
+ | `.github/workflows/cd-ota-hotfix.yml`                 | the publish job is skipped                                                                     |
+ 
+ A repository variable is never automatically an environment variable, so the
+-callers forward `OTA_ENABLED` and `EXPO_UPDATES_URL` through their
++callers forward `OTA_ENABLED`, `EXPO_UPDATES_URL` and `EXPO_APP_ID` through their
+ `environment-variables` input. Without that, the binary would compile with
+ updates off while the OTA jobs published happily, and no installed app would
+ ever receive an update. Leaving OTA off is a supported end state.
+@@ -66,6 +66,7 @@ ever receive an update. Leaving OTA off is a supported end state.
+ | ------------------- | ----------------------- | -------------------------------------------------------------------- |
+ | `OTA_ENABLED`       | repo variable           | `true`                                                               |
+ | `EXPO_UPDATES_URL`  | repo variable           | the server's public origin, byte-identical to its `EOO_BASE_URL`     |
++| `EXPO_APP_ID`       | repo variable           | the app's identifier on the server, sent as the `expo-app-id` header |
+ | `OTA_CLI_VERSION`   | repo variable           | the exact `eoas` version; the publish script refuses to run unpinned |
+ | `OTA_PUBLISH_TOKEN` | secret, per environment | one of the server's `EOO_TOKENS`                                     |
+ 
+diff --git a/src/services/updates.test.ts b/src/services/updates.test.ts
+index 8e1d08e..c61eb46 100644
+--- a/src/services/updates.test.ts
++++ b/src/services/updates.test.ts
+@@ -30,6 +30,38 @@ test('switchChannel overrides the header and checks for updates', async () => {
+   expect(Updates.reloadAsync).not.toHaveBeenCalled();
+ });
+ 
++test('switchChannel keeps the headers the binary was built with, expo-app-id among them', async () => {
++  jest.doMock('expo-constants', () => ({
++    __esModule: true,
++    default: {
++      expoConfig: {
++        updates: {
++          requestHeaders: { 'expo-channel-name': 'production', 'expo-app-id': 'example-app-id' },
++        },
++      },
++    },
++  }));
++  let isolated: { updates: typeof updates; Updates: typeof Updates } | undefined;
++  jest.isolateModules(() => {
++    // The pattern src/config/constants.test.ts uses: a static import would be
++    // hoisted above `jest.doMock`, so the module under the mock is required here.
++    // eslint-disable-next-line @typescript-eslint/no-require-imports
++    const mod = require('./updates') as { updates: typeof updates };
++    // eslint-disable-next-line @typescript-eslint/no-require-imports
++    isolated = { updates: mod.updates, Updates: require('expo-updates') as typeof Updates };
++  });
++  try {
++    await isolated?.updates.switchChannel('beta');
++
++    expect(isolated?.Updates.setUpdateRequestHeadersOverride).toHaveBeenCalledWith({
++      'expo-channel-name': 'beta',
++      'expo-app-id': 'example-app-id',
++    });
++  } finally {
++    jest.dontMock('expo-constants');
++  }
++});
++
+ test('switchChannel fetches and reloads when the new channel has an update', async () => {
+   checkForUpdateAsync.mockResolvedValueOnce(available);
+ 
+diff --git a/src/services/updates.ts b/src/services/updates.ts
+index 2a19a4d..fd1450b 100644
+--- a/src/services/updates.ts
++++ b/src/services/updates.ts
+@@ -1,3 +1,4 @@
++import Constants from 'expo-constants';
+ import * as Updates from 'expo-updates';
+ import { useEffect, useState } from 'react';
+ import { logger } from '@/lib/logger';
+@@ -27,9 +28,16 @@ export const updates = {
+       return false;
+     }
+   },
+-  /** Dev/QA only: point the running binary at another release channel. */
++  /**
++   * Dev/QA only: point the running binary at another release channel. An
++   * override replaces every header the binary was built with, so it carries
++   * them on (`expo-app-id` among them) and changes only the channel.
++   */
+   async switchChannel(channel: Channel) {
+-    Updates.setUpdateRequestHeadersOverride({ 'expo-channel-name': channel });
++    Updates.setUpdateRequestHeadersOverride({
++      ...Constants.expoConfig?.updates?.requestHeaders,
++      'expo-channel-name': channel,
++    });
+     const check = await Updates.checkForUpdateAsync().catch((e: unknown) => {
+       logger.warn('update check failed', { e: String(e) });
+       return { isAvailable: false };

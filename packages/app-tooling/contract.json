@@ -3,7 +3,7 @@
   "$comment": "The consumer contract, as data. Every id is <kind>.<the program, target or file it is about>. One entry per thing a reusable workflow reaches for in the calling repository. Its shape is contract.schema.json, which contract.test.mjs holds it to. This table is the single source for three consumers: bin/check-contract.mjs, docs/adopting-an-existing-repo.md (generated from it), and test/consumer-contract.bats (which holds it against docs/consumer-guide.md's own tables). Adding a requirement to a workflow without adding it here is the drift this file exists to prevent.",
 
   "$schema-notes": {
-    "kind": "How to check it. package-script: package.json scripts[target]. package-dep: a dependency or devDependency named target. file: any one of target exists; a target under fastlane/ is looked for under the callers' fastlane-directory instead, when they pass one. dir-nonempty: target is a directory with at least one entry. pinned-tool: a mise config declares [tools] target. ignores-workflows: target's config text excludes the .workflows checkout. ignores-workflows-or-narrow: the same, but also satisfied when the config declares no tree-wide (**/) glob, so nothing of ours is in its reach to begin with. caller-path: an input in the caller names a consumer-relative path, which must then exist. one-pin: every shared-workflows call pins one full commit SHA with its # vX.Y.Z, and each of this family's packages in package.json and pnpm-lock.yaml is at that commit (target unused). lane: the Fastfile (fastlane/**.rb, or the callers' fastlane-directory) defines each lane in target, as platform:lane. lane-environment: the lanes (read from the same directory) read no environment variable with the row's prefix that is not in target. make-ci-reaches-ci and ci-runs-make-ci: `make <target>` and CI run the same gates, one direction each. no-copy: none of target exists, because this family already ships it and a consumer's own copy only drifts from it; the list names the paths a copy has had in a consumer and grows as each one is deleted. tracked-dir: git tracks at least one file under target. Each kind is one entry in CHECKERS in bin/check-contract.mjs; a row of any other kind, a typo above all, fails the whole check when this file is read, naming the row, rather than switching its rule off.",
+    "kind": "How to check it. package-script: package.json scripts[target]. package-dep: a dependency or devDependency named target. dev-dependency-pins: every npm package sync/dev-dependencies/package.json pins for this stack and these profiles is a dependency at exactly that version (target names package.json). file: any one of target exists; a target under fastlane/ is looked for under the callers' fastlane-directory instead, when they pass one. dir-nonempty: target is a directory with at least one entry. pinned-tool: a mise config declares [tools] target. ignores-workflows: target's config text excludes the .workflows checkout. ignores-workflows-or-narrow: the same, but also satisfied when the config declares no tree-wide (**/) glob, so nothing of ours is in its reach to begin with. caller-path: an input in the caller names a consumer-relative path, which must then exist. one-pin: every shared-workflows call pins one full commit SHA with its # vX.Y.Z, and each of this family's packages in package.json and pnpm-lock.yaml is at that commit (target unused). lane: the Fastfile (fastlane/**.rb, or the callers' fastlane-directory) defines each lane in target, as platform:lane. lane-environment: the lanes (read from the same directory) read no environment variable with the row's prefix that is not in target. make-ci-reaches-ci and ci-runs-make-ci: `make <target>` and CI run the same gates, one direction each. no-copy: none of target exists, because this family already ships it and a consumer's own copy only drifts from it; the list names the paths a copy has had in a consumer and grows as each one is deleted. tracked-dir: git tracks at least one file under target. runtime-prereleases: no spec in dependencies or optionalDependencies names a prerelease (exact or as any range bound but a <X.Y.Z-0 upper bound, below which no prerelease sorts) unless a dependencyAge exception in app-tooling.json allows it, as check-dependency-age does (target names package.json). file-mentions: the first of the row's files that exists (consumer-relative) mentions every name in target, a textual scan; none existing fails, naming them. hosted-runner: no shared-workflows call passes the input target set to a GitHub-hosted macOS label (macos-latest, macos-<major> with an optional -large, -xlarge or -intel, xcode-<major>; a self-hosted label such as macos-runner never matches) outside the family of versions.json's ios.runner, whether as the value or as a string literal of its expression (the fallback of vars.X || 'macos-26'); a self-hosted label, or an expression with no such literal, passes. caller-permissions: every job that calls a shared workflow grants at least what caller-permissions.json (shipped beside this file) says that workflow needs: its always scopes, and each of its when scopes whose input the job passes true or non-empty, or leaves to a default that is; the grant is the job's permissions:, else the workflow's top-level one, else GitHub's default for a new repository (contents, packages and metadata read), write covering read, and an input passed as an expression reads as may need (target unused). Each kind is one entry in CHECKERS in bin/check-contract.mjs; a row of any other kind, a typo above all, fails the whole check when this file is read, naming the row, rather than switching its rule off.",
     "toggle": "The workflow_call input that decides whether this is needed at all, as `workflow.yml:input`. The contract check reads the caller's own `with:` block first and falls back to defaultOn.",
     "toggleValue": "Optional. Without it the toggle is a boolean input: false turns the row off, true on, anything else is an expression this cannot evaluate. script-name: the toggle is a string input naming the package script the step runs, target being its default. Empty turns the row off, an expression is reported rather than blocked, and any other value is the script required instead of target.",
     "stack": "Optional. expo or bare: the row applies only to a repository of that native stack (lib/native-stack.mjs resolves it: the callers' native-stack input, else expo when package.json lists expo and git tracks no ios/, else bare). A row without it applies to both.",
@@ -87,7 +87,7 @@
       "toggle": null,
       "defaultOn": true,
       "severity": "required",
-      "fix": "Run pnpm install and commit pnpm-lock.yaml. This family is pnpm-only: there is no npm or yarn path, and the native cache key is read straight out of the lockfile before any install runs.",
+      "fix": "Run pnpm install and commit pnpm-lock.yaml; on npm, yarn or bun, pnpm exec sync-tooling moves the app to pnpm, keeping the versions npm or yarn resolved. This family is pnpm-only: there is no npm or yarn path, and the native cache key is read straight out of the lockfile before any install runs.",
       "guide": "60-second-start"
     },
 
@@ -283,6 +283,32 @@
       "severity": "degrades",
       "fix": "Without @commitlint/cli as a devDependency, scripts/checks/commits.sh falls back to npx with a pinned default config - a network fetch, and your own commitlint.config is not what runs.",
       "guide": "script-contract"
+    },
+    {
+      "id": "dev-dependency-pins.package-json",
+      "kind": "dev-dependency-pins",
+      "label": "the shared npm packages at the pinned versions",
+      "target": "package.json",
+      "profile": "checks",
+      "neededBy": "the shared presets and checks, which are written and tested against these versions",
+      "toggle": null,
+      "defaultOn": true,
+      "severity": "required",
+      "fix": "Run pnpm exec sync-tooling: it writes the versions this commit of shared-workflows pins, and fix-tooling-pin runs it on every pin bump. Leave these packages out of your own Dependabot configuration; they move with the shared-workflows pin.",
+      "guide": "sync-tooling"
+    },
+    {
+      "id": "runtime-prereleases.package-json",
+      "kind": "runtime-prereleases",
+      "label": "a stated reason for each prerelease that ships",
+      "target": "package.json",
+      "profile": "checks",
+      "neededBy": "check-dependency-age.yml, which fails the same prereleases weekly; this row fails one on the pull request that adds it, or on the pin bump that brings in the rule",
+      "toggle": null,
+      "defaultOn": true,
+      "severity": "required",
+      "fix": "Pin a stable release, or name the package in the dependencyAge section of app-tooling.json with the reason it ships: { \"name\", \"version\", \"reason\", \"until\" }, version and until optional. A version (the prerelease, or the whole range) makes the next prerelease a decision again.",
+      "guide": "dependency-age"
     },
     {
       "id": "file.gemfile",
@@ -548,6 +574,19 @@
       "guide": "no-copies-of-this-family"
     },
     {
+      "id": "no-copy.eslint-configuration",
+      "kind": "no-copy",
+      "label": "no copy of the lint rules in an ESLint configuration",
+      "target": ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts", "eslint.config.cts"],
+      "profile": "checks",
+      "neededBy": "the lint rules @blinkbitcoin/app-tooling ships as the oxlint and Biome presets, which replace ESLint (docs/decisions/0026); an ESLint configuration is run by nothing and its rules check nothing",
+      "toggle": null,
+      "defaultOn": true,
+      "severity": "required",
+      "fix": "Delete the ESLint configuration (pnpm exec sync-tooling deletes it, and drops eslint, eslint-config-expo, globals and the other ESLint-only packages): oxlint and Biome replace ESLint. Carry the repository's own rules to oxlint.config.mts (createOxlintConfig({ rules, overrides })) or to biome.json.",
+      "guide": "no-copies-of-this-family"
+    },
+    {
       "id": "no-copy.setup",
       "kind": "no-copy",
       "label": "no copy of the machine setup or the doctor",
@@ -600,6 +639,19 @@
       "guide": "the-ota-fingerprint-gate"
     },
     {
+      "id": "package-dep.expo-build-properties",
+      "kind": "package-dep",
+      "target": "expo-build-properties",
+      "profile": "checks",
+      "stack": "expo",
+      "neededBy": "build-ios.yml, build-android.yml and test-e2e.yml, through the expo/platform-versions preset an app.config applies",
+      "toggle": null,
+      "defaultOn": true,
+      "severity": "required",
+      "fix": "Run pnpm exec sync-tooling (or pnpm exec expo install expo-build-properties), and export app.config through withPlatformVersions from @blinkbitcoin/app-tooling/expo/platform-versions. It sets the latest Android SDK, the latest iOS as the minimum and the iOS scene lifecycle; without them App Store Connect or Google Play refuses the release, which verify-ios and verify-android catch first.",
+      "guide": "platform-versions"
+    },
+    {
       "id": "tracked-dir.ios-build",
       "kind": "tracked-dir",
       "target": "ios",
@@ -627,6 +679,22 @@
       "fix": "On the bare stack the Android build compiles the android/ this repository commits, and a checkout has only what git tracks. Commit android/ (an untracked or gitignored one is a project that exists on one laptop), or, if the app is an Expo app after all, pass native-stack: expo.",
       "guide": "expo-or-bare-react-native"
     },
+    {
+      "id": "file-mentions.android-release-signing",
+      "kind": "file-mentions",
+      "label": "release signing from the upload-key Gradle properties",
+      "target": ["ANDROID_UPLOAD_STORE_FILE", "ANDROID_UPLOAD_STORE_PASSWORD", "ANDROID_UPLOAD_KEY_ALIAS", "ANDROID_UPLOAD_KEY_PASSWORD"],
+      "files": ["android/app/build.gradle", "android/app/build.gradle.kts"],
+      "profile": "release",
+      "stack": "bare",
+      "workflow": ["build-android.yml", "publish-internal.yml"],
+      "neededBy": "build-android.yml, on the bare stack (and publish-internal.yml, which calls it): the Android lane signs the release build by passing the upload key as these four Gradle properties, and passes none on an unsigned build",
+      "toggle": null,
+      "defaultOn": true,
+      "severity": "required",
+      "fix": "Make the release signingConfig in android/app/build.gradle read the four ANDROID_UPLOAD_* Gradle properties, and sign with the debug signingConfig when ANDROID_UPLOAD_STORE_FILE is not set, so an unsigned build still builds; the snippet is in the guide. A hard-coded keystore signs every release with that key, or fails the build when the file is not committed.",
+      "guide": "a-bare-apps-release-signing"
+    },
 
     {
       "id": "ignores-workflows.biome-json",
@@ -641,15 +709,15 @@
       "guide": "workflows-ignore-list-for-consumers"
     },
     {
-      "id": "ignores-workflows.eslint-configuration",
+      "id": "ignores-workflows.oxlint-configuration",
       "kind": "ignores-workflows",
-      "target": "eslint.config.mjs",
+      "target": "oxlint.config.mts",
       "profile": "checks",
       "neededBy": "your own lint gate, which walks the whole tree",
       "toggle": "check.yml:lint",
       "defaultOn": true,
       "severity": "degrades",
-      "fix": "Add '.workflows/**' to the flat-config ignores array in eslint.config.mjs.",
+      "fix": "Build oxlint.config.mts with createOxlintConfig from @blinkbitcoin/app-tooling/presets/oxlint, or add '.workflows/**' to its ignorePatterns.",
       "guide": "workflows-ignore-list-for-consumers"
     },
     {
@@ -815,6 +883,32 @@
       "severity": "required",
       "fix": "Pin every shared-workflows call to the same full commit SHA with its # vX.Y.Z beside it, then run pnpm exec fix-tooling-pin to move this family's packages and the lockfile to that commit.",
       "guide": "one-commit-everywhere"
+    },
+    {
+      "id": "hosted-runner.macos-runner",
+      "kind": "hosted-runner",
+      "label": "macos-runner on an image with the pinned Xcode",
+      "target": "macos-runner",
+      "profile": "checks",
+      "neededBy": "the iOS jobs of build-ios.yml, test-e2e.yml and the release pipelines, through scripts/native/select-xcode.sh, which stops a job on a runner without /Applications/Xcode_27.2.app",
+      "toggle": null,
+      "defaultOn": true,
+      "severity": "required",
+      "fix": "Pass macos-runner: xcode-27, the GitHub-hosted image with Xcode 27.2, as the value or as the fallback of its expression, or leave the input out to take that default; or name a self-hosted Mac that has Xcode 27.2 (docs/runners.md, \"A self-hosted Mac\").",
+      "guide": "the-macos-runner"
+    },
+    {
+      "id": "caller-permissions.reusable-workflows",
+      "kind": "caller-permissions",
+      "label": "permissions each calling job grants",
+      "target": null,
+      "profile": "checks",
+      "neededBy": "every reusable workflow a job calls: GitHub refuses a run whose caller grants less than the called jobs declare before any job starts, and a step that needs more than the token holds stops with a 403",
+      "toggle": null,
+      "defaultOn": true,
+      "severity": "required",
+      "fix": "Give each job that calls a shared workflow a permissions: block granting at least the level the finding names (write covers read). A job's block replaces the workflow's top-level one, so repeat contents: read in it; the guide's callers show what each workflow needs.",
+      "guide": "the-permissions-a-caller-grants"
     },
     {
       "id": "no-copy.fix-tooling-pin",

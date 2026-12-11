@@ -5,6 +5,8 @@
 # (also `make check-release`). stubs.rb must be loaded first: it defines the
 # `UI` and fastlane-action constants shared.rb refers to, plus the
 # `platform`/`lane`/`desc` DSL that turns a lane file into callable blocks.
+# First, so coverage is running before any lane file is loaded.
+require 'simplecov_start'
 require 'minitest/autorun'
 require 'tempfile'
 require 'time'
@@ -1119,6 +1121,234 @@ class LaneBehaviourTest < Minitest::Test
     $calls.any? { |name, _| name == action }
   end
 
+  # ---------- ios artifact defaults ----------
+
+  def test_default_ios_artifact_prefers_the_ipa_then_the_archived_app_then_names_the_ipa
+    Dir.mktmpdir do |out|
+      assert_equal File.join(out, 'App.ipa'), default_ios_artifact(out, 'App'), 'nothing built: the .ipa is named'
+      app = File.join(out, 'App.xcarchive', 'Products', 'Applications', 'App.app')
+      FileUtils.mkdir_p(app)
+      assert_equal app, default_ios_artifact(out, 'App'), 'a skip_signing build leaves only the .app'
+      File.write(File.join(out, 'App.ipa'), 'ipa')
+      assert_equal File.join(out, 'App.ipa'), default_ios_artifact(out, 'App')
+    end
+  end
+
+  def test_store_notes_json_names_a_file_that_is_not_json
+    Dir.mktmpdir do |dir|
+      ENV['STORE_NOTES_JSON'] = File.join(dir, 'store-notes.json')
+      File.write(ENV.fetch('STORE_NOTES_JSON'), '{ not json')
+      error = assert_raises(UI::UserError) { store_notes_json }
+      assert_includes error.message, 'is not valid JSON'
+    end
+  end
+
+  # ---------- the branches the lane tests above leave out ----------
+
+  def test_default_ios_dsyms_names_the_archives_dsyms_only_when_there_are_some
+    Dir.mktmpdir do |out|
+      assert_nil default_ios_dsyms(out, 'App')
+      FileUtils.mkdir_p(File.join(out, 'App.xcarchive', 'dSYMs'))
+      assert_equal File.join(out, 'App.xcarchive', 'dSYMs'), default_ios_dsyms(out, 'App')
+    end
+  end
+
+  def test_ios_info_plist_without_a_scheme_takes_the_first_info_plist
+    in_project do |dir|
+      generated_ios_project(dir)
+      ENV['IOS_SCHEME'] = ' '
+      assert_equal root_path('ios', 'App', 'Info.plist'), ios_info_plist
+    end
+  end
+
+  def test_huawei_version_busy_reads_anything_but_a_hash_as_not_busy
+    [nil, false, [], 'releaseState'].each { |info| assert_nil huawei_version_busy(info), info.inspect }
+  end
+
+  def test_output_dir_resolves_a_relative_directory_against_the_repository_root
+    in_project do
+      ENV['WORKFLOWS_OUTPUT_DIR'] = 'out/build'
+      assert_equal root_path('out/build'), output_dir('ios')
+    end
+  end
+
+  def test_executable_on_path_skips_empty_path_entries
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, 'tool'), '#!/bin/sh')
+      FileUtils.chmod(0o755, File.join(dir, 'tool'))
+      ENV['PATH'] = "#{File::PATH_SEPARATOR}#{dir}"
+      assert executable_on_path?('tool')
+      refute executable_on_path?('absent')
+    end
+  end
+
+  # Loaded without fastlane at all, the lanes take the working directory as the
+  # repository root.
+  def test_without_fastlane_the_repository_root_is_the_working_directory
+    folder = FastlaneCore.send(:remove_const, :FastlaneFolder)
+    Dir.mktmpdir do |dir|
+      Dir.chdir(dir) do
+        assert_nil fastlane_folder
+        assert_equal Dir.pwd, repo_root
+      end
+    end
+  ensure
+    FastlaneCore.const_set(:FastlaneFolder, folder)
+  end
+
+  def test_metadata_locales_of_a_missing_tree_is_empty
+    assert_equal [], metadata_locales('/nonexistent/metadata')
+  end
+
+  def test_extract_universal_apk_refuses_an_archive_without_one
+    require 'zip'
+    Dir.mktmpdir do |dir|
+      apks = File.join(dir, 'app.apks')
+      Zip::File.open(apks, create: true) { |zip| zip.get_output_stream('toc.pb') { |io| io.write('x') } }
+      error = assert_raises(UI::UserError) { extract_universal_apk!(apks, File.join(dir, 'app.apk')) }
+      assert_includes error.message, 'no universal.apk'
+    end
+  end
+
+  def test_with_password_files_cleans_up_when_a_file_cannot_be_made
+    Tempfile.define_singleton_method(:new) { |*| raise IOError, 'no temporary directory' }
+    assert_raises(IOError) { with_password_files('secret') { flunk 'the block must not run' } }
+  ensure
+    Tempfile.singleton_class.send(:remove_method, :new)
+  end
+
+  def test_android_build_refuses_when_gradle_wrote_no_bundle
+    in_project do
+      error = assert_raises(UI::UserError) { run_lane(:android, :build, skip_signing: 'true') }
+      assert_includes error.message, 'produced no .aab'
+    end
+  end
+
+  def test_android_build_copies_the_mapping_file_and_records_checksums_from_the_root_build_info
+    in_project do |dir|
+      generated_android_bundle(dir)
+      mapping = File.join(dir, 'android', 'app', 'build', 'outputs', 'mapping', 'release')
+      FileUtils.mkdir_p(mapping)
+      File.write(File.join(mapping, 'mapping.txt'), 'mapping')
+      ENV.delete('BUILD_INFO_FILE')
+      run_lane(:android, :build, skip_signing: 'true')
+
+      assert_equal 'mapping', File.read(File.join(dir, 'artifacts', 'android', 'mapping.txt'))
+      assert_includes UI.messages.join("\n"), 'Artifact checksums recorded in'
+    end
+  end
+
+  def test_android_build_without_build_info_records_no_checksums
+    in_project do |dir|
+      generated_android_bundle(dir)
+      ENV['BUILD_INFO_FILE'] = File.join(dir, 'absent.json')
+      run_lane(:android, :build, skip_signing: 'true')
+      refute_includes UI.messages.join("\n"), 'Artifact checksums recorded in'
+    end
+  end
+
+  def test_android_verify_refuses_when_there_is_nothing_to_verify
+    in_project do |dir|
+      File.write(File.join(dir, 'verifiers', 'verify-android.sh'), '#!/bin/bash')
+      error = assert_raises(UI::UserError) { run_lane(:android, :verify) }
+      assert_includes error.message, 'Nothing to verify'
+    end
+  end
+
+  def test_ios_verify_refuses_when_there_is_nothing_to_verify
+    in_project do |dir|
+      File.write(File.join(dir, 'verifiers', 'verify-ios.sh'), '#!/bin/bash')
+      File.delete(File.join(dir, 'artifacts', 'ios', 'App.ipa'))
+      error = assert_raises(UI::UserError) { run_lane(:ios, :verify) }
+      assert_includes error.message, 'Nothing to verify'
+    end
+  end
+
+  def test_ios_verify_without_an_archive_passes_neither_no_signing_nor_dsyms
+    in_project do |dir|
+      File.write(File.join(dir, 'verifiers', 'verify-ios.sh'), '#!/bin/bash')
+      run_lane(:ios, :verify)
+      command = args_for(:sh)
+      refute_includes command, '--no-signing'
+      refute_includes command, '--dsym'
+    end
+  end
+
+  def test_ios_verify_passes_the_archives_dsyms
+    in_project do |dir|
+      File.write(File.join(dir, 'verifiers', 'verify-ios.sh'), '#!/bin/bash')
+      FileUtils.mkdir_p(File.join(dir, 'artifacts', 'ios', 'App.xcarchive', 'dSYMs'))
+      run_lane(:ios, :verify)
+      command = args_for(:sh)
+      assert_equal root_path('artifacts', 'ios', 'App.xcarchive', 'dSYMs'), command[command.index('--dsym') + 1]
+    end
+  end
+
+  def test_ios_build_on_ci_signs_from_an_ephemeral_keychain
+    ENV['CI'] = 'true'
+    in_project do |dir|
+      generated_ios_project(dir)
+      ENV['MATCH_GIT_URL'] = 'git@example.com:certs.git'
+      ENV['MATCH_PASSWORD'] = 'secret'
+      run_lane(:ios, :build)
+      names = $calls.map(&:first)
+      assert_operator names.index(:setup_ci), :<, names.index(:match), 'the keychain exists before match fills it'
+    end
+  end
+
+  def test_ios_phased_refuses_when_app_store_connect_has_nothing_to_phase
+    { spaceship_app: 'No app found', live_app_store_version: 'No live App Store version',
+      phased_release: 'no phased release configured' }.each do |missing, message|
+      reset_calls!
+      in_project do
+        stub_result(missing, nil)
+        error = assert_raises(UI::UserError) { run_lane(:ios, :phased, action: 'pause') }
+        assert_includes error.message, message
+      end
+    end
+  end
+
+  def test_android_halt_fallback_refuses_without_a_production_track
+    in_project do
+      stub_result(:supply_tracks, [])
+      original = Object.instance_method(:upload_to_play_store)
+      Object.send(:define_method, :upload_to_play_store) { |**_args| raise 'boom' }
+      begin
+        error = assert_raises(UI::UserError) { run_lane(:android, :halt) }
+        assert_includes error.message, 'No production track to halt'
+      ensure
+        Object.send(:define_method, :upload_to_play_store, original)
+      end
+    end
+  end
+
+  def test_ios_upload_internal_without_an_internal_group_names_no_groups
+    ENV['TESTFLIGHT_INTERNAL_GROUP'] = ''
+    in_project do
+      stub_result(:latest_testflight_build_number, 41)
+      run_lane(:ios, :upload_internal)
+      refute args_for(:upload_to_testflight).key?(:groups)
+    end
+  end
+
+  def test_android_pull_metadata_dry_run_names_the_configured_track
+    ENV['DRY_RUN'] = '1'
+    ENV['PLAY_METADATA_TRACK'] = 'internal'
+    in_project do
+      run_lane(:android, :pull_metadata)
+      refute called?(:sh)
+    end
+  end
+
+  def test_ios_upload_symbols_uploads_the_given_dsyms_without_downloading
+    in_project do |dir|
+      dsyms = File.join(dir, 'App.dSYM.zip')
+      File.write(dsyms, 'zip')
+      run_lane(:ios, :upload_symbols, dsym_path: dsyms)
+      refute called?(:download_dsyms)
+    end
+  end
+
   # ---------- ios build ----------
 
   def test_ios_build_skip_signing_archives_without_signing_or_export
@@ -1665,6 +1895,15 @@ class LaneBehaviourTest < Minitest::Test
     end
   end
 
+  def test_ios_phased_dry_run_stops_before_app_store_connect
+    ENV['DRY_RUN'] = '1'
+    in_project do
+      run_lane(:ios, :phased, action: 'resume')
+      refute called?(:phased_release), 'a dry run must not reach App Store Connect'
+      assert_includes UI.messages.join("\n"), '[dry-run] phased resume for '
+    end
+  end
+
   def test_ios_phased_rejects_an_unknown_action
     in_project do
       error = assert_raises(UI::UserError) { run_lane(:ios, :phased, action: 'stop') }
@@ -2027,6 +2266,26 @@ class LaneBehaviourTest < Minitest::Test
     end
   end
 
+  def test_android_build_signed_passes_the_passwords_through_files_that_are_gone_afterwards
+    ENV['ANDROID_UPLOAD_KEYSTORE_PATH'] = 'keys/upload.jks'
+    ENV['ANDROID_UPLOAD_KEYSTORE_PASSWORD'] = 'STOREPASS'
+    ENV['ANDROID_UPLOAD_KEY_ALIAS'] = 'upload'
+    ENV['ANDROID_UPLOAD_KEY_PASSWORD'] = 'KEYPASS'
+    in_project do |dir|
+      generated_android_bundle(dir)
+      run_lane(:android, :build)
+
+      bundletool = $calls.select { |name, _| name == :sh }.map(&:last)
+                         .find { |cmd| cmd.is_a?(Array) && cmd.include?('build-apks') }
+      refute_nil bundletool, "expected a bundletool build-apks call, got #{$calls.map(&:first).inspect}"
+      refute bundletool.any? { |arg| arg.to_s.include?('STOREPASS') || arg.to_s.include?('KEYPASS') },
+             'a password in the argument list is in the process table'
+      files = bundletool.grep(/\A--(ks|key)-pass=file:/).map { |arg| arg.split('file:', 2).last }
+      assert_equal 2, files.size, "expected both passwords as files: #{bundletool.inspect}"
+      files.each { |file| refute File.exist?(file), "#{file} outlived the bundletool call" }
+    end
+  end
+
   def test_android_build_unsigned_never_reads_the_upload_keystore
     in_project do |dir|
       generated_android_bundle(dir)
@@ -2210,6 +2469,30 @@ class LaneBehaviourTest < Minitest::Test
       refute called?(:huawei_appgallery_connect)
       # A configuration typo must not cost a real AppGallery call.
       refute called?(:huawei_appgallery_connect_get_app_info)
+    end
+  end
+
+  def test_android_upload_huawei_refuses_without_the_bundle
+    ENV['HUAWEI_UPLOADS_ENABLED'] = 'true'
+    in_project do |dir|
+      File.delete(File.join(dir, 'artifacts', 'android', 'app-release.aab'))
+      error = assert_raises(UI::UserError) { run_lane(:android, :upload_huawei) }
+      assert_includes error.message, 'No Android App Bundle'
+      refute called?(:huawei_appgallery_connect)
+    end
+  end
+
+  def test_android_upload_huawei_dry_run_writes_no_changelog
+    ENV['HUAWEI_UPLOADS_ENABLED'] = 'true'
+    ENV['DRY_RUN'] = '1'
+    in_project do |dir|
+      File.delete(File.join(dir, 'artifacts', 'android', 'app-release.aab'))
+      run_lane(:android, :upload_huawei)
+
+      log = UI.messages.join("\n")
+      assert_includes log, '[dry-run] would write an AppGallery changelog'
+      assert_includes log, '[dry-run]/changelog.txt'
+      refute called?(:huawei_appgallery_connect), 'a dry run uploads nothing'
     end
   end
 
@@ -2397,7 +2680,9 @@ class LaneBehaviourTest < Minitest::Test
   # the package is installed. fastlane resolves a relative import against the
   # Fastfile it started from, so a nested relative import inside the package
   # would be looked up in the app: this is the check that the lanes arrive.
-  def test_an_app_that_imports_the_package_fastfile_gets_every_lane_under_real_fastlane
+  # Runs real fastlane in an app whose whole Fastfile imports the package's,
+  # through node_modules as an app installs it, and returns its output.
+  def run_real_fastlane(*args, env: {})
     package = File.expand_path('../..', __dir__)
     Dir.mktmpdir do |dir|
       FileUtils.mkdir_p(File.join(dir, 'node_modules', '@blinkbitcoin'))
@@ -2407,17 +2692,49 @@ class LaneBehaviourTest < Minitest::Test
                  "import '../node_modules/@blinkbitcoin/app-tooling/fastlane/Fastfile'\n")
       # fastlane reads the Fastfile in the locale's encoding, and the lanes' comments
       # and messages are not ASCII; a runner has a UTF-8 locale, a bare shell may not.
-      env = { 'FASTLANE_SKIP_ENV_ASSERT' => '1', 'FASTLANE_SKIP_UPDATE_CHECK' => '1', 'FASTLANE_HIDE_CHANGELOG' => '1', 'CI' => '1',
-              'LANG' => 'en_US.UTF-8', 'LC_ALL' => 'en_US.UTF-8' }
-      output = IO.popen(env, [RbConfig.ruby, '-S', 'bundle', 'exec', 'fastlane', 'lanes'], chdir: dir, err: %i[child out], &:read)
-      assert $CHILD_STATUS.success?, output
-      %w[ios:build ios:verify ios:upload_internal ios:promote_beta ios:release_production ios:phased ios:upload_symbols
-         android:build android:verify android:upload_internal android:promote_beta android:release_production
-         android:rollout android:halt android:upload_huawei].each do |lane|
-        platform, lane_name = lane.split(':')
-        assert_includes output, "fastlane #{platform} #{lane_name}", "fastlane does not list #{lane}:\n#{output}"
-      end
+      base = { 'FASTLANE_SKIP_UPDATE_CHECK' => '1', 'FASTLANE_HIDE_CHANGELOG' => '1', 'CI' => '1',
+               'LANG' => 'en_US.UTF-8', 'LC_ALL' => 'en_US.UTF-8' }
+      IO.popen(base.merge(env).merge(LaneCoverage.child_env), [RbConfig.ruby, '-S', 'bundle', 'exec', 'fastlane', *args],
+               chdir: dir, err: %i[child out], &:read)
     end
+  end
+
+  def test_an_app_that_imports_the_package_fastfile_gets_every_lane_under_real_fastlane
+    output = run_real_fastlane('lanes', env: { 'FASTLANE_SKIP_ENV_ASSERT' => '1' })
+    assert $CHILD_STATUS.success?, output
+    %w[ios:build ios:verify ios:upload_internal ios:promote_beta ios:release_production ios:phased ios:upload_symbols
+       android:build android:verify android:upload_internal android:promote_beta android:release_production
+       android:rollout android:halt android:upload_huawei].each do |lane|
+      platform, lane_name = lane.split(':')
+      assert_includes output, "fastlane #{platform} #{lane_name}", "fastlane does not list #{lane}:\n#{output}"
+    end
+    # opt_out_usage's own message: loading the Fastfile opted out of usage
+    # analytics, with no FASTLANE_OPT_OUT_USAGE in the environment.
+    assert_includes output, 'Disabled upload of used actions', "loading the Fastfile did not opt out:\n#{output}"
+  end
+
+  # The Fastfile's before_all: a lane run without the app's environment stops
+  # before the lane, naming what is missing, and the unit tests' switch skips it.
+  def test_the_package_fastfile_refuses_a_lane_without_the_apps_environment
+    output = run_real_fastlane('ios', 'phased', 'action:pause', env: { 'FASTLANE_SKIP_ENV_ASSERT' => nil, 'APP_VERSION' => nil })
+    refute $CHILD_STATUS.success?, output
+    assert_includes output, 'APP_VERSION'
+  end
+
+  def test_the_package_fastfile_skips_the_environment_check_when_told_to
+    env = { 'FASTLANE_SKIP_ENV_ASSERT' => '1', 'DRY_RUN' => '1', 'ASC_KEY_ID' => 'K', 'ASC_ISSUER_ID' => 'I',
+            'ASC_KEY_P8_BASE64' => 'P', 'IOS_BUNDLE_ID' => 'com.example.app' }
+    output = run_real_fastlane('ios', 'phased', 'action:pause', env: env)
+    assert $CHILD_STATUS.success?, output
+    assert_includes output, '[dry-run] phased pause for com.example.app'
+  end
+
+  # The opt-out comes before anything fastlane records as a launch: an
+  # `import` is one, so the opt-out is the first statement of the Fastfile.
+  def test_the_package_fastfile_opts_out_of_usage_analytics_before_anything_else
+    fastfile = File.expand_path('../Fastfile', __dir__)
+    statements = File.readlines(fastfile).map(&:strip).reject { |line| line.empty? || line.start_with?('#') }
+    assert_equal 'opt_out_usage', statements.first, "the Fastfile's first statement is #{statements.first.inspect}"
   end
 
   # ---------- arguments vs. the real fastlane action definitions ----------

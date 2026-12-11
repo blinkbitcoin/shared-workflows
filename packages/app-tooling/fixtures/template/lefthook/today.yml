@@ -23,12 +23,13 @@ pre-commit:
       # of the flag here is that the guarantee comes from lefthook rather than
       # from that hiding behaviour happening to be on.)
       stage_fixed: true
-    eslint:
+    oxlint:
       glob: 'src/**/*.{ts,tsx}'
-      # --no-warn-ignored: ESLint 9 warns (and --max-warnings=0 then fails the
-      # hook) when a staged path matches an `ignores` pattern, e.g. the
-      # generated src/i18n/locales/**/messages.ts catalogs.
-      run: pnpm exec eslint --max-warnings=0 --no-warn-ignored {staged_files}
+      # --no-error-on-unmatched-pattern: oxlint skips a staged path that matches
+      # an ignore pattern (the generated src/i18n/locales/**/messages.ts catalogs), and a commit that stages
+      # nothing else would fail with "No files found to lint".
+      # --deny-warnings: a warning fails the commit, as it fails the lint gate.
+      run: pnpm exec oxlint --deny-warnings --no-error-on-unmatched-pattern {staged_files}
     typos:
       # --force-exclude: typos.toml's extend-exclude otherwise only governs
       # directory traversal, and naming files explicitly on the command line

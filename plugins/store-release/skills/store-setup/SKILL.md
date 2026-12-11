@@ -77,16 +77,34 @@ A yes to one row is not a yes to the next.
    template, `make init`) and to set the same values as `gh` variables — never
    to hand-edit one side to make the gate pass.
 3. **Work the checklist.** `${CLAUDE_PLUGIN_ROOT}/skills/store-setup/scripts/state.sh next` returns the next unblocked step.
-   The id prefix tells you who owns it: `apple-*` and `google-*` go to the
-   `store-consoles` skill, `cred-*` to `store-credentials`, `meta-*` to
+   The id prefix tells you who owns it: `apple-*`, `google-*` and `huawei-*`
+   go to the `store-consoles` skill, `cred-*` to `store-credentials`, `meta-*` to
    `store-metadata`. Apple and Google are independent tracks — start Apple's
    enrolment first, since it is the long pole (it can take weeks for an
    organisation account), and work the Google steps while it waits.
 4. **Signing on, then rehearse.** Flip `IOS_SIGNING_ENABLED` and
-   `ANDROID_SIGNING_ENABLED` once every `cred-*` step is done, then rehearse
-   with `DRY_RUN=1 bundle exec fastlane ios upload_internal` and
+   `ANDROID_SIGNING_ENABLED` once every `cred-*` step is done. They are
+   workflow inputs, read by the CI workflows and by no lane: the next push
+   builds signed. Then rehearse the uploads with
+   `DRY_RUN=1 bundle exec fastlane ios upload_internal` and
    `DRY_RUN=1 bundle exec fastlane android upload_internal` before touching
-   `STORE_UPLOADS_ENABLED`.
+   `STORE_UPLOADS_ENABLED`. `DRY_RUN=1` stops each lane at the store call, but
+   the lane still checks everything a publish job hands it, so on a laptop
+   set first:
+   - both platforms: `APP_VERSION`, `APP_BUILD_NUMBER`, a `build-info.json`
+     whose `version` and `buildNumber` equal them (a CI build's, at
+     `BUILD_INFO_FILE`; the default is `build-info.json`), and
+     `STORE_NOTES_FILE`, a file holding the release notes (Android may give
+     `STORE_NOTES_JSON` with every locale instead);
+   - iOS: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `IOS_BUNDLE_ID`
+     and `IOS_SCHEME`;
+   - Android: `ANDROID_PACKAGE`, and `PLAY_SERVICE_ACCOUNT_JSON` or
+     `PLAY_SERVICE_ACCOUNT_JSON_PATH`.
+
+   The binary itself is not read in a rehearsal. To rehearse in CI instead,
+   call `publish-store.yml` with `dry-run: true`, which sets `DRY_RUN=1` for
+   the lane step and supplies all of the above from the build's artifacts and
+   the repository's secrets.
 5. **Handover.** `${CLAUDE_PLUGIN_ROOT}/skills/store-setup/scripts/state.sh render --markdown` produces the checklist to paste
    into a PR description or hand to whoever picks this up next.
 

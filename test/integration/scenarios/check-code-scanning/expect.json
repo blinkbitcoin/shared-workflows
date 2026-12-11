@@ -1,0 +1,14 @@
+{
+  "repository": "blinkbitcoin/shared-workflows",
+  "jobs": {
+    "changes": "success",
+    "code-scanning": "success"
+  },
+  "github": {
+    "sarifs": [
+      {
+        "id": "<any>"
+      }
+    ]
+  }
+}

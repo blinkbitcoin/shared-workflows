@@ -40,3 +40,4 @@ jobs:
       # index.bundle from the `react-native start` Metro.
       dev-client: false
       ios: ${{ (github.event_name != 'pull_request' && vars.E2E_IOS == 'true') || contains(github.event.pull_request.labels.*.name, 'e2e:ios') }}
+      macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}

@@ -1,0 +1,12 @@
+{
+  "refs": { "blinkbitcoin/react-native-mobile-template": { "tags/v0.10.3": "HEAD" } },
+  "releases": [
+    {
+      "id": 1, "repository": "blinkbitcoin/react-native-mobile-template", "tag_name": "v0.10.3", "name": "v0.10.3", "body": "", "draft": false, "prerelease": false,
+      "assets": [
+        { "id": 11, "name": "app-release.aab", "size": 8, "data": "ZmFrZSBhYWI=" },
+        { "id": 12, "name": "build-info.json", "size": 74, "data": "eyJzdGFnZSI6ImludGVybmFsIiwidmVyc2lvbiI6IjAuMTAuMyIsImJ1aWxkTnVtYmVyIjoiMTI3MiIsImFydGlmYWN0cyI6e319" }
+      ]
+    }
+  ]
+}

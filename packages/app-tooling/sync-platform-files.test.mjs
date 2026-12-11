@@ -1,0 +1,94 @@
+// lib/sync-platform-files.mjs: the platform versions in an app's own files. Covered:
+// each rewrite (Gradle, Podfile, Xcode project) raising what is lower and
+// leaving what is at or above the shared version; the plan for an Expo app (no
+// configuration, one through the preset, one not, app.json alone) and for a
+// bare one (every file rewritten, nothing to do, the scene manifest missing,
+// no ios directory at all).
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, test } from 'node:test';
+import { defaultIo } from './bin/check-contract.mjs';
+import { EXPO_CONFIGURATION_FILES, gradleRaised, pbxprojRaised, platformFilesPlan, podfileRaised, PLATFORM_VERSIONS_PRESET } from './lib/sync-platform-files.mjs';
+
+const VERSIONS = {
+  ios: { runner: 'xcode-27', xcode: '27.2', sdk: '27.2', deploymentTarget: '27.0' },
+  android: { compileSdk: '37', targetSdk: '37', compileSdkPlatform: '37.0', buildTools: '37.0.0', emulatorApiLevel: '37.0' },
+};
+const scratch = mkdtempSync(path.join(tmpdir(), 'platform-files-'));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+let count = 0;
+function app(files) {
+  const root = path.join(scratch, String(count++));
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    writeFileSync(path.join(root, file), text);
+  }
+  mkdirSync(root, { recursive: true });
+  return root;
+}
+
+const GRADLE = 'buildscript {\n  ext {\n    buildToolsVersion = "36.0.0"\n    minSdkVersion = 26\n    compileSdkVersion = 36\n    targetSdkVersion = 35\n  }\n}\n';
+const SCENE = '<dict><key>UIApplicationSceneManifest</key><dict/></dict>';
+
+test('Gradle: the compile and target SDK and the build-tools are raised, minSdk is the app\'s', () => {
+  assert.equal(gradleRaised(GRADLE, VERSIONS), 'buildscript {\n  ext {\n    buildToolsVersion = "37.0.0"\n    minSdkVersion = 26\n    compileSdkVersion = 37\n    targetSdkVersion = 37\n  }\n}\n');
+  const above = "compileSdkVersion = 38\ntargetSdkVersion = 38\nbuildToolsVersion = '38.0.1'\n";
+  assert.equal(gradleRaised(above, VERSIONS), above, 'never lowered');
+});
+
+test('Podfile: React Native\'s floor and an older version become the shared one; one at or above it stays', () => {
+  assert.equal(podfileRaised("require 'x'\nplatform :ios, min_ios_version_supported\n", VERSIONS), "require 'x'\nplatform :ios, '27.0'\n");
+  assert.equal(podfileRaised('platform :ios, "16.0"\n', VERSIONS), "platform :ios, '27.0'\n");
+  assert.equal(podfileRaised("  platform :ios, '27.1'\n", VERSIONS), "  platform :ios, '27.1'\n");
+  assert.equal(podfileRaised('# no platform line\n', VERSIONS), '# no platform line\n');
+});
+
+test('Xcode project: every deployment target below the shared minimum is raised', () => {
+  const text = 'IPHONEOS_DEPLOYMENT_TARGET = 16.0;\nIPHONEOS_DEPLOYMENT_TARGET = 27.2;\n';
+  assert.equal(pbxprojRaised(text, VERSIONS), 'IPHONEOS_DEPLOYMENT_TARGET = 27.0;\nIPHONEOS_DEPLOYMENT_TARGET = 27.2;\n');
+});
+
+test('an Expo app applies the platform versions in its configuration, or is told how', () => {
+  assert.deepEqual(platformFilesPlan('expo', app({}), defaultIo, VERSIONS), { edits: [], manual: [] }, 'no configuration: the contract names that');
+  assert.deepEqual(platformFilesPlan('expo', app({ 'app.config.ts': `import { withPlatformVersions } from '${PLATFORM_VERSIONS_PRESET}';\n` }), defaultIo, VERSIONS), { edits: [], manual: [] });
+  const own = platformFilesPlan('expo', app({ 'app.config.ts': 'export default {};\n', 'app.json': '{}' }), defaultIo, VERSIONS);
+  assert.deepEqual(own.manual, [`app.config.ts does not apply the platform versions: export the configuration through withPlatformVersions from ${PLATFORM_VERSIONS_PRESET}; see "Platform versions" in the consumer guide`]);
+  const json = platformFilesPlan('expo', app({ 'app.json': '{}' }), defaultIo, VERSIONS);
+  assert.match(json.manual[0], /^app\.json does not apply the platform versions: .* \(an app\.config\.ts that reads app\.json and wraps it\);/);
+  assert.equal(EXPO_CONFIGURATION_FILES[0], 'app.config.ts');
+});
+
+test('a bare app has its native files raised, and the scene lifecycle named when it is missing', () => {
+  const root = app({
+    'android/build.gradle': GRADLE,
+    'ios/Podfile': 'platform :ios, min_ios_version_supported\n',
+    'ios/App.xcodeproj/project.pbxproj': 'IPHONEOS_DEPLOYMENT_TARGET = 16.0;\n',
+    'ios/App/Info.plist': '<dict/>',
+    'ios/Pods/README': 'not a target',
+  });
+  const { edits, manual } = platformFilesPlan('bare', root, defaultIo, VERSIONS);
+  assert.deepEqual(
+    edits.map(({ path: file, change }) => [file, change]),
+    [
+      ['android/build.gradle', 'the Android SDK to 37 (compile and target) and build-tools 37.0.0'],
+      ['ios/Podfile', 'platform :ios to 27.0'],
+      ['ios/App.xcodeproj/project.pbxproj', 'IPHONEOS_DEPLOYMENT_TARGET to 27.0'],
+    ],
+  );
+  assert.equal(edits[2].text, 'IPHONEOS_DEPLOYMENT_TARGET = 27.0;\n');
+  assert.equal(manual.length, 1);
+  assert.match(manual[0], /^ios\/App\/Info\.plist has no UIApplicationSceneManifest: an app built with the iOS 27\.2 SDK does not launch/);
+});
+
+test('a bare app already at the platform versions, with its scene manifest, has nothing to do; one with no native files neither', () => {
+  const root = app({
+    'android/build.gradle.kts': 'compileSdkVersion = 37\ntargetSdkVersion = 37\nbuildToolsVersion = "37.0.0"\n',
+    'ios/Podfile': "platform :ios, '27.0'\n",
+    'ios/App.xcodeproj/project.pbxproj': 'IPHONEOS_DEPLOYMENT_TARGET = 27.0;\n',
+    'ios/App/Info.plist': SCENE,
+  });
+  assert.deepEqual(platformFilesPlan('bare', root, defaultIo, VERSIONS), { edits: [], manual: [] });
+  assert.deepEqual(platformFilesPlan('bare', app({}), defaultIo), { edits: [], manual: [] }, 'the shipped versions by default');
+});

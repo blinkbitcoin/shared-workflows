@@ -1,25 +1,43 @@
 #!/usr/bin/env node
 // Checks that this machine can build and test the app in the current
-// directory, and prints the fix for each thing that is off.
+// directory, and that the app is in sync with the shared tooling at the
+// commit it pins, and prints the fix for each thing that is off.
 //
 //   doctor [--root DIR]
 //
 // The requirements are this package's doctor.requirements.json: the toolchain
-// every app on the baseline needs, with the setup script that fixes each tool
-// as its hint. A repository adds or replaces entries by name in its own
+// an app on the baseline may need, each with the command that fixes it as its
+// hint. A repository adds or replaces entries by name in its own
 // doctor.requirements.json at its root, and drops one with `"skip": true`. An
 // entry with `when` applies only when that file exists in the repository (the
-// Ruby gems only where there is a Gemfile). Exits 1 while a required entry
-// fails; an `optional` tool only warns.
+// Ruby gems only where there is a Gemfile), one with `platform` only on that
+// operating system, and one with `needs` (ios, android, or app for either)
+// only as much as the app builds that platform (lib/doctor-scope.mjs): not at
+// all in a repository with no such build, or for iOS off a Mac; as a warning
+// when no caller in .github/workflows builds it in CI. Each entry that does
+// not apply is a `skip` line saying why. Exits 1 while a required entry
+// fails; an `optional` one only warns.
+//
+// The repository's part is sync-tooling's own check, run in-process: each
+// difference is a FAIL whose fix is the sync-tooling run that makes it (with
+// pnpm dlx while the app lacks this package or is on another package manager), or "by hand" for a step sync-tooling leaves to you; a
+// script the app keeps as its own is a note. What else CI holds the app to is
+// check-contract's, which the doctor names rather than repeats.
 import { execSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { defaultIo, readConsumer } from './check-contract.mjs';
+import { platformScope } from '../lib/doctor-scope.mjs';
 import { isProgram } from '../lib/is-program.mjs';
+import { predates, syncFindings } from './sync-tooling.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 
 export const DEFAULTS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'doctor.requirements.json');
 const SECTIONS = ['tools', 'commands', 'env'];
+
+/** sync-tooling run with this package not installed: its own usage line (the doctor test holds the two equal). */
+export const BOOTSTRAP = 'pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" sync-tooling';
 
 export function parseVersion(output) {
   const m = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(output);
@@ -93,45 +111,97 @@ export function readRequirements(root, { defaults = DEFAULTS } = {}) {
   return mergeRequirements(read(defaults), existsSync(local) ? read(local) : {});
 }
 
+/** Where a finding's fix goes: a line of its own under it, so the command reads at a glance. */
+const FIX = '\n      fix: ';
+
+/** The command that applies sync-tooling's findings in this app, given how it can run there. */
+export function syncFix(findings) {
+  if (findings.appToolingMissing) return BOOTSTRAP;
+  // A copy pinned before sync-tooling has none for pnpm exec to find: re-pin
+  // with the README's command (the note line under the findings says why).
+  if (findings.predates) return BOOTSTRAP;
+  // pnpm exec refuses a project whose packageManager names another manager.
+  // Never `npx sync-tooling`: the package is installed from a git spec, so in
+  // such an app npx would fetch the unrelated public npm name and run it.
+  // sync-tooling moves the app to pnpm, so the bootstrap is the right start.
+  if (findings.packageManager !== 'pnpm') return BOOTSTRAP;
+  return 'pnpm exec sync-tooling';
+}
+
+/**
+ * Why `entry` does not apply here, or null when it does: the platform its
+ * `needs` names is not built here, it is for another operating system, or the
+ * file its `when` names is absent.
+ */
+function skipReason(entry, { root, platform, exists, scope }) {
+  if (entry.needs && scope[entry.needs].level === 'skip') return scope[entry.needs].reason;
+  if (entry.platform && entry.platform !== platform) return `checked on ${entry.platform} only`;
+  if (entry.when && !exists(path.join(root, entry.when))) return `no ${entry.when} in this repository`;
+  return null;
+}
+
+/** What `check` assumes with no scope: every platform required. */
+export const EVERYTHING = Object.fromEntries(['ios', 'android', 'app'].map((name) => [name, { level: 'required', reason: '' }]));
+
 /**
  * The doctor itself; returns the exit code. Everything it touches is
- * injectable, so a test decides what is installed, what is set and which
- * files the repository has.
+ * injectable, so a test decides what is installed, what is set, which files
+ * the repository has and what it builds (`scope`, lib/doctor-scope.mjs).
  */
 export function check(
   req,
-  { root = '.', platform = process.platform, env = process.env, run = execSync, write, exists = existsSync },
+  { root = '.', platform = process.platform, env = process.env, run = execSync, write, exists = existsSync, scope = EVERYTHING, syncFindings = null },
 ) {
-  const applies = (entry) =>
-    (!entry.platform || entry.platform === platform) && (!entry.when || exists(path.join(root, entry.when)));
+  const entries = [
+    ...req.tools.map((entry) => ({ entry, label: entry.name, probe: () => checkTool(entry, run) })),
+    ...req.commands.map((entry) => ({ entry, label: entry.name, probe: () => checkCommand(entry, run) })),
+    ...req.env.map((entry) => ({
+      entry,
+      label: `$${entry.name}`,
+      probe: () => (env[entry.name] ? { ok: true, version: `=${env[entry.name]}` } : { ok: false, reason: 'is not set' }),
+    })),
+  ];
   let failures = 0;
-  for (const tool of req.tools.filter(applies)) {
-    const result = checkTool(tool, run);
+  for (const { entry, label, probe } of entries) {
+    const skipped = skipReason(entry, { root, platform, exists, scope });
+    if (skipped !== null) {
+      write(`skip  ${label}: ${skipped}\n`);
+      continue;
+    }
+    const result = probe();
     if (result.ok) {
-      write(`ok    ${tool.name} ${result.version}\n`);
-    } else if (tool.optional) {
-      write(`warn  ${tool.name}: ${result.reason}. Fix: ${tool.hint}\n`);
+      // A tool's version follows a space, a variable's value its `=`.
+      const shown = result.version === undefined ? '' : result.version.startsWith('=') ? result.version : ` ${result.version}`;
+      write(`ok    ${label}${shown}\n`);
+      continue;
+    }
+    // "$ANDROID_HOME is not set", "adb: not found".
+    const why = label.startsWith('$') ? ` ${result.reason}` : `: ${result.reason}`;
+    const optionalHere = Boolean(entry.needs) && scope[entry.needs].level === 'optional';
+    if (entry.optional || optionalHere) {
+      write(`warn  ${label}${why}${optionalHere ? ` (${scope[entry.needs].reason})` : ''}${FIX}${entry.hint}\n`);
     } else {
       failures++;
-      write(`FAIL  ${tool.name}: ${result.reason}. Fix: ${tool.hint}\n`);
+      write(`FAIL  ${label}${why}${FIX}${entry.hint}\n`);
     }
   }
-  for (const entry of req.commands.filter(applies)) {
-    const result = checkCommand(entry, run);
-    if (result.ok) {
-      write(`ok    ${entry.name}\n`);
-    } else {
-      failures++;
-      write(`FAIL  ${entry.name}: ${result.reason}. Fix: ${entry.hint}\n`);
+  // syncFindings reads the repository's findings; only main passes it, so a
+  // test of the machine's checks alone leaves it out.
+  const findings = syncFindings?.(root);
+  if (findings) {
+    const fix = syncFix(findings);
+    for (const problem of findings.problems) {
+      write(`FAIL  ${problem}${FIX}${findings.manual.includes(problem) ? 'by hand (sync-tooling cannot make this change)' : fix}\n`);
     }
-  }
-  for (const v of req.env.filter(applies)) {
-    if (env[v.name]) {
-      write(`ok    $${v.name}=${env[v.name]}\n`);
-    } else {
+    for (const dep of findings.linked ?? []) {
       failures++;
-      write(`FAIL  $${v.name} is not set. Fix: ${v.hint}\n`);
+      write(`FAIL  ${dep.name} is linked to a local clone (${dep.spec}), which installs on this machine only${FIX}run sync-tooling without --from to pin a shared-workflows commit\n`);
     }
+    if (findings.problems.length === 0 && (findings.linked ?? []).length === 0) write('ok    in sync with the shared tooling\n');
+    if (findings.predates) write(`note  ${predates(findings.predates, 'v0')}${FIX}${BOOTSTRAP}\n`);
+    for (const note of findings.notes) write(`note  ${note}\n`);
+    failures += findings.problems.length;
+    write('\nEverything else CI holds this repository to: pnpm exec check-contract\n');
   }
   if (failures > 0) {
     write(`\n${failures} problem(s). Fix them and run the doctor again.\n`);
@@ -139,6 +209,21 @@ export function check(
   }
   write('\nAll good.\n');
   return 0;
+}
+
+/**
+ * What the repository at `root` builds, for `check`: lib/doctor-scope.mjs over
+ * what check-contract reads of it. One it cannot read has every tool checked,
+ * and sync-tooling's findings say why it cannot.
+ */
+export function repositoryScope(root, { platform = process.platform, repositoryIo = defaultIo } = {}) {
+  let consumer;
+  try {
+    consumer = readConsumer(root, repositoryIo);
+  } catch {
+    consumer = null;
+  }
+  return platformScope(consumer, { platform, exists: repositoryIo.exists, read: repositoryIo.read });
 }
 
 /** Command-line entry; returns the exit code. */
@@ -160,7 +245,7 @@ export function main(
     error(`doctor: ${e.message}`);
     return 2;
   }
-  return check(req, { root, write, ...io });
+  return check(req, { root, write, syncFindings, scope: repositoryScope(root, io), ...io });
 }
 
 if (isProgram(import.meta.url, process.argv[1])) process.exitCode = main();

@@ -8,6 +8,9 @@
 load test_helper
 
 setup() {
+  # The ports are the job's own: a runner's .env (WORKFLOWS_PORT_OFFSET) or a
+  # developer's shell must not move the ports these tests assert.
+  unset WORKFLOWS_PORT_OFFSET WORKFLOWS_METRO_PORT WORKFLOWS_MOCK_API_PORT WORKFLOWS_PORTS_RESOLVED
   export GITHUB_WORKSPACE="$BATS_TEST_TMPDIR/app" WORKING_DIRECTORY=.
   export WORKFLOWS_OUT="$BATS_TEST_TMPDIR/out"
   export HOME="$BATS_TEST_TMPDIR/home"
@@ -38,7 +41,7 @@ suite() { run bash "$REPO_ROOT/scripts/e2e/ios-maestro.sh"; }
 @test "runs the flows on the picked simulator with the app id, debug output and a junit report" {
   suite
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$(cat "$CALLS")" = "maestro test .maestro --platform ios --udid SIM-1 -e APP_ID=com.example.app --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml" ] \
+  [ "$(cat "$CALLS")" = "maestro test .maestro --platform ios --udid SIM-1 -e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT=8082 -e WORKFLOWS_METRO_PORT=8081 --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml" ] \
     || fail "calls: $(cat "$CALLS")"
   contains "$output" "iOS: Maestro ran 3 flow(s)" || fail "output: $output"
 }
@@ -122,10 +125,19 @@ suite() { run bash "$REPO_ROOT/scripts/e2e/ios-maestro.sh"; }
   [ "$status" -eq 0 ] || fail "exited $status: $output"
 }
 
+@test "a maestro on PATH wins over a stale one in ~/.maestro/bin" {
+  mkdir -p "$HOME/.maestro/bin"
+  printf '#!/usr/bin/env bash\nprintf "stale-maestro %%s\\n" "$*" >> "$CALLS"\nexit 1\n' > "$HOME/.maestro/bin/maestro"
+  chmod +x "$HOME/.maestro/bin/maestro"
+  suite
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  ! grep -q '^stale-maestro' "$CALLS" || fail "ran the copy in ~/.maestro/bin: $(cat "$CALLS")"
+}
+
 @test "the caller's arguments go to maestro test last, after every flag the script sets" {
   run bash "$REPO_ROOT/scripts/e2e/ios-maestro.sh" --include-tags smoke
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$(cat "$CALLS")" = "maestro test .maestro --platform ios --udid SIM-1 -e APP_ID=com.example.app --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml --include-tags smoke" ] \
+  [ "$(cat "$CALLS")" = "maestro test .maestro --platform ios --udid SIM-1 -e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT=8082 -e WORKFLOWS_METRO_PORT=8081 --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml --include-tags smoke" ] \
     || fail "calls: $(cat "$CALLS")"
 }
 
@@ -136,4 +148,20 @@ suite() { run bash "$REPO_ROOT/scripts/e2e/ios-maestro.sh"; }
   suite
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$(cat "$CALLS")" "maestro test .maestro --platform ios --udid SIM-PICKED -e APP_ID=com.example.app " || fail "calls: $(cat "$CALLS")"
+}
+
+@test "maestro runs with its analytics off" {
+  cat > "$bin/maestro" <<'STUB'
+#!/usr/bin/env bash
+printf 'analytics-off=%s\n' "${MAESTRO_CLI_NO_ANALYTICS:-}" >> "$CALLS"
+set -- "$@" ""
+out=""
+while [ "$#" -gt 1 ]; do [ "$1" = --output ] && out="$2"; shift; done
+[ -n "$out" ] && printf '<testsuites tests="1"/>\n' > "$out"
+exit 0
+STUB
+  chmod +x "$bin/maestro"
+  suite
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  grep -qx 'analytics-off=1' "$CALLS" || fail "calls: $(cat "$CALLS")"
 }

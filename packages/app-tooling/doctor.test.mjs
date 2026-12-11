@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { miseSynced } from './lib/sync-files.mjs';
 import {
+  BOOTSTRAP,
   check,
   checkCommand,
   checkTool,
@@ -15,6 +17,8 @@ import {
   mergeRequirements,
   parseVersion,
   readRequirements,
+  repositoryScope,
+  syncFix,
 } from './bin/doctor.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -38,6 +42,10 @@ const fakeRun = (outputs) => (command) => {
 };
 
 const failed = (streams) => Object.assign(new Error('exit 1'), streams);
+/** A `run` on a machine with nothing installed: every command fails silently. */
+const nothingInstalled = () => {
+  throw failed({});
+};
 
 test('parseVersion extracts the first semver-ish token', () => {
   assert.deepEqual(parseVersion('Xcode 26.6\nBuild version 17F45'), [26, 6, 0]);
@@ -195,7 +203,7 @@ test('check reports all good when every check passes', () => {
   ]);
 });
 
-test('check skips other platforms and absent files, warns on optional tools and counts every failure', () => {
+test('check skips other platforms and absent files with a line saying why, warns on optional tools and counts every failure', () => {
   const { code, lines } = doctor({
     platform: 'linux',
     env: {},
@@ -204,9 +212,14 @@ test('check skips other platforms and absent files, warns on optional tools and 
   });
   assert.equal(code, 1);
   assert.deepEqual(lines, [
-    'FAIL  node: found 22.1.0, need >= 24.0.0. Fix: mise install',
-    'warn  maestro: not found. Fix: curl maestro',
-    'FAIL  $APP_PORT_BASE is not set. Fix: mise trust',
+    'FAIL  node: found 22.1.0, need >= 24.0.0',
+    '      fix: mise install',
+    'skip  xcodebuild: checked on darwin only',
+    'warn  maestro: not found',
+    '      fix: curl maestro',
+    'skip  ruby gems: no Gemfile in this repository',
+    'FAIL  $APP_PORT_BASE is not set',
+    '      fix: mise trust',
     '',
     '2 problem(s). Fix them and run the doctor again.',
     '',
@@ -225,7 +238,7 @@ test('check fails a command that fails', () => {
     }),
   });
   assert.equal(code, 1);
-  assert.ok(lines.includes('FAIL  ruby gems: Could not find gem fastlane. Fix: bundle install'));
+  assert.ok(lines.join('\n').includes('FAIL  ruby gems: Could not find gem fastlane\n      fix: bundle install'));
 });
 
 test('main checks the directory it runs in, or the one --root names', () => {
@@ -264,7 +277,10 @@ test('as a program it checks the package requirements and fails when nothing is 
     env: { ...process.env, PATH: '', ANDROID_HOME: '' },
   });
   assert.equal(result.status, 1);
-  assert.match(result.stdout, /^FAIL {2}node: not found\. Fix: bash node_modules\/@blinkbitcoin\/app-tooling\/setup\/toolchain\.sh$/m);
+  assert.match(result.stdout, /^FAIL {2}node: not found\n {6}fix: bash node_modules\/@blinkbitcoin\/app-tooling\/setup\/toolchain\.sh /m);
+  // A directory with no package.json builds no native app, so nothing native is asked of it.
+  assert.match(result.stdout, /^skip {2}adb: no Android build in this repository \(there is no package\.json\)$/m);
+  assert.doesNotMatch(result.stdout, /FAIL {2}(adb|java|ruby|watchman|xcodebuild|pod|\$ANDROID_HOME)/);
   assert.match(result.stdout, /problem\(s\)\. Fix them and run the doctor again\./);
 });
 
@@ -275,4 +291,335 @@ test('main answers --help with its usage on stdout and exit 0, before anything e
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +doctor(?: |$)/m);
   assert.deepEqual(err, []);
+});
+
+// --- the repository: in sync with the shared tooling ---------------------------
+
+const machineOk = {
+  platform: 'linux',
+  env: { APP_PORT_BASE: '8080' },
+  exists: () => false,
+  run: fakeRun({ 'node --version': 'v24.0.0', 'maestro --version': '2.1.0' }),
+};
+
+test('each difference sync-tooling finds is a FAIL it fixes, a script of the app is a note, and check-contract is named', () => {
+  const syncFindings = (root) => {
+    assert.equal(root, '/app');
+    return {
+      problems: ['oxlint is missing; the shared version is 1.95.0', 'knip is ^6; the shared version is 6.48.0'],
+      manual: [],
+      notes: ['the "check:lint" script is the app\'s own ("eslint ."); the shared one is "oxlint ."'],
+      appToolingMissing: false,
+      packageManager: 'pnpm',
+    };
+  };
+  const { code, lines } = doctor({ ...machineOk, root: '/app', syncFindings });
+  assert.equal(code, 1);
+  assert.deepEqual(lines.slice(-10), [
+    'FAIL  oxlint is missing; the shared version is 1.95.0',
+    '      fix: pnpm exec sync-tooling',
+    'FAIL  knip is ^6; the shared version is 6.48.0',
+    '      fix: pnpm exec sync-tooling',
+    'note  the "check:lint" script is the app\'s own ("eslint ."); the shared one is "oxlint ."',
+    '',
+    'Everything else CI holds this repository to: pnpm exec check-contract',
+    '',
+    '2 problem(s). Fix them and run the doctor again.',
+    '',
+  ]);
+});
+
+test('an app in sync is one ok line, and a directory with no package.json has no repository part', () => {
+  const inSync = doctor({ ...machineOk, syncFindings: () => ({ problems: [], manual: [], notes: [], appToolingMissing: false, packageManager: 'pnpm' }) });
+  assert.equal(inSync.code, 0);
+  assert.ok(inSync.lines.includes('ok    in sync with the shared tooling'));
+  assert.ok(inSync.lines.includes('Everything else CI holds this repository to: pnpm exec check-contract'));
+  const none = doctor({ ...machineOk, syncFindings: () => null });
+  assert.equal(none.code, 0);
+  assert.ok(!none.lines.some((line) => line.includes('sync') || line.includes('check-contract')));
+});
+
+test('main asks sync-tooling about the app it checks', () => {
+  const root = repository({ 'package.json': JSON.stringify({ name: 'app', dependencies: { 'react-native': '0.85.3' } }) });
+  const defaults = path.join(tmp, 'empty-requirements.json');
+  writeFileSync(defaults, '{}');
+  let text = '';
+  const code = main([], { cwd: root, defaults, write: (chunk) => (text += chunk) });
+  assert.equal(code, 1);
+  // The app lacks this package, so sync-tooling can only run through pnpm dlx.
+  assert.match(text, new RegExp(`^FAIL {2}oxlint is missing; the shared version is \\d+\\.\\d+\\.\\d+\\n {6}fix: ${BOOTSTRAP.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
+  assert.match(text, /^FAIL {2}the "check:lint" script is missing; /m);
+});
+
+test('check reads what a requirement needs from the scope: skipped with its reason, a warning when optional, a failure when required', () => {
+  const req = {
+    tools: [
+      { name: 'xcodebuild', command: 'xcodebuild -version', minimum: '27.2.0', hint: 'Install Xcode', needs: 'ios' },
+      { name: 'adb', command: 'adb --version', minimum: '1.0.41', hint: 'android.sh', needs: 'android' },
+      { name: 'watchman', command: 'watchman --version', minimum: '2024.0.0', hint: 'toolchain.sh', needs: 'app' },
+    ],
+    commands: [],
+    env: [{ name: 'ANDROID_HOME', hint: 'android.sh', needs: 'android' }],
+  };
+  const scope = {
+    ios: { level: 'skip', reason: 'no iOS build in this repository (there is no ios/ native project)' },
+    android: { level: 'optional', reason: 'optional: no caller builds Android in CI' },
+    app: { level: 'required', reason: 'test-e2e.yml builds Android' },
+  };
+  let text = '';
+  const code = check(req, { platform: 'darwin', env: {}, exists: () => false, scope, run: nothingInstalled, write: (chunk) => (text += chunk) });
+  assert.equal(code, 1);
+  assert.deepEqual(text.split('\n'), [
+    'skip  xcodebuild: no iOS build in this repository (there is no ios/ native project)',
+    'warn  adb: not found (optional: no caller builds Android in CI)',
+    '      fix: android.sh',
+    'FAIL  watchman: not found',
+    '      fix: toolchain.sh',
+    'warn  $ANDROID_HOME is not set (optional: no caller builds Android in CI)',
+    '      fix: android.sh',
+    '',
+    '1 problem(s). Fix them and run the doctor again.',
+    '',
+  ]);
+});
+
+test('syncFix: pnpm dlx without this package, pnpm dlx on another package manager too, pnpm exec otherwise', () => {
+  assert.equal(syncFix({ appToolingMissing: true, packageManager: 'npm' }), BOOTSTRAP);
+  assert.equal(syncFix({ appToolingMissing: false, packageManager: 'npm' }), BOOTSTRAP);
+  assert.equal(syncFix({ appToolingMissing: false, packageManager: 'pnpm' }), 'pnpm exec sync-tooling');
+});
+
+test('a copy pinned before sync-tooling: every fix is the README\'s pnpm dlx command, which re-pins it, and a note says why pnpm exec finds none', () => {
+  const syncFindings = () => ({ problems: ['the "test" script is missing; the shared one is "jest"'], manual: [], notes: [], appToolingMissing: false, packageManager: 'pnpm', predates: '0.11.0' });
+  const { code, lines } = doctor({ ...machineOk, syncFindings });
+  assert.equal(code, 1);
+  const why = 'the installed @blinkbitcoin/app-tooling 0.11.0 predates sync-tooling, so pnpm exec finds no sync-tooling; v0 is pinned to such a copy until it moves to the next release after shared-workflows v0.30.0 and app-tooling 0.12.0: run sync-tooling with --ref and a shared-workflows commit that has it';
+  const text = lines.join('\n');
+  assert.ok(text.includes(`FAIL  the "test" script is missing; the shared one is "jest"\n      fix: ${BOOTSTRAP}\n`), text);
+  assert.ok(text.includes(`note  ${why}\n      fix: ${BOOTSTRAP}\n`), text);
+});
+
+test('a step sync-tooling leaves to you is a FAIL fixed by hand, not by running it again', () => {
+  const syncFindings = () => ({
+    problems: ['"check:native" is required and there is no shared command for it: add it to package.json by hand', 'the "test" script is missing; the shared one is "jest"'],
+    manual: ['"check:native" is required and there is no shared command for it: add it to package.json by hand'],
+    notes: [],
+    appToolingMissing: false,
+    packageManager: 'pnpm',
+  });
+  const { code, lines } = doctor({ ...machineOk, syncFindings });
+  assert.equal(code, 1);
+  const text = lines.join('\n');
+  assert.ok(text.includes('FAIL  "check:native" is required and there is no shared command for it: add it to package.json by hand\n      fix: by hand (sync-tooling cannot make this change)\n'), text);
+  assert.ok(text.includes('FAIL  the "test" script is missing; the shared one is "jest"\n      fix: pnpm exec sync-tooling\n'), text);
+});
+
+/** A repository on disk with the files a case gives it, directories for the names ending in /. */
+const onDisk = (files) => {
+  const dir = path.join(tmp, `on-disk-${++n}`);
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(path.join(dir, name.endsWith('/') ? name : path.dirname(name)), { recursive: true });
+    if (!name.endsWith('/')) writeFileSync(path.join(dir, name), text);
+  }
+  return dir;
+};
+const caller = (...uses) => `jobs:\n${uses.map(([workflow, inputs = ''], i) => `  job${i}:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/${workflow}@v0\n${inputs}`).join('')}`;
+
+/** The package's own requirements, checked against a repository on disk on a machine with nothing installed. */
+const machineWithNothing = (root, platform = 'darwin') => {
+  let text = '';
+  const code = check(readRequirements(root), { root, platform, env: {}, run: nothingInstalled, scope: repositoryScope(root, { platform }), write: (chunk) => (text += chunk) });
+  const state = Object.fromEntries(
+    text
+      .split('\n')
+      .filter((line) => /^(ok|warn|skip|FAIL) /.test(line))
+      .map((line) => {
+        const [, level, label] = /^(\S+)\s+(\$?[\w ]+?)(?::| is not set)/.exec(line);
+        return [label, level];
+      }),
+  );
+  return { code, state, text };
+};
+const NATIVE = ['watchman', 'ruby', 'java', 'adb', 'xcodebuild', 'pod', '$ANDROID_HOME'];
+const only = (state, names) => Object.fromEntries(names.map((name) => [name, state[name]]));
+
+test('a mobile Expo app whose CI builds both platforms needs the whole toolchain', () => {
+  const root = onDisk({
+    'package.json': JSON.stringify({ name: 'app', dependencies: { expo: '~58.0.0', 'react-native': '0.85.3' } }),
+    '.github/workflows/ci.yml': caller(['test-e2e.yml', '    with:\n      ios: true\n']),
+  });
+  const { code, state } = machineWithNothing(root);
+  assert.equal(code, 1);
+  assert.deepEqual(only(state, NATIVE), Object.fromEntries(NATIVE.map((name) => [name, 'FAIL'])));
+  assert.equal(state.maestro, 'warn');
+});
+
+test('a bare app with both native projects and the native build workflows needs the whole toolchain', () => {
+  const root = onDisk({
+    'package.json': JSON.stringify({ name: 'app', dependencies: { 'react-native': '0.85.3' } }),
+    'ios/': '',
+    'android/': '',
+    '.github/workflows/cd-internal.yml': caller(['build-ios.yml'], ['build-android.yml']),
+  });
+  const { state } = machineWithNothing(root);
+  assert.deepEqual(only(state, NATIVE), Object.fromEntries(NATIVE.map((name) => [name, 'FAIL'])));
+});
+
+test('a repository with no native project, web-only or a library, skips every native tool and still checks the rest', () => {
+  for (const pkg of [{ name: 'library', devDependencies: { typescript: '7.0.0' } }, { name: 'site', dependencies: { react: '19.2.0' } }]) {
+    const root = onDisk({ 'package.json': JSON.stringify(pkg), '.github/workflows/ci.yml': caller(['check.yml'], ['build-web.yml']) });
+    const { state, text } = machineWithNothing(root);
+    assert.deepEqual(only(state, NATIVE), Object.fromEntries(NATIVE.map((name) => [name, 'skip'])), text);
+    assert.equal(state.maestro, 'skip');
+    assert.deepEqual(only(state, ['mise', 'git', 'node', 'pnpm']), { mise: 'FAIL', git: 'FAIL', node: 'FAIL', pnpm: 'FAIL' });
+    assert.match(text, /^skip {2}xcodebuild: no iOS build in this repository \(package\.json has no react-native or expo dependency\)$/m);
+  }
+  // An Expo app whose app.json names only the web is the same.
+  const web = onDisk({ 'package.json': JSON.stringify({ name: 'web', dependencies: { expo: '~58.0.0', 'react-native': '0.85.3' } }), 'app.json': '{"expo":{"platforms":["web"]}}' });
+  assert.deepEqual(only(machineWithNothing(web).state, NATIVE), Object.fromEntries(NATIVE.map((name) => [name, 'skip'])));
+});
+
+test('an Android-only app needs the Android tools and skips Xcode and CocoaPods, naming why', () => {
+  const root = onDisk({
+    'package.json': JSON.stringify({ name: 'app', dependencies: { 'react-native': '0.85.3' } }),
+    'android/': '',
+    '.github/workflows/ci.yml': caller(['test-e2e.yml']),
+  });
+  const { state, text } = machineWithNothing(root);
+  assert.deepEqual(only(state, NATIVE), { watchman: 'FAIL', ruby: 'FAIL', java: 'FAIL', adb: 'FAIL', xcodebuild: 'skip', pod: 'skip', $ANDROID_HOME: 'FAIL' });
+  assert.match(text, /^skip {2}xcodebuild: no iOS build in this repository \(there is no ios\/ native project\)$/m);
+});
+
+test('on Linux the iOS toolchain does not apply, and a mobile app with no native CI caller only warns', () => {
+  const root = onDisk({
+    'package.json': JSON.stringify({ name: 'app', dependencies: { expo: '~58.0.0', 'react-native': '0.85.3' } }),
+    '.github/workflows/ci.yml': caller(['check.yml'], ['test-unit.yml']),
+  });
+  const linux = machineWithNothing(root, 'linux');
+  assert.match(linux.text, /^skip {2}xcodebuild: iOS builds need macOS, and this machine is linux$/m);
+  assert.match(linux.text, /^skip {2}watchman: checked on darwin only$/m);
+  assert.deepEqual(only(linux.state, ['java', 'adb', '$ANDROID_HOME', 'ruby']), { java: 'warn', adb: 'warn', $ANDROID_HOME: 'warn', ruby: 'warn' });
+  assert.match(linux.text, /^warn {2}adb: not found \(optional: no caller builds Android in CI\)\n {6}fix: /m);
+});
+
+test('a repository whose package.json does not parse has every tool checked, and its fix is by hand', () => {
+  const root = onDisk({ 'package.json': '{ nope' });
+  const scope = repositoryScope(root, { platform: 'darwin' });
+  assert.deepEqual([scope.ios.level, scope.android.level], ['required', 'required']);
+  const defaults = path.join(tmp, 'no-requirements.json');
+  writeFileSync(defaults, '{}');
+  let text = '';
+  assert.equal(main([], { cwd: root, defaults, write: (chunk) => (text += chunk) }), 1);
+  assert.match(text, /^FAIL {2}.*package\.json is not valid JSON: .*\n {6}fix: by hand \(sync-tooling cannot make this change\)$/m);
+});
+
+test('an app on npm with this package installed is told the pnpm dlx bootstrap, never a bare npx', () => {
+  const root = onDisk({
+    'package.json': JSON.stringify({ name: 'app', packageManager: 'npm@11.0.0', devDependencies: { '@blinkbitcoin/app-tooling': 'github:blinkbitcoin/shared-workflows#abc&path:/packages/app-tooling' } }),
+    'package-lock.json': '{}',
+  });
+  const defaults = path.join(tmp, 'no-requirements-npm.json');
+  writeFileSync(defaults, '{}');
+  let text = '';
+  assert.equal(main([], { cwd: root, defaults, write: (chunk) => (text += chunk) }), 1);
+  const escaped = BOOTSTRAP.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  assert.match(text, new RegExp(`^FAIL {2}the app is on npm \\(package-lock\\.json\\): sync-tooling moves it to pnpm\\n {6}fix: ${escaped}$`, 'm'));
+  assert.doesNotMatch(text, /fix: pnpm exec sync-tooling/);
+});
+
+test("a TypeScript 7 step sync-tooling only names is fixed by hand", () => {
+  const root = onDisk({
+    'package.json': JSON.stringify({ name: 'app', packageManager: 'pnpm@12.0.0', devDependencies: { '@blinkbitcoin/app-tooling': 'github:blinkbitcoin/shared-workflows#abc&path:/packages/app-tooling' } }),
+    'tsconfig.json': '{ "compilerOptions": { "baseUrl": "." } }',
+  });
+  const defaults = path.join(tmp, 'no-requirements-ts.json');
+  writeFileSync(defaults, '{}');
+  let text = '';
+  main([], { cwd: root, defaults, write: (chunk) => (text += chunk) });
+  assert.match(text, /^FAIL {2}tsconfig\.json sets baseUrl, .*\n {6}fix: by hand \(sync-tooling cannot make this change\)$/m);
+  assert.match(text, /^ {6}fix: pnpm exec sync-tooling$/m);
+});
+
+// Each fix hint, held to what the command it names really does.
+const PACKAGE = 'node_modules/@blinkbitcoin/app-tooling/';
+const requirements = JSON.parse(readFileSync(DEFAULTS, 'utf8'));
+const every = [...requirements.tools, ...requirements.commands, ...requirements.env];
+const hintOf = (name) => every.find((entry) => entry.name === name).hint;
+
+test('every script a hint names ships in this package', () => {
+  const named = every.flatMap((entry) => [...entry.hint.matchAll(/node_modules\/@blinkbitcoin\/app-tooling\/(\S+\.sh)/g)].map((m) => m[1]));
+  assert.ok(named.length >= 5, named.join(', '));
+  for (const script of named) assert.ok(existsSync(path.join(HERE, script)), `${script} is named in a hint and is not in the package`);
+  assert.ok(every.every((entry) => entry.hint), 'every requirement carries a hint');
+});
+
+test('java and ruby are pinned with mise use, as the .mise.toml sync-tooling writes pins neither and toolchain.sh installs only what it pins', () => {
+  const written = miseSynced(null).text;
+  assert.doesNotMatch(written, /^(java|ruby)\s*=/m);
+  assert.match(written, /^node = /m);
+  assert.match(readFileSync(path.join(HERE, 'setup', 'toolchain.sh'), 'utf8'), /mise install/);
+  assert.match(hintOf('java'), /^mise use --path \.mise\.toml java@temurin-17 /);
+  assert.match(hintOf('ruby'), /^mise use --path \.mise\.toml ruby@3\.3 /);
+  assert.doesNotMatch(hintOf('java'), /toolchain\.sh/);
+});
+
+test('the node and pnpm hints pin the versions versions.json does, and the node minimum is the package engines floor', () => {
+  const versions = JSON.parse(readFileSync(path.join(HERE, 'versions.json'), 'utf8')).tools;
+  assert.match(hintOf('node'), new RegExp(`mise use --path \\.mise\\.toml node@${versions.node.version}\\)`));
+  assert.match(hintOf('pnpm'), new RegExp(`mise use --path \\.mise\\.toml pnpm@${versions.pnpm.version}\\)`));
+  const floor = /^>=(\S+)$/.exec(JSON.parse(readFileSync(path.join(HERE, 'package.json'), 'utf8')).engines.node)[1];
+  assert.deepEqual(parseVersion(requirements.tools.find((tool) => tool.name === 'node').minimum), parseVersion(floor));
+});
+
+test("the mise minimum is the floor versions.json names, so an older mise fails with the upgrade fix and the floor passes", () => {
+  const floor = JSON.parse(readFileSync(path.join(HERE, 'versions.json'), 'utf8')).minimums.mise;
+  const mise = requirements.tools.find((tool) => tool.name === 'mise');
+  assert.equal(mise.minimum, floor);
+  assert.match(mise.hint, /^upgrade mise \(brew upgrade mise, or mise self-update\)/);
+  const run = (version) => fakeRun({ 'mise --version': `${version} macos-arm64 (2026-09-02)\n` });
+  assert.deepEqual(checkTool(mise, run('2026.9.1')), { ok: false, reason: `found 2026.9.1, need >= ${floor}` });
+  assert.deepEqual(checkTool(mise, run(floor)), { ok: true, version: floor });
+});
+
+test('the Android hints say how what android.sh records reaches the shell, and the maestro hint the dev shell first, then where the installer puts it', () => {
+  assert.match(readFileSync(path.join(HERE, 'setup', 'android.sh'), 'utf8'), /set_env_local ANDROID_HOME/);
+  assert.match(hintOf('ANDROID_HOME'), /\.env\.local.*_\.file = "\.env\.local".*export ANDROID_HOME/);
+  assert.match(hintOf('adb'), /add \$ANDROID_HOME\/platform-tools to PATH$/);
+  assert.match(readFileSync(path.join(HERE, 'ci', 'maestro-install.sh'), 'utf8'), /MAESTRO_DIR:-\$HOME\/\.maestro/);
+  // The suite scripts run a maestro already on PATH before ~/.maestro/bin
+  // (e2e/android-maestro.sh, e2e/ios-maestro.sh), so the dev shell's comes
+  // first and the installer is the fallback.
+  assert.match(readFileSync(path.join(HERE, 'e2e', 'android-maestro.sh'), 'utf8'), /command -v maestro >\/dev\/null 2>&1 \|\| export PATH="\$PATH:\$HOME\/\.maestro\/bin"/);
+  assert.match(hintOf('maestro'), /^put the maestro your dev shell provides \(Nix, mise\) on PATH, .*; without one: bash node_modules\/@blinkbitcoin\/app-tooling\/ci\/maestro-install\.sh, then add ~\/\.maestro\/bin to PATH$/);
+});
+
+test("the pnpm dlx fix is sync-tooling's own usage line", () => {
+  assert.ok(readFileSync(path.join(HERE, 'bin', 'sync-tooling.mjs'), 'utf8').includes(`//   ${BOOTSTRAP}\n`));
+});
+
+test('the native requirements say which platform they need, and Xcode and CocoaPods stay on a Mac', () => {
+  const needs = Object.fromEntries(every.filter((entry) => entry.needs).map((entry) => [entry.name, entry.needs]));
+  assert.deepEqual(needs, { watchman: 'app', ruby: 'app', java: 'android', adb: 'android', xcodebuild: 'ios', pod: 'ios', maestro: 'app', ANDROID_HOME: 'android' });
+  for (const name of ['xcodebuild', 'pod', 'watchman']) assert.equal(every.find((entry) => entry.name === name).platform, 'darwin');
+});
+
+test('a package linked to a local clone is a FAIL whose fix is sync-tooling without --from, and the app is not "in sync"', () => {
+  const syncFindings = () => ({ problems: [], manual: [], notes: [], appToolingMissing: false, packageManager: 'pnpm', predates: null, linked: [{ name: '@blinkbitcoin/app-tooling', field: 'devDependencies', spec: 'link:/clone/packages/app-tooling' }] });
+  const { code, lines } = doctor({ ...machineOk, syncFindings });
+  assert.equal(code, 1);
+  const text = lines.join('\n');
+  assert.ok(text.includes('FAIL  @blinkbitcoin/app-tooling is linked to a local clone (link:/clone/packages/app-tooling), which installs on this machine only\n      fix: run sync-tooling without --from to pin a shared-workflows commit\n'), text);
+  assert.ok(!text.includes('in sync with the shared tooling'), text);
+  assert.ok(text.includes('1 problem(s)'), text);
+});
+
+test('no fix the doctor prints is a bare npx of one of our programs', () => {
+  for (const packageManager of ['npm', 'yarn', 'bun', 'pnpm', undefined]) {
+    for (const appToolingMissing of [true, false]) {
+      for (const predates of [true, false]) {
+        const fix = syncFix({ appToolingMissing, predates, packageManager });
+        assert.doesNotMatch(fix, /\bnpx\b/, `${packageManager} ${appToolingMissing} ${predates}: ${fix}`);
+      }
+    }
+  }
 });

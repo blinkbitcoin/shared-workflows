@@ -4,7 +4,7 @@
 # Every exit path of the script: a missing git, a missing or unsafe BRANCH, a
 # consumer directory that is not there, no gh-pages branch at all (success,
 # creating none), a gh-pages worktree that cannot be opened, no directory for
-# this branch (success), a removal the consumer's hooks refuse, a push that
+# this branch (success), a removal git refuses to commit, a push that
 # never lands, a re-apply that fails - and the success paths: a plain removal,
 # and one that loses a race to another job and re-applies onto the new tip.
 #
@@ -266,15 +266,10 @@ EOF
   [ -d "$out/badges/feat/x" ] || fail "the badges were removed without a worktree"
 }
 
-@test "a removal the consumer's hooks refuse fails loudly" {
+@test "a removal git refuses to commit fails loudly" {
   BRANCH=feat/x bash "$PUBLISH"
   before="$(git -C "$REMOTE" rev-parse gh-pages)"
-  cat > "$CONSUMER/.git/hooks/pre-commit" <<'HOOK'
-#!/bin/sh
-echo "refusing" >&2
-exit 1
-HOOK
-  as_fakes "$CONSUMER/.git/hooks/pre-commit"
+  refuse_git_commits
   BRANCH=feat/x run bash "$CLEANUP"
   [ "$status" -eq 1 ] || fail "a refused removal reported success: $output"
   contains "$output" "::error::could not remove badges/feat/x (exit 2)" || fail "no diagnosis in: $output"
@@ -305,13 +300,7 @@ HOOK
   arm_race "$rival"
   # Refuses every commit except the first, so the initial removal gets through
   # and only the re-apply on the new tip is rejected.
-  cat > "$CONSUMER/.git/hooks/pre-commit" <<HOOK
-#!/bin/sh
-[ -f "$TMP/commit-seen" ] && { echo "refusing" >&2; exit 1; }
-: > "$TMP/commit-seen"
-exit 0
-HOOK
-  as_fakes "$CONSUMER/.git/hooks/pre-commit"
+  refuse_git_commits 1
   BRANCH=feat/x run bash "$CLEANUP"
   [ "$status" -eq 1 ] || fail "a failed re-apply reported success: $output"
   contains "$output" "the gh-pages re-apply step failed (exit 2)" || fail "no diagnosis in: $output"

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const json = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
-const base = json('./expo/tsconfig.base.json');
+const base = json('./presets/tsconfig.base.json');
 const today = json('./fixtures/template/tsconfig/today.json');
 const future = json('./fixtures/template/tsconfig/future.json');
 
@@ -13,10 +13,13 @@ const future = json('./fixtures/template/tsconfig/future.json');
 // nearest file that sets them. Both files extend expo/tsconfig.base first, so
 // it drops out of the comparison. Checked against `tsc --showConfig` on the
 // template (TypeScript 6.0): the output of the two, file list included, is
-// identical.
+// identical. Both files are TypeScript 7's form, which TypeScript 6 also
+// reads: no baseUrl, a paths target relative to the file, no
+// ignoreDeprecations; the template with the future file type-checks clean
+// under TypeScript 6.0.3 and 7.1.0-beta, Expo's own base included.
 test("the template's future tsconfig.json keeps today's first base", () => {
   assert.equal(today.extends, 'expo/tsconfig.base');
-  assert.deepEqual(future.extends, ['expo/tsconfig.base', '@blinkbitcoin/app-tooling/expo/tsconfig.base.json']);
+  assert.deepEqual(future.extends, ['expo/tsconfig.base', '@blinkbitcoin/app-tooling/presets/tsconfig.base.json']);
 });
 
 test("its compilerOptions merged over this base's are today's", () => {

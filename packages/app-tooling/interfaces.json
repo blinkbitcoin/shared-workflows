@@ -106,6 +106,10 @@
         "environment-variables": {
           "type": "string",
           "required": false
+        },
+        "app-env-file": {
+          "type": "string",
+          "required": false
         }
       },
       "secrets": {
@@ -125,6 +129,9 @@
           "required": false
         },
         "PLAY_SERVICE_ACCOUNT_JSON": {
+          "required": false
+        },
+        "APP_ENV_FILE": {
           "required": false
         }
       },
@@ -223,6 +230,10 @@
         "environment-variables": {
           "type": "string",
           "required": false
+        },
+        "app-env-file": {
+          "type": "string",
+          "required": false
         }
       },
       "secrets": {
@@ -245,6 +256,9 @@
           "required": false
         },
         "ASC_KEY_P8_BASE64": {
+          "required": false
+        },
+        "APP_ENV_FILE": {
           "required": false
         }
       },
@@ -472,6 +486,44 @@
       "outputs": [
         "docs-only"
       ]
+    },
+    "check-dependency-age.yml": {
+      "inputs": {
+        "repository": {
+          "type": "string",
+          "required": false
+        },
+        "ref": {
+          "type": "string",
+          "required": false
+        },
+        "working-directory": {
+          "type": "string",
+          "required": false
+        },
+        "linux-runner": {
+          "type": "string",
+          "required": false
+        },
+        "macos-runner": {
+          "type": "string",
+          "required": false
+        },
+        "native-cache-version": {
+          "type": "string",
+          "required": false
+        },
+        "arguments": {
+          "type": "string",
+          "required": false
+        }
+      },
+      "secrets": {
+        "consumer-token": {
+          "required": false
+        }
+      },
+      "outputs": []
     },
     "check-security.yml": {
       "inputs": {
@@ -1048,6 +1100,10 @@
           "type": "boolean",
           "required": false
         },
+        "dry-run": {
+          "type": "boolean",
+          "required": false
+        },
         "huawei-uploads-enabled": {
           "type": "boolean",
           "required": false
@@ -1259,6 +1315,10 @@
           "type": "string",
           "required": false
         },
+        "app-env-file": {
+          "type": "string",
+          "required": false
+        },
         "app-variant": {
           "type": "string",
           "required": false
@@ -1296,6 +1356,10 @@
           "required": false
         },
         "store-uploads-enabled": {
+          "type": "boolean",
+          "required": false
+        },
+        "dry-run": {
           "type": "boolean",
           "required": false
         },
@@ -1363,6 +1427,9 @@
         "HUAWEI_CLIENT_SECRET": {
           "required": false
         },
+        "APP_ENV_FILE": {
+          "required": false
+        },
         "OTA_PUBLISH_TOKEN": {
           "required": false
         }
@@ -1420,6 +1487,10 @@
           "required": false
         },
         "manifest-url": {
+          "type": "string",
+          "required": false
+        },
+        "environment-variables": {
           "type": "string",
           "required": false
         },
@@ -1537,6 +1608,10 @@
           "required": false
         },
         "store-uploads-enabled": {
+          "type": "boolean",
+          "required": false
+        },
+        "dry-run": {
           "type": "boolean",
           "required": false
         },
@@ -1996,7 +2071,7 @@
           "required": false
         },
         "android-api-level": {
-          "type": "number",
+          "type": "string",
           "required": false
         },
         "maestro-version": {

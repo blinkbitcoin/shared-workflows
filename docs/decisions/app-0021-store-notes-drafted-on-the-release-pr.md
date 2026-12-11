@@ -1,6 +1,6 @@
 # 21. Store notes are drafted into the release PR, once, for review
 
-- **Status:** Accepted
+- **Status:** Accepted. "One locale for now" no longer holds: shared-workflows' `pr-store-notes.yml` and `build-prepare.yml` take `store-notes-locales`, and left empty the generator emits one set of notes per locale directory under `fastlane/metadata/ios`; the decision stands.
 - **Date:** 2026-09-22
 
 ## Context

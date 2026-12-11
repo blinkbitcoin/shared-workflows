@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isCommit, locksAt, pinProblems, pinsIn, sharedDeps, specFor, tarballFor, workflowsPin } from './lib/pin.mjs';
+import { callerPins, isCommit, linkedDeps, linkSpec, locksAt, pinProblems, pinsIn, refFromRemote, sharedDeps, specFor, tarballFor, workflowsPin } from './lib/pin.mjs';
 
 const SHA = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
@@ -160,4 +160,78 @@ test('isCommit tells a full SHA from a tag or a short SHA', () => {
   assert.equal(isCommit(SHA), true);
   assert.equal(isCommit('v0'), false);
   assert.equal(isCommit('abc1234'), false);
+});
+
+test('refFromRemote finds the commit of a tag, an annotated tag or a branch, and the newest release tag on it', () => {
+  const C = 'c'.repeat(40);
+  const listing = [
+    `${SHA}\trefs/heads/main`,
+    `${OTHER}\trefs/tags/v0`,
+    `${C}\trefs/tags/v0.30.0`,
+    `${C}\trefs/tags/v0.30.0^{}`,
+    `${OTHER}\trefs/tags/v0.31.0`,
+    `${OTHER}\trefs/tags/v0.9.0`,
+    `${OTHER}\trefs/tags/app-tooling-v0.12.0`,
+    `${'d'.repeat(40)}\trefs/tags/v0.29.0`,
+    `${C}\trefs/tags/v0.29.0^{}`,
+    '',
+  ].join('\n');
+  assert.deepEqual(refFromRemote(listing, 'v0'), { commit: OTHER, version: 'v0.31.0' }, 'the highest of two, by number');
+  assert.deepEqual(refFromRemote(listing, 'v0.29.0'), { commit: C, version: 'v0.30.0' }, 'peeled to its commit');
+  assert.deepEqual(refFromRemote(listing, 'main'), { commit: SHA, version: null });
+  assert.deepEqual(refFromRemote(listing, C), { commit: C, version: 'v0.30.0' }, 'a SHA as it is');
+  assert.deepEqual(refFromRemote(listing, 'e'.repeat(40)), { commit: 'e'.repeat(40), version: null });
+  assert.equal(refFromRemote(listing, 'nope'), null);
+});
+
+test('linkSpec is link: and the path, and linkedDeps finds this family\'s linked packages in either field', () => {
+  assert.equal(linkSpec('/clone/packages/app-tooling'), 'link:/clone/packages/app-tooling');
+  const pkg = {
+    dependencies: { '@blinkbitcoin/a': 'link:/x/a', left: 'link:/x/left', '@blinkbitcoin/b': '^1.0.0', '@blinkbitcoin/c': 3 },
+    devDependencies: { '@blinkbitcoin/app-tooling': 'link:/x/app-tooling' },
+  };
+  assert.deepEqual(linkedDeps(pkg), [
+    { name: '@blinkbitcoin/a', field: 'dependencies', spec: 'link:/x/a' },
+    { name: '@blinkbitcoin/app-tooling', field: 'devDependencies', spec: 'link:/x/app-tooling' },
+  ]);
+  assert.deepEqual(linkedDeps(null), []);
+});
+
+test('pinProblems fails on a link, whether the workflows pin a commit, a tag or nothing, and names the fix', () => {
+  const pkg = { devDependencies: { '@blinkbitcoin/app-tooling': 'link:/clone/packages/app-tooling' } };
+  const message = 'package.json takes @blinkbitcoin/app-tooling as link:/clone/packages/app-tooling, a local clone that exists on one machine only: run `pnpm exec sync-tooling` without --from to pin a shared-workflows commit';
+  assert.deepEqual(pinProblems({ callers: callers(call()), pkg, lockfile: null }), [message]);
+  assert.deepEqual(pinProblems({ callers: callers(call('v0', '')), pkg, lockfile: null }), [message]);
+  assert.deepEqual(pinProblems({ callers: [], pkg, lockfile: null }), [message, 'no workflow calls shared-workflows']);
+});
+
+test('callerPins names the file of each call, in caller and file order', () => {
+  assert.deepEqual(callerPins(callers(call(), 'name: CI\n', call('v0', ''))), [
+    { line: 3, workflow: 'check.yml', ref: SHA, comment: 'v1.2.3', file: 'ci-0.yml' },
+    { line: 3, workflow: 'check.yml', ref: 'v0', comment: '', file: 'ci-2.yml' },
+  ]);
+});
+
+test('a link into a clone whose path names blinkbitcoin/shared-workflows is a link only: one problem, the link fix', () => {
+  const spec = 'link:/home/me/src/github.com/blinkbitcoin/shared-workflows/packages/app-tooling';
+  const pkg = { devDependencies: { '@blinkbitcoin/app-tooling': spec } };
+  assert.deepEqual(sharedDeps(pkg), []);
+  assert.deepEqual(pinProblems({ callers: callers(call()), pkg, lockfile: null }), [
+    `package.json takes @blinkbitcoin/app-tooling as ${spec}, a local clone that exists on one machine only: run \`pnpm exec sync-tooling\` without --from to pin a shared-workflows commit`,
+  ]);
+});
+
+test('pinsIn and pinProblems read a uses: value in double or single quotes as they read a bare one', () => {
+  const quoted = (q, comment = ' # v1.2.3') => `jobs:\n  code:\n    uses: ${q}blinkbitcoin/shared-workflows/.github/workflows/check.yml@${SHA}${q}${comment}\n`;
+  for (const q of ['"', "'"]) {
+    assert.deepEqual(pinsIn(quoted(q)), [{ line: 3, workflow: 'check.yml', ref: SHA, comment: 'v1.2.3' }], q);
+    assert.deepEqual(pinsIn(quoted(q, '')), [{ line: 3, workflow: 'check.yml', ref: SHA, comment: '' }], `${q} with no comment`);
+    assert.deepEqual(workflowsPin(callers(quoted(q), call())), { pin: SHA, problems: [] }, `${q} beside a bare call is one pin`);
+    assert.deepEqual(pinProblems({ callers: callers(quoted(q)), pkg: pkgAt(SHA), lockfile: lockAt(SHA) }), [], q);
+    assert.deepEqual(pinProblems({ callers: callers(quoted(q)), pkg: pkgAt(OTHER), lockfile: null }), [
+      `package.json takes @blinkbitcoin/app-tooling at ${OTHER}, but the workflows pin ${SHA}: run \`pnpm exec fix-tooling-pin\``,
+    ]);
+  }
+  // Quotes that do not match are no value GitHub Actions takes, so no pin.
+  assert.deepEqual(pinsIn(`    uses: "blinkbitcoin/shared-workflows/.github/workflows/check.yml@${SHA}'\n`), []);
 });

@@ -6,7 +6,7 @@ table and the rules CI enforces. This file covers the workflow around a change.
 ## Setup
 
 ```sh
-mise trust && mise install   # node, pnpm, shellcheck, actionlint, zizmor, gitleaks, bats, yq, typos, lefthook, act
+mise trust && mise install   # node, pnpm, ruby, shellcheck, actionlint, zizmor, gitleaks, bats, yq, jq, typos, lefthook, act, semgrep, typescript
 make setup-hooks                   # install the git hooks (once per clone, see below)
 make check                   # verify the toolchain by running every gate
 ```
@@ -68,7 +68,7 @@ their pin. Mark breaking changes with `!` (`feat(workflows)!: ...`) or a
 ## Before you push
 
 ```sh
-make check   # check-ci (shellcheck, actionlint, zizmor), test (bats, the packages, the Node scripts), check-version-pins, check-tool-versions, check-spell (typos), check-secrets (gitleaks)
+make check   # check-ci (shellcheck, actionlint, zizmor), test (bats, the packages, the Node scripts, the Ruby lanes), check-version-pins, check-tool-versions, check-spell (typos), check-secrets (gitleaks)
 ```
 
 The `pre-push` hook runs exactly that, and `pre-commit` runs a faster subset on
@@ -91,9 +91,32 @@ last run reported. A gate that fails stops make before its report, and that is
 when you want it: `make report-timing` prints the newest run, and
 `node scripts/self/timing-report.mjs .timing/<run>` any other. In CI every
 self-ci job that runs make writes the same report into its job summary and
-uploads its `.timing/` as the `timing-<job>` artifact, kept 14 days. The report
+uploads its `.timing/` as the `timing-<job>` artifact, kept 14 days; the bats
+suite runs as three jobs side by side (`scripts/self/test-group.sh` puts each
+file in the group of the script it tests), each uploading
+`timing-tests-<group>`, and `TEST_UNIT_GROUP=<group> make test-unit` runs one
+group locally. The report
 is advice, never a gate: it cannot fail `make check`, the pre-push hook or a CI
 job.
+
+### Dependency age
+
+What this repository pins may lag a newer release by at most 90 days: the npm
+packages an app takes (`packages/app-tooling/sync/dev-dependencies/package.json`),
+app-tooling's own `devDependencies`, and the tools in `versions.json` (its
+tools table, node and pnpm by their major, which goes stale once a newer
+major is out, an LTS one for node; the mise tools with a version of their
+own; Maestro), all
+development dependencies (an app also runs the check over its runtime
+`dependencies`, at 30 days, weekly through `check-dependency-age.yml`). A newer patch counts once it is a day old, and a
+newer minor or major once it is 7 days old: the cooldowns Dependabot keeps. Dependabot only proposes a bump and never moves
+`versions.json`, so `make check-dependency-age` is the enforcement: it reads
+the publish dates from the npm registry and GitHub releases, prints each pin
+past its limit with the newer release, and fails. It needs the network, so it
+is not part of `make check`; `self-dependency-age.yml` runs it weekly and on
+dispatch. A pin held back on purpose is a `dependencyAge` exception in
+`app-tooling.json` at the root, with its reason, and a `version` and an `until`
+day so it cannot outlive the reason (Ruby 3.3 is held there today).
 
 ### A new script needs a test file of its own
 
@@ -103,11 +126,11 @@ each of its exit paths:
 | Script | Its test |
 | --- | --- |
 | `scripts/ci/check-ci.sh` | `test/check-ci.bats` |
-| `scripts/ota/export.sh` | `test/ota-export.bats` (`scripts/web/export.sh` already has `test/export.bats`) |
+| `scripts/e2e/env-publish.sh` | `test/e2e-env-publish.bats` (`scripts/release/env-publish.sh` has `test/release-env-publish.bats`) |
 | `packages/app-tooling/lib/env-validate.mjs` | `packages/app-tooling/env-validate.test.mjs` (`make test-package`, 100% gate) |
 | `packages/app-tooling/bin/check-tool-versions.mjs` | `packages/app-tooling/check-tool-versions.test.mjs` |
 | `packages/app-tooling/lib/pin.mjs` | `packages/app-tooling/pin.test.mjs` |
-| `packages/app-tooling/expo/eslint.mjs` (an Expo preset) | `packages/app-tooling/eslint.test.mjs` |
+| `packages/app-tooling/presets/oxlint.mjs` (an Expo preset) | `packages/app-tooling/oxlint.test.mjs` |
 | `packages/app-tooling/expo/jest/mocks/expo-updates.cjs` | `packages/app-tooling/expo-updates.test.mjs` |
 | `packages/app-tooling/checks/generated.sh` (a copy) | the original's `test/generated.bats`, plus `test/package-copies.bats` |
 
@@ -155,7 +178,7 @@ A count in a doc — how many scripts, how many tests — is marked so a test ca
 check it:
 
 ```markdown
-<sub><!--count:scripts-->150<!--/count-->+ scripts · <!--count:tests-->2100<!--/count-->+ tests</sub>
+<sub><!--count:scripts-->190<!--/count-->+ scripts · <!--count:tests-->2900<!--/count-->+ tests</sub>
 ```
 
 `test/docs-facts.bats` derives each one from the repository and fails when they
@@ -211,80 +234,542 @@ one: `pr-store-notes.yml`, in a dry run against the template
 workflows only ever run inside a consumer. v0.6.0 shipped a Prepare job
 that exited 127 on every consumer's next push with every gate green. Before a
 change to `build-prepare.yml` or `build-android.yml` goes out, run the
-Linux half of a consumer's internal release here with [nektos/act]:
+Linux half of a consumer's internal release here, through the sealed
+integration harness ([decision 0027](docs/decisions/0027-integration-tests-sealed-network.md)):
 
 ```sh
-make test-smoke-local           # Prepare, against the template at main
-make test-smoke-local-android   # Prepare, then the unsigned Android build (about 25 minutes; see below)
+make test-smoke-local           # the build-prepare scenario
+make test-smoke-local-android   # that, then the publish-internal scenario: the unsigned Android build (about 25 minutes)
 ```
 
-A warm Prepare takes about a minute and a quarter (73 seconds on an arm64
-Mac, 42 of them `pnpm install` linking from the warm store); the first run on
-a machine fills act's cache and takes about three minutes. The caches are the
-ones the workflows already use (mise's tools, the gems, the pnpm store,
-Gradle), kept by act's cache server in `~/.cache/actcache` between runs. Each
-run still starts in a fresh container, so what runs is what a consumer's
-runner runs, with warm caches.
+Both are `make test-integration` with a scenario (the next section), on the
+working tree as it is: Docker is all they need. Nothing is pushed, no branch
+has to exist on GitHub and no token is used. (They replaced an act run against
+the pushed branch, which needed GitHub; the decision to retire it was taken
+on 2026-12-03, ahead of the planned 14 days after the first green nightly.)
+The Android leg is a second run because the Android build runs on amd64 on
+every host and Prepare on the host's platform, and one run takes one platform.
 
-The Android leg is its own target, for a change that reaches
-`build-android.yml` or the scripts it runs: about 25 minutes warm, 21 of them
-the Android job, and its release Gradle build about 18 and a half. GitHub's
-own runner does the same job in about 16 minutes (12 and a half of Gradle), so
-this is about 1.3 times CI, the price of emulation: the leg runs on amd64 on
-every host, emulated on an arm64 Mac, because Google publishes the Linux
-build-tools and NDK for x86_64 only. The first `--android` run on a machine
-takes about 35 minutes: it pulls the amd64 runner image, builds Gradle's cache
-cold, and provisions the SDK.
+The first Android run on a machine pulls the amd64 runner image, builds
+Gradle's cache cold, and provisions the Android SDK into the harness's cache
+(`scripts/self/smoke-android-sdk.sh`, in a pinned amd64 JDK container). Installing
+the SDK accepts its licences, so the first run asks; answer `y`, or set
+`INTEGRATION_ACCEPT_ANDROID_LICENSES=1` to agree without the prompt.
 
-act's runner image has no Android SDK (GitHub's `ubuntu-latest` ships one), so
-the script keeps one in the Docker volume `smoke-local-android-sdk`, mounts it
-into every job at `ANDROID_HOME`, and fills it once
-(`scripts/self/smoke-android-sdk.sh`, in a pinned amd64 JDK container): the
-pinned command-line tools, checked against their SHA-1, and the packages the
-Android Gradle Plugin falls back to. Installing them accepts their licences, so
-the first `--android` run asks first; answer `y`, or set
-`WORKFLOWS_SMOKE_ACCEPT_ANDROID_LICENSES=1` to agree without the prompt. The
-build fetches the rest of what the app asks for into the same volume.
-`docker volume rm smoke-local-android-sdk` starts it over.
+It cannot see the token a called workflow really receives, tag rules, or
+macOS; for those, push a throwaway caller on a `scratch/*` branch and read the
+job's "Set up job" log before merging.
 
-It needs Docker running and the current branch **pushed**: build-prepare checks
-this repository out into `.workflows` from GitHub at the local HEAD, so the
-working tree itself is not what runs, the pushed commit is. The script refuses
-an unpushed or detached HEAD rather than letting the job fail inside act.
-`WORKFLOWS_SMOKE_REPOSITORY` and `WORKFLOWS_SMOKE_REF` pick another consumer.
+### Running the integration tests
 
-Runs from different worktrees can overlap. act's artifact server would take
-the fixed port 34567 and a second run would die on "address already in use";
-the script gives each checkout its own starting port (34567-35566, from a hash
-of its path) and takes the first free one from there, or the one in
-`WORKFLOWS_ACT_ARTIFACT_PORT`. A second run from the *same* checkout is refused
-while the first is alive: act names its containers after the job and the
-checkout's path, so the two would share them. When the run ends - passed,
-failed or interrupted - the script removes the checkout's act containers and
-volumes; a run killed outright leaves its lock behind, and the next run from
-that checkout clears what it left before starting. The runner image is pulled
-once, when it is missing, once per platform, and kept as
-`smoke-local-runner:<platform>-<hash>` (remove that image to refresh it), not
-on every run.
+The integration scenarios run the reusable workflows from this working tree,
+in containers, on a Docker network with no route out
+([decision 0027](docs/decisions/0027-integration-tests-sealed-network.md)):
 
-The jobs are Linux containers, so a Mac runs them too (arm64 natively; tested
-with OrbStack). act's artifact and cache servers listen on `127.0.0.1`, which
-the job reaches over the host network act gives it. act would otherwise pick
-the host's default-route address, and behind a VPN that is the tunnel's own
-address: the `build-info` upload then timed out after every step before it had
-passed, and every cache restore and save timed out at about four and a half
-minutes each, which was 19 of a 22-minute Prepare. A Docker that cannot reach
-the host's loopback from a host-network container takes another address
-through `WORKFLOWS_ACT_SERVER_ADDR`.
+```sh
+make test-integration                  # the default set: every scenario under test/integration/scenarios but the slow ones
+make test-integration SET=slow         # the slow set: the scenarios whose expect.json says "set": "slow"
+make test-integration SCENARIO=hello   # one, whatever its set
+make test-integration ARGS=--record    # refresh the recorded downloads, from empty act caches
+make test-integration ARGS=--record-missing  # record only what the recording lacks, from empty act caches
+make test-integration ARGS=--refresh-cache  # empty the act caches of the scenarios run, then run them
+```
 
-What it shows: the steps of the Linux jobs, in order, with the real scripts.
-What it cannot show: the token a called workflow really receives (act hands
-every job a full-scope token, so a `permissions` mistake looks fine - v0.6.1's
-did), GitHub's tag and ref rules, and anything on a macOS runner. For those,
-push a throwaway caller on a `scratch/*` branch and read the job's "Set up
-job" log on GitHub before merging.
+Each run ends by keeping the newest 10 runs under `.integration/`
+(`INTEGRATION_KEEP_RUNS=<n>` for another number; a run another process is
+still writing is never removed), since each holds hundreds of megabytes. The
+caches under `~/.cache/shared-workflows-integration/` grow until pruned:
 
-[nektos/act]: https://github.com/nektos/act
+```sh
+make prune-integration-caches                          # what has gone unused for 14 days, and what it freed
+INTEGRATION_PRUNE_DAYS=30 make prune-integration-caches  # another age
+```
+
+It removes the act caches of scenarios that no longer exist or that no run
+has used for 14 days (each run stamps `actcache/<scenario>/.used`), the proxy
+entries neither served nor recorded for 14 days (the proxy stamps an entry's
+modification time on every hit), the action checkouts no run's `actions.txt`
+names, and the consumer pins not reused for 14 days. It leaves the mirrors,
+the template and the test authority alone, and refuses while a run holds its
+lock. A replay that then misses a removed entry says to record again.
+
+`self-integration.yml` runs the default set every night on `ubuntu-latest`,
+and on dispatch. It restores the recording store and the action mirrors with
+`actions/cache/restore`, keyed on what changes a recording (the template's
+commit and migrations, `versions.json`, app-tooling's `package.json`, the
+workflows and composite actions, the scenarios, the images and
+`scripts/integration/`) and then the run id, so it takes the newest store of
+those inputs. Without one, or with recorded sigstore metadata past its expiry,
+`scripts/integration/nightly.sh` records first and then replays, and a green
+night that recorded saves the store with `actions/cache/save` under its own
+run's key: `actions/cache` never saves over a key it restored exactly, so a
+fixed key would throw every re-record away and record again each night. The runner's
+4 CPUs and 16 GB give one cell at a time with every act cache cold, about 40
+minutes, so the job sets `INTEGRATION_RUN_LIMIT_SECONDS=0` (the 600 seconds a
+laptop replay is held to) and is held to its 150-minute timeout instead. Each of
+the run's settings there (`INTEGRATION_RUN_LIMIT_SECONDS`,
+`INTEGRATION_NIGHTLY_SET`, `INTEGRATION_SCENARIO_TIMEOUT_SECONDS`,
+`INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS`, `INTEGRATION_JOBS`,
+`INTEGRATION_MAX_LOAD`) takes the
+repository variable of the same name when one is defined, so a night can be
+tuned without a commit; without one it keeps the workflow's value, or
+`run.sh`'s default. A
+failed night uploads `.integration/`, without the run repositories, as
+`integration-runs`.
+
+Watch a run from a second terminal while it goes:
+
+```sh
+make watch-integration                 # the newest run under .integration/, redrawn each second until every scenario has a verdict
+make watch-integration ARGS=--once     # one frame, then exit (exit status 0 unless a scenario failed)
+make watch-integration ARGS='--run .integration/<run>'  # a given run, finished or not
+```
+
+Each scenario is one line: its **name**; its **state** (`queued` before its
+`act.jsonl` has a line, `running`, then `PASS`, `FAIL`, `ERROR` for a setup
+error, or `timeout`, from the `result` file its cell writes when it ends, or
+`skipped` for one that needs KVM on a host without it); the
+**time**, elapsed while it runs and the cell's duration once it ends, with
+`/limit` when the cell's `limit` file says how long it may take
+(`142s/450s`); and the **detail**, the job and step it is in while running or,
+for one that did not pass, the first failing job and step and the reason in
+its `result`. The header counts passed, failed, running and
+queued scenarios. Without a terminal it prints plain frames. For a
+container-level view (the cells' networks and containers),
+[lazydocker](https://github.com/jesseduffield/lazydocker) is an optional extra.
+
+It needs Docker running and nothing else: no pushed branch, no secret, and no
+network once the images are built, the actions mirrored and the fixture
+consumer's template fetched.
+`scripts/integration/run.sh` makes the test authority (once per user, under
+`~/.cache/shared-workflows-integration/ca`, valid 30 days) and builds the runner
+and act images when their tags are missing (the first run takes a minute or
+two). It then works in **cells**, each an `--internal` network of its own with
+its own resolver sink, package proxy, fake GitHub, LLM fake, stores sink and
+OTA fake (`fake-ota.mjs`, answering as `updates.integration.test` for the app
+`rnmt-integration` and the publish token `integration-ota-token`):
+
+- the **setup cell** (sink, proxy and fake GitHub only) pins the fixture
+  consumer once per run, before any scenario starts, and is removed;
+- each scenario then runs in a **cell** of its own, **in parallel**, at most
+  `INTEGRATION_JOBS` at a time (by default the smaller of a quarter of Docker's
+  CPUs and Docker's memory over 7.5 GiB a cell, at least one. On 18 CPUs the
+  whole default set took 441 s at 4 at once and 542 s at 6, where container
+  creates slowed to 20-25 s and volume deletes timed out; and 4 at once in
+  16 GB had the `check` cell's `pnpm install` killed by the out-of-memory
+  killer, since that cell runs five jobs that each install the consumer at the
+  same time, about 1.5 GiB each. So 16 GB and 18 CPUs run 2 at once.
+  `INTEGRATION_JOBS` overrides it; a cell over the cap queues and says so, and its timeout counts from its
+  own start. A job the kernel killed, a `Killed` line or exit 137 in act's
+  log, fails its cell as `killed (out of memory?)` with the job named, in the
+  watcher and the summary alike. **A run does not start on a busy host**: when
+  the host's 5-minute load average is over half its CPUs, it stops with exit 2
+  before the lock, naming the load and the limit. Other work on the host makes
+  every container create and remove take minutes, and act fails a job whose
+  container is not removed within 60 seconds, so a run started anyway fails a
+  scenario twenty minutes in (a `pr-closed` replay did, at a load of 18 on 18
+  CPUs). `INTEGRATION_MAX_LOAD` sets another limit, `0` none):
+  its own copy of the run's repositories (`git clone --mirror`, objects
+  hardlinked) with the pinned consumer, the snapshot and the action mirrors,
+  seeded from the scenario's `github.json` when it has one, and its
+  `caller.yml` run under act, inside the act image, on the cell's network.
+  Every job container gets that network, no Docker socket, and the cell's
+  resolver sink as its DNS server.
+  One exception to "in parallel": act 0.2.99 names a called workflow's job
+  container after the calling job's key, the workflow's name and the job's key
+  alone, so two cells that reach the same job through same-named calling jobs
+  (build-prepare's `prepare` from its own caller and from
+  `publish-production.yml`) would share a container, and the later one would
+  remove it under the earlier. Such a cell waits for the earlier one to end,
+  and says so (`integration: X waits for Y, whose act job containers it
+  shares`).
+
+The package proxies share the one on-disk cache, whose writes are atomic. A
+recording resolves each upstream host once per five minutes (1.1.1.1, then
+8.8.8.8), and tries a lookup timeout, a refused or reset connection or a 502,
+503 or 504 again three times over about seven seconds before answering 502. Each
+cell's act output goes to its own `act.jsonl`, and the run prints a line as
+each cell starts and ends. When every cell has ended, the run prints a table of
+scenario, result and seconds, and the whole run's seconds. **A replay of the
+default set must finish within 600 seconds**: a run over it fails, naming the
+three slowest scenarios, each with its two longest phases (`check-security
+(343s: Start the fakes 250.0s, Run act 80.1s)`). A `--record` run waits on the
+real registries, so over 600 seconds it only warns (`::warning::`), naming the
+same three. The limit
+is the default set's alone: a run that holds any slow-set scenario, by
+`SET=slow` or named on its own (`publish-internal` alone), has no whole-run
+limit, and says so; each slow scenario is bounded by its own `timeoutSeconds`. **Each scenario is stopped at its set's ceiling,
+450 seconds in the default set and 1200 in the slow one** (on a busy machine,
+move them with `INTEGRATION_SCENARIO_TIMEOUT_SECONDS` and
+`INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS`; the default set's may not be the
+higher), or at its
+`expect.json`'s `"timeoutSeconds": N` when that is lower, and fails as
+`timeout`; the line that says a cell started names its limit. These ceilings
+are for a warm act cache (below), one a run of the scenario filled to its end:
+a cell whose act ended before its limit writes `.filled` into it. A cold one,
+on the first run or after `--refresh-cache` or `--record`, gets the slow
+set's 1200 seconds, since a job stopped at its limit never reaches the post
+steps that save the cache. A run stopped at its limit leaves an earlier
+`.filled` in place, so a scenario too slow on a warm cache stays held to 300. Judge the times
+on a warm replay.
+
+**Each scenario keeps an act cache of its own** across runs, in
+`~/.cache/shared-workflows-integration/actcache/<scenario>/`, mounted into
+its cell's act container and given to act as `--cache-server-path`. It is
+what `actions/cache`, mise-action's and setup-node's caches talk to, so the
+second run finds the pnpm store, mise's tools and Gradle's caches warm, as
+CI's GitHub Actions cache is, and the first run on a machine, or after
+`--refresh-cache`, is cold. It is one per scenario, never shared, because act
+0.2.99's cache server keeps its index in one bbolt database (`bolt.db`) that
+one process at a time holds locked; every checkout on the machine reaches the
+same caches, so the run lock is the machine's (below). A run's cleanup leaves the caches;
+`ARGS=--refresh-cache` empties those of the scenarios it runs, and
+`ARGS=--record` does the same, so what it records is everything a cold run
+asks for. The slow set builds Android once: `publish-internal` calls `build-android.yml`
+itself and asserts its artifacts, so there is no scenario of its own for it.
+
+What act runs is this working tree as it is on disk, uncommitted and
+untracked files included, ignored ones left out:
+`scripts/integration/snapshot.sh` commits it, through a temporary index and
+object directory so the checkout's own index, refs, stash and files are never
+touched, into
+`.integration/<run>/repos/blinkbitcoin/shared-workflows.git`, and each
+scenario runs in a clone of that commit whose origin is
+`https://github.com/blinkbitcoin/shared-workflows`, so act hands its jobs that
+repository and that commit as `github.repository` and `github.sha`. The
+caller is copied into the clone, never into the snapshot.
+`scripts/integration/mirror-actions.sh` mirrors every action that commit's
+workflows and each scenario's caller use, and every action those actions use,
+into `~/.cache/shared-workflows-integration/mirror/`: a shallow fetch over
+plain https, the first time a ref is seen, and nothing after (about 40 MB for
+the 25 refs today). A sha pin must resolve to exactly that commit, and is never
+fetched again. A tag or branch (`actions/checkout@v7`) is frozen at the commit
+it was last fetched at: only `ARGS=--record` asks GitHub again and moves it.
+Each run lists every ref and its commit in `.integration/<run>/actions.txt`
+and in its log, and gets a bare copy of each mirror beside the snapshot.
+The mirror cache is shared by every checkout and worktree on the machine, so
+each repository's mirror is read, fetched into and copied only under its lock
+(`<repository>.git.lock`, holding its pid): a second run says it is waiting
+and then finds the ref the first fetched. The fixture consumer's template
+mirror (`~/.cache/shared-workflows-integration/consumer/`) is created and
+fetched into under the same kind of lock. A lock whose pid is gone is
+cleared; one still held, or still being cleared, after
+`WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT` seconds (600) fails, naming it and
+its fix. A new mirror is made under a temporary name and renamed whole.
+
+All three locks - these two and the run lock below - are one helper,
+`scripts/lib/lock.sh` (`lock_acquire LOCK WAIT_SECONDS LABEL`, `lock_release`,
+`lock_release_all` from the caller's `EXIT` trap): the lock is a file whose
+pid is written first and hard-linked into place, so it never exists empty,
+and a stale one is cleared only by the process that makes
+`<lock>.takeover-<dead pid>`, and only while the lock still holds that pid.
+The run lock waits 0 seconds (a second run is refused at once); the mirror
+locks wait.
+
+The **fake GitHub** (`scripts/integration/fake-github.mjs`) joins the network as
+`github.com`, `codeload.github.com`, `api.github.com` and `uploads.github.com`,
+and serves those repositories: git over smart HTTP through `git http-backend`
+(protocol v2, and pushes, each recorded in its state, which `GET /__state`
+returns), `codeload.github.com/<owner>/<repository>/tar.gz/<ref>` as
+`git archive` under the directory codeload names (`<repository>-<tag without
+its v>/`, `<repository>-<branch>/` or `<repository>-<sha>/`), and the two API routes
+`actions/checkout` asks before it clones: the repository, with its default
+branch from the bare repository's `HEAD`, and its hash algorithm. A release
+download (`github.com/<owner>/<repository>/releases/download/<tag>/<name>`) of
+a published release in its own state, the `browser_download_url` its API gives
+for an asset a job uploaded, is served from that state (a `404` when the
+release has no such asset); any other is forwarded to the package proxy, which
+records and replays it like any download; the proxy answers `github.com` for
+those paths alone. As on GitHub, an owner and a repository name are taken in
+any case on every host (git, codeload, release downloads, the REST paths,
+uploads and GraphQL's variables): `Blinkbitcoin/Shared-Workflows` reaches the
+same bare repository and the same state, and every answer names the
+repository as it was created. Its releases keep GitHub's rules: a draft has no
+tag, and is not found by tag, until it is published, its `html_url` and
+`browser_download_url` naming an `untagged-<20 hexadecimal digits>` form in
+place of the tag (a download of that form is a `404`); only a published
+release holds its tag, so two drafts may name one tag, and of the two the
+first published takes it and publishing the second is GitHub's `422
+already_exists`; an edit that publishes a release or moves it to another tag
+makes that tag, and refuses one another published release holds;
+`target_commitish` is a branch or a full commit sha; and a release or asset id
+is never given twice. A workflow dispatch takes only the inputs the workflow
+file's `workflow_dispatch` declares at the dispatched ref, and every required
+one without a default (GitHub's `422`s, `Unexpected inputs provided` and
+`Required input '<name>' not provided`). As on GitHub, reading needs no credentials
+(every repository it serves is public) and writing does: a push, or a `POST`,
+`PATCH`, `PUT` or `DELETE` to an API route (GraphQL included), without an
+`Authorization` header holding a token is a `401`, logged as `denied`, which
+fails the scenario. A push's first request, its anonymous
+`info/refs?service=git-receive-pack`, gets the `WWW-Authenticate: Basic`
+challenge instead, logged as `challenged`, which fails nothing: git with
+credentials in the URL or a helper asks that way first and then again with
+them, and git with none fails the push on its own. So a step that forgets
+`GH_TOKEN`, or pushes through a checkout with `persist-credentials: false`,
+fails here as it would there. A write also needs its job's permissions, as on
+GitHub: act gives every job one `GITHUB_TOKEN`, `integration-fake-token`, so
+the fake tells the jobs apart by the container a request comes from (run.sh
+records each container's address, and act names a job's container after the
+job), and judges the write by that job's permissions, which run.sh has
+`scripts/integration/permissions.mjs` work out from the caller and the
+workflows it calls before act starts. A write the job may not make - a
+release from a job granted `contents: read`, a push that changes a file under
+`.github/workflows/`, which no `GITHUB_TOKEN` may - is GitHub's `403 Resource
+not accessible by integration`, logged as `forbidden` with the job, which
+fails the scenario unless its `expect.json` counts it (`"requests":
+{"forbidden": 1}`, as `build-prepare-read-only` does). A called job asking
+for more than its caller grants fails the scenario before act runs, as GitHub
+refuses to start such a run. The App token `create-github-app-token` mints
+has the App's permissions: a scenario's `github.json` may narrow them
+(`"app": {"permissions": {"contents": "read"}}`; every one by default), and
+the action's `permission-*` inputs narrow its token further, as on GitHub
+(docs/decisions/0027-integration-tests-sealed-network.md). Anything else, on any of its
+hosts, is a `501` logged as `undeclared`, and fails the scenario, naming it:
+
+```text
+FAIL release 1s: requests.undeclared: expected 0, got 1: POST api.github.com /graphql (act exited 1, its log: ...)
+```
+
+act gives every job one token that can do anything, so what GitHub would let
+each job's token do comes from the **permissions resolver**,
+`scripts/integration/permissions.mjs`. Given the caller (`--caller FILE`), the
+checkout each `OWNER/NAME/.github/workflows/X.yml@REF` call reads
+(`--repository OWNER/NAME=DIR`, whatever the ref; a `./` call reads the
+repository its own file is in) and the repository default (`--default read`, a
+new repository's, or `write`), it prints every scope of every job as JSON,
+keyed by the name act logs the job under: `<caller's name or file name>/<job>`
+for the caller's own jobs, `<nearest calling job>/<called workflow's
+name>/<job>` for a called one, each job its `name:` (expressions evaluated) or
+key. It applies GitHub's rules: a job's block replaces the workflow's, a scope
+a block leaves out is `none`, a called workflow starts from its calling job's
+permissions and can only keep or lower them, at every level of nesting, and a
+request above that is an `::error::` naming the job and scope (exit 1), as
+GitHub refuses to start such a run.
+
+A scenario's `github.json` seeds its cell's fake GitHub: `releases`, `runs`,
+`dispatches`, `pulls`, `pushes` and `sarifs` start its state, and `refs`,
+`{"<owner>/<repository>": {"tags/v1.2.3": "<sha, ref or HEAD>"}}`, are written
+into the cell's copies of those repositories (`check-ref-format`, then
+`update-ref`) before the fake says it is ready.
+
+Once it runs, `scripts/integration/consumer.sh` derives the **fixture
+consumer**, the template at `test/integration/consumer.json`'s commit (kept in
+`~/.cache/shared-workflows-integration/consumer/`) with
+`@blinkbitcoin/app-tooling` pinned to the snapshot by the package's own
+`fix-tooling-pin`, run in the runner image so its lockfile refresh goes
+through the package proxy and fetches the snapshot's tarball from the fake
+GitHub. The fake GitHub serves it as
+`blinkbitcoin/react-native-mobile-template`, and act gives the jobs its commit
+as `vars.INTEGRATION_CONSUMER_SHA`: `hello` checks it out with
+`actions/checkout` at the commit the workflows pin and proves both pins. A pin
+that fails is a setup error naming any request nothing served; one that went
+on past such a request (pnpm's supply-chain check does not ask for the same
+attestations on every run) is a warning naming it. consumer.sh tells docker
+failing from the pin failing: docker exiting 125 (Docker not running, the image
+or the network missing) or 126 and 127 (the image cannot run the command) exits
+2 naming Docker or the image and its fix, never the lockfile.
+
+A scenario that needs the consumer to carry files the template leaves to an
+app, such as the store listing copy whose placeholder the release lanes stop
+on, puts them under its own `consumer-files/`: the cell commits them over the
+consumer's main in its own copy of the repositories, with a fixed identity and
+date, before its fake GitHub starts, so a seeded `HEAD` names that commit, and
+act gives the jobs that commit as `vars.INTEGRATION_CONSUMER_SHA`. Every other
+cell keeps the pinned consumer as it is. publish-store-listing and
+publish-production do this.
+
+A host no fake stands in for resolves to the **resolver sink**
+(`scripts/integration/resolver-sink.mjs`), which logs it and closes the
+connection at once, so a job reaching for it fails in milliseconds instead of
+hanging. Every name a job resolves that no fake answers as is logged at its
+lookup, so reaching an unexpected host on any port fails the scenario, and a
+connection to the sink on TCP 80 or 443 is logged again with its `Host` or
+TLS server name. Any sink line fails the scenario, naming the host (`(no host)` when
+the line names none):
+
+```text
+FAIL leak 1s: requests.sink: expected 0, got 1: DNS registry.example.org A (act exited 1, its log: ...)
+```
+
+A scenario that reaches a host on purpose lists it in its `sink-allowed`, one
+per line: `hello` does, for the probe that proves the seal from inside its
+job.
+
+Not logged: a connection to a literal address, a host in `sink-allowed` or a
+host a fake answers as reached on a port nothing serves there, and UDP other
+than DNS. The internal network refuses each at once, and a job that tolerated
+the refusal would also have had to reach its host without a lookup the sink
+logs ([ADR 0027](docs/decisions/0027-integration-tests-sealed-network.md)).
+
+The package registries and release downloads (`registry.npmjs.org`,
+`rubygems.org`, the Maven and Gradle hosts, `nodejs.org`, `pypi.org`,
+`tuf-repo-cdn.sigstore.dev` (the sigstore trusted root mise-action refreshes
+before it verifies mise's bundle) and the rest of the list in
+`scripts/integration/run.sh`) are answered by the **package proxy**
+(`scripts/integration/package-proxy.mjs`), which joins the network under each
+of their names. A run replays: the proxy answers from
+`~/.cache/shared-workflows-integration/proxy/`, the status, headers and body
+byte for byte, keyed on the method, the host, the path with its query string
+and the request's `Accept` (lower case, without the spaces around `,` and
+`;`), since npm serves one URL as an abbreviated or a full document by
+`Accept`. pnpm asks one package abbreviated in one run and in full in another,
+by what its restored metadata cache holds, so a replayed abbreviated
+`registry.npmjs.org` request with no entry of its own is answered from the
+full document of the same URL, a superset of it (never the other way round),
+and so is a `*/*` request, which the registry answers with that document. Each
+`recorded`, `recorded-earlier`, `revalidated` and `missed` line of `requests.jsonl` carries
+the `accept` and the `key` it was keyed on, so a miss can be set beside its
+recording. Nothing in the run has a route out. `ARGS=--record` gives the proxy
+alone a second, ordinary network for the run, through which it asks the real
+hosts and stores every 2xx and 3xx answer, a 404 and a 410 (Gradle and Maven
+probe for files that are not there), following redirects to hosts on its list
+and sending the client's `Authorization` and `Cookie` on only while the host
+stays the same. Any other 4xx (a 401, 403, 408 or 429) says something about
+the credentials or the moment, not the URL: it is passed through, logged
+`upstream-error` and never stored, so it fails the recording rather than every
+replay after it. A recording killed mid-write leaves a `*.tmp` beside its
+entry; the next proxy to start removes those over ten minutes old. A request
+it has not recorded, or one for a host off its list, fails the scenario,
+naming it:
+
+```text
+FAIL npm 1s: requests.missed: expected 0, got 1: GET registry.npmjs.org /is-number (run make test-integration ARGS=--record-missing) (act exited 1, its log: ...)
+```
+
+Recording asks the registries for every body unencoded, so the cache holds
+it as any client can read it. Each cell's proxy asks upstream once per entry:
+a request for an entry it is recording waits for that recording, and a later
+one is answered from it and logged `recorded-earlier`. Every job of a cell
+asks for the same ~2,700 full npm documents, over a gigabyte unencoded, and
+asked once per job they filled the line until pnpm gave up on 30 MB tarballs
+after its 60-second request timeout (`error decoding response body`). Each
+scenario's cell has a proxy of its own, and a recording's proxies share one
+directory of marks, `.checked/<run id>` in the store: an entry any of them
+fetched upstream, recorded or revalidated, is marked there, and every other
+proxy of the run answers it from the store (`recorded-earlier`), so a run asks
+upstream once per entry, not once per scenario. The run removes its marks
+when it ends. A recording also fetches over this machine's own connection,
+where a whole request outlasts the timeouts the clients keep for a GitHub
+runner (mise gives a download 30 seconds, pnpm a request 60), so its jobs and
+its pin step get 30 minutes instead (`MISE_HTTP_TIMEOUT`,
+`PNPM_CONFIG_FETCH_TIMEOUT` and `NPM_CONFIG_FETCH_TIMEOUT`, bounded by each
+scenario's own limit); a replay, served from disk, keeps the clients' own.
+
+`ARGS=--record-missing` records only what the store lacks, for when a
+dependency moved: like `--record` it starts from empty act caches and pins the
+consumer again, so every request a cold run makes is asked, but an entry the
+store holds is answered from it (`replayed`) and only a missing one goes
+upstream, except a listing. A listing changes upstream while its request stays
+the same, so it is asked for again: an npm package document, Bundler's compact
+index (`index.rubygems.org/info/<gem>`, `/versions`), PyPI's simple index, a
+Maven repository's `maven-metadata.xml`, Gradle's and Node.js's version lists,
+mise's release listings (`mise.jdx.dev`, `mise-versions.jdx.dev`,
+`mise-java.jdx.dev`), sigstore's TUF metadata, whose timestamp expires within
+days, and what the Semgrep, Expo, React Native Directory and osv.dev APIs
+answer. `LISTINGS` in `scripts/integration/package-proxy.mjs` says, host by
+host, which paths are listings. What never changes once published (a tarball,
+a gem, a wheel, an artifact or download of one version, a release asset) is
+replayed, and a request with a body is keyed on that body, so a dependency that
+moved asks with another one, which is missing and recorded. A test fails when a
+host on the allow list is in neither `LISTINGS` nor `UNCHANGING_HOSTS`. A
+listing is asked again with the stored answer's `ETag` and `Last-Modified`; an
+unchanged one costs a 304 and is answered from the store (`revalidated`), and a
+changed one, or one stored without either, is recorded over it. A
+full `--record` downloads about 1.1 GB, all but about 130 MB of it npm package
+documents (pnpm's `minimumReleaseAge` and `trustPolicy` read every version's
+publish time and provenance, which only the full document has), and on a
+connection of a few megabytes a second the largest of them, 28 MB, does not
+arrive inside pnpm's 60 seconds. `--record-missing` downloads the listings
+that changed and the packages that are new. It keeps the mirrored actions'
+tags where they are, and what it holds is refreshed only by a full `--record`,
+which the nightly job runs whenever its inputs change.
+
+**The verdict is `scripts/integration/assert-run.mjs`'s and act's exit
+status together.** Once act ends, the run writes the cell's `github-state.json` (the
+fake GitHub's `GET /__state?repository=<consumer repository>`, read from
+inside the cell) and its `ota-state.json` (the OTA fake's `GET /__state`: each
+platform's updates with their branch, runtime version and status, and every
+manifest asked for with what was served), and checks the scenario's directory
+against its `expect.json`: the jobs' results, the error lines a job must have
+written (`"errors": {"<job>": ["text", ...]}`, each text found in one of the
+job's `::error::` lines, which act records in act.jsonl as `command: "error"`
+entries), the artifacts, the GitHub state,
+the OTA state (`"ota": {"ios": [...], "android": [...], "manifests": [...]}`,
+each entry matched by the fields it gives) and the
+request counts, where the sink (beyond `sink-allowed`), the stores sink, and
+the proxy's and the fake GitHub's `missed`, `denied`, `forbidden`,
+`undeclared`, `error` and `upstream-error` lines all default to 0. An answer upstream cut short
+partway through its body (an `upstream-error` with a status below 500 and a
+`reason`) is not counted when a later line for the same method, host and path
+in that cell was answered (`recorded`, `recorded-earlier`, `revalidated`,
+`replayed` or `served`): the client retried and got it. A cut with no such retry, a 5xx and
+an unreachable upstream still count. A scenario passes when every expectation holds and act exits 0.
+act exiting non-zero passes only when a job `expect.json` names failed, as it
+expects: a scenario that expects a job to fail passes when it fails. A failed
+job `expect.json` does not name fails the scenario, naming it (`jobs
+expect.json does not name failed: caller/Check security/Code`), even when every
+job it names held, as `check-security`'s verdict job does beside a crashed
+scanner; so does act failing with no job it names failed. The result line
+names act's exit status beside any failure.
+
+Each run writes `.integration/<UTC run id>/` (gitignored):
+`fakes/<name>.jsonl` with every request the setup cell's fakes saw, and per
+scenario its cell's `fakes/`, `repos/`, `cell.log` (everything the cell
+printed, with a `trace:` line for each phase: copying the repositories, seeding
+the action cache, working out the permissions, starting the fakes, resolving
+the actions, running act and reading the verdict), `act.jsonl` (act's `--json` log), `artifacts/`, `github-state.json`,
+`ota-state.json`, `verdict.json` (assert-run's) and `requests.jsonl`, its own
+cell's fakes' lines (the proxy's carry an `outcome`: `recorded`,
+`recorded-earlier`, `revalidated`, `replayed`, `denied`, `missed` or `upstream-error`; the
+fake GitHub's `served`, `not-found`, `forwarded`, `undeclared` or `error`),
+and `consumer-requests.jsonl`, the lines from the fixture consumer's pin. The
+script exits 0 when every scenario passed, 1 when one failed (or the default
+set went over 600 seconds) and 2 on a usage or setup error (an unknown
+scenario, a scenario name that is not lower-case letters, digits and dashes,
+an unknown `SET`, a missing command, Docker not running, a fake that did not
+start, an `expect.json` assert-run cannot read). A caller, or a workflow it
+calls locally, with a job that declares `services:` is such an error: act runs
+that job on a network of its own, with a route out, so it cannot be sealed. So
+is a reusable workflow called in the remote form
+(`OWNER/REPOSITORY/.github/workflows/X.yml@REF`), which act would fetch and
+run without that check: a scenario calls the snapshot's own,
+`./.github/workflows/X.yml`.
+
+One run on the machine at a time, from whichever checkout or worktree: a
+second is refused at once while the first is alive, naming the first's
+checkout and pid (`run.lock` and `run.holder` under
+`~/.cache/shared-workflows-integration/`), and saying to wait for it. Every
+run shares what lives there and in Docker by fixed names: each scenario's act
+cache, the containers of called workflows' jobs (act names them after the
+calling job, never the caller's file), the test authority's directory and the
+`act-toolcache` volume, so two runs at once would remove each other's under
+them. A run killed outright leaves its lock (`scripts/lib/lock.sh`'s, taken
+without waiting); the next run takes it over, naming the killed run's pid and
+checkout, and removes the networks killed runs left, from any checkout, with
+their containers.
+Two runs that start together after such a
+crash cannot both clear it: only the one that makes
+`<lock>.takeover-<dead pid>` (beside the lock)
+removes the lock, and only while it
+still names that pid, so the other stops as already running. A run killed
+in that instant leaves the takeover directory, and the next run says to
+remove it. Each cell removes its own containers and network as it ends, so a
+cell waiting for a free slot finds its memory free, and the run removes any a
+cell left when it ends, passes, fails or is stopped with Ctrl-C or SIGTERM, and
+then every container still named `integration-<run>-` and every network of
+the run, so a `docker run` the signal cut short leaves nothing. Every network
+ends in a number derived from the checkout's path (a cell's is
+`integration-<run>-<scenario>-<number>`), so a run clears only its own
+checkout's leftovers, and each scenario's caller runs under a file name of its
+own, since act names the caller's own job containers after the workflow (so a
+caller has no top-level `name:`; the script refuses one). The `act-toolcache`
+volume's name act 0.2.99 fixes: each run removes it before it starts and after
+it ends, so a job starts with that tool cache empty or holding what a job of
+the same run put there, never anything older. It is not
+kept per scenario like the act cache: act fixes its name and mounts it at
+`/opt/hostedtoolcache` itself, so a second mount there collides with act's,
+and CI keeps nothing in the tool cache between jobs either; what CI carries
+over is the `actions/cache` content the act cache holds.
 
 ## What a change usually needs
 
@@ -309,9 +794,23 @@ job" log on GitHub before merging.
   consumer's own tests compare its copy with this one through `$WORKFLOWS_DIR`,
   so a change here that the consumer's copy does not follow turns the
   consumer's CI red on its next run.
-- **A tool version bump** moves `scripts/lib/versions.sh` *and* the mirrors in
-  `.mise.toml` and the workflow defaults; `make check-version-pins` is what fails
-  otherwise.
+- **A tool version bump** is edited in `packages/app-tooling/versions.json`
+  alone; `node scripts/self/render-versions.mjs --write` then generates
+  `scripts/lib/versions.sh` (and its package copy) and the `[tools]` block of
+  `.mise.toml` from it. Only the workflow input defaults that mirror a pin are
+  moved by hand, in the same change; `make check-version-pins` fails on a
+  generated file that has drifted and on a default that disagrees.
+- **A change to a workflow's `permissions:`** - a block added, removed or
+  raised in a reusable workflow, or a new job with one - needs
+  `node scripts/self/render-caller-permissions.mjs --write` in the same change.
+  It regenerates `packages/app-tooling/caller-permissions.json`, the table the
+  package ships so an app's `Contract` job can fail a calling job that grants
+  less than the workflow needs. A job with no block at either level inherits
+  its caller's token and cannot be read from the YAML: what it needs, always
+  and per input, is written by hand in `INHERITED` in that script, each with
+  the step that needs it, and the render fails naming any such job it does not
+  list. `test/render-caller-permissions.test.mjs` fails (`make test-scripts`)
+  while the committed table is stale.
 - **A change to an Expo preset** (`packages/app-tooling/expo/`) keeps its test green: the test
   evaluates the template's file as it was and the file it becomes
   (`packages/app-tooling/fixtures/template/<tool>/`), and the change has to

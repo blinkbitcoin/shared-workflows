@@ -10,21 +10,21 @@
 # export it to the processes that source it, and do nothing else.
 #
 # Covers: sourcing it succeeds silently under `set -euo pipefail`; each of the
-# thirteen pins is defined, non-empty, shaped like a version and exported to
+# pins in PINS is defined, non-empty, shaped like a version and exported to
 # child processes; each checksum (the SHA-256 or, where Google publishes only
 # that, the SHA-1 of a pinned download) is hex of the right length and
-# exported; each of the four setup values that is a name rather than a version
+# exported; each of the setup values that is a name rather than a version
 # (the AGP default packages, the AVD and its device, the simulator device type
-# prefix) is defined and exported; and every line of the file that is not a
+# prefix, the Tart runner's base image) is defined and exported; and every line of the file that is not a
 # comment is a plain `export NAME="value"`, so sourcing it cannot run a command. Whether the pins agree with .mise.toml is
 # check-version-pins.sh's job, tested in test/plumbing.bats.
 
 load test_helper
 
-PINS="MAESTRO_VERSION ANDROID_API_LEVEL ACTIONLINT_VERSION SHELLCHECK_VERSION YQ_VERSION TYPOS_VERSION LEFTHOOK_VERSION ZIZMOR_VERSION GITLEAKS_VERSION BUNDLETOOL_VERSION ANDROID_CMDLINE_TOOLS_BUILD SETUP_ANDROID_API_LEVEL COCOAPODS_VERSION"
-CHECKSUMS="MAESTRO_SHA256"
+PINS="MAESTRO_VERSION ANDROID_API_LEVEL ANDROID_COMPILE_SDK ANDROID_TARGET_SDK ANDROID_COMPILE_SDK_PLATFORM ANDROID_BUILD_TOOLS IOS_XCODE_VERSION IOS_SDK_VERSION IOS_DEPLOYMENT_TARGET ACTIONLINT_VERSION SHELLCHECK_VERSION YQ_VERSION TYPOS_VERSION LEFTHOOK_VERSION ZIZMOR_VERSION GITLEAKS_VERSION BUNDLETOOL_VERSION OTA_CLI_VERSION ANDROID_CMDLINE_TOOLS_BUILD COCOAPODS_VERSION ACTIONS_RUNNER_VERSION RUNNER_NODE_VERSION RUNNER_PNPM_VERSION RUNNER_RUBY_VERSION TART_VERSION RUNNER_BASE_MACOS_VERSION PACKER_VERSION PACKER_TART_PLUGIN_VERSION HOMEBREW_VERSION"
+CHECKSUMS="MAESTRO_SHA256 ACTIONS_RUNNER_SHA256 TART_SHA256 RUNNER_BASE_IMAGE_SHA256 HOMEBREW_PKG_SHA256"
 SHA1_CHECKSUMS="ANDROID_CMDLINE_TOOLS_SHA1_DARWIN_ARM64 ANDROID_CMDLINE_TOOLS_SHA1_DARWIN_X86_64 ANDROID_CMDLINE_TOOLS_SHA1_LINUX"
-NAMES="ANDROID_AGP_DEFAULT_PACKAGES SETUP_ANDROID_AVD_NAME SETUP_ANDROID_AVD_DEVICE IOS_SIMULATOR_DEVICE_TYPE_PREFIX"
+NAMES="ANDROID_AGP_DEFAULT_PACKAGES IOS_RUNNER SETUP_ANDROID_AVD_NAME SETUP_ANDROID_AVD_DEVICE IOS_SIMULATOR_DEVICE_TYPE_PREFIX RUNNER_BASE_IMAGE"
 
 @test "sourcing it succeeds silently under strict mode" {
   run bash -c 'set -euo pipefail; source "$REPO_ROOT/scripts/lib/versions.sh"'

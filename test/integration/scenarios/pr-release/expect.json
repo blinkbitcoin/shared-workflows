@@ -1,0 +1,39 @@
+{
+  "repository": "blinkbitcoin/shared-workflows",
+  "jobs": {
+    "seed": "success",
+    "release": "success"
+  },
+  "github": {
+    "refs": {
+      "heads/release-please--branches--main--components--shared-workflows": "<any>",
+      "heads/release-please--branches--main--components--app-tooling": "<any>"
+    },
+    "pulls": [
+      {
+        "title": "chore(main): release 0.31.0",
+        "headRefName": "release-please--branches--main--components--shared-workflows",
+        "labels": [
+          "autorelease: pending"
+        ]
+      },
+      {
+        "title": "chore(main): release app-tooling 0.12.1",
+        "headRefName": "release-please--branches--main--components--app-tooling",
+        "labels": [
+          "autorelease: pending"
+        ]
+      }
+    ],
+    "dispatches": [
+      {
+        "workflow": "self-ci.yml",
+        "ref": "release-please--branches--main--components--shared-workflows"
+      },
+      {
+        "workflow": "self-ci.yml",
+        "ref": "release-please--branches--main--components--app-tooling"
+      }
+    ]
+  }
+}

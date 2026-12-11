@@ -1,0 +1,30 @@
+# publish-beta.yml against the fixture consumer, on Linux: Prepare at the
+# v0.10.3 tag (seeded in github.json, with the internal build's pre-release
+# v0.10.3-build.1272 and its assets), both promote jobs running their
+# promote_beta lanes in a dry run (dry-run: true sets DRY_RUN=1, the store
+# credentials are fake values in secrets.env, and no store is called), the
+# GitHub release promoted with the internal build's assets carried forward, and
+# the store notes appended. Huawei stays off. No green gate (green-workflow
+# empty): the commit's internal run does not exist here. OTA off (fixed last).
+on: push
+permissions:
+  contents: write
+  actions: write
+jobs:
+  publish:
+    uses: ./.github/workflows/publish-beta.yml
+    secrets: inherit
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main
+      tag: v0.10.3
+      ios-bundle-id: com.example.rnmt
+      ios-scheme: RNMobileTemplate
+      android-package: com.example.rnmt
+      green-workflow: ''
+      store-uploads-enabled: true
+      dry-run: true
+      testflight-external-group: Fake Beta Testers
+      ota-enabled: false
+      environment-variables: >-
+        {"APP_VARIANT":"production","EXPO_PUBLIC_API_URL":"https://api.example.com/graphql","EXPO_PUBLIC_APP_NAME":"RN Mobile Template","EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE":"false"}

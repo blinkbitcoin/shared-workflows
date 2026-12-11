@@ -88,12 +88,13 @@ write_caller() {
 {
   "name": "app",
   "scripts": {
-    "check:types": "tsc", "check:lint": "eslint .", "check:format": "biome check",
+    "check:types": "tsc", "check:lint": "oxlint .", "check:format": "biome check",
     "check:unused": "knip", "check:spell": "typos", "check:docs": "true", "check:licenses": "true"
   },
   "devDependencies": { "knip": "^6", "@commitlint/cli": "^19" }
 }
 JSON
+  with_shared_pins "$TMP/package.json"
   printf '[tools]\nnode = "24"\npnpm = "12"\n' > "$TMP/.mise.toml"
   : > "$TMP/pnpm-lock.yaml"
 

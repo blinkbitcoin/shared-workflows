@@ -17,7 +17,8 @@ setup() {
 #!/usr/bin/env bash
 printf 'argv: %s\n' "$*" >> "$WORKFLOWS_TEST_LOG"
 for v in WORKFLOWS_OUTPUT_DIR BUILD_INFO_FILE STORE_NOTES_FILE STORE_NOTES_JSON \
-  ANDROID_UPLOAD_KEYSTORE_PATH PLAY_SERVICE_ACCOUNT_JSON_PATH ASC_KEY_P8_PATH BUNDLETOOL_JAR; do
+  ANDROID_UPLOAD_KEYSTORE_PATH PLAY_SERVICE_ACCOUNT_JSON_PATH ASC_KEY_P8_PATH BUNDLETOOL_JAR \
+  FASTLANE_OPT_OUT_USAGE FASTLANE_SKIP_UPDATE_CHECK; do
   printf '%s=%s\n' "$v" "${!v-}" >> "$WORKFLOWS_TEST_LOG"
 done
 printf 'argc: %s\n' "$#" >> "$WORKFLOWS_TEST_LOG"
@@ -38,7 +39,8 @@ SH
   export GITHUB_WORKSPACE="$BATS_TEST_TMPDIR" WORKING_DIRECTORY=app
   export WORKFLOWS_OUT="$BATS_TEST_TMPDIR/out" RUNNER_TEMP="$BATS_TEST_TMPDIR/tmp"
   mkdir -p "$RUNNER_TEMP"
-  unset GITHUB_ENV LANE_ARGS BUILD_INFO_FILE STORE_NOTES_FILE STORE_NOTES_JSON WORKFLOWS_FASTLANE_DIRECTORY
+  unset GITHUB_ENV LANE_ARGS BUILD_INFO_FILE STORE_NOTES_FILE STORE_NOTES_JSON WORKFLOWS_FASTLANE_DIRECTORY \
+    FASTLANE_OPT_OUT_USAGE FASTLANE_SKIP_UPDATE_CHECK
 }
 
 lane() { run bash "$REPO_ROOT/scripts/release/fastlane.sh" "$@"; }
@@ -58,7 +60,7 @@ lane() { run bash "$REPO_ROOT/scripts/release/fastlane.sh" "$@"; }
 }
 
 @test "the lane is told the native stack: detected from the app when there is no input" {
-  printf '{"dependencies":{"expo":"57.0.0"}}' > "$ROOT/package.json"
+  printf '{"dependencies":{"expo":"58.1.2"}}' > "$ROOT/package.json"
   unset WORKFLOWS_NATIVE_STACK_INPUT
   lane ios build
   [ "$status" -eq 0 ] || fail "exited $status: $output"
@@ -84,6 +86,30 @@ lane() { run bash "$REPO_ROOT/scripts/release/fastlane.sh" "$@"; }
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   grep -q '^bundle: exec fastlane android build$' "$WORKFLOWS_TEST_LOG" \
     || fail "did not go through bundler: $(cat "$WORKFLOWS_TEST_LOG")"
+}
+
+# fastlane reports every action it runs to its analytics service and asks
+# rubygems for a newer version on every run, unless these two are set
+# (fastlane_core's analytics_session.rb and update_checker.rb read them). Set
+# on both paths, bundler's and the fastlane on PATH, and a caller's own value
+# does not turn the analytics back on.
+@test "fastlane is told not to send usage analytics or look for updates" {
+  lane ios build
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  grep -qx 'FASTLANE_OPT_OUT_USAGE=1' "$WORKFLOWS_TEST_LOG" \
+    || fail "the analytics opt-out did not reach the fastlane on PATH: $(cat "$WORKFLOWS_TEST_LOG")"
+  grep -qx 'FASTLANE_SKIP_UPDATE_CHECK=1' "$WORKFLOWS_TEST_LOG" \
+    || fail "the update check was not skipped for the fastlane on PATH: $(cat "$WORKFLOWS_TEST_LOG")"
+  : > "$ROOT/Gemfile"
+  : > "$WORKFLOWS_TEST_LOG"
+  FASTLANE_OPT_OUT_USAGE=0 FASTLANE_SKIP_UPDATE_CHECK=0 lane android build
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  grep -q '^bundle: exec fastlane android build$' "$WORKFLOWS_TEST_LOG" \
+    || fail "did not go through bundler: $(cat "$WORKFLOWS_TEST_LOG")"
+  grep -qx 'FASTLANE_OPT_OUT_USAGE=1' "$WORKFLOWS_TEST_LOG" \
+    || fail "the analytics opt-out did not reach the lane through bundler: $(cat "$WORKFLOWS_TEST_LOG")"
+  grep -qx 'FASTLANE_SKIP_UPDATE_CHECK=1' "$WORKFLOWS_TEST_LOG" \
+    || fail "the update check was not skipped through bundler: $(cat "$WORKFLOWS_TEST_LOG")"
 }
 
 # The reason this wrapper exists: a lane's cwd is `fastlane/`, so a relative

@@ -9,11 +9,14 @@
 # and its machine setup scripts/setup/. The E2E runners and build-info.sh ask the
 # consumer's native stack for its identifiers and fingerprint, so
 # lib/native-stack.sh and each stack's app-config and fingerprint entry points
-# (native/expo/, native/bare/) ride along too. A consumer runs the same ones on a laptop (`make
+# (native/expo/, native/bare/) ride along too. An app sets up its self-hosted
+# macOS runner with the package's setup-macos-runner, which ships runner/,
+# lib/ and setup/ from the package to the Mac, so scripts/runner/ rides along
+# as runner/. A consumer runs the same ones on a laptop (`make
 # version`, `make check`), where it has the package and not this repository.
 # The package therefore carries them, with the libraries they source and the
 # Node programs they run (build-info.sh's build-info.mjs), at the
-# same relative paths (release/, checks/, ci/, security/, setup/ and native/ beside lib/, as under
+# same relative paths (release/, checks/, ci/, security/, setup/, native/ and runner/ beside lib/, as under
 # scripts/), so each copy runs unchanged. check-ci.sh's default zizmor policy,
 # .github/zizmor.yml here, rides along as zizmor.yml at the package root, and so
 # does the repository's LICENSE: npm packs a LICENSE only from the package
@@ -81,12 +84,25 @@ copies=(
   scripts/lib/e2e-ios.sh:lib/e2e-ios.sh
   scripts/lib/e2e-maestro.sh:lib/e2e-maestro.sh
   scripts/lib/e2e-metro.sh:lib/e2e-metro.sh
+  scripts/lib/e2e-ports.sh:lib/e2e-ports.sh
   scripts/lib/expo-config.sh:lib/expo-config.sh
   scripts/lib/native-stack.sh:lib/native-stack.sh
   scripts/native/expo/app-config.sh:native/expo/app-config.sh
   scripts/native/expo/fingerprint.sh:native/expo/fingerprint.sh
   scripts/native/bare/app-config.sh:native/bare/app-config.sh
   scripts/native/bare/fingerprint.sh:native/bare/fingerprint.sh
+  scripts/runner/remote-setup.sh:runner/remote-setup.sh
+  scripts/runner/host-setup.sh:runner/host-setup.sh
+  scripts/runner/job-cleanup.sh:runner/job-cleanup.sh
+  scripts/runner/adapters/host.sh:runner/adapters/host.sh
+  scripts/runner/adapters/tart.sh:runner/adapters/tart.sh
+  scripts/runner/tart/lib.sh:runner/tart/lib.sh
+  scripts/runner/tart/slot.sh:runner/tart/slot.sh
+  scripts/runner/tart/github-app.sh:runner/tart/github-app.sh
+  scripts/runner/tart/disk-clean.sh:runner/tart/disk-clean.sh
+  scripts/runner/tart/image-build.sh:runner/tart/image-build.sh
+  scripts/runner/tart/vm-provision.sh:runner/tart/vm-provision.sh
+  scripts/runner/tart/runner.pkr.hcl:runner/tart/runner.pkr.hcl
   .github/zizmor.yml:zizmor.yml
   LICENSE:LICENSE
 )

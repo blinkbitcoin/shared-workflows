@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -14,9 +14,14 @@ import {
   mockApiUrl,
   PortError,
   portFrom,
+  defaultBase,
   resolvePorts,
   SERVICES,
   tableLines,
+  WORKTREE_BASE_FIRST,
+  WORKTREE_BASE_SLOTS,
+  WORKTREE_BASE_STEP,
+  worktreeBase,
 } from './lib/ports.mjs';
 
 const BIN = fileURLToPath(new URL('./bin/ports.mjs', import.meta.url));
@@ -99,8 +104,30 @@ function run(argv, { env = {}, files = {} } = {}) {
 }
 
 test('--sh prints the export lines and no argument the table', () => {
-  assert.equal(run(['--sh']).log[0].split('\n')[0], 'export APP_PORT_BASE=8080');
-  assert.match(run([]).log[0], /^APP_PORT_BASE=8080 \(default 8080\)\n {2}8081 /);
+  const ci = { CI: 'true' };
+  assert.equal(run(['--sh'], { env: ci }).log[0].split('\n')[0], 'export APP_PORT_BASE=8080');
+  assert.match(run([], { env: ci }).log[0], /^APP_PORT_BASE=8080 \(default 8080\)\n {2}8081 /);
+});
+
+test("off CI an unset base is the checkout's own, stable and inside the per-worktree range", () => {
+  const base = worktreeBase('/work/app');
+  assert.equal(worktreeBase('/work/app'), base, 'one folder, one base');
+  assert.ok(base >= WORKTREE_BASE_FIRST && base < WORKTREE_BASE_FIRST + WORKTREE_BASE_SLOTS * WORKTREE_BASE_STEP);
+  assert.equal((base - WORKTREE_BASE_FIRST) % WORKTREE_BASE_STEP, 0, 'a whole block, room for offsets up to +9');
+  assert.ok(base + 9 < 49152, 'below the ephemeral ports');
+  const bases = new Set(Array.from({ length: 50 }, (_, i) => worktreeBase(`/work/app-${i}`)));
+  assert.ok(bases.size >= 49, 'fifty worktrees spread over the blocks');
+  assert.equal(run(['--sh']).log[0].split('\n')[0], `export APP_PORT_BASE=${worktreeBase('/app')}`);
+  assert.match(run([]).log[0], new RegExp(`^APP_PORT_BASE=${worktreeBase('/app')} \\(default ${worktreeBase('/app')}, this worktree's\\)`));
+});
+
+test('the base an app or a person names wins over the per-worktree one, and CI keeps 8080', () => {
+  assert.equal(defaultBase({}, {}, '/app'), worktreeBase('/app'));
+  assert.equal(defaultBase({}, { base: 9000 }, '/app'), 9000, "the app's own ports.base");
+  assert.equal(resolvePorts({ [BASE_VAR]: '8090' }, {}, '/app').base, 8090, 'APP_PORT_BASE');
+  for (const CI of ['true', '1', 'yes']) assert.equal(defaultBase({ CI }, {}, '/app'), 8080, `CI=${CI}`);
+  for (const CI of ['', '0', 'false']) assert.equal(defaultBase({ CI }, {}, '/app'), worktreeBase('/app'), `CI=${JSON.stringify(CI)}`);
+  assert.equal(defaultBase({}), 8080, 'no root, the plain default');
 });
 
 test("the app's own table comes from the ports section of app-tooling.json, read from --root when given", () => {
@@ -128,9 +155,16 @@ test('an error that is not about ports is not swallowed', () => {
 });
 
 test('as a program it prints the exports, and fails on a bad variable', () => {
-  const ok = spawnSync(process.execPath, [BIN, '--sh'], { cwd: work, encoding: 'utf8', env: { PATH: process.env.PATH } });
+  const ok = spawnSync(process.execPath, [BIN, '--sh'], { cwd: work, encoding: 'utf8', env: { PATH: process.env.PATH, CI: 'true' } });
   assert.equal(ok.status, 0);
   assert.match(ok.stdout, /^export APP_PORT_BASE=8080\n/);
+  const local = spawnSync(process.execPath, [BIN, '--sh'], { cwd: work, encoding: 'utf8', env: { PATH: process.env.PATH } });
+  assert.match(local.stdout, new RegExp(`^export APP_PORT_BASE=${worktreeBase(realpathSync(work))}\\n`), "off CI, the checkout's own base");
+  const link = `${work}-link`;
+  symlinkSync(work, link);
+  const linked = spawnSync(process.execPath, [BIN, '--sh', '--root', link], { encoding: 'utf8', env: { PATH: process.env.PATH } });
+  rmSync(link);
+  assert.equal(linked.stdout, local.stdout, 'the same checkout through a symlink keeps its base');
   writeFileSync(path.join(work, 'app-tooling.json'), '{"ports":{"base":8500}}');
   const moved = spawnSync(process.execPath, [BIN, '--sh'], { cwd: work, encoding: 'utf8', env: { PATH: process.env.PATH, MOCK_API_PORT: '4000' } });
   assert.match(moved.stdout, /export APP_PORT_BASE=8500\nexport METRO_PORT=8501\nexport MOCK_API_PORT=4000\n/);

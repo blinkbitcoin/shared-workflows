@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # The generated-file drift gate: regenerate what the consumer's generators write
 # - gen:i18n (the translation catalogs) and gen:graphql (the typed GraphQL
-# documents), whichever of the two it has - and fail when that left a modified
-# or untracked file, i.e. the checked-in output is stale against its sources.
+# documents), whichever of the two it has - and fail when that modified, deleted
+# or added a file, i.e. the output is stale against its sources. The comparison
+# is with the working tree as it was just before the generator ran, not with
+# HEAD: in CI that is the commit, and on a developer machine up-to-date output
+# that is not committed yet passes rather than failing as "uncommitted".
 #
 # I18N_PATHS and GRAPHQL_PATHS: the space-separated pathspecs each generator
 # writes (defaults src/i18n/locales and src/graphql/generated). A consumer with
@@ -15,6 +18,10 @@ require_cmd git node
 root="$(consumer_root)"
 
 ran=0
+# The running check's snapshot index, removed on any exit: a generator that
+# fails stops the script before check's own rm.
+snapshot=''
+trap 'rm -f "$snapshot"' EXIT
 # check SCRIPT PATH... - run SCRIPT, then fail on any drift under the paths.
 check() {
   local script="$1"
@@ -25,9 +32,13 @@ check() {
     log "generated: no \"$script\" script, so nothing of it to check"
     return 0
   fi
+  snapshot="$(mktemp)"
+  (cd "$root" && snapshot_paths "$snapshot" "$@")
   bash "$(dirname "$0")/run-script.sh" "$script"
-  (cd "$root" && assert_clean_paths "$@") ||
-    die "$script produced uncommitted or untracked changes in: $* (run \"pnpm run $script\" and commit the result)"
+  (cd "$root" && assert_unchanged_since "$snapshot" "$@") ||
+    die "$script changed its output in: $* - it is stale against its sources (run \"pnpm run $script\" and commit the result)"
+  rm -f "$snapshot"
+  snapshot=''
   ran=$((ran + 1))
 }
 

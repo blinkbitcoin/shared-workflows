@@ -1,0 +1,16 @@
+{
+  "jobs": {
+    "changes": "success",
+    "contract": "success",
+    "code": "success",
+    "docs": "success",
+    "dependencies": "success",
+    "ci": "success",
+    "secrets": "success",
+    "generated": "skipped",
+    "app-suites": "skipped",
+    "prebuild": "skipped",
+    "release": "skipped",
+    "commits": "skipped"
+  }
+}

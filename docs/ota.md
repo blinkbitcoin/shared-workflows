@@ -30,14 +30,14 @@ flowchart TB
   commit["the commit being published"] -->|"@expo/fingerprint"| gate
 
   gate -->|"mismatch: the native layer moved"| refuse["refuse to publish;<br/>cut a store build instead"]
-  gate -->|"match, per platform"| export["export.sh<br/>bundle + source maps"]
-  export -->|"eoas publish --branch,<br/>--rollout-percentage"| server["the update server"]
-  server -->|"smoke.sh asks for the manifest"| smoke["runtime version =<br/>the iOS fingerprint"]
+  gate -->|"match, per platform"| publish["publish.sh: eoas publish<br/>exports bundle + source maps"]
+  publish -->|"--branch, --rollout-percentage<br/>(none at 100%)"| server["the update server"]
+  server -->|"smoke.sh asks for the manifest"| smoke["runtime version =<br/>each platform's fingerprint"]
   server -->|"on the next launch"| app["the installed binary<br/>on that channel"]
 ```
 
-The gate runs **before** the export, so an update that cannot be served never
-gets built. Publishes to one channel never overlap: the
+The gate runs **before** the publish, where `eoas` exports the bundle, so an
+update that cannot be served never gets built. Publishes to one channel never overlap: the
 workflow's one job queues per repository and channel
 (`shared-workflows-publish-ota-<repository>-<channel>`, `cancel-in-progress:
 false`), so an older bundle cannot finish last and overwrite a newer one, and a
@@ -55,20 +55,32 @@ One variable, read in three places:
 | Place | Effect when `OTA_ENABLED` is not `true` |
 | --- | --- |
 | The app's Expo config | `updates: { enabled: false }`: no URL, no certificate, no update check is compiled into the binary |
-| The `ota-*` job of each CD caller | skipped (`if: vars.OTA_ENABLED == 'true'`, or the pipeline's `ota-enabled` input) |
-| The OTA hotfix caller | the publish job is skipped |
+| The OTA job of each release pipeline (`publish-internal.yml`, `publish-beta.yml`, `publish-production.yml`) | skipped: it runs only when the caller's `ota-enabled` input is true |
+| The OTA hotfix caller | the publish job is skipped (`publish-ota.yml`'s own `ota-enabled`) |
 
 The build-time value comes from the `OTA_ENABLED` environment variable. A GitHub
-repository *variable* is never automatically an environment variable, so the
-release callers forward it (and `EXPO_UPDATES_URL`) explicitly through the
-`environment-variables` input on `build-prepare.yml`, `build-ios.yml` and
-`build-android.yml`:
+repository *variable* is never automatically an environment variable, so each
+release caller forwards it (and `EXPO_UPDATES_URL`) explicitly in the
+`environment-variables` input of the pipeline it calls, which hands it on to its
+prepare job, on internal to both build jobs, and to its `publish-ota.yml` job.
+That last one matters as much as the build: the Expo config is part of the
+fingerprint, so the fingerprint gate and `eoas`'s runtime version have to resolve
+the same configuration the store build was fingerprinted with, and `eoas` reads
+`updates.url` and the `expo-app-id` request header from it (`eoas` 3 refuses to
+publish without either). A caller of `publish-ota.yml` alone, such as the hotfix
+caller, passes the same object as its `environment-variables`. The same call
+passes the OTA inputs the pipeline forwards to its `publish-ota.yml` job:
 
 ```yaml
+    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-internal.yml@v0
+    with:
       environment-variables: >-
         {"APP_VARIANT":"production",
         "OTA_ENABLED":"${{ vars.OTA_ENABLED }}",
-        "EXPO_UPDATES_URL":"${{ vars.EXPO_UPDATES_URL }}", ...}
+        "EXPO_UPDATES_URL":"${{ vars.EXPO_UPDATES_URL }}",
+        "EXPO_APP_ID":"${{ vars.EXPO_APP_ID }}"}
+      ota-enabled: ${{ vars.OTA_ENABLED == 'true' }}
+      manifest-url: ${{ vars.EXPO_UPDATES_URL }}
 ```
 
 Without that forwarding the binary would compile with `updates: { enabled: false }`
@@ -77,8 +89,8 @@ which no installed app ever receives an update. Both names are non-secret, which
 is what makes `environment-variables` the right channel; it refuses anything
 that reads as a credential.
 
-`publish-ota.yml` has its own `ota-enabled` master switch too, so the caller
-also passes `ota-enabled: ${{ vars.OTA_ENABLED == 'true' }}` and the job is
+`ota-enabled` is the pipelines' switch for their OTA job, and `publish-ota.yml`
+checks the same input again on its own job, so with OTA off the publish is
 skipped twice over: belt and braces on the one setting that cannot be undone.
 
 Leaving it off is a supported end state. The rest of the release path works
@@ -103,9 +115,10 @@ npx expo-updates codesigning:generate \
 mv certs/certificate.pem certs/expo-updates-cert.pem
 ```
 
-Commit **only** the certificate. Put `keys/private-key.pem` in the server's
-secret store (`EOO_PRIVATE_KEY`) and delete the local copy; `keys/` is
-gitignored. `updates.codeSigningMetadata` in the Expo config (`keyid: 'main'`,
+Commit **only** the certificate. Put the pair in the server's secret store,
+base64-encoded, as `PRIVATE_EXPO_KEY_B64` and `PUBLIC_EXPO_KEY_B64`
+([`deploy/ota/.env.example`](../deploy/ota/.env.example) shows how), and delete
+the local copies; `keys/` is gitignored. `updates.codeSigningMetadata` in the Expo config (`keyid: 'main'`,
 `alg: 'rsa-v1_5-sha256'`) must match how the key signs; the command above
 produces exactly those.
 
@@ -114,43 +127,90 @@ certificate baked into the binary it is running.
 
 ### 2. Deploy the update server
 
-[`deploy/ota/`](../deploy/ota/README.md) has a Docker Compose deployment, an
-`.env.example` and the reverse-proxy, storage and backup notes. The image
-reference and `EOO_*` variable names in it are **unverified offline** and must be
-checked against the upstream README on first deploy.
+[`deploy/ota/`](../deploy/ota/README.md) has a Docker Compose deployment of
+[xprem](https://github.com/mercuretechnologies/xprem) v3.2.8 (formerly
+expo-open-ota, released together with the `eoas` publish tool under one tag),
+pinned by digest, with an `.env.example` and the reverse-proxy, storage and
+backup notes. Its variables are the server's own, each cited to its source
+line.
+
+It runs the server in **simple mode**, the only mode supported for now
+([ADR 0028](decisions/0028-ota-simple-mode-now-database-mode-planned.md)):
+no database, and **an Expo account is required**. Simple mode is not
+independent of Expo:
+
+- It needs an EAS project for the app, and the channels the pipeline publishes
+  to (`internal`, `beta`, `production`) created on it, each mapped to the
+  branch of the same name.
+- **Every publish** is checked at `api.expo.dev`: the server accepts it only
+  when the publisher's token and the server's own Expo token belong to the same
+  Expo user.
+- **Every update check** resolves the channel to a branch through
+  `api.expo.dev`, behind a cache. So when Expo is down, publishing stops, and
+  once the cache expires installed apps get no update either.
+- There is **one publish identity**, that Expo user. Simple mode cannot give
+  per-environment publish tokens, where a leaked internal token could not
+  publish to production; the GitHub Environments still gate who may run each
+  publish, but every environment's token can publish to every channel.
+
+Database mode (Postgres, no Expo account, a publish token per environment) is
+planned, not built; the ADR holds the plan and what would trigger it.
 
 ### 3. Set the variables and secrets
 
 | Name | Kind | Value |
 | --- | --- | --- |
 | `OTA_ENABLED` | repo variable | `true` |
-| `EXPO_UPDATES_URL` | repo variable | the server's public origin, byte-identical to the server's `EOO_BASE_URL` |
-| `OTA_CLI_VERSION` | repo variable | exact `eoas` version, e.g. `1.4.0`; `scripts/ota/publish.sh` **refuses to run unpinned** |
-| `OTA_PUBLISH_TOKEN` | secret (per environment) | one of the server's `EOO_TOKENS` |
+| `EXPO_UPDATES_URL` | repo variable | the server's public origin followed by `/manifest`; without `/manifest`, byte-identical to the server's `BASE_URL`. Forward it in `environment-variables` |
+| `OTA_CLI_VERSION` | repo variable, optional | an exact `eoas` version, passed as `ota-cli-version` only to override the one this release of shared-workflows pins (`3.2.8`, from `packages/app-tooling/versions.json`); an empty `ota-cli-version` makes `scripts/ota/publish.sh` **refuse to run unpinned**. Pin by the version npm's `latest` dist-tag names, never the highest number: npm also holds a stray `3.3.3` that was never released |
+| `EXPO_APP_ID` | repo variable | the app's EAS project id, the same value as the server's `EXPO_APP_ID`; the app config sends it as the `expo-app-id` request header (`updates.requestHeaders`), `eoas` 3 refuses to publish without it, and the smoke check sends it too. Forward it in `environment-variables` |
+| `OTA_PUBLISH_TOKEN` | secret | an Expo personal access token of the **same Expo user** as the server's `EXPO_ACCESS_TOKEN` (a robot token has no username, and the server refuses it) |
 
-Scope `OTA_PUBLISH_TOKEN` per GitHub Environment (`internal`, `beta`,
-`production`) so a leaked internal token cannot publish to production. The
-callers pass `environment:` to `publish-ota.yml` for exactly that reason.
+How the publish pipeline's inputs meet simple mode:
+
+| Pipeline input | Carries | The server reads it as |
+| --- | --- | --- |
+| `environment-variables`: `EXPO_UPDATES_URL` | the update URL, compiled into the binary and read by `eoas` from the app config | the request's host and path; must be its `BASE_URL` plus `/manifest` |
+| `environment-variables`: `EXPO_APP_ID` | the `expo-app-id` header, and the `{appId}` of every upload path | its `EXPO_APP_ID`, simple mode's one app |
+| the `OTA_PUBLISH_TOKEN` secret | `EXPO_TOKEN` in `eoas`'s environment (see [The `eoas` call](#the-eoas-call)) | a bearer token it resolves at `api.expo.dev` and compares with its own `EXPO_ACCESS_TOKEN`'s user |
+
+`OTA_PUBLISH_TOKEN` may still be set per GitHub Environment (`internal`, `beta`,
+`production`), and every call to `publish-ota.yml`, the pipelines' and the
+hotfix caller's, passes `environment:`, so an environment's reviewers still gate
+its publish. In simple mode that is the only separation: each environment's
+token is a token of the one Expo user, and can publish to every channel.
 
 `EXPO_UPDATES_URL` does double duty: besides being compiled into the binary,
 every caller passes it as `manifest-url` so that after each publish the workflow
 fetches the manifest a client would fetch, with the same `expo-*` headers, and
 fails when it does not come back. A publish that "succeeded" but serves nothing
 is otherwise indistinguishable from a working one until a user opens the app.
-The check defaults to the iOS platform, so the callers pair it with
-`runtime-version: ${{ needs.prepare.outputs.fingerprint-ios }}`. The hotfix
-caller has no prepare job, but it does resolve a baseline release, and that
-release's `build-info.json` carries the `fingerprint.ios` of the binary
-currently installed on the channel, which is exactly the runtime version to ask
-for. Its baseline job downloads it and passes it on, so a hotfix (the publish
-most likely to be made under pressure) is checked like every other. When the
-baseline carries no fingerprint, the smoke check is skipped rather than failing a
-good publish on a missing header.
-
-The hotfix caller's baseline job carries the same `vars.OTA_ENABLED == 'true'`
-condition as its publish job: on a repository with OTA off a dispatch would
-otherwise burn a runner and fail with "no baseline release found", which reads as
-a hotfix problem rather than "OTA is not enabled here".
+A 200 alone does not pass: under expo-updates protocol 1 a server that knows
+the channel but has nothing for that runtime version answers 200 with a
+`noUpdateAvailable` directive. The answer has to be a manifest part for the
+runtime version and platform asked for and, at a rollout of 100, for the update
+id `eoas` just published (from the `xprem-update-metadata.json` that
+`--emitMetadata` writes); a staged rollout may serve the previous update to the
+check, so it is not held to the id. The request carries the `expo-app-id`
+header `eoas` 3 servers route by, from `EXPO_APP_ID` in `environment-variables`
+(or `OTA_APP_ID`).
+The check asks for iOS and for Android (`OTA_SMOKE_PLATFORMS`, `ios android` by
+default), each under its own runtime version. `runtime-version` is left empty
+by the three release pipelines and by `cd-ota-hotfix.yml` (which calls only
+`publish-ota.yml`, with `baseline-tag: latest` unless the dispatch names one),
+so `scripts/ota/smoke.sh` takes each platform's `fingerprint.ios` or
+`fingerprint.android` from the baseline release's `build-info.json`: the
+fingerprint of the binary installed on the channel, which the gate has just
+proven equal to this commit's. The two fingerprints are computed over different
+files and differ, so one platform's is never the other's runtime version. A
+baseline with no fingerprint for a platform fails the check, naming it, unless
+the publish skipped that platform. A `runtime-version` a caller passes is sent
+for every platform, so it suits only an app whose platforms share one runtime
+version. So a hotfix (the publish most
+likely to be made under pressure) is checked like every other. A baseline with
+no fingerprint never gets that far: the fingerprint gate fails on it before the
+publish (see [The fingerprint gate](#the-fingerprint-gate)); `smoke.sh` on its
+own, run by hand without either value, just omits the runtime version header.
 
 Then rebuild and ship a store build. An OTA update can only reach a binary that
 was compiled with `OTA_ENABLED=true` and the right certificate: turning the
@@ -172,7 +232,7 @@ matching native layer.
 
 ## The fingerprint gate
 
-Every publish runs `scripts/ota/fingerprint-gate.sh` **before** the export. It
+Every publish runs `scripts/ota/fingerprint-gate.sh` **before** `eoas` exports. It
 computes this commit's iOS and Android fingerprints with the app's own
 `@expo/fingerprint` devDependency and compares them, per platform, against
 `fingerprint.ios` and `fingerprint.android` in the baseline release's
@@ -230,28 +290,52 @@ supersedes the bad update:
 Rolling back is a publish like any other: it passes the same fingerprint gate,
 and the client only picks it up on its next launch.
 
-## Unverified: the `eoas` CLI flags
+## The `eoas` call
 
-`scripts/ota/publish.sh` calls:
+`scripts/ota/publish.sh` runs the pinned CLI (`ota-cli-version`, by default the
+`OTA_CLI_VERSION` in `packages/app-tooling/versions.json`) from the consumer's
+working directory, with the flags `eoas` 3.2.8 defines:
 
 ```
-npx eoas@$OTA_CLI_VERSION publish --branch CHANNEL --rollout-percentage N --non-interactive
+EXPO_TOKEN="$OTA_PUBLISH_TOKEN" CI=1 \
+  npx --yes eoas@$OTA_CLI_VERSION publish --branch CHANNEL \
+  --nonInteractive --disableRepositoryCheck \
+  --outputDir <WORKFLOWS_OTA_DIR, relative to the app> \
+  --packageRunner "pnpm exec" --emitMetadata \
+  [--rollout-percentage N]
 ```
 
-Those three flags come from the OTA runbook and **could not be checked against
-the CLI offline**. Confirm them with `npx eoas@<pinned version> publish --help`
-the first time `OTA_CLI_VERSION` is pinned, and fix the script and this note
-together. `OTA_PUBLISH_TOKEN` is on the same list: the workflow puts it in the
-publish step's environment, but the script never names it, so whether `eoas`
-reads that exact variable is unverified. A wrong name surfaces as an auth error,
-not as a flag error.
+- **`eoas` exports.** It runs `expo export` itself and has no flag to publish an
+  export made beforehand, so there is no export step: the export happens inside
+  the publish, after the fingerprint gate. Its output directory, source maps
+  included (`eoas` dumps them by default), is uploaded as the
+  `ota-export-<channel>` artifact afterwards, even when the publish failed.
+- **`--outputDir` is relative** because `eoas` joins it to the project
+  directory; the script passes `$WORKFLOWS_OTA_DIR` as a path relative to the
+  consumer root.
+- **`--packageRunner "pnpm exec"`** runs the app's own `expo`, never one `npx`
+  fetches from the registry.
+- **`--disableRepositoryCheck`**: with `--nonInteractive` a dirty tree aborts the
+  publish, and the job checks this repository out into `.workflows/` inside the
+  consumer's checkout.
+- **`--emitMetadata`** writes `xprem-update-metadata.json` (the update id
+  published per platform) into the output directory; the manifest smoke check
+  reads it.
+- **The rollout.** `eoas` takes `--rollout-percentage` from 1 to 99 only, and a
+  full rollout is the flag left out. So the `rollout` input is 1-100, default
+  100: 100 passes no flag, 1-99 passes it, and anything else (0 included, which
+  used to be the default and meant nothing) fails before anything is published.
+- **The token.** The workflow puts `OTA_PUBLISH_TOKEN` in the publish step's
+  environment and the script exports it as `EXPO_TOKEN`, the name `eoas` reads
+  for a server that authenticates through Expo: simple mode, the one supported
+  now. Database mode would read `EOO_TOKEN` instead
+  ([ADR 0028](decisions/0028-ota-simple-mode-now-database-mode-planned.md)).
 
 ## Fallback: the hosted service
 
 If the self-hosted server does not work out, the fallback is Expo's hosted
 update service (EAS Update). It changes `EXPO_UPDATES_URL` and the publish CLI
-(`eas update` rather than `eoas`), so `scripts/ota/publish.sh` and
-`scripts/ota/export.sh` would need a second implementation behind the same
-interface. Everything else (the toggle, the channel model, the fingerprint gate,
+(`eas update` rather than `eoas`), so `scripts/ota/publish.sh` would need a
+second implementation behind the same interface. Everything else (the toggle, the channel model, the fingerprint gate,
 the baseline-tag contract, the callers) is unchanged, because none of it knows
 which server it is talking to.

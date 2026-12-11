@@ -1,0 +1,11 @@
+{
+  "jobs": {
+    "changes": "success",
+    "build": "success",
+    "e2e": "skipped",
+    "deploy": "skipped"
+  },
+  "artifacts": [
+    "web-dist"
+  ]
+}

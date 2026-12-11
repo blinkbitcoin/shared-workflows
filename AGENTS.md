@@ -4,9 +4,10 @@ The shared engineering baseline, in two halves. Reusable GitHub Actions
 workflows, composite actions and bash scripts for building, testing and
 releasing React Native apps, Expo or bare; and the one package a repo installs,
 `packages/app-tooling`, published as `@blinkbitcoin/app-tooling`: the
-developer tooling that is not React Native specific at its top level, and
-under `expo/` the Jest, ESLint, Biome, Metro, Playwright, lefthook,
-fingerprint, TypeScript and commitlint presets an Expo app extends. Consumers
+developer tooling that is not React Native specific at its top level; under
+`presets/` the Biome, oxlint, lefthook, TypeScript and commitlint presets every
+app extends, Expo or bare; and under `expo/` the Jest, Metro, Playwright,
+fingerprint and platform-versions presets only an Expo app does. Consumers
 pin `@v0` and call the workflows; nothing here is copied into their repos. The published
 contract is [`docs/consumer-guide.md`](docs/consumer-guide.md) — a change to an
 input, output, secret or env var is a change to every app that pins this repo.
@@ -20,10 +21,13 @@ below drift apart.
 ```
 .github/workflows/  the reusable workflows (workflow_call) + this repo's self-* CI
 .github/actions/    composite actions (setup, maestro, forensics, free-disk, native-key)
-scripts/checks/     the check.yml steps (audit, commits, expo-health and expo-only, generated, secrets)
+scripts/checks/     the check.yml steps (audit, commits, expo-health and expo-only, generated, secrets),
+                    and check-dependency-age.yml's one (dependency-age),
+                    and run-script and run-consumer-or, which run the consumer's own script when it has one
 scripts/ci/         shared CI plumbing (changed-class, check-ci, pnpm-install, tool-version, gh-pages badges)
 scripts/e2e/        simulators, emulators, Metro, Maestro, forensics collection
-scripts/native/     prebuild, pods, iOS/Android builds and packaging; expo/ and bare/ hold
+scripts/native/     prebuild, pods, the Xcode an iOS job selects (select-xcode), iOS/Android
+                    builds and packaging; expo/ and bare/ hold
                     each native stack's prebuild, app-config, metro-start and fingerprint
 scripts/ota/        expo-updates export, fingerprint gate, publish, smoke
 scripts/release/    version and store notes resolution, fastlane invocation, release assets,
@@ -32,27 +36,68 @@ scripts/release/    version and store notes resolution, fastlane invocation, rel
 scripts/security/   check-security.yml: one scanner runner per job and their lib/runner.sh,
                     scan.sh (every job, then the verdict), and the CI bridges
                     (settings, artifact-prefix, run-job, verdict, label-sarif, binaries-fetch)
+scripts/runner/     self-hosted macOS runners: host-setup (the Mac, then the mode's adapter),
+                    adapters/ (one per mode: host, runners directly on the Mac; tart, a
+                    virtual machine per job), tart/ (the tart mode's slot loop, disk cleaner,
+                    GitHub App client, image build and Packer template), job-cleanup (the
+                    job-started and job-completed hooks) and remote-setup (ships them to the
+                    Mac over ssh and runs host-setup there)
 scripts/setup/      a consumer's machine setup (toolchain, android, ios, all), pins in lib/versions.sh
                     (generated from packages/app-tooling/versions.json)
 scripts/web/        web export, Playwright install and run
 scripts/hooks/      git hooks a consumer installs from the package (install-if-lockfile-changed)
-scripts/self/       this repo's own upkeep (check-version-pins, render-versions, tag-major, smoke-local,
-                    package-copies, render-contract-table, check-store-notes-section,
-                    changed-gates, and time-step and timing-report, which time make check)
-scripts/lib/        sourced bash helpers (common, versions, *-env, expo-config,
-                    changed-files) and native-stack, the dispatch to scripts/native/<stack>/;
+scripts/self/       this repo's own upkeep (check-version-pins, render-versions, render-interfaces,
+                    render-caller-permissions,
+                    tag-major, smoke-android-sdk (the Android SDK the harness provisions), package-copies, pack-app-tooling,
+                    render-contract-table, check-store-notes-section, changed-gates, test-fastlane,
+                    test-launch-arguments (the E2E ports on a real simulator),
+                    test-group, which splits the bats suite into CI's three groups, and
+                    time-step and timing-report, which time make check)
+scripts/integration/ the isolated integration tests' own parts: run (the harness behind make
+                    test-integration: the sealed network, the fakes, act per scenario),
+                    resolver-sink (the answer to every host no fake serves), package-proxy (the
+                    package registries, recorded once with --record and replayed after),
+                    fake-github (github.com, codeload, the API and uploads: git over smart HTTP,
+                    tarballs, release downloads from its own releases or else through the proxy,
+                    501 for anything undeclared)
+                    with fake-github-api (the calls the workflows make: refs, releases, pull
+                    requests, dispatches, uploads, answered from the fake's own state), llm-stub
+                    (the AI provider, one fixed answer), stores-sink (the app stores, every
+                    request refused and logged) and fake-ota (the OTA update server eoas
+                    publishes to and the smoke check asks, as updates.integration.test),
+                    assert-run (the verdict: each run's requests and the fake GitHub's and OTA
+                    fake's state against the scenario's expectations), test-ca (the authority
+                    and server certificate, kept in the user's cache), build-images (the runner
+                    and act images, from test/integration/images), snapshot (the working tree as
+                    one commit, never touching the checkout's index or refs), mirror-actions
+                    (every action the workflows and callers use, kept in the user's cache; a tag
+                    or branch moves only with --record) and consumer (the template at
+                    test/integration/consumer.json, migrated by the patches in
+                    test/integration/consumer-migrations/ until the template's main carries
+                    them, then pinned to the snapshot by the package's fix-tooling-pin, once the
+                    fake GitHub runs); the scenarios are test/integration/scenarios/<name>/
+scripts/lib/        sourced bash helpers (common, versions, *-env, expo-config, changed-files,
+                    body-section, git-clean, verify-common, lock) and native-stack, the dispatch
+                    to scripts/native/<stack>/;
                     e2e-env is one entry over shared-env (shared with release-env) and
-                    e2e-app, e2e-ios, e2e-maestro and e2e-metro
+                    e2e-app, e2e-ios, e2e-maestro, e2e-metro and e2e-ports
 test/               the bats suite + fixtures/ (consumer-min, the Expo caller the guide is held to;
                     consumer-bare, a bare React Native app; both kept byte-identical to the guide)
 plugins/            store-release, the Claude Code plugin apps install (four store skills, each
                     with its offline suite under skills/<name>/tests); .claude-plugin/ at the
                     root is the marketplace that offers it
-packages/           app-tooling (tooling any repo installs; expo/ holds the Expo presets,
+packages/           app-tooling (tooling any repo installs; presets/ holds the presets every
+                    app extends and expo/ those only an Expo app does (and the 0.12 paths
+                    of presets/, kept as aliases), lib/platforms.mjs the platform versions;
+                    sync/ what sync-tooling brings into an app: files/ the configuration and
+                    CI callers it creates, app.mk the make targets every app includes,
+                    dev-dependencies/ the npm versions it pins there,
                     security/ the scanner copies and lib/security-*.mjs their modules,
                     lib/native-stack.mjs the Expo-or-bare rule every part applies,
                     e2e/ the Maestro suite runner copies, bin/serve-dist.mjs the web preview,
                     bin/trace-run.mjs where a GitHub Actions run spent its time,
+                    bin/check-dependency-age.mjs the age limit on pinned versions,
+                    runner/ the macOS runner script copies bin/setup-macos-runner.mjs ships,
                     fixtures/template/ the template's files, before and after)
 deploy/ota/         the self-hosted OTA update server (Docker Compose), only needed with OTA on
 docs/               consumer-guide, adopting-an-existing-repo, release-runbook, ota, security,
@@ -75,7 +120,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
 | `make check` | Everything self-ci runs: `check-ci`, the four test suites, the version checks, `check-spell` and `check-secrets`; timed into `.timing/<run>/`, and ends by printing where the time went |
 | `make check-ci` | The CI code: shellcheck over every script under `scripts/` (bash strict), actionlint over the workflows and composite actions, and zizmor's security audit of both (offline, medium and up; policy in `.github/zizmor.yml`, passed with `--config`) |
 | `make test` | Every test suite: `test-unit`, `test-package`, `test-scripts` and `test-fastlane` |
-| `make test-unit` | The bats suite over the scripts, the workflows' shape and the docs' facts |
+| `make test-unit` | The bats suite over the scripts, the workflows' shape and the docs' facts; `TEST_UNIT_GROUP=<group>` runs one of the three groups CI runs side by side (`scripts/self/test-group.sh`) |
 | `make test-package` | `node:test` over every package under `packages/`, 100% lines, branches and functions |
 | `make test-scripts` | `node:test` for the Node scripts under `scripts/`, one test file each, 100% coverage |
 | `make test-fastlane` | Unit tests of the Ruby lanes the package ships (`packages/app-tooling/fastlane`), under Bundler, gems in `.gems/` |
@@ -83,10 +128,15 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
 | `make check-tool-versions` | Fail when an installed tool is not the version `packages/app-tooling/versions.json` pins |
 | `make check-spell` | typos over the whole repo |
 | `make check-secrets` | Scan the whole git history for committed secrets (gitleaks) |
-| `make test-smoke-local` | Prepare against the template with nektos/act — Docker and a pushed branch required; not part of `check` (CONTRIBUTING.md, "Running the release pipeline locally") |
-| `make test-smoke-local-android` | `test-smoke-local`, then the unsigned Android build, amd64 with a provisioned Android SDK |
+| `make test-smoke-local` | The `build-prepare` scenario in the sealed integration harness — Docker required, no GitHub and no push; not part of `check` (CONTRIBUTING.md, "Running the release pipeline locally") |
+| `make test-smoke-local-android` | `test-smoke-local`, then the `publish-internal` scenario: the unsigned Android build, amd64 with a provisioned Android SDK |
+| `make test-integration` | Run the workflow scenarios under `test/integration/scenarios` with act, in containers on a Docker network with no route out, where every outside host is a local fake (`SCENARIO=<name>` for one, `SET=slow` for the slow set, `ARGS=--record` to refresh the recorded downloads, `ARGS=--record-missing` to record only what they lack, `ARGS=--refresh-cache` to empty the act caches of the scenarios run first); each run's logs in `.integration/<run>/`; Docker required, not part of `check` (CONTRIBUTING.md, "Running the integration tests") |
+| `make prune-integration-caches` | Free the integration harness's caches: act caches of scenarios gone or unused for 14 days, proxy entries not served or recorded for 14 days, action checkouts no run's `actions.txt` names, consumer pins not reused for 14 days (`INTEGRATION_PRUNE_DAYS`); refused while a run is in progress; not part of `check` |
+| `make watch-integration` | Watch the newest integration run live in a second terminal, one line per scenario: state, time against its ceiling, and the job and step it is in (`ARGS='--run <dir>'`, `ARGS=--once`); not part of `check` |
+| `make test-launch-arguments` | Prove on a real iOS simulator, with the pinned Maestro, that the E2E ports reach an app at launch (`scripts/self/test-launch-arguments.sh`) — Xcode and `scripts/ci/maestro-install.sh`'s Maestro required; not part of `check` |
 | `make report-timing` | Show where the last check or test run spent its time: each target, the 20 slowest tests and suites, from the newest run under `.timing/` |
 | `make report-run-timing` | Show where a GitHub Actions run spent its time - queues, slowest steps, critical path - with `trace-run` and your own `gh` login (`RUN=<run URL>`, `ARGS='--logs --compare <run>'`); not part of `check` |
+| `make check-dependency-age` | Fail when a pinned development dependency (`sync/dev-dependencies/package.json`, app-tooling's own `devDependencies`) or a tool `versions.json` pins is past its age limit, 90 days, while a newer release exists, read from the npm registry and GitHub releases with `check-dependency-age`; needs the network, so not part of `check` (`self-dependency-age.yml` runs it weekly) |
 | `make help` | Show every target with its description |
 
 ## Rules of the road
@@ -163,7 +213,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   inside such a function with `|| return` or `|| die "..."`, and list into a
   variable before looping over it. Each of these once let a script carry on
   with an empty value (`ios-simulator.sh`, `workflows_app_id`,
-  `workflows_fingerprint`, `smoke-local.sh`, `cancel-runs.sh`).
+  `workflows_fingerprint`, `cancel-runs.sh`).
 - **A required environment variable is checked with `require_env`, never a
   bare `${NAME:?}`.** The bare form exits with bash's own "parameter null or
   not set" line: no `::error::` annotation on the run and no word on where the
@@ -186,7 +236,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   - **The file:**
     - `scripts/ci/x.sh` has `test/x.bats` (`test/ci-x.bats` when another script is also called `x`).
     - A Node script `scripts/lib/x.mjs` has `test/x.test.mjs`, under `make test-scripts`' 100% gate.
-    - A package's program, module or Expo preset, `packages/<package>/bin/x.mjs`, `lib/x.mjs` or `expo/x.mjs`, has `packages/<package>/x.test.mjs`; so does a Jest runtime file, `packages/<package>/expo/jest/**/x.cjs`.
+    - A package's program, module or preset, `packages/<package>/bin/x.mjs`, `lib/x.mjs`, `presets/x.mjs` or `expo/x.mjs`, has `packages/<package>/x.test.mjs`; so does a Jest runtime file, `packages/<package>/expo/jest/**/x.cjs`.
     - A package's byte-identical copy of a script is tested by its original's own test plus `test/package-copies.bats`.
   - **What counts:**
     - A case in a shared suite (`plumbing.bats`, `fallback-gates.bats`) is welcome on top, but it is never the script's own test.
@@ -195,8 +245,8 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   - **Where tests live:** in `test/`, not beside the script, because `scripts/` is what callers check out and what shellcheck lints.
   - **Enforced:** `test/script-coverage.bats` fails naming every script without its own test, and fails if an allowlist comes back.
 - **Tests run in parallel, so each one stands alone.** `make test-unit` runs
-  one bats job per core (the suite goes from about eight minutes to two), and
-  CI does the same. A test uses its own `$BATS_TEST_TMPDIR`, never a fixed path
+  one bats job per core (about three minutes on an 18-core Mac), and CI does
+  the same. A test uses its own `$BATS_TEST_TMPDIR`, never a fixed path
   another test also writes, and polls for a background process instead of
   sleeping a fixed time: a busy machine overruns any fixed wait. The poll is
   `wait_for SECONDS WHAT COMMAND...` (`test/test_helper.bash`), which fails
@@ -214,7 +264,12 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   for a file the test later rewrites, copies or packs, which a link cannot
   stand in for. The machine setup tests' fakes link to
   `test/fixtures/fake-tool` the same way. Together these took the parallel
-  suite on a Mac from about four and a half minutes to under two.
+  suite on a Mac from about four and a half minutes to under two. A large
+  input is built with one command (`awk 'BEGIN { for (...) print ... }'`),
+  never a shell loop in the test body: bats runs a trap on every command
+  there, so a 15,000-turn loop took 7.4 s where awk took 13 ms, and under the
+  parallel run's load it was the suite's slowest test, at two minutes.
+  `test/no-big-loops-in-tests.bats` fails on a loop of a thousand turns.
 - **Every assertion ends in `|| fail "..."`** — bash 3.2 (macOS's
   `/bin/bash`) does not honour `errexit` for a bare `[[ ]]`, so an unguarded
   assertion cannot fail a test locally. `test/assertions-enforced.bats`
@@ -236,20 +291,36 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   that holds the keys. Everywhere else stays on tags (`.github/zizmor.yml`
   says why). Dependabot moves the SHAs and their comments, the composite
   actions included; `test/workflow-shape.bats` fails naming the file and line
-  of any tag pin, and `scripts/self/smoke-local.sh` substitutes the artifact
+  of any tag pin, and `scripts/integration/run.sh` substitutes the artifact
   actions for act at every ref the workflows name. Every checkout in those
   three workflows sets `persist-credentials: false`, the consumer's included:
   no step there talks to a git remote with the checkout's token, so none is
   left for the signing steps to find (and zizmor, which cannot read a
   checkout's version from a SHA, has no `artipacked` finding to ignore).
 - **Tool versions live in `packages/app-tooling/versions.json`**, the only
-  file a version is edited in. `node scripts/self/render-versions.mjs --write`
+  file a tool or platform version is edited in. The one other pinned list is
+  the npm packages an app takes, in
+  `packages/app-tooling/sync/dev-dependencies/package.json`, which Dependabot
+  moves. lefthook is in both, and a test holds the two equal: Dependabot's
+  bump of the package fails until `versions.json` moves in the same pull
+  request. `node scripts/self/render-versions.mjs --write`
   generates `scripts/lib/versions.sh` (and its package copy) and the `[tools]`
   block of `.mise.toml`, between its `# versions:start` / `# versions:end`
   markers, from it; never edit those by hand. The workflow input defaults that
   mirror a pin stay hand-written and move in the same change.
   `make check-version-pins` fails on a generated file that has drifted and on a
-  default that disagrees.
+  default that disagrees. Each exact tool also names its `release`
+  (the GitHub repository and tag prefix), so `make check-dependency-age` can
+  hold it to the age limit: Dependabot never moves these.
+- **A workflow's permissions feed a generated table.**
+  `packages/app-tooling/caller-permissions.json` holds, for each reusable
+  workflow, the least a calling job must grant, and an app's `Contract` job
+  reads it. A change to any `permissions:` block under `.github/workflows/`
+  needs `node scripts/self/render-caller-permissions.mjs --write` in the same
+  change; a job that inherits its caller's token (no block at either level,
+  today only `build-prepare.yml`) has its needs written by hand in that
+  script's `INHERITED`. `make test-scripts` fails while the table is stale
+  (CONTRIBUTING.md, "A change to a workflow's `permissions:`").
 - **Jobs check this repo out into `.workflows/`** via `job.workflow_repository` /
   `job.workflow_sha`, and reference everything through `$WORKFLOWS_DIR`. Never reference
   a path under `scripts/` or `.github/actions/` from a consumer-visible
@@ -270,16 +341,14 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   `Store notes` job in `self-ci.yml` runs it against the template in a
   dry run on every change, and `self-release.yml` runs it again before `v0`
   moves - see `self-store-notes.yml`.) The smoke
-  runs the Linux jobs for real with act, against the template, from the
-  pushed branch: Prepare in about a minute and a quarter once act's cache is
-  warm (three minutes the first time). Runs from different worktrees can
-  overlap, and each removes its containers when it ends. A change that
-  reaches `build-android.yml` or what it runs gets
-  `make test-smoke-local-android` too: about 25 minutes warm, amd64 under
-  emulation with an Android SDK the script provisions once (it asks before
-  accepting the SDK licences). It cannot see the token a called workflow really receives,
-  tag rules, or macOS; for those, push a throwaway caller on a `scratch/*`
-  branch and read the job's "Set up job" log before merging
+  runs the Linux jobs for real in the sealed integration harness, against the
+  template, on the working tree: no push, no GitHub. A change that reaches
+  `build-android.yml` or what it runs gets `make test-smoke-local-android` too:
+  about 25 minutes warm, amd64 under emulation with an Android SDK the harness
+  provisions once (it asks before accepting the SDK licences). It cannot see
+  the token a called workflow really receives, tag rules, or macOS; for those,
+  push a throwaway caller on a `scratch/*` branch and read the job's "Set up
+  job" log before merging
   (CONTRIBUTING.md, "Running the release pipeline locally").
 - **Conventional commits with a closed scope enum**
   (`commitlint.config.mjs`): `actions app-tooling checks ci dependencies docs e2e lib native ota
@@ -293,9 +362,14 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   green `workflow_dispatch` run that `scripts/release/dispatch-release-pr-ci.sh`
   starts on each release PR's branch. `self-release.yml` does this through
   `pr-release.yml`, the reusable workflow consumers call, from the same
-  commit. The green one is the signal. The red one goes away only when the PR
-  is opened by the RELEASE_TAGGER App (the guarded step in `pr-release.yml`;
-  needs the App's two secrets on this repo).
+  commit. The green one is the signal. release-please opens the PR with the
+  first token it has, in this order: an App token, minted when both
+  `RELEASE_TAGGER_APP_ID` and `RELEASE_TAGGER_APP_PRIVATE_KEY` are set (the
+  guarded step in `pr-release.yml`), then the `RELEASE_PLEASE_TOKEN` secret,
+  then `github.token`; `self-release.yml` passes all three secrets. The red
+  run is the `github.token` case only: a PR opened by the App or with
+  `RELEASE_PLEASE_TOKEN` gets a real `pull_request` run beside the dispatched
+  one.
   There are two release PRs, one per component - the workflows and
   `app-tooling` (`separate-pull-requests`) - and each bumps
   `.release-please-manifest.json`. `always-update` in
@@ -304,7 +378,10 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   force push, which dismisses an approval: approve a release PR right
   before merging it. The `publish-app-tooling` job runs the package's suites
   (`make test-package`, `make test-fastlane`) again, so a merge that skipped or
-  bypassed the release PR's CI still cannot publish untested code; it then packs
+  bypassed the release PR's CI still cannot publish untested code, and checks
+  that the caller permissions table the package ships
+  (`caller-permissions.json`) is what the workflows generate
+  (`node scripts/self/render-caller-permissions.mjs --check`); it then packs
   the package once (`scripts/self/pack-app-tooling.sh`), attests that tarball
   with `actions/attest-build-provenance`, and publishes that same tarball to
   GitHub Packages. `npm publish --provenance` is not an option: it signs only
@@ -321,7 +398,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
     participant ci as self-ci.yml
     participant tags as tags and packages
     main->>rel: push to main
-    rel->>rel: pr-release.yml mints an App token when both RELEASE_TAGGER secrets exist, else uses GITHUB_TOKEN
+    rel->>rel: pr-release.yml picks a token, the App token when both RELEASE_TAGGER secrets exist, else RELEASE_PLEASE_TOKEN, else GITHUB_TOKEN
     rel->>pr: release-please opens each release PR, or rebuilds it on this main (always-update)
     rel->>ci: dispatch-release-pr-ci.sh starts self-ci.yml (ci-workflow) on each PR branch
     ci-->>pr: the green dispatched run is the signal
@@ -332,7 +409,8 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
     rel->>rel: store-notes job runs pr-store-notes.yml against the template, dry run, from that commit
     rel->>tags: major-tag job moves v0 and the minor tag to that commit, only after that dry run passed
     rel->>rel: publish-app-tooling job runs make test-package and make test-fastlane, when paths-released names the package
-    rel->>tags: publish-app-tooling job packs the npm package, attests the tarball, publishes that tarball, only after those tests passed
+    rel->>rel: publish-app-tooling job checks the caller permissions table is current (render-caller-permissions.mjs --check)
+    rel->>tags: publish-app-tooling job packs the npm package, attests the tarball, publishes that tarball, only after those tests and that check passed
     rel->>pr: the other component's open release PR is rebuilt on the new main, manifest included
   ```
 
@@ -433,11 +511,19 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
   CI job checks this repository out. A new tool adds its entry;
   `check-ignored-directories` holds the existing ones, and the Expo presets already
   carry them.
+- **Every control, text input and image has an accessible name**: visible text or
+  a translated `accessibilityLabel`, or a decorative mark (`accessible={false}`) on
+  what says nothing. It is what a screen reader reads and what an E2E flow finds an
+  element by. The oxlint preset's `a11y/accessible-name` holds it (the plugin is
+  `presets/oxlint-a11y.mjs`); the app's own components go in `createOxlintConfig`'s
+  `a11y` option, and a file not yet done in an `overrides` entry that only shrinks
+  (`docs/consumer-guide.md`, "Accessible names").
 - **Workflow files carry their stage in the name** (the rule above), and an app's
   callers use the same prefixes: `ci.yml` and `ci-*.yml` run on every change and
-  display as `CI` / `CI / ...`; `cd-*.yml` make releases and display as
-  `CD / ...`. `check-workflow-names` fails on a workflow without the prefix and the
-  matching display name.
+  display as `CI` / `CI / ...`; `cd-*.yml` make releases and deploy, and display
+  as `CD / ...`; `pr-*.yml` hook pull request events (a title edit, a close) and
+  display as `PR / ...`. `check-workflow-names` fails on a workflow without the
+  prefix and the matching display name.
 - **A make target is named for what it checks or does** (the rule above), enforced
   in an app by `check-make-target-names`: it fails on a target with a word that names
   a tool pinned in `.mise.toml` or a package in `package.json`. A `setup-` target
@@ -450,13 +536,15 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 |---|---|---|
 | Pure bash scripts, one test file each | `test/<name>.bats` | `make test-unit` |
 | The Node scripts under `scripts/`, one test file each, 100% lines, branches and functions | `test/<name>.test.mjs` | `make test-scripts` |
-| The Ruby lanes every app imports: helpers, promotion logic, the recorded arguments replayed against the real fastlane actions, and the package Fastfile loaded by real fastlane | `packages/app-tooling/fastlane/test/lanes_test.rb` | `make test-fastlane` (CI's `Unit / Ruby`) |
+| The Ruby lanes every app imports: helpers, promotion logic, the recorded arguments replayed against the real fastlane actions, and the package Fastfile loaded by real fastlane; SimpleCov holds the Fastfile and `lanes/*.rb` at 100% lines and 99% branches (`fastlane/test/simplecov_start.rb`, report in `.coverage/fastlane/`) | `packages/app-tooling/fastlane/test/lanes_test.rb` | `make test-fastlane` (CI's `Unit / Ruby`) |
 | The store-release plugin: marketplace and manifest shape, the skills' paths through `${CLAUDE_PLUGIN_ROOT}`, and each skill's offline suite | `test/store-release-plugin.bats`, `plugins/store-release/skills/*/tests/run.sh` | `make test-unit` |
 | Workflow and action shape (inputs, permissions, step names) | `test/workflow-shape.bats`, `test/actions-shape.bats` | `make test-unit` |
-| The Linux release jobs, executed for real (Prepare, Android) | `.github/workflows/self-smoke-local.yml` via act | `make test-smoke-local` |
+| The Linux release jobs, executed for real (Prepare, Android) | the `build-prepare` and `publish-internal` integration scenarios | `make test-smoke-local`, `make test-smoke-local-android` |
+| The integration harness: the sealed network, the run lock, the fakes' start, the package proxy's recording network, the fixture consumer's pin and the check of what no fake served or declared, against a fake Docker; the resolver sink over real sockets; the package proxy's record and replay, over real sockets and TLS; the fake GitHub against real bare repositories and the real git, over TLS; the snapshot of the working tree against a real repository, its state byte-identical after; the action mirror against a fake git; and the fixture consumer's pin, through the real fix-tooling-pin with pnpm faked | `test/integration-run.bats`, `test/integration-resolver-sink.test.mjs`, `test/package-proxy.test.mjs`, `test/fake-github.test.mjs`, `test/integration-snapshot.bats`, `test/integration-mirror-actions.bats`, `test/integration-consumer.bats` | `make test-unit`, `make test-scripts` |
+| The workflow scenarios, executed for real under act on a sealed network | `test/integration/scenarios/<name>/` via `scripts/integration/run.sh` | `make test-integration`, and nightly (`.github/workflows/self-integration.yml`, replaying the recording store) |
 | The consumer contract: guide ↔ fixtures ↔ `contract.json` ↔ the workflows | `test/consumer-contract.bats`, `test/contract-program.bats` | `make test-unit` |
 | The app-tooling programs and modules at 100% lines, branches and functions: the contract checker's rules (including a consumer's make-ci gate set against CI and the lane secret names), `contract.json` against `contract.schema.json` and its profiles against the workflow files, the tool-version check, the store notes generator and its LLM adapters, and each program's flags, messages and exit codes | `packages/app-tooling/*.test.mjs` | `make test-package` |
-| Each Expo preset (`expo/`) against the template: the template's file as it is and the file it becomes, evaluated under the same stand-ins and compared (lefthook through the real `lefthook dump`); the guide's examples are those files | `packages/app-tooling/*.test.mjs` | `make test-package` |
+| Each preset (`presets/`, `expo/`) against the template: the template's file as it is and the file it becomes, evaluated under the same stand-ins and compared (lefthook through the real `lefthook dump`); the guide's examples are those files | `packages/app-tooling/*.test.mjs` | `make test-package` |
 | Failures at the contract boundary carry a fix, not just a cause | `test/contract-errors.bats` | `make test-unit` |
 | Hooks, the hook environment and the docs command table | `test/hooks.bats`, `test/git-env.bats`, `test/docs-contract.bats` | `make test-unit` |
 | That every zizmor command here names its policy with `--config` | `test/zizmor-config.bats` | `make test-unit` |
@@ -464,11 +552,21 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 | The checkable facts in the docs (counts, job lists, action pins) | `test/docs-facts.bats` | `make test-unit` |
 | That every script has its own test file that runs it, with no exceptions | `test/script-coverage.bats` | `make test-unit` |
 | `pr-store-notes.yml` executed for real against the template, in a dry run, and its `section` output checked | `.github/workflows/self-store-notes.yml`, `scripts/self/check-store-notes-section.sh` | every PR (`self-ci.yml`), and before `v0` moves (`self-release.yml`) |
-| The family end to end, against a real consumer | `.github/workflows/self-smoke.yml` | `workflow_dispatch` |
+| The family end to end, against a real consumer | `.github/workflows/self-smoke.yml` | weekly, and on `workflow_dispatch` |
+| The age limit on every pinned development dependency and tool, against the npm registry and GitHub releases | `.github/workflows/self-dependency-age.yml` (`make check-dependency-age`); the program's own suite is `packages/app-tooling/check-dependency-age.test.mjs` | weekly, and on `workflow_dispatch` |
 
-**Nothing here checks out a consumer, except to dry-run a workflow.** The
-suite reads this repository and `test/fixtures/consumer-min` only. The one CI
-job that checks a consumer out is the store notes dry run, and it tests this
+**Nothing here checks out a consumer, except to run a workflow against it.**
+The suite reads this repository and its fixtures (`test/fixtures/consumer-min`
+and `test/fixtures/consumer-bare`) only. Three workflows check a consumer out.
+`self-smoke.yml`, weekly and on dispatch, calls `check.yml`, `test-unit.yml`,
+`test-e2e.yml`, `build-prepare.yml` and, unsigned on every run, `build-ios.yml` (the one macOS-only
+workflow nothing else runs; about 110 billed minutes a week) against the template (a dispatch naming another repository runs the first
+three against it and skips the last two, which pass the template's identifiers),
+so a change that breaks the family end to end shows there and not first in an
+app. `self-integration.yml`, nightly and on dispatch, runs the integration
+scenarios against the template at the commit `test/integration/consumer.json`
+pins, with this tree's app-tooling, every outside host faked and every
+download replayed, so a template that moves on cannot turn it red. The store notes dry run, on every PR, tests this
 repository's `pr-store-notes.yml` against the template's `main`, not the
 template against a rule: the generator it runs is this repository's own
 `gen-store-notes`, and a red dry run from a broken setup on that `main` (its store

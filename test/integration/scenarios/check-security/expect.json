@@ -1,0 +1,9 @@
+{
+  "jobs": {
+    "settings": "success",
+    "verdict": "success"
+  },
+  "artifacts": [
+    "security-sarif-dependencies"
+  ]
+}

@@ -21,7 +21,7 @@ setup() {
 # assertion here would still pass.
 @test "every reusable workflow this family publishes is present" {
   for w in check test-unit test-e2e build-web publish-badges pr-closed pr-title check-code-scanning \
-    check-security build-prepare build-ios build-android \
+    check-security check-dependency-age build-prepare build-ios build-android \
     publish-store publish-github-release publish-ota pr-store-notes publish-retry pr-release \
     publish-internal publish-beta publish-production publish-store-listing; do
     [ -f "$REPO_ROOT/.github/workflows/$w.yml" ] || {
@@ -212,6 +212,62 @@ setup() {
     || fail "the changes job escalates permissions; only code-scanning may"
 }
 
+# check-dependency-age.yml takes the family's common inputs and one of its own,
+# `arguments`, with the same defaults as check.yml, and the optional token.
+@test "check-dependency-age.yml takes the common inputs, arguments and the optional consumer-token, with check.yml's defaults" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/check-dependency-age.yml"
+  [ "$(yq -r '.name' "$f")" = "Check dependency age" ] || fail "display name is $(yq -r '.name' "$f")"
+  inputs="$(yq -r '.on.workflow_call.inputs | keys | join(",")' "$f")"
+  [ "$inputs" = "repository,ref,working-directory,linux-runner,macos-runner,native-cache-version,arguments" ] \
+    || fail "inputs are $inputs"
+  for name in repository ref working-directory linux-runner macos-runner native-cache-version; do
+    for key in type default; do
+      ours="$(yq -r ".on.workflow_call.inputs.\"$name\".$key" "$f")"
+      theirs="$(yq -r ".on.workflow_call.inputs.\"$name\".$key" "$REPO_ROOT/.github/workflows/check.yml")"
+      [ "$ours" = "$theirs" ] || fail "$name's $key is '$ours', check.yml's is '$theirs'"
+    done
+  done
+  [ "$(yq -r '.on.workflow_call.inputs.arguments | .type + "=" + .default' "$f")" = "string=" ] \
+    || fail "arguments is not a string defaulting to empty"
+  [ "$(yq -r '.on.workflow_call.secrets | keys | join(",")' "$f")" = "consumer-token" ] \
+    || fail "secrets are $(yq -r '.on.workflow_call.secrets | keys | join(",")' "$f")"
+  [ "$(yq -r '.on.workflow_call | has("outputs")' "$f")" = "false" ] || fail "it declares outputs"
+}
+
+# Read-only at the top and nowhere wider: the job reads the checkout and public
+# registries, and its token only lifts GitHub's anonymous rate limit.
+@test "check-dependency-age.yml reads contents and asks for nothing more, anywhere" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/check-dependency-age.yml"
+  [ "$(yq -r '.permissions | to_entries | map(.key + "=" + .value) | join(",")' "$f")" = "contents=read" ] \
+    || fail "top-level permissions are $(yq -r '.permissions' "$f")"
+  [ "$(yq -r '[.jobs[] | select(has("permissions"))] | length' "$f")" = 0 ] || fail "a job declares permissions of its own"
+}
+
+# Like check.yml's contract step, it runs before any toolchain exists, on the
+# runner image's node: the program is dependency-free, and a Setup would spend a
+# minute installing tools nothing here runs.
+@test "check-dependency-age.yml never sets up the toolchain and runs the script from the .workflows checkout" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/check-dependency-age.yml"
+  [ "$(yq -r '.jobs | keys | join(",")' "$f")" = "check" ] || fail "jobs are $(yq -r '.jobs | keys | join(",")' "$f")"
+  uses="$(yq -r '.jobs.check.steps[] | select(has("uses")) | .uses' "$f")"
+  [ "$uses" = $'actions/checkout@v7\nactions/checkout@v7' ] || fail "steps use more than the two checkouts: $uses"
+  [ "$(checkout_with check-dependency-age.yml check persist-credentials)" = "false" ] \
+    || fail "the consumer checkout keeps its credentials"
+  shared='.jobs.check.steps[] | select(.name == "Checkout shared-workflows") | .with'
+  [ "$(yq -r "$shared | .repository + \" \" + .ref + \" \" + .path + \" \" + (.\"persist-credentials\" | tostring)" "$f")" \
+    = '${{ job.workflow_repository }} ${{ job.workflow_sha }} .workflows false' ] \
+    || fail "the shared checkout is not job.workflow_repository at job.workflow_sha into .workflows without credentials"
+  step='.jobs.check.steps[] | select(.name == "Check dependency age")'
+  [ "$(yq -r "$step | .run" "$f")" = 'bash ".workflows/scripts/checks/dependency-age.sh"' ] \
+    || fail "the step does not run scripts/checks/dependency-age.sh: $(yq -r "$step | .run" "$f")"
+  [ "$(yq -r "$step | .env | to_entries | map(.key + \"=\" + .value) | join(\" \")" "$f")" \
+    = 'WORKING_DIRECTORY=${{ inputs.working-directory }} ARGUMENTS=${{ inputs.arguments }} GITHUB_TOKEN=${{ github.token }}' ] \
+    || fail "the step's environment is $(yq -r "$step | .env" "$f")"
+}
+
 # The head half of the same range. changed-class.bats covers what the script
 # does when either end is absent from the consumer's checkout.
 @test "check.yml's classify step passes both ends of the range to the script" {
@@ -327,7 +383,10 @@ lane_step_count() {
           step_env=$(yq -r "[.jobs.\"$j\".steps[]? | select((.run? // \"\") | test(\"release/fastlane.sh\"))][$i] | (.env // {}) | keys | .[]" "$w")
           for s in $declared; do
             case "$s" in
-              consumer-token) continue ;;
+              # APP_ENV_FILE reaches the build as the file app-env-file.sh
+              # writes, never as a lane's environment (each test of it is in
+              # "each build writes the app env file ...").
+              consumer-token | APP_ENV_FILE) continue ;;
             esac
             printf '%s\n%s\n' "$job_env" "$step_env" | grep -qxF "$s" \
               || fail "$(basename "$w"): secret $s is declared but never reaches the [$step_name] step env"
@@ -715,8 +774,8 @@ lane_step_count() {
 # Issue #70: a dry run for the store lane. `default: false` is what
 # keeps every existing caller unaffected; the Fastlane lane step's DRY_RUN must
 # still read `env.DRY_RUN`, not just the new input, or this ships silently
-# disarming the template's cd-store-listing.yml - it forwards its own
-# `dry_run` dispatch input (default true) through environment-variables's DRY_RUN key
+# disarming publish-store-listing.yml - it forwards its own
+# `dry-run` input (default true) through environment-variables's DRY_RUN key
 # rather than through this input, and a step's own `env:` block wins over a
 # same-named value inherited from an earlier step's $GITHUB_ENV write.
 @test "publish-store declares dry-run (boolean, default false) and ORs it into the Fastlane lane step's DRY_RUN" {
@@ -730,7 +789,33 @@ lane_step_count() {
   grep -qF 'inputs.dry-run' <<<"$expr" \
     || fail "the Fastlane lane step's DRY_RUN does not read the dry-run input: $expr"
   grep -qF 'env.DRY_RUN' <<<"$expr" \
-    || fail "the Fastlane lane step's DRY_RUN ignores an env-json-supplied value, which would disarm cd-store-listing.yml's dry_run forwarding: $expr"
+    || fail "the Fastlane lane step's DRY_RUN ignores an env-json-supplied value, which would disarm publish-store-listing.yml's dry-run forwarding: $expr"
+}
+
+# The three release pipelines reach every store through publish-store.yml, so
+# their own `dry-run` is that workflow's input, passed through job by job, and
+# publish-store.yml turns it into DRY_RUN (the test above). The default false
+# keeps a real release exactly as it was; a store job that drops the
+# pass-through would make a real upload in a run its caller asked to be dry,
+# and a job with steps of its own could reach a store without DRY_RUN at all.
+@test "publish-internal, publish-beta and publish-production declare dry-run (boolean, default false) and pass it to every store job" {
+  require_cmd yq
+  for w in publish-internal publish-beta publish-production; do
+    f="$REPO_ROOT/.github/workflows/$w.yml"
+    [ "$(yq -r '.on.workflow_call.inputs."dry-run".type' "$f")" = "boolean" ] \
+      || fail "$w: dry-run is not declared as a boolean input"
+    [ "$(yq -r '.on.workflow_call.inputs."dry-run".default' "$f")" = "false" ] \
+      || fail "$w: dry-run does not default to false, which would change behaviour for every existing caller"
+    direct=$(yq -r '.jobs | to_entries[] | select(.value.steps != null) | .key' "$f")
+    [ -z "$direct" ] \
+      || fail "$w: job(s) with steps of their own, which no dry-run reaches: $direct"
+    jobs=$(yq -r '.jobs | to_entries[] | select(.value.uses == "./.github/workflows/publish-store.yml") | .key' "$f")
+    [ -n "$jobs" ] || fail "$w: no job calls publish-store.yml"
+    for job in $jobs; do
+      [ "$(yq -r ".jobs.\"$job\".with.\"dry-run\"" "$f")" = '${{ inputs.dry-run }}' ] \
+        || fail "$w: store job $job does not pass the dry-run input to publish-store.yml"
+    done
+  done
 }
 
 # build-prepare's green gate needs `actions: read`, and `actions: write` when
@@ -769,8 +854,8 @@ lane_step_count() {
   grep -q 'REQUIRE_GREEN_DISPATCH_REF' "$f" \
     || fail "build-prepare does not wire require-green-dispatch into the gate"
   # The consumer guide is where a caller learns what to grant.
-  grep -q 'Every caller of `build-prepare.yml` must grant `actions: read`' "$REPO_ROOT/docs/consumer-guide.md" \
-    || fail "the consumer guide does not tell callers to grant actions: read"
+  grep -q 'A caller grants `actions: read` when' "$REPO_ROOT/docs/consumer-guide.md" \
+    || fail "the consumer guide does not tell callers when to grant actions: read"
   grep -q 'actions: write' "$REPO_ROOT/docs/consumer-guide.md" \
     || fail "the consumer guide does not tell callers dispatch needs actions: write"
 }
@@ -799,9 +884,89 @@ lane_step_count() {
     || fail "publish-ota's group is not keyed on the published repository: $group"
   [ "$(yq -r '.jobs.publish.concurrency."cancel-in-progress"' "$f")" = "false" ] \
     || fail "publish-ota's group must queue (cancel-in-progress: false), never cancel a publish half-way"
-  # The one job: export and publish are its steps, so one group covers both.
+  # The one job: publish, upload and smoke are its steps, so one group covers them.
   [ "$(yq -r '.jobs | length' "$f")" = "1" ] \
     || fail "publish-ota gained a job; decide whether it must join the publish job's concurrency group"
+}
+
+# eoas 3 exports inside its publish and has no flag to publish an export made
+# beforehand, so an export step before it would only build bytes nothing
+# publishes. The gate comes first, the upload of eoas's output (source maps) runs
+# even when the publish failed, and the smoke check last.
+@test "publish-ota gates, publishes (eoas exports), uploads the export and smoke-checks, in that order" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/publish-ota.yml"
+  steps="$(yq -r '.jobs.publish.steps[].name' "$f" | grep -E '^(Fingerprint gate|Export update|Publish update|Upload OTA export|Manifest smoke check)$' | tr '\n' '|')"
+  [ "$steps" = "Fingerprint gate|Publish update|Upload OTA export|Manifest smoke check|" ] \
+    || fail "publish-ota's steps are not gate, publish, upload, smoke: $steps"
+  ! grep -q 'scripts/ota/export.sh' "$f" || fail "publish-ota still runs the retired export.sh"
+  upload_if="$(yq -r '.jobs.publish.steps[] | select(.name == "Upload OTA export") | .if' "$f")"
+  [ "$upload_if" = '${{ !cancelled() }}' ] || fail "the export upload must run when the publish failed: $upload_if"
+  upload_path="$(yq -r '.jobs.publish.steps[] | select(.name == "Upload OTA export") | .with.path' "$f")"
+  [ "$upload_path" = '${{ env.WORKFLOWS_OTA_DIR }}' ] || fail "the upload is not eoas's output directory: $upload_path"
+  smoke_rollout="$(yq -r '.jobs.publish.steps[] | select(.name == "Manifest smoke check") | .env.OTA_ROLLOUT' "$f")"
+  # One step checks every platform (the script loops), never a matrix.
+  [ "$(yq -r '.jobs.publish.strategy // ""' "$f")" = "" ] || fail "publish-ota's job is a matrix; the smoke script loops over the platforms"
+  [ "$(yq -r '.jobs.publish.steps[] | select(.name == "Manifest smoke check") | .env.OTA_SMOKE_PLATFORMS // ""' "$f")" = "" ] \
+    || fail "the smoke check pins its platforms instead of checking every one published"
+  [ "$smoke_rollout" = '${{ inputs.rollout }}' ] || fail "the smoke check does not know the rollout, so it cannot tell when to hold the update id: $smoke_rollout"
+}
+
+# The Expo config is fingerprinted, so the gate and eoas must resolve the
+# configuration build-prepare fingerprinted the store build with: publish-ota
+# takes environment-variables in the family's shape, publishes it before Setup
+# and the gate, and every pipeline that calls it forwards its own.
+@test "publish-ota publishes environment-variables before the gate, and every pipeline forwards its own" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/publish-ota.yml"
+  [ "$(yq -r '.on.workflow_call.inputs."environment-variables".type' "$f")" = "string" ] || fail "environment-variables is not a string input"
+  [ "$(yq -r '.on.workflow_call.inputs."environment-variables".default' "$f")" = "{}" ] || fail "environment-variables does not default to {}"
+  steps="$(yq -r '.jobs.publish.steps[].name' "$f" | grep -nE '^(Publish environment-variables|Setup|Fingerprint gate|Publish update)$' | cut -d: -f2 | tr '\n' '|')"
+  [ "$steps" = "Publish environment-variables|Setup|Fingerprint gate|Publish update|" ] \
+    || fail "environment-variables is not published before Setup and the gate: $steps"
+  env_step="$(yq -r '.jobs.publish.steps[] | select(.name == "Publish environment-variables") | [.env.WORKFLOWS_BUILD_ENV, .run] | join("|")' "$f")"
+  [ "$env_step" = '${{ inputs.environment-variables }}|bash ".workflows/scripts/release/build-env.sh"' ] \
+    || fail "the step does not run build-env.sh on the input from the literal .workflows path: $env_step"
+  for wf in publish-internal publish-beta publish-production; do
+    got="$(yq -r '.jobs[] | select(.uses == "./.github/workflows/publish-ota.yml") | .with."environment-variables"' "$REPO_ROOT/.github/workflows/$wf.yml")"
+    [ "$got" = '${{ inputs.environment-variables }}' ] || fail "$wf does not forward its environment-variables to publish-ota: $got"
+  done
+}
+
+# runtime-version is every platform's runtime version, and smoke.sh checks iOS
+# and Android: one platform's fingerprint there sends the other the wrong
+# runtime version, and the smoke check fails after the update is live. Left
+# empty, each platform takes its own fingerprint from the baseline.
+@test "no caller of publish-ota passes a single platform's fingerprint as runtime-version" {
+  require_cmd yq
+  local wf got
+  for wf in "$REPO_ROOT"/.github/workflows/*.yml "$REPO_ROOT"/test/integration/scenarios/*/caller.yml \
+    "$REPO_ROOT"/test/fixtures/consumer-min/.github/workflows/*.yml "$REPO_ROOT"/test/fixtures/consumer-bare/.github/workflows/*.yml; do
+    [ -f "$wf" ] || continue
+    got="$(yq -r '.jobs[] | select((.uses // "") | test("publish-ota\.yml")) | .with."runtime-version" // ""' "$wf")"
+    case "$got" in
+      *fingerprint-ios* | *fingerprint-android* | *fingerprint.ios* | *fingerprint.android*)
+        fail "${wf#"$REPO_ROOT"/} passes one platform's fingerprint as runtime-version: $got" ;;
+    esac
+  done
+  for wf in publish-internal publish-beta publish-production; do
+    got="$(yq -r '.jobs[] | select(.uses == "./.github/workflows/publish-ota.yml") | .with | has("runtime-version")' "$REPO_ROOT/.github/workflows/$wf.yml")"
+    [ "$got" = "false" ] || fail "$wf passes runtime-version to publish-ota; empty takes each platform's own fingerprint"
+  done
+}
+
+# eoas takes --rollout-percentage from 1 to 99 and spells a full rollout as no
+# flag, so the input is 1-100 with 100 as the default; 0, the old default, meant
+# nothing to it.
+@test "publish-ota's rollout defaults to 100, and every in-family caller passes 100" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/publish-ota.yml"
+  [ "$(yq -r '.on.workflow_call.inputs.rollout.type' "$f")" = "number" ] || fail "rollout is no longer a number"
+  [ "$(yq -r '.on.workflow_call.inputs.rollout.default' "$f")" = "100" ] || fail "rollout's default is not 100"
+  for wf in publish-internal publish-beta publish-production; do
+    got="$(yq -r '.jobs[] | select(.uses == "./.github/workflows/publish-ota.yml") | .with.rollout' "$REPO_ROOT/.github/workflows/$wf.yml")"
+    [ "$got" = "100" ] || fail "$wf passes rollout '$got' to publish-ota, not 100"
+  done
 }
 
 # A job that calls a reusable workflow cannot carry `timeout-minutes`: GitHub
@@ -1133,6 +1298,21 @@ signing_pin_offenders() {
   [[ "$android" != *"inputs.android != false"* ]] || fail "android toggle is a bare inputs comparison again: $android"
 }
 
+@test "self-smoke builds the template's iOS app unsigned on every run, with no signing secret" {
+  f="$REPO_ROOT/.github/workflows/self-smoke.yml"
+  [ "$(yq -r '.jobs."build-ios".uses' "$f")" = "./.github/workflows/build-ios.yml" ] || fail "build-ios job does not call build-ios.yml"
+  [ "$(yq -r '.jobs."build-ios".with."ios-signing-enabled"' "$f")" = "false" ] || fail "signing is not off"
+  [ "$(yq -r '.jobs."build-ios".secrets // "none"' "$f")" = "none" ] || fail "the build-ios job passes secrets"
+  [ "$(yq -r '.jobs."build-ios".with."macos-runner" // "default"' "$f")" = "default" ] || fail "the runner is passed, not build-ios's default"
+  [ "$(yq -r '.on | has("schedule")' "$f")" = "true" ] || fail "self-smoke has no schedule"
+  cond=$(yq -r '.jobs."build-ios".if // ""' "$f")
+  [[ "$cond" != *"inputs.ios"* ]] || fail "build-ios is gated on the ios dispatch input: $cond"
+  [[ "$cond" != *"inputs"* ]] || fail "build-ios is gated on a dispatch-only input: $cond"
+  prep=$(yq -r '.jobs.prepare.if' "$f")
+  [[ "$prep" == *"github.event_name != 'workflow_dispatch'"* ]] || fail "prepare does not branch on github.event_name: $prep"
+  [ "$(yq -r '.jobs.prepare.with."reserve-tag"' "$f")" = "false" ] || fail "the smoke reserves a real tag on the consumer"
+}
+
 @test "self-release's major-tag job compares release-created to the string 'true'" {
   f="$REPO_ROOT/.github/workflows/self-release.yml"
   cond=$(yq -r '.jobs."major-tag".if' "$f")
@@ -1342,6 +1522,45 @@ signing_pin_offenders() {
   [ "$maestro" -ge 2 ] || fail "expected the ios and android jobs' maestro steps, found $maestro"
   wrong=$(yq -r "[.jobs[].steps[]? | select((.uses // \"\") | test(\"/actions/maestro\$\")) | select(.with.\"save-cache\" != \"\${{ $gate }}\") | .name] | join(\", \")" "$f")
   [ -z "$wrong" ] || fail "test-e2e.yml's maestro steps do not pass save-cache: \${{ $gate }}: $wrong"
+}
+
+# environment-variables reached only the iOS build once: build-android never
+# published it, and neither suite job did before Metro, though a Debug app
+# (every Android one) loads its JavaScript from Metro, which inlines
+# EXPO_PUBLIC_* as it serves the bundle. Each build publishes it before its
+# prebuild, on a miss, with the value in the key it restores; each suite job
+# publishes it before Metro, the mock API and the setup hook, always: a Release
+# iOS app skips Metro, but the mock API, the hook and the flows still read the
+# variables, as they do on Android.
+@test "test-e2e.yml publishes environment-variables before each prebuild, and always before each suite job's Metro, mock API and setup script, and keys both builds on it" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/test-e2e.yml"
+  miss="\${{ steps.restore.outputs.cache-hit != 'true' }}"
+  for pair in build-ios:'Prebuild (ios)' build-android:'Prebuild (android)' \
+    ios:'Start Metro' android:'Start Metro' ios:'Start mock API' android:'Start mock API' \
+    ios:'E2E setup script' android:'E2E setup script'; do
+    job="${pair%%:*}" before="${pair#*:}"
+    names="$(yq -r ".jobs.\"$job\".steps[].name" "$f")"
+    publish_i="$(grep -nxF 'Publish environment-variables' <<<"$names" | cut -d: -f1)"
+    before_i="$(grep -nxF "$before" <<<"$names" | cut -d: -f1)"
+    [ -n "$publish_i" ] || fail "test-e2e.yml job $job never publishes environment-variables: $names"
+    [ -n "$before_i" ] || fail "test-e2e.yml job $job has no step '$before': $names"
+    [ "$publish_i" -lt "$before_i" ] || fail "test-e2e.yml job $job publishes environment-variables after '$before': $names"
+    step="$(yq -r ".jobs.\"$job\".steps[] | select(.name == \"Publish environment-variables\") | [.env.WORKFLOWS_BUILD_ENV, .run] | join(\"|\")" "$f")"
+    [ "$step" = '${{ inputs.environment-variables }}|bash "$WORKFLOWS_DIR/scripts/release/build-env.sh"' ] \
+      || fail "test-e2e.yml job $job does not run build-env.sh on the input: $step"
+  done
+  for job in ios android; do
+    got="$(yq -r ".jobs.\"$job\".steps[] | select(.name == \"Publish environment-variables\") | .if // \"\"" "$f")"
+    [ -z "$got" ] || fail "test-e2e.yml job $job publishes environment-variables only under '$got'; the mock API, the setup hook and the flows read them in every configuration"
+  done
+  for job in build-ios build-android; do
+    got="$(yq -r ".jobs.\"$job\".steps[] | select(.name == \"Publish environment-variables\") | .if" "$f")"
+    [ "$got" = "$miss" ] || fail "test-e2e.yml job $job publishes environment-variables under '$got', expected the cache miss"
+    key_input="$(yq -r ".jobs.\"$job\".steps[] | select(.id == \"keys\") | .with.\"environment-variables\"" "$f")"
+    [ "$key_input" = '${{ inputs.environment-variables }}' ] \
+      || fail "test-e2e.yml job $job does not fold environment-variables into its cache key: $key_input"
+  done
 }
 
 @test "the iOS and Android artifact uploads in test-e2e.yml guard on the build the same way" {
@@ -2032,4 +2251,141 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
   for id in $java_jobs $ruby_kept; do
     [[ "$seen " == *" $id "* ]] || fail "$id is listed here but has no Setup step"
   done
+}
+
+# The security scanners (osv-scanner, mobsfscan, semgrep) are installed only
+# where they run: semgrep's pip install alone cost every other job about 40
+# seconds, and pr-title's and pr-store-notes' over 90. Every check-security job
+# asks for all three, so no scan is ever short of a scanner; any other job that
+# asks is installing them for nothing.
+@test "only check-security's jobs install the security scanners, and every one of them does" {
+  require_cmd yq
+  scanning=0
+  for f in "${WORKFLOWS[@]}"; do
+    base="$(basename "$f")"
+    calls="$(yq -r '.jobs | to_entries[] | .key as $job | .value.steps[]? | select((.uses // "") | test("workflows/.github/actions/setup$")) | [$job, (.with."security-tools" // "")] | join("|")' "$f")"
+    [ -n "$calls" ] || continue
+    while IFS='|' read -r job security; do
+      [ -n "$job" ] || continue
+      if [ "$base" = "check-security.yml" ]; then
+        [ "$security" = "true" ] || fail "check-security.yml:$job does not ask for the security scanners (security-tools: '$security')"
+        scanning=$((scanning + 1))
+      else
+        [ -z "$security" ] || [ "$security" = "false" ] \
+          || fail "$base:$job installs the security scanners, which only check-security's jobs run (security-tools: '$security')"
+      fi
+    done <<<"$calls"
+  done
+  [ "$scanning" -gt 0 ] || fail "found no Setup step in check-security.yml"
+}
+
+# The APP_ENV_FILE secret is written before prebuild (Expo reads .env while it
+# generates the projects) and removed straight after the build lane, whatever
+# its result, so no later step or job finds it; and publish-internal.yml hands
+# both builds the secret and the path its caller gives.
+@test "each build writes the app env file before prebuild and removes it after its build lane, always" {
+  require_cmd yq
+  for platform in ios android; do
+    f="$REPO_ROOT/.github/workflows/build-$platform.yml"
+    names="$(yq -r '.jobs.build.steps[].name' "$f")"
+    at() { grep -nxF "$1" <<<"$names" | cut -d: -f1; }
+    write_at="$(at 'Write the app env file')"
+    remove_at="$(at 'Remove the app env file')"
+    lane_at="$(at "Fastlane $platform build")"
+    [ -n "$write_at" ] && [ -n "$remove_at" ] || fail "build-$platform.yml lacks a step: $names"
+    [ "$write_at" -gt "$(at 'Publish environment-variables')" ] || fail "build-$platform.yml writes it before publishing environment-variables"
+    [ "$write_at" -lt "$(at "Prebuild ($platform)")" ] || fail "build-$platform.yml writes it after prebuild"
+    [ "$remove_at" -eq $((lane_at + 1)) ] || fail "build-$platform.yml does not remove it straight after its build lane"
+    step="$(yq -r '.jobs.build.steps[] | select(.name == "Write the app env file") | [.env.WORKFLOWS_APP_ENV, .env.WORKFLOWS_APP_ENV_FILE, .run] | join("|")' "$f")"
+    # shellcheck disable=SC2016 # the expressions are GitHub's, not the shell's
+    [ "$step" = '${{ secrets.APP_ENV_FILE }}|${{ inputs.app-env-file }}|bash "$WORKFLOWS_DIR/scripts/release/app-env-file.sh" write' ] || fail "build-$platform.yml writes: $step"
+    step="$(yq -r '.jobs.build.steps[] | select(.name == "Remove the app env file") | [.if, .run] | join("|")' "$f")"
+    # shellcheck disable=SC2016
+    [ "$step" = '${{ always() }}|bash "$WORKFLOWS_DIR/scripts/release/app-env-file.sh" remove' ] || fail "build-$platform.yml removes: $step"
+    [ "$(yq -r '.on.workflow_call.inputs."app-env-file".default' "$f")" = ".env" ] || fail "build-$platform.yml's app-env-file default"
+    [ "$(yq -r '.on.workflow_call.secrets.APP_ENV_FILE.required' "$f")" = "false" ] || fail "build-$platform.yml's APP_ENV_FILE is not optional"
+  done
+  f="$REPO_ROOT/.github/workflows/publish-internal.yml"
+  for job in build-ios build-android; do
+    # shellcheck disable=SC2016
+    [ "$(yq -r ".jobs.\"$job\".with.\"app-env-file\"" "$f")" = '${{ inputs.app-env-file }}' ] || fail "$job is not given app-env-file"
+    # shellcheck disable=SC2016
+    [ "$(yq -r ".jobs.\"$job\".secrets.APP_ENV_FILE" "$f")" = '${{ secrets.APP_ENV_FILE }}' ] || fail "$job is not given APP_ENV_FILE"
+  done
+  [ "$(yq -r '.on.workflow_call.inputs."app-env-file".default' "$f")" = ".env" ] || fail "publish-internal.yml's app-env-file default"
+}
+
+# A self-hosted macOS runner keeps ~/Library/Caches/CocoaPods warm between jobs
+# (scripts/runner/job-cleanup.sh caps it); restoring it there is pointless and
+# saving it would upload every repository's pods, so both steps skip themselves.
+@test "test-e2e.yml's CocoaPods restore and save skip self-hosted runners" {
+  require_cmd yq
+  local f="$REPO_ROOT/.github/workflows/test-e2e.yml" name cond
+  for name in "Restore CocoaPods" "Save CocoaPods"; do
+    cond="$(yq -r ".jobs[].steps[]? | select(.name == \"$name\") | .if" "$f")"
+    [ -n "$cond" ] || fail "test-e2e.yml has no step named '$name' - was it renamed?"
+    contains "$cond" "&& runner.environment != 'self-hosted' }}" || fail "'$name' runs on self-hosted runners: if is '$cond'"
+  done
+}
+
+# The same holds for build-ios.yml's CocoaPods cache, in the job that holds the
+# signing keys: a miss there would save the runner's shared download cache, other
+# repositories' pods included, into this repository's Actions cache, and a hit
+# would extract an old snapshot over the warm one.
+@test "build-ios.yml's CocoaPods cache skips self-hosted runners" {
+  require_cmd yq
+  local f="$REPO_ROOT/.github/workflows/build-ios.yml" cond
+  cond="$(yq -r '.jobs[].steps[]? | select(.name == "Cache CocoaPods") | .if' "$f")"
+  [ -n "$cond" ] || fail "build-ios.yml has no step named 'Cache CocoaPods' - was it renamed?"
+  [ "$cond" = "runner.environment != 'self-hosted'" ] || fail "'Cache CocoaPods' runs on self-hosted runners: if is '$cond'"
+}
+
+# The port offset belongs to a self-hosted runner's .env, and job-level env
+# beats a runner's .env: a workflow that set WORKFLOWS_PORT_OFFSET would put
+# every runner on a Mac back on the same ports. The test jobs need the mock
+# API's base; the build job does not, because nothing bakes a port into the app
+# (it is told its ports at launch, by app-launch.sh and the Maestro variables).
+@test "test-e2e.yml gives the test jobs the mock API's base, the build job none, and no workflow sets the port offset" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/test-e2e.yml"
+  for job in ios android; do
+    [ "$(yq -r ".jobs.\"$job\".env.WORKFLOWS_MOCK_API_PORT" "$f")" = '${{ inputs.mock-api-port }}' ] ||
+      fail "test-e2e.yml's $job job does not set WORKFLOWS_MOCK_API_PORT from the mock-api-port input"
+  done
+  [ "$(yq -r '.jobs."build-ios".env.WORKFLOWS_MOCK_API_PORT' "$f")" = null ] ||
+    fail "test-e2e.yml's build-ios job sets WORKFLOWS_MOCK_API_PORT, but the build bakes in no port"
+  run grep -rnE '^[[:space:]]*WORKFLOWS_PORT_OFFSET[[:space:]]*:|WORKFLOWS_PORT_OFFSET=' "$REPO_ROOT/.github/workflows" "$REPO_ROOT/.github/actions"
+  [ "$status" -eq 1 ] || fail "a workflow or action sets WORKFLOWS_PORT_OFFSET, which belongs to the runner's .env: $output"
+}
+
+# The Expo dev client gives its manifest request 10 seconds, and a hosted macOS
+# runner does not answer it in time while Expo fingerprints the project
+# (decision 0029); a bare app has no dev client. So the input is empty by
+# default and build-ios chooses by the stack (ios-configuration.sh, its own
+# test), before the cache keys that carry it, and every later use reads that
+# choice, never the raw input.
+@test "test-e2e.yml chooses the iOS configuration in build-ios and every iOS step reads that choice" {
+  require_cmd yq
+  local f="$REPO_ROOT/.github/workflows/test-e2e.yml" description steps choose keys raw
+  [ "$(yq -r '.on.workflow_call.inputs."ios-configuration".default' "$f")" = "" ] ||
+    fail "ios-configuration has a default, so the stack never chooses"
+  description="$(yq -r '.on.workflow_call.inputs."ios-configuration".description' "$f")"
+  for phrase in "Release for an Expo app, Debug for a bare" "environment-variables" "decision 0029"; do
+    contains "$description" "$phrase" || fail "the description does not say '$phrase': $description"
+  done
+  steps='.jobs."build-ios".steps'
+  choose="$(yq -r "[$steps[] | .id] | to_entries[] | select(.value == \"configuration\") | .key" "$f")"
+  keys="$(yq -r "[$steps[] | .id] | to_entries[] | select(.value == \"keys\") | .key" "$f")"
+  [ -n "$choose" ] || fail "build-ios has no configuration step"
+  [ "$choose" -lt "$keys" ] || fail "the configuration is chosen at step $choose, after the cache keys at step $keys"
+  [ "$(yq -r "$steps[$choose].run" "$f")" = 'bash ".workflows/scripts/e2e/ios-configuration.sh"' ] ||
+    fail "the configuration step does not run ios-configuration.sh"
+  [ "$(yq -r "$steps[$choose].env.WORKFLOWS_IOS_CONFIGURATION_INPUT" "$f")" = '${{ inputs.ios-configuration }}' ] ||
+    fail "the configuration step is not given the input"
+  [ "$(yq -r '.jobs."build-ios".outputs."ios-configuration"' "$f")" = '${{ steps.configuration.outputs.configuration }}' ] ||
+    fail "build-ios does not hand its choice to the iOS job"
+  [ "$(yq -r '.jobs.ios.env.WORKFLOWS_DEV_CLIENT' "$f")" = "\${{ needs.build-ios.outputs.ios-configuration == 'Release' && 'false' || inputs.dev-client }}" ] ||
+    fail "the iOS job does not turn the dev client off for a Release build"
+  raw="$(grep -n 'inputs.ios-configuration' "$f" | grep -v 'WORKFLOWS_IOS_CONFIGURATION_INPUT' || true)"
+  [ -z "$raw" ] || fail "a step reads the raw input instead of the choice: $raw"
 }

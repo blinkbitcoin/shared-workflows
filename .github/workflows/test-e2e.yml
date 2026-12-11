@@ -21,7 +21,7 @@ on:
       macos-runner:
         description: Runner label for the iOS jobs
         type: string
-        default: 'macos-26'
+        default: 'xcode-27'
       default-branch:
         description: >-
           Fully qualified ref of the branch allowed to WRITE the Gradle cache
@@ -76,17 +76,17 @@ on:
         type: boolean
         default: true
       xcode-version:
-        description: Xcode version to select before building (empty uses the runner default); also folded into the iOS cache key
+        description: Xcode version the iOS jobs select (empty takes the pinned one, versions.json platforms.ios.xcode); also folded into the iOS cache key
         type: string
         default: ''
       android-api-level:
-        description: Android API level for the emulator and system image (kept equal to scripts/lib/versions.sh ANDROID_API_LEVEL)
-        type: number
-        default: 34
+        description: Android system image for the emulator, as Google names it (37.0), default (kept equal to scripts/lib/versions.sh ANDROID_API_LEVEL)
+        type: string
+        default: '37.0'
       maestro-version:
         description: Maestro CLI version (kept equal to scripts/lib/versions.sh MAESTRO_VERSION; enforced by scripts/self/check-version-pins.sh)
         type: string
-        default: '2.10.0'
+        default: '2.12.0'
       maestro-sha256:
         description: SHA-256 of maestro-version's release archive; empty for the pinned version, required for any other (the install refuses unverified bytes)
         type: string
@@ -113,22 +113,31 @@ on:
         default: true
       ios-configuration:
         description: >-
-          Xcode configuration for the iOS E2E app. Debug loads its JS from Metro
-          through the expo-development-client deep link. Release embeds the
-          bundle and leaves the dev launcher out of the build, so the app runs
-          on `simctl launch` alone - no Metro, no deep link, and no iOS
-          "Open in <app>?" prompt to answer. Release forces dev-client off for
-          the iOS jobs whatever `dev-client` says; Android is unaffected.
+          Xcode configuration for the iOS E2E app. Empty (the default) chooses
+          by the app's native stack: Release for an Expo app, Debug for a bare
+          one (decision 0029). Release embeds the bundle and leaves the dev
+          launcher out of the build, so the app runs on `simctl launch` alone -
+          no Metro, no deep link, no iOS "Open in <app>?" prompt - and reads
+          .env.production, so the values E2E needs go in
+          `environment-variables`. An Expo app's Debug build loads its JS
+          through the dev client, whose manifest request a hosted macOS runner
+          does not answer within its 10 seconds. A bare app's Debug build loads
+          its bundle from Metro directly. Release forces dev-client off for the
+          iOS jobs whatever `dev-client` says; Android is unaffected.
         type: string
-        default: Debug
+        default: ''
       environment-variables:
         description: >-
-          Flat JSON object of non-secret build environment variables published
-          before the iOS prebuild, so the bundle embeds them. A Release build
-          resolves .env.production at build time; an exported variable wins over
-          the dotenv file, which is how an E2E build is pointed at a mock API.
-          Folded into the iOS cache key. Keys must be UPPER_SNAKE and anything
-          that reads as a credential is refused - this is a workflow input, so
+          Flat JSON object of non-secret build environment variables, published
+          before each platform's prebuild and, in each suite job, before Metro,
+          the mock API and the setup script: a Release iOS build embeds them in
+          its bundle, and a Debug app (every Android one) loads its JavaScript
+          from Metro, which inlines EXPO_PUBLIC_* as it serves the bundle. A
+          Release build resolves .env.production at build
+          time; an exported variable wins over the dotenv file, which is how an
+          E2E build is pointed at a mock API. Folded into the iOS app and
+          Android APK cache keys. Keys must be UPPER_SNAKE and anything that
+          reads as a credential is refused - this is a workflow input, so
           GitHub neither masks nor hides it.
         type: string
         default: '{}'
@@ -137,7 +146,9 @@ on:
           Host port the mock API listens on: reversed into the Android emulator so
           the app's localhost URLs work unchanged, and the one mock-api-command is
           waited for on. 8082 is the family's port base (8080) plus the mock API's
-          offset; empty disables the reverse and the wait.
+          offset; empty disables the reverse and the wait. A self-hosted
+          runner's WORKFLOWS_PORT_OFFSET is added to it, and the iOS app is
+          given the result at launch.
         type: string
         default: '8082'
       mock-api-command:
@@ -185,14 +196,15 @@ jobs:
     if: ${{ inputs.ios }}
     runs-on: ${{ inputs.macos-runner }}
     timeout-minutes: 60
+    outputs:
+      ios-configuration: ${{ steps.configuration.outputs.configuration }}
     env:
       WORKING_DIRECTORY: ${{ inputs.working-directory }}
       WORKFLOWS_NATIVE_STACK_INPUT: ${{ inputs.native-stack }}
       IOS_BUNDLE_ID: ${{ inputs.ios-bundle-id }}
       ANDROID_PACKAGE: ${{ inputs.android-package }}
       IOS_SCHEME: ${{ inputs.ios-scheme }}
-      WORKFLOWS_XCODE: ${{ inputs.xcode-version }}
-      WORKFLOWS_IOS_CONFIGURATION: ${{ inputs.ios-configuration }}
+      WORKFLOWS_XCODE_VERSION: ${{ inputs.xcode-version }}
     steps:
       - name: Checkout consumer
         uses: actions/checkout@v7
@@ -207,6 +219,12 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .workflows
           persist-credentials: false
+      # Before the cache keys and anything that runs xcodebuild, pod or simctl:
+      # the pinned Xcode (versions.json platforms.ios.xcode) unless the caller
+      # asked for another, never the runner image's default (select-xcode.sh).
+      - name: Select Xcode
+        id: xcode
+        run: bash ".workflows/scripts/native/select-xcode.sh"
       # $WORKFLOWS_DIR first, and unconditionally: every later `run:` in this job
       # is `bash "$WORKFLOWS_DIR/..."`, and the Setup action that also publishes
       # it is skipped on a cache hit - which left the pack step running
@@ -217,6 +235,15 @@ jobs:
       # resolves even when an earlier step failed before any other script ran.
       - name: Publish the E2E output directory and run start
         run: bash ".workflows/scripts/e2e/env-publish.sh"
+      # Release for an Expo app, Debug for a bare one, unless the caller names
+      # one (ios-configuration.sh, decision 0029). Before the cache keys, which
+      # carry it; it reaches later steps as WORKFLOWS_IOS_CONFIGURATION and the
+      # iOS job as this job's output.
+      - name: Choose the iOS configuration
+        id: configuration
+        env:
+          WORKFLOWS_IOS_CONFIGURATION_INPUT: ${{ inputs.ios-configuration }}
+        run: bash ".workflows/scripts/e2e/ios-configuration.sh"
       - name: Native cache keys
         id: keys
         uses: ./.workflows/.github/actions/native-key
@@ -224,7 +251,7 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
           native-cache-version: ${{ inputs.native-cache-version }}
           native-extra-globs: ${{ inputs.native-extra-globs }}
-          xcode-version: ${{ inputs.xcode-version }}
+          xcode-version: ${{ steps.xcode.outputs.version }}
           environment-variables: ${{ inputs.environment-variables }}
       # The built .app plus the generated workspace: ios-pack.sh resolves the
       # scheme from ios/*.xcworkspace, and on a cache hit no prebuild has run.
@@ -233,9 +260,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: |
-            ${{ inputs.working-directory }}/ios/build/Build/Products/${{ inputs.ios-configuration }}-iphonesimulator
+            ${{ inputs.working-directory }}/ios/build/Build/Products/${{ steps.configuration.outputs.configuration }}-iphonesimulator
             ${{ inputs.working-directory }}/ios/*.xcworkspace
-          key: ${{ steps.keys.outputs.ios-key }}-${{ inputs.ios-configuration }}
+          key: ${{ steps.keys.outputs.ios-key }}-${{ steps.configuration.outputs.configuration }}
           lookup-only: false
       # Miss only. On a hit the remaining steps pack a tar and upload it:
       # ios-pack.sh takes the scheme from the workspace filename, and its
@@ -262,9 +289,14 @@ jobs:
       - name: Prebuild (ios)
         if: ${{ steps.restore.outputs.cache-hit != 'true' }}
         run: bash "$WORKFLOWS_DIR/scripts/native/prebuild.sh" ios
+      # Not on a self-hosted runner: its ~/Library/Caches/CocoaPods is kept warm
+      # between jobs (scripts/runner/job-cleanup.sh caps it), and saving it would
+      # upload every repository's pods. Skipping ios/Pods there costs little: the
+      # iOS app cache above still applies, and on a miss pod install rebuilds
+      # ios/Pods from the warm download cache.
       - name: Restore CocoaPods
         id: pods
-        if: ${{ steps.restore.outputs.cache-hit != 'true' }}
+        if: ${{ steps.restore.outputs.cache-hit != 'true' && runner.environment != 'self-hosted' }}
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -291,11 +323,12 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: |
-            ${{ inputs.working-directory }}/ios/build/Build/Products/${{ inputs.ios-configuration }}-iphonesimulator
+            ${{ inputs.working-directory }}/ios/build/Build/Products/${{ steps.configuration.outputs.configuration }}-iphonesimulator
             ${{ inputs.working-directory }}/ios/*.xcworkspace
-          key: ${{ steps.keys.outputs.ios-key }}-${{ inputs.ios-configuration }}
+          key: ${{ steps.keys.outputs.ios-key }}-${{ steps.configuration.outputs.configuration }}
+      # Not on a self-hosted runner, for the same reason as Restore CocoaPods.
       - name: Save CocoaPods
-        if: ${{ steps.restore.outputs.cache-hit != 'true' && steps.pods.outputs.cache-hit != 'true' && github.ref == inputs.default-branch }}
+        if: ${{ steps.restore.outputs.cache-hit != 'true' && steps.pods.outputs.cache-hit != 'true' && github.ref == inputs.default-branch && runner.environment != 'self-hosted' }}
         uses: actions/cache/save@v6
         with:
           path: |
@@ -331,12 +364,13 @@ jobs:
       ANDROID_PACKAGE: ${{ inputs.android-package }}
       IOS_SCHEME: ${{ inputs.ios-scheme }}
       WORKFLOWS_MOCK_API_PORT: ${{ inputs.mock-api-port }}
-      WORKFLOWS_IOS_CONFIGURATION: ${{ inputs.ios-configuration }}
+      WORKFLOWS_XCODE_VERSION: ${{ inputs.xcode-version }}
+      WORKFLOWS_IOS_CONFIGURATION: ${{ needs.build-ios.outputs.ios-configuration }}
       # A Release build has no dev launcher to deep-link into, so it launches
       # directly whatever `dev-client` says. The non-empty value MUST sit in the
       # `&&` slot: GitHub's `&&` yields the first falsy operand, so putting the
       # inherited value there would return it on both branches.
-      WORKFLOWS_DEV_CLIENT: ${{ inputs.ios-configuration == 'Release' && 'false' || inputs.dev-client }}
+      WORKFLOWS_DEV_CLIENT: ${{ needs.build-ios.outputs.ios-configuration == 'Release' && 'false' || inputs.dev-client }}
       WORKFLOWS_MAESTRO_FLOWS: ${{ inputs.flows }}
       WORKFLOWS_MAESTRO_INCLUDE_TAGS: ${{ inputs.include-tags }}
       WORKFLOWS_MAESTRO_EXCLUDE_TAGS: ${{ inputs.exclude-tags }}
@@ -355,6 +389,10 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .workflows
           persist-credentials: false
+      # The simulator runtime is the selected Xcode's, so the suite runs on the
+      # newest iOS (versions.json platforms.ios.sdk), not the image default's.
+      - name: Select Xcode
+        run: bash ".workflows/scripts/native/select-xcode.sh"
       # Before setup there is no $WORKFLOWS_DIR yet, so these two reach the scripts through
       # the plain checkout path. env-publish puts WORKFLOWS_OUT in $GITHUB_ENV so the
       # download-artifact and forensics `with:` blocks below can interpolate it.
@@ -382,8 +420,17 @@ jobs:
       # starting it - and prewarming a bundle nothing reads - is pure wall clock.
       # The setup hook stays unconditional: the mock API it starts is a runtime
       # dependency of the suite, not a build-time one.
+      # Before Metro, because a Debug app loads its JavaScript from Metro and
+      # Metro inlines EXPO_PUBLIC_* into the bundle it serves: published only in
+      # build-ios, the variables never reach a Debug app at all. Unconditional,
+      # as on Android: a Release app embedded them when build-ios wrote its
+      # bundle, but the mock API, the setup hook and the flows read them too.
+      - name: Publish environment-variables
+        env:
+          WORKFLOWS_BUILD_ENV: ${{ inputs.environment-variables }}
+        run: bash "$WORKFLOWS_DIR/scripts/release/build-env.sh"
       - name: Start Metro
-        if: ${{ inputs.ios-configuration != 'Release' }}
+        if: ${{ needs.build-ios.outputs.ios-configuration != 'Release' }}
         run: bash "$WORKFLOWS_DIR/scripts/e2e/metro-start.sh"
       - name: Start mock API
         if: ${{ inputs.mock-api-command != '' }}
@@ -405,7 +452,7 @@ jobs:
       - name: Install app
         run: bash "$WORKFLOWS_DIR/scripts/e2e/ios-simulator.sh" install "$WORKFLOWS_OUT"/*.app.tar
       - name: Wait for Metro
-        if: ${{ inputs.ios-configuration != 'Release' }}
+        if: ${{ needs.build-ios.outputs.ios-configuration != 'Release' }}
         timeout-minutes: 10
         run: bash "$WORKFLOWS_DIR/scripts/e2e/metro-wait.sh" ios
       - name: Start screen recording
@@ -473,6 +520,7 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
           native-cache-version: ${{ inputs.native-cache-version }}
           native-extra-globs: ${{ inputs.native-extra-globs }}
+          environment-variables: ${{ inputs.environment-variables }}
       - name: Restore APK cache
         id: restore
         uses: actions/cache/restore@v6
@@ -502,6 +550,14 @@ jobs:
           gradle-home-cache-excludes: |
             caches/transforms-4
             caches/*/transforms
+      # Before the prebuild, which reads the app config under them, as the iOS
+      # twin above does. Miss only: the restored APK was built with the same
+      # values, which is why they are in its key.
+      - name: Publish environment-variables
+        if: ${{ steps.restore.outputs.cache-hit != 'true' }}
+        env:
+          WORKFLOWS_BUILD_ENV: ${{ inputs.environment-variables }}
+        run: bash "$WORKFLOWS_DIR/scripts/release/build-env.sh"
       - name: Prebuild (android)
         if: ${{ steps.restore.outputs.cache-hit != 'true' }}
         run: bash "$WORKFLOWS_DIR/scripts/native/prebuild.sh" android
@@ -584,6 +640,13 @@ jobs:
           sha256: ${{ inputs.maestro-sha256 }}
       - name: Enable KVM
         run: bash "$WORKFLOWS_DIR/scripts/ci/enable-kvm.sh"
+      # Before Metro: the debug APK loads its JavaScript from Metro, which
+      # inlines EXPO_PUBLIC_* into the bundle it serves, so the variables must
+      # be in Metro's environment, not only in build-android's.
+      - name: Publish environment-variables
+        env:
+          WORKFLOWS_BUILD_ENV: ${{ inputs.environment-variables }}
+        run: bash "$WORKFLOWS_DIR/scripts/release/build-env.sh"
       - name: Start Metro
         run: bash "$WORKFLOWS_DIR/scripts/e2e/metro-start.sh"
       - name: Start mock API

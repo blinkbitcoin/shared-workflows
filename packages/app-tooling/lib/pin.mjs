@@ -12,23 +12,34 @@
 
 export const SHARED = 'blinkbitcoin/shared-workflows';
 
+// GitHub Actions takes the value bare, "double-quoted" or 'single-quoted'; the
+// quote, when there is one, closes right after the ref, before any comment.
 const USES_LINE =
-  /^\s*uses:\s*blinkbitcoin\/shared-workflows\/\.github\/workflows\/([\w.-]+)@(\S+?)(?:\s+#\s*(.*\S))?\s*$/;
+  /^\s*uses:\s*(["']?)blinkbitcoin\/shared-workflows\/\.github\/workflows\/([\w.-]+)@([^\s"']+)\1(?:\s+#\s*(.*\S))?\s*$/;
 
 /**
  * Every `uses:` line in `text` that calls a shared workflow, in file order:
  * `{ line, workflow, ref, comment }`, `comment` being '' when there is none.
+ * The value may be bare or in single or double quotes.
  */
 export function pinsIn(text) {
   const pins = [];
   for (const [index, line] of text.split('\n').entries()) {
     const match = USES_LINE.exec(line);
     if (match) {
-      const [, workflow, ref, comment = ''] = match;
+      const [, , workflow, ref, comment = ''] = match;
       pins.push({ line: index + 1, workflow, ref, comment });
     }
   }
   return pins;
+}
+
+/**
+ * Every call the callers (`[{ name, text }]`) make to shared-workflows, as
+ * pinsIn gives them, each with the `file` it is in.
+ */
+export function callerPins(callers) {
+  return callers.flatMap(({ name, text }) => pinsIn(text).map((pin) => ({ ...pin, file: name })));
 }
 
 /** Whether `ref` is a full commit SHA rather than a tag or branch. */
@@ -44,7 +55,7 @@ export function isCommit(ref) {
  * `problems` is not empty.
  */
 export function workflowsPin(callers) {
-  const pins = callers.flatMap(({ name, text }) => pinsIn(text).map((pin) => ({ ...pin, file: name })));
+  const pins = callerPins(callers);
   if (pins.length === 0) return { pin: null, problems: ['no workflow calls shared-workflows'] };
   const problems = [];
   for (const pin of pins) {
@@ -64,13 +75,16 @@ const SPEC = /^github:blinkbitcoin\/shared-workflows#([^&]+)&path:(\/packages\/[
 /**
  * This family's packages among `pkg`'s dependencies: every dependency whose spec
  * points at shared-workflows, as `{ name, field, spec, commit, dir }`. `commit`
- * and `dir` are null when the spec is not the `github:...#<sha>&path:` form.
+ * and `dir` are null when the spec is not the `github:...#<sha>&path:` form. A
+ * `link:` spec is a local clone, whatever its path holds (a clone under
+ * `~/src/github.com/blinkbitcoin/shared-workflows` names it), so it is
+ * linkedDeps' and never one of these.
  */
 export function sharedDeps(pkg) {
   const found = [];
   for (const field of ['dependencies', 'devDependencies']) {
     for (const [name, spec] of Object.entries(pkg?.[field] ?? {})) {
-      if (typeof spec !== 'string' || !spec.includes(SHARED)) continue;
+      if (typeof spec !== 'string' || !spec.includes(SHARED) || spec.startsWith('link:')) continue;
       const match = SPEC.exec(spec);
       found.push({ name, field, spec, commit: match?.[1] ?? null, dir: match?.[2] ?? null });
     }
@@ -81,6 +95,26 @@ export function sharedDeps(pkg) {
 /** The dependency spec that takes the package in `dir` from shared-workflows at `commit`. */
 export function specFor(commit, dir) {
   return `github:${SHARED}#${commit}&path:${dir}`;
+}
+
+/**
+ * The dependency spec that takes a package from a local shared-workflows clone
+ * (`sync-tooling --from`). The path is absolute, so the spec means the same
+ * wherever pnpm runs and whatever --root the app was given.
+ */
+export function linkSpec(dir) {
+  return `link:${dir}`;
+}
+
+/** This family's packages among `pkg`'s dependencies that are linked to a local directory, as `{ name, field, spec }`. */
+export function linkedDeps(pkg) {
+  const found = [];
+  for (const field of ['dependencies', 'devDependencies']) {
+    for (const [name, spec] of Object.entries(pkg?.[field] ?? {})) {
+      if (name.startsWith('@blinkbitcoin/') && typeof spec === 'string' && spec.startsWith('link:')) found.push({ name, field, spec });
+    }
+  }
+  return found;
 }
 
 /** The tarball pnpm resolves that spec to, as its lockfile writes it. */
@@ -124,7 +158,13 @@ export function locksAt(lockfile, commit, dir) {
  * `lockfile` is the text of pnpm-lock.yaml, or null when there is none.
  */
 export function pinProblems({ callers, pkg, lockfile }) {
-  const { pin, problems } = workflowsPin(callers);
+  // A link points at one laptop's clone: it installs nowhere else, so it is a
+  // problem whatever the workflows pin.
+  const linked = linkedDeps(pkg).map(
+    (dep) => `package.json takes ${dep.name} as ${dep.spec}, a local clone that exists on one machine only: run \`pnpm exec sync-tooling\` without --from to pin a shared-workflows commit`,
+  );
+  const { pin, problems: pinned } = workflowsPin(callers);
+  const problems = [...linked, ...pinned];
   if (pin === null) return problems;
   // A tag moves, so no package can be held to it: with `@v0` only the calls
   // themselves have to agree.
@@ -143,4 +183,28 @@ export function pinProblems({ callers, pkg, lockfile }) {
     }
   }
   return problems;
+}
+
+/**
+ * The commit `ref` names in `git ls-remote --tags --heads` output, and the
+ * release tag (`vX.Y.Z`) on that commit, as `{ commit, version }`; version is
+ * null when no release tag is there, and the whole is null when `ref` is no
+ * tag or branch of the listing. A full SHA is taken as it is. An annotated
+ * tag's peeled line (`^{}`) is its commit.
+ */
+export function refFromRemote(listing, ref) {
+  const refs = new Map();
+  for (const line of listing.split('\n')) {
+    const [sha, name] = line.split('\t');
+    if (!name) continue;
+    if (name.endsWith('^{}')) refs.set(name.slice(0, -3), sha);
+    else if (!refs.has(name)) refs.set(name, sha);
+  }
+  const commit = isCommit(ref) ? ref : (refs.get(`refs/tags/${ref}`) ?? refs.get(`refs/heads/${ref}`) ?? null);
+  if (commit === null) return null;
+  const versions = [...refs]
+    .filter(([name, sha]) => sha === commit && /^refs\/tags\/v\d+\.\d+\.\d+$/.test(name))
+    .map(([name]) => name.slice('refs/tags/'.length))
+    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+  return { commit, version: versions[0] ?? null };
 }

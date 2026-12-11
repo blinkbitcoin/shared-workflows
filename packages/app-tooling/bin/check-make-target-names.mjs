@@ -20,8 +20,13 @@
 //
 // The Makefile's `include` and `-include` lines are followed to the files that
 // exist, so a target defined in a shared `.mk` fragment is held to the rule too.
+// The one exception is the package's own sync/app.mk: when the Makefile includes
+// it, the targets it defines are spared, because their names are this package's
+// (`check-expo-health` checks the Expo SDK's health) and held to the rule in
+// shared-workflows, not in each app.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { includedSharedTargets } from '../lib/sync-files.mjs';
 import { isProgram } from '../lib/is-program.mjs';
 import { documentedTargets as documented, expandIncludes } from '../lib/makefile.mjs';
 import { answerHelp } from '../lib/usage.mjs';
@@ -111,7 +116,8 @@ export function main(
     error(`make target names: no Makefile in ${root}`);
     return 1;
   }
-  const targets = documentedTargets(makefile);
+  const shared = includedSharedTargets(root, read);
+  const targets = documentedTargets(makefile).filter((target) => !shared.has(target));
   let pkg = {};
   const pkgText = read(path.join(root, 'package.json'));
   if (pkgText !== null) {
@@ -132,7 +138,8 @@ export function main(
     (found) => `${found} is named after a tool: name it for what it checks or does, and put the tool in its ## description`,
   );
   for (const target of allowed.keys()) {
-    if (!targets.includes(target)) problems.push(`--allow ${target} names no documented make target; drop it`);
+    if (shared.has(target)) problems.push(`--allow ${target} is a target of the shared sync/app.mk, which is spared; drop it`);
+    else if (!targets.includes(target)) problems.push(`--allow ${target} names no documented make target; drop it`);
     else if (namedAfterTools([target], tools, new Map()).length === 0) {
       problems.push(`--allow ${target} is no longer named after a tool; drop it`);
     }

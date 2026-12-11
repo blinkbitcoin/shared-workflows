@@ -1,0 +1,8 @@
+{
+  "jobs": {
+    "unit": "success"
+  },
+  "artifacts": [
+    "coverage"
+  ]
+}

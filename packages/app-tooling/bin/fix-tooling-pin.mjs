@@ -2,7 +2,9 @@
 // Point every package this family ships at the commit the workflows pin, and
 // relock. Run it on a Dependabot pin bump: Dependabot moves the `uses:` pins and
 // cannot move a git dependency with them, so the contract's `one-pin` row stays
-// red until this runs.
+// red until this runs. Then it runs sync-tooling from the package just installed,
+// so the shared npm versions and scripts of the new commit come in the same
+// change (the contract's dev-dependency-pins row is red until they do).
 //
 //   fix-tooling-pin [--root DIR]   (default: the working directory)
 import { execFileSync } from 'node:child_process';
@@ -78,7 +80,20 @@ export function main(
   }
   for (const dep of deps) pkg[dep.field][dep.name] = specFor(pin, dep.dir);
   writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
-  exec('pnpm', ['install'], { cwd: root, stdio: 'inherit' });
+  try {
+    exec('pnpm', ['install'], { cwd: root, stdio: 'inherit' });
+  } catch {
+    error(`pnpm install failed at the new pin: see its output above, fix what it names, and run fix-tooling-pin again (package.json already holds the new pin)`);
+    return 1;
+  }
+  // pnpm exec, not an import: the sync-tooling that knows the new commit's versions
+  // is the one pnpm just installed, not the one running this.
+  try {
+    exec('pnpm', ['exec', 'sync-tooling', '--root', root], { cwd: root, stdio: 'inherit' });
+  } catch {
+    error('sync-tooling failed at the new pin: see its output above');
+    return 1;
+  }
   const left = pinProblems({ callers, pkg, lockfile: readOrNull(path.join(root, 'pnpm-lock.yaml')) });
   if (left.length > 0) {
     for (const problem of left) error(problem);

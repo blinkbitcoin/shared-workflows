@@ -44,45 +44,50 @@ load test_helper
   grep -qx 'pods-restore-key=pods-v1-Linux-xcodedefault-' "$out"
 }
 
-# The iOS .app embeds EXPO_PUBLIC_* at bundle time. Without this the E2E job
-# restores an .app built against a different API URL and the change that set it
-# looks like it did nothing.
-@test "environment-variables folds into the ios key and leaves the other keys alone" {
+# Both E2E builds are made with environment-variables published: the iOS .app
+# embeds EXPO_PUBLIC_* at bundle time and either prebuild reads the app config
+# under them. Without the suffix the E2E job restores a build made against a
+# different API URL and the change that set it looks like it did nothing.
+@test "environment-variables folds the same suffix into the ios and android keys and leaves the Pods alone" {
   unset GITHUB_OUTPUT
   RUNNER_OS=macOS RUNNER_ARCH=ARM64 NATIVE_CACHE_VERSION=v1 XCODE='' \
     BUILD_ENV='{"EXPO_PUBLIC_API_URL":"http://localhost:8082/graphql"}' \
     run bash "$REPO_ROOT/scripts/ci/native-keys.sh" "$FIXTURES/consumer"
   [ "$status" -eq 0 ]
   hash=$(bash "$REPO_ROOT/scripts/ci/native-hash.sh" "$FIXTURES/consumer")
-  [[ "$output" =~ ios-key=ios-app-v1-macOS-ARM64-xcodedefault-$hash-env[0-9a-f]{8} ]] || fail "assertion failed; output: $output"
-  [[ "$output" == *"android-key=android-apk-v1-$hash"* ]] || fail "assertion failed; output: $output"
-  [[ "$output" == *"pods-key=pods-v1-macOS-xcodedefault-$hash"* ]] || fail "assertion failed; output: $output"
+  [[ "$output" =~ ios-key=ios-app-v1-macOS-ARM64-xcodedefault-$hash(-env[0-9a-f]{8}) ]] || fail "no env suffix on the ios key; output: $output"
+  suffix="${BASH_REMATCH[1]}"
+  printf '%s\n' "$output" | grep -qx "android-key=android-apk-v1-$hash$suffix" || fail "the android key does not carry $suffix; output: $output"
+  printf '%s\n' "$output" | grep -qx "pods-key=pods-v1-macOS-xcodedefault-$hash" || fail "the Pods key changed; output: $output"
 }
 
-@test "a different environment-variables value produces a different ios key" {
+@test "a different environment-variables value produces a different ios and android key" {
   unset GITHUB_OUTPUT
   key_for() {
     RUNNER_OS=macOS RUNNER_ARCH=ARM64 XCODE='' BUILD_ENV="$1" \
       bash "$REPO_ROOT/scripts/ci/native-keys.sh" "$FIXTURES/consumer" |
-      grep '^ios-key='
+      grep "^$2-key="
   }
-  a=$(key_for '{"EXPO_PUBLIC_API_URL":"http://localhost:8082/graphql"}')
-  b=$(key_for '{"EXPO_PUBLIC_API_URL":"https://api.example.com/graphql"}')
-  [ "$a" != "$b" ] || fail "both values produced $a"
+  for platform in ios android; do
+    a=$(key_for '{"EXPO_PUBLIC_API_URL":"http://localhost:8082/graphql"}' "$platform")
+    b=$(key_for '{"EXPO_PUBLIC_API_URL":"https://api.example.com/graphql"}' "$platform")
+    [ "$a" != "$b" ] || fail "both values produced $a"
+  done
 }
 
 # Consumers that never pass environment-variables must keep the keys they already have.
-@test "an empty or {} environment-variables leaves the ios key byte-identical" {
+@test "an empty or {} environment-variables leaves the ios and android keys byte-identical" {
   unset GITHUB_OUTPUT
-  key_for() {
+  keys_for() {
     RUNNER_OS=macOS RUNNER_ARCH=ARM64 XCODE='' BUILD_ENV="$1" \
       bash "$REPO_ROOT/scripts/ci/native-keys.sh" "$FIXTURES/consumer" |
-      grep '^ios-key='
+      grep -E '^(ios|android)-key='
   }
-  base=$(RUNNER_OS=macOS RUNNER_ARCH=ARM64 XCODE='' \
-    bash "$REPO_ROOT/scripts/ci/native-keys.sh" "$FIXTURES/consumer" | grep '^ios-key=')
-  [ "$(key_for '')" = "$base" ] || fail "empty environment-variables changed the key"
-  [ "$(key_for '{}')" = "$base" ] || fail "{} environment-variables changed the key"
+  base=$(env -u BUILD_ENV RUNNER_OS=macOS RUNNER_ARCH=ARM64 XCODE='' \
+    bash "$REPO_ROOT/scripts/ci/native-keys.sh" "$FIXTURES/consumer" | grep -E '^(ios|android)-key=')
+  [ "$(printf '%s\n' "$base" | wc -l | tr -d ' ')" = 2 ] || fail "expected an ios and an android key: $base"
+  [ "$(keys_for '')" = "$base" ] || fail "empty environment-variables changed a key"
+  [ "$(keys_for '{}')" = "$base" ] || fail "{} environment-variables changed a key"
 }
 
 # The bump is documented as invalidating every native cache at once. The Pods
@@ -116,4 +121,23 @@ load test_helper
   prefix="$(printf '%s\n' "$output" | sed -n 's/^pods-restore-key=//p')"
   [ -n "$prefix" ] || fail "no pods-restore-key: $output"
   case "$key" in "$prefix"*) ;; *) fail "key $key does not start with prefix $prefix" ;; esac
+}
+
+# The iOS key is a digest of environment-variables exactly as given: a port
+# offset, or a value naming {mock-api-port}, never changes it, so a hosted
+# runner's key is the one it always had and every runner on a Mac shares one
+# .app. The expected key is computed the way native-keys.sh always has.
+@test "the iOS key digests environment-variables as given, whatever the port offset" {
+  unset GITHUB_OUTPUT WORKFLOWS_MOCK_API_PORT WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED
+  hash=$(bash "$REPO_ROOT/scripts/ci/native-hash.sh" "$FIXTURES/consumer")
+  for json in '{"API_URL":"http://localhost:8082"}' '{"API_URL":"http://localhost:{mock-api-port}"}'; do
+    digest="$(printf '%s' "$json" | shasum -a 256 | cut -c1-8)"
+    for offset in '' 0 100 oops; do
+      run env WORKFLOWS_PORT_OFFSET="$offset" RUNNER_OS=macOS RUNNER_ARCH=ARM64 XCODE='' BUILD_ENV="$json" \
+        bash "$REPO_ROOT/scripts/ci/native-keys.sh" "$FIXTURES/consumer"
+      [ "$status" -eq 0 ] || fail "offset '$offset' exited $status: $output"
+      printf '%s\n' "$output" | grep -qx "ios-key=ios-app-v1-macOS-ARM64-xcodedefault-$hash-env$digest" ||
+        fail "offset '$offset', $json: $output"
+    done
+  done
 }

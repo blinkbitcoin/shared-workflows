@@ -1,0 +1,33 @@
+# publish-github-release.yml in create-prerelease mode: a first job uploads an
+# artifact holding a bundle and its build-info.json (the shape a build job
+# leaves), and the release job creates the pre-release with those as assets
+# plus the SHA256SUMS it computes. No release notes artifact (none exists
+# here), so the release takes GitHub's generated notes.
+on: push
+permissions:
+  contents: write
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write the files a build leaves
+        run: |
+          mkdir binaries
+          printf 'fake aab' > binaries/app-release.aab
+          printf '{"stage":"internal","version":"0.10.3","buildNumber":"1272"}' > binaries/build-info.json
+      - name: Upload them
+        uses: actions/upload-artifact@v7
+        with:
+          name: binaries
+          path: binaries
+          if-no-files-found: error
+  release:
+    needs: seed
+    uses: ./.github/workflows/publish-github-release.yml
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      mode: create-prerelease
+      release-tag: v0.10.3-build.1272
+      title: v0.10.3 build 1272
+      release-notes-artifact: ''
+      assets-artifacts: binaries

@@ -1,0 +1,25 @@
+{
+  "jobs": {
+    "prepare": "success",
+    "Release/Publish GitHub release/Publish": "success",
+    "Attach store notes/Publish GitHub release/Publish": "success",
+    "Promote iOS/Publish store/Store": "success",
+    "Promote Android/Publish store/Store": "success"
+  },
+  "github": {
+    "releases": [
+      {
+        "tag": "v0.10.3",
+        "prerelease": false,
+        "assets": [
+          "app-release.aab",
+          "build-info.json",
+          "SHA256SUMS"
+        ]
+      }
+    ]
+  },
+  "requests": {
+    "stores": 0
+  }
+}

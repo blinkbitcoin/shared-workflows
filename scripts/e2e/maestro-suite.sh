@@ -5,7 +5,8 @@
 # the launch, its EXIT trap) around two calls:
 #
 #   prepare_maestro_suite
-#     export MAESTRO_DRIVER_STARTUP_TIMEOUT, cd into the consumer, and check
+#     export MAESTRO_CLI_NO_ANALYTICS and MAESTRO_DRIVER_STARTUP_TIMEOUT, cd into
+#     the consumer, and check
 #     the flows directory and create the output directory; exits on failure.
 #   run_maestro_suite PLATFORM DISPLAY_NAME [DEVICE_ARGUMENT...] -- [MAESTRO_TEST_ARGUMENT...]
 #     run `maestro test` on PLATFORM (ios or android, passed to --platform and
@@ -24,6 +25,10 @@
 . "$(dirname "${BASH_SOURCE[0]}")/maestro-bound.sh"
 
 prepare_maestro_suite() {
+  # No telemetry from a suite run, in CI or on a laptop. maestro-install.sh
+  # sets this only for its own process, so the suite would otherwise report on
+  # every run.
+  export MAESTRO_CLI_NO_ANALYTICS=1
   # The driver installs and launches its runner on first use, minutes on a cold
   # device; the value must stay below the suite bound (see the helper) so a
   # runner that fails to launch is retried instead of burning the bound.
@@ -56,8 +61,14 @@ run_maestro_suite() {
   # unbound under `set -u`.
   local args=(test "$flows" --platform "$platform" ${device_arguments[@]+"${device_arguments[@]}"})
   [ -f "$flows/config.yaml" ] && args+=(--config "$flows/config.yaml")
+  args+=(-e "APP_ID=$(workflows_app_id "$platform")")
+  # The ports this job's servers listen on, for a flow to hand the app on
+  # launchApp (arguments: WORKFLOWS_MOCK_API_PORT: ${WORKFLOWS_MOCK_API_PORT}):
+  # the build may have run on another runner, so the app cannot know them.
+  local maestro_port_arguments
+  workflows_maestro_port_arguments
   args+=(
-    -e "APP_ID=$(workflows_app_id "$platform")"
+    "${maestro_port_arguments[@]}"
     --debug-output "$out"
     --flatten-debug-output
     --format junit
@@ -80,6 +91,12 @@ run_maestro_suite() {
   # step's timeout-minutes and cost another suite's worth of wall clock.
   if [ "$status" -ne 0 ] && [ "$status" -ne 124 ]; then
     warn "Maestro suite failed (status $status) - rerunning the suite once"
+    # The platform's chance to restore what a failed attempt can take with it (an adb
+    # reconnect drops the Android port reverses); a failure here leaves the retry to
+    # show it.
+    if declare -F workflows_before_retry >/dev/null; then
+      workflows_before_retry || warn "workflows_before_retry failed"
+    fi
     status=0
     group "maestro test ($display_name, retry)"
     bounded_maestro "$bound" maestro "${args[@]}" || status=$?

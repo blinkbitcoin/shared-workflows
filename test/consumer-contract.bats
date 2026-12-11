@@ -95,10 +95,10 @@ guide_yaml_block() {
 
 @test "the guide's caller examples match the fixture's workflow files byte for byte" {
   # `name:block` rather than a running counter: the guide has ```yaml blocks
-  # that are not caller examples (the secrets-policy snippet is block 5), so the
+  # that are not caller examples (the trustPolicyExclude snippet is block 1, the secrets-policy snippet block 7), so the
   # index and the position in this list stopped being the same number once
   # check-code-scanning.yml's section landed further down the page.
-  for spec in ci:1 ci-web:2 ci-pr-closed:3 ci-pr-title:4 ci-codeql:6 ci-security:8; do
+  for spec in ci:2 ci-web:3 cd-web:4 pr-closed:5 pr-title:6 ci-code-scanning:8 ci-security:10 ci-dependency-age:11; do
     wf="${spec%:*}"
     n="${spec##*:}"
     file="$FIXTURES/consumer-min/.github/workflows/$wf.yml"
@@ -111,7 +111,7 @@ guide_yaml_block() {
 # The bare consumer's callers are the guide's "Expo or bare" examples, held the
 # same way: what a bare app copies is what the fixture is.
 @test "the guide's bare caller examples match the bare fixture's workflow files byte for byte" {
-  for spec in ci:19 cd-internal:20; do
+  for spec in ci:23 cd-internal:24; do
     wf="${spec%:*}"
     n="${spec##*:}"
     file="$BARE/.github/workflows/$wf.yml"
@@ -204,10 +204,10 @@ on_block() {
 # not grow one back. The schedule trigger is asserted too - it is what makes a
 # newly published query re-scan an idle main, and it is the one trigger a
 # reviewer is most likely to think is redundant.
-@test "the fixture's ci-codeql.yml has no paths-ignore and keeps its weekly schedule" {
+@test "the fixture's ci-code-scanning.yml has no paths-ignore and keeps its weekly schedule" {
   require_consumer
-  file="$CONSUMER/.github/workflows/ci-codeql.yml"
-  [ -f "$file" ] || fail "no ci-codeql.yml at $file"
+  file="$CONSUMER/.github/workflows/ci-code-scanning.yml"
+  [ -f "$file" ] || fail "no ci-code-scanning.yml at $file"
   block="$(on_block "$file")"
   [ "$(grep -c . <<<"$block")" -ge 5 ] \
     || fail "read no trigger block from $file - the parser or the file shape changed"
@@ -215,6 +215,45 @@ on_block() {
     || fail "$file's triggers carry a paths-ignore, a second docs rule beside check-code-scanning.yml's classifier"
   grep -q 'schedule' <<<"$block" \
     || fail "$file has no schedule trigger, so a new query never re-scans an idle main"
+}
+
+# Whether a pin is too old moves with each release upstream, not with the
+# change, so the age check must never gate a pull request: a change that touches
+# no dependency would go red the day a package it never named shipped a major.
+# The caller runs on its weekly schedule and on dispatch, nothing else, and the
+# schedule keeps off the top of the hour, where every repository's cron lands.
+# Whether a cron line runs once a week at a minute past the hour: minute 1-59,
+# hour 0-23, any day of the month and month, one weekday 0-6.
+weekly_off_the_hour() {
+  grep -Eqx '([1-9]|[1-5][0-9]) ([0-9]|1[0-9]|2[0-3]) \* \* [0-6]' <<<"$1"
+}
+
+@test "the weekly schedule pattern takes a minute 1-59, an hour 0-23 and one weekday, and nothing else" {
+  for cron in '41 5 * * 1' '1 0 * * 0' '59 23 * * 6' '9 19 * * 3'; do
+    weekly_off_the_hour "$cron" || fail "'$cron' should read as weekly off the hour"
+  done
+  for cron in '0 5 * * 1' '60 5 * * 1' '99 5 * * 1' '41 24 * * 1' '41 99 * * 1' '41 5 * * 7' \
+    '05 5 * * 1' '41 05 * * 1' '41 5 1 * 1' '41 5 * * 1-5' '*/15 5 * * 1'; do
+    ! weekly_off_the_hour "$cron" || fail "'$cron' should not read as weekly off the hour"
+  done
+}
+
+@test "the fixture's ci-dependency-age.yml runs weekly and on dispatch, never on a push or a pull request" {
+  require_cmd yq
+  require_consumer
+  file="$CONSUMER/.github/workflows/ci-dependency-age.yml"
+  [ -f "$file" ] || fail "no ci-dependency-age.yml at $file"
+  triggers="$(yq -r '.on | keys | join(",")' "$file")" || fail "yq could not read the triggers of $file"
+  [ "$triggers" = "schedule,workflow_dispatch" ] \
+    || fail "$file triggers on '$triggers', expected schedule,workflow_dispatch alone"
+  cron="$(yq -r '.on.schedule[0].cron' "$file")"
+  weekly_off_the_hour "$cron" \
+    || fail "$file's schedule '$cron' is not weekly at a minute past the hour"
+  [ "$(yq -r '.on.schedule | length' "$file")" = 1 ] || fail "$file has more than one schedule"
+  [ "$(yq -r '.permissions | to_entries | map(.key + "=" + .value) | join(",")' "$file")" = "contents=read" ] \
+    || fail "$file grants more than contents: read"
+  [ "$(yq -r '.jobs[].uses' "$file")" = "blinkbitcoin/shared-workflows/.github/workflows/check-dependency-age.yml@v0" ] \
+    || fail "$file does not call check-dependency-age.yml at the pin in one job"
 }
 
 @test "the guide's docs-patterns row quotes changed-class.sh's default pattern" {
@@ -232,7 +271,7 @@ on_block() {
   require_cmd yq
   missing=()
   for wf in check test-unit test-e2e build-web publish-badges pr-title check-code-scanning \
-    check-security build-prepare build-ios build-android \
+    check-security check-dependency-age build-prepare build-ios build-android \
     publish-store publish-github-release publish-ota pr-store-notes publish-retry pr-release \
     publish-internal publish-beta publish-production publish-store-listing; do
     file="$REPO_ROOT/.github/workflows/$wf.yml"
@@ -251,6 +290,38 @@ on_block() {
   [ "${#missing[@]}" -eq 0 ] || fail "undocumented inputs: ${missing[*]}"
 }
 
+@test "every default the guide gives as one value is the workflow's own default" {
+  # A row whose Default cell is a single backticked value (`''`, `false`,
+  # `2.12.0`) states the default exactly, so it must be the workflow's: a bumped
+  # pin (maestro-version, bundletool-version) or a flipped toggle otherwise
+  # leaves the published contract naming the old one. A cell with a note beside
+  # the value says something the workflow file cannot, and is left to a reader.
+  require_cmd yq
+  stale=()
+  for wf in check test-unit test-e2e build-web publish-badges pr-title check-code-scanning \
+    check-security check-dependency-age build-prepare build-ios build-android \
+    publish-store publish-github-release publish-ota pr-store-notes publish-retry pr-release \
+    publish-internal publish-beta publish-production publish-store-listing; do
+    file="$REPO_ROOT/.github/workflows/$wf.yml"
+    section="$(guide_section "$wf.yml")"
+    while IFS= read -r row; do
+      name="$(sed -E 's/^\| `([a-z0-9-]+)` \|.*/\1/' <<<"$row")"
+      [ "$name" != "$row" ] || continue
+      cell="$(awk -F' \\| ' '{ print $2 }' <<<"$row")"
+      case "$cell" in
+        \`*\`*\`*) continue ;; # more than one backticked value
+        \`*\`) ;;
+        *) continue ;; # a note beside the value
+      esac
+      stated="$(sed -E "s/^\`(.*)\`$/\1/; s/^'(.*)'$/\1/" <<<"$cell")"
+      actual="$(yq -r ".on.workflow_call.inputs.\"$name\" | select(has(\"default\")) | .default | tostring" "$file")" \
+        || fail "yq failed to read $name from $file"
+      [ "$stated" = "$actual" ] || stale+=("$wf.yml:$name guide says '$stated', workflow says '$actual'")
+    done <<<"$section"
+  done
+  [ "${#stale[@]}" -eq 0 ] || fail "$(printf '%s\n' "${stale[@]}")"
+}
+
 @test "every input the guide documents still exists in that workflow" {
   # The other direction. The case above catches an input added to a workflow and
   # never written down; this one catches a row left behind when an input is
@@ -258,7 +329,7 @@ on_block() {
   require_cmd yq
   phantom=()
   for wf in check test-unit test-e2e build-web publish-badges pr-title check-code-scanning \
-    check-security build-prepare build-ios build-android \
+    check-security check-dependency-age build-prepare build-ios build-android \
     publish-store publish-github-release publish-ota pr-store-notes publish-retry pr-release \
     publish-internal publish-beta publish-production publish-store-listing; do
     file="$REPO_ROOT/.github/workflows/$wf.yml"
@@ -526,4 +597,29 @@ A called workflow cannot widen the caller's token - this run would die as a star
     if (missing.length > 0) throw new Error(`contract.json points at anchors the guide does not have: ${missing.join(", ")}`);
   '
   [ "$status" -eq 0 ] || fail "$output"
+}
+
+# The same rule through every level of calls, for every complete caller the
+# guide shows, fixture or not: scripts/integration/permissions.mjs resolves each
+# job's token the way GitHub does and exits 1 naming the job and scope when a
+# called job asks for more than its caller grants. The guide's publish-production
+# caller once left out the pages and id-token write that its web job's deploy
+# asks for, so an app copying it got a run GitHub refused before it started.
+@test "every caller the guide shows grants what its called jobs ask for, at every level" {
+  require_cmd yq
+  dir="$BATS_TEST_TMPDIR/guide/.github/workflows"
+  mkdir -p "$dir"
+  count="$(grep -c '^```yaml$' "$GUIDE")"
+  checked=0
+  for n in $(seq 1 "$count"); do
+    block="$(guide_yaml_block "$n")"
+    grep -q '^jobs:' <<<"$block" || continue
+    grep -q 'uses: blinkbitcoin/shared-workflows/\.github/workflows/' <<<"$block" || continue
+    printf '%s\n' "$block" > "$dir/block-$n.yml"
+    run node "$REPO_ROOT/scripts/integration/permissions.mjs" --caller "$dir/block-$n.yml" \
+      --repository "blinkbitcoin/shared-workflows=$REPO_ROOT" --default read
+    [ "$status" -eq 0 ] || fail "the guide's yaml block $n: $output"
+    checked=$((checked + 1))
+  done
+  [ "$checked" -ge 10 ] || fail "checked only $checked callers in the guide"
 }

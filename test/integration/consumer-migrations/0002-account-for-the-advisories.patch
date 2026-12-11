@@ -1,0 +1,285 @@
+diff --git a/docs/security.md b/docs/security.md
+index 56d6ca7..99dc0ae 100644
+--- a/docs/security.md
++++ b/docs/security.md
+@@ -14,14 +14,14 @@ This page holds only what is this app's own choice.
+ 
+ ## What this repository keeps
+ 
+-| File | What it holds |
+-| --- | --- |
++| File                     | What it holds                                                                                                                                                  |
++| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+ | `security-settings.json` | The settings: which jobs run, the severity threshold, the Android permission<br>and bundle allowlists. Every key and its default are in the package's own file |
+-| `rules/` | The Semgrep rule for this app's storage wrapper, run after the package's React Native rules<br>(`jobs.code.rules`) |
+-| `osv-scanner.toml` | Accepted dependency advisories, each with its reasoning |
+-| `.mobsf` | Accepted mobsfscan findings |
+-| `.gitleaks.toml` | Allowlisted test data for the secret scan |
+-| `.github/zizmor.yml` | Accepted workflow findings |
++| `rules/`                 | The Semgrep rule for this app's storage wrapper, run after the package's React Native rules<br>(`jobs.code.rules`)                                             |
++| `osv-scanner.toml`       | Accepted dependency advisories, each with its reasoning                                                                                                        |
++| `.mobsf`                 | Accepted mobsfscan findings                                                                                                                                    |
++| `.gitleaks.toml`         | Allowlisted test data for the secret scan                                                                                                                      |
++| `.github/zizmor.yml`     | Accepted workflow findings                                                                                                                                     |
+ 
+ In CI the same scanners run through the reusable `check-security.yml`, at the
+ same commit as the package: the `security` job in `ci.yml` on every change and
+@@ -43,43 +43,14 @@ to hide one finding: that hides the next one too.
+ ### Advisories currently accepted
+ 
+ These osv-scanner advisories are suppressed in `osv-scanner.toml` today, each
+-with no clean upgrade available. The two `image-size` ids beside them are
+-explained with `auditConfig.ignoreGhsas` in `pnpm-workspace.yaml`.
+-
+-- **`uuid@7.0.3`** (GHSA-w5hq-g745-h8pq, CVSS 7.5 high) - pulled in through
+-  `expo` > `@expo/config-plugins` > `xcode@3.0.1`, which hard-pins the dead
+-  7.x line. Unreachable: the only call is `uuid.v4()` during `expo prebuild`,
+-  never in the shipped app, and `v4()` is not even an affected function.
+-- **`decode-uri-component@0.2.2`** (GHSA-vcc3-ghjq-m6fr, CVSS 6.6 medium) -
+-  pulled in through `expo-router` > `query-string@7.1.3`, which cannot take
+-  the ESM-only 0.5.0 fix without breaking its own `require()` call. Unlike
+-  the entry above, this one **is** reachable at runtime through
+-  `query-string.parse()` on an incoming deep link - a denial-of-service
+-  surface the owner has knowingly accepted, not one ruled out as unreachable.
+-- **`node-forge@1.4.0`** (GHSA-86w9-cpqp-85rv, high) - pulled in through
+-  `expo` > `@expo/cli`, directly and through
+-  `@expo/code-signing-certificates`. No fixed release exists. Unreachable:
+-  only the Expo CLI loads it, on a developer machine or CI runner, and it
+-  verifies only signatures it made itself or certificates the developer
+-  configured; the shipped app checks update signatures in native code.
+-- **`braces@3.0.3`** (GHSA-vfj7-8cjw-p6xm, CVSS 7.5 high) - pulled in through
+-  `micromatch@4.0.8`, whose dependents are Metro's file map, Jest, GraphQL
+-  codegen, the Lingui CLI and `fast-glob`. No fixed release exists. Unreachable
+-  from the app: a deeply nested brace pattern only makes a build, test or
+-  codegen process exit, on a developer machine or CI runner, over patterns from
+-  the repository's own configuration.
+-- **`@graphql-tools/utils@11.2.2`** (GHSA-7mx3-vvmw-hjmv, high) - declared as
+-  `^11` by `graphql-yoga` (the mock API), the GraphQL codegen packages and
+-  `@graphql-tools/url-loader`'s `delegate` and `wrap`, all devDependencies.
+-  The 11.x line has no fixed release; the 12.x copies are on the fixed 12.0.3.
+-  Unreachable: the only `mergeDeep` caller is `@graphql-tools/delegate`, under
+-  `url-loader`, which codegen never uses (its schema is a local file), and the
+-  mock API stitches nothing.
+-- **`sprintf-js@1.0.3`** (GHSA-hp3w-g68c-fv3c, CVSS 5.3 medium) - pulled in
+-  through Jest coverage's `@istanbuljs/load-nyc-config` > `js-yaml@3` >
+-  `argparse@1`. No fixed release exists. Unreachable: only js-yaml's own
+-  command-line binary loads `argparse`, nothing here runs it, and `argparse`
+-  formats only its own templates.
++with no clean upgrade available. The ones `auditConfig.ignoreGhsas` in
++`pnpm-workspace.yaml` also lists carry the same reasons there.
++
++- **`cross-spawn@7.0.6`** (GHSA-ghv9-86vm-4v8m, critical) - a Windows-only
++  command injection, through react-native's debugger-shell and
++  `@expo/spawn-async`. The fix, 7.1.0, is in range but a minor published
++  2026-11-28 waits 7 days; on or after 2026-12-05 run
++  `pnpm update --depth 100 cross-spawn` and delete both entries.
+ 
+ ### Accepted findings in the other scanners
+ 
+@@ -121,7 +92,8 @@ generic convention.** `rules/app-storage-wrapper.test.tsx` is deliberately
+ uninstantiable snippet code in Semgrep's `<rule-id>.test.tsx` fixture
+ convention. Four tools exclude `rules/` for that reason, each with a comment:
+ `tsconfig.json`'s `exclude`, `biome.json`'s `files.includes` (`!rules`),
+-`eslint.config.mjs`'s `globalIgnores` and `jest.config.ts`'s
++`oxlint.config.mts`'s `ignorePatterns` (from the shared preset) and
++`jest.config.ts`'s
+ `testPathIgnorePatterns`. All four are anchored to the repository root, so an
+ adopter's own `src/rules/` stays linted and tested. A new tool that walks the
+ repository by convention needs the same one-line, root-anchored entry.
+diff --git a/osv-scanner.toml b/osv-scanner.toml
+index 66cb3cf..c22ad62 100644
+--- a/osv-scanner.toml
++++ b/osv-scanner.toml
+@@ -4,33 +4,6 @@
+ # correctly"). These mirror auditConfig.ignoreGhsas in pnpm-workspace.yaml.
+ 
+ [[IgnoredVulns]]
+-id = "GHSA-w3rx-r6r6-pgpr"
+-reason = "image-size <=2.0.2 ICNS infinite loop. Reached only by metro at bundle time, over assets already in this repo; the app binary does not ship metro. Blocked from patching by minimumReleaseAge and by metro's ^1.0.2 range. Re-evaluate when an Expo SDK bump moves metro off image-size 1.x."
++id = "GHSA-ghv9-86vm-4v8m"
++reason = "cross-spawn@7.0.6, critical: command injection on Windows when spawning a batch file. Path: react-native's debugger-shell and @expo/spawn-async declare ^7.0.6; 7.0.6 is the newest 7.0.x and the fix is not backported. The fixed 7.1.0 was published 2026-11-28, and a minor release waits 7 days here. Unreachable: the code path is Windows-only, every runner and machine this app builds on is macOS or Linux, and none of it ships in the app. Mirrored in auditConfig.ignoreGhsas. Re-evaluate on or after 2026-12-05: run `pnpm update --depth 100 cross-spawn` and delete this entry."
+ 
+-[[IgnoredVulns]]
+-id = "GHSA-5p2g-fcmc-qvqq"
+-reason = "image-size <=2.0.2 JXL/HEIF infinite loop. Same single caller, same reachability argument and same blockers as GHSA-w3rx-r6r6-pgpr; listed separately so a fix for one cannot keep the other suppressed."
+-
+-[[IgnoredVulns]]
+-id = "GHSA-w5hq-g745-h8pq"
+-reason = "uuid@7.0.3, CVE-2026-41907, CVSS 7.5 high, affecting v3()/v5()/v6(). Path: expo > @expo/config-plugins > xcode@3.0.1 > uuid@7.0.3; xcode is the only dependent in the tree and hard-pins \"uuid\": \"^7.0.3\". No in-range fix can exist: uuid 7.0.3 (2020) was the last 7.x release ever published, and the patched releases (11.1.1, 12.0.1, 13.0.1) are forced majors past xcode's own range - there is no version to move to without xcode itself changing its dependency. Unreachable: xcode's sole call into this package is uuid.v4() at pbxProject.js:90, invoked during `expo prebuild` on a developer machine or CI runner - never inside the shipped app binary, and never over externally supplied input. The advisory is scoped to v3(), v5() and v6(); v4() is not affected. Re-evaluate if @expo/config-plugins ever moves xcode off the uuid 7.x line, or if xcode starts calling v3()/v5()/v6()."
+-
+-[[IgnoredVulns]]
+-id = "GHSA-vcc3-ghjq-m6fr"
+-reason = "decode-uri-component@0.2.2, CVE-2026-45822, CVSS 6.6 medium: a malformed URI component causes a hang or crash - a denial of service, not code execution or data disclosure. Path: expo-router@57.0.21 > query-string@7.1.3 > decode-uri-component@0.2.2; expo-router is the only dependent of query-string, and query-string hard-pins \"decode-uri-component\": \"^0.2.2\". No clean upgrade exists: the fix, 0.5.0, is ESM-only (\"type\": \"module\", no \"main\") while query-string/index.js calls it via require('decode-uri-component'); forcing the override breaks require() resolution and crashes on the first deep link parsed. Every query-string release through the current 9.5.1 still declares \"decode-uri-component\": \"^0.4.1\" and has never adopted 0.5.0. Reachable, and accepted rather than absent: expo-router's build/react-navigation/core/getStateFromPath.js:499 calls queryString.parse(query) on an incoming deep link, and query-string/index.js:233 calls decodeComponent(value) on that same parse path (stringify never touches decode-uri-component). The owner has accepted this as a residual DoS surface reachable through a deep link. Re-evaluate if expo-router moves off query-string@7.x, or if query-string adopts a decode-uri-component release past 0.4.x."
+-
+-[[IgnoredVulns]]
+-id = "GHSA-86w9-cpqp-85rv"
+-reason = "node-forge <=1.4.0, CVE-2026-85393, high, CWE-347: RSA PKCS#1 v1.5 verification accepts extra elements nested in the DigestAlgorithm, so a signature can be forged against a low-exponent key. No fixed release exists (1.4.0 is the newest published). Path: expo > @expo/cli, directly and through @expo/code-signing-certificates@0.0.6; nothing else depends on it. Unreachable from the app: only the Expo CLI loads node-forge, on a developer machine or CI runner, and it verifies only what it produced itself (signStringRSASHA256AndVerify checks its own fresh signature) or a certificate the developer configured. The shipped app checks update signatures with platform crypto in expo-updates' native code, so no attacker-supplied signature reaches node-forge's verify(). Mirrored in auditConfig.ignoreGhsas. Re-evaluate when node-forge publishes a fix past 1.4.0, or if the app starts verifying signatures in JavaScript."
+-
+-[[IgnoredVulns]]
+-id = "GHSA-vfj7-8cjw-p6xm"
+-reason = "braces@3.0.3, CVE-2026-93687, CVSS 7.5 high, CWE-674: the recursive brace-pattern parser has no depth guard, so a deeply nested pattern under the length limit exhausts the call stack and the Node.js process dies with an uncaught RangeError - a denial of service, not code execution or data disclosure. No fixed release exists: 3.0.3 is the newest braces published and the advisory covers <=3.0.3. Path: braces < micromatch@4.0.8, whose dependents in the lockfile are all build, test and code generation tooling: @expo/metro-file-map and metro-file-map (Metro), @jest/transform, jest-haste-map and jest-message-util (Jest), @graphql-codegen/cli and @graphql-tools/git-loader (GraphQL codegen), @lingui/cli, and fast-glob. None of it is imported by the app's own code and none of it ships in the app binary; it runs on a developer machine or CI runner, over patterns from the repository's own configuration. The worst outcome is a tool process that exits, which a developer or CI job sees at once. Re-evaluate when braces publishes a release past 3.0.3, or if the app starts expanding brace patterns it received from outside at runtime."
+-
+-[[IgnoredVulns]]
+-id = "GHSA-7mx3-vvmw-hjmv"
+-reason = "@graphql-tools/utils@11.2.2, CVE-2026-104852, high, CWE-1321: mergeDeep recursed through inherited properties, so response keys aliased to __proto__ or constructor while merging results from two subschemas overwrite Function.prototype - a denial of service for a stitching or federation gateway. Fixed in 12.0.1, and every 12.x copy in the lockfile is on 12.0.3; the 11.x line has no fixed release (11.2.2 is its newest). Path: graphql-yoga@5.24.1 (the mock API), @graphql-codegen/cli, client-preset, core, plugin-helpers and their siblings, graphql-config, and @graphql-tools/delegate, wrap, executor-http and batch-execute under @graphql-tools/url-loader all declare ^11; every one of them is a devDependency, and `pnpm audit --prod` does not report it. Unreachable from the app: none of it ships in the app binary. The only mergeDeep caller in the tree is @graphql-tools/delegate, reached through url-loader, which codegen.ts never uses because its schema is the local file mocks/schema.graphql; the mock API serves one schema built by makeExecutableSchema, with nothing stitched or merged. Mirrored in auditConfig.ignoreGhsas. Re-evaluate when graphql-yoga and the codegen packages move to ^12.0.1 (@graphql-codegen/cli 7.4.5 already has), or if this repository starts stitching or federating schemas."
+-
+-[[IgnoredVulns]]
+-id = "GHSA-hp3w-g68c-fv3c"
+-reason = "sprintf-js@1.0.3, CVE-2026-97058, CVSS 5.3 medium, CWE-1284: an attacker-controlled format string with a precision past ECMAScript's limits makes toFixed, toExponential or toPrecision throw an uncaught RangeError - a denial of service. No fixed release exists: the advisory covers <=1.1.3 and 1.1.3 is the newest sprintf-js published. Path: babel-plugin-istanbul (Jest coverage) > @istanbuljs/load-nyc-config@1.1.0 > js-yaml@3.15.2 > argparse@1.0.10 > sprintf-js@1.0.3; argparse is its only dependent. Unreachable: js-yaml loads argparse only from its own command-line entry, bin/js-yaml.js, which nothing here runs - load-nyc-config imports the library, not the binary - and even there argparse passes sprintf its own help and error templates, never input from outside. Test tooling on a developer machine or CI runner; none of it ships in the app binary. Moderate, so `pnpm audit --audit-level=high` does not fail on it and it has no auditConfig.ignoreGhsas entry. Re-evaluate when sprintf-js publishes a fix past 1.1.3, or when load-nyc-config moves off js-yaml 3."
+diff --git a/pnpm-workspace.yaml b/pnpm-workspace.yaml
+index 544cd3c..4ea71f1 100644
+--- a/pnpm-workspace.yaml
++++ b/pnpm-workspace.yaml
+@@ -44,9 +44,8 @@ minimumReleaseAgeExclude:
+ # annotates a warning - and the guard is the only thing that decides when a
+ # patch comes in.
+ #
+-# Excluding the SDK here would make the guard silent, and that is the trade the
+-# image-size note below still refuses: a guard waived whenever it is
+-# inconvenient is not a guard. Shortening the window is a decision about how
++# Excluding the SDK here would make the guard silent, and a guard waived
++# whenever it is inconvenient is not a guard. Shortening the window is a decision about how
+ # much exposure to accept; an exclude is a decision to stop checking.
+ strictDepBuilds: true
+ # Refuses an install where a package's provenance is weaker than the version
+@@ -104,128 +103,19 @@ auditConfig:
+   # shorten. Keep each run of comment lines under 32 - pnpm's YAML parser
+   # rejects more ("too many consecutive comments"), and that is a parse error.
+   #
+-  # Both ids below are image-size and share one blocker, stated once here.
+-  # The fix exists upstream and is not installable yet. pnpm's own audit prints
+-  # `Vulnerable versions <=2.0.2` / `Patched versions >=2.0.3`; the GitHub
+-  # advisory API agrees on the range (`vulnerable_version_range: "<= 2.0.2"`)
+-  # while still carrying `first_patched_version: null`, so "no fixed release
+-  # exists" reads true from GitHub alone and is wrong. 2.0.3 and 2.0.4 were
+-  # both published 2026-09-14, and two things block an override to ^2.0.4:
+-  #
+-  #   1. minimumReleaseAge (above) refuses it - verified, not assumed: pnpm
+-  #      fails with ERR_PNPM_NO_MATURE_MATCHING_VERSION, "image-size@2.0.4 was
+-  #      published at 2026-09-14T16:38:44Z, within the minimumReleaseAge
+-  #      cutoff". The newest version old enough to install is 2.0.2, which is
+-  #      inside the vulnerable range. Waiving a supply-chain guard to patch a
+-  #      build-time DoS we cannot reach is the wrong trade.
+-  #   2. metro@0.87.0 declares `"image-size": "^1.0.2"` - a forced major.
+-  #
+-  # Compatibility is not the blocker, so the follow-up is cheap: metro's call
+-  # shape `(0, interop(require('image-size')).default)(buffer)` works against
+-  # 2.0.4 (its CJS build sets `__esModule` and a callable `default`) and gives
+-  # identical width/height for all six files in assets/ under both versions.
+-  # So from 2026-09-17, when 2.0.4 matures, add `overrides: image-size: ^2.0.4`
+-  # and delete both ids - or delete them with no override at all once an Expo
+-  # SDK bump moves metro's own range off image-size 1.x.
+   ignoreGhsas:
+-    # GHSA-w3rx-r6r6-pgpr (CVE-2025-71330, high, CWE-835) - image-size <=2.0.2:
+-    # an ICNS entry whose length field is 0 never advances the parser's offset,
+-    # so the while loop spins and the Node event loop is blocked for good.
+-    #
+-    # Path: metro@0.87.0 is the only package in this tree that depends on
+-    # image-size at all (`"image-size": "^1.0.2"`, resolved to 1.2.1), so every
+-    # path is a different route into the same metro and ends
+-    # ... > @react-native/community-cli-plugin > @react-native/metro-config >
+-    # metro-config > metro > image-size. `pnpm audit --prod` prints three of
+-    # them and then "... Found 100 paths" - 100 is pnpm's display cap, not a
+-    # count, and the fan-out is expo/react-native re-entering their own graph,
+-    # not a second dependent. It arrives with react-native's bundler, not with
+-    # anything this app chose, so there is no direct dependency to move off.
+-    #
+-    # Unreachable from app code: the single caller is metro's src/Assets.js
+-    # (one call, `getImageSize(content)`), reading the dimensions of files
+-    # already in this repo while building a bundle. Build-time tool, first-party
+-    # input, developer machine or CI runner - the app binary does not ship
+-    # metro, and nothing at runtime hands it an attacker-supplied ICNS.
+-    # Committing a malicious ICNS to hang your own bundler is not a threat
+-    # model.
+-    #
+-    # Re-evaluate: from 2026-09-17 per the override note above. Sooner if metro
+-    # ever reads images from outside the project tree.
+-    - GHSA-w3rx-r6r6-pgpr
+-    # GHSA-5p2g-fcmc-qvqq (CVE-2025-71329, high, CWE-835) - image-size <=2.0.2:
+-    # the same class of bug in the JXL and HEIF parsers. A box declaring size 0
+-    # leaves the offset where it was, and the parser loops forever.
+-    #
+-    # Path: identical to the entry above - same sole dependent (metro@0.87.0),
+-    # same resolved image-size@1.2.1, same display-capped path list.
+-    #
+-    # Unreachable for the same reason and at the same single call site: metro
+-    # reads repo assets at bundle time. The two ids are listed separately
+-    # rather than as "the image-size ones" so a fix landing for one cannot
+-    # quietly keep the other suppressed - and note the fix here is the same
+-    # release, so in practice they will be deleted together.
+-    #
+-    # Re-evaluate: from 2026-09-17 per the override note above.
+-    - GHSA-5p2g-fcmc-qvqq
+-    # GHSA-86w9-cpqp-85rv (CVE-2026-85393, high, CWE-347) - node-forge <=1.4.0:
+-    # RSA PKCS#1 v1.5 verification accepts extra elements nested in the
+-    # DigestAlgorithm, so with a low-exponent key a signature can be forged.
+-    # No fixed release exists: 1.4.0 is the newest node-forge published.
+-    #
+-    # Path: expo > @expo/cli, directly and through
+-    # @expo/code-signing-certificates@0.0.6; nothing else depends on it.
+-    #
+-    # Unreachable from the app: only the Expo CLI loads node-forge, on a
+-    # developer machine or CI runner. It verifies only what it produced itself
+-    # (signStringRSASHA256AndVerify checks its own fresh signature) or a
+-    # certificate the developer configured; the shipped app checks update
+-    # signatures with the platform's own crypto in expo-updates' native code.
+-    # No attacker-supplied signature reaches node-forge's verify().
+-    #
+-    # Re-evaluate: when node-forge publishes a fix past 1.4.0, or if the app
+-    # starts verifying signatures in JavaScript.
+-    - GHSA-86w9-cpqp-85rv
+-    #
+-    # GHSA-vfj7-8cjw-p6xm (CVE-2026-93687, high, CWE-674) - braces <=3.0.3: the
+-    # recursive brace-pattern parser has no depth guard, so a deeply nested
+-    # pattern under the length limit overflows the call stack and the Node.js
+-    # process exits with an uncaught RangeError. No fixed release exists: 3.0.3
+-    # is the newest braces published.
+-    #
+-    # Path: braces < micromatch@4.0.8, whose dependents are Metro's file map,
+-    # Jest, GraphQL codegen, the Lingui CLI and fast-glob.
+-    #
+-    # Unreachable from the app: all of them are build, test or code generation
+-    # tooling that runs on a developer machine or CI runner over patterns from
+-    # the repository's own configuration, and none ships in the app binary. The
+-    # worst outcome is a tool process that exits.
+-    #
+-    # Re-evaluate: when braces publishes a fix past 3.0.3, or if the app starts
+-    # expanding brace patterns it received from outside at runtime.
+-    - GHSA-vfj7-8cjw-p6xm
+-    #
+-    # GHSA-7mx3-vvmw-hjmv (CVE-2026-104852, high, CWE-1321) -
+-    # @graphql-tools/utils <=12.0.0: mergeDeep recursed through inherited
+-    # properties, so response keys aliased to __proto__ or constructor while
+-    # merging results from two subschemas overwrite Function.prototype. Fixed
+-    # in 12.0.1, and the 12.x copies here are on 12.0.3; the 11.x line has no
+-    # fixed release, and 11.2.2 is its newest.
+-    #
+-    # Path: graphql-yoga (the mock API) and the GraphQL codegen packages still
+-    # declare ^11, and so do @graphql-tools/delegate and wrap under url-loader.
+-    # All are devDependencies, and `pnpm audit --prod` does not report it.
+-    #
+-    # Unreachable from the app: none of it ships in the app binary. The only
+-    # mergeDeep caller in the tree is @graphql-tools/delegate, reached through
+-    # url-loader, which codegen.ts never uses (its schema is a local file),
+-    # and the mock API serves one schema built by makeExecutableSchema, with
+-    # nothing stitched or merged.
+-    #
+-    # Re-evaluate: when graphql-yoga and the codegen packages move to ^12.0.1
+-    # (codegen 7.4.5 already has), or if this repository starts stitching or
+-    # federating schemas.
+-    - GHSA-7mx3-vvmw-hjmv
++    # GHSA-ghv9-86vm-4v8m (critical) - cross-spawn >=7.0.0 <7.1.0: command
++    # injection on Windows when spawning a batch file. Path: react-native's
++    # debugger-shell and @expo/spawn-async declare ^7.0.6, so 7.1.x is in
++    # range, but 7.1.0 was published 2026-11-28 and a minor waits 7 days here
++    # (patches 1 day); 7.0.6 is the newest 7.0.x and the fix is not backported.
++    #
++    # Unreachable here: the code path is Windows-only, and every runner and
++    # machine this app builds on is macOS or Linux; none of it ships in the app.
++    #
++    # Re-evaluate: on or after 2026-12-05, run
++    # `pnpm update --depth 100 cross-spawn` and delete this entry.
++    - GHSA-ghv9-86vm-4v8m
+ 
+ # babel.config.js names `babel-preset-expo`, and @babel/core resolves a preset
+ # from the config file's own directory -- which pnpm's strict node_modules does

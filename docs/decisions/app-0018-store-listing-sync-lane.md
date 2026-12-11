@@ -1,6 +1,6 @@
 # 18. Additive store-listing-sync lanes, gated and version-free
 
-- **Status:** Accepted
+- **Status:** Accepted. The lanes it cites ship in shared-workflows' `packages/app-tooling/fastlane/` since #198 (2026-10-02), not in the template's `fastlane/`; the decision stands.
 - **Date:** 2026-09-19
 
 ## Context

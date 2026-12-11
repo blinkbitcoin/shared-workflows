@@ -10,6 +10,17 @@
 #
 # What the app keeps: Appfile, Matchfile and Pluginfile, the Gemfile that pins
 # fastlane, and the store metadata and screenshots.
+
+# No usage analytics from any run of these lanes, a laptop's included
+# (scripts/release/fastlane.sh also sets FASTLANE_OPT_OUT_USAGE for CI). The
+# action sets FASTLANE_OPT_OUT_USAGE (fastlane/actions/opt_out_usage.rb), and
+# fastlane posts the run's launch event only when the session ends, checking
+# that variable then (fastlane_core/analytics/analytics_ingester_client.rb,
+# post_event). It is the first statement all the same, above every `import`:
+# an import records a launch of its own (fastlane/fast_file.rb, `import`), and
+# from here nothing this file does is recorded before the opt-out is set.
+opt_out_usage
+
 fastlane_require 'json'
 
 %w[shared ios android huawei].each do |name|

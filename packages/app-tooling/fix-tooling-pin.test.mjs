@@ -39,8 +39,12 @@ function pkgAt(sha) {
 function lockAt(sha) {
   return ['/packages/expo-runtime', '/packages/app-tooling'].map((dir) => `    version: ${tarballFor(sha, dir)}\n`).join('');
 }
-/** An io that records what it was told and, as `pnpm install`, writes `lockfile`. */
-function io(root, lockfile) {
+/**
+ * An io that records what it was told and, as `pnpm install`, writes
+ * `lockfile`; a command whose arguments include `fails` throws, as
+ * execFileSync does on a non-zero exit.
+ */
+function io(root, lockfile, { fails = null } = {}) {
   const out = { log: [], error: [], exec: [] };
   return {
     out,
@@ -50,6 +54,7 @@ function io(root, lockfile) {
       error: (line) => out.error.push(line),
       exec: (cmd, args, opts) => {
         out.exec.push([cmd, args, opts.cwd]);
+        if (fails && args.includes(fails)) throw new Error(`Command failed: ${cmd} ${args.join(' ')}`);
         if (lockfile !== undefined) writeFileSync(path.join(root, 'pnpm-lock.yaml'), lockfile);
       },
     },
@@ -64,7 +69,12 @@ test('moves every package of this family to the workflows pin, relocks, and says
   assert.equal(pkg.devDependencies['@blinkbitcoin/app-tooling'], specFor(SHA, '/packages/app-tooling'));
   assert.equal(pkg.dependencies['@blinkbitcoin/expo-runtime'], specFor(SHA, '/packages/expo-runtime'));
   assert.equal(pkg.devDependencies.typescript, '^6.0.0');
-  assert.deepEqual(out.exec, [['pnpm', ['install'], root]]);
+  // sync-tooling runs from the package the install just put in place, so it is
+  // the new commit's versions and scripts that come in.
+  assert.deepEqual(out.exec, [
+    ['pnpm', ['install'], root],
+    ['pnpm', ['exec', 'sync-tooling', '--root', root], root],
+  ]);
   assert.deepEqual(out.log, [`@blinkbitcoin/expo-runtime, @blinkbitcoin/app-tooling at the workflows pin, ${SHA}`]);
   assert.deepEqual(out.error, []);
 });
@@ -81,6 +91,23 @@ test('--root works on another directory', () => {
   const root = consumer();
   const { options } = io(root, lockAt(SHA));
   assert.equal(main(['--root', root], { ...options, cwd: '/' }), 0);
+});
+
+test('fails with a fix, not a stack trace, when pnpm install fails', () => {
+  const root = consumer();
+  const { out, options } = io(root, lockAt(SHA), { fails: 'install' });
+  assert.equal(main([], options), 1);
+  assert.equal(out.error.length, 1);
+  assert.match(out.error[0], /^pnpm install failed at the new pin: .*run fix-tooling-pin again/);
+  assert.deepEqual(out.exec.map(([, args]) => args), [['install']]);
+});
+
+test('fails, naming sync-tooling, when sync-tooling fails at the new pin', () => {
+  const root = consumer();
+  const { out, options } = io(root, lockAt(SHA), { fails: 'sync-tooling' });
+  assert.equal(main([], options), 1);
+  assert.deepEqual(out.error, ['sync-tooling failed at the new pin: see its output above']);
+  assert.deepEqual(out.log, []);
 });
 
 test('fails when the install leaves the lockfile behind', () => {
@@ -156,4 +183,16 @@ test('main answers --help with its usage on stdout and exit 0, before anything e
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +fix-tooling-pin(?: |$)/m);
   assert.deepEqual(err, []);
+});
+
+test('a uses: value in double or single quotes is the same pin, and nothing in the workflow file is rewritten', () => {
+  for (const q of ['"', "'"]) {
+    const ci = `jobs:\n  code:\n    uses: ${q}blinkbitcoin/shared-workflows/.github/workflows/check.yml@${SHA}${q} # v1.0.0\n`;
+    const root = consumer({ workflows: { 'ci.yml': ci, 'pr-title.yml': callAt(SHA) } });
+    const { out, options } = io(root, lockAt(SHA));
+    assert.equal(main([], options), 0, q);
+    assert.deepEqual(out.error, [], q);
+    assert.equal(JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).devDependencies['@blinkbitcoin/app-tooling'], specFor(SHA, '/packages/app-tooling'));
+    assert.equal(readFileSync(path.join(root, '.github', 'workflows', 'ci.yml'), 'utf8'), ci, 'its quotes stay');
+  }
 });

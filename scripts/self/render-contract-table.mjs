@@ -58,6 +58,8 @@ function needOnEitherStack(req) {
  */
 export function targetOf(req) {
   if (req.kind === 'one-pin') return 'one shared-workflows commit for every call, package and lockfile entry';
+  if (req.kind === 'runtime-prereleases') return 'a reason in `app-tooling.json` for each prerelease in `dependencies` or `optionalDependencies`';
+  if (req.kind === 'caller-permissions') return 'a `permissions:` on every job that calls a shared workflow, granting what that workflow needs';
   const all = Array.isArray(req.target) ? req.target : [req.target];
   const quoted = all.map((t) => `\`${t}\``);
   const conjunction = ['file', 'no-copy'].includes(req.kind) ? 'or' : 'and';
@@ -72,6 +74,8 @@ export function targetOf(req) {
   if (req.kind === 'lane-environment') return `lanes that read only these \`${req.prefix}*\` names: ${joined}`;
   if (req.kind === 'no-copy') return `no ${joined}`;
   if (req.kind === 'tracked-dir') return `${joined}, committed to git`;
+  if (req.kind === 'file-mentions') return `${req.files.map((file) => `\`${file}\``).join(' or ')} mentioning ${joined}`;
+  if (req.kind === 'hosted-runner') return `${joined} left out, or set to the pinned Xcode's hosted image or a self-hosted label`;
   return joined;
 }
 

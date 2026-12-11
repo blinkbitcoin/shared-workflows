@@ -26,6 +26,7 @@ export const SECTIONS = {
   ports: ['base', 'services', 'apiPath', 'allow', 'retired'],
   prebuild: ['scenarios', 'exclude', 'command'],
   testScripts: ['sources', 'tests'],
+  dependencyAge: ['exceptions'],
 };
 
 /** A configuration file that is there and wrong; a program exits 2 on one. */
@@ -114,6 +115,46 @@ export function portTable(section) {
     table.services = section.services;
   }
   return table;
+}
+
+/** The keys a dependencyAge exception takes. */
+const EXCEPTION_KEYS = ['name', 'reason', 'version', 'until'];
+
+/**
+ * The `dependencyAge` section's exceptions, checked: a list of `{ name,
+ * reason, version, until }`. `name` is a package or tool name, `*` matching
+ * any run of characters (`expo-*`, `@expo/*`); `reason` says why it is held;
+ * `version`, when given, holds the pin only while it is that version, so moving
+ * the pin retires the exception; `until` (YYYY-MM-DD), when given, is the last
+ * day it holds. None when the section is absent. A ConfigError names the first
+ * thing wrong.
+ */
+export function dependencyAgeExceptions(section) {
+  if (section === null || section.exceptions === undefined) return [];
+  const fail = (reason) => {
+    throw new ConfigError(`${CONFIG_FILE}: ${reason}`);
+  };
+  if (!Array.isArray(section.exceptions)) fail('"dependencyAge.exceptions" must be a list of exceptions');
+  return section.exceptions.map((exception, i) => {
+    const where = `"dependencyAge.exceptions[${i}]"`;
+    if (!isObject(exception)) fail(`${where} must be an object with a name and a reason`);
+    for (const key of Object.keys(exception)) {
+      if (!EXCEPTION_KEYS.includes(key)) fail(`${where} has an unknown key "${key}"; an exception takes ${EXCEPTION_KEYS.join(', ')}`);
+    }
+    for (const key of ['name', 'reason']) {
+      if (typeof exception[key] !== 'string' || exception[key].trim() === '') fail(`${where} needs a ${key}: a non-empty string`);
+    }
+    if (exception.version !== undefined && (typeof exception.version !== 'string' || exception.version.trim() === '')) {
+      fail(`${where}.version must be a non-empty string`);
+    }
+    if (exception.until !== undefined) {
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(exception.until) ? new Date(`${exception.until}T00:00:00Z`) : null;
+      if (day === null || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== exception.until) {
+        fail(`${where}.until must be a date, YYYY-MM-DD`);
+      }
+    }
+    return exception;
+  });
 }
 
 /** The assertion forms a prebuild scenario holds: the key naming what is asserted, and what it asserts. */

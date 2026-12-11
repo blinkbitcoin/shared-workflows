@@ -20,20 +20,30 @@ import {
   CHECKERS,
   ciScripts,
   defaultIo,
+  DEFAULT_GRANT,
+  effectiveGrant,
   fastlaneInput,
   formatResult,
+  grantedLevel,
+  grantProblems,
+  HOSTED_MACOS,
   isProgram,
   main,
   parseArgs,
   parseMiseTools,
+  readCallerPermissions,
   readCallers,
   readConsumer,
   readContract,
+  readGrant,
   readInterfaces,
+  readIosPlatform,
   readMakefile,
   readMiseTools,
+  runnerLabels,
   scalarType,
   skeleton,
+  staleHostedLabels,
   literalInput,
   stackInput,
   stackLine,
@@ -42,8 +52,11 @@ import {
   toggleOn,
   validateContract,
   UNREADABLE_WITH,
+  whenApplies,
   workingDirectoryInput,
+  WORKFLOWS_PRESETS,
 } from './bin/check-contract.mjs';
+import { readDevDependencies } from './lib/sync-dependencies.mjs';
 
 // A consumer, as the checks see one. No temp directories: `io` is the only way
 // any check reaches a disk, so a fixture is an object literal.
@@ -53,7 +66,7 @@ const EXPO_STACK = { stack: 'expo', reason: 'expo is a dependency and git tracks
 const BARE_STACK = { stack: 'bare', reason: 'expo is not a dependency in package.json' };
 // What the program prints first for a temporary directory with no expo dependency.
 const BARE_LINE = 'native stack: bare (expo is not a dependency in package.json)';
-function consumer({ files = {}, dirs = [], pkg = {}, callers = {}, stack = EXPO_STACK, tracked = [] } = {}) {
+function consumer({ files = {}, dirs = [], pkg = {}, callers = {}, stack = EXPO_STACK, tracked = [], now = Date.parse('2026-12-01T12:00:00Z') } = {}) {
   const io = {
     tracked: (_root, dir) => tracked.includes(dir),
     read: (file) => (file in files ? files[file] : null),
@@ -80,6 +93,10 @@ function consumer({ files = {}, dirs = [], pkg = {}, callers = {}, stack = EXPO_
     inputs: callerInputs(callerList),
     fastlaneDirectory: fastlaneInput(callerInputs(callerList)),
     stack,
+    // What each workflow needs its caller to grant: nothing, unless a case
+    // hands in a table of its own, so no other case depends on the real one.
+    callerPermissions: { workflows: {} },
+    now,
   };
 }
 
@@ -563,6 +580,327 @@ test('an e2e hook input left empty is not a finding', () => {
   assert.equal(checkRequirement(req('caller-path.e2e-hooks'), c).status, 'ok');
 });
 
+// --- the macOS runner --------------------------------------------------------
+
+const IOS = { runner: 'xcode-27', xcode: '27.2' };
+const VERSIONS = JSON.parse(readFileSync(new URL('./versions.json', import.meta.url), 'utf8'));
+
+/** A caller with one job per value, each passing it as macos-runner to its workflow. */
+const runnerCaller = (...calls) =>
+  `name: CI\non: [push]\njobs:\n${calls
+    .map(([job, workflow, value]) => `  ${job}:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/${workflow}@v0\n    with:\n      macos-runner: ${value}\n`)
+    .join('')}`;
+
+test('the iOS platform is the one versions.json pins, from the package or from a file named', () => {
+  assert.deepEqual(readIosPlatform(), VERSIONS.platforms.ios);
+  const root = tree({ 'versions.json': JSON.stringify({ platforms: { ios: { runner: 'xcode-28', xcode: '28.0' } } }) });
+  assert.deepEqual(readIosPlatform(path.join(root, 'versions.json')), { runner: 'xcode-28', xcode: '28.0' });
+});
+
+test('the runner row names the runner and the Xcode versions.json pins, so the two move together', () => {
+  const { runner, xcode } = VERSIONS.platforms.ios;
+  const row = req('hosted-runner.macos-runner');
+  assert.ok(row.fix.includes(`macos-runner: ${runner},`), `the fix does not name ${runner}: ${row.fix}`);
+  assert.ok(row.fix.includes(`Xcode ${xcode}`), `the fix does not name Xcode ${xcode}: ${row.fix}`);
+  assert.ok(row.fix.includes('docs/runners.md'), 'the fix does not point at docs/runners.md');
+  assert.ok(row.neededBy.includes(`Xcode_${xcode}.app`), `neededBy does not name Xcode_${xcode}.app: ${row.neededBy}`);
+  assert.ok(!row.fix.includes('|'), 'the fix goes into a Markdown table cell, so it holds no pipe');
+});
+
+test('a runner value names itself when literal, and the string literals of its expression otherwise', () => {
+  assert.deepEqual(runnerLabels('macos-26'), ['macos-26']);
+  assert.deepEqual(runnerLabels('macos-26 # the old image'), ['macos-26']);
+  assert.deepEqual(runnerLabels("'macos-26'"), ['macos-26']);
+  assert.deepEqual(runnerLabels('"macos-26" # quoted'), ['macos-26']);
+  assert.deepEqual(runnerLabels("${{ vars.MACOS_RUNNER || 'macos-26' }}"), ['macos-26']);
+  assert.deepEqual(runnerLabels("\"${{ vars.A || 'macmini' }}\""), ['macmini']);
+  assert.deepEqual(runnerLabels("'${{ vars.A == ''x'' && ''macos-15'' || ''xcode-27'' }}'"), ['x', 'macos-15', 'xcode-27']);
+  assert.deepEqual(runnerLabels('${{ vars.WORKFLOWS_MACOS_RUNNER }}'), []);
+  assert.deepEqual(runnerLabels("''"), ['']);
+});
+
+test('every hosted macOS label outside the pinned runner family is stale, and nothing else', () => {
+  for (const label of ['macos-26', 'macos-15', 'macos-latest', 'macos-26-xlarge', 'macos-15-large', 'macos-13-intel', 'macos-latest-large', 'macos-latest-xlarge', 'MACOS-26', 'xcode-26', 'xcode-270', 'xcode-26-xlarge']) {
+    assert.deepEqual(staleHostedLabels(label, IOS.runner), [label], label);
+  }
+  for (const label of ['xcode-27', 'xcode-27-xlarge', 'XCODE-27', 'macmini', 'macos-26-tart', 'macos-runner', 'macos-26-self', 'self-hosted', 'macOS', 'ubuntu-latest', '']) {
+    assert.deepEqual(staleHostedLabels(label, IOS.runner), [], label);
+  }
+  assert.deepEqual(staleHostedLabels("${{ vars.MACOS_RUNNER || 'macos-26' }}", IOS.runner), ['macos-26']);
+  assert.deepEqual(staleHostedLabels("${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}", IOS.runner), []);
+  assert.deepEqual(staleHostedLabels("${{ vars.A || 'macmini' }}", IOS.runner), []);
+  assert.deepEqual(staleHostedLabels("${{ vars.A || 'macos-26-tart' }}", IOS.runner), []);
+  assert.deepEqual(staleHostedLabels('macos-runner', IOS.runner), []);
+  assert.deepEqual(staleHostedLabels('${{ vars.WORKFLOWS_MACOS_RUNNER }}', IOS.runner), []);
+  assert.deepEqual(staleHostedLabels('macos-26', 'XCODE-27'), ['macos-26'], 'the family is matched without regard to case');
+  assert.ok(HOSTED_MACOS.test('macos-latest') && !HOSTED_MACOS.test('macmini'));
+});
+
+test('a caller passing an older hosted macOS image is a finding naming the file, the job, the value and the label', () => {
+  const c = consumer({
+    callers: {
+      'ci.yml': runnerCaller(['e2e', 'test-e2e.yml', "${{ vars.MACOS_RUNNER || 'macos-26' }}"], ['checks', 'check.yml', 'xcode-27']),
+      'cd-release.yml': runnerCaller(['release', 'publish-internal.yml', "'macos-latest'"], ['own', 'build-ios.yml', 'macmini']),
+    },
+  });
+  c.iosPlatform = IOS;
+  assert.deepEqual(checkRequirement(req('hosted-runner.macos-runner'), c), {
+    status: 'missing',
+    reason:
+      "ci.yml (job e2e, calling test-e2e.yml) passes macos-runner: ${{ vars.MACOS_RUNNER || 'macos-26' }}, and macos-26 is a GitHub-hosted image without Xcode 27.2; " +
+      "cd-release.yml (job release, calling publish-internal.yml) passes macos-runner: 'macos-latest', and macos-latest is a GitHub-hosted image without Xcode 27.2",
+  });
+});
+
+test('the pinned runner, a self-hosted label, an expression with no hosted literal, or no runner input at all pass', () => {
+  const c = consumer({
+    callers: {
+      'ci.yml': runnerCaller(
+        ['e2e', 'test-e2e.yml', "${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}"],
+        ['big', 'build-ios.yml', 'xcode-27-xlarge'],
+        ['mini', 'build-ios.yml', 'macmini'],
+        ['variable', 'build-ios.yml', '${{ vars.WORKFLOWS_MACOS_RUNNER }}'],
+      ),
+      'ci-unit.yml': 'jobs:\n  unit:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@v0\n',
+    },
+  });
+  assert.deepEqual(checkRequirement(req('hosted-runner.macos-runner'), c), { status: 'ok', detail: undefined });
+  assert.deepEqual(checkRequirement(req('hosted-runner.macos-runner'), consumer()), { status: 'ok', detail: undefined });
+});
+
+test('a stale runner blocks the contract check with its fix, and the summary keeps the expression in its cell', () => {
+  const { runner, xcode } = VERSIONS.platforms.ios;
+  // The row is the checks profile's: every consumer's ci.yml calls check.yml.
+  const callers = { 'ci.yml': runnerCaller(['checks', 'check.yml', 'xcode-27'], ['e2e', 'test-e2e.yml', "${{ vars.MACOS_RUNNER || 'macos-26' }}"]) };
+  const result = check(readContract(), consumer({ callers })).find((r) => r.req.id === 'hosted-runner.macos-runner');
+  assert.equal(result.level, 'fail');
+  assert.equal(
+    formatResult(result),
+    `FAIL  macos-runner on an image with the pinned Xcode: ci.yml (job e2e, calling test-e2e.yml) passes macos-runner: \${{ vars.MACOS_RUNNER || 'macos-26' }}, and macos-26 is a GitHub-hosted image without Xcode ${xcode}. Fix: ${req('hosted-runner.macos-runner').fix}`,
+  );
+  const summary = summaryTable([result]);
+  assert.ok(summary.includes("vars.MACOS_RUNNER \\|\\| 'macos-26'"), summary);
+  assert.equal(summary.split('\n').find((line) => line.startsWith('| **blocked**')).match(/(?<!\\)\|/g).length, 5, 'the row has four cells');
+  const passing = { 'ci.yml': runnerCaller(['checks', 'check.yml', runner], ['e2e', 'test-e2e.yml', `\${{ vars.WORKFLOWS_MACOS_RUNNER || '${runner}' }}`]) };
+  assert.equal(check(readContract(), consumer({ callers: passing })).find((r) => r.req.id === 'hosted-runner.macos-runner').level, 'ok');
+});
+
+// --- what a calling job grants ------------------------------------------------
+
+// A hand-written table in the shape caller-permissions.json has, so these cases
+// do not move when the workflows' real needs do.
+const PERMISSIONS = {
+  workflows: {
+    'build-prepare.yml': {
+      always: { contents: 'read' },
+      when: [{ input: 'reserve-tag', is: 'true', default: false, grants: { contents: 'write' }, why: 'the Reserve tag step pushes the version tag' }],
+    },
+    'publish-production.yml': {
+      always: { contents: 'write', 'security-events': 'write', pages: 'write', 'id-token': 'write', actions: 'read' },
+      when: [],
+    },
+    'publish-store.yml': {
+      always: { contents: 'read' },
+      when: [
+        { input: 'notes', is: 'set', default: null, grants: { 'pull-requests': 'read' }, why: 'the notes step reads the merged pull requests' },
+        { input: 'promote', is: 'true', default: true, grants: { actions: 'write' }, why: 'the promote step dispatches a run' },
+      ],
+    },
+  },
+};
+
+/** A caller file: its top-level lines, then one job per [job, workflow, lines under the job]. */
+const grantCaller = (top, ...jobs) =>
+  `${top}jobs:\n${jobs.map(([job, workflow, body = '']) => `  ${job}:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/${workflow}@v0\n${body}`).join('')}`;
+
+/** One parsed call from a caller written by grantCaller. */
+const grantCall = (top, body, workflow = 'build-prepare.yml') => callerCalls([{ name: 'cd.yml', text: grantCaller(top, ['release', workflow, body]) }])[0];
+
+test('a permissions: value reads as a grant, in each form GitHub takes', () => {
+  assert.deepEqual(readGrant('read-all', () => assert.fail('no block')), { all: 'read', scopes: new Map() });
+  assert.deepEqual(readGrant('write-all', () => assert.fail('no block')), { all: 'write', scopes: new Map() });
+  assert.deepEqual(readGrant('{}', () => assert.fail('no block')), { all: null, scopes: new Map() });
+  assert.deepEqual(readGrant("{ contents: write, id-token: 'write' }", () => assert.fail('no block')), {
+    all: null,
+    scopes: new Map([['contents', 'write'], ['id-token', 'write']]),
+  });
+  const block = new Map([['contents', 'read # the checkout'], ['pages', "'write'"]]);
+  assert.deepEqual(readGrant('', () => block), { all: null, scopes: new Map([['contents', 'read'], ['pages', 'write']]) });
+  assert.deepEqual(readGrant('${{ inputs.permissions }}', () => assert.fail('no block')), { unreadable: '${{ inputs.permissions }}' });
+  assert.deepEqual(readGrant('{ contents: { nested: write } }', () => assert.fail('no block')), { unreadable: '{ contents: { nested: write } }' });
+});
+
+test("each calling job carries its own permissions: and the workflow's top-level ones, null where there are none", () => {
+  const text = `name: CD
+permissions: # the default for every job
+  contents: read
+  pages: write
+jobs:
+  block:
+    permissions:
+      contents: write # pushes the tag
+      # a comment line inside the block
+      id-token: write
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-prepare.yml@v0
+  flow:
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-prepare.yml@v0
+    permissions: { contents: write }
+  none:
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-prepare.yml@v0
+`;
+  const [block, flow, none] = callerCalls([{ name: 'cd.yml', text }]);
+  const top = { all: null, scopes: new Map([['contents', 'read'], ['pages', 'write']]) };
+  assert.deepEqual(block.permissions, { all: null, scopes: new Map([['contents', 'write'], ['id-token', 'write']]) });
+  assert.deepEqual(flow.permissions, { all: null, scopes: new Map([['contents', 'write']]) });
+  assert.equal(none.permissions, null);
+  for (const call of [block, flow, none]) assert.deepEqual(call.workflowPermissions, top);
+  assert.deepEqual(grantCall('permissions: write-all\n', '').workflowPermissions, { all: 'write', scopes: new Map() });
+  assert.equal(grantCall('on: push\n', '').workflowPermissions, null);
+});
+
+test("a job's own permissions: replace the workflow's, and with neither the repository default stands in", () => {
+  const replaced = grantCall('permissions:\n  pages: write\n', '    permissions:\n      contents: read\n');
+  assert.equal(effectiveGrant(replaced).source, "the job's permissions:");
+  assert.equal(grantedLevel(effectiveGrant(replaced).grant, 'pages'), 'none', 'the workflow grants pages, and the job block replaced it');
+  const inherited = grantCall('permissions:\n  pages: write\n', '');
+  assert.equal(effectiveGrant(inherited).source, "the workflow's top-level permissions:");
+  assert.equal(grantedLevel(effectiveGrant(inherited).grant, 'pages'), 'write');
+  const neither = effectiveGrant(grantCall('', ''));
+  assert.equal(neither.grant, DEFAULT_GRANT);
+  assert.match(neither.source, /^no permissions: in the job or the workflow, so the repository's default token setting decides; .* this family declares permissions instead$/);
+  assert.deepEqual(['contents', 'packages', 'metadata', 'pages'].map((scope) => grantedLevel(DEFAULT_GRANT, scope)), ['read', 'read', 'read', 'none']);
+});
+
+test('read-all and write-all give every scope their level, and a named scope overrides it', () => {
+  assert.equal(grantedLevel({ all: 'write', scopes: new Map() }, 'security-events'), 'write');
+  assert.equal(grantedLevel({ all: 'read', scopes: new Map([['pages', 'none']]) }, 'pages'), 'none');
+  assert.equal(grantedLevel({ all: null, scopes: new Map() }, 'contents'), 'none');
+});
+
+test('a when applies by the input the job passes, or by its default when it passes none, and an expression is decided by the run', () => {
+  const [reserve] = PERMISSIONS.workflows['build-prepare.yml'].when;
+  const [notes, promote] = PERMISSIONS.workflows['publish-store.yml'].when;
+  const passing = (value) => ({ with: new Map(value === undefined ? [] : [['reserve-tag', value], ['notes', value], ['promote', value]]), unreadable: false });
+  assert.equal(whenApplies(reserve, passing(undefined)), false, 'absent, the default false');
+  assert.equal(whenApplies(promote, passing(undefined)), true, 'absent, the default true');
+  assert.equal(whenApplies({ ...promote, default: 'true' }, passing(undefined)), true, 'a default written as a string');
+  assert.equal(whenApplies(notes, passing(undefined)), false, 'absent, a null default is not set');
+  assert.equal(whenApplies({ ...notes, default: 'auto' }, passing(undefined)), true, 'absent, a non-empty default is set');
+  for (const value of ['true', 'True', "'true'", 'true # reserve it']) assert.equal(whenApplies(reserve, passing(value)), true, value);
+  for (const value of ['false', "''"]) assert.equal(whenApplies(reserve, passing(value)), false, value);
+  assert.equal(whenApplies(notes, passing('fastlane/notes')), true);
+  assert.equal(whenApplies(notes, passing("''")), false);
+  assert.equal(whenApplies(reserve, passing('${{ inputs.reserve }}')), 'maybe');
+  assert.equal(whenApplies(notes, passing("'${{ vars.NOTES }}'")), 'maybe');
+  assert.equal(whenApplies(reserve, { with: new Map(), unreadable: true }), 'maybe', 'an inline with: this does not read');
+  assert.equal(whenApplies(reserve, { with: new Map([['reserve-tag', 'true']]), unreadable: true }), true);
+});
+
+test('each scope a grant falls short of is one sentence, naming the file, job, workflow, scope and both levels', () => {
+  const production = grantCall('permissions:\n  contents: read\n', '    permissions:\n      contents: write\n      actions: write\n      pages: read\n', 'publish-production.yml');
+  assert.deepEqual(grantProblems(production, PERMISSIONS.workflows['publish-production.yml']), [
+    "cd.yml (job release, calling publish-production.yml) needs security-events: write, and grants security-events: none (the job's permissions:)",
+    "cd.yml (job release, calling publish-production.yml) needs pages: write, and grants pages: read (the job's permissions:)",
+    "cd.yml (job release, calling publish-production.yml) needs id-token: write, and grants id-token: none (the job's permissions:)",
+  ]);
+  const everything = grantCall('', '    permissions: write-all\n', 'publish-production.yml');
+  assert.deepEqual(grantProblems(everything, PERMISSIONS.workflows['publish-production.yml']), [], 'write covers read');
+});
+
+test('a when that applies names its input and why, and one only the run decides reads as may need', () => {
+  const needs = PERMISSIONS.workflows['build-prepare.yml'];
+  const reserving = grantCall('permissions:\n  contents: read\n', '    with:\n      reserve-tag: true\n');
+  assert.deepEqual(grantProblems(reserving, needs), [
+    "cd.yml (job release, calling build-prepare.yml) needs contents: write when reserve-tag is true (the Reserve tag step pushes the version tag), and grants contents: read (the workflow's top-level permissions:)",
+  ]);
+  assert.deepEqual(grantProblems(grantCall('permissions:\n  contents: read\n', ''), needs), [], 'reserve-tag defaults to false');
+  const decided = grantCall('permissions:\n  contents: read\n', '    with:\n      reserve-tag: ${{ inputs.reserve }}\n');
+  assert.deepEqual(grantProblems(decided, needs), [
+    "cd.yml (job release, calling build-prepare.yml) may need contents: write when reserve-tag is true (the Reserve tag step pushes the version tag), and it passes reserve-tag: ${{ inputs.reserve }}, which only the run decides, and grants contents: read (the workflow's top-level permissions:)",
+  ]);
+  const inline = grantCall('', '    with: { reserve-tag: true }\n');
+  assert.deepEqual(grantProblems(inline, needs), [
+    "cd.yml (job release, calling build-prepare.yml) may need contents: write when reserve-tag is true (the Reserve tag step pushes the version tag), and its with: is written inline, which this does not read, and grants contents: read (no permissions: in the job or the workflow, so the repository's default token setting decides; read as GitHub's default for a new repository (contents, packages and metadata read), and this family declares permissions instead)",
+  ]);
+});
+
+test('a set input, and a scope the job surely needs, come before what it only may need', () => {
+  const needs = PERMISSIONS.workflows['publish-store.yml'];
+  const store = grantCall('', '    permissions:\n      contents: read\n    with:\n      notes: fastlane/notes\n      promote: ${{ inputs.promote }}\n', 'publish-store.yml');
+  assert.deepEqual(grantProblems(store, needs), [
+    "cd.yml (job release, calling publish-store.yml) needs pull-requests: read when notes is set (the notes step reads the merged pull requests), and grants pull-requests: none (the job's permissions:)",
+    "cd.yml (job release, calling publish-store.yml) may need actions: write when promote is true (the promote step dispatches a run), and it passes promote: ${{ inputs.promote }}, which only the run decides, and grants actions: none (the job's permissions:)",
+  ]);
+  // contents: the job surely needs read and may need write; read granted, so the may-need is what is named.
+  const both = { always: { contents: 'read' }, when: [{ input: 'reserve-tag', is: 'true', default: false, grants: { contents: 'write' }, why: 'it pushes' }] };
+  const maybe = grantCall('permissions: {}\n', '    with:\n      reserve-tag: ${{ inputs.reserve }}\n');
+  assert.deepEqual(grantProblems(maybe, both), [
+    "cd.yml (job release, calling build-prepare.yml) needs contents: read, and grants contents: none (the workflow's top-level permissions:)",
+  ], 'one finding per scope: the sure need, when it is short too');
+  const readOnly = grantCall('permissions:\n  contents: read\n', '    with:\n      reserve-tag: ${{ inputs.reserve }}\n');
+  assert.match(grantProblems(readOnly, both)[0], /may need contents: write when reserve-tag is true \(it pushes\)/);
+  assert.deepEqual(grantProblems(readOnly, {}), [], 'a workflow entry with neither always nor when needs nothing');
+});
+
+test('the strongest sure need of a scope is the one named, and a level GitHub does not grant counts as none', () => {
+  const needs = { always: { contents: 'write' }, when: [{ input: 'reserve-tag', is: 'true', default: true, grants: { contents: 'read' }, why: 'it reads' }] };
+  assert.deepEqual(grantProblems(grantCall('permissions:\n  contents: maintain\n', ''), needs), [
+    "cd.yml (job release, calling build-prepare.yml) needs contents: write, and grants contents: maintain (the workflow's top-level permissions:)",
+  ]);
+});
+
+test('the caller-permissions row passes every calling job that grants enough, and blocks naming each that does not', () => {
+  const row = req('caller-permissions.reusable-workflows');
+  const callers = {
+    'ci.yml': grantCaller('permissions:\n  contents: read\n', ['checks', 'check.yml'], ['prepare', 'build-prepare.yml', '    permissions:\n      contents: write\n    with:\n      reserve-tag: true\n']),
+    'cd-production.yml': grantCaller('permissions:\n  contents: read\n', ['production', 'publish-production.yml', '    permissions:\n      contents: write\n      security-events: write\n      actions: read\n']),
+  };
+  const c = { ...consumer({ callers }), callerPermissions: PERMISSIONS };
+  assert.deepEqual(checkRequirement(row, c), {
+    status: 'missing',
+    reason:
+      "cd-production.yml (job production, calling publish-production.yml) needs pages: write, and grants pages: none (the job's permissions:); " +
+      "cd-production.yml (job production, calling publish-production.yml) needs id-token: write, and grants id-token: none (the job's permissions:)",
+  });
+  const fixed = callers['cd-production.yml'].replace('      actions: read\n', '      actions: read\n      pages: write\n      id-token: write\n');
+  assert.deepEqual(checkRequirement(row, { ...consumer({ callers: { ...callers, 'cd-production.yml': fixed } }), callerPermissions: PERMISSIONS }), { status: 'ok', detail: undefined });
+  const result = check(readContract(), c).find((r) => r.req.id === row.id);
+  assert.equal(result.level, 'fail');
+  assert.match(formatResult(result), /^FAIL {2}permissions each calling job grants: cd-production\.yml \(job production, calling publish-production\.yml\) needs pages: write, .*\. Fix: Give each job that calls a shared workflow a permissions: block/);
+});
+
+test('a job whose permissions: this cannot read is named in the pass, and a workflow the table does not list needs nothing', () => {
+  const row = req('caller-permissions.reusable-workflows');
+  const callers = { 'cd.yml': grantCaller('', ['odd', 'publish-production.yml', '    permissions: ${{ inputs.permissions }}\n'], ['title', 'pr-title.yml']) };
+  assert.deepEqual(checkRequirement(row, { ...consumer({ callers }), callerPermissions: PERMISSIONS }), {
+    status: 'ok',
+    detail: 'cd.yml (job odd) grants permissions: ${{ inputs.permissions }}, which this does not read',
+  });
+});
+
+test('the table is read only when a job calls a shared workflow, and a missing one is a setup error naming the file', () => {
+  const row = req('caller-permissions.reusable-workflows');
+  const absent = path.join(tree(), 'caller-permissions.json');
+  const nothing = { ...consumer(), callerPermissions: undefined, callerPermissionsFile: absent };
+  assert.deepEqual(checkRequirement(row, nothing), { status: 'ok', detail: undefined });
+  const calling = { ...consumer({ callers: { 'ci.yml': grantCaller('', ['checks', 'check.yml']) } }), callerPermissions: undefined, callerPermissionsFile: absent };
+  assert.throws(() => checkRequirement(row, calling), (error) => error.message === `::error::${absent} is missing: check-contract reads from it what each reusable workflow needs its caller to grant. Reinstall @blinkbitcoin/app-tooling at the pinned commit`);
+});
+
+test('the table is refused when it is not JSON or has no workflows object, and read from the file named', () => {
+  const root = tree({ 'broken.json': '{', 'empty.json': '{}', 'null.json': '{"workflows": null}', 'table.json': JSON.stringify(PERMISSIONS) });
+  assert.throws(() => readCallerPermissions(path.join(root, 'broken.json')), new RegExp(`^Error: ::error::${path.join(root, 'broken.json')} is not valid JSON: `));
+  for (const name of ['empty.json', 'null.json']) {
+    assert.throws(() => readCallerPermissions(path.join(root, name)), { message: `::error::${path.join(root, name)} has no "workflows" object, so it says nothing about what a caller must grant` });
+  }
+  assert.deepEqual(readCallerPermissions(path.join(root, 'table.json')), PERMISSIONS);
+});
+
+// Needs the generated table beside contract.json, which the package ships.
+test('the table read by default is the one beside contract.json', () => {
+  assert.deepEqual(readCallerPermissions(), JSON.parse(readFileSync(new URL('./caller-permissions.json', import.meta.url), 'utf8')));
+});
+
 test('a config this repository does not have is skipped, not failed', () => {
   // A consumer with no biome.json does not use biome, so nothing of ours is in
   // its reach and there is nothing for it to exclude.
@@ -576,25 +914,37 @@ test('a config that globs the whole tree must exclude the .workflows checkout', 
   assert.equal(checkRequirement(req('ignores-workflows.biome-json'), excluded).status, 'ok');
 });
 
-test('a config that takes the exclusion from the shared Expo preset is satisfied by naming it', () => {
+test('a config that takes the exclusion from a shared preset is satisfied by naming it', () => {
   const via = (target, id, text) => checkRequirement(req(id), consumer({ files: { [target]: text } }));
-  const biome = via('biome.json', 'ignores-workflows.biome-json', '{"extends":["@blinkbitcoin/app-tooling/expo/biome"]}');
-  assert.deepEqual([biome.status, biome.detail], ['ok', 'through expo/biome']);
-  assert.equal(via('biome.json', 'ignores-workflows.biome-json', '{"extends":["@blinkbitcoin/app-tooling/expo/biome.json"]}').status, 'ok');
-  assert.equal(
-    via('eslint.config.mjs', 'ignores-workflows.eslint-configuration', "import { createEslintConfig } from '@blinkbitcoin/app-tooling/expo/eslint';").status,
-    'ok',
+  const biome = via('biome.json', 'ignores-workflows.biome-json', '{"extends":["@blinkbitcoin/app-tooling/presets/biome"]}');
+  assert.deepEqual([biome.status, biome.detail], ['ok', 'through presets/biome']);
+  assert.equal(via('biome.json', 'ignores-workflows.biome-json', '{"extends":["@blinkbitcoin/app-tooling/presets/biome.json"]}').status, 'ok');
+  // The path 0.12 published the Biome preset under is an alias of presets/biome, so an app on it passes.
+  const alias = via('biome.json', 'ignores-workflows.biome-json', '{"extends":["@blinkbitcoin/app-tooling/expo/biome"]}');
+  assert.deepEqual([alias.status, alias.detail], ['ok', 'through expo/biome']);
+  // Each path WORKFLOWS_PRESETS names is one the package exports.
+  const exported = Object.keys(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).exports);
+  for (const name of Object.values(WORKFLOWS_PRESETS).flat()) {
+    assert.ok(exported.includes(`./${name}`), `${name} is not exported`);
+  }
+  const oxlint = via(
+    'oxlint.config.mts',
+    'ignores-workflows.oxlint-configuration',
+    "import { createOxlintConfig } from '@blinkbitcoin/app-tooling/presets/oxlint';",
   );
+  assert.deepEqual([oxlint.status, oxlint.detail], ['ok', 'through presets/oxlint']);
+  assert.equal(via('oxlint.config.mts', 'ignores-workflows.oxlint-configuration', 'export default { ignorePatterns: [] };').status, 'missing');
+  assert.equal(via('oxlint.config.mts', 'ignores-workflows.oxlint-configuration', "export default { ignorePatterns: ['.workflows/**'] };").status, 'ok');
   assert.equal(
     via('jest.config.ts', 'ignores-workflows.jest-configuration', "import { createJestConfig } from '@blinkbitcoin/app-tooling/expo/jest';").status,
     'ok',
   );
   // Only the preset for that tool counts: another tool's preset, a sub-path and a prefix do not.
-  for (const text of ['{"extends":["@blinkbitcoin/app-tooling/expo/jest"]}', '@blinkbitcoin/app-tooling/expo/biomes"', '@blinkbitcoin/app-tooling/expo/biome/x"']) {
+  for (const text of ['{"extends":["@blinkbitcoin/app-tooling/expo/jest"]}', '@blinkbitcoin/app-tooling/presets/biomes"', '@blinkbitcoin/app-tooling/presets/biome/x"']) {
     assert.equal(via('biome.json', 'ignores-workflows.biome-json', text).status, 'missing', text);
   }
   // A tool with no preset that excludes it still has to name the directory.
-  assert.equal(via('tsconfig.json', 'ignores-workflows.tsconfig-json', '{"extends":["@blinkbitcoin/app-tooling/expo/tsconfig.base.json"]}').status, 'missing');
+  assert.equal(via('tsconfig.json', 'ignores-workflows.tsconfig-json', '{"extends":["@blinkbitcoin/app-tooling/presets/tsconfig.base.json"]}').status, 'missing');
 });
 
 test('knip is satisfied by globs that never reach into .workflows', () => {
@@ -867,10 +1217,10 @@ function sink() {
 }
 
 /** Runs `main` against a real directory; the environment is empty unless given. */
-function runMain(argv, { env = {}, io, cwd = '/', contractFile } = {}) {
+function runMain(argv, { env = {}, io, cwd = '/', contractFile, callerPermissionsFile } = {}) {
   const stdout = sink();
   const stderr = sink();
-  const code = main(argv, { stdout, stderr, env, cwd, contractFile, ...(io ? { io } : {}) });
+  const code = main(argv, { stdout, stderr, env, cwd, contractFile, callerPermissionsFile, ...(io ? { io } : {}) });
   return { code, stdout: stdout.text, stderr: stderr.text };
 }
 
@@ -1028,6 +1378,13 @@ test('the one-pin requirement names a package left behind by a pin bump', () => 
   });
 });
 
+test('the one-pin requirement fails on a package linked to a local clone, naming the fix', () => {
+  const c = consumer({ callers: pinnedCaller(), pkg: { devDependencies: { '@blinkbitcoin/app-tooling': 'link:/clone/packages/app-tooling' } } });
+  const result = checkRequirement(req('one-pin.one-commit'), c);
+  assert.equal(result.status, 'missing');
+  assert.match(result.reason, /as link:\/clone\/packages\/app-tooling, a local clone that exists on one machine only: run `pnpm exec sync-tooling` without --from to pin a shared-workflows commit/);
+});
+
 test('the one-pin requirement joins every problem into one reason', () => {
   const c = consumer({ callers: { ...pinnedCaller(), 'cd.yml': pinnedCaller('v0')['ci.yml'] } });
   const result = checkRequirement(req('one-pin.one-commit'), c);
@@ -1043,7 +1400,7 @@ test('a no-copy requirement names the one copy the consumer still holds', () => 
   const c = consumer({ files: { 'scripts/check-diagrams.test.mjs': '' } });
   assert.deepEqual(checkRequirement(req('no-copy.check-diagrams'), c), {
     status: 'missing',
-    reason: 'scripts/check-diagrams.test.mjs is a copy of what this family ships',
+    reason: 'scripts/check-diagrams.test.mjs is a copy of the check-diagrams program @blinkbitcoin/app-tooling ships: use that instead',
   });
 });
 
@@ -1051,8 +1408,23 @@ test('a no-copy requirement names every copy the consumer still holds', () => {
   const c = consumer({ files: { 'scripts/check-diagrams.mjs': '', 'scripts/check-diagrams.test.mjs': '' } });
   assert.deepEqual(checkRequirement(req('no-copy.check-diagrams'), c), {
     status: 'missing',
-    reason: 'scripts/check-diagrams.mjs, scripts/check-diagrams.test.mjs are copies of what this family ships',
+    reason: 'scripts/check-diagrams.mjs, scripts/check-diagrams.test.mjs are copies of the check-diagrams program @blinkbitcoin/app-tooling ships: use that instead',
   });
+});
+
+test('an ESLint configuration blocks the contract check, and the fix names what replaces it and where the rules go', () => {
+  const c = consumer({ files: { 'eslint.config.ts': '' }, callers: { 'ci.yml': CALLER } });
+  const result = check(readContract(), c).find((r) => r.req.id === 'no-copy.eslint-configuration');
+  assert.equal(result.level, 'fail');
+  assert.equal(
+    result.reason,
+    'eslint.config.ts is a copy of the lint rules @blinkbitcoin/app-tooling ships as the oxlint and Biome presets, which replace ESLint (docs/decisions/0026): use that instead',
+  );
+  assert.match(result.req.fix, /oxlint and Biome replace ESLint/);
+  assert.match(result.req.fix, /oxlint\.config\.mts/);
+  assert.match(result.req.fix, /biome\.json/);
+  for (const name of ['js', 'mjs', 'cjs', 'ts', 'mts', 'cts']) assert.ok(result.req.target.includes(`eslint.config.${name}`), name);
+  assert.equal(check(readContract(), consumer({ callers: { 'ci.yml': CALLER } })).find((r) => r.req.id === 'no-copy.eslint-configuration').level, 'ok');
 });
 
 test('a copy blocks the contract check wherever check.yml is called, named by what it copies', () => {
@@ -1064,7 +1436,7 @@ test('a copy blocks the contract check wherever check.yml is called, named by wh
   assert.equal(result.level, 'fail');
   assert.match(
     formatResult(result),
-    /^FAIL {2}no copy of resolve-version\.sh: scripts\/release\/resolve-version\.sh is a copy of what this family ships\. Fix: Delete /,
+    /^FAIL {2}no copy of resolve-version\.sh: scripts\/release\/resolve-version\.sh is a copy of release\/resolve-version\.sh, which @blinkbitcoin\/app-tooling ships and build-prepare\.yml runs: use that instead\. Fix: Delete /,
   );
 });
 
@@ -1076,6 +1448,7 @@ test('every no-copy requirement lists paths, names what it copies and starts its
     assert.match(r.label, /^no copy of /, `${r.id}: the report names what the files copy`);
     assert.equal(r.guide, 'no-copies-of-this-family', `${r.id}: points at the guide section that explains the rule`);
     assert.match(r.fix, /^Delete /, `${r.id}: the fix starts with what to delete`);
+    assert.match(r.neededBy.split(';')[0], /\S/, `${r.id}: neededBy opens by naming the shared copy the message tells the consumer to use`);
   }
 });
 
@@ -1247,7 +1620,7 @@ test('the root defaults to the working directory the program was given', () => {
   const root = tree({ 'package.json': '{}', 'scripts/badges/render.mjs': '' });
   const { code, stdout } = runMain(['--profile', 'badges'], { cwd: root });
   assert.equal(code, 1);
-  assert.match(stdout, /^native stack: bare \(expo is not a dependency in package\.json\)\nFAIL {2}no copy of gen-badges: scripts\/badges\/render\.mjs is a copy of what this family ships\./);
+  assert.match(stdout, /^native stack: bare \(expo is not a dependency in package\.json\)\nFAIL {2}no copy of gen-badges: scripts\/badges\/render\.mjs is a copy of the gen-badges program @blinkbitcoin\/app-tooling ships and publish-badges\.yml runs: use that instead\./);
 });
 
 // publish-badges.yml renders with the package's gen-badges now, so calling
@@ -1259,6 +1632,17 @@ test('calling publish-badges.yml needs no gen:badges script, and a copy of the r
   const copied = badges({ 'package.json': '{}', 'scripts/badges/badge.mjs': '', 'scripts/badges/status-badge.test.mjs': '' });
   assert.deepEqual(copied.map((r) => [r.req.id, r.level]), [['no-copy.gen-badges', 'fail']]);
   assert.match(copied[0].reason, /scripts\/badges\/badge\.mjs, scripts\/badges\/status-badge\.test\.mjs are copies/);
+});
+
+test('main reads the caller-permissions table it is given, and stops naming a table that is not there', () => {
+  const caller = grantCaller('permissions:\n  contents: read\n', ['checks', 'check.yml'], ['production', 'publish-production.yml']);
+  const root = tree({ '.github/workflows/ci.yml': caller, 'table.json': JSON.stringify(PERMISSIONS) });
+  const { stdout } = runMain(['--root', root, '--profile', 'checks'], { callerPermissionsFile: path.join(root, 'table.json') });
+  assert.match(stdout, /^FAIL {2}permissions each calling job grants: ci\.yml \(job production, calling publish-production\.yml\) needs contents: write, and grants contents: read \(the workflow's top-level permissions:\); /m);
+  const absent = path.join(root, 'absent.json');
+  const missingTable = runMain(['--root', root, '--profile', 'checks'], { callerPermissionsFile: absent });
+  assert.equal(missingTable.code, 1);
+  assert.equal(missingTable.stderr, `::error::${absent} is missing: check-contract reads from it what each reusable workflow needs its caller to grant. Reinstall @blinkbitcoin/app-tooling at the pinned commit\n`);
 });
 
 test('a degraded-only consumer exits 0 and counts what degraded', () => {
@@ -1687,8 +2071,15 @@ test('the contract tags exactly the Expo rows expo, and the committed-project ro
     'package-script.check-expo-health',
     'file.expo-configuration',
     'package-dep.fingerprint',
+    'package-dep.expo-build-properties',
   ]);
-  assert.deepEqual(tagged('bare'), ['tracked-dir.ios-e2e', 'tracked-dir.android-e2e', 'tracked-dir.ios-build', 'tracked-dir.android-build']);
+  assert.deepEqual(tagged('bare'), [
+    'tracked-dir.ios-e2e',
+    'tracked-dir.android-e2e',
+    'tracked-dir.ios-build',
+    'tracked-dir.android-build',
+    'file-mentions.android-release-signing',
+  ]);
   for (const r of readContract().requirements.filter((x) => x.kind === 'tracked-dir')) {
     assert.ok(['ios', 'android'].includes(r.target), `${r.id}: a native project directory`);
   }
@@ -1717,7 +2108,7 @@ test('callers passing two different stacks is an error naming each and where', (
 });
 
 test('a consumer read from disk carries its stack, detected from package.json and git', () => {
-  const expo = JSON.stringify({ devDependencies: { expo: '~57.0.0' } });
+  const expo = JSON.stringify({ devDependencies: { expo: '~58.1.2' } });
   assert.deepEqual(readConsumer(tree({ 'package.json': expo })).stack, { stack: 'expo', reason: 'expo is a dependency and git tracks no ios/' });
   assert.equal(readConsumer(tree({ 'package.json': '{}' })).stack.stack, 'bare');
   assert.equal(readConsumer(tree()).stack.stack, 'bare');
@@ -1787,6 +2178,65 @@ test('a release row naming a leaf and its pipeline applies to a caller of either
   // A caller of the beta pipeline builds nothing, so neither project is asked for.
   const beta = check(readContract(), consumer({ callers: { 'cd.yml': caller('publish-beta.yml') }, stack: BARE_STACK }));
   assert.equal(beta.find((r) => r.req.id === 'tracked-dir.ios-build').level, 'skip');
+});
+
+test('a prerelease that ships needs a dependencyAge exception, on every pull request, as the weekly age check asks', () => {
+  const row = (pkg, files = {}) => check(readContract(), consumer({ pkg, files })).find((r) => r.req.id === 'runtime-prereleases.package-json');
+  const stable = row({ dependencies: { react: '19.2.0' }, devDependencies: { typescript: '7.1.0-beta' } });
+  assert.deepEqual([stable.level, stable.detail], ['ok', undefined], 'a development prerelease needs no reason');
+  const pkg = { dependencies: { screenguard: '^2.0.0-beta5' }, optionalDependencies: { maps: '3.0.0-rc.1' } };
+  const unnamed = row(pkg);
+  assert.deepEqual(
+    [unnamed.level, unnamed.reason],
+    ['fail', 'no dependencyAge exception in app-tooling.json allows screenguard ^2.0.0-beta5 (dependencies), maps 3.0.0-rc.1 (optionalDependencies)'],
+  );
+  const exceptions = (list) => ({ 'app-tooling.json': JSON.stringify({ dependencyAge: { exceptions: list } }) });
+  const lapsed = row(pkg, exceptions([{ name: 'screenguard', reason: 'the 2.0 API' }, { name: 'maps', reason: 'was waiting', until: '2026-11-30' }]));
+  assert.deepEqual([lapsed.level, lapsed.reason], ['fail', 'no dependencyAge exception in app-tooling.json allows maps 3.0.0-rc.1 (optionalDependencies; its exception lapsed on 2026-11-30)']);
+  const named = row(pkg, exceptions([{ name: 'screenguard', version: '^2.0.0-beta5', reason: 'the 2.0 API' }, { name: 'maps', version: '3.0.0-rc.1', reason: 'the rc fixes offline tiles' }]));
+  assert.deepEqual([named.level, named.detail], ['ok', '2 allowed']);
+  // The next beta is a decision again: the exception names the one before it.
+  assert.equal(row({ dependencies: { screenguard: '^2.0.0-beta6' } }, exceptions([{ name: 'screenguard', version: '^2.0.0-beta5', reason: 'r' }])).level, 'fail');
+  const broken = row(pkg, { 'app-tooling.json': '{ "dependencyAge": { "exceptions": [{ "name": "maps" }] } }' });
+  assert.deepEqual([broken.level, broken.reason], ['fail', 'app-tooling.json: "dependencyAge.exceptions[0]" needs a reason: a non-empty string']);
+});
+
+// android/app/build.gradle as the React Native template writes it, and as a
+// bare app that reads the upload key the Android lane passes.
+const HARD_CODED_SIGNING = "signingConfigs {\n  release {\n    storeFile file('release.keystore')\n    storePassword 'android'\n  }\n}\n";
+const PROPERTY_SIGNING = [
+  "def uploadKeystore = project.findProperty('ANDROID_UPLOAD_STORE_FILE')",
+  "storePassword project.property('ANDROID_UPLOAD_STORE_PASSWORD')",
+  "keyAlias project.property('ANDROID_UPLOAD_KEY_ALIAS')",
+  "keyPassword project.property('ANDROID_UPLOAD_KEY_PASSWORD')",
+].join('\n');
+
+test('a bare app that builds Android must read the four upload-key properties the lane signs with', () => {
+  const signing = (files, callers = { 'cd.yml': caller('build-android.yml') }, stack = BARE_STACK) =>
+    check(readContract(), consumer({ callers, stack, files, tracked: ['android'] })).find((r) => r.req.id === 'file-mentions.android-release-signing');
+  const fine = signing({ 'android/app/build.gradle': PROPERTY_SIGNING });
+  assert.deepEqual([fine.level, fine.detail], ['ok', 'android/app/build.gradle']);
+  // The Kotlin form is read when there is no Groovy one.
+  assert.equal(signing({ 'android/app/build.gradle.kts': PROPERTY_SIGNING }).detail, 'android/app/build.gradle.kts');
+  const hard = signing({ 'android/app/build.gradle': HARD_CODED_SIGNING });
+  assert.deepEqual(
+    [hard.level, hard.reason],
+    ['fail', 'android/app/build.gradle never mentions ANDROID_UPLOAD_STORE_FILE, ANDROID_UPLOAD_STORE_PASSWORD, ANDROID_UPLOAD_KEY_ALIAS, ANDROID_UPLOAD_KEY_PASSWORD'],
+  );
+  // One name missing is named alone.
+  const partial = signing({ 'android/app/build.gradle': PROPERTY_SIGNING.replace('ANDROID_UPLOAD_KEY_ALIAS', 'UPLOAD_ALIAS') });
+  assert.equal(partial.reason, 'android/app/build.gradle never mentions ANDROID_UPLOAD_KEY_ALIAS');
+  // The Groovy file wins when both are there, as Gradle reads only one.
+  const both = signing({ 'android/app/build.gradle': HARD_CODED_SIGNING, 'android/app/build.gradle.kts': PROPERTY_SIGNING });
+  assert.equal(both.level, 'fail');
+  assert.deepEqual([signing({}).level, signing({}).reason], ['fail', 'no android/app/build.gradle or android/app/build.gradle.kts']);
+  // There but unreadable (a directory by that name) mentions nothing.
+  const unreadable = check(readContract(), consumer({ callers: { 'cd.yml': caller('build-android.yml') }, stack: BARE_STACK, dirs: ['android/app/build.gradle'] }));
+  assert.match(unreadable.find((r) => r.req.id === 'file-mentions.android-release-signing').reason, /^android\/app\/build\.gradle never mentions ANDROID_UPLOAD_STORE_FILE, /);
+  // The pipeline that calls the build is held to it too; a caller of neither, and an Expo app, are not.
+  assert.equal(signing({}, { 'cd.yml': caller('publish-internal.yml') }).level, 'fail');
+  assert.equal(signing({}, { 'cd.yml': caller('build-ios.yml') }).level, 'skip');
+  assert.equal(signing({}, { 'cd.yml': caller('build-android.yml') }, EXPO_STACK).level, 'skip');
 });
 
 test('the default io asks git which directories it tracks', () => {
@@ -2019,4 +2469,31 @@ test('main answers --help with its usage on stdout and exit 0, before anything e
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +check-contract(?: |$)/m);
   assert.deepEqual(err, []);
+});
+
+// --- the shared npm versions -------------------------------------------------
+
+test('dev-dependency-pins holds the shared packages to the exact versions this commit pins, for the stack', () => {
+  const { pins } = readDevDependencies();
+  const row = req('dev-dependency-pins.package-json');
+  const exact = (names) => ({ devDependencies: Object.fromEntries(names.map((name) => [name, pins[name]])) });
+  const shared = ['@biomejs/biome', '@commitlint/cli', '@commitlint/config-conventional', '@typescript/native', 'knip', 'lefthook', 'oxlint'];
+  assert.equal(checkRequirement(row, consumer({ pkg: exact(shared), stack: BARE_STACK })).status, 'ok');
+  // The same package.json on an Expo app lacks the Expo packages.
+  const expo = checkRequirement(row, consumer({ pkg: exact(shared), stack: EXPO_STACK }));
+  assert.equal(expo.status, 'missing');
+  assert.match(expo.reason, new RegExp(`eslint-plugin-expo is missing; the shared version is ${pins['eslint-plugin-expo']}`));
+  const caret = checkRequirement(row, consumer({ pkg: { devDependencies: { ...exact(shared).devDependencies, oxlint: `^${pins.oxlint}` } }, stack: BARE_STACK }));
+  assert.equal(caret.reason, `oxlint is ^${pins.oxlint}; the shared version is ${pins.oxlint}`);
+  assert.equal(checkRequirement(row, { ...consumer({ stack: BARE_STACK }), pkg: null }).status, 'missing', 'no package.json at all');
+});
+
+test('dev-dependency-pins reads the profiles check() found: a caller of build-web.yml takes Playwright too', () => {
+  const { pins } = readDevDependencies();
+  const names = ['@biomejs/biome', '@commitlint/cli', '@commitlint/config-conventional', '@typescript/native', 'knip', 'lefthook', 'oxlint'];
+  const pkg = { devDependencies: Object.fromEntries(names.map((name) => [name, pins[name]])) };
+  const callers = { 'ci.yml': 'jobs:\n  a:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0\n  b:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@v0\n' };
+  const result = check(readContract(), consumer({ pkg, callers, stack: BARE_STACK })).find((r) => r.req.id === 'dev-dependency-pins.package-json');
+  assert.equal(result.level, 'fail');
+  assert.match(result.reason, /^@playwright\/test is missing/);
 });

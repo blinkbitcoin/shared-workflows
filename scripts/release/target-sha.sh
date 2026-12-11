@@ -8,7 +8,12 @@
 # it would check the wrong commit's CI run, and stamping it into build-info.json
 # would label the binary with a commit it was not built from.
 #
-# Usage: target-sha.sh [TAG]   (empty TAG falls back to $GITHUB_SHA, then HEAD)
+# Without one, the answer is the commit build-prepare checked out (HEAD of the
+# consumer checkout), never `github.sha`: that is the caller's commit, and a
+# caller that passes another `repository`, or a `ref` that is not its own
+# commit, would otherwise tag, gate and stamp a commit it did not prepare.
+#
+# Usage: target-sha.sh [TAG]   (empty TAG uses HEAD of the consumer checkout)
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 require_cmd git
@@ -28,8 +33,9 @@ if [ -n "$tag" ]; then
   [ -n "$sha" ] || die "tag $tag does not resolve to a commit in this checkout - check out the tag (ref: $tag) or fetch tags"
   log "release tag $tag -> $sha"
 else
-  sha="${GITHUB_SHA:-$(git rev-parse HEAD)}"
-  log "no release tag - using $sha"
+  sha="$(git rev-parse --verify --quiet 'HEAD^{commit}' 2>/dev/null || true)"
+  [ -n "$sha" ] || die "HEAD does not resolve to a commit in $root - the consumer checkout has no commit to prepare"
+  log "no release tag - using the checked-out commit $sha"
 fi
 
 gh_output sha "$sha"

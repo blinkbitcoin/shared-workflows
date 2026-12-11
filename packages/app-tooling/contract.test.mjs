@@ -121,6 +121,10 @@ test('every other field a requirement can carry is held to its shape', () => {
   assert.deepEqual(one((r) => (r.id = 'Pinned Tool')), ['$.requirements[0].id: does not match ^[a-z-]+\\.[a-z0-9-]+$']);
   const lane = CONTRACT.requirements.findIndex((r) => r.kind === 'lane-environment');
   assert.deepEqual(problemsOf(mutated((c) => delete c.requirements[lane].prefix)), [`$.requirements[${lane}]: has no prefix`]);
+  const mentions = CONTRACT.requirements.findIndex((r) => r.kind === 'file-mentions');
+  assert.deepEqual(problemsOf(mutated((c) => delete c.requirements[mentions].files)), [`$.requirements[${mentions}]: has no files`]);
+  assert.deepEqual(problemsOf(mutated((c) => (c.requirements[mentions].target = 'ANDROID_UPLOAD_STORE_FILE'))), [`$.requirements[${mentions}].target: is string, not array`]);
+  assert.deepEqual(problemsOf(mutated((c) => (c.requirements[mentions].files = []))), [`$.requirements[${mentions}].files: fewer than 1 items`]);
 });
 
 test('the profiles are all there, each by its workflow files', () => {

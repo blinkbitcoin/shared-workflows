@@ -33,7 +33,7 @@ on:
       macos-runner:
         description: Runner label for macOS jobs
         type: string
-        default: 'macos-26'
+        default: 'xcode-27'
       native-cache-version:
         description: Native cache key prefix
         type: string
@@ -87,7 +87,17 @@ on:
         type: string
         default: ''
       store-uploads-enabled:
-        description: Whether the store jobs run. Off, the pipeline still builds, verifies and publishes its artifacts, so a repository with no store credentials works
+        description: Whether the store promotion jobs run. Off, no store is touched, and the pipeline still moves the GitHub release onto the tag, publishes its store notes and, with ota-enabled on, the OTA update, so a repository with no store credentials works
+        type: boolean
+        default: false
+      dry-run:
+        description: >-
+          Run every store job without touching a store. Each publish-store.yml
+          call gets it as its own dry-run input, which sets DRY_RUN=1 for the
+          lane: the package's store_action (fastlane/lanes/shared.rb) logs every
+          App Store Connect, Google Play and AppGallery call and returns canned
+          data instead of making it. The store jobs still run only when
+          store-uploads-enabled is on; off, a release behaves exactly as without it
         type: boolean
         default: false
       huawei-uploads-enabled:
@@ -103,9 +113,9 @@ on:
         type: boolean
         default: false
       ota-cli-version:
-        description: Pinned OTA CLI version (empty takes publish-ota.yml's default)
+        description: Exact eoas version for the OTA publish; the default is the one this release of shared-workflows pins (packages/app-tooling/versions.json). Empty fails the publish (scripts/ota/publish.sh refuses an unpinned CLI)
         type: string
-        default: ''
+        default: '3.2.8'
       manifest-url:
         description: Update server manifest URL for the smoke check after a publish (empty skips it)
         type: string
@@ -211,6 +221,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: ios
       lane: promote_beta
+      dry-run: ${{ inputs.dry-run }}
       # Promotion is an App Store Connect API call: no Xcode, so no macOS runner.
       environment: ${{ inputs.stage-environment }}
       artifacts: build-info
@@ -250,6 +261,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: android
       lane: promote_beta
+      dry-run: ${{ inputs.dry-run }}
       environment: ${{ inputs.stage-environment }}
       artifacts: build-info
       environment-variables: ${{ format('{{"APP_VARIANT":{0}}}', toJSON(inputs.app-variant)) }}
@@ -302,8 +314,11 @@ jobs:
   promote-huawei:
     name: Promote Huawei
     # `promote-android` too: AppGallery should not receive a beta Play refused.
+    # `github-release` because that job moves the .aab onto the tag this job
+    # downloads it from, and it waits for iOS as well: without it, an Android
+    # promotion finishing first sent this job to a tag with no bundle yet.
     # Nothing downstream waits for this job.
-    needs: [prepare, promote-android]
+    needs: [prepare, promote-android, github-release]
     if: ${{ inputs.store-uploads-enabled && inputs.huawei-uploads-enabled }}
     uses: ./.github/workflows/publish-store.yml
     permissions:
@@ -321,6 +336,7 @@ jobs:
       # from the tag and submits it as an open test version, which is the same
       # submission with manual review left on.
       lane: promote_huawei_beta
+      dry-run: ${{ inputs.dry-run }}
       environment: ${{ inputs.stage-environment }}
       # The build info and the store notes from build-info, and the bundle from
       # the release the job above moved the assets onto.
@@ -384,10 +400,12 @@ jobs:
       rollout: 100
       environment: ${{ inputs.stage-environment }}
       ota-cli-version: ${{ inputs.ota-cli-version }}
+      # The build's own, so the fingerprint gate and eoas see the configuration
+      # the store build was fingerprinted with.
+      environment-variables: ${{ inputs.environment-variables }}
       # The release being promoted is the binary now on the beta track.
       baseline-tag: ${{ inputs.tag }}
       manifest-url: ${{ inputs.manifest-url }}
-      runtime-version: ${{ needs.prepare.outputs.fingerprint-ios }}
     secrets:
       consumer-token: ${{ secrets.consumer-token }}
       OTA_PUBLISH_TOKEN: ${{ secrets.OTA_PUBLISH_TOKEN }}

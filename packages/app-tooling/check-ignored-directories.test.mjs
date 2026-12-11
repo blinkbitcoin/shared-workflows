@@ -12,6 +12,7 @@ import {
   main,
   metroProblems,
   namesDirectory,
+  oxlintIgnores,
   parseArgs,
   stripComments,
   TEXT_CHECKS,
@@ -162,9 +163,32 @@ describe('Metro', () => {
     assert.deepEqual(metroProblems([], '/r', '.workflows'), ["Metro's resolver.blockList does not block .workflows"]);
   });
 
+  test("a bare app's Metro has no crawler, so a block of the absolute path is enough", () => {
+    assert.deepEqual(metroProblems([['^\\/r\\/\\.workflows\\/', '']], '/r', '.workflows', 'bare'), []);
+    assert.deepEqual(metroProblems([], '/r', '.workflows', 'bare'), ["Metro's resolver.blockList does not block .workflows"]);
+  });
+
   test('a block of only the absolute path misses what the crawler asks about', () => {
     assert.deepEqual(metroProblems([['^\\/r\\/\\.workflows\\/', '']], '/r', '.workflows'), [
       "Metro's resolver.blockList does not block the relative .workflows, which Expo's crawler asks about",
+    ]);
+  });
+
+  test('a block of the whole dot directory the directory sits in passes, sibling and all', () => {
+    // blink-mobile blocks all of .claude/: nothing there is app code.
+    assert.deepEqual(metroProblems([['^(?:\\/r\\/)?\\.claude(?:[\\\\/]|$)', '']], '/r', '.claude/worktrees'), []);
+  });
+
+  test('a sibling sharing the prefix is still named when the parent is not blocked whole, or is no dot directory', () => {
+    assert.deepEqual(metroProblems([['^(?:\\/r\\/)?\\.claude[\\\\/]worktrees', '']], '/r', '.claude/worktrees'), [
+      "Metro's resolver.blockList blocks .claude/worktrees-notes too: end the .claude/worktrees pattern at a separator",
+    ]);
+    // A top-level directory's parent is the checkout itself, never a dot directory.
+    assert.deepEqual(metroProblems([['^(?:\\/r\\/)?\\.workflows', ''], ['^\\/r\\/a\\.ts$', '']], '/r', '.workflows'), [
+      "Metro's resolver.blockList blocks .workflows-notes too: end the .workflows pattern at a separator",
+    ]);
+    assert.deepEqual(metroProblems([['^(?:\\/r\\/)?vendor', '']], '/r', 'vendor/checkouts'), [
+      "Metro's resolver.blockList blocks vendor/checkouts-notes too: end the vendor/checkouts pattern at a separator",
     ]);
   });
 
@@ -200,23 +224,31 @@ describe('zizmor', () => {
   });
 });
 
-test('parseArgs takes the directories, the worktrees directory and the root', () => {
-  assert.deepEqual(parseArgs([], '/w'), { root: '/w', directories: DIRS, worktrees: '.claude/worktrees' });
-  assert.deepEqual(parseArgs(['--root', 'app', '--directory', 'vendor/', '--directory', '.wt', '--worktrees', '.wt'], '/w'), {
-    root: path.resolve('/w', 'app'),
-    directories: ['vendor', '.wt'],
-    worktrees: '.wt',
-  });
-  for (const bad of [['--directory', '/abs'], ['--worktrees', '/abs'], ['--directory'], ['--nope', 'x']]) {
-    assert.throws(() => parseArgs(bad, '/w'), /unexpected .*: pass --root DIR, --directory RELATIVE-DIR and --worktrees RELATIVE-DIR/, bad.join(' '));
+test('parseArgs takes the directories, the worktrees directory, the root and the native stack', () => {
+  assert.deepEqual(parseArgs([], '/w'), { root: '/w', directories: DIRS, worktrees: '.claude/worktrees', stack: '' });
+  assert.deepEqual(
+    parseArgs(['--root', 'app', '--directory', 'vendor/', '--directory', '.wt', '--worktrees', '.wt', '--native-stack', 'bare'], '/w'),
+    { root: path.resolve('/w', 'app'), directories: ['vendor', '.wt'], worktrees: '.wt', stack: 'bare' },
+  );
+  for (const bad of [['--directory', '/abs'], ['--worktrees', '/abs'], ['--directory'], ['--nope', 'x'], ['--native-stack', 'flutter'], ['--native-stack']]) {
+    assert.throws(
+      () => parseArgs(bad, '/w'),
+      /unexpected .*: pass --root DIR, --directory RELATIVE-DIR, --worktrees RELATIVE-DIR and --native-stack expo\|bare/,
+      bad.join(' '),
+    );
   }
 });
 
 /** main over an in-memory tree; `loaded` answers the child processes by kind. */
-function run(files, { argv = [], loaded = {}, calls = [] } = {}) {
+function run(files, { argv = [], loaded = {}, calls = [], stack = 'expo', stacks = [] } = {}) {
   const out = { log: [], error: [] };
   const code = main(argv, {
     cwd: '/r',
+    // The stack lib/native-stack.mjs would detect, or the --native-stack input.
+    stackOf: (root, input) => {
+      stacks.push([root, input]);
+      return input || stack;
+    },
     // A package specifier resolves to its file under node_modules, as Node would.
     resolve: (specifier) => path.join('/r', 'node_modules', `${specifier}.json`),
     read: (file) => {
@@ -230,7 +262,11 @@ function run(files, { argv = [], loaded = {}, calls = [] } = {}) {
       return calls;
     },
     run: (code_, args) => {
-      const kind = code_.includes('isPathIgnored') ? 'eslint' : code_.includes('blockList') ? 'metro' : 'jest';
+      const kind = code_.includes('--print-config')
+        ? 'oxlint'
+        : code_.includes('blockList')
+          ? 'metro'
+          : 'jest';
       const answer = loaded[kind];
       if (answer instanceof Error) throw answer;
       return typeof answer === 'function' ? answer(args) : answer;
@@ -374,7 +410,7 @@ test('main reports a configuration it cannot parse, or a tool it cannot load, as
   assert.equal(error[2], 'zizmor (git grep) could not be read: not a git repository');
 });
 
-test('main asks Jest, Metro and ESLint through their own configurations', () => {
+test('main asks Jest and Metro through their own configurations, and no longer ESLint', () => {
   const both = ['<rootDir>/\\.workflows/', '<rootDir>/\\.claude/worktrees/'];
   const seen = [];
   const { code, log, error } = run(
@@ -386,32 +422,88 @@ test('main asks Jest, Metro and ESLint through their own configurations', () => 
           return { testPathIgnorePatterns: both, modulePathIgnorePatterns: both, coveragePathIgnorePatterns: both };
         },
         metro: () => [['^(?:\\/r\\/)?(?:\\.workflows|\\.claude[\\\\/]worktrees)(?:[\\\\/]|$)', '']],
-        eslint: (args) => {
+      },
+    },
+  );
+  assert.deepEqual({ code, error }, { code: 0, error: [] });
+  // oxlint and Biome replace ESLint, so an eslint.config.mjs is not loaded (the contract fails on it instead).
+  assert.deepEqual(log, ['ignored directories ok (.workflows, .claude/worktrees; Jest, Metro, zizmor)']);
+  assert.deepEqual(seen, [['/r/jest.config.ts']]);
+});
+
+test('main names what Metro gets wrong', () => {
+  const { code, error } = run({ 'metro.config.js': '' }, { loaded: { metro: [] } });
+  assert.equal(code, 1);
+  assert.deepEqual(error, [
+    "Metro's resolver.blockList does not block .workflows",
+    "Metro's resolver.blockList does not block .claude/worktrees",
+    'ignored directories: 2 problem(s)',
+  ]);
+});
+
+test('oxlintIgnores matches a path or any of its parent directories, as a gitignore-style pattern does', () => {
+  const file = '.workflows/probe/probe.mjs';
+  assert.equal(oxlintIgnores(['.workflows/**'], file), true, 'the preset form');
+  assert.equal(oxlintIgnores(['.workflows'], file), true, 'a bare directory');
+  assert.equal(oxlintIgnores(['**/.workflows/**'], file), true, 'anywhere in the tree');
+  assert.equal(oxlintIgnores(['**/.claude/worktrees/**'], '.claude/worktrees/probe/probe.mjs'), true);
+  assert.equal(oxlintIgnores(['.workflows/**'], 'probe.mjs'), false, "this checkout's own file");
+  assert.equal(oxlintIgnores(['.workflows-notes/**'], file), false, 'a sibling that shares a prefix');
+  assert.equal(oxlintIgnores(['!.workflows/**'], file), false, 'a negated pattern');
+  assert.equal(oxlintIgnores([], file), false);
+});
+
+test('main asks oxlint for the configuration it resolved, and accepts the preset ignores', () => {
+  const seen = [];
+  const { code, log, error } = run(
+    { 'oxlint.config.mts': '' },
+    {
+      loaded: {
+        oxlint: (args) => {
           seen.push(args);
-          return [false, true, true];
+          return ['ios/**', '.workflows/**', '.claude/worktrees/**'];
         },
       },
     },
   );
   assert.deepEqual({ code, error }, { code: 0, error: [] });
-  assert.deepEqual(log, ['ignored directories ok (.workflows, .claude/worktrees; Jest, Metro, ESLint, zizmor)']);
-  assert.deepEqual(seen, [['/r/jest.config.ts'], ['/r', JSON.stringify(['/r/probe.mjs', '/r/.workflows/probe/probe.mjs', '/r/.claude/worktrees/probe/probe.mjs'])]]);
+  assert.deepEqual(log, ['ignored directories ok (.workflows, .claude/worktrees; oxlint, zizmor)']);
+  assert.deepEqual(seen, [['/r', 'oxlint.config.mts']]);
 });
 
-test('main names what ESLint and Metro get wrong', () => {
-  const { code, error } = run({ 'metro.config.js': '', 'eslint.config.mjs': '' }, { loaded: { metro: [], eslint: [true, false, true] } });
-  assert.equal(code, 1);
-  assert.deepEqual(error, [
-    "Metro's resolver.blockList does not block .workflows",
-    "Metro's resolver.blockList does not block .claude/worktrees",
-    "ESLint (eslint.config.mjs) ignores this checkout's own files",
-    "ESLint (eslint.config.mjs) does not ignore .workflows: add '.workflows/**' to the ignores",
-    'ignored directories: 4 problem(s)',
+test('main names what oxlint gets wrong, and an oxlint that cannot load', () => {
+  const wrong = run({ '.oxlintrc.json': '' }, { loaded: { oxlint: ['src/**', '.claude/worktrees/**'] } });
+  assert.equal(wrong.code, 1);
+  assert.deepEqual(wrong.error, [
+    "oxlint (.oxlintrc.json) ignores this checkout's own files",
+    "oxlint (.oxlintrc.json) does not ignore .workflows: add '.workflows/**' to ignorePatterns",
+    'ignored directories: 2 problem(s)',
   ]);
+  const broken = run({ 'oxlint.config.ts': '' }, { loaded: { oxlint: new Error("Cannot find module 'oxlint/package.json'\nstack") } });
+  assert.deepEqual(broken.error, ["oxlint (oxlint.config.ts) could not be read: Cannot find module 'oxlint/package.json'", 'ignored directories: 1 problem(s)']);
 });
 
 test('main refuses a bad argument', () => {
-  assert.deepEqual(run({}, { argv: ['--nope'] }).error, ['ignored directories: unexpected --nope: pass --root DIR, --directory RELATIVE-DIR and --worktrees RELATIVE-DIR']);
+  assert.deepEqual(run({}, { argv: ['--nope'] }).error, [
+    'ignored directories: unexpected --nope: pass --root DIR, --directory RELATIVE-DIR, --worktrees RELATIVE-DIR and --native-stack expo|bare',
+  ]);
+});
+
+test("main asks Expo's crawler question of an Expo app only, by the detected stack or --native-stack", () => {
+  const files = { 'metro.config.js': '' };
+  const loaded = { metro: [['^\\/r\\/\\.workflows\\/', '']] };
+  const expo = run(files, { argv: ['--directory', '.workflows'], loaded });
+  assert.deepEqual(expo.error, [
+    "Metro's resolver.blockList does not block the relative .workflows, which Expo's crawler asks about",
+    'ignored directories: 1 problem(s)',
+  ]);
+  const stacks = [];
+  const detected = run(files, { argv: ['--directory', '.workflows'], loaded, stack: 'bare', stacks });
+  assert.equal(detected.code, 0, detected.error.join('\n'));
+  assert.deepEqual(stacks, [['/r', '']]);
+  const forced = [];
+  assert.equal(run(files, { argv: ['--directory', '.workflows', '--native-stack', 'bare'], loaded, stacks: forced }).code, 0);
+  assert.deepEqual(forced, [['/r', 'bare']]);
 });
 
 describe('loading the real configurations in a child process', () => {
@@ -426,12 +518,6 @@ describe('loading the real configurations in a child process', () => {
     );
     writeFileSync(path.join(repo, 'metro.config.js'), "module.exports = Promise.resolve({ resolver: { blockList: /\\.workflows/i } });\n");
     writeFileSync(path.join(repo, 'metro.config.mjs'), 'export default () => ({ resolver: {} });\n');
-    mkdirSync(path.join(repo, 'node_modules', 'eslint'), { recursive: true });
-    writeFileSync(path.join(repo, 'node_modules', 'eslint', 'package.json'), '{"name":"eslint","main":"index.js"}');
-    writeFileSync(
-      path.join(repo, 'node_modules', 'eslint', 'index.js'),
-      'class ESLint { constructor({ cwd }) { this.cwd = cwd; } async isPathIgnored(file) { return file.startsWith(this.cwd + "/.workflows/"); } }\nmodule.exports = { ESLint };\n',
-    );
   });
 
   test('evaluate loads a Jest configuration, calling one that is a function', () => {
@@ -443,7 +529,7 @@ console.log(JSON.stringify(config));`;
     assert.deepEqual(evaluate(code, [path.join(repo, 'jest.config.mjs')], repo), { testPathIgnorePatterns: ['<rootDir>/\\.workflows/'] });
   });
 
-  test('main loads Jest, Metro (CommonJS or an ES module) and the installed ESLint', () => {
+  test('main loads Jest and Metro (CommonJS or an ES module)', () => {
     const out = [];
     const code = main(['--root', repo, '--directory', '.workflows'], { log: (l) => out.push(l), error: (l) => out.push(l), grep: () => [] });
     assert.equal(code, 1);
@@ -457,6 +543,38 @@ console.log(JSON.stringify(config));`;
     const esm = [];
     main(['--root', repo, '--directory', '.workflows'], { log: (l) => esm.push(l), error: (l) => esm.push(l), grep: () => [] });
     assert.ok(esm.includes("Metro's resolver.blockList does not block .workflows"), esm.join('\n'));
+  });
+
+  test('main runs the installed oxlint with --print-config on the configuration it found', () => {
+    const app = mkdtempSync(path.join(work, 'oxlint-'));
+    writeFileSync(path.join(app, 'package.json'), '{"name":"fixture"}');
+    writeFileSync(path.join(app, 'oxlint.config.mts'), 'export default {};\n');
+    mkdirSync(path.join(app, 'node_modules', 'oxlint', 'bin'), { recursive: true });
+    writeFileSync(path.join(app, 'node_modules', 'oxlint', 'package.json'), '{"name":"oxlint"}');
+    // A stand-in for oxlint's bin: what it prints for --print-config is the
+    // ignorePatterns the test wrote, and anything else is a wrong call.
+    writeFileSync(
+      path.join(app, 'node_modules', 'oxlint', 'bin', 'oxlint'),
+      [
+        "const fs = require('node:fs');",
+        "const [flag, file, print] = process.argv.slice(2);",
+        "if (flag !== '--config' || file !== 'oxlint.config.mts' || print !== '--print-config') process.exit(2);",
+        "console.log(JSON.stringify({ rules: {}, ignorePatterns: JSON.parse(fs.readFileSync('patterns.json', 'utf8')) }));",
+        '',
+      ].join('\n'),
+    );
+    const check = () => {
+      const out = [];
+      const code = main(['--root', app], { log: (l) => out.push(l), error: (l) => out.push(l), grep: () => [] });
+      return { code, out };
+    };
+    writeFileSync(path.join(app, 'patterns.json'), JSON.stringify(['.workflows/**', '.claude/worktrees/**']));
+    assert.deepEqual(check(), { code: 0, out: ['ignored directories ok (.workflows, .claude/worktrees; oxlint, zizmor)'] });
+    writeFileSync(path.join(app, 'patterns.json'), JSON.stringify(['.workflows/**']));
+    assert.deepEqual(check(), {
+      code: 1,
+      out: ["oxlint (oxlint.config.mts) does not ignore .claude/worktrees: add '.claude/worktrees/**' to ignorePatterns", 'ignored directories: 1 problem(s)'],
+    });
   });
 
   test('as a command it reads --root', () => {

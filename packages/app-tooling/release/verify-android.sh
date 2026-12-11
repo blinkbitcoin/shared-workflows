@@ -36,6 +36,8 @@ set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 # shellcheck source=scripts/lib/verify-common.sh
 source "$(dirname "$0")/../lib/verify-common.sh"
+# shellcheck source=scripts/lib/versions.sh
+source "$(dirname "$0")/../lib/versions.sh"
 
 repo_root="$(consumer_root)" || {
   echo "verify-android.sh: the repository root ${GITHUB_WORKSPACE:-$PWD}/${WORKING_DIRECTORY:-.} does not exist" >&2
@@ -118,7 +120,7 @@ apksigner="$(vc_android_build_tool apksigner || true)"
 # --- APK manifest -----------------------------------------------------------
 # One line per check whether or not aapt2 is there, so a reader of the summary
 # can never mistake a check that was dropped for one that passed.
-APK_CHECKS='apk-manifest apk-package apk-version-name apk-version-code debuggable min-sdk'
+APK_CHECKS='apk-manifest apk-package apk-version-name apk-version-code debuggable min-sdk target-sdk compile-sdk'
 badging=''
 if [ -z "$aapt2" ]; then
   # shellcheck disable=SC2086 # deliberate word splitting of the check-name list
@@ -155,6 +157,10 @@ else
     min_sdk="$(vc_badging_line_value "$badging" minSdkVersion)"
     [ -n "$min_sdk" ] || min_sdk="$(vc_badging_line_value "$badging" sdkVersion)"
     vc_verdict min-sdk "$(vc_min_sdk_verdict "$min_sdk" "$MIN_SDK_FLOOR")"
+    # What Google Play holds an upload to, and what every app builds with
+    # (versions.json platforms.android): the pinned SDK or a newer one.
+    vc_verdict target-sdk "$(vc_version_at_least_verdict 'target SDK' "$(vc_badging_line_value "$badging" targetSdkVersion)" "$ANDROID_TARGET_SDK" 'Google Play refuses an update that targets less')"
+    vc_verdict compile-sdk "$(vc_version_at_least_verdict 'compile SDK' "$(vc_badging_field "$badging" compileSdkVersion)" "$ANDROID_COMPILE_SDK" 'the app is not built against the latest stable Android')"
   fi
 fi
 

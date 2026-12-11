@@ -1,0 +1,39 @@
+name: Self dependency age
+# The age limit on what this repository pins, enforced: a development
+# dependency may lag a newer release by at most 90 days. Dependabot only
+# proposes a bump, and never moves the tools in versions.json, so this is the
+# check that fails when a pin has been left behind. It reads the npm packages
+# an app takes (sync/dev-dependencies/package.json), app-tooling's own
+# devDependencies (not its dependencies), and the tools versions.json pins,
+# against the npm registry and GitHub releases: `make check-dependency-age`,
+# the same call a laptop makes.
+#
+# Not a gate of `make check` or self-ci.yml: it needs the network, and its
+# verdict moves with each release upstream, not with a change here. A held pin
+# is a dependencyAge exception in app-tooling.json at the root,
+# with its reason.
+on:
+  schedule:
+    # Weekly, Monday 05:23 UTC. Odd minute to avoid the top-of-hour GitHub
+    # Actions cron stampede.
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+concurrency:
+  group: self-dependency-age
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: jdx/mise-action@v5
+      # The job's own token, read-only: it only lifts the GitHub API rate limit
+      # for the release dates (60 requests an hour without one).
+      - run: make check-dependency-age
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

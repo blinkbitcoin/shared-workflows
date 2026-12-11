@@ -119,6 +119,31 @@ test('a row narrower than its profile names the workflow it waits for', () => {
 
 test('a native project directory reads as committed to git', () => {
   assert.equal(targetOf({ kind: 'tracked-dir', target: 'ios' }), '`ios`, committed to git');
+  assert.equal(
+    targetOf({ kind: 'file-mentions', target: ['A', 'B', 'C'], files: ['app/build.gradle', 'app/build.gradle.kts'] }),
+    '`app/build.gradle` or `app/build.gradle.kts` mentioning `A`, `B` and `C`',
+  );
+});
+
+test('the runtime prereleases row reads as the reason it asks for', () => {
+  assert.equal(
+    targetOf({ kind: 'runtime-prereleases', target: 'package.json' }),
+    'a reason in `app-tooling.json` for each prerelease in `dependencies` or `optionalDependencies`',
+  );
+});
+
+test('a runner input reads as left out, or set to the hosted image of the pinned Xcode or a self-hosted label', () => {
+  assert.equal(
+    targetOf({ kind: 'hosted-runner', target: 'macos-runner' }),
+    "`macos-runner` left out, or set to the pinned Xcode's hosted image or a self-hosted label",
+  );
+});
+
+test('the caller permissions row reads as a grant on every calling job, not as its empty target', () => {
+  assert.equal(
+    targetOf({ kind: 'caller-permissions', target: null }),
+    'a `permissions:` on every job that calls a shared workflow, granting what that workflow needs',
+  );
 });
 
 test('one target reads as itself, whether or not it came as a list', () => {

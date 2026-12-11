@@ -32,19 +32,29 @@ xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1 ||
   die "Xcode's first-launch setup has not run. Run: sudo xcodebuild -runFirstLaunch"
 xcodebuild -license check >/dev/null 2>&1 ||
   die "the Xcode licence has not been accepted. Run: sudo xcodebuild -license accept"
-ok "$(xcodebuild -version | head -1)"
+# Every app builds with the pinned Xcode (versions.json platforms.ios.xcode),
+# so an older one here would build what CI and the stores refuse.
+xcode_line="$(xcodebuild -version)"
+xcode_version="$(sed -n '1s/^Xcode \([0-9][0-9.]*\).*/\1/p' <<<"$xcode_line")"
+# common.sh's comparison, in a subshell: its die and warn are not setup's.
+# shellcheck source=scripts/lib/common.sh
+(. "$(dirname "$0")/../lib/common.sh" && version_at_least "${xcode_version:-0}" "$IOS_XCODE_VERSION") ||
+  die "Xcode ${xcode_version:-of unknown version} is older than $IOS_XCODE_VERSION, the one every app builds with. Install Xcode $IOS_XCODE_VERSION (App Store, or: xcodes install $IOS_XCODE_VERSION), then: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer"
+ok "Xcode $xcode_version"
 
-step "iOS simulator runtime"
+step "iOS $IOS_SDK_VERSION simulator runtime"
+# The runtime of the pinned iOS SDK, which the E2E suite runs on: an older
+# runtime alone is not enough.
 has_ios_runtime() {
   xcrun simctl list runtimes --json |
-    node -e 'const r=JSON.parse(require("fs").readFileSync(0,"utf8")).runtimes;process.exit(r.some(x=>x.platform==="iOS"&&x.isAvailable)?0:1)'
+    node -e 'const r=JSON.parse(require("fs").readFileSync(0,"utf8")).runtimes;const v=process.argv[1];process.exit(r.some(x=>x.platform==="iOS"&&x.isAvailable&&(x.version===v||String(x.version).startsWith(v+".")))?0:1)' "$IOS_SDK_VERSION"
 }
 if has_ios_runtime; then
   ok "installed"
 else
   info "downloading the iOS platform (several GB)"
   retry 3 xcodebuild -downloadPlatform iOS
-  has_ios_runtime || die "no iOS simulator runtime after xcodebuild -downloadPlatform iOS"
+  has_ios_runtime || die "no iOS $IOS_SDK_VERSION simulator runtime after xcodebuild -downloadPlatform iOS (it downloads the selected Xcode's: is that Xcode $IOS_XCODE_VERSION?)"
   ok "installed"
 fi
 

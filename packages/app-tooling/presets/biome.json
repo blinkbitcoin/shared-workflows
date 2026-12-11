@@ -1,0 +1,75 @@
+{
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": {
+    "includes": [
+      "**",
+      "!**/ios",
+      "!**/android",
+      "!**/.expo",
+      "!**/dist",
+      "!**/coverage",
+      "!**/.workflows",
+      "!!.claude/worktrees",
+      "!rules"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100,
+    "useEditorconfig": true
+  },
+  "javascript": {
+    "formatter": { "quoteStyle": "single", "semicolons": "always", "trailingCommas": "all" }
+  },
+  "markdown": {
+    "parser": { "frontmatter": true },
+    "formatter": { "enabled": true, "proseWrap": "preserve" }
+  },
+  "yaml": {
+    "formatter": { "enabled": true, "quoteStyle": "single" }
+  },
+  "assist": {
+    "enabled": true,
+    "actions": { "source": { "organizeImports": "on" } }
+  },
+  "linter": {
+    "enabled": true,
+    "domains": { "react": "recommended", "test": "recommended", "playwright": "none" },
+    "rules": {
+      "preset": "recommended",
+      "suspicious": { "noConsole": "error", "noReactStringRefs": "off" },
+      "style": {
+        "useImportType": "error",
+        "noNonNullAssertion": "error"
+      },
+      "correctness": {
+        "noUnusedImports": "error",
+        "noUnusedVariables": "error",
+        "useExhaustiveDependencies": "off",
+        "useHookAtTopLevel": "off",
+        "noComponentHookFactories": "off",
+        "noReactNativeRawText": { "level": "error", "options": { "skip": ["Trans"] } }
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["scripts/**", "plugins/**", "mocks/**", "*.config.*", "codegen.ts"],
+      "linter": { "rules": { "suspicious": { "noConsole": "off" } } }
+    },
+    {
+      "includes": ["**/*.svg"],
+      "linter": { "rules": { "a11y": { "noSvgWithoutTitle": "off" } } }
+    },
+    {
+      "includes": ["e2e/web/**"],
+      "linter": { "domains": { "playwright": "recommended" } }
+    },
+    {
+      "includes": ["**/CHANGELOG.md"],
+      "formatter": { "enabled": false }
+    }
+  ]
+}

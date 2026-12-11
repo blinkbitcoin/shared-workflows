@@ -1,6 +1,6 @@
 # 22. Security scanning before release
 
-- **Status:** Accepted. Where the scanners live: refined by [0025](app-0025-security-scanners-from-the-shared-tooling.md) (2026-09-30); they are shared-workflows' own now.
+- **Status:** Accepted. Where the scanners live: refined by [0025](app-0025-security-scanners-from-the-shared-tooling.md) (2026-09-30); they are shared-workflows' own now. CI calls them since: shared-workflows' `check-security.yml` runs them, and `publish-production.yml`'s `security` job calls it before a release when `security-enabled` is on, so "CI does not call it yet" below no longer holds. `scripts/security/verdict.mjs` and `local.sh` are gone: the verdict is the package's `lib/security-verdict.mjs`, run after every enabled scanner by shared-workflows' `scripts/security/scan.sh`.
 - **Date:** 2026-09-24
 
 ## Context

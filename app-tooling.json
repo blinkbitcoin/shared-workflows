@@ -1,0 +1,12 @@
+{
+  "dependencyAge": {
+    "exceptions": [
+      {
+        "name": "ruby",
+        "version": "3.3",
+        "reason": "The template pins Ruby 3.3 and the fastlane lanes are tested on it; Ruby 4.0 moves in the template and here in one change. 3.3 is supported until its end of life, 2027-03-31.",
+        "until": "2027-03-31"
+      }
+    ]
+  }
+}

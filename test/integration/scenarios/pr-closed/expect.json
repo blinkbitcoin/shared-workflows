@@ -1,0 +1,26 @@
+{
+  "repository": "blinkbitcoin/shared-workflows",
+  "jobs": {
+    "seed": "success",
+    "cancel": "success",
+    "badges-cleanup": "success",
+    "verify": "success"
+  },
+  "github": {
+    "refs": {
+      "heads/gh-pages": "<any>"
+    },
+    "pushes": [
+      {
+        "ref": "refs/heads/gh-pages"
+      }
+    ],
+    "runs": [
+      {
+        "id": 101,
+        "status": "completed",
+        "conclusion": "cancelled"
+      }
+    ]
+  }
+}

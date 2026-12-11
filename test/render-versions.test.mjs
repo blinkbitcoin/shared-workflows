@@ -5,7 +5,7 @@
 //
 // Covered here: what each generated file reads like from a fixture
 // versions.json (the header, comments with an empty line, a version taken from
-// `tools`, one of the entry's own, a key TOML has to quote); every refusal of a
+// `tools`, one taken from `platforms`, one of the entry's own, a key TOML has to quote); every refusal of a
 // malformed entry; the splice between the .mise.toml markers, which leaves the
 // rest of the file byte-identical, and its refusal when a marker is gone; and
 // the program over a tree of its own - the check passing on generated files,
@@ -49,6 +49,7 @@ const FIXTURE = {
     yq: { version: '4.53.6', args: ['--version'], match: 'exact' },
     node: { version: '24', args: ['--version'], match: 'major' },
   },
+  platforms: { ios: { xcode: '27.2' } },
   mise: [
     { tool: 'yq' },
     { tool: 'node', comment: ['Major only.'] },
@@ -60,6 +61,7 @@ const FIXTURE = {
     { name: 'MAESTRO_SHA256', value: 'ab12', comment: ['The zip.', ''] },
     { name: 'YQ_VERSION', tool: 'yq' },
     { name: 'NAMES', value: 'ndk/27.0 build-tools/35.0.0' },
+    { name: 'XCODE_VERSION', platform: 'ios.xcode' },
   ],
 };
 
@@ -73,6 +75,7 @@ const SHELL_TEXT = [
   'export MAESTRO_SHA256="ab12"',
   'export YQ_VERSION="4.53.6"',
   'export NAMES="ndk/27.0 build-tools/35.0.0"',
+  'export XCODE_VERSION="27.2"',
   '',
 ].join('\n');
 
@@ -113,6 +116,23 @@ test('the [tools] block takes a listed tool from tools, its own version otherwis
 test('an entry naming a tool in tools and also setting its own version is refused, so a version is written once', () => {
   assert.throws(() => renderShell(withEntry('shell', { name: 'YQ_VERSION', tool: 'yq', value: '1' })), /shell\[0\] \(YQ_VERSION\) names the tool yq, whose version is in tools, and also sets its own value; keep one/);
   assert.throws(() => renderMise(withEntry('mise', { tool: 'yq', version: '1' })), /mise\[0\] \(yq\) names the tool yq, whose version is in tools, and also sets its own version; keep one/);
+});
+
+test('an entry naming a platform pin takes it from platforms, and is refused beside a value or tool of its own, or when the pin is not there', () => {
+  assert.throws(() => renderShell(withEntry('shell', { name: 'X', platform: 'ios.xcode', value: '1' })), /shell\[0\] \(X\) names the platform pin ios.xcode and also sets its own value; keep one/);
+  assert.throws(() => renderShell(withEntry('shell', { name: 'X', platform: 'ios.xcode', tool: 'yq' })), /names the platform pin ios.xcode and also sets its own tool; keep one/);
+  assert.throws(() => renderShell(withEntry('shell', { name: 'X', platform: 'ios.sdk' })), /shell\[0\] \(X\) names the platform pin ios.sdk, which is not in platforms/);
+  assert.throws(() => renderShell(withEntry('shell', { name: 'X', platform: 'ios.xcode.major' })), /names the platform pin ios.xcode.major, which is not in platforms/);
+  assert.throws(() => renderShell({ shell: [{ name: 'X', platform: 'ios.xcode' }] }), /which is not in platforms/);
+});
+
+test('a shell entry naming a tool outside tools takes the version of its mise entry, and may not also set its own', () => {
+  const table = { ...fixed(FIXTURE), shell: [{ name: 'ACT_VERSION', tool: 'act' }] };
+  assert.match(renderShell(table), /^export ACT_VERSION="0\.2\.89"$/m);
+  assert.throws(() => renderShell({ ...table, shell: [{ name: 'ACT_VERSION', tool: 'act', value: '1' }] }), /shell\[0\] \(ACT_VERSION\) names the tool act, whose version is in mise, and also sets its own value; keep one/);
+  // A mise entry without a tool, or without a version of its own, pins nothing for a shell entry.
+  const unpinned = { ...table, mise: [{ version: '1' }, { tool: 'act' }] };
+  assert.throws(() => renderShell(unpinned), /shell\[0\] \(ACT_VERSION\) names act, which is not in tools, and sets no value/);
 });
 
 test('an entry with neither a tool nor a value of its own is refused', () => {

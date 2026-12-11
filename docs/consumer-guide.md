@@ -3,12 +3,19 @@
 How a React Native (Expo) app consumes the reusable workflows and scripts in
 this repo.
 
+Setting an app up for the first time? [Start here](../README.md#start-here),
+in the README, takes a new app (from the template) or an existing one to its
+first green CI run, with the repository settings it needs. This guide is the
+reference behind it.
+
 ## 60-second start
 
-0. Run `npx --package=@blinkbitcoin/app-tooling check-contract` in your
-   repo to see what this family will need from it — see [The contract
-   check](#the-contract-check). `check.yml` runs the same thing on every push.
-   If your app was **not** generated from the template, start at
+0. Run `pnpm exec check-contract` in your repo to see what this family will
+   need from it — see [The contract check](#the-contract-check). `check.yml`
+   runs the same thing on every push. The package comes in as a git dependency
+   at your pin ([One commit everywhere](#one-commit-everywhere)); in an app that
+   has none of it yet, [sync-tooling](#sync-tooling) adds it, and steps 1 and 2
+   with it. If your app was **not** generated from the template, start at
    [adopting-an-existing-repo.md](adopting-an-existing-repo.md) instead.
 1. Add `.github/workflows/ci.yml` (below) to your app repo.
 2. Make sure your `package.json` has the scripts listed in [Script
@@ -19,8 +26,8 @@ this repo.
    prints both ways out.
 3. Push. `checks` and `unit` run on every PR; `e2e` (Android by default) runs
    after them.
-4. Add `ci-web.yml`, `ci-pr-closed.yml`, `ci-pr-title.yml` if you want those too (all
-   three below). They call `build-web.yml`, `pr-closed.yml` and `pr-title.yml`.
+4. Add `ci-web.yml` and `cd-web.yml`, `pr-closed.yml`, `pr-title.yml` if you want those too (all
+   below). They call `build-web.yml`, `pr-closed.yml` and `pr-title.yml`.
 
 That's it — every job self-checks-out this repo into `.workflows/` and reaches its
 scripts through `$WORKFLOWS_DIR`; you never reference anything under `scripts/` or
@@ -43,7 +50,7 @@ A release here is five steps and one force-pushed tag:
 ```mermaid
 flowchart TD
   merged["feat or fix merged on main"]
-  release["self-release.yml, release-please job (pr-release.yml)"]
+  release["self-release.yml, release-pr job (pr-release.yml)"]
   pr["release PR: chore(main) release X.Y.Z"]
   tag["tag vX.Y.Z and its GitHub release"]
   notes["store-notes job: pr-store-notes.yml against the template, dry run"]
@@ -86,6 +93,136 @@ the first default-on toggle whose script is not simply the tool's own command
 (`check:types` is `tsc`, `check:spell` is `typos`), so it is the one worth
 checking before you move the pin.
 
+### Moving to a version that pins Xcode 27 and Android 37
+
+A caller written from the guide of release 0.30.0 or older has to follow each
+change below, all in the same pin bump. The list is every input that was
+removed, renamed, retyped or re-defaulted in a reusable workflow, every
+variable, secret or permission a caller now has to provide, and every required
+`contract.json` row added since 0.30.0, grouped by where the change lands.
+
+**Every workflow**
+
+- **The macOS runner.** Every `macos-runner` default moves from `macos-26` to
+  `xcode-27`, and an empty `xcode-version` now selects the Xcode
+  `versions.json` pins (27.2) instead of the image's default:
+  `scripts/native/select-xcode.sh` stops the iOS job, naming the label to use,
+  when the runner has no `/Applications/Xcode_27.2.app`. A caller that
+  hard-codes the old fallback, `${{ vars.MACOS_RUNNER || 'macos-26' }}`,
+  passes `macos-26` explicitly, so the new default never reaches it and its
+  `build-ios.yml` and `test-e2e.yml` iOS jobs fail. Change each such line to
+  `${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}` (as in
+  [Consumer `ci.yml`](#consumer-ciyml)), and rename a `MACOS_RUNNER`
+  repository variable you set to `WORKFLOWS_MACOS_RUNNER`, with a label whose
+  image has Xcode 27.2, or delete it. The new `hosted-runner.macos-runner`
+  contract row fails the `Contract` job on the pin bump's pull request,
+  naming each such line, so it is found before a run reaches the iOS jobs
+  ([The macOS runner](#the-macos-runner)).
+- **The permissions each calling job grants.** The new
+  `caller-permissions.reusable-workflows` row holds every job that calls a
+  shared workflow to the scopes `caller-permissions.json` lists for it. The
+  older guide's `cd-production.yml` granted neither `pages: write` nor
+  `id-token: write`: add both to the job calling `publish-production.yml`,
+  with `web` off too, since GitHub checks the `web` job's permissions before
+  the run starts. A job calling `build-web.yml` grants the same two, with
+  `deploy` off as well ([The permissions a caller grants](#the-permissions-a-caller-grants)).
+
+**`test-e2e.yml`**
+
+- **`ios-configuration`.** Its default moves from `Debug` to empty, which
+  chooses by the native stack
+  ([decision 0029](decisions/0029-ios-e2e-configuration-by-stack.md)). **An Expo
+  app's iOS E2E becomes a Release build**: it embeds its bundle and starts
+  without Metro or the dev client, whose manifest request a hosted macOS runner
+  does not answer within the dev client's 10 seconds. A Release bundle reads
+  `.env.production`, so pass the values your E2E needs, such as your mock API's
+  URL, in `environment-variables`, or pass `ios-configuration: Debug` to keep
+  the old behaviour. A bare app stays on Debug. Android is unaffected.
+- **`android-api-level`.** Its type moves from `number` to `string` and its
+  default from `34` to `'37.0'`, the system image as Google names it. A
+  caller that passes `34` asks for an older emulator than the one the family
+  pins; drop the line to take the default, or pass a quoted string.
+- **`maestro-version`.** Its default moves from `2.10.0` to `2.12.0`. The
+  pinned checksum is now 2.12.0's, so a caller that passes
+  `maestro-version: 2.10.0` without its own `maestro-sha256` fails at the
+  install; drop the line.
+
+**`build-android.yml`**
+
+- **`bundletool-version`.** Its default moves from `1.17.2` to `1.18.3`. A
+  caller that passes `1.17.2` keeps the older jar; drop the line.
+
+**`publish-ota.yml`, and the OTA inputs of `publish-internal.yml`,
+`publish-beta.yml` and `publish-production.yml`** (only with OTA on;
+[`docs/ota.md`](ota.md) has the setup)
+
+- **`rollout`** (`publish-ota.yml`). It takes 1 to 100, and its default
+  moves from `0` to `100`, every device. `0` is refused, so a caller written
+  as `${{ fromJSON(vars.OTA_ROLLOUT || '0') }}` fails every publish while
+  `OTA_ROLLOUT` is unset: change the fallback to `'100'`, and set an
+  `OTA_ROLLOUT` that holds `0` to 1-100 or delete it.
+- **`ota-cli-version`** (`publish-ota.yml` and the three pipelines). Its
+  default moves from `''` to `3.2.8`, the `eoas` this release pins, and an
+  empty value is still refused. Drop `ota-cli-version:
+  ${{ vars.OTA_CLI_VERSION }}` from each pipeline caller, and delete an
+  `OTA_CLI_VERSION` variable that names an older `eoas`: it overrides the pin.
+- **`environment-variables`** (`publish-ota.yml`, new). A caller of
+  `publish-ota.yml` alone, such as the hotfix caller, passes the same object
+  as the pipeline callers; the pipelines forward their own to their OTA job.
+- **`EXPO_APP_ID`**, a new repository variable: the app's EAS project
+  identifier. Add `"EXPO_APP_ID":"${{ vars.EXPO_APP_ID }}"` to every
+  `environment-variables` that carries `EXPO_UPDATES_URL`; `eoas` 3 refuses
+  to publish without it.
+- **The update server and its secret.** The server is now xprem 3.2.8 in
+  simple mode ([`deploy/ota/`](../deploy/ota/README.md)), in place of
+  expo-open-ota. `OTA_PUBLISH_TOKEN` becomes an Expo personal access token
+  of the same Expo user as the server's `EXPO_ACCESS_TOKEN`, no longer one of
+  the server's `EOO_TOKENS`, and `EXPO_UPDATES_URL` is the server's origin
+  followed by `/manifest`.
+
+**`package.json` and the repository's own files** (new required contract
+rows; `pnpm exec sync-tooling` makes the package changes of the first three,
+and each row's fix says the rest)
+
+- **`dev-dependency-pins.package-json`** holds the shared npm packages at the
+  versions this commit pins ([sync-tooling](#sync-tooling)).
+- **`package-dep.expo-build-properties`** (Expo apps) needs
+  `expo-build-properties`, with `app.config` exported through
+  `withPlatformVersions` from `@blinkbitcoin/app-tooling/expo/platform-versions`
+  ([Platform versions](#platform-versions)).
+- **`no-copy.eslint-configuration`** fails on any `eslint.config.*`: oxlint and
+  Biome replace ESLint. `sync-tooling` deletes it with the ESLint-only
+  packages; carry the repository's own rules to `oxlint.config.mts` or
+  `biome.json`. The `ignores-workflows` row that read the ESLint
+  configuration now reads `oxlint.config.mts`.
+- **`runtime-prereleases.package-json`** fails on a prerelease in
+  `dependencies` or `optionalDependencies` unless the `dependencyAge` section
+  of `app-tooling.json` names it with a reason; or pin a stable release
+  ([Dependency age](#dependency-age)).
+- **`file-mentions.android-release-signing`** (bare apps that release) needs
+  the release `signingConfig` in `android/app/build.gradle` to read the four
+  `ANDROID_UPLOAD_*` Gradle properties, falling back to the debug key when
+  they are not set ([A bare app's release signing](#a-bare-apps-release-signing)).
+
+**The app itself**
+
+- **The UIKit scene lifecycle.** An iOS app built with the iOS 27 SDK that has
+  not adopted it does not launch: UIKit stops it with a breakpoint trap before
+  any of its code runs, which an E2E run reports as an app that never asked
+  Metro for its bundle. Expo SDK 58 adopts it in what prebuild writes, so an
+  Expo app moves to SDK 58. A bare app adds a `SceneDelegate` that creates the
+  window and starts React Native, takes deep links in
+  `scene:openURLContexts:`, and is named in `Info.plist` under
+  `UIApplicationSceneManifest`. `verify-ios`'s `scene-lifecycle` row fails a
+  release build whose `Info.plist` has no `UIApplicationSceneManifest`; a
+  manifest that names no delegate class passes, and the row says the app must
+  then return its scene configuration from code.
+
+Added, with nothing to change: `dry-run` on the three pipelines;
+`app-env-file` and the `APP_ENV_FILE` secret on `build-ios.yml`,
+`build-android.yml` and `publish-internal.yml`; and
+[`check-dependency-age.yml`](#check-dependency-ageyml).
+
 ## The contract check
 
 `check.yml`'s `Contract` job runs one script — `check-contract` — against
@@ -125,6 +262,8 @@ it does not produce. Each is a blocked finding named by file and job, such as
 publish-store.yml requires`. GitHub checks these only when a run starts, after
 the change merged, and a renamed output never fails at all: it reads as empty.
 A `with:` or `secrets:` written as an inline mapping is skipped, not guessed at.
+Each calling job is also held to the permissions the called workflow needs
+([The permissions a caller grants](#the-permissions-a-caller-grants)).
 
 **It is your repository that fails, never this one.** The check runs in your
 CI, from the version of shared-workflows your caller pins, so moving to a new
@@ -182,7 +321,7 @@ them), and a repository that calls none of them is held to the profiles marked
 it, is the file's shape.
 
 A toggle wired to an expression — `types: ${{ vars.TYPES }}` — is
-neither. This job gates the nine gate jobs in `check.yml`, so blocking all of
+neither. This job gates the ten gate jobs in `check.yml`, so blocking all of
 them because a repository variable could not be read here would be a false
 failure, and staying quiet would hide a real one. Such a finding is reported as
 degraded and never blocks, with the reason saying so.
@@ -245,10 +384,11 @@ repository has one app directory.
 ### Running it yourself
 
 It ships in [`@blinkbitcoin/app-tooling`](../packages/app-tooling), so you can get
-the same report before you push:
+the same report before you push. The package is a git dependency at the commit
+your callers pin ([One commit everywhere](#one-commit-everywhere)), never a
+registry copy; [sync-tooling](#sync-tooling) adds it to an app without it:
 
 ```sh
-pnpm add -D @blinkbitcoin/app-tooling
 pnpm exec check-contract              # this repository
 pnpm exec check-contract --skeleton   # ...and the package.json and
                                                #    caller changes that clear it
@@ -314,8 +454,10 @@ family come in as git dependencies at that same commit:
 One commit covers both, so a laptop runs the same contract, tool table and
 release scripts that CI runs. Dependabot moves the `uses:` pins and cannot move
 the package with them, so on its pull request run `pnpm exec fix-tooling-pin`.
-It moves every package to the pin and relocks. Until it runs, the contract's
-`pin.one-commit` row blocks. The row takes the lockfile entry at that exact
+It moves every package to the pin and relocks, then runs [sync-tooling](#sync-tooling)
+from the package it just installed, so the shared npm versions of the new
+commit come in the same pull request. Until it runs, the contract's
+`one-pin.one-commit` row blocks. The row takes the lockfile entry at that exact
 commit with whatever peer suffix pnpm writes after it, a hash or the peers
 themselves nested, so no `peersSuffixMaxLength` setting is needed for it.
 `pnpm exec check-lockfile` allows exactly that one git source in the lockfile
@@ -323,6 +465,420 @@ and nothing else from outside the npm registry.
 
 A caller on the `@v0` tag passes as long as every call uses it. A tag moves, so
 no package can be held to it; pin a commit SHA to take packages from git.
+
+### The macOS runner
+
+Every iOS job selects the Xcode `versions.json` pins (27.2), and
+`scripts/native/select-xcode.sh` stops the job on a runner without
+`/Applications/Xcode_27.2.app`. Every `macos-runner` default is `xcode-27`,
+the GitHub-hosted image that has it, so a caller that passes nothing is
+already right. The `hosted-runner.macos-runner` row blocks a caller that
+passes an older hosted image instead: any `macos-*` label (`macos-26`,
+`macos-15`, `macos-latest`, `macos-26-xlarge`) or another `xcode-*` one,
+whether as the value or as a string inside its expression, the fallback of
+`${{ vars.MACOS_RUNNER || 'macos-26' }}` included. The finding names the file,
+the job and the value. `xcode-27`, its larger sizes (`xcode-27-xlarge`), a
+self-hosted label such as `macmini`, and an expression with no hosted label in
+it, such as `${{ vars.WORKFLOWS_MACOS_RUNNER }}`, all pass: what a repository
+variable holds is decided at run time, and a self-hosted Mac is yours to
+provision ([`docs/runners.md`](runners.md), "A self-hosted Mac").
+
+### The permissions a caller grants
+
+A called workflow can only narrow the token its caller hands it, never widen
+it. A job that grants less than the called jobs declare gets a run GitHub
+refuses before any job starts, with no job log to read; one that grants less
+than a step needs gets a 403 in that step. The
+`caller-permissions.reusable-workflows` row blocks both before the change
+merges. For every job that calls a shared workflow it reads what that workflow
+needs from `caller-permissions.json`, generated from the workflows and shipped
+beside `contract.json`: the scopes GitHub checks before the run starts, and the
+ones a step needs only when you pass an input (`build-prepare.yml` needs
+`contents: write` when `reserve-tag` is true). An input you leave out takes the
+workflow's default.
+
+The grant it holds that against is the job's own `permissions:`, else the
+workflow's top-level one. A job's block replaces the top-level one rather than
+adding to it, so a job that grants `pages: write` and nothing else has no
+`contents: read`. `read-all`, `write-all`, `{}` and a one-line
+`{ contents: write }` are read as GitHub reads them, and `write` covers `read`.
+A file that declares no `permissions:` at all runs with whatever the
+repository's default token setting gives; the check reads that as GitHub's
+default for a new repository (`contents`, `packages` and `metadata` read), and
+the finding says so. Declare permissions instead, as every caller in this guide
+does.
+
+Each finding names the file, the job, the called workflow, the scope, the level
+it needs and the level the job grants, and for a need that depends on an input,
+the input and the step that needs it:
+
+```
+FAIL  permissions each calling job grants: cd-production.yml (job production,
+      calling publish-production.yml) needs pages: write, and grants pages: none
+      (the job's permissions:). Fix: Give each job that calls a shared workflow a
+      permissions: block granting at least the level the finding names ...
+```
+
+An input passed as an expression (`reserve-tag: ${{ inputs.reserve }}`) is
+decided only by the run, so the finding reads "may need" and still blocks: the
+run that sets it to true is the one that would fail. A called workflow the
+table does not list is not checked.
+
+### sync-tooling
+
+`pnpm exec sync-tooling` brings an app to what this family shares, then
+installs. The first run sets an app up; every run after it is the update, and
+`fix-tooling-pin` runs it on each pin bump, so nobody has to.
+
+In a repository that has none of it yet, one command, with nothing installed
+first but Node 22.12 or later and any pnpm (`corepack enable` brings one; npm cannot
+install a package from a folder of a repository). It writes `.mise.toml`, so
+`mise install` afterwards sets node and pnpm to the exact pins:
+
+```sh
+pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" sync-tooling
+```
+
+`sync-tooling` is in no release yet: app-tooling 0.12.0 shipped without it.
+It arrives in the next release after shared-workflows v0.30.0 and app-tooling
+0.12.0; until `v0` moves to it, this command finds no `sync-tooling`.
+
+- **pnpm, from npm, yarn or bun.** An app on another package manager (its
+  lockfile, or `packageManager`) is moved first: `packageManager` set to the
+  pnpm that runs, npm or yarn `workspaces` into a new `pnpm-workspace.yaml`,
+  the unambiguous calls in its scripts made pnpm's (`npm run x` and `yarn x`
+  to `pnpm x`, `npx y` to `pnpm exec y`, `npm ci` to
+  `pnpm install --frozen-lockfile`), and the lockfile converted with
+  `pnpm import`, which keeps every version npm or yarn resolved. Then the old
+  lockfile and `node_modules` go. bun's lockfile has no importer, so a bun app
+  is resolved afresh within its ranges. What needs a human is a note: a script
+  that still calls another manager, npm `overrides` (pnpm's syntax differs),
+  and yarn's or bun's own settings files.
+- **This package**, when the app lacks it: added at the commit the app's own
+  workflows already call shared-workflows at, so the package and the `uses:`
+  lines are one commit and the contract's `one-pin` row holds. A full SHA is
+  taken as it is, with no request to GitHub; a tag or branch is looked up with
+  `git ls-remote`; an app whose workflows call none gets `v0`. Workflows that
+  call two refs stop the run with exit 2, naming each `uses:` line: move them
+  to one ref, or give `--ref`. `--ref REF` takes `REF` instead, and re-pins an
+  app that has the package already; when the workflows call another commit,
+  the run names each `uses:` line to move to it (it does not edit them). The
+  package is then installed; the run goes on in the installed copy, so the work is done by the
+  pinned version whatever copy started it. `--from DIR` takes it from a local
+  clone instead ([below](#trying-an-unreleased-app-tooling-locally)).
+- **ESLint, which oxlint and Biome replace.** An `eslint.config.*` (`.js`,
+  `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`) is deleted, and `eslint`,
+  `eslint-config-expo`, `globals`, every other `eslint-config-*` and
+  `eslint-plugin-*` and every `@eslint/*` package dropped from `dependencies`
+  and `devDependencies`. `eslint-plugin-expo` stays: the oxlint preset loads it
+  as a JavaScript plugin. `globals` stays too while a file other than the
+  ESLint configuration imports it, and the run names that file. A script that
+  still runs `eslint` would fail once it is gone (and knip reports the binary
+  unlisted), so it is rewritten: a script with a shared command takes it
+  (`check:lint` becomes `biome lint . && oxlint --deny-warnings .`, and
+  `fix:lint` becomes `biome check --write . && oxlint --fix --deny-warnings .`),
+  and any other loses its `eslint` commands, the `&&`, `||` and `;` between the
+  rest kept (`biome check --write . && eslint . --fix` becomes
+  `biome check --write .`), or is deleted when it ran nothing else. `--check`
+  and the doctor name each before a run removes or rewrites it, so carry the app's own rules
+  to `oxlint.config.mts` or `biome.json` first (see
+  [Adopting an existing repository](adopting-an-existing-repo.md#an-apps-own-eslint-rules)).
+  The contract's `no-copy.eslint-configuration` row keeps a configuration from
+  coming back.
+- **The platform versions**: a bare app's Gradle, Podfile and Xcode project raised
+  to the latest Android SDK and the latest iOS as the minimum; an Expo app given
+  `expo-build-properties`, and told to apply `withPlatformVersions` in its
+  `app.config` (see [Platform versions](#platform-versions)).
+
+- **The shared npm packages, at exact versions.** The linters, the commit,
+  hook and unused-code tools, and for an Expo app its unit-test and health
+  tools, at the versions `packages/app-tooling/sync/dev-dependencies/package.json`
+  pins. Dependabot proposes a new patch once it is a day old and a new minor
+  or major once it is 7 days old, no pin may be more than 90 days old while a newer
+  release exists, and each bump
+  releases the package; an app takes it with the shared-workflows pin. The
+  contract's `dev-dependency-pins.package-json` row blocks while an app's versions
+  differ, so leave these packages out of the app's own Dependabot configuration.
+- **The packages tied to the Expo SDK** (`jest-expo`, `typescript`,
+  `@types/react`, and `@expo/fingerprint` for an app that releases) are added
+  with `expo install`, which picks the version the app's SDK expects, and left
+  alone after that.
+- **The scripts the contract requires**, and `prepare` (`lefthook install`,
+  which installs the git hooks). Each one the app lacks gets the shared command,
+  which runs a program of this package, a pinned tool or a target of the shared
+  Makefile include (`check:ci` is `make check-ci`). A script the app already has is its own: one that differs
+  from the shared command is named, never rewritten, and so is a `prepare`
+  that does not install the hooks.
+- **The configuration of each shared check**, when the app has none: a few
+  lines over the shared preset, shown below. The rules come from the preset and
+  move with the pin; the file is the app's from then on, for its own additions,
+  and is never rewritten.
+- **The CI callers**, the examples in this guide, each one the app lacks:
+  `ci.yml` (checks, unit, E2E and badges; the bare one passes
+  `native-stack: bare`; without the E2E job while `.maestro/` holds no flow,
+  so the first run is not red on the contract's flows row, and the badges
+  then report E2E skipped), `ci-code-scanning.yml`, `ci-dependency-age.yml`,
+  `pr-title.yml`, `pr-closed.yml`, `ci-security.yml`, and `ci-web.yml` and `cd-web.yml` for an Expo app with
+  `react-native-web`. A caller is created at the ref the app's own callers
+  already pin (a full SHA with its `# vX.Y.Z`, as the one-pin rule wants); in
+  an app with none, at this package's commit and the release tag on it (`@v0`,
+  with a note, when no release tag is there). It is not created at all where the app already calls one of its workflows from a file of
+  its own. The callers decide the profiles, so the run that creates them also
+  brings what they need.
+- **`security-settings.json`**, the package's defaults file as it is, for an
+  app that calls `check-security.yml`.
+- **The Makefile.** A new one is the starter below: the include of the
+  package's `sync/app.mk`, which holds every shared target (setup, each gate,
+  the security scanners, the verifiers, `help`), and a block between
+  `# app-tooling:start` and `# app-tooling:end` with `check-code`, `check`
+  and `ci` over the gates CI runs for this app, from its stack and its
+  callers' toggles. The block is rewritten on every run, so `make ci` and CI
+  agree, the contract's `make-ci-reaches-ci` and `ci-runs-make-ci` rows
+  included. A Makefile that does not include `sync/app.mk` is the app's own and
+  left alone, with a note saying how to adopt it. Set `SHELLCHECK_PATHS` before
+  the include for directories besides `scripts/`, and put the app's own targets
+  after the block. `check-make-target-names` and `check-docs`' command table
+  spare the targets `sync/app.mk` defines: their names are decided here, and a
+  target added there needs no `AGENTS.md` row in the app.
+- **`.gitignore`**: a line for `.workflows/` and `.claude/worktrees/` when it
+  ignores neither, appended under one comment.
+- **`.mise.toml`**: the tools the shared hooks run (typos and gitleaks), at the
+  versions `versions.json` pins, between `# app-tooling:start` and
+  `# app-tooling:end` in `[tools]`. Those lines are rewritten on every run, and
+  a line of the app's own for one of those tools moves into the block. A new
+  file also gets node and pnpm; the rest of the file is the app's.
+
+Which of these an app takes follows the contract's own rule: the stack ([Expo or
+bare React Native](#expo-or-bare-react-native), or `--native-stack`) and the
+profiles its workflows call, `checks` and `unit` when it calls none yet. A
+bare app takes the linters, commit, hook and unused-code tools and their
+configuration, and keeps its own TypeScript version, Jest and Metro.
+
+```sh
+pnpm exec sync-tooling                # apply and install
+pnpm exec sync-tooling --check        # change nothing; exit 1 on any difference, 0 in sync
+pnpm exec sync-tooling --no-install   # write the files, install nothing
+pnpm exec sync-tooling --ref REF      # pin this package at that tag, branch or commit of shared-workflows, re-pinning it (default: the workflows' pin, else v0)
+pnpm exec sync-tooling --from DIR     # take it from a local shared-workflows clone, no GitHub (below)
+```
+
+#### Trying an unreleased app-tooling locally
+
+`--from DIR` is for an app that tries an app-tooling that is not released or
+not pushed, with no GitHub access at all. `DIR` is a clone or worktree of
+shared-workflows; `sync-tooling` checks that
+`DIR/packages/app-tooling/package.json` names `@blinkbitcoin/app-tooling`, runs
+no `git ls-remote` and fetches nothing, and writes the dependency as
+`link:<absolute DIR>/packages/app-tooling` (absolute, so it means the same
+wherever pnpm runs). Everything else it writes is unchanged. `--from` and
+`--ref` together, a `DIR` with no such package, and an option given no value
+(`--from --check` is no path) exit 2.
+
+```sh
+pnpm dlx --package="git+file://<clone>#<commit>&path:/packages/app-tooling" sync-tooling --from <clone>
+```
+
+`<commit>` is a commit of that clone (`git rev-parse HEAD`); the first
+`sync-tooling` is the one at that commit, and it then links the clone's working
+tree, so edits there reach the app at its next `pnpm install`. A second run
+with the same `--from` changes nothing.
+
+A link installs on one machine only, so it cannot be merged: `doctor` fails on
+it (fix: run `sync-tooling` without `--from` to pin a shared-workflows
+commit), the contract check's `one-pin` row fails on it in CI with the same
+fix, and the run's next steps say so. A run without `--from` replaces the link
+with a pin, chosen as for an app that lacks the package (the workflows' commit,
+`--ref`, or `v0`), and says it did.
+
+After `--no-install`, run `pnpm install` before any `pnpm exec`: pnpm 12
+installs on its own at the first `pnpm exec`, all of it, without saying so.
+The run lists it as a next step when Expo packages are still to add.
+
+`pnpm exec doctor` reports the same findings after its machine checks, each a
+`FAIL` with the command that fixes it: the `sync-tooling` run that applies it,
+or "by hand" for a step `sync-tooling` leaves to you. So the one command to run
+when something is off says what is out of sync and why. It checks only the
+toolchain the app builds with: no Xcode, CocoaPods, Java, adb or
+`ANDROID_HOME` in a repository with no iOS or Android build, and a `skip` line
+naming why for each tool it leaves out.
+
+#### The steps it leaves to you
+
+Some changes are a program or a choice, so `sync-tooling` lists them among
+its numbered next steps and still exits 0: the sync is applied, and its last
+line says `sync-tooling: done: N steps left`. It exits 1 only on a failure
+(an install, a git lookup, an app it cannot read), and 2 on a bad argument.
+`--check` and `doctor` fail on these steps until they are made, and
+`fix-tooling-pin` (which moves the pin, installs and runs `sync-tooling`, and
+opens no pull request itself) exits 1 on them the same way. CI fails on them
+in different jobs, not all in the Contract job: the first step below holds back
+`expo-build-properties`, which a Contract row requires; the `tsconfig.json`
+steps fail the Code job's Types step once `check:types` is the shared command,
+which runs TypeScript 7 (an app's own `check:types` keeps the TypeScript it
+installs); and the last fails the Contract job's `macos-runner` row. An app
+taking the release that brought the platform versions, TypeScript 7 and
+Xcode 27 makes four:
+
+1. Export `app.config.ts` through `withPlatformVersions`
+   ([Platform versions](#platform-versions)):
+
+   ```ts
+   // before
+   export default ({ config }: ConfigContext): ExpoConfig => ({ ...config, name: 'App', slug: 'app' });
+   // after
+   import { withPlatformVersions } from '@blinkbitcoin/app-tooling/expo/platform-versions';
+   export default ({ config }: ConfigContext): ExpoConfig => withPlatformVersions({ ...config, name: 'App', slug: 'app' });
+   ```
+
+2. Delete `baseUrl` from `tsconfig.json`, which TypeScript 7 removed:
+
+   ```jsonc
+   // before
+   "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["src/*"] } }
+   // after
+   "compilerOptions": { "paths": { "@/*": ["./src/*"] } }
+   ```
+
+3. Start every `paths` target with `./`, as in the line above: `"src/*"` becomes
+   `"./src/*"`.
+
+4. Move each caller that passes `macos-runner` with an older GitHub-hosted
+   image, as the value or as its expression's fallback, to the pinned one
+   ([The macOS runner](#the-macos-runner)):
+
+   ```yaml
+   # before
+   macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'macos-26' }}
+   # after
+   macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}
+   ```
+
+Until the first is done, `sync-tooling` adds `expo-build-properties` with
+`pnpm add` at the version the app's Expo SDK bundles, instead of `expo install`,
+which would try to write the plugin into a dynamic `app.config.ts` and fail.
+Once the configuration applies the preset, `expo install` is back.
+
+#### Trust exclusions
+
+This applies only to an app still on Expo SDK 57; the template's adoption moves
+it to SDK 58, which is past it. An app on SDK 57 with
+`trustPolicy: no-downgrade` in `pnpm-workspace.yaml` may see the install
+refused: `sync-tooling: pnpm refused expo-build-properties@57.0.24 as a
+trust downgrade`. Expo publishes SDK-57 backports (`expo-build-properties`
+57.0.23 and later, `@expo/schema-utils` 57.0.3) without provenance after its
+58 line gained it, and pnpm compares trust by publish date across majors, so
+the backport reads as a downgrade. Nothing about the release itself is
+suspect. Whether to take it is the app's call: add each refused release,
+name@version, to `trustPolicyExclude` with the reason beside it, then run
+`sync-tooling` again.
+
+```yaml
+trustPolicyExclude:
+  # Expo's SDK-57 backport, published without provenance after the 58 line
+  # gained it; pnpm compares publish dates across majors.
+  - 'expo-build-properties@57.0.24'
+  - '@expo/schema-utils@57.0.3'
+```
+
+#### The files it creates
+
+Each is in `packages/app-tooling/sync/files/`, and `sync-files.test.mjs` holds
+it to the preset it extends and to the contract's ignore rows. For both stacks:
+
+```json
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+  "extends": ["@blinkbitcoin/app-tooling/presets/biome"],
+  "files": { "includes": ["!**/.workflows"] }
+}
+```
+
+```toml
+# Spelling. The checkouts below are not this app's text: shared-workflows in
+# CI, and the worktrees Claude Code makes. Add this app's own words under
+# [default.extend-words].
+[files]
+extend-exclude = [".workflows/", ".claude/worktrees/"]
+```
+
+```json
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignore": [".workflows/**", ".claude/worktrees/**"]
+}
+```
+
+```js
+// Conventional Commits, from the shared preset. Pull request titles are linted
+// with the same configuration, since a squash merge takes the title as the
+// message. Give this app a closed list of scopes as rules['scope-enum'].
+export default {
+  extends: ['@blinkbitcoin/app-tooling/presets/commitlint'],
+};
+```
+
+`lefthook.yml` is the template's own, shown under [lefthook](#lefthook).
+
+The Makefile, followed by the block of the gates CI runs:
+
+```make
+# This app's make targets. The shared ones come from the include, and
+# `make help` lists them all. The block below is written by sync-tooling; add
+# this app's own targets after it.
+include node_modules/@blinkbitcoin/app-tooling/sync/app.mk
+```
+
+An Expo app:
+
+```ts
+// The React, React Compiler and Expo rules, from the shared preset. Biome
+// lints the rest. Pass this app's own ignores, generated code say, as
+// createOxlintConfig({ ignores: [...] }).
+import { createOxlintConfig } from '@blinkbitcoin/app-tooling/presets/oxlint';
+import { defineConfig } from 'oxlint';
+
+export default defineConfig(createOxlintConfig());
+```
+
+```json
+{
+  "extends": ["expo/tsconfig.base", "@blinkbitcoin/app-tooling/presets/tsconfig.base.json"],
+  "include": ["**/*.ts", "**/*.tsx", ".expo/types/**/*.ts", "expo-env.d.ts"],
+  "exclude": ["node_modules", "ios", "android", "dist", ".workflows", ".claude/worktrees"]
+}
+```
+
+```ts
+import { createJestConfig } from '@blinkbitcoin/app-tooling/expo/jest';
+
+// Everything generic - the projects, the ignored directories, the transforms,
+// the console guard, the Expo stand-ins and the 100% thresholds - is the
+// preset's. Add this app's setup files, module mapping and coverage exceptions,
+// each exception with its reason.
+export default createJestConfig();
+```
+
+A bare app:
+
+```ts
+// The React and React Compiler rules, from the shared preset, without Expo's.
+// Biome lints the rest. Pass this app's own ignores, generated code say, as
+// createOxlintConfig({ stack: 'bare', ignores: [...] }).
+import { createOxlintConfig } from '@blinkbitcoin/app-tooling/presets/oxlint';
+import { defineConfig } from 'oxlint';
+
+export default defineConfig(createOxlintConfig({ stack: 'bare' }));
+```
+
+```json
+{
+  "extends": [
+    "@react-native/typescript-config",
+    "@blinkbitcoin/app-tooling/presets/tsconfig.base.json"
+  ],
+  "exclude": ["node_modules", "ios", "android", ".workflows", ".claude/worktrees"]
+}
+```
 
 ## The app suites
 
@@ -446,7 +1002,7 @@ jobs:
       # is what makes the label alone start a run), so it waits for Android
       # alone, a third of the wall-clock. See docs/runners.md.
       ios: ${{ (github.event_name != 'pull_request' && vars.E2E_IOS == 'true') || contains(github.event.pull_request.labels.*.name, 'e2e:ios') }}
-      macos-runner: ${{ vars.MACOS_RUNNER || 'macos-26' }}
+      macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}
       dev-client: true
       e2e-setup-script: scripts/e2e/ci-mock-api-up.sh
       e2e-teardown-script: scripts/e2e/ci-mock-api-down.sh
@@ -518,9 +1074,10 @@ Notes:
   publishes, what it skips and the GitHub Pages constraint that goes with it
   are in [`publish-badges.yml`](#publish-badgesyml).
 - **What a docs-only change still costs.** Only `unit`, `e2e` and `badges` skip.
-  `check.yml`'s own `code` job has no `docs-only` gate, so a documentation
-  push to `main` still runs the type check, lint, format, unused-code check, spell, `check:docs`
-  and audit — which is the point: those are the checks a documentation change
+  `check.yml`'s own gate jobs have no `docs-only` gate, so a documentation
+  push to `main` still runs the type check, lint, format, unused-code check and
+  spell (the `code` job), `check:docs` (the `docs` job) and the audit (the
+  `dependencies` job) — which is the point: those are the checks a documentation change
   can break (a typo, a reflowed table, a dead link in a doc knip tracks, a
   diagram that stopped parsing). Before this
   trigger lost its `paths-ignore` the workflow did not run at all on such a
@@ -534,16 +1091,42 @@ name: CI / Web
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-  release:
-    types: [published]
 permissions:
   contents: read
 concurrency:
-  group: web-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-web-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   web:
     name: Export
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@v0
+    permissions:
+      contents: read
+      # The called workflow's `deploy` job asks for these even when it is
+      # skipped; a called job can only narrow the caller's token, never widen
+      # it, so they are granted here. cd-web.yml is what deploys.
+      pages: write
+      id-token: write
+    with:
+      # A dev build: a fast smoke of the export on every pull request.
+      build-arguments: --dev
+```
+
+```yaml
+# .github/workflows/cd-web.yml — with ci-web.yml: deploys a release to GitHub Pages; add it to dispatch-on-release
+name: CD / Web
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cd-web-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  web:
+    name: Deploy
     uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@v0
     permissions:
       contents: read
@@ -552,29 +1135,21 @@ jobs:
       pages: write
       id-token: write
     with:
-      # PRs export a dev build (fast smoke); a published release exports the
-      # production bundle that actually gets deployed to Pages.
-      # The non-empty value MUST sit in the `&&` slot: GitHub's `&&` yields the
-      # first falsy operand and `||` the first truthy one, so
-      # `cond && '' || '--dev'` evaluates to '--dev' on BOTH branches (the empty
-      # string is falsy) and would quietly deploy a dev bundle.
-      build-arguments: ${{ github.event_name != 'release' && '--dev' || '' }}
-      deploy: ${{ github.event_name == 'release' }}
+      # The production bundle of a published release, deployed to Pages.
+      deploy: true
 ```
 
-Notes on the `build-web.yml` caller:
+Notes on the `build-web.yml` callers:
 
-- **The deploy trigger is `release: published`, not a tag push.**
-  `github.ref_type == 'tag'` is not a usable signal here: a `pull_request`- or
-  `push`-triggered run never sets it to `tag`, and a bare tag push carries no
-  release notes; keying on `github.event_name == 'release'` makes "what gets
-  deployed" exactly "what was published".
-- **The GitHub-expression pitfall.** In GitHub expressions `&&` yields its
-  first falsy operand and `||` its first truthy one, and the empty string
-  `''` is falsy — so the ternary idiom `cond && A || B` only works when `A`
-  is truthy. `github.event_name != 'release' && '' || '--dev'` returns
-  `'--dev'` on *both* branches. Always put the non-empty value in the `&&`
-  slot and the empty one in the `||` slot, as above.
+- **Two files, one per stage.** `ci-web.yml` exports a dev build on every
+  pull request and never deploys; `cd-web.yml` exports the production bundle
+  and deploys it. Each passes a constant, so no expression decides which
+  bundle reaches Pages.
+- **The deploy starts at the release.** A release cut by release-please is
+  created with `GITHUB_TOKEN`, which starts no workflow, so `cd-web.yml` takes
+  `workflow_dispatch` too: name it in `pr-release.yml`'s `dispatch-on-release`
+  and it runs at the new tag. `release: published` covers a release a person
+  publishes.
 - **`permissions` on the job, not just the workflow.** A called workflow's
   jobs can only narrow the caller's token, never widen it, so `pages: write`
   and `id-token: write` (needed by `build-web.yml`'s `deploy` job) must be granted
@@ -582,8 +1157,8 @@ Notes on the `build-web.yml` caller:
   `permissions:` at all resets the unnamed scopes to `none`.
 
 ```yaml
-# .github/workflows/ci-pr-closed.yml
-name: CI / PR Closed
+# .github/workflows/pr-closed.yml
+name: PR / Closed
 on:
   pull_request:
     types: [closed]
@@ -597,8 +1172,8 @@ jobs:
 ```
 
 ```yaml
-# .github/workflows/ci-pr-title.yml
-name: CI / PR Title
+# .github/workflows/pr-title.yml
+name: PR / Title
 on:
   pull_request:
     types: [edited]
@@ -655,14 +1230,15 @@ token that can read the repository for the checkout can read it for that fetch.
 workflows follow the same rule for their own, larger secret sets) — every
 secret a reusable workflow needs is declared and passed explicitly.
 
-Three separate channels carry configuration into a release job, and they are
+Two separate channels carry configuration into a release job, and they are
 not interchangeable:
 
 ```mermaid
 flowchart LR
   secrets["secrets:"]
-  buildenv["environment-variables input"]
-  envjson["environment-variables input"]
+  input["environment-variables input"]
+  buildenv["build-env.sh<br/>(the build, E2E and security workflows)"]
+  envjson["env-json.sh<br/>(publish-store.yml)"]
   validate["packages/app-tooling/lib/env-validate.mjs"]
   refused(["step fails, nothing published"])
   laneenv["the job's environment"]
@@ -670,14 +1246,19 @@ flowchart LR
   secrets -->|"masked by GitHub, never printed"| laneenv
   secrets -->|"base64 or raw, through decode-secrets.sh"| files
   files -->|"only the path, as ..._PATH"| laneenv
+  input --> buildenv
+  input --> envjson
   buildenv --> validate
   envjson --> validate
   validate -->|"credential-shaped or reserved name"| refused
   validate -->|"accepted, written to GITHUB_ENV and visible in the run log"| laneenv
 ```
 
-`environment-variables` and `environment-variables` are workflow inputs: GitHub neither masks nor hides
-them, so their values are readable by anyone who can read the run. The
+`environment-variables` is a workflow input: GitHub neither masks nor hides
+it, so its values are readable by anyone who can read the run. The build,
+E2E and security workflows publish it with `scripts/lib/build-env.sh`,
+`publish-store.yml` with `scripts/release/env-json.sh` (the pipelines only
+pass it on to those), and both run the same validator. The
 validator refuses any name whose last underscore-separated word is `KEY`,
 `TOKEN`, `PASSWORD`, `PASSPHRASE`, `SECRET`, `CREDENTIAL` or `CREDENTIALS` —
 the boundary is `^` or `_`, so `API_KEY` is refused and `MONKEY` is not — plus
@@ -762,27 +1343,19 @@ decision). One concept, one name, spelled three ways by three different
 syntaxes — `enabled` / `SECURITY_ENABLED` / `security-enabled` — never three
 concepts that happen to look related.
 
-### The resolver is duplicated, and that is deliberate for now
+### The resolver lives in the package
 
-`settings.mjs`'s reader — take a schema of defaults, resolve file then
-environment then default, validate every value — is generic; nothing in it
-is specific to security scanning. It is not, today, extracted into a shared
-package that every feature and every consumer imports. `security-settings.json`
-resolves through the copy that lives in the template alongside it, and a
-second feature that wants the same behaviour (`test-settings.json`, agreed but
-not yet built) is expected to copy the pattern rather than import it.
-
-That is a deliberate choice, not an oversight: the template carries no
-`@blinkbitcoin` dependency today, and GitHub Packages requires authentication
-even for a public package, so adopting one means a scoped registry entry and
-a token on every developer machine and in CI — for a resolver whose only
-caller so far is the template itself. A baseline with one consumer is not a
-baseline: extracting now would fix an interface before a second real
-consumer exists to say which knobs it actually needs, and would couple the
-template's `pnpm install` to this repository's release cadence for no
-present benefit. The model above — the four rules — is the part worth fixing
-now; which repository owns the code that enforces them is revisited once a
-second consumer exists.
+The settings reader - take a schema of defaults, resolve file then
+environment then default, validate every value - ships in
+`@blinkbitcoin/app-tooling` as `lib/security-settings.mjs`, and
+`check-security.yml`'s Settings job runs it from the workflows checkout.
+A consumer keeps only its `security-settings.json`; the package reaches it as
+the git dependency at the workflows pin (see
+[One commit everywhere](#one-commit-everywhere)), so no registry entry or
+token is needed. A copy of the resolver or the scanners in the consumer is
+run by nothing and drifts, and the contract's `no-copy.security` row fails
+on one. A second feature that wants the same behaviour imports the package's
+resolver rather than copying it.
 
 ## Inputs, outputs and secrets per workflow
 
@@ -797,11 +1370,11 @@ one mental model). The exception is `pr-closed.yml`, which declares
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `repository` | `''` (caller's own) | Consumer repository to check out |
-| `ref` | `''` (let checkout resolve it) | Consumer ref (PR merge ref, branch, tag) |
+| `repository` | `''` (caller's own) | Consumer repository to check out. The build tag, the green gate and `build-info.json` use the commit checked out here, not the caller's `github.sha` |
+| `ref` | `''` (let checkout resolve it) | Consumer ref (PR merge ref, branch, tag). The build tag, the green gate and `build-info.json` use the commit it checks out |
 | `working-directory` | `.` | Consumer directory relative to `GITHUB_WORKSPACE` |
 | `linux-runner` | `ubuntu-latest` | Runner for every job in this workflow |
-| `macos-runner` | `macos-26` | Unused here |
+| `macos-runner` | `xcode-27` | Unused here |
 | `native-cache-version` | `v1` | Unused here |
 | `native-stack` | `''` (detect) | The app's native stack: `expo`, or `bare` for React Native with committed `ios/` and `android/`. Empty detects it — see [Expo or bare React Native](#expo-or-bare-react-native). Decides which contract rows apply and whether `expo-health` runs |
 | `types` | `true` | Run `check:types` |
@@ -810,8 +1383,8 @@ one mental model). The exception is `pr-closed.yml`, which declares
 | `unused` | `true` | Run `check:unused` |
 | `spell` | `true` | Run `check:spell` |
 | `docs` | `true` | Run `check:docs` with `EVENT_NAME`, `BASE_REF` and `PR_AUTHOR` in the environment — the consumer's docs gate (freshness heuristic, command table, table widths, diagram parsing). `PR_AUTHOR` is what lets the consumer exempt a bot's dependency bump from a "docs not updated" warning |
-| `generated` | `false` | Run the consumer's `check:generated`, or, when it ships none, `gen:i18n` and `gen:graphql` (whichever it has) + a clean-tree assertion over the paths below. The `Generated` job is skipped outright while this is off |
-| `i18n-paths` | `''` (`src/i18n/locales`) | Space-separated pathspecs `gen:i18n` writes, which the `generated` fallback asserts are clean. Empty keeps the default. Unused when the consumer ships `check:generated` |
+| `generated` | `false` | Run the consumer's `check:generated`, or, when it ships none, `gen:i18n` and `gen:graphql` (whichever it has) + an assertion that they changed nothing under the paths below, compared with the tree just before they ran. The `Generated` job is skipped outright while this is off |
+| `i18n-paths` | `''` (`src/i18n/locales`) | Space-separated pathspecs `gen:i18n` writes, which the `generated` fallback asserts the generator left unchanged. Empty keeps the default. Unused when the consumer ships `check:generated` |
 | `graphql-paths` | `''` (`src/graphql/generated`) | Space-separated pathspecs `gen:graphql` writes, as `i18n-paths` (a bare app's codegen may write `app/graphql/generated.ts`) |
 | `expo-health` | `true` | Run the consumer's `check:expo-health`, or `scripts/checks/expo-health.sh` when it ships none: `expo install --check` as a warning, then `expo-doctor` with its version check off. **Expo stack only**: on a bare app the step passes with a notice naming the stack, so the default needs no change |
 | `audit` | `true` | Run the consumer's `check:audit`, or `pnpm audit --prod` at `audit-level` when it ships none |
@@ -942,7 +1515,7 @@ No outputs. Secrets: `consumer-token` (optional).
 | --- | --- | --- |
 | `repository`, `ref`, `working-directory` | (as above) | — |
 | `linux-runner` | `ubuntu-latest` | Runner for the Android jobs |
-| `macos-runner` | `macos-26` | Runner for the iOS jobs |
+| `macos-runner` | `xcode-27` | Runner for the iOS jobs; its image must have the pinned Xcode |
 | `native-cache-version` | `v1` | Bump to invalidate every native cache at once |
 | `default-branch` | `refs/heads/main` | Fully qualified ref of the branch allowed to **write** the Gradle cache; every other ref reads it. Set it if your default branch is not `main`, or the cache is never written and every run pays a cold Gradle |
 | `native-extra-globs` | `''` | Space-separated consumer-relative shell globs whose file contents join the native dependency hash (see [`docs/cache-keys.md`](cache-keys.md)) |
@@ -950,18 +1523,18 @@ No outputs. Secrets: `consumer-token` (optional).
 | `ios-bundle-id` / `android-package` / `ios-scheme` | `''` (read from the app) | The identifiers of the app under test, exported to every job as `IOS_BUNDLE_ID`,<br>`ANDROID_PACKAGE` and `IOS_SCHEME` and used as given: the launch, the Maestro `APP_ID` and the Xcode build read them first.<br>Empty reads them from the Expo config, or from a bare app's committed projects — its `android-package` is then<br>`applicationId` plus the debug build type's `applicationIdSuffix`, the id `assembleDebug` installs. See [Expo or bare](#expo-or-bare) |
 | `ios` | `false` | Run the iOS build + simulator suite. Default is off because macOS bills at 10x on a private repo; on a public repo it is free, so turn it on |
 | `android` | `true` | Run the Android build + emulator suite |
-| `xcode-version` | `''` | Xcode version to select (folded into the iOS cache key) |
-| `android-api-level` | `34` | Emulator + system image API level |
-| `maestro-version` | `2.10.0` | Maestro CLI version (kept equal to `scripts/lib/versions.sh`) |
+| `xcode-version` | `''` | Xcode version to select; empty takes the pinned one ([Platform versions](#platform-versions)), never the runner's default (folded into the iOS cache key) |
+| `android-api-level` | `'37.0'` | Emulator system image, `default`, as Google names it ([Platform versions](#platform-versions)) |
+| `maestro-version` | `2.12.0` | Maestro CLI version (kept equal to `scripts/lib/versions.sh`) |
 | `maestro-sha256` | `''` | SHA-256 of `maestro-version`'s release archive. Empty for the pinned version, whose checksum `scripts/lib/versions.sh` holds; required for any other, because the install refuses bytes it cannot verify |
 | `flows` | `.maestro` | Flows directory, consumer-relative |
 | `include-tags` / `exclude-tags` | `''` | Passed to Maestro when non-empty |
 | `suite-timeout-minutes` | `10` | Per-attempt bound; the step's own timeout is this plus 5 |
-| `dev-client` | `true` | Launch via the `expo-development-client` deep link, Metro `--dev-client`. A bare React Native app has no dev-client launcher: pass `false`, and it is launched plainly |
-| `ios-configuration` | `Debug` | Xcode configuration for the iOS E2E app.<br>`Release` embeds the JS bundle and leaves the dev launcher out, so the app runs on `simctl launch` alone -<br>no Metro, no deep link, no iOS "Open in <app>?" prompt. Forces `dev-client` off for the iOS jobs;<br>Android is unaffected. Changes the cache key, so the two configurations never share a build |
-| `environment-variables` | `{}` | Flat JSON object of non-secret variables exported before the iOS prebuild, so the bundle embeds them.<br>A `Release` build resolves `.env.production` at build time and an exported variable wins over the dotenv file -<br>this is how you point an E2E build at a mock API. Folded into the iOS cache key, so two values never share a build |
+| `dev-client` | `true` | Launch via the `expo-development-client` deep link, Metro `--dev-client`. On Android 37 and newer the app is first granted `ACCESS_LOCAL_NETWORK`, which Expo SDK 58's dev launcher otherwise asks for on screen before it follows the link. A bare React Native app has no dev-client launcher: pass `false`, and it is launched plainly - see [A bare app's E2E build](#a-bare-apps-e2e-build)<br>On iOS a hosted runner does not load a dev client reliably: see `ios-configuration`. |
+| `ios-configuration` | `''` | Xcode configuration for the iOS E2E app. Empty chooses by the native stack: **Release for an Expo app, Debug for a bare one** ([decision 0029](decisions/0029-ios-e2e-configuration-by-stack.md)).<br>`Release` embeds the JS bundle and leaves the dev launcher out, so the app runs on `simctl launch` alone -<br>no Metro, no deep link, no iOS "Open in <app>?" prompt. Forces `dev-client` off for the iOS jobs;<br>Android is unaffected. A Release bundle reads `.env.production`: pass the values E2E needs, such as the mock API's URL, in `environment-variables`.<br>An Expo app's `Debug` build loads its JS through the dev client, which gives its manifest request 10 seconds while Expo's server fingerprints the project to answer it: a hosted macOS runner missed that on every try. A bare app's `Debug` build has no dev client and loads its bundle from Metro directly, and keeps its `__DEV__` code. Changes the cache key, so the two configurations never share a build |
+| `environment-variables` | `{}` | Flat JSON object of non-secret variables exported before each platform's prebuild and, in each suite job, before Metro, the mock API and the setup script:<br>a `Release` iOS build embeds them in its bundle, and a `Debug` app (every Android one) loads its JavaScript from Metro, which inlines `EXPO_PUBLIC_*`.<br>A `Release` build resolves `.env.production` at build time and an exported variable wins over the dotenv file -<br>this is how you point an E2E build at a mock API. Folded into the iOS app and Android APK cache keys, so two values never share a build |
 | `mock-api-command` | `''` | Command that starts the app's mock API, run in the working directory with `MOCK_API_PORT` set to `mock-api-port`. Started in the background before the suite, waited for until it answers HTTP, and stopped after the suite, pass or fail. Empty starts none |
-| `mock-api-port` | `8082` | Host port the mock API listens on: reversed into the Android emulator, and what `mock-api-command` is waited for on. `8082` is the family's port base (8080) plus the mock API's offset. Empty disables the reverse and the wait |
+| `mock-api-port` | `8082` | Host port the mock API listens on: reversed into the Android emulator, and what `mock-api-command` is waited for on. `8082` is the family's port base (8080) plus the mock API's offset. Empty disables the reverse and the wait.<br>A self-hosted runner's `WORKFLOWS_PORT_OFFSET` is added to it, and the iOS app is told the result at launch<br>([running beside other jobs on a self-hosted Mac](#running-beside-other-jobs-on-a-self-hosted-mac)) |
 | `e2e-setup-script` / `e2e-teardown-script` | `''` | Consumer-relative hook scripts (setup: missing file is fatal; teardown: always runs) |
 | `ios-artifact` | `ios-app` | Artifact name between `build-ios` and `ios` |
 | `android-artifact` | `android-apk` | Artifact name between `build-android` and `android` |
@@ -977,7 +1550,7 @@ Secrets: `consumer-token` (optional).
 | `linux-runner` | `ubuntu-latest` | Runner for every job |
 | `macos-runner`, `native-cache-version` | (unused) | — |
 | `e2e` | `true` | Run the web E2E suite (Playwright) against the export |
-| `deploy` | `false` | Publish to GitHub Pages (pass `github.event_name == 'release'` from a `release: published` caller; the calling job must grant `pages: write` + `id-token: write`) |
+| `deploy` | `false` | Publish to GitHub Pages. `cd-web.yml` passes a constant `true`, and runs at a release through `dispatch-on-release` (see [the `build-web.yml` callers](#build-webyml-pr-closedyml-pr-titleyml-callers)); `ci-web.yml` leaves it off. Every calling job grants `pages: write` + `id-token: write`, with `deploy` off too: the `Deploy` job declares them, and GitHub checks them before the run starts |
 | `base-url` | `''` | Baked into the export via `EXPO_PUBLIC_BASE_URL`, and exported under the same name to the Playwright suite so the consumer's preview server can serve the export under that path |
 | `build-script` | `build:web` | Script that exports the web build |
 | `build-arguments` | `''` | Extra flags appended to the export script |
@@ -1144,12 +1717,12 @@ ran). Secrets: `consumer-token` (optional).
 Two jobs. `changes` runs the **same** classifier `check.yml` does — the same
 `scripts/ci/changed-class.sh`, from the same `.workflows/` self-checkout, with a
 byte-identical `BASE_SHA` expression (`test/workflow-shape.bats` compares the
-two). `analyze` is gated on `docs-only != 'true'`, resolves the configuration
+two). `code-scanning` ("Code scanning") is gated on `docs-only != 'true'`, resolves the configuration
 (`scripts/ci/resolve-code-scanning-config.sh`: the family's defaults with your
 file merged over them, written to `.codeql-config.yml`) and runs
 `github/codeql-action/init@v4` + `analyze@v4` with no build step: JS/TS is
 extracted from source. The `.workflows/` checkout the resolver needs stays out
-of the database because the defaults' `paths-ignore` names it. Permissions escalate on `analyze` only — `actions: read`
+of the database because the defaults' `paths-ignore` names it. Permissions escalate on `code-scanning` only — `actions: read`
 for the workflow metadata and `security-events: write` for the SARIF upload,
 with `contents: read` re-declared because naming `permissions:` at all resets
 the scopes you do not name.
@@ -1163,8 +1736,8 @@ be a second, narrower docs rule beside the `changes` job (the same defect the
 family removed from `ci.yml`):
 
 ```yaml
-# .github/workflows/ci-codeql.yml
-name: CI / CodeQL
+# .github/workflows/ci-code-scanning.yml
+name: CI / Code scanning
 on:
   push:
     branches: [main]
@@ -1175,12 +1748,12 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: codeql-${{ github.ref }}
+  group: ci-code-scanning-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  codeql:
+  code-scanning:
     name: Analyze
-    # A called workflow can only NARROW the caller's token, so the analyze job's
+    # A called workflow can only NARROW the caller's token, so the code-scanning job's
     # `security-events: write` has to be granted here or the run dies as a
     # startup_failure before any job begins.
     permissions:
@@ -1189,10 +1762,6 @@ jobs:
       security-events: write # upload the SARIF results
     uses: blinkbitcoin/shared-workflows/.github/workflows/check-code-scanning.yml@v0
 ```
-
-The calling job needs no `permissions:` block of its own: a reusable workflow's
-job-level `permissions:` is what the job actually gets, and this one declares
-all three scopes it needs.
 
 **Leave this out of the required-checks ruleset.** CodeQL here is
 informational: a pack download that times out, or an org-level Advanced
@@ -1290,7 +1859,16 @@ failure in the contract check.
 `.workflows/` checkout and need only node, but the `Bundle` and `Mobile`
 scanners call your `expo` (or, on a bare React Native app, your `react-native`)
 out of `node_modules`, and one job shape for all of
-them keeps the node every job resolves the settings with the same.
+them keeps the node every job resolves the settings with the same. **Every job
+here, and only these, installs the scanners** from your `.mise.toml`
+(`osv-scanner`, `semgrep`, `"pypi:mobsfscan"`): every other workflow's jobs leave
+them out, which saves about 40 seconds of setup in each check job and over 90 in
+`pr-title.yml` and `pr-store-notes.yml`. Key them in `[tools]` by exactly those
+names; under another name (`"pipx:semgrep"`) every job installs them again.
+`"pypi:mobsfscan"` needs mise 2026.9.7 or newer, the release that renamed the
+`pipx:` backend to `pypi:`; an older mise fails with "pypi is not a valid plugin
+name". `sync-tooling` writes `min_version = "2026.9.7"` into `.mise.toml` so
+`mise install` says to upgrade, and `doctor` fails below it (CI installs a current mise).
 
 **What decides whether a scanner runs.** Two things, together. The input below is
 what this *stage* allows, and `security-settings.json` in your repository is what
@@ -1356,7 +1934,7 @@ and your `security-settings.json` still decides which of those actually run:
 | --- | --- | --- |
 | Every pull request, every push to `main` | `ci.yml` | `dependencies`, `code`, `policy`; `review` on pull requests |
 | The release pull request (release-please's branch) | `ci.yml` | the above plus `bundle`, `review-codebase`, `review-full-range` |
-| The production dispatch, before any store job | `cd-production.yml` | `binaries`, `mobile`, `bundle`, `sbom`, with `release-tag` and `ref` set to the tag |
+| The production dispatch, before any store job | `publish-production.yml`'s `security` job (the template's `cd-production.yml` calls the pipeline) | `binaries`, `mobile`, `bundle`, `sbom`, with `release-tag` and `ref` set to the tag |
 
 **Calling it twice in one workflow run.** Each scanner's SARIF travels as a
 run-scoped artifact named after the scanner (`security-sarif-<job>`), and
@@ -1370,8 +1948,9 @@ empty default. `scripts/security/artifact-prefix.sh` refuses a prefix that could
 let one call's pattern match the other's names (a glob character, a capital, or
 the text `security-sarif`). Every upload overwrites, so re-running a failed job
 replaces its artifact rather than failing on the name. The template calls it once
-from `ci.yml` and once from `cd-production.yml`, which are separate runs, and
-needs no prefix.
+from `ci.yml` and once through `cd-production.yml` (the `security` job of
+`publish-production.yml`, which that caller runs), which are separate runs,
+and needs no prefix.
 
 The release pull request's CI run is a `workflow_dispatch` on its branch, not a
 `pull_request` event, so a caller recognises it by `github.ref_name` starting
@@ -1401,7 +1980,7 @@ read the files by then, so nothing it reports changes.
 
 ```yaml
 # .github/workflows/ci-security.yml
-name: Security
+name: CI / Security
 on:
   push:
     branches: [main]
@@ -1435,6 +2014,49 @@ jobs:
     uses: blinkbitcoin/shared-workflows/.github/workflows/check-security.yml@v0
 ```
 
+### `check-dependency-age.yml`
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `repository`, `ref`, `working-directory`, `linux-runner` | (as above) | — |
+| `macos-runner`, `native-cache-version` | (unused) | — |
+| `arguments` | `''` | Extra flags for `check-dependency-age`, split on whitespace and never evaluated: `--runtime-days 14` for a tighter limit on what ships, `--flake-lock nix/flake.lock` for a lock somewhere else |
+
+Outputs: none. Secrets: `consumer-token` (optional).
+
+One job, `Check`, runs [the dependency age check](#dependency-age) over the
+app's checkout: each runtime dependency (`dependencies`, what ships in the
+app) may lag a newer release by 30 days, each development dependency
+(`devDependencies`) by 90, majors included, and when the app has a `flake.lock`,
+each GitHub input of its flake by 90 too. A pin the app holds back on purpose
+is an exception in the `dependencyAge` section of its `app-tooling.json`, with
+its reason, and does not fail the run. The job has no setup: the program is
+dependency-free Node, so the runner image's own node runs it
+(`scripts/checks/dependency-age.sh`), and the job's own read-only token only
+lifts GitHub's anonymous rate limit for the flake lookups.
+
+**Never on a pull request.** Whether a pin is too old moves with each release
+upstream, not with the change in front of a reviewer, so a pull request that
+touches no dependency would go red the day a package it never named published a
+new major. The caller runs weekly and on dispatch, and its run is the signal:
+a red one is a bump that is due. `sync-tooling` gives every app this caller:
+
+```yaml
+# .github/workflows/ci-dependency-age.yml
+name: CI / Dependency age
+# Weekly, never on a pull request: the verdict moves with releases upstream, not with the change.
+on:
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dependency-age:
+    name: Dependency age
+    uses: blinkbitcoin/shared-workflows/.github/workflows/check-dependency-age.yml@v0
+```
+
 ## Release workflows
 
 Nine more reusable workflows cover the release path (and four [pipeline workflows](#pipeline-workflows) chain them for you): the release PR itself,
@@ -1448,7 +2070,9 @@ declared `required: false`** so a caller only passes the ones its stage needs.
 
 The call graph, as the template's own callers wire it (solid edges are
 `uses:` calls, labelled with what the call carries; dotted edges are artifacts
-moving through the run):
+moving through the run). Each `cd-*.yml` caller makes one call; the
+[pipeline workflows](#pipeline-workflows) own the job graph and call the
+release workflows:
 
 ```mermaid
 flowchart LR
@@ -1461,12 +2085,19 @@ flowchart LR
     listing["cd-store-listing.yml"]
     retryapp["cd-beta-retry.yml"]
   end
-  subgraph shared["shared-workflows @v0"]
+  subgraph pipelines["shared-workflows @v0, pipeline workflows"]
+    pinternal["publish-internal.yml"]
+    pbeta["publish-beta.yml"]
+    pprod["publish-production.yml"]
+    plisting["publish-store-listing.yml"]
+  end
+  subgraph shared["shared-workflows @v0, release workflows"]
     prrelease["pr-release.yml"]
     prnotes["pr-store-notes.yml"]
     prepare["build-prepare.yml"]
     ios["build-ios.yml"]
     android["build-android.yml"]
+    security["check-security.yml"]
     lane["publish-store.yml"]
     release["publish-github-release.yml"]
     ota["publish-ota.yml"]
@@ -1475,23 +2106,28 @@ flowchart LR
   artifacts[("the run's artifacts")]
   releasepr -->|"ci-workflow ci.yml, dispatch-on-release cd-beta.yml"| prrelease
   releasepr -->|"pr-number, ref the release branch"| prnotes
-  internal -->|"stage internal, reserve-tag, require-green ci.yml"| prepare
-  internal -->|"version, build-number"| ios
-  internal -->|"version, build-number"| android
-  internal -->|"lane upload_internal, artifacts *"| lane
-  internal -->|"create-prerelease vX.Y.Z-build.N, assets *"| release
-  internal -->|"channel internal, baseline-tag vX.Y.Z-build.N"| ota
-  beta -->|"release-tag vX.Y.Z"| prepare
-  beta -->|"lane promote_beta, artifacts build-info"| lane
-  beta -->|"promote vX.Y.Z, from-tag vX.Y.Z-build.N, delete-source"| release
-  beta -->|"channel beta, baseline-tag vX.Y.Z"| ota
-  prod -->|"release-tag vX.Y.Z"| prepare
-  prod -->|"lane release_production, then phased, rollout or halt"| lane
-  prod -->|"latest vX.Y.Z, then append"| release
-  prod -->|"channel production, baseline-tag vX.Y.Z"| ota
+  internal -->|"identifiers, environment-variables, secrets"| pinternal
+  beta -->|"tag vX.Y.Z"| pbeta
+  prod -->|"tag vX.Y.Z, action release, rollout, halt, resume or complete"| pprod
+  listing -->|"direction push or pull, dry-run"| plisting
   hotfix -->|"channel and rollout from the dispatch, baseline-tag latest"| ota
-  listing -->|"lane pull_metadata or sync_metadata"| lane
   retryapp -->|"workflow cd-beta.yml, head-sha of the green internal run"| retry
+  pinternal -->|"stage internal, reserve-tag, require-green ci.yml"| prepare
+  pinternal -->|"version, build-number"| ios
+  pinternal -->|"version, build-number"| android
+  pinternal -->|"lane upload_internal, upload_huawei_internal, artifacts *"| lane
+  pinternal -->|"create-prerelease vX.Y.Z-build.N, assets *"| release
+  pinternal -->|"channel internal, baseline-tag vX.Y.Z-build.N"| ota
+  pbeta -->|"release-tag vX.Y.Z"| prepare
+  pbeta -->|"lane promote_beta, promote_huawei_beta"| lane
+  pbeta -->|"promote vX.Y.Z, from-tag vX.Y.Z-build.N, delete-source"| release
+  pbeta -->|"channel beta, baseline-tag vX.Y.Z"| ota
+  pprod -->|"release-tag vX.Y.Z"| prepare
+  pprod -->|"binaries, mobile, bundle, sbom at the tag"| security
+  pprod -->|"lane release_production, upload_huawei, then phased, rollout or halt"| lane
+  pprod -->|"latest vX.Y.Z, then append"| release
+  pprod -->|"channel production, baseline-tag vX.Y.Z"| ota
+  plisting -->|"lane pull_metadata or sync_metadata"| lane
   prepare -.->|"uploads build-info"| artifacts
   artifacts -.->|"build-info: build-info.json, store notes"| ios
   artifacts -.->|"build-info: build-info.json, store notes"| android
@@ -1501,22 +2137,26 @@ flowchart LR
   artifacts -.->|"attached as the release's assets, plus SHA256SUMS"| release
 ```
 
-Nothing in the figure is a fixed order between the nine: each caller decides its
-own `needs:` chain, and the three stages chain them differently. In
-`cd-internal.yml` the store uploads run **before** the pre-release, and the
-pre-release names the two build jobs directly rather than the uploads, so a
-repository with store uploads off still publishes every artifact.
-`cd-beta.yml` builds nothing at all: it promotes the binaries the internal
-run already produced, then moves the release onto `vX.Y.Z` with
+Nothing in the figure is a fixed order between the release workflows: each
+pipeline holds its own `needs:` chain, and the three stages chain them
+differently. In `publish-internal.yml` the store uploads run **before** the
+pre-release: it needs the two builds and the two uploads, but its condition
+(`!cancelled() && !failure()` and both builds `success`) asks only that the
+builds passed, so a skipped upload does not skip it and a repository with
+store uploads off still publishes every artifact. `publish-beta.yml` builds nothing at all: it promotes the binaries
+the internal run already produced, then moves the release onto `vX.Y.Z` with
 `mode: promote` and `from-tag` pointing at the build pre-release.
-`cd-production.yml` adds the staged-rollout lanes (`phased`, `rollout`,
-`halt`), each its own `publish-store.yml` call on the same tag — and, left out
-of the figure because it is not a release workflow, a final `build-web.yml` call
-that deploys the Pages site for the same tag. Three callers
-never prepare anything: `cd-ota-hotfix.yml` calls only `publish-ota.yml`, with
-`baseline-tag: latest` unless the dispatch names one, `cd-store-listing.yml`
-calls only `publish-store.yml`, once per platform, and `cd-beta-retry.yml` calls
-only `publish-retry.yml`, when an internal build goes green.
+`publish-production.yml` runs its `security` job (`check-security.yml`) before
+any store job, adds the staged-rollout lanes (`phased`, `rollout`, `halt`),
+each its own `publish-store.yml` call on the same tag, and - left out of the
+figure because it is not a release workflow - a `web` job calling
+`build-web.yml` that deploys the Pages site for the same tag.
+`publish-store-listing.yml` prepares nothing: it calls only
+`publish-store.yml`, once per platform. Three callers never call a pipeline:
+`cd-release.yml` calls `pr-release.yml` and `pr-store-notes.yml`,
+`cd-ota-hotfix.yml` calls only `publish-ota.yml`, with `baseline-tag: latest`
+unless the dispatch names one, and `cd-beta-retry.yml` calls only
+`publish-retry.yml`, when an internal build goes green.
 
 `build-prepare` is the only job that decides *what* the release is; every later
 job is handed `version` / `build-number` and the `build-info` artifact rather
@@ -1541,7 +2181,7 @@ writes `build-info.json` and the store notes, and uploads them as the
 | `release-body-file` | `''` | Consumer-relative file holding a release body; switches note generation to `--from-body` |
 | `release-tag` | `''` | Existing release tag whose **body** becomes the store notes, fetched with `gh release view`. It also becomes the checked-out ref and the gated/stamped commit — see [Preparing from a release tag](#preparing-from-a-release-tag) |
 | `environment-variables` | `{}` | Non-secret build environment — see [`environment-variables`](#environment-variables) |
-| `require-green-workflow` | `''` | Workflow file name (e.g. `cd-internal.yml`) that must have concluded `success` for the **resolved target sha** (the `release-tag` commit when `release-tag` is set, else `github.sha`) before preparing. Empty disables the gate. The gate step runs **before** `Setup` (so a red upstream fails before anything is installed), which means it uses the `gh` and `yq` from the runner image — true of GitHub-hosted `ubuntu-latest`, not necessarily of a self-hosted `linux-runner` |
+| `require-green-workflow` | `''` | Workflow file name (e.g. `cd-internal.yml`) that must have concluded `success` for the **resolved target sha** (the `release-tag` commit when `release-tag` is set, else the checked-out commit) before preparing. Empty disables the gate. The gate step runs **before** `Setup` (so a red upstream fails before anything is installed), which means it uses the `gh` and `yq` from the runner image — true of GitHub-hosted `ubuntu-latest`, not necessarily of a self-hosted `linux-runner` |
 | `reserve-tag` | `false` | Create the `v<version>-build.<n>` tag at the target sha **in Prepare, before the green gate**, while the commit is still the default branch tip; `publish-github-release.yml` then creates the release on the existing tag. GitHub refuses `GITHUB_TOKEN` a *new* tag on a commit whose `.github/workflows/*` differ from the tip ("create or update workflow without `workflows` permission", surfaced by the releases API as a bare 403) - and by the time a build's release is published a later merge may have touched a workflow. Needs **`contents: write`** on the calling job. A red gate deletes the tag this run reserved; a failure after the gate leaves it, so a re-run finds it at the same sha and reuses it rather than asking GitHub for a new tag it may refuse |
 | `require-green-dispatch` | `false` | With `require-green-workflow`: when the gated workflow has **no** run for the target sha, or its newest run was **cancelled** or **failed**, dispatch it once at `release-tag` and wait for that run instead of failing. Self-healing for a release whose internal build was lost (concurrency-group eviction, a flaky runner): the beta no longer waits for a human to dispatch by hand. A dispatched run that also fails is fatal; `skipped` is never dispatched. Needs `release-tag` and **`actions: write`** on the calling job. A promotion that still gives up is what [`publish-retry.yml`](#publish-retryyml) re-runs
 | `build-info-artifact` | `build-info` | Artifact name for `build-info.json`, `store-notes.json`, `store-notes.txt`, `release-notes.md` |
@@ -1553,8 +2193,9 @@ and `OPENAI_API_KEY` (all optional — the two API keys are only needed when the
 [store notes](#store-notes) are drafted with an LLM; the provider, model and
 base URL are non-secret and belong in `environment-variables`).
 
-> **Every caller of `build-prepare.yml` must grant `actions: read` on the calling
-> job**, on top of `contents: read`:
+> **A caller of `build-prepare.yml` grants on the calling job what the inputs it
+> sets use**, on top of `contents: read`; with `require-green-workflow`, as here,
+> that is `actions: read`:
 >
 > ```yaml
 >   prepare:
@@ -1566,9 +2207,12 @@ base URL are non-secret and belong in `environment-variables`).
 >
 > The `prepare` job declares **no** job-level `permissions:`, and the workflow
 > has no top-level block either (a block at either level replaces the caller's
-> grant), so the job inherits the caller's. Every caller of `build-prepare.yml` must grant `actions: read` (for
-> `gh run list` in the `require-green-workflow` gate), and `actions: write`
-> when it sets `require-green-dispatch` (for `gh workflow run`). A static block
+> grant), so the job inherits the caller's. A caller grants `actions: read` when
+> it sets `require-green-workflow` (for `gh run list` in that gate), `actions:
+> write` when it sets `require-green-dispatch` (for `gh workflow run`), and
+> `contents: write` when it sets `reserve-tag` (for the tag it creates). The
+> contract's `caller-permissions` row checks each of these against the inputs a
+> calling job passes. A static block
 > cannot say "read, or write when asked", and a called job may never request
 > more than the caller granted, so inheriting is what lets each caller grant
 > exactly what it uses. A caller that grants too little fails in the gate step
@@ -1585,7 +2229,7 @@ app, a check of the committed `ios/` for a bare one.
 | `repository`, `ref`, `working-directory`, `linux-runner`, `macos-runner`, `native-cache-version` | (as above) | `macos-runner` is the one that matters here |
 | `native-extra-globs` | `''` | Extra globs folded into the native dependency hash (see [`docs/cache-keys.md`](cache-keys.md)) |
 | `native-stack` | `''` (detect) | `expo` or `bare`: `expo prebuild`, or a check that the committed `ios/` is there and tracked — see [Expo or bare](#expo-or-bare) |
-| `xcode-version` | `''` | Sets `DEVELOPER_DIR` to `/Applications/Xcode_<v>.app/Contents/Developer` and is folded into the Pods cache key |
+| `xcode-version` | `''` | Sets `DEVELOPER_DIR` to `/Applications/Xcode_<v>.app/Contents/Developer` and is folded into the Pods cache key; empty takes the pinned Xcode ([Platform versions](#platform-versions)) |
 | `environment` | `''` | GitHub Environment gating the build (secrets + approvals); empty means none |
 | `version` / `build-number` | **required** | `APP_VERSION` / `APP_BUILD_NUMBER`; wire them to `build-prepare`'s outputs |
 | `stage` | `internal` | Passed through as `WORKFLOWS_STAGE` |
@@ -1596,10 +2240,11 @@ app, a check of the committed `ios/` for a bare one.
 | `build-info-artifact` | `build-info` | Artifact downloaded for `build-info.json` and the store notes |
 | `ipa-artifact` / `dsym-artifact` | `ios-ipa` / `ios-dsym` | Upload names |
 | `environment-variables` | `{}` | Non-secret build environment, published before prebuild — see [`environment-variables`](#environment-variables) |
+| `app-env-file` | `.env` | Where the `APP_ENV_FILE` secret is written before prebuild, relative to `working-directory`, and removed after the build lane — see [The app's env file](#the-apps-env-file) |
 
 No outputs. Secrets (all optional): `consumer-token`, `MATCH_PASSWORD`,
 `MATCH_GIT_URL`, `MATCH_GIT_BASIC_AUTHORIZATION`, `ASC_KEY_ID`,
-`ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`.
+`ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APP_ENV_FILE`.
 
 The job's bound is 90 minutes, and the three steps that hang carry their own:
 `Pod install` 10, `Fastlane ios build` 40 and `Fastlane ios verify` 10, about
@@ -1628,14 +2273,15 @@ Prebuild → `fastlane android build` → `fastlane android verify`, on
 | `build-info-artifact` | `build-info` | Artifact downloaded for `build-info.json` and the store notes |
 | `aab-artifact` / `apk-artifact` / `mapping-artifact` | `android-aab` / `android-apk` / `android-mapping` | Upload names |
 | `mapping-path` | `android/app/build/outputs/mapping/**/mapping.txt` | Consumer-relative glob for the mapping file. Override it when the consumer uses a non-default variant output directory — the upload is `if-no-files-found: warn`, so a wrong path yields a green build and permanently unreadable Play crash reports |
-| `bundletool-version` | `1.17.2` | bundletool release downloaded before the lane runs (the `android build` lane derives the universal APK from the .aab with it, and no runner image ships it). Kept equal to `scripts/lib/versions.sh` by `scripts/self/check-version-pins.sh` |
+| `bundletool-version` | `1.18.3` | bundletool release downloaded before the lane runs (the `android build` lane derives the universal APK from the .aab with it, and no runner image ships it). Kept equal to `scripts/lib/versions.sh` by `scripts/self/check-version-pins.sh` |
 | `bundletool-sha256` | `''` | Expected sha256 of the jar; empty skips verification. Google publishes no checksum file alongside the release, so pinning the bytes is opt-in |
 | `environment-variables` | `{}` | Non-secret build environment, published before prebuild — see [`environment-variables`](#environment-variables). Put `ANDROID_UPLOAD_CERT_SHA256` here: the `android verify` lane forwards it to the package's `verify-android.sh` as `--cert-sha256`, which turns "the aab is signed" into "the aab is signed by the expected key" |
+| `app-env-file` | `.env` | Where the `APP_ENV_FILE` secret is written before prebuild, relative to `working-directory`, and removed after the build lane — see [The app's env file](#the-apps-env-file) |
 
 No outputs. Secrets (all optional): `consumer-token`,
 `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`,
 `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`,
-`PLAY_SERVICE_ACCOUNT_JSON`. The apk and the mapping file upload with
+`PLAY_SERVICE_ACCOUNT_JSON`, `APP_ENV_FILE`. The apk and the mapping file upload with
 `if: !cancelled()` — without the mapping, every Play crash report for that
 build is permanently unreadable, so it must survive a failed `verify`.
 
@@ -1652,7 +2298,7 @@ uploads, promotions, staged rollouts, halts.
 | --- | --- | --- |
 | `repository`, `ref`, `working-directory`, `linux-runner`, `macos-runner`, `native-cache-version` | (as above) | The lane job runs on `linux-runner`, or on `macos-runner` when `macos-enabled` is `true` |
 | `platform` | (required) | `ios` or `android` |
-| `lane` | (required) | The fastlane lane to run - fastlane's word for a named task in the consumer's `Fastfile`; it never appears in a run graph, where this job shows as `<caller job> / Store`.<br>`ios build\|verify\|upload_internal\|promote_beta\|release_production\|phased\|upload_symbols`, `android build\|verify\|upload_internal\|promote_beta\|release_production\|rollout\|halt\|upload_huawei` |
+| `lane` | (required) | The fastlane lane to run - fastlane's word for a named task in the consumer's `Fastfile`; it never appears in a run graph, where this job shows as `<caller job> / Store`.<br>`ios build\|verify\|upload_internal\|promote_beta\|release_production\|phased\|upload_symbols\|sync_metadata\|pull_metadata`, `android build\|verify\|upload_internal\|promote_beta\|release_production\|rollout\|halt\|sync_metadata\|pull_metadata\|upload_huawei_internal\|promote_huawei_beta\|upload_huawei` |
 | `lane-arguments` | `''` | Space-separated fastlane `key:value` arguments (e.g. `percentage:0.1`) |
 | `dry-run` | `false` | Run the lane without touching a store - see [Dry-running a lane](#dry-running-a-lane) |
 | `macos-enabled` | `false` | Run the lane on `macos-runner`: an iOS lane that touches Xcode needs macOS; a store-API-only lane does not |
@@ -1667,13 +2313,21 @@ uploads, promotions, staged rollouts, halts.
 | `ruby-enabled` | `true` | Install Ruby (leave on unless the consumer has no Gemfile) |
 | `timeout-minutes` | `45` | Raise it for a lane that waits on App Store Connect processing |
 
-No outputs. Secrets (all optional): `consumer-token`, the full iOS + Android
-credential set listed under the two build workflows, and the App Review set —
+No outputs. Secrets (all optional): `consumer-token`; the iOS signing and
+App Store Connect set, `MATCH_PASSWORD`, `MATCH_GIT_URL`,
+`MATCH_GIT_BASIC_AUTHORIZATION`, `ASC_KEY_ID`, `ASC_ISSUER_ID`,
+`ASC_KEY_P8_BASE64`; the Android set, `ANDROID_UPLOAD_KEYSTORE_BASE64`,
+`ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`,
+`ANDROID_UPLOAD_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`; `HUAWEI_CLIENT_ID`
+and `HUAWEI_CLIENT_SECRET`; and the App Review set —
 `APP_REVIEW_EMAIL`, `APP_REVIEW_FIRST_NAME`,
 `APP_REVIEW_LAST_NAME`, `APP_REVIEW_PHONE`,
 `APP_REVIEW_DEMO_USER`, `APP_REVIEW_DEMO_PASSWORD`, `APP_REVIEW_NOTES`. Those
-seven are **secrets, not `environment-variables` or `environment-variables` values**: a reviewer demo
-login is a real credential, and both of those inputs are printed to the log.
+seven are **secrets, not `environment-variables` values**: a reviewer demo
+login is a real credential, and that input is printed to the log.
+`APP_ENV_FILE`, which the two build workflows take, is not among them: a
+binary is already built when this workflow runs, and passing a secret it does
+not declare makes GitHub reject the caller.
 `HUAWEI_CLIENT_ID` and `HUAWEI_CLIENT_SECRET` are the AppGallery Connect API
 client the template's `android upload_huawei` lane reads; the numeric
 `HUAWEI_APP_ID` is configuration and travels in `environment-variables`.
@@ -1686,30 +2340,34 @@ review form: `deliver` and `pilot` just receive fewer keys, with no error.
 and compares the two sets in both directions, so a rename on either side fails
 here instead of in a store submission.
 
-**Inside the job.** Nine steps, in this order; the labels are what each step
-hands the next.
+**Inside the job.** Ten steps, in this order; the labels are what each step
+hands the next. The two downloads run only when `artifacts` or
+`release-assets` names something.
 
 ```mermaid
 flowchart TD
   consumer["Checkout consumer"]
   shared["Checkout shared-workflows"]
-  envpub["env-publish.sh"]
+  require["Check the lane inputs<br/>require-inputs.sh"]
+  envpub["Publish the release output directories<br/>env-publish.sh"]
   setup["Setup composite action"]
   download["Download artifacts"]
-  buildenv["build-env.sh"]
-  envjson["env-json.sh"]
-  decode["decode-secrets.sh"]
-  fastlane["fastlane.sh PLATFORM LANE"]
+  releaseassets["Download release assets<br/>release-assets-fetch.sh"]
+  envjson["Publish environment-variables<br/>env-json.sh"]
+  decode["Decode secrets<br/>decode-secrets.sh"]
+  fastlane["Fastlane lane<br/>fastlane.sh PLATFORM LANE"]
   fastfile["the consumer's Fastfile"]
   assets[("WORKFLOWS_ASSETS_DIR")]
   secretsdir[("RUNNER_TEMP/secrets, mode 700")]
   consumer -->|"the app's working tree at ref"| shared
-  shared -->|"this repo at job.workflow_sha, under .workflows/"| envpub
+  shared -->|"this repo at job.workflow_sha, under .workflows/"| require
+  require -->|"APP_VERSION, APP_BUILD_NUMBER, IOS_BUNDLE_ID, IOS_SCHEME, ANDROID_PACKAGE all set"| envpub
   envpub -->|"WORKFLOWS_OUT and the four output directories, into GITHUB_ENV"| setup
-  setup -->|"mise tools, Ruby from setup-ruby with bundler-cache when ruby is true (mise skips its own), WORKFLOWS_DIR"| download
+  setup -->|"mise tools but the security scanners, Ruby from setup-ruby with bundler-cache when ruby is true (mise skips its own), WORKFLOWS_DIR"| download
   download -->|"pattern from artifacts, merge-multiple, one flat directory"| assets
-  download --> buildenv
-  buildenv -->|"validated environment-variables keys, into GITHUB_ENV"| envjson
+  download --> releaseassets
+  releaseassets -->|"the named assets of release-tag"| assets
+  releaseassets --> envjson
   envjson -->|"validated environment-variables keys, into GITHUB_ENV"| decode
   decode -->|"upload.keystore, play-service-account.json, asc-key.p8, each mode 600"| secretsdir
   decode -->|"ANDROID_UPLOAD_KEYSTORE_PATH, PLAY_SERVICE_ACCOUNT_JSON_PATH, ASC_KEY_P8_PATH"| fastlane
@@ -1749,13 +2407,13 @@ release does - credentials resolved, arguments built, metadata validated,
 store notes computed - and stops only at the network call to App Store
 Connect or Play.
 
-This is also the variable the template's `cd-store-listing.yml` already
-forwards through `environment-variables`'s `DRY_RUN` key (that workflow's own `dry_run`
-dispatch input defaults to `true`, so a listing sync is a dry run unless
+This is also the variable `publish-store-listing.yml` already
+forwards through `environment-variables`'s `DRY_RUN` key (that pipeline's own `dry-run`
+input defaults to `true`, so a listing sync is a dry run unless
 someone opts out). The two are OR'd in the Fastlane lane step's env
 (`(inputs.dry-run || env.DRY_RUN == '1') && '1' || '0'`), not one replacing the
 other: this input's default of `false` leaves an environment-variables-supplied `DRY_RUN`
-alone, so `cd-store-listing.yml` keeps dry-running by default exactly as it did
+alone, so `publish-store-listing.yml` keeps dry-running by default exactly as it did
 before this input existed, and a caller may now set either the input or
 `environment-variables`'s key - whichever reads better at the call site - and get the same
 result.
@@ -1796,40 +2454,36 @@ varies run to run cannot be verified by a downstream script.
 
 ### `publish-ota.yml`
 
-Fingerprint gate → `expo export` → publish → manifest smoke check.
+Fingerprint gate → publish (`eoas` exports, then uploads) → manifest smoke check.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `repository`, `ref`, `working-directory`, `linux-runner`, `macos-runner`, `native-cache-version` | (as above) | `ref` is the commit whose JS becomes the update |
 | `ota-enabled` | `false` | Master switch; `false` skips the whole job. OTA is opt-in per consumer because an update reaches every installed app immediately and cannot be recalled |
 | `channel` | (required) | Update channel/branch (`internal`, `beta`, `production`, …) |
-| `rollout` | `0` | Rollout percentage 0–100 |
+| `rollout` | `100` | Rollout percentage, 1–100. `100` is every device: `eoas` gets no `--rollout-percentage`, which is how it spells a full rollout. 1–99 is a staged rollout. Anything else fails the publish, `0` included: `eoas` 3 takes 1–99 only |
 | `environment` | `''` | GitHub Environment gating the publish |
-| `ota-cli-version` | `''` | Exact `eoas` version. Never leave this empty in a real caller: `scripts/ota/publish.sh` refuses to run unpinned |
+| `ota-cli-version` | `3.2.8` | Exact `eoas` version, the one this release pins (`OTA_CLI_VERSION` in `packages/app-tooling/versions.json`); pass one only to override it. Never pass it empty: `scripts/ota/publish.sh` refuses to run unpinned |
 | `baseline-tag` | `''` | **Required whenever `ota-enabled` is true.** Release tag whose `build-info.json` asset is the fingerprint baseline for this channel — see [The OTA fingerprint gate](#the-ota-fingerprint-gate). `latest` is the newest published release that is neither a draft nor a pre-release: the store build a hotfix lands on |
-| `manifest-url` | `''` | Manifest URL fetched after publishing as a smoke check; empty skips it. A request that gets no answer or a 5xx is made again, three times in all, 5 seconds apart; any other status is final |
-| `runtime-version` | `''` | Sent as the `expo-runtime-version` header in that check. Empty takes the baseline's iOS fingerprint: the gate only lets an update through when this commit fingerprints the same, and that fingerprint is the runtime version the update is served under |
+| `manifest-url` | `''` | Manifest URL fetched after publishing as a smoke check; empty skips it. A request that gets no answer or a 5xx is made again, three times in all, 5 seconds apart; any other status is final. It sends the `expo-app-id` header from `EXPO_APP_ID` (pass it in `environment-variables`). A 200 passes only with a manifest part for the runtime version and platform asked for, and, at a `rollout` of 100, for the update id `eoas` just published; a `noUpdateAvailable` directive, which a protocol 1 server answers with a 200, fails it |
+| `environment-variables` | `{}` | Non-secret environment published before the fingerprint gate and the publish — see [`environment-variables`](#environment-variables). Pass the build's own (`OTA_ENABLED`, `EXPO_UPDATES_URL`, `EXPO_APP_ID`, `APP_VARIANT`, the `EXPO_PUBLIC_*` values): the Expo config is fingerprinted, so the gate and `eoas`'s runtime version must resolve the configuration `build-prepare.yml` fingerprinted the store build with, and `eoas` reads `updates.url` and the `expo-app-id` request header from it. The three pipelines forward their own |
+| `runtime-version` | `''` | Sent as the `expo-runtime-version` header in that check, for every platform. Empty takes each platform's own fingerprint from the baseline (iOS and Android are each checked): the gate only lets an update through when this commit fingerprints the same, and that fingerprint is the runtime version the update is served under. A baseline with no fingerprint for a platform fails the check, naming it, unless the publish skipped that platform |
 
 No outputs. Secrets: `consumer-token`, `OTA_PUBLISH_TOKEN` (both optional).
 
-What is published is the export `scripts/ota/export.sh` wrote to `$WORKFLOWS_OTA_DIR`
-— the bytes the fingerprint gate vetted — not an export the CLI performs for
-itself after the gate has run. That export is also uploaded as the
-`ota-export-<channel>` artifact (90 days, `!cancelled()`), **source maps
-included**: an OTA update is the one build whose crash reports cannot be
-symbolicated from a store-side dSYM or mapping file, so those maps are the only
-way to read a stack trace from it and they die with the runner otherwise.
+`eoas` runs `expo export` itself, inside the publish and after the fingerprint
+gate: it has no flag to publish an export made beforehand. Its output directory
+(`$WORKFLOWS_OTA_DIR`) is uploaded as the `ota-export-<channel>` artifact (90
+days, `!cancelled()`), **source maps included**: an OTA update is the one build
+whose crash reports cannot be symbolicated from a store-side dSYM or mapping
+file, so those maps are the only way to read a stack trace from it and they die
+with the runner otherwise.
 
-> **Unverified against the CLI.** `scripts/ota/publish.sh` calls
-> `npx eoas@$OTA_CLI_VERSION publish --branch CHANNEL --rollout-percentage N
-> --input-dir $WORKFLOWS_OTA_DIR --skip-bundler --non-interactive`, with
-> `OTA_PUBLISH_TOKEN` exported to the CLI as `EXPO_TOKEN`. The flags and that
-> variable name come from the OTA runbook (`--input-dir` only takes effect with
-> `--skip-bundler`, as in `eas-cli`) and could not be checked against the CLI
-> offline. Confirm all of it against `npx eoas@<pinned version> publish --help`
-> the first time `ota-cli-version` is pinned in a real environment, and fix the
-> script and this note together. A wrong token name fails as an auth error, not
-> as a flag error.
+`scripts/ota/publish.sh` calls `npx eoas@<ota-cli-version> publish --branch
+CHANNEL --nonInteractive --disableRepositoryCheck --outputDir <relative path>
+--packageRunner "pnpm exec" --emitMetadata`, adding `--rollout-percentage N`
+only for a rollout of 1–99, with `OTA_PUBLISH_TOKEN` exported to the CLI as
+`EXPO_TOKEN`. [docs/ota.md](ota.md#the-eoas-call) says why each flag is there.
 
 ### `pr-release.yml`
 
@@ -2104,8 +2758,11 @@ run promptly once the build goes green, and it calls no store.
 
 ### `environment-variables`
 
-`build-prepare.yml`, `build-ios.yml`, `build-android.yml`,
-`publish-store.yml` and `pr-store-notes.yml` take a `environment-variables` input: a flat JSON object of **non-secret**
+`build-prepare.yml`, `build-ios.yml`, `build-android.yml`, `test-e2e.yml`,
+`check-security.yml`, `publish-store.yml`, `pr-store-notes.yml` and the three
+pipelines `publish-internal.yml`, `publish-beta.yml` and
+`publish-production.yml` (which pass it on to the workflows they call) take an
+`environment-variables` input: a flat JSON object of **non-secret**
 environment variables, published to `$GITHUB_ENV` before prebuild, the lanes and
 the consumer scripts run. It is the only way a caller can get a value into those
 places — nothing else in the family forwards arbitrary environment.
@@ -2176,6 +2833,47 @@ So `STORE_NOTES_LLM_PROVIDER` / `STORE_NOTES_LLM_MODEL` /
 `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` are declared secrets on
 `build-prepare.yml` and `pr-store-notes.yml`.
 
+### The app's env file
+
+A value the app needs at build time that must stay out of the repository, such
+as an API key react-native-config compiles in, goes in the `APP_ENV_FILE`
+secret: the whole text of the app's env file, `NAME=value` lines, pasted as it
+is. `build-ios.yml`, `build-android.yml` and `publish-internal.yml` (which
+passes it to both) take it, with the `app-env-file` input, the path to write it
+to, relative to `working-directory` and `.env` by default.
+
+The build writes the file before prebuild, readable by the runner user alone,
+masks each value in the log and logs only the names, and removes the file
+right after the build lane, whether the build passed or not. Without the
+secret nothing is written. A path outside the app's directory, a directory the
+checkout does not have, a file the repository already commits, a secret
+with no `NAME=value` line, and an `EXPO_PUBLIC_*` name in it each fail the job before the build, naming the fix.
+
+```yaml
+# cd-internal.yml's internal job, in a react-native-config app
+    with:
+      app-env-file: .env.ci
+      # react-native-config reads the file ENVFILE names.
+      environment-variables: '{"ENVFILE":".env.ci"}'
+    secrets:
+      APP_ENV_FILE: ${{ secrets.APP_ENV_FILE }}
+```
+
+The secret is a GitHub secret: a repository one, or an environment one where
+`stage-environment` gives the internal and production builds different values.
+The values end up inside the app (react-native-config writes them into
+`BuildConfig` and the iOS plist), so this keeps them out of the repository and
+the logs, not out of the binary: a value that must stay secret from users does
+not belong in an app at all. A non-secret value goes in
+[`environment-variables`](#environment-variables) instead.
+
+In an Expo app, a value the JavaScript bundle or `app.config` reads goes in
+`environment-variables`, never in the env file: the OTA publish and
+`build-prepare.yml`'s fingerprint never see the file, so an OTA update would
+ship the value undefined. The file refuses `EXPO_PUBLIC_*` names for that
+reason (Expo inlines them into the bundle, so they are not secret either). It is
+for values native build steps read, such as react-native-config's `ENVFILE`.
+
 ### Preparing from a release tag
 
 `build-prepare.yml`'s `release-tag` changes three things together, and they only
@@ -2245,7 +2943,7 @@ any repo that has not set the variable. Wrap it:
 ```yaml
     with:
       build-number-offset: ${{ fromJSON(vars.WORKFLOWS_BUILD_NUMBER_OFFSET || '1000') }}
-      rollout: ${{ fromJSON(vars.OTA_ROLLOUT || '0') }}
+      rollout: ${{ fromJSON(vars.OTA_ROLLOUT || '100') }}
 ```
 
 `||` yields the first truthy operand, so an unset (empty, falsy) variable falls
@@ -2339,8 +3037,8 @@ exactly that, and `latest` with no such release is fatal too.
 The same file also answers the smoke check's question. Once the gate has
 passed, this commit fingerprints exactly as the baseline does, and that
 fingerprint is the runtime version the update is served under, so an empty
-`runtime-version` sends the baseline's iOS fingerprint (the platform the smoke
-check asks for). A caller no longer carries the fingerprint from a job of its
+`runtime-version` sends each platform's own baseline fingerprint (the smoke
+check asks for iOS and for Android). A caller no longer carries the fingerprint from a job of its
 own; one that passes `runtime-version` still wins.
 
 On the Expo stack, fingerprints are computed with the consumer's own `@expo/fingerprint`
@@ -2355,21 +3053,21 @@ matches (`scripts/native/bare/fingerprint.sh`), in the same fields — see
 
 ### Release secrets and how they reach the lanes
 
-`scripts/release/decode-secrets.sh` turns the base64 secrets into files under
+`scripts/release/decode-secrets.sh` turns the key secrets into files under
 `$RUNNER_TEMP/secrets` (mode `600` inside a `700` directory) and publishes
 their paths through `$GITHUB_ENV`:
 
 | Secret | File | Exported path variable |
 | --- | --- | --- |
 | `ANDROID_UPLOAD_KEYSTORE_BASE64` | `upload.keystore` | `ANDROID_UPLOAD_KEYSTORE_PATH` |
-| `PLAY_SERVICE_ACCOUNT_JSON_BASE64` (or raw `PLAY_SERVICE_ACCOUNT_JSON`) | `play-service-account.json` | `PLAY_SERVICE_ACCOUNT_JSON_PATH` |
+| `PLAY_SERVICE_ACCOUNT_JSON` (the raw service-account file, not base64) | `play-service-account.json` | `PLAY_SERVICE_ACCOUNT_JSON_PATH` |
 | `ASC_KEY_P8_BASE64` | `asc-key.p8` | `ASC_KEY_P8_PATH` |
 
 It never echoes a value — only the variable name, the destination path and the
 decoded byte count — and a value that decodes to zero bytes (a truncated
 copy-paste, the classic failure) is fatal rather than silently producing an
-empty key file. A raw (non-base64) `PLAY_SERVICE_ACCOUNT_JSON` is checked the
-same way and additionally has to parse as JSON: a half-pasted service account
+empty key file. `PLAY_SERVICE_ACCOUNT_JSON` is written verbatim and has to
+parse as JSON: a half-pasted service account
 would otherwise only fail deep inside a Play lane, after the build.
 
 The lanes themselves read: `APP_VERSION`, `APP_BUILD_NUMBER`,
@@ -2549,25 +3247,27 @@ Run them with `bash`, not through `node_modules/.bin`: they source
 `lib/verify-common.sh` beside them. The originals are `scripts/release/` and
 `scripts/lib/verify-common.sh` here.
 
-A consumer may also ship its own `scripts/release/resolve-version.sh`.
-`build-prepare.yml` uses **this repo's copy**, and the two must never *disagree*:
-a tag build and an OTA build of the same commit resolving different versions is
-the failure this guards against. They are **contract-identical, not
-byte-identical** — this repo's copy sources `scripts/lib/common.sh`, while a
-consumer's is standalone. **Neither writes `$GITHUB_ENV`**: resolving a version
-and publishing it into a job's environment are two different jobs, and a
-consumer's copy also runs on a developer machine under `make version`, where
-`$GITHUB_ENV` does not exist. `build-prepare.yml` passes the two values to the
-steps that need them from the resolve step's outputs, explicitly.
+A consumer ships no `scripts/release/resolve-version.sh` of its own. The
+package carries `release/resolve-version.sh`, a byte-identical copy of the
+script `build-prepare.yml` runs, and `make version` runs it as
+`node_modules/@blinkbitcoin/app-tooling/release/resolve-version.sh`. A copy in
+your repository is a `no-copy.resolve-version` failure in the contract check:
+two copies could *disagree*, and a tag build and an OTA build of the same
+commit resolving different versions is the failure this guards against.
+**It never writes `$GITHUB_ENV`**: resolving a version and publishing it into
+a job's environment are two different jobs, and the script also runs on a
+developer machine under `make version`, where `$GITHUB_ENV` does not exist.
+`build-prepare.yml` passes the two values to the steps that need them from the
+resolve step's outputs, explicitly.
 
-Both copies also reject a non-numeric `BUILD_NUMBER_OFFSET`. Bash reads `abc` as
+It also rejects a non-numeric `BUILD_NUMBER_OFFSET`. Bash reads `abc` as
 `0`, which pushes the build number *below* the previous build's, and the stores
 reject that permanently with a message naming neither the variable nor the
 script.
 
-What must match exactly is the contract: print
-`APP_VERSION=X.Y.Z` and `APP_BUILD_NUMBER=N`, write `version` / `build-number`
-to `$GITHUB_OUTPUT`, and resolve in this order, first match wins:
+It prints `APP_VERSION=X.Y.Z` and `APP_BUILD_NUMBER=N`, writes `version` /
+`build-number` to `$GITHUB_OUTPUT`, and resolves in this order, first match
+wins:
 
 1. a stable `vX.Y.Z` tag pointing at HEAD;
 2. a release-please release commit, `chore(<scope>): release X.Y.Z` — **the
@@ -2597,7 +3297,7 @@ to `$GITHUB_OUTPUT`, and resolve in this order, first match wins:
 Prerelease tags (`v1.2.3-rc.1`) are ignored at every step: they never win at
 HEAD and never seed the bump, so a repository that has only ever cut release
 candidates starts at `0.0.1` rather than regressing from them. The build number
-is the first-parent commit count plus `BUILD_NUMBER_OFFSET` in both copies.
+is the first-parent commit count plus `BUILD_NUMBER_OFFSET`.
 
 ## Pipeline workflows
 
@@ -2647,8 +3347,10 @@ two quick pushes never evict a pending build while this one waits for CI), the
 permissions, and the secrets. The store jobs, the OTA job, and nothing else,
 join the shared `release` queue on their own. Uploads imply signing, so
 `store-uploads-enabled` signs both builds even when the two signing inputs are
-off. The pre-release names the two build jobs directly, so a repository with
-store uploads off still publishes every artifact, and Huawei never holds it up.
+off. The pre-release waits for the two builds and the two store uploads, but
+runs whenever both builds passed, so a repository with store uploads off still
+publishes every artifact, and Huawei, which it does not wait for, never holds
+it up.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
@@ -2659,24 +3361,26 @@ store uploads off still publishes every artifact, and Huawei never holds it up.
 | `ios-scheme` | (required) | Xcode scheme |
 | `android-package` | (required) | Android application id |
 | `build-number-offset` | `1000` | Added to the commit count to make the build number. A number, so a caller passes fromJSON(vars.X \|\| '1000') for an unset variable |
-| `environment-variables` | `{}` | JSON object of non-secret variables for the prebuild, the lanes and the consumer scripts (APP_VARIANT, OTA_ENABLED, EXPO_UPDATES_URL, the EXPO_PUBLIC_* values). It is a workflow input, so unmasked: build-env.sh refuses a key that looks like a credential |
+| `environment-variables` | `{}` | JSON object of non-secret variables for the prebuild, the lanes and the consumer scripts (APP_VARIANT, OTA_ENABLED, EXPO_UPDATES_URL, EXPO_APP_ID, the EXPO_PUBLIC_* values), also forwarded to the OTA job's `publish-ota.yml`, so its fingerprint gate and `eoas` resolve the configuration this build was fingerprinted with. It is a workflow input, so unmasked: build-env.sh refuses a key that looks like a credential |
+| `app-env-file` | `.env` | Where both builds write the `APP_ENV_FILE` secret, relative to `working-directory` — see [The app's env file](#the-apps-env-file) |
 | `app-variant` | `production` | The APP_VARIANT value the store lanes run under |
 | `green-workflow` | `ci.yml` | The caller's CI workflow file that must be green for this commit before anything builds |
 | `stage-environment` | `internal` | The GitHub environment the build and store jobs run in |
-| `xcode-version` | `''` | Xcode version for the iOS build (empty takes the runner image's default) |
-| `ios-signing-enabled` | `False` | Sign the iOS build even when store uploads are off (uploads imply signing) |
-| `android-signing-enabled` | `False` | Sign the Android build even when store uploads are off (uploads imply signing) |
+| `xcode-version` | `''` | Xcode version for the iOS build (empty takes the pinned one, [Platform versions](#platform-versions)) |
+| `ios-signing-enabled` | `false` | Sign the iOS build even when store uploads are off (uploads imply signing) |
+| `android-signing-enabled` | `false` | Sign the Android build even when store uploads are off (uploads imply signing) |
 | `testflight-internal-group` | `''` | TestFlight internal testing group the build is added to |
 | `play-update-priority` | `''` | Google Play in-app update priority |
 | `play-release-status` | `''` | Release status of the internal Play upload: `completed` or `draft`. A Play app that has never been published only accepts `draft`, so set `draft` until the first release is live; empty means `completed` |
-| `store-uploads-enabled` | `False` | Whether the store jobs run. Off, the pipeline still builds, verifies and publishes its artifacts, so a repository with no store credentials works |
-| `huawei-uploads-enabled` | `False` | Whether the Huawei AppGallery job runs, on top of store-uploads-enabled. A repository shipping only to Apple and Google must not acquire a third submission by turning store uploads on |
+| `store-uploads-enabled` | `false` | Whether the store jobs run. Off, the pipeline still builds, verifies and publishes its artifacts, so a repository with no store credentials works |
+| `huawei-uploads-enabled` | `false` | Whether the Huawei AppGallery job runs, on top of store-uploads-enabled. A repository shipping only to Apple and Google must not acquire a third submission by turning store uploads on |
+| `dry-run` | `false` | Run every store job without touching a store: each passes it to `publish-store.yml`, whose lane then logs every store call and changes nothing - see [Dry-running a lane](#dry-running-a-lane). The store jobs still run only with `store-uploads-enabled` on |
 | `huawei-environment-variables` | `{}` | JSON object of the non-secret variables the Huawei lane reads (HUAWEI_APP_ID, HUAWEI_UPLOADS_ENABLED, HUAWEI_SUBMIT_DELAY_SECONDS, HUAWEI_FEEDBACK_EMAIL, HUAWEI_TEST_DAYS), with APP_VARIANT |
-| `ota-enabled` | `False` | Whether the OTA publish job runs |
-| `ota-cli-version` | `''` | Pinned OTA CLI version (empty takes publish-ota.yml's default) |
+| `ota-enabled` | `false` | Whether the OTA publish job runs |
+| `ota-cli-version` | `3.2.8` | Exact `eoas` version for the OTA publish, forwarded to `publish-ota.yml`, defaulting to the one this release pins (`OTA_CLI_VERSION` in `packages/app-tooling/versions.json`), so pass one only to override it. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI) |
 | `manifest-url` | `''` | Update server manifest URL for the smoke check after a publish (empty skips it) |
 
-Secrets, all optional: `consumer-token`, `MATCH_PASSWORD`, `MATCH_GIT_URL`, `MATCH_GIT_BASIC_AUTHORIZATION`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`, `HUAWEI_CLIENT_ID`, `HUAWEI_CLIENT_SECRET`, `OTA_PUBLISH_TOKEN`. The caller grants `contents: write` and `actions: read`.
+Secrets, all optional: `consumer-token`, `MATCH_PASSWORD`, `MATCH_GIT_URL`, `MATCH_GIT_BASIC_AUTHORIZATION`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`, `HUAWEI_CLIENT_ID`, `HUAWEI_CLIENT_SECRET`, `OTA_PUBLISH_TOKEN`, `APP_ENV_FILE`. The caller grants `contents: write` and `actions: read`.
 
 ```yaml
 # .github/workflows/cd-internal.yml
@@ -2704,10 +3408,10 @@ jobs:
       environment-variables: >-
         {"APP_VARIANT":"production",
         "OTA_ENABLED":"${{ vars.OTA_ENABLED }}",
-        "EXPO_UPDATES_URL":"${{ vars.EXPO_UPDATES_URL }}"}
+        "EXPO_UPDATES_URL":"${{ vars.EXPO_UPDATES_URL }}",
+        "EXPO_APP_ID":"${{ vars.EXPO_APP_ID }}"}
       store-uploads-enabled: ${{ vars.STORE_UPLOADS_ENABLED == 'true' }}
       ota-enabled: ${{ vars.OTA_ENABLED == 'true' }}
-      ota-cli-version: ${{ vars.OTA_CLI_VERSION }}
       manifest-url: ${{ vars.EXPO_UPDATES_URL }}
     secrets:
       MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
@@ -2748,17 +3452,18 @@ body and uploads nothing.
 | `ios-scheme` | (required) | Xcode scheme |
 | `android-package` | (required) | Android application id |
 | `build-number-offset` | `1000` | Added to the commit count to make the build number. A number, so a caller passes fromJSON(vars.X \|\| '1000') for an unset variable |
-| `environment-variables` | `{}` | JSON object of non-secret variables for the prebuild, the lanes and the consumer scripts (APP_VARIANT, OTA_ENABLED, EXPO_UPDATES_URL, the EXPO_PUBLIC_* values). It is a workflow input, so unmasked: build-env.sh refuses a key that looks like a credential |
+| `environment-variables` | `{}` | JSON object of non-secret variables for the prebuild, the lanes and the consumer scripts (APP_VARIANT, OTA_ENABLED, EXPO_UPDATES_URL, EXPO_APP_ID, the EXPO_PUBLIC_* values), also forwarded to the OTA job's `publish-ota.yml`, so its fingerprint gate and `eoas` resolve the configuration this build was fingerprinted with. It is a workflow input, so unmasked: build-env.sh refuses a key that looks like a credential |
 | `app-variant` | `production` | The APP_VARIANT value the store lanes run under |
 | `tag` | (required) | The `vX.Y.Z` release tag to promote. It becomes the checkout ref, the gated and stamped commit and the source of the store notes |
 | `green-workflow` | `cd-internal.yml` | The caller's internal build workflow file, which must be green for the tag's commit and is started once at the tag when it is missing or red |
 | `stage-environment` | `beta` | The GitHub environment the store jobs run in |
 | `testflight-external-group` | `''` | TestFlight external testing group the build is promoted to |
-| `store-uploads-enabled` | `False` | Whether the store jobs run. Off, the pipeline still builds, verifies and publishes its artifacts, so a repository with no store credentials works |
-| `huawei-uploads-enabled` | `False` | Whether the Huawei AppGallery job runs, on top of store-uploads-enabled. A repository shipping only to Apple and Google must not acquire a third submission by turning store uploads on |
+| `store-uploads-enabled` | `false` | Whether the store promotion jobs run. Off, no store is touched, and the pipeline still moves the GitHub release onto the tag, publishes its store notes and, with `ota-enabled` on, the OTA update, so a repository with no store credentials works |
+| `huawei-uploads-enabled` | `false` | Whether the Huawei AppGallery job runs, on top of store-uploads-enabled. A repository shipping only to Apple and Google must not acquire a third submission by turning store uploads on |
+| `dry-run` | `false` | Run every store job without touching a store: each passes it to `publish-store.yml`, whose lane then logs every store call and changes nothing - see [Dry-running a lane](#dry-running-a-lane). The store jobs still run only with `store-uploads-enabled` on |
 | `huawei-environment-variables` | `{}` | JSON object of the non-secret variables the Huawei lane reads (HUAWEI_APP_ID, HUAWEI_UPLOADS_ENABLED, HUAWEI_SUBMIT_DELAY_SECONDS, HUAWEI_FEEDBACK_EMAIL, HUAWEI_TEST_DAYS), with APP_VARIANT |
-| `ota-enabled` | `False` | Whether the OTA publish job runs |
-| `ota-cli-version` | `''` | Pinned OTA CLI version (empty takes publish-ota.yml's default) |
+| `ota-enabled` | `false` | Whether the OTA publish job runs |
+| `ota-cli-version` | `3.2.8` | Exact `eoas` version for the OTA publish, forwarded to `publish-ota.yml`, defaulting to the one this release pins (`OTA_CLI_VERSION` in `packages/app-tooling/versions.json`), so pass one only to override it. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI) |
 | `manifest-url` | `''` | Update server manifest URL for the smoke check after a publish (empty skips it) |
 
 Secrets, all optional: `consumer-token`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APP_REVIEW_EMAIL`, `APP_REVIEW_FIRST_NAME`, `APP_REVIEW_LAST_NAME`, `APP_REVIEW_PHONE`, `APP_REVIEW_DEMO_USER`, `APP_REVIEW_DEMO_PASSWORD`, `APP_REVIEW_NOTES`, `PLAY_SERVICE_ACCOUNT_JSON`, `HUAWEI_CLIENT_ID`, `HUAWEI_CLIENT_SECRET`, `OTA_PUBLISH_TOKEN`. The caller grants `contents: write` and `actions: write`.
@@ -2828,26 +3533,27 @@ secrets.
 | `ios-scheme` | (required) | Xcode scheme |
 | `android-package` | (required) | Android application id |
 | `build-number-offset` | `1000` | Added to the commit count to make the build number. A number, so a caller passes fromJSON(vars.X \|\| '1000') for an unset variable |
-| `environment-variables` | `{}` | JSON object of non-secret variables for the prebuild, the lanes and the consumer scripts (APP_VARIANT, OTA_ENABLED, EXPO_UPDATES_URL, the EXPO_PUBLIC_* values). It is a workflow input, so unmasked: build-env.sh refuses a key that looks like a credential |
+| `environment-variables` | `{}` | JSON object of non-secret variables for the prebuild, the lanes and the consumer scripts (APP_VARIANT, OTA_ENABLED, EXPO_UPDATES_URL, EXPO_APP_ID, the EXPO_PUBLIC_* values), also forwarded to the OTA job's `publish-ota.yml`, so its fingerprint gate and `eoas` resolve the configuration this build was fingerprinted with. It is a workflow input, so unmasked: build-env.sh refuses a key that looks like a credential |
 | `app-variant` | `production` | The APP_VARIANT value the store lanes run under |
 | `tag` | (required) | The `vX.Y.Z` release tag to act on |
 | `action` | `release` | What to do with that release - release, rollout, halt, resume or complete |
 | `platforms` | `both` | Which stores to act on - both, ios or android. `rollout` is Android-only, so choosing ios with it does nothing |
 | `play-rollout-percent` | `10` | Play staged-rollout percentage (rollout and resume; release uses it as the initial fraction) |
-| `ios-phased-release` | `True` | Use App Store phased release for action `release` |
+| `ios-phased-release` | `true` | Use App Store phased release for action `release` |
 | `stage-environment` | `production` | The GitHub environment the store jobs run in (its required reviewers gate the release) |
 | `play-update-priority` | `''` | Google Play in-app update priority |
-| `security-enabled` | `True` | Run the binary-side security scanners before a release. Off, the gate is skipped and the store jobs do not wait for it |
-| `web` | `False` | Redeploy the web site to GitHub Pages after a release |
+| `security-enabled` | `true` | Run the binary-side security scanners before a release. Off, the gate is skipped and the store jobs do not wait for it |
+| `web` | `false` | Redeploy the web site to GitHub Pages after a release |
 | `web-base-url` | `''` | Base path the web export is built for, `/<repo>` for a project Pages site and empty for a custom domain; use the same value as the CI web deploy |
-| `store-uploads-enabled` | `False` | Whether the store jobs run. Off, the pipeline still builds, verifies and publishes its artifacts, so a repository with no store credentials works |
-| `huawei-uploads-enabled` | `False` | Whether the Huawei AppGallery job runs, on top of store-uploads-enabled. A repository shipping only to Apple and Google must not acquire a third submission by turning store uploads on |
+| `store-uploads-enabled` | `false` | Whether the store jobs run. Off, no store is touched, and the security scan, the GitHub release, the stage record, OTA and the web deploy still run as their own inputs ask, so a repository with no store credentials works |
+| `huawei-uploads-enabled` | `false` | Whether the Huawei AppGallery job runs, on top of store-uploads-enabled. A repository shipping only to Apple and Google must not acquire a third submission by turning store uploads on |
+| `dry-run` | `false` | Run every store job without touching a store: each passes it to `publish-store.yml`, whose lane then logs every store call and changes nothing - see [Dry-running a lane](#dry-running-a-lane). The store jobs still run only with `store-uploads-enabled` on |
 | `huawei-environment-variables` | `{}` | JSON object of the non-secret variables the Huawei lane reads (HUAWEI_APP_ID, HUAWEI_UPLOADS_ENABLED, HUAWEI_SUBMIT_DELAY_SECONDS, HUAWEI_FEEDBACK_EMAIL, HUAWEI_TEST_DAYS), with APP_VARIANT |
-| `ota-enabled` | `False` | Whether the OTA publish job runs |
-| `ota-cli-version` | `''` | Pinned OTA CLI version (empty takes publish-ota.yml's default) |
+| `ota-enabled` | `false` | Whether the OTA publish job runs |
+| `ota-cli-version` | `3.2.8` | Exact `eoas` version for the OTA publish, forwarded to `publish-ota.yml`, defaulting to the one this release pins (`OTA_CLI_VERSION` in `packages/app-tooling/versions.json`), so pass one only to override it. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI) |
 | `manifest-url` | `''` | Update server manifest URL for the smoke check after a publish (empty skips it) |
 
-Secrets, all optional: `consumer-token`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APP_REVIEW_EMAIL`, `APP_REVIEW_FIRST_NAME`, `APP_REVIEW_LAST_NAME`, `APP_REVIEW_PHONE`, `APP_REVIEW_DEMO_USER`, `APP_REVIEW_DEMO_PASSWORD`, `APP_REVIEW_NOTES`, `PLAY_SERVICE_ACCOUNT_JSON`, `HUAWEI_CLIENT_ID`, `HUAWEI_CLIENT_SECRET`, `OTA_PUBLISH_TOKEN`. The caller grants `contents: write`, `actions: read`, `security-events: write` and, with `web`, `pages: write` and `id-token: write`.
+Secrets, all optional: `consumer-token`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APP_REVIEW_EMAIL`, `APP_REVIEW_FIRST_NAME`, `APP_REVIEW_LAST_NAME`, `APP_REVIEW_PHONE`, `APP_REVIEW_DEMO_USER`, `APP_REVIEW_DEMO_PASSWORD`, `APP_REVIEW_NOTES`, `PLAY_SERVICE_ACCOUNT_JSON`, `HUAWEI_CLIENT_ID`, `HUAWEI_CLIENT_SECRET`, `OTA_PUBLISH_TOKEN`. The caller grants `contents: write`, `actions: read`, `security-events: write`, `pages: write` and `id-token: write`, the last two even with `web` off: the `web` job declares them, and GitHub checks a called job's permissions before the run starts, skipped or not.
 
 ```yaml
 # .github/workflows/cd-production.yml
@@ -2882,6 +3588,11 @@ jobs:
       contents: write
       actions: read
       security-events: write
+      # The web redeploy's `deploy` job needs these, and a called job can only
+      # narrow the caller's token, never widen it. GitHub checks this before the
+      # run starts, so they are needed even with `web` off.
+      pages: write
+      id-token: write
     with:
       tag: ${{ inputs.tag }}
       action: ${{ inputs.action }}
@@ -2922,9 +3633,9 @@ the same app) and the secrets.
 | `app-variant` | `production` | The APP_VARIANT value the lanes run under |
 | `direction` | `push` | push writes the consoles from the consumer's tree; pull reports what they hold |
 | `platforms` | `both` | Which stores to act on - both, ios or android |
-| `dry-run` | `True` | Log every store call and change nothing |
+| `dry-run` | `true` | Log every store call and change nothing |
 | `stage-environment` | `production` | The GitHub environment the jobs run in (its required reviewers gate a push) |
-| `store-metadata-sync-enabled` | `False` | Whether the jobs run at all. Off by default, so a fresh checkout cannot overwrite a live store page from a mistaken dispatch. The lane asserts the same switch itself |
+| `store-metadata-sync-enabled` | `false` | Whether the jobs run at all. Off by default, so a fresh checkout cannot overwrite a live store page from a mistaken dispatch. The lane asserts the same switch itself |
 | `ios-metadata-edit-live` | `''` | IOS_METADATA_EDIT_LIVE for the iOS lane - whether the live version's page may be edited |
 | `play-metadata-track` | `''` | PLAY_METADATA_TRACK for the Android lane |
 
@@ -2997,8 +3708,10 @@ read as "no such script". No `package.json` at all is read that way.
 That seam exists because the two implementations had already drifted. `audit.sh`
 ran `pnpm audit` while the template's `check:audit` also checks lockfile
 provenance, so that half ran on developer machines and in no CI job.
-`checks/generated.sh` catches an untracked new catalog through `assert_clean_paths`
-where the template's script, a bare `git diff`, did not. And the Expo health
+`checks/generated.sh` catches an untracked new catalog where the template's
+script, a bare `git diff`, did not. It compares with the working tree as it was
+just before the generator ran, not with HEAD, so up-to-date output you have not
+committed yet passes locally; in CI the two are the same. And the Expo health
 check ran `expo-doctor` alone, and went red on an Expo patch published the same
 day, where the template's script reported SDK drift as a warning and let
 Expo doctor's other checks decide. The fallback now does exactly that, and
@@ -3013,7 +3726,7 @@ these names:
 
 | Script name | Called by | In the template |
 | --- | --- | --- |
-| `check:types` | `check.yml` (`types`) | yes (`tsc --noEmit`) |
+| `check:types` | `check.yml` (`types`) | yes (`node node_modules/@typescript/native/bin/tsc --noEmit`, TypeScript 7) |
 | `check:lint` | `check.yml` (`lint`) | yes |
 | `check:format` | `check.yml` (`format`) | yes |
 | `check:unused` | `check.yml` (`unused`) | yes (`knip`). A script named for the stem, not the tool: a `package.json` script literally named `knip` fails `expo-doctor`'s package.json check |
@@ -3041,7 +3754,13 @@ The bundle scan is not a `check.yml` gate: `check-security.yml`'s `bundle` job
 owns it. The template's other scripts (`fix:lint`, `fix:format`,
 `test:e2e:ios`, `test:e2e:android`, ...) are local conveniences no workflow
 here calls; the two E2E ones run the package's copies of the suite runners
-([Running the suite on a laptop](#running-the-suite-on-a-laptop)).
+([Running the suite on a laptop](#running-the-suite-on-a-laptop)). `fix:lint`
+has a shared command all the same, which fixes with both linters the way
+`check:lint` checks with both, on the same paths and with the same flags:
+`biome check --write . && oxlint --fix --deny-warnings .` (oxlint's `--fix`
+applies what it can fix and reports the rest). sync-tooling gives it to an app
+whose own `fix:lint` ran ESLint (`SHARED_FIX_SCRIPTS` in
+`lib/sync-scripts.mjs`), and leaves any other `fix:lint` alone.
 
 ## The web build / E2E contract
 
@@ -3097,6 +3816,53 @@ The command runs in your working directory with `MOCK_API_PORT` set, and in its
 own process group, so the package manager's child is stopped with it. The hooks
 below are for anything else an app needs around the suite.
 
+### Running beside other jobs on a self-hosted Mac
+
+Several runners on one Mac each move Metro and the mock API by their own
+`WORKFLOWS_PORT_OFFSET` (runner `i` adds `100 * (i - 1)`, so 8082, 8182, ...).
+The `.app` is built in another job, maybe on another runner, so it cannot carry
+the port: the iOS app is told it at launch instead. `app-launch.sh` passes
+`-WORKFLOWS_MOCK_API_PORT <port>` (when the mock API is on) and
+`-WORKFLOWS_METRO_PORT <port>` as launch arguments, which land in
+`NSUserDefaults`, and React Native's `Settings` reads them on iOS with no extra
+library. Read the port there, falling back to the address the build has:
+
+```ts
+import { Platform, Settings } from 'react-native'
+
+const port = Platform.OS === 'ios' ? Settings.get('WORKFLOWS_MOCK_API_PORT') : undefined
+export const apiUrl = port ? `http://localhost:${port}` : process.env.EXPO_PUBLIC_API_URL
+```
+
+A flow that relaunches the app forwards the same value, which the suite passes
+to Maestro as a variable (with `WORKFLOWS_METRO_PORT`; empty when the mock API
+is off, so the app falls back as above):
+`- launchApp: { arguments: { WORKFLOWS_MOCK_API_PORT: ${WORKFLOWS_MOCK_API_PORT} } }`.
+A dev client opened by deep link gets no launch arguments (its URL carries
+Metro's port), so a flow launching it is what passes the mock API port. A
+debug app launched plainly, bare or Expo without the dev client, is also given
+`-RCT_jsLocation localhost:<Metro port>`, which React Native's
+`RCTBundleURLProvider` reads as the packager's address, so it loads its bundle
+from this job's Metro and not from port 8081. On Android, `app-launch.sh`
+points a debug build at the moved Metro through its `debug_http_host`
+preference (at 10.0.2.2 on an emulator), as it does for a checkout's own port,
+and each moved port is reversed onto itself. No reverse maps a base port the
+APK calls onto a moved one, since an emulator asks for Metro at 10.0.2.2, which
+`adb reverse` never sees, so an Android app reaches a moved mock API only
+through the port a flow's `launchApp` arguments give it.
+
+So an app on a self-hosted Mac with several runners must take the ports it is
+told: read `WORKFLOWS_MOCK_API_PORT` with `Settings.get` on iOS as above, and
+on both platforms have every flow's `launchApp` pass
+`${WORKFLOWS_MOCK_API_PORT}` on. An app that does none of this works only where
+the offset is 0: on hosted runners, on runner 1, and on a Mac set up with
+`--runners 1`. On runner 2 and up it fails even with no other job running: its
+mock API listens on 8182 or above while the app calls the 8082 its build holds
+(an Expo app's Release bundle bakes it in), so every flow that needs the API
+fails, and when runner 1 runs a job at the same time the app reaches runner 1's
+mock API instead. Until it reads the port, run its E2E jobs on hosted runners
+or on a one-runner Mac ([runners](runners.md)).
+
 `e2e-setup-script` / `e2e-teardown-script` are **consumer-relative file
 paths**, not package.json script names, run via `bash` by
 `scripts/e2e/run-hook.sh`:
@@ -3114,10 +3880,10 @@ paths**, not package.json script names, run via `bash` by
   / `WORKFLOWS_E2E_TEARDOWN_SCRIPT` env variables, but nothing in CI sets those —
   they are the local-run path. Setting both the env var and the workflow input
   runs the hook twice.)
-- `self-smoke.yml` wires these to
-  `scripts/e2e/ci-mock-api-up.sh` / `scripts/e2e/ci-mock-api-down.sh` — the
-  template ships both (its own mock GraphQL API server, started for the E2E
-  suite and stopped after) and its own `ci.yml` passes the same two paths.
+- `self-smoke.yml` passes neither hook: it starts the template's mock
+  GraphQL API with `mock-api-command: pnpm dev:api` instead. The `ci.yml`
+  caller above passes `scripts/e2e/ci-mock-api-up.sh` /
+  `scripts/e2e/ci-mock-api-down.sh`, two scripts the template ships.
   A consumer that does not ship them must leave both inputs empty, or
   `test-e2e.yml` fails at the setup step (a non-empty but missing path is fatal).
 
@@ -3126,7 +3892,7 @@ paths**, not package.json script names, run via `bash` by
 `@blinkbitcoin/app-tooling` ships byte-identical copies of the scripts
 `test-e2e.yml` runs on the device (`e2e/ios-maestro.sh`, `android-maestro.sh`,
 `app-launch.sh`, `ios-simulator.sh`, `android-emulator.sh`,
-`collect-forensics.sh`, `maestro-bound.sh`, `maestro-suite.sh`, with `lib/e2e-env.sh`, the
+`collect-forensics.sh`, `maestro-bound.sh`, `maestro-suite.sh`, `wait-for-http.sh`, with `lib/e2e-env.sh`, the
 `lib/shared-env.sh` and `lib/e2e-*.sh` files it sources, and
 `lib/expo-config.sh`), so a local run launches the app and runs the flows the
 way CI does: the same deep link, the same retry, the same check that flows ran.
@@ -3140,7 +3906,7 @@ bash $e2e/android-maestro.sh [maestro arguments]   # installs the debug APK, rev
 
 - **Ports and hooks** come from the environment (the table in
   `scripts/e2e/README.md`): `WORKFLOWS_METRO_PORT`, `WORKFLOWS_MOCK_API_PORT`,
-  and `WORKFLOWS_E2E_SETUP_SCRIPT` / `WORKFLOWS_E2E_TEARDOWN_SCRIPT` for what
+  each moved by `WORKFLOWS_PORT_OFFSET` (default 0), and `WORKFLOWS_E2E_SETUP_SCRIPT` / `WORKFLOWS_E2E_TEARDOWN_SCRIPT` for what
   your app needs around the suite (the template waits for its mock API). An app
   that derives its ports exports them first; the template's
   `scripts/e2e/maestro.sh` does exactly that and nothing else.
@@ -3177,10 +3943,76 @@ bill at 10x on a private repo, and nothing on a public one. Two independent ways
 To run iOS on every PR as well, drop the `github.event_name != 'pull_request'`
 term from the example's `ios:` expression.
 
-`macos-runner` reads the repo variable `MACOS_RUNNER` when set
-(`vars.MACOS_RUNNER || 'macos-26'`), falling back to `macos-26` —
-`MACOS_RUNNER` is a convention documented here and in `docs/runners.md`,
+`macos-runner` reads the repo variable `WORKFLOWS_MACOS_RUNNER` when set
+(`vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27'`), falling back to `xcode-27`, the GitHub-hosted image with the Xcode this family pins (see [Platform versions](#platform-versions)) —
+`WORKFLOWS_MACOS_RUNNER` is a convention documented here and in `docs/runners.md`,
 not an input any workflow defaults on its own.
+
+## Platform versions
+
+Every app of this family is built with the latest stable Xcode, iOS SDK and
+Android SDK, and supports the latest iOS major only. The stores require the
+build half: App Store Connect refuses an upload built with an older Xcode and
+iOS SDK, and Google Play refuses an update that targets an older Android SDK.
+The minimum iOS is this family's own choice, because the apps use what only
+the latest iOS has. Each app keeps its own Android `minSdk`.
+
+The versions live in one place, `platforms` in
+[`packages/app-tooling/versions.json`](../packages/app-tooling/versions.json),
+and every part reads them from there:
+
+| Key | Value | Held by |
+| --- | --- | --- |
+| `ios.runner` | `xcode-27` | The `macos-runner` default of every workflow, and the fallback in a caller (`vars.WORKFLOWS_MACOS_RUNNER \|\| 'xcode-27'`) |
+| `ios.xcode` | `27.2` | `select-xcode.sh` in every iOS job (an empty `xcode-version` takes it, never the image's default); `setup/ios.sh` and the doctor on a Mac; `verify-ios` (`DTXcode`) |
+| `ios.sdk` | `27.2` | The iOS E2E simulator's runtime, and `setup/ios.sh`; `verify-ios` (`DTPlatformVersion`) |
+| `ios.deploymentTarget` | `27.0` | `withPlatformVersions` (Expo), the Podfile and Xcode project (bare); `verify-ios` (`MinimumOSVersion`) |
+| `android.compileSdk`, `android.targetSdk` | `37` | `withPlatformVersions` (Expo), `android/build.gradle` (bare); `verify-android` (the APK's badging) |
+| `android.compileSdkPlatform`, `android.buildTools` | `37.0`, `37.0.0` | `setup/android.sh` installs them; `withPlatformVersions` sets the build-tools |
+| `android.emulatorApiLevel` | `37.0` | The E2E emulator (`default`, x86_64) and the one `setup/android.sh` creates |
+
+A release build below any of these fails `verify-ios` or `verify-android`
+before it reaches a store. A build with a newer value passes: each check is a
+floor, not an exact match.
+
+An Expo app applies the platform versions in its configuration, through the `expo/platform-versions`
+preset and the `expo-build-properties` config plugin, which `sync-tooling`
+installs (`package-dep.expo-build-properties` in the contract):
+
+```ts
+// app.config.ts
+import type { ConfigContext, ExpoConfig } from 'expo/config';
+import { withPlatformVersions } from '@blinkbitcoin/app-tooling/expo/platform-versions';
+
+export default ({ config }: ConfigContext): ExpoConfig => withPlatformVersions({ ...config, name: 'App', slug: 'app' });
+```
+
+`withPlatformVersions` sets `ios.deploymentTarget` and merges the Android SDK and
+`ios.enableSceneSupport` into the app's own `expo-build-properties` entry, if
+it has one, keeping its other options. A value of the app's own may be higher
+than the shared version, never lower: a lower one is an error naming its
+`versions.json` key. The scene
+support is the UIKit scene lifecycle, without which an app built with the iOS 27
+SDK does not launch; Expo 58 has it built in, and the option then does nothing.
+`sync-tooling` cannot rewrite a program, so an `app.config` that does not call
+`withPlatformVersions` is a step it names and fails on.
+
+A bare app keeps its native projects in git, and `sync-tooling` raises the platform versions
+there: `compileSdkVersion`, `targetSdkVersion` and `buildToolsVersion` in
+`android/build.gradle`, `platform :ios` in the Podfile, and every
+`IPHONEOS_DEPLOYMENT_TARGET` in the Xcode project, never lowering one. Moving
+the React Native entry point from the AppDelegate to a SceneDelegate, with
+`UIApplicationSceneManifest` in `Info.plist`, is native code: `sync-tooling`
+names each `Info.plist` without it and fails until it is there (React Native
+0.88 supports one scene).
+
+When Apple or Google ships a new stable release, the versions move in one change
+here: `versions.json`, then `node scripts/self/render-versions.mjs --write`, and
+`make check-version-pins` fails on any default or copy left behind (the runner
+label, the doctor's Xcode minimum, the caller fixture). Apps take it with the
+next `fix-tooling-pin`, whose `sync-tooling` run raises a bare app's files; the
+runner images list what each label holds
+([actions/runner-images](https://github.com/actions/runner-images)).
 
 ## Expo or bare
 
@@ -3210,7 +4042,9 @@ Both stacks need pnpm and mise: the workflows install the toolchain from your
 `.mise.toml` and read `pnpm-lock.yaml` before any install. Each job installs
 only the tools it uses: Java only where Android is built or tested, Maestro runs
 or `apksigner` reads a release APK, and Ruby from ruby/setup-ruby where a lane
-or CocoaPods needs it, never mise's copy. Keep both pinned in `.mise.toml`
+or CocoaPods needs it, never mise's copy; and the security scanners
+(`osv-scanner`, `semgrep` and `"pypi:mobsfscan"`, keyed exactly so in `[tools]`)
+only in the `check-security.yml` jobs that run them (`"pypi:mobsfscan"` needs mise 2026.9.7 or newer). Keep both pinned in `.mise.toml`
 anyway: the Ruby version is read from it. The lanes run from a
 root `fastlane/` by default; a Fastfile elsewhere is the `fastlane-directory`
 input, which `build-ios.yml`, `build-android.yml`, `publish-store.yml`,
@@ -3220,6 +4054,11 @@ lanes run from the directory that contains it: `mobile/fastlane` works,
 `mobile/lanes` is refused with the fix. The store notes and the verify lanes'
 metadata check read `<fastlane-directory>/metadata` too, and the contract check
 looks for the Fastfile and the lanes there, under the callers' `working-directory`.
+The [store-release](#the-store-release-plugin) skills run on a laptop, outside the
+workflows, and read the same directory from the `FASTLANE_DIRECTORY` environment
+variable (relative to the repository root): an app whose Fastfile is not in the
+root `fastlane/` sets both, the input in its callers and the variable where the
+skills run.
 
 A bare app's callers, as `test/fixtures/consumer-bare/` holds them:
 
@@ -3267,6 +4106,7 @@ jobs:
       # index.bundle from the `react-native start` Metro.
       dev-client: false
       ios: ${{ (github.event_name != 'pull_request' && vars.E2E_IOS == 'true') || contains(github.event.pull_request.labels.*.name, 'e2e:ios') }}
+      macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}
 ```
 
 ```yaml
@@ -3318,6 +4158,109 @@ jobs:
       android-signing-enabled: false
 ```
 
+### A bare app's E2E build
+
+The `e2e` job above passes all a bare app needs: `native-stack: bare` and
+`dev-client: false`. Android runs by default; iOS only when its `ios:`
+expression turns it on ([iOS opt-in](#ios-opt-in)). With no dev-client launcher the app is launched plainly,
+and its debug build loads `index.bundle` from the `react-native start` Metro.
+So the first flow has no launcher or dev menu to get past: it keeps the launch
+the runner made and waits for the first screen, generously, since the first
+bundle comes from Metro on a cold emulator:
+
+```yaml
+# .maestro/flows/00-launch.yaml
+appId: ${APP_ID}
+tags: [smoke]
+---
+# The runner installed and launched the debug build; stopApp: false keeps that launch.
+- launchApp:
+    stopApp: false
+# LogBox, in a debug build only, can cover the screen with a warning.
+- tapOn:
+    text: 'Dismiss'
+    optional: true
+- extendedWaitUntil:
+    visible: 'Get started' # what your first screen shows
+    timeout: 180000
+```
+
+`test-e2e.yml` builds one debug APK, `android/app/build/outputs/apk/debug/app-debug.apk`,
+and caches, uploads and installs that file. An Expo prebuild writes exactly
+that. A bare app whose `android/app/build.gradle` turns ABI splits on writes
+`app-<abi>-debug.apk` and `app-universal-debug.apk` instead, and `Build APK`
+fails naming the files it found. Turn the splits off for a debug build and keep
+them for a release one:
+
+```groovy
+// android/app/build.gradle
+def enableSeparateBuildPerCPUArchitecture = !gradle.startParameter.taskNames.any { it.toLowerCase().contains("debug") }
+
+android {
+    splits {
+        abi {
+            enable enableSeparateBuildPerCPUArchitecture
+            // reset(), include and universalApk as before
+        }
+    }
+}
+```
+
+### A bare app's release signing
+
+`build-android.yml`'s `build` lane signs the release build with the upload key
+by passing it to Gradle as four properties, and passes none of them on an
+unsigned build (`android-signing-enabled: false`):
+
+| Gradle property | From the secret |
+| --- | --- |
+| `ANDROID_UPLOAD_STORE_FILE` | `ANDROID_UPLOAD_KEYSTORE_BASE64`, decoded to a file on the runner |
+| `ANDROID_UPLOAD_STORE_PASSWORD` | `ANDROID_UPLOAD_KEYSTORE_PASSWORD` |
+| `ANDROID_UPLOAD_KEY_ALIAS` | `ANDROID_UPLOAD_KEY_ALIAS` |
+| `ANDROID_UPLOAD_KEY_PASSWORD` | `ANDROID_UPLOAD_KEY_PASSWORD` |
+
+An Expo app gets the signing config that reads them from its config plugin at
+prebuild (the template's `with-android-release-signing`). A bare app commits
+its `android/`, so its `android/app/build.gradle` reads them itself. The React
+Native template's own release config does not: it signs with the debug
+keystore, or with a hard-coded `release.keystore`, which fails the build when
+the file is not committed and signs every release with that key when it is.
+Read the properties, and fall back to the debug signing config when they are
+absent, so the unsigned build still builds and `verify-android` finds the
+debug signature it expects there:
+
+```groovy
+// android/app/build.gradle
+def uploadKeystore = project.findProperty('ANDROID_UPLOAD_STORE_FILE')
+
+android {
+    signingConfigs {
+        release {
+            if (uploadKeystore) {
+                storeFile file(uploadKeystore)
+                storePassword project.property('ANDROID_UPLOAD_STORE_PASSWORD')
+                keyAlias project.property('ANDROID_UPLOAD_KEY_ALIAS')
+                keyPassword project.property('ANDROID_UPLOAD_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            // No upload key: the debug keystore, which the unsigned tier expects.
+            signingConfig uploadKeystore ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+}
+```
+
+The contract check's `file-mentions.android-release-signing` row fails a bare
+app whose `android/app/build.gradle` (or `build.gradle.kts`) does not mention
+all four names, when its callers call `build-android.yml` or
+`publish-internal.yml`. It is a textual scan: it finds a name the file never
+mentions, and cannot tell whether the release build type uses the config that
+reads it. What proves the key is `verify-android`'s `signing-cert` check, once
+`ANDROID_UPLOAD_CERT_SHA256` is in `build-android.yml`'s `environment-variables`.
+
 ## `.workflows/` ignore list for consumers
 
 Every job self-checks-out this repo into `.workflows/` at `$GITHUB_WORKSPACE/.workflows`
@@ -3329,7 +4272,7 @@ whole tree:
 | Tool | Where |
 | --- | --- |
 | Biome | `biome.json` → `files.includes` (or the older `ignore`) with `!**/.workflows` |
-| ESLint | `eslint.config.mjs` → the flat-config `ignores` array, `.workflows/**` |
+| oxlint | `oxlint.config.mts` → `ignorePatterns`, `.workflows/**`. `createOxlintConfig` from the Expo preset below adds it |
 | tsconfig | `tsconfig.json` → `exclude`, add `.workflows` |
 | knip | `knip.json` → `ignore` (or `project`/`entry` globs that don't reach into it) |
 | typos | `typos.toml` → `[files] extend-exclude`, add `.workflows/**` |
@@ -3340,15 +4283,16 @@ whole tree:
   local `.workflows/` checkout is ignored by every clone, not just CI's |
 
 The template carries all eight: `biome.json` (`files.includes` →
-`"!**/.workflows"`), `eslint.config.mjs` (`ignores` → `'.workflows/**'`),
+`"!**/.workflows"`), its lint configuration (`oxlint.config.mts` through the
+Expo preset below),
 `tsconfig.json` (`exclude` → `".workflows"`), `knip.json` (**the second
 answer**: its `project` and `entry` globs are all rooted — `src/**`,
 `plugins/**`, `scripts/**/*.mjs` — so none of them reaches into a sibling
 directory and there is nothing to exclude), `typos.toml`
 (`[files] extend-exclude` → `".workflows/"`),
 `jest.config.ts` and `metro.config.js` (both through the Expo presets below; the
-contract check accepts a `biome.json`, `eslint.config.mjs` or `jest.config.ts` that
-extends or calls its preset) and
+contract check accepts a `biome.json`, `oxlint.config.mts` or `jest.config.ts`
+that extends or calls its preset) and
 `.gitignore` (`/.workflows`). Copy that set when bootstrapping a new consumer —
 [`test/fixtures/consumer-min/`](../test/fixtures/consumer-min) carries it along
 with every contract script as a no-op, which makes it the smallest repository
@@ -3374,13 +4318,15 @@ nothing is bundled. Below is what each of the template's configuration files
 becomes. Each file shown is `packages/app-tooling/fixtures/template/<tool>/future.*`,
 and that preset's test evaluates it next to a byte-for-byte copy of the
 template's file as it was (`today.*`) and compares what the two produce, so the
-switch is behaviour-neutral by test, not by reading. `package.test.mjs` fails
+switch is behaviour-neutral by test, not by reading. oxlint replaces a tool
+rather than moving one, so its test holds the preset to the rules the
+template's ESLint configuration enabled instead ([oxlint](#oxlint) below). `package.test.mjs` fails
 when an example here stops being the tested file.
 
 | Template file | Becomes | What changed |
 | --- | --- | --- |
 | `jest.config.ts` | `createJestConfig({ ... })` with the app's paths | Also deletes `src/test/console.ts`, its test, `src/test/setup.plugins.ts` and `src/test/mocks/` |
-| `eslint.config.mjs` | `createEslintConfig({ ignores, nodeFiles })` | Nothing else |
+| `eslint.config.mjs` | `oxlint.config.mts`: `defineConfig(createOxlintConfig({ ignores }))` | `eslint`, `eslint-config-expo` and `globals` give way to `oxlint` and `eslint-plugin-expo` |
 | `biome.json` | `extends` the base, keeps its restricted imports and own overrides | Nothing else |
 | `metro.config.js` | `withSharedMetroConfig(getDefaultConfig(__dirname))` | Nothing else |
 | `playwright.config.ts` | `defineConfig(createPlaywrightConfig())` | Nothing else |
@@ -3394,8 +4340,8 @@ well as by the tests: with every file below in place, the Jest suite passed at
 100% coverage in both projects, the console guard failed a noisy test in each
 project and `allowConsole` still allowed a line, `tsc --showConfig` printed the
 same configuration and file list, `biome check` read the same files with the
-same findings, `eslint --print-config` gave the same rules for an app file, a
-Node file and the mock server, `commitlint --print-config` the same rules,
+same findings, oxlint found nothing in the template, as ESLint had not (and
+matched ESLint elsewhere: [oxlint](#oxlint) below), `commitlint --print-config` the same rules,
 `playwright test --list` the same tests, and `@expo/fingerprint` the same hash.
 
 ### Jest
@@ -3457,29 +4403,220 @@ a `queueMicrotask` callback is never held back for `jest.runAllTicks()` or
 outside a test. jest-expo and msw are read from the working directory, where
 Jest and jest-expo run; `appRoot` names another directory.
 
-### ESLint
+### oxlint
 
-```js
-// ESLint owns only React and Expo semantic rules; Biome owns the rest. The
+```ts
+// oxlint owns only React and Expo semantic rules; Biome owns the rest. The
 // preset holds the split (see docs/quality.md); this file holds this app's paths.
-import { createEslintConfig } from '@blinkbitcoin/app-tooling/expo/eslint';
+import { createOxlintConfig } from '@blinkbitcoin/app-tooling/presets/oxlint';
+import { defineConfig } from 'oxlint';
 
-export default createEslintConfig({
-  ignores: ['src/graphql/generated/**', 'src/i18n/locales/**/messages.ts'],
-  nodeFiles: ['mocks/server.ts'],
-});
+export default defineConfig(
+  createOxlintConfig({
+    ignores: ['src/graphql/generated/**', 'src/i18n/locales/**/messages.ts'],
+  }),
+);
 ```
 
-The preset imports `eslint/config`, `eslint-config-expo/flat.js` and `globals`
-itself; they resolve to the app's copies. Ignore globs are order-free (none is
-negated), and the blocks carry names for `eslint --inspect-config`.
+oxlint runs the React and Expo rules in place of ESLint, and Biome keeps the
+rest, as before. The app installs `oxlint` and `eslint-plugin-expo`, each
+pinned exactly (Expo's rules run through oxlint's JavaScript plugin support,
+which is still in alpha, and oxlint's port of the React Compiler's rules is
+new), and drops `eslint`, `eslint-config-expo` and `globals` (`sync-tooling`
+does that, and deletes `eslint.config.*`); pnpm still
+installs an `eslint` underneath `eslint-plugin-expo`, which the plugin needs
+for itself. Its lint gate runs `oxlint --deny-warnings`, as the shared commit
+hook does, over every staged JS/TS file the configuration covers. The file is `.mts` because Node loads one as an ES module whatever
+`package.json` says, without the warning an untyped `.ts` gets; oxlint finds
+either. The preset imports nothing of oxlint's: oxlint resolves
+`eslint-plugin-expo` from the app's file, loads the package's own a11y plugin
+from its path in the package, and `defineConfig` is oxlint's own.
+
+The app's own lint choices live in that same file, in two optional options:
+`rules`, merged over the preset's (the app's setting for a rule wins), and
+`overrides`, appended after the preset's own TypeScript override so they win
+where they overlap. Both the commit hook and the lint gate read this file, so
+a choice made here applies to both; it is what the Biome base's `rules` and
+`overrides` do in `biome.json`. A `rules` that is not an object, an
+`overrides` that is not an array, or an override without a `files` array and a
+`rules` object throws a `TypeError`.
+
+```ts
+import { createOxlintConfig } from '@blinkbitcoin/app-tooling/presets/oxlint';
+import { defineConfig } from 'oxlint';
+
+export default defineConfig(
+  createOxlintConfig({
+    // Merged over the preset's rules: this setting wins, other rules stay.
+    rules: { 'no-unused-expressions': 'off' },
+    // Appended after the preset's TypeScript override; wins where it overlaps.
+    overrides: [{ files: ['**/*.test.tsx'], rules: { 'react/display-name': 'off' } }],
+  }),
+);
+```
+
+#### Accessible names (`a11y/accessible-name`)
+
+One rule in the preset is not ESLint's: `a11y/accessible-name`, an error in
+both stacks, from this package's own oxlint JavaScript plugin
+(`presets/oxlint-a11y.mjs`, [ADR 0030](decisions/0030-accessible-names-in-the-oxlint-preset.md)).
+It fails on:
+
+- a **control** with no accessible name: a `Pressable`, a `Touchable*`, a
+  `Switch`, a `Button` or a `CheckBox`, or any component given `onPress` or
+  `onLongPress` (a `Text` with `onPress` is a link with its own text, and
+  passes). A control is named by a name prop (`accessibilityLabel`,
+  `aria-label`, `accessibilityLabelledBy`, `aria-labelledby`), by a text prop
+  (`title`, `text`, `label`), or by visible text inside it: a `Text` with
+  content, a string, a call or a tagged template (`t('send')`, `` t`send` ``),
+  `children` passed through (`props.children`, `props['children']`), or a
+  variable the component declares as such. Each branch of a condition that
+  draws something has to carry the text: `{loading ? <Spinner /> : <Text>Send</Text>}`
+  leaves the control nameless while it loads;
+- a **text input** (`TextInput`, or `@rn-vui`'s `Input`, `ListItem.Input` or
+  `SearchBar`) with neither a name prop nor a `placeholder` or `label`;
+- an **image** (`Image`, `Svg`, `Icon`, or a component imported from a `.svg`
+  file) with no name prop and, on an `Image`, no `alt` (React Native reads
+  `Image`'s `alt` as its name since 0.71; an app's own image that passes `alt`
+  through goes in `altComponents`), unless a control or a named or hidden element
+  around it carries the name, or it sits in a `Text` with text or in an
+  `accessible` element with text (`<Text>Rated <Icon name="star" /> 4.5</Text>`):
+  React Native makes either one accessibility element, which reads its text.
+  An image alone in a plain `View` is still reported.
+
+A name that is empty, blank, `null`, `undefined` or `false` is no name. Props
+spread in count when they are passed through (`{...props}`), when they are an
+object that sets a name prop or `accessible: false` in every branch, or when
+they are the result of one of the app's `labelFunctions`. `*.spec.*`,
+`*.test.*` and `*.stories.*` files are skipped.
+
+**A decorative element is marked, not exempted.** `accessible={false}` or
+`importantForAccessibility="no"` keeps the element itself from screen readers;
+`importantForAccessibility="no-hide-descendants"`,
+`accessibilityElementsHidden` or `aria-hidden` keeps it and everything inside
+it. A backdrop `Pressable` that only closes a sheet, or an illustration that
+says nothing the text beside it does not, is marked so.
+
+The defaults are React Native's and `@rn-vui`'s. The app names its own
+components in the `a11y` option; each list is **added** to the default one, so
+an app names only what is its own:
+
+```ts
+export default defineConfig(
+  createOxlintConfig({
+    a11y: {
+      inputs: ['AmountInput'], // text inputs
+      images: ['AppIcon'], // non-text elements that need a name or a decorative mark
+      textComponents: ['AppText', 'ListItem.Title'], // render their children as visible text
+      // Components that name themselves where they are written: a use needs no name of its own.
+      namedComponents: ['Keypad'],
+      // Functions whose result, spread into an element's props, carries a name.
+      labelFunctions: ['labelledProps'],
+    },
+  }),
+);
+```
+
+| Option | Default | What it is |
+| --- | --- | --- |
+| `controls` | `Pressable`, `TouchableOpacity`, `TouchableHighlight`, `TouchableWithoutFeedback`, `TouchableNativeFeedback`, `Switch`, `Button`, `CheckBox` | always controls |
+| `interactionProps` | `onPress`, `onLongPress` | make any other component, bar a text component, a control |
+| `inputs` | `TextInput`, `Input`, `ListItem.Input`, `SearchBar` | text inputs |
+| `images` | `Image`, `Svg`, `Icon` | non-text elements |
+| `imageModules` | `\.svg$` | a regular expression: a component imported from a matching module is an image; replaces the default, `''` for none |
+| `textComponents` | `Text` | render their children as visible text |
+| `namedComponents` | none | name themselves, checked where they are written |
+| `nameProps` | `accessibilityLabel`, `aria-label`, `accessibilityLabelledBy`, `aria-labelledby` | name any element |
+| `altComponents` | `Image` | their `alt` prop names them, as React Native's `Image` reads it |
+| `textProps` | `title`, `text`, `label` | a control's visible text |
+| `inputNameProps` | `placeholder`, `label` | name an input, besides `nameProps` |
+| `labelFunctions` | none | their spread result names the element |
+| `ignore` | `\.(spec\|test\|stories)\.[cm]?[jt]sx?$` | a regular expression of the files skipped; replaces the default, `''` for none |
+
+An option that is not one of these, a list that is not an array of names, or a
+pattern that is not a regular expression throws a `TypeError`. The defaults
+are exported as `A11Y_DEFAULT_OPTIONS`. To replace a default list rather than
+add to it, set the rule in `rules`
+(`'a11y/accessible-name': ['error', { images: ['AppIcon'] }]`): there each list
+replaces the default, as the rule itself reads its options. oxlint checks
+options set there against the rule's schema, so a list that is not an array of
+names, a pattern that is not a string, or an option that is not one stops the
+run with `Options validation failed for rule 'a11y/accessible-name'`.
+
+The plugin is named by its absolute path in the installed package, not by a
+package name, so oxlint loads it from wherever `@blinkbitcoin/app-tooling` is
+installed (a registry or git dependency, a `link:`) and the app installs
+nothing for it.
+
+**Adopting it.** The rule came in as a breaking change: an app with unnamed
+controls fails its lint gate on the upgrade. Three ways in, from best to last
+resort:
+
+1. Name every control, input and image the first run reports, and mark the
+   decorative ones. Most findings take one prop.
+2. Adopt it file by file: turn it off for the files not yet done in an
+   `overrides` entry, and shrink the list as each is fixed; never add to it.
+
+   ```ts
+   createOxlintConfig({
+     overrides: [{ files: ['src/legacy/**'], rules: { 'a11y/accessible-name': 'off' } }],
+   });
+   ```
+
+3. Leave it out with `a11y: false`, which drops the plugin and the rule, and
+   say in the file why. Remove any `rules` or `overrides` entry that still
+   names `a11y/accessible-name` in the same change: with the plugin gone,
+   oxlint would stop on every file, so `createOxlintConfig` throws a
+   `TypeError` naming the entry.
+
+The preset carries 38 of the 46 rules the template's ESLint configuration
+enabled. Its `ESLINT_RULES_NOT_CARRIED` lists the other eight with the reason for each:
+`import/no-unresolved` and `import/export` (`tsc` reports both problems),
+`react/jsx-uses-react` and `react/jsx-uses-vars` (which only fed ESLint's
+unused-variable rule), `react/no-deprecated` (type-aware in oxlint),
+`react/require-render-return` (experimental in oxlint, class components only),
+and `react-hooks/config` and `react-hooks/gating` (they check the React
+Compiler's own options, which no app of the family sets). oxlint's default
+`correctness` category is off, so nothing outside those rules and
+`a11y/accessible-name` (above) runs. The
+preset's test holds both lists to the rules `eslint --print-config` printed
+for the template (`fixtures/template/oxlint/eslint-rules.txt`). An app's
+`nodeFiles` has nowhere to go: no rule the preset enables reads globals.
+
+Before the switch, oxlint 1.95.0 was run beside ESLint 9.39.5 with
+eslint-plugin-react-hooks 7.1.1:
+
+| Run | Result |
+| --- | --- |
+| One deliberate violation per rule | The same findings for every rule, except that `react/display-name` misses an anonymous `export default memo(() => ...)` (it flags the same component assigned to a name) |
+| blink-mobile's app code, 1,337 files | 263 of the 295 flagged lines the same (89%), in 3 s against ESLint's 22 s |
+| The template | Nothing found by either |
+
+Of the lines that differed in blink-mobile:
+
+- ESLint treats an object with a property named `ref` as a ref and flags every
+  read of it (11 lines in one screen); oxlint does not. ESLint's reading is the
+  one Babel's React Compiler makes, which matters only to an app that turns the
+  compiler on in its build; such an app keeps ESLint's compiler rules beside
+  oxlint.
+- oxlint finds two impure `new Date()` calls during render that ESLint misses,
+  and does not take a parameter named `use` for React's `use()`, as ESLint
+  did.
+- ESLint alone reports `exhaustive-deps`' "this function makes the
+  dependencies change on every render", and oxlint once reported a variable
+  used before it was initialised when it was not.
+
+oxlint honours `eslint-disable` comments, but one on a line where oxlint
+reports a problem differently stops applying (once in blink-mobile);
+`npx @oxlint/migrate --replace-eslint-comments` rewrites them as
+`oxlint-disable` comments.
 
 ### Biome
 
 ```json
 {
   "$schema": "https://biomejs.dev/schemas/2.5.11/schema.json",
-  "extends": ["@blinkbitcoin/app-tooling/expo/biome"],
+  "extends": ["@blinkbitcoin/app-tooling/presets/biome"],
   "files": {
     "includes": ["!src/graphql/generated", "!src/i18n/locales/**/messages.ts", "!**/*.po"]
   },
@@ -3580,11 +4717,77 @@ How Biome 2 applies an `extends` from a package, measured with Biome 2.5.11:
 - **Objects merge key by key**, the app's file winning. The app's
   `linter.rules.style.noRestrictedImports` sits beside the base's
   `useImportType` rather than replacing the `style` group.
+- **A rule's option arrays are concatenated too** (measured with Biome 2.6.9):
+  the base's `noReactNativeRawText` skips `Trans`, and an app that adds
+  `"skip": ["AppText"]` skips both.
+
+The base formats Markdown and YAML as well as code. Biome does so by default
+from 2.6.2, and the base turns both on itself so a later default cannot switch
+them off unnoticed: `markdown.formatter` keeps a paragraph's line breaks as
+written (`proseWrap: "preserve"`), and `yaml.formatter` uses single quotes, as
+the JavaScript formatter does. Biome pads every Markdown table column to its
+widest cell and has no option against it, so `biome format --write .` rewrites
+an app's hand-written tables once, and `biome check` fails on a table or YAML
+file that is not in that shape.
 
 The base's tooling override (`noConsole` off for `scripts/**`, `plugins/**`,
 `mocks/**`, `*.config.*`, `codegen.ts`) therefore comes before the app's
 overrides instead of after them, which changes nothing while no app override
-names a tooling path. The base pins no `$schema`; the app's file does.
+names a tooling path. So does its second override, `a11y/noSvgWithoutTitle` off
+for `**/*.svg`: an icon file is drawn by the component that imports it, which
+is where its accessible label belongs, so a `<title>` in the file itself is not
+what a screen reader is given. The rule still holds for an `<svg>` written in a
+component. The base pins no `$schema`; the app's file does.
+
+Two kinds of Markdown file need more than the formatter's defaults, and the
+base handles both:
+
+- **Front matter.** A skill's `SKILL.md`, and the agent and command files under
+  `.claude/`, open with a YAML block between `---` lines. Biome reads that block
+  as Markdown unless `markdown.parser.frontmatter` is on (opt-in since 2.6.2,
+  when the Markdown parser arrived), and then turns the two `*` in
+  `allowed-tools: Bash(make setup:*), Bash(make doctor:*)` into emphasis,
+  `Bash(make setup:_)`, which no longer matches a command. The base turns the
+  option on, so the block is formatted as YAML (single quotes, nothing else) and
+  the Markdown under it as Markdown.
+- **Generated changelogs.** release-please writes `CHANGELOG.md` with `*`
+  bullets and no blank line before each `###` heading, and rewrites it on every
+  release, so the base's last override turns the formatter off for
+  `**/CHANGELOG.md`. Biome still lints it.
+
+`biome.test.mjs` runs the pinned Biome over both kinds of file.
+
+Biome's Playwright rules apply only to Playwright tests. Biome turns its
+`playwright` domain on by itself once `package.json` depends on
+`@playwright/test` ([Linter domains](https://biomejs.dev/linter/domains/)), and
+then holds every file to it, so a `node:test` file with an `async` `describe`
+fails `usePlaywrightValidDescribeCallback`. The base sets
+`"playwright": "none"` in `linter.domains` and turns the domain back on
+(`"recommended"`) in a third override for `e2e/web/**`, the directory the
+Playwright preset's `testDir` defaults to; an override's `linter.domains`
+applies over the top level's to the files it includes
+([`overrides`](https://biomejs.dev/reference/configuration/#overrides)). An app
+that keeps its Playwright tests elsewhere adds its own override for that
+directory with the same `linter.domains`.
+
+Biome 2.6 made 59 nursery rules stable (its CHANGELOG, "Promoted 59 nursery
+rules to stable groups"), nine of them React or React Native rules. The base
+holds them to the split oxlint's section describes, React semantics in oxlint
+and nothing in both, and `biome.test.mjs` gives the reason for each:
+
+- **Off:** `noComponentHookFactories`, a React Compiler rule and so oxlint's
+  side (it also flags a deliberate hook factory such as the template's
+  `createStyles`), and `noReactStringRefs`, the same check as oxlint's
+  `react/no-string-refs`.
+- **On, with `skip: ["Trans"]`:** `noReactNativeRawText`. oxlint has no such
+  rule, and `<Trans>` (react-i18next's and Lingui's) renders its text inside
+  the parent's `<Text>`. The rule cannot see that a component of the app's own
+  renders `<Text>`, so an app adds its text components to `skip` itself; the
+  template adds `AppText`.
+- **As Biome's recommended set gives them:** the rest, which oxlint does not
+  carry (`noJsxNamespace`, `useReactAsyncServerFunction`,
+  `useReactNativePlatformComponents`, `noReactNativeDeepImports`;
+  `noJsxLeakedDollar` and `noReactNativeLiteralColors` are not recommended).
 
 ### Metro
 
@@ -3625,7 +4828,7 @@ the variable that is missing, as before. `testDir`, `mockApiCommand` and
 # Git hooks. Installed by `pnpm install` (prepare script). The shared hooks
 # come from @blinkbitcoin/app-tooling/expo; this file adds this app's own.
 extends:
-  - node_modules/@blinkbitcoin/app-tooling/expo/lefthook.yml
+  - node_modules/@blinkbitcoin/app-tooling/presets/lefthook.yml
 
 # Both hooks pass git's own arguments straight through: the script works out
 # which two revisions to compare (lefthook's `{1}` templating expanded inside
@@ -3673,11 +4876,9 @@ for real stays.
 
 ```json
 {
-  "extends": ["expo/tsconfig.base", "@blinkbitcoin/app-tooling/expo/tsconfig.base.json"],
+  "extends": ["expo/tsconfig.base", "@blinkbitcoin/app-tooling/presets/tsconfig.base.json"],
   "compilerOptions": {
-    "ignoreDeprecations": "6.0",
-    "baseUrl": ".",
-    "paths": { "@/*": ["src/*"] }
+    "paths": { "@/*": ["./src/*"] }
   },
   "include": [
     "**/*.ts",
@@ -3692,11 +4893,22 @@ for real stays.
 ```
 
 A path in a `tsconfig.json` resolves against the file that declares it. Were
-`include`, `exclude`, `baseUrl` or `paths` in the base, they would point into
+`include`, `exclude` or `paths` in the base, they would point into
 `node_modules/@blinkbitcoin/app-tooling/expo/`, so they stay in the app, and so
 does `ignoreDeprecations`, whose value depends on the app's TypeScript. The
 `extends` array (TypeScript 5.0 and later) is applied in order, then the app's
 own options.
+
+`check:types` runs TypeScript 7 (`@typescript/native`, an alias of
+`typescript@7.1.0-beta` or later that `sync-tooling` pins), which removed
+`baseUrl` and resolves each `paths` target from the file's own directory, so
+every target starts with `./`. TypeScript 6 reads that form too, so the move is
+safe before the switch; the app keeps `typescript` itself at the version its
+Expo SDK picks, for the tools that import TypeScript's JavaScript API. Both
+packages install a `tsc` command, so the script runs TypeScript 7 by path
+(`node node_modules/@typescript/native/bin/tsc --noEmit`). `sync-tooling`
+and the doctor name a `baseUrl` or a target without `./` in the app's
+`tsconfig.json` as a step for a human.
 
 ### commitlint
 
@@ -3704,7 +4916,7 @@ own options.
 // Conventional Commits with a closed scope list. PR titles are linted with
 // the same config in CI because squash merges take the title as the message.
 export default {
-  extends: ['@blinkbitcoin/app-tooling/expo/commitlint'],
+  extends: ['@blinkbitcoin/app-tooling/presets/commitlint'],
   rules: {
     'scope-enum': [
       2,
@@ -3746,10 +4958,13 @@ losing the resolver lines), and `knip.json`, which names `jest.config.ts`.
 
 The contract check reads these files as text, before anything is installed.
 `@blinkbitcoin/app-tooling`'s `check-ignored-directories` goes further for a
-consumer's own `make check`: it asks Jest, Metro and ESLint themselves, through
+consumer's own `make check`: it asks Jest, Metro and oxlint themselves, through
 the consumer's configuration and node_modules, whether they skip `.workflows/`
 and `.claude/worktrees/` (Claude Code's checkouts of the repository), and holds
-Biome, tsc, knip, typos, git, Semgrep and CodeQL to the same pair. See
+Biome, tsc, knip, typos, git, Semgrep and CodeQL to the same pair. Blocking
+all of `.claude/` in Metro passes too, since nothing there is app code, and
+the root-relative path Expo's crawler asks about is checked in an Expo app
+only (`--native-stack expo|bare` overrides the detected stack). See
 [its README](../packages/app-tooling/README.md#repository-guards).
 
 ## Where a run spends its time
@@ -3789,6 +5004,94 @@ pnpm exec trace-run <owner>/<app> <run-id> --logs --compare <an earlier run-id>
 
 In shared-workflows itself, `make report-run-timing RUN=<run URL>` runs it
 (`ARGS='--logs'` for more).
+
+## Dependency age
+
+`check-dependency-age`, a program of `@blinkbitcoin/app-tooling`, fails when a
+pinned version is older than its limit while a newer release exists.
+Dependabot only proposes a bump and cannot enforce a maximum age; this check
+can. It reads the publish dates from the npm registry, and a Nix flake's from
+GitHub, so it needs the network, and its verdict moves with each release
+upstream rather than with a change: it is not in `make check` and gates no pull
+request. Every app runs it weekly through
+[`check-dependency-age.yml`](#check-dependency-ageyml), from the
+`ci-dependency-age.yml` caller `sync-tooling` gives it, and on a laptop with
+`make check-dependency-age`.
+
+```sh
+pnpm exec check-dependency-age                       # ./package.json, and ./flake.lock when there is one
+pnpm exec check-dependency-age --runtime-days 14     # a tighter limit for what ships
+```
+
+- **The limits:** a runtime dependency (`dependencies`, what ships in the app)
+  may lag a newer release by 30 days (`--runtime-days`), a development
+  dependency (`devDependencies`) by 90 (`--dev-days`). A pin past its limit is
+  fine while it is still the newest release, and a newer major counts: a
+  breaking change is no reason to stay behind. A newer patch counts once it is
+  a day old, and a newer minor or major once it is 7 days old, the cooldowns
+  Dependabot keeps (`--patch-cooldown-days`, `--dev-cooldown-days`,
+  `--runtime-cooldown-days`).
+- **A Nix flake:** an app with a `flake.lock` has each GitHub input of its
+  flake checked as a development dependency (`--flake-lock FILE` names another
+  file). An input that follows a branch (`nixos-unstable`, or the default
+  branch) is as old as its lock, and stale past 90 days once the branch has a
+  newer commit at least 7 days old: `nix flake update` is due. An input on a
+  release branch (`nixos-25.05`) is a line, as old as the day it branched, and
+  stale once a higher branch of the same name (`nixos-26.05`) has been out 7
+  days and the line is past 90; while it is the newest line, its lock is held
+  to the branch rule too. An exception's `version` names the input's ref
+  (`"version": "nixos-25.05"`). Inputs of inputs move with them and are not
+  checked; an input of another type (`path`, `git`) is skipped with a note.
+- **Held pins:** a pin the app holds back on purpose is an exception in the
+  `dependencyAge` section of its `app-tooling.json`, with its reason; it is
+  printed as held and does not fail the run. A `*` in the name matches any run
+  of characters, which is how an Expo app holds what its SDK fixes until the
+  next SDK supports the newer release:
+
+  ```json
+  {
+    "dependencyAge": {
+      "exceptions": [
+        { "name": "react-native", "reason": "the Expo SDK fixes it; it moves with the SDK" },
+        { "name": "expo-*", "reason": "the Expo SDK fixes it; it moves with the SDK" },
+        { "name": "jest", "version": "30.5.2", "reason": "30.6 breaks the preset", "until": "2027-01-31" }
+      ]
+    }
+  }
+  ```
+
+  A `version` holds the pin only while it is that version; an `until` day is
+  the last day it holds, after which the pin counts again and the exception is
+  named. An exception that matches no pin, or holds nothing stale, is noted so
+  it can go.
+- **Prereleases, aliases, ranges:** an `npm:` alias is read as the package it
+  names; a prerelease pin is stale when a higher stable release, or a higher
+  prerelease on its channel or a later stage, is past the limit; a range has no
+  age and is skipped with a note. A stable pin never goes stale for a
+  prerelease: a package that only ships betas holds nobody back.
+- **A prerelease that ships:** a runtime dependency whose version names a
+  prerelease, exact or as a range bound (`"wallet-sdk": "2.0.0-beta.3"`,
+  `"^2.0.0-beta5"`, or an upper bound such as `"<2.0.0-rc.1"`, which takes
+  2.0.0's earlier prereleases; only `<2.0.0-0` takes none, in `dependencies`
+  or `optionalDependencies`), fails the run
+  until an exception names it with the reason it ships, stale or not; a
+  development dependency may be a prerelease freely. The contract's
+  `runtime-prereleases.package-json` row applies the same rule offline, so the
+  Contract job fails on the pull request that adds one, not a week later. Give
+  the exception the prerelease's `version` (or the whole range, `^2.0.0-beta5`),
+  so the next beta is a decision again:
+
+  ```json
+  { "name": "wallet-sdk", "version": "2.0.0-beta.3", "reason": "the 2.0 API the wallet needs ships only as a beta", "until": "2027-03-01" }
+  ```
+- **Exit codes:** 1 when a pin is stale or a runtime prerelease is unnamed, 2 on a usage, registry or network
+  error, 0 otherwise.
+
+The packages `sync-tooling` writes into an app are held to the development
+limit in shared-workflows itself (`self-dependency-age.yml`, weekly), along
+with the tools `versions.json` pins. See
+[its README](../packages/app-tooling/README.md#check-dependency-age) for every
+flag.
 
 ## The store-release plugin
 
@@ -3877,10 +5180,11 @@ each one lives so a future edit doesn't quietly regress it.
 | An unset repo variable is `''`, which a `type: number` input rejects outright | The guide's `fromJSON(vars.X \|\| '1000')` idiom for `build-number-offset` and `rollout` |
 | No runner image ships bundletool, and the `android build` lane needs it to derive the universal APK | `build-android.yml` installs the pinned jar via `scripts/ci/bundletool-install.sh` before the lane runs, and before prebuild, so a wrong version or checksum fails early (version kept equal to `scripts/lib/versions.sh` by `check-version-pins.sh`; the order held by `test/workflow-shape.bats`) |
 | A wrong or missing `build-info-artifact` failed the build only after Setup, prebuild and, on iOS, pod install, minutes of macOS time | `build-ios.yml` and `build-android.yml` download it right after "Publish the release output directories", before Setup; `test/workflow-shape.bats` holds that order |
-| A Release E2E build resolves `.env.production` at bundle time, so `EXPO_PUBLIC_*` from a dotenv file never reaches it; an exported variable beats the dotenv file, `NODE_ENV` does not (`@expo/env` assigns it from `--dev`) | `test-e2e.yml`'s `environment-variables` input, published before `Prebuild (ios)`; the template passes its mock API URL there |
+| A Release E2E build resolves `.env.production` at bundle time, so `EXPO_PUBLIC_*` from a dotenv file never reaches it; an exported variable beats the dotenv file, `NODE_ENV` does not (`@expo/env` assigns it from `--dev`) | `test-e2e.yml`'s `environment-variables` input, published before `Prebuild (ios)` and `Prebuild (android)`; the template passes its mock API URL there |
 | A `.app` built against one `environment-variables` must not be restored for another, or the fix looks like it did nothing | `scripts/ci/native-keys.sh` folds a digest of `BUILD_ENV` into `ios-key` (`-env{8hex}`; empty leaves the key byte-identical); `test/native-keys.bats` |
+| `environment-variables` reached only the iOS build: the Android E2E build never got it, and a `Debug` app loads its JavaScript from Metro, which inlines `EXPO_PUBLIC_*` as it serves the bundle, so a value published only at build time never reached the JavaScript of a `Debug` app | `test-e2e.yml` publishes it in `build-android` before `Prebuild (android)` on a miss, with the same `-env{8hex}` in `android-key`, and in the `android` job, and the `ios` job for `Debug`, before `Start Metro`; `test/workflow-shape.bats`, `test/native-keys.bats` |
 | A Release iOS app never asks Metro for a bundle, so starting Metro for it is pure wall clock — and a launch script must not demand `metro.log` on that path | `test-e2e.yml` `ios` job gates `Start Metro`/`Wait for Metro` on `ios-configuration != 'Release'`; `scripts/e2e/app-launch.sh` requires `metro.log` only when it will read it, and a local Metro started outside `metro-start.sh` counts when it answers on its port; `test/app-launch.bats` |
-| On an iOS cache hit the job must not install a dependency tree to produce a warning: the warm build was 1m57s against 13s for the same job in esign | `scripts/lib/e2e-app.sh` `workflows_ios_scheme` returns the workspace filename and cross-checks the Expo config only when it is already at hand; `test-e2e.yml` `build-ios` skips `Setup` and `Publish environment-variables` on a hit; `test/e2e-env.bats` |
+| On an iOS cache hit the job must not install a dependency tree to produce a warning: the warm build was 1m57s against 13s for the same job in esign | `scripts/lib/e2e-app.sh` `workflows_ios_scheme` returns the workspace filename and cross-checks the Expo config only when it is already at hand; `test-e2e.yml` `build-ios` skips `Setup` and `Publish environment-variables` on a hit (and `build-android` its own `Publish environment-variables`); `test/e2e-env.bats` |
 | Skipping `Setup` skips the only step that published `$WORKFLOWS_DIR`, and every later `run:` is `bash "$WORKFLOWS_DIR/…"` — exit 127 on the first warm run | `test-e2e.yml` `build-ios` runs `scripts/ci/workflows-env.sh` as its own unconditional first step |
 | Ten steps that ran `env-publish.sh` were named "Publish WORKFLOWS_DIR environment" but published only the output directories, so a missing `$WORKFLOWS_DIR` sent the reader to a step that never set it | The steps are named "Publish the release output directories" and "Publish the E2E output directory and run start"; both `env-publish.sh` scripts log that `WORKFLOWS_DIR` is not published yet and name Setup's "Export WORKFLOWS_DIR environment" step, and fail when it is set to something that is not a directory; `test/workflow-shape.bats` allows a step named for `WORKFLOWS_DIR` only when it runs `workflows-env.sh`; `test/release-env-publish.bats`, `test/e2e-env-publish.bats` |
 | The first `simctl openurl` of a simulator session puts up "Open in <app>?", and on a loaded runner the app acted on that first link ~40 s late — during the *next* flow; iOS remembers the choice, so every later open is alert-free and immediate | Consumer side: the template's `00-launch.yaml` opens a Home no-op link first (ADR 0010 there). Here: `ios-simulator.sh record start` streams the unified log so the alert and the `UIOpenURLAction` hand-off are in `forensics-ios` as `ios-unified.log` |

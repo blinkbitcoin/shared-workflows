@@ -92,6 +92,46 @@ RELEASE="$REPO_ROOT/.github/workflows/self-release.yml"
   [ "$lanes" -lt "$publish" ] || fail "make test-fastlane runs at step $lanes, after npm publish at step $publish"
 }
 
+# The caller permissions table ships in the package, and the comparison with the
+# workflows lives in make test-scripts, which the publish job does not run.
+@test "publish-app-tooling checks the caller permissions table before it publishes" {
+  require_cmd yq
+  local job='.jobs."publish-app-tooling".steps' check publish
+  check="$(yq -r "$job | to_entries[] | select((.value.run // \"\") == \"node scripts/self/render-caller-permissions.mjs --check\") | .key" "$RELEASE")"
+  publish="$(yq -r "$job | to_entries[] | select((.value.run // \"\") | test(\"^npm publish\")) | .key" "$RELEASE" | head -1)"
+  [ -n "$check" ] || fail "publish-app-tooling does not run render-caller-permissions.mjs --check"
+  [ -n "$publish" ] || fail "publish-app-tooling no longer runs npm publish; update this test"
+  [ "$check" -lt "$publish" ] || fail "the caller permissions check runs at step $check, after npm publish at step $publish"
+}
+
+# Prepare and Build iOS pass the template's fixed identifiers, so a dispatch naming
+# another repository must skip them. Build iOS needs Prepare, so the gate sits on
+# Prepare alone.
+@test "self-smoke runs Prepare and Build iOS only against the template's repository" {
+  require_cmd yq
+  local f="$REPO_ROOT/.github/workflows/self-smoke.yml" cond default
+  default="$(yq -r '.on.workflow_dispatch.inputs.repository.default' "$f")"
+  cond="$(yq -r '.jobs.prepare.if' "$f")"
+  [[ "$cond" == *"inputs.repository == '$default'"* ]] \
+    || fail "prepare is not gated on the dispatched repository being the default ($default): $cond"
+  [[ "$cond" == *"github.event_name != 'workflow_dispatch'"* ]] || fail "the schedule run no longer takes Prepare: $cond"
+  [ "$(yq -r '.jobs."build-ios".needs' "$f")" = "prepare" ] || fail "build-ios does not need prepare, so skipping prepare would not skip it"
+}
+
+# The smoke runs the template's iOS E2E as the template's ci.yml does: on
+# test-e2e.yml's default, Release, with the mock API's URL in the bundle. The
+# URL is the template's, so a dispatch naming another repository passes none.
+@test "self-smoke's E2E takes the Release default and passes the mock API's URL for the template only" {
+  require_cmd yq
+  local f="$REPO_ROOT/.github/workflows/self-smoke.yml" default variables
+  default="$(yq -r '.on.workflow_dispatch.inputs.repository.default' "$f")"
+  [ "$(yq -r '.jobs.e2e.with | has("ios-configuration")' "$f")" = false ] ||
+    fail "self-smoke sets ios-configuration, so it no longer runs what a caller gets by default"
+  variables="$(yq -r '.jobs.e2e.with."environment-variables"' "$f")"
+  [ "$variables" = "\${{ (inputs.repository || '$default') == '$default' && '{\"EXPO_PUBLIC_API_URL\":\"http://localhost:8082/graphql\"}' || '' }}" ] ||
+    fail "environment-variables is not the mock API's URL for the template and empty otherwise: $variables"
+}
+
 # Attesting needs an OIDC token to sign with and the right to store the
 # attestation; publishing needs packages. A job-level block replaces the
 # top-level one, so contents: read is declared again here or checkout fails.
@@ -357,19 +397,23 @@ make_jobs() {
 
 @test "every self-CI job that runs make names its timing run, and ends by reporting and uploading it" {
   require_cmd yq
-  local f job where report upload count=0 bad=()
+  local f job where report upload suffix count=0 bad=()
   while read -r f job; do
     count=$((count + 1))
     where="${f##*/} job $job"
+    # A matrix job's runs would share one name; each takes its group too.
+    suffix=""
     # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
-    [ "$(yq -r ".jobs.\"$job\".env.TIMING_RUN" "$f")" = '${{ github.run_id }}-${{ github.job }}' ] \
+    [ "$(yq -r ".jobs.\"$job\".strategy.matrix // \"\"" "$f")" = "" ] || suffix='-${{ matrix.group }}'
+    # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+    [ "$(yq -r ".jobs.\"$job\".env.TIMING_RUN" "$f")" = '${{ github.run_id }}-${{ github.job }}'"$suffix" ] \
       || bad+=("$where: env.TIMING_RUN is not the run id and the job")
     report="$(yq -r ".jobs.\"$job\".steps[-2] | [.name, .if, .\"continue-on-error\", .run] | join(\"|\")" "$f")"
     [ "$report" = "Timing report|always()|true|node scripts/self/timing-report.mjs" ] \
       || bad+=("$where: the next-to-last step is not the report under always() and continue-on-error: $report")
     upload="$(yq -r ".jobs.\"$job\".steps[-1] | [.name, .if, .uses, .with.name, .with.path, .with.\"include-hidden-files\", .with.\"retention-days\", .with.\"if-no-files-found\", .with.overwrite] | join(\"|\")" "$f")"
     # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
-    [ "$upload" = 'Upload timing|always()|actions/upload-artifact@v7|timing-${{ github.job }}|.timing/
+    [ "$upload" = 'Upload timing|always()|actions/upload-artifact@v7|timing-${{ github.job }}'"$suffix"'|.timing/
 !.timing/latest
 |true|14|ignore|true' ] || bad+=("$where: the last step is not the timing upload: $upload")
   done < <(make_jobs)
@@ -424,6 +468,26 @@ UNIT="$REPO_ROOT/.github/workflows/self-unit.yml"
   done
 }
 
+@test "self-unit.yml's Tests matrix runs make test-unit once per group, and the groups cover every test file" {
+  require_cmd yq
+  local groups group all=""
+  groups="$(yq -r '.jobs.tests.strategy.matrix.include[].group' "$UNIT")"
+  [ "$(wc -l <<<"$groups")" -eq 3 ] || fail "not three groups: $groups"
+  # shellcheck disable=SC2016 # the expressions are GitHub's, not the shell's
+  [ "$(yq -r '.jobs.tests.env.TEST_UNIT_GROUP' "$UNIT")" = '${{ matrix.group }}' ] || fail "TEST_UNIT_GROUP is not the matrix group"
+  [ "$(yq -r '.jobs.tests.strategy."fail-fast"' "$UNIT")" = "false" ] || fail "one red group would cancel the others"
+  # shellcheck disable=SC2016
+  [ "$(yq -r '.jobs.tests.name' "$UNIT")" = 'Tests / ${{ matrix.title }}' ] || fail "the job is not named after its group"
+  yq -r '.jobs.tests.steps[].run // ""' "$UNIT" | grep -qx 'make test-unit' || fail "the job does not run make test-unit"
+  while IFS= read -r group; do
+    run bash "$REPO_ROOT/scripts/self/test-group.sh" "$group"
+    [ "$status" -eq 0 ] || fail "test-group.sh $group: $output"
+    all+="$output"$'\n'
+  done <<<"$groups"
+  [ "$(sed '/^$/d' <<<"$all" | env LC_ALL=C sort)" = "$(cd "$REPO_ROOT" && find test -maxdepth 1 -name '*.bats' | env LC_ALL=C sort)" ] ||
+    fail "the matrix groups do not list every test file exactly once"
+}
+
 @test "the gates that read the whole tree or history carry no class" {
   require_cmd yq
   for job in security docs; do
@@ -432,4 +496,152 @@ UNIT="$REPO_ROOT/.github/workflows/self-unit.yml"
   [ "$(yq -r '.jobs.commits.if' "$CHECKS")" = "github.event_name == 'pull_request'" ] \
     || fail "commits is gated on more than the event: $(yq -r '.jobs.commits.if' "$CHECKS")"
   [ "$(yq -r '.jobs.tests.if // ""' "$UNIT")" = "" ] || fail "self-unit.yml tests gained an if"
+}
+
+# --- the dependency age check -------------------------------------------------
+#
+# Dependabot only proposes a bump and never moves the tools in versions.json,
+# so self-dependency-age.yml is what enforces the age limit. It needs the
+# network, so it is a scheduled run of `make check-dependency-age` and not a
+# gate of `make check`: a gate whose verdict changes with each release upstream
+# would turn a PR red for something it did not touch.
+DEPENDENCY_AGE="$REPO_ROOT/.github/workflows/self-dependency-age.yml"
+
+@test "self-dependency-age.yml runs weekly and on dispatch, reading contents and nothing more" {
+  require_cmd yq
+  [ "$(yq -r '.name' "$DEPENDENCY_AGE")" = "Self dependency age" ] || fail "the display name is not the file stem in words"
+  [ "$(yq -r '.on | keys | sort | join(",")' "$DEPENDENCY_AGE")" = "schedule,workflow_dispatch" ] \
+    || fail "triggers are $(yq -r '.on | keys | join(",")' "$DEPENDENCY_AGE"), not schedule and workflow_dispatch"
+  [ "$(yq -r '.on.schedule | length' "$DEPENDENCY_AGE")" = "1" ] || fail "not one schedule"
+  [[ "$(yq -r '.on.schedule[0].cron' "$DEPENDENCY_AGE")" =~ ^[0-9]+\ [0-9]+\ \*\ \*\ [0-6]$ ]] \
+    || fail "the schedule is not weekly: $(yq -r '.on.schedule[0].cron' "$DEPENDENCY_AGE")"
+  [ "$(yq -r '.permissions | to_entries | map(.key + "=" + .value) | join(",")' "$DEPENDENCY_AGE")" = "contents=read" ] \
+    || fail "the top-level grant is not contents: read alone"
+  [ "$(yq -r '[.jobs[] | select(has("permissions"))] | length' "$DEPENDENCY_AGE")" = "0" ] \
+    || fail "a job declares permissions of its own"
+  [ "$(yq -r '[.jobs[].steps[] | select((.uses // "") | test("^actions/checkout@")) | .with."persist-credentials" == false] | all' "$DEPENDENCY_AGE")" = "true" ] \
+    || fail "a checkout leaves its token behind (persist-credentials is not false)"
+}
+
+@test "self-dependency-age.yml runs make check-dependency-age, which make check does not" {
+  require_cmd yq
+  local runs
+  runs="$(yq -r '[.jobs[].steps[] | .run // ""] | .[]' "$DEPENDENCY_AGE" | sed '/^$/d')"
+  [ "$runs" = "make check-dependency-age" ] || fail "the workflow runs '$runs', not make check-dependency-age alone"
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [ "$(yq -r '.jobs[].steps[] | select(.run == "make check-dependency-age") | .env.GITHUB_TOKEN' "$DEPENDENCY_AGE")" = '${{ github.token }}' ] \
+    || fail "the check does not get the job's token for the GitHub rate limit"
+  ! check_prerequisites | grep -qx check-dependency-age || fail "make check runs check-dependency-age, which needs the network"
+}
+
+@test "make check-dependency-age reads the dev pins, app-tooling's devDependencies and versions.json, at the default limit" {
+  local recipe
+  recipe="$(recipe_lines check-dependency-age)"
+  contains "$recipe" "packages/app-tooling/bin/check-dependency-age.mjs --dev-only" || fail "the recipe does not run the program over devDependencies only: $recipe"
+  not_contains "$recipe" "--dev-days" || fail "the recipe overrides the 90-day limit the policy sets: $recipe"
+  for file in packages/app-tooling/sync/dev-dependencies/package.json packages/app-tooling/package.json; do
+    contains "$recipe" "--package-json $file" || fail "the recipe does not read $file: $recipe"
+  done
+  contains "$recipe" "--versions-json packages/app-tooling/versions.json" || fail "the recipe does not read versions.json: $recipe"
+}
+
+# --- the nightly integration run ----------------------------------------------
+#
+# The integration scenarios need Docker and most of an hour, so they run
+# nightly and not as a gate of `make check`, replaying the recording store
+# actions/cache restores and recording only when its key has no exact hit.
+INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
+
+@test "self-integration.yml runs nightly at an odd minute and on dispatch, reading contents and nothing more" {
+  require_cmd yq
+  [ "$(yq -r '.name' "$INTEGRATION")" = "Self integration" ] || fail "the display name is not the file stem in words"
+  [ "$(yq -r '.on | keys | sort | join(",")' "$INTEGRATION")" = "schedule,workflow_dispatch" ] \
+    || fail "triggers are $(yq -r '.on | keys | join(",")' "$INTEGRATION"), not schedule and workflow_dispatch"
+  [ "$(yq -r '.on.schedule | length' "$INTEGRATION")" = "1" ] || fail "not one schedule"
+  local cron
+  cron="$(yq -r '.on.schedule[0].cron' "$INTEGRATION")"
+  [[ "$cron" =~ ^[0-9]+\ [0-9]+\ \*\ \*\ \*$ ]] || fail "the schedule is not nightly: $cron"
+  [ "${cron%% *}" != 0 ] || fail "the schedule runs on the hour: $cron"
+  [ "$(yq -r '.permissions | to_entries | map(.key + "=" + .value) | join(",")' "$INTEGRATION")" = "contents=read" ] \
+    || fail "the top-level grant is not contents: read alone"
+  [ "$(yq -r '[.jobs[] | select(has("permissions"))] | length' "$INTEGRATION")" = "0" ] || fail "a job declares permissions of its own"
+  [ "$(yq -r '[.jobs[] | .["runs-on"] == "ubuntu-latest"] | all' "$INTEGRATION")" = "true" ] || fail "a job is not on ubuntu-latest"
+  [ "$(yq -r '[.jobs[] | has("timeout-minutes")] | all' "$INTEGRATION")" = "true" ] || fail "a job has no timeout-minutes"
+  [ "$(yq -r '[.jobs[].steps[] | select((.uses // "") | test("^actions/checkout@")) | .with."persist-credentials" == false] | all' "$INTEGRATION")" = "true" ] \
+    || fail "a checkout leaves its token behind (persist-credentials is not false)"
+}
+
+@test "self-integration.yml starts its run whatever the host load, since the runner runs nothing else" {
+  require_cmd yq
+  # run.sh refuses a host loaded past half its CPUs, 2 on GitHub's 4: the
+  # runner's own setup steps would trip that. A repository variable may set a limit.
+  local load
+  load="$(yq -r '[.jobs[] | .env.INTEGRATION_MAX_LOAD | select(. != null)] | join(",")' "$INTEGRATION")"
+  [ "$load" = "\${{ vars.INTEGRATION_MAX_LOAD || '0' }}" ] || fail "INTEGRATION_MAX_LOAD is not 0 unless a variable sets it: $load"
+}
+
+@test "self-integration.yml restores the store keyed on every input and the run, runs nightly.sh with both keys, and saves only a re-record" {
+  require_cmd yq
+  local key path input restore save
+  restore='.jobs.scenarios.steps[] | select((.uses // "") | test("^actions/cache/restore@"))'
+  save='.jobs.scenarios.steps[] | select((.uses // "") | test("^actions/cache/save@"))'
+  [ "$(yq -r '[.jobs.scenarios.steps[] | select((.uses // "") | test("^actions/cache@"))] | length' "$INTEGRATION")" = "0" ] \
+    || fail "actions/cache never saves over a key it restored exactly, so a re-record would be thrown away"
+  key="$(yq -r "$restore | .with.key" "$INTEGRATION")"
+  for input in test/integration/consumer.json 'test/integration/consumer-migrations/**' packages/app-tooling/versions.json \
+    packages/app-tooling/package.json '.github/workflows/*.yml' '.github/actions/**' 'test/integration/scenarios/**' \
+    'test/integration/images/**' 'scripts/integration/**' \
+    'scripts/security/**' scripts/ci/maestro-install.sh scripts/ci/bundletool-install.sh scripts/lib/android-sdk.sh scripts/lib/versions.sh; do
+    contains "$key" "'$input'" || fail "the key does not hash $input: $key"
+  done
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [[ "$key" == *'-${{ github.run_id }}' ]] || fail "the key does not end in the run id, so a re-record has no key of its own: $key"
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [ "$(yq -r "$restore | .with.\"restore-keys\"" "$INTEGRATION" | head -1)" = "${key%'${{ github.run_id }}'}" ] \
+    || fail "the restore does not first take the newest store of the same inputs"
+  path="$(yq -r "$restore | .with.path" "$INTEGRATION")"
+  contains "$path" "shared-workflows-integration/proxy" || fail "the store is not cached: $path"
+  contains "$path" "shared-workflows-integration/mirror" || fail "the mirrors it was recorded against are not cached: $path"
+  [ "$(yq -r "$save | .with.path" "$INTEGRATION")" = "$path" ] || fail "the save does not keep what the restore restores"
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [ "$(yq -r "$save | .with.key" "$INTEGRATION")" = '${{ steps.store.outputs.cache-primary-key }}' ] || fail "the save is not under this run's key"
+  [ "$(yq -r "$save | .if" "$INTEGRATION")" = "steps.scenarios.outputs.recorded == 'true'" ] || fail "the save is not limited to a night that recorded and passed"
+  [ "$(yq -r '[.jobs[].steps[] | .run // ""] | map(select(. != "")) | join(";")' "$INTEGRATION")" = "bash scripts/ci/free-disk.sh;bash scripts/integration/nightly.sh" ] \
+    || fail "the steps run more than free-disk.sh and nightly.sh: $(yq -r '[.jobs[].steps[] | .run // ""] | join(";")' "$INTEGRATION")"
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [ "$(yq -r '.jobs.scenarios.steps[] | select(.run == "bash scripts/integration/nightly.sh") | [.id, .env.CACHE_PRIMARY_KEY, .env.CACHE_MATCHED_KEY] | join("|")' "$INTEGRATION")" = 'scenarios|${{ steps.store.outputs.cache-primary-key }}|${{ steps.store.outputs.cache-matched-key }}' ] \
+    || fail "nightly.sh is not told which store was restored against this run's key"
+  # Each tunable is the repository variable of its own name when defined, else
+  # the night's own value: no limit on one cell at a time, the default set,
+  # run.sh's defaults for the ceilings and the cells at once, and no load limit
+  # on a runner that runs nothing else.
+  local name want
+  for pair in INTEGRATION_RUN_LIMIT_SECONDS:"'0'" INTEGRATION_NIGHTLY_SET:"'default'" INTEGRATION_SCENARIO_TIMEOUT_SECONDS:"''" INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS:"''" INTEGRATION_JOBS:"''" INTEGRATION_MAX_LOAD:"'0'"; do
+    name="${pair%%:*}"
+    want="\${{ vars.$name || ${pair#*:} }}"
+    [ "$(yq -r ".jobs.scenarios.env.$name" "$INTEGRATION")" = "$want" ] || fail "$name is not $want: $(yq -r ".jobs.scenarios.env.$name" "$INTEGRATION")"
+  done
+  ! check_prerequisites | grep -qx test-integration || fail "make check runs test-integration, which needs Docker"
+}
+
+@test "self-integration.yml runs the default set only and says which workflows that leaves out" {
+  require_cmd yq
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [ "$(yq -r '.jobs.scenarios.env.INTEGRATION_NIGHTLY_SET' "$INTEGRATION")" = "\${{ vars.INTEGRATION_NIGHTLY_SET || 'default' }}" ] || fail "the night does not default to the default set"
+  for word in build-android.yml publish-internal.yml test-e2e.yml 'SET=slow'; do
+    contains "$(cat "$INTEGRATION")" "$word" || fail "the header does not name $word"
+  done
+  ! contains "$(cat "$INTEGRATION")" "is not run yet" || fail "the header still says the slow set does not exist"
+}
+
+@test "self-integration.yml uploads the runs, without their repositories, only when the night failed" {
+  require_cmd yq
+  local upload
+  upload="$(yq -r '.jobs.scenarios.steps[] | select((.uses // "") | test("^actions/upload-artifact@"))' "$INTEGRATION")"
+  [ "$(yq -r '.if' <<< "$upload")" = "failure()" ] || fail "the upload does not run on failure alone: $upload"
+  [ "$(yq -r '.with."include-hidden-files"' <<< "$upload")" = "true" ] || fail ".integration is hidden, and is left out"
+  contains "$(yq -r '.with.path' <<< "$upload")" ".integration/" || fail "the runs are not uploaded: $upload"
+  for clone in repos work consumer; do
+    contains "$(yq -r '.with.path' <<< "$upload")" "!.integration/**/$clone/" || fail "the $clone clones of each cell are uploaded: $upload"
+  done
 }

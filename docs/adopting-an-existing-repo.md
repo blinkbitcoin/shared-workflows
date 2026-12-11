@@ -13,12 +13,31 @@ workflow you never called.
 
 ## Start with the report, not this page
 
-```sh
-npx --package=@blinkbitcoin/app-tooling check-contract --skeleton
+The checker ships in `@blinkbitcoin/app-tooling`, which is not on the public
+npm registry: the family installs it as a git dependency at the same commit its
+workflow calls pin (the consumer guide's
+[One commit everywhere](consumer-guide.md#one-commit-everywhere)). So the first
+step is the package. Add it to `devDependencies` at the commit you pin, then
+install (pnpm; npm cannot install a package from a folder of a repository):
+
+```json
+"@blinkbitcoin/app-tooling": "github:blinkbitcoin/shared-workflows#<sha>&path:/packages/app-tooling"
 ```
 
-That prints what *your* repository is missing, with a fix per finding, and the
-`package.json` fragment and caller toggles that would clear it. The table below
+```sh
+pnpm install
+pnpm exec check-contract --skeleton
+```
+
+Or let [`sync-tooling`](consumer-guide.md#sync-tooling) add the package, with
+the scripts, configuration and callers it brings, in one command: the README's
+[Start here](../README.md#start-here). It first ships in the release after
+shared-workflows v0.30.0, so `v0` does not have it yet. To try it before that
+release, from a local clone and with no GitHub access, see
+[Trying an unreleased app-tooling locally](consumer-guide.md#trying-an-unreleased-app-tooling-locally).
+
+`check-contract --skeleton` prints what *your* repository is missing, with a
+fix per finding, and the `package.json` fragment and caller toggles that would clear it. The table below
 is the same information in the abstract; the command is the same information
 about you. `check.yml` runs it as its first job, so this is also what CI will
 say.
@@ -27,16 +46,36 @@ Before you have written a caller it has nothing to infer from, so name the
 workflows you intend to use:
 
 ```sh
-npx --package=@blinkbitcoin/app-tooling check-contract --profile checks,unit
+pnpm exec check-contract --profile checks,unit
 ```
+
+To look before installing anything, `pnpm dlx` runs the same program once:
+
+```sh
+pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" check-contract --skeleton
+```
+
+Two more programs of the package keep it right afterwards. When the `uses:`
+pins move (Dependabot moves them, and cannot move the package),
+`pnpm exec fix-tooling-pin` moves the package to the same commit and relocks;
+until it runs, the contract check blocks. It then runs `sync-tooling`, which
+applies what it can and lists the steps that are yours to make. It exits 0
+once it has applied the sync, even with those steps left, 1 on a failure, and
+2 on a bad argument; `sync-tooling --check`, `doctor` and the pull request's
+Contract job are what fail until the steps are made. The
+consumer guide's "The steps it leaves to you" and "Trust exclusions" show each,
+before and after. `pnpm exec doctor` checks that your
+machine has the toolchain the app needs and that the app is in sync with the
+tooling at the commit it pins, and prints the fix for each thing that is off.
 
 ## The two ways to satisfy a gate
 
 Every default-on gate has a script name attached to it, and you have a choice
 for each one:
 
-- **Ship the script.** `"check:types": "tsc --noEmit"` in your `package.json`, and
-  the gate runs it.
+- **Ship the script.** `"check:types": "node node_modules/@typescript/native/bin/tsc --noEmit"`
+  (the TypeScript 7 alias `sync-tooling` pins) in your `package.json`, and the
+  gate runs it.
 - **Turn the gate off** in your caller: `types: false`.
 
 Neither is more correct. A repository that does not type-check should turn the
@@ -102,12 +141,16 @@ is a warning in the report, not a failure. See
 | `test:app` | only if you set `app-suites: true` | check.yml (app-suites) |
 | `check:release` | only if you set `release: true` | check.yml (release) |
 | `@commitlint/cli` | optional — a fallback runs | check.yml (commits), pr-title.yml |
+| `package.json` | required | the shared presets and checks, which are written and tested against these versions |
+| a reason in `app-tooling.json` for each prerelease in `dependencies` or `optionalDependencies` | required | check-dependency-age.yml, which fails the same prereleases weekly; this row fails one on the pull request that adds it, or on the pin bump that brings in the rule |
 | `Gemfile` | only if you set `release: true` | check.yml (release) via bundler-cache, and scripts/release/fastlane.sh |
 | every gate CI runs, reachable from `make ci` | required | check.yml and test-unit.yml, against your Makefile |
 | every gate `make ci` runs, run by CI | required | your Makefile, against check.yml and test-unit.yml |
+| no `eslint.config.js`, `eslint.config.mjs`, `eslint.config.cjs`, `eslint.config.ts`, `eslint.config.mts` or `eslint.config.cts` | required | the lint rules @blinkbitcoin/app-tooling ships as the oxlint and Biome presets, which replace ESLint (docs/decisions/0026); an ESLint configuration is run by nothing and its rules check nothing |
 | no `scripts/setup`, `scripts/doctor.mjs` or `scripts/doctor.test.mjs` | required | the machine setup (setup/*.sh) and the doctor (bin/doctor.mjs, doctor.requirements.json) @blinkbitcoin/app-tooling ships; a copy in your repository is compared with them by nothing and drifts |
+| `expo-build-properties` | required (Expo apps only) | build-ios.yml, build-android.yml and test-e2e.yml, through the expo/platform-versions preset an app.config applies |
 | `biome.json` | optional — a fallback runs | your own lint gate, which walks the whole tree |
-| `eslint.config.mjs` | optional — a fallback runs | your own lint gate, which walks the whole tree |
+| `oxlint.config.mts` | optional — a fallback runs | your own lint gate, which walks the whole tree |
 | `tsconfig.json` | optional — a fallback runs | your own type check gate |
 | `knip.json` | optional — a fallback runs | your own unused-code gate |
 | `typos.toml` | optional — a fallback runs | your own spell gate |
@@ -120,6 +163,8 @@ is a warning in the report, not a failure. See
 | no `scripts/workflow-names.test.mjs` | required | the check-workflow-names program @blinkbitcoin/app-tooling ships; a copy in your repository is compared with it by nothing and drifts |
 | no `scripts/release/resolve-version.sh` or `scripts/release/resolve-version.test.mjs` | required | release/resolve-version.sh, which @blinkbitcoin/app-tooling ships and build-prepare.yml runs; a copy in your repository is compared with it by nothing and drifts |
 | one shared-workflows commit for every call, package and lockfile entry | required | every call and every package of this family, read at one commit: a pin bump that moves the workflows and not the packages runs CI on one commit and a laptop on another |
+| `macos-runner` left out, or set to the pinned Xcode's hosted image or a self-hosted label | required | the iOS jobs of build-ios.yml, test-e2e.yml and the release pipelines, through scripts/native/select-xcode.sh, which stops a job on a runner without /Applications/Xcode_27.2.app |
+| a `permissions:` on every job that calls a shared workflow, granting what that workflow needs | required | every reusable workflow a job calls: GitHub refuses a run whose caller grants less than the called jobs declare before any job starts, and a step that needs more than the token holds stops with a 403 |
 | no `scripts/tooling-pin.mjs` or `scripts/tooling-pin.test.mjs` | required | the fix-tooling-pin program @blinkbitcoin/app-tooling ships; a copy in your repository is compared with it by nothing and drifts |
 | no `scripts/lib/workflow-calls.mjs`, `scripts/lib/workflow-calls.test.mjs` or `scripts/workflow-contract.test.mjs` | required | check-contract, which @blinkbitcoin/app-tooling ships: its one-pin row holds the pins and its call rows hold every call to its workflow's interface |
 | no `scripts/check-lockfile.sh` or `scripts/check-lockfile.test.mjs` | required | the check-lockfile program @blinkbitcoin/app-tooling ships; a copy in your repository is compared with it by nothing and drifts |
@@ -191,6 +236,7 @@ is a warning in the report, not a failure. See
 | `@expo/fingerprint` | required (Expo apps only) | build-prepare.yml and publish-ota.yml, through scripts/lib/release-env.sh |
 | `ios`, committed to git | required (bare React Native apps only, when you call `build-ios.yml` or `publish-internal.yml`) | build-ios.yml, on the bare stack (and publish-internal.yml, which calls it) |
 | `android`, committed to git | required (bare React Native apps only, when you call `build-android.yml` or `publish-internal.yml`) | build-android.yml, on the bare stack (and publish-internal.yml, which calls it) |
+| `android/app/build.gradle` or `android/app/build.gradle.kts` mentioning `ANDROID_UPLOAD_STORE_FILE`, `ANDROID_UPLOAD_STORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS` and `ANDROID_UPLOAD_KEY_PASSWORD` | required (bare React Native apps only, when you call `build-android.yml` or `publish-internal.yml`) | build-android.yml, on the bare stack (and publish-internal.yml, which calls it): the Android lane signs the release build by passing the upload key as these four Gradle properties, and passes none on an unsigned build |
 
 <!-- contract-table:end -->
 
@@ -199,8 +245,14 @@ is a warning in the report, not a failure. See
 **The toolchain.** These workflows install node and pnpm with
 [mise](https://mise.jdx.dev), from a `.mise.toml` in your repository. There is
 no npm or yarn path, and no `.nvmrc` support: the lockfile is read directly,
-before any install, to compute the native cache key. A repository on a different
-package manager is the one case this family cannot accommodate.
+before any install, to compute the native cache key. An app on npm, yarn or bun
+is moved to pnpm by `sync-tooling`: `packageManager` set, `workspaces` into
+`pnpm-workspace.yaml`, the unambiguous npm and yarn calls in its scripts made
+pnpm's, and the lockfile converted with `pnpm import`, which keeps every
+version npm or yarn resolved (bun's lockfile has no importer, so a bun app is
+resolved afresh within its ranges). What needs a human, such as npm
+`overrides`, is named in a note. The consumer guide's
+[sync-tooling](consumer-guide.md#sync-tooling) has the details.
 
 **The `.workflows/` checkout.** Every job checks this repository out into
 `.workflows/` beside yours. Any tool of yours that walks the whole tree will
@@ -220,6 +272,44 @@ held to the `ios/` and `android/` it commits instead of an Expo config, skips
 the `expo-health` gate, and is scanned by `check-security.yml` from those
 projects and `react-native bundle`. `test-e2e.yml` and the release workflows
 build either stack: see the next section.
+
+## An app's own ESLint rules
+
+oxlint and Biome replace ESLint in this family
+([the decision](decisions/0026-oxlint-for-react-and-expo-rules.md)): the oxlint
+preset carries the rules Expo's ESLint preset enabled that Biome has no rule
+for, and Biome keeps the rest. `pnpm exec sync-tooling` deletes an
+`eslint.config.*` and drops `eslint`, `eslint-config-expo`, `globals` and the
+other ESLint-only packages, rewrites each script that still runs `eslint` (the
+shared command of its name, or the script without its `eslint` commands), and
+the contract's `no-copy.eslint-configuration`
+row fails while a configuration is there. `sync-tooling --check` names each of
+them first, so move any rule of your own before you run it:
+
+- **To oxlint**, when oxlint has the rule (most of ESLint's core rules, and the
+  React, React Hooks, import, TypeScript and Expo plugins' ones). Pass it to the
+  preset in `oxlint.config.mts`; the app's setting for a rule wins over the
+  preset's, and an override is applied after the preset's TypeScript one:
+
+  ```ts
+  import { createOxlintConfig } from '@blinkbitcoin/app-tooling/presets/oxlint';
+  import { defineConfig } from 'oxlint';
+
+  export default defineConfig(
+    createOxlintConfig({
+      rules: { 'no-console': 'error' },
+      overrides: [{ files: ['scripts/**'], rules: { 'no-console': 'off' } }],
+    }),
+  );
+  ```
+
+- **To Biome**, when it is a rule Biome has (formatting, most correctness and
+  style rules, restricted imports): set it under `linter.rules` in
+  `biome.json`, beside the shared preset it extends.
+
+A rule neither has is dropped with ESLint; `npx @oxlint/migrate` lists what it
+cannot carry. `globals` stays in `package.json` while a file other than the
+ESLint configuration imports it, and `sync-tooling` names that file.
 
 ## A bare React Native app
 
@@ -259,7 +349,9 @@ in this repository is the smallest such app the tests run against.
 
 ```sh
 # what CI will say
-npx --package=@blinkbitcoin/app-tooling check-contract
+pnpm exec check-contract
+# what this machine and the pinned tooling say
+pnpm exec doctor
 ```
 
 And when you want the real thing rather than a prediction, the
@@ -273,7 +365,15 @@ gh workflow run self-smoke.yml -R blinkbitcoin/shared-workflows \
 
 `contract-only=true` runs the contract check against your repository and stops
 there — seconds, and no runners spent on gates that cannot pass yet. Drop it to
-run the full suite. A private repository needs a `SMOKE_TOKEN` secret; see
+run the full suite: Checks, Unit and the Android E2E. Its Prepare and unsigned
+Build iOS jobs run only when `repository` is left at its default, the
+template, whose bundle identifier, scheme and package they pass; a dispatch
+naming your repository skips both. A private repository is not wired yet: the workflow falls
+back to `github.token`, which cannot read another private repository. It needs a
+`SMOKE_TOKEN` repository secret here (a personal access token with read access
+to your repository) **and** a change to `self-smoke.yml` passing it as
+`secrets: { consumer-token: ${{ secrets.SMOKE_TOKEN }} }` on each `uses:` call,
+as the comment at the top of that workflow says; see
 [Secrets policy](consumer-guide.md#secrets-policy).
 
 ## Then read the contract

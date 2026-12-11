@@ -1,0 +1,13 @@
+{
+  "jobs": {
+    "build-android": "success",
+    "android": "success",
+    "build-ios": "skipped",
+    "ios": "skipped"
+  },
+  "set": "slow",
+  "needs": [
+    "kvm"
+  ],
+  "timeoutSeconds": 3600
+}

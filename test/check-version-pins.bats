@@ -17,8 +17,9 @@ load test_helper
 # can make them disagree without touching the real ones.
 FILES="scripts/self/check-version-pins.sh
 scripts/lib/versions.sh
-.github/workflows/test-e2e.yml
-.github/workflows/build-android.yml
+$(cd "$REPO_ROOT" && ls .github/workflows/*.yml)
+test/fixtures/consumer-min/.github/workflows/ci.yml
+packages/app-tooling/doctor.requirements.json
 .github/actions/maestro/action.yml
 .mise.toml
 packages/app-tooling/versions.json"
@@ -56,6 +57,7 @@ errors() { grep -c '::error::' <<< "$output" || true; }
   local work="$BATS_TEST_TMPDIR/repo"
   mkdir -p "$work"
   cp -R "$REPO_ROOT/scripts" "$REPO_ROOT/.github" "$REPO_ROOT/packages" "$work/"
+  mkdir -p "$work/test/fixtures" && cp -R "$REPO_ROOT/test/fixtures/consumer-min" "$work/test/fixtures/"
   cp "$REPO_ROOT/.mise.toml" "$work/"
   run mise exec -- bash "$work/scripts/self/check-version-pins.sh"
   [ "$status" -eq 0 ] || fail "the unmodified tree must pass: $output"
@@ -93,6 +95,31 @@ errors() { grep -c '::error::' <<< "$output" || true; }
   [ "$(errors)" -eq 1 ] || fail "one drift must be one error: $output"
 }
 
+@test "a macos-runner default that is not the pinned iOS runner fails the gate, naming the workflow" {
+  copy_tree
+  drift .github/workflows/build-ios.yml "/macos-runner:/,/default:/ s/default: .*/default: 'macos-15'/"
+  run bash "$GATE"
+  [ "$status" -eq 1 ] || fail "expected exit 1, got $status: $output"
+  contains "$output" "::error::.github/workflows/build-ios.yml macos-runner default (macos-15) != $IOS_RUNNER" || fail "$output"
+  [ "$(errors)" -eq 1 ] || fail "one drift must be one error: $output"
+}
+
+@test "a consumer fixture whose macos-runner falls back to another label fails the gate" {
+  copy_tree
+  drift test/fixtures/consumer-min/.github/workflows/ci.yml "s/|| '$IOS_RUNNER' }}/|| 'macos-15' }}/"
+  run bash "$GATE"
+  [ "$status" -eq 1 ] || fail "expected exit 1, got $status: $output"
+  contains "$output" "macos-runner does not fall back to $IOS_RUNNER" || fail "$output"
+}
+
+@test "a doctor Xcode minimum that is not the pinned Xcode fails the gate" {
+  copy_tree
+  drift packages/app-tooling/doctor.requirements.json 's/"minimum": "'"$IOS_XCODE_VERSION"'.0"/"minimum": "1.0.0"/'
+  run bash "$GATE"
+  [ "$status" -eq 1 ] || fail "expected exit 1, got $status: $output"
+  contains "$output" "::error::doctor.requirements.json xcodebuild minimum (1.0.0) != $IOS_XCODE_VERSION.0" || fail "$output"
+}
+
 @test "a test-e2e.yml maestro-version default that disagrees fails the gate" {
   copy_tree
   drift .github/workflows/test-e2e.yml "/maestro-version:/,/default:/ s/default: .*/default: '0.0.1'/"
@@ -118,6 +145,18 @@ errors() { grep -c '::error::' <<< "$output" || true; }
   [ "$status" -eq 1 ] || fail "expected exit 1, got $status: $output"
   contains "$output" "::error::build-android.yml bundletool-version default (0.0.1) != $BUNDLETOOL_VERSION" || fail "$output"
   [ "$(errors)" -eq 1 ] || fail "one drift must be one error: $output"
+}
+
+@test "an ota-cli-version default that disagrees with the eoas pin fails the gate, in every workflow that has one" {
+  local wf
+  for wf in publish-ota publish-internal publish-beta publish-production; do
+    copy_tree
+    drift ".github/workflows/$wf.yml" "/ota-cli-version:/,/default:/ s/default: .*/default: '1.4.0'/"
+    run bash "$GATE"
+    [ "$status" -eq 1 ] || fail "$wf: expected exit 1, got $status: $output"
+    contains "$output" "::error::.github/workflows/$wf.yml ota-cli-version default (1.4.0) != $OTA_CLI_VERSION" || fail "$wf: $output"
+    [ "$(errors)" -eq 1 ] || fail "$wf: one drift must be one error: $output"
+  done
 }
 
 @test "each tool pinned in .mise.toml that disagrees with versions.sh fails the gate" {

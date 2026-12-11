@@ -1,12 +1,18 @@
 // Every port an app's local services listen on, derived from one base: the base
 // plus a fixed offset per service, each with its own override variable. One
-// producer, so `APP_PORT_BASE=8090 make dev` moves everything at once and two
-// checkouts side by side never collide.
+// producer, so `APP_PORT_BASE=8090 make dev` moves everything at once.
+//
+// Two checkouts side by side never collide even when nobody sets the base: off CI,
+// an unset base is derived from the checkout's own folder (worktreeBase), so every
+// worktree, and every agent working in one, gets its own stable block of ports. CI
+// keeps the plain default, the ports the shared E2E workflow reverses.
 //
 // The family's table is Metro at base+1 (8081 is Expo's own default, and the
 // dev-client deep link assumes it, so the default base leaves every existing
 // instruction true), the mock API at +2 and the static web preview at +3. An
 // app with other services names its own table in `app-tooling.json`.
+import { createHash } from 'node:crypto';
+
 /** A port variable that is not a port; a program exits 2 on one. */
 export class PortError extends Error {}
 
@@ -40,13 +46,47 @@ export const portFrom = (name, value, fallback) => {
 export const baseFrom = (env, fallback = BASE_DEFAULT) => portFrom(BASE_VAR, env[BASE_VAR], fallback);
 
 /**
+ * Where a per-worktree base can land: WORKTREE_BASE_SLOTS blocks of
+ * WORKTREE_BASE_STEP ports from WORKTREE_BASE_FIRST, room for offsets up to +9 each,
+ * and all below 49152, where macOS and Windows hand out ephemeral ports.
+ */
+export const WORKTREE_BASE_FIRST = 20000;
+export const WORKTREE_BASE_STEP = 10;
+export const WORKTREE_BASE_SLOTS = 2900;
+
+/**
+ * The base of the checkout at `root` (an absolute path): one folder always gets the
+ * same base, and two folders different ones unless their hashes share a block (one
+ * chance in WORKTREE_BASE_SLOTS for a pair).
+ */
+export const worktreeBase = (root) => {
+  const slot = createHash('sha256').update(root).digest().readUInt32BE(0) % WORKTREE_BASE_SLOTS;
+  return WORKTREE_BASE_FIRST + slot * WORKTREE_BASE_STEP;
+};
+
+/** A CI run keeps the plain default: the shared E2E workflow reverses those ports. */
+const onCi = (env) => !['', '0', 'false', undefined].includes(env.CI);
+
+/**
+ * The base when APP_PORT_BASE is unset: the app's own `ports.base` if it names one;
+ * else, off CI and given the checkout's root, that checkout's worktreeBase; else 8080.
+ */
+export const defaultBase = (env, table = {}, root = undefined) => {
+  if (table.base !== undefined) return table.base;
+  if (root !== undefined && !onCi(env)) return worktreeBase(root);
+  return BASE_DEFAULT;
+};
+
+/**
  * Every service's port: its own override variable if set, else base + offset.
  *
  * @param {Record<string, string | undefined>} env
  * @param {{ base?: number, services?: typeof SERVICES }} [table]
+ * @param {string} [root] the checkout's folder, for its per-worktree default base
  */
-export const resolvePorts = (env, { base: baseDefault = BASE_DEFAULT, services = SERVICES } = {}) => {
-  const base = baseFrom(env, baseDefault);
+export const resolvePorts = (env, table = {}, root = undefined) => {
+  const services = table.services ?? SERVICES;
+  const base = baseFrom(env, defaultBase(env, table, root));
   const ports = { base };
   for (const [key, { offset, env: name }] of Object.entries(services)) {
     ports[key] = portFrom(name, env[name], base + offset);
@@ -62,9 +102,9 @@ export const resolvePorts = (env, { base: baseDefault = BASE_DEFAULT, services =
  * default a bare `expo start` picks up. `RCT_METRO_PORT` is what `expo run:ios`
  * and `expo run:android` bake into the native debug app as its dev-server port.
  */
-export const envLines = (env, table = {}) => {
+export const envLines = (env, table = {}, root = undefined) => {
   const services = table.services ?? SERVICES;
-  const ports = resolvePorts(env, table);
+  const ports = resolvePorts(env, table, root);
   return [
     `export ${BASE_VAR}=${ports.base}`,
     ...Object.entries(services).map(([key, { env: name }]) => `export ${name}=${ports[key]}`),
@@ -74,11 +114,13 @@ export const envLines = (env, table = {}) => {
 };
 
 /** The human table `ports` prints with no argument. */
-export const tableLines = (env, table = {}) => {
+export const tableLines = (env, table = {}, root = undefined) => {
   const services = table.services ?? SERVICES;
-  const ports = resolvePorts(env, table);
+  const ports = resolvePorts(env, table, root);
+  const fallback = defaultBase(env, table, root);
+  const why = table.base === undefined && fallback !== BASE_DEFAULT ? `default ${fallback}, this worktree's` : `default ${fallback}`;
   return [
-    `${BASE_VAR}=${ports.base} (default ${table.base ?? BASE_DEFAULT})`,
+    `${BASE_VAR}=${ports.base} (${why})`,
     ...Object.entries(services).map(
       ([key, { offset, env: name, what }]) => `  ${String(ports[key]).padEnd(6)} base+${offset}  ${name}  ${what}`,
     ),

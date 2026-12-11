@@ -2,7 +2,7 @@
 # its own lefthook.yml:
 #
 #   extends:
-#     - node_modules/@blinkbitcoin/app-tooling/expo/lefthook.yml
+#     - node_modules/@blinkbitcoin/app-tooling/presets/lefthook.yml
 #
 # lefthook merges this file OVER the app's: an app adds hooks and commands of
 # its own, and may add a key a command here does not set (`skip: true` turns
@@ -20,7 +20,9 @@ pre-commit:
     - rebase
   commands:
     biome:
-      glob: '*.{ts,tsx,js,mjs,json,graphql}'
+      # Biome's own configuration decides what is in scope;
+      # --no-errors-on-unmatched skips a staged file it excludes.
+      glob: '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,graphql}'
       run: pnpm exec biome check --write --no-errors-on-unmatched {staged_files}
       # stage_fixed, not `… && git add {staged_files}`: lefthook restages only
       # the files biome actually rewrote, and does it after its own
@@ -31,12 +33,17 @@ pre-commit:
       # of the flag here is that the guarantee comes from lefthook rather than
       # from that hiding behaviour happening to be on.)
       stage_fixed: true
-    eslint:
-      glob: 'src/**/*.{ts,tsx}'
-      # --no-warn-ignored: ESLint 9 warns (and --max-warnings=0 then fails the
-      # hook) when a staged path matches an `ignores` pattern, e.g. generated
-      # catalogs.
-      run: pnpm exec eslint --max-warnings=0 --no-warn-ignored {staged_files}
+    oxlint:
+      # Every staged JS/TS file: the app's oxlint configuration decides what is
+      # in scope (its ignore patterns, even for a file named explicitly), exactly
+      # as for the lint gate, so the hook works for any layout (src/, app/, a
+      # monorepo package).
+      glob: '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'
+      # --no-error-on-unmatched-pattern: oxlint skips a staged path that matches
+      # an ignore pattern (generated catalogs, say), and a commit that stages
+      # nothing else would fail with "No files found to lint".
+      # --deny-warnings: a warning fails the commit, as it fails the lint gate.
+      run: pnpm exec oxlint --deny-warnings --no-error-on-unmatched-pattern {staged_files}
     typos:
       # --force-exclude: typos.toml's extend-exclude otherwise only governs
       # directory traversal, and naming files explicitly on the command line

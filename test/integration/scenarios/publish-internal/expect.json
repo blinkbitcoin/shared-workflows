@@ -1,0 +1,28 @@
+{
+  "jobs": {
+    "prepare": "success",
+    "Build iOS/Build iOS/Build": "skipped",
+    "Build Android/Build Android/Build": "success",
+    "Upload iOS/Publish store/Store": "skipped",
+    "Upload Android/Publish store/Store": "success",
+    "release": "skipped"
+  },
+  "artifacts": [
+    "build-info",
+    "android-apk",
+    "android-aab"
+  ],
+  "github": {
+    "refs": {
+      "tags/v0.10.3-build.1272": "<any>"
+    }
+  },
+  "requests": {
+    "stores": 0
+  },
+  "set": "slow",
+  "timeoutSeconds": 3000,
+  "needs": [
+    "android-sdk"
+  ]
+}

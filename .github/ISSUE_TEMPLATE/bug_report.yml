@@ -44,7 +44,7 @@ body:
       multiple: true
       options:
         - ubuntu-latest
-        - macos-26
+        - xcode-27
         - Self-hosted
         - Local (`make check` / bats)
     validations:

@@ -30,3 +30,50 @@ paths = ['''^plugins/store-release/skills/store-credentials/scripts/validate-asc
 regexTarget = "match"
 regexes = ['''PRIVATE KEY-----'; then''', '''re-download the \.p8 from Users and Access''']
 condition = "AND"
+
+# self-integration.yml's cache of the integration recordings: the restore-keys
+# prefix `integration-recordings-v1-` (first committed as line 64 in 16f49d9)
+# reads to the generic-api-key rule as a key assigned to a value. It is a cache
+# key name, not a credential. Matched on that exact line, so any other value in
+# the file is still scanned.
+[[allowlists]]
+description = "the integration recordings' cache key prefix in self-integration.yml"
+paths = ['''^\.github/workflows/self-integration\.yml$''']
+regexTarget = "match"
+regexes = ['''^restore-keys: integration-recordings-v1-$''']
+condition = "AND"
+
+# The publish-internal integration scenario signs its Android build with a
+# keystore made for the test (CN=Integration Test, alias and passwords
+# `integration`, created 2026-12-01, in 36839a8). It is used nowhere else and
+# signs nothing that ships: the scenario runs the store uploads as a dry run
+# against fakes. Matched on the start of that one keystore, so a different
+# keystore committed to the file is still a finding.
+[[allowlists]]
+description = "the throwaway test keystore of the publish-internal integration scenario"
+paths = ['''^test/integration/scenarios/publish-internal/secrets\.env$''']
+regexTarget = "match"
+regexes = ['''^ANDROID_UPLOAD_KEYSTORE_BASE64=MIIKHgIBAzCCCcgGCSqGSIb3DQEHAaCCCbkEggm1MIIJsTCCBbgGCSqGSIb''']
+condition = "AND"
+
+# deploy/ota/.env.example leaves the update server's four secrets empty on
+# purpose (deploy-ota.bats checks an unedited copy is refused, naming each).
+# The generic-api-key rule reads the empty PUBLIC_EXPO_KEY_B64= line together
+# with the next variable's name as a key and its value. Matched on that file and
+# that variable only, so a value someone pastes there is still scanned.
+[[allowlists]]
+description = "the empty OTA key placeholders in deploy/ota/.env.example"
+paths = ['''^deploy/ota/\.env\.example$''']
+regexTarget = "match"
+regexes = ['''^PUBLIC_EXPO_KEY_B64=\s*PRIVATE_EXPO_KEY_B64=$''']
+condition = "AND"
+
+# test/integration-nightly.bats sets the cache keys nightly.sh compares, such as
+# CACHE_MATCHED_KEY=integration-recordings-v2-abc123-800: cache key names with a
+# fake hash and run id, not credentials. Matched on those variables in that file.
+[[allowlists]]
+description = "the integration recordings' cache keys in the nightly test"
+paths = ['''^test/integration-nightly\.bats$''']
+regexTarget = "match"
+regexes = ['''^CACHE_(PRIMARY|MATCHED)_KEY=integration-recordings-v[0-9]+-[a-z0-9-]+$''']
+condition = "AND"

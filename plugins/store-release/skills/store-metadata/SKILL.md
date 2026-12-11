@@ -104,7 +104,7 @@ hides real images from it and gets pushed as a bogus locale.
 |---|---|
 | Writing App Review contact details into `fastlane/metadata/ios/review_information/*.txt` instead of the `APP_REVIEW_*` environment | Those files must stay empty; `review_information` is filled from the environment by the lane itself, and a filled-in file is a committed reviewer credential |
 | Adding `primary_category.txt` without the four sub-category files | `deliver` clears any of the four that is absent, so ship all four (they may be empty) or none |
-| Leaving the template's `Replace this text` placeholder in any `.txt` file under `fastlane/metadata` | `check-metadata.sh` and the lane's own `assert_metadata_ready!` (the same `METADATA_PLACEHOLDER` literal from `fastlane/lanes/shared.rb`) both refuse it |
+| Leaving the template's `Replace this text` placeholder in any `.txt` file under `fastlane/metadata` | `check-metadata.sh` and the lane's own `assert_metadata_ready!` (the same `METADATA_PLACEHOLDER` literal from the package's `packages/app-tooling/fastlane/lanes/shared.rb`) both refuse it |
 | Running `sync.sh` for real without `--dry-run` first | The dry run is the only free rehearsal of a push that overwrites a live listing |
 
 ## Red Flags — Stop

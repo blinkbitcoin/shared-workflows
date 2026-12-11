@@ -13,7 +13,9 @@
 # <path> is an .ipa, an .xcarchive, or the .app inside one. Everything that can
 # be wrong about a build *after* it succeeded is checked here: the wrong
 # version, a simulator slice, a debug JS bundle pointing at a laptop's Metro,
-# OTA silently off, a missing EXPO_PUBLIC_ value.
+# OTA silently off, a missing EXPO_PUBLIC_ value, an Xcode, iOS SDK or minimum
+# iOS older than the pinned one (versions.json platforms.ios), no UIKit scene
+# lifecycle (an app built with the iOS 27 SDK that would not launch).
 #
 # Prints one `status check: detail` line per check (ok | warn | skip | FAIL),
 # mirrors the list into $GITHUB_STEP_SUMMARY when CI set it, and exits 1 if
@@ -32,6 +34,8 @@ set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 # shellcheck source=scripts/lib/verify-common.sh
 source "$(dirname "$0")/../lib/verify-common.sh"
+# shellcheck source=scripts/lib/versions.sh
+source "$(dirname "$0")/../lib/versions.sh"
 
 repo_root="$(consumer_root)" || {
   echo "verify-ios.sh: the repository root ${GITHUB_WORKSPACE:-$PWD}/${WORKING_DIRECTORY:-.} does not exist" >&2
@@ -141,6 +145,38 @@ if vc_require_cmd_for plutil version build-number bundle-id; then
     vc_expect bundle-id "$IOS_BUNDLE_ID" "$bundle_id"
   else
     vc_skip bundle-id "IOS_BUNDLE_ID not set; artifact says $bundle_id"
+  fi
+fi
+
+# --- platform ---------------------------------------------------------------
+# What App Store Connect holds an upload to, and what the apps need (the pins in
+# versions.json platforms.ios): built with the pinned Xcode and iOS SDK or a
+# newer one, and supporting no iOS older than the pinned deployment target.
+if vc_require_cmd_for plutil xcode ios-sdk minimum-ios; then
+  vc_verdict xcode "$(vc_version_at_least_verdict Xcode "$(vc_xcode_version_from_dtxcode "$(plist_value DTXcode)")" "$IOS_XCODE_VERSION" 'App Store Connect refuses an upload built with less')"
+  vc_verdict ios-sdk "$(vc_version_at_least_verdict 'iOS SDK' "$(plist_value DTPlatformVersion)" "$IOS_SDK_VERSION" 'App Store Connect refuses an upload built against less')"
+  vc_verdict minimum-ios "$(vc_version_at_least_verdict 'minimum iOS' "$(plist_value MinimumOSVersion)" "$IOS_DEPLOYMENT_TARGET" 'the app would install on an iOS without what it uses')"
+fi
+
+# --- scene lifecycle --------------------------------------------------------
+# Built with the iOS 27 SDK (every build here, as ios-sdk holds it), an app
+# that has not adopted UIKit's scene lifecycle does not launch: UIKit stops it
+# with a breakpoint trap before any of its code runs. The scene manifest
+# (UIApplicationSceneManifest) is what adopting it declares, and what UIKit
+# needs. Expo SDK 58 writes it; a bare app adds it with a SceneDelegate of its
+# own. The delegate's class is usually named in the manifest, but an app may
+# return its UISceneConfiguration from code instead, so a manifest that names
+# no delegate passes too, and the row says where the delegate must come from.
+if vc_require_cmd_for plutil scene-lifecycle; then
+  if plutil -extract UIApplicationSceneManifest xml1 -o - "$plist" > /dev/null 2>&1; then
+    scene_delegate="$(plist_value UIApplicationSceneManifest.UISceneConfigurations.UIWindowSceneSessionRoleApplication.0.UISceneDelegateClassName)"
+    if [ -n "$scene_delegate" ]; then
+      vc_ok scene-lifecycle "scene delegate $scene_delegate"
+    else
+      vc_ok scene-lifecycle "scene manifest names no delegate class, so the app must return its UISceneConfiguration from application(_:configurationForConnecting:options:)"
+    fi
+  else
+    vc_fail scene-lifecycle "Info.plist has no scene manifest (UIApplicationSceneManifest): built with the iOS 27 SDK, the app stops at launch. An Expo app takes it from Expo SDK 58; a bare app adds a SceneDelegate (docs/consumer-guide.md, \"Moving to a version that pins Xcode 27 and Android 37\")"
   fi
 fi
 

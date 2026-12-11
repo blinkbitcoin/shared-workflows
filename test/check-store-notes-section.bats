@@ -63,8 +63,7 @@ render() {
 # with SIGPIPE, and pipefail ended the check with 141. Kept under Linux's
 # 128 KiB cap on one variable.
 @test "a section of thousands of lines is read to its first line, with status 0" {
-  local i
-  for ((i = 0; i < 9000; i++)); do printf '• note %s\n' "$i"; done > "$BATS_TEST_TMPDIR/notes"
+  awk 'BEGIN { for (i = 0; i < 9000; i++) print "• note " i }' > "$BATS_TEST_TMPDIR/notes"
   SECTION="$(render 'Store notes')" run bash "$CHECK"
   [ "$status" -eq 0 ] || fail "exited $status: ${output:0:400}"
   contains "$output" "9000 lines of notes" || fail "the count is not logged: ${output:0:400}"

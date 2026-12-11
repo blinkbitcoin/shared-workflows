@@ -20,7 +20,7 @@ pin, so one commit covers both and no registry or token is involved:
 - `package.json` — `github:blinkbitcoin/shared-workflows#<pin>&path:/packages/app-tooling`.
 - `check-lockfile` (from the package, run by `pnpm check:audit`) — allows that one git source, at that commit, and nothing else.
 - `fix-tooling-pin` (from the package, `make fix-tooling-pin`) — repoints every package of the family at the pin and relocks.
-- `check-contract`'s `pin.one-commit` row (`make check-contract`, CI's Checks / Contract) — fails while the package and the pin disagree.
+- `check-contract`'s `one-pin.one-commit` row (`make check-contract`, CI's Checks / Contract) — fails while the package and the pin disagree.
 
 These three were the template's own `scripts/check-lockfile.sh`, `scripts/tooling-pin.mjs` and
 `scripts/workflow-contract.test.mjs` until shared-workflows v0.18.0 shipped them.
