@@ -2,8 +2,9 @@
 # iOS simulator plumbing for the E2E job.
 #   pick             boot a simulator and remember its udid ($WORKFLOWS_OUT/sim-udid,
 #                    $GITHUB_OUTPUT udid, WORKFLOWS_SIM_UDID in $GITHUB_ENV), on
-#                    the runtime of the pinned iOS SDK (IOS_SDK_VERSION), never
-#                    an older one. Runner images rotate generations, so no
+#                    the runtime of the pinned iOS SDK (IOS_SDK_VERSION) and no
+#                    other, older or newer, whatever Xcode xcode-version
+#                    selected. Runner images rotate generations, so no
 #                    model is hardcoded: an already-booted device wins, then the
 #                    newest iPhone. With WORKFLOWS_SIM_NAME set (a self-hosted
 #                    runner's .env), the available device of that name on that
