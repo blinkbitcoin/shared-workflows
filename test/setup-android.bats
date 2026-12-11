@@ -128,6 +128,8 @@ system-images/android-37.0/default/arm64-v8a"
   ANDROID_HOME="$SDK" android --yes
   [ "$status" -eq 0 ] || fail "first run: $output"
   : >"$LOG"
+  # The fake avdmanager writes no config.ini, as the real one does.
+  avd_config "system-images/android-37.0/default/$(uname -m | sed 's/^arm64$/arm64-v8a/;s/^aarch64$/arm64-v8a/')/"
   android
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ -z "$(calls curl)$(calls android)$(calls avdmanager)" ] || fail "changed something: $(cat "$LOG")"
@@ -251,8 +253,44 @@ ANDROID_HOME=$SDK" ] || fail ".env.local: $(cat "$APP/.env.local")"
   contains "$output" "cmake/3.22.1 did not install (no source.properties)" || fail "output: $output"
 }
 
+# avd_config IMAGE: the config.ini of the AVD the fake emulator lists.
+avd_config() {
+  mkdir -p "$HOME/.android/avd/Pixel_10_API_37.avd"
+  printf 'hw.device.name=pixel\nimage.sysdir.1=%s\n' "$1" >"$HOME/.android/avd/Pixel_10_API_37.avd/config.ini"
+}
+
+@test "an existing AVD on the pinned image is kept" {
+  printf 'Pixel_10_API_37\n' >"$WORK/avds"
+  avd_config "system-images/android-37.0/default/$(uname -m | sed 's/^arm64$/arm64-v8a/;s/^aarch64$/arm64-v8a/')/"
+  android --yes
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "Pixel_10_API_37 exists" || fail "output: $output"
+  [ -z "$(calls avdmanager)" ] || fail "touched anyway: $(calls avdmanager)"
+}
+
+@test "an existing AVD on an older image is deleted and created again" {
+  printf 'Pixel_10_API_37\n' >"$WORK/avds"
+  avd_config "system-images/android-34/google_apis/arm64-v8a/"
+  android --yes
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "is on system-images/android-34/google_apis/arm64-v8a/, not the pinned" || fail "output: $output"
+  contains "$output" "recreating it" || fail "output: $output"
+  [ "$(calls avdmanager | sed -n 1p | cut -d' ' -f2-3)" = "delete avd" ] || fail "calls: $(calls avdmanager)"
+  [ "$(calls avdmanager | sed -n 2p | cut -d' ' -f2-3)" = "create avd" ] || fail "calls: $(calls avdmanager)"
+}
+
+@test "an existing AVD with no config.ini is deleted and created again" {
+  printf 'Pixel_10_API_37\n' >"$WORK/avds"
+  android --yes
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "has no readable image" || fail "output: $output"
+  [ "$(calls avdmanager | sed -n 1p | cut -d' ' -f2-3)" = "delete avd" ] || fail "calls: $(calls avdmanager)"
+  [ "$(calls avdmanager | sed -n 2p | cut -d' ' -f2-3)" = "create avd" ] || fail "calls: $(calls avdmanager)"
+}
+
 @test "an existing AVD is found even at the top of a long AVD list" {
   long_list_after Pixel_10_API_37 >"$WORK/avds"
+  avd_config "system-images/android-37.0/default/$(uname -m | sed 's/^arm64$/arm64-v8a/;s/^aarch64$/arm64-v8a/')/"
   android --yes
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$output" "Pixel_10_API_37 exists" || fail "output: $output"

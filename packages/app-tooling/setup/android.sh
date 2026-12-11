@@ -132,8 +132,31 @@ step "emulator $SETUP_ANDROID_AVD_NAME"
 # without reading its prompt answer killed the whole script with status 141.
 avds="$("$SDK/emulator/emulator" -list-avds 2>/dev/null || true)"
 if grep -qx "$SETUP_ANDROID_AVD_NAME" <<<"$avds"; then
-  ok "$SETUP_ANDROID_AVD_NAME exists"
+  # An AVD made on an earlier pin keeps its old system image, so a machine set
+  # up before a bump would test on an older Android than CI. Its config.ini
+  # names the image; anything but the pinned one (or no readable config) is
+  # deleted and created again.
+  avd_config="${ANDROID_AVD_HOME:-$HOME/.android/avd}/$SETUP_ANDROID_AVD_NAME.avd/config.ini"
+  avd_image=""
+  if [ -r "$avd_config" ]; then
+    avd_image="$(sed -n '/^image\.sysdir\.1[[:space:]]*=/{s/^[^=]*=[[:space:]]*//;s/[[:space:]]*$//;p;q;}' "$avd_config" || true)"
+  fi
+  if [ "${avd_image%/}" = "$SYSTEM_IMAGE" ]; then
+    ok "$SETUP_ANDROID_AVD_NAME exists"
+    avd_recreate=0
+  else
+    if [ -z "$avd_image" ]; then
+      info "$SETUP_ANDROID_AVD_NAME has no readable image in $avd_config; recreating it on $SYSTEM_IMAGE"
+    else
+      info "$SETUP_ANDROID_AVD_NAME is on $avd_image, not the pinned $SYSTEM_IMAGE; recreating it"
+    fi
+    "$AVDMANAGER" delete avd --name "$SETUP_ANDROID_AVD_NAME" >/dev/null
+    avd_recreate=1
+  fi
 else
+  avd_recreate=1
+fi
+if [ "$avd_recreate" = 1 ]; then
   "$AVDMANAGER" create avd --name "$SETUP_ANDROID_AVD_NAME" \
     --package "$SYSTEM_IMAGE_ID" -d "$SETUP_ANDROID_AVD_DEVICE" >/dev/null <<<no
   ok "created $SETUP_ANDROID_AVD_NAME ($SETUP_ANDROID_AVD_DEVICE, API $ANDROID_API_LEVEL, $ABI)"
