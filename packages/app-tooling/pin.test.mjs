@@ -218,11 +218,14 @@ test('linkSpec is link: and the path, and linkedDeps finds this family\'s linked
   assert.deepEqual(linkedDeps(null), []);
 });
 
-test('pinProblems fails on a link, whether the workflows pin a commit, a tag or nothing, and names the fix', () => {
+test('pinProblems fails on a link, whether the workflows pin a commit, a tag or nothing, and names the fix; a tag is its own problem too', () => {
   const pkg = { devDependencies: { '@blinkbitcoin/app-tooling': 'link:/clone/packages/app-tooling' } };
   const message = 'package.json takes @blinkbitcoin/app-tooling as link:/clone/packages/app-tooling, a local clone that exists on one machine only: run `pnpm exec sync-tooling` without --from to pin a shared-workflows commit';
   assert.deepEqual(pinProblems({ callers: callers(call()), pkg, lockfile: null }), [message]);
-  assert.deepEqual(pinProblems({ callers: callers(call('v0', '')), pkg, lockfile: null }), [message]);
+  assert.deepEqual(pinProblems({ callers: callers(call('v0', '')), pkg, lockfile: null }), [
+    message,
+    'ci-0.yml:3 pins shared-workflows at v0, which is not a full commit SHA: pin the full commit SHA of a release, with its # vX.Y.Z beside it',
+  ]);
   assert.deepEqual(pinProblems({ callers: [], pkg, lockfile: null }), [message, 'no workflow calls shared-workflows']);
 });
 
