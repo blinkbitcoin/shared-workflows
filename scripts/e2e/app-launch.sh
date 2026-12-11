@@ -119,6 +119,27 @@ ios_launch_arguments() {
   workflows_ios_launch_arguments "$js_location"
 }
 
+# From Android 37 the local network is a runtime permission, and Expo's dev
+# launcher (SDK 58) asks for it before it follows the link to Metro: the
+# dialog waits for a tap nobody makes in CI, and the app never asks for its
+# bundle. Grant it before the launch, as Maestro's launchApp grants an app's
+# permissions. pm refuses it for an app that does not declare it (an older
+# dev launcher, most release builds), which changes nothing, so that is only
+# logged. An emulator older than 37 has no such permission and is not asked.
+android_grant_local_network() {
+  local sdk out
+  sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+  case "$sdk" in
+    '' | *[!0-9]*) ;;
+    *) [ "$sdk" -ge 37 ] || return 0 ;;
+  esac
+  if out="$(adb shell pm grant "$app_id" android.permission.ACCESS_LOCAL_NETWORK 2>&1)"; then
+    log "granted $app_id android.permission.ACCESS_LOCAL_NETWORK, which the dev launcher would otherwise ask for on screen"
+  else
+    log "did not grant $app_id android.permission.ACCESS_LOCAL_NETWORK, which it does not declare: $(printf '%s' "$out" | tr -d '\r' | tail -1)"
+  fi
+}
+
 if [ "$platform" = ios ]; then
   udid="$(workflows_sim_udid)"
   ios_launch_arguments
@@ -147,6 +168,7 @@ else
     scheme="$(dev_client_scheme)"
     # 10.0.2.2 is the emulator's alias for the host loopback; `adb reverse`
     # covers the app's own localhost traffic but not this launch URL.
+    android_grant_local_network
     adb shell am start -a android.intent.action.VIEW \
       -d "$scheme://expo-development-client/?url=http%3A%2F%2F10.0.2.2%3A$WORKFLOWS_METRO_PORT"
   else
@@ -161,6 +183,7 @@ else
       *) die "$app_id has no launcher activity on the device (resolve-activity said: ${component:-nothing}). Is the debug build installed?" ;;
     esac
     [ "$WORKFLOWS_METRO_PORT" = 8081 ] || workflows_point_android_at_metro "$app_id"
+    android_grant_local_network
     adb shell am start -n "$component"
   fi
 fi

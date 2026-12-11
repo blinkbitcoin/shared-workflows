@@ -28,6 +28,12 @@ STUB
   # applicationId resolves to.
   cat >> "$bin/adb" <<'STUB'
 case "$*" in
+  *"getprop ro.build.version.sdk"*) printf '%s\r\n' "${ADB_SDK:-}" ;;
+  *"pm grant"*)
+    if [ -n "${ADB_GRANT_REFUSED:-}" ]; then
+      printf 'Exception occurred while executing grant:\r\njava.lang.SecurityException: Package %s has not requested permission android.permission.ACCESS_LOCAL_NETWORK\r\n' "$4" >&2
+      exit 255
+    fi ;;
   *"resolve-activity"*)
     if [ -n "${ADB_LAUNCHER+x}" ]; then printf '%s\r\n' "$ADB_LAUNCHER"; else printf 'priority=0 preferredOrder=0\r\n%s/.MainActivity\r\n' "${!#}"; fi ;;
 esac
@@ -110,6 +116,36 @@ launch() { run bash "$REPO_ROOT/scripts/e2e/app-launch.sh" "$@"; }
   contains "$output" "launched against the Metro already running on port 8081" || fail "output: $output"
   grep -q 'adb shell am start -a android.intent.action.VIEW -d exampleapp://expo-development-client/?url=http%3A%2F%2F10.0.2.2%3A8081' "$CALLS" ||
     fail "did not open the deep link: $(cat "$CALLS")"
+}
+
+@test "on Android 37 the app is granted the local network before the dev client launches, so no dialog waits for a tap" {
+  export EXPO_CONFIG_JSON="$BATS_TEST_TMPDIR/expo.json"
+  printf '{"scheme":"exampleapp"}\n' > "$EXPO_CONFIG_JSON"
+  ADB_SDK=37 METRO_STATUS=packager-status:running WORKFLOWS_DEV_CLIENT=true launch android
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  contains "$output" "granted com.example.app android.permission.ACCESS_LOCAL_NETWORK" || fail "output: $output"
+  local grant start
+  grant="$(grep -n 'adb shell pm grant com.example.app android.permission.ACCESS_LOCAL_NETWORK' "$CALLS" | cut -d: -f1)"
+  start="$(grep -n 'adb shell am start' "$CALLS" | cut -d: -f1)"
+  [ -n "$grant" ] && [ -n "$start" ] && [ "$grant" -lt "$start" ] || fail "not granted before the launch: $(cat "$CALLS")"
+}
+
+@test "an app that does not declare the local network permission still launches, and the refusal is logged" {
+  ADB_SDK=37 ADB_GRANT_REFUSED=1 METRO_STATUS=packager-status:running WORKFLOWS_DEV_CLIENT=false launch android
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  contains "$output" "did not grant com.example.app android.permission.ACCESS_LOCAL_NETWORK, which it does not declare: java.lang.SecurityException" ||
+    fail "output: $output"
+  grep -q 'adb shell am start -n com.example.app/.MainActivity' "$CALLS" || fail "did not launch: $(cat "$CALLS")"
+}
+
+@test "an emulator older than Android 37 is not asked for the local network permission, and one whose level is unreadable is" {
+  ADB_SDK=36 METRO_STATUS=packager-status:running WORKFLOWS_DEV_CLIENT=false launch android
+  [ "$status" -eq 0 ] || fail "36: status $status; output: $output"
+  not_contains "$(cat "$CALLS")" "pm grant" || fail "36: asked anyway: $(cat "$CALLS")"
+  : > "$CALLS"
+  ADB_SDK='' METRO_STATUS=packager-status:running WORKFLOWS_DEV_CLIENT=false launch android
+  [ "$status" -eq 0 ] || fail "unreadable: status $status; output: $output"
+  grep -q 'adb shell pm grant com.example.app android.permission.ACCESS_LOCAL_NETWORK' "$CALLS" || fail "unreadable: not asked: $(cat "$CALLS")"
 }
 
 @test "something else answering on the Metro port is not Metro" {
