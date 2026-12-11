@@ -194,7 +194,9 @@ Two things the runners still share, by design or by limit:
 - Xcode installed, selected and past its first launch, with the pinned iOS
   SDK's simulator runtime (host mode; the previous section names both;
   `scripts/setup/ios.sh` checks this and prints the commands that need an
-  administrator password).
+  administrator password). The host setup also checks that
+  `/Applications/Xcode_<version>.app` exists for the pinned version, the name
+  the iOS jobs select by, and fails otherwise.
 - Remote Login on (System Settings, General, Sharing), with your ssh key in the
   runner user's `~/.ssh/authorized_keys`.
 

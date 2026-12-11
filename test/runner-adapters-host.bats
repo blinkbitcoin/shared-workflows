@@ -37,6 +37,9 @@ load runner_helper
 setup() {
   ADAPTER="$REPO_ROOT/scripts/runner/adapters/host.sh"
   runner_fakes
+  # The Xcode the iOS jobs select by name (select-xcode.sh), where the check looks.
+  export WORKFLOWS_APPLICATIONS_DIR="$BATS_TEST_TMPDIR/Applications"
+  mkdir -p "$WORKFLOWS_APPLICATIONS_DIR/Xcode_$IOS_XCODE_VERSION.app/Contents/Developer"
   export RUNNER_HOME="$HOME/actions-runners" RUNNER_COUNT=1 RUNNER_LABELS=macos-runner RUNNER_GROUP="" \
     RUNNER_MIN_FREE_GB=60 RUNNER_PNPM_STORE_CAP_GB=20 RUNNER_COCOAPODS_CAP_GB=10 RUNNER_DERIVED_DATA_CAP_GB=30 SETUP_YES=1
 }
@@ -62,6 +65,18 @@ set_up() {
   FAKE_DEVELOPER_DIR=/Library/Developer/CommandLineTools in_adapter adapter_check
   [ "$status" -eq 1 ] || fail "exited $status: $output"
   contains "$output" "the Command Line Tools are selected (/Library/Developer/CommandLineTools), not Xcode" || fail "output: $output"
+}
+
+@test "adapter_check refuses a Mac whose Xcode is not named for the pinned version, and passes one that is" {
+  /bin/rm -rf "$WORKFLOWS_APPLICATIONS_DIR/Xcode_$IOS_XCODE_VERSION.app"
+  mkdir -p "$WORKFLOWS_APPLICATIONS_DIR/Xcode.app/Contents/Developer"
+  in_adapter adapter_check
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "Xcode $IOS_XCODE_VERSION is not at $WORKFLOWS_APPLICATIONS_DIR/Xcode_$IOS_XCODE_VERSION.app" || fail "output: $output"
+  contains "$output" "sudo mv $WORKFLOWS_APPLICATIONS_DIR/Xcode.app $WORKFLOWS_APPLICATIONS_DIR/Xcode_$IOS_XCODE_VERSION.app" || fail "output: $output"
+  mkdir -p "$WORKFLOWS_APPLICATIONS_DIR/Xcode_$IOS_XCODE_VERSION.app/Contents/Developer"
+  in_adapter adapter_check
+  contains "$output" "Xcode $IOS_XCODE_VERSION is at $WORKFLOWS_APPLICATIONS_DIR/Xcode_$IOS_XCODE_VERSION.app" || fail "output: $output"
 }
 
 @test "adapter_check never upgrades a registered runner, and lets one that updated itself through" {

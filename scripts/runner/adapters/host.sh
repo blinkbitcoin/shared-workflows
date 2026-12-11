@@ -148,13 +148,20 @@ host_env_value() {
 }
 
 adapter_check() {
-  local developer_dir index dir registered_missing=0 surplus_registered=0
+  local developer_dir index dir registered_missing=0 surplus_registered=0 applications pinned_dir
+  # The iOS jobs select Xcode by the GitHub image's name for it and nothing
+  # else (scripts/native/select-xcode.sh), so that is the one this checks for.
+  applications="${WORKFLOWS_APPLICATIONS_DIR:-/Applications}"
+  pinned_dir="$applications/Xcode_$IOS_XCODE_VERSION.app/Contents/Developer"
   developer_dir="$(xcode-select -p 2>/dev/null || true)"
   case "$developer_dir" in
     *.app/Contents/Developer) ok "Xcode selected: $developer_dir" ;;
-    "") die "Xcode is not installed. Install it from the App Store, then: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer" ;;
-    *) die "the Command Line Tools are selected ($developer_dir), not Xcode. Run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer" ;;
+    "") die "Xcode is not installed. Install it from the App Store (Xcode $IOS_XCODE_VERSION, as $applications/Xcode_$IOS_XCODE_VERSION.app), then: sudo xcode-select -s $pinned_dir" ;;
+    *) die "the Command Line Tools are selected ($developer_dir), not Xcode. Run: sudo xcode-select -s $pinned_dir" ;;
   esac
+  [ -d "$pinned_dir" ] ||
+    die "Xcode $IOS_XCODE_VERSION is not at $applications/Xcode_$IOS_XCODE_VERSION.app. The iOS jobs select Xcode by that name and nothing else: install Xcode $IOS_XCODE_VERSION there, or rename an App Store Xcode with: sudo mv $applications/Xcode.app $applications/Xcode_$IOS_XCODE_VERSION.app"
+  ok "Xcode $IOS_XCODE_VERSION is at $applications/Xcode_$IOS_XCODE_VERSION.app"
 
   for ((index = 1; index <= RUNNER_COUNT; index++)); do
     dir="$(host_dir "$index")"
