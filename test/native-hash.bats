@@ -6,12 +6,15 @@ load test_helper
   first="$output"; run bash -c "bash '$REPO_ROOT/scripts/ci/native-hash.sh' '$FIXTURES/consumer' 2>/dev/null"; [ "$output" = "$first" ] || fail "not stable: $output"
 }
 @test "hash changes when a native dep version changes but not for a jest bump" {
+  require_cmd yq
   cp -R "$FIXTURES/consumer" "$BATS_TEST_TMPDIR/c"
+  lock="$BATS_TEST_TMPDIR/c/pnpm-lock.yaml"
   base=$(bash "$REPO_ROOT/scripts/ci/native-hash.sh" "$BATS_TEST_TMPDIR/c")
-  sed -i.bak "258s/\^30\.5\.1/^30.5.2/" "$BATS_TEST_TMPDIR/c/pnpm-lock.yaml"   # jest specifier bump keeps hash
-  [ "$(bash "$REPO_ROOT/scripts/ci/native-hash.sh" "$BATS_TEST_TMPDIR/c")" = "$base" ]
-  sed -i.bak "129s/57\.0\.20(f4e16336c3bbb067508522a18420e9a2)/57.0.21(f4e16336c3bbb067508522a18420e9a2)/" "$BATS_TEST_TMPDIR/c/pnpm-lock.yaml"   # expo version bump changes hash
-  [ "$(bash "$REPO_ROOT/scripts/ci/native-hash.sh" "$BATS_TEST_TMPDIR/c")" != "$base" ]
+  # Edited by key, not by line, so a relocked fixture keeps the test meaningful.
+  yq -i '.importers["."].devDependencies.jest.version = "99.0.0"' "$lock"
+  [ "$(bash "$REPO_ROOT/scripts/ci/native-hash.sh" "$BATS_TEST_TMPDIR/c")" = "$base" ] || fail "a jest bump moved the native hash"
+  yq -i '.importers["."].dependencies.expo.version = "99.0.0"' "$lock"
+  [ "$(bash "$REPO_ROOT/scripts/ci/native-hash.sh" "$BATS_TEST_TMPDIR/c")" != "$base" ] || fail "an expo bump kept the native hash"
 }
 @test "NATIVE_EXTRA_GLOBS folds in the contents of the matched files, not just the pattern" {
   cp -R "$FIXTURES/consumer" "$BATS_TEST_TMPDIR/c"
