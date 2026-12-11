@@ -6,7 +6,7 @@ before it pins `@blinkbitcoin/app-tooling` to the snapshot, in name order, with
 
 They take the template at the commit `test/integration/consumer.json` names
 (3ca933f, Expo SDK 57) to the template's adoption branch,
-`feat/adopt-app-tooling-next` at 4b7dd66: Expo SDK 58 and React Native 0.88,
+`feat/adopt-app-tooling-next` at 4784bb8: Expo SDK 58.1.2 and React Native 0.88.2,
 the advisories accounted for, Markdown and YAML formatted with the Biome preset,
 and the tests, anchors and configuration that go with it. They leave out what
 the pin step itself does, so the harness still tests it:
@@ -80,6 +80,17 @@ pin step's. It applies after 0009, since `cd-production.yml` is in 0006 and 0007
 and the docs and tests are in 0004 and 0005. Applied in name order to 3ca933f,
 every path it touches matches 4b7dd66.
 
+0011 is the template's 4784bb8, `git diff 64122cd 4784bb8` less the pin step's
+part, a commit on the adoption branch after 4b7dd66 and its pin commit 64122cd
+(which is all the pin step's): Expo SDK 58.1.2, the latest, with its bundled
+`@expo/metro-runtime` 58.0.19, `expo-router` 58.0.35, `expo-secure-store`
+58.0.4 and `expo-status-bar` 58.0.6 patch releases, and React Native 0.88.2.
+`pnpm-lock.yaml` is the lockfile of 0001-0010 relocked (`pnpm install
+--lockfile-only --ignore-scripts`) for the six changed ranges. It applies after
+0010, since the `package.json` and lockfile it edits are in 0001, 0008 and
+0009. Applied in name order to 3ca933f, `package.json` matches 4784bb8 apart
+from the pin step's lines.
+
 | Patch | Paths | Stands in for the template's |
 | --- | --- | --- |
 | `0001-move-to-expo-sdk-58-and-its-dependencies.patch` | `package.json`, `pnpm-lock.yaml`, `app.config.ts`, `tsconfig.json`, `src/` | 671418f and 9309cf9 (dependency upgrades), 3758449 (the platform versions preset, `expo-build-properties`, TypeScript 7's `paths`), 235a95e (ws and terser), 5ed13b2 (Expo SDK 58, React Native 0.88 and the source and tests it changes), 53c6400 (metro-config 0.88.1, expo-dev-client 58.0.21), 829d6ec (GraphQL codegen and yoga), and the `src/` parts of fec8903 and c977735 |
@@ -92,6 +103,7 @@ every path it touches matches 4b7dd66.
 | `0008-take-expo-sdk-58-1.patch` | `package.json`, `pnpm-lock.yaml` | 8313b57 (`expo` ~58.1.1, `@expo/metro-runtime` ~58.0.18, `expo-dev-client` 58.0.22, `expo-router` ~58.0.34, `@expo/fingerprint` ~0.22.0, and the lockfile; not `@playwright/test`, which the pin step writes) |
 | `0009-take-cross-spawn-7-1-2.patch` | `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `osv-scanner.toml`, `docs/security.md` | 6f1a83f (cross-spawn 7.1.2 and the end of its advisory's acceptance; not commitlint, knip or oxlint, which the pin step writes) |
 | `0010-keep-the-pages-grants-without-a-website.patch` | `.github/workflows/cd-production.yml`, `docs/decisions/0026-cd-pipelines-from-shared-workflows.md`, `docs/template-usage.md`, `scripts/init.test.mjs`, `scripts/release-workflows.test.mjs` | 4b7dd66 (the Pages grants stay for an app without a website) |
+| `0011-take-expo-sdk-58-1-2.patch` | `package.json`, `pnpm-lock.yaml` | 4784bb8 (`expo` ~58.1.2, `@expo/metro-runtime` ~58.0.19, `expo-router` ~58.0.35, `expo-secure-store` ~58.0.4, `expo-status-bar` ~58.0.6, `react-native` 0.88.2, and the lockfile) |
 
 To regenerate the set when the adoption branch moves, in a scratch clone of the
 template at the branch's new head:
