@@ -8,7 +8,7 @@
 # DIR/server-key.pem (a certificate whose subject alternative names are exactly
 # the HOSTs; an IPv4 address becomes an IP name, anything else a DNS name).
 #
-# The authority lives for the checkout, not the run: an existing one is kept
+# The authority lives for the cache, not the run: an existing one is kept
 # while it is valid for another day, and the server certificate is issued again
 # only when the host list changed, when it expires within a day, when it no
 # longer verifies against the authority, when it lacks its key identifiers,
@@ -17,6 +17,11 @@
 # integration/ca), so a second run finds both and writes nothing. Both are
 # valid for 30 days. The images bake the authority in (build-images.sh), so a
 # kept authority keeps their tags, and the images are not rebuilt.
+#
+# DIR takes no lock of its own: run.sh, its one caller on the shared cache,
+# holds the machine's run lock while it runs this, so every checkout's runs
+# write DIR one at a time and never swap the server certificate, or pair one
+# run's key with another's authority, under a run still using them.
 #
 # Only commands LibreSSL (macOS) and OpenSSL 3 share are used: the authority
 # is made on the host, which has the first.
@@ -82,7 +87,7 @@ if valid_for_a_day "$dir/ca.pem" && [ -s "$dir/ca-key.pem" ] && with_key_identif
   ca_remade=""
 else
   ca_remade=1
-  group "Make the integration authority"
+  log "integration: making the authority"
   ossl ecparam -name prime256v1 -genkey -noout -out "$work/ca-key.pem"
   cat > "$work/ca.cnf" <<'CNF'
 [req]
@@ -99,7 +104,6 @@ CNF
   mv -f "$work/ca-key.pem" "$dir/ca-key.pem"
   mv -f "$work/ca.pem" "$dir/ca.pem"
   chmod 600 "$dir/ca-key.pem"
-  endgroup
 fi
 
 # Whether the server certificate on disk can stay.
@@ -112,7 +116,7 @@ if [ -z "$ca_remade" ] && [ -s "$dir/server-key.pem" ] && [ -f "$dir/server-host
 fi
 
 if [ -z "$keep_server" ]; then
-  group "Issue the integration server certificate"
+  log "integration: issuing the server certificate"
   names=""
   for host in $hosts; do
     # Four dotted numbers of up to three digits are an IPv4 address; any
@@ -143,5 +147,4 @@ CNF
   mv -f "$work/server.pem" "$dir/server.pem"
   mv -f "$work/server-hosts" "$dir/server-hosts"
   chmod 600 "$dir/server-key.pem"
-  endgroup
 fi

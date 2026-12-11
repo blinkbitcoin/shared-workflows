@@ -12,11 +12,19 @@
 # are, as the resolver sink would when a job reaches it.
 #
 # Covered: the internal network created and removed on success, on failure, on
-# SIGINT and when a fake does not start; the lock (a live run refused, a stale
-# one cleared with its networks, nothing of it left behind, another
-# checkout's left alone, a stale one another run is clearing left to it, and
-# a run that read a stale holder after another run replaced it leaving the
-# new lock alone); the usage
+# SIGINT and when a fake does not start; each cell's network and containers
+# torn down by the cell as it ends (before a queued cell starts, and by a cell
+# that stops early), and left alone by the run's end; the verdict (a job
+# expect.json expects to fail passing though act exits 1, named by id or by
+# path, while a failed job it does not name, or act failing with no named job
+# failed, fails the scenario, naming it); the lock, the machine's (a live run
+# from any checkout refused, naming its checkout and pid from run.holder, or
+# saying it has named none yet; run.holder written while a run runs and
+# removed with the lock, and one it cannot write a setup error; a stale one
+# cleared with its networks, naming the killed run's checkout, nothing of it
+# left behind, another checkout's networks left alone, a stale one another
+# run is clearing left to it, and a run that read a stale holder after
+# another run replaced it leaving the new lock alone); the usage
 # errors (an unknown scenario, a scenario name that is not lower-case letters,
 # digits and dashes, a missing command, an unknown option, a caller with a
 # top-level name, plain, quoted or spaced, a caller that is not YAML, Docker
@@ -118,7 +126,9 @@ setup() {
   # of every run; the default is the test below.
   export WORKFLOWS_INTEGRATION_POLL_SECONDS=0.05
   CHECKOUT_ID="$(printf '%s' "$REPO_ROOT" | cksum | cut -d' ' -f1)"
-  LOCK="$XDG_CACHE_HOME/shared-workflows-integration/$CHECKOUT_ID.lock"
+  # The run lock is the machine's, beside the file naming its holder's checkout.
+  LOCK="$XDG_CACHE_HOME/shared-workflows-integration/run.lock"
+  HOLDER="$XDG_CACHE_HOME/shared-workflows-integration/run.holder"
   export FAKE_STATE="$BATS_TEST_TMPDIR/fake-state"
   mkdir -p "$FAKE_STATE"
   # The permissions resolver: records its arguments, prints no jobs, and exits
@@ -400,12 +410,57 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   contains "$output" "could not read $(the_run)/oom/act.jsonl" || fail "the log is not named: $output"
 }
 
-@test "assert-run.mjs decides, not act: a job expected to fail passes the scenario though act exits 1" {
+@test "a job expect.json expects to fail passes the scenario though act exits 1, named by its id or by its trimmed path" {
   scenario fails-on-purpose $'on: workflow_dispatch\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo'
   printf '{"jobs": {"build": "failure"}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/fails-on-purpose/expect.json"
   FAKE_ACT_STATUS=1 FAKE_ACT_JOBS="$(act_jobs '{"job":"fails-on-purpose.yml/build","jobID":"build","jobResult":"failure"}')" run bash "$SCRIPT" fails-on-purpose
   [ "$status" -eq 0 ] || fail "status $status: $output"
   contains "$output" "PASS fails-on-purpose" || fail "no PASS line: $output"
+  # The same job named by its path, as act pads it, segment by segment.
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  printf '{"jobs": {"fails-on-purpose.yml/build": "failure"}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/fails-on-purpose/expect.json"
+  FAKE_ACT_STATUS=1 FAKE_ACT_JOBS="$(act_jobs '{"job":" fails-on-purpose.yml /build   ","jobID":"build","jobResult":"failure"}')" run bash "$SCRIPT" fails-on-purpose
+  [ "$status" -eq 0 ] || fail "named by its path, status $status: $output"
+  contains "$output" "PASS fails-on-purpose" || fail "no PASS line for the path: $output"
+}
+
+@test "a failed job expect.json does not name fails the scenario, naming it, though every job it names held" {
+  # check-security's shape: the verdict job passes on what the other scanners
+  # left, so a crashed scanner beside it shows only in its own job and act's exit.
+  scenario scanners $'on: workflow_dispatch\njobs:\n  code:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n  policy:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n  verdict:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo'
+  printf '{"jobs": {"verdict": "success"}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/scanners/expect.json"
+  FAKE_ACT_STATUS=1 FAKE_ACT_JOBS="$(act_jobs \
+    '{"job":"caller/Check security/Code             ","jobID":"code","jobResult":"failure"}' \
+    '{"job":"caller/Check security/Policy           ","jobID":"policy","jobResult":"cancelled"}' \
+    '{"job":"caller/Check security/Verdict          ","jobID":"verdict","jobResult":"success"}')" run bash "$SCRIPT" scanners
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "FAIL scanners" || fail "no FAIL line: $output"
+  contains "$output" "jobs expect.json does not name failed: caller/Check security/Code, caller/Check security/Policy (act exited 1" ||
+    fail "the unnamed failed jobs are not named: $output"
+  grep -qF "jobs expect.json does not name failed: caller/Check security/Code" "$(the_run)/scanners/result" ||
+    fail "the result the watcher reads does not name them: $(cat "$(the_run)/scanners/result")"
+  # Beside a job expect.json names that did not hold: both are named.
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  FAKE_ACT_STATUS=1 FAKE_ACT_JOBS="$(act_jobs \
+    '{"job":"caller/Check security/Code","jobID":"code","jobResult":"failure"}' \
+    '{"job":"caller/Check security/Verdict","jobID":"verdict","jobResult":"failure"}')" run bash "$SCRIPT" scanners
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "jobs expect.json does not name failed: caller/Check security/Code; jobs.verdict: expected success, got failure" ||
+    fail "both are not named: $output"
+}
+
+@test "act failing with no failed job expect.json names fails the scenario, though every expectation held" {
+  scenario quiet-failure $'on: workflow_dispatch\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo'
+  printf '{"jobs": {"build": "success"}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/quiet-failure/expect.json"
+  FAKE_ACT_STATUS=1 FAKE_ACT_JOBS="$(act_jobs '{"job":"quiet-failure.yml/build","jobID":"build","jobResult":"success"}')" run bash "$SCRIPT" quiet-failure
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "FAIL quiet-failure" || fail "no FAIL line: $output"
+  contains "$output" "act failed with no failed job that expect.json names (act exited 1" || fail "act's failure is not named: $output"
+  # A failed job line act gave no name to is named as such.
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  FAKE_ACT_STATUS=1 FAKE_ACT_JOBS="$(act_jobs '{"jobResult":"failure"}')" run bash "$SCRIPT" quiet-failure
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "jobs expect.json does not name failed: (a job act gave no name)" || fail "the unnamed line is not said: $output"
 }
 
 @test "an expect.json that cannot be read, or a state the fake GitHub does not give, is a setup error, exit 2" {
@@ -983,6 +1038,45 @@ BODY
   FAKE_RM_TOGETHER=2 run bash "$SCRIPT" one two
   [ "$status" -eq 0 ] || fail "status $status: $output"
   not_contains "$output" "could not remove the network" || fail "the removals ran one after another: $output"
+  # Each cell removes its own as it ends, so its warning would be in its cell.log.
+  not_contains "$(cat "$(the_run)/one/cell.log" "$(the_run)/two/cell.log")" "could not remove the network" ||
+    fail "the cells' removals ran one after another: $(cat "$(the_run)"/*/cell.log)"
+}
+
+# line_of WORDS - the number of the fake docker's first call holding WORDS.
+line_of() { stub_calls docker | grep -nF -- "$1" | sed -n '1s/:.*//p'; }
+
+@test "a cell tears down its own network and containers when it ends, before a queued cell starts, and the run's end leaves it alone" {
+  scenario first
+  scenario second
+  # A container on every network: a fake, as remove_network finds it.
+  printf '%s\n' fake-on-the-network > "$FAKE_STATE/containers"
+  INTEGRATION_JOBS=1 run bash "$SCRIPT" first second
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local first second removed listed created
+  first="$(cell_network first)"
+  second="$(cell_network second)"
+  removed="$(line_of "network rm $first")"
+  listed="$(line_of "ps -aq --filter network=$first")"
+  created="$(line_of "network create --internal $second")"
+  [ -n "$removed" ] && [ -n "$listed" ] && [ -n "$created" ] || fail "a call is missing: $(stub_calls docker)"
+  [ "$listed" -lt "$removed" ] && [ "$removed" -lt "$created" ] ||
+    fail "first's containers ($listed) and network ($removed) were not removed before second's network was made ($created): $(stub_calls docker)"
+  [ "$(docker_calls "network rm $first" | wc -l | tr -d ' ')" -eq 1 ] || fail "first's network was removed again at the run's end: $(docker_calls 'network rm')"
+  [ "$(docker_calls "network rm $second" | wc -l | tr -d ' ')" -eq 1 ] || fail "second's network was not removed once: $(docker_calls 'network rm')"
+  docker_calls "rm -f -v fake-on-the-network" | grep -q . || fail "the cell's containers were not removed: $(stub_calls docker)"
+  traced "$(cat "$(the_run)/first/cell.log")" "Tear down the cell" || fail "the teardown is not traced: $(cat "$(the_run)/first/cell.log")"
+  [ -f "$(the_run)/first/torn-down" ] || fail "first is not marked torn down"
+}
+
+@test "a cell that stops early, past its network, still tears itself down, once" {
+  scenario early
+  FAKE_STATE_DOWN=1 run bash "$SCRIPT" early
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  local network
+  network="$(cell_network early)"
+  [ "$(docker_calls "network rm $network" | wc -l | tr -d ' ')" -eq 1 ] || fail "the cell's network was not removed once: $(docker_calls 'network rm')"
+  [ -f "$(the_run)/early/torn-down" ] || fail "the cell did not tear itself down: $(cat "$(the_run)/early/cell.log")"
 }
 
 @test "a scenario's github.json seeds its own cell's fake GitHub, and no other" {
@@ -1090,14 +1184,49 @@ BODY
   [ -z "$(docker_calls 'run --rm')" ] || fail "a scenario or the pin step ran without its fakes"
 }
 
-@test "a second run from the same checkout is refused while the first is alive" {
+@test "a second run on the machine, from any checkout, is refused at once, naming the first's checkout and pid" {
   mkdir -p "${LOCK%/*}"
   printf '%s\n' "$$" > "$LOCK"
+  printf '%s %s\n' "$$" "/elsewhere/another checkout" > "$HOLDER"
   run bash "$SCRIPT" hello
   [ "$status" -eq 2 ] || fail "status $status: $output"
-  contains "$output" "already running (pid $$)" || fail "the holder is not named: $output"
+  contains "$output" "an integration run is already running on this machine, from /elsewhere/another checkout (pid $$) - wait for it to end" ||
+    fail "the holder's checkout and pid are not named: $output"
+  contains "$output" "runs share the act caches, the act job container names, the test authority and the act-toolcache volume" ||
+    fail "why one run at a time is not said: $output"
   [ -z "$(docker_calls 'network create')" ] || fail "a network was created"
   [ "$(cat "$LOCK")" = "$$" ] || fail "the live run's lock was taken over"
+  [ "$(cat "$HOLDER")" = "$$ /elsewhere/another checkout" ] || fail "the holder file was changed: $(cat "$HOLDER")"
+  # A holder that has not named its checkout yet: the file is another pid's, or none.
+  printf '%s %s\n' 1 "/an/older/run" > "$HOLDER"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "already running on this machine, from a checkout it has not named yet (pid $$)" || fail "an unnamed holder: $output"
+  rm -f "$HOLDER"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "from a checkout it has not named yet (pid $$)" || fail "no holder file: $output"
+}
+
+@test "a run names itself in the holder file while it runs, and removes it with the lock when it ends" {
+  FAKE_ACT_BLOCK=1 bash "$SCRIPT" hello > "$BATS_TEST_TMPDIR/out" 2>&1 &
+  local runner=$! status=0
+  wait_for 60 "the act container to start" test -f "$FAKE_STATE/act-started"
+  [ "$(cat "$HOLDER")" = "$runner $REPO_ROOT" ] || fail "the holder file does not name the run: $(cat "$HOLDER")"
+  touch "$FAKE_STATE/release"
+  wait "$runner" || status=$?
+  [ "$status" -eq 0 ] || fail "status $status: $(cat "$BATS_TEST_TMPDIR/out")"
+  [ ! -e "$HOLDER" ] || fail "the holder file is still there: $(cat "$HOLDER")"
+  [ ! -e "$LOCK" ] || fail "the lock is still there"
+}
+
+@test "a holder file the run cannot write is a setup error, exit 2, and the lock is released" {
+  mkdir -p "$HOLDER"
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "could not write $HOLDER" || fail "the holder file is not named: $output"
+  [ ! -e "$LOCK" ] || fail "the lock is still there"
+  [ -z "$(docker_calls 'network create')" ] || fail "a network was created"
 }
 
 @test "a stale lock is cleared, with the networks its run left, and another checkout's are left alone" {
@@ -1106,10 +1235,14 @@ BODY
   local dead=$!
   wait "$dead"
   printf '%s\n' "$dead" > "$LOCK"
+  printf '%s %s\n' "$dead" "/elsewhere/a killed checkout" > "$HOLDER"
   printf '%s\n' "integration-20260101T000000Z-$CHECKOUT_ID" "integration-20260101T000000Z-1$CHECKOUT_ID" > "$FAKE_STATE/networks"
   run bash "$SCRIPT" hello
   [ "$status" -eq 0 ] || fail "status $status: $output"
   contains "$output" "clearing the stale lock $LOCK of pid $dead" || fail "the stale holder is not named: $output"
+  contains "$output" "took over the run lock of pid $dead, from /elsewhere/a killed checkout, which ended without releasing it" ||
+    fail "the stale holder's checkout is not named: $output"
+  [ ! -e "$HOLDER" ] || fail "the holder file is still there: $(cat "$HOLDER")"
   docker_calls "network rm integration-20260101T000000Z-$CHECKOUT_ID" | grep -q . || fail "the stale network was not removed: $(stub_calls docker)"
   [ -z "$(docker_calls "network rm integration-20260101T000000Z-1$CHECKOUT_ID")" ] || fail "another checkout's network was removed"
   [ -z "$(find "${LOCK%/*}" -name "${LOCK##*/}*")" ] || fail "the lock, its takeover or a pid file was left: $(ls "${LOCK%/*}")"
@@ -1145,7 +1278,7 @@ exec /bin/cat \"\$@\""
   run bash "$SCRIPT" hello
   [ "$status" -eq 2 ] || fail "status $status: $output"
   [ -d "$FAKE_STATE/cat-once" ] || fail "the run never read the dead holder: $(stub_calls cat)"
-  contains "$output" "already running (pid $$)" || fail "the new holder is not named: $output"
+  contains "$output" "already running on this machine, from a checkout it has not named yet (pid $$)" || fail "the new holder is not named: $output"
   not_contains "$output" "clearing the stale lock" || fail "the live lock was cleared: $output"
   [ "$(/bin/cat "$LOCK")" = "$$" ] || fail "the live run's lock was taken over: $(/bin/cat "$LOCK")"
   [ ! -e "$LOCK.takeover-$dead" ] || fail "the takeover was left behind"

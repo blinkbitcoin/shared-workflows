@@ -37,8 +37,10 @@ sum() { cksum < "$1"; }
 @test "issues a server certificate that verifies against the authority" {
   run bash "$SCRIPT" "$CA_DIR" github.com api.github.com
   [ "$status" -eq 0 ] || fail "status $status: $output"
-  traced "$output" "Make the integration authority" || fail "the authority phase is not traced: $output"
-  traced "$output" "Issue the integration server certificate" || fail "the server certificate phase is not traced: $output"
+  contains "$output" "integration: making the authority" || fail "the authority phase is not logged: $output"
+  contains "$output" "integration: issuing the server certificate" || fail "the server certificate phase is not logged: $output"
+  # The caller (run.sh) holds a group open, and groups do not nest.
+  [[ "$output" != *"::group::"* && "$output" != *"trace: "* ]] || fail "test-ca.sh opened a group of its own: $output"
   openssl verify -CAfile "$CA_DIR/ca.pem" "$CA_DIR/server.pem" || fail "server.pem does not verify against ca.pem"
   [ -s "$CA_DIR/server-key.pem" ] || fail "server-key.pem was not written"
   [ -s "$CA_DIR/ca-key.pem" ] || fail "ca-key.pem was not written"
@@ -96,7 +98,7 @@ sum() { cksum < "$1"; }
   [ "$(sum "$CA_DIR/server.pem")" = "$before_server" ] || fail "server.pem changed"
   [ "$(sum "$CA_DIR/server-key.pem")" = "$before_key" ] || fail "server-key.pem changed"
   [ -z "$(find "$CA_DIR" -type f -newermt 2020-01-02)" ] || fail "a file was rewritten: $(find "$CA_DIR" -type f -newermt 2020-01-02)"
-  [[ "$output" != *"::group::"* ]] || fail "a kept authority still ran a phase: $output"
+  [[ "$output" != *"integration: "* ]] || fail "a kept authority still ran a phase: $output"
 }
 
 @test "a changed host list re-issues the server certificate and keeps the authority" {
@@ -115,7 +117,13 @@ sum() { cksum < "$1"; }
 @test "an authority expiring within a day is remade, and so is the server certificate" {
   mkdir -p "$CA_DIR"
   openssl ecparam -name prime256v1 -genkey -noout -out "$CA_DIR/ca-key.pem"
-  openssl req -new -x509 -key "$CA_DIR/ca-key.pem" -days 1 -subj "/CN=short lived" -out "$CA_DIR/ca.pem"
+  # Fails the expiry check alone: it carries the subject key identifier the
+  # key identifier check wants.
+  printf '[req]\ndistinguished_name = dn\nprompt = no\n[dn]\nCN = short lived\n[ca]\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign,cRLSign\nsubjectKeyIdentifier = hash\n' > "$BATS_TEST_TMPDIR/ca.cnf"
+  openssl req -new -x509 -sha256 -key "$CA_DIR/ca-key.pem" -days 1 -config "$BATS_TEST_TMPDIR/ca.cnf" -extensions ca -out "$CA_DIR/ca.pem"
+  openssl x509 -in "$CA_DIR/ca.pem" -noout -text | grep -q 'Subject Key Identifier' || fail "the planted authority has no subject key identifier"
+  ! openssl x509 -in "$CA_DIR/ca.pem" -noout -checkend 86400 || fail "the planted authority is valid for another day"
+  openssl x509 -in "$CA_DIR/ca.pem" -noout -checkend 3600 || fail "the planted authority is already expired"
   local before
   before="$(sum "$CA_DIR/ca.pem")"
   run bash "$SCRIPT" "$CA_DIR" github.com
@@ -130,10 +138,18 @@ sum() { cksum < "$1"; }
   local before_ca
   before_ca="$(sum "$CA_DIR/ca.pem")"
   # A server certificate for the same hosts that lives one day.
-  printf '[x]\nsubjectAltName=DNS:github.com\n' > "$BATS_TEST_TMPDIR/ext.cnf"
+  # It fails the expiry check alone: signed with SHA-256, verifying, naming the
+  # host, with both key identifiers.
+  printf '[x]\nsubjectAltName=DNS:github.com\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n' > "$BATS_TEST_TMPDIR/ext.cnf"
   openssl req -new -key "$CA_DIR/server-key.pem" -subj "/CN=github.com" -out "$BATS_TEST_TMPDIR/s.csr"
-  openssl x509 -req -in "$BATS_TEST_TMPDIR/s.csr" -CA "$CA_DIR/ca.pem" -CAkey "$CA_DIR/ca-key.pem" -CAcreateserial \
+  openssl x509 -req -sha256 -in "$BATS_TEST_TMPDIR/s.csr" -CA "$CA_DIR/ca.pem" -CAkey "$CA_DIR/ca-key.pem" -CAcreateserial \
     -days 1 -extfile "$BATS_TEST_TMPDIR/ext.cnf" -extensions x -out "$CA_DIR/server.pem"
+  openssl verify -CAfile "$CA_DIR/ca.pem" "$CA_DIR/server.pem" > /dev/null 2>&1 || fail "the planted certificate does not verify"
+  local planted
+  planted="$(openssl x509 -in "$CA_DIR/server.pem" -noout -text)"
+  [[ "$planted" == *"ecdsa-with-SHA256"* && "$planted" == *"X509v3 Subject Key Identifier"* && "$planted" == *"X509v3 Authority Key Identifier"* ]] \
+    || fail "the planted certificate fails a check other than expiry: $planted"
+  ! openssl x509 -in "$CA_DIR/server.pem" -noout -checkend 86400 || fail "the planted certificate is valid for another day"
   local before_server
   before_server="$(sum "$CA_DIR/server.pem")"
   run bash "$SCRIPT" "$CA_DIR" github.com
@@ -181,7 +197,7 @@ sum() { cksum < "$1"; }
   [[ "$planted" == *"DNS:github.com"* ]] || fail "the planted certificate does not name github.com"
   run bash "$SCRIPT" "$CA_DIR" github.com
   [ "$status" -eq 0 ] || fail "status $status: $output"
-  traced "$output" "Issue the integration server certificate" || fail "the SHA-1 certificate was kept: $output"
+  contains "$output" "integration: issuing the server certificate" || fail "the SHA-1 certificate was kept: $output"
   local text
   text="$(openssl x509 -in "$CA_DIR/server.pem" -noout -text)"
   [[ "$text" == *"Signature Algorithm: ecdsa-with-SHA256"* ]] || fail "server.pem is not signed with SHA-256"
@@ -227,7 +243,7 @@ sum() { cksum < "$1"; }
   openssl x509 -in "$CA_DIR/server.pem" -noout -text | grep -q 'Authority Key Identifier' && skip "this openssl always adds an authority key identifier"
   run bash "$SCRIPT" "$CA_DIR" github.com
   [ "$status" -eq 0 ] || fail "status $status: $output"
-  traced "$output" "Issue the integration server certificate" || fail "the certificate without key identifiers was kept: $output"
+  contains "$output" "integration: issuing the server certificate" || fail "the certificate without key identifiers was kept: $output"
   openssl x509 -in "$CA_DIR/server.pem" -noout -text | grep -q 'Authority Key Identifier' || fail "the re-issued server.pem has no authority key identifier"
 }
 
@@ -238,7 +254,7 @@ sum() { cksum < "$1"; }
   openssl x509 -in "$CA_DIR/ca.pem" -noout -text | grep -q 'Subject Key Identifier' && skip "this openssl always adds a subject key identifier"
   run bash "$SCRIPT" "$CA_DIR" github.com
   [ "$status" -eq 0 ] || fail "status $status: $output"
-  traced "$output" "Make the integration authority" || fail "the authority without a subject key identifier was kept: $output"
+  contains "$output" "integration: making the authority" || fail "the authority without a subject key identifier was kept: $output"
   openssl x509 -in "$CA_DIR/ca.pem" -noout -text | grep -q 'Subject Key Identifier' || fail "the remade ca.pem has no subject key identifier"
   openssl verify -CAfile "$CA_DIR/ca.pem" "$CA_DIR/server.pem" || fail "server.pem was not re-issued under the new authority"
 }

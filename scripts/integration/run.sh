@@ -14,9 +14,11 @@
 # fetches the tags and branches of the mirrored actions again, and starts from
 # empty act caches (below), so what it records is what a cold run asks for.
 # --record-missing does the same, but downloads only what the recording lacks:
-# what it holds is answered from it, and an npm package document or sigstore's
-# TUF metadata, which change upstream, is asked again only if it has changed
-# (package-proxy.mjs). A dependency change records in minutes, not a gigabyte.
+# what it holds is answered from it, and a listing (package-proxy.mjs's
+# LISTINGS: package documents and indexes, release and version listings, API
+# answers, sigstore's TUF metadata), which changes upstream, is asked again
+# and kept only if it has changed. A dependency change records in minutes,
+# not a gigabyte.
 # --refresh-cache empties the act caches of the scenarios it runs, and nothing else.
 #
 # Each scenario keeps one act cache of its own across runs,
@@ -25,7 +27,9 @@
 # stores there, mounted into the cell's act container, so a second run finds
 # the pnpm store, mise's tools and Gradle's caches warm, as CI's cache is. One
 # per scenario, never shared: act 0.2.99's cache server keeps its index in a
-# single bbolt database (bolt.db), which one process at a time holds locked.
+# single bbolt database (bolt.db), which one process at a time holds locked;
+# every checkout's runs reach the same caches, which the run lock, the
+# machine's, keeps to one run at a time.
 # Its actions/ is act's action cache (--action-cache-path), seeded before act
 # starts with every repository the cell's fake GitHub serves
 # (seed_action_cache): two jobs of one cell that run at once (the iOS and
@@ -80,11 +84,21 @@
 # requests.jsonl (the fakes' lines from that scenario's run) and
 # missed-bodies/, each body the package proxy missed in a replay, in the
 # canonical form its key was made from, named by the proxy's line for it
-# (`missedBody`). Until the
-# expectations are checked (assert-run), a scenario passes when act exits 0,
-# no line in its requests.jsonl is the resolver sink's for a host its
-# sink-allowed does not list, the package proxy missed and refused nothing,
-# and the fake GitHub was asked nothing it does not declare.
+# (`missedBody`). A scenario passes when its expect.json holds
+# (assert-run.mjs: the jobs it names, and no line in its requests.jsonl the
+# resolver sink's for a host its sink-allowed does not list, nothing the
+# package proxy missed or refused, nothing the fake GitHub does not declare)
+# and act exits 0. act exiting non-zero passes only when a job expect.json
+# names failed, as it expects: a failed job expect.json does not name fails
+# the scenario, naming it, and so does act failing with no named job failed.
+#
+# One run on the machine at a time, from any checkout: a second is refused at
+# once (exit 2), naming the first's checkout and pid
+# (~/.cache/shared-workflows-integration/run.lock and run.holder), and a lock
+# whose run is gone is taken over, saying so. Every run shares the act caches,
+# the containers of called workflows' jobs (act names them after the calling
+# job, never the caller's file), the test authority's directory and the
+# act-toolcache volume, so two at once would remove each other's under them.
 #
 # A caller, or a workflow it calls locally, with a job that declares
 # `services:` is refused (exit 2): act would run that job off the sealed
@@ -104,7 +118,8 @@
 # is part of the runner image, not a job's download, so a replay reads it from
 # disk and never fetches it. Without a platform a scenario runs on the host's.
 # One run takes one platform: act mounts one act-toolcache volume into every
-# job, filled from the first image to use it.
+# job, filled from the first image to use it (and the run lock keeps another
+# run's jobs from filling it first).
 #
 # Env: SET, INTEGRATION_JOBS, INTEGRATION_MAX_LOAD, INTEGRATION_RUN_LIMIT_SECONDS,
 # INTEGRATION_SCENARIO_TIMEOUT_SECONDS, INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS,
@@ -319,14 +334,17 @@ for scenario in "${scenarios_wanted[@]}"; do
     setup_error "scenario $scenario: a scenario name is lower-case letters, digits and dashes, starting with a letter or a digit ($usage)"
   [ -f "$scenarios_dir/$scenario/caller.yml" ] ||
     setup_error "no scenario $scenario: $scenarios_dir/$scenario/caller.yml does not exist ($usage)"
-  # act names every container after the workflow, and the workflow after its
-  # file when it has no name of its own. The run gives the caller a file name
-  # of its own, so two checkouts running one scenario never share a container;
-  # a top-level name would undo that.
+  # act names the caller's own job containers after the workflow, and the
+  # workflow after its file when it has no name of its own. The run gives each
+  # caller a file name of its own, so two cells never share the container of a
+  # caller's own job; a top-level name would undo that. It does nothing for a
+  # called workflow's jobs, whose containers act names after the calling job
+  # alone (job_containers): two cells of one run that share one take turns,
+  # and two runs never overlap, since the run lock is the machine's (below).
   named="$(yq -r 'has("name")' "$scenarios_dir/$scenario/caller.yml")" ||
     setup_error "could not read $scenarios_dir/$scenario/caller.yml as YAML"
   if [ "$named" = true ]; then
-    setup_error "$scenarios_dir/$scenario/caller.yml has a top-level name: act names its job containers after it, so two runs of the scenario at once would share them - remove it"
+    setup_error "$scenarios_dir/$scenario/caller.yml has a top-level name: act names its job containers after it, so two cells whose callers share it would share them - remove it"
   fi
   event="$(caller_event "$scenario")" || exit 2
   needs="$(scenario_needs "$scenario")" || exit 2
@@ -511,9 +529,13 @@ ota_app_id=rnmt-integration
 ota_token=integration-ota-token
 
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/shared-workflows-integration"
-# One number per checkout: it names the run lock and ends every network name.
+# One number per checkout: it ends every network name and the caller's file
+# name, so a run's leftovers are told from another checkout's.
 checkout_id="$(printf '%s' "$root" | cksum | cut -d' ' -f1)"
-lock="$cache/$checkout_id.lock"
+# The run lock is the machine's, not the checkout's (below); run.holder beside
+# it names the holder's pid and checkout for a run it refuses.
+lock="$cache/run.lock"
+lock_holder_file="$cache/run.holder"
 actcache="$cache/actcache"
 mkdir -p "$cache"
 
@@ -531,31 +553,46 @@ remove_network() {
   docker network rm "$network" > /dev/null 2>&1 || warn "could not remove the network $network - docker network rm $network"
 }
 
-# One run per checkout at a time: the network, the run directory and the
-# caller's file name all carry the checkout's number. A lock whose process is
-# gone is stale: its networks are leftovers, removed before this run starts.
-# Another checkout's networks end in another number and are left alone.
+# One run on the machine at a time, from whichever checkout. Every run shares
+# what lives under $cache and in Docker by fixed names: each scenario's act
+# cache (one bolt.db a single process may hold, and the action cache seeded
+# into), the act job containers of called workflows (named after the calling
+# job, not the caller's file: job_containers), the test authority's directory
+# and the act-toolcache volume. Two runs at once would remove each other's
+# containers and caches under them, so a second run is refused at once, naming
+# the first's checkout and pid. A lock whose process is gone is stale: it is
+# taken over, saying so, and this checkout's networks it left are removed
+# before this run starts. Another checkout's networks end in another number
+# and are left to that checkout's next run.
 #
 # The lock is scripts/lib/lock.sh's, taken without waiting: its pid is linked
 # into place whole, so it never exists empty, and two runs starting right after
 # a crash cannot both clear the same stale lock: only the one that makes
 # <lock>.takeover-<dead pid> clears it, and only while it still holds that pid,
 # so the other finds the new holder and stops as already running.
+#
+# holder_checkout PID - the checkout run.holder names for PID; empty when it
+# names another (the holder has not written it yet) or there is none.
+holder_checkout() {
+  awk -v pid="$1" '$1 == pid { sub(/^[^ ]+ /, ""); print; exit }' "$lock_holder_file" 2> /dev/null || true
+}
 lock_status=0
 lock_acquire "$lock" 0 integration || lock_status=$?
 case "$lock_status" in
   0) ;;
-  1) setup_error "an integration run from this checkout is already running (pid $lock_holder) - wait for it, or run from another worktree" ;;
-  2) setup_error "another integration run from this checkout is clearing the stale lock of pid $lock_holder - wait for it; if no run is going, one stopped while clearing it: remove $lock_takeover" ;;
+  1)
+    holder="$(holder_checkout "$lock_holder")"
+    setup_error "an integration run is already running on this machine, from ${holder:-a checkout it has not named yet} (pid $lock_holder) - wait for it to end: runs share the act caches, the act job container names, the test authority and the act-toolcache volume, so only one runs at a time"
+    ;;
+  2) setup_error "another integration run is clearing the stale lock of pid $lock_holder - wait for it; if no run is going, one stopped while clearing it: remove $lock_takeover" ;;
   *) setup_error "$lock_error" ;;
 esac
 
 # remove_toolcache - act mounts a volume of one fixed name, act-toolcache, into
 # every job of every run (nektos/act 0.2.99 has no option to name it), so each
 # run removes it before it starts and after it ends: what a job finds there was
-# put by a job of a run still in flight, never by one long gone (a run killed
-# outright). Docker refuses while another checkout's job
-# is using it, and that run removes it when it ends. It is not kept per
+# put by a job of this run, never by one long gone (a run killed outright).
+# No other run uses it meanwhile: the run lock is the machine's. It is not kept per
 # scenario like the act cache: act fixes its name and mounts it itself (a
 # second mount at /opt/hostedtoolcache collides with act's), and CI keeps
 # nothing there between jobs either; what CI carries over is actions/cache's,
@@ -607,9 +644,11 @@ cleanup() {
     group "Remove the networks"
     [ -z "$network" ] || remove_network "$network"
     # Each removal takes seconds, so the cells' networks go at the same time.
+    # A cell that tore itself down (teardown_cell) is left alone.
     removals=()
-    for cell in ${cell_networks[@]+"${cell_networks[@]}"}; do
-      remove_network "$cell" &
+    for cell in ${cell_networks[@]+"${!cell_networks[@]}"}; do
+      [ ! -f "$run_dir/${runnable[$cell]}/torn-down" ] || continue
+      remove_network "${cell_networks[$cell]}" &
       removals+=("$!")
     done
     for pid in ${removals[@]+"${removals[@]}"}; do
@@ -631,9 +670,20 @@ cleanup() {
     rm -f "$run_dir/.running"
     bash "$root/scripts/integration/prune-runs.sh" "$runs" "$keep_runs" "$run_id" || warn "could not prune the old runs under $runs"
   fi
+  [ "$(holder_checkout "$$")" != "$root" ] || rm -f "$lock_holder_file"
   lock_release_all
 }
 trap cleanup EXIT
+# A holder file still here is a run's that ended without its EXIT trap (killed
+# outright), whose stale lock lock_acquire has just cleared.
+previous_holder="$(cat "$lock_holder_file" 2> /dev/null)" || previous_holder=""
+if [ -n "$previous_holder" ]; then
+  log "integration: took over the run lock of pid ${previous_holder%% *}, from ${previous_holder#* }, which ended without releasing it"
+fi
+# A run that reads it half written finds no line for the pid it holds, and
+# says the holder has not named its checkout yet.
+printf '%s %s\n' "$$" "$root" 2> /dev/null > "$lock_holder_file" ||
+  setup_error "could not write $lock_holder_file, which names this run to another run that finds the lock held"
 # Ctrl-C signals the terminal's whole process group, so it reaches the act
 # containers too (docker run passes signals on); they stop their jobs and
 # return, and only then does this exit, through the trap. A SIGINT sent to
@@ -836,8 +886,9 @@ if [ "$downloads" != replay ]; then
 fi
 endgroup
 
-# The authority lives for the checkout's cache, not the run, so the images that
-# carry it are built once (test-ca.sh). Its own groups are kept in its log.
+# The authority lives in the machine's cache, not the run, so the images that
+# carry it are built once (test-ca.sh). Every checkout shares the directory,
+# and the run lock keeps it to one writer. Its lines are kept in its log.
 ca_dir="$cache/ca"
 group "Make the test authority"
 bash "$root/scripts/integration/test-ca.sh" "$ca_dir" \
@@ -1115,6 +1166,32 @@ kill_reason() {
   killed_reason="killed (out of memory?)${jobs:+ in $jobs}"
 }
 
+# act_failures ACT_LOG EXPECT - the jobs ACT_LOG gives a failure or cancelled
+# result: named_failures, how many EXPECT's jobs names (by act jobID, or by
+# act's `job` path with each segment trimmed, as assert-run.mjs names them),
+# and unnamed_failures, the others' paths, comma-separated. A scenario whose
+# act exits non-zero passes only on a failure expect.json names and none it
+# does not.
+act_failures() {
+  local named lines line id job
+  named_failures=0
+  unnamed_failures=""
+  named="$(yq -p json -o json -r '.jobs // {} | keys | .[]' "$2")" || setup_error "could not read the jobs of $2"
+  lines="$(grep -E '"jobResult":"(failure|cancelled)"' "$1")" || {
+    [ $? -eq 1 ] || setup_error "could not read $1"
+    return 0
+  }
+  while IFS= read -r line; do
+    id="$(sed -n 's/.*"jobID":"\([^"]*\)".*/\1/p' <<< "$line")"
+    job="$(sed -n 's/.*"job":"\([^"]*\)".*/\1/p' <<< "$line" | awk -F/ '{ for (i = 1; i <= NF; i++) { gsub(/^ +| +$/, "", $i); printf "%s%s", (i > 1 ? "/" : ""), $i } print "" }')"
+    if { [ -n "$id" ] && grep -qxF -- "$id" <<< "$named"; } || { [ -n "$job" ] && grep -qxF -- "$job" <<< "$named"; }; then
+      named_failures=$((named_failures + 1))
+    else
+      unnamed_failures="${unnamed_failures:+$unnamed_failures, }${job:-${id:-(a job act gave no name)}}"
+    fi
+  done <<< "$lines"
+}
+
 # The fixture consumer, once the fake GitHub serves the snapshot's tarball its
 # lockfile refresh needs. A request of its pin step nothing served is named
 # here, as a scenario's would be: beside the failure when the step failed,
@@ -1263,10 +1340,11 @@ record_addresses() {
 # run_cell INDEX SCENARIO - SCENARIO on a network of its own with fakes of its
 # own: act's output in its act.jsonl, the fakes' lines in its requests.jsonl,
 # the fake GitHub's state in its github-state.json, the OTA fake's in its
-# ota-state.json, and assert-run.mjs's
-# verdict, not act's exit status, deciding. Writes `STATUS SECONDS [REASON]`
-# to its result file (STATUS 0 passed, 1 failed, 2 setup error); its progress
-# lines go to descriptor 3.
+# ota-state.json, and assert-run.mjs's verdict and act's exit status together
+# deciding (act_failures: act may exit non-zero only on a failure expect.json
+# names). Writes `STATUS SECONDS [REASON]` to its result file (STATUS 0
+# passed, 1 failed, 2 setup error); its progress lines go to descriptor 3.
+# The cell then tears down its network and containers (teardown_cell).
 # cell_phases OUT - the cell's two longest phases, from the trace lines its
 # groups wrote to its cell.log ("Start the fakes 250.0s, Run act 80.1s");
 # nothing when it has none, as for a cell stopped before its first phase.
@@ -1282,7 +1360,7 @@ run_cell() {
   local index="$1" scenario="$2" dir="$scenarios_dir/$2" out="$run_dir/$2"
   local started act_status=0 verdict=0 seconds limit seed="" event needs repository act_pid act_started timed_out=""
   local files=() devices="" substitutions=() word words resolutions ceiling set_of cold="" cell_consumer="$consumer_commit"
-  local cell_platform cell_image sdk_options=() container_options recorder_pid permissions_status=0
+  local cell_platform cell_image sdk_options=() container_options recorder_pid permissions_status=0 unexpected
   network="${cell_networks[$index]}"
   fakes_dir="$out/fakes"
   started="$(date +%s)"
@@ -1356,6 +1434,7 @@ run_cell() {
   : > "$fakes_dir/job-addresses"
   group "Start the fakes"
   docker network create --internal "$network" > /dev/null || setup_error "could not create the network $network"
+  cell_network_up=1
   [ ! -f "$dir/github.json" ] || seed="$dir/github.json"
   start_fakes "$out/repos" "$seed"
   group "Resolve the actions"
@@ -1441,19 +1520,50 @@ run_cell() {
     setup_error "could not read $dir/expect.json"
   [ ! -f "$dir/sink-allowed" ] || cp "$dir/sink-allowed" "$out/expected/sink-allowed"
   node "$root/scripts/integration/assert-run.mjs" "$out" "$out/expected" > "$out/verdict.log" 2>&1 || verdict=$?
+  # act's exit counts too: a job expect.json does not name may fail beside
+  # the ones it does (a crashed scanner beside a verdict job that still passes).
+  unexpected=""
+  if [ -z "$timed_out" ] && [ "$act_status" -ne 0 ]; then
+    act_failures "$out/act.jsonl" "$out/expected/expect.json"
+    if [ -n "$unnamed_failures" ]; then
+      unexpected="jobs expect.json does not name failed: $unnamed_failures"
+    elif [ "$named_failures" -eq 0 ]; then
+      unexpected="act failed with no failed job that expect.json names"
+    fi
+  fi
   endgroup
   seconds=$(($(date +%s) - started))
   if [ -n "$timed_out" ]; then
     printf 'timeout %s timeout: act still running after %ss, its container stopped (its log: %s/act.jsonl)\n' "$seconds" "$limit" "$out" > "$out/result"
-  elif [ "$verdict" -eq 0 ]; then
+  elif [ "$verdict" -eq 0 ] && [ -z "$unexpected" ]; then
     printf '0 %s\n' "$seconds" > "$out/result"
   else
-    reason="$(sed 's/^assert-run: //' "$out/verdict.log" | paste -sd '|' - | sed 's/|/; /g')"
+    reason=""
+    [ "$verdict" -eq 0 ] || reason="$(sed 's/^assert-run: //' "$out/verdict.log" | paste -sd '|' - | sed 's/|/; /g')"
+    [ -z "$unexpected" ] || reason="$unexpected${reason:+; $reason}"
+    [ "$verdict" -ne 0 ] || verdict=1
     kill_reason "$out/act.jsonl"
     reason="${killed_reason:+$killed_reason; }$reason"
     printf '%s %s %s (act exited %s, its log: %s/act.jsonl)\n' "$verdict" "$seconds" "$reason" "$act_status" "$out" > "$out/result"
   fi
+  # The cell's network and containers go now, not at the run's end: a cell
+  # waiting for a free slot counts on an ended one's memory being free.
+  group "Tear down the cell"
+  teardown_cell
+  endgroup
   printf 'integration: %s ended in %ss\n' "$scenario" "$seconds" >&3
+}
+
+# teardown_cell - once the cell made its network: every container on it (its
+# fakes, and any act job left), their volumes, and the network, and the cell
+# marked torn down so the run's EXIT trap leaves it. The cell's EXIT trap calls
+# it too, for a cell that stopped early; a second call does nothing.
+cell_network_up=""
+teardown_cell() {
+  [ -n "$cell_network_up" ] || return 0
+  cell_network_up=""
+  remove_network "$network"
+  touch "$run_dir/$scenario/torn-down"
 }
 
 # A scenario that needs KVM runs only where the Docker host has /dev/kvm, read
@@ -1480,7 +1590,8 @@ for scenario in "${scenarios_wanted[@]}"; do
   fi
 done
 
-# One platform a run (the header says why), and the Android SDK, provisioned
+# One platform a run (the header says why; the run lock keeps another run's
+# jobs off the volume), and the Android SDK, provisioned
 # outside the seal once, when a scenario that runs needs it. Its .used is the
 # last run's that mounted it, which prune-caches.sh reads.
 run_platform=""
@@ -1577,7 +1688,8 @@ for scenario in ${runnable[@]+"${runnable[@]}"}; do
   done
   # The cell's own output goes to its cell.log; its progress lines to the run's stderr.
   (
-    trap 'touch "$run_dir/$scenario/cell-ended"' EXIT
+    # A cell that stopped early tears itself down too, before it counts as ended.
+    trap 'teardown_cell; touch "$run_dir/$scenario/cell-ended"' EXIT
     trap - INT TERM HUP
     # The cells run side by side: their phases' timings stay in each cell.log,
     # never as interleaved rows of the job's Timings table.
