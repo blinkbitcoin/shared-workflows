@@ -80,9 +80,12 @@ Notes:
   install on hermes-engine ("differs from the version stored in Pods/Local
   Podspecs"). It happened in Self smoke, where the template's and the bare test
   app's Pods share this repository's caches, and an app meets it on the first
-  build after a React Native upgrade. A miss costs a fresh `pod install`: most
-  of an app's pods are local podspecs, and React Native's tarballs are fetched
-  into `~/Library/Caches/ReactNative`, which this cache never held.
+  build after a React Native upgrade. A miss costs a fresh `pod install`, and
+  the same entry holds CocoaPods' download cache (`~/Library/Caches/CocoaPods`),
+  so the remote pods are downloaded again too. That stays cheap: most of an
+  app's pods are local podspecs, and React Native's tarballs are fetched into
+  `~/Library/Caches/ReactNative`, which this cache never held. Measured on a
+  hosted runner, a miss takes about 90 s against 55 to 65 s for a hit.
 - The Maestro CLI key's `-v2` is deliberately **not** `{ver}`: that cache holds
   the CLI, not build output, and nothing about a native rebuild invalidates it.
   It lives in a composite action rather than a workflow, which is also why the
