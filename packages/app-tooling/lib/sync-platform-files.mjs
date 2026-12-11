@@ -12,7 +12,8 @@
 // without which an app built with the iOS 27 SDK does not launch: that move is
 // native code. The app's Info.plist is the one its Xcode project names in
 // INFOPLIST_FILE: a local build leaves another under ios/build, and an app
-// extension's (NSExtension) never has a scene manifest.
+// extension's (NSExtension) never has a scene manifest. One it cannot read
+// (another build setting in the path, or no file there) is named as unchecked.
 import path from 'node:path';
 import { PLATFORMS, versionAtLeast } from './platforms.mjs';
 
@@ -80,12 +81,18 @@ export function platformFilesPlan(stack, root, io, platforms = PLATFORMS) {
     const project = `ios/${entry}/project.pbxproj`;
     rewrite(project, pbxprojRaised, `IPHONEOS_DEPLOYMENT_TARGET to ${platforms.ios.deploymentTarget}`);
     for (const [, name] of String(io.read(at(project))).matchAll(/INFOPLIST_FILE = "?([^";\n]+)"?;/g)) {
-      plists.add(`ios/${name.replace(/^\$\(SRCROOT\)\//, '')}`);
+      plists.add(`ios/${name.replace(/^\$(?:\(SRCROOT\)|\{SRCROOT\}|\(PROJECT_DIR\)|\{PROJECT_DIR\})\//, '')}`);
     }
   }
   for (const file of plists) {
     const plist = io.read(at(file));
-    if (plist === null || plist.includes('NSExtension') || plist.includes('UIApplicationSceneManifest')) continue;
+    if (plist === null) {
+      manual.push(
+        `${file}, which the Xcode project names in INFOPLIST_FILE, could not be read, so whether it declares UIApplicationSceneManifest was not checked: an app built with the iOS ${platforms.ios.sdk} SDK does not launch without the UIKit scene lifecycle`,
+      );
+      continue;
+    }
+    if (plist.includes('NSExtension') || plist.includes('UIApplicationSceneManifest')) continue;
     manual.push(
       `${file} has no UIApplicationSceneManifest: an app built with the iOS ${platforms.ios.sdk} SDK does not launch without the UIKit scene lifecycle. Move the React Native entry point from the AppDelegate to a SceneDelegate and declare it there (React Native 0.88 supports one scene)`,
     );

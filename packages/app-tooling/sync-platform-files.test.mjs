@@ -96,16 +96,20 @@ test('a bare app already at the platform versions, with its scene manifest, has 
 
 // A local Debug build leaves ios/build/Info.plist (no scene manifest) beside the
 // app's own, and the doctor once failed on it. Only the plists the project's
-// targets name count: $(SRCROOT)/ or quoted, the same file named by Debug and
-// Release once; an app extension's never has a scene manifest and is no app;
-// a name with no file behind it says nothing.
+// targets name count: $(SRCROOT)/, ${SRCROOT}/, $(PROJECT_DIR)/ or quoted, the
+// same file named by Debug and Release once; an app extension's never has a
+// scene manifest and is no app. A name this cannot read (another build
+// setting, or no file behind it) is said, never passed over: the old listing
+// would have checked it.
 test('a bare app\'s Info.plist is the one its Xcode project names, never build output or an extension\'s', () => {
   const pbxproj = [
     'IPHONEOS_DEPLOYMENT_TARGET = 27.0;',
     'INFOPLIST_FILE = App/Info.plist;',
     'INFOPLIST_FILE = "$(SRCROOT)/App/Info.plist";',
+    'INFOPLIST_FILE = "${SRCROOT}/App/Info.plist";',
+    'INFOPLIST_FILE = "$(PROJECT_DIR)/App/Info.plist";',
+    'INFOPLIST_FILE = "${PROJECT_DIR}/App/Info.plist";',
     'INFOPLIST_FILE = Widget/Info.plist;',
-    'INFOPLIST_FILE = Gone/Info.plist;',
     '',
   ].join('\n');
   const root = app({
@@ -115,10 +119,20 @@ test('a bare app\'s Info.plist is the one its Xcode project names, never build o
     'ios/build/Info.plist': '<dict/>',
   });
   assert.deepEqual(platformFilesPlan('bare', root, defaultIo, VERSIONS), { edits: [], manual: [] });
+  const unread = app({
+    'ios/App.xcodeproj/project.pbxproj': 'INFOPLIST_FILE = "$(TARGET_NAME)/Info.plist";\nINFOPLIST_FILE = Gone/Info.plist;\n',
+  });
+  assert.deepEqual(platformFilesPlan('bare', unread, defaultIo, VERSIONS).manual, [
+    'ios/$(TARGET_NAME)/Info.plist, which the Xcode project names in INFOPLIST_FILE, could not be read, so whether it declares UIApplicationSceneManifest was not checked: an app built with the iOS 27.2 SDK does not launch without the UIKit scene lifecycle',
+    'ios/Gone/Info.plist, which the Xcode project names in INFOPLIST_FILE, could not be read, so whether it declares UIApplicationSceneManifest was not checked: an app built with the iOS 27.2 SDK does not launch without the UIKit scene lifecycle',
+  ]);
   const missing = app({ 'ios/App.xcodeproj/project.pbxproj': pbxproj, 'ios/App/Info.plist': '<dict/>' });
   assert.deepEqual(
     platformFilesPlan('bare', missing, defaultIo, VERSIONS).manual.map((line) => line.split(':')[0]),
-    ['ios/App/Info.plist has no UIApplicationSceneManifest'],
-    'named twice, said once',
+    [
+      'ios/App/Info.plist has no UIApplicationSceneManifest',
+      'ios/Widget/Info.plist, which the Xcode project names in INFOPLIST_FILE, could not be read, so whether it declares UIApplicationSceneManifest was not checked',
+    ],
+    'named in four forms, said once; the extension named with no file behind it is said too',
   );
 });
