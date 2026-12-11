@@ -8,6 +8,9 @@
 load test_helper
 
 setup() {
+  # The ports are the job's own: a runner's .env (WORKFLOWS_PORT_OFFSET) or a
+  # developer's shell must not move the ports these tests assert.
+  unset WORKFLOWS_PORT_OFFSET WORKFLOWS_METRO_PORT WORKFLOWS_MOCK_API_PORT WORKFLOWS_PORTS_RESOLVED
   export GITHUB_WORKSPACE="$BATS_TEST_TMPDIR/app" WORKING_DIRECTORY=.
   export WORKFLOWS_OUT="$BATS_TEST_TMPDIR/out"
   export HOME="$BATS_TEST_TMPDIR/home"

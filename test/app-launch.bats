@@ -7,6 +7,9 @@
 load test_helper
 
 setup() {
+  # The ports are the job's own: a runner's .env (WORKFLOWS_PORT_OFFSET) or a
+  # developer's shell must not move the ports these tests assert.
+  unset WORKFLOWS_PORT_OFFSET WORKFLOWS_METRO_PORT WORKFLOWS_MOCK_API_PORT WORKFLOWS_PORTS_RESOLVED
   export WORKFLOWS_OUT="$BATS_TEST_TMPDIR/out"
   mkdir -p "$WORKFLOWS_OUT"
   export WORKFLOWS_SIM_UDID=SIM-UDID
