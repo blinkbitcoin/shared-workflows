@@ -3,7 +3,8 @@
 # scripts/runner/tart/image-build.sh: the image name from the Xcode archive and
 # the input files, the Packer plugin and build with the base image pinned by
 # digest alone, the work directory removed after, and every refusal (an
-# archive of another Xcode than the pinned one among them), against a fake
+# archive of another Xcode than the pinned one, input files that cannot be
+# hashed and a work directory that cannot be made among them), against a fake
 # packer on PATH. The template itself, scripts/runner/tart/runner.pkr.hcl, is
 # held to `packer fmt` and `packer validate -syntax-only` with the pinned
 # Packer, its update check off and its home a temporary one.
@@ -116,4 +117,21 @@ build() { run bash "$SCRIPT" --xip "$W/downloads/$XIP" --host-key "$W/key.pub" -
   [ "$status" -eq 0 ] || fail "not formatted: $output"
   run packer validate -syntax-only "$REPO_ROOT/scripts/runner/tart/runner.pkr.hcl"
   [ "$status" -eq 0 ] || fail "not valid: $output"
+}
+
+@test "the image's input files failing to hash dies naming it, before Packer runs" {
+  stub_cmd shasum 'exit 1'
+  build
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "could not hash the image's input files" || fail "output: $output"
+  [ -z "$(stub_calls packer)" ] || fail "packer ran: $(stub_calls packer)"
+}
+
+@test "a work directory that cannot be created dies naming it, before Packer runs" {
+  echo "a file, not a directory" > "$W/blocker"
+  run bash "$SCRIPT" --xip "$W/downloads/$XIP" --host-key "$W/key.pub" --work "$W/blocker/work"
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "cannot create $W/blocker/work" || fail "output: $output"
+  [ -z "$(stub_calls packer)" ] || fail "packer ran: $(stub_calls packer)"
+  [ -f "$W/blocker" ] || fail "the blocking file was removed"
 }

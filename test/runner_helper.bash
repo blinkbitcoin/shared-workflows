@@ -121,12 +121,14 @@ case "$1 ${2:-} ${3:-}" in
     done
     exit 0 ;;
   "list runtimes available")
+    [ -z "${FAKE_SIMCTL_RUNTIMES_FAIL:-}" ] || exit 1
     [ -z "${FAKE_NO_RUNTIME:-}" ] || { printf '== Runtimes ==\nwatchOS 11.2 (11.2 - 22S99) - com.apple.CoreSimulator.SimRuntime.watchOS-11-2\n'; exit 0; }
     printf '== Runtimes ==\niOS 17.5 (17.5 - 21F79) - com.apple.CoreSimulator.SimRuntime.iOS-17-5\n'
     [ -n "${FAKE_NO_PINNED_RUNTIME:-}" ] || printf 'iOS %s (%s - 22C150) - com.apple.CoreSimulator.SimRuntime.iOS-%s\n' "$IOS_SDK_VERSION" "$IOS_SDK_VERSION" "${IOS_SDK_VERSION//./-}"
     [ -z "${FAKE_NEWER_RUNTIME:-}" ] || printf 'iOS 99.0 (99.0 - 99A1) - com.apple.CoreSimulator.SimRuntime.iOS-99-0\n'
     printf 'watchOS 11.2 (11.2 - 22S99) - com.apple.CoreSimulator.SimRuntime.watchOS-11-2\n' ;;
   "list devicetypes "*)
+    [ -z "${FAKE_SIMCTL_TYPES_FAIL:-}" ] || exit 1
     printf '== Device Types ==\n'
     # FAKE_IPHONES: none, old (iPhone 15 only) or both (the default).
     [ "${FAKE_IPHONES:-both}" = none ] || printf 'iPhone 15 (com.apple.CoreSimulator.SimDeviceType.iPhone-15)\n'
@@ -137,7 +139,7 @@ case "$1 ${2:-} ${3:-}" in
     printf "%s" "$4" >"$STATE/sims/$2"
     printf 'UDID-%s\n' "$2" ;;
   "delete unavailable "*) printf 'simctl delete unavailable\n' >>"$CALLS" ;;
-  delete*) [ -f "$STATE/sims/$2" ] && /bin/rm -f "$STATE/sims/$2" ;;
+  delete*) [ -z "${FAKE_SIMCTL_DELETE_FAIL:-}" ] && [ -f "$STATE/sims/$2" ] && /bin/rm -f "$STATE/sims/$2" ;;
 esac
 EOF
 
@@ -171,7 +173,7 @@ case "$1" in
   install)
     [ -z "${FAKE_SVC_INSTALL_FAIL:-}" ] || exit 1
     mkdir -p "${plist%/*}" && echo plist >"$plist"
-    echo "$plist" >.service ;;
+    [ -n "${FAKE_SVC_NO_SERVICE:-}" ] || echo "$plist" >.service ;;
   uninstall) /bin/rm -f "$plist" .service ;;
   *) echo "svc.sh $1 acts on the caller's launchd domain" >&2; exit 1 ;;
 esac

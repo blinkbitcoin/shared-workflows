@@ -11,11 +11,13 @@
 # end to end: one download, each runner's directory, hooks, .env with its index,
 # simulator and ports, registration, PATH and service; a second run printing
 # only ok lines; an existing simulator kept; no iOS runtime, no iPhone device
-# type, simctl failing to list or create; the simulator on the pinned iOS runtime
+# type, simctl failing to list the simulators, the runtimes or the device
+# types, or to create one, or to delete one on another runtime; the simulator on the pinned iOS runtime
 # even when a newer one is installed, a missing pinned runtime refused with the
 # fix, a simulator on another runtime replaced unless its runner is busy; the download failing, its checksum,
 # its unpack, mktemp; config.sh failing; labels and a group; a login zsh failing
-# or printing nothing, a PATH that has mise's shims; svc.sh install failing; the
+# or printing nothing, a PATH that has mise's shims; svc.sh install failing,
+# or recording no service in .service; the
 # service loaded, restarted and read only in the screen session's launchd
 # domain, gui/<uid>, by the label in .service, and a failed load warning; a
 # restart for new settings, never for a hook alone, and deferred while the
@@ -24,7 +26,8 @@
 # lines; the token in no file; a runner that updated itself; the hook wrappers
 # finding their runner; lowering RUNNER_COUNT removing the runners past it, and
 # config.sh failing to unregister one, a busy one left for the next run; only a
-# numbered directory with config.sh counted as a runner); adapter_status (no runners; each
+# numbered directory with config.sh counted as a runner, and a sort of them
+# failing; the free space unreadable at the end); adapter_status (no runners; each
 # runner's name, state, GUI session, busy mark, last job and work directory;
 # the disk and the shared caches); and adapter_remove (every runner, the
 # toolchain and RUNNER_HOME; nothing to remove; an unregistered runner needing
@@ -605,4 +608,53 @@ set_up() {
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$output" "runner 1 is running a job" || fail "output: $output"
   [ "$(cat "$STATE/sims/mac-one-1")" = "com.apple.CoreSimulator.SimRuntime.iOS-99-0" ] || fail "replaced while busy"
+}
+
+# Each die of the host adapter that no case above reaches, one case each.
+
+@test "a sort that fails while the runner directories are listed is refused" {
+  plant_runner 1
+  plant_runner 2
+  stub_cmd sort 'exit 1'
+  in_adapter host_list
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "could not sort the runner directories of $RUNNER_HOME" || fail "output: $output"
+}
+
+@test "simulators: one on another runtime that simctl cannot delete is refused" {
+  set_up
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  printf 'com.apple.CoreSimulator.SimRuntime.iOS-99-0' >"$STATE/sims/mac-one-1"
+  FAKE_SIMCTL_DELETE_FAIL=1 in_adapter adapter_setup
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "xcrun simctl could not delete the simulator mac-one-1, which is not on iOS $IOS_SDK_VERSION, the pinned iOS SDK's runtime" ||
+    fail "output: $output"
+}
+
+@test "simulators: simctl failing to list the runtimes is refused" {
+  FAKE_SIMCTL_RUNTIMES_FAIL=1 set_up
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "xcrun simctl could not list the runtimes" || fail "output: $output"
+  ! stub_calls xcrun | grep -q "simctl create" || fail "a simulator was created: $(stub_calls xcrun)"
+}
+
+@test "simulators: simctl failing to list the device types is refused" {
+  FAKE_SIMCTL_TYPES_FAIL=1 set_up
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "xcrun simctl could not list the device types" || fail "output: $output"
+  ! stub_calls xcrun | grep -q "simctl create" || fail "a simulator was created: $(stub_calls xcrun)"
+}
+
+@test "svc.sh install that records no service in .service is refused" {
+  FAKE_SVC_NO_SERVICE=1 set_up
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "svc.sh install in $RUNNER_HOME/1 recorded no service in .service" || fail "output: $output"
+}
+
+@test "the free space failing to read at the end of the setup is refused" {
+  set_up
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  in_adapter 'free_gb() { return 1; }; adapter_setup'
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "could not read the free disk space on / from df" || fail "output: $output"
 }

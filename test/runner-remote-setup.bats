@@ -13,7 +13,8 @@
 # Covers every exit path (the laptop's temporary directory and the Xcode archive's size unreadable included): no HOST, a bad URL, an unknown flag, a flag without
 # its value, a bad --mode, --runners, --vm-cpus or --vm-memory-gb, --status with --remove, --remove without
 # a URL, too many arguments, a malformed REMOTE_SETUP_WAIT_SECONDS or
-# REMOTE_RUNNER_HOME; gh not logged in; no version to name the files by, from a
+# REMOTE_RUNNER_HOME; ssh missing for --status or --remove, scp missing for a
+# setup, git missing from a checkout; gh not logged in; no version to name the files by, from a
 # package.json or from git; packing, scp, unpacking and ssh failing; the first
 # run and an update (a new version directory, current repointed, the oldest
 # versions pruned down to two, what is not a version left alone, and a failed
@@ -210,36 +211,39 @@ mac_runners() {
   mkdir -p "$MAC_HOME/.macos-runner"
   echo "${2:-host}" >"$MAC_HOME/.macos-runner/mode"
 }
-# without_gh - print PATH with every gh taken off it: the fake's directory
-# keeps its other fakes, and a directory that also holds a real gh is replaced
-# by links to everything in it but gh.
-without_gh() {
-  local dir entry kept="" shadow="$BASE/without-gh" dirs
+# without COMMAND - print PATH with every COMMAND taken off it: the fakes'
+# directory keeps its other fakes, and a directory that also holds a real
+# COMMAND is replaced by links to everything in it but that.
+without() {
+  local dir entry kept="" shadow="$BASE/without-$1" dirs
   mkdir -p "$shadow"
   IFS=: read -r -a dirs <<<"$PATH"
   for dir in "${dirs[@]}"; do
-    if [ "$dir" = "$BATS_TEST_TMPDIR/stub-bin" ] || [ ! -e "$dir/gh" ]; then
+    if [ "$dir" = "$BATS_TEST_TMPDIR/stub-bin" ] || [ ! -e "$dir/$1" ]; then
       kept="${kept:+$kept:}$dir"
       continue
     fi
     for entry in "$dir"/*; do
-      [ "${entry##*/}" = gh ] || [ -e "$shadow/${entry##*/}" ] || ln -s "$entry" "$shadow/${entry##*/}"
+      [ "${entry##*/}" = "$1" ] || [ -e "$shadow/${entry##*/}" ] || ln -s "$entry" "$shadow/${entry##*/}"
     done
     kept="${kept:+$kept:}$shadow"
   done
   printf '%s\n' "$kept"
 }
-# no_gh - take the fake gh away and print a PATH where no gh is found.
-no_gh() {
-  rm -f "$BATS_TEST_TMPDIR/stub-bin/gh"
+# no_command COMMAND - take the fake COMMAND away and print a PATH where no
+# COMMAND is found.
+no_command() {
+  rm -f "$BATS_TEST_TMPDIR/stub-bin/$1"
   local path
-  path="$(without_gh)"
-  if PATH="$path" command -v gh >/dev/null; then
-    echo "gh is still on PATH: $(PATH="$path" command -v gh)" >&2
+  path="$(without "$1")"
+  # Asked of a fresh shell: this one has hashed where a COMMAND it ran was.
+  if PATH="$path" bash -c 'command -v "$1"' _ "$1" >/dev/null; then
+    echo "$1 is still on PATH: $(PATH="$path" bash -c 'command -v "$1"' _ "$1")" >&2
     return 1
   fi
   printf '%s\n' "$path"
 }
+no_gh() { no_command gh; }
 # shipped: runner files on the Mac, as a first setup leaves them.
 shipped() {
   mkdir -p "$MAC_HOME/macos-runner/1.2.3"
@@ -982,4 +986,38 @@ EOF
   stub_cmd gh 'case "$*" in "auth status") exit 0 ;; *) exit 1 ;; esac'
   laptop_setup mac https://github.com/example-owner
   { [ "$status" -eq 0 ] && contains "$output" "::warning::no slot runner is listed"; } || fail "listing failed: $status $output"
+}
+
+# Each require_cmd of remote-setup.sh, one case each: it names the command the
+# laptop lacks before anything reaches the Mac.
+
+@test "--status without ssh on the laptop is refused, naming it" {
+  local path
+  path="$(no_command ssh)" || fail "could not take ssh off PATH"
+  PATH="$path" run bash "$SCRIPT" mac --status
+  { [ "$status" -eq 1 ] && contains "$output" "missing command: ssh"; } || fail "$status $output"
+}
+
+@test "--remove without ssh on the laptop is refused, naming it" {
+  local path
+  path="$(no_command ssh)" || fail "could not take ssh off PATH"
+  PATH="$path" run bash "$SCRIPT" mac https://github.com/example-owner --remove
+  { [ "$status" -eq 1 ] && contains "$output" "missing command: ssh"; } || fail "$status $output"
+  [ ! -e "$MAC_HOME/host-setup.record" ] || fail "host-setup ran"
+}
+
+@test "a setup without scp on the laptop is refused before anything is shipped" {
+  local path
+  path="$(no_command scp)" || fail "could not take scp off PATH"
+  PATH="$path" laptop_setup mac https://github.com/example-owner --mode tart
+  { [ "$status" -eq 1 ] && contains "$output" "missing command: scp"; } || fail "$status $output"
+  [ ! -s "$SSH_LOG" ] || fail "ssh ran: $(cat "$SSH_LOG")"
+}
+
+@test "a setup from a checkout without git on the laptop is refused before anything is shipped" {
+  local path
+  path="$(no_command git)" || fail "could not take git off PATH"
+  PATH="$path" laptop_setup mac https://github.com/example-owner --mode tart
+  { [ "$status" -eq 1 ] && contains "$output" "missing command: git"; } || fail "$status $output"
+  [ ! -s "$SSH_LOG" ] || fail "ssh ran: $(cat "$SSH_LOG")"
 }

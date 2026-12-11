@@ -11,7 +11,10 @@
 # prints only ok lines, a lowered count, changed scripts reloaded only once
 # agreed (a first install asking nothing), a script missing or empty in the
 # shipped files, a bad Tart download,
-# a failed build, an image gone since the check with no archive), adapter_status and adapter_remove, and the size of each
+# a failed build, an image gone since the check with no archive, a download
+# directory mktemp cannot make), tart_write unable to make its directory or
+# temporary file, adapter_status and adapter_remove (a second tart list
+# failing among them), and the size of each
 # virtual machine (tart_size_vms) against a fake sysctl: the defaults on a
 # 12-core 32 GB Mac (the fake's default) and an 8-core 16 GB one, with one and
 # two slots, a size passed in overriding a kept one and the kept one surviving
@@ -582,4 +585,50 @@ sizes() {
   [ "$status" -eq 0 ] || fail "failed: $output"
   contains "$output" "could not empty Tart's pull cache" || fail "no warning: $output"
   [ ! -e "$RUNNER_HOME" ] || fail "files left"
+}
+
+# Each die of the tart adapter that no case above reaches, one case each.
+
+@test "tart_write that cannot create its file's directory dies naming the file" {
+  echo "a file, not a directory" > "$W/blocker"
+  in_adapter "tart_write '$W/blocker/sub/runner.env' 600 content"
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "cannot create the directory of $W/blocker/sub/runner.env" || fail "output: $output"
+}
+
+@test "tart_write that cannot create its temporary file dies naming the file" {
+  stub_cmd mktemp 'exit 1'
+  in_adapter "tart_write '$W/out/runner.env' 600 content"
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "could not create a temporary file beside $W/out/runner.env" || fail "output: $output"
+  [ ! -e "$W/out/runner.env" ] || fail "written anyway"
+}
+
+@test "a Tart install that cannot create its download directory dies naming it" {
+  rm "$W/stub-bin/tart"
+  stub_cmd mktemp 'if [ "${1:-}" = -d ]; then exit 1; fi; exec /usr/bin/mktemp "$@"'
+  RUNNER_BIN_DIR="$W/bin" in_adapter "PATH='$W/bin:$PATH'; TART_SHA256=0; adapter_setup"
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "could not create a temporary directory for the Tart download" || fail "output: $output"
+  [ -z "$(stub_calls curl)" ] || fail "downloaded anyway: $(stub_calls curl)"
+  [ ! -e "$W/apps/tart.app" ] || fail "installed anyway"
+}
+
+@test "remove stops when tart lists the slot machines but then cannot list the images" {
+  set_up_once
+  # The first list (the slots) answers; the second (the images) fails.
+  stub_cmd tart 'case "$1" in
+  list)
+    count=$(( $(cat "$BATS_TEST_TMPDIR/lists" 2>/dev/null || echo 0) + 1 ))
+    echo "$count" > "$BATS_TEST_TMPDIR/lists"
+    [ "$count" -lt 2 ] || exit 1
+    cat "$VMS_JSON" ;;
+  *) echo "tart $*" >> "$ORDER" ;;
+esac'
+  in_adapter adapter_remove
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "tart list failed; nothing more is removed" || fail "output: $output"
+  [ "$(cat "$BATS_TEST_TMPDIR/lists")" -eq 2 ] || fail "not the second list that failed: $(cat "$BATS_TEST_TMPDIR/lists")"
+  not_contains "$(cat "$ORDER")" "tart delete" || fail "deleted something: $(cat "$ORDER")"
+  [ -e "$RUNNER_HOME/runner.env" ] || fail "files removed anyway"
 }

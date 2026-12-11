@@ -3,7 +3,8 @@
 # scripts/runner/tart/disk-clean.sh: each cleaner (orphan machines, images,
 # Tart's cache, the shared cache caps, emptied with the marker up while no slot
 # is busy and the marker kept up while one is, build leftovers, Homebrew, snapshots),
-# that one failing never stops the rest, and its usage errors, against fake
+# that one failing never stops the rest, its usage errors and a state
+# directory it cannot make, against fake
 # tart, du, df, brew and tmutil on PATH.
 
 load test_helper
@@ -287,4 +288,13 @@ exit 1'
   [ "$status" -eq 0 ] || fail "failed: $output"
   contains "$output" "taking over the lock of a disk-clean.sh that is gone" || fail "no attempt: $output"
   ! grep -q '^delete' "$ORDER" || fail "cleaned without the lock: $(cat "$ORDER")"
+}
+
+@test "a state directory that cannot be created dies naming it, before anything is cleaned" {
+  rm -rf "$STATE"
+  echo "a file, not a directory" > "$STATE"
+  clean
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "cannot create $STATE" || fail "output: $output"
+  ! grep -q . "$ORDER" || fail "cleaned without the lock: $(cat "$ORDER")"
 }

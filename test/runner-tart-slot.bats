@@ -2,7 +2,8 @@
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
 # scripts/runner/tart/slot.sh: the slot loop (recover, gate, with the cleaner
 # run for low disk or for a shared cache over its cap, register, clone,
-# boot, job, cleanup), its signals, its log and its configuration reloads,
+# boot, job, cleanup), its signals, its log, its configuration reloads and a
+# malformed pause or timeout from the environment,
 # against fake tart, ssh, df and du on PATH, and stub github-app.sh and
 # disk-clean.sh in TART_SCRIPTS_DIR.
 
@@ -696,4 +697,13 @@ BODY
   run bash "$SCRIPT" 1 --once --config "$CONFIG"
   [ "$status" -eq 1 ] || fail "expected 1, got $status: $output"
   [ ! -e "$RUNNER_STATE_DIR/slot1" ] || fail "the claim outlived the iteration: $(cat "$RUNNER_STATE_DIR/slot1")"
+}
+
+@test "a pause or timeout from the environment that is not a whole number stops the slot naming it" {
+  for variable in RUNNER_SLEEP_SECONDS RUNNER_SSH_READY_SECONDS RUNNER_STOP_TIMEOUT_SECONDS RUNNER_CACHE_WAIT_SECONDS; do
+    run env "$variable=soon" bash "$SCRIPT" 1 --once --config "$CONFIG"
+    [ "$status" -eq 1 ] || fail "$variable: exited $status: $output"
+    contains "$output" "$variable must be a non-negative integer (got 'soon')" || fail "$variable: $output"
+  done
+  ! grep -q . "$ORDER" || fail "did something: $(order)"
 }
