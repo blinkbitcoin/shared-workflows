@@ -38,7 +38,10 @@
 // container, another act container, a container that is not a job, the
 // loopback, an address recorded late, never or marked gone); a push without
 // contents: write, and one changing .github/workflows/ without workflows:
-// write, refused 403 as forbidden with its refs put back; and main's
+// write, refused 403 as forbidden with its refs put back, judged against the
+// default branch's tip as it was before the push (a new tag at an older
+// commit, two new refs at once, an orphan branch, a default branch with no
+// commit); and main's
 // --permissions and --addresses, and the seed's app.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
@@ -1171,6 +1174,64 @@ test('a push by a token without contents: write is GitHub 403, forbidden; a chan
   await github.close();
   assert.equal(git(path.join(repos, 'x/y.git'), 'rev-parse', 'main'), git(work, 'rev-parse', 'HEAD'));
   assert.deepEqual(github.state.pushes.map((push) => push.ref), ['refs/heads/main', 'refs/heads/plain', 'refs/heads/plain', 'refs/heads/main']);
+});
+
+test("a push is held to the workflows rule against the default branch's tip as it was before the push: a new tag at an older commit, two new refs at once, an orphan branch, a repository whose default branch has no commit", async () => {
+  const { repos } = repositories();
+  const bare = path.join(repos, 'x/y.git');
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9', authority: createAuthority({ jobOf: async () => ({ who: 'caller/Release', permissions: { contents: 'write' } }) }) });
+  const into = mkdtempSync(path.join(scratch, 'push-workflows-'));
+  await client(github.port, into, 'clone', '-q', `https://github.com:${github.port}/x/y`, 'work');
+  const work = path.join(into, 'work');
+  const refused = async (args, what) => {
+    await assert.rejects(client(github.port, work, 'push', '-q', 'origin', ...args), /403/, what);
+    assert.equal(github.entries.at(-1).outcome, 'forbidden', what);
+    assert.match(github.entries.at(-1).detail, /^caller\/Release: refusing to allow a GitHub App to create or update workflow `\.github\/workflows\/ci\.yml`/, what);
+  };
+  const exists = (ref) => {
+    try {
+      git(bare, 'rev-parse', '--verify', '-q', ref);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  // The workflow reaches main through a token that may (the setup cell's, not judged), then main changes it.
+  mkdirSync(path.join(work, '.github/workflows'), { recursive: true });
+  writeFileSync(path.join(work, '.github/workflows/ci.yml'), 'on: push\n');
+  git(work, 'add', '.github');
+  git(work, 'commit', '-q', '-m', 'a workflow');
+  const older = git(work, 'rev-parse', 'HEAD');
+  git(work, 'push', '-q', bare, 'HEAD:refs/heads/main');
+  writeFileSync(path.join(work, '.github/workflows/ci.yml'), 'on: pull_request\n');
+  git(work, 'commit', '-q', '-am', 'the workflow changed');
+  git(work, 'push', '-q', bare, 'HEAD:refs/heads/main');
+  await refused([`${older}:refs/tags/v1-build.3`], 'a new tag at an older commit than the tip');
+  assert.equal(exists('refs/tags/v1-build.3'), false, 'put back');
+  await client(github.port, work, 'push', '-q', 'origin', 'HEAD:refs/tags/v1-build.4');
+  assert.equal(exists('refs/tags/v1-build.4'), true, 'a new tag at the tip is not refused');
+  writeFileSync(path.join(work, '.github/workflows/ci.yml'), 'on: workflow_dispatch\n');
+  git(work, 'commit', '-q', '-am', 'a second change');
+  await refused(['HEAD:refs/heads/x', 'HEAD:refs/tags/v1'], 'two new refs at once');
+  assert.deepEqual([exists('refs/heads/x'), exists('refs/tags/v1')], [false, false], 'both put back');
+  // An orphan branch holds no workflow: it brings none, as a badge publish does every day.
+  git(work, 'checkout', '-q', '--orphan', 'gh-pages');
+  git(work, 'rm', '-rq', '--cached', '.');
+  writeFileSync(path.join(work, 'badge.svg'), '<svg/>');
+  git(work, 'add', 'badge.svg');
+  git(work, 'commit', '-q', '-m', 'badges');
+  await client(github.port, work, 'push', '-q', 'origin', 'HEAD:refs/heads/gh-pages');
+  assert.equal(exists('refs/heads/gh-pages'), true);
+  // A default branch with no commit yet: every workflow a commit holds is new, and a push of that branch itself too.
+  git(bare, 'symbolic-ref', 'HEAD', 'refs/heads/trunk');
+  // -f: the orphan left main's files in the working tree, untracked.
+  git(work, 'checkout', '-q', '-f', 'main');
+  await refused(['HEAD:refs/heads/y'], 'a new branch beside a default branch with no commit');
+  await refused(['HEAD:refs/heads/trunk'], 'the default branch itself, made with a workflow');
+  await client(github.port, work, 'push', '-q', 'origin', 'gh-pages:refs/heads/trunk');
+  assert.equal(exists('refs/heads/trunk'), true, 'the default branch made without a workflow');
+  await github.close();
+  assert.deepEqual(github.state.pushes.map((push) => push.ref), ['refs/tags/v1-build.4', 'refs/heads/gh-pages', 'refs/heads/trunk']);
 });
 
 test('main judges the GITHUB_TOKEN by --permissions and --addresses, and the App by the seed\'s app; one flag without the other is a usage error', async () => {

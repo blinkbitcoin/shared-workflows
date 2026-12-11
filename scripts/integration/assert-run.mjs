@@ -30,8 +30,16 @@
 //              graph declares, called workflows included), a key that names
 //              no declared job fails before its result is read, so a
 //              misspelled `skipped` cannot pass on the missing line: a bare
-//              key must be a declared id, and a path's last segment a
-//              declared id or job name.
+//              key must be a declared id, and each segment of a path a
+//              declared id or job name (a path one segment of which names
+//              none fails naming that segment, whatever result it expects).
+//   errors     { "<job>": ["text", ...] }: each text must appear in the `arg`
+//              of at least one act.jsonl entry with `command: "error"` (a
+//              step's `::error::` line, as act records it) of that job, else
+//              the scenario fails naming the job and the missing text, so a
+//              job expected to fail is held to the failure it means. The job
+//              is named as under jobs, and checked against declared-jobs.json
+//              the same way.
 //   artifacts  names that must be present under artifacts/.
 //   github     matched against github-state.json, the fake GitHub's flat view of
 //              one repository: refs {"tags/v1.2.3": sha, "heads/gh-pages":
@@ -60,15 +68,20 @@
 //              path and the fake's detail, five at most).
 //   "<any>" anywhere in a github expectation matches any present value.
 //
-// Exit: 0 every expectation held; 1 one failed; 2 a usage error or an
-// expect.json or github-state.json that is missing or invalid. verdict.json is written for 0 and 1.
+// Exit: 0 every expectation held; 1 one failed; 2 a usage error, an
+// expect.json that is missing or invalid, or a github-state.json,
+// ota-state.json or declared-jobs.json that is there but is not JSON (or, for
+// declared-jobs.json, not its shape). A missing github-state.json or
+// ota-state.json counts as empty, so a github or ota expectation fails (1) as
+// if the run had done nothing; a missing declared-jobs.json checks no key
+// against the declared jobs. verdict.json is written for 0 and 1.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 export const USAGE = 'usage: assert-run.mjs RUN_DIR SCENARIO_DIR';
 
 const RESULTS = ['success', 'failure', 'skipped', 'cancelled'];
-const FIELDS = ['jobs', 'artifacts', 'github', 'ota', 'requests'];
+const FIELDS = ['jobs', 'errors', 'artifacts', 'github', 'ota', 'requests'];
 // The harness's own fields: run.sh reads them (the settings, the timeout, the
 // scenarios it needs, the repository), so this program accepts and ignores them.
 const HARNESS_FIELDS = ['set', 'timeoutSeconds', 'needs', 'repository'];
@@ -126,21 +139,24 @@ const SKIP_MESSAGE = /Skipping (job '|unsupported platform)/;
 const trimPath = (job) => job.split('/').map((segment) => segment.trim()).join('/');
 
 /**
- * Each job's result by its trimmed act path, and the paths each act jobID ran
- * under, in the order act first wrote them.
+ * Each job's result by its trimmed act path, the paths each act jobID ran
+ * under, in the order act first wrote them, and each path's error lines (the
+ * `arg` of its `command: "error"` entries).
  */
 function jobResults(runDir) {
   const results = {};
   const pathsById = new Map();
+  const errorsByPath = {};
   for (const entry of readLines(path.join(runDir, 'act.jsonl'))) {
     if (typeof entry.jobID !== 'string' || entry.jobID === '' || typeof entry.job !== 'string') continue;
     const jobPath = trimPath(entry.job);
     const paths = pathsById.get(entry.jobID) ?? [];
     if (!paths.includes(jobPath)) pathsById.set(entry.jobID, [...paths, jobPath]);
+    if (entry.command === 'error' && typeof entry.arg === 'string') errorsByPath[jobPath] = [...(errorsByPath[jobPath] ?? []), entry.arg];
     if (typeof entry.jobResult === 'string') results[jobPath] = entry.jobResult;
     else if (SKIP_MESSAGE.test(String(entry.msg)) && !(jobPath in results)) results[jobPath] = 'skipped';
   }
-  return { results, pathsById };
+  return { results, pathsById, errorsByPath };
 }
 
 /** The verdict's view of the jobs: by jobID, or by path for an id that ran under two. */
@@ -163,15 +179,20 @@ function describeIds(pathsById) {
 }
 
 /**
- * The failure of a key that names no job the caller graph declares, or
- * undefined; always undefined without a declared-jobs.json.
+ * The failure of a key of FIELD (`jobs`, `errors`) that names no job the
+ * caller graph declares, or undefined; always undefined without a
+ * declared-jobs.json.
  */
-function checkDeclared(name, declared) {
+function checkDeclared(name, declared, field = 'jobs') {
   if (!declared) return undefined;
-  const last = name.split('/').at(-1);
-  const known = name.includes('/') ? declared.ids.includes(last) || declared.names.includes(last) : declared.ids.includes(name);
-  if (known) return undefined;
-  return `jobs.${name}: the caller declares no job ${name}; it has: ${declared.ids.join(', ')}`;
+  if (!name.includes('/')) {
+    return declared.ids.includes(name) ? undefined : `${field}.${name}: the caller declares no job ${name}; it has: ${declared.ids.join(', ')}`;
+  }
+  // A path names a job at each level (act's `job` field): every segment must
+  // be a declared id or job name, or the path names no job the run can have.
+  const unknown = name.split('/').find((segment) => !declared.ids.includes(segment) && !declared.names.includes(segment));
+  if (unknown === undefined) return undefined;
+  return `${field}.${name}: the caller declares no job ${unknown}, which the path names; it has: ${declared.names.join(', ')}`;
 }
 
 /** The declared jobs in RUN_DIR's declared-jobs.json, or null when it has none. */
@@ -195,6 +216,22 @@ function checkJob(name, expected, { results, pathsById }) {
   if (got === expected || (got === undefined && expected === 'skipped')) return undefined;
   const ids = known ? '' : ` (${describeIds(pathsById)})`;
   return `jobs.${name}: expected ${expected}, got ${got ?? 'none'}${ids}`;
+}
+
+/**
+ * The failures of one errors expectation: each of TEXTS that no error line
+ * of the job NAME holds. NAME is resolved as a jobs key is: a jobID that ran
+ * under one path, or a trimmed path; one that ran under two is ambiguous.
+ */
+function checkErrors(name, texts, { pathsById, errorsByPath }) {
+  const paths = pathsById.get(name) ?? [name];
+  if (paths.length > 1) return [`errors.${name}: act ran job id ${name} as ${paths.join(' and ')}; name the job by one of those paths`];
+  const lines = errorsByPath[paths[0]] ?? [];
+  const known = pathsById.has(name) || [...pathsById.values()].some((each) => each.includes(name));
+  const ids = known ? '' : ` (${describeIds(pathsById)})`;
+  return texts
+    .filter((text) => !lines.some((line) => line.includes(text)))
+    .map((text) => `errors.${name}: expected an error containing ${JSON.stringify(text)}, got ${holds(lines)}${ids}`);
 }
 
 /** The outcomes of a request that got its answer: stored, or answered from a store. */
@@ -297,6 +334,10 @@ export function assertRun(runDir, expect, allowedHosts) {
     const failure = checkDeclared(name, declared) ?? checkJob(name, expected, ran);
     if (failure) failures.push(failure);
   }
+  for (const [name, texts] of Object.entries(expect.errors ?? {})) {
+    const undeclared = checkDeclared(name, declared, 'errors');
+    failures.push(...(undeclared ? [undeclared] : checkErrors(name, texts, ran)));
+  }
   const jobs = jobsSeen(ran);
 
   const artifactsDir = path.join(runDir, 'artifacts');
@@ -354,6 +395,10 @@ function readExpect(file) {
   if (!isObject(expect.jobs)) throw bad('"jobs" is required and must be an object');
   for (const [name, result] of Object.entries(expect.jobs)) {
     if (!RESULTS.includes(result)) throw bad(`jobs.${name} must be one of ${RESULTS.join(', ')}`);
+  }
+  if (expect.errors !== undefined && !isObject(expect.errors)) throw bad('"errors" must be an object');
+  for (const [name, texts] of Object.entries(expect.errors ?? {})) {
+    if (!Array.isArray(texts) || !texts.every((text) => typeof text === 'string' && text !== '')) throw bad(`errors.${name} must be a list of texts`);
   }
   if (expect.artifacts !== undefined && !Array.isArray(expect.artifacts)) throw bad('"artifacts" must be a list of names');
   if (expect.github !== undefined && !isObject(expect.github)) throw bad('"github" must be an object');

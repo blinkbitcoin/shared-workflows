@@ -1,5 +1,13 @@
 {
   "jobs": {
     "check": "failure"
+  },
+  "errors": {
+    "check": [
+      "pinned versions are older than their limit while a newer release exists"
+    ]
+  },
+  "requests": {
+    "proxy": ">=1"
   }
 }

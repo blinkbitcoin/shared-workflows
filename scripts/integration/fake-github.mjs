@@ -27,11 +27,13 @@
 //   `denied`, which fails the scenario. A push by a token judged by its
 //   permissions (createAuthority in fake-github-api.mjs) needs `contents:
 //   write`, else both are GitHub's 403, logged as `forbidden`; and one that
-//   adds or changes a file under .github/workflows/ needs `workflows: write`,
-//   which a GITHUB_TOKEN never has: GitHub refuses it ("refusing to allow a
-//   GitHub App to create or update workflow ... without `workflows`
-//   permission"), so the refs it moved are put back and it is answered 403,
-//   `forbidden`. A push is recorded in the state's `pushes`, one
+//   creates or moves a ref to a commit whose workflow files differ from the
+//   default branch's tip (one under .github/workflows/ it adds or changes;
+//   workflowChange in fake-github-api.mjs, the rule the API's refs and
+//   releases are held to too) needs `workflows: write`, which a GITHUB_TOKEN
+//   never has: GitHub refuses it ("refusing to allow a GitHub App to create or
+//   update workflow ... without `workflows` permission"), so the refs it
+//   moved are put back and it is answered 403, `forbidden`. A push is recorded in the state's `pushes`, one
 //   `{ repository, ref, sha }` for each ref it moved, the zero sha for a ref it
 //   deleted; git itself refuses to delete the default branch.
 // - github.com/<owner>/<repository>/releases/download/<tag>/<name>: for a
@@ -104,6 +106,8 @@ import {
   repositoryName,
   repositoryView,
   untaggedName,
+  workflowChange,
+  workflowRefusal,
 } from './fake-github-api.mjs';
 
 export const USAGE =
@@ -499,7 +503,7 @@ async function github(route, proxyUrl, proxyCa) {
   const workflow = grant && !allows(grant.permissions, 'workflows') ? await changedWorkflow(route, dir, commands) : null;
   if (workflow) {
     await putBack(route, dir, commands);
-    const message = `refusing to allow a GitHub App to create or update workflow \`${workflow}\` without \`workflows\` permission`;
+    const message = workflowRefusal(workflow);
     forbid(route, grant, `${grant.who}: ${message}`, message);
     return true;
   }
@@ -521,16 +525,23 @@ function forbid(route, grant, detail, text) {
 }
 
 /**
- * The first file under .github/workflows/ a commit COMMANDS brings into DIR
- * adds, changes or removes, or null: of an update, the commits since its old
- * value; of a new ref, those no other ref holds. A deletion brings none.
+ * The first workflow file a ref of COMMANDS, a push into DIR, is created or
+ * moved to against GitHub's workflows rule (workflowChange in
+ * fake-github-api.mjs): one its commit adds or changes against the default
+ * branch's tip, or null. The push has already moved the refs, so the tip is
+ * the one before it: the default branch's old value when the push moved it.
+ * A deletion brings none.
  */
 async function changedWorkflow(route, dir, commands) {
-  for (const { ref, sha, old } of commands) {
+  const git = (cwd, args) => runGit(route.git, args, { cwd });
+  const defaultBranch = succeeded(await git(dir, ['symbolic-ref', 'HEAD']), 'symbolic-ref');
+  const moved = commands.find((command) => command.ref === defaultBranch);
+  const current = moved ? null : await git(dir, ['rev-parse', '--verify', '--quiet', `${defaultBranch}^{commit}`]);
+  const before = moved ? moved.old : current.code === 0 ? current.stdout.toString().trim() : ZERO_SHA;
+  const tip = before === ZERO_SHA ? null : before;
+  for (const { sha } of commands) {
     if (sha === ZERO_SHA) continue;
-    const range = old === ZERO_SHA ? [sha, '--not', `--exclude=${ref}`, '--all'] : [sha, '--not', old];
-    const files = succeeded(await runGit(route.git, ['log', '--format=', '--name-only', ...range], { cwd: dir }), 'log');
-    const file = files.split('\n').find((line) => line.startsWith('.github/workflows/'));
+    const file = await workflowChange(git, dir, sha, tip);
     if (file) return file;
   }
   return null;

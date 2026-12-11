@@ -57,6 +57,13 @@
 // A write the token may not make is GitHub's 403 `Resource not accessible by
 // integration`, logged as `forbidden` with the job in `job` and `detail`,
 // before the route reads or changes anything. Any other token is not judged.
+// A judged token without `workflows: write` (a GITHUB_TOKEN never has it) is
+// also held to GitHub's workflows rule (workflowChange,
+// docs/decisions/app-0017-build-tag-reserved-at-push.md) wherever the API
+// makes or moves a ref: POST and PATCH of git/refs, and a release that makes
+// its tag. A commit whose workflow files differ from the default branch's tip
+// is the same 403, logged `forbidden` with the file in `detail`, and nothing
+// is made; a push is held to it in fake-github.mjs.
 //
 // Each route names the line that calls it. A route nothing here calls is not
 // declared: the handler returns false and the caller answers 501.
@@ -193,12 +200,49 @@ export const NOT_ACCESSIBLE = {
   status: '403',
 };
 
-/** Thrown by a declared route on a write its token may not make; the handler answers it 403. */
+/**
+ * Thrown by a declared route on a write its token may not make; the handler
+ * answers it 403. Its message, the log line's `detail`, is DETAIL when given
+ * (a rule other than a missing scope), else the scope WHO lacks.
+ */
 export class Forbidden extends Error {
-  constructor(who, scope) {
-    super(`${who} has no ${[scope].flat().join(' or ')}: write`);
+  constructor(who, scope, detail) {
+    super(detail ?? `${who} has no ${[scope].flat().join(' or ')}: write`);
     this.who = who;
   }
+}
+
+/** The directory of a repository's workflow files, as a pathspec. */
+const WORKFLOWS_DIRECTORY = '.github/workflows/';
+
+/** GitHub's words refusing a ref that brings the workflow FILE to a token without `workflows` permission. */
+export function workflowRefusal(file) {
+  return `refusing to allow a GitHub App to create or update workflow \`${file}\` without \`workflows\` permission`;
+}
+
+/**
+ * GitHub's workflows rule (docs/decisions/app-0017-build-tag-reserved-at-push.md):
+ * a token without `workflows` permission may not create or move a ref (a
+ * branch, a tag, the tag a release makes) to a commit whose workflow files
+ * differ from the default branch's tip. The first file under
+ * .github/workflows/ that the commit TARGET peels to in DIR adds or changes
+ * against BASE, the tip's commit (every one it holds when BASE is null: the
+ * default branch has no commit yet); null when there is none, or when TARGET
+ * names no commit. A file the commit lacks brings nothing: an orphan gh-pages
+ * branch, which holds no workflow, is pushed with GITHUB_TOKEN as any
+ * badge publish does. GIT(dir, args) resolves to `{ code, stdout, stderr }`;
+ * throws, naming the command, when git fails.
+ */
+export async function workflowChange(git, dir, target, base) {
+  const peeled = await git(dir, ['rev-parse', '--verify', '--quiet', `${target}^{commit}`]);
+  if (peeled.code !== 0) return null;
+  const commit = peeled.stdout.toString().trim();
+  const args = base
+    ? ['diff', '--name-only', '-z', '--no-renames', '--diff-filter=AMT', base, commit, '--', WORKFLOWS_DIRECTORY]
+    : ['ls-tree', '-r', '-z', '--name-only', commit, '--', WORKFLOWS_DIRECTORY];
+  const listed = await git(dir, args);
+  if (listed.code !== 0) throw new Error(`git ${args[0]} exited ${listed.code}: ${listed.stderr}`);
+  return listed.stdout.toString().split('\0').find(Boolean) ?? null;
 }
 
 /** The token an Authorization header HEADER carries: a Bearer or token value, or a Basic password; null for none. */
@@ -501,15 +545,17 @@ function indentOf(line) {
  * The keys of the YAML block mapping in LINES (comment-free and non-blank),
  * its keys at the first line's indentation: each key to `{ value, children }`,
  * VALUE what follows its colon on its own line and CHILDREN the lines more
- * indented than it, up to the next key. A line at the keys' level that is not
- * a key (a sequence item) is no key and takes no children.
+ * indented than it, up to the next key. A sequence item at the keys' level
+ * belongs to the key before it when that key has no value on its line (YAML's
+ * `options:` over `- a` at one indentation); any other line at that level
+ * that is not a key is no key and takes no children.
  */
 function blockMapping(lines) {
   const keys = new Map();
   const indent = lines.length > 0 ? indentOf(lines[0]) : 0;
   let current = null;
   for (const line of lines) {
-    if (indentOf(line) > indent) {
+    if (indentOf(line) > indent || (/^\s*-(?:\s|$)/.test(line) && current?.value === '')) {
       current?.children.push(line);
       continue;
     }
@@ -520,19 +566,49 @@ function blockMapping(lines) {
   return keys;
 }
 
+/** TEXT trimmed, without the quotes around it when it is a quoted YAML scalar. */
+function unquoted(text) {
+  return text.trim().replace(/^(["'])(.*)\1$/, '$2');
+}
+
+/**
+ * The options of a choice input's `options:` key, FIELD (`{ value, children }`
+ * from blockMapping): a flow sequence on its line (`[internal, beta]`) or a
+ * block sequence under it (`- internal`), each unquoted; none without one.
+ */
+function optionsOf(field) {
+  if (!field) return [];
+  const flow = /^\[(.*)\]$/.exec(field.value);
+  const items = flow ? flow[1].split(',') : field.children.map((line) => line.replace(/^\s*-\s*/, ''));
+  return items.map(unquoted).filter((item) => item !== '');
+}
+
+/**
+ * Whether VALUE may be given for the dispatch input INPUT
+ * (workflowDispatchInputs): one of its options for a choice, true or false
+ * for a boolean (a JSON boolean or its string, as gh's `-f` sends it), any
+ * value for another type.
+ */
+export function allowedInput(input, value) {
+  if (input.type === 'choice') return input.options.includes(String(value));
+  if (input.type === 'boolean') return ['true', 'false'].includes(String(value));
+  return true;
+}
+
 /** A flow value the fake reads as an empty mapping: none, `{}`, `null` or `~`. */
 const EMPTY_VALUE = /^(?:|\{\s*\}|null|~)$/;
 
 /**
  * The workflow_dispatch inputs a workflow file's TEXT declares, read from the
  * top-level `on:` key without a YAML parser (the fake runs on Node alone):
- * each input's name to `{ required, defaulted }`, an empty object for the
+ * each input's name to `{ required, defaulted, type }` (`string` when it
+ * names none), with `options` for a choice (optionsOf), an empty object for the
  * trigger without inputs (`on: workflow_dispatch`, `on: [push,
  * workflow_dispatch]`, `on: { workflow_dispatch: {} }`, a `- workflow_dispatch`
  * item, `workflow_dispatch:` alone or with `inputs: {}`), or null when the
  * workflow does not declare the trigger. The inputs are read in the block form
  * every workflow here and in the template writes them (`inputs:`, a key per
- * input, `required:` and `default:` under it); inputs written in flow form
+ * input, `required:`, `default:`, `type:` and `options:` under it); inputs written in flow form
  * (`workflow_dispatch: { inputs: ... }`) throw, so the dispatch fails loudly
  * (a 500) instead of judging inputs it cannot read.
  */
@@ -563,7 +639,9 @@ export function workflowDispatchInputs(text) {
   return Object.fromEntries(
     [...blockMapping(inputs.children)].map(([name, input]) => {
       const fields = blockMapping(input.children);
-      return [name, { required: /^(?:true|True|TRUE)$/.test(fields.get('required')?.value ?? ''), defaulted: fields.has('default') }];
+      const type = unquoted(fields.get('type')?.value ?? 'string');
+      const declared = { required: /^(?:true|True|TRUE)$/.test(fields.get('required')?.value ?? ''), defaulted: fields.has('default'), type };
+      return [name, type === 'choice' ? { ...declared, options: optionsOf(fields.get('options')) } : declared];
     }),
   );
 }
@@ -770,21 +848,36 @@ export function createApi(state, log, { repository = () => null, git: runGit, au
    * Never any other revision expression (`main~1`, `@`).
    */
   const targetCommit = async (dir, target) => {
-    if (target === undefined || target === null) return commitOf(dir, await gitValue(dir, ['symbolic-ref', 'HEAD']));
+    if (target === undefined || target === null) return defaultTip(dir);
     if (typeof target !== 'string') return null;
     if (OBJECT.test(target)) return (await isType(dir, target, 'commit')) ? target : null;
     return commitOf(dir, `refs/heads/${target}`);
   };
+  /** The commit of DIR's default branch (its HEAD), or null when the branch has none. */
+  const defaultTip = async (dir) => commitOf(dir, await gitValue(dir, ['symbolic-ref', 'HEAD']));
+  /**
+   * GitHub's workflows rule (workflowChange) for a ref GRANT's token creates
+   * or moves in DIR to TARGET: a Forbidden naming the workflow file when the
+   * token has no `workflows: write` and TARGET's workflow files differ from
+   * the default branch's tip. A token not judged (GRANT null) may.
+   */
+  const checkWorkflows = async (grant, dir, target) => {
+    if (!grant || allows(grant.permissions, 'workflows')) return;
+    const file = await workflowChange(git, dir, target, await defaultTip(dir));
+    if (file) throw new Forbidden(grant.who, 'workflows', `${grant.who}: ${workflowRefusal(file)}`);
+  };
   /**
    * Make RELEASE's tag in DIR at its target_commitish when the repository
    * lacks it (its tag name already checked); false when the target names no
-   * commit.
+   * commit. GRANT's token is held to the workflows rule (checkWorkflows), as
+   * a tag the release makes is a new ref; a tag that is there is made by no one.
    */
-  const makeTag = async (dir, release) => {
+  const makeTag = async (dir, release, grant) => {
     const tag = `refs/tags/${release.tag_name}`;
     if (await refSha(dir, tag)) return true;
     const commit = await targetCommit(dir, release.target_commitish);
     if (!commit) return false;
+    await checkWorkflows(grant, dir, commit);
     await gitValue(dir, ['update-ref', tag, commit, '']);
     return true;
   };
@@ -947,6 +1040,7 @@ export function createApi(state, log, { repository = () => null, git: runGit, au
         typeof ref === 'string' && /^refs\/[^/]+\/./.test(ref) && typeof sha === 'string' && OBJECT.test(sha) && (await git(dir, ['check-ref-format', ref])).code === 0;
       if (!valid) return answer(422, { message: 'Invalid request' });
       if (await refSha(dir, ref)) return answer(422, { message: 'Reference already exists' });
+      await checkWorkflows(grant, dir, sha);
       if ((await git(dir, ['update-ref', ref, sha, ''])).code !== 0) return answer(422, { message: 'Object does not exist' });
       return answer(201, await refView(dir, ref, sha));
     }
@@ -1019,7 +1113,7 @@ export function createApi(state, log, { repository = () => null, git: runGit, au
         if (holder(route, fields.tag_name)) {
           return answer(422, validationFailed('Release', 'tag_name', 'already_exists', 'releases/releases#create-a-release'));
         }
-        if (!fields.draft && !(await makeTag(dir, fields))) return cannotMakeTag(fields);
+        if (!fields.draft && !(await makeTag(dir, fields, grant))) return cannotMakeTag(fields);
         const release = { id: newReleaseId(), repository: full(route), ...fields, assets: [] };
         state.releases.push(release);
         return answer(201, releaseView(release));
@@ -1044,7 +1138,7 @@ export function createApi(state, log, { repository = () => null, git: runGit, au
         if ((moved || publishes) && holder(route, next.tag_name, release)) {
           return answer(422, validationFailed('Release', 'tag_name', 'already_exists', 'releases/releases#update-a-release'));
         }
-        if (publishes && !(await makeTag(dir, next))) return cannotMakeTag(next);
+        if (publishes && !(await makeTag(dir, next, grant))) return cannotMakeTag(next);
         Object.assign(release, fields);
         return answer(200, releaseView(release));
       });
@@ -1191,8 +1285,14 @@ export function createApi(state, log, { repository = () => null, git: runGit, au
     // (`Unexpected inputs provided: ["x"]`, the names in a JSON array), and
     // every required input without a default (`Required input 'x' not
     // provided`), each a 422. The messages are GitHub's as remembered; the
-    // required one is not confirmed against a live answer. GitHub's limit of
-    // 25 inputs is on the workflow file, which a dispatch here never checks.
+    // required one is not confirmed against a live answer. A value given for a
+    // `type: choice` input must be one of its options, and one for a `type:
+    // boolean` input true or false (allowedInput): `Provided value 'x' for
+    // input 'y' not in the list of allowed values`, a 422, GitHub's words for
+    // a choice as remembered; that it refuses a boolean the same way is
+    // inferred, a boolean input being the choice of true and false. GitHub's
+    // limit of 25 inputs is on the workflow file, which a dispatch here never
+    // checks.
     if ((route = on('POST', '/actions/workflows/(\\d+)/dispatches', 'actions'))) {
       const dir = repository(route[1], route[2]);
       const file = dir && workflowOf(route);
@@ -1213,6 +1313,8 @@ export function createApi(state, log, { repository = () => null, git: runGit, au
       if (unexpected.length > 0) return refused(`Unexpected inputs provided: ${JSON.stringify(unexpected)}`);
       const missing = Object.entries(dispatchInputs).find(([name, input]) => input.required && !input.defaulted && !Object.hasOwn(inputs, name));
       if (missing) return refused(`Required input '${missing[0]}' not provided`);
+      const disallowed = Object.entries(inputs).find(([name, value]) => !allowedInput(dispatchInputs[name], value));
+      if (disallowed) return refused(`Provided value '${disallowed[1]}' for input '${disallowed[0]}' not in the list of allowed values`);
       state.dispatches.push({ repository: full(route), workflow: file, ref, inputs });
       return answer(204);
     }
@@ -1478,6 +1580,7 @@ export function createApi(state, log, { repository = () => null, git: runGit, au
       const { sha = '', force } = json(body);
       if (!OBJECT.test(sha)) return answer(422, { message: 'Invalid request' });
       if (force !== true && (await git(dir, ['merge-base', '--is-ancestor', current, sha])).code !== 0) return answer(422, { message: 'Update is not a fast forward' });
+      await checkWorkflows(grant, dir, sha);
       if ((await git(dir, ['update-ref', ref, sha])).code !== 0) return answer(422, { message: 'Object does not exist' });
       return answer(200, await refView(dir, ref, sha));
     }

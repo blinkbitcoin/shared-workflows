@@ -690,7 +690,10 @@ fake GitHub's `GET /__state?repository=<consumer repository>`, read from
 inside the cell) and its `ota-state.json` (the OTA fake's `GET /__state`: each
 platform's updates with their branch, runtime version and status, and every
 manifest asked for with what was served), and checks the scenario's directory
-against its `expect.json`: the jobs' results, the artifacts, the GitHub state,
+against its `expect.json`: the jobs' results, the error lines a job must have
+written (`"errors": {"<job>": ["text", ...]}`, each text found in one of the
+job's `::error::` lines, which act records in act.jsonl as `command: "error"`
+entries), the artifacts, the GitHub state,
 the OTA state (`"ota": {"ios": [...], "android": [...], "manifests": [...]}`,
 each entry matched by the fields it gives) and the
 request counts, where the sink (beyond `sink-allowed`), the stores sink, and

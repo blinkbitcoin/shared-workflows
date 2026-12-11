@@ -42,6 +42,9 @@
 // graphqlScope, createAuthority's judging and App tokens narrowed or refused,
 // a write the job may not make a 403 logged as forbidden with its job that
 // changes nothing, a label by either scope, a GraphQL query needing none),
+// GitHub's workflows rule (workflowChange, and a ref or a release's tag made
+// or moved to a commit whose workflows differ from the default branch's tip
+// refused 403 without workflows: write), a dispatch's choice and boolean values,
 // refs refused for a body of the wrong type,
 // fewer than two slashes, a NUL byte or the default branch, a force that is
 // not `true`, an annotated tag's type, branches and trees by an encoded or tag
@@ -82,8 +85,10 @@ import {
   repositoryView,
   treeBytes,
   untaggedName,
+  workflowChange,
   workflowDispatchInputs,
   workflowId,
+  workflowRefusal,
 } from '../scripts/integration/fake-github-api.mjs';
 
 const SHA = 'a'.repeat(40);
@@ -655,11 +660,42 @@ test('workflowDispatchInputs reads the inputs of the workflow_dispatch trigger i
     '    runs-on: ubuntu-latest',
   ].join('\n');
   assert.deepEqual(workflowDispatchInputs(template), {
-    channel: { required: true, defaulted: true },
-    ref: { required: true, defaulted: false },
-    rollout: { required: false, defaulted: true },
-    dry_run: { required: false, defaulted: false },
+    channel: { required: true, defaulted: true, type: 'choice', options: ['internal', 'beta'] },
+    ref: { required: true, defaulted: false, type: 'string' },
+    rollout: { required: false, defaulted: true, type: 'string' },
+    dry_run: { required: false, defaulted: false, type: 'string' },
   });
+  const typed = [
+    'on:',
+    '  workflow_dispatch:',
+    '    inputs:',
+    '      track:',
+    '        type: "choice"',
+    '        options:',
+    '          - internal',
+    "          - 'production'",
+    '      compact:',
+    '        type: choice',
+    '        options:',
+    '        - a',
+    '        - "b"',
+    '        required: false',
+    '      flow:',
+    "        type: 'choice'",
+    '        options: ["x", y, ]',
+    '      bare:',
+    '        type: choice',
+    '      dry:',
+    '        type: boolean',
+    '        default: false',
+  ].join('\n');
+  assert.deepEqual(workflowDispatchInputs(typed), {
+    track: { required: false, defaulted: false, type: 'choice', options: ['internal', 'production'] },
+    compact: { required: false, defaulted: false, type: 'choice', options: ['a', 'b'] },
+    flow: { required: false, defaulted: false, type: 'choice', options: ['x', 'y'] },
+    bare: { required: false, defaulted: false, type: 'choice', options: [] },
+    dry: { required: false, defaulted: true, type: 'boolean' },
+  }, 'a quoted type, options in a block sequence (indented or not) or a flow one, a choice without options, a boolean');
   for (const text of ['on: { workflow_dispatch: { inputs: { a: {} } } }', 'on:\n  workflow_dispatch: { inputs: { a: {} } }\n', 'on:\n  workflow_dispatch:\n    inputs: { a: {} }\n']) {
     assert.throws(() => workflowDispatchInputs(text), /only in block form/, text);
   }
@@ -667,7 +703,7 @@ test('workflowDispatchInputs reads the inputs of the workflow_dispatch trigger i
   assert.deepEqual(workflowDispatchInputs('on:\n  workflow_dispatch: something\n'), {}, 'a value that names no inputs');
 });
 
-test('a dispatch passes only the inputs the workflow declares at its ref, and every required one without a default: GitHub 422 otherwise', async () => {
+test('a dispatch passes only the inputs the workflow declares at its ref, every required one without a default, and a choice among its options or a boolean true or false: GitHub 422 otherwise', async () => {
   const declaring = 'on:\n  workflow_dispatch:\n    inputs:\n      tag:\n        required: true\n      channel:\n        required: true\n        default: internal\n      note:\n        type: string\n';
   const { options, dir } = repositories({ '.github/workflows/cd.yml': declaring, '.github/workflows/plain.yml': 'on: workflow_dispatch\n' });
   const { state, call } = api({}, options);
@@ -695,6 +731,16 @@ test('a dispatch passes only the inputs the workflow declares at its ref, and ev
     ['plain.yml', 'main', {}],
     ['plain.yml', 'later', { x: '1' }],
   ]);
+  const typed = 'on:\n  workflow_dispatch:\n    inputs:\n      track:\n        type: choice\n        options: [internal, production]\n      dry:\n        type: boolean\n      note:\n        type: string\n';
+  branch(dir, 'typed', { '.github/workflows/plain.yml': typed });
+  const typedCall = (inputs) => dispatch('plain.yml', { ref: 'typed', inputs });
+  for (const [inputs, value, name] of [[{ track: 'nightly' }, 'nightly', 'track'], [{ track: 'internal', dry: 'maybe' }, 'maybe', 'dry'], [{ dry: 1 }, '1', 'dry'], [{ track: 'Internal' }, 'Internal', 'track']]) {
+    await refused('plain.yml', { ref: 'typed', inputs }, `Provided value '${value}' for input '${name}' not in the list of allowed values`);
+  }
+  for (const inputs of [{ track: 'production', dry: 'true', note: 'anything' }, { dry: false }, { dry: true }, { dry: 'false' }, {}]) {
+    assert.equal((await typedCall(inputs)).status, 204, `allowed: ${JSON.stringify(inputs)}`);
+  }
+  assert.equal(state.dispatches.length, 9, 'only the allowed ones recorded');
   branch(dir, 'flow', { '.github/workflows/plain.yml': 'on: { workflow_dispatch: { inputs: { x: {} } } }\n' });
   await assert.rejects(dispatch('plain.yml', { ref: 'flow' }), /only in block form/, 'inputs it cannot read fail loudly');
 });
@@ -1586,4 +1632,75 @@ test('a write the token may not make is GitHub 403, logged forbidden with its jo
   const full = await call('POST', '/app/installations/1/access_tokens', { body: {} });
   assert.deepEqual(full.body.permissions, { contents: 'write' });
   assert.equal((await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v1' }, headers: { ...app, authorization: `token ${full.body.token}` } })).status, 201);
+});
+
+test('workflowChange: the first workflow file a commit adds or changes against the tip, every one with no tip; none it lacks, and none for what is not a commit; git failing throws', async () => {
+  const { options, dir, commit } = repositories({ '.github/workflows/ci.yml': 'on: push\n', 'b.txt': 'b\n' });
+  const run = options.git;
+  assert.equal(await workflowChange(run, dir, commit, commit), null, 'the tip itself');
+  assert.equal(await workflowChange(run, dir, commit, null), '.github/workflows/ci.yml', 'no tip: every workflow the commit holds');
+  const plain = branch(dir, 'plain', { 'b.txt': 'changed\n' });
+  assert.equal(await workflowChange(run, dir, plain, commit), null, 'a change outside .github/workflows/');
+  const added = branch(dir, 'added', { '.github/workflows/cd.yml': 'on: push\n' });
+  assert.equal(await workflowChange(run, dir, added, commit), '.github/workflows/cd.yml');
+  assert.equal(await workflowChange(run, dir, commit, added), null, 'a workflow the commit lacks brings nothing');
+  const changed = branch(dir, 'changed', { '.github/workflows/ci.yml': 'on: pull_request\n' });
+  assert.equal(await workflowChange(run, dir, 'refs/heads/changed', commit), '.github/workflows/ci.yml', 'a ref name peels to its commit');
+  assert.equal(await workflowChange(run, dir, changed, commit), '.github/workflows/ci.yml');
+  const removed = branch(dir, 'removed', { '.github/workflows/ci.yml': null });
+  assert.equal(await workflowChange(run, dir, removed, commit), null, 'a removed workflow brings nothing');
+  const tree = git(dir, 'rev-parse', `${commit}^{tree}`);
+  for (const target of [tree, SHA]) assert.equal(await workflowChange(run, dir, target, commit), null, `${target} is not a commit`);
+  const failing = async (cwd, args) => (args[0] === 'rev-parse' ? run(cwd, args) : { code: 2, stdout: Buffer.alloc(0), stderr: 'broke' });
+  await assert.rejects(workflowChange(failing, dir, added, commit), /git diff exited 2: broke/);
+  await assert.rejects(workflowChange(failing, dir, added, null), /git ls-tree exited 2: broke/);
+  assert.equal(workflowRefusal('.github/workflows/x.yml'), 'refusing to allow a GitHub App to create or update workflow `.github/workflows/x.yml` without `workflows` permission');
+});
+
+test("the workflows rule: a judged token without workflows: write may not make or move a ref, or a release's tag, to a commit whose workflows differ from the default branch's tip", async () => {
+  const { options, dir, commit: old } = repositories({ '.github/workflows/ci.yml': 'on: push\n' });
+  // main moves on with a workflow change: the old commit's workflows now differ from the tip.
+  const tip = branch(dir, 'main', { '.github/workflows/ci.yml': 'on: pull_request\n' });
+  let permissions = { contents: 'write' };
+  const authority = createAuthority({ jobOf: async () => ({ who: 'caller/Prepare', permissions }) });
+  const { state, entries, call } = api({}, { ...options, authority });
+  const tagOf = (name) => {
+    try {
+      return git(dir, 'rev-parse', '--verify', '--quiet', `refs/${name}`);
+    } catch {
+      return null;
+    }
+  };
+  const detail = 'caller/Prepare: refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` without `workflows` permission';
+  const forbidden = async (method, target, body, what) => {
+    const answered = await call(method, target, { body });
+    assert.deepEqual([answered.status, answered.body], [403, NOT_ACCESSIBLE], what);
+    assert.deepEqual([entries.at(-1).outcome, entries.at(-1).job, entries.at(-1).detail], ['forbidden', 'caller/Prepare', detail], what);
+  };
+  await forbidden('POST', '/repos/o/r/git/refs', { ref: 'refs/tags/v1-build.1', sha: old }, 'a tag the refs API makes');
+  assert.equal(tagOf('tags/v1-build.1'), null, 'and nothing made');
+  await forbidden('POST', '/repos/o/r/releases', { tag_name: 'v1', target_commitish: old }, 'a release that makes its tag');
+  assert.deepEqual([state.releases, tagOf('tags/v1')], [[], null]);
+  const draft = await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v2', draft: true, target_commitish: old } });
+  assert.equal(draft.status, 201, 'a draft makes no tag');
+  await forbidden('PATCH', `/repos/o/r/releases/${draft.body.id}`, { draft: false }, 'publishing a draft makes its tag');
+  assert.deepEqual([state.releases[0].draft, tagOf('tags/v2')], [true, null]);
+  assert.equal((await call('POST', '/repos/o/r/git/refs', { body: { ref: 'refs/heads/topic', sha: tip } })).status, 201, 'a ref at the tip itself');
+  await forbidden('PATCH', '/repos/o/r/git/refs/heads/topic', { sha: old, force: true }, 'a ref moved to the older commit');
+  assert.equal(tagOf('heads/topic'), tip);
+  assert.equal((await call('POST', '/repos/o/r/git/refs', { body: { ref: 'refs/tags/v3', sha: SHA } })).status, 422, 'an object not there is still a 422');
+  // A tag that is there is made by no one: the release on a reserved tag is created (reserve-tag.sh's design).
+  git(dir, 'tag', 'v1', old);
+  assert.equal((await call('POST', '/repos/o/r/releases', { body: { tag_name: 'v1', target_commitish: old } })).status, 201);
+  // A token with workflows: write may; so may one not judged.
+  permissions = { contents: 'write', workflows: 'write' };
+  assert.equal((await call('PATCH', `/repos/o/r/releases/${draft.body.id}`, { body: { draft: false } })).status, 200);
+  assert.equal(tagOf('tags/v2'), old);
+  const unjudged = api({}, options);
+  assert.equal((await unjudged.call('POST', '/repos/o/r/git/refs', { body: { ref: 'refs/tags/v4', sha: old } })).status, 201);
+});
+
+test('the Forbidden of a rule names its own detail; of a scope, the scope the token lacks', () => {
+  assert.equal(new Forbidden('a job', ['issues', 'pull-requests']).message, 'a job has no issues or pull-requests: write');
+  assert.equal(new Forbidden('a job', 'workflows', 'a job: refused').message, 'a job: refused');
 });

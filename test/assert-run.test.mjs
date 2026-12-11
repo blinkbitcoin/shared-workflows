@@ -367,19 +367,32 @@ describe('naming requests and jobs', () => {
 });
 
 describe('declared jobs', () => {
-  const declared = JSON.stringify({ ids: ['prepare', 'lane', 'seed'], names: ['Store', 'prepare', 'lane', 'Seed'] });
+  const declared = JSON.stringify({
+    ids: ['prepare', 'lane', 'seed', 'listing', 'store'],
+    names: ['Store', 'prepare', 'lane', 'Seed', 'Push iOS listing', 'Publish store'],
+  });
 
   test('a key that names no declared job fails naming the declared ids, even for skipped', () => {
     const { runDir } = fixture({ run: run({ 'declared-jobs.json': declared }) });
     assert.deepEqual(assertRun(runDir, { jobs: { preparex: 'skipped', 'A/B/Stor': 'skipped' } }, []).failures, [
-      'jobs.preparex: the caller declares no job preparex; it has: prepare, lane, seed',
-      'jobs.A/B/Stor: the caller declares no job A/B/Stor; it has: prepare, lane, seed',
+      'jobs.preparex: the caller declares no job preparex; it has: prepare, lane, seed, listing, store',
+      'jobs.A/B/Stor: the caller declares no job A, which the path names; it has: Store, prepare, lane, Seed, Push iOS listing, Publish store',
     ]);
   });
 
-  test('a declared id, a path ending in a declared name or id, and an unwritten skip pass', () => {
+  test('a path is checked segment by segment: a wrong segment before the last fails as unknown, whatever result it expects', () => {
     const { runDir } = fixture({ run: run({ 'declared-jobs.json': declared }) });
-    const jobs = { prepare: 'success', seed: 'skipped', 'Push iOS listing/Publish store/Store': 'skipped', 'X/Y/lane': 'skipped' };
+    const jobs = { 'Push iOs listing/Publish store/Store': 'skipped', 'Push iOS listing/Nonsense/Store': 'success', 'Push iOS listing/Publish store/Store ': 'skipped' };
+    assert.deepEqual(assertRun(runDir, { jobs }, []).failures, [
+      'jobs.Push iOs listing/Publish store/Store: the caller declares no job Push iOs listing, which the path names; it has: Store, prepare, lane, Seed, Push iOS listing, Publish store',
+      'jobs.Push iOS listing/Nonsense/Store: the caller declares no job Nonsense, which the path names; it has: Store, prepare, lane, Seed, Push iOS listing, Publish store',
+      'jobs.Push iOS listing/Publish store/Store : the caller declares no job Store , which the path names; it has: Store, prepare, lane, Seed, Push iOS listing, Publish store',
+    ]);
+  });
+
+  test('a declared id, a path whose every segment is a declared name or id, and an unwritten skip pass', () => {
+    const { runDir } = fixture({ run: run({ 'declared-jobs.json': declared }) });
+    const jobs = { prepare: 'success', seed: 'skipped', 'Push iOS listing/Publish store/Store': 'skipped', 'listing/store/lane': 'skipped' };
     assert.deepEqual(assertRun(runDir, { jobs }, []).failures, []);
   });
 
@@ -392,6 +405,62 @@ describe('declared jobs', () => {
     for (const text of ['[]', '{"ids": []}', '{"ids": [], "names": {}}']) {
       const { runDir } = fixture({ run: run({ 'declared-jobs.json': text }) });
       assert.throws(() => assertRun(runDir, { jobs: {} }, []), /declared-jobs\.json: must be \{"ids"/);
+    }
+  });
+});
+
+describe('errors', () => {
+  const error = (name, jobID, arg) => ({ job: name, jobID, command: 'error', arg, level: 'info', msg: arg });
+  const errorRun = (extra = {}) =>
+    run({
+      'act.jsonl': lines([
+        job('c', 'prepare', 'success'),
+        { job: 'caller/Check ', jobID: 'check', jobResult: 'failure' },
+        error('caller/Check ', 'check', '2 pinned versions are older than their limit while a newer release exists: a, b'),
+        error('caller/Check', 'check', 'another line'),
+        { job: 'caller/Check', jobID: 'check', command: 'error', arg: 7 },
+        error('Push iOS listing/Publish store/Store', 'lane', 'the iOS lane broke'),
+        error('Push Android listing/Publish store/Store', 'lane', 'the Android lane broke'),
+      ]),
+      ...extra,
+    });
+
+  test("the text present in one of the job's error lines holds, by its id or its trimmed path", () => {
+    const { runDir } = fixture({ run: errorRun() });
+    const errors = {
+      check: ['pinned versions are older than their limit while a newer release exists', 'another'],
+      'Push iOS listing/Publish store/Store': ['iOS lane'],
+    };
+    assert.deepEqual(assertRun(runDir, { jobs: {}, errors }, []).failures, []);
+  });
+
+  test('a text missing fails naming the job, the text and the lines it has; a job with none says none and lists the run', () => {
+    const { runDir } = fixture({ run: errorRun() });
+    const errors = { check: ['crashed'], 'Push Android listing/Publish store/Store': ['iOS lane'], prepare: ['x'], missing: ['y'] };
+    assert.deepEqual(assertRun(runDir, { jobs: {}, errors }, []).failures, [
+      'errors.check: expected an error containing "crashed", got "2 pinned versions are older than their limit while a newer release exists: a, b", "another line"',
+      'errors.Push Android listing/Publish store/Store: expected an error containing "iOS lane", got "the Android lane broke"',
+      'errors.prepare: expected an error containing "x", got none',
+      'errors.missing: expected an error containing "y", got none (the run\'s job ids: prepare, check, lane)',
+    ]);
+  });
+
+  test('a job id act ran under two paths is ambiguous; an unknown job key fails as an unknown jobs key does', () => {
+    const { runDir } = fixture({ run: errorRun({ 'declared-jobs.json': JSON.stringify({ ids: ['check', 'lane'], names: ['Check', 'Store'] }) }) });
+    assert.deepEqual(assertRun(runDir, { jobs: {}, errors: { lane: ['broke'], checkx: ['x'], 'caller/Check': ['y'] } }, []).failures, [
+      'errors.lane: act ran job id lane as Push iOS listing/Publish store/Store and Push Android listing/Publish store/Store; name the job by one of those paths',
+      'errors.checkx: the caller declares no job checkx; it has: check, lane',
+      'errors.caller/Check: the caller declares no job caller, which the path names; it has: Check, Store',
+    ]);
+  });
+
+  test('errors must be an object of lists of texts', () => {
+    for (const errors of [[], 'x', { check: 'x' }, { check: [''] }, { check: [1] }]) {
+      const { runDir, scenarioDir } = fixture({ run: run(), scenario: { 'expect.json': JSON.stringify({ jobs: {}, errors }) } });
+      const out = { stdout: '', stderr: '' };
+      const io = { stdout: { write: (text) => (out.stdout += text) }, stderr: { write: (text) => (out.stderr += text) } };
+      assert.equal(main([runDir, scenarioDir], io), 2, JSON.stringify(errors));
+      assert.match(out.stderr, /"errors" must be an object|errors\.check must be a list of texts/, JSON.stringify(errors));
     }
   });
 });
