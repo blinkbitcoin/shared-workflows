@@ -443,7 +443,9 @@ rm_inside_roots() {
 }
 
 @test "a busy mark older than the last boot is passed over: the reboot ended its job" {
-  busy 2 "$(date -v-1H +%Y%m%d%H%M)"
+  # BSD date takes -v, GNU date -d; neither knows the other.
+  hour_ago="$(date -v-1H +%Y%m%d%H%M 2>/dev/null || date -d '1 hour ago' +%Y%m%d%H%M)"
+  busy 2 "$hour_ago"
   stub_cmd sysctl 'echo "{ sec = $(date +%s), usec = 0 } now"'
   fill_caches
   FAKE_DU_PNPM_KB=$((50 * GB)) cleanup completed

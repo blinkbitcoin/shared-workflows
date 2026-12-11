@@ -97,7 +97,7 @@ clean() { run bash "$SCRIPT" --config "$CONFIG"; }
   [ "$status" -eq 0 ] || fail "failed: $output"
   contains "$output" "pnpm-store: 25 GB, over its cap of 20 GB: emptying it" || fail "no emptying: $output"
   [ ! -e "$HOME_DIR/cache/pnpm-store/x" ] && [ -d "$HOME_DIR/cache/pnpm-store" ] || fail "the store was not emptied and remade"
-  [ "$(stat -f %Lp "$HOME_DIR/cache/pnpm-store" 2> /dev/null || stat -c %a "$HOME_DIR/cache/pnpm-store")" = 777 ] || fail "the store is not writable by the guest"
+  [ "$(stat -c %a "$HOME_DIR/cache/pnpm-store" 2> /dev/null || stat -f %Lp "$HOME_DIR/cache/pnpm-store")" = 777 ] || fail "the store is not writable by the guest"
   [ -e "$HOME_DIR/cache/cocoapods/x" ] || fail "the cache under its cap was emptied"
   [ ! -e "$STATE/cache-cleaning" ] || fail "the marker was left"
 }

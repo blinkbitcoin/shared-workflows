@@ -319,7 +319,7 @@ host_busy() {
   local mark="$HOME/.macos-runner/busy/$1" booted made
   [ -f "$mark" ] && [ -n "$(find "$mark" -mmin -1440 2>/dev/null)" ] || return 1
   booted="$(sysctl -n kern.boottime 2>/dev/null | sed -n 's/.*{ sec = \([0-9]*\).*/\1/p')" || booted=""
-  made="$(stat -f %m "$mark" 2>/dev/null || stat -c %Y "$mark" 2>/dev/null)" || made=""
+  made="$(stat -c %Y "$mark" 2>/dev/null || stat -f %m "$mark" 2>/dev/null)" || made=""
   [ -z "$booted" ] || [ -z "$made" ] || [ "$made" -ge "$booted" ]
 }
 

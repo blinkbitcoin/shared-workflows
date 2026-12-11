@@ -80,8 +80,13 @@ SECRETS="JWT_SECRET EXPO_ACCESS_TOKEN PUBLIC_EXPO_KEY_B64 PRIVATE_EXPO_KEY_B64"
   [ "$status" -eq 0 ] || fail "docker compose refused the file with the example filled in: $output"
   run docker compose --project-directory "$OTA_DIR" -f "$COMPOSE" --env-file "$EXAMPLE" config --quiet
   [ "$status" -ne 0 ] || fail "docker compose accepted the unedited example, so a server could start with a known secret"
+  # One secret left empty at a time: some Compose releases name every empty
+  # variable in one error, others only the first they meet.
   for name in $SECRETS; do
-    contains "$output" "set $name in .env" || fail "the unedited example's empty $name was not named: $output"
+    sed -E "s/^$name=.*/$name=/" "$filled" > "$BATS_TEST_TMPDIR/without-$name.env"
+    run docker compose --project-directory "$OTA_DIR" -f "$COMPOSE" --env-file "$BATS_TEST_TMPDIR/without-$name.env" config --quiet
+    [ "$status" -ne 0 ] || fail "docker compose accepted an empty $name"
+    contains "$output" "set $name in .env" || fail "the empty $name was not named: $output"
   done
   run env -i PATH="$PATH" HOME="$HOME" docker compose --project-directory "$BATS_TEST_TMPDIR" -f "$COMPOSE" \
     --env-file /dev/null config --quiet

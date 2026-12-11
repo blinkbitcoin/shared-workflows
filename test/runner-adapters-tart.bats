@@ -199,7 +199,7 @@ set_up_once() {
   [ "$status" -eq 0 ] || fail "failed: $output"
   [ -x "$W/apps/tart.app/Contents/MacOS/tart" ] && [ -L "$W/bin/tart" ] || fail "Tart not installed and linked"
   for dir in cache cache/pnpm-store cache/cocoapods; do
-    [ "$(stat -f %Lp "$RUNNER_HOME/$dir" 2> /dev/null || stat -c %a "$RUNNER_HOME/$dir")" = 777 ] || fail "$dir is not writable by the guest"
+    [ "$(stat -c %a "$RUNNER_HOME/$dir" 2> /dev/null || stat -f %Lp "$RUNNER_HOME/$dir")" = 777 ] || fail "$dir is not writable by the guest"
   done
   [ -f "$RUNNER_HOME/ssh/id_ed25519.pub" ] || fail "no key"
   config="$(cat "$RUNNER_HOME/runner.env")"

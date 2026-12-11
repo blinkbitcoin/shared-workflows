@@ -55,7 +55,8 @@ setup() {
   mkdir -p "$MAC_HOME" "$TMPDIR"
   printf '[user]\n\tname = Test\n\temail = test@example.com\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n' \
     >"$GIT_CONFIG_GLOBAL"
-  unset REMOTE_RUNNER_HOME REMOTE_SETUP_COMMAND RUNNER_HOME FAKE_RUNNER_NAMES GITHUB_STEP_SUMMARY \
+  # RUNNER_NAME too: GitHub's Actions runner sets it to its own name in every job.
+  unset REMOTE_RUNNER_HOME REMOTE_SETUP_COMMAND RUNNER_HOME RUNNER_NAME FAKE_RUNNER_NAMES GITHUB_STEP_SUMMARY \
     RUNNER_XCODE_XIP RUNNER_IMAGE RUNNER_APP_ID RUNNER_APP_INSTALLATION_ID RUNNER_VM_CPU RUNNER_VM_MEMORY_GB
   # One look at GitHub unless a test says otherwise, so a broken case fails fast.
   export REMOTE_SETUP_WAIT_SECONDS=0

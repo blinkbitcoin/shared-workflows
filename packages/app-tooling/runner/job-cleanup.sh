@@ -198,7 +198,7 @@ boot_time() {
 }
 
 # modified PATH: when PATH last changed, in seconds since the epoch.
-modified() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || true; }
+modified() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || true; }
 
 # lock_stale DIRECTORY: the lock at DIRECTORY was left by a hook that is gone:
 # its process has exited, it is older than the last boot (a process id is
