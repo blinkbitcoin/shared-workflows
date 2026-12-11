@@ -390,6 +390,11 @@ describe('declared jobs', () => {
     ]);
   });
 
+  test('a bare declared name passes as a key: act names a job the caller runs itself by its name, one segment', () => {
+    const { runDir } = fixture({ run: run({ 'declared-jobs.json': declared }) });
+    assert.deepEqual(assertRun(runDir, { jobs: { Seed: 'skipped', 'Push iOS listing': 'skipped' } }, []).failures, []);
+  });
+
   test('a declared id, a path whose every segment is a declared name or id, and an unwritten skip pass', () => {
     const { runDir } = fixture({ run: run({ 'declared-jobs.json': declared }) });
     const jobs = { prepare: 'success', seed: 'skipped', 'Push iOS listing/Publish store/Store': 'skipped', 'listing/store/lane': 'skipped' };

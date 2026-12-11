@@ -186,7 +186,11 @@ function describeIds(pathsById) {
 function checkDeclared(name, declared, field = 'jobs') {
   if (!declared) return undefined;
   if (!name.includes('/')) {
-    return declared.ids.includes(name) ? undefined : `${field}.${name}: the caller declares no job ${name}; it has: ${declared.ids.join(', ')}`;
+    // A bare key is a job's id, or the path act writes for a job the caller
+    // runs itself: its name, one segment.
+    return declared.ids.includes(name) || declared.names.includes(name)
+      ? undefined
+      : `${field}.${name}: the caller declares no job ${name}; it has: ${declared.ids.join(', ')}`;
   }
   // A path names a job at each level (act's `job` field): every segment must
   // be a declared id or job name, or the path names no job the run can have.

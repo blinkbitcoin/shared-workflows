@@ -21,6 +21,13 @@ runner_fakes() {
   export RUNNER_URL=https://github.com/example-organisation RUNNER_NAME=mac-one SETUP_RETRY_DELAY=0
   export FAKE_AUTOLOGIN_USER
   FAKE_AUTOLOGIN_USER="$(id -un)"
+  # The Xcode the host adapter looks for, by the name the iOS jobs select
+  # (Xcode_<pinned version>.app), in an /Applications of this test's own: the
+  # machine's real one must never decide a test.
+  local pinned_xcode
+  pinned_xcode="$(. "$REPO_ROOT/scripts/lib/versions.sh" && printf '%s' "$IOS_XCODE_VERSION")"
+  export WORKFLOWS_APPLICATIONS_DIR="$BASE/Applications"
+  mkdir -p "$WORKFLOWS_APPLICATIONS_DIR/Xcode_$pinned_xcode.app/Contents/Developer"
 
   stub_cmd uname 'if [ "$1" = -m ]; then echo "${FAKE_ARCH:-arm64}"; else echo Darwin; fi'
   stub_cmd df '[ -z "${FAKE_DF_FAIL:-}" ] || exit 1

@@ -416,10 +416,12 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
   FAKE_ACT_STATUS=1 FAKE_ACT_JOBS="$(act_jobs '{"job":"fails-on-purpose.yml/build","jobID":"build","jobResult":"failure"}')" run bash "$SCRIPT" fails-on-purpose
   [ "$status" -eq 0 ] || fail "status $status: $output"
   contains "$output" "PASS fails-on-purpose" || fail "no PASS line: $output"
-  # The same job named by its path, as act pads it, segment by segment.
+  # The same job named by its path, as act writes it (the job's name, padded),
+  # each segment trimmed.
   rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
-  printf '{"jobs": {"fails-on-purpose.yml/build": "failure"}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/fails-on-purpose/expect.json"
-  FAKE_ACT_STATUS=1 FAKE_ACT_JOBS="$(act_jobs '{"job":" fails-on-purpose.yml /build   ","jobID":"build","jobResult":"failure"}')" run bash "$SCRIPT" fails-on-purpose
+  scenario fails-on-purpose $'on: workflow_dispatch\njobs:\n  build:\n    name: Build app\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo'
+  printf '{"jobs": {"Build app": "failure"}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/fails-on-purpose/expect.json"
+  FAKE_ACT_STATUS=1 FAKE_ACT_JOBS="$(act_jobs '{"job":" Build app   ","jobID":"build","jobResult":"failure"}')" run bash "$SCRIPT" fails-on-purpose
   [ "$status" -eq 0 ] || fail "named by its path, status $status: $output"
   contains "$output" "PASS fails-on-purpose" || fail "no PASS line for the path: $output"
 }

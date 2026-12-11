@@ -242,7 +242,7 @@ rm_inside_roots() {
 }
 
 # tools_without DIRECTORY NAME...: DIRECTORY holding a link to every tool the
-# script uses, but not the NAMEs given, so `command -v NAME` finds nothing.
+# script uses, but none of the tools named, so `command -v` finds none of them.
 tools_without() {
   local directory="$1" tool path
   shift
