@@ -751,6 +751,13 @@ sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF | --from DIR] [-
   `eslint-plugin-expo` for the oxlint preset, and `globals`, `typescript-eslint`
   and `@typescript-eslint/*` while another file imports them, and rewrites a script that still runs `eslint`: the shared command
   of its name, or the script without its `eslint` commands (`lib/sync-eslint.mjs`).
+  Biome formats, so it removes Prettier the same way: a `.prettierrc*` or
+  `prettier.config.*` (with any `.prettierignore` and `package.json` `prettier`
+  key) is deleted, `prettier`, its plugins and shareable configurations dropped
+  (`prettier` kept while another file imports it), and a script that still runs
+  `prettier` rewritten after the ESLint rewrite (`lib/sync-prettier.mjs`; the
+  shared part is `lib/sync-removal.mjs`, and the script rewrite
+  `lib/sync-scripts.mjs`).
   A new `ci.yml` has no E2E job while `.maestro/` holds no flow, so a fresh app
   is not red on the contract's flows row. A run ends with the next steps the app
   as it now is asks for (`lib/sync-next-steps.mjs`): `mise install` when it wrote

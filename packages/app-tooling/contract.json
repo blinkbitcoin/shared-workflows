@@ -587,6 +587,19 @@
       "guide": "no-copies-of-this-family"
     },
     {
+      "id": "no-copy.prettier-configuration",
+      "kind": "no-copy",
+      "label": "no copy of the formatting in a Prettier configuration",
+      "target": [".prettierrc", ".prettierrc.json", ".prettierrc.yml", ".prettierrc.yaml", ".prettierrc.json5", ".prettierrc.js", ".prettierrc.ts", ".prettierrc.mjs", ".prettierrc.mts", ".prettierrc.cjs", ".prettierrc.cts", ".prettierrc.toml", "prettier.config.js", "prettier.config.ts", "prettier.config.mjs", "prettier.config.mts", "prettier.config.cjs", "prettier.config.cts"],
+      "profile": "checks",
+      "neededBy": "the formatting @blinkbitcoin/app-tooling ships as the Biome preset, which replaces Prettier; a Prettier configuration is checked by nothing, and an editor that finds it formats with Prettier, against Biome",
+      "toggle": null,
+      "defaultOn": true,
+      "severity": "required",
+      "fix": "Delete the Prettier configuration (pnpm exec sync-tooling deletes it with any .prettierignore, and drops prettier and its plugins): Biome replaces Prettier, and check:format is biome format. Carry the repository's own formatting options to biome.json.",
+      "guide": "no-copies-of-this-family"
+    },
+    {
       "id": "no-copy.setup",
       "kind": "no-copy",
       "label": "no copy of the machine setup or the doctor",

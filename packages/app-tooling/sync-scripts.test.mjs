@@ -1,11 +1,13 @@
 // lib/sync-scripts.mjs: the scripts sync-tooling gives an app. Covered: one
 // shared command for every script the contract requires and no other, and each
-// command runs something an app has.
+// command runs something an app has; the scripts that run a tool sync-tooling
+// removes (ESLint, Prettier), each separator kept, a script left with nothing
+// deleted, and a script that only names the tool in another word left alone.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { readDevDependencies } from './lib/sync-dependencies.mjs';
-import { SHARED_FIX_SCRIPTS, SHARED_SCRIPTS, sharedCommand } from './lib/sync-scripts.mjs';
+import { SHARED_FIX_SCRIPTS, SHARED_SCRIPTS, scriptsRunning, sharedCommand, withoutCalls, withScripts } from './lib/sync-scripts.mjs';
 
 const contract = JSON.parse(readFileSync(new URL('./contract.json', import.meta.url), 'utf8'));
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
@@ -64,4 +66,52 @@ test('the shared command of a script comes from either table, and a name in neit
   assert.equal(sharedCommand('fix:lint'), SHARED_FIX_SCRIPTS['fix:lint']);
   assert.equal(sharedCommand('lint:report'), undefined);
   assert.equal(sharedCommand('constructor'), undefined, 'an Object property is no script');
+});
+
+test('a command loses the commands that run a tool, and keeps the separators of the rest', () => {
+  const cases = [
+    ['eslint', 'eslint .', ''],
+    ['eslint', 'biome lint . && eslint .', 'biome lint .'],
+    ['eslint', 'eslint . --fix && tsc --noEmit', 'tsc --noEmit'],
+    ['eslint', 'prettier --check .; eslint . --max-warnings=0; jest', 'prettier --check .; jest'],
+    ['eslint', 'node_modules/.bin/eslint src || echo failed', 'echo failed'],
+    ['eslint', 'pnpm exec eslint . && biome format .', 'biome format .'],
+    ['eslint', 'a;eslint .;', 'a;'],
+    ['eslint', 'biome lint . && eslint-config-check', 'biome lint . && eslint-config-check'],
+    ['prettier', 'prettier --write .', ''],
+    ['prettier', 'eslint . && prettier --check .', 'eslint .'],
+    ['prettier', 'npx prettier --check "src/**/*.ts" && tsc', 'tsc'],
+    ['prettier', 'echo prettier-plugin-x', 'echo prettier-plugin-x'],
+  ];
+  for (const [tool, command, want] of cases) assert.equal(withoutCalls(command, tool), want, `${tool}: ${command}`);
+});
+
+test('the scripts that run a tool: the shared command for the name (fix:lint too), else the rest, else deleted; others not listed', () => {
+  const scripts = {
+    'check:lint': 'eslint .',
+    'check:format': 'prettier --check .',
+    'fix:lint': 'biome check --write . && eslint . --fix',
+    'fix:imports': 'biome check --write . && eslint . --fix',
+    'lint:report': 'eslint . -f json',
+    'lint:plugins': 'echo eslint-plugin-expo',
+    start: 'expo start',
+  };
+  const changed = scriptsRunning(scripts, 'eslint');
+  assert.deepEqual(changed, [
+    { name: 'check:lint', have: 'eslint .', want: SHARED_SCRIPTS['check:lint'] },
+    { name: 'fix:lint', have: 'biome check --write . && eslint . --fix', want: SHARED_FIX_SCRIPTS['fix:lint'] },
+    { name: 'fix:imports', have: 'biome check --write . && eslint . --fix', want: 'biome check --write .' },
+    { name: 'lint:report', have: 'eslint . -f json', want: null },
+  ]);
+  assert.deepEqual(scriptsRunning(scripts, 'prettier'), [{ name: 'check:format', have: 'prettier --check .', want: SHARED_SCRIPTS['check:format'] }]);
+  assert.deepEqual(withScripts(scripts, changed), {
+    'check:lint': SHARED_SCRIPTS['check:lint'],
+    'check:format': 'prettier --check .',
+    'fix:lint': SHARED_FIX_SCRIPTS['fix:lint'],
+    'fix:imports': 'biome check --write .',
+    'lint:plugins': 'echo eslint-plugin-expo',
+    start: 'expo start',
+  });
+  assert.equal(scripts['lint:report'], 'eslint . -f json', 'the given scripts are left as they were');
+  assert.deepEqual(scriptsRunning(undefined, 'eslint'), []);
 });
