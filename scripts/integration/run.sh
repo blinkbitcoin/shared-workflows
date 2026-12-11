@@ -464,7 +464,9 @@ if [ "$max_load" != 0 ]; then
     warn "integration: the host's CPU count is unknown, so its load is not checked; set INTEGRATION_MAX_LOAD to check it"
   elif ! [[ "$load" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
     warn "integration: uptime gave no load average, so the host's load is not checked"
-  elif awk -v load="$load" -v limit="$max_load" 'BEGIN { exit !(load > limit) }'; then
+  # `average`, not `load`: gawk (Linux's awk) reserves `load` and exits 2,
+  # which read here as "under the limit" and let a busy host start a run.
+  elif awk -v average="$load" -v limit="$max_load" 'BEGIN { exit !(average > limit) }'; then
     setup_error "the host's 5-minute load average is $load, over the $max_load a run starts under ($limit_why): its cells' containers would take minutes to create and remove, and act fails a job whose container is not removed within 60 seconds. Wait for the load to fall (top names what is busy), or set INTEGRATION_MAX_LOAD to a higher limit, 0 for none"
   else
     log "integration: the host's 5-minute load average is $load, under the $max_load a run starts under ($limit_why)"
@@ -643,10 +645,20 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-run_id="$(date -u +%Y%m%dT%H%M%SZ)"
+runs="${WORKFLOWS_INTEGRATION_RUNS:-$root/.integration}"
+mkdir -p "$runs" || setup_error "could not create $runs, where the runs are written"
+# A run id is the second the run started, and names one run alone: a run that
+# finds its second taken (another started in it, as a test's second run does
+# on a fast host) waits for the next. mkdir without -p is the claim, so two
+# runs starting together cannot both take one.
+while :; do
+  run_id="$(date -u +%Y%m%dT%H%M%SZ)"
+  mkdir "$runs/$run_id" 2> /dev/null && break
+  [ -d "$runs/$run_id" ] || setup_error "could not create $runs/$run_id, this run's directory"
+  sleep 0.2
+done
 # The whole run is timed, setup included: the default set must end within 600 seconds.
 run_started="$(date +%s)"
-runs="${WORKFLOWS_INTEGRATION_RUNS:-$root/.integration}"
 run_dir="$runs/$run_id"
 fakes_dir="$run_dir/fakes"
 repos_dir="$run_dir/repos"

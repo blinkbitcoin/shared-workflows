@@ -578,6 +578,24 @@ BODY
   [ -z "$(find "$WORKFLOWS_INTEGRATION_RUNS" -path '*/2*Z/.running' ! -path '*/20260101T000000Z/*')" ] || fail "the run left its .running behind"
 }
 
+@test "a run whose second is taken by another run's directory waits for a free one, and never writes into another run's" {
+  # The run ids of this second and the next three, all taken: the run must wait them out.
+  local now offset id taken=()
+  now="$(date -u +%s)"
+  for offset in 0 1 2 3; do
+    # BSD date reads seconds with -r, GNU date with -d @.
+    id="$(date -u -r $((now + offset)) +%Y%m%dT%H%M%SZ 2> /dev/null || date -u -d "@$((now + offset))" +%Y%m%dT%H%M%SZ)"
+    taken+=("$id")
+    mkdir -p "$WORKFLOWS_INTEGRATION_RUNS/$id"
+  done
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  for id in "${taken[@]}"; do
+    [ -z "$(ls -A "$WORKFLOWS_INTEGRATION_RUNS/$id")" ] || fail "the run wrote into $id, another run's directory: $(ls -A "$WORKFLOWS_INTEGRATION_RUNS/$id")"
+  done
+  [ "$(the_run | wc -l | tr -d ' ')" = 5 ] || fail "the run has no directory of its own: $(ls "$WORKFLOWS_INTEGRATION_RUNS")"
+}
+
 @test "INTEGRATION_KEEP_RUNS keeps 10 by default, and any value but a whole number from 1 is a setup error before anything starts" {
   for day in 01 02 03 04 05 06 07 08 09 10 11; do
     mkdir -p "$WORKFLOWS_INTEGRATION_RUNS/202601${day}T000000Z"
