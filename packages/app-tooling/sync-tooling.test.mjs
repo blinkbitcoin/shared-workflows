@@ -576,7 +576,7 @@ test('a fresh app gets the callers, which bring their profiles in the same run: 
   assert.equal(code, 0);
   for (const name of ['ci.yml', 'ci-code-scanning.yml', 'ci-dependency-age.yml', 'pr-title.yml', 'pr-closed.yml', 'ci-security.yml']) assert.ok(log.includes(`created .github/workflows/${name}`), name);
   const starterCi = readFileSync(new URL('./sync/files/bare/workflows/ci.yml', import.meta.url), 'utf8');
-  assert.equal(text(dir, '.github/workflows/ci.yml'), withoutE2e(starterCi), 'at v0 with no caller to follow, and no E2E job while .maestro/ holds no flow');
+  assert.equal(text(dir, '.github/workflows/ci.yml'), withoutE2e(starterCi), "at the starters' release pin with no caller to follow, and no E2E job while .maestro/ holds no flow");
   assert.ok(log.includes('created security-settings.json'));
   assert.equal(text(dir, 'security-settings.json'), readFileSync(new URL('./security-settings.json', import.meta.url), 'utf8'));
   // With a flow, the caller is the starter as it is, E2E job and all.
@@ -791,15 +791,18 @@ test('--ref picks another commit; with --no-install this run goes on, and the ca
   assert.ok(log.includes('created Makefile'));
 });
 
-test('a commit with no release tag leaves the new callers at v0 with a note, and so does a git that cannot list', () => {
+test("a commit with no release tag leaves the new callers at the starters' release pin with a note, and so does a git that cannot list", () => {
   const main_ = 'f'.repeat(40);
+  const starterPin = 'b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0';
   const dir = app({ ...NONE, devDependencies: { '@blinkbitcoin/app-tooling': SPEC(main_) } });
   const untagged = run(['--no-install'], dir, { answers: GIT });
-  assert.ok(untagged.log.includes(`note: no release tag is at ${main_}, so the new CI callers call @v0; pin them to a release with its # vX.Y.Z`));
-  assert.match(text(dir, '.github/workflows/ci.yml'), /check\.yml@v0$/m);
+  assert.ok(untagged.log.includes(`note: no release tag is at ${main_}, so the new CI callers keep the starters' pin, ${starterPin}; pin them to a release with its # vX.Y.Z`));
+  assert.match(text(dir, '.github/workflows/ci.yml'), new RegExp(`check\\.yml@${starterPin}$`, 'm'));
+  assert.doesNotMatch(text(dir, '.github/workflows/ci.yml'), /@v0\b/, 'no call is left at a tag the contract refuses');
   const offline = app({ ...NONE, devDependencies: { '@blinkbitcoin/app-tooling': SPEC(main_) } });
   const failed = run(['--no-install'], offline, { answers: { 'git ls-remote': new Error('Could not resolve host') } });
-  assert.ok(failed.log.includes(`note: git ls-remote failed, so the new CI callers call @v0; pin them to ${main_} with its # vX.Y.Z`));
+  assert.ok(failed.log.includes(`note: git ls-remote failed, so the new CI callers keep the starters' pin, ${starterPin}; pin them to ${main_} with its # vX.Y.Z`));
+  assert.match(text(offline, '.github/workflows/ci.yml'), new RegExp(`check\\.yml@${starterPin}$`, 'm'));
   // A package at a tag, not a commit, asks git nothing.
   const tagged = app({ ...NONE, devDependencies: { '@blinkbitcoin/app-tooling': SPEC('v0') } });
   assert.ok(!run(['--no-install'], tagged).exec.some(([cmd]) => cmd === 'git'));
@@ -809,7 +812,7 @@ test("callers already there decide the new callers' ref, so git is not asked", (
   const dir = app({ ...NONE, devDependencies: { '@blinkbitcoin/app-tooling': SPEC(RELEASE) } }, { 'ci.yml': call('check.yml') });
   const { exec } = run(['--no-install'], dir);
   assert.ok(!exec.some(([cmd]) => cmd === 'git'));
-  assert.match(text(dir, '.github/workflows/ci-code-scanning.yml'), /@v0$/m);
+  assert.match(text(dir, '.github/workflows/ci-code-scanning.yml'), /@v0$/m, "a bare ref replaces the starters' pin and its # vX.Y.Z, and adds no comment");
 });
 
 test('the bootstrap fails, saying why, on a git that cannot list, a ref that is not there, and a failed install or hand-off', () => {
@@ -826,7 +829,7 @@ test('the bootstrap fails, saying why, on a git that cannot list, a ref that is 
 test('--check names a missing package and asks git nothing', () => {
   const { code, error, exec } = run(['--check'], app(NONE));
   assert.equal(code, 1);
-  assert.equal(error[0], '@blinkbitcoin/app-tooling is not a dependency: sync-tooling adds it at the commit the workflows call shared-workflows at (v0 when they call none, or the ref --ref names)');
+  assert.equal(error[0], '@blinkbitcoin/app-tooling is not a dependency: sync-tooling adds it at the commit the workflows call shared-workflows at (the commit v0 names when they call none, or the one --ref names)');
   assert.deepEqual(exec, []);
 });
 

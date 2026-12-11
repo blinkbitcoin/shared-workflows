@@ -102,15 +102,23 @@ test('existingRef is the ref the first shared-workflows call pins, with its vers
   assert.equal(existingRef([caller(`${sha}   #v0.30.0`)]), `${sha} # v0.30.0`);
 });
 
-test('atRef moves every shared-workflows call to the ref, and leaves the starter at v0 without one', () => {
+test("atRef moves every shared-workflows call to the ref, replacing the starters' # vX.Y.Z, and leaves the starters' release pin without one", () => {
   const text = starter('expo/workflows/ci.yml');
+  const pin = 'b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0';
+  const calls = (moved) => moved.split('\n').filter((line) => line.includes('blinkbitcoin/shared-workflows/'));
   assert.equal(atRef(text, null), text);
-  const sha = 'b'.repeat(40);
-  const moved = atRef(text, `${sha} # v0.30.0`);
-  const calls = moved.split('\n').filter((line) => line.includes('blinkbitcoin/shared-workflows/'));
-  assert.equal(calls.length, 4);
-  for (const line of calls) assert.ok(line.endsWith(`@${sha} # v0.30.0`), line);
-  assert.equal(atRef(atRef(text, 'v0.29'), `${sha} # v0.30.0`), moved, 'a caller already at a pin is moved again');
+  assert.equal(calls(text).length, 4);
+  for (const line of calls(text)) assert.ok(line.endsWith(`@${pin}`), line);
+  const sha = 'c'.repeat(40);
+  const moved = atRef(text, `${sha} # v0.31.0`);
+  assert.equal(calls(moved).length, 4);
+  for (const line of calls(moved)) {
+    assert.ok(line.endsWith(`@${sha} # v0.31.0`), line);
+    assert.equal(line.split('#').length, 2, `one version comment, not the starter's beside the ref's: ${line}`);
+  }
+  const bare = atRef(text, 'main');
+  for (const line of calls(bare)) assert.ok(line.endsWith('@main'), `a bare ref drops the starter's # vX.Y.Z: ${line}`);
+  assert.equal(atRef(bare, `${sha} # v0.31.0`), moved, 'a caller already at a pin is moved again');
 });
 
 // --- the Makefile --------------------------------------------------------------
@@ -123,7 +131,7 @@ test('withoutE2e takes the e2e job out of each ci.yml starter, the badges report
     const out = withoutE2e(starter(from));
     assert.ok(!out.includes('  e2e:') && !out.includes('test-e2e.yml') && !out.includes('needs.e2e') && !out.includes('vars.E2E_IOS'), from);
     assert.ok(out.endsWith('\n') && !out.endsWith('\n\n'), `${from} keeps one final newline`);
-    assert.ok(out.includes('uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@v0'), from);
+    assert.ok(out.includes('uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0\n'), from);
   }
   const badges = withoutE2e(starter('expo/workflows/ci.yml'));
   assert.ok(badges.includes('    needs: [checks, unit]\n    # always()'));
