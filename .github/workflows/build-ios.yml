@@ -236,7 +236,13 @@ jobs:
         run: bash "$WORKFLOWS_DIR/scripts/release/app-env-file.sh" write
       - name: Prebuild (ios)
         run: bash "$WORKFLOWS_DIR/scripts/native/prebuild.sh" ios
+      # Not on a self-hosted runner, as in test-e2e.yml: its
+      # ~/Library/Caches/CocoaPods is kept warm between jobs
+      # (scripts/runner/job-cleanup.sh caps it), and a miss here would save it,
+      # every repository's pods included, into this repository's Actions cache.
+      # Pod install rebuilds ios/Pods from that warm download cache.
       - name: Cache CocoaPods
+        if: runner.environment != 'self-hosted'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |

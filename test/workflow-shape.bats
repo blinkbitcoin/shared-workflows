@@ -2328,6 +2328,18 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
   done
 }
 
+# The same holds for build-ios.yml's CocoaPods cache, in the job that holds the
+# signing keys: a miss there would save the runner's shared download cache, other
+# repositories' pods included, into this repository's Actions cache, and a hit
+# would extract an old snapshot over the warm one.
+@test "build-ios.yml's CocoaPods cache skips self-hosted runners" {
+  require_cmd yq
+  local f="$REPO_ROOT/.github/workflows/build-ios.yml" cond
+  cond="$(yq -r '.jobs[].steps[]? | select(.name == "Cache CocoaPods") | .if' "$f")"
+  [ -n "$cond" ] || fail "build-ios.yml has no step named 'Cache CocoaPods' - was it renamed?"
+  [ "$cond" = "runner.environment != 'self-hosted'" ] || fail "'Cache CocoaPods' runs on self-hosted runners: if is '$cond'"
+}
+
 # The port offset belongs to a self-hosted runner's .env, and job-level env
 # beats a runner's .env: a workflow that set WORKFLOWS_PORT_OFFSET would put
 # every runner on a Mac back on the same ports. The test jobs need the mock

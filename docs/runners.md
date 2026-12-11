@@ -428,8 +428,8 @@ over a stale mark the same way.
 
 Because these caches stay warm, the workflows skip their `actions/cache` steps
 for them on a self-hosted runner (`runner.environment == 'self-hosted'`): the
-setup action's "Cache pnpm store", and `test-e2e.yml`'s "Restore CocoaPods" and
-"Save CocoaPods". On a cache miss those would upload the whole local store,
+setup action's "Cache pnpm store", `test-e2e.yml`'s "Restore CocoaPods" and
+"Save CocoaPods", and `build-ios.yml`'s "Cache CocoaPods". On a cache miss those would upload the whole local store,
 other repositories' packages included. The iOS app cache still applies there;
 when it misses, `pod install` rebuilds `ios/Pods` from the warm download cache.
 
