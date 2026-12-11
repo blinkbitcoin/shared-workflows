@@ -3847,9 +3847,19 @@ preference (at 10.0.2.2 on an emulator), as it does for a checkout's own port,
 and each moved port is reversed onto itself. No reverse maps a base port the
 APK calls onto a moved one, since an emulator asks for Metro at 10.0.2.2, which
 `adb reverse` never sees, so an Android app reaches a moved mock API only
-through the port a flow's `launchApp` arguments give it. An app that does none of this still works on hosted runners, and
-on a self-hosted Mac as long as no two of its mock API jobs run at the same
-time.
+through the port a flow's `launchApp` arguments give it.
+
+So an app on a self-hosted Mac with several runners must take the ports it is
+told: read `WORKFLOWS_MOCK_API_PORT` with `Settings.get` on iOS as above, and
+on both platforms have every flow's `launchApp` pass
+`${WORKFLOWS_MOCK_API_PORT}` on. An app that does none of this works only where
+the offset is 0: on hosted runners, on runner 1, and on a Mac set up with
+`--runners 1`. On runner 2 and up it fails even with no other job running: its
+mock API listens on 8182 or above while the app calls the 8082 its build holds
+(an Expo app's Release bundle bakes it in), so every flow that needs the API
+fails, and when runner 1 runs a job at the same time the app reaches runner 1's
+mock API instead. Until it reads the port, run its E2E jobs on hosted runners
+or on a one-runner Mac ([runners](runners.md)).
 
 `e2e-setup-script` / `e2e-teardown-script` are **consumer-relative file
 paths**, not package.json script names, run via `bash` by

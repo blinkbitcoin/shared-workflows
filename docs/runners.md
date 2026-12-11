@@ -177,10 +177,16 @@ Two things the runners still share, by design or by limit:
   both routes on a real simulator. An app reads
   the port with React Native's `Settings.get` on iOS
   ([consumer guide](consumer-guide.md#running-beside-other-jobs-on-a-self-hosted-mac)).
-  An app that ignores it still calls its built-in port from every runner: two
-  of its mock API jobs on one Mac at the same time collide, and the second one
-  fails or talks to the first one's mock API. Give such an app one runner, or a
-  runner label of its own, until it reads the port at launch.
+  An app that ignores it still calls its built-in port (8082) from every
+  runner, so it works only on runner 1, whose offset is 0. On runner 2 and up
+  it fails even with no other job running: the mock API listens on 8182 or
+  above and nothing answers the app at 8082, and when runner 1 runs a job at
+  the same time the app reaches runner 1's mock API instead. Giving such an
+  app one runner of several does not help unless that runner is runner 1. The
+  app has to take the ports it is told: `Settings.get` on iOS, and every
+  flow's `launchApp` passing `${WORKFLOWS_MOCK_API_PORT}` on (the consumer
+  guide shows both). Until it does, run its E2E jobs on hosted runners or on a
+  Mac set up with `--runners 1`.
 
 **Requirements.**
 
