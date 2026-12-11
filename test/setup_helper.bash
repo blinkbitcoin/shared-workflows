@@ -153,6 +153,7 @@ setup_sandbox() {
 
   # Whatever the runner or the developer's shell set must not steer a script.
   unset SETUP_YES SETUP_BOOT SETUP_BOOT_TIMEOUT SETUP_DOCTOR SETUP_ROOT ANDROID_HOME ANDROID_SDK_ROOT \
+    ANDROID_AVD_HOME ANDROID_USER_HOME ANDROID_EMULATOR_HOME \
     CI MAESTRO_DIR MAESTRO_VERSION MAESTRO_SHA256 GITHUB_PATH
   # shellcheck disable=SC2046  # one name per word
   unset $(compgen -e | grep '^FAKE_' || true)

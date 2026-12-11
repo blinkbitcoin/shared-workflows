@@ -134,22 +134,36 @@ avds="$("$SDK/emulator/emulator" -list-avds 2>/dev/null || true)"
 if grep -qx "$SETUP_ANDROID_AVD_NAME" <<<"$avds"; then
   # An AVD made on an earlier pin keeps its old system image, so a machine set
   # up before a bump would test on an older Android than CI. Its config.ini
-  # names the image; anything but the pinned one (or no readable config) is
-  # deleted and created again.
-  avd_config="${ANDROID_AVD_HOME:-$HOME/.android/avd}/$SETUP_ANDROID_AVD_NAME.avd/config.ini"
+  # names the image; one on any other image is deleted, with its data, once
+  # the developer agrees, and created again. The config is read where the
+  # emulator looks for AVDs: ANDROID_AVD_HOME, else ANDROID_USER_HOME/avd, else
+  # ANDROID_EMULATOR_HOME/avd, else ~/.android/avd. An AVD whose config cannot
+  # be read there is never deleted: its image is unknown, and it is the
+  # developer's emulator with its data.
+  if [ -n "${ANDROID_AVD_HOME:-}" ]; then
+    avd_home="$ANDROID_AVD_HOME"
+  elif [ -n "${ANDROID_USER_HOME:-}" ]; then
+    avd_home="$ANDROID_USER_HOME/avd"
+  elif [ -n "${ANDROID_EMULATOR_HOME:-}" ]; then
+    avd_home="$ANDROID_EMULATOR_HOME/avd"
+  else
+    avd_home="$HOME/.android/avd"
+  fi
+  avd_config="$avd_home/$SETUP_ANDROID_AVD_NAME.avd/config.ini"
   avd_image=""
   if [ -r "$avd_config" ]; then
     avd_image="$(sed -n '/^image\.sysdir\.1[[:space:]]*=/{s/^[^=]*=[[:space:]]*//;s/[[:space:]]*$//;p;q;}' "$avd_config" || true)"
   fi
+  avd_recreate=0
   if [ "${avd_image%/}" = "$SYSTEM_IMAGE" ]; then
     ok "$SETUP_ANDROID_AVD_NAME exists"
-    avd_recreate=0
+  elif [ -z "$avd_image" ]; then
+    warn "$SETUP_ANDROID_AVD_NAME exists, but $avd_config cannot be read, so its system image is unknown; it is left alone." \
+      "If it is not on $SYSTEM_IMAGE, delete it (\"$AVDMANAGER\" delete avd --name $SETUP_ANDROID_AVD_NAME) and run this again;" \
+      "if it lives somewhere else, set ANDROID_AVD_HOME to the directory that holds $SETUP_ANDROID_AVD_NAME.avd."
   else
-    if [ -z "$avd_image" ]; then
-      info "$SETUP_ANDROID_AVD_NAME has no readable image in $avd_config; recreating it on $SYSTEM_IMAGE"
-    else
-      info "$SETUP_ANDROID_AVD_NAME is on $avd_image, not the pinned $SYSTEM_IMAGE; recreating it"
-    fi
+    info "$SETUP_ANDROID_AVD_NAME is on $avd_image, not the pinned $SYSTEM_IMAGE; recreating it"
+    consent "Delete the emulator $SETUP_ANDROID_AVD_NAME, with its data, and create it again on $SYSTEM_IMAGE"
     "$AVDMANAGER" delete avd --name "$SETUP_ANDROID_AVD_NAME" >/dev/null
     avd_recreate=1
   fi

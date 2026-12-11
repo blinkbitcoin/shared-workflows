@@ -13,7 +13,9 @@
 # download; the licence question (refused, --yes, SETUP_YES, already accepted,
 # and a yes or no on a terminal); a package installed, retried, given up on,
 # and one that reports success but leaves nothing; an AVD that exists (at the
-# top of a long list) or is created; and --boot with an emulator running (at
+# top of a long list, its config read where the emulator looks for it), on an
+# older image (recreated with a yes, refused without), with a config that
+# cannot be read (left alone), or is created; and --boot with an emulator running (at
 # the top of a long list), started with and without CI's flags, and one that
 # never finishes booting.
 #
@@ -253,10 +255,17 @@ ANDROID_HOME=$SDK" ] || fail ".env.local: $(cat "$APP/.env.local")"
   contains "$output" "cmake/3.22.1 did not install (no source.properties)" || fail "output: $output"
 }
 
-# avd_config IMAGE: the config.ini of the AVD the fake emulator lists.
+# avd_config IMAGE [AVD_HOME]: the config.ini of the AVD the fake emulator
+# lists, in AVD_HOME (default ~/.android/avd).
 avd_config() {
-  mkdir -p "$HOME/.android/avd/Pixel_10_API_37.avd"
-  printf 'hw.device.name=pixel\nimage.sysdir.1=%s\n' "$1" >"$HOME/.android/avd/Pixel_10_API_37.avd/config.ini"
+  local home="${2:-$HOME/.android/avd}"
+  mkdir -p "$home/Pixel_10_API_37.avd"
+  printf 'hw.device.name=pixel\nimage.sysdir.1=%s\n' "$1" >"$home/Pixel_10_API_37.avd/config.ini"
+}
+
+# pinned_image: the system image the script pins on this machine's ABI.
+pinned_image() {
+  printf 'system-images/android-37.0/default/%s/\n' "$(uname -m | sed 's/^arm64$/arm64-v8a/;s/^aarch64$/arm64-v8a/')"
 }
 
 @test "an existing AVD on the pinned image is kept" {
@@ -279,13 +288,59 @@ avd_config() {
   [ "$(calls avdmanager | sed -n 2p | cut -d' ' -f2-3)" = "create avd" ] || fail "calls: $(calls avdmanager)"
 }
 
-@test "an existing AVD with no config.ini is deleted and created again" {
+@test "an existing AVD on an older image is not deleted without a yes" {
+  android --yes
+  [ "$status" -eq 0 ] || fail "first run: $output"
+  : >"$LOG"
+  printf 'Pixel_10_API_37\n' >"$WORK/avds"
+  avd_config "system-images/android-34/google_apis/arm64-v8a/"
+  android
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "not confirmed: Delete the emulator Pixel_10_API_37, with its data, and create it again on $(pinned_image | sed 's:/$::')" || fail "output: $output"
+  [ -z "$(calls avdmanager)" ] || fail "touched anyway: $(calls avdmanager)"
+}
+
+# The emulator does not start an AVD it cannot read either, but a config that
+# is only somewhere this script does not look is the developer's emulator with
+# its data: it is left alone, and the output says how to recreate it.
+@test "an existing AVD whose config.ini cannot be read is left alone, saying what to do" {
   printf 'Pixel_10_API_37\n' >"$WORK/avds"
   android --yes
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  contains "$output" "has no readable image" || fail "output: $output"
-  [ "$(calls avdmanager | sed -n 1p | cut -d' ' -f2-3)" = "delete avd" ] || fail "calls: $(calls avdmanager)"
-  [ "$(calls avdmanager | sed -n 2p | cut -d' ' -f2-3)" = "create avd" ] || fail "calls: $(calls avdmanager)"
+  contains "$output" "Pixel_10_API_37 exists, but $HOME/.android/avd/Pixel_10_API_37.avd/config.ini cannot be read, so its system image is unknown; it is left alone" || fail "output: $output"
+  contains "$output" "/cmdline-tools/latest/bin/avdmanager\" delete avd --name Pixel_10_API_37) and run this again" || fail "output: $output"
+  contains "$output" "ANDROID_AVD_HOME" || fail "output: $output"
+  [ -z "$(calls avdmanager)" ] || fail "touched anyway: $(calls avdmanager)"
+}
+
+# Where the emulator itself looks: ANDROID_AVD_HOME, then ANDROID_USER_HOME/avd,
+# then ANDROID_EMULATOR_HOME/avd, then ~/.android/avd. Each variable in turn,
+# from the last: its place holds the pinned config, and every place below it an
+# older one, so reading any of those instead would recreate the AVD.
+@test "the AVD's config is read where the emulator looks for it" {
+  printf 'Pixel_10_API_37\n' >"$WORK/avds"
+  avd_config "system-images/android-34/google_apis/arm64-v8a/"
+  local name value
+  for name in ANDROID_EMULATOR_HOME ANDROID_USER_HOME ANDROID_AVD_HOME; do
+    value="$WORK/$name"
+    if [ "$name" = ANDROID_AVD_HOME ]; then
+      avd_config "$(pinned_image)" "$value"
+    else
+      avd_config "$(pinned_image)" "$value/avd"
+    fi
+    export "$name=$value"
+    : >"$LOG"
+    android --yes
+    [ "$status" -eq 0 ] || fail "$name: exited $status: $output"
+    contains "$output" "Pixel_10_API_37 exists" || fail "$name: output: $output"
+    [ -z "$(calls avdmanager)" ] || fail "$name: touched anyway: $(calls avdmanager)"
+    # The next variable up must win over this one: give this one an older image.
+    if [ "$name" = ANDROID_AVD_HOME ]; then
+      avd_config "system-images/android-34/google_apis/arm64-v8a/" "$value"
+    else
+      avd_config "system-images/android-34/google_apis/arm64-v8a/" "$value/avd"
+    fi
+  done
 }
 
 @test "an existing AVD is found even at the top of a long AVD list" {
