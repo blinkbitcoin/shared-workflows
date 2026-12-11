@@ -76,7 +76,8 @@ jobs:
       # app-0010): the bundle is embedded, so there is no Metro, deep link or dev
       # launcher to fail. The Debug dev launcher gives its manifest request to
       # Metro 10 seconds, and Expo's server fingerprints the project for each
-      # one, which took 7.6s on a hosted runner at rest for the template alone.
+      # one: 6.5 to 7.6s on a hosted runner at rest for the template alone, and
+      # past 10s on all three tries of a run with the simulator up.
       # The smoke runs what the template runs. A Release bundle reads
       # .env.production, so the mock API's URL is passed as the template passes
       # it. Another repository keeps the Debug default and passes nothing, since

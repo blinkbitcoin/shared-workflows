@@ -106,53 +106,6 @@ feed_receipt_after_launch() {
   traced "$output" "Wait for the app to request its bundle" || fail "the wait was not timed: $output"
 }
 
-# The dev client's manifest request times out after 10s, and Expo's server can
-# take longer on a busy runner (it fingerprints the project for each one): the
-# launcher then shows its error and never asks again. The launch opens the link
-# again, every 30s while no bundle has been asked for, up to twice. Here the
-# fake maestro, which runs after each opening, has Metro serve the bundle on
-# the second one; sleep is a no-op so the 30s pass at once.
-@test "an iOS dev client that asks for no bundle has its link opened again, and the second opening is the receipt" {
-  printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
-  export EXPO_CONFIG_JSON="$BATS_TEST_TMPDIR/expo.json"
-  printf '{"scheme":"myapp"}\n' > "$EXPO_CONFIG_JSON"
-  stub_cmd sleep
-  cat >> "$bin/maestro" <<STUB
-[ "\$(grep -c '^maestro ' "$CALLS")" -lt 2 ] || printf 'iOS Bundled 500ms entry.js\n' >> "$WORKFLOWS_OUT/metro.log"
-STUB
-  WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=true launch ios
-  [ "$status" -eq 0 ] || fail "status $status; output: $output"
-  [ "$(grep -c 'simctl openurl SIM-UDID myapp://expo-development-client/' "$CALLS")" -eq 2 ] ||
-    fail "the link was not opened exactly twice: $(cat "$CALLS")"
-  contains "$output" "no bundle asked for after 30s" || fail "the reopening was not said: $output"
-  contains "$output" "(1 of 2)" || fail "the attempt was not counted: $output"
-  contains "$output" "app is up" || fail "output: $output"
-}
-
-@test "an iOS dev client that never asks for a bundle has its link opened three times in all, then fails naming that" {
-  printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
-  export EXPO_CONFIG_JSON="$BATS_TEST_TMPDIR/expo.json"
-  printf '{"scheme":"myapp"}\n' > "$EXPO_CONFIG_JSON"
-  stub_cmd sleep
-  WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=true launch ios
-  [ "$status" -ne 0 ] || fail "a launch with no bundle passed: $output"
-  [ "$(grep -c 'simctl openurl SIM-UDID myapp://expo-development-client/' "$CALLS")" -eq 3 ] ||
-    fail "the link was not opened three times: $(cat "$CALLS")"
-  contains "$output" "(2 of 2)" || fail "output: $output"
-  contains "$output" "opened 3 times, and none of them asked for a bundle" || fail "output: $output"
-  contains "$output" "did not request a bundle within 120s" || fail "output: $output"
-}
-
-@test "a launch without the dev client is never reopened: there is no link to open" {
-  printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
-  stub_cmd sleep
-  WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=false launch ios
-  [ "$status" -ne 0 ] || fail "a launch with no bundle passed: $output"
-  ! grep -q 'simctl openurl' "$CALLS" || fail "a plain launch opened a link: $(cat "$CALLS")"
-  [ "$(grep -c 'simctl launch' "$CALLS")" -eq 1 ] || fail "the app was launched again: $(cat "$CALLS")"
-  ! contains "$output" "opened" || fail "a reopening was reported: $output"
-}
-
 # Metro a developer started in their own terminal writes no metro.log, but it is
 # the Metro the deep link points at: the launch goes ahead without a receipt.
 @test "a Debug iOS launch against a Metro started elsewhere opens the deep link on its port" {

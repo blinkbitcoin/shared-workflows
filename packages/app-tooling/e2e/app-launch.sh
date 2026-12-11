@@ -207,18 +207,6 @@ if [ "$receipt" = false ]; then
   exit 0
 fi
 
-# The iOS dev client asks Metro for the app's manifest before its bundle, and
-# gives that request 10 seconds (expo-dev-launcher's fixed timeout). Expo's
-# server answers it only after `expo-updates runtimeversion:resolve` has run,
-# which, for an app whose runtime version is its fingerprint, hashes the
-# project again on every request: 7.6s on a hosted macOS runner at rest, past
-# 10s while maestro starts its driver to tap the open prompt beside it. The
-# launcher then shows "The request timed out" and never asks again. So when no
-# bundle has been asked for after REOPEN_AFTER seconds, open the link again,
-# up to REOPENS times: by then maestro is idle and the request fits.
-REOPEN_AFTER=30
-REOPENS=2
-reopened=0
 group "Wait for the app to request its bundle"
 for i in $(seq 1 60); do
   # "iOS Bundled 1479ms .../entry.js" is what Expo's Metro logs per request;
@@ -229,16 +217,8 @@ for i in $(seq 1 60); do
     endgroup
     exit 0
   fi
-  if [ "$platform" = ios ] && [ "$WORKFLOWS_DEV_CLIENT" = true ] && [ "$reopened" -lt "$REOPENS" ] &&
-    [ $((i * 2 % REOPEN_AFTER)) -eq 0 ]; then
-    reopened=$((reopened + 1))
-    log "no bundle asked for after $((i * 2))s: the dev client's manifest request to Metro may have timed out (10s), so opening $url again ($reopened of $REOPENS)"
-    xcrun simctl openurl "$udid" "$url"
-    workflows_confirm_ios_open "$app_id"
-  fi
   sleep 2
 done
 log "--- tail of $metro_log ---"
 tail -50 "$metro_log" >&2 || true
-[ "$reopened" -eq 0 ] || log "the dev client's link was opened $((reopened + 1)) times, and none of them asked for a bundle"
 die "$app_id did not request a bundle within 120s of launch"
