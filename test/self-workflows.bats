@@ -116,6 +116,22 @@ RELEASE="$REPO_ROOT/.github/workflows/self-release.yml"
   [ "$(yq -r '.jobs."build-ios".needs' "$f")" = "prepare" ] || fail "build-ios does not need prepare, so skipping prepare would not skip it"
 }
 
+# The smoke runs the template's iOS E2E as the template's ci.yml does: Release,
+# with the mock API's URL in the bundle. Debug's dev launcher waits 10 seconds
+# for a manifest Expo's server fingerprints the project to answer, which a
+# hosted runner did not always manage. The values are the template's, so a
+# dispatch naming another repository gets neither.
+@test "self-smoke's E2E runs the template's iOS as Release with the mock API's URL, and another repository as Debug with none" {
+  local f="$REPO_ROOT/.github/workflows/self-smoke.yml" default configuration variables
+  default="$(yq -r '.on.workflow_dispatch.inputs.repository.default' "$f")"
+  configuration="$(yq -r '.jobs.e2e.with."ios-configuration"' "$f")"
+  variables="$(yq -r '.jobs.e2e.with."environment-variables"' "$f")"
+  [ "$configuration" = "\${{ (inputs.repository || '$default') == '$default' && 'Release' || 'Debug' }}" ] ||
+    fail "ios-configuration is not Release for the template and Debug otherwise: $configuration"
+  [ "$variables" = "\${{ (inputs.repository || '$default') == '$default' && '{\"EXPO_PUBLIC_API_URL\":\"http://localhost:8082/graphql\"}' || '' }}" ] ||
+    fail "environment-variables is not the mock API's URL for the template and empty otherwise: $variables"
+}
+
 # Attesting needs an OIDC token to sign with and the right to store the
 # attestation; publishing needs packages. A job-level block replaces the
 # top-level one, so contents: read is declared again here or checkout fails.
