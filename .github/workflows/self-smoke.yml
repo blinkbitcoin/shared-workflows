@@ -23,7 +23,7 @@ on:
         type: boolean
         default: false
       bare:
-        description: Also run the bare React Native test app's Checks, Unit and E2E (on a run of the template only)
+        description: Also run every bare React Native test app job - Checks, Unit, E2E, Prepare and Build iOS (on a run of the template only)
         type: boolean
         default: true
       bare-repository:
@@ -98,7 +98,7 @@ jobs:
   # (decision 0029). Its repository is the owner's, so no organisation is named.
   # `github.event_name != 'workflow_dispatch' ||` first, as for the template's
   # jobs: the schedule has no inputs context, and inputs.bare alone would read
-  # null and skip all three without a word. A dispatch naming another
+  # null and skip all five without a word. A dispatch naming another
   # repository runs that one alone, as it skips Prepare: no bare E2E is spent
   # on it unasked.
   checks-bare:
@@ -118,6 +118,9 @@ jobs:
     with:
       repository: ${{ inputs.bare-repository || format('{0}/react-native-mobile-template-bare', github.repository_owner) }}
       ref: ${{ inputs.bare-ref || 'main' }}
+      # Its own artifact names: names are unique in a run, and the template's
+      # jobs in this run upload the defaults.
+      coverage-artifact: coverage-bare
   e2e-bare:
     name: E2E (bare)
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.bare && !inputs.contract-only && inputs.repository == format('{0}/react-native-mobile-template', github.repository_owner) }}
@@ -133,6 +136,10 @@ jobs:
       native-stack: bare
       dev-client: false
       mock-api-command: pnpm dev:api
+      ios-artifact: ios-app-bare
+      android-artifact: android-apk-bare
+      ios-forensics-artifact: forensics-ios-bare
+      android-forensics-artifact: forensics-android-bare
   # Prepare and Build iOS pass the template's fixed identifiers (bundle identifier,
   # scheme, package, environment variables), so they run only against the template:
   # on a dispatch naming another repository they are skipped (Build iOS needs
@@ -162,8 +169,8 @@ jobs:
   # macOS-only, and the integration harness runs Linux containers), so a change
   # that breaks it would first show in an app's release. Signing is off and no
   # signing secret is passed: it compiles, archives and verifies without an
-  # Apple account. Cost: the build bills about 11 minutes at the 10x macOS rate,
-  # roughly 110 billed minutes a week (docs/runners.md). The runner is
+  # Apple account. Cost: the build took 16 to 21 minutes in December 2026's runs,
+  # about 160 to 210 billed minutes a week at the 10x macOS rate (docs/runners.md). The runner is
   # build-ios.yml's own default (`xcode-27`), so none is passed here.
   build-ios:
     name: Build iOS
@@ -189,8 +196,9 @@ jobs:
   # the version and the bare fingerprint (a sha256 over the tracked native files
   # and the lockfile), and Build iOS archives the committed workspace as Release
   # through the app's fastlane lanes and verifies it, unsigned. Gated like the
-  # other bare jobs; Build iOS needs Prepare, so it follows. Cost: about the
-  # template's Build iOS again, roughly 110 billed macOS minutes a week.
+  # other bare jobs; Build iOS needs Prepare, so it follows. Cost: its first
+  # run (run 48862324820, a fresh pod install) took 5.5 minutes, about 55 billed
+  # macOS minutes a week.
   prepare-bare:
     name: Prepare (bare)
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.bare && !inputs.contract-only && inputs.repository == format('{0}/react-native-mobile-template', github.repository_owner) }}
@@ -204,6 +212,7 @@ jobs:
       reserve-tag: false
       require-green-workflow: ''
       build-number-offset: 1000
+      build-info-artifact: build-info-bare
   build-ios-bare:
     name: Build iOS (bare)
     needs: prepare-bare
@@ -220,3 +229,6 @@ jobs:
       ios-scheme: RNMobileTemplateBare
       android-package: com.example.rnmtbare
       ios-signing-enabled: false
+      build-info-artifact: build-info-bare
+      ipa-artifact: ios-ipa-bare
+      dsym-artifact: ios-dsym-bare

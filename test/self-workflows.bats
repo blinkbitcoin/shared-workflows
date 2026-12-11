@@ -736,3 +736,36 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
     contains "$(yq -r '.with.path' <<< "$upload")" "!.integration/**/$clone/" || fail "the $clone clones of each cell are uploaded: $upload"
   done
 }
+
+# Artifact names are unique within one run, and every upload here overwrites,
+# so two Self smoke jobs that upload the same name hand a later job whichever
+# app finished last: the template's and the bare app's builds once shared
+# ios-app, android-apk, build-info, ios-dsym, forensics-* and coverage. Each
+# upload name is resolved from the caller's `with`, else the input's default.
+@test "self-smoke's jobs upload no artifact under a name another of its jobs uses" {
+  require_cmd yq
+  local names="$BATS_TEST_TMPDIR/names" job called name input value
+  : > "$names"
+  for job in $(yq -r '.jobs | to_entries[] | select(.value.uses) | .key' "$SMOKE"); do
+    called="$REPO_ROOT/.github/workflows/$(yq -r ".jobs.\"$job\".uses" "$SMOKE" | sed 's|^\./\.github/workflows/||')"
+    while IFS= read -r name; do
+      [ -n "$name" ] || continue
+      if [[ "$name" =~ ^\$\{\{\ inputs\.([a-z0-9-]+)\ \}\}$ ]]; then
+        input="${BASH_REMATCH[1]}"
+        value="$(yq -r ".jobs.\"$job\".with.\"$input\" // \"\"" "$SMOKE")"
+        [ -n "$value" ] || value="$(yq -r ".on.workflow_call.inputs.\"$input\".default // \"\"" "$called")"
+        [ -n "$value" ] || fail "$job: no value for $input"
+        name="$value"
+      fi
+      [[ "$name" != *'${{'* ]] || fail "$job: an upload name this test cannot resolve: $name"
+      printf '%s %s\n' "$name" "$job" >> "$names"
+    done < <(yq -r '.jobs[].steps[]? | select((.uses // "") | test("upload-artifact|actions/forensics")) | .with.name' "$called")
+  done
+  [ -s "$names" ] || fail "no upload was found"
+  local shared
+  shared="$(awk '{print $1}' "$names" | sort | uniq -d)"
+  [ -z "$shared" ] || fail "uploaded by more than one job: $(grep -wF "$shared" "$names" | tr '\n' ';')"
+  # Build iOS reads the build record its own Prepare wrote.
+  [ "$(yq -r '.jobs."build-ios-bare".with."build-info-artifact"' "$SMOKE")" = "$(yq -r '.jobs."prepare-bare".with."build-info-artifact"' "$SMOKE")" ] \
+    || fail "Build iOS (bare) reads another build record than Prepare (bare) wrote"
+}

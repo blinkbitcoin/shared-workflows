@@ -177,6 +177,14 @@ on:
         description: Artifact name carrying the debug APK between build-android and android
         type: string
         default: 'android-apk'
+      ios-forensics-artifact:
+        description: Artifact name the ios job uploads its forensics under
+        type: string
+        default: 'forensics-ios'
+      android-forensics-artifact:
+        description: Artifact name the android job uploads its forensics under
+        type: string
+        default: 'forensics-android'
     secrets:
       consumer-token:
         description: PAT with read access to a private consumer repository; falls back to the caller's github.token (works for a public consumer)
@@ -485,7 +493,7 @@ jobs:
         if: always()
         uses: ./.workflows/.github/actions/forensics
         with:
-          name: forensics-ios
+          name: ${{ inputs.ios-forensics-artifact }}
           junit: ${{ env.WORKFLOWS_OUT }}/maestro/junit.xml
   build-android:
     name: Build Android
@@ -748,5 +756,5 @@ jobs:
         if: always()
         uses: ./.workflows/.github/actions/forensics
         with:
-          name: forensics-android
+          name: ${{ inputs.android-forensics-artifact }}
           junit: ${{ env.WORKFLOWS_OUT }}/maestro/junit.xml

@@ -1520,6 +1520,7 @@ in your `pnpm-workspace.yaml` — with a per-entry reason next to the id.
 | `unit-script` | `test` | Script run when `coverage` is off |
 | `coverage-script` | `test:coverage` | Script run when `coverage` is on. Passing `coverage: true` with an **empty** `coverage-script` silently falls back to `unit-script` (`${{ inputs.coverage && inputs.coverage-script \|\| inputs.unit-script }}`) and then uploads an empty `coverage/`; leave the default or set a real script name |
 | `scripts-script` | `test:scripts` | Script that tests `scripts/` itself; empty skips this step. `check-contract` follows it: empty skips its `test:scripts` row, another name is the script it requires |
+| `coverage-artifact` | `coverage` | Artifact name `coverage/` is uploaded under; a caller running two apps' Unit in one run gives each its own |
 | `coverage-artifact-retention-days` | `30` | Retention for the uploaded `coverage/` artifact |
 
 No outputs. Secrets: `consumer-token` (optional).
@@ -1553,6 +1554,7 @@ No outputs. Secrets: `consumer-token` (optional).
 | `e2e-setup-script` / `e2e-teardown-script` | `''` | Consumer-relative hook scripts (setup: missing file is fatal; teardown: always runs) |
 | `ios-artifact` | `ios-app` | Artifact name between `build-ios` and `ios` |
 | `android-artifact` | `android-apk` | Artifact name between `build-android` and `android` |
+| `ios-forensics-artifact` / `android-forensics-artifact` | `forensics-ios` / `forensics-android` | Artifact names the forensics are uploaded under ([forensics](forensics.md)). Artifact names are unique in a run, so a caller running two apps' E2E in one run gives the second its own names, these and `ios-artifact` / `android-artifact` |
 
 Outputs: `ios-result`, `android-result` (`success`/`failure`/`cancelled`/`skipped`).
 Secrets: `consumer-token` (optional).
