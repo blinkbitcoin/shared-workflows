@@ -10,7 +10,9 @@
 // configuration that does not is a step for a human. So is a bare app without
 // the UIKit scene lifecycle (UIApplicationSceneManifest in its Info.plist),
 // without which an app built with the iOS 27 SDK does not launch: that move is
-// native code.
+// native code. The app's Info.plist is the one its Xcode project names in
+// INFOPLIST_FILE: a local build leaves another under ios/build, and an app
+// extension's (NSExtension) never has a scene manifest.
 import path from 'node:path';
 import { PLATFORMS, versionAtLeast } from './platforms.mjs';
 
@@ -73,13 +75,17 @@ export function platformFilesPlan(stack, root, io, platforms = PLATFORMS) {
   }
   rewrite('ios/Podfile', podfileRaised, `platform :ios to ${platforms.ios.deploymentTarget}`);
   const manual = [];
-  const plists = [];
-  for (const entry of io.list(at('ios'))) {
-    if (entry.endsWith('.xcodeproj')) rewrite(`ios/${entry}/project.pbxproj`, pbxprojRaised, `IPHONEOS_DEPLOYMENT_TARGET to ${platforms.ios.deploymentTarget}`);
-    const plist = io.read(at('ios', entry, 'Info.plist'));
-    if (plist !== null) plists.push({ file: `ios/${entry}/Info.plist`, plist });
+  const plists = new Set();
+  for (const entry of io.list(at('ios')).filter((name) => name.endsWith('.xcodeproj'))) {
+    const project = `ios/${entry}/project.pbxproj`;
+    rewrite(project, pbxprojRaised, `IPHONEOS_DEPLOYMENT_TARGET to ${platforms.ios.deploymentTarget}`);
+    for (const [, name] of String(io.read(at(project))).matchAll(/INFOPLIST_FILE = "?([^";\n]+)"?;/g)) {
+      plists.add(`ios/${name.replace(/^\$\(SRCROOT\)\//, '')}`);
+    }
   }
-  for (const { file } of plists.filter(({ plist }) => !plist.includes('UIApplicationSceneManifest'))) {
+  for (const file of plists) {
+    const plist = io.read(at(file));
+    if (plist === null || plist.includes('NSExtension') || plist.includes('UIApplicationSceneManifest')) continue;
     manual.push(
       `${file} has no UIApplicationSceneManifest: an app built with the iOS ${platforms.ios.sdk} SDK does not launch without the UIKit scene lifecycle. Move the React Native entry point from the AppDelegate to a SceneDelegate and declare it there (React Native 0.88 supports one scene)`,
     );

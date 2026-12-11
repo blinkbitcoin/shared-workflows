@@ -3,7 +3,8 @@
 // leaving what is at or above the shared version; the plan for an Expo app (no
 // configuration, one through the preset, one not, app.json alone) and for a
 // bare one (every file rewritten, nothing to do, the scene manifest missing,
-// no ios directory at all).
+// no ios directory at all), and which Info.plist is the app's: only those the
+// Xcode project names in INFOPLIST_FILE, never build output or an extension's.
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -64,7 +65,7 @@ test('a bare app has its native files raised, and the scene lifecycle named when
   const root = app({
     'android/build.gradle': GRADLE,
     'ios/Podfile': 'platform :ios, min_ios_version_supported\n',
-    'ios/App.xcodeproj/project.pbxproj': 'IPHONEOS_DEPLOYMENT_TARGET = 16.0;\n',
+    'ios/App.xcodeproj/project.pbxproj': 'IPHONEOS_DEPLOYMENT_TARGET = 16.0;\nINFOPLIST_FILE = App/Info.plist;\n',
     'ios/App/Info.plist': '<dict/>',
     'ios/Pods/README': 'not a target',
   });
@@ -77,7 +78,7 @@ test('a bare app has its native files raised, and the scene lifecycle named when
       ['ios/App.xcodeproj/project.pbxproj', 'IPHONEOS_DEPLOYMENT_TARGET to 27.0'],
     ],
   );
-  assert.equal(edits[2].text, 'IPHONEOS_DEPLOYMENT_TARGET = 27.0;\n');
+  assert.equal(edits[2].text, 'IPHONEOS_DEPLOYMENT_TARGET = 27.0;\nINFOPLIST_FILE = App/Info.plist;\n');
   assert.equal(manual.length, 1);
   assert.match(manual[0], /^ios\/App\/Info\.plist has no UIApplicationSceneManifest: an app built with the iOS 27\.2 SDK does not launch/);
 });
@@ -86,9 +87,38 @@ test('a bare app already at the platform versions, with its scene manifest, has 
   const root = app({
     'android/build.gradle.kts': 'compileSdkVersion = 37\ntargetSdkVersion = 37\nbuildToolsVersion = "37.0.0"\n',
     'ios/Podfile': "platform :ios, '27.0'\n",
-    'ios/App.xcodeproj/project.pbxproj': 'IPHONEOS_DEPLOYMENT_TARGET = 27.0;\n',
+    'ios/App.xcodeproj/project.pbxproj': 'IPHONEOS_DEPLOYMENT_TARGET = 27.0;\nINFOPLIST_FILE = App/Info.plist;\n',
     'ios/App/Info.plist': SCENE,
   });
   assert.deepEqual(platformFilesPlan('bare', root, defaultIo, VERSIONS), { edits: [], manual: [] });
   assert.deepEqual(platformFilesPlan('bare', app({}), defaultIo), { edits: [], manual: [] }, 'the shipped versions by default');
+});
+
+// A local Debug build leaves ios/build/Info.plist (no scene manifest) beside the
+// app's own, and the doctor once failed on it. Only the plists the project's
+// targets name count: $(SRCROOT)/ or quoted, the same file named by Debug and
+// Release once; an app extension's never has a scene manifest and is no app;
+// a name with no file behind it says nothing.
+test('a bare app\'s Info.plist is the one its Xcode project names, never build output or an extension\'s', () => {
+  const pbxproj = [
+    'IPHONEOS_DEPLOYMENT_TARGET = 27.0;',
+    'INFOPLIST_FILE = App/Info.plist;',
+    'INFOPLIST_FILE = "$(SRCROOT)/App/Info.plist";',
+    'INFOPLIST_FILE = Widget/Info.plist;',
+    'INFOPLIST_FILE = Gone/Info.plist;',
+    '',
+  ].join('\n');
+  const root = app({
+    'ios/App.xcodeproj/project.pbxproj': pbxproj,
+    'ios/App/Info.plist': SCENE,
+    'ios/Widget/Info.plist': '<dict><key>NSExtension</key><dict/></dict>',
+    'ios/build/Info.plist': '<dict/>',
+  });
+  assert.deepEqual(platformFilesPlan('bare', root, defaultIo, VERSIONS), { edits: [], manual: [] });
+  const missing = app({ 'ios/App.xcodeproj/project.pbxproj': pbxproj, 'ios/App/Info.plist': '<dict/>' });
+  assert.deepEqual(
+    platformFilesPlan('bare', missing, defaultIo, VERSIONS).manual.map((line) => line.split(':')[0]),
+    ['ios/App/Info.plist has no UIApplicationSceneManifest'],
+    'named twice, said once',
+  );
 });
