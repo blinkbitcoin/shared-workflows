@@ -31,7 +31,8 @@ breaks the bare stack fails here, before any bare app pins it.
   Where the adoption doc is wrong or missing a step for a fresh bare app, the
   doc is fixed in this repository, in the same change.
 - Thin callers like the template's: a `ci.yml` calling `check.yml`,
-  `test-unit.yml` and `test-e2e.yml` at `@v0`, with its Contract job.
+  `test-unit.yml` and `test-e2e.yml` at the pinned commit, with its Contract
+  job.
 - An app just big enough to exercise what differs on the bare stack, each
   with a Maestro flow:
   - launch: the first screen shows, and shows it is a development build
@@ -126,12 +127,11 @@ breaks the bare stack fails here, before any bare app pins it.
   family's rule for a script (`main(argv, io)`, a sibling test at 100%) and
   listens on `WORKFLOWS_MOCK_API_PORT`, default 8082.
 - **Versions while #260 is unreleased.** `sync-tooling` and the bare defaults
-  are not on `main` yet. The app's callers pin `@v0` and its package the
-  released app-tooling, as the template's will; until #260 is released, the
-  app takes the unreleased package the same way the template's PR #151 does,
-  and its own Contract job is red for the same reason #151's is. Self smoke
-  from this branch calls the workflows at this branch's commit, so it is the
-  proof until then. After the release, both move to it together.
+  are not on `main` yet. `sync-tooling --ref <commit>` pins the package and
+  the CI callers to one commit of this repository, as the template's PR #151
+  pins #260's, so the app's own Contract job can pass before the release.
+  After the release, both move to the release's commit with its tag beside it,
+  as #151's will.
 - **Freshness.** A fresh `react-native init` takes the newest releases, inside
   the rule. An exception, where one is ever needed, goes in the app's
   `app-tooling.json` with its reason, as the rule allows.
