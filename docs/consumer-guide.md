@@ -194,7 +194,8 @@ and each row's fix says the rest)
   `expo-build-properties`, with `app.config` exported through
   `withPlatformVersions` from `@blinkbitcoin/app-tooling/expo/platform-versions`
   ([Platform versions](#platform-versions)).
-- **`no-copy.eslint-configuration`** fails on any `eslint.config.*`: oxlint and
+- **`no-copy.eslint-configuration`** fails on any `eslint.config.*` or legacy
+  `.eslintrc*`: oxlint and
   Biome replace ESLint. `sync-tooling` deletes it with the ESLint-only
   packages; carry the repository's own rules to `oxlint.config.mts` or
   `biome.json`. The `ignores-workflows` row that read the ESLint
@@ -571,9 +572,12 @@ It arrives in the next release after shared-workflows v0.30.0 and app-tooling
   pinned version whatever copy started it. `--from DIR` takes it from a local
   clone instead ([below](#trying-an-unreleased-app-tooling-locally)).
 - **ESLint, which oxlint and Biome replace.** An `eslint.config.*` (`.js`,
-  `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`) is deleted, and `eslint`,
+  `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`) or a legacy `.eslintrc*` (the
+  `.eslintrc.js` React Native's own template writes) is deleted, and `eslint`,
   `eslint-config-expo`, `globals`, every other `eslint-config-*` and
-  `eslint-plugin-*` and every `@eslint/*` package dropped from `dependencies`
+  `eslint-plugin-*`, every scoped `@scope/eslint-config*` and
+  `@scope/eslint-plugin*` (`@react-native/eslint-config`) and every
+  `@eslint/*` package dropped from `dependencies`
   and `devDependencies`. `eslint-plugin-expo` stays: the oxlint preset loads it
   as a JavaScript plugin. `globals` stays too while a file other than the
   ESLint configuration imports it, and the run names that file. A script that

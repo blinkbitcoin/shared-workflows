@@ -12,8 +12,24 @@ import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { sharedCommand } from './sync-scripts.mjs';
 
-/** The names ESLint reads a flat configuration from. */
-export const ESLINT_CONFIGURATIONS = ['eslint.config.js', 'eslint.config.mjs', 'eslint.config.cjs', 'eslint.config.ts', 'eslint.config.mts', 'eslint.config.cts'];
+/**
+ * The names ESLint reads a configuration from: the flat ones, then the legacy
+ * .eslintrc ones, which React Native's own template still writes.
+ */
+export const ESLINT_CONFIGURATIONS = [
+  'eslint.config.js',
+  'eslint.config.mjs',
+  'eslint.config.cjs',
+  'eslint.config.ts',
+  'eslint.config.mts',
+  'eslint.config.cts',
+  '.eslintrc.js',
+  '.eslintrc.cjs',
+  '.eslintrc.yaml',
+  '.eslintrc.yml',
+  '.eslintrc.json',
+  '.eslintrc',
+];
 
 /** The package the oxlint preset loads as a JavaScript plugin. */
 const KEPT_PLUGIN = 'eslint-plugin-expo';
@@ -21,7 +37,16 @@ const KEPT_PLUGIN = 'eslint-plugin-expo';
 /** Whether `name` is a package only ESLint uses. */
 export function isEslintOnly(name) {
   if (name === KEPT_PLUGIN) return false;
-  return name === 'eslint' || name === 'globals' || name.startsWith('eslint-config-') || name.startsWith('eslint-plugin-') || name.startsWith('@eslint/');
+  // A scoped shareable configuration or plugin is @scope/eslint-config or
+  // @scope/eslint-plugin, alone or with a -suffix (@react-native/eslint-config).
+  return (
+    name === 'eslint' ||
+    name === 'globals' ||
+    name.startsWith('eslint-config-') ||
+    name.startsWith('eslint-plugin-') ||
+    name.startsWith('@eslint/') ||
+    /^@[^/]+\/eslint-(?:config|plugin)(?:-|$)/.test(name)
+  );
 }
 
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;

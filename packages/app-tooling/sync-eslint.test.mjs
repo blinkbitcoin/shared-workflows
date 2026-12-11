@@ -1,6 +1,6 @@
 // lib/sync-eslint.mjs: what sync-tooling removes of ESLint from an app.
-// Covered: which packages are ESLint's only, eslint-plugin-expo kept; every
-// configuration name found; packages in either field; globals dropped when only
+// Covered: which packages are ESLint's only, scoped ones included,
+// eslint-plugin-expo kept; every configuration name found, flat and legacy; packages in either field; globals dropped when only
 // the configuration imports it, kept for each import form elsewhere, and the
 // tree not read without it; the source walk's skipped directories, dot
 // directories, other files and a missing root; an unreadable listed file; and
@@ -31,11 +31,22 @@ function app(files = {}) {
 }
 
 test('the packages only ESLint uses, and eslint-plugin-expo kept for the oxlint preset', () => {
-  for (const name of ['eslint', 'globals', 'eslint-config-expo', 'eslint-plugin-react', '@eslint/js']) assert.equal(isEslintOnly(name), true, name);
-  for (const name of ['eslint-plugin-expo', 'oxlint', '@biomejs/biome', 'typescript-eslint-parser']) assert.equal(isEslintOnly(name), false, name);
+  for (const name of ['eslint', 'globals', 'eslint-config-expo', 'eslint-plugin-react', '@eslint/js', '@react-native/eslint-config', '@scope/eslint-plugin', '@scope/eslint-plugin-rules']) {
+    assert.equal(isEslintOnly(name), true, name);
+  }
+  for (const name of ['eslint-plugin-expo', 'oxlint', '@biomejs/biome', 'typescript-eslint-parser', '@scope/eslintish', '@scope/eslint-configurator']) {
+    assert.equal(isEslintOnly(name), false, name);
+  }
 });
 
-test('every flat configuration name ESLint reads is found and removed', () => {
+// React Native's own template (npx @react-native-community/cli init) still
+// writes the legacy .eslintrc.js; a bare app adopted from it kept that file
+// while every flat name was removed.
+test('the legacy configuration React Native\'s template writes is found and removed', () => {
+  assert.deepEqual(eslintPlan({}, app({ '.eslintrc.js': 'module.exports = {};\n' }), defaultIo).files, ['.eslintrc.js']);
+});
+
+test('every configuration name ESLint reads, flat and legacy, is found and removed', () => {
   const root = app(Object.fromEntries(ESLINT_CONFIGURATIONS.map((name) => [name, ''])));
   assert.deepEqual(eslintPlan({}, root, defaultIo).files, ESLINT_CONFIGURATIONS);
   assert.deepEqual(eslintPlan({}, app(), defaultIo), { files: [], packages: [], globalsKeptFor: [], scripts: [] });
