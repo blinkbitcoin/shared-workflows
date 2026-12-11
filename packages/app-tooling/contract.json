@@ -577,7 +577,7 @@
       "id": "no-copy.eslint-configuration",
       "kind": "no-copy",
       "label": "no copy of the lint rules in an ESLint configuration",
-      "target": ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts", "eslint.config.cts"],
+      "target": ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts", "eslint.config.cts", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc.yaml", ".eslintrc.yml", ".eslintrc.json", ".eslintrc"],
       "profile": "checks",
       "neededBy": "the lint rules @blinkbitcoin/app-tooling ships as the oxlint and Biome presets, which replace ESLint (docs/decisions/0026); an ESLint configuration is run by nothing and its rules check nothing",
       "toggle": null,

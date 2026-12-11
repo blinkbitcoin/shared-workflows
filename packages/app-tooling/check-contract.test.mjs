@@ -57,6 +57,7 @@ import {
   WORKFLOWS_PRESETS,
 } from './bin/check-contract.mjs';
 import { readDevDependencies } from './lib/sync-dependencies.mjs';
+import { ESLINT_CONFIGURATIONS } from './lib/sync-eslint.mjs';
 
 // A consumer, as the checks see one. No temp directories: `io` is the only way
 // any check reaches a disk, so a fixture is an object literal.
@@ -1434,7 +1435,8 @@ test('an ESLint configuration blocks the contract check, and the fix names what 
   assert.match(result.req.fix, /oxlint and Biome replace ESLint/);
   assert.match(result.req.fix, /oxlint\.config\.mts/);
   assert.match(result.req.fix, /biome\.json/);
-  for (const name of ['js', 'mjs', 'cjs', 'ts', 'mts', 'cts']) assert.ok(result.req.target.includes(`eslint.config.${name}`), name);
+  // The row names exactly the files sync-tooling deletes, legacy .eslintrc ones included.
+  assert.deepEqual(result.req.target, ESLINT_CONFIGURATIONS);
   assert.equal(check(readContract(), consumer({ callers: { 'ci.yml': CALLER } })).find((r) => r.req.id === 'no-copy.eslint-configuration').level, 'ok');
 });
 

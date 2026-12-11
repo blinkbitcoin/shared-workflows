@@ -22,6 +22,18 @@ on:
         description: Only check the target's contract, then stop (seconds, no runners spent on gates)
         type: boolean
         default: false
+      bare:
+        description: Also run every bare React Native test app job - Checks, Unit, E2E, Prepare and Build iOS (on a run of the template only)
+        type: boolean
+        default: true
+      bare-repository:
+        description: Bare React Native app to exercise (default react-native-mobile-template-bare in this repository's owner)
+        type: string
+        default: ''
+      bare-ref:
+        description: Ref of the bare app (default main)
+        type: string
+        default: ''
   schedule:
     # Weekly, Monday 06:17 UTC. Odd minute to avoid the top-of-hour GitHub
     # Actions cron stampede.
@@ -80,6 +92,54 @@ jobs:
       # A mock GraphQL API the app talks to in dev/E2E. The template's package
       # script starts it; a smoke target without one must leave this empty.
       mock-api-command: pnpm dev:api
+  # The bare React Native path runs for real only here: a test app with ios/
+  # and android/ committed, no Expo and no dev client, Metro started with
+  # `react-native start`, and iOS built as Debug by test-e2e.yml's stack default
+  # (decision 0029). Its repository is the owner's, so no organisation is named.
+  # `github.event_name != 'workflow_dispatch' ||` first, as for the template's
+  # jobs: the schedule has no inputs context, and inputs.bare alone would read
+  # null and skip all five without a word. A dispatch naming another
+  # repository runs that one alone, as it skips Prepare: no bare E2E is spent
+  # on it unasked.
+  checks-bare:
+    name: Checks (bare)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.bare && inputs.repository == format('{0}/react-native-mobile-template', github.repository_owner) }}
+    uses: ./.github/workflows/check.yml
+    with:
+      repository: ${{ inputs.bare-repository || format('{0}/react-native-mobile-template-bare', github.repository_owner) }}
+      ref: ${{ inputs.bare-ref || 'main' }}
+      contract-only: ${{ github.event_name == 'workflow_dispatch' && inputs.contract-only }}
+      # As the app's own ci.yml says it: the contract rows follow the stack.
+      native-stack: bare
+  unit-bare:
+    name: Unit (bare)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.bare && !inputs.contract-only && inputs.repository == format('{0}/react-native-mobile-template', github.repository_owner) }}
+    uses: ./.github/workflows/test-unit.yml
+    with:
+      repository: ${{ inputs.bare-repository || format('{0}/react-native-mobile-template-bare', github.repository_owner) }}
+      ref: ${{ inputs.bare-ref || 'main' }}
+      # Its own artifact names: names are unique in a run, and the template's
+      # jobs in this run upload the defaults.
+      coverage-artifact: coverage-bare
+  e2e-bare:
+    name: E2E (bare)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.bare && !inputs.contract-only && inputs.repository == format('{0}/react-native-mobile-template', github.repository_owner) }}
+    uses: ./.github/workflows/test-e2e.yml
+    with:
+      repository: ${{ inputs.bare-repository || format('{0}/react-native-mobile-template-bare', github.repository_owner) }}
+      ref: ${{ inputs.bare-ref || 'main' }}
+      ios: ${{ github.event_name == 'workflow_dispatch' && inputs.ios }}
+      android: ${{ github.event_name != 'workflow_dispatch' || inputs.android }}
+      # As the bare app's own ci.yml calls it: the stack said, no dev client,
+      # and no ios-configuration or environment-variables, so iOS runs the
+      # Debug build every bare caller gets by default.
+      native-stack: bare
+      dev-client: false
+      mock-api-command: pnpm dev:api
+      ios-artifact: ios-app-bare
+      android-artifact: android-apk-bare
+      ios-forensics-artifact: forensics-ios-bare
+      android-forensics-artifact: forensics-android-bare
   # Prepare and Build iOS pass the template's fixed identifiers (bundle identifier,
   # scheme, package, environment variables), so they run only against the template:
   # on a dispatch naming another repository they are skipped (Build iOS needs
@@ -109,8 +169,8 @@ jobs:
   # macOS-only, and the integration harness runs Linux containers), so a change
   # that breaks it would first show in an app's release. Signing is off and no
   # signing secret is passed: it compiles, archives and verifies without an
-  # Apple account. Cost: the build bills about 11 minutes at the 10x macOS rate,
-  # roughly 110 billed minutes a week (docs/runners.md). The runner is
+  # Apple account. Cost: the build took 16 to 21 minutes in December 2026's runs,
+  # about 160 to 210 billed minutes a week at the 10x macOS rate (docs/runners.md). The runner is
   # build-ios.yml's own default (`xcode-27`), so none is passed here.
   build-ios:
     name: Build iOS
@@ -132,3 +192,43 @@ jobs:
         "EXPO_PUBLIC_API_URL":"https://api.example.com/graphql",
         "EXPO_PUBLIC_APP_NAME":"RN Mobile Template",
         "EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE":"false"}
+  # The bare test app's release side, as the template's above: Prepare resolves
+  # the version and the bare fingerprint (a sha256 over the tracked native files
+  # and the lockfile), and Build iOS archives the committed workspace as Release
+  # through the app's fastlane lanes and verifies it, unsigned. Gated like the
+  # other bare jobs; Build iOS needs Prepare, so it follows. Cost: its first
+  # run (run 48862324820, a fresh pod install) took 5.5 minutes, about 55 billed
+  # macOS minutes a week.
+  prepare-bare:
+    name: Prepare (bare)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.bare && !inputs.contract-only && inputs.repository == format('{0}/react-native-mobile-template', github.repository_owner) }}
+    uses: ./.github/workflows/build-prepare.yml
+    with:
+      repository: ${{ inputs.bare-repository || format('{0}/react-native-mobile-template-bare', github.repository_owner) }}
+      ref: ${{ inputs.bare-ref || 'main' }}
+      native-stack: bare
+      stage: internal
+      # Nothing real, as for the template: no tag and no green gate.
+      reserve-tag: false
+      require-green-workflow: ''
+      build-number-offset: 1000
+      build-info-artifact: build-info-bare
+  build-ios-bare:
+    name: Build iOS (bare)
+    needs: prepare-bare
+    uses: ./.github/workflows/build-ios.yml
+    with:
+      repository: ${{ inputs.bare-repository || format('{0}/react-native-mobile-template-bare', github.repository_owner) }}
+      ref: ${{ inputs.bare-ref || 'main' }}
+      native-stack: bare
+      stage: internal
+      version: ${{ needs.prepare-bare.outputs.version }}
+      build-number: ${{ needs.prepare-bare.outputs.build-number }}
+      # The bare app's identifiers, as its committed projects hold them.
+      ios-bundle-id: com.example.rnmtbare
+      ios-scheme: RNMobileTemplateBare
+      android-package: com.example.rnmtbare
+      ios-signing-enabled: false
+      build-info-artifact: build-info-bare
+      ipa-artifact: ios-ipa-bare
+      dsym-artifact: ios-dsym-bare

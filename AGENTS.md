@@ -560,8 +560,13 @@ The suite reads this repository and its fixtures (`test/fixtures/consumer-min`
 and `test/fixtures/consumer-bare`) only. Three workflows check a consumer out.
 `self-smoke.yml`, weekly and on dispatch, calls `check.yml`, `test-unit.yml`,
 `test-e2e.yml`, `build-prepare.yml` and, unsigned on every run, `build-ios.yml` (the one macOS-only
-workflow nothing else runs; about 110 billed minutes a week) against the template (a dispatch naming another repository runs the first
+workflow nothing else runs) against the template (a dispatch naming another repository runs the first
 three against it and skips the last two, which pass the template's identifiers),
+and all five again against `react-native-mobile-template-bare`, a bare
+React Native test app in the same owner, with its own identifiers (a dispatch
+naming another repository, or `bare=false`, skips it); the two unsigned iOS
+builds bill about 250 macOS minutes a week (16 to 21 minutes for the
+template's, 5.5 for the bare app's, at the 10x macOS rate),
 so a change that breaks the family end to end shows there and not first in an
 app. `self-integration.yml`, nightly and on dispatch, runs the integration
 scenarios against the template at the commit `test/integration/consumer.json`

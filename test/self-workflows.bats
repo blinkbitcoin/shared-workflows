@@ -132,6 +132,96 @@ RELEASE="$REPO_ROOT/.github/workflows/self-release.yml"
     fail "environment-variables is not the mock API's URL for the template and empty otherwise: $variables"
 }
 
+# The bare React Native path (committed ios/ and android/, no dev client, Debug
+# loading from `react-native start`) runs for real only here: against a bare test
+# app, beside the template, under the same schedule and dispatch rules.
+SMOKE="$REPO_ROOT/.github/workflows/self-smoke.yml"
+BARE_REPOSITORY="\${{ inputs.bare-repository || format('{0}/react-native-mobile-template-bare', github.repository_owner) }}"
+
+@test "self-smoke runs the bare test app's Checks, Unit, E2E, Prepare and Build iOS from the owner's repository" {
+  local job
+  for job in checks-bare unit-bare e2e-bare prepare-bare build-ios-bare; do
+    [ "$(yq -r ".jobs.\"$job\".with.repository" "$SMOKE")" = "$BARE_REPOSITORY" ] ||
+      fail "$job does not take the bare app from the input or the owner's repository"
+    [ "$(yq -r ".jobs.\"$job\".with.ref" "$SMOKE")" = "\${{ inputs.bare-ref || 'main' }}" ] ||
+      fail "$job does not take the bare app's ref from the input or main"
+  done
+  [ "$(yq -r '.jobs."checks-bare".uses' "$SMOKE")" = ./.github/workflows/check.yml ] || fail "checks-bare does not call check.yml"
+  [ "$(yq -r '.jobs."unit-bare".uses' "$SMOKE")" = ./.github/workflows/test-unit.yml ] || fail "unit-bare does not call test-unit.yml"
+  [ "$(yq -r '.jobs."e2e-bare".uses' "$SMOKE")" = ./.github/workflows/test-e2e.yml ] || fail "e2e-bare does not call test-e2e.yml"
+  [ "$(yq -r '.jobs."prepare-bare".uses' "$SMOKE")" = ./.github/workflows/build-prepare.yml ] || fail "prepare-bare does not call build-prepare.yml"
+  [ "$(yq -r '.jobs."build-ios-bare".uses' "$SMOKE")" = ./.github/workflows/build-ios.yml ] || fail "build-ios-bare does not call build-ios.yml"
+}
+
+# On the weekly schedule there is no inputs context: a gate on inputs.bare
+# alone would read null and skip every bare job without a word. A dispatch
+# naming another repository runs that repository alone, as it skips Prepare:
+# it should not spend a bare Android E2E nobody asked for.
+@test "self-smoke's bare jobs run on the schedule, and on a dispatch of the template with bare on" {
+  local job condition
+  [ "$(yq -r '.on.workflow_dispatch.inputs.bare.default' "$SMOKE")" = true ] || fail "bare is not on by default"
+  for job in checks-bare unit-bare e2e-bare prepare-bare; do
+    condition="$(yq -r ".jobs.\"$job\".if" "$SMOKE")"
+    contains "$condition" "github.event_name != 'workflow_dispatch' || inputs.bare" ||
+      fail "$job does not run on the schedule and on a dispatch with bare on: $condition"
+    contains "$condition" "inputs.repository == format('{0}/react-native-mobile-template', github.repository_owner)" ||
+      fail "$job runs on a dispatch naming another repository: $condition"
+  done
+  for job in unit-bare e2e-bare prepare-bare; do
+    condition="$(yq -r ".jobs.\"$job\".if" "$SMOKE")"
+    contains "$condition" "!inputs.contract-only" || fail "$job ignores contract-only: $condition"
+  done
+  [ "$(yq -r '.jobs."checks-bare".with."contract-only"' "$SMOKE")" = "$(yq -r '.jobs.checks.with."contract-only"' "$SMOKE")" ] ||
+    fail "checks-bare does not pass contract-only as checks does"
+}
+
+@test "self-smoke's bare E2E is the bare caller's: Debug, no dev client, its own mock API" {
+  local key
+  [ "$(yq -r '.jobs."e2e-bare".with."native-stack"' "$SMOKE")" = bare ] || fail "e2e-bare does not say the bare stack"
+  [ "$(yq -r '.jobs."checks-bare".with."native-stack"' "$SMOKE")" = bare ] || fail "checks-bare does not say the bare stack, as the app's ci.yml does"
+  [ "$(yq -r '.jobs."e2e-bare".with."dev-client"' "$SMOKE")" = false ] || fail "e2e-bare does not turn the dev client off"
+  [ "$(yq -r '.jobs."e2e-bare".with."mock-api-command"' "$SMOKE")" = "pnpm dev:api" ] || fail "e2e-bare does not start the app's mock API"
+  for key in ios android; do
+    [ "$(yq -r ".jobs.\"e2e-bare\".with.$key" "$SMOKE")" = "$(yq -r ".jobs.e2e.with.$key" "$SMOKE")" ] ||
+      fail "e2e-bare's $key differs from e2e's"
+  done
+  for key in ios-configuration environment-variables; do
+    [ "$(yq -r ".jobs.\"e2e-bare\".with | has(\"$key\")" "$SMOKE")" = false ] ||
+      fail "e2e-bare sets $key, so it does not run what a bare caller gets by default"
+  done
+}
+
+# The release side of the bare path, as the template's: Prepare resolves the
+# version and the bare fingerprint, and Build iOS archives the committed
+# workspace as Release and verifies it, unsigned, with the app's own
+# identifiers. Build iOS needs Prepare, so every gate on Prepare gates both.
+@test "self-smoke builds the bare test app for release: Prepare, then an unsigned Build iOS with its identifiers" {
+  local key
+  [ "$(yq -r '.jobs."build-ios-bare".needs' "$SMOKE")" = prepare-bare ] || fail "build-ios-bare does not need prepare-bare"
+  for key in stage reserve-tag require-green-workflow build-number-offset; do
+    [ "$(yq -r ".jobs.\"prepare-bare\".with.\"$key\"" "$SMOKE")" = "$(yq -r ".jobs.prepare.with.\"$key\"" "$SMOKE")" ] ||
+      fail "prepare-bare's $key differs from prepare's"
+  done
+  for job in prepare-bare build-ios-bare; do
+    [ "$(yq -r ".jobs.\"$job\".with.\"native-stack\"" "$SMOKE")" = bare ] || fail "$job does not say the bare stack"
+    [ "$(yq -r ".jobs.\"$job\".with | has(\"environment-variables\")" "$SMOKE")" = false ] ||
+      fail "$job passes environment variables the bare app does not read"
+  done
+  [ "$(yq -r '.jobs."build-ios-bare".with."ios-bundle-id"' "$SMOKE")" = com.example.rnmtbare ] || fail "build-ios-bare's bundle identifier is not the app's"
+  [ "$(yq -r '.jobs."build-ios-bare".with."ios-scheme"' "$SMOKE")" = RNMobileTemplateBare ] || fail "build-ios-bare's scheme is not the app's"
+  [ "$(yq -r '.jobs."build-ios-bare".with."android-package"' "$SMOKE")" = com.example.rnmtbare ] || fail "build-ios-bare's package is not the app's"
+  [ "$(yq -r '.jobs."build-ios-bare".with."ios-signing-enabled"' "$SMOKE")" = false ] || fail "build-ios-bare signs"
+  [ "$(yq -r '.jobs."build-ios-bare".with.version' "$SMOKE")" = '${{ needs.prepare-bare.outputs.version }}' ] || fail "build-ios-bare's version is not prepare-bare's"
+  [ "$(yq -r '.jobs."build-ios-bare".with."build-number"' "$SMOKE")" = '${{ needs.prepare-bare.outputs.build-number }}' ] ||
+    fail "build-ios-bare's build number is not prepare-bare's"
+}
+
+@test "self-smoke's bare jobs name no organisation" {
+  local named
+  named="$(yq -r '.jobs | with_entries(select(.key | test("-bare$"))) | .. | select(tag == "!!str")' "$SMOKE" | grep -c blinkbitcoin || true)"
+  [ "$named" = 0 ] || fail "a bare job names the organisation $named time(s)"
+}
+
 # Attesting needs an OIDC token to sign with and the right to store the
 # attestation; publishing needs packages. A job-level block replaces the
 # top-level one, so contents: read is declared again here or checkout fails.
@@ -645,4 +735,37 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   for clone in repos work consumer; do
     contains "$(yq -r '.with.path' <<< "$upload")" "!.integration/**/$clone/" || fail "the $clone clones of each cell are uploaded: $upload"
   done
+}
+
+# Artifact names are unique within one run, and every upload here overwrites,
+# so two Self smoke jobs that upload the same name hand a later job whichever
+# app finished last: the template's and the bare app's builds once shared
+# ios-app, android-apk, build-info, ios-dsym, forensics-* and coverage. Each
+# upload name is resolved from the caller's `with`, else the input's default.
+@test "self-smoke's jobs upload no artifact under a name another of its jobs uses" {
+  require_cmd yq
+  local names="$BATS_TEST_TMPDIR/names" job called name input value
+  : > "$names"
+  for job in $(yq -r '.jobs | to_entries[] | select(.value.uses) | .key' "$SMOKE"); do
+    called="$REPO_ROOT/.github/workflows/$(yq -r ".jobs.\"$job\".uses" "$SMOKE" | sed 's|^\./\.github/workflows/||')"
+    while IFS= read -r name; do
+      [ -n "$name" ] || continue
+      if [[ "$name" =~ ^\$\{\{\ inputs\.([a-z0-9-]+)\ \}\}$ ]]; then
+        input="${BASH_REMATCH[1]}"
+        value="$(yq -r ".jobs.\"$job\".with.\"$input\" // \"\"" "$SMOKE")"
+        [ -n "$value" ] || value="$(yq -r ".on.workflow_call.inputs.\"$input\".default // \"\"" "$called")"
+        [ -n "$value" ] || fail "$job: no value for $input"
+        name="$value"
+      fi
+      [[ "$name" != *'${{'* ]] || fail "$job: an upload name this test cannot resolve: $name"
+      printf '%s %s\n' "$name" "$job" >> "$names"
+    done < <(yq -r '.jobs[].steps[]? | select((.uses // "") | test("upload-artifact|actions/forensics")) | .with.name' "$called")
+  done
+  [ -s "$names" ] || fail "no upload was found"
+  local shared
+  shared="$(awk '{print $1}' "$names" | sort | uniq -d)"
+  [ -z "$shared" ] || fail "uploaded by more than one job: $(grep -wF "$shared" "$names" | tr '\n' ';')"
+  # Build iOS reads the build record its own Prepare wrote.
+  [ "$(yq -r '.jobs."build-ios-bare".with."build-info-artifact"' "$SMOKE")" = "$(yq -r '.jobs."prepare-bare".with."build-info-artifact"' "$SMOKE")" ] \
+    || fail "Build iOS (bare) reads another build record than Prepare (bare) wrote"
 }

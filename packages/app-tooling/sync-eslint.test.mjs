@@ -1,6 +1,8 @@
 // lib/sync-eslint.mjs: what sync-tooling removes of ESLint from an app.
-// Covered: which packages are ESLint's only, eslint-plugin-expo kept; every
-// configuration name found; packages in either field; globals dropped when only
+// Covered: which packages are ESLint's only, scoped ones included,
+// eslint-plugin-expo kept, and the parsers ESLint alone reads; every
+// configuration name found, flat and legacy, with .eslintignore; the
+// eslintConfig key in package.json found and dropped; packages in either field; globals dropped when only
 // the configuration imports it, kept for each import form elsewhere, and the
 // tree not read without it; the source walk's skipped directories, dot
 // directories, other files and a missing root; an unreadable listed file; and
@@ -31,14 +33,37 @@ function app(files = {}) {
 }
 
 test('the packages only ESLint uses, and eslint-plugin-expo kept for the oxlint preset', () => {
-  for (const name of ['eslint', 'globals', 'eslint-config-expo', 'eslint-plugin-react', '@eslint/js']) assert.equal(isEslintOnly(name), true, name);
-  for (const name of ['eslint-plugin-expo', 'oxlint', '@biomejs/biome', 'typescript-eslint-parser']) assert.equal(isEslintOnly(name), false, name);
+  for (const name of ['eslint', 'globals', 'eslint-config-expo', 'eslint-plugin-react', '@eslint/js', '@react-native/eslint-config', '@scope/eslint-plugin', '@scope/eslint-plugin-rules', '@typescript-eslint/parser', '@typescript-eslint/eslint-plugin', 'typescript-eslint', '@babel/eslint-parser', '@babel/eslint-plugin']) {
+    assert.equal(isEslintOnly(name), true, name);
+  }
+  for (const name of ['eslint-plugin-expo', 'oxlint', '@biomejs/biome', 'typescript-eslint-parser', '@scope/eslintish', '@scope/eslint-configurator', '@babel/core', 'typescript', 'typescript-eslint-parser']) {
+    assert.equal(isEslintOnly(name), false, name);
+  }
 });
 
-test('every flat configuration name ESLint reads is found and removed', () => {
+// React Native's own template (npx @react-native-community/cli init) still
+// writes the legacy .eslintrc.js; a bare app adopted from it kept that file
+// while every flat name was removed.
+test('the legacy configuration React Native\'s template writes is found and removed', () => {
+  assert.deepEqual(eslintPlan({}, app({ '.eslintrc.js': 'module.exports = {};\n' }), defaultIo).files, ['.eslintrc.js']);
+});
+
+// React Native's template also leaves .eslintignore beside .eslintrc.js, and an
+// older app may keep its rules under package.json's eslintConfig: both outlive
+// ESLint unless removed with it. .eslintignore is no copy of the lint rules, so
+// it is deleted but not a contract row of its own.
+test('.eslintignore is deleted, and package.json loses its eslintConfig', () => {
+  const plan = eslintPlan({ eslintConfig: { extends: 'x' }, name: 'app' }, app({ '.eslintrc.js': '', '.eslintignore': 'node_modules\n' }), defaultIo);
+  assert.deepEqual(plan.files, ['.eslintrc.js', '.eslintignore']);
+  assert.equal(plan.configKey, true);
+  assert.deepEqual(withoutEslint({ eslintConfig: { extends: 'x' }, name: 'app' }, plan), { name: 'app' });
+  assert.deepEqual(withoutEslint({ name: 'app' }, { ...plan, configKey: false }), { name: 'app' });
+});
+
+test('every configuration name ESLint reads, flat and legacy, is found and removed', () => {
   const root = app(Object.fromEntries(ESLINT_CONFIGURATIONS.map((name) => [name, ''])));
   assert.deepEqual(eslintPlan({}, root, defaultIo).files, ESLINT_CONFIGURATIONS);
-  assert.deepEqual(eslintPlan({}, app(), defaultIo), { files: [], packages: [], globalsKeptFor: [], scripts: [] });
+  assert.deepEqual(eslintPlan({}, app(), defaultIo), { files: [], packages: [], kept: [], scripts: [], configKey: false });
 });
 
 test('ESLint packages are dropped from either field, every other package kept', () => {
@@ -54,7 +79,7 @@ test('ESLint packages are dropped from either field, every other package kept', 
     { name: 'eslint-config-expo', field: 'devDependencies' },
     { name: 'globals', field: 'devDependencies' },
   ]);
-  assert.deepEqual(plan.globalsKeptFor, []);
+  assert.deepEqual(plan.kept, []);
   assert.deepEqual(withoutEslint(pkg, plan), {
     dependencies: { react: '19' },
     devDependencies: { 'eslint-plugin-expo': '1', oxlint: '1' },
@@ -66,16 +91,38 @@ test('globals stays while a file other than the ESLint configuration imports it,
   const pkg = { devDependencies: { eslint: '9', globals: '16' } };
   for (const text of ["import globals from 'globals';", 'const g = require("globals");', "const g = await import('globals');", "import 'globals';", "export { default } from 'globals';"]) {
     const plan = eslintPlan(pkg, app({ 'scripts/browser.mjs': text }), defaultIo);
-    assert.deepEqual(plan.globalsKeptFor, ['scripts/browser.mjs'], text);
+    assert.deepEqual(plan.kept, [{ name: 'globals', files: ['scripts/browser.mjs'] }], text);
     assert.deepEqual(plan.packages, [{ name: 'eslint', field: 'devDependencies' }], text);
   }
   // A package whose name only starts with globals is another package.
-  assert.deepEqual(eslintPlan(pkg, app({ 'a.ts': "import x from 'globals-extra';" }), defaultIo).globalsKeptFor, []);
+  assert.deepEqual(eslintPlan(pkg, app({ 'a.ts': "import x from 'globals-extra';" }), defaultIo).kept, []);
 });
 
-test('the tree is not read when the app has no globals', () => {
+test('the TypeScript ESLint packages stay while a file other than the ESLint configuration imports them, a subpath too', () => {
+  const pkg = {
+    devDependencies: { eslint: '9', 'typescript-eslint': '8', '@typescript-eslint/typescript-estree': '8', '@typescript-eslint/utils': '8', '@typescript-eslint/parser': '8' },
+  };
+  const root = app({
+    'eslint.config.mjs': "import tseslint from 'typescript-eslint';\nimport parser from '@typescript-eslint/parser';\n",
+    'scripts/codegen.mjs': "import { parse } from '@typescript-eslint/typescript-estree';\n",
+    'scripts/rules.ts': "import { ESLintUtils } from '@typescript-eslint/utils/eslint-utils';\nconst t = require('typescript-eslint');\n",
+  });
+  const plan = eslintPlan(pkg, root, defaultIo);
+  assert.deepEqual(plan.kept, [
+    { name: 'typescript-eslint', files: ['scripts/rules.ts'] },
+    { name: '@typescript-eslint/typescript-estree', files: ['scripts/codegen.mjs'] },
+    { name: '@typescript-eslint/utils', files: ['scripts/rules.ts'] },
+  ]);
+  // Imported only by the ESLint configuration, which goes: dropped.
+  assert.deepEqual(plan.packages, [
+    { name: 'eslint', field: 'devDependencies' },
+    { name: '@typescript-eslint/parser', field: 'devDependencies' },
+  ]);
+});
+
+test('the tree is not read when the app has no package that another file may import', () => {
   const plan = eslintPlan({ devDependencies: { eslint: '9' } }, app(), defaultIo, () => assert.fail('the tree was read'));
-  assert.deepEqual(plan.globalsKeptFor, []);
+  assert.deepEqual(plan.kept, []);
 });
 
 test('a listed file that cannot be read imports nothing', () => {

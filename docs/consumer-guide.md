@@ -194,7 +194,8 @@ and each row's fix says the rest)
   `expo-build-properties`, with `app.config` exported through
   `withPlatformVersions` from `@blinkbitcoin/app-tooling/expo/platform-versions`
   ([Platform versions](#platform-versions)).
-- **`no-copy.eslint-configuration`** fails on any `eslint.config.*`: oxlint and
+- **`no-copy.eslint-configuration`** fails on any `eslint.config.*` or legacy
+  `.eslintrc*`: oxlint and
   Biome replace ESLint. `sync-tooling` deletes it with the ESLint-only
   packages; carry the repository's own rules to `oxlint.config.mts` or
   `biome.json`. The `ignores-workflows` row that read the ESLint
@@ -416,7 +417,9 @@ gh workflow run self-smoke.yml -R blinkbitcoin/shared-workflows \
 
 `contract-only=true` stops after the contract check — seconds, and no runners
 spent on gates that cannot pass yet. Drop it for the full suite (Checks, Unit
-and the Android E2E). A private target needs a `SMOKE_TOKEN` secret; see
+and the Android E2E). A run naming your repository runs it alone: the
+template's Prepare and Build iOS, and the bare test app's jobs, run only on a
+run of the template itself. A private target needs a `SMOKE_TOKEN` secret; see
 [Secrets policy](#secrets-policy).
 
 ### The contract is data
@@ -571,12 +574,19 @@ It arrives in the next release after shared-workflows v0.30.0 and app-tooling
   pinned version whatever copy started it. `--from DIR` takes it from a local
   clone instead ([below](#trying-an-unreleased-app-tooling-locally)).
 - **ESLint, which oxlint and Biome replace.** An `eslint.config.*` (`.js`,
-  `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`) is deleted, and `eslint`,
+  `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`) or a legacy `.eslintrc*` (the
+  `.eslintrc.js` React Native's own template writes) is deleted with any
+  `.eslintignore`, an `eslintConfig` key leaves `package.json`, and `eslint`,
   `eslint-config-expo`, `globals`, every other `eslint-config-*` and
-  `eslint-plugin-*` and every `@eslint/*` package dropped from `dependencies`
-  and `devDependencies`. `eslint-plugin-expo` stays: the oxlint preset loads it
-  as a JavaScript plugin. `globals` stays too while a file other than the
-  ESLint configuration imports it, and the run names that file. A script that
+  `eslint-plugin-*`, every scoped `@scope/eslint-config*` and
+  `@scope/eslint-plugin*` (`@react-native/eslint-config`), every
+  `@eslint/*` and `@typescript-eslint/*` package, `typescript-eslint`,
+  `@babel/eslint-parser` and `@babel/eslint-plugin` are dropped from
+  `dependencies` and `devDependencies`. `eslint-plugin-expo` stays: the oxlint preset loads it
+  as a JavaScript plugin. `globals`, `typescript-eslint` and `@typescript-eslint/*`
+  stay too while a file other than the ESLint configuration imports them (a
+  browser script's environment, a codegen script's parser), and the run names
+  that file. A script that
   still runs `eslint` would fail once it is gone (and knip reports the binary
   unlisted), so it is rewritten: a script with a shared command takes it
   (`check:lint` becomes `biome lint . && oxlint --deny-warnings .`, and
@@ -800,10 +810,11 @@ it to the preset it extends and to the contract's ignore rows. For both stacks:
 
 ```toml
 # Spelling. The checkouts below are not this app's text: shared-workflows in
-# CI, and the worktrees Claude Code makes. Add this app's own words under
-# [default.extend-words].
+# CI, and the worktrees Claude Code makes. Nor is a committed Xcode project
+# (a bare app's), whose generated identifiers read as misspellings. Add this
+# app's own words under [default.extend-words].
 [files]
-extend-exclude = [".workflows/", ".claude/worktrees/"]
+extend-exclude = [".workflows/", ".claude/worktrees/", "*.pbxproj"]
 ```
 
 ```json
@@ -1208,8 +1219,9 @@ false`), and passes it to the consumer's `actions/checkout` step as `token: ${{
 secrets.consumer-token || github.token }}`. For a **public** consumer
 repository this is never needed — the default `github.token` has read access
 and every example above omits `secrets:` entirely. It exists for
-`self-smoke.yml`, whose target defaults to the public
-`blinkbitcoin/react-native-mobile-template` but could point at a private
+`self-smoke.yml`, whose targets default to the public
+`blinkbitcoin/react-native-mobile-template` and
+`blinkbitcoin/react-native-mobile-template-bare` but could point at a private
 repository: in that case, add a repo secret (e.g. `SMOKE_TOKEN`, a PAT with
 read access to the target repo) and pass it through:
 
@@ -1510,6 +1522,7 @@ in your `pnpm-workspace.yaml` — with a per-entry reason next to the id.
 | `unit-script` | `test` | Script run when `coverage` is off |
 | `coverage-script` | `test:coverage` | Script run when `coverage` is on. Passing `coverage: true` with an **empty** `coverage-script` silently falls back to `unit-script` (`${{ inputs.coverage && inputs.coverage-script \|\| inputs.unit-script }}`) and then uploads an empty `coverage/`; leave the default or set a real script name |
 | `scripts-script` | `test:scripts` | Script that tests `scripts/` itself; empty skips this step. `check-contract` follows it: empty skips its `test:scripts` row, another name is the script it requires |
+| `coverage-artifact` | `coverage` | Artifact name `coverage/` is uploaded under; a caller running two apps' Unit in one run gives each its own |
 | `coverage-artifact-retention-days` | `30` | Retention for the uploaded `coverage/` artifact |
 
 No outputs. Secrets: `consumer-token` (optional).
@@ -1543,6 +1556,7 @@ No outputs. Secrets: `consumer-token` (optional).
 | `e2e-setup-script` / `e2e-teardown-script` | `''` | Consumer-relative hook scripts (setup: missing file is fatal; teardown: always runs) |
 | `ios-artifact` | `ios-app` | Artifact name between `build-ios` and `ios` |
 | `android-artifact` | `android-apk` | Artifact name between `build-android` and `android` |
+| `ios-forensics-artifact` / `android-forensics-artifact` | `forensics-ios` / `forensics-android` | Artifact names the forensics are uploaded under ([forensics](forensics.md)). Artifact names are unique in a run, so a caller running two apps' E2E in one run gives the second its own names, these and `ios-artifact` / `android-artifact` |
 
 Outputs: `ios-result`, `android-result` (`success`/`failure`/`cancelled`/`skipped`).
 Secrets: `consumer-token` (optional).
@@ -3848,7 +3862,11 @@ Metro's port), so a flow launching it is what passes the mock API port. A
 debug app launched plainly, bare or Expo without the dev client, is also given
 `-RCT_jsLocation localhost:<Metro port>`, which React Native's
 `RCTBundleURLProvider` reads as the packager's address, so it loads its bundle
-from this job's Metro and not from port 8081. On Android, `app-launch.sh`
+from this job's Metro and not from port 8081. A flow that relaunches it passes
+only the arguments it names, so the relaunched app has no `-RCT_jsLocation`;
+a bare app's first flow keeps the runner's launch with
+`- launchApp: { stopApp: false }` instead, as `react-native-mobile-template-bare`'s
+`.maestro/flows/00-launch.yaml` does. On Android, `app-launch.sh`
 points a debug build at the moved Metro through its `debug_http_host`
 preference (at 10.0.2.2 on an emulator), as it does for a checkout's own port,
 and each moved port is reversed onto itself. No reverse maps a base port the
@@ -3886,7 +3904,8 @@ paths**, not package.json script names, run via `bash` by
   they are the local-run path. Setting both the env var and the workflow input
   runs the hook twice.)
 - `self-smoke.yml` passes neither hook: it starts the template's mock
-  GraphQL API with `mock-api-command: pnpm dev:api` instead. The `ci.yml`
+  GraphQL API with `mock-api-command: pnpm dev:api` instead, and the bare
+  test app's (`react-native-mobile-template-bare`) mock API the same way. The `ci.yml`
   caller above passes `scripts/e2e/ci-mock-api-up.sh` /
   `scripts/e2e/ci-mock-api-down.sh`, two scripts the template ships.
   A consumer that does not ship them must leave both inputs empty, or
