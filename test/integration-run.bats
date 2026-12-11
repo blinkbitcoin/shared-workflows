@@ -470,8 +470,12 @@ slow_clock() {
   printf '1000\n' > "$FAKE_STATE/clock"
   stub_cmd date - <<'BODY'
 if [ "${1:-}" = +%s ]; then
+  # The cells run side by side: one reader at a time, or two read the same
+  # time and one writes it back over a later one, and the clock runs backwards.
+  until mkdir "$FAKE_STATE/clock.lock" 2> /dev/null; do sleep 0.01; done
   now="$(cat "$FAKE_STATE/clock")"
   printf '%s\n' "$((now + 700))" > "$FAKE_STATE/clock"
+  rmdir "$FAKE_STATE/clock.lock"
   printf '%s\n' "$now"
   exit 0
 fi
