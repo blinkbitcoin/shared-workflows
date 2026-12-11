@@ -60,7 +60,7 @@ lane() { run bash "$REPO_ROOT/scripts/release/fastlane.sh" "$@"; }
 }
 
 @test "the lane is told the native stack: detected from the app when there is no input" {
-  printf '{"dependencies":{"expo":"57.0.0"}}' > "$ROOT/package.json"
+  printf '{"dependencies":{"expo":"58.1.2"}}' > "$ROOT/package.json"
   unset WORKFLOWS_NATIVE_STACK_INPUT
   lane ios build
   [ "$status" -eq 0 ] || fail "exited $status: $output"

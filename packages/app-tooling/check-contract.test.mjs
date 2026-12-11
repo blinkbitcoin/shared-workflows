@@ -2106,7 +2106,7 @@ test('callers passing two different stacks is an error naming each and where', (
 });
 
 test('a consumer read from disk carries its stack, detected from package.json and git', () => {
-  const expo = JSON.stringify({ devDependencies: { expo: '~57.0.0' } });
+  const expo = JSON.stringify({ devDependencies: { expo: '~58.1.2' } });
   assert.deepEqual(readConsumer(tree({ 'package.json': expo })).stack, { stack: 'expo', reason: 'expo is a dependency and git tracks no ios/' });
   assert.equal(readConsumer(tree({ 'package.json': '{}' })).stack.stack, 'bare');
   assert.equal(readConsumer(tree()).stack.stack, 'bare');

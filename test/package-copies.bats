@@ -147,7 +147,7 @@ packaged_e2e_consumer() {
   printf 'apk\n' > "$consumer/android/app/build/outputs/apk/debug/app-debug.apk"
   # An Expo app, detected by the package's own copy of the resolver, which then
   # runs the package's native/expo/app-config.sh.
-  printf '{"dependencies":{"expo":"57.0.0"}}\n' > "$consumer/package.json"
+  printf '{"dependencies":{"expo":"58.1.2"}}\n' > "$consumer/package.json"
   export CALLS="$BATS_TEST_TMPDIR/calls" WORKFLOWS_OUT="$BATS_TEST_TMPDIR/out" HOME="$BATS_TEST_TMPDIR/home"
   export EXPO_CONFIG_JSON="$BATS_TEST_TMPDIR/expo.json"
   printf '{"scheme":"exampleapp","ios":{"bundleIdentifier":"com.example.app"},"android":{"package":"com.example.app"}}\n' > "$EXPO_CONFIG_JSON"
