@@ -2348,15 +2348,31 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
 
 # The Expo dev client gives its manifest request 10 seconds, and a hosted macOS
 # runner does not answer it in time while Expo fingerprints the project
-# (decision 0029). So a caller that says nothing gets the iOS build that needs
-# no Metro, and the description says how its E2E values reach that build.
-@test "test-e2e.yml's iOS E2E app is a Release build unless a caller asks for Debug" {
-  local f="$REPO_ROOT/.github/workflows/test-e2e.yml" description
-  [ "$(yq -r '.on.workflow_call.inputs."ios-configuration".default' "$f")" = Release ] ||
-    fail "ios-configuration's default is not Release"
+# (decision 0029); a bare app has no dev client. So the input is empty by
+# default and build-ios chooses by the stack (ios-configuration.sh, its own
+# test), before the cache keys that carry it, and every later use reads that
+# choice, never the raw input.
+@test "test-e2e.yml chooses the iOS configuration in build-ios and every iOS step reads that choice" {
+  local f="$REPO_ROOT/.github/workflows/test-e2e.yml" description steps choose keys raw
+  [ "$(yq -r '.on.workflow_call.inputs."ios-configuration".default' "$f")" = "" ] ||
+    fail "ios-configuration has a default, so the stack never chooses"
   description="$(yq -r '.on.workflow_call.inputs."ios-configuration".description' "$f")"
-  contains "$description" "environment-variables" || fail "the description does not say where a Release build's E2E values go: $description"
-  contains "$description" "decision 0029" || fail "the description does not cite decision 0029: $description"
-  [ "$(yq -r '.jobs.ios.env.WORKFLOWS_DEV_CLIENT // ""' "$f")" = "\${{ inputs.ios-configuration == 'Release' && 'false' || inputs.dev-client }}" ] ||
-    fail "the iOS job no longer turns the dev client off for a Release build"
+  for phrase in "Release for an Expo app, Debug for a bare" "environment-variables" "decision 0029"; do
+    contains "$description" "$phrase" || fail "the description does not say '$phrase': $description"
+  done
+  steps='.jobs."build-ios".steps'
+  choose="$(yq -r "[$steps[] | .id] | to_entries[] | select(.value == \"configuration\") | .key" "$f")"
+  keys="$(yq -r "[$steps[] | .id] | to_entries[] | select(.value == \"keys\") | .key" "$f")"
+  [ -n "$choose" ] || fail "build-ios has no configuration step"
+  [ "$choose" -lt "$keys" ] || fail "the configuration is chosen at step $choose, after the cache keys at step $keys"
+  [ "$(yq -r "$steps[$choose].run" "$f")" = 'bash ".workflows/scripts/e2e/ios-configuration.sh"' ] ||
+    fail "the configuration step does not run ios-configuration.sh"
+  [ "$(yq -r "$steps[$choose].env.WORKFLOWS_IOS_CONFIGURATION_INPUT" "$f")" = '${{ inputs.ios-configuration }}' ] ||
+    fail "the configuration step is not given the input"
+  [ "$(yq -r '.jobs."build-ios".outputs."ios-configuration"' "$f")" = '${{ steps.configuration.outputs.configuration }}' ] ||
+    fail "build-ios does not hand its choice to the iOS job"
+  [ "$(yq -r '.jobs.ios.env.WORKFLOWS_DEV_CLIENT' "$f")" = "\${{ needs.build-ios.outputs.ios-configuration == 'Release' && 'false' || inputs.dev-client }}" ] ||
+    fail "the iOS job does not turn the dev client off for a Release build"
+  raw="$(grep -n 'inputs.ios-configuration' "$f" | grep -v 'WORKFLOWS_IOS_CONFIGURATION_INPUT' || true)"
+  [ -z "$raw" ] || fail "a step reads the raw input instead of the choice: $raw"
 }

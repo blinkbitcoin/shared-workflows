@@ -72,8 +72,8 @@ jobs:
       ios: ${{ github.event_name == 'workflow_dispatch' && inputs.ios }}
       android: ${{ github.event_name != 'workflow_dispatch' || inputs.android }}
       dev-client: true
-      # iOS runs test-e2e.yml's default, a Release build (decision 0029), as the
-      # template's ci.yml does. A Release bundle reads .env.production, so the
+      # iOS takes test-e2e.yml's default, which builds the template, an Expo
+      # app, as Release (decision 0029), as the template's ci.yml does. A Release bundle reads .env.production, so the
       # mock API's URL is passed as the template passes it; another repository
       # passes nothing, since the URL is the template's.
       environment-variables: ${{ (inputs.repository || 'blinkbitcoin/react-native-mobile-template') == 'blinkbitcoin/react-native-mobile-template' && '{"EXPO_PUBLIC_API_URL":"http://localhost:8082/graphql"}' || '' }}

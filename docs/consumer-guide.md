@@ -129,14 +129,15 @@ variable, secret or permission a caller now has to provide, and every required
 
 **`test-e2e.yml`**
 
-- **`ios-configuration`.** Its default moves from `Debug` to `Release`
-  ([decision 0029](decisions/0029-ios-e2e-defaults-to-release.md)): the iOS
-  E2E app embeds its bundle and starts without Metro or the dev client, whose
-  manifest request a hosted macOS runner does not answer within the dev
-  client's 10 seconds. A Release bundle reads `.env.production`, so pass the
-  values your E2E needs, such as your mock API's URL, in
-  `environment-variables`. Pass `ios-configuration: Debug` to keep the old
-  behaviour. Android is unaffected.
+- **`ios-configuration`.** Its default moves from `Debug` to empty, which
+  chooses by the native stack
+  ([decision 0029](decisions/0029-ios-e2e-configuration-by-stack.md)). **An Expo
+  app's iOS E2E becomes a Release build**: it embeds its bundle and starts
+  without Metro or the dev client, whose manifest request a hosted macOS runner
+  does not answer within the dev client's 10 seconds. A Release bundle reads
+  `.env.production`, so pass the values your E2E needs, such as your mock API's
+  URL, in `environment-variables`, or pass `ios-configuration: Debug` to keep
+  the old behaviour. A bare app stays on Debug. Android is unaffected.
 - **`android-api-level`.** Its type moves from `number` to `string` and its
   default from `34` to `'37.0'`, the system image as Google names it. A
   caller that passes `34` asks for an older emulator than the one the family
@@ -1528,7 +1529,7 @@ No outputs. Secrets: `consumer-token` (optional).
 | `include-tags` / `exclude-tags` | `''` | Passed to Maestro when non-empty |
 | `suite-timeout-minutes` | `10` | Per-attempt bound; the step's own timeout is this plus 5 |
 | `dev-client` | `true` | Launch via the `expo-development-client` deep link, Metro `--dev-client`. On Android 37 and newer the app is first granted `ACCESS_LOCAL_NETWORK`, which Expo SDK 58's dev launcher otherwise asks for on screen before it follows the link. A bare React Native app has no dev-client launcher: pass `false`, and it is launched plainly - see [A bare app's E2E build](#a-bare-apps-e2e-build)<br>On iOS a hosted runner does not load a dev client reliably: see `ios-configuration`. |
-| `ios-configuration` | `Release` | Xcode configuration for the iOS E2E app.<br>`Release` embeds the JS bundle and leaves the dev launcher out, so the app runs on `simctl launch` alone -<br>no Metro, no deep link, no iOS "Open in <app>?" prompt. Forces `dev-client` off for the iOS jobs;<br>Android is unaffected. A Release bundle reads `.env.production`: pass the values E2E needs, such as the mock API's URL, in `environment-variables`.<br>`Debug` loads the JS from Metro through the dev client, which gives its manifest request 10 seconds while Expo's server fingerprints the project to answer it: a hosted macOS runner missed that on every try, so use it only on a machine that answers in time ([decision 0029](decisions/0029-ios-e2e-defaults-to-release.md)). Changes the cache key, so the two configurations never share a build |
+| `ios-configuration` | `''` | Xcode configuration for the iOS E2E app. Empty chooses by the native stack: **Release for an Expo app, Debug for a bare one** ([decision 0029](decisions/0029-ios-e2e-configuration-by-stack.md)).<br>`Release` embeds the JS bundle and leaves the dev launcher out, so the app runs on `simctl launch` alone -<br>no Metro, no deep link, no iOS "Open in <app>?" prompt. Forces `dev-client` off for the iOS jobs;<br>Android is unaffected. A Release bundle reads `.env.production`: pass the values E2E needs, such as the mock API's URL, in `environment-variables`.<br>An Expo app's `Debug` build loads its JS through the dev client, which gives its manifest request 10 seconds while Expo's server fingerprints the project to answer it: a hosted macOS runner missed that on every try. A bare app's `Debug` build has no dev client and loads its bundle from Metro directly, and keeps its `__DEV__` code. Changes the cache key, so the two configurations never share a build |
 | `environment-variables` | `{}` | Flat JSON object of non-secret variables exported before each platform's prebuild and, in each suite job, before Metro, the mock API and the setup script:<br>a `Release` iOS build embeds them in its bundle, and a `Debug` app (every Android one) loads its JavaScript from Metro, which inlines `EXPO_PUBLIC_*`.<br>A `Release` build resolves `.env.production` at build time and an exported variable wins over the dotenv file -<br>this is how you point an E2E build at a mock API. Folded into the iOS app and Android APK cache keys, so two values never share a build |
 | `mock-api-command` | `''` | Command that starts the app's mock API, run in the working directory with `MOCK_API_PORT` set to `mock-api-port`. Started in the background before the suite, waited for until it answers HTTP, and stopped after the suite, pass or fail. Empty starts none |
 | `mock-api-port` | `8082` | Host port the mock API listens on: reversed into the Android emulator, and what `mock-api-command` is waited for on. `8082` is the family's port base (8080) plus the mock API's offset. Empty disables the reverse and the wait.<br>A self-hosted runner's `WORKFLOWS_PORT_OFFSET` is added to it, and the iOS app is told the result at launch<br>([running beside other jobs on a self-hosted Mac](#running-beside-other-jobs-on-a-self-hosted-mac)) |

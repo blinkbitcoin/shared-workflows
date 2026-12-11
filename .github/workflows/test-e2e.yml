@@ -113,17 +113,19 @@ on:
         default: true
       ios-configuration:
         description: >-
-          Xcode configuration for the iOS E2E app. Release (the default) embeds
-          the bundle and leaves the dev launcher out of the build, so the app
-          runs on `simctl launch` alone - no Metro, no deep link, and no iOS
-          "Open in <app>?" prompt to answer - and reads .env.production, so the
-          values E2E needs go in `environment-variables`. Debug loads its JS
-          from Metro through the expo-development-client deep link, whose
-          manifest request a hosted macOS runner does not answer within the dev
-          launcher's 10 seconds (decision 0029). Release forces dev-client off
-          for the iOS jobs whatever `dev-client` says; Android is unaffected.
+          Xcode configuration for the iOS E2E app. Empty (the default) chooses
+          by the app's native stack: Release for an Expo app, Debug for a bare
+          one (decision 0029). Release embeds the bundle and leaves the dev
+          launcher out of the build, so the app runs on `simctl launch` alone -
+          no Metro, no deep link, no iOS "Open in <app>?" prompt - and reads
+          .env.production, so the values E2E needs go in
+          `environment-variables`. An Expo app's Debug build loads its JS
+          through the dev client, whose manifest request a hosted macOS runner
+          does not answer within its 10 seconds. A bare app's Debug build loads
+          its bundle from Metro directly. Release forces dev-client off for the
+          iOS jobs whatever `dev-client` says; Android is unaffected.
         type: string
-        default: Release
+        default: ''
       environment-variables:
         description: >-
           Flat JSON object of non-secret build environment variables, published
@@ -194,6 +196,8 @@ jobs:
     if: ${{ inputs.ios }}
     runs-on: ${{ inputs.macos-runner }}
     timeout-minutes: 60
+    outputs:
+      ios-configuration: ${{ steps.configuration.outputs.configuration }}
     env:
       WORKING_DIRECTORY: ${{ inputs.working-directory }}
       WORKFLOWS_NATIVE_STACK_INPUT: ${{ inputs.native-stack }}
@@ -201,7 +205,6 @@ jobs:
       ANDROID_PACKAGE: ${{ inputs.android-package }}
       IOS_SCHEME: ${{ inputs.ios-scheme }}
       WORKFLOWS_XCODE_VERSION: ${{ inputs.xcode-version }}
-      WORKFLOWS_IOS_CONFIGURATION: ${{ inputs.ios-configuration }}
     steps:
       - name: Checkout consumer
         uses: actions/checkout@v7
@@ -232,6 +235,15 @@ jobs:
       # resolves even when an earlier step failed before any other script ran.
       - name: Publish the E2E output directory and run start
         run: bash ".workflows/scripts/e2e/env-publish.sh"
+      # Release for an Expo app, Debug for a bare one, unless the caller names
+      # one (ios-configuration.sh, decision 0029). Before the cache keys, which
+      # carry it; it reaches later steps as WORKFLOWS_IOS_CONFIGURATION and the
+      # iOS job as this job's output.
+      - name: Choose the iOS configuration
+        id: configuration
+        env:
+          WORKFLOWS_IOS_CONFIGURATION_INPUT: ${{ inputs.ios-configuration }}
+        run: bash ".workflows/scripts/e2e/ios-configuration.sh"
       - name: Native cache keys
         id: keys
         uses: ./.workflows/.github/actions/native-key
@@ -248,9 +260,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: |
-            ${{ inputs.working-directory }}/ios/build/Build/Products/${{ inputs.ios-configuration }}-iphonesimulator
+            ${{ inputs.working-directory }}/ios/build/Build/Products/${{ steps.configuration.outputs.configuration }}-iphonesimulator
             ${{ inputs.working-directory }}/ios/*.xcworkspace
-          key: ${{ steps.keys.outputs.ios-key }}-${{ inputs.ios-configuration }}
+          key: ${{ steps.keys.outputs.ios-key }}-${{ steps.configuration.outputs.configuration }}
           lookup-only: false
       # Miss only. On a hit the remaining steps pack a tar and upload it:
       # ios-pack.sh takes the scheme from the workspace filename, and its
@@ -311,9 +323,9 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: |
-            ${{ inputs.working-directory }}/ios/build/Build/Products/${{ inputs.ios-configuration }}-iphonesimulator
+            ${{ inputs.working-directory }}/ios/build/Build/Products/${{ steps.configuration.outputs.configuration }}-iphonesimulator
             ${{ inputs.working-directory }}/ios/*.xcworkspace
-          key: ${{ steps.keys.outputs.ios-key }}-${{ inputs.ios-configuration }}
+          key: ${{ steps.keys.outputs.ios-key }}-${{ steps.configuration.outputs.configuration }}
       # Not on a self-hosted runner, for the same reason as Restore CocoaPods.
       - name: Save CocoaPods
         if: ${{ steps.restore.outputs.cache-hit != 'true' && steps.pods.outputs.cache-hit != 'true' && github.ref == inputs.default-branch && runner.environment != 'self-hosted' }}
@@ -353,12 +365,12 @@ jobs:
       IOS_SCHEME: ${{ inputs.ios-scheme }}
       WORKFLOWS_MOCK_API_PORT: ${{ inputs.mock-api-port }}
       WORKFLOWS_XCODE_VERSION: ${{ inputs.xcode-version }}
-      WORKFLOWS_IOS_CONFIGURATION: ${{ inputs.ios-configuration }}
+      WORKFLOWS_IOS_CONFIGURATION: ${{ needs.build-ios.outputs.ios-configuration }}
       # A Release build has no dev launcher to deep-link into, so it launches
       # directly whatever `dev-client` says. The non-empty value MUST sit in the
       # `&&` slot: GitHub's `&&` yields the first falsy operand, so putting the
       # inherited value there would return it on both branches.
-      WORKFLOWS_DEV_CLIENT: ${{ inputs.ios-configuration == 'Release' && 'false' || inputs.dev-client }}
+      WORKFLOWS_DEV_CLIENT: ${{ needs.build-ios.outputs.ios-configuration == 'Release' && 'false' || inputs.dev-client }}
       WORKFLOWS_MAESTRO_FLOWS: ${{ inputs.flows }}
       WORKFLOWS_MAESTRO_INCLUDE_TAGS: ${{ inputs.include-tags }}
       WORKFLOWS_MAESTRO_EXCLUDE_TAGS: ${{ inputs.exclude-tags }}
@@ -418,7 +430,7 @@ jobs:
           WORKFLOWS_BUILD_ENV: ${{ inputs.environment-variables }}
         run: bash "$WORKFLOWS_DIR/scripts/release/build-env.sh"
       - name: Start Metro
-        if: ${{ inputs.ios-configuration != 'Release' }}
+        if: ${{ needs.build-ios.outputs.ios-configuration != 'Release' }}
         run: bash "$WORKFLOWS_DIR/scripts/e2e/metro-start.sh"
       - name: Start mock API
         if: ${{ inputs.mock-api-command != '' }}
@@ -440,7 +452,7 @@ jobs:
       - name: Install app
         run: bash "$WORKFLOWS_DIR/scripts/e2e/ios-simulator.sh" install "$WORKFLOWS_OUT"/*.app.tar
       - name: Wait for Metro
-        if: ${{ inputs.ios-configuration != 'Release' }}
+        if: ${{ needs.build-ios.outputs.ios-configuration != 'Release' }}
         timeout-minutes: 10
         run: bash "$WORKFLOWS_DIR/scripts/e2e/metro-wait.sh" ios
       - name: Start screen recording

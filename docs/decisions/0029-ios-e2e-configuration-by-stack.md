@@ -1,4 +1,4 @@
-# 0029. iOS E2E defaults to a Release build
+# 0029. iOS E2E builds an Expo app as Release, a bare app as Debug
 
 - **Status:** Accepted
 - **Date:** 2026-12-11
@@ -74,16 +74,25 @@ How others run E2E against an Expo app:
 
 ## Decision
 
-`ios-configuration` defaults to `Release`. The app embeds its bundle and starts
-on `simctl launch`: no Metro, no dev client, no manifest, nothing on a timer.
-`dev-client` is forced off for the iOS jobs, as it already was for Release.
+`ios-configuration` defaults to empty, and an empty value chooses by the app's
+native stack (`scripts/e2e/ios-configuration.sh`, in `test-e2e.yml`'s
+build-ios job, before the cache keys that carry it):
 
-- An app passes the values its E2E needs, such as its mock API's URL, in
+- **An Expo app: Release.** The app embeds its bundle and starts on
+  `simctl launch`: no Metro, no dev client, no manifest, nothing on a timer.
+  `dev-client` is forced off for the iOS jobs, as it already was for Release.
+  The app passes the values its E2E needs, such as its mock API's URL, in
   `environment-variables`: a Release bundle reads `.env.production`, and an
   exported variable wins over it.
-- `ios-configuration: Debug` stays available, for a self-hosted Mac fast enough
-  to answer the manifest in time, or for an app with no fingerprint runtime
-  version.
+- **A bare app: Debug.** The 10 seconds belong to Expo's dev client, which a
+  bare React Native app does not have: its Debug build loads its bundle from
+  Metro directly. Debug also keeps the `__DEV__` code (test helpers, mock
+  switches, a local API address) an existing bare app's E2E may rely on, and
+  its `.env` files as they are, so moving it would change what its suite runs
+  against for no gain.
+- A caller that names a configuration gets it as given: `Debug` for an Expo app
+  on a self-hosted Mac fast enough to answer the manifest in time, or a bare
+  app's own configuration name.
 - Android keeps Debug with the dev client: its E2E passes on a hosted runner
   (run 48785510416: Metro served the bundle 6 s after launch).
 - The scripts' own default for a local run, `WORKFLOWS_IOS_CONFIGURATION` in
@@ -92,9 +101,15 @@ on `simctl launch`: no Metro, no dev client, no manifest, nothing on a timer.
 
 ## Consequences
 
-The iOS suite tests the build closest to the one that ships, and no longer the
-Metro development path; Android still covers that. A caller that relied on the
-Debug default and on values from `.env.development` passes them in
-`environment-variables` instead, a breaking change in the release that makes
-this the default. The iOS cache key already carries the configuration, so the
-first Release run builds once and is cached after that.
+An Expo app's iOS suite tests the build closest to the one that ships, and no
+longer the Metro development path; Android still covers that. An Expo caller
+that relied on the Debug default and on values from `.env.development` passes
+them in `environment-variables` instead, a breaking change in the release that
+makes this the default; a bare caller sees no change. The choice is made where
+the stack is known, in the build job, so the iOS job reads the build job's
+output, never the raw input. The iOS cache key already carries the
+configuration, so the first Release run builds once and is cached after that.
+
+What is run for real: Self smoke runs the template, an Expo app, on a hosted
+runner. No bare app's iOS E2E runs on a runner here; the bare paths are covered
+by the scripts' tests against fakes and the `consumer-bare` fixture.
