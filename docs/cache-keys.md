@@ -42,7 +42,7 @@ waits on a dependency install. It folds together:
 | --- | --- | --- | --- |
 | iOS app (`.app` + `ios/*.xcworkspace`) | `ios-app-{ver}-{os}-{arch}-xcode{x}-{hash}[-env{8hex}]-{configuration}` (exact; `{x}` is the `xcode-version` input or `default`; `-env{8hex}` is a digest of `environment-variables` and is absent when that input is empty, because the `.app` embeds `EXPO_PUBLIC_*` at bundle time; `test-e2e.yml` appends `ios-configuration`) | `native-key` action → `scripts/ci/native-keys.sh` (`ios-key` output) | `test-e2e.yml` job `build-ios`, `actions/cache/restore@v6` + `actions/cache/save@v6`; saved on the default branch only |
 | Android debug APK | `android-apk-{ver}-{hash}[-env{8hex}]` (exact; `-env{8hex}` is the same digest of `environment-variables` as the iOS app's, absent when that input is empty, because the APK is built with it published) | `native-key` action → `scripts/ci/native-keys.sh` (`android-key` output) | `test-e2e.yml` job `build-android`, restore + save; saved on the default branch only |
-| CocoaPods (`ios/Pods`, `~/Library/Caches/CocoaPods`) | `pods-{ver}-{os}-xcode{xcode}-{hash}`, restore-keys prefix `pods-{ver}-{os}-xcode{xcode}-` | `native-key` action → `scripts/ci/native-keys.sh` (`pods-key` and `pods-restore-key` outputs) | `test-e2e.yml` job `build-ios` ("Restore CocoaPods", then "Save CocoaPods" on the default branch only) and `build-ios.yml` job `build` ("Cache CocoaPods", `actions/cache@v6`); all three skipped on a self-hosted runner, whose local download cache stays warm; a prefix hit is fine: `pod install` reconciles |
+| CocoaPods (`ios/Pods`, `~/Library/Caches/CocoaPods`) | `pods-{ver}-{os}-xcode{xcode}-{hash}` (exact; no restore-keys prefix) | `native-key` action → `scripts/ci/native-keys.sh` (`pods-key` output) | `test-e2e.yml` job `build-ios` ("Restore CocoaPods", then "Save CocoaPods" on the default branch only) and `build-ios.yml` job `build` ("Cache CocoaPods", `actions/cache@v6`); all three skipped on a self-hosted runner, whose local download cache stays warm; a miss is a fresh `pod install` |
 | pnpm store | `pnpm-{os}-{sha256 of the consumer's own pnpm-lock.yaml}` (`none` without one), restore-keys prefix `pnpm-{os}-` | `setup` action (path and `lock-hash` from `scripts/ci/pnpm-store-path.sh`) | every workflow that runs `setup` with `install: 'true'`, except on a self-hosted runner, whose local store stays warm; a job that does not install neither restores nor saves it |
 | Maestro CLI (`~/.maestro`, excluding `tests/` and `logs/`) | `maestro-{os}-{version}-v2` | `maestro` action (version = its `version` input, pinned to `MAESTRO_VERSION`) | `test-e2e.yml` jobs `ios`, `android`; the action's `save-cache` input, which `test-e2e.yml` sets to save on the default branch only |
 | Android system image | `sysimg-{ver}-{api}-default-x86_64` | `test-e2e.yml` job `android` (`{api}` = `android-api-level`) | restore + save over `$ANDROID_SDK_DIR/system-images/android-{api}`; saved on the default branch only |
@@ -73,8 +73,16 @@ Notes:
   now refuses any workflow cache key with a version baked in. The Pods key had
   the same gap from the other side: it carried no `{ver}` at all, and its
   restore prefix `pods-{os}-` matched every older entry, so a bump restored the
-  old Pods anyway. Key and prefix now both carry `{ver}` and `{xcode}`, and the
-  prefix comes from `native-keys.sh` rather than being written in each workflow.
+  old Pods anyway. The key now carries `{ver}` and `{xcode}`, and there is no
+  prefix at all: a prefix hit is not reconciled by `pod install` in a React
+  Native app. Pods of another native fingerprint carry Local Podspecs of
+  another React Native version, and React Native's own check then fails the
+  install on hermes-engine ("differs from the version stored in Pods/Local
+  Podspecs"). It happened in Self smoke, where the template's and the bare test
+  app's Pods share this repository's caches, and an app meets it on the first
+  build after a React Native upgrade. A miss costs a fresh `pod install`: most
+  of an app's pods are local podspecs, and React Native's tarballs are fetched
+  into `~/Library/Caches/ReactNative`, which this cache never held.
 - The Maestro CLI key's `-v2` is deliberately **not** `{ver}`: that cache holds
   the CLI, not build output, and nothing about a native rebuild invalidates it.
   It lives in a composite action rather than a workflow, which is also why the

@@ -302,9 +302,8 @@ jobs:
           path: |
             ${{ inputs.working-directory }}/ios/Pods
             ~/Library/Caches/CocoaPods
+          # The exact key only: scripts/ci/native-keys.sh says why.
           key: ${{ steps.keys.outputs.pods-key }}
-          restore-keys: |
-            ${{ steps.keys.outputs.pods-restore-key }}
       - name: Pod install
         if: ${{ steps.restore.outputs.cache-hit != 'true' }}
         timeout-minutes: 20
