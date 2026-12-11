@@ -620,15 +620,17 @@ test('a runner value names itself when literal, and the string literals of its e
 });
 
 test('every hosted macOS label outside the pinned runner family is stale, and nothing else', () => {
-  for (const label of ['macos-26', 'macos-15', 'macos-latest', 'macos-26-xlarge', 'macos-15-large', 'MACOS-26', 'xcode-26', 'xcode-270', 'xcode-26-xlarge']) {
+  for (const label of ['macos-26', 'macos-15', 'macos-latest', 'macos-26-xlarge', 'macos-15-large', 'macos-13-intel', 'macos-latest-xlarge', 'MACOS-26', 'xcode-26', 'xcode-270', 'xcode-26-xlarge']) {
     assert.deepEqual(staleHostedLabels(label, IOS.runner), [label], label);
   }
-  for (const label of ['xcode-27', 'xcode-27-xlarge', 'XCODE-27', 'macmini', 'self-hosted', 'macOS', 'ubuntu-latest', '']) {
+  for (const label of ['xcode-27', 'xcode-27-xlarge', 'XCODE-27', 'macmini', 'macos-26-tart', 'macos-runner', 'macos-26-self', 'self-hosted', 'macOS', 'ubuntu-latest', '']) {
     assert.deepEqual(staleHostedLabels(label, IOS.runner), [], label);
   }
   assert.deepEqual(staleHostedLabels("${{ vars.MACOS_RUNNER || 'macos-26' }}", IOS.runner), ['macos-26']);
   assert.deepEqual(staleHostedLabels("${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}", IOS.runner), []);
   assert.deepEqual(staleHostedLabels("${{ vars.A || 'macmini' }}", IOS.runner), []);
+  assert.deepEqual(staleHostedLabels("${{ vars.A || 'macos-26-tart' }}", IOS.runner), []);
+  assert.deepEqual(staleHostedLabels('macos-runner', IOS.runner), []);
   assert.deepEqual(staleHostedLabels('${{ vars.WORKFLOWS_MACOS_RUNNER }}', IOS.runner), []);
   assert.deepEqual(staleHostedLabels('macos-26', 'XCODE-27'), ['macos-26'], 'the family is matched without regard to case');
   assert.ok(HOSTED_MACOS.test('macos-latest') && !HOSTED_MACOS.test('macmini'));
@@ -1416,7 +1418,7 @@ test('an ESLint configuration blocks the contract check, and the fix names what 
   assert.equal(result.level, 'fail');
   assert.equal(
     result.reason,
-    'eslint.config.ts is a copy of the lint rules @blinkbitcoin/app-tooling ships as the oxlint and Biome presets, which replace ESLint (docs/decisions/0001): use that instead',
+    'eslint.config.ts is a copy of the lint rules @blinkbitcoin/app-tooling ships as the oxlint and Biome presets, which replace ESLint (docs/decisions/0026): use that instead',
   );
   assert.match(result.req.fix, /oxlint and Biome replace ESLint/);
   assert.match(result.req.fix, /oxlint\.config\.mts/);

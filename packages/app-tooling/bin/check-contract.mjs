@@ -775,12 +775,13 @@ export function readIosPlatform(file = path.join(HERE, '..', 'versions.json')) {
 }
 
 /**
- * A GitHub-hosted macOS image's label: the macos-<version> family with its
- * larger sizes (macos-26-xlarge, macos-latest), and the xcode-<major> family.
- * A self-hosted runner's label is whatever its owner chose, and docs/runners.md
- * tells them to choose one that is neither.
+ * A GitHub-hosted macOS image's label, and only a label GitHub hosts:
+ * macos-<major> or macos-latest, each with the size suffixes GitHub offers
+ * (-large, -xlarge, -intel), and the xcode-<major> family. A label that merely
+ * starts with macos- (macos-26-tart, macos-runner) is a self-hosted runner's,
+ * whatever its owner chose, and passes.
  */
-export const HOSTED_MACOS = /^(?:macos-[a-z0-9][a-z0-9.-]*|xcode-[0-9]+(?:-[a-z0-9]+)*)$/i;
+export const HOSTED_MACOS = /^(?:macos-(?:latest|[0-9]+)(?:-(?:large|xlarge|intel))*|xcode-[0-9]+(?:-[a-z0-9]+)*)$/i;
 
 /**
  * The runner labels a raw `with:` value names: the value itself when it is a
