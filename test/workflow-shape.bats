@@ -2353,6 +2353,7 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
 # test), before the cache keys that carry it, and every later use reads that
 # choice, never the raw input.
 @test "test-e2e.yml chooses the iOS configuration in build-ios and every iOS step reads that choice" {
+  require_cmd yq
   local f="$REPO_ROOT/.github/workflows/test-e2e.yml" description steps choose keys raw
   [ "$(yq -r '.on.workflow_call.inputs."ios-configuration".default' "$f")" = "" ] ||
     fail "ios-configuration has a default, so the stack never chooses"

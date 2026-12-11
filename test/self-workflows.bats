@@ -95,6 +95,7 @@ RELEASE="$REPO_ROOT/.github/workflows/self-release.yml"
 # The caller permissions table ships in the package, and the comparison with the
 # workflows lives in make test-scripts, which the publish job does not run.
 @test "publish-app-tooling checks the caller permissions table before it publishes" {
+  require_cmd yq
   local job='.jobs."publish-app-tooling".steps' check publish
   check="$(yq -r "$job | to_entries[] | select((.value.run // \"\") == \"node scripts/self/render-caller-permissions.mjs --check\") | .key" "$RELEASE")"
   publish="$(yq -r "$job | to_entries[] | select((.value.run // \"\") | test(\"^npm publish\")) | .key" "$RELEASE" | head -1)"
@@ -107,6 +108,7 @@ RELEASE="$REPO_ROOT/.github/workflows/self-release.yml"
 # another repository must skip them. Build iOS needs Prepare, so the gate sits on
 # Prepare alone.
 @test "self-smoke runs Prepare and Build iOS only against the template's repository" {
+  require_cmd yq
   local f="$REPO_ROOT/.github/workflows/self-smoke.yml" cond default
   default="$(yq -r '.on.workflow_dispatch.inputs.repository.default' "$f")"
   cond="$(yq -r '.jobs.prepare.if' "$f")"
@@ -120,6 +122,7 @@ RELEASE="$REPO_ROOT/.github/workflows/self-release.yml"
 # test-e2e.yml's default, Release, with the mock API's URL in the bundle. The
 # URL is the template's, so a dispatch naming another repository passes none.
 @test "self-smoke's E2E takes the Release default and passes the mock API's URL for the template only" {
+  require_cmd yq
   local f="$REPO_ROOT/.github/workflows/self-smoke.yml" default variables
   default="$(yq -r '.on.workflow_dispatch.inputs.repository.default' "$f")"
   [ "$(yq -r '.jobs.e2e.with | has("ios-configuration")' "$f")" = false ] ||
