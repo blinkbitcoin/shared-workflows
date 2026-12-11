@@ -38,7 +38,8 @@ function sharedResolution(pin) {
 /**
  * Every resolution line in `lockfile` that is neither the registry nor this
  * family at `pin`, as `line: text`. With no single pin, or a tag that moves,
- * no git source is allowed.
+ * no git source is allowed. A caller through `workflowsPin` never passes a tag
+ * (it refuses one); the guard is for this function called on its own.
  */
 export function foreignResolutions(lockfile, pin) {
   const shared = pin !== null && isCommit(pin) ? sharedResolution(pin) : null;

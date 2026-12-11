@@ -1392,7 +1392,7 @@ test('the one-pin requirement fails a caller on a tag, with no package to compar
   const c = consumer({ callers: pinnedCaller('v0') });
   assert.deepEqual(checkRequirement(req('one-pin.one-commit'), c), {
     status: 'missing',
-    reason: 'ci.yml:3 pins shared-workflows at v0, which is not a commit: pin the full commit SHA of a release, with its # vX.Y.Z beside it',
+    reason: 'ci.yml:3 pins shared-workflows at v0, which is not a full commit SHA: pin the full commit SHA of a release, with its # vX.Y.Z beside it',
   });
 });
 

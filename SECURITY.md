@@ -12,7 +12,8 @@ problem in a pull request.
 Include the workflow, action or script involved, the commit you pin (its SHA
 and `# vX.Y.Z`), and the smallest caller that reproduces it. Expect an
 acknowledgement within a few working days. Please give us a reasonable window
-to ship a fix and move the `v0` tag before disclosing publicly.
+to ship a fix in a release and for apps to take its pin bump before disclosing
+publicly.
 
 This repository is CI machinery, so the interesting class of bug is one that
 lets a pull request influence what a consumer's job executes or what it can
@@ -20,8 +21,9 @@ read. Say so explicitly if that is what you have found.
 
 ## Supported versions
 
-Only `main` and the moving major tag (`v0`) are supported. An older tag gets no
-backported fixes — a consumer is expected to move its pin forward.
+Only `main` and the latest release (the commit `v0` points at) are supported. An
+older release gets no backported fixes — a consumer is expected to move its pin
+forward, which its Dependabot proposes.
 
 ## Threat model
 

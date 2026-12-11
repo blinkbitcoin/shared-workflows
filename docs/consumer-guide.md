@@ -5121,7 +5121,10 @@ Opt in from the app's committed `.claude/settings.json`:
 }
 ```
 
-`ref` takes a tag, a branch or (with `sha`) a commit. The skills run against the app
+The plugin follows `v0`, the latest release, unlike the workflows, which an
+app pins to a release's commit: it is a tool someone runs at a desk, not code CI
+runs, so a fix to a skill reaches you without a pin bump. `ref` takes a tag, a
+branch or (with `sha`) a commit, to hold it at one release instead. The skills run against the app
 you are in and expect what these workflows already expect of it: a `fastlane/`
 directory (set `FASTLANE_DIRECTORY`, relative to the repository root, when it sits
 elsewhere, as `fastlane-directory` does for the workflows), the five Fastfile contract

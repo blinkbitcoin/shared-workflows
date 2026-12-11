@@ -234,8 +234,9 @@ SELF_STORE_NOTES="$REPO_ROOT/.github/workflows/self-store-notes.yml"
     || fail "the dry run job does not grant pull-requests: write, so the called job cannot start"
 }
 
-# tag-major.sh force-moves `v0`, which every consumer resolves on its next run.
-# A release whose dry run failed must leave the tags where they were.
+# tag-major.sh force-moves `v0`, the latest release that the docs' links and
+# the store-release plugin follow. A release whose dry run failed must leave
+# the tags where they were.
 @test "self-release.yml moves the major tag only after the release commit's dry run passed" {
   require_cmd yq
   [ "$(yq -r '.jobs."store-notes".uses' "$RELEASE")" = "./.github/workflows/self-store-notes.yml" ] \

@@ -33,16 +33,25 @@ test('workflowsPin says when nothing calls shared-workflows', () => {
 
 // A tag or a branch moves on GitHub's side, so CI would run whatever it points
 // at that day while the packages stay on their commit: two versions, unseen.
-test('workflowsPin refuses a tag or a branch, even when every call uses it', () => {
+test('workflowsPin refuses a tag, a branch or a short SHA, naming every call on it once', () => {
   for (const ref of ['v0', 'v0.30', 'v0.30.0', 'main', 'abc1234']) {
     assert.deepEqual(workflowsPin(callers(call(ref, ''), call(ref, ' # v0.30.0'))), {
       pin: null,
-      problems: [
-        `ci-0.yml:3 pins shared-workflows at ${ref}, which is not a commit: pin the full commit SHA of a release, with its # vX.Y.Z beside it`,
-        `ci-1.yml:3 pins shared-workflows at ${ref}, which is not a commit: pin the full commit SHA of a release, with its # vX.Y.Z beside it`,
-      ],
+      problems: [`ci-0.yml:3, ci-1.yml:3 pin shared-workflows at ${ref}, which is not a full commit SHA: pin the full commit SHA of a release, with its # vX.Y.Z beside it`],
     });
   }
+});
+
+test('workflowsPin names each ref that is not a full commit SHA apart, and still checks the commits', () => {
+  assert.deepEqual(workflowsPin(callers(call('v0'), call(SHA, ''), call('main'), call('v0'))), {
+    pin: null,
+    problems: [
+      'ci-0.yml:3, ci-3.yml:3 pin shared-workflows at v0, which is not a full commit SHA: pin the full commit SHA of a release, with its # vX.Y.Z beside it',
+      'ci-2.yml:3 pins shared-workflows at main, which is not a full commit SHA: pin the full commit SHA of a release, with its # vX.Y.Z beside it',
+      'ci-1.yml:3 has no "# vX.Y.Z" beside its pin',
+      `the calls pin 3 refs (v0, ${SHA}, main): CI would test one and CD run another`,
+    ],
+  });
 });
 
 test('workflowsPin rejects a SHA with no version beside it', () => {
@@ -164,7 +173,7 @@ test('pinProblems skips the lockfile when there is none', () => {
 
 test('pinProblems names a tag pin and checks no package against it', () => {
   assert.deepEqual(pinProblems({ callers: callers(call('v0', '')), pkg: pkgAt(OTHER), lockfile: '' }), [
-    'ci-0.yml:3 pins shared-workflows at v0, which is not a commit: pin the full commit SHA of a release, with its # vX.Y.Z beside it',
+    'ci-0.yml:3 pins shared-workflows at v0, which is not a full commit SHA: pin the full commit SHA of a release, with its # vX.Y.Z beside it',
   ]);
 });
 
