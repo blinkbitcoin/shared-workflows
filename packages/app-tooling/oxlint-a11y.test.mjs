@@ -80,7 +80,8 @@ tester.run('accessible-name: controls', rule, {
     "<Pressable onPress={go} {...{ 'aria-label': label }} />",
     '<Pressable onPress={go} {...{ ...rest }} />',
     '<Pressable onPress={go} {...(own ? { accessibilityLabel: label } : { accessible: false })} />',
-    '<Pressable onPress={go} {...(own && { accessibilityLabel: label })} />',
+    '<Pressable onPress={go} {...(own ?? { accessibilityLabel: label })} />',
+    '<Pressable onPress={go} {...(own || { accessibilityLabel: label })} />',
     // Kept from screen readers on purpose: a backdrop, a wrapper that only catches touches.
     '<Pressable onPress={dismiss} accessible={false} />',
     '<TouchableOpacity onPress={go} importantForAccessibility="no" />',
@@ -137,6 +138,8 @@ tester.run('accessible-name: controls', rule, {
     '<Pressable onPress={go} {...{ accessible: true }} />',
     '<Pressable onPress={go} {...{ accessible: hidden }} />',
     '<Pressable onPress={go} {...(own ? { accessibilityLabel: label } : {})} />',
+    // `own && {...}` spreads nothing when `own` is false: no name then.
+    '<Pressable onPress={go} {...(own && { accessibilityLabel: label })} />',
     '<Pressable onPress={go} {...[]} />',
     // A name prop that is not one: the attribute is namespaced.
     '<Pressable onPress={go} a:accessibilityLabel="x" />',

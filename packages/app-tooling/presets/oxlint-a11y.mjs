@@ -127,7 +127,9 @@ const spreadCovers = (argument, options) => {
     case 'ConditionalExpression':
       return spreadCovers(argument.consequent, options) && spreadCovers(argument.alternate, options);
     case 'LogicalExpression':
-      return spreadCovers(argument.right, options);
+      // `own && {...}` spreads nothing when `own` is false; `own ?? {...}` and
+      // `own || {...}` spread the object whenever `own` gives nothing.
+      return argument.operator !== '&&' && spreadCovers(argument.right, options);
     default:
       return false;
   }
