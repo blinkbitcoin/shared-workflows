@@ -71,6 +71,9 @@ export COCOAPODS_VERSION="1.17.0"
 # The simulator `scripts/setup/ios.sh --boot` creates if none exists.
 export IOS_SIMULATOR_DEVICE_TYPE_PREFIX="com.apple.CoreSimulator.SimDeviceType.iPhone-"
 # The GitHub Actions runner scripts/runner/host-setup.sh installs on a self-hosted Mac.
+# Watched by check-dependency-age through `release`, as are the Tart, Packer plugin and
+# Homebrew pins below: host.sh never replaces a registered runner older than this pin,
+# and GitHub refuses a runner that falls too far behind. Its SHA-256 moves with it.
 export ACTIONS_RUNNER_VERSION="2.338.2"
 # SHA-256 of the osx-arm64 runner tarball of that release, from the osx-arm64
 # block of the release notes (github.com/actions/runner, tag v2.338.2).
@@ -94,6 +97,9 @@ export RUNNER_BASE_IMAGE="ghcr.io/cirruslabs/macos-tahoe-vanilla"
 # https://ghcr.io/token?scope=repository:cirruslabs/macos-tahoe-vanilla:pull).
 export RUNNER_BASE_IMAGE_SHA256="eeec54bfe1f076e27786c5d92b89187a05b1d109b5071eb2dcdf02d596e34640"
 # The tag that digest was read from, kept here because the image reference cannot carry it.
+# No age check watches it: the vanilla images are tags on ghcr.io, with no GitHub
+# release to date them (cirruslabs/macos-image-templates releases name Xcode versions).
+# Move it, and the digest above, when Apple ships a macOS point release, by hand.
 export RUNNER_BASE_MACOS_VERSION="26.6.2"
 # The Packer the tart mode installs through mise: the mise entry's version.
 export PACKER_VERSION="1.16.3"

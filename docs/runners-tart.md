@@ -193,7 +193,9 @@ or empty in the shipped files stops the setup before anything is replaced.
 macOS image, `RUNNER_BASE_IMAGE`, pulled by its digest alone
 (`RUNNER_BASE_IMAGE_SHA256`; Tart accepts `name@sha256:...` or `name:tag`,
 never both, so the tag it was read from is kept beside it as
-`RUNNER_BASE_MACOS_VERSION`). Inside the build,
+`RUNNER_BASE_MACOS_VERSION`; no GitHub release dates that tag, so it is moved
+by hand, while `make check-dependency-age` watches the runner, Tart, Packer
+plugin and Homebrew pins through their releases). Inside the build,
 `scripts/runner/tart/vm-provision.sh`:
 
 1. expands the uploaded `.xip`, checks the app's version against the file

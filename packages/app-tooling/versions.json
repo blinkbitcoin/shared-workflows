@@ -260,7 +260,13 @@
     {
       "name": "ACTIONS_RUNNER_VERSION",
       "value": "2.338.2",
-      "comment": ["The GitHub Actions runner scripts/runner/host-setup.sh installs on a self-hosted Mac."]
+      "comment": [
+        "The GitHub Actions runner scripts/runner/host-setup.sh installs on a self-hosted Mac.",
+        "Watched by check-dependency-age through `release`, as are the Tart, Packer plugin and",
+        "Homebrew pins below: host.sh never replaces a registered runner older than this pin,",
+        "and GitHub refuses a runner that falls too far behind. Its SHA-256 moves with it."
+      ],
+      "release": { "repository": "actions/runner", "tagPrefix": "v" }
     },
     {
       "name": "ACTIONS_RUNNER_SHA256",
@@ -284,7 +290,8 @@
     {
       "name": "TART_VERSION",
       "value": "2.42.0",
-      "comment": ["The tart mode of the self-hosted macOS runner (scripts/runner/adapters/tart.sh): the pins below."]
+      "comment": ["The tart mode of the self-hosted macOS runner (scripts/runner/adapters/tart.sh): the pins below."],
+      "release": { "repository": "cirruslabs/tart" }
     },
     {
       "name": "TART_SHA256",
@@ -314,7 +321,12 @@
     {
       "name": "RUNNER_BASE_MACOS_VERSION",
       "value": "26.6.2",
-      "comment": ["The tag that digest was read from, kept here because the image reference cannot carry it."]
+      "comment": [
+        "The tag that digest was read from, kept here because the image reference cannot carry it.",
+        "No age check watches it: the vanilla images are tags on ghcr.io, with no GitHub",
+        "release to date them (cirruslabs/macos-image-templates releases name Xcode versions).",
+        "Move it, and the digest above, when Apple ships a macOS point release, by hand."
+      ]
     },
     {
       "name": "PACKER_VERSION",
@@ -324,12 +336,14 @@
     {
       "name": "PACKER_TART_PLUGIN_VERSION",
       "value": "1.21.0",
-      "comment": ["The Packer plugin for Tart (github.com/cirruslabs/packer-plugin-tart), installed before each build."]
+      "comment": ["The Packer plugin for Tart (github.com/cirruslabs/packer-plugin-tart), installed before each build."],
+      "release": { "repository": "cirruslabs/packer-plugin-tart", "tagPrefix": "v" }
     },
     {
       "name": "HOMEBREW_VERSION",
       "value": "7.0.20",
-      "comment": ["The Homebrew the runner image installs, from the release's Homebrew.pkg (github.com/Homebrew/brew)."]
+      "comment": ["The Homebrew the runner image installs, from the release's Homebrew.pkg (github.com/Homebrew/brew)."],
+      "release": { "repository": "Homebrew/brew" }
     },
     {
       "name": "HOMEBREW_PKG_SHA256",
