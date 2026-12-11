@@ -92,6 +92,30 @@ RELEASE="$REPO_ROOT/.github/workflows/self-release.yml"
   [ "$lanes" -lt "$publish" ] || fail "make test-fastlane runs at step $lanes, after npm publish at step $publish"
 }
 
+# The caller permissions table ships in the package, and the comparison with the
+# workflows lives in make test-scripts, which the publish job does not run.
+@test "publish-app-tooling checks the caller permissions table before it publishes" {
+  local job='.jobs."publish-app-tooling".steps' check publish
+  check="$(yq -r "$job | to_entries[] | select((.value.run // \"\") == \"node scripts/self/render-caller-permissions.mjs --check\") | .key" "$RELEASE")"
+  publish="$(yq -r "$job | to_entries[] | select((.value.run // \"\") | test(\"^npm publish\")) | .key" "$RELEASE" | head -1)"
+  [ -n "$check" ] || fail "publish-app-tooling does not run render-caller-permissions.mjs --check"
+  [ -n "$publish" ] || fail "publish-app-tooling no longer runs npm publish; update this test"
+  [ "$check" -lt "$publish" ] || fail "the caller permissions check runs at step $check, after npm publish at step $publish"
+}
+
+# Prepare and Build iOS pass the template's fixed identifiers, so a dispatch naming
+# another repository must skip them. Build iOS needs Prepare, so the gate sits on
+# Prepare alone.
+@test "self-smoke runs Prepare and Build iOS only against the template's repository" {
+  local f="$REPO_ROOT/.github/workflows/self-smoke.yml" cond default
+  default="$(yq -r '.on.workflow_dispatch.inputs.repository.default' "$f")"
+  cond="$(yq -r '.jobs.prepare.if' "$f")"
+  [[ "$cond" == *"inputs.repository == '$default'"* ]] \
+    || fail "prepare is not gated on the dispatched repository being the default ($default): $cond"
+  [[ "$cond" == *"github.event_name != 'workflow_dispatch'"* ]] || fail "the schedule run no longer takes Prepare: $cond"
+  [ "$(yq -r '.jobs."build-ios".needs' "$f")" = "prepare" ] || fail "build-ios does not need prepare, so skipping prepare would not skip it"
+}
+
 # Attesting needs an OIDC token to sign with and the right to store the
 # attestation; publishing needs packages. A job-level block replaces the
 # top-level one, so contents: read is declared again here or checkout fails.
@@ -550,7 +574,8 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   key="$(yq -r "$restore | .with.key" "$INTEGRATION")"
   for input in test/integration/consumer.json 'test/integration/consumer-migrations/**' packages/app-tooling/versions.json \
     packages/app-tooling/package.json '.github/workflows/*.yml' '.github/actions/**' 'test/integration/scenarios/**' \
-    'test/integration/images/**' 'scripts/integration/**'; do
+    'test/integration/images/**' 'scripts/integration/**' \
+    'scripts/security/**' scripts/ci/maestro-install.sh scripts/ci/bundletool-install.sh scripts/lib/android-sdk.sh scripts/lib/versions.sh; do
     contains "$key" "'$input'" || fail "the key does not hash $input: $key"
   done
   # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
@@ -583,6 +608,16 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   ! check_prerequisites | grep -qx test-integration || fail "make check runs test-integration, which needs Docker"
 }
 
+@test "self-integration.yml runs the default set only and says which workflows that leaves out" {
+  require_cmd yq
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [ "$(yq -r '.jobs.scenarios.env.INTEGRATION_NIGHTLY_SET' "$INTEGRATION")" = "\${{ vars.INTEGRATION_NIGHTLY_SET || 'default' }}" ] || fail "the night does not default to the default set"
+  for word in build-android.yml publish-internal.yml test-e2e.yml 'SET=slow'; do
+    contains "$(cat "$INTEGRATION")" "$word" || fail "the header does not name $word"
+  done
+  ! contains "$(cat "$INTEGRATION")" "is not run yet" || fail "the header still says the slow set does not exist"
+}
+
 @test "self-integration.yml uploads the runs, without their repositories, only when the night failed" {
   require_cmd yq
   local upload
@@ -590,5 +625,7 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   [ "$(yq -r '.if' <<< "$upload")" = "failure()" ] || fail "the upload does not run on failure alone: $upload"
   [ "$(yq -r '.with."include-hidden-files"' <<< "$upload")" = "true" ] || fail ".integration is hidden, and is left out"
   contains "$(yq -r '.with.path' <<< "$upload")" ".integration/" || fail "the runs are not uploaded: $upload"
-  contains "$(yq -r '.with.path' <<< "$upload")" '!.integration/*/repos/' || fail "the run repositories are uploaded: $upload"
+  for clone in repos work consumer; do
+    contains "$(yq -r '.with.path' <<< "$upload")" "!.integration/**/$clone/" || fail "the $clone clones of each cell are uploaded: $upload"
+  done
 }

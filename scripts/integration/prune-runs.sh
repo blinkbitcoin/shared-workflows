@@ -18,8 +18,9 @@ set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 
 usage="usage: prune-runs.sh RUNS KEEP [CURRENT]"
-runs="${1:?$usage}"
-keep="${2:?$usage}"
+[ "$#" -ge 2 ] || { printf '::error::missing RUNS or KEEP: the directory of runs and how many to keep (%s)\n' "$usage" >&2; exit 2; }
+runs="$1"
+keep="$2"
 current="${3:-}"
 [[ "$keep" =~ ^[1-9][0-9]*$ ]] || { printf '::error::KEEP=%s: how many runs to keep, a whole number from 1 (%s)\n' "$keep" "$usage" >&2; exit 2; }
 [ -d "$runs" ] || exit 0

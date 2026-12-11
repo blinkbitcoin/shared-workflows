@@ -108,6 +108,12 @@ jobs:
       - name: Test the fastlane lanes the package ships
         run: make test-fastlane
 
+      # The generated table of what each caller must grant (caller-permissions.json)
+      # ships in the package, and only make test-scripts compares it with the
+      # workflows, which this job does not run. The same comparison, on its own.
+      - name: Check the caller permissions table is current
+        run: node scripts/self/render-caller-permissions.mjs --check
+
       # registry-url + scope write the .npmrc that routes @blinkbitcoin to
       # GitHub Packages, which is where the org's other @blinkbitcoin packages
       # live - so this needs github.token and no separate npm credential. No

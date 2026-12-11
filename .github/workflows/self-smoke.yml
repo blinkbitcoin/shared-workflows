@@ -75,9 +75,14 @@ jobs:
       # A mock GraphQL API the app talks to in dev/E2E. The template's package
       # script starts it; a smoke target without one must leave this empty.
       mock-api-command: pnpm dev:api
+  # Prepare and Build iOS pass the template's fixed identifiers (bundle identifier,
+  # scheme, package, environment variables), so they run only against the template:
+  # on a dispatch naming another repository they are skipped (Build iOS needs
+  # Prepare, so skipping Prepare skips both), instead of building that app with a
+  # scheme it does not have. The repository compared with is the input's default.
   prepare:
     name: Prepare
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.contract-only }}
+    if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.contract-only && inputs.repository == 'blinkbitcoin/react-native-mobile-template') }}
     uses: ./.github/workflows/build-prepare.yml
     with:
       repository: ${{ inputs.repository || 'blinkbitcoin/react-native-mobile-template' }}

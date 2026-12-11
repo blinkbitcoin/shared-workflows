@@ -14,8 +14,10 @@ name: Self integration
 # tool pins in versions.json, the workflows and composite actions (their
 # action pins and setup steps), the scenarios (which workflows run, with
 # which inputs), the runner images, and the harness itself (the proxy's keys,
-# the consumer pin, the mirror). Other scripts download only what those pins
-# name. A key with no exact hit records first and then replays
+# the consumer pin, the mirror), and the scripts that name what a job
+# downloads (the scanners' rule packs in scripts/security, the Maestro and
+# bundletool installers, the Android SDK packages, the tool pins' script
+# copy). A key with no exact hit records first and then replays
 # (scripts/integration/nightly.sh); a failed night saves nothing, so the next
 # records again.
 #
@@ -24,8 +26,13 @@ name: Self integration
 # replay is held to on a laptop, and timeout-minutes is the ceiling here.
 # INTEGRATION_MAX_LOAD=0 starts the run whatever the load: the runner runs
 # nothing else, and its own setup steps are what loads it.
-# The slow set (the Android E2E scenario, which needs KVM) is not run yet: once
-# it exists, INTEGRATION_NIGHTLY_SET becomes "default slow".
+# The night runs the default set only. The slow set exists (publish-internal,
+# which is also the only caller of build-android.yml, and the Android E2E
+# scenario that needs KVM) and is run by hand (`make test-integration SET=slow`,
+# CONTRIBUTING.md), because of what it
+# costs. So the night does not run build-android.yml, publish-internal.yml or
+# the Android path of test-e2e.yml: a break in one of them leaves it green.
+# Adding the slow set here also needs INTEGRATION_ACCEPT_ANDROID_LICENSES=1.
 on:
   schedule:
     # Nightly, 02:41 UTC. Odd minute to avoid the top-of-hour GitHub Actions
@@ -75,9 +82,9 @@ jobs:
           path: |
             ~/.cache/shared-workflows-integration/proxy
             ~/.cache/shared-workflows-integration/mirror
-          key: integration-recordings-v2-${{ hashFiles('test/integration/consumer.json', 'test/integration/consumer-migrations/**', 'packages/app-tooling/versions.json', 'packages/app-tooling/package.json', '.github/workflows/*.yml', '.github/actions/**', 'test/integration/scenarios/**', 'test/integration/images/**', 'scripts/integration/**') }}-${{ github.run_id }}
+          key: integration-recordings-v2-${{ hashFiles('test/integration/consumer.json', 'test/integration/consumer-migrations/**', 'packages/app-tooling/versions.json', 'packages/app-tooling/package.json', '.github/workflows/*.yml', '.github/actions/**', 'test/integration/scenarios/**', 'test/integration/images/**', 'scripts/integration/**', 'scripts/security/**', 'scripts/ci/maestro-install.sh', 'scripts/ci/bundletool-install.sh', 'scripts/lib/android-sdk.sh', 'scripts/lib/versions.sh') }}-${{ github.run_id }}
           restore-keys: |
-            integration-recordings-v2-${{ hashFiles('test/integration/consumer.json', 'test/integration/consumer-migrations/**', 'packages/app-tooling/versions.json', 'packages/app-tooling/package.json', '.github/workflows/*.yml', '.github/actions/**', 'test/integration/scenarios/**', 'test/integration/images/**', 'scripts/integration/**') }}-
+            integration-recordings-v2-${{ hashFiles('test/integration/consumer.json', 'test/integration/consumer-migrations/**', 'packages/app-tooling/versions.json', 'packages/app-tooling/package.json', '.github/workflows/*.yml', '.github/actions/**', 'test/integration/scenarios/**', 'test/integration/images/**', 'scripts/integration/**', 'scripts/security/**', 'scripts/ci/maestro-install.sh', 'scripts/ci/bundletool-install.sh', 'scripts/lib/android-sdk.sh', 'scripts/lib/versions.sh') }}-
             integration-recordings-v2-
       - name: Run the scenarios
         id: scenarios
@@ -103,7 +110,9 @@ jobs:
           overwrite: true
           path: |
             .integration/
-            !.integration/*/repos/
+            !.integration/**/repos/
+            !.integration/**/work/
+            !.integration/**/consumer/
           include-hidden-files: true
           retention-days: 7
           if-no-files-found: ignore

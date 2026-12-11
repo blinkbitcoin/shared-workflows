@@ -86,8 +86,12 @@ runs_left() { find "$RUNS" -mindepth 1 -maxdepth 1 -exec basename {} \; | env LC
 
 @test "usage errors: no arguments, and a KEEP that is not a whole number from 1" {
   run bash "$SCRIPT"
-  [ "$status" -ne 0 ] || fail "no arguments exited 0"
+  [ "$status" -eq 2 ] || fail "no arguments exited $status: $output"
+  contains "$output" "::error::missing RUNS or KEEP" || fail "no error line: $output"
   contains "$output" "usage: prune-runs.sh RUNS KEEP [CURRENT]" || fail "no usage: $output"
+  run bash "$SCRIPT" "$RUNS"
+  [ "$status" -eq 2 ] || fail "no KEEP exited $status: $output"
+  contains "$output" "::error::missing RUNS or KEEP" || fail "no error line without KEEP: $output"
   for keep in 0 -1 ten 1.5; do
     run bash "$SCRIPT" "$RUNS" "$keep"
     [ "$status" -eq 2 ] || fail "KEEP=$keep exited $status: $output"

@@ -18,7 +18,9 @@
 # every replay passed, and the workflow then saves the store under this run's
 # key, which no earlier night holds.
 # INTEGRATION_NIGHTLY_SET - the sets the night runs, one SET a word ("default"
-# today; add "slow" once the Android E2E scenario that needs KVM exists).
+# today: the slow set, publish-internal and the Android E2E scenario that
+# needs KVM, is run by hand for its cost; self-integration.yml says what the
+# night therefore does not cover).
 #
 # Exit: what the first failing make exits; 0 when every run passed.
 set -euo pipefail

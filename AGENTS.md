@@ -548,8 +548,9 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 The suite reads this repository and its fixtures (`test/fixtures/consumer-min`
 and `test/fixtures/consumer-bare`) only. Three workflows check a consumer out.
 `self-smoke.yml`, weekly and on dispatch, calls `check.yml`, `test-unit.yml`,
-`test-e2e.yml` and, unsigned on every run, `build-ios.yml` (the one macOS-only
-workflow nothing else runs; about 110 billed minutes a week) against the template (or a repository its dispatch names),
+`test-e2e.yml`, `build-prepare.yml` and, unsigned on every run, `build-ios.yml` (the one macOS-only
+workflow nothing else runs; about 110 billed minutes a week) against the template (a dispatch naming another repository runs the first
+three against it and skips the last two, which pass the template's identifiers),
 so a change that breaks the family end to end shows there and not first in an
 app. `self-integration.yml`, nightly and on dispatch, runs the integration
 scenarios against the template at the commit `test/integration/consumer.json`
