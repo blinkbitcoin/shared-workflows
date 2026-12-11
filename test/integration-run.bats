@@ -21,8 +21,9 @@
 # from any checkout refused, naming its checkout and pid from run.holder, or
 # saying it has named none yet; run.holder written while a run runs and
 # removed with the lock, and one it cannot write a setup error; a stale one
-# cleared with its networks, naming the killed run's checkout, nothing of it
-# left behind, another checkout's networks left alone, a stale one another
+# cleared with the networks killed runs left from any checkout, naming the
+# killed run's checkout, nothing of it left behind, a network no run names
+# left alone, a stale one another
 # run is clearing left to it, and a run that read a stale holder after
 # another run replaced it leaving the new lock alone); the usage
 # errors (an unknown scenario, a scenario name that is not lower-case letters,
@@ -1231,22 +1232,30 @@ line_of() { stub_calls docker | grep -nF -- "$1" | sed -n '1s/:.*//p'; }
   [ -z "$(docker_calls 'network create')" ] || fail "a network was created"
 }
 
-@test "a stale lock is cleared, with the networks its run left, and another checkout's are left alone" {
+@test "a stale lock is cleared, with the networks every killed run left from any checkout, and a network no run names is left alone" {
   mkdir -p "${LOCK%/*}"
   sleep 0 &
   local dead=$!
   wait "$dead"
   printf '%s\n' "$dead" > "$LOCK"
   printf '%s %s\n' "$dead" "/elsewhere/a killed checkout" > "$HOLDER"
-  printf '%s\n' "integration-20260101T000000Z-$CHECKOUT_ID" "integration-20260101T000000Z-1$CHECKOUT_ID" > "$FAKE_STATE/networks"
+  printf '%s\n' "integration-20260101T000000Z-$CHECKOUT_ID" "integration-20260101T000000Z-1$CHECKOUT_ID" \
+    "integration-egress-20260101T000000Z-1$CHECKOUT_ID" "integration-20260101T000000Z-hello-1$CHECKOUT_ID" \
+    integration-tests integration-20260101T000000Z-not-a-checkout > "$FAKE_STATE/networks"
   run bash "$SCRIPT" hello
   [ "$status" -eq 0 ] || fail "status $status: $output"
   contains "$output" "clearing the stale lock $LOCK of pid $dead" || fail "the stale holder is not named: $output"
   contains "$output" "took over the run lock of pid $dead, from /elsewhere/a killed checkout, which ended without releasing it" ||
     fail "the stale holder's checkout is not named: $output"
   [ ! -e "$HOLDER" ] || fail "the holder file is still there: $(cat "$HOLDER")"
-  docker_calls "network rm integration-20260101T000000Z-$CHECKOUT_ID" | grep -q . || fail "the stale network was not removed: $(stub_calls docker)"
-  [ -z "$(docker_calls "network rm integration-20260101T000000Z-1$CHECKOUT_ID")" ] || fail "another checkout's network was removed"
+  local left
+  for left in "integration-20260101T000000Z-$CHECKOUT_ID" "integration-20260101T000000Z-1$CHECKOUT_ID" \
+    "integration-egress-20260101T000000Z-1$CHECKOUT_ID" "integration-20260101T000000Z-hello-1$CHECKOUT_ID"; do
+    docker_calls "network rm $left" | grep -q . || fail "the stale network $left was not removed: $(stub_calls docker)"
+  done
+  for left in integration-tests integration-20260101T000000Z-not-a-checkout; do
+    [ -z "$(docker_calls "network rm $left")" ] || fail "$left, a network no run names, was removed"
+  done
   [ -z "$(find "${LOCK%/*}" -name "${LOCK##*/}*")" ] || fail "the lock, its takeover or a pid file was left: $(ls "${LOCK%/*}")"
 }
 

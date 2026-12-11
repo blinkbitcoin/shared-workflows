@@ -745,7 +745,8 @@ calling job, never the caller's file), the test authority's directory and the
 `act-toolcache` volume, so two runs at once would remove each other's under
 them. A run killed outright leaves its lock (`scripts/lib/lock.sh`'s, taken
 without waiting); the next run takes it over, naming the killed run's pid and
-checkout, and removes the networks and containers that checkout's run left.
+checkout, and removes the networks killed runs left, from any checkout, with
+their containers.
 Two runs that start together after such a
 crash cannot both clear it: only the one that makes
 `<lock>.takeover-<dead pid>` (beside the lock)

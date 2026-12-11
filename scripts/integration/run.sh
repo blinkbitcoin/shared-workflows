@@ -561,9 +561,8 @@ remove_network() {
 # and the act-toolcache volume. Two runs at once would remove each other's
 # containers and caches under them, so a second run is refused at once, naming
 # the first's checkout and pid. A lock whose process is gone is stale: it is
-# taken over, saying so, and this checkout's networks it left are removed
-# before this run starts. Another checkout's networks end in another number
-# and are left to that checkout's next run.
+# taken over, saying so, and the networks killed runs left, from any
+# checkout, are removed before this run starts.
 #
 # The lock is scripts/lib/lock.sh's, taken without waiting: its pid is linked
 # into place whole, so it never exists empty, and two runs starting right after
@@ -847,10 +846,14 @@ artifact_substitutions() {
   done
 }
 
+# Every network a run makes is named integration-[egress-]<run id>-...-<checkout
+# number>. The machine's lock is held, so no other run is going: each one there
+# is a killed run's, from this checkout or any other, and goes with its
+# containers. A network of another name, a run's or not, is left alone.
 stale="$(docker network ls --filter name=integration- --format '{{.Name}}')" || stale=""
 for name in $stale; do
   case "$name" in
-    integration-*-"$checkout_id")
+    integration-[0-9]*T[0-9]*Z-*[0-9] | integration-egress-[0-9]*T[0-9]*Z-*[0-9])
       log "integration: removing $name, left by an earlier run"
       remove_network "$name"
       ;;
