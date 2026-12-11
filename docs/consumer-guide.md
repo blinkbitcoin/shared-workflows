@@ -4472,8 +4472,8 @@ It fails on:
   variable the component declares as such. Each branch of a condition that
   draws something has to carry the text: `{loading ? <Spinner /> : <Text>Send</Text>}`
   leaves the control nameless while it loads;
-- a **text input** (`TextInput`) with neither a name prop nor a `placeholder`
-  or `label`;
+- a **text input** (`TextInput`, or `@rn-vui`'s `Input`, `ListItem.Input` or
+  `SearchBar`) with neither a name prop nor a `placeholder` or `label`;
 - an **image** (`Image`, `Svg`, `Icon`, or a component imported from a `.svg`
   file) with no name prop and, on an `Image`, no `alt` (React Native reads
   `Image`'s `alt` as its name since 0.71; an app's own image that passes `alt`
@@ -4520,7 +4520,7 @@ export default defineConfig(
 | --- | --- | --- |
 | `controls` | `Pressable`, `TouchableOpacity`, `TouchableHighlight`, `TouchableWithoutFeedback`, `TouchableNativeFeedback`, `Switch`, `Button`, `CheckBox` | always controls |
 | `interactionProps` | `onPress`, `onLongPress` | make any other component, bar a text component, a control |
-| `inputs` | `TextInput` | text inputs |
+| `inputs` | `TextInput`, `Input`, `ListItem.Input`, `SearchBar` | text inputs |
 | `images` | `Image`, `Svg`, `Icon` | non-text elements |
 | `imageModules` | `\.svg$` | a regular expression: a component imported from a matching module is an image; replaces the default, `''` for none |
 | `textComponents` | `Text` | render their children as visible text |

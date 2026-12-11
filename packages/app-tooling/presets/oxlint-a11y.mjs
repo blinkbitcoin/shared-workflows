@@ -34,7 +34,8 @@
 export const DEFAULT_OPTIONS = {
   controls: ['Pressable', 'TouchableOpacity', 'TouchableHighlight', 'TouchableWithoutFeedback', 'TouchableNativeFeedback', 'Switch', 'Button', 'CheckBox'],
   interactionProps: ['onPress', 'onLongPress'],
-  inputs: ['TextInput'],
+  // React Native's, and @rn-vui's: each passes the name props to a TextInput and renders `label` beside it.
+  inputs: ['TextInput', 'Input', 'ListItem.Input', 'SearchBar'],
   images: ['Image', 'Svg', 'Icon'],
   imageModules: String.raw`\.svg$`,
   textComponents: ['Text'],

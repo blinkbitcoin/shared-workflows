@@ -154,8 +154,20 @@ tester.run('accessible-name: inputs', rule, {
     '<TextInput placeholder={t("a")} />',
     '<TextInput label="Amount" />',
     { code: '<Input placeholder="0" />', options: [{ inputs: ['Input'] }] },
+    // @rn-vui's inputs pass these props to their TextInput, and render `label` beside it.
+    '<Input label={t("amount")} />',
+    '<Input accessibilityLabel={t("amount")} />',
+    '<ListItem.Input placeholder={t("name")} />',
+    '<SearchBar placeholder={t("search")} />',
   ],
-  invalid: ['<TextInput value={v} />', '<TextInput placeholder="" />', { code: '<Input />', options: [{ inputs: ['Input'] }] }].map((test) => ({
+  invalid: [
+    '<TextInput value={v} />',
+    '<TextInput placeholder="" />',
+    { code: '<Input />', options: [{ inputs: ['Input'] }] },
+    '<Input value={v} />',
+    '<ListItem.Input value={v} />',
+    '<SearchBar value={v} />',
+  ].map((test) => ({
     ...(typeof test === 'string' ? { code: test } : test),
     errors: [input],
   })),
@@ -256,7 +268,7 @@ describe('the plugin', () => {
   it("defaults to React Native's components and props, and names no app's own", () => {
     assert.deepEqual(DEFAULT_OPTIONS.namedComponents, []);
     assert.deepEqual(DEFAULT_OPTIONS.labelFunctions, []);
-    assert.deepEqual(DEFAULT_OPTIONS.inputs, ['TextInput']);
+    assert.deepEqual(DEFAULT_OPTIONS.inputs, ['TextInput', 'Input', 'ListItem.Input', 'SearchBar']);
     assert.deepEqual(DEFAULT_OPTIONS.textComponents, ['Text']);
     assert.deepEqual(DEFAULT_OPTIONS.altComponents, ['Image']);
   });
