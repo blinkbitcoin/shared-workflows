@@ -27,16 +27,23 @@ source "$(dirname "$0")/../lib/common.sh"
 usage="usage: app-env-file.sh write|remove"
 
 # mask_values FILE - a ::add-mask:: line for each non-empty value of a
-# KEY=VALUE line, its surrounding quotes dropped; comments and blank lines are
-# not assignments.
+# KEY=VALUE line, read as dotenv reads it; comments and blank lines are not
+# assignments.
+#   - A quoted value ("..." or '...') is masked without its quotes, and without
+#     an inline comment after them (KEY="value" # note masks value).
+#   - An unquoted value is masked both without and with its inline comment.
+#   - A " or ' with no closing quote on its line opens a value that spans
+#     lines: each line of it is masked, up to the line that ends in the quote
+#     that opened it (optionally followed by a comment). A quote of the other
+#     kind inside it does not close it.
 mask_values() {
-  local line value inner open=0
+  local line value q rest open='' close quoted whole commented
   while IFS= read -r line || [ -n "$line" ]; do
     line="${line%$'\r'}"
-    if [ "$open" -eq 1 ]; then
-      # Inside a double-quoted value that spans lines: mask each line of it.
-      if [[ "$line" =~ ^(.*)\"[[:space:]]*$ ]]; then
-        open=0
+    if [ -n "$open" ]; then
+      close="^(.*)${open}[[:space:]]*(#.*)?$"
+      if [[ "$line" =~ $close ]]; then
+        open=''
         line="${BASH_REMATCH[1]}"
       fi
       [ -z "$line" ] || printf '::add-mask::%s\n' "$line"
@@ -44,18 +51,33 @@ mask_values() {
     fi
     [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=(.*)$ ]] || continue
     value="${BASH_REMATCH[2]}"
-    if [[ "$value" =~ ^\"(.*)\"$ ]] || [[ "$value" =~ ^\'(.*)\'$ ]]; then
-      value="${BASH_REMATCH[1]}"
-    elif [[ "$value" == \"* ]]; then
-      open=1
-      value="${value#\"}"
-    else
-      # An unquoted value ends at a whitespace-then-# comment: mask that part too.
-      if [[ "$value" =~ ^(.*[^[:space:]])[[:space:]]+\#.*$ ]]; then
-        inner="${BASH_REMATCH[1]}"
-        printf '::add-mask::%s\n' "$inner"
-      fi
-    fi
+    q="${value:0:1}"
+    case "$q" in
+      \" | \')
+        rest="${value:1}"
+        if [[ "$rest" != *"$q"* ]]; then
+          open="$q"
+          value="$rest"
+        else
+          quoted="^${q}([^${q}]*)${q}[[:space:]]*(#.*)?$"
+          whole="^${q}(.*)${q}$"
+          commented="^${q}(.*)${q}[[:space:]]+#"
+          if [[ "$value" =~ $quoted ]] || [[ "$value" =~ $whole ]]; then
+            value="${BASH_REMATCH[1]}"
+          elif [[ "$value" =~ $commented ]]; then
+            # A quote inside the value, then a comment: mask the part inside
+            # the outer quotes, and the whole raw value below.
+            printf '::add-mask::%s\n' "${BASH_REMATCH[1]}"
+          fi
+        fi
+        ;;
+      *)
+        # An unquoted value ends at a whitespace-then-# comment: mask that part too.
+        if [[ "$value" =~ ^(.*[^[:space:]])[[:space:]]+\#.*$ ]]; then
+          printf '::add-mask::%s\n' "${BASH_REMATCH[1]}"
+        fi
+        ;;
+    esac
     [ -z "$value" ] || printf '::add-mask::%s\n' "$value"
   done < "$1"
 }

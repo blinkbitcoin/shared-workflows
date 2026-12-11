@@ -83,6 +83,34 @@ written() { sed -n 's/^WORKFLOWS_APP_ENV_WRITTEN=//p' "$GITHUB_ENV"; }
   [ "$masks" = $'line-one\nline-two\nline-three\nafter' ] || fail "masks: $masks"
 }
 
+@test "a quoted value's inline comment is not part of the masked value, and the lines after it are masked as values" {
+  WORKFLOWS_APP_ENV=$'A="s3cret" # note\nTOKEN=tok123\nB=\'single\'   # other\nNEXT=n1' script write
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  masks="$(printf '%s\n' "$output" | grep '^::add-mask::' | sed 's/^::add-mask:://')"
+  [ "$masks" = $'s3cret\ntok123\nsingle\nn1' ] || fail "masks: $masks"
+}
+
+@test "a single-quoted value that spans lines is masked line by line, and the lines after it as values" {
+  WORKFLOWS_APP_ENV=$'C=\'multi\nline2\'\nAFTER=x' script write
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  masks="$(printf '%s\n' "$output" | grep '^::add-mask::' | sed 's/^::add-mask:://')"
+  [ "$masks" = $'multi\nline2\nx' ] || fail "masks: $masks"
+}
+
+@test "a value that spans lines ends only at the quote that opened it, and its inline comment is not masked" {
+  WORKFLOWS_APP_ENV=$'P="it\'s\nend" # note\nQ=q' script write
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  masks="$(printf '%s\n' "$output" | grep '^::add-mask::' | sed 's/^::add-mask:://')"
+  [ "$masks" = $'it\'s\nend\nq' ] || fail "masks: $masks"
+}
+
+@test "a quoted value with a quote inside it and an inline comment is masked without the comment, and does not open a multi-line value" {
+  WORKFLOWS_APP_ENV=$'R="a\\"b" # note\nS=s' script write
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  masks="$(printf '%s\n' "$output" | grep '^::add-mask::' | sed 's/^::add-mask:://')"
+  [ "$masks" = $'a\\"b\n"a\\"b" # note\ns' ] || fail "masks: $masks"
+}
+
 @test "app-env-file names another file, in a subdirectory the checkout has" {
   mkdir -p "$APP/config"
   WORKFLOWS_APP_ENV='A=1' WORKFLOWS_APP_ENV_FILE=config/.env.ci script write
