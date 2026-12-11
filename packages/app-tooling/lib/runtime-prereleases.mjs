@@ -14,7 +14,10 @@
 /** The runtime fields of a package.json: what ships in the app. */
 export const RUNTIME_FIELDS = ['dependencies', 'optionalDependencies'];
 
-const PRERELEASE = /(?:^|[\s^~<>=|])v?(\d+\.\d+\.\d+-[0-9A-Za-z.-]+)/;
+// A prerelease counts where a range can resolve to it. After `<` or `<=` it is
+// only an upper bound (`>=1.2.0 <2.0.0-0` keeps 2.0.0's prereleases out), so
+// the first alternative, which captures that operator, is skipped.
+const PRERELEASE = /(?:^|[\s^~>=|]|(<=?)\s*)v?(\d+\.\d+\.\d+-[0-9A-Za-z.-]+)/g;
 
 /**
  * The prerelease a spec names, `{ version, range }` (the prerelease version,
@@ -24,8 +27,8 @@ export function prereleaseIn(spec) {
   const alias = /^npm:(?:@[^/@]+\/)?[^@]+@(.+)$/.exec(spec);
   const range = (alias ? alias[1] : spec).trim();
   if (range.includes(':') || range.includes('/')) return null;
-  const match = PRERELEASE.exec(range);
-  return match ? { version: match[1], range } : null;
+  const match = [...range.matchAll(PRERELEASE)].find((found) => found[1] === undefined);
+  return match ? { version: match[2], range } : null;
 }
 
 /** Whether `name` matches a rule's name, `*` standing for any run of characters. */
