@@ -155,9 +155,22 @@ function validateAppRules(rules, overrides) {
 
 const A11Y_PATTERNS = Object.keys(A11Y_DEFAULT_OPTIONS).filter((key) => typeof A11Y_DEFAULT_OPTIONS[key] === 'string');
 
-/** Throws a TypeError naming what is wrong with the app's `a11y`. */
-function validateA11y(a11y) {
-  if (a11y === false) return;
+/**
+ * Throws a TypeError naming what is wrong with the app's `a11y`. With
+ * `a11y: false` the plugin is left out, so a `rules` or `overrides` entry that
+ * still names its rule (an override kept from adopting it file by file) stops
+ * oxlint on every file with "Plugin 'a11y' not found": that entry is named.
+ */
+function validateA11y(a11y, rules, overrides) {
+  if (a11y === false) {
+    const leftovers = [rules, ...overrides.map((override) => override.rules)];
+    const index = leftovers.findIndex((entry) => Object.hasOwn(entry, A11Y_RULE));
+    if (index === -1) return;
+    const where = index === 0 ? 'rules' : `overrides[${index - 1}].rules`;
+    throw new TypeError(
+      `createOxlintConfig: ${where}['${A11Y_RULE}'] names a rule that a11y: false leaves out (oxlint stops with "Plugin 'a11y' not found"): remove the entry`,
+    );
+  }
   if (!isObject(a11y)) throw new TypeError('createOxlintConfig: `a11y` must be false or an object of a11y/accessible-name options');
   for (const [key, value] of Object.entries(a11y)) {
     if (!Object.hasOwn(A11Y_DEFAULT_OPTIONS, key)) {
@@ -205,13 +218,14 @@ function a11yRule(a11y) {
  * @param {false | Partial<import('./oxlint-a11y.mjs').Options>} [options.a11y]
  *   this app's components for a11y/accessible-name: each list is added to the
  *   rule's React Native defaults (A11Y_DEFAULT_OPTIONS), and `imageModules` and
- *   `ignore` replace theirs. `false` leaves the plugin and the rule out; to
- *   adopt the rule file by file, turn it off for the files not yet done in an
- *   `overrides` entry instead
+ *   `ignore` replace theirs. `false` leaves the plugin and the rule out, and
+ *   then no `rules` or `overrides` entry may name it; to adopt the rule file
+ *   by file, turn it off for the files not yet done in an `overrides` entry
+ *   instead
  */
 export function createOxlintConfig({ ignores = [], stack = 'expo', rules = {}, overrides = [], a11y = {} } = {}) {
   validateAppRules(rules, overrides);
-  validateA11y(a11y);
+  validateA11y(a11y, rules, overrides);
   const expo = stack === 'expo';
   const presetRules = expo ? RULES : Object.fromEntries(Object.entries(RULES).filter(([name]) => !name.startsWith('expo/')));
   const a11yRules = a11y === false ? {} : { [A11Y_RULE]: a11yRule(a11y) };

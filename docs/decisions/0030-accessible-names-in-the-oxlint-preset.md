@@ -42,7 +42,9 @@ every other rule.
   which wins over the preset's setting.
 - **An escape hatch.** `a11y: false` leaves the plugin and the rule out. The
   gradual path is the existing `overrides`, turning the rule off for a list of
-  files that only shrinks.
+  files that only shrinks. With `a11y: false`, a `rules` or `overrides` entry
+  that still names the rule throws a `TypeError` naming it, since oxlint would
+  otherwise stop on every file with no plugin to find the rule in.
 - **Tested under the real oxlint.** The rule's suite runs through oxlint's
   `RuleTester` in process, against the oxlint `versions.json` pins for
   `make test-package` (`npm:oxlint`, held equal to the pin apps install), and

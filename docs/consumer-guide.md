@@ -4561,7 +4561,10 @@ resort:
    ```
 
 3. Leave it out with `a11y: false`, which drops the plugin and the rule, and
-   say in the file why.
+   say in the file why. Remove any `rules` or `overrides` entry that still
+   names `a11y/accessible-name` in the same change: with the plugin gone,
+   oxlint would stop on every file, so `createOxlintConfig` throws a
+   `TypeError` naming the entry.
 
 The preset carries 38 of the 46 rules the template's ESLint configuration
 enabled. Its `ESLINT_RULES_NOT_CARRIED` lists the other eight with the reason for each:

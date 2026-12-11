@@ -187,6 +187,16 @@ test('a11y: false leaves the plugin and the rule out, in both stacks, and nothin
   }
 });
 
+test('a11y: false with the rule still named in rules or an override throws a TypeError that names the entry: oxlint would find no plugin for it', () => {
+  const bad = (options, message) => assert.throws(() => createOxlintConfig({ a11y: false, ...options }), { name: 'TypeError', message });
+  bad({ rules: { [A11Y_RULE]: 'off' } }, /^createOxlintConfig: rules\['a11y\/accessible-name'\] names a rule that a11y: false leaves out .*: remove the entry/);
+  bad(
+    { overrides: [{ files: ['src/**'], rules: {} }, { files: ['src/legacy/**'], rules: { [A11Y_RULE]: 'off' } }] },
+    /^createOxlintConfig: overrides\[1\]\.rules\['a11y\/accessible-name'\] names a rule that a11y: false leaves out .*: remove the entry/,
+  );
+  assert.doesNotThrow(() => createOxlintConfig({ a11y: false, rules: { 'no-var': 'off' }, overrides: [{ files: ['src/**'], rules: { 'no-var': 'off' } }] }));
+});
+
 test("an app adopts the rule file by file through overrides, or sets it itself through rules", () => {
   const baseline = { files: ['src/legacy/**'], rules: { [A11Y_RULE]: 'off' } };
   assert.deepStrictEqual(createOxlintConfig({ overrides: [baseline] }).overrides.at(-1), baseline);
