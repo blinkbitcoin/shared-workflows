@@ -4,16 +4,17 @@
 # softwareupdate, sysctl, hostname, curl, shasum, tar, zsh, pnpm, xcode-select
 # and xcrun, of the setup scripts the host adapter calls (HOST_SETUP_SCRIPTS),
 # and of the runner's own config.sh, svc.sh and bin/Runner.Listener, which the
-# fake tar unpacks into a runner directory. HOME is under $BATS_TEST_TMPDIR;
-# the fakes keep the machine's state (power, update settings, each runner's
+# fake tar unpacks into a runner directory. HOME and TMPDIR are under
+# $BATS_TEST_TMPDIR (the job hooks prune TMPDIR's day-old entries with the
+# real find and rm, so the machine's own must never be it); the fakes keep the machine's state (power, update settings, each runner's
 # service, the simulators) in $STATE, so a second run sees what the first one
 # changed. Load it after test_helper and call runner_fakes from setup().
 
 runner_fakes() {
   BASE="$(cd "$BATS_TEST_TMPDIR" && pwd -P)"
-  export HOME="$BASE/home" STATE="$BASE/state" CALLS="$BASE/calls"
+  export HOME="$BASE/home" STATE="$BASE/state" CALLS="$BASE/calls" TMPDIR="$BASE/tmp"
   export HOST_SETUP_SCRIPTS="$BASE/setup-scripts" TEMPLATE="$BASE/runner-template"
-  mkdir -p "$HOME" "$STATE/sims" "$HOST_SETUP_SCRIPTS"
+  mkdir -p "$HOME" "$STATE/sims" "$HOST_SETUP_SCRIPTS" "$TMPDIR"
   : >"$CALLS"
   unset RUNNER_HOME RUNNER_NAME RUNNER_LABELS RUNNER_GROUP RUNNER_MIN_FREE_GB RUNNER_REGISTRATION_TOKEN \
     RUNNER_REMOVAL_TOKEN RUNNER_PNPM_STORE_CAP_GB RUNNER_COCOAPODS_CAP_GB RUNNER_DERIVED_DATA_CAP_GB \

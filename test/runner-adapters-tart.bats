@@ -193,10 +193,16 @@ set_up_once() {
 @test "setup on a fresh Mac installs Tart, writes everything, builds the image and loads the agents" {
   sha="$(tart_tarball)"
   # No Tart yet: the one it installs answers only --version, so the image is
-  # missing and gets built.
+  # missing and gets built. A tart elsewhere on the machine's PATH (Homebrew's,
+  # on a runner Mac) stands in as machine-bin/tart, and must never answer: the
+  # installed one's directory comes first, as the adapter would find it last.
   rm "$W/stub-bin/tart"
-  MISE_MISSING=1 RUNNER_BIN_DIR="$W/bin" in_adapter "TART_SHA256=$sha; adapter_setup"
+  mkdir -p "$W/machine-bin"
+  printf '#!/bin/sh\necho "machine tart $*" >> "%s"\necho "[{\\"Name\\":\\"slot1-1\\",\\"Running\\":true}]"\n' "$ORDER" > "$W/machine-bin/tart"
+  as_fakes "$W/machine-bin/tart"
+  MISE_MISSING=1 RUNNER_BIN_DIR="$W/bin" in_adapter "PATH='$W/bin:$W/stub-bin:$W/machine-bin:/usr/bin:/bin'; TART_SHA256=$sha; adapter_setup"
   [ "$status" -eq 0 ] || fail "failed: $output"
+  not_contains "$(cat "$ORDER")" "machine tart" || fail "a tart other than the installed one answered: $(cat "$ORDER")"
   [ -x "$W/apps/tart.app/Contents/MacOS/tart" ] && [ -L "$W/bin/tart" ] || fail "Tart not installed and linked"
   for dir in cache cache/pnpm-store cache/cocoapods; do
     [ "$(stat -c %a "$RUNNER_HOME/$dir" 2> /dev/null || stat -f %Lp "$RUNNER_HOME/$dir")" = 777 ] || fail "$dir is not writable by the guest"

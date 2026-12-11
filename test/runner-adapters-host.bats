@@ -422,9 +422,15 @@ set_up() {
   local workspace="$RUNNER_HOME/1/_work/app/app"
   mkdir -p "$workspace"
   printf 'x\n' >"$workspace/file"
+  # The hook prunes TMPDIR with the real find and rm: the fakes' TMPDIR, never
+  # the machine's.
+  mkdir -p "$BASE/tmp/day-old" "$BASE/tmp/fresh"
+  touch -t 202001010000 "$BASE/tmp/day-old"
   GITHUB_WORKSPACE="$workspace" RUNNER_INDEX=1 run bash "$RUNNER_HOME/1/hooks/job-completed.sh" </dev/null
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ ! -e "$workspace/file" ] || fail "the workspace was not cleaned: $output"
+  [ ! -e "$BASE/tmp/day-old" ] || fail "the hook did not prune the fakes' TMPDIR: $output"
+  [ -d "$BASE/tmp/fresh" ] || fail "the hook removed a new TMPDIR entry"
   RUNNER_INDEX=1 WORKFLOWS_SIM_NAME=mac-one-1 run bash "$RUNNER_HOME/1/hooks/job-started.sh" </dev/null
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   traced "$output" "Clean the runner (job started)" || fail "output: $output"
