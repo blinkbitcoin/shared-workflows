@@ -5,16 +5,25 @@ load test_helper
   run bash -c "bash '$REPO_ROOT/scripts/ci/native-hash.sh' '$FIXTURES/consumer' 2>/dev/null"; [ "$status" -eq 0 ]; [[ "$output" =~ ^[0-9a-f]{16}$ ]] || fail "assertion failed; output: $output"
   first="$output"; run bash -c "bash '$REPO_ROOT/scripts/ci/native-hash.sh' '$FIXTURES/consumer' 2>/dev/null"; [ "$output" = "$first" ] || fail "not stable: $output"
 }
+# lock_set DIRECTORY KEY VERSION - set the version of an importers["."] entry of
+# DIRECTORY's pnpm-lock.yaml, in the document that holds the importers (the
+# lockfile has two). Fails when the file did not change, so an edit that matched
+# nothing cannot pass for a "no change" case.
+lock_set() {
+  local lock="$1/pnpm-lock.yaml" before
+  before="$(shasum -a 256 "$lock")"
+  yq -i "(select(document_index == 1) | .importers[\".\"].$2.version) = \"$3\"" "$lock"
+  [ "$(shasum -a 256 "$lock")" != "$before" ] || fail "the edit of $2 changed nothing in the lockfile"
+}
+
 @test "hash changes when a native dep version changes but not for a jest bump" {
   require_cmd yq
   cp -R "$FIXTURES/consumer" "$BATS_TEST_TMPDIR/c"
-  lock="$BATS_TEST_TMPDIR/c/pnpm-lock.yaml"
   base=$(bash "$REPO_ROOT/scripts/ci/native-hash.sh" "$BATS_TEST_TMPDIR/c")
-  # Edited by key, not by line, so a relocked fixture keeps the test meaningful.
-  yq -i '.importers["."].devDependencies.jest.version = "99.0.0"' "$lock"
-  [ "$(bash "$REPO_ROOT/scripts/ci/native-hash.sh" "$BATS_TEST_TMPDIR/c")" = "$base" ] || fail "a jest bump moved the native hash"
-  yq -i '.importers["."].dependencies.expo.version = "99.0.0"' "$lock"
-  [ "$(bash "$REPO_ROOT/scripts/ci/native-hash.sh" "$BATS_TEST_TMPDIR/c")" != "$base" ] || fail "an expo bump kept the native hash"
+  lock_set "$BATS_TEST_TMPDIR/c" 'devDependencies.jest' '30.5.9'   # a test runner is not native: keeps the hash
+  [ "$(bash "$REPO_ROOT/scripts/ci/native-hash.sh" "$BATS_TEST_TMPDIR/c")" = "$base" ] || fail "a jest bump moved the hash"
+  lock_set "$BATS_TEST_TMPDIR/c" 'dependencies.expo' '58.1.3'   # the expo version is native: moves it
+  [ "$(bash "$REPO_ROOT/scripts/ci/native-hash.sh" "$BATS_TEST_TMPDIR/c")" != "$base" ] || fail "an expo version bump kept the hash"
 }
 @test "NATIVE_EXTRA_GLOBS folds in the contents of the matched files, not just the pattern" {
   cp -R "$FIXTURES/consumer" "$BATS_TEST_TMPDIR/c"

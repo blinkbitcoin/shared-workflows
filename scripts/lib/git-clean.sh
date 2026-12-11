@@ -7,6 +7,8 @@
 # assert_unchanged_since can tell what a later step changed from what was
 # already there. Writes blobs to the object store and nothing else: HEAD, the
 # real index and the working tree are untouched.
+# --no-renames throughout: with rename detection a staged rename lists only its new
+# name, so the old path would stay in the snapshot as if it were still there.
 snapshot_paths() {
   local index="$1"
   shift
@@ -15,7 +17,7 @@ snapshot_paths() {
   # untracked. Listed rather than `git add`ed: a path the generator has not
   # written yet is no error to a listing, where `git add` refuses it.
   {
-    git diff HEAD --name-only -z -- "$@"
+    git diff HEAD --no-renames --name-only -z -- "$@"
     git ls-files --others --exclude-standard -z -- "$@"
   } | GIT_INDEX_FILE="$index" git update-index --add --remove -z --stdin
 }
@@ -28,7 +30,7 @@ assert_unchanged_since() {
   shift
   local paths=("$@")
   local diff_status untracked
-  if GIT_INDEX_FILE="$index" git diff --exit-code -- "${paths[@]}" >/dev/null; then
+  if GIT_INDEX_FILE="$index" git diff --no-renames --exit-code -- "${paths[@]}" >/dev/null; then
     diff_status=0
   else
     diff_status=1
@@ -37,7 +39,7 @@ assert_unchanged_since() {
   if [ "$diff_status" -ne 0 ] || [ -n "$untracked" ]; then
     {
       echo "generated output is out of date under: ${paths[*]}"
-      GIT_INDEX_FILE="$index" git diff --stat -- "${paths[@]}"
+      GIT_INDEX_FILE="$index" git diff --no-renames --stat -- "${paths[@]}"
       [ -n "$untracked" ] && printf 'untracked files:\n%s\n' "$untracked"
     } >&2
     return 1

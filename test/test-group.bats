@@ -71,6 +71,19 @@ touch_in() {
   [ "$output" = "test/docs-facts.bats" ] || fail "a file named after no script is not the repository's: $output"
 }
 
+@test "the areas that are in neither named list, and a new one, are the repository's" {
+  local root
+  root="$(tree)"
+  touch_in "$root" scripts/lib/x.sh scripts/self/y.sh scripts/integration/run.sh scripts/runner/host-setup.sh scripts/brand-new/z.sh \
+    test/x.bats test/y.bats test/integration-run.bats test/runner-host-setup.bats test/brand-new-z.bats
+  run bash "$root/scripts/self/test-group.sh" repository
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$output" = $'test/brand-new-z.bats\ntest/integration-run.bats\ntest/runner-host-setup.bats\ntest/x.bats\ntest/y.bats' ] ||
+    fail "repository: $output"
+  run bash "$root/scripts/self/test-group.sh" ci-security
+  [ -z "$output" ] || fail "listed in ci-security: $output"
+}
+
 @test "a name two areas share goes to the area whose script the file names" {
   local root
   root="$(tree)"

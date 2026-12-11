@@ -5,9 +5,10 @@
 #
 #   native-release  the tests of scripts/e2e, setup, native, release, ota and web
 #   ci-security     the tests of scripts/ci, security, checks and hooks
-#   repository      the tests of scripts/lib and self, and every file named
-#                   after no script: workflow shape, the contract, the docs,
-#                   the guards, the store-release plugin
+#   repository      every other area: the tests of scripts/lib, self, integration
+#                   and runner, and every file named after no script: workflow
+#                   shape, the contract, the docs, the guards, the store-release
+#                   plugin. A new area under scripts/ falls here too.
 #
 # A file's group is the area of the script it is named after, by the names
 # script-coverage.bats requires of a script's own test: test/x.bats,

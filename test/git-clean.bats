@@ -74,3 +74,14 @@ run_lib() {
   [ "$(git -C "$repo" rev-parse HEAD)" = "$head" ] || fail "HEAD moved"
   [ "$(git -C "$repo" status --porcelain)" = "$status_before" ] || fail "the index or tree changed: $(git -C "$repo" status --porcelain)"
 }
+
+@test "a staged rename of a generated file is seen as a delete and an add, not missed" {
+  git -C "$repo" mv src/graphql/generated/schema.ts src/graphql/generated/renamed.ts
+  run_lib snapshot_paths
+  # After the snapshot, put the original name back: a change the snapshot must see.
+  git -C "$repo" mv src/graphql/generated/renamed.ts src/graphql/generated/schema.ts
+  run run_lib assert_unchanged_since
+  [ "$status" -ne 0 ] || fail "undoing a staged rename must fail"
+  [[ "$output" == *"schema.ts"* ]] || fail "the old path is not named: $output"
+  [[ "$output" == *"renamed.ts"* ]] || fail "the new path is not named: $output"
+}

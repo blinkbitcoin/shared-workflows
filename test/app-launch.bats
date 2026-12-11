@@ -56,6 +56,19 @@ STUB
 
 launch() { run bash "$REPO_ROOT/scripts/e2e/app-launch.sh" "$@"; }
 
+# feed_receipt_after_launch LINE - append LINE to metro.log in the background,
+# but only once the script has started the app. The script counts the log's
+# lines before it launches and reads only what follows, so a line appended
+# before that count would be taken for old output and never seen. Polls for
+# the launch call, never a fixed sleep: a busy machine overruns any fixed wait.
+feed_receipt_after_launch() {
+  local line="$1"
+  (
+    wait_for 30 "the script to launch the app" grep -qE 'simctl launch|adb shell am start -n' "$CALLS" || exit 1
+    printf '%b' "$line" >> "$WORKFLOWS_OUT/metro.log"
+  ) &
+}
+
 # The bug this file was written for: test-e2e.yml stopped starting Metro for a
 # Release build (it embeds its bundle and never asks for one), and the launch
 # died on a metro.log that nothing had any reason to create.
@@ -85,7 +98,7 @@ launch() { run bash "$REPO_ROOT/scripts/e2e/app-launch.sh" "$@"; }
 
 @test "a Debug iOS launch reports the bundle Metro served" {
   printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
-  ( sleep 1; printf 'iOS Bundled 500ms index.js\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  feed_receipt_after_launch 'iOS Bundled 500ms index.js\n'
   WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=false launch ios
   wait
   [ "$status" -eq 0 ] || fail "status $status; output: $output"
@@ -175,7 +188,7 @@ launch() { run bash "$REPO_ROOT/scripts/e2e/app-launch.sh" "$@"; }
 
 @test "a bare app is launched plainly on iOS, and the CLI Metro's BUNDLE line is the receipt" {
   printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
-  ( sleep 1; printf ' BUNDLE  ./index.js\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  feed_receipt_after_launch ' BUNDLE  ./index.js\n'
   WORKFLOWS_NATIVE_STACK_INPUT=bare WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=false launch ios
   wait
   [ "$status" -eq 0 ] || fail "status $status; output: $output"
@@ -187,7 +200,7 @@ launch() { run bash "$REPO_ROOT/scripts/e2e/app-launch.sh" "$@"; }
 @test "the bare fixture's Android app is launched by its applicationId, with no expo anywhere" {
   unset WORKFLOWS_APP_ID WORKFLOWS_NATIVE_STACK_INPUT
   printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
-  ( sleep 1; printf ' BUNDLE  ./index.js\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  feed_receipt_after_launch ' BUNDLE  ./index.js\n'
   GITHUB_WORKSPACE="$FIXTURES/consumer-bare" WORKING_DIRECTORY=. WORKFLOWS_DEV_CLIENT=false launch android
   wait
   [ "$status" -eq 0 ] || fail "status $status; output: $output"
@@ -200,7 +213,7 @@ launch() { run bash "$REPO_ROOT/scripts/e2e/app-launch.sh" "$@"; }
 # sv.blink.terminal runs com.blinkterminalapp.MainActivity).
 @test "a bare Android launch starts the activity the package declares, whatever its namespace" {
   printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
-  ( sleep 1; printf ' BUNDLE  ./index.js\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  feed_receipt_after_launch ' BUNDLE  ./index.js\n'
   ADB_LAUNCHER=com.example.app/com.other.namespace.MainActivity WORKFLOWS_NATIVE_STACK_INPUT=bare \
     GITHUB_WORKSPACE="$FIXTURES/consumer-bare" WORKING_DIRECTORY=. WORKFLOWS_DEV_CLIENT=false launch android
   wait
@@ -254,7 +267,7 @@ STUB
 @test "a bare Android launch on Metro's default port leaves the app's preferences alone" {
   point_at_metro_stub
   printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
-  ( sleep 1; printf ' BUNDLE  ./index.js\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  feed_receipt_after_launch ' BUNDLE  ./index.js\n'
   WORKFLOWS_NATIVE_STACK_INPUT=bare GITHUB_WORKSPACE="$FIXTURES/consumer-bare" WORKING_DIRECTORY=. WORKFLOWS_DEV_CLIENT=false launch android
   wait
   [ "$status" -eq 0 ] || fail "status $status; output: $output"
@@ -264,7 +277,7 @@ STUB
 @test "a bare Android launch on a checkout's own Metro port points the app at it, keeping its other preferences" {
   point_at_metro_stub
   printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
-  ( sleep 1; printf ' BUNDLE  ./index.js\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  feed_receipt_after_launch ' BUNDLE  ./index.js\n'
   WORKFLOWS_METRO_PORT=33631 WORKFLOWS_NATIVE_STACK_INPUT=bare GITHUB_WORKSPACE="$FIXTURES/consumer-bare" \
     WORKING_DIRECTORY=. WORKFLOWS_DEV_CLIENT=false launch android
   wait
@@ -281,7 +294,7 @@ STUB
 @test "on an emulator the app is pointed at the host's loopback alias, which needs no reverse" {
   point_at_metro_stub
   printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
-  ( sleep 1; printf ' BUNDLE  ./index.js\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  feed_receipt_after_launch ' BUNDLE  ./index.js\n'
   ADB_QEMU=1 WORKFLOWS_METRO_PORT=33631 WORKFLOWS_NATIVE_STACK_INPUT=bare GITHUB_WORKSPACE="$FIXTURES/consumer-bare" \
     WORKING_DIRECTORY=. WORKFLOWS_DEV_CLIENT=false launch android
   wait
@@ -328,7 +341,7 @@ STUB
 @test "a bare debug launch also points RCT_jsLocation at this job's Metro" {
   unset WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED WORKFLOWS_MOCK_API_PORT
   printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
-  ( sleep 1; printf ' BUNDLE  ./index.js\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  feed_receipt_after_launch ' BUNDLE  ./index.js\n'
   WORKFLOWS_PORT_OFFSET=200 WORKFLOWS_NATIVE_STACK_INPUT=bare WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=false launch ios
   wait
   [ "$status" -eq 0 ] || fail "status $status; output: $output"
@@ -342,7 +355,7 @@ STUB
 @test "an Expo debug launch without the dev client also gets RCT_jsLocation, and a dev client deep link carries Metro's port in its URL alone" {
   unset WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED WORKFLOWS_MOCK_API_PORT
   printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
-  ( sleep 1; printf 'Bundled 100ms\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  feed_receipt_after_launch 'Bundled 100ms\n'
   WORKFLOWS_PORT_OFFSET=100 WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=false launch ios
   wait
   [ "$status" -eq 0 ] || fail "status $status; output: $output"
@@ -363,7 +376,7 @@ STUB
 @test "a hosted bare debug launch at offset 0 carries the base ports and RCT_jsLocation, exactly" {
   unset WORKFLOWS_PORT_OFFSET WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED WORKFLOWS_MOCK_API_PORT
   printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
-  ( sleep 1; printf ' BUNDLE  ./index.js\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  feed_receipt_after_launch ' BUNDLE  ./index.js\n'
   WORKFLOWS_NATIVE_STACK_INPUT=bare WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=false launch ios
   wait
   [ "$status" -eq 0 ] || fail "status $status; output: $output"
@@ -377,7 +390,7 @@ STUB
 @test "an iOS launch does not resolve the native stack" {
   unset WORKFLOWS_PORT_OFFSET WORKFLOWS_METRO_PORT WORKFLOWS_PORTS_RESOLVED WORKFLOWS_MOCK_API_PORT
   printf 'metro started\n' > "$WORKFLOWS_OUT/metro.log"
-  ( sleep 1; printf 'Bundled 100ms\n' >> "$WORKFLOWS_OUT/metro.log" ) &
+  feed_receipt_after_launch 'Bundled 100ms\n'
   WORKFLOWS_NATIVE_STACK_INPUT=neither WORKFLOWS_IOS_CONFIGURATION=Debug WORKFLOWS_DEV_CLIENT=false launch ios
   wait
   [ "$status" -eq 0 ] || fail "status $status; output: $output"

@@ -27,10 +27,6 @@ CONTRACT_BOUNDARY=(
 # The same list, for the node cases below: they read it from process.env.
 BOUNDARY="${CONTRACT_BOUNDARY[*]}"
 export BOUNDARY
-# Scripts that link some of their failures to the guide without being a
-# boundary: their anchors are checked all the same.
-ANCHORED="$BOUNDARY scripts/lib/e2e-ports.sh"
-export ANCHORED
 
 @test "every failure at a contract boundary carries a fix" {
   local offenders=""
@@ -45,11 +41,15 @@ export ANCHORED
   [ -z "$offenders" ] || fail "these contract-boundary scripts still use bare die:$offenders"
 }
 
-@test "the boundary scripts, and every other script that links the guide, point at a real anchor in it" {
+@test "every script that links the consumer guide points at an anchor it has" {
   # A link to an anchor that does not exist is worse than no link: it reads as
-  # an answer and lands on the top of a 1700-line document.
+  # an answer and lands on the top of a 1700-line document. No list of scripts
+  # to keep: this finds every die_fix call (its third argument, quoted or bare,
+  # on the call's last line) and every literal consumer-guide.md#anchor link in
+  # the shell and Node files under scripts/ and the package's bin/ and lib/.
   run node -e '
     const fs = require("fs");
+    const path = require("path");
     const root = process.env.REPO_ROOT;
     const guide = fs.readFileSync(`${root}/docs/consumer-guide.md`, "utf8");
     const anchors = new Set(
@@ -57,16 +57,41 @@ export ANCHORED
         h.toLowerCase().replace(/[^\w\s-]/g, "").trim().replace(/\s/g, "-"),
       ),
     );
+    const files = [];
+    const walk = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (/\.(sh|mjs)$/.test(entry.name) && !/\.test\.mjs$/.test(entry.name)) files.push(full);
+      }
+    };
+    for (const dir of ["scripts", "packages/app-tooling/bin", "packages/app-tooling/lib"]) walk(`${root}/${dir}`);
+    // A die_fix call is its line plus the lines its backslashes continue; its
+    // anchor is the last word when that word is a lone quoted or bare name.
+    const lastWord = /(?:^|\s)(?:"([a-z0-9-]+)"|\x27([a-z0-9-]+)\x27|([a-z0-9-]+))$/;
+    const checked = [];
     const bad = [];
-    for (const rel of process.env.ANCHORED.trim().split(/\s+/)) {
-      const text = fs.readFileSync(`${root}/${rel}`, "utf8");
-      const found = [...text.matchAll(/die_fix[\s\S]*?"([a-z0-9-]+)"\s*$/gm)];
-      if (rel.includes("e2e-ports") && found.length < 2) bad.push(`${rel} -> fewer anchors than its two die_fix calls`);
-      for (const [, anchor] of text.matchAll(/die_fix[\s\S]*?"([a-z0-9-]+)"\s*$/gm)) {
-        if (!anchors.has(anchor)) bad.push(`${rel} -> #${anchor}`);
+    const check = (rel, anchor) => {
+      checked.push(anchor);
+      if (!anchors.has(anchor)) bad.push(`${rel} -> #${anchor}`);
+    };
+    for (const file of files) {
+      const rel = path.relative(root, file);
+      const lines = fs.readFileSync(file, "utf8").split("\n");
+      for (let i = 0; i < lines.length; i++) {
+        for (const [, anchor] of lines[i].matchAll(/consumer-guide\.md#([a-z0-9-]+)/g)) check(rel, anchor);
+        if (!/(^|[^_\w])die_fix(\s|$)/.test(lines[i]) || /^\s*(#|die_fix\(\))/.test(lines[i])) continue;
+        let call = lines[i];
+        while (call.trimEnd().endsWith("\\") && i + 1 < lines.length) call = `${call.trimEnd().slice(0, -1)} ${lines[++i]}`;
+        const end = call.replace(/\s*(;;|;|\}|\)|\|\|.*)\s*$/, "").trimEnd();
+        const word = lastWord.exec(end);
+        if (word) check(rel, word[1] ?? word[2] ?? word[3]);
       }
     }
-    if (bad.length > 0) throw new Error(`die_fix anchors the guide does not have: ${bad.join(", ")}`);
+    // The scan must have found the calls it exists for: an empty result would
+    // pass for a broken pattern.
+    if (checked.length < 20) throw new Error(`only ${checked.length} guide anchors found in scripts; the scan is broken`);
+    if (bad.length > 0) throw new Error(`anchors the guide does not have: ${bad.join(", ")}`);
   '
   [ "$status" -eq 0 ] || fail "$output"
 }
