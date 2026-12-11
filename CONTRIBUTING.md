@@ -823,9 +823,9 @@ over is the `actions/cache` content the act cache holds.
 ## Pull requests
 
 Fill in the template checklist honestly. Keep PRs reviewable; split mechanical
-churn into its own commit. If a change is breaking for a repo pinned at `@v0`,
-say so in the PR body — the pin is the only thing standing between a mistake
-here and every consumer's CI.
+churn into its own commit. If a change is breaking for an app on its next pin bump,
+say so in the PR body — that bump's pull request is the only thing standing
+between a mistake here and every consumer's CI.
 
 Releases are automated: release-please keeps a release PR open on `main`, and
 squash-merging it cuts the version and re-points the moving `v0`/`v0.<minor>` tags.

@@ -25,7 +25,7 @@ rest explain the parts of it that surprise people.
 | Doc | Contents |
 | --- | --- |
 | [adopting-an-existing-repo.md](adopting-an-existing-repo.md) | What an existing app has to provide, per workflow it calls, and the two ways to satisfy each gate. The table is generated from `packages/app-tooling/contract.json` |
-| [consumer-guide.md](consumer-guide.md) | Every workflow's inputs, outputs and secrets; the full caller examples; versioning and the `@v0` pin; the `.workflows/` self-checkout; what each app configuration file becomes on the Expo presets; where a run spends its time (`trace-run`) |
+| [consumer-guide.md](consumer-guide.md) | Every workflow's inputs, outputs and secrets; the full caller examples; versioning and the one-commit pin; the `.workflows/` self-checkout; what each app configuration file becomes on the Expo presets; where a run spends its time (`trace-run`) |
 | [release-runbook.md](release-runbook.md) | The six steps of a release across the callers, versions and build numbers, store notes and their LLM pass, the listing sync, store toggles, every variable and secret, environments, rollback, hotfix, the verification gates, `DRY_RUN=1` |
 | [ota.md](ota.md) | The `OTA_ENABLED` toggle, code signing, the channel model, the fingerprint gate, hotfix and rollback; the update server is in `deploy/ota/`, in simple mode against an Expo account, with database mode planned in [ADR 0028](decisions/0028-ota-simple-mode-now-database-mode-planned.md) |
 | [security.md](security.md) | What `check-security` runs, the nine scanners, where findings and the verdict go, every setting and its environment twin, the LLM jobs, suppression, known limits |

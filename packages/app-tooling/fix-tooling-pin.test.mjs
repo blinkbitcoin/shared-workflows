@@ -125,11 +125,11 @@ test('refuses to guess when the workflows pin no single commit, and changes noth
   assert.deepEqual(out.exec, []);
 });
 
-test('refuses a tag, which no package can be held to', () => {
+test('refuses a tag, naming the call and the fix', () => {
   const root = consumer({ workflows: { 'ci.yml': 'jobs:\n  a:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0\n' } });
   const { out, options } = io(root);
   assert.equal(main([], options), 1);
-  assert.match(out.error[0], /at v0, a tag that moves: pin a commit SHA/);
+  assert.equal(out.error[0], 'ci.yml:3 pins shared-workflows at v0, which is not a commit: pin the full commit SHA of a release, with its # vX.Y.Z beside it');
   assert.deepEqual(out.exec, []);
 });
 

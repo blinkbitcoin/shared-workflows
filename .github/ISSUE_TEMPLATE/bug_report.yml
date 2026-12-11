@@ -19,7 +19,7 @@ body:
     id: ref
     attributes:
       label: Pinned ref
-      description: 'What your caller pins — `@v0`, a tag, or the sha.'
+      description: 'What your caller pins — the commit SHA and its # vX.Y.Z.'
     validations:
       required: true
   - type: textarea

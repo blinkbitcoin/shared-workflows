@@ -16,7 +16,7 @@ React Native (Expo) apps, and the developer tooling every repo installs.
 ---
 
 <p align="center">
-  <img src="docs/assets/readme-hero.svg" alt="App repos carry a fifty-line ci.yml that calls the reusable GitHub Actions workflows here at the pinned tag @v0: Checks, Unit and E2E on every pull request; Prepare, Build and sign, and Release on the way to a store. Any repo, React Native or not, can install the @blinkbitcoin/app-tooling npm package for git hooks, linters, pinned tool versions, the security scanners and the store lanes, and an Expo app extends the Expo presets it carries. Every app gets green gates with security scanning, device E2E on iOS and Android, signed and verified builds, and store releases to TestFlight, Google Play and Huawei AppGallery, plus OTA updates." width="960">
+  <img src="docs/assets/readme-hero.svg" alt="App repos carry a fifty-line ci.yml that calls the reusable GitHub Actions workflows here at one pinned release commit: Checks, Unit and E2E on every pull request; Prepare, Build and sign, and Release on the way to a store. Any repo, React Native or not, can install the @blinkbitcoin/app-tooling npm package for git hooks, linters, pinned tool versions, the security scanners and the store lanes, and an Expo app extends the Expo presets it carries. Every app gets green gates with security scanning, device E2E on iOS and Android, signed and verified builds, and store releases to TestFlight, Google Play and Huawei AppGallery, plus OTA updates." width="960">
 </p>
 
 Continuous integration for a React Native app is not a config file. It is
@@ -48,7 +48,7 @@ flowchart LR
   subgraph consumer [the app repo]
     caller["ci.yml — 50 lines"]
   end
-  subgraph here [shared-workflows @v0]
+  subgraph here [shared-workflows at the pinned commit]
     checks[Checks] --> unit[Unit] --> e2e[E2E]
     prepare[Prepare] --> build[Build and sign] --> ship[Upload and release]
     ship --> lane["publish-store<br/>a store lane"]
@@ -63,7 +63,7 @@ flowchart LR
 
 - **Adopting it in an app repo** — [Start here](#start-here) takes a new app or
   an existing one to its first green CI run. [Calling it](#calling-it) is the
-  caller it ends with, [Pinning](#pinning) explains why `@v0` moves, and [What a
+  caller it ends with, [Pinning](#pinning) explains the one commit every call pins, and [What a
   consumer provides](#what-a-consumer-provides) is the short list of settings.
 - **Debugging a red run** — [Every workflow and its
   jobs](#every-workflow-and-its-jobs) says which job owns the failure,
@@ -186,12 +186,12 @@ concurrency:
 jobs:
   checks:
     name: Checks
-    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
   unit:
     name: Unit
     needs: checks
     if: ${{ needs.checks.outputs.unit-changed != 'false' }}
-    uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
   e2e:
     name: E2E
     needs: [checks, unit]
@@ -200,7 +200,7 @@ jobs:
       !cancelled() && needs.checks.result == 'success' &&
       contains(fromJSON('["success", "skipped"]'), needs.unit.result) &&
       needs.checks.outputs.e2e-changed != 'false'
-    uses: blinkbitcoin/shared-workflows/.github/workflows/test-e2e.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/test-e2e.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
 ```
 
 That is the trimmed version. The full one — `workflow_dispatch`, the `labeled`
@@ -353,11 +353,13 @@ the pin it mirrors.
 
 ## Pinning
 
-Pin `@v0`. It is a moving tag that `self-release.yml` re-points at each
-release, so fixes arrive without editing every caller file, and a breaking
-change arrives as `@v1` rather than as a red build on a Monday morning. Pin a
-full version instead when every change should be reviewed before it lands —
-[Versioning](docs/consumer-guide.md#versioning) covers both.
+Pin every call to a release's full commit SHA with its version beside it
+(`check.yml@<sha> # vX.Y.Z`), and take `@blinkbitcoin/app-tooling` at that same
+commit: one version runs in CI and on a laptop. A tag such as `@v0` is refused
+by the contract check, because it moves on GitHub's side while the package
+stays put. Dependabot moves the pins, and `pnpm exec fix-tooling-pin` moves the
+package on the same pull request -
+[Versioning](docs/consumer-guide.md#versioning) has the details.
 
 ## What a consumer provides
 

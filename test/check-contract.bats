@@ -22,7 +22,7 @@ SCRIPT="$REPO_ROOT/scripts/ci/check-contract.sh"
 write_passing_consumer() { # <directory>
   local dir="$1"
   mkdir -p "$dir/.github/workflows"
-  printf 'jobs:\n  checks:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0\n' \
+  printf 'jobs:\n  checks:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@1111111111111111111111111111111111111111 # v1.0.0\n' \
     > "$dir/.github/workflows/ci.yml"
   cat > "$dir/package.json" <<'JSON'
 {
@@ -44,7 +44,7 @@ write_failing_consumer() { # <directory>
   local dir="$1"
   mkdir -p "$dir/.github/workflows"
   printf '{"name":"app"}\n' > "$dir/package.json"
-  printf 'jobs:\n  checks:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0\n' \
+  printf 'jobs:\n  checks:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@1111111111111111111111111111111111111111 # v1.0.0\n' \
     > "$dir/.github/workflows/ci.yml"
 }
 
@@ -58,7 +58,7 @@ write_failing_consumer() { # <directory>
   local ws="$BATS_TEST_TMPDIR/ws"
   mkdir -p "$ws/.github/workflows"
   printf '{"name":"app"}\n' > "$ws/package.json"
-  printf 'jobs:\n  checks:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0\n' \
+  printf 'jobs:\n  checks:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@1111111111111111111111111111111111111111 # v1.0.0\n' \
     > "$ws/.github/workflows/ci.yml"
   ln -s "$REPO_ROOT" "$ws/.workflows"
 

@@ -8,7 +8,7 @@ developer tooling that is not React Native specific at its top level; under
 `presets/` the Biome, oxlint, lefthook, TypeScript and commitlint presets every
 app extends, Expo or bare; and under `expo/` the Jest, Metro, Playwright,
 fingerprint and platform-versions presets only an Expo app does. Consumers
-pin `@v0` and call the workflows; nothing here is copied into their repos. The published
+pin one release commit (`<sha> # vX.Y.Z`) and call the workflows; nothing here is copied into their repos. The published
 contract is [`docs/consumer-guide.md`](docs/consumer-guide.md) — a change to an
 input, output, secret or env var is a change to every app that pins this repo.
 

@@ -13,8 +13,8 @@
 // The one git source allowed is shared-workflows' packages/<name> at the
 // workflows pin: CI already runs that commit's code with the consumer's token,
 // so installing it adds no trust. Another repository, path or commit fails, and
-// so does every git source when the workflows pin no single commit (a tag such
-// as @v0 moves, so it allows none either).
+// so does every git source when the workflows pin no single commit (a tag is
+// refused by the pin rule, and allows no git source here either).
 //
 //   check-lockfile [--root DIR]   (default: the working directory)
 import { readFileSync } from 'node:fs';
