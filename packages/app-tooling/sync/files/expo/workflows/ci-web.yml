@@ -10,7 +10,7 @@ concurrency:
 jobs:
   web:
     name: Export
-    uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: read
       # The called workflow's `deploy` job asks for these even when it is

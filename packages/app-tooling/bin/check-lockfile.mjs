@@ -13,8 +13,8 @@
 // The one git source allowed is shared-workflows' packages/<name> at the
 // workflows pin: CI already runs that commit's code with the consumer's token,
 // so installing it adds no trust. Another repository, path or commit fails, and
-// so does every git source when the workflows pin no single commit (a tag such
-// as @v0 moves, so it allows none either).
+// so does every git source when the workflows pin no single commit (a tag is
+// refused by the pin rule, and allows no git source here either).
 //
 //   check-lockfile [--root DIR]   (default: the working directory)
 import { readFileSync } from 'node:fs';
@@ -38,7 +38,8 @@ function sharedResolution(pin) {
 /**
  * Every resolution line in `lockfile` that is neither the registry nor this
  * family at `pin`, as `line: text`. With no single pin, or a tag that moves,
- * no git source is allowed.
+ * no git source is allowed. A caller through `workflowsPin` never passes a tag
+ * (it refuses one); the guard is for this function called on its own.
  */
 export function foreignResolutions(lockfile, pin) {
   const shared = pin !== null && isCommit(pin) ? sharedResolution(pin) : null;

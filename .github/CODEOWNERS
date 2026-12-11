@@ -3,7 +3,7 @@
 
 # The consumer contract (/.github/workflows/, /.github/actions/,
 # /docs/consumer-guide.md) is deliberately left to the catch-all above: a change
-# there changes every app that pins @v0, but @blinkbitcoin/mobile is the only
+# there changes every app on its next pin bump, but @blinkbitcoin/mobile is the only
 # team that exists for it today. Give it its own rule here if a dedicated CI
 # team is ever created — not before, because CODEOWNERS silently ignores a rule
 # naming a team that does not exist, which is worse than no rule at all.

@@ -26,7 +26,7 @@ write_caller() {
     local i=0
     for workflow in "$@"; do
       i=$((i + 1))
-      printf '  job%s:\n    name: Job%s\n    uses: blinkbitcoin/shared-workflows/.github/workflows/%s@v0\n' "$i" "$i" "$workflow"
+      printf '  job%s:\n    name: Job%s\n    uses: blinkbitcoin/shared-workflows/.github/workflows/%s@1111111111111111111111111111111111111111 # v1.0.0\n' "$i" "$i" "$workflow"
     done
   } > "$TMP/.github/workflows/ci.yml"
 }
@@ -72,7 +72,7 @@ write_caller() {
 @test "a gate the caller switched off is not reported against it" {
   {
     printf 'name: CI\non: [push]\njobs:\n  checks:\n    name: Checks\n'
-    printf '    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0\n'
+    printf '    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@1111111111111111111111111111111111111111 # v1.0.0\n'
     printf '    with:\n      docs: false\n      licenses: false\n'
   } > "$TMP/.github/workflows/ci.yml"
   printf '{"name":"app"}\n' > "$TMP/package.json"

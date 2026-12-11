@@ -1385,6 +1385,17 @@ test('the one-pin requirement fails on a package linked to a local clone, naming
   assert.match(result.reason, /as link:\/clone\/packages\/app-tooling, a local clone that exists on one machine only: run `pnpm exec sync-tooling` without --from to pin a shared-workflows commit/);
 });
 
+// Decision app-0024: one commit covers the calls and the packages. A tag moves
+// on GitHub's side, so a caller on @v0 would run CI on one version and a
+// laptop on another; the row fails it even with no package to compare.
+test('the one-pin requirement fails a caller on a tag, with no package to compare', () => {
+  const c = consumer({ callers: pinnedCaller('v0') });
+  assert.deepEqual(checkRequirement(req('one-pin.one-commit'), c), {
+    status: 'missing',
+    reason: 'ci.yml:3 pins shared-workflows at v0, which is not a full commit SHA: pin the full commit SHA of a release, with its # vX.Y.Z beside it',
+  });
+});
+
 test('the one-pin requirement joins every problem into one reason', () => {
   const c = consumer({ callers: { ...pinnedCaller(), 'cd.yml': pinnedCaller('v0')['ci.yml'] } });
   const result = checkRequirement(req('one-pin.one-commit'), c);

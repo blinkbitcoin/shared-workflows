@@ -784,8 +784,8 @@ over is the `actions/cache` content the act cache holds.
   byte-identical.
 - **A new gate** - a step in `check.yml` or `test-unit.yml` that runs a consumer
   script - needs its requirement in `contract.json`, gated on the step's input;
-  `test/consumer-contract.bats` fails until it has one. From the next release,
-  every consumer's `Contract` job then requires `make ci` to reach it, and fails
+  `test/consumer-contract.bats` fails until it has one. From the pin bump that
+  takes it to that release, a consumer's `Contract` job then requires `make ci` to reach it, and fails
   a consumer whose `make ci` runs a gate no CI step does. It used to be a
   comment, and four gates ran locally and in no CI job at all.
 - **A change to a script the consumer also ships** — today
@@ -793,7 +793,7 @@ over is the `actions/cache` content the act cache holds.
   has to move both copies. They are contract-identical, not byte-identical. The
   consumer's own tests compare its copy with this one through `$WORKFLOWS_DIR`,
   so a change here that the consumer's copy does not follow turns the
-  consumer's CI red on its next run.
+  consumer's CI red on the pin bump that takes it to that release.
 - **A tool version bump** is edited in `packages/app-tooling/versions.json`
   alone; `node scripts/self/render-versions.mjs --write` then generates
   `scripts/lib/versions.sh` (and its package copy) and the `[tools]` block of
@@ -823,9 +823,9 @@ over is the `actions/cache` content the act cache holds.
 ## Pull requests
 
 Fill in the template checklist honestly. Keep PRs reviewable; split mechanical
-churn into its own commit. If a change is breaking for a repo pinned at `@v0`,
-say so in the PR body — the pin is the only thing standing between a mistake
-here and every consumer's CI.
+churn into its own commit. If a change is breaking for an app on its next pin bump,
+say so in the PR body — that bump's pull request is the only thing standing
+between a mistake here and every consumer's CI.
 
 Releases are automated: release-please keeps a release PR open on `main`, and
 squash-merging it cuts the version and re-points the moving `v0`/`v0.<minor>` tags.

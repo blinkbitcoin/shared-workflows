@@ -92,8 +92,9 @@ export function existingRef(callers) {
 
 /**
  * A caller starter at the app's ref (`<ref>` or `<sha> # vX.Y.Z`): every call
- * moved to it, each keeping its quotes, with the version comment after the
- * closing quote; left at v0 when there is none.
+ * moved to it, each keeping its quotes, its `# vX.Y.Z` replaced by the ref's
+ * (or dropped, for a bare ref) after the closing quote; left at the starters'
+ * own pin, the guide's release commit with its `# vX.Y.Z`, when there is none.
  */
 export function atRef(text, ref) {
   if (ref === null) return text;

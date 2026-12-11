@@ -22,7 +22,8 @@
 // has the package; when the workflows call another commit, the run names each
 // call to move to it. After the install the run goes on in the installed copy,
 // so the work is always done by the pinned version. CI callers it creates in an
-// app with none call that same commit, with its release tag.
+// app with none call that same commit, with its release tag; with no release
+// tag there, they keep the starters' pin, a release commit with its # vX.Y.Z.
 //
 // --from DIR takes the package from a local shared-workflows clone or worktree
 // instead (link:<DIR>/packages/app-tooling), with no git ls-remote and no
@@ -388,7 +389,7 @@ export function describePlan(changes) {
       ...(changes.migration
         ? [`the app is on ${changes.migration.manager}${changes.migration.lockfiles.length > 0 ? ` (${changes.migration.lockfiles.join(', ')})` : ''}: sync-tooling moves it to pnpm`]
         : []),
-      ...(changes.appToolingMissing ? [`${PACKAGE} is not a dependency: sync-tooling adds it at the commit the workflows call shared-workflows at (v0 when they call none, or the ref --ref names)`] : []),
+      ...(changes.appToolingMissing ? [`${PACKAGE} is not a dependency: sync-tooling adds it at the commit the workflows call shared-workflows at (the commit v0 names when they call none, or the one --ref names)`] : []),
       ...manual,
       ...Object.entries(changes.missingScripts).map(([name, command]) => `the "${name}" script is missing; the shared one is "${command}"`),
       ...changes.loops.filter((loop) => loop.want !== null).map((loop) => `${looping(loop)}; the shared one is "${loop.want}"`),
@@ -583,18 +584,20 @@ function bootstrap(consumer, args, { refOnly }, { exec, write, log, error, io, d
 
 /**
  * The ref the CI callers sync-tooling creates should call when the app has
- * none: this package's commit with its release tag, or null (they keep v0)
- * when the package is not pinned to a commit or no release tag is on it.
+ * none: this package's commit with its release tag, or null when the package
+ * is not pinned to a commit or no release tag is on it. They then keep the
+ * starters' pin, `starterRef` (a release commit with its `# vX.Y.Z`, the
+ * guide's), which the contract accepts.
  */
-function packageRef(consumer, { exec, log }) {
+function packageRef(consumer, starterRef, { exec, log }) {
   const commit = sharedDeps(consumer.pkg).find((dep) => dep.name === PACKAGE)?.commit ?? null;
   if (commit === null || !isCommit(commit)) return null;
   try {
     const { version } = resolveSharedRef(commit, exec);
     if (version !== null) return `${commit} # ${version}`;
-    log(`note: no release tag is at ${commit}, so the new CI callers call @v0; pin them to a release with its # vX.Y.Z`);
+    log(`note: no release tag is at ${commit}, so the new CI callers keep the starters' pin, ${starterRef}; pin them to a release with its # vX.Y.Z`);
   } catch {
-    log(`note: git ls-remote failed, so the new CI callers call @v0; pin them to ${commit} with its # vX.Y.Z`);
+    log(`note: git ls-remote failed, so the new CI callers keep the starters' pin, ${starterRef}; pin them to ${commit} with its # vX.Y.Z`);
   }
   return null;
 }
@@ -731,7 +734,8 @@ export function main(
   }
   // The files need no install: a starter is written only where there is none,
   // and the two kept-current files only where they differ.
-  const callerRef = changes.files.some((file) => file.caller) && existingRef(consumer.callers) === null ? packageRef(consumer, effects) : null;
+  const starters = changes.files.filter((file) => file.caller);
+  const callerRef = starters.length > 0 && existingRef(consumer.callers) === null ? packageRef(consumer, existingRef(starters), effects) : null;
   for (const file of changes.files) {
     mkdirSync(path.dirname(path.join(consumer.root, file.path)), { recursive: true });
     write(path.join(consumer.root, file.path), file.caller && callerRef !== null ? atRef(file.text, callerRef) : file.text);

@@ -9,10 +9,11 @@ problem in a pull request.
   security advisory) on this repository.
 - Email: `security@blink.sv`.
 
-Include the workflow, action or script involved, the ref you pin (`@v0`, a tag
-or a sha), and the smallest caller that reproduces it. Expect an
+Include the workflow, action or script involved, the commit you pin (its SHA
+and `# vX.Y.Z`), and the smallest caller that reproduces it. Expect an
 acknowledgement within a few working days. Please give us a reasonable window
-to ship a fix and move the `v0` tag before disclosing publicly.
+to ship a fix in a release and for apps to take its pin bump before disclosing
+publicly.
 
 This repository is CI machinery, so the interesting class of bug is one that
 lets a pull request influence what a consumer's job executes or what it can
@@ -20,8 +21,9 @@ read. Say so explicitly if that is what you have found.
 
 ## Supported versions
 
-Only `main` and the moving major tag (`v0`) are supported. An older tag gets no
-backported fixes — a consumer is expected to move its pin forward.
+Only `main` and the latest release (the commit `v0` points at) are supported. An
+older release gets no backported fixes — a consumer is expected to move its pin
+forward, which its Dependabot proposes.
 
 ## Threat model
 
@@ -45,9 +47,9 @@ backported fixes — a consumer is expected to move its pin forward.
   major tag still moves under us, so the mitigation is that the set is small,
   first-party or well-known, and reviewed on every bump (`.github/zizmor.yml`
   says why). Dependabot moves both kinds as a group, a SHA together with its
-  `# vX.Y.Z` comment, the composite actions included. A consumer that needs
-  immutability pins this repository by SHA rather than `@v0`, which fixes the
-  action set too.
+  `# vX.Y.Z` comment, the composite actions included. A consumer pins this
+  repository by commit SHA (the contract refuses a tag), which fixes the action
+  set too.
 - **The `.workflows/` self-checkout must resolve to this repository.** Every job
   checks itself out via `job.workflow_repository` / `job.workflow_sha`; a
   regression there would run someone else's scripts under the consumer's token,

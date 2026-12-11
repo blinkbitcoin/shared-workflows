@@ -39,11 +39,18 @@ Pre-1.0: this repo is versioned by
 [release-please](https://github.com/googleapis/release-please) starting at
 `0.1.0`, and the moving major tag is **`v0`** (moved to the tip of each
 `0.x.y` release by `self-release.yml`'s `major-tag` job / `scripts/self/tag-major.sh`).
-Pin callers to `@v0` (or a full tag, e.g. `@v0.3.1`, for maximum
-reproducibility) until this repo reaches `1.0.0`, at which point `@v1` becomes
-available and is the recommended pin going forward. `@v0` and `@v1` behave
-identically in kind — both are moving tags re-pointed on release — the only
-difference is which major line you're tracking.
+
+**Pin every call to a release's full commit SHA, with its version beside it**
+(decision app-0024, [One commit everywhere](#one-commit-everywhere)), as in
+`uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0`.
+The examples in this guide pin `v0.30.0`; take the newest release's commit
+(`git ls-remote https://github.com/blinkbitcoin/shared-workflows refs/tags/vX.Y.Z`).
+`@blinkbitcoin/app-tooling` comes in at that same commit, so CI and a laptop
+run one version. A tag or a branch (`@v0`, `@v0.30`, `@main`) is refused by
+the contract's `one-pin.one-commit` row: it moves on GitHub's side, so CI would
+run whatever it points at that day while the package stays on its commit.
+Dependabot moves the SHA and its `# vX.Y.Z` comment, and `pnpm exec
+fix-tooling-pin` moves the package with it on the same pull request.
 
 A release here is five steps and one force-pushed tag:
 
@@ -56,8 +63,8 @@ flowchart TD
   notes["store-notes job: pr-store-notes.yml against the template, dry run"]
   major["major-tag job, scripts/self/tag-major.sh"]
   moving["v0 and v0.&lt;minor&gt;"]
-  consumer["a consumer pinned @v0"]
-  run["the consumer's next run"]
+  dependabot["Dependabot: a pull request moving the consumer's SHA pins"]
+  run["the consumer's run on that pull request"]
   merged -->|"push to main"| release
   release -->|"opens, or rebuilds on each push"| pr
   pr -->|"squash merge, push to main"| release
@@ -66,22 +73,19 @@ flowchart TD
   notes -->|"passed; a failure leaves the tags where they were"| major
   tag -->|"release-tag"| major
   major -->|"git push -f to that commit"| moving
-  moving -->|"the tag is resolved when a run starts"| consumer
-  consumer -->|"no commit of its own"| run
+  tag -->|"a new release"| dependabot
+  dependabot -->|"fix-tooling-pin, then reviewed and merged"| run
 ```
 
-**A `v0` move can change an app's next continuous-delivery run with nothing
-committed on the app's side.** The pin is resolved when a run starts, so the
-first consumer run after a release here executes the new code — a push that
-touches one line of copy can fail in a build step that changed in this
-repository an hour earlier. Two consequences worth acting on: after a release
-here, the family watches the template's `CD / Internal` run, which is the first
-real execution of the reusable release workflows (the one gate in this
-repository that executes a reusable workflow is the dry run of
-`pr-store-notes.yml`, which `v0` waits on; the build and publish workflows
-run only inside a consumer — see `AGENTS.md`); and a repository that wants to
-decide when it moves pins `@v0.<minor>` or a full commit sha instead of `@v0`,
-and moves the pin as a reviewed commit.
+**A release here reaches an app only through a pin bump the app reviews.**
+Moving `v0` changes no app: each app moves when it merges the pull request
+that moves its SHA. That pull request is where a release first runs inside an
+app, so read its checks before merging: the one gate in this repository that
+executes a reusable workflow is the dry run of `pr-store-notes.yml`, which
+`v0` waits on; the build and publish workflows run only inside a consumer (see
+`AGENTS.md`). After a release here, the family watches the template's bump
+and its `CD / Internal` run, the first real execution of the reusable release
+workflows.
 
 ### Moving to a version that added the docs gate
 
@@ -267,7 +271,7 @@ Each calling job is also held to the permissions the called workflow needs
 
 **It is your repository that fails, never this one.** The check runs in your
 CI, from the version of shared-workflows your caller pins, so moving to a new
-`v0` is also when a new requirement starts to apply. shared-workflows' own CI
+pin is also when a new requirement starts to apply. shared-workflows' own CI
 never checks out a consumer. It tests the checker against fixture consumers and
 holds `contract.json` to its own workflows:
 
@@ -275,7 +279,7 @@ holds `contract.json` to its own workflows:
 flowchart LR
   subgraph app["your repository"]
     pr["a push or a PR"]
-    caller["ci.yml calls check.yml@v0"]
+    caller["ci.yml calls check.yml@&lt;sha&gt; # vX.Y.Z"]
     tree["package.json, Makefile, .mise.toml,<br/>the callers' with: toggles, fastlane/,<br/>whether git tracks ios/ and android/"]
   end
   subgraph run["your Checks run"]
@@ -463,8 +467,8 @@ themselves nested, so no `peersSuffixMaxLength` setting is needed for it.
 `pnpm exec check-lockfile` allows exactly that one git source in the lockfile
 and nothing else from outside the npm registry.
 
-A caller on the `@v0` tag passes as long as every call uses it. A tag moves, so
-no package can be held to it; pin a commit SHA to take packages from git.
+A call on a tag or a branch fails the row: a tag moves, so no package can be
+held to it. Pin the release's commit SHA instead.
 
 ### The macOS runner
 
@@ -621,8 +625,9 @@ It arrives in the next release after shared-workflows v0.30.0 and app-tooling
   `pr-title.yml`, `pr-closed.yml`, `ci-security.yml`, and `ci-web.yml` and `cd-web.yml` for an Expo app with
   `react-native-web`. A caller is created at the ref the app's own callers
   already pin (a full SHA with its `# vX.Y.Z`, as the one-pin rule wants); in
-  an app with none, at this package's commit and the release tag on it (`@v0`,
-  with a note, when no release tag is there). It is not created at all where the app already calls one of its workflows from a file of
+  an app with none, at this package's commit and the release tag on it (or, with a note,
+  at the examples' own pin, a release commit with its `# vX.Y.Z`, when no
+  release tag is there or git cannot list them). It is not created at all where the app already calls one of its workflows from a file of
   its own. The callers decide the profiles, so the run that creates them also
   brings what they need.
 - **`security-settings.json`**, the package's defaults file as it is, for an
@@ -973,14 +978,14 @@ concurrency:
 jobs:
   checks:
     name: Checks
-    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
   unit:
     name: Unit
     needs: checks
     # `!= 'false'`: an output that never arrived runs the suite. A docs-only
     # change is `false` here too.
     if: ${{ needs.checks.outputs.unit-changed != 'false' }}
-    uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
   e2e:
     name: E2E
     # `unit` as well as `checks`: a failed unit run then never reaches E2E. A
@@ -993,7 +998,7 @@ jobs:
       needs.checks.result == 'success' &&
       contains(fromJSON('["success", "skipped"]'), needs.unit.result) &&
       needs.checks.outputs.e2e-changed != 'false'
-    uses: blinkbitcoin/shared-workflows/.github/workflows/test-e2e.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/test-e2e.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     with:
       # iOS is opt-in because macOS bills at 10x on a private repo. On a
       # public repo standard runners are free, macOS included, so set the repo
@@ -1021,7 +1026,7 @@ jobs:
       needs.checks.outputs.docs-only != 'true'
     permissions:
       contents: write # publish-badges.sh pushes the gh-pages branch
-    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-badges.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-badges.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     with:
       unit-result: ${{ needs.unit.result }}
       e2e-result: ${{ needs.e2e.result }}
@@ -1099,7 +1104,7 @@ concurrency:
 jobs:
   web:
     name: Export
-    uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: read
       # The called workflow's `deploy` job asks for these even when it is
@@ -1127,7 +1132,7 @@ concurrency:
 jobs:
   web:
     name: Deploy
-    uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: read
       # The called workflow's `deploy` job needs these; a called job can only
@@ -1168,7 +1173,7 @@ permissions:
 jobs:
   pr-closed:
     name: Cleanup
-    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-closed.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-closed.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
 ```
 
 ```yaml
@@ -1186,7 +1191,7 @@ jobs:
     # itself changed (`opened`/`synchronize` are already covered by ci.yml's
     # check.yml `commits` toggle, which lints the same PR title).
     if: github.event.changes.title != null
-    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-title.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-title.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
 ```
 
 `pr-closed.yml` is the one workflow in this family with no `inputs:` at all
@@ -1760,7 +1765,7 @@ jobs:
       contents: read
       actions: read # workflow metadata for the SARIF upload
       security-events: write # upload the SARIF results
-    uses: blinkbitcoin/shared-workflows/.github/workflows/check-code-scanning.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/check-code-scanning.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
 ```
 
 **Leave this out of the required-checks ruleset.** CodeQL here is
@@ -2011,7 +2016,7 @@ jobs:
       contents: read
       actions: read
       security-events: write
-    uses: blinkbitcoin/shared-workflows/.github/workflows/check-security.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/check-security.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
 ```
 
 ### `check-dependency-age.yml`
@@ -2054,7 +2059,7 @@ permissions:
 jobs:
   dependency-age:
     name: Dependency age
-    uses: blinkbitcoin/shared-workflows/.github/workflows/check-dependency-age.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/check-dependency-age.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
 ```
 
 ## Release workflows
@@ -2085,13 +2090,13 @@ flowchart LR
     listing["cd-store-listing.yml"]
     retryapp["cd-beta-retry.yml"]
   end
-  subgraph pipelines["shared-workflows @v0, pipeline workflows"]
+  subgraph pipelines["shared-workflows at the pinned commit, pipeline workflows"]
     pinternal["publish-internal.yml"]
     pbeta["publish-beta.yml"]
     pprod["publish-production.yml"]
     plisting["publish-store-listing.yml"]
   end
-  subgraph shared["shared-workflows @v0, release workflows"]
+  subgraph shared["shared-workflows at the pinned commit, release workflows"]
     prrelease["pr-release.yml"]
     prnotes["pr-store-notes.yml"]
     prepare["build-prepare.yml"]
@@ -2199,7 +2204,7 @@ base URL are non-secret and belong in `environment-variables`).
 >
 > ```yaml
 >   prepare:
->     uses: blinkbitcoin/shared-workflows/.github/workflows/build-prepare.yml@v0
+>     uses: blinkbitcoin/shared-workflows/.github/workflows/build-prepare.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
 >     permissions:
 >       contents: read
 >       actions: read
@@ -2537,7 +2542,7 @@ concurrency:
 jobs:
   release-please:
     name: Release
-    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-release.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-release.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: write
       pull-requests: write
@@ -2549,7 +2554,7 @@ jobs:
     name: Store notes
     needs: release-please
     if: ${{ needs.release-please.outputs.pr-number != '' }}
-    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-store-notes.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-store-notes.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: read
       pull-requests: write
@@ -2626,7 +2631,7 @@ The template's `cd-release.yml` calls it as a second job:
     name: Store notes
     needs: release-please
     if: ${{ needs.release-please.outputs.pr-number != '' }}
-    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-store-notes.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-store-notes.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: read
       pull-requests: write
@@ -2675,7 +2680,7 @@ from the `.workflows` checkout at your pin:
 ```yaml
   store-notes-dry-run:
     name: Store notes dry run
-    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-store-notes.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-store-notes.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: read
       pull-requests: write
@@ -2744,7 +2749,7 @@ jobs:
   retry:
     name: Retry Beta
     if: ${{ github.event.workflow_run.conclusion == 'success' }}
-    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-retry.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-retry.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: read
       actions: write # required: gh run rerun
@@ -3396,7 +3401,7 @@ permissions:
 jobs:
   internal:
     name: Internal
-    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-internal.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-internal.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: write
       actions: read
@@ -3486,7 +3491,7 @@ permissions:
 jobs:
   beta:
     name: Beta
-    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-beta.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-beta.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: write
       actions: write
@@ -3583,7 +3588,7 @@ permissions:
 jobs:
   production:
     name: Production
-    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-production.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-production.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: write
       actions: read
@@ -3666,7 +3671,7 @@ permissions:
 jobs:
   listing:
     name: Store listing
-    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-store-listing.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-store-listing.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: read
     with:
@@ -4079,7 +4084,7 @@ concurrency:
 jobs:
   checks:
     name: Checks
-    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     with:
       # The contract rows and the Expo health gate follow the stack; the gate
       # passes with a notice on a bare app.
@@ -4088,7 +4093,7 @@ jobs:
     name: Unit
     needs: checks
     if: ${{ needs.checks.outputs.unit-changed != 'false' }}
-    uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
   e2e:
     name: E2E
     needs: [checks, unit]
@@ -4097,7 +4102,7 @@ jobs:
       needs.checks.result == 'success' &&
       contains(fromJSON('["success", "skipped"]'), needs.unit.result) &&
       needs.checks.outputs.e2e-changed != 'false'
-    uses: blinkbitcoin/shared-workflows/.github/workflows/test-e2e.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/test-e2e.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     with:
       # Detected anyway (no expo dependency, ios/ committed); saying it keeps
       # an app that later adds an expo package on the bare path.
@@ -4124,7 +4129,7 @@ concurrency:
 jobs:
   prepare:
     name: Prepare
-    uses: blinkbitcoin/shared-workflows/.github/workflows/build-prepare.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-prepare.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: read
       actions: read
@@ -4134,7 +4139,7 @@ jobs:
   ios:
     name: iOS
     needs: prepare
-    uses: blinkbitcoin/shared-workflows/.github/workflows/build-ios.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-ios.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     with:
       native-stack: bare
       version: ${{ needs.prepare.outputs.version }}
@@ -4147,7 +4152,7 @@ jobs:
   android:
     name: Android
     needs: prepare
-    uses: blinkbitcoin/shared-workflows/.github/workflows/build-android.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-android.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     with:
       native-stack: bare
       version: ${{ needs.prepare.outputs.version }}
@@ -5117,7 +5122,10 @@ Opt in from the app's committed `.claude/settings.json`:
 }
 ```
 
-`ref` takes a tag, a branch or (with `sha`) a commit. The skills run against the app
+The plugin follows `v0`, the latest release, unlike the workflows, which an
+app pins to a release's commit: it is a tool someone runs at a desk, not code CI
+runs, so a fix to a skill reaches you without a pin bump. `ref` takes a tag, a
+branch or (with `sha`) a commit, to hold it at one release instead. The skills run against the app
 you are in and expect what these workflows already expect of it: a `fastlane/`
 directory (set `FASTLANE_DIRECTORY`, relative to the repository root, when it sits
 elsewhere, as `fastlane-directory` does for the workflows), the five Fastfile contract

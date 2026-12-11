@@ -49,20 +49,30 @@ export function isCommit(ref) {
 
 /**
  * The one ref the callers (`[{ name, text }]`) call shared-workflows at, as
- * `{ pin, problems }`. Every call must use the same ref. A tag such as the
- * guide's `@v0` is allowed; a commit SHA must carry its `# vX.Y.Z`, the only
- * place a reader (and Dependabot) sees which release it is. `pin` is null when
- * `problems` is not empty.
+ * `{ pin, problems }`. Every call must use the same full commit SHA, with its
+ * `# vX.Y.Z` beside it, the only place a reader (and Dependabot) sees which
+ * release it is. A tag or a branch is refused: it moves on GitHub's side, so CI
+ * would run whatever it points at that day while this family's packages stay
+ * on their commit (decision app-0024). `pin` is null when `problems` is not
+ * empty.
  */
 export function workflowsPin(callers) {
   const pins = callerPins(callers);
   if (pins.length === 0) return { pin: null, problems: ['no workflow calls shared-workflows'] };
-  const problems = [];
+  // Each ref that is not a full SHA is named once, with every call on it: an
+  // app wholly on @v0 gets one line, not one per call.
+  const notCommits = new Map();
+  const unlabelled = [];
   for (const pin of pins) {
-    if (isCommit(pin.ref) && !/^v\d+\.\d+\.\d+$/.test(pin.comment)) {
-      problems.push(`${pin.file}:${pin.line} has no "# vX.Y.Z" beside its pin`);
-    }
+    const at = `${pin.file}:${pin.line}`;
+    if (!isCommit(pin.ref)) notCommits.set(pin.ref, [...(notCommits.get(pin.ref) ?? []), at]);
+    else if (!/^v\d+\.\d+\.\d+$/.test(pin.comment)) unlabelled.push(`${at} has no "# vX.Y.Z" beside its pin`);
   }
+  const problems = [...notCommits].map(
+    ([ref, calls]) =>
+      `${calls.join(', ')} ${calls.length === 1 ? 'pins' : 'pin'} shared-workflows at ${ref}, which is not a full commit SHA: pin the full commit SHA of a release, with its # vX.Y.Z beside it`,
+  );
+  problems.push(...unlabelled);
   const refs = [...new Set(pins.map((pin) => pin.ref))];
   if (refs.length > 1) {
     problems.push(`the calls pin ${refs.length} refs (${refs.join(', ')}): CI would test one and CD run another`);
@@ -166,9 +176,6 @@ export function pinProblems({ callers, pkg, lockfile }) {
   const { pin, problems: pinned } = workflowsPin(callers);
   const problems = [...linked, ...pinned];
   if (pin === null) return problems;
-  // A tag moves, so no package can be held to it: with `@v0` only the calls
-  // themselves have to agree.
-  if (!isCommit(pin)) return problems;
   for (const dep of sharedDeps(pkg)) {
     if (dep.dir === null) {
       problems.push(`package.json takes ${dep.name} as ${dep.spec}, not github:${SHARED}#<sha>&path:/packages/<name>`);

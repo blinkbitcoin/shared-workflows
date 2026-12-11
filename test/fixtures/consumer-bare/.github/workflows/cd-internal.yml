@@ -11,7 +11,7 @@ concurrency:
 jobs:
   prepare:
     name: Prepare
-    uses: blinkbitcoin/shared-workflows/.github/workflows/build-prepare.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-prepare.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: read
       actions: read
@@ -21,7 +21,7 @@ jobs:
   ios:
     name: iOS
     needs: prepare
-    uses: blinkbitcoin/shared-workflows/.github/workflows/build-ios.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-ios.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     with:
       native-stack: bare
       version: ${{ needs.prepare.outputs.version }}
@@ -34,7 +34,7 @@ jobs:
   android:
     name: Android
     needs: prepare
-    uses: blinkbitcoin/shared-workflows/.github/workflows/build-android.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-android.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     with:
       native-stack: bare
       version: ${{ needs.prepare.outputs.version }}
