@@ -263,6 +263,14 @@ test('each TypeScript starter extends the shared base and excludes the checkouts
   }
 });
 
+// A bare app commits its Xcode project, whose generated object identifiers
+// read as misspellings to typos; an Expo app has no ios/ in git, so the line
+// costs it nothing.
+test('the typos starter skips the checkouts and an Xcode project file', () => {
+  const exclude = starter('common/typos.toml').match(/^extend-exclude = (\[.*\])$/m)[1];
+  assert.deepEqual(JSON.parse(exclude), [...IGNORED.map((dir) => `${dir}/`), '*.pbxproj']);
+});
+
 test("the lefthook starter is the template's own file, and commitlint extends the preset", () => {
   assert.equal(starter('common/lefthook.yml'), readFileSync(new URL('./fixtures/template/lefthook/future.yml', import.meta.url), 'utf8'));
   assert.match(starter('common/commitlint.config.mjs'), /extends: \['@blinkbitcoin\/app-tooling\/presets\/commitlint'\]/);
