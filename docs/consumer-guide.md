@@ -3854,7 +3854,11 @@ Metro's port), so a flow launching it is what passes the mock API port. A
 debug app launched plainly, bare or Expo without the dev client, is also given
 `-RCT_jsLocation localhost:<Metro port>`, which React Native's
 `RCTBundleURLProvider` reads as the packager's address, so it loads its bundle
-from this job's Metro and not from port 8081. On Android, `app-launch.sh`
+from this job's Metro and not from port 8081. A flow that relaunches it passes
+only the arguments it names, so the relaunched app has no `-RCT_jsLocation`;
+a bare app's first flow keeps the runner's launch with
+`- launchApp: { stopApp: false }` instead, as `react-native-mobile-template-bare`'s
+`.maestro/flows/00-launch.yaml` does. On Android, `app-launch.sh`
 points a debug build at the moved Metro through its `debug_http_host`
 preference (at 10.0.2.2 on an emulator), as it does for a checkout's own port,
 and each moved port is reversed onto itself. No reverse maps a base port the

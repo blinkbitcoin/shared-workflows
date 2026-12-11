@@ -339,6 +339,39 @@ needs:
 - **A `fastlane/` at the root**, or the `fastlane-directory` input pointing at
   one deeper in the repository (it must be named `fastlane`).
 
+`sync-tooling` does not yet write these for a bare app, so add them by hand
+(`react-native-mobile-template-bare`, the bare app Self smoke runs, has each):
+
+- **React Native's own packages hoisted.** Its Gradle build includes
+  `@react-native/gradle-plugin` straight from `node_modules`, which pnpm's
+  layout does not expose: `publicHoistPattern: ['@react-native/*']` in
+  `pnpm-workspace.yaml` (pnpm 10 and later read settings there, not `.npmrc`).
+  Not `nodeLinker: hoisted`, under which `pnpm licenses` reports every package
+  as unknown.
+- **The supply-chain guards the policy scan requires**, in the same file:
+  `minimumReleaseAge: 1440`, `strictDepBuilds: true` and
+  `trustPolicy: no-downgrade`, with `allowBuilds` naming each dependency whose
+  install script may run.
+- **The scanners `ci-security.yml` runs**, pinned in `.mise.toml`
+  (`osv-scanner`, `semgrep`, `"pypi:mobsfscan"`): a missing one fails its job
+  rather than skipping. `/.security`, where `make check-security` writes, goes
+  in `.gitignore`.
+- **Jest and Metro kept out of the checkouts.** There is no bare preset yet:
+  `testPathIgnorePatterns`, `modulePathIgnorePatterns` and
+  `coveragePathIgnorePatterns` in `jest.config.js`, and `resolver.blockList` in
+  `metro.config.js`, each name `.workflows/` and `.claude/worktrees/` under the
+  root (`check-ignored-directories` says which are missing), and
+  `transformIgnorePatterns` lets Babel into `node_modules/.pnpm`.
+- **The scanners' known false positives, with their reasons.** gitleaks reads
+  `ios/Podfile.lock`'s CocoaPods checksums as keys (a `.gitleaks.toml` that
+  extends the default rules and allows that path), and mobsfscan's task
+  hijacking rules assume API 26 when the manifest has no `<uses-sdk>`, which a
+  Gradle project never has (a `.mobsf` ignoring `android_task_hijacking1` and
+  `android_task_hijacking2`, saying so).
+- **The first push of a new repository** skips the pre-push `unit` hook
+  (`LEFTHOOK_EXCLUDE=unit git push`): it runs `jest --changedSince=origin/main`,
+  and there is no `origin/main` yet.
+
 The fingerprint `build-prepare.yml` records is then a sha256 over the tracked
 native files and the lockfile rather than `@expo/fingerprint`'s, under the same
 names. The per-stack table and caller examples are in the consumer guide's
