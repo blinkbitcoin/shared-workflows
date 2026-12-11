@@ -531,6 +531,15 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
     || fail "a checkout leaves its token behind (persist-credentials is not false)"
 }
 
+@test "self-integration.yml starts its run whatever the host load, since the runner runs nothing else" {
+  require_cmd yq
+  # run.sh refuses a host loaded past half its CPUs, 2 on GitHub's 4: the
+  # runner's own setup steps would trip that. A repository variable may set a limit.
+  local load
+  load="$(yq -r '[.jobs[] | .env.INTEGRATION_MAX_LOAD | select(. != null)] | join(",")' "$INTEGRATION")"
+  [ "$load" = "\${{ vars.INTEGRATION_MAX_LOAD || '0' }}" ] || fail "INTEGRATION_MAX_LOAD is not 0 unless a variable sets it: $load"
+}
+
 @test "self-integration.yml restores the store keyed on every input and the run, runs nightly.sh with both keys, and saves only a re-record" {
   require_cmd yq
   local key path input restore save
