@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.13.0](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.12.0...app-tooling-v0.13.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **app-tooling:** the contract's one-pin.one-commit row fails a caller on a tag or branch (@v0, @v0.30, @main); pin the release's full commit SHA with its # vX.Y.Z beside it.
+* **app-tooling:** set up and adopt apps with sync-tooling, on oxlint, Xcode 27 and Android 37
+* **workflows:** publish-ota.yml's `rollout` input goes from 0-100 with default 0 to 1-100 with default 100. No working caller breaks: eoas rejected both 0 and 100 under the old flags, so no publish through this workflow ever succeeded.
+* **app-tooling:** a bare app that calls build-android.yml or publish-internal.yml must have an android/app/build.gradle (or .kts) that reads the four ANDROID_UPLOAD_* Gradle properties, or its Contract job fails file-mentions.android-release-signing.
+* **app-tooling:** an app whose dependencies or optionalDependencies pin a prerelease (2.0.0-beta.3) fails its weekly ci-dependency-age job until the dependencyAge section of its app-tooling.json names the package with the reason it ships ({ "name", "version", "reason", "until"? }), or the pin moves to a stable release.
+* **app-tooling:** the contract gains a required row, runtime-prereleases.package-json, of a new kind, runtime-prereleases. An app whose dependencies or optionalDependencies name a prerelease, exact or as a range bound (^2.0.0-beta5), fails its Contract job on the pin bump until the dependencyAge section of its app-tooling.json names the package with the reason it ships, or the dependency moves to a stable release.
+* **workflows:** test-e2e.yml's ios-configuration default moves from Debug to empty, which builds an Expo app's iOS E2E as Release. A Release bundle reads .env.production, so an Expo caller passes the values its iOS E2E needs, such as its mock API's URL, in environment-variables, or passes ios-configuration: Debug to keep the old behaviour. A bare app stays on Debug; Android is unaffected.
+* **app-tooling:** an app whose oxlint configuration comes from createOxlintConfig now fails its lint gate on any control, text input or image without an accessible name. Name them or mark them decorative (accessible={false}), pass the app's own components through `a11y`, turn the rule off for a shrinking list of files in `overrides`, or opt out with `a11y: false`. See "Accessible names" in docs/consumer-guide.md.
+
+### Features
+
+* **app-tooling:** catch a prerelease range that ships, on every pull request ([2294d3b](https://github.com/blinkbitcoin/shared-workflows/commit/2294d3be302c5de109f9804aa426a057cb985d16))
+* **app-tooling:** hold a bare app's Android release signing to the upload-key properties ([2294d3b](https://github.com/blinkbitcoin/shared-workflows/commit/2294d3be302c5de109f9804aa426a057cb985d16))
+* **app-tooling:** make a prerelease that ships a recorded decision ([2294d3b](https://github.com/blinkbitcoin/shared-workflows/commit/2294d3be302c5de109f9804aa426a057cb985d16))
+* **app-tooling:** set up and adopt apps with sync-tooling, on oxlint, Xcode 27 and Android 37 ([2294d3b](https://github.com/blinkbitcoin/shared-workflows/commit/2294d3be302c5de109f9804aa426a057cb985d16))
+* **app-tooling:** the oxlint preset requires an accessible name on every control, input and image ([2294d3b](https://github.com/blinkbitcoin/shared-workflows/commit/2294d3be302c5de109f9804aa426a057cb985d16))
+* **self:** run a bare React Native test app in Self smoke ([#261](https://github.com/blinkbitcoin/shared-workflows/issues/261)) ([c5202ae](https://github.com/blinkbitcoin/shared-workflows/commit/c5202ae2ec1fafdcc21b21947c03351a819c0294))
+* **workflows:** iOS E2E builds an Expo app as Release and a bare app as Debug ([2294d3b](https://github.com/blinkbitcoin/shared-workflows/commit/2294d3be302c5de109f9804aa426a057cb985d16))
+
+
+### Bug Fixes
+
+* **app-tooling:** refuse a tag pin, one commit everywhere ([#263](https://github.com/blinkbitcoin/shared-workflows/issues/263)) ([03ef8c6](https://github.com/blinkbitcoin/shared-workflows/commit/03ef8c646d78be55c862b8ff8ce0be68665a817a))
+* **workflows:** publish OTA with eoas 3.2.8's real flags, rollout 1-100 ([2294d3b](https://github.com/blinkbitcoin/shared-workflows/commit/2294d3be302c5de109f9804aa426a057cb985d16))
+
 ## [0.12.0](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.11.0...app-tooling-v0.12.0) (2026-10-08)
 
 
