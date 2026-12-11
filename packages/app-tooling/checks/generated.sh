@@ -18,6 +18,10 @@ require_cmd git node
 root="$(consumer_root)"
 
 ran=0
+# The running check's snapshot index, removed on any exit: a generator that
+# fails stops the script before check's own rm.
+snapshot=''
+trap 'rm -f "$snapshot"' EXIT
 # check SCRIPT PATH... - run SCRIPT, then fail on any drift under the paths.
 check() {
   local script="$1"
@@ -28,15 +32,13 @@ check() {
     log "generated: no \"$script\" script, so nothing of it to check"
     return 0
   fi
-  local snapshot
   snapshot="$(mktemp)"
   (cd "$root" && snapshot_paths "$snapshot" "$@")
   bash "$(dirname "$0")/run-script.sh" "$script"
-  if ! (cd "$root" && assert_unchanged_since "$snapshot" "$@"); then
-    rm -f "$snapshot"
+  (cd "$root" && assert_unchanged_since "$snapshot" "$@") ||
     die "$script changed its output in: $* - it is stale against its sources (run \"pnpm run $script\" and commit the result)"
-  fi
   rm -f "$snapshot"
+  snapshot=''
   ran=$((ran + 1))
 }
 

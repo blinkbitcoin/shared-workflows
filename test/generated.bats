@@ -10,7 +10,8 @@
 #
 # Covered here: both generators clean, a modified and an untracked output of
 # each, a deleted output, up-to-date output that is not committed yet and stale
-# output that is not committed either, a generator that fails, a consumer with only one generator, one with
+# output that is not committed either, a generator that fails, the snapshot
+# index removed however the gate ends, a consumer with only one generator, one with
 # neither, one with no scripts key or no package.json, one whose package.json
 # does not parse, the path overrides (one path and several), no git or node on
 # PATH, and a working directory that does not exist.
@@ -188,6 +189,31 @@ SH
   not_contains "$output" "changed its output" || fail "it reached the drift check anyway: $output"
   run cat "$CALLS"
   [ "$output" = "run gen:i18n" ] || fail "gen:graphql ran after gen:i18n failed: $output"
+}
+
+# The snapshot index is a mktemp file; a failing generator, a drift and a pass
+# each leave none behind. The fake mktemp makes it in a directory of the test's
+# own, since macOS's mktemp does not take TMPDIR.
+@test "the snapshot index is removed however the gate ends" {
+  local real
+  real="$(command -v mktemp)"
+  TMPDIR="$BATS_TEST_TMPDIR/tmp"
+  mkdir -p "$TMPDIR"
+  stub_cmd mktemp "exec $real $TMPDIR/index.XXXXXX"
+  stub_pnpm_writing src/i18n/locales/en.json
+  git_consumer
+  run bash "$SCRIPT"
+  [ "$status" -ne 0 ] || fail "the drift must fail the gate: $output"
+  [ -z "$(ls -A "$TMPDIR")" ] || fail "a drift left $(ls -A "$TMPDIR") in TMPDIR"
+  stub_pnpm
+  git -C "$CONSUMER" clean -fdq
+  WORKFLOWS_TEST_FAILING_SCRIPT="gen:i18n" run bash "$SCRIPT"
+  [ "$status" -ne 0 ] || fail "a failing generator must fail the gate: $output"
+  [ -z "$(ls -A "$TMPDIR")" ] || fail "a failing generator left $(ls -A "$TMPDIR") in TMPDIR"
+  run bash "$SCRIPT"
+  [ "$status" -eq 0 ] || fail "a clean tree must pass: $output"
+  [ -z "$(ls -A "$TMPDIR")" ] || fail "a pass left $(ls -A "$TMPDIR") in TMPDIR"
+  [ "$(wc -l < "$(stub_log mktemp)" | tr -d ' ')" -ge 3 ] || fail "the gate did not take its index from mktemp: $(stub_calls mktemp)"
 }
 
 @test "a consumer with one generator has only that one checked, and says so" {
