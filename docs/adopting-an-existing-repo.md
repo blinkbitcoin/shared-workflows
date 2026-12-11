@@ -146,7 +146,7 @@ is a warning in the report, not a failure. See
 | `Gemfile` | only if you set `release: true` | check.yml (release) via bundler-cache, and scripts/release/fastlane.sh |
 | every gate CI runs, reachable from `make ci` | required | check.yml and test-unit.yml, against your Makefile |
 | every gate `make ci` runs, run by CI | required | your Makefile, against check.yml and test-unit.yml |
-| no `eslint.config.js`, `eslint.config.mjs`, `eslint.config.cjs`, `eslint.config.ts`, `eslint.config.mts` or `eslint.config.cts` | required | the lint rules @blinkbitcoin/app-tooling ships as the oxlint and Biome presets, which replace ESLint (docs/decisions/0001); an ESLint configuration is run by nothing and its rules check nothing |
+| no `eslint.config.js`, `eslint.config.mjs`, `eslint.config.cjs`, `eslint.config.ts`, `eslint.config.mts` or `eslint.config.cts` | required | the lint rules @blinkbitcoin/app-tooling ships as the oxlint and Biome presets, which replace ESLint (docs/decisions/0026); an ESLint configuration is run by nothing and its rules check nothing |
 | no `scripts/setup`, `scripts/doctor.mjs` or `scripts/doctor.test.mjs` | required | the machine setup (setup/*.sh) and the doctor (bin/doctor.mjs, doctor.requirements.json) @blinkbitcoin/app-tooling ships; a copy in your repository is compared with them by nothing and drifts |
 | `expo-build-properties` | required (Expo apps only) | build-ios.yml, build-android.yml and test-e2e.yml, through the expo/platform-versions preset an app.config applies |
 | `biome.json` | optional — a fallback runs | your own lint gate, which walks the whole tree |
@@ -276,7 +276,7 @@ build either stack: see the next section.
 ## An app's own ESLint rules
 
 oxlint and Biome replace ESLint in this family
-([the decision](decisions/0001-oxlint-for-react-and-expo-rules.md)): the oxlint
+([the decision](decisions/0026-oxlint-for-react-and-expo-rules.md)): the oxlint
 preset carries the rules Expo's ESLint preset enabled that Biome has no rule
 for, and Biome keeps the rest. `pnpm exec sync-tooling` deletes an
 `eslint.config.*` and drops `eslint`, `eslint-config-expo`, `globals` and the
@@ -365,7 +365,10 @@ gh workflow run self-smoke.yml -R blinkbitcoin/shared-workflows \
 
 `contract-only=true` runs the contract check against your repository and stops
 there — seconds, and no runners spent on gates that cannot pass yet. Drop it to
-run the full suite. A private repository is not wired yet: the workflow falls
+run the full suite: Checks, Unit and the Android E2E. Its Prepare and unsigned
+Build iOS jobs run only when `repository` is left at its default, the
+template, whose bundle identifier, scheme and package they pass; a dispatch
+naming your repository skips both. A private repository is not wired yet: the workflow falls
 back to `github.token`, which cannot read another private repository. It needs a
 `SMOKE_TOKEN` repository secret here (a personal access token with read access
 to your repository) **and** a change to `self-smoke.yml` passing it as

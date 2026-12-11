@@ -40,8 +40,13 @@ third. `--runners` above 2 is refused before anything changes.
   it, at the pins of `packages/app-tooling/versions.json`.
 - **Xcode as a `.xip`**, downloaded by you from
   <https://developer.apple.com/download/all/> and kept under Apple's name,
-  `Xcode_<version>.xip`. Nothing here signs in with an Apple ID. It is needed
-  only when the image is built.
+  `Xcode_<version>.xip`, at the version `packages/app-tooling/versions.json`
+  pins (`ios.xcode`, 27.2 today, so `Xcode_27.2.xip`): every iOS job runs
+  `scripts/native/select-xcode.sh`, which stops on a machine without
+  `/Applications/Xcode_27.2.app`, and the image installs the archive's Xcode
+  as `/Applications/Xcode_<version>.app`, the version read from the file
+  name. Nothing here signs in with an Apple ID. It is needed only when the
+  image is built.
 - **A GitHub App** that registers the runners. Each job registers a
   just-in-time runner that exists for that job alone, so no registration token
   is needed and nothing long-lived is registered.
@@ -65,9 +70,9 @@ From the laptop, once:
 
 ```sh
 RUNNER_APP_ID=<App identifier> RUNNER_APP_INSTALLATION_ID=<installation identifier> \
-RUNNER_XCODE_XIP=/path/to/Xcode_26.1.xip \
+RUNNER_XCODE_XIP=/path/to/Xcode_27.2.xip \
   pnpm exec setup-macos-runner <host> https://github.com/<organisation> \
-  --mode tart --runners 2 --labels macos-26-tart --group ios-e2e
+  --mode tart --runners 2 --labels macos-runner --group ios-e2e
 ```
 
 `RUNNER_XCODE_XIP` is a path on the laptop or on the Mac. A file on the laptop
@@ -208,7 +213,8 @@ more and about 100 GB the first time; its output is kept in
 `RUNNER_HOME/build.log`.
 
 **A new image** (a new Xcode, or a pin moved): set `RUNNER_IMAGE=` empty in
-`runner.env` and run the setup again at once with `RUNNER_XCODE_XIP`; until
+`runner.env` and run the setup again at once with `RUNNER_XCODE_XIP` naming
+the `.xip` of the Xcode `versions.json` now pins; until
 it runs, each slot stops at its next iteration with an error in its log, and
 launchd starts it again. The build boots a virtual machine of its own, and
 every loaded slot keeps one running while it waits for a job, so with two
@@ -319,6 +325,9 @@ against fakes. Check on the first run:
 ## Opting a repository in
 
 Select the repository in the runner group, then set its variable
-`E2E_MACOS_RUNNER` to the label (`RUNNER_LABELS`). The consumer's
+`WORKFLOWS_MACOS_RUNNER` to the label (`RUNNER_LABELS`), which the caller
+passes as `macos-runner` ([`runners.md`](runners.md), "A self-hosted Mac").
+In the guide's callers only `ci.yml`'s E2E job reads it, so the build and
+release callers stay on the hosted default, as above. The consumer's
 `.github/actionlint.yaml` needs the label under `self-hosted-runner.labels`,
 or `check.yml` flags it as unknown.

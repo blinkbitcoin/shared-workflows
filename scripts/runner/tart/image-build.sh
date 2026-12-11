@@ -43,7 +43,7 @@ require_env RUNNER_BASE_IMAGE:scripts/lib/versions.sh RUNNER_BASE_IMAGE_SHA256:s
 [ -f "$xip" ] || die "no Xcode archive at $xip: download Xcode_<version>.xip from https://developer.apple.com/download/all/ and pass its path"
 xcode_pattern='^Xcode_([0-9]+(\.[0-9]+)*)\.xip$'
 [[ "${xip##*/}" =~ $xcode_pattern ]] ||
-  die "cannot read the Xcode version from ${xip##*/}: keep Apple's file name, Xcode_<version>.xip (such as Xcode_26.1.xip)"
+  die "cannot read the Xcode version from ${xip##*/}: keep Apple's file name, Xcode_<version>.xip (such as Xcode_$IOS_XCODE_VERSION.xip, the pinned one)"
 xcode_version="${BASH_REMATCH[1]}"
 xip="$(cd "$(dirname "$xip")" && pwd)/${xip##*/}"
 [ -f "$host_key" ] || die "no host public key at $host_key"

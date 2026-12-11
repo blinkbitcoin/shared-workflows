@@ -95,8 +95,13 @@ checking before you move the pin.
 
 ### Moving to a version that pins Xcode 27 and Android 37
 
-This version changes four things a caller written from an older guide has to
-follow, all in the same pin bump:
+A caller written from the guide of release 0.30.0 or older has to follow each
+change below, all in the same pin bump. The list is every input that was
+removed, renamed, retyped or re-defaulted in a reusable workflow, every
+variable, secret or permission a caller now has to provide, and every required
+`contract.json` row added since 0.30.0, grouped by where the change lands.
+
+**Every workflow**
 
 - **The macOS runner.** Every `macos-runner` default moves from `macos-26` to
   `xcode-27`, and an empty `xcode-version` now selects the Xcode
@@ -109,21 +114,89 @@ follow, all in the same pin bump:
   `${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}` (as in
   [Consumer `ci.yml`](#consumer-ciyml)), and rename a `MACOS_RUNNER`
   repository variable you set to `WORKFLOWS_MACOS_RUNNER`, with a label whose
-  image has Xcode 27.2, or delete it. The contract's
-  `hosted-runner.macos-runner` row fails the `Contract` job on the pin bump's
-  pull request, naming each such line, so it is found before a run reaches
-  the iOS jobs ([The macOS runner](#the-macos-runner)).
-- **`test-e2e.yml`'s `android-api-level`.** Its type moves from `number` to
-  `string` and its default from `34` to `'37.0'`, the system image as Google
-  names it. A caller that passes `34` asks for an older emulator than the one
-  the family pins; drop the line to take the default, or pass a quoted string.
-- **Two new required contract rows.** `dev-dependency-pins.package-json` holds
-  the shared npm packages at the versions this commit pins, and
-  `package-dep.expo-build-properties` (Expo apps) needs `expo-build-properties`
-  with `app.config` exported through `withPlatformVersions` from
-  `@blinkbitcoin/app-tooling/expo/platform-versions`. The `Contract` job is red
-  until `pnpm exec sync-tooling` has run; each row's fix says the rest
-  ([sync-tooling](#sync-tooling), [Platform versions](#platform-versions)).
+  image has Xcode 27.2, or delete it. The new `hosted-runner.macos-runner`
+  contract row fails the `Contract` job on the pin bump's pull request,
+  naming each such line, so it is found before a run reaches the iOS jobs
+  ([The macOS runner](#the-macos-runner)).
+- **The permissions each calling job grants.** The new
+  `caller-permissions.reusable-workflows` row holds every job that calls a
+  shared workflow to the scopes `caller-permissions.json` lists for it. The
+  older guide's `cd-production.yml` granted neither `pages: write` nor
+  `id-token: write`: add both to the job calling `publish-production.yml`,
+  with `web` off too, since GitHub checks the `web` job's permissions before
+  the run starts. A job calling `build-web.yml` grants the same two, with
+  `deploy` off as well ([The permissions a caller grants](#the-permissions-a-caller-grants)).
+
+**`test-e2e.yml`**
+
+- **`android-api-level`.** Its type moves from `number` to `string` and its
+  default from `34` to `'37.0'`, the system image as Google names it. A
+  caller that passes `34` asks for an older emulator than the one the family
+  pins; drop the line to take the default, or pass a quoted string.
+- **`maestro-version`.** Its default moves from `2.10.0` to `2.12.0`. The
+  pinned checksum is now 2.12.0's, so a caller that passes
+  `maestro-version: 2.10.0` without its own `maestro-sha256` fails at the
+  install; drop the line.
+
+**`build-android.yml`**
+
+- **`bundletool-version`.** Its default moves from `1.17.2` to `1.18.3`. A
+  caller that passes `1.17.2` keeps the older jar; drop the line.
+
+**`publish-ota.yml`, and the OTA inputs of `publish-internal.yml`,
+`publish-beta.yml` and `publish-production.yml`** (only with OTA on;
+[`docs/ota.md`](ota.md) has the setup)
+
+- **`rollout`** (`publish-ota.yml`). It takes 1 to 100, and its default
+  moves from `0` to `100`, every device. `0` is refused, so a caller written
+  as `${{ fromJSON(vars.OTA_ROLLOUT || '0') }}` fails every publish while
+  `OTA_ROLLOUT` is unset: change the fallback to `'100'`, and set an
+  `OTA_ROLLOUT` that holds `0` to 1-100 or delete it.
+- **`ota-cli-version`** (`publish-ota.yml` and the three pipelines). Its
+  default moves from `''` to `3.2.8`, the `eoas` this release pins, and an
+  empty value is still refused. Drop `ota-cli-version:
+  ${{ vars.OTA_CLI_VERSION }}` from each pipeline caller, and delete an
+  `OTA_CLI_VERSION` variable that names an older `eoas`: it overrides the pin.
+- **`environment-variables`** (`publish-ota.yml`, new). A caller of
+  `publish-ota.yml` alone, such as the hotfix caller, passes the same object
+  as the pipeline callers; the pipelines forward their own to their OTA job.
+- **`EXPO_APP_ID`**, a new repository variable: the app's EAS project
+  identifier. Add `"EXPO_APP_ID":"${{ vars.EXPO_APP_ID }}"` to every
+  `environment-variables` that carries `EXPO_UPDATES_URL`; `eoas` 3 refuses
+  to publish without it.
+- **The update server and its secret.** The server is now xprem 3.2.8 in
+  simple mode ([`deploy/ota/`](../deploy/ota/README.md)), in place of
+  expo-open-ota. `OTA_PUBLISH_TOKEN` becomes an Expo personal access token
+  of the same Expo user as the server's `EXPO_ACCESS_TOKEN`, no longer one of
+  the server's `EOO_TOKENS`, and `EXPO_UPDATES_URL` is the server's origin
+  followed by `/manifest`.
+
+**`package.json` and the repository's own files** (new required contract
+rows; `pnpm exec sync-tooling` makes the package changes of the first three,
+and each row's fix says the rest)
+
+- **`dev-dependency-pins.package-json`** holds the shared npm packages at the
+  versions this commit pins ([sync-tooling](#sync-tooling)).
+- **`package-dep.expo-build-properties`** (Expo apps) needs
+  `expo-build-properties`, with `app.config` exported through
+  `withPlatformVersions` from `@blinkbitcoin/app-tooling/expo/platform-versions`
+  ([Platform versions](#platform-versions)).
+- **`no-copy.eslint-configuration`** fails on any `eslint.config.*`: oxlint and
+  Biome replace ESLint. `sync-tooling` deletes it with the ESLint-only
+  packages; carry the repository's own rules to `oxlint.config.mts` or
+  `biome.json`. The `ignores-workflows` row that read the ESLint
+  configuration now reads `oxlint.config.mts`.
+- **`runtime-prereleases.package-json`** fails on a prerelease in
+  `dependencies` or `optionalDependencies` unless the `dependencyAge` section
+  of `app-tooling.json` names it with a reason; or pin a stable release
+  ([Dependency age](#dependency-age)).
+- **`file-mentions.android-release-signing`** (bare apps that release) needs
+  the release `signingConfig` in `android/app/build.gradle` to read the four
+  `ANDROID_UPLOAD_*` Gradle properties, falling back to the debug key when
+  they are not set ([A bare app's release signing](#a-bare-apps-release-signing)).
+
+**The app itself**
+
 - **The UIKit scene lifecycle.** An iOS app built with the iOS 27 SDK that has
   not adopted it does not launch: UIKit stops it with a breakpoint trap before
   any of its code runs, which an E2E run reports as an app that never asked
@@ -133,6 +206,11 @@ follow, all in the same pin bump:
   `scene:openURLContexts:`, and is named in `Info.plist` under
   `UIApplicationSceneManifest`. `verify-ios`'s `scene-lifecycle` row fails a
   release build whose `Info.plist` names no scene delegate.
+
+Added, with nothing to change: `dry-run` on the three pipelines;
+`app-env-file` and the `APP_ENV_FILE` secret on `build-ios.yml`,
+`build-android.yml` and `publish-internal.yml`; and
+[`check-dependency-age.yml`](#check-dependency-ageyml).
 
 ## The contract check
 
@@ -1461,7 +1539,7 @@ Secrets: `consumer-token` (optional).
 | `linux-runner` | `ubuntu-latest` | Runner for every job |
 | `macos-runner`, `native-cache-version` | (unused) | — |
 | `e2e` | `true` | Run the web E2E suite (Playwright) against the export |
-| `deploy` | `false` | Publish to GitHub Pages (pass `github.event_name == 'release'` from a `release: published` caller; the calling job must grant `pages: write` + `id-token: write`) |
+| `deploy` | `false` | Publish to GitHub Pages. `cd-web.yml` passes a constant `true`, and runs at a release through `dispatch-on-release` (see [the `build-web.yml` callers](#build-webyml-pr-closedyml-pr-titleyml-callers)); `ci-web.yml` leaves it off. Every calling job grants `pages: write` + `id-token: write`, with `deploy` off too: the `Deploy` job declares them, and GitHub checks them before the run starts |
 | `base-url` | `''` | Baked into the export via `EXPO_PUBLIC_BASE_URL`, and exported under the same name to the Playwright suite so the consumer's preview server can serve the export under that path |
 | `build-script` | `build:web` | Script that exports the web build |
 | `build-arguments` | `''` | Extra flags appended to the export script |
@@ -2224,13 +2302,21 @@ uploads, promotions, staged rollouts, halts.
 | `ruby-enabled` | `true` | Install Ruby (leave on unless the consumer has no Gemfile) |
 | `timeout-minutes` | `45` | Raise it for a lane that waits on App Store Connect processing |
 
-No outputs. Secrets (all optional): `consumer-token`, the full iOS + Android
-credential set listed under the two build workflows, and the App Review set —
+No outputs. Secrets (all optional): `consumer-token`; the iOS signing and
+App Store Connect set, `MATCH_PASSWORD`, `MATCH_GIT_URL`,
+`MATCH_GIT_BASIC_AUTHORIZATION`, `ASC_KEY_ID`, `ASC_ISSUER_ID`,
+`ASC_KEY_P8_BASE64`; the Android set, `ANDROID_UPLOAD_KEYSTORE_BASE64`,
+`ANDROID_UPLOAD_KEYSTORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`,
+`ANDROID_UPLOAD_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`; `HUAWEI_CLIENT_ID`
+and `HUAWEI_CLIENT_SECRET`; and the App Review set —
 `APP_REVIEW_EMAIL`, `APP_REVIEW_FIRST_NAME`,
 `APP_REVIEW_LAST_NAME`, `APP_REVIEW_PHONE`,
 `APP_REVIEW_DEMO_USER`, `APP_REVIEW_DEMO_PASSWORD`, `APP_REVIEW_NOTES`. Those
 seven are **secrets, not `environment-variables` values**: a reviewer demo
 login is a real credential, and that input is printed to the log.
+`APP_ENV_FILE`, which the two build workflows take, is not among them: a
+binary is already built when this workflow runs, and passing a secret it does
+not declare makes GitHub reject the caller.
 `HUAWEI_CLIENT_ID` and `HUAWEI_CLIENT_SECRET` are the AppGallery Connect API
 client the template's `android upload_huawei` lane reads; the numeric
 `HUAWEI_APP_ID` is configuration and travels in `environment-variables`.
@@ -3311,7 +3397,8 @@ jobs:
       environment-variables: >-
         {"APP_VARIANT":"production",
         "OTA_ENABLED":"${{ vars.OTA_ENABLED }}",
-        "EXPO_UPDATES_URL":"${{ vars.EXPO_UPDATES_URL }}"}
+        "EXPO_UPDATES_URL":"${{ vars.EXPO_UPDATES_URL }}",
+        "EXPO_APP_ID":"${{ vars.EXPO_APP_ID }}"}
       store-uploads-enabled: ${{ vars.STORE_UPLOADS_ENABLED == 'true' }}
       ota-enabled: ${{ vars.OTA_ENABLED == 'true' }}
       manifest-url: ${{ vars.EXPO_UPDATES_URL }}
@@ -3455,7 +3542,7 @@ secrets.
 | `ota-cli-version` | `3.2.8` | Exact `eoas` version for the OTA publish, forwarded to `publish-ota.yml`, defaulting to the one this release pins (`OTA_CLI_VERSION` in `packages/app-tooling/versions.json`), so pass one only to override it. Empty fails the publish (`scripts/ota/publish.sh` refuses an unpinned CLI) |
 | `manifest-url` | `''` | Update server manifest URL for the smoke check after a publish (empty skips it) |
 
-Secrets, all optional: `consumer-token`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APP_REVIEW_EMAIL`, `APP_REVIEW_FIRST_NAME`, `APP_REVIEW_LAST_NAME`, `APP_REVIEW_PHONE`, `APP_REVIEW_DEMO_USER`, `APP_REVIEW_DEMO_PASSWORD`, `APP_REVIEW_NOTES`, `PLAY_SERVICE_ACCOUNT_JSON`, `HUAWEI_CLIENT_ID`, `HUAWEI_CLIENT_SECRET`, `OTA_PUBLISH_TOKEN`. The caller grants `contents: write`, `actions: read`, `security-events: write` and, with `web`, `pages: write` and `id-token: write`.
+Secrets, all optional: `consumer-token`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, `APP_REVIEW_EMAIL`, `APP_REVIEW_FIRST_NAME`, `APP_REVIEW_LAST_NAME`, `APP_REVIEW_PHONE`, `APP_REVIEW_DEMO_USER`, `APP_REVIEW_DEMO_PASSWORD`, `APP_REVIEW_NOTES`, `PLAY_SERVICE_ACCOUNT_JSON`, `HUAWEI_CLIENT_ID`, `HUAWEI_CLIENT_SECRET`, `OTA_PUBLISH_TOKEN`. The caller grants `contents: write`, `actions: read`, `security-events: write`, `pages: write` and `id-token: write`, the last two even with `web` off: the `web` job declares them, and GitHub checks a called job's permissions before the run starts, skipped or not.
 
 ```yaml
 # .github/workflows/cd-production.yml
