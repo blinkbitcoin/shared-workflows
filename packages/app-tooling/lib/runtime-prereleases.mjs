@@ -14,10 +14,16 @@
 /** The runtime fields of a package.json: what ships in the app. */
 export const RUNTIME_FIELDS = ['dependencies', 'optionalDependencies'];
 
-// A prerelease counts where a range can resolve to it. After `<` or `<=` it is
-// only an upper bound (`>=1.2.0 <2.0.0-0` keeps 2.0.0's prereleases out), so
-// the first alternative, which captures that operator, is skipped.
+// A prerelease counts where a range can resolve to it, and an upper bound is
+// no exception: semver lets `<X.Y.Z-pre` and `<=X.Y.Z-pre` take X.Y.Z's own
+// prereleases below the bound (`>=1.2.0 <2.0.0-rc.1` resolves to
+// `2.0.0-beta.1`). Only `<X.Y.Z-0` takes none, since no prerelease sorts below
+// `-0`: it is how a range keeps 2.0.0's prereleases out (`>=1.2.0 <2.0.0-0`),
+// so that one bound, its operator captured by the first group, is skipped.
 const PRERELEASE = /(?:^|[\s^~>=|]|(<=?)\s*)v?(\d+\.\d+\.\d+-[0-9A-Za-z.-]+)/g;
+
+/** Whether a match is a `<X.Y.Z-0` bound, which admits no prerelease. */
+const excludesPrereleases = ([, operator, version]) => operator === '<' && /^\d+\.\d+\.\d+-0$/.test(version);
 
 /**
  * The prerelease a spec names, `{ version, range }` (the prerelease version,
@@ -27,7 +33,7 @@ export function prereleaseIn(spec) {
   const alias = /^npm:(?:@[^/@]+\/)?[^@]+@(.+)$/.exec(spec);
   const range = (alias ? alias[1] : spec).trim();
   if (range.includes(':') || range.includes('/')) return null;
-  const match = [...range.matchAll(PRERELEASE)].find((found) => found[1] === undefined);
+  const match = [...range.matchAll(PRERELEASE)].find((found) => !excludesPrereleases(found));
   return match ? { version: match[2], range } : null;
 }
 
