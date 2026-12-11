@@ -620,7 +620,7 @@ test('a runner value names itself when literal, and the string literals of its e
 });
 
 test('every hosted macOS label outside the pinned runner family is stale, and nothing else', () => {
-  for (const label of ['macos-26', 'macos-15', 'macos-latest', 'macos-26-xlarge', 'macos-15-large', 'macos-13-intel', 'macos-latest-xlarge', 'MACOS-26', 'xcode-26', 'xcode-270', 'xcode-26-xlarge']) {
+  for (const label of ['macos-26', 'macos-15', 'macos-latest', 'macos-26-xlarge', 'macos-15-large', 'macos-13-intel', 'macos-latest-large', 'macos-latest-xlarge', 'MACOS-26', 'xcode-26', 'xcode-270', 'xcode-26-xlarge']) {
     assert.deepEqual(staleHostedLabels(label, IOS.runner), [label], label);
   }
   for (const label of ['xcode-27', 'xcode-27-xlarge', 'XCODE-27', 'macmini', 'macos-26-tart', 'macos-runner', 'macos-26-self', 'self-hosted', 'macOS', 'ubuntu-latest', '']) {
