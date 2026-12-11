@@ -369,6 +369,14 @@ needs:
   hijacking rules assume API 26 when the manifest has no `<uses-sdk>`, which a
   Gradle project never has (a `.mobsf` ignoring `android_task_hijacking1` and
   `android_task_hijacking2`, saying so).
+- **fastlane, for `build-ios.yml` and `build-android.yml`.** React Native's
+  own Gemfile has CocoaPods but no fastlane: add `gem 'fastlane'`, pinned
+  exactly, and run `bundle install`. `fastlane/Fastfile` is one line,
+  `import '../node_modules/@blinkbitcoin/app-tooling/fastlane/Fastfile'`, and
+  `fastlane/Appfile` reads `IOS_BUNDLE_ID` and `ANDROID_PACKAGE` from the
+  environment, as the template's do. fastlane writes `fastlane/README.md` on
+  every run, which the format check then reads: add `**/fastlane/README.md`
+  to `.gitignore`.
 - **The first push of a new repository** skips the pre-push `unit` hook
   (`LEFTHOOK_EXCLUDE=unit git push`): it runs `jest --changedSince=origin/main`,
   and there is no `origin/main` yet.
