@@ -185,3 +185,38 @@ jobs:
         "EXPO_PUBLIC_API_URL":"https://api.example.com/graphql",
         "EXPO_PUBLIC_APP_NAME":"RN Mobile Template",
         "EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE":"false"}
+  # The bare test app's release side, as the template's above: Prepare resolves
+  # the version and the bare fingerprint (a sha256 over the tracked native files
+  # and the lockfile), and Build iOS archives the committed workspace as Release
+  # through the app's fastlane lanes and verifies it, unsigned. Gated like the
+  # other bare jobs; Build iOS needs Prepare, so it follows. Cost: about the
+  # template's Build iOS again, roughly 110 billed macOS minutes a week.
+  prepare-bare:
+    name: Prepare (bare)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.bare && !inputs.contract-only && inputs.repository == format('{0}/react-native-mobile-template', github.repository_owner) }}
+    uses: ./.github/workflows/build-prepare.yml
+    with:
+      repository: ${{ inputs.bare-repository || format('{0}/react-native-mobile-template-bare', github.repository_owner) }}
+      ref: ${{ inputs.bare-ref || 'main' }}
+      native-stack: bare
+      stage: internal
+      # Nothing real, as for the template: no tag and no green gate.
+      reserve-tag: false
+      require-green-workflow: ''
+      build-number-offset: 1000
+  build-ios-bare:
+    name: Build iOS (bare)
+    needs: prepare-bare
+    uses: ./.github/workflows/build-ios.yml
+    with:
+      repository: ${{ inputs.bare-repository || format('{0}/react-native-mobile-template-bare', github.repository_owner) }}
+      ref: ${{ inputs.bare-ref || 'main' }}
+      native-stack: bare
+      stage: internal
+      version: ${{ needs.prepare-bare.outputs.version }}
+      build-number: ${{ needs.prepare-bare.outputs.build-number }}
+      # The bare app's identifiers, as its committed projects hold them.
+      ios-bundle-id: com.example.rnmtbare
+      ios-scheme: RNMobileTemplateBare
+      android-package: com.example.rnmtbare
+      ios-signing-enabled: false

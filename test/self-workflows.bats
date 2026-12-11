@@ -138,9 +138,9 @@ RELEASE="$REPO_ROOT/.github/workflows/self-release.yml"
 SMOKE="$REPO_ROOT/.github/workflows/self-smoke.yml"
 BARE_REPOSITORY="\${{ inputs.bare-repository || format('{0}/react-native-mobile-template-bare', github.repository_owner) }}"
 
-@test "self-smoke runs the bare test app's Checks, Unit and E2E from the owner's repository" {
+@test "self-smoke runs the bare test app's Checks, Unit, E2E, Prepare and Build iOS from the owner's repository" {
   local job
-  for job in checks-bare unit-bare e2e-bare; do
+  for job in checks-bare unit-bare e2e-bare prepare-bare build-ios-bare; do
     [ "$(yq -r ".jobs.\"$job\".with.repository" "$SMOKE")" = "$BARE_REPOSITORY" ] ||
       fail "$job does not take the bare app from the input or the owner's repository"
     [ "$(yq -r ".jobs.\"$job\".with.ref" "$SMOKE")" = "\${{ inputs.bare-ref || 'main' }}" ] ||
@@ -149,6 +149,8 @@ BARE_REPOSITORY="\${{ inputs.bare-repository || format('{0}/react-native-mobile-
   [ "$(yq -r '.jobs."checks-bare".uses' "$SMOKE")" = ./.github/workflows/check.yml ] || fail "checks-bare does not call check.yml"
   [ "$(yq -r '.jobs."unit-bare".uses' "$SMOKE")" = ./.github/workflows/test-unit.yml ] || fail "unit-bare does not call test-unit.yml"
   [ "$(yq -r '.jobs."e2e-bare".uses' "$SMOKE")" = ./.github/workflows/test-e2e.yml ] || fail "e2e-bare does not call test-e2e.yml"
+  [ "$(yq -r '.jobs."prepare-bare".uses' "$SMOKE")" = ./.github/workflows/build-prepare.yml ] || fail "prepare-bare does not call build-prepare.yml"
+  [ "$(yq -r '.jobs."build-ios-bare".uses' "$SMOKE")" = ./.github/workflows/build-ios.yml ] || fail "build-ios-bare does not call build-ios.yml"
 }
 
 # On the weekly schedule there is no inputs context: a gate on inputs.bare
@@ -158,14 +160,14 @@ BARE_REPOSITORY="\${{ inputs.bare-repository || format('{0}/react-native-mobile-
 @test "self-smoke's bare jobs run on the schedule, and on a dispatch of the template with bare on" {
   local job condition
   [ "$(yq -r '.on.workflow_dispatch.inputs.bare.default' "$SMOKE")" = true ] || fail "bare is not on by default"
-  for job in checks-bare unit-bare e2e-bare; do
+  for job in checks-bare unit-bare e2e-bare prepare-bare; do
     condition="$(yq -r ".jobs.\"$job\".if" "$SMOKE")"
     contains "$condition" "github.event_name != 'workflow_dispatch' || inputs.bare" ||
       fail "$job does not run on the schedule and on a dispatch with bare on: $condition"
     contains "$condition" "inputs.repository == format('{0}/react-native-mobile-template', github.repository_owner)" ||
       fail "$job runs on a dispatch naming another repository: $condition"
   done
-  for job in unit-bare e2e-bare; do
+  for job in unit-bare e2e-bare prepare-bare; do
     condition="$(yq -r ".jobs.\"$job\".if" "$SMOKE")"
     contains "$condition" "!inputs.contract-only" || fail "$job ignores contract-only: $condition"
   done
@@ -187,6 +189,31 @@ BARE_REPOSITORY="\${{ inputs.bare-repository || format('{0}/react-native-mobile-
     [ "$(yq -r ".jobs.\"e2e-bare\".with | has(\"$key\")" "$SMOKE")" = false ] ||
       fail "e2e-bare sets $key, so it does not run what a bare caller gets by default"
   done
+}
+
+# The release side of the bare path, as the template's: Prepare resolves the
+# version and the bare fingerprint, and Build iOS archives the committed
+# workspace as Release and verifies it, unsigned, with the app's own
+# identifiers. Build iOS needs Prepare, so every gate on Prepare gates both.
+@test "self-smoke builds the bare test app for release: Prepare, then an unsigned Build iOS with its identifiers" {
+  local key
+  [ "$(yq -r '.jobs."build-ios-bare".needs' "$SMOKE")" = prepare-bare ] || fail "build-ios-bare does not need prepare-bare"
+  for key in stage reserve-tag require-green-workflow build-number-offset; do
+    [ "$(yq -r ".jobs.\"prepare-bare\".with.\"$key\"" "$SMOKE")" = "$(yq -r ".jobs.prepare.with.\"$key\"" "$SMOKE")" ] ||
+      fail "prepare-bare's $key differs from prepare's"
+  done
+  for job in prepare-bare build-ios-bare; do
+    [ "$(yq -r ".jobs.\"$job\".with.\"native-stack\"" "$SMOKE")" = bare ] || fail "$job does not say the bare stack"
+    [ "$(yq -r ".jobs.\"$job\".with | has(\"environment-variables\")" "$SMOKE")" = false ] ||
+      fail "$job passes environment variables the bare app does not read"
+  done
+  [ "$(yq -r '.jobs."build-ios-bare".with."ios-bundle-id"' "$SMOKE")" = com.example.rnmtbare ] || fail "build-ios-bare's bundle identifier is not the app's"
+  [ "$(yq -r '.jobs."build-ios-bare".with."ios-scheme"' "$SMOKE")" = RNMobileTemplateBare ] || fail "build-ios-bare's scheme is not the app's"
+  [ "$(yq -r '.jobs."build-ios-bare".with."android-package"' "$SMOKE")" = com.example.rnmtbare ] || fail "build-ios-bare's package is not the app's"
+  [ "$(yq -r '.jobs."build-ios-bare".with."ios-signing-enabled"' "$SMOKE")" = false ] || fail "build-ios-bare signs"
+  [ "$(yq -r '.jobs."build-ios-bare".with.version' "$SMOKE")" = '${{ needs.prepare-bare.outputs.version }}' ] || fail "build-ios-bare's version is not prepare-bare's"
+  [ "$(yq -r '.jobs."build-ios-bare".with."build-number"' "$SMOKE")" = '${{ needs.prepare-bare.outputs.build-number }}' ] ||
+    fail "build-ios-bare's build number is not prepare-bare's"
 }
 
 @test "self-smoke's bare jobs name no organisation" {

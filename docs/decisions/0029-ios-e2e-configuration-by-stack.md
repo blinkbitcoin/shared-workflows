@@ -114,5 +114,7 @@ What is run for real: Self smoke runs both stacks on hosted runners. The
 template, an Expo app, takes the Release default; `react-native-mobile-template-bare`,
 a bare React Native test app in the same owner, takes the Debug default and
 loads its bundle from `react-native start`, with no dev client. Each passes no
-`ios-configuration`, so each runs what a caller of its stack gets. The scripts'
+`ios-configuration`, so each runs what a caller of its stack gets. Each also
+goes through Prepare and an unsigned `build-ios.yml`, the Release archive and
+its verifier, so the bare release path is built for real too. The scripts'
 tests against fakes and the `consumer-bare` fixture cover the rest.
