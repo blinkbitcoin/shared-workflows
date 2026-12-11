@@ -2345,3 +2345,18 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
   run grep -rnE '^[[:space:]]*WORKFLOWS_PORT_OFFSET[[:space:]]*:|WORKFLOWS_PORT_OFFSET=' "$REPO_ROOT/.github/workflows" "$REPO_ROOT/.github/actions"
   [ "$status" -eq 1 ] || fail "a workflow or action sets WORKFLOWS_PORT_OFFSET, which belongs to the runner's .env: $output"
 }
+
+# The Expo dev client gives its manifest request 10 seconds, and a hosted macOS
+# runner does not answer it in time while Expo fingerprints the project
+# (decision 0029). So a caller that says nothing gets the iOS build that needs
+# no Metro, and the description says how its E2E values reach that build.
+@test "test-e2e.yml's iOS E2E app is a Release build unless a caller asks for Debug" {
+  local f="$REPO_ROOT/.github/workflows/test-e2e.yml" description
+  [ "$(yq -r '.on.workflow_call.inputs."ios-configuration".default' "$f")" = Release ] ||
+    fail "ios-configuration's default is not Release"
+  description="$(yq -r '.on.workflow_call.inputs."ios-configuration".description' "$f")"
+  contains "$description" "environment-variables" || fail "the description does not say where a Release build's E2E values go: $description"
+  contains "$description" "decision 0029" || fail "the description does not cite decision 0029: $description"
+  [ "$(yq -r '.jobs.ios.env.WORKFLOWS_DEV_CLIENT // ""' "$f")" = "\${{ inputs.ios-configuration == 'Release' && 'false' || inputs.dev-client }}" ] ||
+    fail "the iOS job no longer turns the dev client off for a Release build"
+}

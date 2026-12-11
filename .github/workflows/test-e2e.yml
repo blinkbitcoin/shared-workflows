@@ -113,14 +113,17 @@ on:
         default: true
       ios-configuration:
         description: >-
-          Xcode configuration for the iOS E2E app. Debug loads its JS from Metro
-          through the expo-development-client deep link. Release embeds the
-          bundle and leaves the dev launcher out of the build, so the app runs
-          on `simctl launch` alone - no Metro, no deep link, and no iOS
-          "Open in <app>?" prompt to answer. Release forces dev-client off for
-          the iOS jobs whatever `dev-client` says; Android is unaffected.
+          Xcode configuration for the iOS E2E app. Release (the default) embeds
+          the bundle and leaves the dev launcher out of the build, so the app
+          runs on `simctl launch` alone - no Metro, no deep link, and no iOS
+          "Open in <app>?" prompt to answer - and reads .env.production, so the
+          values E2E needs go in `environment-variables`. Debug loads its JS
+          from Metro through the expo-development-client deep link, whose
+          manifest request a hosted macOS runner does not answer within the dev
+          launcher's 10 seconds (decision 0029). Release forces dev-client off
+          for the iOS jobs whatever `dev-client` says; Android is unaffected.
         type: string
-        default: Debug
+        default: Release
       environment-variables:
         description: >-
           Flat JSON object of non-secret build environment variables, published
