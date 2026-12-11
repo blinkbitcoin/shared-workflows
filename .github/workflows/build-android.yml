@@ -126,7 +126,7 @@ on:
         type: string
         default: '{}'
       app-env-file:
-        description: "Where the APP_ENV_FILE secret is written for the build, relative to working-directory: the dotenv file the app reads its build-time values from (react-native-config's ENVFILE, Expo's .env). It must not be a file the repository commits"
+        description: "Where the APP_ENV_FILE secret is written for the build, relative to working-directory: the dotenv file native build steps read their values from (react-native-config's ENVFILE). EXPO_PUBLIC_* names are refused: put them in environment-variables. It must not be a file the repository commits"
         type: string
         default: '.env'
     secrets:

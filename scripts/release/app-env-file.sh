@@ -30,25 +30,42 @@ usage="usage: app-env-file.sh write|remove"
 # KEY=VALUE line, its surrounding quotes dropped; comments and blank lines are
 # not assignments.
 mask_values() {
-  local line value
+  local line value inner open=0
   while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    if [ "$open" -eq 1 ]; then
+      # Inside a double-quoted value that spans lines: mask each line of it.
+      if [[ "$line" =~ ^(.*)\"[[:space:]]*$ ]]; then
+        open=0
+        line="${BASH_REMATCH[1]}"
+      fi
+      [ -z "$line" ] || printf '::add-mask::%s\n' "$line"
+      continue
+    fi
     [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=(.*)$ ]] || continue
     value="${BASH_REMATCH[2]}"
-    value="${value%$'\r'}"
     if [[ "$value" =~ ^\"(.*)\"$ ]] || [[ "$value" =~ ^\'(.*)\'$ ]]; then
       value="${BASH_REMATCH[1]}"
+    elif [[ "$value" == \"* ]]; then
+      open=1
+      value="${value#\"}"
+    else
+      # An unquoted value ends at a whitespace-then-# comment: mask that part too.
+      if [[ "$value" =~ ^(.*[^[:space:]])[[:space:]]+\#.*$ ]]; then
+        inner="${BASH_REMATCH[1]}"
+        printf '::add-mask::%s\n' "$inner"
+      fi
     fi
     [ -z "$value" ] || printf '::add-mask::%s\n' "$value"
   done < "$1"
 }
 
-# names FILE - the names its KEY=VALUE lines assign, comma-separated.
 names() {
   sed -n 's/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\2/p' "$1" | paste -sd, - | sed 's/,/, /g'
 }
 
 write() {
-  local content="${WORKFLOWS_APP_ENV:-}" path="${WORKFLOWS_APP_ENV_FILE:-.env}" root dest count list
+  local content="${WORKFLOWS_APP_ENV:-}" path="${WORKFLOWS_APP_ENV_FILE:-.env}" root dest count list refused
   if [ -z "$content" ]; then
     log "APP_ENV_FILE not set - no app env file written"
     return 0
@@ -67,6 +84,9 @@ write() {
     "Set app-env-file to a file in a directory the repository commits, such as .env.ci at the app's root." the-apps-env-file
   # One trailing newline, however many the pasted secret ended with.
   while [[ "$content" == *$'\n' ]]; do content="${content%$'\n'}"; done
+  refused="$(printf '%s\n' "$content" | sed -n 's/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}\(EXPO_PUBLIC_[A-Za-z0-9_]*\)=.*/\2/p' | paste -sd, - | sed 's/,/, /g')"
+  [ -z "$refused" ] || die_fix "APP_ENV_FILE holds $refused, which Expo inlines into the JavaScript bundle, and an OTA update is built without the env file" \
+    "Move $refused to the environment-variables input: the builds and publish-ota.yml both receive it. The env file is for values native build steps read." the-apps-env-file
   (
     umask 077
     printf '%s\n' "$content" > "$dest"

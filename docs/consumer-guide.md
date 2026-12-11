@@ -2749,8 +2749,8 @@ The build writes the file before prebuild, readable by the runner user alone,
 masks each value in the log and logs only the names, and removes the file
 right after the build lane, whether the build passed or not. Without the
 secret nothing is written. A path outside the app's directory, a directory the
-checkout does not have, a file the repository already commits, and a secret
-with no `NAME=value` line each fail the job before the build, naming the fix.
+checkout does not have, a file the repository already commits, a secret
+with no `NAME=value` line, and an `EXPO_PUBLIC_*` name in it each fail the job before the build, naming the fix.
 
 ```yaml
 # cd-internal.yml's internal job, in a react-native-config app
@@ -2769,6 +2769,13 @@ The values end up inside the app (react-native-config writes them into
 the logs, not out of the binary: a value that must stay secret from users does
 not belong in an app at all. A non-secret value goes in
 [`environment-variables`](#environment-variables) instead.
+
+In an Expo app, a value the JavaScript bundle or `app.config` reads goes in
+`environment-variables`, never in the env file: the OTA publish and
+`build-prepare.yml`'s fingerprint never see the file, so an OTA update would
+ship the value undefined. The file refuses `EXPO_PUBLIC_*` names for that
+reason (Expo inlines them into the bundle, so they are not secret either). It is
+for values native build steps read, such as react-native-config's `ENVFILE`.
 
 ### Preparing from a release tag
 

@@ -51,6 +51,38 @@ written() { sed -n 's/^WORKFLOWS_APP_ENV_WRITTEN=//p' "$GITHUB_ENV"; }
   [ "$(tail -n 1 "$APP/.env")" = $'CRLF_KEY=crlf-value\r' ] || fail "last line: $(tail -n 1 "$APP/.env" | od -c)"
 }
 
+@test "an EXPO_PUBLIC_ name is refused before anything is written, naming it and environment-variables" {
+  WORKFLOWS_APP_ENV=$'EXPO_PUBLIC_API_URL=https://example.test' script write
+  [ "$status" -ne 0 ] || fail "exited 0: $output"
+  contains "$output" "EXPO_PUBLIC_API_URL" || fail "output: $output"
+  contains "$output" "environment-variables" || fail "output: $output"
+  contains "$output" "JavaScript bundle" || fail "output: $output"
+  [ -z "$(ls -A "$APP")" ] || fail "wrote: $(ls -A "$APP")"
+  [ ! -s "$GITHUB_ENV" ] || fail "published: $(cat "$GITHUB_ENV")"
+}
+
+@test "a mix of allowed and EXPO_PUBLIC_ names is refused, naming only the EXPO_PUBLIC_ ones" {
+  WORKFLOWS_APP_ENV=$'BREEZ_API_KEY=breez-value\nexport EXPO_PUBLIC_A=1\nEXPO_PUBLIC_B=2' script write
+  [ "$status" -ne 0 ] || fail "exited 0: $output"
+  contains "$output" "EXPO_PUBLIC_A, EXPO_PUBLIC_B" || fail "output: $output"
+  not_contains "$output" "BREEZ_API_KEY" || fail "named an allowed variable: $output"
+  [ -z "$(ls -A "$APP")" ] || fail "wrote: $(ls -A "$APP")"
+}
+
+@test "an unquoted value's inline comment is not part of the masked value, and the raw value is masked too" {
+  WORKFLOWS_APP_ENV=$'KEY=abc123 # production' script write
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  masks="$(printf '%s\n' "$output" | grep '^::add-mask::' | sed 's/^::add-mask:://')"
+  [ "$masks" = $'abc123\nabc123 # production' ] || fail "masks: $masks"
+}
+
+@test "a double-quoted value that spans lines is masked line by line" {
+  WORKFLOWS_APP_ENV=$'PRIVATE_KEY="line-one\nline-two\n\nline-three"\nNEXT=after' script write
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  masks="$(printf '%s\n' "$output" | grep '^::add-mask::' | sed 's/^::add-mask:://')"
+  [ "$masks" = $'line-one\nline-two\nline-three\nafter' ] || fail "masks: $masks"
+}
+
 @test "app-env-file names another file, in a subdirectory the checkout has" {
   mkdir -p "$APP/config"
   WORKFLOWS_APP_ENV='A=1' WORKFLOWS_APP_ENV_FILE=config/.env.ci script write
