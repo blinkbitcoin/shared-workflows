@@ -309,8 +309,9 @@ them first, so move any rule of your own before you run it:
   `biome.json`, beside the shared preset it extends.
 
 A rule neither has is dropped with ESLint; `npx @oxlint/migrate` lists what it
-cannot carry. `globals` stays in `package.json` while a file other than the
-ESLint configuration imports it, and `sync-tooling` names that file.
+cannot carry. `globals`, `typescript-eslint` and `@typescript-eslint/*` stay in
+`package.json` while a file other than the ESLint configuration imports them,
+and `sync-tooling` names that file.
 
 ## A bare React Native app
 

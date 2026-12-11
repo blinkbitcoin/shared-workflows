@@ -583,8 +583,10 @@ It arrives in the next release after shared-workflows v0.30.0 and app-tooling
   `@eslint/*` and `@typescript-eslint/*` package, `typescript-eslint`,
   `@babel/eslint-parser` and `@babel/eslint-plugin` are dropped from
   `dependencies` and `devDependencies`. `eslint-plugin-expo` stays: the oxlint preset loads it
-  as a JavaScript plugin. `globals` stays too while a file other than the
-  ESLint configuration imports it, and the run names that file. A script that
+  as a JavaScript plugin. `globals`, `typescript-eslint` and `@typescript-eslint/*`
+  stay too while a file other than the ESLint configuration imports them (a
+  browser script's environment, a codegen script's parser), and the run names
+  that file. A script that
   still runs `eslint` would fail once it is gone (and knip reports the binary
   unlisted), so it is rewritten: a script with a shared command takes it
   (`check:lint` becomes `biome lint . && oxlint --deny-warnings .`, and

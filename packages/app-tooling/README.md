@@ -748,8 +748,8 @@ sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF | --from DIR] [-
   ESLint, so it deletes an `eslint.config.*` or a legacy `.eslintrc*` (with any
   `.eslintignore` and `package.json` `eslintConfig`) and drops `eslint`,
   `eslint-config-expo`, `globals` and the other ESLint-only packages, keeping
-  `eslint-plugin-expo` for the oxlint preset and `globals` while another file
-  imports it, and rewrites a script that still runs `eslint`: the shared command
+  `eslint-plugin-expo` for the oxlint preset, and `globals`, `typescript-eslint`
+  and `@typescript-eslint/*` while another file imports them, and rewrites a script that still runs `eslint`: the shared command
   of its name, or the script without its `eslint` commands (`lib/sync-eslint.mjs`).
   A new `ci.yml` has no E2E job while `.maestro/` holds no flow, so a fresh app
   is not red on the contract's flows row. A run ends with the next steps the app
