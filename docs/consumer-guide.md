@@ -4475,7 +4475,9 @@ It fails on:
 - a **text input** (`TextInput`) with neither a name prop nor a `placeholder`
   or `label`;
 - an **image** (`Image`, `Svg`, `Icon`, or a component imported from a `.svg`
-  file) with no name prop, unless a control or a named or hidden element
+  file) with no name prop and, on an `Image`, no `alt` (React Native reads
+  `Image`'s `alt` as its name since 0.71; an app's own image that passes `alt`
+  through goes in `altComponents`), unless a control or a named or hidden element
   around it carries the name, or it sits in a `Text` with text or in an
   `accessible` element with text (`<Text>Rated <Icon name="star" /> 4.5</Text>`):
   React Native makes either one accessibility element, which reads its text.
@@ -4524,6 +4526,7 @@ export default defineConfig(
 | `textComponents` | `Text` | render their children as visible text |
 | `namedComponents` | none | name themselves, checked where they are written |
 | `nameProps` | `accessibilityLabel`, `aria-label`, `accessibilityLabelledBy`, `aria-labelledby` | name any element |
+| `altComponents` | `Image` | their `alt` prop names them, as React Native's `Image` reads it |
 | `textProps` | `title`, `text`, `label` | a control's visible text |
 | `inputNameProps` | `placeholder`, `label` | name an input, besides `nameProps` |
 | `labelFunctions` | none | their spread result names the element |

@@ -23,6 +23,7 @@
  * @property {string[]} namedComponents Components that give themselves a name, checked where they are written:
  *   one inside a control is its text, and one with an interaction prop needs no name from its caller.
  * @property {string[]} nameProps Props that are an accessible name on any element.
+ * @property {string[]} altComponents Components whose `alt` prop is their accessible name: React Native's `Image` (0.71 and later).
  * @property {string[]} textProps Props a control renders as its visible text (a button's title).
  * @property {string[]} inputNameProps Props that name an input besides `nameProps`: its placeholder, its visible label.
  * @property {string[]} labelFunctions Functions whose result, spread into an element's props, carries a name.
@@ -39,6 +40,7 @@ export const DEFAULT_OPTIONS = {
   textComponents: ['Text'],
   namedComponents: [],
   nameProps: ['accessibilityLabel', 'aria-label', 'accessibilityLabelledBy', 'aria-labelledby'],
+  altComponents: ['Image'],
   textProps: ['title', 'text', 'label'],
   inputNameProps: ['placeholder', 'label'],
   labelFunctions: [],
@@ -132,7 +134,9 @@ const spreadCovers = (argument, options) => {
 
 const spreadsName = (element, options) => attributes(element).some((node) => node.type === 'JSXSpreadAttribute' && spreadCovers(node.argument, options));
 
-const hasOwnName = (element, options) => hasValue(element, options.nameProps) || spreadsName(element, options);
+/** A name prop, a spread that names it, or `alt` on a component that reads it (React Native's `Image`). */
+const hasOwnName = (element, options) =>
+  hasValue(element, options.nameProps) || spreadsName(element, options) || (options.altComponents.includes(nameOf(element)) && hasValue(element, ['alt']));
 
 /** A text component's content: any text, or any value. `{amount}` in a Text is text. */
 const textContentIn = (children) =>

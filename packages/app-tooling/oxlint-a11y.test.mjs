@@ -166,6 +166,11 @@ tester.run('accessible-name: images', rule, {
     '<Image source={logo} accessibilityLabel={t("a")} />',
     '<Image source={logo} accessible={false} />',
     '<Svg importantForAccessibility="no" />',
+    // React Native's Image reads its alt as its name (0.71 and later), inside a control too.
+    '<Image source={logo} alt="Company logo" />',
+    '<Image source={logo} alt={t("logo")} />',
+    '<Pressable onPress={go}><Image source={x} alt="Close" /></Pressable>',
+    { code: '<AppImage alt="Logo" />', options: [{ images: ['AppImage'], altComponents: ['AppImage'] }] },
     // Inside a control, or an element that is named or hidden: that element carries it.
     '<Pressable onPress={go} accessibilityLabel="Close"><Icon name="close" /></Pressable>',
     '<Button title="Send" icon={<Icon name="send" />} />',
@@ -193,6 +198,10 @@ tester.run('accessible-name: images', rule, {
       '<Svg width={4} />',
       '<View><Icon name="info" /></View>',
       '<Row icon={<Icon name="info" />} />',
+      // alt names only the components that read it: an empty one, or one on an Svg or an Icon, names nothing.
+      '<Image source={logo} alt="" />',
+      '<Svg alt="Logo" />',
+      '<Icon name="info" alt="Info" />',
       // A Text or an accessible element with no text of its own reads nothing.
       '<Text><Icon name="star" /></Text>',
       '<Text><Image source={x} /></Text>',
@@ -249,6 +258,7 @@ describe('the plugin', () => {
     assert.deepEqual(DEFAULT_OPTIONS.labelFunctions, []);
     assert.deepEqual(DEFAULT_OPTIONS.inputs, ['TextInput']);
     assert.deepEqual(DEFAULT_OPTIONS.textComponents, ['Text']);
+    assert.deepEqual(DEFAULT_OPTIONS.altComponents, ['Image']);
   });
 
   it('runs under the oxlint apps install: the versions.json pin is the dev-dependencies pin', () => {

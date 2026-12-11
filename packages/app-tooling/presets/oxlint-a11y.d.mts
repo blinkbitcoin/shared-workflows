@@ -16,6 +16,8 @@ export interface A11yOptions {
   namedComponents: string[];
   /** Props that are an accessible name on any element. */
   nameProps: string[];
+  /** Components whose `alt` prop is their accessible name: React Native's `Image` (0.71 and later). */
+  altComponents: string[];
   /** Props a control renders as its visible text (a button's title). */
   textProps: string[];
   /** Props that name an input besides `nameProps`: its placeholder, its visible label. */
