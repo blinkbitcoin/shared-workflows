@@ -121,9 +121,11 @@ test("the shared sync/app.mk's targets are spared when the Makefile includes it,
   const other = capture();
   assert.equal(main([], { ...other.io, cwd: '/r', read: tree({ ...files, Makefile: 'include vendor/app.mk\n' }) }), 1);
   assert.match(other.err[0], /^check-expo-health \(expo\) is named after a tool/);
-  // The include with the package not installed spares nothing.
+  // The include with the package not installed spares nothing: the Makefile's own
+  // target named after a tool (the same name app.mk would have supplied) is held to the rule.
   const missing = capture();
-  assert.equal(main([], { ...missing.io, cwd: '/r', read: tree({ 'package.json': files['package.json'], Makefile: `${SHARED}\n${MAKEFILE}` }) }), 0);
+  assert.equal(main([], { ...missing.io, cwd: '/r', read: tree({ 'package.json': files['package.json'], Makefile: `${SHARED}\n${MAKEFILE}check-expo-health: ## Expo SDK health\n\ttrue\n` }) }), 1);
+  assert.match(missing.err[0], /^check-expo-health \(expo\) is named after a tool/);
 });
 
 test('main works with neither a .mise.toml nor a package.json', () => {

@@ -314,7 +314,7 @@ test('an Expo configuration without the platform versions is a step for a human:
 });
 
 /** An Expo app whose app.config.ts does not apply the platform versions yet, its SDK bundling `bundled` (null: no expo in node_modules). */
-function unmigrated(bundled = { 'expo-build-properties': '~57.0.22' }) {
+function unmigrated(bundled = { 'expo-build-properties': '~58.0.22' }) {
   const dir = app(EXPO);
   writeFileSync(path.join(dir, 'app.config.ts'), 'export default ({ config }) => config;\n');
   if (bundled !== null) {
@@ -327,18 +327,18 @@ const PLATFORM_STEP = 'app.config.ts does not apply the platform versions';
 
 test('an Expo app yet to apply the platform versions gets expo-build-properties from pnpm add at the bundled version, never Expo writing its dynamic configuration, and the steps it still owes', () => {
   const dir = unmigrated();
-  const { code, error, exec, log } = run([], dir, { answers: { 'pnpm add': '+ expo-build-properties 57.0.24\n' } });
+  const { code, error, exec, log } = run([], dir, { answers: { 'pnpm add': '+ expo-build-properties 58.0.24\n' } });
   assert.equal(code, 0, 'the sync is applied: the manual steps left are no failure');
   assert.match(log.at(-1), /^sync-tooling: done: \d+ steps left$/);
   assert.deepEqual(exec, [
     ['pnpm', 'install', '<app>'],
     ['pnpm', 'exec', 'expo', 'install', '@types/react', 'jest-expo', 'typescript', '<app>'],
-    ['pnpm', 'add', 'expo-build-properties@~57.0.22', '<app>'],
+    ['pnpm', 'add', 'expo-build-properties@~58.0.22', '<app>'],
   ]);
   assert.deepEqual(error, [], 'the manual steps are numbered next steps, not errors');
   assert.ok(log.some((line) => /^ {2}\d+\. /.test(line) && line.includes(PLATFORM_STEP)), log.join('\n'));
-  assert.ok(log.includes('+ expo-build-properties 57.0.24'), 'what pnpm printed is passed through');
-  assert.ok(log.includes('expo-build-properties added at ~57.0.22, the version the Expo SDK bundles, with pnpm add: expo install would write it into a configuration that does not apply withPlatformVersions yet'), log.join('\n'));
+  assert.ok(log.includes('+ expo-build-properties 58.0.24'), 'what pnpm printed is passed through');
+  assert.ok(log.includes('expo-build-properties added at ~58.0.22, the version the Expo SDK bundles, with pnpm add: expo install would write it into a configuration that does not apply withPlatformVersions yet'), log.join('\n'));
   // Once the configuration applies the preset, expo install is back for every package.
   const migrated = unmigrated();
   writeFileSync(path.join(migrated, 'app.config.ts'), "import { withPlatformVersions } from '@blinkbitcoin/app-tooling/expo/platform-versions';\nexport default ({ config }) => withPlatformVersions(config);\n");
@@ -368,7 +368,7 @@ test('on an unmigrated app --check and --no-install never send the user to expo 
 
 test('a pnpm add that pnpm refuses as a trust downgrade is one line naming the package and the trustPolicyExclude fix; any other failure names the command', () => {
   const refusal = Object.assign(new Error('Command failed: pnpm add'), {
-    stdout: 'Error:   × adding a new package\n  ╰─▶ Failed to resolve dependency tree: Failed to resolve dependency: High-\n      risk trust downgrade for "expo-build-properties@57.0.24" (possible\n      package takeover)\n',
+    stdout: 'Error:   × adding a new package\n  ╰─▶ Failed to resolve dependency tree: Failed to resolve dependency: High-\n      risk trust downgrade for "expo-build-properties@58.0.24" (possible\n      package takeover)\n',
     stderr: '',
   });
   const refused = run([], unmigrated(), { answers: { 'pnpm add': refusal } });
@@ -376,10 +376,10 @@ test('a pnpm add that pnpm refuses as a trust downgrade is one line naming the p
   assert.ok(refused.error.some((line) => line.includes('High-\n      risk trust downgrade')), 'pnpm said why, passed through');
   assert.equal(
     refused.error.at(-1),
-    'sync-tooling: pnpm refused expo-build-properties@57.0.24 as a trust downgrade: when the release is sound, add a reasoned \'expo-build-properties@57.0.24\' entry to trustPolicyExclude in pnpm-workspace.yaml (see "Trust exclusions" in the consumer guide), then run sync-tooling again',
+    'sync-tooling: pnpm refused expo-build-properties@58.0.24 as a trust downgrade: when the release is sound, add a reasoned \'expo-build-properties@58.0.24\' entry to trustPolicyExclude in pnpm-workspace.yaml (see "Trust exclusions" in the consumer guide), then run sync-tooling again',
   );
   const other = run([], unmigrated(), { answers: { 'pnpm add': new Error('Command failed: pnpm add') } });
-  assert.deepEqual([other.code, other.error.at(-1)], [1, 'sync-tooling: pnpm add expo-build-properties@~57.0.22 failed: see its output above, then run sync-tooling again']);
+  assert.deepEqual([other.code, other.error.at(-1)], [1, 'sync-tooling: pnpm add expo-build-properties@~58.0.22 failed: see its output above, then run sync-tooling again']);
   // With no Expo SDK in node_modules there is no version to add at.
   const unbundled = run([], unmigrated(null));
   assert.equal(unbundled.code, 1);

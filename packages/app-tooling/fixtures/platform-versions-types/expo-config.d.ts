@@ -1,5 +1,5 @@
 // A copy of the parts of Expo's own `expo/config` types (@expo/config-types
-// 57.0.2, build/ExpoConfig.d.ts, and @expo/config's ConfigContext) that
+// 58.0.3, build/ExpoConfig.d.ts, and @expo/config's ConfigContext) that
 // app.config.ts touches, kept in their shape: IOS and Android are interfaces,
 // which is what matters, because an interface has no index signature and so
 // does not satisfy `Record<string, unknown>`. This repository installs no Expo.
@@ -21,7 +21,7 @@ declare module 'expo/config' {
       codeSigningMetadata?: { alg?: 'rsa-v1_5-sha256'; keyid?: string };
       requestHeaders?: { [k: string]: any };
     };
-    web?: { bundler?: 'webpack' | 'metro'; output?: 'single' | 'static' | 'server'; favicon?: string };
+    web?: Web;
     experiments?: { baseUrl?: string; typedRoutes?: boolean };
     runtimeVersion?: string | {
       policy: 'nativeVersion' | 'sdkVersion' | 'appVersion' | 'fingerprint';
@@ -31,7 +31,20 @@ declare module 'expo/config' {
     android?: Android;
     plugins?: (string | [] | [string] | [string, any])[];
   }
+  export interface Web {
+    output?: 'single' | 'static' | 'server';
+    favicon?: string;
+    bundler?: 'webpack' | 'metro';
+    [k: string]: any;
+  }
+  export interface IOSIcons {
+    light?: string;
+    dark?: string;
+    tinted?: string;
+  }
   export interface IOS {
+    icon?: string | IOSIcons;
+    version?: string;
     bundleIdentifier?: string;
     buildNumber?: string;
     deploymentTarget?: string;
@@ -42,6 +55,7 @@ declare module 'expo/config' {
     };
   }
   export interface Android {
+    version?: string;
     package?: string;
     versionCode?: number;
     adaptiveIcon?: {

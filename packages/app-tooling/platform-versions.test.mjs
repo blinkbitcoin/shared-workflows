@@ -82,8 +82,9 @@ test("the TypeScript the type test runs is the @typescript/native apps run", () 
 // a constraint of optional properties alone is a weak type, which refuses an ios
 // literal that shares none of them.
 const FIXTURE = fileURLToPath(new URL('./fixtures/platform-versions-types', import.meta.url));
+// --pretty false: the diagnostic line below is tsc's plain format, which FORCE_COLOR would otherwise replace.
 const tscProject = (project) => {
-  const tsc = spawnSync('tsc', ['-p', project], { cwd: FIXTURE, encoding: 'utf8' });
+  const tsc = spawnSync('tsc', ['-p', project, '--pretty', 'false'], { cwd: FIXTURE, encoding: 'utf8' });
   assert.equal(tsc.error, undefined, `could not run tsc (${tsc.error?.message}): it is pinned in .mise.toml; run mise install, then make test-package`);
   return tsc;
 };
