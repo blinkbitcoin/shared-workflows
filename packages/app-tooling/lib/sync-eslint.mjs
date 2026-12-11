@@ -32,7 +32,7 @@ export const ESLINT_CONFIGURATIONS = [
 ];
 
 /** ESLint's ignore file: no copy of the lint rules, but nothing reads it once ESLint is gone. */
-const ESLINT_IGNORE_FILES = ['.eslintignore'];
+export const ESLINT_IGNORE_FILES = ['.eslintignore'];
 
 /** The package the oxlint preset loads as a JavaScript plugin. */
 const KEPT_PLUGIN = 'eslint-plugin-expo';
@@ -81,9 +81,19 @@ export function sourceFiles(root, dir = '') {
   return files;
 }
 
-const hasPackage = (pkg, name) => ['dependencies', 'devDependencies'].some((field) => pkg[field]?.[name] !== undefined);
+/**
+ * The ESLint-only packages other code may also import: `globals` (a browser or
+ * worker script's environment), and the TypeScript ESLint packages (a codegen or
+ * AST script's parser). Each stays while a file other than the ESLint
+ * configuration imports it.
+ */
+const mayBeImported = (name) => name === 'globals' || name === 'typescript-eslint' || name.startsWith('@typescript-eslint/');
 
-const IMPORTS_GLOBALS = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)['"]globals['"]/m;
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Whether `text` imports `name` or a subpath of it, in any form: import, export from, import() or require(). */
+const importsPackage = (text, name) =>
+  new RegExp(`(?:\\bfrom\\s*|\\bimport\\s*\\(\\s*|\\brequire\\s*\\(\\s*|^\\s*import\\s+)['"]${escapeRegExp(name)}(?:/[^'"]*)?['"]`, 'm').test(text);
 
 /** A command that runs ESLint: `eslint` as a word, alone or at the end of a path. */
 const CALLS_ESLINT = /(?:^|[\s/])eslint(?=\s|$)/;
@@ -128,31 +138,37 @@ export function withEslintScripts(scripts, changed) {
 }
 
 /**
- * What to remove, as `{ files, packages, globalsKeptFor, scripts, configKey }`:
+ * What to remove, as `{ files, packages, kept, scripts, configKey }`:
  * the ESLint configuration and ignore files the app holds, each ESLint-only package with the
- * package.json field it is in (`{ name, field }`), the files outside the
- * ESLint configuration that import `globals`, which keep it (empty when none
- * do), the scripts that run ESLint (eslintScripts), and whether package.json
- * holds an eslintConfig. `list(root)` names the
- * app's source files.
+ * package.json field it is in (`{ name, field }`), the ESLint-only packages a
+ * file outside the ESLint configuration imports, which stay, as
+ * `{ name, files }` (empty when none do), the scripts that run ESLint
+ * (eslintScripts), and whether package.json holds an eslintConfig.
+ * `list(root)` names the app's source files.
  */
 export function eslintPlan(pkg, root, io, list = sourceFiles) {
   const files = [...ESLINT_CONFIGURATIONS, ...ESLINT_IGNORE_FILES].filter((name) => io.exists(path.join(root, name)));
-  // The tree is read only when there is a `globals` to keep or drop.
-  const globalsKeptFor = hasPackage(pkg, 'globals')
-    ? list(root)
-        .filter((file) => !ESLINT_CONFIGURATIONS.includes(file))
-        .filter((file) => IMPORTS_GLOBALS.test(io.read(path.join(root, file)) ?? ''))
-    : [];
+  const candidates = [
+    ...new Set(['dependencies', 'devDependencies'].flatMap((field) => Object.keys(pkg[field] ?? {}).filter((name) => isEslintOnly(name) && mayBeImported(name)))),
+  ];
+  // The tree is read only when there is such a package to keep or drop.
+  const texts =
+    candidates.length === 0
+      ? []
+      : list(root)
+          .filter((file) => !ESLINT_CONFIGURATIONS.includes(file))
+          .map((file) => ({ file, text: io.read(path.join(root, file)) ?? '' }));
+  const kept = candidates
+    .map((name) => ({ name, files: texts.filter(({ text }) => importsPackage(text, name)).map(({ file }) => file) }))
+    .filter(({ files: importers }) => importers.length > 0);
+  const keptNames = new Set(kept.map(({ name }) => name));
   const packages = [];
   for (const field of ['dependencies', 'devDependencies']) {
     for (const name of Object.keys(pkg[field] ?? {})) {
-      if (!isEslintOnly(name)) continue;
-      if (name === 'globals' && globalsKeptFor.length > 0) continue;
-      packages.push({ name, field });
+      if (isEslintOnly(name) && !keptNames.has(name)) packages.push({ name, field });
     }
   }
-  return { files, packages, globalsKeptFor, scripts: eslintScripts(pkg.scripts), configKey: Object.hasOwn(pkg, 'eslintConfig') };
+  return { files, packages, kept, scripts: eslintScripts(pkg.scripts), configKey: Object.hasOwn(pkg, 'eslintConfig') };
 }
 
 /** `pkg` without the packages `plan.packages` names. */

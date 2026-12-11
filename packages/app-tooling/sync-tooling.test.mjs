@@ -287,7 +287,7 @@ test('plan is what main applies: nothing for an app that has it all', () => {
     platformFiles: { edits: [], manual: [] },
     tsconfig: [],
     runners: [],
-    eslint: { files: [], packages: [], globalsKeptFor: [], scripts: [], configKey: false },
+    eslint: { files: [], packages: [], kept: [], scripts: [], configKey: false },
     workspace: { text: null, added: [], manual: null },
   });
 });
@@ -439,7 +439,7 @@ test('an ESLint configuration is deleted and the packages only ESLint uses dropp
   writeFileSync(path.join(dir, 'package.json'), `${JSON.stringify({ ...read(dir), eslintConfig: { root: true } }, null, 2)}\n`);
   const expected = [
     "eslint.config.mjs is an ESLint configuration, which oxlint and Biome replace: sync-tooling deletes it; carry the app's own rules to oxlint.config.mts or biome.json first",
-    ".eslintignore is an ESLint configuration, which oxlint and Biome replace: sync-tooling deletes it; carry the app's own rules to oxlint.config.mts or biome.json first",
+    ".eslintignore is ESLint's ignore file, which nothing reads once ESLint is gone: sync-tooling deletes it; carry the paths it lists to oxlint.config.mts's ignorePatterns or biome.json's files.includes first",
     'package.json holds an eslintConfig, which oxlint and Biome replace: sync-tooling drops it; carry the app\'s own rules to oxlint.config.mts or biome.json first',
     ...Object.keys(eslintOnly).map((name) => `${name} is only for ESLint, which oxlint and Biome replace: sync-tooling drops it from devDependencies`),
   ];

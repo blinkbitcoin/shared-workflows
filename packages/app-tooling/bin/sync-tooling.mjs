@@ -52,10 +52,12 @@
 // (lib/native-stack.mjs, or --native-stack) and the profiles the app's workflows call,
 // checks and unit when it calls none yet.
 //
-// oxlint and Biome replace ESLint, so an ESLint configuration
-// (eslint.config.*) is deleted and the packages only ESLint uses dropped from
-// package.json; eslint-plugin-expo stays for the oxlint preset, and globals
-// stays while another file imports it (lib/sync-eslint.mjs). A script that
+// oxlint and Biome replace ESLint, so an ESLint configuration (eslint.config.*
+// or a legacy .eslintrc*, with .eslintignore and package.json's eslintConfig)
+// is deleted and the packages only ESLint uses dropped from package.json;
+// eslint-plugin-expo stays for the oxlint preset, and globals and the
+// TypeScript ESLint packages stay while another file imports them
+// (lib/sync-eslint.mjs). A script that
 // still runs eslint takes the shared command of its name, or loses its eslint
 // commands when there is none.
 //
@@ -103,7 +105,7 @@ import { migratedPackage, migrationNotes, migrationPlan, workspaceYaml } from '.
 import { platformFilesPlan } from '../lib/sync-platform-files.mjs';
 import { tsconfigManual } from '../lib/sync-tsconfig.mjs';
 import { WORKSPACE, workspaceWithBuilds } from '../lib/sync-workspace.mjs';
-import { eslintPlan, withEslintScripts, withoutEslint } from '../lib/sync-eslint.mjs';
+import { ESLINT_IGNORE_FILES, eslintPlan, withEslintScripts, withoutEslint } from '../lib/sync-eslint.mjs';
 import { callerPins, isCommit, linkedDeps, linkSpec, refFromRemote, SHARED, sharedDeps, specFor } from '../lib/pin.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 
@@ -405,7 +407,11 @@ export function describePlan(changes) {
       ...(changes.mise ? ['.mise.toml does not hold the shared tools at their pinned versions, between # app-tooling:start and # app-tooling:end'] : []),
       ...(changes.makefile.text === null ? [] : [changes.makefile.created ? 'Makefile is missing; the shared one includes sync/app.mk' : 'the Makefile does not hold the gates CI runs for this app, between # app-tooling:start and # app-tooling:end']),
       ...changes.platformFiles.edits.map((edit) => `${edit.path} is below the platform versions: sync-tooling raises ${edit.change}`),
-      ...changes.eslint.files.map((file) => `${file} is an ESLint configuration, which oxlint and Biome replace: sync-tooling deletes it; carry the app's own rules to oxlint.config.mts or biome.json first`),
+      ...changes.eslint.files.map((file) =>
+        ESLINT_IGNORE_FILES.includes(file)
+          ? `${file} is ESLint's ignore file, which nothing reads once ESLint is gone: sync-tooling deletes it; carry the paths it lists to oxlint.config.mts's ignorePatterns or biome.json's files.includes first`
+          : `${file} is an ESLint configuration, which oxlint and Biome replace: sync-tooling deletes it; carry the app's own rules to oxlint.config.mts or biome.json first`,
+      ),
       ...(changes.eslint.configKey
         ? ["package.json holds an eslintConfig, which oxlint and Biome replace: sync-tooling drops it; carry the app's own rules to oxlint.config.mts or biome.json first"]
         : []),
@@ -416,7 +422,7 @@ export function describePlan(changes) {
       ...changes.differing.map(({ name, have, want }) => `the "${name}" script is the app's own ("${have}"); the shared one is "${want}"`),
       ...(changes.hooksNotInstalled ? [`the "prepare" script is the app's own and does not run ${PREPARE}, so the git hooks are not installed: add it`] : []),
       ...(changes.makefile.foreign ? [`the Makefile is the app's own and does not include the shared targets: put "${MAKE_INCLUDE}" at its top, delete the targets that file defines, and run sync-tooling`] : []),
-      ...(changes.eslint.globalsKeptFor.length > 0 ? [`globals stays in package.json: ${changes.eslint.globalsKeptFor.join(', ')} import${changes.eslint.globalsKeptFor.length === 1 ? 's' : ''} it`] : []),
+      ...changes.eslint.kept.map(({ name, files }) => `${name} stays in package.json: ${files.join(', ')} import${files.length === 1 ? 's' : ''} it`),
     ],
   };
 }
