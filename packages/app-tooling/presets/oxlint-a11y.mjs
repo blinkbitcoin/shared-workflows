@@ -251,12 +251,26 @@ const elementHasText = (element, options, seen) => {
   );
 };
 
+/**
+ * The options' JSON schema, from the defaults: each list an array of names,
+ * each pattern a string, nothing else. oxlint checks options set in `rules`
+ * against it, so a string where a list belongs, or a misspelt option, stops
+ * the run instead of matching substrings or being ignored.
+ */
+export const OPTIONS_SCHEMA = {
+  type: 'object',
+  properties: Object.fromEntries(
+    Object.entries(DEFAULT_OPTIONS).map(([key, value]) => [key, typeof value === 'string' ? { type: 'string' } : { type: 'array', items: { type: 'string' } }]),
+  ),
+  additionalProperties: false,
+};
+
 const accessibleName = {
   meta: {
     type: 'problem',
     docs: { description: 'Require an accessible name on every control, text input and meaningful non-text element' },
     messages: MESSAGES,
-    schema: [{ type: 'object' }],
+    schema: [OPTIONS_SCHEMA],
   },
   create(context) {
     /** @type {Options} */

@@ -29,6 +29,8 @@ export interface A11yOptions {
 }
 
 export const DEFAULT_OPTIONS: A11yOptions;
+/** The options' JSON schema, which oxlint checks options set in `rules` against: each list an array of names, each pattern a string, nothing else. */
+export const OPTIONS_SCHEMA: { type: 'object'; properties: Record<keyof A11yOptions, object>; additionalProperties: false };
 export const MESSAGES: Record<'control' | 'input' | 'image', string>;
 export function elementName(name: { type: string; name?: string; object?: unknown; property?: unknown }): string;
 declare const plugin: { meta: { name: string }; rules: Record<string, unknown> };

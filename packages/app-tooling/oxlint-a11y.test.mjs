@@ -341,6 +341,23 @@ describe("the preset's rule, run by oxlint in an app", () => {
     assert.deepEqual(findings(result), []);
   });
 
+  // The rule's own schema: options set through `rules` go to the rule as they
+  // are, and a string where a list belongs once matched substrings.
+  it('stops on options set through rules that the rule does not take', () => {
+    for (const options of [{ images: 'AppIcon' }, { buttons: ['AppButton'] }, { images: [1] }, { ignore: ['x'] }]) {
+      const result = lint({ rules: { 'a11y/accessible-name': ['error', options] } });
+      assert.notEqual(result.status, 0, JSON.stringify(options));
+      assert.deepEqual(findings(result), [], JSON.stringify(options));
+      assert.match(result.stdout + result.stderr, /Options validation failed for rule 'a11y\/accessible-name'/, JSON.stringify(options));
+    }
+    const result = lint({ rules: { 'a11y/accessible-name': ['error', { images: ['AppIcon'], ignore: '' }] } });
+    assert.deepEqual(
+      findings(result).map((line) => line.split(':')[1]),
+      ['2', '4', '5'],
+      result.stdout + result.stderr,
+    );
+  });
+
   it('skips the files an override turns it off for', () => {
     const result = lint({ overrides: [{ files: ['screen.tsx'], rules: { 'a11y/accessible-name': 'off' } }] });
     assert.equal(result.status, 0, result.stdout + result.stderr);

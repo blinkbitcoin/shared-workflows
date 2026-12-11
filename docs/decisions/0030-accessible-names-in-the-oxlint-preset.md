@@ -39,7 +39,10 @@ every other rule.
   takes the rule's lists; each one is added to the default, so an app names
   only its own components. The two patterns (`imageModules`, `ignore`) replace
   theirs. An app that needs a default list replaced sets the rule in `rules`,
-  which wins over the preset's setting.
+  which wins over the preset's setting. Options set there reach the rule
+  without `createOxlintConfig`'s checks, so the rule carries a full JSON schema
+  of its options (`additionalProperties: false`), and oxlint stops on a wrong
+  one rather than the rule reading it.
 - **An escape hatch.** `a11y: false` leaves the plugin and the rule out. The
   gradual path is the existing `overrides`, turning the rule off for a list of
   files that only shrinks. With `a11y: false`, a `rules` or `overrides` entry

@@ -4538,7 +4538,10 @@ pattern that is not a regular expression throws a `TypeError`. The defaults
 are exported as `A11Y_DEFAULT_OPTIONS`. To replace a default list rather than
 add to it, set the rule in `rules`
 (`'a11y/accessible-name': ['error', { images: ['AppIcon'] }]`): there each list
-replaces the default, as the rule itself reads its options.
+replaces the default, as the rule itself reads its options. oxlint checks
+options set there against the rule's schema, so a list that is not an array of
+names, a pattern that is not a string, or an option that is not one stops the
+run with `Options validation failed for rule 'a11y/accessible-name'`.
 
 The plugin is named by its absolute path in the installed package, not by a
 package name, so oxlint loads it from wherever `@blinkbitcoin/app-tooling` is
