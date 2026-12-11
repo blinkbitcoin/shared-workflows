@@ -152,14 +152,18 @@ BARE_REPOSITORY="\${{ inputs.bare-repository || format('{0}/react-native-mobile-
 }
 
 # On the weekly schedule there is no inputs context: a gate on inputs.bare
-# alone would read null and skip every bare job without a word.
-@test "self-smoke's bare jobs run on the schedule, and on a dispatch only when bare is on" {
+# alone would read null and skip every bare job without a word. A dispatch
+# naming another repository runs that repository alone, as it skips Prepare:
+# it should not spend a bare Android E2E nobody asked for.
+@test "self-smoke's bare jobs run on the schedule, and on a dispatch of the template with bare on" {
   local job condition
   [ "$(yq -r '.on.workflow_dispatch.inputs.bare.default' "$SMOKE")" = true ] || fail "bare is not on by default"
   for job in checks-bare unit-bare e2e-bare; do
     condition="$(yq -r ".jobs.\"$job\".if" "$SMOKE")"
     contains "$condition" "github.event_name != 'workflow_dispatch' || inputs.bare" ||
       fail "$job does not run on the schedule and on a dispatch with bare on: $condition"
+    contains "$condition" "inputs.repository == format('{0}/react-native-mobile-template', github.repository_owner)" ||
+      fail "$job runs on a dispatch naming another repository: $condition"
   done
   for job in unit-bare e2e-bare; do
     condition="$(yq -r ".jobs.\"$job\".if" "$SMOKE")"
@@ -172,6 +176,7 @@ BARE_REPOSITORY="\${{ inputs.bare-repository || format('{0}/react-native-mobile-
 @test "self-smoke's bare E2E is the bare caller's: Debug, no dev client, its own mock API" {
   local key
   [ "$(yq -r '.jobs."e2e-bare".with."native-stack"' "$SMOKE")" = bare ] || fail "e2e-bare does not say the bare stack"
+  [ "$(yq -r '.jobs."checks-bare".with."native-stack"' "$SMOKE")" = bare ] || fail "checks-bare does not say the bare stack, as the app's ci.yml does"
   [ "$(yq -r '.jobs."e2e-bare".with."dev-client"' "$SMOKE")" = false ] || fail "e2e-bare does not turn the dev client off"
   [ "$(yq -r '.jobs."e2e-bare".with."mock-api-command"' "$SMOKE")" = "pnpm dev:api" ] || fail "e2e-bare does not start the app's mock API"
   for key in ios android; do

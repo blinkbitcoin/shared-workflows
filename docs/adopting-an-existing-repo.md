@@ -402,8 +402,8 @@ there — seconds, and no runners spent on gates that cannot pass yet. Drop it t
 run the full suite: Checks, Unit and the Android E2E. Its Prepare and unsigned
 Build iOS jobs run only when `repository` is left at its default, the
 template, whose bundle identifier, scheme and package they pass; a dispatch
-naming your repository skips both. The bare test app's Checks, Unit and E2E
-run beside yours unless you pass `-f bare=false`. A private repository is not wired yet: the workflow falls
+naming your repository skips both, and the bare test app's Checks, Unit and
+E2E too. A private repository is not wired yet: the workflow falls
 back to `github.token`, which cannot read another private repository. It needs a
 `SMOKE_TOKEN` repository secret here (a personal access token with read access
 to your repository) **and** a change to `self-smoke.yml` passing it as

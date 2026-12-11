@@ -417,7 +417,9 @@ gh workflow run self-smoke.yml -R blinkbitcoin/shared-workflows \
 
 `contract-only=true` stops after the contract check — seconds, and no runners
 spent on gates that cannot pass yet. Drop it for the full suite (Checks, Unit
-and the Android E2E). A private target needs a `SMOKE_TOKEN` secret; see
+and the Android E2E). A run naming your repository runs it alone: the
+template's Prepare and Build iOS, and the bare test app's jobs, run only on a
+run of the template itself. A private target needs a `SMOKE_TOKEN` secret; see
 [Secrets policy](#secrets-policy).
 
 ### The contract is data
