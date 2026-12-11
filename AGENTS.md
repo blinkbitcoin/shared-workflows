@@ -378,7 +378,10 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   force push, which dismisses an approval: approve a release PR right
   before merging it. The `publish-app-tooling` job runs the package's suites
   (`make test-package`, `make test-fastlane`) again, so a merge that skipped or
-  bypassed the release PR's CI still cannot publish untested code; it then packs
+  bypassed the release PR's CI still cannot publish untested code, and checks
+  that the caller permissions table the package ships
+  (`caller-permissions.json`) is what the workflows generate
+  (`node scripts/self/render-caller-permissions.mjs --check`); it then packs
   the package once (`scripts/self/pack-app-tooling.sh`), attests that tarball
   with `actions/attest-build-provenance`, and publishes that same tarball to
   GitHub Packages. `npm publish --provenance` is not an option: it signs only
@@ -406,7 +409,8 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
     rel->>rel: store-notes job runs pr-store-notes.yml against the template, dry run, from that commit
     rel->>tags: major-tag job moves v0 and the minor tag to that commit, only after that dry run passed
     rel->>rel: publish-app-tooling job runs make test-package and make test-fastlane, when paths-released names the package
-    rel->>tags: publish-app-tooling job packs the npm package, attests the tarball, publishes that tarball, only after those tests passed
+    rel->>rel: publish-app-tooling job checks the caller permissions table is current (render-caller-permissions.mjs --check)
+    rel->>tags: publish-app-tooling job packs the npm package, attests the tarball, publishes that tarball, only after those tests and that check passed
     rel->>pr: the other component's open release PR is rebuilt on the new main, manifest included
   ```
 
