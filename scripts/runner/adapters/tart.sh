@@ -39,6 +39,10 @@
 
 tart_adapter_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tart_scripts_source="$tart_adapter_dir/../tart"
+# The runner files this was shipped in (scripts/ in a checkout, the package's
+# root once installed), and the ones under it that launchd runs, from copies.
+tart_payload_root="$(cd "$tart_adapter_dir/../.." && pwd)"
+tart_agent_scripts="runner/tart/lib.sh runner/tart/slot.sh runner/tart/disk-clean.sh runner/tart/github-app.sh lib/common.sh"
 # shellcheck source=scripts/runner/tart/lib.sh
 . "$tart_scripts_source/lib.sh"
 
@@ -95,13 +99,14 @@ tart_setting() {
   printf '%s\n' "${value:-$2}"
 }
 
-# tart_write FILE MODE CONTENT - write FILE only when CONTENT differs, by a
-# rename, so a script running from FILE keeps reading the old one.
+# tart_write FILE MODE [CONTENT] - write FILE, from CONTENT or else stdin,
+# only when it differs, by a rename, so a script running from FILE keeps
+# reading the old one.
 tart_write() {
   local file="$1" mode="$2" staging
   mkdir -p "$(dirname "$file")" || die "cannot create the directory of $file"
   staging="$(mktemp "$file.XXXXXX")" || die "could not create a temporary file beside $file"
-  printf '%s' "$3" > "$staging"
+  if [ "$#" -ge 3 ]; then printf '%s' "$3" > "$staging"; else cat > "$staging"; fi
   if cmp -s "$staging" "$file"; then
     rm -f "$staging"
     ok "$file"
@@ -347,8 +352,17 @@ tart_stop_slots() {
   ok "no slot machine runs"
 }
 
+# tart_agents_installed - 0 when a slot or cleaner agent's plist is in place.
+tart_agents_installed() {
+  local agent
+  for agent in slot1 slot2 disk-clean; do
+    [ ! -f "$tart_agents_dir/$(tart_agent_label "$agent").plist" ] || return 0
+  done
+  return 1
+}
+
 adapter_setup() {
-  local installed scripts_home file slot count newsyslog_target content
+  local installed scripts_home file script differs slot count newsyslog_target content
   count="${RUNNER_COUNT:-1}"
 
   step "Tart $TART_VERSION"
@@ -394,13 +408,25 @@ adapter_setup() {
 
   step "scripts launchd runs"
   # Copies, so the agents keep running when the files they were shipped in
-  # are replaced or pruned. A change reloads the agents below.
+  # are replaced or pruned. Every one is checked before any is written: a
+  # missing or empty one (a partial ship) would become an empty slot.sh that
+  # every agent runs and leaves at once. A change reloads every agent below,
+  # which cancels a running job, so it is asked about while one is installed.
   scripts_home="$RUNNER_HOME/scripts"
-  tart_changed=0
-  for file in lib.sh slot.sh disk-clean.sh github-app.sh; do
-    tart_write "$scripts_home/runner/tart/$file" 644 "$(cat "$tart_scripts_source/$file")"$'\n'
+  differs=0
+  for file in $tart_agent_scripts; do
+    script="$tart_payload_root/$file"
+    [ -r "$script" ] && [ -s "$script" ] ||
+      die "cannot read $script, a script the agents run: the runner files on this Mac are incomplete; ship them again"
+    cmp -s "$script" "$scripts_home/$file" || differs=1
   done
-  tart_write "$scripts_home/lib/common.sh" 644 "$(cat "$tart_scripts_source/../../lib/common.sh")"$'\n'
+  if [ "$differs" = 1 ] && tart_agents_installed; then
+    consent "Replace the scripts the slots run and reload every agent; a job running now is cancelled"
+  fi
+  tart_changed=0
+  for file in $tart_agent_scripts; do
+    tart_write "$scripts_home/$file" 644 < "$tart_payload_root/$file"
+  done
   tart_reload="$tart_changed"
 
   step "runner image"

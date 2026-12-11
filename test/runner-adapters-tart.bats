@@ -8,7 +8,9 @@
 #
 # Covers adapter_check (the slot limit, mise, the App identifiers and key, the
 # image, passed in or kept, or its Xcode archive), adapter_setup (a fresh Mac, a ready one that
-# prints only ok lines, a lowered count, changed scripts, a bad Tart download,
+# prints only ok lines, a lowered count, changed scripts reloaded only once
+# agreed (a first install asking nothing), a script missing or empty in the
+# shipped files, a bad Tart download,
 # a failed build, an image gone since the check with no archive), adapter_status and adapter_remove, and the size of each
 # virtual machine (tart_size_vms) against a fake sysctl: the defaults on a
 # 12-core 32 GB Mac (the fake's default) and an 8-core 16 GB one, with one and
@@ -272,6 +274,54 @@ RUNNER_RETRY_SECONDS=300" ] || fail "wrong configuration: $config"
   in_adapter adapter_setup
   [ "$status" -eq 0 ] || fail "failed: $output"
   [ "$(grep -c 'launchctl bootstrap' "$ORDER")" -eq 3 ] || fail "a changed script did not reload every agent: $(cat "$ORDER")"
+}
+
+# payload_copy - a copy of the runner files as shipped, which a test may then
+# break, under $W/payload/scripts; ADAPTER points at the copy's adapter.
+payload_copy() {
+  mkdir -p "$W/payload/scripts/runner" "$W/payload/scripts/lib"
+  cp -R "$REPO_ROOT/scripts/runner/adapters" "$REPO_ROOT/scripts/runner/tart" "$W/payload/scripts/runner/"
+  cp "$REPO_ROOT/scripts/lib/common.sh" "$W/payload/scripts/lib/"
+  ADAPTER="$W/payload/scripts/runner/adapters/tart.sh"
+}
+
+# A partial ship: the copy launchd runs must never become an empty script that
+# every slot then runs, exiting at once, while the setup reports success.
+@test "a script the agents run that is missing or empty in the shipped files stops the setup before anything is written or reloaded" {
+  set_up_once
+  payload_copy
+  rm "$W/payload/scripts/runner/tart/disk-clean.sh"
+  in_adapter adapter_setup
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "cannot read $W/payload/scripts/runner/tart/disk-clean.sh, a script the agents run: the runner files on this Mac are incomplete; ship them again" ||
+    fail "message: $output"
+  : > "$W/payload/scripts/runner/tart/disk-clean.sh"
+  : > "$W/payload/scripts/lib/common.sh"
+  in_adapter adapter_setup
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "cannot read $W/payload/scripts/runner/tart/disk-clean.sh" || fail "an empty script: $output"
+  for file in runner/tart/disk-clean.sh lib/common.sh; do
+    cmp -s "$RUNNER_HOME/scripts/$file" "$REPO_ROOT/scripts/$file" || fail "the installed $file was replaced"
+  done
+  not_contains "$(cat "$ORDER")" "launchctl boot" || fail "the agents were reloaded: $(cat "$ORDER")"
+}
+
+# A reload cancels the job a slot runs, so it is asked about as the image
+# build is; with no agent installed yet there is nothing to cancel.
+@test "changed scripts are replaced, and the agents reloaded, only once that is agreed; a first install asks nothing" {
+  set_up_once
+  echo "# old" >> "$RUNNER_HOME/scripts/runner/tart/slot.sh"
+  SETUP_YES=0 in_adapter adapter_setup
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "not confirmed: Replace the scripts the slots run and reload every agent; a job running now is cancelled" ||
+    fail "not asked: $output"
+  [ "$(tail -n 1 "$RUNNER_HOME/scripts/runner/tart/slot.sh")" = "# old" ] || fail "slot.sh replaced without consent"
+  not_contains "$(cat "$ORDER")" "launchctl boot" || fail "reloaded without consent: $(cat "$ORDER")"
+  rm "$W"/agents/*.plist
+  SETUP_YES=0 in_adapter adapter_setup
+  [ "$status" -eq 0 ] || fail "a first install of the agents asked: $output"
+  cmp -s "$RUNNER_HOME/scripts/runner/tart/slot.sh" "$REPO_ROOT/scripts/runner/tart/slot.sh" || fail "slot.sh not replaced"
+  [ "$(grep -c 'launchctl bootstrap' "$ORDER")" -eq 3 ] || fail "agents not loaded: $(cat "$ORDER")"
 }
 
 @test "lowering the count to one unloads and removes slot 2" {

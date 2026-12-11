@@ -167,8 +167,10 @@ rotation, and loads one LaunchAgent per slot (`ProcessType` `Interactive`, so
 launchd does not throttle the virtual machine's CPU and disk as it does a
 background job) and the hourly cleaner (`Background`). A second
 run on a ready Mac prints only `ok` lines. A changed script reloads the agents,
-which cancels a running job; a changed setting does not, because each slot
-reads `runner.env` again before every job.
+which cancels a running job, so the setup asks before it replaces the scripts
+(`--yes` agrees); a changed setting does not, because each slot reads
+`runner.env` again before every job. A script the agents run that is missing
+or empty in the shipped files stops the setup before anything is replaced.
 
 ### What lives where
 
