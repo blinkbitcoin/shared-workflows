@@ -90,6 +90,13 @@ the machine must provide it:
 - **A user of its own, with nobody signed in as it.** The release lane runs
   fastlane's `setup_ci`, which makes a temporary keychain and sets it as that
   user's default, so a person's own keychain must not live under the same user.
+- **One signed iOS release build at a time.** `setup_ci`'s keychain has one
+  fixed name and outlives the job, and the runners of one Mac share one macOS
+  user, so two signed iOS builds at once import into the same keychain and the
+  signing certificate stays on the machine after the job. Put an app's iOS
+  release callers in one `concurrency` group, and give the Mac only one runner
+  that takes signed iOS builds. A keychain of each build's own replaces this
+  once a real signed build on such a Mac can prove it; no gate here signs.
 - **Cleanup.** A hosted runner is thrown away after each job; this one is not.
   The jobs leave simulators, derived data, the CocoaPods and Gradle caches,
   and the mise and pnpm stores behind. Run the runner as a service, and add a
