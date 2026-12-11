@@ -25,9 +25,10 @@ setup() {
   W="$BATS_TEST_TMPDIR"
   export HOME="$W/user" RUNNER_HOME="$W/user/macos-runner/tart"
   mkdir -p "$HOME" "$W/apps" "$W/agents" "$W/newsyslog" "$W/scripts" "$W/downloads"
+  source "$REPO_ROOT/scripts/lib/versions.sh"
   export RUNNER_URL=https://github.com/example RUNNER_COUNT=2 RUNNER_NAME=mini RUNNER_LABELS=macos-runner RUNNER_GROUP="" \
     RUNNER_MIN_FREE_GB=60 RUNNER_PNPM_STORE_CAP_GB=20 RUNNER_COCOAPODS_CAP_GB=10 \
-    RUNNER_APP_ID=4242 RUNNER_APP_INSTALLATION_ID=7 RUNNER_XCODE_XIP="$W/downloads/Xcode_26.1.xip" \
+    RUNNER_APP_ID=4242 RUNNER_APP_INSTALLATION_ID=7 RUNNER_XCODE_XIP="$W/downloads/Xcode_$IOS_XCODE_VERSION.xip" \
     RUNNER_APPLICATIONS_DIR="$W/apps" RUNNER_BIN_DIR="$W/stub-bin" RUNNER_LAUNCH_AGENTS_DIR="$W/agents" \
     RUNNER_NEWSYSLOG_DIR="$W/newsyslog" TART_SCRIPTS_DIR="$W/scripts" SETUP_YES=1 SETUP_RETRY_DELAY=0 \
     RUNNER_MISE_DIRS="$W/no-mise-here" RUNNER_SLOT_STOP_SECONDS=4
@@ -35,7 +36,6 @@ setup() {
   export ORDER="$W/order.log" VMS_JSON="$W/vms.json"
   : > "$ORDER"
   printf '[]' > "$VMS_JSON"
-  source "$REPO_ROOT/scripts/lib/versions.sh"
   export FAKE_TART_VERSION="$TART_VERSION"
   stub_cmd tart - << 'BODY'
 case "$1" in
@@ -177,6 +177,21 @@ set_up_once() {
   in_adapter adapter_check
   [ "$status" -eq 0 ] && contains "$output" "image macos-runner-built" && contains "$output" "ok    Tart $TART_VERSION" ||
     fail "present image: $output"
+}
+
+# The image installs the archive's Xcode, and every iOS job selects the pinned
+# one: an archive of another version is refused at the check, before the
+# setup stops the slots for an hour-long build no job could use.
+@test "check: an Xcode archive of another version than the pinned one is refused, naming the pin" {
+  echo archive > "$W/downloads/Xcode_1.0.xip"
+  RUNNER_XCODE_XIP="$W/downloads/Xcode_1.0.xip" in_adapter adapter_check
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "$W/downloads/Xcode_1.0.xip is not Xcode_$IOS_XCODE_VERSION.xip: the iOS jobs select Xcode $IOS_XCODE_VERSION, the pinned one (ios.xcode in packages/app-tooling/versions.json), and the image installs the archive's" ||
+    fail "message: $output"
+  RUNNER_XCODE_XIP="$W/downloads/Xcode_1.0.xip" in_adapter adapter_setup
+  [ "$status" -eq 1 ] && contains "$output" "is not Xcode_$IOS_XCODE_VERSION.xip" || fail "setup: $output"
+  not_contains "$(cat "$ORDER")" "mise exec in" || fail "built anyway: $(cat "$ORDER")"
+  not_contains "$(cat "$ORDER")" "launchctl bootout" || fail "stopped the slots for it: $(cat "$ORDER")"
 }
 
 @test "check and setup: a RUNNER_IMAGE passed in, as remote-setup.sh passes it, is used and kept in runner.env" {

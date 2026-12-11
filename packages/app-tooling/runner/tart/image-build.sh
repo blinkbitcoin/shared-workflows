@@ -8,9 +8,10 @@
 #
 # FILE is Apple's Xcode_<version>.xip, downloaded from developer.apple.com by
 # the user: nothing here signs in with an Apple ID. Its version, read from the
-# file name, goes into the image name, macos-runner-<Xcode>-<date>-<inputs>,
-# where <inputs> is the start of a SHA-256 over every file the image is built
-# from, so two builds from the same files share it. PUBLIC_KEY_FILE is the
+# file name, must be the pinned IOS_XCODE_VERSION, and goes into the image
+# name, macos-runner-<Xcode>-<date>-<inputs>, where <inputs> is the start of a
+# SHA-256 over every file the image is built from, so two builds from the same
+# files share it. PUBLIC_KEY_FILE is the
 # host's key the image trusts. DIR is where Packer runs; it is removed after.
 # packer must be on PATH (the adapter runs this under mise).
 set -euo pipefail
@@ -45,6 +46,10 @@ xcode_pattern='^Xcode_([0-9]+(\.[0-9]+)*)\.xip$'
 [[ "${xip##*/}" =~ $xcode_pattern ]] ||
   die "cannot read the Xcode version from ${xip##*/}: keep Apple's file name, Xcode_<version>.xip (such as Xcode_$IOS_XCODE_VERSION.xip, the pinned one)"
 xcode_version="${BASH_REMATCH[1]}"
+# Every iOS job selects /Applications/Xcode_<pin>.app (scripts/native/select-xcode.sh),
+# so an image of another Xcode is hours of work no job can use.
+[ "$xcode_version" = "$IOS_XCODE_VERSION" ] ||
+  die "${xip##*/} is Xcode $xcode_version, and the iOS jobs select Xcode $IOS_XCODE_VERSION, the pinned one (ios.xcode in packages/app-tooling/versions.json): build from Xcode_$IOS_XCODE_VERSION.xip"
 xip="$(cd "$(dirname "$xip")" && pwd)/${xip##*/}"
 [ -f "$host_key" ] || die "no host public key at $host_key"
 host_ssh_pubkey="$(cat "$host_key")"

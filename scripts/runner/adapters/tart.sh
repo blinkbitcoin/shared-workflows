@@ -251,12 +251,15 @@ tart_config() {
 }
 
 # tart_require_xip IMAGE: the Xcode archive IMAGE is to be built from, in
-# tart_xip; a die naming RUNNER_XCODE_XIP when it is unset or no file.
+# tart_xip; a die naming RUNNER_XCODE_XIP when it is unset or no file, and
+# one naming the pin when it is not the pinned Xcode's.
 tart_require_xip() {
   local image="$1"
   tart_xip="${RUNNER_XCODE_XIP:-}"
   [ -n "$tart_xip" ] && [ -f "$tart_xip" ] ||
     die "the runner image${image:+ $image} is not built, and building it needs Xcode: download Xcode_<version>.xip from https://developer.apple.com/download/all/ and pass its path on this Mac as RUNNER_XCODE_XIP${tart_xip:+ (no file at $tart_xip)}"
+  [ "${tart_xip##*/}" = "Xcode_$IOS_XCODE_VERSION.xip" ] ||
+    die "$tart_xip is not Xcode_$IOS_XCODE_VERSION.xip: the iOS jobs select Xcode $IOS_XCODE_VERSION, the pinned one (ios.xcode in packages/app-tooling/versions.json), and the image installs the archive's; download that one from https://developer.apple.com/download/all/"
 }
 
 # Runs image-build.sh under mise, so its packer is the pinned one, and records

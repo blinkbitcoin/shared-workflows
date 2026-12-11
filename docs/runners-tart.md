@@ -45,8 +45,9 @@ third. `--runners` above 2 is refused before anything changes.
   `scripts/native/select-xcode.sh`, which stops on a machine without
   `/Applications/Xcode_27.2.app`, and the image installs the archive's Xcode
   as `/Applications/Xcode_<version>.app`, the version read from the file
-  name. Nothing here signs in with an Apple ID. It is needed only when the
-  image is built.
+  name, so the setup's check and `image-build.sh` refuse an archive of any
+  other version before anything is built. Nothing here signs in with an
+  Apple ID. It is needed only when the image is built.
 - **A GitHub App** that registers the runners. Each job registers a
   just-in-time runner that exists for that job alone, so no registration token
   is needed and nothing long-lived is registered.
