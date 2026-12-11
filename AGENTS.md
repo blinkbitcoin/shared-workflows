@@ -511,6 +511,13 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
   CI job checks this repository out. A new tool adds its entry;
   `check-ignored-directories` holds the existing ones, and the Expo presets already
   carry them.
+- **Every control, text input and image has an accessible name**: visible text or
+  a translated `accessibilityLabel`, or a decorative mark (`accessible={false}`) on
+  what says nothing. It is what a screen reader reads and what an E2E flow finds an
+  element by. The oxlint preset's `a11y/accessible-name` holds it (the plugin is
+  `presets/oxlint-a11y.mjs`); the app's own components go in `createOxlintConfig`'s
+  `a11y` option, and a file not yet done in an `overrides` entry that only shrinks
+  (`docs/consumer-guide.md`, "Accessible names").
 - **Workflow files carry their stage in the name** (the rule above), and an app's
   callers use the same prefixes: `ci.yml` and `ci-*.yml` run on every change and
   display as `CI` / `CI / ...`; `cd-*.yml` make releases and deploy, and display

@@ -22,6 +22,7 @@ both repositories.
 | [0027](0027-integration-tests-sealed-network.md) | Integration runs put act, its jobs and a fake `github.com` on one internal Docker network, trusting a test authority;<br>act's empty `job.workflow_sha` falls back to the snapshot clone's `HEAD` through `actions/checkout` | 2026-12-01 |
 | [0028](0028-ota-simple-mode-now-database-mode-planned.md) | The self-hosted OTA server runs in simple mode, against an Expo account, for now;<br>database mode (Postgres, a publish token per environment, no Expo account) is planned and written up | 2026-12-02 |
 | [0029](0029-ios-e2e-configuration-by-stack.md) | iOS E2E builds an Expo app as Release by default, a bare app as Debug: Expo's dev client gives its<br>manifest request 10 seconds, which a hosted macOS runner misses while Expo fingerprints the project | 2026-12-11 |
+| [0030](0030-accessible-names-in-the-oxlint-preset.md) | The oxlint preset requires an accessible name on every control, text input and image (`a11y/accessible-name`),<br>from the package's own plugin loaded by path; an app adds its components through `a11y`, or turns it off with `a11y: false` | 2026-12-11 |
 
 The records moved from the template:
 

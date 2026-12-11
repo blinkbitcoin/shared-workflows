@@ -107,6 +107,10 @@
       "types": "./presets/oxlint.d.mts",
       "default": "./presets/oxlint.mjs"
     },
+    "./presets/oxlint-a11y": {
+      "types": "./presets/oxlint-a11y.d.mts",
+      "default": "./presets/oxlint-a11y.mjs"
+    },
     "./presets/tsconfig.base.json": "./presets/tsconfig.base.json",
     "./expo/biome": "./presets/biome.json",
     "./expo/commitlint": {

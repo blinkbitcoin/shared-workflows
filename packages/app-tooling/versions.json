@@ -132,6 +132,18 @@
       "release": { "repository": "biomejs/biome", "tagPrefix": "@biomejs/biome@" }
     },
     {
+      "tool": "npm:oxlint",
+      "version": "1.96.0",
+      "comment": [
+        "`make test-package` runs the oxlint preset's own rule, a11y/accessible-name",
+        "(presets/oxlint-a11y.mjs), through oxlint's RuleTester, in process, so the rule is",
+        "tested by the parser apps run it under. The `oxlint` pin in",
+        "sync/dev-dependencies/package.json is the version apps run; the two pins move",
+        "together, and oxlint-a11y.test.mjs fails when they differ."
+      ],
+      "release": { "repository": "oxc-project/oxc", "tagPrefix": "oxlint_v" }
+    },
+    {
       "tool": "packer",
       "version": "1.16.3",
       "comment": [

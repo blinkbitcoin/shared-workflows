@@ -616,7 +616,8 @@ scope list.
 | `@blinkbitcoin/app-tooling/expo/jest/console` | `allowConsole`, and the recorder behind the silent-tests guard | nothing |
 | `@blinkbitcoin/app-tooling/expo/jest/setup-console` | the silent-tests guard as a Jest setup file; the Jest preset already lists it<br>(`consoleGuard: false` leaves it out), so an app names it only in a configuration of its own | nothing |
 | `@blinkbitcoin/app-tooling/expo/jest/mocks/*` | stand-ins for `expo-secure-store`, `expo-sqlite/kv-store`, `expo-updates`,<br>mapped by the Jest preset | nothing |
-| `@blinkbitcoin/app-tooling/presets/oxlint` | `createOxlintConfig(options)`: generic ignores, the React, React Compiler and Expo rules<br>Expo's ESLint preset enabled that Biome has no rule for, oxlint's default category off | generated paths, its own `rules` and `overrides`, the `defineConfig` call |
+| `@blinkbitcoin/app-tooling/presets/oxlint` | `createOxlintConfig(options)`: generic ignores, the React, React Compiler and Expo rules<br>Expo's ESLint preset enabled that Biome has no rule for, oxlint's default category off,<br>and `a11y/accessible-name` from the package's own plugin (`a11y: false` leaves it out) | generated paths, its own `rules` and `overrides`, its components for `a11y`, the `defineConfig` call |
+| `@blinkbitcoin/app-tooling/presets/oxlint-a11y` | the oxlint JavaScript plugin behind `a11y/accessible-name`, and its `DEFAULT_OPTIONS`;<br>the oxlint preset loads it by path, so an app imports it only to read the defaults | nothing |
 | `@blinkbitcoin/app-tooling/presets/biome` | a Biome base to `extends`: the formatter, for Markdown and YAML as well as code, recommended rules, generic excludes,<br>`noConsole` off for tooling paths | restricted imports, overrides for its own files, generated excludes |
 | `@blinkbitcoin/app-tooling/expo/metro` | `withSharedMetroConfig(config, { web })`: the worktree and `.workflows` blocks, and the<br>web `tslib` and `wasm` fixes | the `getDefaultConfig(__dirname)` call |
 | `@blinkbitcoin/app-tooling/expo/playwright` | `createPlaywrightConfig(options)`: ports and base path from the environment,<br>the mock API and preview servers | the `defineConfig` call |
@@ -643,7 +644,9 @@ installs the ones for the presets it uses and pnpm links them to this package;
 a repository that uses none of the presets installs none of them. One preset
 imports a peer itself (commitlint's base extends
 `@commitlint/config-conventional`), and oxlint's names one for oxlint to load
-from the app (`eslint-plugin-expo`, as a JavaScript plugin); Jest's reads two packages as the app has
+from the app (`eslint-plugin-expo`, as a JavaScript plugin) beside one of this
+package's own, `presets/oxlint-a11y.mjs`, named by its absolute path so oxlint
+loads it from the installed package and the app installs nothing for it; Jest's reads two packages as the app has
 them installed, from the working directory, and needs neither (jest-expo's
 script transform, which it extends with one Babel plugin, and the layout of
 msw's interceptors, which says whether msw 3's `fetch` needs mapping); the
@@ -664,7 +667,11 @@ ESLint rather than reshaping a file, so its test holds the preset to the
 rules the template's ESLint configuration enabled
 (`fixtures/template/oxlint/eslint-rules.txt`) instead of to a `today.*`. The peers are not
 installed here, so `fixtures/stubs/` stands in for them, the same stand-ins
-for both files; lefthook is the real one, through `lefthook dump`. The
+for both files; lefthook is the real one, through `lefthook dump`, and so is
+oxlint for the preset's own rule: `oxlint-a11y.test.mjs` runs
+`a11y/accessible-name` through oxlint's `RuleTester`, in process, under the
+oxlint `.mise.toml` pins (the version apps install), and runs the oxlint CLI
+on the preset's configuration in a directory with no `node_modules`. The
 consumer guide shows each `future.*` file, and `package.test.mjs` holds the
 two byte-identical.
 

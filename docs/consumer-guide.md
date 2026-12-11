@@ -4428,8 +4428,9 @@ installs an `eslint` underneath `eslint-plugin-expo`, which the plugin needs
 for itself. Its lint gate runs `oxlint --deny-warnings`, as the shared commit
 hook does, over every staged JS/TS file the configuration covers. The file is `.mts` because Node loads one as an ES module whatever
 `package.json` says, without the warning an untyped `.ts` gets; oxlint finds
-either. The preset imports nothing: oxlint resolves `eslint-plugin-expo` from
-the app's file, and `defineConfig` is oxlint's own.
+either. The preset imports nothing of oxlint's: oxlint resolves
+`eslint-plugin-expo` from the app's file, loads the package's own a11y plugin
+from its path in the package, and `defineConfig` is oxlint's own.
 
 The app's own lint choices live in that same file, in two optional options:
 `rules`, merged over the preset's (the app's setting for a rule wins), and
@@ -4454,6 +4455,107 @@ export default defineConfig(
 );
 ```
 
+#### Accessible names (`a11y/accessible-name`)
+
+One rule in the preset is not ESLint's: `a11y/accessible-name`, an error in
+both stacks, from this package's own oxlint JavaScript plugin
+(`presets/oxlint-a11y.mjs`, [ADR 0030](decisions/0030-accessible-names-in-the-oxlint-preset.md)).
+It fails on:
+
+- a **control** with no accessible name: a `Pressable`, a `Touchable*`, a
+  `Switch`, a `Button` or a `CheckBox`, or any component given `onPress` or
+  `onLongPress` (a `Text` with `onPress` is a link with its own text, and
+  passes). A control is named by a name prop (`accessibilityLabel`,
+  `aria-label`, `accessibilityLabelledBy`, `aria-labelledby`), by a text prop
+  (`title`, `text`, `label`), or by visible text inside it: a `Text` with
+  content, a string, a call (`t('send')`), `children` passed through, or a
+  variable the component declares as such. Each branch of a condition that
+  draws something has to carry the text: `{loading ? <Spinner /> : <Text>Send</Text>}`
+  leaves the control nameless while it loads;
+- a **text input** (`TextInput`) with neither a name prop nor a `placeholder`
+  or `label`;
+- an **image** (`Image`, `Svg`, `Icon`, or a component imported from a `.svg`
+  file) with no name prop, unless a control or a named or hidden element
+  around it carries the name.
+
+A name that is empty, blank, `null`, `undefined` or `false` is no name. Props
+spread in count when they are passed through (`{...props}`), when they are an
+object that sets a name prop or `accessible: false` in every branch, or when
+they are the result of one of the app's `labelFunctions`. `*.spec.*`,
+`*.test.*` and `*.stories.*` files are skipped.
+
+**A decorative element is marked, not exempted.** `accessible={false}` or
+`importantForAccessibility="no"` keeps the element itself from screen readers;
+`importantForAccessibility="no-hide-descendants"`,
+`accessibilityElementsHidden` or `aria-hidden` keeps it and everything inside
+it. A backdrop `Pressable` that only closes a sheet, or an illustration that
+says nothing the text beside it does not, is marked so.
+
+The defaults are React Native's and `@rn-vui`'s. The app names its own
+components in the `a11y` option; each list is **added** to the default one, so
+an app names only what is its own:
+
+```ts
+export default defineConfig(
+  createOxlintConfig({
+    a11y: {
+      inputs: ['AmountInput'], // text inputs
+      images: ['AppIcon'], // non-text elements that need a name or a decorative mark
+      textComponents: ['AppText', 'ListItem.Title'], // render their children as visible text
+      // Components that name themselves where they are written: a use needs no name of its own.
+      namedComponents: ['Keypad'],
+      // Functions whose result, spread into an element's props, carries a name.
+      labelFunctions: ['labelledProps'],
+    },
+  }),
+);
+```
+
+| Option | Default | What it is |
+| --- | --- | --- |
+| `controls` | `Pressable`, `TouchableOpacity`, `TouchableHighlight`, `TouchableWithoutFeedback`, `TouchableNativeFeedback`, `Switch`, `Button`, `CheckBox` | always controls |
+| `interactionProps` | `onPress`, `onLongPress` | make any other component, bar a text component, a control |
+| `inputs` | `TextInput` | text inputs |
+| `images` | `Image`, `Svg`, `Icon` | non-text elements |
+| `imageModules` | `\.svg$` | a regular expression: a component imported from a matching module is an image; replaces the default, `''` for none |
+| `textComponents` | `Text` | render their children as visible text |
+| `namedComponents` | none | name themselves, checked where they are written |
+| `nameProps` | `accessibilityLabel`, `aria-label`, `accessibilityLabelledBy`, `aria-labelledby` | name any element |
+| `textProps` | `title`, `text`, `label` | a control's visible text |
+| `inputNameProps` | `placeholder`, `label` | name an input, besides `nameProps` |
+| `labelFunctions` | none | their spread result names the element |
+| `ignore` | `\.(spec\|test\|stories)\.[cm]?[jt]sx?$` | a regular expression of the files skipped; replaces the default, `''` for none |
+
+An option that is not one of these, a list that is not an array of names, or a
+pattern that is not a regular expression throws a `TypeError`. The defaults
+are exported as `A11Y_DEFAULT_OPTIONS`. To replace a default list rather than
+add to it, set the rule in `rules`
+(`'a11y/accessible-name': ['error', { images: ['AppIcon'] }]`): there each list
+replaces the default, as the rule itself reads its options.
+
+The plugin is named by its absolute path in the installed package, not by a
+package name, so oxlint loads it from wherever `@blinkbitcoin/app-tooling` is
+installed (a registry or git dependency, a `link:`) and the app installs
+nothing for it.
+
+**Adopting it.** The rule came in as a breaking change: an app with unnamed
+controls fails its lint gate on the upgrade. Three ways in, from best to last
+resort:
+
+1. Name every control, input and image the first run reports, and mark the
+   decorative ones. Most findings take one prop.
+2. Adopt it file by file: turn it off for the files not yet done in an
+   `overrides` entry, and shrink the list as each is fixed; never add to it.
+
+   ```ts
+   createOxlintConfig({
+     overrides: [{ files: ['src/legacy/**'], rules: { 'a11y/accessible-name': 'off' } }],
+   });
+   ```
+
+3. Leave it out with `a11y: false`, which drops the plugin and the rule, and
+   say in the file why.
+
 The preset carries 38 of the 46 rules the template's ESLint configuration
 enabled. Its `ESLINT_RULES_NOT_CARRIED` lists the other eight with the reason for each:
 `import/no-unresolved` and `import/export` (`tsc` reports both problems),
@@ -4462,7 +4564,8 @@ unused-variable rule), `react/no-deprecated` (type-aware in oxlint),
 `react/require-render-return` (experimental in oxlint, class components only),
 and `react-hooks/config` and `react-hooks/gating` (they check the React
 Compiler's own options, which no app of the family sets). oxlint's default
-`correctness` category is off, so nothing outside those rules runs. The
+`correctness` category is off, so nothing outside those rules and
+`a11y/accessible-name` (above) runs. The
 preset's test holds both lists to the rules `eslint --print-config` printed
 for the template (`fixtures/template/oxlint/eslint-rules.txt`). An app's
 `nodeFiles` has nowhere to go: no rule the preset enables reads globals.
