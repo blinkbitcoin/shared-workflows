@@ -27,11 +27,8 @@ outputs:
     description: Exact cache key for the built Android APK
     value: ${{ steps.keys.outputs.android-key }}
   pods-key:
-    description: Cache key for CocoaPods (used with pods-restore-key as its restore-keys prefix)
+    description: Exact cache key for CocoaPods, with no restore prefix (Pods of another native fingerprint fail pod install)
     value: ${{ steps.keys.outputs.pods-key }}
-  pods-restore-key:
-    description: Restore-keys prefix for CocoaPods; carries the cache and Xcode versions, so a bump never restores an older entry
-    value: ${{ steps.keys.outputs.pods-restore-key }}
 runs:
   using: composite
   steps:
