@@ -161,15 +161,22 @@ fi
 # --- scene lifecycle --------------------------------------------------------
 # Built with the iOS 27 SDK (every build here, as ios-sdk holds it), an app
 # that has not adopted UIKit's scene lifecycle does not launch: UIKit stops it
-# with a breakpoint trap before any of its code runs. The scene manifest naming
-# a delegate is what adopting it declares. Expo SDK 58 writes it; a bare app
-# adds a SceneDelegate of its own.
+# with a breakpoint trap before any of its code runs. The scene manifest
+# (UIApplicationSceneManifest) is what adopting it declares, and what UIKit
+# needs. Expo SDK 58 writes it; a bare app adds it with a SceneDelegate of its
+# own. The delegate's class is usually named in the manifest, but an app may
+# return its UISceneConfiguration from code instead, so a manifest that names
+# no delegate passes too, and the row says where the delegate must come from.
 if vc_require_cmd_for plutil scene-lifecycle; then
-  scene_delegate="$(plist_value UIApplicationSceneManifest.UISceneConfigurations.UIWindowSceneSessionRoleApplication.0.UISceneDelegateClassName)"
-  if [ -n "$scene_delegate" ]; then
-    vc_ok scene-lifecycle "scene delegate $scene_delegate"
+  if plutil -extract UIApplicationSceneManifest xml1 -o - "$plist" > /dev/null 2>&1; then
+    scene_delegate="$(plist_value UIApplicationSceneManifest.UISceneConfigurations.UIWindowSceneSessionRoleApplication.0.UISceneDelegateClassName)"
+    if [ -n "$scene_delegate" ]; then
+      vc_ok scene-lifecycle "scene delegate $scene_delegate"
+    else
+      vc_ok scene-lifecycle "scene manifest names no delegate class, so the app must return its UISceneConfiguration from application(_:configurationForConnecting:options:)"
+    fi
   else
-    vc_fail scene-lifecycle "Info.plist names no scene delegate (UIApplicationSceneManifest): built with the iOS 27 SDK, the app stops at launch. An Expo app takes it from Expo SDK 58; a bare app adds a SceneDelegate (docs/consumer-guide.md, \"Moving to a version that pins Xcode 27 and Android 37\")"
+    vc_fail scene-lifecycle "Info.plist has no scene manifest (UIApplicationSceneManifest): built with the iOS 27 SDK, the app stops at launch. An Expo app takes it from Expo SDK 58; a bare app adds a SceneDelegate (docs/consumer-guide.md, \"Moving to a version that pins Xcode 27 and Android 37\")"
   fi
 fi
 

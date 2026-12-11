@@ -57,7 +57,9 @@ setup() {
 }
 
 # Fake plutil, lipo, codesign and dwarfdump in $bin, each recording its call.
-#   plutil -extract <key.path> raw -o - <plist>   python3's plistlib, as plutil reads it
+#   plutil -extract <key.path> raw -o - <plist>   python3's plistlib, as plutil reads it;
+#                                                 a dictionary or array fails, as with plutil
+#   plutil -extract <key.path> xml1 -o - <plist>  the value as an XML plist, any type
 #   lipo -archs <binary>                          the binary's text is its slice list
 #   codesign                                      $CODESIGN_VERIFY_EXIT and _OUT for
 #                                                 --verify, $CODESIGN_DETAILS for -dv
@@ -73,7 +75,7 @@ xcode_tools() {
 import os, plistlib, sys
 with open(os.environ["CALLS"], "a") as calls:
     calls.write("plutil " + " ".join(sys.argv[1:]) + "\n")
-key, path = sys.argv[2], sys.argv[-1]
+key, fmt, path = sys.argv[2], sys.argv[3], sys.argv[-1]
 try:
     with open(path, "rb") as f:
         value = plistlib.load(f)
@@ -86,6 +88,9 @@ for part in key.split("."):
     if not isinstance(value, dict) or part not in value:
         sys.exit(1)
     value = value[part]
+if fmt == "xml1":
+    sys.stdout.write(plistlib.dumps(value).decode())
+    sys.exit(0)
 if isinstance(value, (dict, list)):
     sys.exit(1)
 print(("true" if value else "false") if isinstance(value, bool) else value)
@@ -155,12 +160,13 @@ RELEASE=(APP_VERSION=1.2.3 APP_BUILD_NUMBER=42 IOS_BUNDLE_ID=sv.blink.reactnativ
 # expo (a plist to copy in as Expo.plist), fingerprint, executable, plist (no
 # to leave Info.plist out), at (the directory to put it in), xcode (DTXcode,
 # the pinned Xcode by default), sdk (DTPlatformVersion) and minimum
-# (MinimumOSVersion), the pinned ones by default, and scene (the scene
-# delegate's class, SceneDelegate by default; empty for no scene manifest).
+# (MinimumOSVersion), the pinned ones by default, scene (the scene delegate's
+# class, SceneDelegate by default; empty for a scene manifest that names none)
+# and manifest (no to leave the scene manifest out).
 # Prints its path.
 fake_app() {
   local version=1.2.3 build=42 bundle_id=sv.blink.reactnativemobiletemplate arch=arm64 bundle=hermes expo='' \
-    fingerprint='' executable=Fake plist=yes at="$dir" xcode sdk="$IOS_SDK_VERSION" minimum="$IOS_DEPLOYMENT_TARGET" scene=SceneDelegate pair
+    fingerprint='' executable=Fake plist=yes at="$dir" xcode sdk="$IOS_SDK_VERSION" minimum="$IOS_DEPLOYMENT_TARGET" scene=SceneDelegate manifest=yes pair
   # 27.2 is DTXcode 2720.
   xcode="$(printf '%02d%d0' "${IOS_XCODE_VERSION%%.*}" "${IOS_XCODE_VERSION#*.}")"
   for pair in "$@"; do
@@ -179,7 +185,11 @@ fake_app() {
       [ -z "$xcode" ] || printf '<key>DTXcode</key><string>%s</string>\n' "$xcode"
       [ -z "$sdk" ] || printf '<key>DTPlatformVersion</key><string>%s</string>\n' "$sdk"
       [ -z "$minimum" ] || printf '<key>MinimumOSVersion</key><string>%s</string>\n' "$minimum"
-      [ -z "$scene" ] || printf '<key>UIApplicationSceneManifest</key><dict><key>UISceneConfigurations</key><dict><key>UIWindowSceneSessionRoleApplication</key><array><dict><key>UISceneDelegateClassName</key><string>%s</string></dict></array></dict></dict>\n' "$scene"
+      if [ "$manifest" = yes ] && [ -n "$scene" ]; then
+        printf '<key>UIApplicationSceneManifest</key><dict><key>UISceneConfigurations</key><dict><key>UIWindowSceneSessionRoleApplication</key><array><dict><key>UISceneDelegateClassName</key><string>%s</string></dict></array></dict></dict>\n' "$scene"
+      elif [ "$manifest" = yes ]; then
+        printf '<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>\n'
+      fi
       printf '</dict></plist>\n'
     } > "$app/Info.plist"
   fi
@@ -447,12 +457,12 @@ PY
   contains "$output" "FAIL minimum-ios: minimum iOS 16.4 is older than $IOS_DEPLOYMENT_TARGET, the pinned one: the app would install on an iOS without what it uses" || fail "$output"
 }
 
-@test "a build whose Info.plist names no scene delegate fails scene-lifecycle: the iOS 27 SDK would stop it at launch" {
+@test "a build whose Info.plist has no scene manifest fails scene-lifecycle: the iOS 27 SDK would stop it at launch" {
   local app
-  app="$(fake_app scene=)"
+  app="$(fake_app manifest=no)"
   verify "${RELEASE[@]}" "$app" --no-signing
   [ "$status" -eq 1 ] || fail "status $status: $output"
-  contains "$output" "FAIL scene-lifecycle: Info.plist names no scene delegate (UIApplicationSceneManifest): built with the iOS 27 SDK, the app stops at launch" || fail "$output"
+  contains "$output" "FAIL scene-lifecycle: Info.plist has no scene manifest (UIApplicationSceneManifest): built with the iOS 27 SDK, the app stops at launch" || fail "$output"
   # Only that row: the rest of the build is sound.
   [ "$(grep -c '^FAIL' <<< "$output")" = 1 ] || fail "another row failed: $output"
   # A bare app's delegate, named without its module, passes too.
@@ -462,6 +472,16 @@ PY
   app="$(fake_app at="$BATS_TEST_TMPDIR/expo" 'scene=$(PRODUCT_MODULE_NAME).SceneDelegate')"
   verify "${RELEASE[@]}" "$app" --no-signing
   contains "$output" 'ok scene-lifecycle: scene delegate $(PRODUCT_MODULE_NAME).SceneDelegate' || fail "expo: $output"
+}
+
+# UIKit needs the manifest; the delegate's class may come from code instead,
+# from application(_:configurationForConnecting:options:).
+@test "a scene manifest that names no delegate passes scene-lifecycle, saying the delegate must come from code" {
+  local app
+  app="$(fake_app scene=)"
+  verify "${RELEASE[@]}" "$app" --no-signing
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "ok scene-lifecycle: scene manifest names no delegate class, so the app must return its UISceneConfiguration from application(_:configurationForConnecting:options:)" || fail "$output"
 }
 
 @test "a newer Xcode, with its patch release, passes" {

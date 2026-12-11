@@ -214,7 +214,9 @@ and each row's fix says the rest)
   window and starts React Native, takes deep links in
   `scene:openURLContexts:`, and is named in `Info.plist` under
   `UIApplicationSceneManifest`. `verify-ios`'s `scene-lifecycle` row fails a
-  release build whose `Info.plist` names no scene delegate.
+  release build whose `Info.plist` has no `UIApplicationSceneManifest`; a
+  manifest that names no delegate class passes, and the row says the app must
+  then return its scene configuration from code.
 
 Added, with nothing to change: `dry-run` on the three pipelines;
 `app-env-file` and the `APP_ENV_FILE` secret on `build-ios.yml`,
