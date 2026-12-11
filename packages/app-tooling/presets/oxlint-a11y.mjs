@@ -214,6 +214,18 @@ const expressionHasText = (expression, options) => {
   }
 };
 
+/**
+ * Text a text component reads out beside an image inside it: its own text and
+ * values, or an element in it with text. An element without (the image
+ * itself) adds none.
+ */
+const textBeside = (children, options) =>
+  children.some((child) => {
+    if (child.type === 'JSXElement') return elementHasText(child, options);
+    if (child.type === 'JSXFragment') return childrenHaveText(child.children, options);
+    return textContentIn([child]);
+  });
+
 const elementHasText = (element, options) => {
   if (hidesDescendants(element)) return false;
   if (options.textComponents.includes(nameOf(element))) return textContentIn(element.children);
@@ -245,12 +257,17 @@ const accessibleName = {
 
     /**
      * An image inside a control, or inside an element that is named or hidden,
-     * takes no name of its own: the control or the element carries it.
+     * takes no name of its own: the control or the element carries it. So does
+     * one inside a text component with text, or inside an `accessible` element
+     * with text: React Native makes either one accessibility element, which
+     * reads its text, and never focuses the image on its own.
      */
     const coveredByAncestor = (element) => {
       for (let node = element.parent; node; node = node.parent) {
         if (node.type !== 'JSXElement') continue;
         if (isControl(node) || hasOwnName(node, options) || hidesDescendants(node)) return true;
+        if (options.textComponents.includes(nameOf(node)) && textBeside(node.children, options)) return true;
+        if (isPropOneOf(node, 'accessible', [true]) && childrenHaveText(node.children, options)) return true;
       }
       return false;
     };

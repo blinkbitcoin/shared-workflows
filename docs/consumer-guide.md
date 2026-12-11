@@ -4476,7 +4476,10 @@ It fails on:
   or `label`;
 - an **image** (`Image`, `Svg`, `Icon`, or a component imported from a `.svg`
   file) with no name prop, unless a control or a named or hidden element
-  around it carries the name.
+  around it carries the name, or it sits in a `Text` with text or in an
+  `accessible` element with text (`<Text>Rated <Icon name="star" /> 4.5</Text>`):
+  React Native makes either one accessibility element, which reads its text.
+  An image alone in a plain `View` is still reported.
 
 A name that is empty, blank, `null`, `undefined` or `false` is no name. Props
 spread in count when they are passed through (`{...props}`), when they are an

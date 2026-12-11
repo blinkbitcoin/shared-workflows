@@ -172,6 +172,14 @@ tester.run('accessible-name: images', rule, {
     '<View accessible accessibilityLabel="Paid"><Svg /></View>',
     '<View accessibilityElementsHidden><Image source={x} /></View>',
     '<Pressable onPress={go}>{list.map(() => <Icon />)}</Pressable>',
+    // Inside a Text with text, or an accessible element with text: one element, which reads the text.
+    '<Text>Rated <Icon name="star" /> 4.5</Text>',
+    '<Text>{rating} <Icon name="star" /></Text>',
+    '<Text><Bold>Logo</Bold><Image source={x} /></Text>',
+    '<Text>Rated <Text><Icon name="star" /></Text></Text>',
+    '<Text><>Rated</><Icon name="star" /></Text>',
+    '<View accessible><Icon name="check" /><Text>Paid</Text></View>',
+    '<View accessible={true}><Svg /><Text>{t("paid")}</Text></View>',
     // An SVG module's component, marked or named.
     "import Logo from './logo.svg'; const a = <Logo accessible={false} />",
     // Not an image.
@@ -180,7 +188,19 @@ tester.run('accessible-name: images', rule, {
     { code: "import Logo from './logo.svg'; const a = <Logo />", options: [{ imageModules: '' }] },
   ],
   invalid: [
-    ...['<Image source={logo} />', '<Svg width={4} />', '<View><Icon name="info" /></View>', '<Row icon={<Icon name="info" />} />'].map((code) => ({ code, errors: [image] })),
+    ...[
+      '<Image source={logo} />',
+      '<Svg width={4} />',
+      '<View><Icon name="info" /></View>',
+      '<Row icon={<Icon name="info" />} />',
+      // A Text or an accessible element with no text of its own reads nothing.
+      '<Text><Icon name="star" /></Text>',
+      '<Text><Image source={x} /></Text>',
+      '<View accessible><Icon name="check" /></View>',
+      '<View accessible={false}><Icon name="check" /><Text>Paid</Text></View>',
+      // A View that is not one accessible element: its children are read one by one.
+      '<View><Icon name="check" /><Text>Paid</Text></View>',
+    ].map((code) => ({ code, errors: [image] })),
     { code: "import Logo, { Mark } from './logo.svg'; const a = <><Logo /><Mark /></>", errors: [image, image] },
     { code: '<AppIcon name="x" />', options: [{ images: ['AppIcon'] }], errors: [image] },
   ],
