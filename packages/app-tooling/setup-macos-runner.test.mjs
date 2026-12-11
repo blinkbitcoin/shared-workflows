@@ -77,6 +77,36 @@ test('as a command it reaches the Mac over ssh and passes on its exit status', (
   assert.match(failed.stderr, /could not read the runners' state on mac over ssh/);
 });
 
+// The installed package is what reaches the Mac: runner/, lib/ and setup/ side
+// by side, each kept by package.json `files`, or the setup there finds no
+// lib/common.sh and no setup/ scripts.
+test('as a command it ships runner/, lib/ and setup/ from the package, each of them in its files', () => {
+  const bin = path.join(work, 'ship-bin');
+  const shipped = path.join(work, 'shipped.tar.gz');
+  mkdirSync(bin, { recursive: true });
+  // ssh answers the facts with nothing (a new Mac) and fails the unpack, which
+  // ends the run once the tarball is shipped; scp keeps the tarball.
+  writeFileSync(path.join(bin, 'ssh'), '#!/bin/sh\ncat > /dev/null\ncase "$*" in *" facts "*) exit 0 ;; esac\nexit 1\n');
+  writeFileSync(path.join(bin, 'scp'), `#!/bin/sh\ncp "$2" "${shipped}"\n`);
+  chmodSync(path.join(bin, 'ssh'), 0o755);
+  chmodSync(path.join(bin, 'scp'), 0o755);
+  const { GITHUB_STEP_SUMMARY, RUNNER_HOME, REMOTE_RUNNER_HOME, RUNNER_XCODE_XIP, ...rest } = process.env;
+  const env = { ...rest, PATH: `${bin}:${process.env.PATH}` };
+  const result = spawnSync(process.execPath, [BIN, 'mac', 'https://github.com/example-owner', '--mode', 'tart'], { encoding: 'utf8', env });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /could not unpack the runner files/);
+  const listing = spawnSync('tar', ['-tzf', shipped], { encoding: 'utf8' });
+  assert.equal(listing.status, 0, listing.stderr);
+  const entries = listing.stdout.split('\n').filter(Boolean);
+  for (const file of ['runner/remote-setup.sh', 'runner/host-setup.sh', 'runner/adapters/tart.sh', 'runner/tart/slot.sh', 'lib/common.sh', 'lib/versions.sh', 'setup/lib.sh']) {
+    assert.ok(entries.includes(file), `${file} is not shipped`);
+  }
+  const { files } = JSON.parse(readFileSync(path.join(here, 'package.json'), 'utf8'));
+  for (const top of new Set(entries.map((entry) => entry.split('/')[0]))) {
+    assert.ok(files.includes(top), `${top}/ is shipped to the Mac but not in package.json files, so the installed package lacks it`);
+  }
+});
+
 test('main answers --help with its usage on stdout and exit 0, before anything else', () => {
   const out = [];
   const code = main(['--help'], { log: (line) => out.push(line), run: () => assert.fail('--help ran something') });
