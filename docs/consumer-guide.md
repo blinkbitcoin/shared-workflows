@@ -625,8 +625,9 @@ It arrives in the next release after shared-workflows v0.30.0 and app-tooling
   `pr-title.yml`, `pr-closed.yml`, `ci-security.yml`, and `ci-web.yml` and `cd-web.yml` for an Expo app with
   `react-native-web`. A caller is created at the ref the app's own callers
   already pin (a full SHA with its `# vX.Y.Z`, as the one-pin rule wants); in
-  an app with none, at this package's commit and the release tag on it (`@v0`,
-  with a note, when no release tag is there). It is not created at all where the app already calls one of its workflows from a file of
+  an app with none, at this package's commit and the release tag on it (or, with a note,
+  at the examples' own pin, a release commit with its `# vX.Y.Z`, when no
+  release tag is there or git cannot list them). It is not created at all where the app already calls one of its workflows from a file of
   its own. The callers decide the profiles, so the run that creates them also
   brings what they need.
 - **`security-settings.json`**, the package's defaults file as it is, for an
@@ -1131,7 +1132,7 @@ concurrency:
 jobs:
   web:
     name: Deploy
-    uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: read
       # The called workflow's `deploy` job needs these; a called job can only
@@ -2058,7 +2059,7 @@ permissions:
 jobs:
   dependency-age:
     name: Dependency age
-    uses: blinkbitcoin/shared-workflows/.github/workflows/check-dependency-age.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/check-dependency-age.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
 ```
 
 ## Release workflows
