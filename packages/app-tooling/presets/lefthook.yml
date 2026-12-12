@@ -67,8 +67,6 @@ pre-push:
     unused:
       run: pnpm check:unused
     unit:
-      # No `--` before the flags: jest's parser stops at it and reads what
-      # follows as filename patterns, so `--passWithNoTests` became a pattern
-      # matching nothing and every push whose commits touched no test file was
-      # rejected. pnpm 12 forwards trailing arguments to the script without it.
-      run: pnpm test --changedSince=origin/main --passWithNoTests
+      # The tests of what changed since origin/main, or every test while there
+      # is no origin/main yet: a repository's first push. The script says why.
+      run: bash node_modules/@blinkbitcoin/app-tooling/hooks/test-changed.sh

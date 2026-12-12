@@ -1085,14 +1085,20 @@ whole contract, with an example of what an app adds to the prompt.
 
 ## Git hooks and machine setup
 
-Two more scripts, for a repository's own hooks and setup rather than for CI:
+Three more scripts, for a repository's own hooks and setup rather than for CI:
 
 ```sh
+bash node_modules/@blinkbitcoin/app-tooling/hooks/test-changed.sh
 bash node_modules/@blinkbitcoin/app-tooling/hooks/install-if-lockfile-changed.sh post-merge {1}
 bash node_modules/@blinkbitcoin/app-tooling/hooks/install-if-lockfile-changed.sh post-checkout {1} {2} {3}
 bash node_modules/@blinkbitcoin/app-tooling/ci/maestro-install.sh
 ```
 
+- `hooks/test-changed.sh` is the shared preset's `pre-push` unit tests: `pnpm
+  test --changedSince=origin/main --passWithNoTests`, or every test while there
+  is no `origin/main` yet. A repository's first push has none, and jest's
+  `--changedSince` fails on the unknown revision, so that push used to be
+  refused until the hook was skipped by hand.
 - `hooks/install-if-lockfile-changed.sh` reinstalls dependencies when a merge or
   a branch checkout moved the lockfile, from lefthook's `post-merge` and
   `post-checkout` with git's own hook arguments. It works out the revisions

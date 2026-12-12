@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
@@ -39,6 +39,12 @@ test("the template's future lefthook.yml runs today's hooks", () => {
   assert.deepEqual(commands.biome.glob, BIOME_GLOB);
   commands.oxlint.glob = today['pre-commit'].commands.oxlint.glob;
   commands.biome.glob = today['pre-commit'].commands.biome.glob;
+  // And the unit tests run through the package's hook, which runs every test
+  // where today's command failed: a first push, with no origin/main yet.
+  const { unit } = future['pre-push'].commands;
+  assert.equal(unit.run, 'bash node_modules/@blinkbitcoin/app-tooling/hooks/test-changed.sh');
+  assert.ok(existsSync(path.join(PACKAGE, 'hooks', 'test-changed.sh')), 'the package ships the hook');
+  unit.run = today['pre-push'].commands.unit.run;
   assert.deepStrictEqual(future, today);
 });
 

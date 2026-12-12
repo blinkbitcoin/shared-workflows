@@ -45,7 +45,8 @@ scripts/runner/     self-hosted macOS runners: host-setup (the Mac, then the mod
 scripts/setup/      a consumer's machine setup (toolchain, android, ios, all), pins in lib/versions.sh
                     (generated from packages/app-tooling/versions.json)
 scripts/web/        web export, Playwright install and run
-scripts/hooks/      git hooks a consumer installs from the package (install-if-lockfile-changed)
+scripts/hooks/      git hooks a consumer installs from the package (install-if-lockfile-changed,
+                    test-changed)
 scripts/self/       this repo's own upkeep (check-version-pins, render-versions, render-interfaces,
                     render-caller-permissions,
                     tag-major, smoke-android-sdk (the Android SDK the harness provisions), package-copies, pack-app-tooling,

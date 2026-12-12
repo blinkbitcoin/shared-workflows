@@ -378,9 +378,6 @@ needs:
   environment, as the template's do. fastlane writes `fastlane/README.md` on
   every run, which the format check then reads: add `**/fastlane/README.md`
   to `.gitignore`.
-- **The first push of a new repository** skips the pre-push `unit` hook
-  (`LEFTHOOK_EXCLUDE=unit git push`): it runs `jest --changedSince=origin/main`,
-  and there is no `origin/main` yet.
 
 The fingerprint `build-prepare.yml` records is then a sha256 over the tracked
 native files and the lockfile rather than `@expo/fingerprint`'s, under the same

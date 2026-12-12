@@ -52,6 +52,7 @@ copies=(
   scripts/ci/maestro-install.sh:ci/maestro-install.sh
   scripts/checks/expo-health.sh:checks/expo-health.sh
   scripts/hooks/install-if-lockfile-changed.sh:hooks/install-if-lockfile-changed.sh
+  scripts/hooks/test-changed.sh:hooks/test-changed.sh
   scripts/lib/common.sh:lib/common.sh
   scripts/lib/release-env.sh:lib/release-env.sh
   scripts/lib/git-clean.sh:lib/git-clean.sh
