@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.14.0](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.13.0...app-tooling-v0.14.0) (2026-12-12)
+
+
+### Features
+
+* **app-tooling:** sync-tooling removes prettier from an app it adopts, as it removes eslint ([#272](https://github.com/blinkbitcoin/shared-workflows/issues/272)) ([2469c23](https://github.com/blinkbitcoin/shared-workflows/commit/2469c23c945d26455eab348e096c22770b9e7bcc))
+
+
+### Bug Fixes
+
+* **app-tooling:** the pre-push unit hook runs every test on a repository's first push ([#271](https://github.com/blinkbitcoin/shared-workflows/issues/271)) ([71f8aa1](https://github.com/blinkbitcoin/shared-workflows/commit/71f8aa1b5bd80917ebffce56e1eb955ed4f536df))
+
 ## [0.13.0](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.12.0...app-tooling-v0.13.0) (2026-12-11)
 
 
