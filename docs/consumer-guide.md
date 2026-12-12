@@ -185,7 +185,7 @@ variable, secret or permission a caller now has to provide, and every required
   followed by `/manifest`.
 
 **`package.json` and the repository's own files** (new required contract
-rows; `pnpm exec sync-tooling` makes the package changes of the first three,
+rows; `pnpm exec sync-tooling` makes the package changes of the first four,
 and each row's fix says the rest)
 
 - **`dev-dependency-pins.package-json`** holds the shared npm packages at the
@@ -200,6 +200,11 @@ and each row's fix says the rest)
   packages; carry the repository's own rules to `oxlint.config.mts` or
   `biome.json`. The `ignores-workflows` row that read the ESLint
   configuration now reads `oxlint.config.mts`.
+- **`no-copy.prettier-configuration`** fails on any `.prettierrc*` or
+  `prettier.config.*`: Biome replaces Prettier, and `check:format` is
+  `biome format .`. `sync-tooling` deletes it with any `.prettierignore` and
+  the Prettier-only packages; carry the repository's own formatting options to
+  `biome.json`.
 - **`runtime-prereleases.package-json`** fails on a prerelease in
   `dependencies` or `optionalDependencies` unless the `dependencyAge` section
   of `app-tooling.json` names it with a reason; or pin a stable release
@@ -599,6 +604,26 @@ It arrives in the next release after shared-workflows v0.30.0 and app-tooling
   [Adopting an existing repository](adopting-an-existing-repo.md#an-apps-own-eslint-rules)).
   The contract's `no-copy.eslint-configuration` row keeps a configuration from
   coming back.
+- **Prettier, which Biome replaces.** Biome formats (`check:format` is
+  `biome format .`), and an editor that finds a Prettier configuration formats
+  with Prettier instead. So a `.prettierrc` (or its `.json`, `.json5`, `.yaml`,
+  `.yml`, `.toml`, `.js`, `.cjs`, `.mjs`, `.ts`, `.cts` or `.mts` form, the
+  `.prettierrc.js` React Native's own template writes among them) or a
+  `prettier.config.*` (`.js`, `.cjs`, `.mjs`, `.ts`, `.cts` or `.mts`) is
+  deleted with any `.prettierignore`, a `prettier` key leaves `package.json`,
+  and `prettier`, every `prettier-plugin-*` and `prettier-config-*`, every
+  `@prettier/*` package and every scoped `@scope/prettier-plugin*` and
+  `@scope/prettier-config*` are dropped from `dependencies` and
+  `devDependencies`. `eslint-config-prettier` and `eslint-plugin-prettier` go
+  with ESLint above. `prettier` stays while a file other than the Prettier
+  configuration imports it (a script that formats what it writes), and the run
+  names that file. A script that still runs `prettier` is rewritten as one that
+  runs `eslint` is (`check:format` becomes `biome format .`), after the ESLint
+  rewrite, so `eslint . && prettier --check .` loses both and is deleted.
+  `--check` and the doctor name each first, so carry the app's own formatting
+  options to `biome.json` and the paths `.prettierignore` lists to its
+  `formatter.includes` before a run. The contract's
+  `no-copy.prettier-configuration` row keeps a configuration from coming back.
 - **The platform versions**: a bare app's Gradle, Podfile and Xcode project raised
   to the latest Android SDK and the latest iOS as the minimum; an Expo app given
   `expo-build-properties`, and told to apply `withPlatformVersions` in its
@@ -3778,7 +3803,7 @@ has a shared command all the same, which fixes with both linters the way
 `check:lint` checks with both, on the same paths and with the same flags:
 `biome check --write . && oxlint --fix --deny-warnings .` (oxlint's `--fix`
 applies what it can fix and reports the rest). sync-tooling gives it to an app
-whose own `fix:lint` ran ESLint (`SHARED_FIX_SCRIPTS` in
+whose own `fix:lint` ran ESLint or Prettier (`SHARED_FIX_SCRIPTS` in
 `lib/sync-scripts.mjs`), and leaves any other `fix:lint` alone.
 
 ## The web build / E2E contract

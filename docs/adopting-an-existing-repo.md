@@ -147,6 +147,7 @@ is a warning in the report, not a failure. See
 | every gate CI runs, reachable from `make ci` | required | check.yml and test-unit.yml, against your Makefile |
 | every gate `make ci` runs, run by CI | required | your Makefile, against check.yml and test-unit.yml |
 | no `eslint.config.js`, `eslint.config.mjs`, `eslint.config.cjs`, `eslint.config.ts`, `eslint.config.mts`, `eslint.config.cts`, `.eslintrc.js`, `.eslintrc.cjs`, `.eslintrc.yaml`, `.eslintrc.yml`, `.eslintrc.json` or `.eslintrc` | required | the lint rules @blinkbitcoin/app-tooling ships as the oxlint and Biome presets, which replace ESLint (docs/decisions/0026); an ESLint configuration is run by nothing and its rules check nothing |
+| no `.prettierrc`, `.prettierrc.json`, `.prettierrc.yml`, `.prettierrc.yaml`, `.prettierrc.json5`, `.prettierrc.js`, `.prettierrc.ts`, `.prettierrc.mjs`, `.prettierrc.mts`, `.prettierrc.cjs`, `.prettierrc.cts`, `.prettierrc.toml`, `prettier.config.js`, `prettier.config.ts`, `prettier.config.mjs`, `prettier.config.mts`, `prettier.config.cjs` or `prettier.config.cts` | required | the formatting @blinkbitcoin/app-tooling ships as the Biome preset, which replaces Prettier; a Prettier configuration is checked by nothing, and an editor that finds it formats with Prettier, against Biome |
 | no `scripts/setup`, `scripts/doctor.mjs` or `scripts/doctor.test.mjs` | required | the machine setup (setup/*.sh) and the doctor (bin/doctor.mjs, doctor.requirements.json) @blinkbitcoin/app-tooling ships; a copy in your repository is compared with them by nothing and drifts |
 | `expo-build-properties` | required (Expo apps only) | build-ios.yml, build-android.yml and test-e2e.yml, through the expo/platform-versions preset an app.config applies |
 | `biome.json` | optional — a fallback runs | your own lint gate, which walks the whole tree |
@@ -312,6 +313,28 @@ A rule neither has is dropped with ESLint; `npx @oxlint/migrate` lists what it
 cannot carry. `globals`, `typescript-eslint` and `@typescript-eslint/*` stay in
 `package.json` while a file other than the ESLint configuration imports them,
 and `sync-tooling` names that file.
+
+## An app's own Prettier options
+
+Biome formats in this family: `check:format` is `biome format .`, and the
+shared `biome.json` preset holds the formatting. React Native's own template
+ships Prettier (`.prettierrc.js` and `prettier`), and an editor that finds a
+Prettier configuration formats with Prettier, against Biome. So
+`pnpm exec sync-tooling` deletes a `.prettierrc*` or `prettier.config.*` (with
+any `.prettierignore` and `package.json` `prettier` key), drops `prettier`, its
+plugins and shareable configurations, rewrites each script that still runs
+`prettier` as it does one that runs `eslint`, and the contract's
+`no-copy.prettier-configuration` row fails while a configuration is there.
+`sync-tooling --check` names each of them first. Most apps need none of their
+Prettier options, since the preset is the family's formatting; to keep one,
+set it in `biome.json` beside the preset it extends (`formatter.lineWidth` for
+`printWidth`, `javascript.formatter.quoteStyle` for `singleQuote`), and add
+the paths `.prettierignore` lists to `formatter.includes` as `!` patterns.
+`pnpm exec biome migrate --write prettier` translates both, but it writes
+Prettier's default for every option too, each overriding the shared preset:
+keep only the lines you mean. `prettier` stays in `package.json` while a file
+other than the Prettier configuration imports it, and `sync-tooling` names that
+file.
 
 ## A bare React Native app
 

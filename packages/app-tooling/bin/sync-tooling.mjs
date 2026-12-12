@@ -57,9 +57,14 @@
 // is deleted and the packages only ESLint uses dropped from package.json;
 // eslint-plugin-expo stays for the oxlint preset, and globals and the
 // TypeScript ESLint packages stay while another file imports them
-// (lib/sync-eslint.mjs). A script that
-// still runs eslint takes the shared command of its name, or loses its eslint
-// commands when there is none.
+// (lib/sync-eslint.mjs). Biome formats, so a Prettier configuration
+// (.prettierrc, its .json, .json5, .yaml, .yml, .toml and JavaScript and
+// TypeScript forms, or prettier.config.*, with .prettierignore and
+// package.json's prettier key) is deleted the same way, and prettier, its
+// plugins and shareable configurations dropped; prettier stays while another
+// file imports it (lib/sync-prettier.mjs). A script that still runs eslint or
+// prettier takes the shared command of its name, or loses those commands when
+// there is none, or goes when nothing is left (lib/sync-scripts.mjs).
 //
 // A new ci.yml has no E2E job while .maestro/ holds no flow, and a run ends with
 // the next steps the app as it now is asks for: variables, secrets, repository
@@ -100,12 +105,13 @@ import {
 } from '../lib/sync-files.mjs';
 import { flowsDirectory, nextSteps } from '../lib/sync-next-steps.mjs';
 import { applyDevDependencies, describeDevDependencyDrift, devDependencyDrift, readDevDependencies, wantedDevDependencies, wantedExpoPackages } from '../lib/sync-dependencies.mjs';
-import { SHARED_SCRIPTS, sharedCommand } from '../lib/sync-scripts.mjs';
+import { SHARED_SCRIPTS, sharedCommand, withScripts } from '../lib/sync-scripts.mjs';
 import { migratedPackage, migrationNotes, migrationPlan, workspaceYaml } from '../lib/sync-package-manager.mjs';
 import { platformFilesPlan } from '../lib/sync-platform-files.mjs';
 import { tsconfigManual } from '../lib/sync-tsconfig.mjs';
 import { WORKSPACE, workspaceWithBuilds } from '../lib/sync-workspace.mjs';
-import { ESLINT_IGNORE_FILES, eslintPlan, withEslintScripts, withoutEslint } from '../lib/sync-eslint.mjs';
+import { ESLINT_IGNORE_FILES, eslintPlan, withoutEslint } from '../lib/sync-eslint.mjs';
+import { PRETTIER_IGNORE_FILES, prettierPlan, withoutPrettier } from '../lib/sync-prettier.mjs';
 import { callerPins, isCommit, linkedDeps, linkSpec, refFromRemote, SHARED, sharedDeps, specFor } from '../lib/pin.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 
@@ -224,7 +230,8 @@ export function notAClone(dir, io) {
  * What sync-tooling would change in an app, as `{ missingScripts,
  * scriptsWithoutSharedCommand, differing, drift, missingExpoPackages,
  * packagesNotInstalled, files, gitignore, mise, hooksNotInstalled, makefile,
- * loops, migration, appToolingMissing, platformFiles, tsconfig, eslint }`: the scripts to add
+ * loops, migration, appToolingMissing, platformFiles, tsconfig, eslint,
+ * prettier }`: the scripts to add
  * (name to command), the required scripts with no shared command, the scripts
  * that differ from the shared one, the dev dependencies off their shared
  * version, the SDK-tied packages to add, and the pinned packages node_modules
@@ -238,8 +245,9 @@ export function notAClone(dir, io) {
  * platform versions in its own files (`{ edits, manual }`,
  * lib/sync-platform-files.mjs), and each step TypeScript 7 needs in its
  * tsconfig.json (lib/sync-tsconfig.mjs), each caller that passes an older
- * hosted macOS image as macos-runner, and the ESLint configuration,
- * packages and scripts to remove or rewrite (lib/sync-eslint.mjs).
+ * hosted macOS image as macos-runner, and the ESLint and the Prettier
+ * configuration, packages and scripts to remove or rewrite (lib/sync-eslint.mjs,
+ * lib/sync-prettier.mjs).
  *
  * The CI callers it would create are counted as there already: they decide the
  * profiles, so a fresh app gets what its new callers need in the same run. A
@@ -290,10 +298,14 @@ export function plan(given, contract, devDependencies) {
   // it; a script with none (want null) is the app's to fix.
   const loops = (makefile.foreign ? [] : loopingScripts(consumer.scripts)).map((name) => ({ name, have: consumer.scripts[name], want: SHARED_SCRIPTS[name] ?? null }));
   const eslint = eslintPlan(consumer.pkg, consumer.root, consumer.io);
-  // A script that runs ESLint is rewritten, not noted as the app's own.
+  // Prettier's scripts are read as ESLint's rewrite leaves them, so a script
+  // that runs both loses both, and the two rewrites apply in this order.
+  const prettier = prettierPlan({ ...consumer.pkg, scripts: withScripts(consumer.pkg.scripts, eslint.scripts) }, consumer.root, consumer.io);
+  // A script that runs ESLint or Prettier is rewritten, not noted as the app's own.
+  const rewritten = new Set([...eslint.scripts, ...prettier.scripts].map((script) => script.name));
   const differing = Object.entries(SHARED_SCRIPTS)
     .filter(([name, command]) => consumer.scripts[name] !== undefined && consumer.scripts[name] !== command && !loops.some((loop) => loop.name === name))
-    .filter(([name]) => !eslint.scripts.some((script) => script.name === name))
+    .filter(([name]) => !rewritten.has(name))
     .map(([name, command]) => ({ name, have: consumer.scripts[name], want: command }));
   return {
     missingScripts,
@@ -319,6 +331,7 @@ export function plan(given, contract, devDependencies) {
     tsconfig: tsconfigManual(consumer.root, consumer.io),
     runners: staleRunners(results),
     eslint,
+    prettier,
     workspace: workspaceWithBuilds(consumer.io.read(path.join(consumer.root, WORKSPACE)), devDependencies.allowBuilds),
   };
 }
@@ -348,12 +361,57 @@ function installedVersion(consumer, name) {
 
 const looping = ({ name, have }) => `the "${name}" script runs "${have}", which sync/app.mk runs back as pnpm ${name}`;
 
-/** A script that runs ESLint, and what sync-tooling does with it, in words. */
-function describeEslintScript({ name, have, want }) {
-  const runs = `the "${name}" script runs ESLint ("${have}"), which oxlint and Biome replace`;
+/**
+ * The tools sync-tooling removes, in the order it reads and applies them: the
+ * plan's key for each, and the words its findings and its log name it with.
+ */
+const REMOVED = [
+  {
+    key: 'eslint',
+    name: 'ESLint',
+    ignoreFiles: ESLINT_IGNORE_FILES,
+    configuration: 'an ESLint configuration',
+    configKey: 'eslintConfig',
+    holdsKey: 'an eslintConfig',
+    which: 'which oxlint and Biome replace',
+    because: 'oxlint and Biome replace ESLint',
+    options: "carry the app's own rules to oxlint.config.mts or biome.json first",
+    paths: "carry the paths it lists to oxlint.config.mts's ignorePatterns or biome.json's files.includes first",
+  },
+  {
+    key: 'prettier',
+    name: 'Prettier',
+    ignoreFiles: PRETTIER_IGNORE_FILES,
+    configuration: 'a Prettier configuration',
+    configKey: 'prettier',
+    holdsKey: 'a prettier key',
+    which: 'which Biome replaces',
+    because: 'Biome replaces Prettier',
+    options: "carry the app's own formatting options to biome.json first",
+    paths: "carry the paths it lists to biome.json's formatter.includes first",
+  },
+];
+
+/** A script that runs a removed tool, and what sync-tooling does with it, in words. */
+function describeRemovedScript(tool, { name, have, want }) {
+  const runs = `the "${name}" script runs ${tool.name} ("${have}"), ${tool.which}`;
   if (want === null) return `${runs}: sync-tooling deletes it, as it runs nothing else`;
   if (want === sharedCommand(name)) return `${runs}: sync-tooling sets it to the shared "${want}"`;
-  return `${runs}: sync-tooling removes the ESLint command, leaving "${want}"`;
+  return `${runs}: sync-tooling removes the ${tool.name} command, leaving "${want}"`;
+}
+
+/** What sync-tooling removes or rewrites of `tool` (REMOVED), as `--check` problems. */
+function describeRemoval(tool, removal) {
+  return [
+    ...removal.files.map((file) =>
+      tool.ignoreFiles.includes(file)
+        ? `${file} is ${tool.name}'s ignore file, which nothing reads once ${tool.name} is gone: sync-tooling deletes it; ${tool.paths}`
+        : `${file} is ${tool.configuration}, ${tool.which}: sync-tooling deletes it; ${tool.options}`,
+    ),
+    ...(removal.configKey ? [`package.json holds ${tool.holdsKey}, ${tool.which}: sync-tooling drops it; ${tool.options}`] : []),
+    ...removal.packages.map(({ name, field }) => `${name} is only for ${tool.name}, ${tool.which}: sync-tooling drops it from ${field}`),
+    ...removal.scripts.map((script) => describeRemovedScript(tool, script)),
+  ];
 }
 
 /**
@@ -407,22 +465,13 @@ export function describePlan(changes) {
       ...(changes.mise ? ['.mise.toml does not hold the shared tools at their pinned versions, between # app-tooling:start and # app-tooling:end'] : []),
       ...(changes.makefile.text === null ? [] : [changes.makefile.created ? 'Makefile is missing; the shared one includes sync/app.mk' : 'the Makefile does not hold the gates CI runs for this app, between # app-tooling:start and # app-tooling:end']),
       ...changes.platformFiles.edits.map((edit) => `${edit.path} is below the platform versions: sync-tooling raises ${edit.change}`),
-      ...changes.eslint.files.map((file) =>
-        ESLINT_IGNORE_FILES.includes(file)
-          ? `${file} is ESLint's ignore file, which nothing reads once ESLint is gone: sync-tooling deletes it; carry the paths it lists to oxlint.config.mts's ignorePatterns or biome.json's files.includes first`
-          : `${file} is an ESLint configuration, which oxlint and Biome replace: sync-tooling deletes it; carry the app's own rules to oxlint.config.mts or biome.json first`,
-      ),
-      ...(changes.eslint.configKey
-        ? ["package.json holds an eslintConfig, which oxlint and Biome replace: sync-tooling drops it; carry the app's own rules to oxlint.config.mts or biome.json first"]
-        : []),
-      ...changes.eslint.packages.map(({ name, field }) => `${name} is only for ESLint, which oxlint and Biome replace: sync-tooling drops it from ${field}`),
-      ...changes.eslint.scripts.map(describeEslintScript),
+      ...REMOVED.flatMap((tool) => describeRemoval(tool, changes[tool.key])),
     ],
     notes: [
       ...changes.differing.map(({ name, have, want }) => `the "${name}" script is the app's own ("${have}"); the shared one is "${want}"`),
       ...(changes.hooksNotInstalled ? [`the "prepare" script is the app's own and does not run ${PREPARE}, so the git hooks are not installed: add it`] : []),
       ...(changes.makefile.foreign ? [`the Makefile is the app's own and does not include the shared targets: put "${MAKE_INCLUDE}" at its top, delete the targets that file defines, and run sync-tooling`] : []),
-      ...changes.eslint.kept.map(({ name, files }) => `${name} stays in package.json: ${files.join(', ')} import${files.length === 1 ? 's' : ''} it`),
+      ...REMOVED.flatMap((tool) => changes[tool.key].kept).map(({ name, files }) => `${name} stays in package.json: ${files.join(', ')} import${files.length === 1 ? 's' : ''} it`),
     ],
   };
 }
@@ -724,23 +773,31 @@ export function main(
     return 0;
   }
 
-  const changed = added.length > 0 || unlooped.length > 0 || changes.drift.length > 0 || changes.eslint.packages.length > 0 || changes.eslint.scripts.length > 0 || changes.eslint.configKey;
+  const removesFromPackage = REMOVED.some(({ key }) => changes[key].packages.length > 0 || changes[key].scripts.length > 0 || changes[key].configKey);
+  const changed = added.length > 0 || unlooped.length > 0 || changes.drift.length > 0 || removesFromPackage;
   if (changed) {
-    const pkg = withoutEslint(applyDevDependencies(consumer.pkg, changes.drift), changes.eslint);
-    pkg.scripts = withEslintScripts({ ...consumer.scripts, ...changes.missingScripts, ...Object.fromEntries(unlooped.map((loop) => [loop.name, loop.want])) }, changes.eslint.scripts);
+    const pkg = withoutPrettier(withoutEslint(applyDevDependencies(consumer.pkg, changes.drift), changes.eslint), changes.prettier);
+    const scripts = { ...consumer.scripts, ...changes.missingScripts, ...Object.fromEntries(unlooped.map((loop) => [loop.name, loop.want])) };
+    // In REMOVED's order: Prettier's rewrite reads what ESLint's leaves (plan).
+    pkg.scripts = withScripts(withScripts(scripts, changes.eslint.scripts), changes.prettier.scripts);
     write(path.join(consumer.root, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`);
     for (const name of added) log(`added the "${name}" script`);
     for (const loop of unlooped) log(`set the "${loop.name}" script to the shared "${loop.want}": "${loop.have}" looped through sync/app.mk`);
     for (const entry of changes.drift) log(`${entry.name} ${entry.have === null ? 'added at' : `${entry.have} ->`} ${entry.want}`);
-    if (changes.eslint.configKey) log('dropped the eslintConfig key from package.json: oxlint and Biome replace ESLint');
-    for (const { name, field } of changes.eslint.packages) log(`dropped ${name} from ${field}: oxlint and Biome replace ESLint`);
-    for (const { name, have, want } of changes.eslint.scripts) {
-      log(want === null ? `deleted the "${name}" script ("${have}"): it ran only ESLint` : `the "${name}" script: "${have}" -> "${want}": oxlint and Biome replace ESLint`);
+    for (const tool of REMOVED) {
+      const removal = changes[tool.key];
+      if (removal.configKey) log(`dropped the ${tool.configKey} key from package.json: ${tool.because}`);
+      for (const { name, field } of removal.packages) log(`dropped ${name} from ${field}: ${tool.because}`);
+      for (const { name, have, want } of removal.scripts) {
+        log(want === null ? `deleted the "${name}" script ("${have}"): it ran only ${tool.name}` : `the "${name}" script: "${have}" -> "${want}": ${tool.because}`);
+      }
     }
   }
-  for (const file of changes.eslint.files) {
-    rmSync(path.join(consumer.root, file), { force: true });
-    log(`deleted ${file}: oxlint and Biome replace ESLint`);
+  for (const tool of REMOVED) {
+    for (const file of changes[tool.key].files) {
+      rmSync(path.join(consumer.root, file), { force: true });
+      log(`deleted ${file}: ${tool.because}`);
+    }
   }
   // The files need no install: a starter is written only where there is none,
   // and the two kept-current files only where they differ.
@@ -770,7 +827,7 @@ export function main(
     log(`${edit.path}: raised ${edit.change}`);
   }
   if (changes.workspace.text !== null) allowBuilds(consumer.root, consumer.io, devDependencies.allowBuilds, effects);
-  const wrote = changes.eslint.files.length > 0 || changes.files.length > 0 || changes.gitignore.length > 0 || changes.mise !== null || changes.makefile.text !== null || changes.platformFiles.edits.length > 0 || changes.workspace.text !== null;
+  const wrote = REMOVED.some(({ key }) => changes[key].files.length > 0) || changes.files.length > 0 || changes.gitignore.length > 0 || changes.mise !== null || changes.makefile.text !== null || changes.platformFiles.edits.length > 0 || changes.workspace.text !== null;
   if (args.install) {
     // That package is added with pnpm add instead (viaPnpm), and the run ends on
     // the manual step, not Expo's error.

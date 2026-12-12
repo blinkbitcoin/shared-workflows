@@ -58,6 +58,7 @@ import {
 } from './bin/check-contract.mjs';
 import { readDevDependencies } from './lib/sync-dependencies.mjs';
 import { ESLINT_CONFIGURATIONS } from './lib/sync-eslint.mjs';
+import { PRETTIER_CONFIGURATIONS } from './lib/sync-prettier.mjs';
 
 // A consumer, as the checks see one. No temp directories: `io` is the only way
 // any check reaches a disk, so a fixture is an object literal.
@@ -1438,6 +1439,18 @@ test('an ESLint configuration blocks the contract check, and the fix names what 
   // The row names exactly the files sync-tooling deletes, legacy .eslintrc ones included.
   assert.deepEqual(result.req.target, ESLINT_CONFIGURATIONS);
   assert.equal(check(readContract(), consumer({ callers: { 'ci.yml': CALLER } })).find((r) => r.req.id === 'no-copy.eslint-configuration').level, 'ok');
+});
+
+test('a Prettier configuration blocks the contract check, and the fix names what replaces it and where the options go', () => {
+  const c = consumer({ files: { '.prettierrc.js': '' }, callers: { 'ci.yml': CALLER } });
+  const result = check(readContract(), c).find((r) => r.req.id === 'no-copy.prettier-configuration');
+  assert.equal(result.level, 'fail');
+  assert.equal(result.reason, '.prettierrc.js is a copy of the formatting @blinkbitcoin/app-tooling ships as the Biome preset, which replaces Prettier: use that instead');
+  assert.match(result.req.fix, /Biome replaces Prettier/);
+  assert.match(result.req.fix, /biome\.json/);
+  // The row names exactly the files sync-tooling deletes, every name Prettier reads.
+  assert.deepEqual(result.req.target, PRETTIER_CONFIGURATIONS);
+  assert.equal(check(readContract(), consumer({ callers: { 'ci.yml': CALLER } })).find((r) => r.req.id === 'no-copy.prettier-configuration').level, 'ok');
 });
 
 test('a copy blocks the contract check wherever check.yml is called, named by what it copies', () => {

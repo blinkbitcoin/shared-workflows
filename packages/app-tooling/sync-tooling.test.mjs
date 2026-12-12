@@ -288,6 +288,7 @@ test('plan is what main applies: nothing for an app that has it all', () => {
     tsconfig: [],
     runners: [],
     eslint: { files: [], packages: [], kept: [], scripts: [], configKey: false },
+    prettier: { files: [], packages: [], kept: [], scripts: [], configKey: false },
     workspace: { text: null, added: [], manual: null },
   });
 });
@@ -521,6 +522,98 @@ test('an ESLint configuration alone is deleted, and globals stays while another 
   assert.ok(log.includes('note: globals stays in package.json: browser.mjs, worker.mjs import it'));
   assert.equal(existsSync(path.join(dir, 'eslint.config.js')), false);
   assert.equal(read(dir).devDependencies.globals, '^16.0.0');
+});
+
+test('a Prettier configuration is deleted and the packages only Prettier uses dropped; --check and the doctor name each first', () => {
+  const io = { ...defaultIo, tracked: () => false };
+  const prettierOnly = { prettier: '2.8.8', 'prettier-plugin-organize-imports': '^4.0.0', '@trivago/prettier-plugin-sort-imports': '^5.0.0' };
+  const dir = app({ ...BARE, devDependencies: { ...prettierOnly, 'eslint-plugin-expo': devDependencies.pins['eslint-plugin-expo'] } });
+  writeFileSync(path.join(dir, '.prettierrc.js'), 'module.exports = { singleQuote: true };\n');
+  writeFileSync(path.join(dir, 'prettier.config.mjs'), 'export default {};\n');
+  writeFileSync(path.join(dir, '.prettierignore'), 'ios\n');
+  writeFileSync(path.join(dir, 'package.json'), `${JSON.stringify({ ...read(dir), prettier: { semi: false } }, null, 2)}\n`);
+  const expected = [
+    ".prettierrc.js is a Prettier configuration, which Biome replaces: sync-tooling deletes it; carry the app's own formatting options to biome.json first",
+    "prettier.config.mjs is a Prettier configuration, which Biome replaces: sync-tooling deletes it; carry the app's own formatting options to biome.json first",
+    ".prettierignore is Prettier's ignore file, which nothing reads once Prettier is gone: sync-tooling deletes it; carry the paths it lists to biome.json's formatter.includes first",
+    "package.json holds a prettier key, which Biome replaces: sync-tooling drops it; carry the app's own formatting options to biome.json first",
+    ...Object.keys(prettierOnly).map((name) => `${name} is only for Prettier, which Biome replaces: sync-tooling drops it from devDependencies`),
+  ];
+  const checked = run(['--check'], dir);
+  assert.equal(checked.code, 1);
+  for (const line of expected) assert.ok(checked.error.includes(line), line);
+  for (const line of expected) assert.ok(syncFindings(dir, { io }).problems.includes(line), `the doctor: ${line}`);
+  assert.ok(existsSync(path.join(dir, '.prettierrc.js')), '--check deletes nothing');
+
+  const { code, log } = run([], dir);
+  assert.equal(code, 0);
+  for (const file of ['.prettierrc.js', 'prettier.config.mjs', '.prettierignore']) {
+    assert.equal(existsSync(path.join(dir, file)), false, file);
+    assert.ok(log.includes(`deleted ${file}: Biome replaces Prettier`), file);
+  }
+  assert.ok(log.includes('dropped the prettier key from package.json: Biome replaces Prettier'));
+  const pkg = read(dir);
+  assert.equal(pkg.prettier, undefined);
+  for (const name of Object.keys(prettierOnly)) {
+    assert.equal(pkg.devDependencies[name], undefined, name);
+    assert.ok(log.includes(`dropped ${name} from devDependencies: Biome replaces Prettier`), name);
+  }
+  for (const line of expected) assert.ok(!syncFindings(dir, { io }).problems.includes(line), `fixed: ${line}`);
+});
+
+test('a script that still runs Prettier takes the shared command, or loses its prettier; one that runs ESLint too loses both; --check and the doctor name each first', () => {
+  const io = { ...defaultIo, tracked: () => false };
+  const scripts = {
+    'check:format': 'prettier --check .',
+    format: 'prettier --write .',
+    'fix:imports': 'biome check --write . && prettier --write .',
+    lint: 'eslint . && prettier --check .',
+    start: 'expo start',
+  };
+  const dir = app({ ...BARE, scripts });
+  const runs = (name, have = scripts[name]) => `the "${name}" script runs Prettier ("${have}"), which Biome replaces`;
+  const expected = [
+    `${runs('check:format')}: sync-tooling sets it to the shared "${SHARED_SCRIPTS['check:format']}"`,
+    `${runs('format')}: sync-tooling deletes it, as it runs nothing else`,
+    `${runs('fix:imports')}: sync-tooling removes the Prettier command, leaving "biome check --write ."`,
+    // ESLint's rewrite comes first, and Prettier's reads what it leaves.
+    'the "lint" script runs ESLint ("eslint . && prettier --check ."), which oxlint and Biome replace: sync-tooling removes the ESLint command, leaving "prettier --check ."',
+    `${runs('lint', 'prettier --check .')}: sync-tooling deletes it, as it runs nothing else`,
+  ];
+  const checked = run(['--check'], dir);
+  assert.equal(checked.code, 1);
+  for (const line of expected) assert.ok(checked.error.includes(line), line);
+  const findings = syncFindings(dir, { io });
+  for (const line of expected) assert.ok(findings.problems.includes(line), `the doctor: ${line}`);
+  assert.ok(!findings.notes.some((note) => note.includes('"check:format"')), "a script that runs Prettier is not noted as the app's own");
+  assert.deepEqual(read(dir).scripts, scripts, '--check changes nothing');
+
+  const { code, log } = run([], dir);
+  assert.equal(code, 0);
+  const pkg = read(dir);
+  assert.equal(pkg.scripts['check:format'], SHARED_SCRIPTS['check:format']);
+  assert.equal(pkg.scripts.format, undefined);
+  assert.equal(pkg.scripts['fix:imports'], 'biome check --write .');
+  assert.equal(pkg.scripts.lint, undefined);
+  assert.equal(pkg.scripts.start, 'expo start', 'a script that does not run Prettier is left alone');
+  assert.ok(log.includes(`the "check:format" script: "prettier --check ." -> "${SHARED_SCRIPTS['check:format']}": Biome replaces Prettier`));
+  assert.ok(log.includes('deleted the "format" script ("prettier --write ."): it ran only Prettier'));
+  assert.ok(log.includes('the "fix:imports" script: "biome check --write . && prettier --write ." -> "biome check --write .": Biome replaces Prettier'));
+  assert.ok(log.includes('the "lint" script: "eslint . && prettier --check ." -> "prettier --check .": oxlint and Biome replace ESLint'));
+  assert.ok(log.includes('deleted the "lint" script ("prettier --check ."): it ran only Prettier'));
+  const after = syncFindings(dir, { io });
+  for (const line of expected) assert.ok(!after.problems.includes(line), `fixed: ${line}`);
+});
+
+test('a Prettier configuration alone is deleted, and prettier stays while another file imports it', () => {
+  const dir = app({ ...BARE, devDependencies: { prettier: '^3.0.0' } });
+  writeFileSync(path.join(dir, '.prettierrc'), '{}\n');
+  writeFileSync(path.join(dir, 'codegen.mjs'), "import { format } from 'prettier';\n");
+  const { code, log } = run([], dir);
+  assert.equal(code, 0);
+  assert.ok(log.includes('note: prettier stays in package.json: codegen.mjs imports it'));
+  assert.equal(existsSync(path.join(dir, '.prettierrc')), false);
+  assert.equal(read(dir).devDependencies.prettier, '^3.0.0');
 });
 
 test('syncFindings is what --check reports, for the doctor: problems, notes, or nothing without a package.json', () => {
