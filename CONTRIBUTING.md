@@ -472,7 +472,10 @@ and serves those repositories: git over smart HTTP through `git http-backend`
 (protocol v2, and pushes, each recorded in its state, which `GET /__state`
 returns), `codeload.github.com/<owner>/<repository>/tar.gz/<ref>` as
 `git archive` under the directory codeload names (`<repository>-<tag without
-its v>/`, `<repository>-<branch>/` or `<repository>-<sha>/`), and the two API routes
+its v>/`, `<repository>-<branch>/` or `<repository>-<sha>/`), a `HEAD` of it
+answered with the headers alone and no archive built (pnpm 12 waits on that
+`HEAD` for only five to ten seconds, whatever its fetch timeout, and past them
+resolves the package through git instead, which the pin step refuses), and the two API routes
 `actions/checkout` asks before it clones: the repository, with its default
 branch from the bare repository's `HEAD`, and its hash algorithm. A release
 download (`github.com/<owner>/<repository>/releases/download/<tag>/<name>`) of
