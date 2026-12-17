@@ -16,11 +16,15 @@
 #   PLATFORM_MIN_FIRST_FREE_GB  150, the free disk a first setup needs
 #   PLATFORM_SERVICE_SESSION    where a runner's service runs: the logged-in
 #                               screen session, where the simulator works
+#   PLATFORM_HOST_TOOLS         what host mode checks beyond the toolchain, in
+#                               words: Xcode
 #
 # Functions (I is a runner's index, DIR its directory):
 #   platform_check              Apple Silicon, the disk, automatic login, a GUI
 #                               session; reads host-setup.sh's free_gb and
 #                               recorded_mode (empty on a first setup)
+#   platform_host_check         what host mode needs on the machine: Xcode,
+#                               selected and at the pinned version's name
 #   platform_keep_awake         sleep, disk sleep and display sleep off (pmset)
 #   platform_updates            automatic macOS updates off
 #   platform_cores, platform_memory_gb
@@ -36,12 +40,16 @@
 #                               not loaded in that session)
 #   platform_service_name DIR, platform_service_describe DIR,
 #   platform_service_where      its label, its state in words, and where it runs
+#   platform_service_remove_hint DIR
+#                               the command line that stops and uninstalls it by
+#                               hand
 #   platform_toolchain TOOLCHAIN_DIR
 #                               what host mode installs beyond toolchain.sh: ios.sh
 #   platform_device_env I       runner I's .env lines: WORKFLOWS_SIM_NAME
 #   platform_device_ensure I, platform_device_erase I, platform_device_remove I
 #                               runner I's iPhone simulator (simctl)
-#   platform_caches             the platform's kept caches, `name|path|cap variable`
+#   platform_caches             the platform's kept caches, `name|path|cap
+#                               variable|default cap|short name`
 #   platform_github_app_key APP_ID
 #                               the GitHub App's private key, in PEM, from the
 #                               login keychain
@@ -62,6 +70,7 @@ platform_keychain_item=macos-runner-github-app
   PLATFORM_SHIP_DIR="$HOME/macos-runner"
   PLATFORM_MIN_FIRST_FREE_GB=150
   PLATFORM_SERVICE_SESSION="the logged-in screen session"
+  PLATFORM_HOST_TOOLS=Xcode
 }
 
 # platform_check: Apple Silicon; at a first setup (host-setup.sh's
@@ -96,6 +105,26 @@ platform_check() {
     die "$user has no GUI session"
   fi
   ok "$user logs in automatically and has a GUI session"
+}
+
+# platform_host_check: Xcode selected, not the Command Line Tools, and the
+# pinned version at Xcode_<IOS_XCODE_VERSION>.app in /Applications
+# (WORKFLOWS_APPLICATIONS_DIR for the tests). The iOS jobs select Xcode by the
+# GitHub image's name for it and nothing else (scripts/native/select-xcode.sh),
+# so that is the one this checks for.
+platform_host_check() {
+  local applications pinned_dir developer_dir
+  applications="${WORKFLOWS_APPLICATIONS_DIR:-/Applications}"
+  pinned_dir="$applications/Xcode_$IOS_XCODE_VERSION.app/Contents/Developer"
+  developer_dir="$(xcode-select -p 2>/dev/null || true)"
+  case "$developer_dir" in
+    *.app/Contents/Developer) ok "Xcode selected: $developer_dir" ;;
+    "") die "Xcode is not installed. Install it from the App Store (Xcode $IOS_XCODE_VERSION, as $applications/Xcode_$IOS_XCODE_VERSION.app), then: sudo xcode-select -s $pinned_dir" ;;
+    *) die "the Command Line Tools are selected ($developer_dir), not Xcode. Run: sudo xcode-select -s $pinned_dir" ;;
+  esac
+  [ -d "$pinned_dir" ] ||
+    die "Xcode $IOS_XCODE_VERSION is not at $applications/Xcode_$IOS_XCODE_VERSION.app. The iOS jobs select Xcode by that name and nothing else: install Xcode $IOS_XCODE_VERSION there, or rename an App Store Xcode with: sudo mv $applications/Xcode.app $applications/Xcode_$IOS_XCODE_VERSION.app"
+  ok "Xcode $IOS_XCODE_VERSION is at $applications/Xcode_$IOS_XCODE_VERSION.app"
 }
 
 # platform_power_ready: 0 when sleep, disk sleep and display sleep are off.
@@ -298,6 +327,10 @@ platform_service_remove() {
   ok "unloaded and uninstalled its service $label"
 }
 
+# platform_service_remove_hint DIR: the command line that stops and
+# uninstalls DIR's service by hand, for a message.
+platform_service_remove_hint() { printf 'cd %s && ./svc.sh stop && ./svc.sh uninstall\n' "$1"; }
+
 # platform_toolchain TOOLCHAIN_DIR: ios.sh from TOOLCHAIN_DIR, after
 # toolchain.sh: CocoaPods, and a check of Xcode and the iOS runtime. With
 # SETUP_YES=1 it asks nothing.
@@ -404,13 +437,15 @@ platform_device_remove() {
 }
 
 # platform_caches: the caches a Mac keeps between jobs besides the pnpm store
-# every platform keeps, one `name|path|cap variable` line each, the cap
-# variable naming its size cap in whole gigabytes. DerivedData is the one
-# directory every runner builds into.
+# every platform keeps, one `name|path|cap variable|default cap|short name`
+# line each: the cap variable names its size cap in whole gigabytes, the
+# default is the cap the job hooks keep when it is unset (host-setup.sh's
+# default too), and the short name is the status listing's. DerivedData is
+# the one directory every runner builds into.
 platform_caches() {
-  printf '%s|%s|%s\n' \
-    "Xcode DerivedData" "$HOME/Library/Developer/Xcode/DerivedData" RUNNER_DERIVED_DATA_CAP_GB \
-    "CocoaPods cache" "$HOME/Library/Caches/CocoaPods" RUNNER_COCOAPODS_CAP_GB
+  printf '%s|%s|%s|%s|%s\n' \
+    "Xcode DerivedData" "$HOME/Library/Developer/Xcode/DerivedData" RUNNER_DERIVED_DATA_CAP_GB 30 DerivedData \
+    "CocoaPods cache" "$HOME/Library/Caches/CocoaPods" RUNNER_COCOAPODS_CAP_GB 10 CocoaPods
 }
 
 # platform_github_app_key APP_ID: the GitHub App's private key, in PEM, on

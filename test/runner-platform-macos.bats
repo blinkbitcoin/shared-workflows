@@ -10,6 +10,8 @@
 # Covers the variables; platform_check (Apple Silicon or not, df unreadable,
 # too little disk at a first setup and enough once set up, automatic login
 # unset or another user's, never changed, and no GUI session);
+# platform_host_check (the pinned Xcode passing; no Xcode, the Command Line
+# Tools, or an Xcode not named for the pinned version refused);
 # platform_keep_awake and platform_updates (changed once agreed, only ok lines
 # when ready); platform_cores, platform_memory_gb and platform_boot_time (read,
 # or unreadable); platform_runner_archive and platform_runner_sha256;
@@ -19,7 +21,7 @@
 # platform_service_describe (absent, not loaded, running, stopped),
 # platform_service_where, platform_service_restart (a loaded one restarted, a
 # failed restart, one not loaded loaded, a failed load warned) and
-# platform_service_remove; platform_toolchain (ios.sh with and without --yes,
+# platform_service_remove and platform_service_remove_hint; platform_toolchain (ios.sh with and without --yes,
 # and failing); the simulator: platform_device_env, platform_device_ensure (made,
 # kept, replaced when on another runtime unless its runner is busy, and every
 # simctl failure), platform_device_erase (by name, every one, each failure a
@@ -102,6 +104,33 @@ the logged-in screen session" ] || fail "output: $output"
   [ "$status" -eq 1 ] || fail "exited $status: $output"
   contains "$output" "$(id -un) has no GUI session" || fail "output: $output"
   contains "$output" "the runner service is a LaunchAgent" || fail "output: $output"
+}
+
+@test "PLATFORM_HOST_TOOLS names what host mode checks beyond the toolchain" {
+  in_platform 'printf "%s\n" "$PLATFORM_HOST_TOOLS"'
+  [ "$status" -eq 0 ] && [ "$output" = Xcode ] || fail "$status: $output"
+}
+
+@test "platform_host_check passes the pinned Xcode, selected, at the name the iOS jobs select" {
+  in_platform platform_host_check
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "ok    Xcode selected: /Applications/Xcode.app/Contents/Developer" || fail "output: $output"
+  contains "$output" "ok    Xcode $IOS_XCODE_VERSION is at $WORKFLOWS_APPLICATIONS_DIR/Xcode_$IOS_XCODE_VERSION.app" || fail "output: $output"
+}
+
+@test "platform_host_check refuses no Xcode, the Command Line Tools, and an Xcode not named for the pinned version" {
+  FAKE_DEVELOPER_DIR="" in_platform platform_host_check
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "Xcode is not installed. Install it from the App Store (Xcode $IOS_XCODE_VERSION, as $WORKFLOWS_APPLICATIONS_DIR/Xcode_$IOS_XCODE_VERSION.app), then: sudo xcode-select -s $WORKFLOWS_APPLICATIONS_DIR/Xcode_$IOS_XCODE_VERSION.app/Contents/Developer" ||
+    fail "output: $output"
+  FAKE_DEVELOPER_DIR=/Library/Developer/CommandLineTools in_platform platform_host_check
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "the Command Line Tools are selected (/Library/Developer/CommandLineTools), not Xcode. Run: sudo xcode-select -s" || fail "output: $output"
+  /bin/rm -rf "$WORKFLOWS_APPLICATIONS_DIR/Xcode_$IOS_XCODE_VERSION.app"
+  in_platform platform_host_check
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "Xcode $IOS_XCODE_VERSION is not at $WORKFLOWS_APPLICATIONS_DIR/Xcode_$IOS_XCODE_VERSION.app. The iOS jobs select Xcode by that name and nothing else" || fail "output: $output"
+  contains "$output" "sudo mv $WORKFLOWS_APPLICATIONS_DIR/Xcode.app $WORKFLOWS_APPLICATIONS_DIR/Xcode_$IOS_XCODE_VERSION.app" || fail "output: $output"
 }
 
 @test "platform_keep_awake turns sleep off once agreed, and only says so when it is off" {
@@ -245,6 +274,11 @@ the logged-in screen session (gui/$(id -u))" ] || fail "stopped: $output"
   [ "$status" -eq 0 ] && [ -z "$output" ] || fail "$status: $output"
 }
 
+@test "platform_service_remove_hint names svc.sh stop and uninstall in the runner's directory" {
+  in_platform "platform_service_remove_hint '$RUNNER_HOME/2'"
+  [ "$status" -eq 0 ] && [ "$output" = "cd $RUNNER_HOME/2 && ./svc.sh stop && ./svc.sh uninstall" ] || fail "$status: $output"
+}
+
 @test "platform_toolchain runs ios.sh in the toolchain directory, passing --yes on, and dies when it fails" {
   mkdir -p "$BASE/toolchain"
   SETUP_YES=1 in_platform "platform_toolchain '$BASE/toolchain'"
@@ -346,11 +380,11 @@ esac'
   [ ! -e "$STATE/sims/mac-one-1" ] || fail "the simulator stayed"
 }
 
-@test "platform_caches names Xcode's DerivedData and CocoaPods' cache with their cap variables" {
+@test "platform_caches names Xcode's DerivedData and CocoaPods' cache with their cap variables, default caps and short names" {
   in_platform platform_caches
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$output" = "Xcode DerivedData|$HOME/Library/Developer/Xcode/DerivedData|RUNNER_DERIVED_DATA_CAP_GB
-CocoaPods cache|$HOME/Library/Caches/CocoaPods|RUNNER_COCOAPODS_CAP_GB" ] || fail "output: $output"
+  [ "$output" = "Xcode DerivedData|$HOME/Library/Developer/Xcode/DerivedData|RUNNER_DERIVED_DATA_CAP_GB|30|DerivedData
+CocoaPods cache|$HOME/Library/Caches/CocoaPods|RUNNER_COCOAPODS_CAP_GB|10|CocoaPods" ] || fail "output: $output"
 }
 
 @test "platform_github_app_key prints the PEM the login keychain keeps in base64" {

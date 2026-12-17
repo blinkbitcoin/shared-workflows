@@ -44,12 +44,13 @@ setup() {
     RUNNER_MIN_FREE_GB=60 RUNNER_PNPM_STORE_CAP_GB=20 RUNNER_COCOAPODS_CAP_GB=10 RUNNER_DERIVED_DATA_CAP_GB=30 SETUP_YES=1
 }
 
-# in_adapter BODY: BODY in a fresh bash that has sourced the adapter the way
-# host-setup.sh does, with host-setup.sh's free_gb beside it.
+# in_adapter BODY: BODY in a fresh bash that has sourced the macOS platform
+# layer and the adapter the way host-setup.sh does, with host-setup.sh's
+# free_gb beside them.
 in_adapter() {
   run bash -c ": ; set -euo pipefail; . \"\$REPO_ROOT/scripts/lib/common.sh\"; . \"\$REPO_ROOT/scripts/setup/lib.sh\"
 free_gb() { printf '%s\n' \$((\${FAKE_FREE_KB:-209715200} / 1048576)); }
-source '$ADAPTER'; $1" </dev/null
+source \"\$REPO_ROOT/scripts/runner/platform/macos.sh\"; source '$ADAPTER'; $1" </dev/null
 }
 
 # set_up [COUNT]: check and set up COUNT runners (default RUNNER_COUNT), with
