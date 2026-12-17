@@ -2348,7 +2348,7 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
   done
 }
 
-# Each self-hosted Linux runner's .env sets WORKFLOWS_EMULATOR_PORT (5554, 5564,
+# Each self-hosted Linux runner's .env sets WORKFLOWS_EMULATOR_PORT (5554, 5556,
 # ...), which is the runner's process environment, not the `env` expression
 # context, so a step publishes it (scripts/e2e/emulator-port.sh, its own test)
 # with the device name that goes with it: the action keeps every device under
