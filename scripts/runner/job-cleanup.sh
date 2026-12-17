@@ -1,14 +1,22 @@
 #!/usr/bin/env bash
-# The job hooks of a self-hosted macOS runner (scripts/runner/adapters/host.sh
+# The job hooks of a self-hosted host-mode runner (scripts/runner/adapters/host.sh
 # installs them): each job starts on a machine as clean as a hosted runner,
-# keeping the installed toolchain, Xcode, the simulator runtimes, and three
-# caches that make the next job faster, each under a size cap.
+# keeping the installed toolchain, the platform's tools (on a Mac Xcode and
+# the simulator runtimes), and the kept caches that make the next job faster,
+# each under a size cap.
 #
-#   bash job-cleanup.sh started|completed
+#   RUNNER_PLATFORM=<platform> bash job-cleanup.sh started|completed
 #
 # The runner calls a hook with no arguments, so the host adapter points
 # ACTIONS_RUNNER_HOOK_JOB_STARTED and ACTIONS_RUNNER_HOOK_JOB_COMPLETED at two
-# wrappers in RUNNER_DIR/hooks, each passing its phase here.
+# wrappers in RUNNER_DIR/hooks, each naming the platform (RUNNER_PLATFORM) and
+# passing its phase here. What differs by platform (the boot time, the device
+# erased, the kept caches besides the pnpm store, the state directory) comes
+# from the platform layer, platform/<RUNNER_PLATFORM>.sh beside this script,
+# where the host adapter copies it with lib.sh.
+#
+# What follows describes a Mac (platform/macos.sh); the state directory is
+# PLATFORM_STATE_DIR, ~/.macos-runner there.
 #
 # started    shut the simulators down and clean; then, if / has less than
 #            RUNNER_MIN_FREE_GB (default 60) free, empty the three caches too,
@@ -59,6 +67,7 @@
 # warning, and that cache is left alone.
 #
 # The cleaning deletes only inside $HOME and RUNNER_DIR/_work, and in $TMPDIR
+# (/tmp when it is unset, as on Linux; RUNNER_TMP_DIR moves that for the tests)
 # only entries this user owns that are more than a day old. RUNNER_DIR defaults
 # to two levels above this script, where the host adapter puts it.
 set -euo pipefail
@@ -76,8 +85,19 @@ case "$phase" in
   *) die "usage: job-cleanup.sh started|completed (got '$phase')" ;;
 esac
 
-# The state the runners of this Mac share: busy marks and the cache lock.
-state="$HOME/.macos-runner"
+# The platform layer the hook wrapper names, beside this script.
+require_env RUNNER_PLATFORM:"the platform the job hook wrappers name (hooks/job-started.sh and hooks/job-completed.sh); run the runner setup again to write them"
+case "$RUNNER_PLATFORM" in
+  *[!a-z0-9]*) die "RUNNER_PLATFORM must name a platform layer, such as macos (got '$RUNNER_PLATFORM')" ;;
+esac
+platform_layer="$here/platform/$RUNNER_PLATFORM.sh"
+[ -f "$platform_layer" ] ||
+  die "no platform layer for $RUNNER_PLATFORM ($platform_layer); run the runner setup again to install it beside this hook"
+# shellcheck source=scripts/runner/platform/macos.sh
+. "$platform_layer"
+
+# The state the runners of this machine share: busy marks and the cache lock.
+state="$PLATFORM_STATE_DIR"
 busy_dir="$state/busy"
 lock="$state/cache-lock"
 lock_held=0
@@ -144,11 +164,22 @@ whole_number() {
   esac
   printf -v "$1" '%s' "$value"
 }
-minimum="" pnpm_cap="" cocoapods_cap="" derived_data_cap=""
+minimum="" pnpm_cap=""
 [ "$phase" = completed ] || whole_number minimum RUNNER_MIN_FREE_GB 60
 whole_number pnpm_cap RUNNER_PNPM_STORE_CAP_GB 20
-whole_number cocoapods_cap RUNNER_COCOAPODS_CAP_GB 10
-whole_number derived_data_cap RUNNER_DERIVED_DATA_CAP_GB 30
+# The platform's kept caches, as parallel lists: a name, a directory and a
+# cap, each cap read here, before any cleaning, so a malformed one stops a
+# start first. Listed on a line of their own, then looped over: a failure
+# inside a loop's input would go unnoticed.
+cache_names=() cache_paths=() cache_caps=() cache_cap=""
+platform_cache_lines="$(platform_caches)"
+while IFS='|' read -r cache_name cache_path cache_variable cache_default _; do
+  [ -n "$cache_name" ] || continue
+  whole_number cache_cap "$cache_variable" "$cache_default"
+  cache_names+=("$cache_name")
+  cache_paths+=("$cache_path")
+  cache_caps+=("$cache_cap")
+done <<<"$platform_cache_lines"
 
 # free_kilobytes: kilobytes free on /, or nothing when df gives no number.
 free_kilobytes() {
@@ -186,16 +217,8 @@ remove_contents() {
   log "emptied $directory"
 }
 
-# platform_boot_time: the last boot, in seconds since the epoch; a non-zero
-# status where sysctl has no kern.boottime. The lock (runner_take_lock) and
-# the busy marks judge their age by it. The same as platform/macos.sh's, until
-# the hooks source the platform layer.
-platform_boot_time() {
-  local booted
-  booted="$(sysctl -n kern.boottime 2>/dev/null | sed -n 's/.*{ sec = \([0-9]*\).*/\1/p')" || booted=""
-  [ -n "$booted" ] || return 1
-  printf '%s\n' "$booted"
-}
+# The lock (runner_take_lock) and the busy marks judge their age by the
+# platform layer's platform_boot_time.
 
 # take_lock: hold the cache lock (runner_take_lock), waiting up to lock_wait
 # seconds for another hook to let it go, and taking over a stale one: one
@@ -245,31 +268,8 @@ shared_blocked() {
 }
 
 group "Clean the runner (job $phase)"
-# This runner's own simulator first, outside the lock.
-sim_name="${WORKFLOWS_SIM_NAME:-}"
-if command -v xcrun >/dev/null 2>&1; then
-  # Keeps the runtimes and the device definitions; wipes the apps and their data.
-  if [ -n "$sim_name" ]; then
-    # By its identifier: an unavailable device of the same name (its runtime
-    # gone) may stand beside it, and a name could mean either.
-    devices="$(xcrun simctl list devices available 2>/dev/null)" || devices=""
-    sim_udid="$(printf '%s\n' "$devices" | awk -v prefix="    $sim_name (" '
-      index($0, prefix) == 1 { rest = substr($0, length(prefix) + 1); print substr(rest, 1, index(rest, ")") - 1); exit }')"
-    if [ -z "$sim_udid" ]; then
-      problem "no available simulator named $sim_name to erase; the runner setup creates it"
-    else
-      # Shutting down a device that is already down fails; erase says whether
-      # it is down now.
-      xcrun simctl shutdown "$sim_udid" >/dev/null 2>&1 || true
-      xcrun simctl erase "$sim_udid" >/dev/null 2>&1 || problem "xcrun simctl erase $sim_udid ($sim_name) failed"
-      log "shut down and erased this runner's simulator, $sim_name ($sim_udid)"
-    fi
-  else
-    xcrun simctl shutdown all >/dev/null 2>&1 || problem "xcrun simctl shutdown all failed"
-    xcrun simctl erase all >/dev/null 2>&1 || problem "xcrun simctl erase all failed"
-    log "shut down and erased every simulator"
-  fi
-fi
+# This runner's own device first, outside the lock; each failure is a problem.
+platform_device_erase "$index"
 
 if [ "$phase" = started ]; then
   # Under the lock: a hook emptying a shared cache holds it, so this job
@@ -298,12 +298,9 @@ else
   log "left the CoreSimulator caches and Maestro's test output alone: $blocked"
 fi
 
-# The three kept caches, as parallel lists: a name, a directory and a cap.
-# DerivedData is one directory every runner builds into, so it is shared like
-# the others and emptied only when no other runner is busy.
-cache_names=("Xcode DerivedData" "CocoaPods cache")
-cache_paths=("$HOME/Library/Developer/Xcode/DerivedData" "$HOME/Library/Caches/CocoaPods")
-cache_caps=("$derived_data_cap" "$cocoapods_cap")
+# The kept caches: the platform's, read above, and the pnpm store. Every one
+# is shared by the runners of the machine (DerivedData is one directory every
+# runner builds into), so emptied only when no other runner is busy.
 if command -v pnpm >/dev/null 2>&1; then
   store="$(cd "$home" && pnpm store path 2>/dev/null)" || store=""
   if [ -n "$store" ]; then
@@ -343,11 +340,12 @@ for cache_index in "${!cache_names[@]}"; do
 done
 
 # Metro's and Jest's haste caches, and whatever else a job left in the
-# per-user temporary directory, once it is a day old. Every runner on the Mac
-# runs as this user, so TMPDIR is shared too: a metro-cache keeps the time it
-# was made while another runner's Metro uses it, so it is pruned only under
-# the lock and while no other runner is busy.
-tmp="${TMPDIR:-}"
+# per-user temporary directory, once it is a day old: TMPDIR, or /tmp where it
+# is unset (Linux), which RUNNER_TMP_DIR moves for the tests. Every runner on
+# the machine runs as this user, so it is shared too: a metro-cache keeps the
+# time it was made while another runner's Metro uses it, so it is pruned only
+# under the lock and while no other runner is busy.
+tmp="${TMPDIR:-${RUNNER_TMP_DIR:-/tmp}}"
 if [ -n "$tmp" ] && [ -d "$tmp" ]; then
   tmp_real="$(cd "$tmp" && pwd -P)"
   if [ "$tmp_real" = / ]; then

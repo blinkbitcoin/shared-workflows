@@ -24,7 +24,8 @@
 # runner is busy (not for a mark older than the last boot), every deferred
 # runner named in the summary; an existing .env keeping its
 # lines; the token in no file; a runner that updated itself; the hook wrappers
-# finding their runner; lowering RUNNER_COUNT removing the runners past it, and
+# finding their runner, the hooks carrying lib.sh and the platform layer and
+# each wrapper naming the platform; lowering RUNNER_COUNT removing the runners past it, and
 # config.sh failing to unregister one, a busy one left for the next run; only a
 # numbered directory with config.sh counted as a runner, and a sort of them
 # failing; the free space unreadable at the end); adapter_status (no runners; each
@@ -439,6 +440,22 @@ set_up() {
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   traced "$output" "Clean the runner (job started)" || fail "output: $output"
   contains "$output" "shut down and erased this runner's simulator, mac-one-1" || fail "output: $output"
+}
+
+@test "the hooks carry lib.sh and this platform's layer beside the cleanup, and each wrapper names the platform" {
+  set_up 2
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  local index dir phase
+  for index in 1 2; do
+    dir="$RUNNER_HOME/$index/hooks"
+    cmp -s "$dir/runner/lib.sh" "$REPO_ROOT/scripts/runner/lib.sh" || fail "runner $index: lib.sh was not copied"
+    cmp -s "$dir/runner/platform/macos.sh" "$REPO_ROOT/scripts/runner/platform/macos.sh" || fail "runner $index: the platform layer was not copied"
+    [ "$(ls "$dir/runner/platform")" = macos.sh ] || fail "runner $index: another platform's layer: $(ls "$dir/runner/platform")"
+    for phase in started completed; do
+      grep -qx 'export RUNNER_PLATFORM=macos' "$dir/job-$phase.sh" || fail "job-$phase.sh: $(cat "$dir/job-$phase.sh")"
+      grep -qx "exec bash \"\$(dirname \"\$0\")/runner/job-cleanup.sh\" $phase" "$dir/job-$phase.sh" || fail "job-$phase.sh: $(cat "$dir/job-$phase.sh")"
+    done
+  done
 }
 
 @test "lowering RUNNER_COUNT unregisters the runners past it and deletes their simulators and directories, and leaves a busy one for later" {
