@@ -1228,11 +1228,36 @@ pnpm exec setup-macos-runner <host> <url> --remove         # stop, uninstall and
   On `linux` it checks the machine before anything ships: x86_64, and a
   `/dev/kvm` the Android emulator can use. `--no-android-e2e` is the
   deliberate way past, for a machine that runs no Android E2E. Setting up a
-  Linux machine itself arrives with `setup-linux-runner`.
+  Linux machine is `setup-linux-runner`, below.
 - **The copies:** `runner/` is a byte-identical copy of `scripts/runner/` in
   shared-workflows, which a contributor runs as
   `scripts/runner/remote-setup.sh` from a checkout. The full guide is
   shared-workflows' `docs/runners.md`, "Self-hosted macOS runner".
+
+### The self-hosted Linux runner
+
+`setup-linux-runner` does the same for an x86_64 Ubuntu machine, the runners
+the Android E2E jobs can run on, over ssh from the app's laptop:
+
+```sh
+pnpm exec setup-linux-runner <host> https://github.com/<owner>[/<repository>] [--mode host] [--runners N] \
+  [--labels L] [--name N] [--group G] [--no-android-e2e] [--yes]
+pnpm exec setup-linux-runner <host> --status               # the active version, each runner, disk and caches
+pnpm exec setup-linux-runner <host> <url> --remove         # stop, uninstall and unregister the runners
+```
+
+- **Mode:** only `host` is offered on Linux: `--runners N` GitHub runners
+  directly on the machine.
+- **What it ships:** the same `runner/`, `lib/` and `setup/` as
+  `setup-macos-runner`, unpacked into `~/linux-runner/<version>` with
+  `~/linux-runner/current` pointing at it. Upgrading is the same: bump the
+  package in the app and run it again.
+- **What it needs:** ssh, scp and tar on the laptop and a logged-in `gh`
+  that may mint runner tokens for the URL. The machine must be x86_64 Ubuntu
+  with a usable `/dev/kvm` for the Android emulator; `--no-android-e2e` is the
+  deliberate way past that check for a machine that runs no Android E2E.
+  It sets `REMOTE_SETUP_PLATFORM=linux` itself, as described under the macOS
+  runner above.
 
 ## End-to-end suites
 
