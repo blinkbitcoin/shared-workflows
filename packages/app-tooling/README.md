@@ -1248,7 +1248,8 @@ pnpm exec setup-linux-runner <host> <url> --remove         # stop, uninstall and
 
 - **Mode:** `host` only for now: `--runners N` GitHub runners directly on
   the machine, each with its own directory in `/opt/actions-runners`, systemd
-  service, ports, adb server and emulator. With Android E2E, at most 16
+  service, ports and emulator; with Android E2E they share one adb server, a
+  service of its own on port 5037. With Android E2E, at most 16
   (`android-emulator-runner`'s emulator ports).
 - **The machine:** x86_64 Ubuntu 24.04 or 26.04 with a usable `/dev/kvm`,
   checked over ssh before anything ships and again on the machine.
