@@ -59,7 +59,7 @@ setup() {
   # RUNNER_NAME too: GitHub's Actions runner sets it to its own name in every job.
   unset REMOTE_RUNNER_HOME REMOTE_SETUP_COMMAND RUNNER_HOME RUNNER_NAME FAKE_RUNNER_NAMES GITHUB_STEP_SUMMARY \
     RUNNER_XCODE_XIP RUNNER_IMAGE RUNNER_APP_ID RUNNER_APP_INSTALLATION_ID RUNNER_VM_CPU RUNNER_VM_MEMORY_GB \
-    REMOTE_SETUP_PLATFORM RUNNER_NO_ANDROID_E2E PLATFORM_KVM_DEVICE PLATFORM_PROC_DIR
+    REMOTE_SETUP_PLATFORM RUNNER_NO_ANDROID_E2E PLATFORM_KVM_DEVICE PLATFORM_SYS_DIR
   # One look at GitHub unless a test says otherwise, so a broken case fails fast.
   export REMOTE_SETUP_WAIT_SECONDS=0
 
@@ -259,17 +259,16 @@ shipped() {
   ln -s 1.2.3 "$MAC_HOME/macos-runner/current"
 }
 # linux_machine: the machine answers as an x86_64 Linux whose /dev/kvm works:
-# the device is a file under $BASE (PLATFORM_KVM_DEVICE), its module listed in
-# a proc directory of its own (PLATFORM_PROC_DIR), and sudo -n opens it unless
+# the device is a file under $BASE (PLATFORM_KVM_DEVICE), the kernel's KVM a
+# directory under a sys directory of its own (PLATFORM_SYS_DIR), and sudo -n opens it unless
 # FAKE_SUDO_FAIL. The laptop's tree gets a stand-in platform/linux.sh whose
 # services are FAKE_LINUX_SERVICE_STATE (default running), as the remote half
 # asks it once the files are shipped; Task 9 writes the real one.
 linux_machine() {
   export REMOTE_SETUP_PLATFORM=linux FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64
-  export PLATFORM_KVM_DEVICE="$BASE/dev/kvm" PLATFORM_PROC_DIR="$BASE/proc"
-  mkdir -p "$BASE/dev" "$PLATFORM_PROC_DIR"
+  export PLATFORM_KVM_DEVICE="$BASE/dev/kvm" PLATFORM_SYS_DIR="$BASE/sys"
+  mkdir -p "$BASE/dev" "$PLATFORM_SYS_DIR/module/kvm"
   : >"$PLATFORM_KVM_DEVICE"
-  printf 'kvm_intel 409600 0 - Live 0x0\nkvm 1376256 1 kvm_intel, Live 0x0\n' >"$PLATFORM_PROC_DIR/modules"
   stub_cmd sudo '[ -z "${FAKE_SUDO_FAIL:-}" ] || { echo "sudo: a password is required" >&2; exit 1; }'
   cat >"$LAPTOP/scripts/runner/platform/linux.sh" <<'LAYER'
 # shellcheck shell=bash
@@ -1115,9 +1114,9 @@ EOF
   FAKE_SUDO_FAIL=1 laptop_setup box https://github.com/example-owner
   { [ "$status" -eq 1 ] && contains "$output" "/dev/kvm exists on box but cannot be opened" &&
     contains "$output" "--no-android-e2e"; } || fail "unopenable: $status $output"
-  # Without the kvm module loaded it opens for nobody, whatever its mode.
+  # Without KVM in the kernel it opens for nobody, whatever its mode.
   chmod 600 "$PLATFORM_KVM_DEVICE"
-  printf 'kvm_intel 409600 0 - Live 0x0\n' >"$PLATFORM_PROC_DIR/modules"
+  rmdir "$PLATFORM_SYS_DIR/module/kvm"
   laptop_setup box https://github.com/example-owner
   { [ "$status" -eq 1 ] && contains "$output" "/dev/kvm exists on box but cannot be opened"; } || fail "no module: $status $output"
   [ -z "$(stub_calls scp)" ] || fail "shipped: $(stub_calls scp)"
@@ -1125,7 +1124,7 @@ EOF
   # One the user cannot open but root can (sudo -n) passes: the setup on the
   # machine adds the user to its group.
   chmod 000 "$PLATFORM_KVM_DEVICE"
-  printf 'kvm 1376256 0 - Live 0x0\n' >"$PLATFORM_PROC_DIR/modules"
+  mkdir "$PLATFORM_SYS_DIR/module/kvm"
   laptop_setup box https://github.com/example-owner
   [ "$status" -eq 0 ] || fail "opened by root: $status $output"
   stub_calls sudo | grep -qx -- "-n test -r $PLATFORM_KVM_DEVICE" || fail "sudo: $(stub_calls sudo)"

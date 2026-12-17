@@ -221,15 +221,16 @@ remote_script='set -euo pipefail
 action="$1"
 under_home() { case "$1" in /*) printf "%s\n" "$1" ;; *) printf "%s\n" "$HOME/$1" ;; esac; }
 # Whether the Android emulator can use KVM here: ok when the device exists, the
-# kvm module is loaded and the device opens for reading and writing, as this
-# user or as root (sudo -n: the setup adds the user to its group); missing
-# without the device; closed otherwise. PLATFORM_KVM_DEVICE and
-# PLATFORM_PROC_DIR are for the tests.
+# kernel has KVM (/sys/module/kvm, there whether KVM is a loaded module or
+# built in) and the device opens for reading and writing, as this user or as
+# root (sudo -n: the setup adds the user to its group); missing without the
+# device; closed otherwise. PLATFORM_KVM_DEVICE and PLATFORM_SYS_DIR are for
+# the tests.
 kvm_state() {
-  local device="${PLATFORM_KVM_DEVICE:-/dev/kvm}" proc="${PLATFORM_PROC_DIR:-/proc}"
+  local device="${PLATFORM_KVM_DEVICE:-/dev/kvm}" sys="${PLATFORM_SYS_DIR:-/sys}"
   if [ ! -e "$device" ]; then
     echo missing
-  elif grep -q "^kvm " "$proc/modules" 2>/dev/null &&
+  elif [ -d "$sys/module/kvm" ] &&
     { { [ -r "$device" ] && [ -w "$device" ]; } ||
       { sudo -n test -r "$device" && sudo -n test -w "$device"; } 2>/dev/null; }; then
     echo ok
