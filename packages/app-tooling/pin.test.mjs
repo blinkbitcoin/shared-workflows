@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { callerPins, isCommit, linkedDeps, linkSpec, locksAt, pinProblems, pinsIn, refFromRemote, sharedDeps, specFor, tarballFor, workflowsPin } from './lib/pin.mjs';
+import { callerPins, gitFor, isCommit, linkedDeps, linkSpec, locksAt, pinProblems, pinsIn, refFromRemote, sharedDeps, specFor, tarballFor, workflowsPin } from './lib/pin.mjs';
 
 const SHA = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
@@ -116,6 +116,31 @@ test('pinProblems still names a peer-suffixed lockfile entry at another path', (
   assert.deepEqual(pinProblems({ callers: callers(call()), pkg: pkgAt(SHA), lockfile: peerLockAt(SHA, '/packages/expo-runtime') }), [
     `pnpm-lock.yaml does not resolve @blinkbitcoin/app-tooling at ${SHA}: run \`pnpm exec fix-tooling-pin\``,
   ]);
+});
+
+// What pnpm 12 writes when codeload.github.com does not answer its HEAD in time
+// (measured: five to ten seconds, whatever its fetch timeout): the same commit,
+// resolved through git, kept on every later `pnpm install`.
+const gitLockAt = (sha, dir = '/packages/app-tooling', suffix = PEER) =>
+  `    version: ${gitFor(sha, dir)}${suffix}\n`;
+
+test('gitFor is the git form pnpm writes for the package in dir at commit', () => {
+  assert.equal(gitFor(SHA, '/packages/app-tooling'), `git+https://github.com/blinkbitcoin/shared-workflows.git#${SHA}&path:/packages/app-tooling`);
+});
+
+test('pinProblems names a lockfile that took the pin through git, and the command that takes the tarball again', () => {
+  const said = `pnpm-lock.yaml takes @blinkbitcoin/app-tooling at ${SHA} through git (git+https://github.com/blinkbitcoin/shared-workflows.git), not as codeload's tarball: pnpm does that when codeload.github.com does not answer its check in time, and keeps it on every later install, fix-tooling-pin's included; run \`pnpm update @blinkbitcoin/app-tooling\` to take the tarball again`;
+  for (const suffix of ['', PEER, '(eslint@9.39.5(supports-color@8.1.1))(typescript@6.0.3)(typescript@7.1.0-beta)']) {
+    assert.deepEqual(pinProblems({ callers: callers(call()), pkg: pkgAt(SHA), lockfile: gitLockAt(SHA, '/packages/app-tooling', suffix) }), [said], suffix);
+  }
+});
+
+test('pinProblems names a git entry at another commit or path as not resolving the pin', () => {
+  for (const lockfile of [gitLockAt(OTHER), gitLockAt(SHA, '/packages/expo-runtime'), gitLockAt(SHA, '/packages/app-tooling', '-extra')]) {
+    assert.deepEqual(pinProblems({ callers: callers(call()), pkg: pkgAt(SHA), lockfile }), [
+      `pnpm-lock.yaml does not resolve @blinkbitcoin/app-tooling at ${SHA}: run \`pnpm exec fix-tooling-pin\``,
+    ]);
+  }
 });
 
 test('locksAt takes the tarball alone or with peer suffixes, and nothing else after it', () => {

@@ -133,6 +133,17 @@ export function tarballFor(commit, dir) {
 }
 
 /**
+ * The same package as pnpm writes it when it resolved the spec through git
+ * rather than as codeload's tarball: pnpm 12 does that, without a word, when
+ * codeload.github.com does not answer its HEAD within five to ten seconds
+ * (measured; its fetch timeout does not lengthen it), and keeps the entry on
+ * every later install until `pnpm update` resolves the package again.
+ */
+export function gitFor(commit, dir) {
+  return `git+https://github.com/${SHARED}.git#${commit}&path:${dir}`;
+}
+
+/**
  * Whether `suffix` is the peer suffix pnpm writes after a package's version:
  * nothing, or parenthesised groups that may nest, such as a hash
  * (`(<hash>)`) or the peers themselves
@@ -157,8 +168,13 @@ function isPeerSuffix(suffix) {
  * after the tarball, such as a longer path, is another package.
  */
 export function locksAt(lockfile, commit, dir) {
-  const tarball = tarballFor(commit, dir).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-  const lines = lockfile.matchAll(new RegExp(`version: ${tarball}(\\S*)\n`, 'g'));
+  return locksVersion(lockfile, tarballFor(commit, dir));
+}
+
+/** Whether an importer's `version:` line in `lockfile` is `version`, alone or with a peer suffix. */
+function locksVersion(lockfile, version) {
+  const escaped = version.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  const lines = lockfile.matchAll(new RegExp(`version: ${escaped}(\\S*)\n`, 'g'));
   return [...lines].some(([, suffix]) => isPeerSuffix(suffix));
 }
 
@@ -185,9 +201,12 @@ export function pinProblems({ callers, pkg, lockfile }) {
       problems.push(`package.json takes ${dep.name} at ${dep.commit}, but the workflows pin ${pin}: run \`pnpm exec fix-tooling-pin\``);
       continue;
     }
-    if (lockfile !== null && !locksAt(lockfile, pin, dep.dir)) {
-      problems.push(`pnpm-lock.yaml does not resolve ${dep.name} at ${pin}: run \`pnpm exec fix-tooling-pin\``);
-    }
+    if (lockfile === null || locksAt(lockfile, pin, dep.dir)) continue;
+    problems.push(
+      locksVersion(lockfile, gitFor(pin, dep.dir))
+        ? `pnpm-lock.yaml takes ${dep.name} at ${pin} through git (git+https://github.com/${SHARED}.git), not as codeload's tarball: pnpm does that when codeload.github.com does not answer its check in time, and keeps it on every later install, fix-tooling-pin's included; run \`pnpm update ${dep.name}\` to take the tarball again`
+        : `pnpm-lock.yaml does not resolve ${dep.name} at ${pin}: run \`pnpm exec fix-tooling-pin\``,
+    );
   }
   return problems;
 }

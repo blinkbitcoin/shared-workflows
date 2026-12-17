@@ -691,7 +691,13 @@ sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF | --from DIR] [-
 
 - `fix-tooling-pin` refuses to run while the calls pin more than one commit, a
   branch or tag, or a SHA with no `# vX.Y.Z` beside it. After the install it
-  checks the lockfile, so a pin it could not reach fails.
+  checks the lockfile, so a pin it could not reach fails. pnpm 12 checks
+  codeload.github.com's tarball with a HEAD it waits on for only five to ten
+  seconds, whatever its fetch timeout; past that it resolves the package
+  through git instead (`git+https://github.com/...` in the lockfile), says
+  nothing, and keeps that entry on every later install. The check names that
+  case and its fix, `pnpm update @blinkbitcoin/app-tooling`, which takes the
+  tarball again; running `fix-tooling-pin` a second time would not.
 - `check-lockfile` allows one git source, shared-workflows' `packages/<name>` at
   the workflows pin. CI already runs that commit's code, so installing it adds
   no trust. Another repository, path or commit fails, and so does every git
