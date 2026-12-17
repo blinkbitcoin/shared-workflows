@@ -295,7 +295,6 @@ host_setup_runner() {
   hooks="$dir/hooks"
   # job-cleanup.sh with what it sources, laid out as in this repository: lib.sh
   # and this platform's layer beside it, common.sh one level up.
-  host_write_if_changed "$hooks/runner/job-cleanup.sh" 755 <"$host_runner_scripts/job-cleanup.sh"
   host_write_if_changed "$hooks/runner/lib.sh" 644 <"$host_runner_scripts/lib.sh"
   host_write_if_changed "$hooks/runner/platform/$PLATFORM.sh" 644 <"$host_runner_scripts/platform/$PLATFORM.sh"
   host_write_if_changed "$hooks/lib/common.sh" 644 <"$host_runner_scripts/../lib/common.sh"
@@ -305,6 +304,10 @@ host_setup_runner() {
     host_write_if_changed "$hooks/job-$phase.sh" 755 \
       "$(printf '#!/usr/bin/env bash\nexport RUNNER_PLATFORM=%s\nexec bash "$(dirname "$0")/runner/job-cleanup.sh" %s' "$PLATFORM" "$phase")"$'\n'
   done
+  # job-cleanup.sh last, once what it sources and the wrappers are in place: a
+  # job that starts during an upgrade runs the old cleanup, never a new one
+  # beside an old lib.sh or platform layer.
+  host_write_if_changed "$hooks/runner/job-cleanup.sh" 755 <"$host_runner_scripts/job-cleanup.sh"
   # The runner reads a hook afresh for every job: a changed hook needs no
   # restart. Only .env and .path, which it reads at start, do.
   host_changed=0

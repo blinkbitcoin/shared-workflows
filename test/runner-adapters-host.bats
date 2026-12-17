@@ -25,7 +25,7 @@
 # runner named in the summary; an existing .env keeping its
 # lines; the token in no file; a runner that updated itself; the hook wrappers
 # finding their runner, the hooks carrying lib.sh and the platform layer and
-# each wrapper naming the platform; lowering RUNNER_COUNT removing the runners past it, and
+# each wrapper naming the platform, job-cleanup.sh written last; lowering RUNNER_COUNT removing the runners past it, and
 # config.sh failing to unregister one, a busy one left for the next run; only a
 # numbered directory with config.sh counted as a runner, and a sort of them
 # failing; the free space unreadable at the end); adapter_status (no runners; each
@@ -456,6 +456,18 @@ set_up() {
       grep -qx "exec bash \"\$(dirname \"\$0\")/runner/job-cleanup.sh\" $phase" "$dir/job-$phase.sh" || fail "job-$phase.sh: $(cat "$dir/job-$phase.sh")"
     done
   done
+}
+
+# A job that starts while the setup copies the hooks runs the old cleanup, not
+# a new one beside an old lib.sh or platform layer: job-cleanup.sh is written
+# after everything it sources and the wrappers that run it.
+@test "the hooks are written with job-cleanup.sh last" {
+  set_up
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  local written
+  written="$(printf '%s\n' "$output" | sed -n 's|^ *ok *wrote .*/actions-runners/1/hooks/||p' | tr '\n' ' ')"
+  [ "$written" = "runner/lib.sh runner/platform/macos.sh lib/common.sh job-started.sh job-completed.sh runner/job-cleanup.sh " ] ||
+    fail "written in this order: $written"
 }
 
 @test "lowering RUNNER_COUNT unregisters the runners past it and deletes their simulators and directories, and leaves a busy one for later" {
