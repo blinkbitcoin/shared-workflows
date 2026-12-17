@@ -242,6 +242,16 @@ A contributor runs `scripts/runner/remote-setup.sh` with the same arguments from
 a checkout of this repository: `setup-macos-runner` is the package's copy of
 that script, and both do the same thing.
 
+`REMOTE_SETUP_PLATFORM` names the system of the machine it sets up, `macos` or
+`linux`: `setup-macos-runner` sets it to `macos`, and run from a checkout the
+script defaults to `macos`. A machine running another system is refused before
+anything ships, naming the command for it. On `linux` the machine is checked
+before anything ships, too: it must be x86_64 and have a `/dev/kvm` the
+Android emulator can use (one that only its group opens is fine: the setup on
+the machine adds the user to that group). `--no-android-e2e` is the deliberate
+way past both, for a machine that runs no Android E2E. Setting up a Linux
+machine itself arrives with `setup-linux-runner`.
+
 `<host>` is anything `ssh` accepts: an alias from `~/.ssh/config`, or
 `user@host`. Without `--mode` it keeps the mode the Mac is set up in (host on a
 new Mac); without `--runners`, in host mode, the number of runners the Mac has
@@ -388,8 +398,11 @@ the runners are registered it needs no token.
 passes as `macos-runner` (above).
 Add the label to the app's `.github/actionlint.yaml` (previous section).
 
-**What the job hooks clean.** `scripts/runner/job-cleanup.sh`, copied with `lib.sh` into
-each runner's `hooks/`, runs before and after every job. Each job starts on a
+**What the job hooks clean.** `scripts/runner/job-cleanup.sh`, copied with
+`lib.sh` and the platform layer (`platform/macos.sh` on a Mac) into each
+runner's `hooks/`, runs before and after every job, through the wrappers
+`hooks/job-started.sh` and `hooks/job-completed.sh`, which export
+`RUNNER_PLATFORM` to name that layer. Each job starts on a
 machine as clean as a hosted runner, except for the toolchain, Xcode, the
 simulator runtimes and three caches kept warm between jobs.
 
@@ -403,7 +416,7 @@ Cleaned every job:
   (below);
 - after the job, its `RUNNER_TEMP` and its workspace;
 - this user's entries in `$TMPDIR` older than a day (Metro and haste caches),
-  which the runners share too (below).
+  which the runners share too (below); with no `TMPDIR`, none.
 
 Kept between jobs, each measured with `du -sk` and emptied, alone, once it
 grows past its cap (whole gigabytes, set in the runner's `.env`):
