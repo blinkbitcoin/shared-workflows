@@ -1246,18 +1246,29 @@ pnpm exec setup-linux-runner <host> --status               # the active version,
 pnpm exec setup-linux-runner <host> <url> --remove         # stop, uninstall and unregister the runners
 ```
 
-- **Mode:** only `host` is offered on Linux: `--runners N` GitHub runners
-  directly on the machine.
+- **Mode:** `host` only for now: `--runners N` GitHub runners directly on
+  the machine, each with its own directory in `/opt/actions-runners`, systemd
+  service, ports, adb server and emulator. With Android E2E, at most 16
+  (`android-emulator-runner`'s emulator ports).
+- **The machine:** x86_64 Ubuntu 24.04 or 26.04 with a usable `/dev/kvm`,
+  checked over ssh before anything ships and again on the machine.
+  `--no-android-e2e` is the only way past, for a machine that runs no Android
+  E2E: its runners get the label `no-android-e2e` beside `linux-runner`.
+- **The runners' user:** the jobs run as `github-runner`, a system user the
+  setup creates with no `sudo` rights, not in the `docker` group and in the
+  `kvm` group. The user you ssh in as needs `sudo`; the setup asks before each
+  change (unless `--yes`), and installs the Ubuntu packages GitHub's image has
+  that the jobs call, `yq`, mise's node, pnpm and Ruby, and the Android SDK,
+  once, for every runner.
 - **What it ships:** the same `runner/`, `lib/` and `setup/` as
   `setup-macos-runner`, unpacked into `~/linux-runner/<version>` with
   `~/linux-runner/current` pointing at it. Upgrading is the same: bump the
   package in the app and run it again.
 - **What it needs:** ssh, scp and tar on the laptop and a logged-in `gh`
-  that may mint runner tokens for the URL. The machine must be x86_64 Ubuntu
-  with a usable `/dev/kvm` for the Android emulator; `--no-android-e2e` is the
-  deliberate way past that check for a machine that runs no Android E2E.
-  It sets `REMOTE_SETUP_PLATFORM=linux` itself, as described under the macOS
-  runner above.
+  that may mint runner tokens for the URL. It sets
+  `REMOTE_SETUP_PLATFORM=linux` itself, as described under the macOS runner
+  above. The full guide, with every command the setup runs on the machine, is
+  shared-workflows' `docs/runners.md`, "Self-hosted Linux runner".
 
 ## End-to-end suites
 

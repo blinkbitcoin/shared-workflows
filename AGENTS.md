@@ -37,10 +37,10 @@ scripts/security/   check-security.yml: one scanner runner per job and their lib
                     scan.sh (every job, then the verdict), and the CI bridges
                     (settings, artifact-prefix, run-job, verdict, label-sarif, binaries-fetch)
 scripts/runner/     self-hosted runners: host-setup (the machine's checks, then the mode's
-                    adapter), platform/ (what differs per operating system, macos.sh,
-                    chosen by uname -s), lib.sh (the helpers every mode shares),
-                    adapters/ (one per mode: host, runners directly on the machine; tart, a
-                    virtual machine per job on a Mac), github-app (the GitHub App client
+                    adapter), platform/ (what differs per operating system, macos.sh and
+                    linux.sh, chosen by uname -s), lib.sh (the helpers every mode shares),
+                    adapters/ (one per mode: host, runners directly on a Mac or Ubuntu
+                    machine; tart, a virtual machine per job on a Mac), github-app (the GitHub App client
                     that registers a just-in-time runner), tart/ (the tart mode's slot loop,
                     disk cleaner, image build and Packer template), job-cleanup (the
                     job-started and job-completed hooks) and remote-setup (ships them to the
@@ -101,7 +101,8 @@ packages/           app-tooling (tooling any repo installs; presets/ holds the p
                     e2e/ the Maestro suite runner copies, bin/serve-dist.mjs the web preview,
                     bin/trace-run.mjs where a GitHub Actions run spent its time,
                     bin/check-dependency-age.mjs the age limit on pinned versions,
-                    runner/ the macOS runner script copies bin/setup-macos-runner.mjs ships,
+                    runner/ the runner script copies bin/setup-macos-runner.mjs and
+                    bin/setup-linux-runner.mjs ship,
                     fixtures/template/ the template's files, before and after)
 deploy/ota/         the self-hosted OTA update server (Docker Compose), only needed with OTA on
 docs/               consumer-guide, adopting-an-existing-repo, release-runbook, ota, security,
