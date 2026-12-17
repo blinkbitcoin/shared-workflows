@@ -200,7 +200,10 @@ on_block() {
 # WORKFLOWS_LINUX_RUNNER moves the Android jobs without editing a caller.
 @test "the guide's E2E callers pass linux-runner from WORKFLOWS_LINUX_RUNNER, falling back to ubuntu-latest" {
   want="\${{ vars.WORKFLOWS_LINUX_RUNNER || 'ubuntu-latest' }}"
-  for file in "$CONSUMER/.github/workflows/ci.yml" "$BARE/.github/workflows/ci.yml"; do
+  # The fixtures, and the callers sync-tooling writes into an app.
+  for file in "$CONSUMER/.github/workflows/ci.yml" "$BARE/.github/workflows/ci.yml" \
+    "$REPO_ROOT/packages/app-tooling/sync/files/expo/workflows/ci.yml" \
+    "$REPO_ROOT/packages/app-tooling/sync/files/bare/workflows/ci.yml"; do
     [ "$(yq -r '.jobs.e2e.with."linux-runner"' "$file")" = "$want" ] \
       || fail "$file does not pass linux-runner: $want"
   done
