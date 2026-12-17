@@ -765,9 +765,11 @@ platform_packages() {
 # platform_packages), each only when it is missing: yq at the pin, for the
 # runners' user, with mise; and the Android SDK the jobs build on, in
 # TOOLCHAIN_DIR/android-sdk (every runner's ANDROID_HOME), by android.sh
-# --sdk-only as the runners' user.
+# --sdk-only as the runners' user, with --no-emulator when
+# RUNNER_NO_ANDROID_E2E=1: no job there boots one, and Google ships no Linux
+# emulator for aarch64.
 platform_toolchain() {
-  local toolchain="$1" user home current scripts yes_flag=()
+  local toolchain="$1" user home current scripts sdk_flags=(--sdk-only)
   user="$(linux_runner_user)"
   home="$(linux_runner_home)"
   current="$(platform_as_runner env PATH="$home/.local/bin:$PATH" mise current yq 2>/dev/null)" || current=""
@@ -780,9 +782,10 @@ platform_toolchain() {
   fi
 
   scripts="$(platform_setup_scripts_dir "$toolchain")" || exit 1
-  [ "${SETUP_YES:-0}" != 1 ] || yes_flag=(--yes)
+  [ "${RUNNER_NO_ANDROID_E2E:-}" != 1 ] || sdk_flags+=(--no-emulator)
+  [ "${SETUP_YES:-0}" != 1 ] || sdk_flags+=(--yes)
   (cd "$toolchain" && platform_as_runner env ANDROID_HOME="$toolchain/android-sdk" \
-    bash "$scripts/android.sh" --sdk-only "${yes_flag[@]+"${yes_flag[@]}"}") ||
+    bash "$scripts/android.sh" "${sdk_flags[@]}") ||
     die "android.sh --sdk-only failed; fix what it named and re-run"
 }
 

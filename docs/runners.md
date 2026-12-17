@@ -643,7 +643,9 @@ node, pnpm and Ruby pins (`toolchain.sh`), `yq` at its pin
 Android SDK (`setup/android.sh --sdk-only`: the command-line tools at their
 pin, platform-tools and the emulator, into
 `/opt/actions-runners/toolchain/android-sdk`; the jobs add the system image
-and build tools they ask for).
+and build tools they ask for). With `--no-android-e2e` the emulator is left
+out (`--sdk-only --no-emulator`): no job there boots one, and Google ships no
+Linux emulator for aarch64.
 
 The setup refuses a runners' user in the `sudo`, `admin` or `wheel` group, or
 in `docker` (which is root on the machine): remove it
@@ -762,6 +764,14 @@ hosted runners: put no signing keys or store credentials on the machine.
   also installs, and what Gradle downloads on demand (build-tools, an NDK).
   Two jobs fetching one of those into the SDK at the same moment, as when an
   app moves to a new version, can still collide; re-run the job that failed.
+- **Android builds on aarch64 are unproven.** Google's SDK repository
+  (`repository2-3.xml`) offers the emulator for Linux on x64 only, so an
+  aarch64 machine gets none (`--no-android-e2e`, above). It offers
+  `platform-tools` and `build-tools` as one Linux archive that names no
+  architecture, so `sdkmanager` installs them on aarch64, but whether their
+  binaries (`adb`, `aapt2`) run there is not stated, and nothing here has
+  checked it. Until it has been, give an aarch64 machine checks, unit tests
+  and the web build, and keep the Android builds on x86_64.
 - **Java comes from Ubuntu**, `openjdk-17-jdk-headless`, not from a pin in
   `versions.json`.
 - **A warm snapshot is tied to the emulator that made it.** After a job

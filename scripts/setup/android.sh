@@ -5,7 +5,7 @@
 # React Native's SDK pins). Run from the app's root.
 #
 #   bash node_modules/@blinkbitcoin/app-tooling/setup/android.sh [--yes] [--boot]
-#   ANDROID_HOME=<directory> bash .../setup/android.sh --sdk-only [--yes]
+#   ANDROID_HOME=<directory> bash .../setup/android.sh --sdk-only [--no-emulator] [--yes]
 #
 #   --yes       accept the Android SDK licences without asking (CI)
 #   --boot      also start the emulator and wait until it has booted
@@ -15,18 +15,26 @@
 #               catalogue, no mise, no .env.local and no virtual device. Java 17
 #               or later must be on PATH (the runner setup installs it); the
 #               jobs add the rest of the SDK they ask for.
+#   --no-emulator with --sdk-only, leave the emulator package out: a runner
+#               that runs no Android E2E (Google ships no Linux emulator for
+#               aarch64) still builds with the command-line tools and
+#               platform-tools
 set -euo pipefail
 # shellcheck source=scripts/setup/lib.sh
 . "$(dirname "$0")/lib.sh"
 sdk_only=0
+no_emulator=0
 common_args=()
 for arg in "$@"; do
   case "$arg" in
     --sdk-only) sdk_only=1 ;;
+    --no-emulator) no_emulator=1 ;;
     *) common_args+=("$arg") ;;
   esac
 done
 parse_common_args "${common_args[@]+"${common_args[@]}"}"
+[ "$no_emulator" = 0 ] || [ "$sdk_only" = 1 ] ||
+  die "--no-emulator goes only with --sdk-only: a full setup makes an emulator"
 
 case "$(os)" in
   darwin) default_sdk="$HOME/Library/Android/sdk" ;;
@@ -121,9 +129,10 @@ read -ra agp_defaults <<<"$ANDROID_AGP_DEFAULT_PACKAGES"
 # --sdk-only: platform-tools, whose install also accepts the SDK's licence (in
 # $SDK/licenses), which the jobs' sdkmanager and Gradle then find; and the
 # emulator, which every runner's first Android E2E job would otherwise download
-# into the one shared SDK at the same moment.
+# into the one shared SDK at the same moment, unless --no-emulator.
 if [ "$sdk_only" = 1 ]; then
-  wanted=(platform-tools emulator)
+  wanted=(platform-tools)
+  [ "$no_emulator" = 1 ] || wanted+=(emulator)
 else
   wanted=(
     platform-tools
@@ -165,7 +174,11 @@ for package in "${packages[@]}"; do
 done
 
 if [ "$sdk_only" = 1 ]; then
-  printf '\nThe Android SDK a runner builds on is in %s: the command-line tools, platform-tools and the emulator.\n' "$SDK"
+  if [ "$no_emulator" = 1 ]; then
+    printf '\nThe Android SDK a runner builds on is in %s: the command-line tools and platform-tools.\n' "$SDK"
+  else
+    printf '\nThe Android SDK a runner builds on is in %s: the command-line tools, platform-tools and the emulator.\n' "$SDK"
+  fi
   exit 0
 fi
 

@@ -20,7 +20,9 @@
 # never finishes booting. --sdk-only: the command-line tools, platform-tools
 # and the emulator package (which every runner's first Android jobs would
 # otherwise download into the shared SDK at once) into ANDROID_HOME with no
-# app, mise, .env.local or virtual device, a second run
+# app, mise, .env.local or virtual device, the emulator left out with
+# --no-emulator (on an aarch64 runner without Android E2E, which Google ships
+# no Linux emulator for) and that flag refused without --sdk-only, a second run
 # changing nothing, no yes, ANDROID_HOME unset or relative, --boot refused,
 # and Java missing, too old or of no version it can read.
 #
@@ -490,5 +492,23 @@ emulator" ] || fail "installs: $(installs)"
   ANDROID_HOME="$WORK/runner-sdk" PATH="$bin" run "$shell" "$SCRIPT" --sdk-only --yes </dev/null
   [ "$status" -eq 1 ] && contains "$output" "java is not on PATH; the Android command-line tools need Java 17 or later (on Ubuntu: sudo apt-get install openjdk-17-jdk-headless)" ||
     fail "no java: $status $output"
+  [ -z "$(calls curl)$(calls android)" ] || fail "installed anyway: $(cat "$LOG")"
+}
+
+@test "--sdk-only --no-emulator, on an aarch64 machine without Android E2E, never asks for the emulator" {
+  local sdk="$WORK/runner-sdk"
+  cd "$WORK"
+  ANDROID_HOME="$sdk" FAKE_OS=Linux FAKE_ARCH=aarch64 run_sdk_only --no-emulator --yes
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(installs)" = platform-tools ] || fail "installs: $(installs)"
+  [ ! -e "$sdk/emulator" ] || fail "the emulator is in $sdk"
+  contains "$output" "The Android SDK a runner builds on is in $sdk: the command-line tools and platform-tools." ||
+    fail "output: $output"
+}
+
+@test "--no-emulator goes only with --sdk-only: a full setup always makes an emulator" {
+  android --yes --no-emulator
+  [ "$status" -eq 1 ] && contains "$output" "--no-emulator goes only with --sdk-only: a full setup makes an emulator" ||
+    fail "exited $status: $output"
   [ -z "$(calls curl)$(calls android)" ] || fail "installed anyway: $(cat "$LOG")"
 }
