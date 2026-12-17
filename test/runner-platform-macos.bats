@@ -12,6 +12,7 @@
 # unset or another user's, never changed, and no GUI session);
 # platform_host_check (the pinned Xcode passing; no Xcode, the Command Line
 # Tools, or an Xcode not named for the pinned version refused);
+# platform_runner_user_ensure (nothing, on a Mac);
 # platform_keep_awake and platform_updates (changed once agreed, only ok lines
 # when ready); platform_cores, platform_memory_gb and platform_boot_time (read,
 # or unreadable); platform_runner_archive and platform_runner_sha256;
@@ -132,6 +133,12 @@ the logged-in screen session" ] || fail "output: $output"
   [ "$status" -eq 1 ] || fail "exited $status: $output"
   contains "$output" "Xcode $IOS_XCODE_VERSION is not at $WORKFLOWS_APPLICATIONS_DIR/Xcode_$IOS_XCODE_VERSION.app. The iOS jobs select Xcode by that name and nothing else" || fail "output: $output"
   contains "$output" "sudo mv $WORKFLOWS_APPLICATIONS_DIR/Xcode.app $WORKFLOWS_APPLICATIONS_DIR/Xcode_$IOS_XCODE_VERSION.app" || fail "output: $output"
+}
+
+@test "platform_runner_user_ensure changes nothing on a Mac, whose runners run as the logged-in user" {
+  in_platform 'platform_runner_user_ensure; echo "status $?"'
+  [ "$status" -eq 0 ] && [ "$output" = "status 0" ] || fail "$status: $output"
+  [ -z "$(stub_calls sudo)" ] || fail "sudo ran: $(stub_calls sudo)"
 }
 
 @test "platform_keep_awake turns sleep off once agreed, and only says so when it is off" {

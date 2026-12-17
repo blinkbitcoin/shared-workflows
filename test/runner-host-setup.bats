@@ -26,11 +26,17 @@
 # The platform: uname -s naming neither macOS nor Linux, or failing; a
 # platform with no layer among the runner files; tart asked for on Linux
 # (against a stand-in Linux layer) and an unknown mode there, each naming the
-# platform's modes; and an adapter that declares no platforms.
+# platform's modes; and an adapter that declares no platforms. And on the
+# fake Ubuntu machine of runner_helper_linux.bash, through the real
+# platform/linux.sh: an aarch64 machine refused in host mode unless
+# RUNNER_NO_ANDROID_E2E=1, which gets past the checks to the adapter's; and a
+# setup that labels the runners no-android-e2e, masks the sleep targets, keeps
+# unattended upgrades from rebooting and records the mode in ~/.linux-runner.
 #
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
 load test_helper
 load runner_helper
+load runner_helper_linux
 
 setup() {
   SCRIPT="$REPO_ROOT/scripts/runner/host-setup.sh"
@@ -383,6 +389,46 @@ EOF
   run bash "$PAYLOAD_SCRIPT" --yes </dev/null
   [ "$status" -eq 1 ] || fail "exited $status: $output"
   contains "$output" "no platform layer for linux ($BASE/payload/runner/platform/linux.sh)" || fail "output: $output"
+}
+
+@test "Linux: host mode's checks run through platform/linux.sh and refuse an aarch64 machine without --no-android-e2e" {
+  linux_fakes
+  FAKE_ARCH=aarch64 host_setup --yes
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "==> Ubuntu, systemd and disk" || fail "the Linux layer's checks did not run: $output"
+  contains "$output" "ok    Ubuntu 24.04, systemd, 200 GB free on /" || fail "output: $output"
+  contains "$output" "an x86_64 machine is needed for Android E2E; this one is aarch64" || fail "output: $output"
+  contains "$output" "set it up with --no-android-e2e" || fail "the way past is not named: $output"
+  [ -z "$(stub_calls sudo)" ] || fail "changed the machine: $(stub_calls sudo)"
+  [ ! -e "$HOME/.linux-runner" ] || fail "recorded a mode"
+
+  # --no-android-e2e, which remote-setup.sh passes as RUNNER_NO_ANDROID_E2E=1:
+  # past the platform's checks, to the host adapter's, which wants a token.
+  RUNNER_NO_ANDROID_E2E=1 FAKE_ARCH=aarch64 host_setup --yes
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "ok    aarch64, no Android E2E: the runners get the label no-android-e2e" || fail "output: $output"
+  contains "$output" "ok    sudo works for admin" || fail "output: $output"
+  contains "$output" "==> host mode" || fail "output: $output"
+  contains "$output" "ok    the runners run as github-runner, with no sudo" || fail "output: $output"
+  contains "$output" "missing required environment variable: RUNNER_REGISTRATION_TOKEN" || fail "output: $output"
+  [ ! -e "$HOME/.linux-runner" ] || fail "recorded a mode"
+}
+
+@test "Linux: the seam labels the runners no-android-e2e, keeps the machine awake and from rebooting, and records the mode" {
+  linux_fakes
+  recording_payload recorder
+  sed -i.bak 's/^ADAPTER_PLATFORMS="macos"$/ADAPTER_PLATFORMS="linux"/' "$BASE/payload/runner/adapters/recorder.sh"
+  RUNNER_MODE=recorder RUNNER_NO_ANDROID_E2E=1 run bash "$PAYLOAD_SCRIPT" --yes </dev/null
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(grep '^adapter_' "$CALLS")" = "adapter_check $HOME/linux-runner/recorder 1 linux-one linux-runner,no-android-e2e 1
+adapter_setup $HOME/linux-runner/recorder 1 linux-one linux-runner,no-android-e2e 1" ] || fail "calls: $(cat "$CALLS")"
+  local target
+  for target in sleep suspend hibernate hybrid-sleep; do
+    [ -f "$STATE/masked-$target.target" ] || fail "$target.target is not masked"
+  done
+  grep -qxF 'Unattended-Upgrade::Automatic-Reboot "false";' "$PLATFORM_APT_CONF_DIR/52linux-runner" || fail "unattended upgrades may reboot"
+  [ "$(cat "$HOME/.linux-runner/mode")" = recorder ] || fail "mode: $(cat "$HOME/.linux-runner/mode" 2>&1)"
+  [ ! -e "$HOME/.macos-runner" ] || fail "wrote the Mac's state directory"
 }
 
 @test "an adapter that declares no platforms is refused before it is sourced" {

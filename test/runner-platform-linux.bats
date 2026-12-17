@@ -1,0 +1,564 @@
+#!/usr/bin/env bats
+# Every assertion ends in `|| fail "..."` - see test_helper.bash.
+#
+# scripts/runner/platform/linux.sh - the Linux platform layer host-setup.sh
+# sources before the adapter on an Ubuntu machine: each case sources it in a
+# fresh bash after scripts/lib/common.sh and scripts/setup/lib.sh, as
+# host-setup.sh does, with host-setup.sh's free_gb and recorded_mode beside
+# it, against the fake Ubuntu machine of runner_helper_linux.bash.
+#
+# Covers the variables; platform_check (Ubuntu 24.04 and 26.04 passing; no
+# os-release, another distribution and another Ubuntu refused; no systemd;
+# df unreadable; too little disk at a first setup and enough once set up; the
+# emulator: an aarch64 machine, no KVM device and no KVM in the kernel
+# refused, each naming --no-android-e2e; with RUNNER_NO_ANDROID_E2E=1 x86_64
+# and aarch64 passing with the label appended once and another architecture
+# refused, and a malformed RUNNER_NO_ANDROID_E2E; sudo that cannot be used);
+# platform_host_check (the user named, a malformed one, root, or one with sudo
+# or Docker refused); platform_runner_user_ensure (created and put in the
+# KVM device's group once agreed, kept when there, not asked about the group
+# with RUNNER_NO_ANDROID_E2E=1, refused when its name is malformed or it has
+# sudo or Docker, and useradd, usermod and a device that is root's or missing
+# failing); platform_keep_awake and platform_updates (changed once agreed,
+# only the missing ones, only ok lines when ready); platform_cores,
+# platform_memory_gb and platform_boot_time (read, or unreadable);
+# platform_runner_archive and platform_runner_sha256 (x64, arm64, another
+# architecture, a missing pin); platform_login_path (as the runner's user
+# through sudo, as this user when that is the runner's user or it does not
+# exist yet, a login bash failing or printing nothing); the service:
+# platform_service_name, platform_service_install (installed to run as the
+# runner's user, already installed, svc.sh failing or recording nothing),
+# platform_service_state and platform_service_describe (absent, not loaded,
+# running, stopped), platform_service_where, platform_service_restart
+# (restarted, failing, none recorded), platform_service_remove and
+# platform_service_remove_hint; platform_toolchain (nothing beyond
+# toolchain.sh yet); the virtual device home: platform_device_env,
+# platform_device_ensure, platform_device_erase (by ANDROID_AVD_HOME, by
+# RUNNER_HOME, neither, a missing one, one that cannot be entered or emptied,
+# the home itself refused) and
+# platform_device_remove; platform_caches (this user's home, or the runner's
+# user's); platform_tmp_dir (TMPDIR, or /tmp); and platform_github_app_key
+# (from the service's credentials directory, decrypted with systemd-creds,
+# and each missing or failing source).
+load test_helper
+load runner_helper_linux
+
+setup() {
+  LINUX="$REPO_ROOT/scripts/runner/platform/linux.sh"
+  linux_fakes
+  export RUNNER_HOME="$BASE/runners" FAKE_RECORDED_MODE="" SETUP_YES=1 RUNNER_LABELS=linux-runner
+}
+
+# in_platform BODY: BODY in a fresh strict bash that has sourced the platform
+# layer the way host-setup.sh does, with its free_gb and recorded_mode, and a
+# problem that warns and counts, as the job hooks' does.
+in_platform() {
+  run bash -c ": ; set -euo pipefail; . \"\$REPO_ROOT/scripts/lib/common.sh\"; . \"\$REPO_ROOT/scripts/setup/lib.sh\"
+free_gb() { [ -z \"\${FAKE_DF_FAIL:-}\" ] || return 1; printf '%s\n' \$((\${FAKE_FREE_KB:-209715200} / 1048576)); }
+recorded_mode=\"\$FAKE_RECORDED_MODE\"
+problems=0
+problem() { warn \"\$*\"; problems=\$((problems + 1)); }
+source '$LINUX'; $1" </dev/null
+}
+
+# service_dir I: runner I's directory with the fake runner scripts in it.
+service_dir() {
+  local dir="$RUNNER_HOME/$1"
+  mkdir -p "$dir"
+  cp -R "$TEMPLATE/." "$dir/"
+  printf '%s\n' "$dir"
+}
+
+@test "the variables name Linux's state, label, ship directory, first-setup disk, service manager and host tools" {
+  in_platform 'printf "%s\n" "$PLATFORM" "$PLATFORM_STATE_DIR" "$PLATFORM_DEFAULT_LABEL" "$PLATFORM_SHIP_DIR" "$PLATFORM_MIN_FIRST_FREE_GB" "$PLATFORM_SERVICE_SESSION" "$PLATFORM_HOST_TOOLS"'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$output" = "linux
+$HOME/.linux-runner
+linux-runner
+$HOME/linux-runner
+100
+the system's service manager (systemd)
+the Android SDK" ] || fail "output: $output"
+}
+
+@test "the state directory and label are the ones remote-setup.sh names for Linux before anything is shipped" {
+  grep -q 'default_ship=linux-runner state_dir=.linux-runner default_label=linux-runner' "$REPO_ROOT/scripts/runner/remote-setup.sh" ||
+    fail "remote-setup.sh's Linux names moved"
+}
+
+@test "it sources under set -euo pipefail with nothing but itself, as remote-setup.sh's facts do" {
+  run bash -c "set -euo pipefail; . '$LINUX'; platform_service_state '$RUNNER_HOME/9'; platform_service_name '$RUNNER_HOME/9'" </dev/null
+  [ "$status" -eq 0 ] && [ "$output" = "absent" ] || fail "$status: $output"
+}
+
+@test "platform_check passes Ubuntu 24.04 and 26.04 with systemd, disk, x86_64, KVM and sudo" {
+  in_platform platform_check
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "==> Ubuntu, systemd and disk" || fail "output: $output"
+  contains "$output" "ok    Ubuntu 24.04, systemd, 200 GB free on /" || fail "output: $output"
+  contains "$output" "==> the Android emulator: x86_64 and KVM" || fail "output: $output"
+  contains "$output" "ok    x86_64, KVM in the kernel, $PLATFORM_KVM_DEVICE present" || fail "output: $output"
+  contains "$output" "ok    sudo works for admin" || fail "output: $output"
+  [ "$(stub_calls sudo)" = "-n true" ] || fail "sudo: $(stub_calls sudo)"
+  sed -i.bak 's/^VERSION_ID=.*/VERSION_ID="26.04"/' "$PLATFORM_OS_RELEASE"
+  RUNNER_NO_ANDROID_E2E=0 in_platform platform_check
+  [ "$status" -eq 0 ] && contains "$output" "ok    Ubuntu 26.04, systemd" || fail "26.04: $status $output"
+  contains "$output" "ok    x86_64, KVM in the kernel" || fail "RUNNER_NO_ANDROID_E2E=0 skipped the emulator check: $output"
+}
+
+@test "platform_check refuses no os-release, another distribution and another Ubuntu, naming the supported ones" {
+  rm "$PLATFORM_OS_RELEASE"
+  in_platform platform_check
+  [ "$status" -eq 1 ] && contains "$output" "could not read $PLATFORM_OS_RELEASE; the runners are set up on Ubuntu 24.04 or 26.04 LTS" ||
+    fail "no os-release: $status $output"
+  printf 'PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\nID=debian\nVERSION_ID="12"\n' >"$PLATFORM_OS_RELEASE"
+  in_platform platform_check
+  [ "$status" -eq 1 ] && contains "$output" "this machine runs Debian GNU/Linux 12 (bookworm); the runners are set up on Ubuntu 24.04 or 26.04 LTS" ||
+    fail "debian: $status $output"
+  printf 'ID=ubuntu\nVERSION_ID="22.04"\n' >"$PLATFORM_OS_RELEASE"
+  in_platform platform_check
+  [ "$status" -eq 1 ] && contains "$output" "this machine runs Ubuntu 22.04; the runners are set up on Ubuntu 24.04 or 26.04 LTS: upgrade it (sudo do-release-upgrade)" ||
+    fail "22.04: $status $output"
+}
+
+@test "platform_check refuses a machine without systemd, an unreadable df, and too little disk only at a first setup" {
+  rmdir "$PLATFORM_RUN_DIR/systemd/system"
+  in_platform platform_check
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "systemd is not running here (no $PLATFORM_RUN_DIR/systemd/system): the runners run as systemd services; set them up on the machine itself, not in a container" ||
+    fail "no systemd: $output"
+  mkdir "$PLATFORM_RUN_DIR/systemd/system"
+  FAKE_DF_FAIL=1 in_platform platform_check
+  [ "$status" -eq 1 ] && contains "$output" "could not read the free disk space on / from df" || fail "df: $status $output"
+  FAKE_FREE_KB=$((80 * 1048576)) in_platform platform_check
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "only 80 GB free on /; a new runner needs at least 100 GB (the Android SDK, system images, builds)" || fail "output: $output"
+  FAKE_RECORDED_MODE=host FAKE_FREE_KB=$((80 * 1048576)) in_platform platform_check
+  [ "$status" -eq 0 ] && contains "$output" "ok    Ubuntu 24.04, systemd, 80 GB free on /" || fail "a set-up machine was refused: $status $output"
+}
+
+@test "platform_check refuses an aarch64 machine, a missing KVM device and no KVM in the kernel, each naming --no-android-e2e" {
+  FAKE_ARCH=aarch64 in_platform platform_check
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "an x86_64 machine is needed for Android E2E; this one is aarch64 (the workflows run an x86_64 Android system image). Use an x86_64 machine, or, for a machine that runs no Android E2E (checks, unit tests and builds), set it up with --no-android-e2e" ||
+    fail "aarch64: $output"
+  rm "$PLATFORM_KVM_DEVICE"
+  in_platform platform_check
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "no $PLATFORM_KVM_DEVICE: hardware virtualisation is off in the firmware, or this is a cloud machine without nested virtualisation. Turn it on (VT-x or AMD-V in the firmware, or the provider's nested virtualisation), or, for a machine that runs no Android E2E" ||
+    fail "no device: $output"
+  : >"$PLATFORM_KVM_DEVICE"
+  rmdir "$PLATFORM_SYS_DIR/module/kvm"
+  in_platform platform_check
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "$PLATFORM_KVM_DEVICE exists but KVM is not enabled in the kernel or firmware (no $PLATFORM_SYS_DIR/module/kvm), so the device opens for nobody. Use a kernel with KVM and turn on VT-x or AMD-V in the firmware, or, for a machine that runs no Android E2E" ||
+    fail "no module: $output"
+  [ -z "$(stub_calls sudo)" ] || fail "sudo ran before the emulator check passed: $(stub_calls sudo)"
+}
+
+@test "platform_check with RUNNER_NO_ANDROID_E2E=1 takes x86_64 or aarch64 without KVM, and appends the label once" {
+  rm "$PLATFORM_KVM_DEVICE"
+  RUNNER_NO_ANDROID_E2E=1 FAKE_ARCH=aarch64 in_platform 'platform_check; printf "labels %s\n" "$RUNNER_LABELS"; platform_check >/dev/null; printf "labels %s\n" "$RUNNER_LABELS"'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "==> the Android emulator: not checked (--no-android-e2e)" || fail "output: $output"
+  contains "$output" "ok    aarch64, no Android E2E: the runners get the label no-android-e2e" || fail "output: $output"
+  [ "$(grep -c '^labels linux-runner,no-android-e2e$' <<<"$output")" = 2 ] || fail "labels: $output"
+  RUNNER_NO_ANDROID_E2E=1 RUNNER_LABELS="" in_platform 'platform_check >/dev/null; printf "labels %s\n" "$RUNNER_LABELS"'
+  [ "$status" -eq 0 ] && [ "${lines[${#lines[@]} - 1]}" = "labels no-android-e2e" ] || fail "no labels: $status $output"
+  RUNNER_NO_ANDROID_E2E=1 FAKE_ARCH=riscv64 in_platform platform_check
+  [ "$status" -eq 1 ] && contains "$output" "this machine is riscv64; the runners need x86_64 or aarch64" || fail "riscv64: $status $output"
+  RUNNER_NO_ANDROID_E2E=yes in_platform platform_check
+  [ "$status" -eq 1 ] && contains "$output" "RUNNER_NO_ANDROID_E2E must be 1 or unset (got 'yes'); --no-android-e2e sets it" || fail "yes: $status $output"
+}
+
+@test "platform_check refuses sudo that needs a password it cannot ask for" {
+  FAKE_SUDO_N_FAIL=1 in_platform platform_check
+  [ "$status" -eq 0 ] && contains "$output" "ok    sudo works for admin" || fail "sudo -v: $status $output"
+  [ "$(stub_calls sudo)" = "-n true
+-v" ] || fail "sudo: $(stub_calls sudo)"
+  FAKE_SUDO_N_FAIL=1 FAKE_SUDO_V_FAIL=1 in_platform platform_check
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "sudo did not let admin in: the setup needs it (a user for the runners, their systemd services, the kvm group); run it as a user with sudo rights, over ssh -t so sudo can ask for the password" ||
+    fail "output: $output"
+}
+
+@test "platform_host_check names the runners' user, and refuses a malformed name, root, or a user with sudo or Docker" {
+  in_platform platform_host_check
+  [ "$status" -eq 0 ] && contains "$output" "ok    the runners run as github-runner, with no sudo" || fail "$status: $output"
+  linux_user ci-runs kvm
+  RUNNER_USER=ci-runs in_platform platform_host_check
+  [ "$status" -eq 0 ] && contains "$output" "ok    the runners run as ci-runs, with no sudo" || fail "$status: $output"
+  local name
+  for name in Runner 9lives root "with space" a-name-that-is-far-too-long-for-a-linux-user; do
+    RUNNER_USER="$name" in_platform platform_host_check
+    [ "$status" -eq 1 ] && contains "$output" "RUNNER_USER must be a Linux user name of its own" && contains "$output" "(got '$name')" ||
+      fail "$name: $status $output"
+  done
+  linux_user operator sudo
+  RUNNER_USER=operator in_platform platform_host_check
+  [ "$status" -eq 1 ] && contains "$output" "operator is in the sudo group, so its jobs could use sudo; the runners' user must have no sudo rights. Remove it (sudo gpasswd -d operator sudo), or pick another RUNNER_USER" ||
+    fail "sudo: $status $output"
+  linux_user builder docker
+  RUNNER_USER=builder in_platform platform_host_check
+  [ "$status" -eq 1 ] && contains "$output" "builder is in the docker group, which is root on this machine; a host-mode runner's jobs must not have it. Remove it (sudo gpasswd -d builder docker), or pick another RUNNER_USER" ||
+    fail "docker: $status $output"
+  RUNNER_MODE=container RUNNER_USER=builder in_platform platform_host_check
+  [ "$status" -eq 0 ] || fail "docker in container mode: $status $output"
+  [ -z "$(stub_calls sudo)" ] || fail "changed something: $(stub_calls sudo)"
+}
+
+@test "platform_runner_user_ensure creates the user, puts it in the KVM device's group once agreed, and only says so once it is" {
+  SETUP_YES=0 in_platform platform_runner_user_ensure
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "not confirmed: Create the system user github-runner, home /home/github-runner, with no sudo rights (sudo useradd)" || fail "output: $output"
+  [ -z "$(stub_calls useradd)" ] || fail "useradd ran: $(stub_calls useradd)"
+  FAKE_KVM_GROUP=kvm-access in_platform platform_runner_user_ensure
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "==> the runners' user, github-runner" || fail "output: $output"
+  [ "$(stub_calls useradd)" = "--system --create-home --home-dir /home/github-runner --shell /bin/bash --user-group github-runner" ] ||
+    fail "useradd: $(stub_calls useradd)"
+  contains "$output" "ok    created the system user github-runner (/home/github-runner)" || fail "output: $output"
+  [ "$(stub_calls usermod)" = "-aG kvm-access github-runner" ] || fail "usermod: $(stub_calls usermod)"
+  contains "$output" "ok    added github-runner to the kvm-access group, which opens $PLATFORM_KVM_DEVICE for the emulator" || fail "output: $output"
+  contains "$output" "ok    github-runner: no sudo, no docker, in the kvm-access group" || fail "output: $output"
+  : >"$(stub_log useradd)"
+  : >"$(stub_log usermod)"
+  FAKE_KVM_GROUP=kvm-access in_platform platform_runner_user_ensure
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ -z "$(stub_calls useradd)$(stub_calls usermod)" ] || fail "changed again: $(stub_calls useradd) $(stub_calls usermod)"
+  [ "$(grep -c '^  ok' <<<"$output")" = 1 ] || fail "more than the ok line: $output"
+}
+
+@test "platform_runner_user_ensure asks before adding a user to the group, and leaves the group alone with RUNNER_NO_ANDROID_E2E=1" {
+  linux_user ci-runs
+  RUNNER_USER=ci-runs SETUP_YES=0 in_platform platform_runner_user_ensure
+  [ "$status" -eq 1 ] && contains "$output" "not confirmed: Add ci-runs to the kvm group, which opens $PLATFORM_KVM_DEVICE for the emulator (sudo usermod)" ||
+    fail "$status: $output"
+  rm "$PLATFORM_KVM_DEVICE"
+  RUNNER_USER=ci-runs RUNNER_NO_ANDROID_E2E=1 SETUP_YES=0 in_platform platform_runner_user_ensure
+  [ "$status" -eq 0 ] && contains "$output" "ok    ci-runs: no sudo, no docker" || fail "$status: $output"
+  [ -z "$(stub_calls usermod)$(stub_calls useradd)" ] || fail "changed: $(stub_calls usermod)"
+}
+
+@test "platform_runner_user_ensure refuses a malformed name or a user with sudo or Docker, and dies naming each failing change" {
+  RUNNER_USER=Root in_platform platform_runner_user_ensure
+  [ "$status" -eq 1 ] && contains "$output" "RUNNER_USER must be a Linux user name of its own" || fail "name: $status $output"
+  linux_user wheely wheel
+  RUNNER_USER=wheely in_platform platform_runner_user_ensure
+  [ "$status" -eq 1 ] && contains "$output" "wheely is in the wheel group, so its jobs could use sudo" || fail "wheel: $status $output"
+  FAKE_USERADD_FAIL=1 in_platform platform_runner_user_ensure
+  [ "$status" -eq 1 ] && contains "$output" "useradd could not create the system user github-runner" || fail "useradd: $status $output"
+  FAKE_USERMOD_FAIL=1 in_platform platform_runner_user_ensure
+  [ "$status" -eq 1 ] && contains "$output" "usermod could not add github-runner to the kvm group" || fail "usermod: $status $output"
+  FAKE_KVM_GROUP=root in_platform platform_runner_user_ensure
+  [ "$status" -eq 1 ] && contains "$output" "$PLATFORM_KVM_DEVICE belongs to the group root, which the runners' user must not join; on Ubuntu its group is kvm (its udev rule sets it)" ||
+    fail "root group: $status $output"
+  rm "$PLATFORM_KVM_DEVICE"
+  in_platform platform_runner_user_ensure
+  [ "$status" -eq 1 ] && contains "$output" "no $PLATFORM_KVM_DEVICE, so github-runner cannot be given KVM for the emulator; platform_check names why" ||
+    fail "no device: $status $output"
+}
+
+@test "platform_keep_awake masks the sleep targets once agreed, only those not masked, and only says so when they are" {
+  touch "$STATE/masked-sleep.target"
+  SETUP_YES=0 in_platform platform_keep_awake
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "not confirmed: Mask suspend.target hibernate.target hybrid-sleep.target, so the machine never sleeps (sudo systemctl mask)" ||
+    fail "output: $output"
+  [ -z "$(stub_calls sudo)" ] || fail "sudo ran: $(stub_calls sudo)"
+  in_platform platform_keep_awake
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(stub_calls sudo)" = "systemctl mask suspend.target hibernate.target hybrid-sleep.target" ] || fail "sudo: $(stub_calls sudo)"
+  contains "$output" "ok    masked suspend.target hibernate.target hybrid-sleep.target" || fail "output: $output"
+  : >"$(stub_log sudo)"
+  in_platform 'platform_keep_awake; platform_power_ready && echo ready'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "==> keep the machine awake" || fail "output: $output"
+  contains "$output" "ok    sleep, suspend, hibernate and hybrid sleep are masked" || fail "output: $output"
+  contains "$output" "ready" || fail "not ready: $output"
+  [ -z "$(stub_calls sudo)" ] || fail "changed again: $(stub_calls sudo)"
+  rm "$STATE/masked-sleep.target"
+  FAKE_MASK_FAIL=1 in_platform platform_keep_awake
+  [ "$status" -eq 1 ] && contains "$output" "systemctl could not mask sleep.target" || fail "mask failing: $status $output"
+}
+
+@test "platform_updates keeps unattended upgrades and stops their reboots once agreed, writing the file only when it lacks the line" {
+  local file="$PLATFORM_APT_CONF_DIR/52linux-runner"
+  SETUP_YES=0 in_platform platform_updates
+  [ "$status" -eq 1 ] && contains "$output" "not confirmed: Stop unattended upgrades from rebooting the machine ($file, sudo tee)" || fail "$status: $output"
+  [ ! -e "$file" ] || fail "written without consent"
+  in_platform 'platform_updates; platform_updates_off && echo off'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(cat "$file")" = 'Unattended-Upgrade::Automatic-Reboot "false";' ] || fail "file: $(cat "$file")"
+  contains "$output" "ok    unattended upgrades never reboot the machine now ($file)" || fail "output: $output"
+  contains "$output" "off" || fail "not off: $output"
+  [ "$(stub_calls sudo)" = "tee $file" ] || fail "sudo: $(stub_calls sudo)"
+  : >"$(stub_log sudo)"
+  in_platform platform_updates
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "==> automatic updates: security upgrades on, automatic reboots off" || fail "output: $output"
+  contains "$output" "ok    unattended upgrades stay on and never reboot the machine ($file)" || fail "output: $output"
+  [ -z "$(stub_calls sudo)" ] || fail "written again: $(stub_calls sudo)"
+  rm -rf "$PLATFORM_APT_CONF_DIR"
+  in_platform platform_updates
+  [ "$status" -eq 1 ] && contains "$output" "could not write $file" || fail "unwritable: $status $output"
+}
+
+@test "platform_cores and platform_memory_gb print whole numbers, and warn and fail when unreadable" {
+  FAKE_CORES=12 in_platform 'platform_cores; platform_memory_gb'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$output" = "12
+64" ] || fail "output: $output"
+  FAKE_CORES="" in_platform 'platform_cores || echo "status $?"'
+  contains "$output" "warn  could not read the number of cores (nproc)" && contains "$output" "status 1" || fail "output: $output"
+  printf 'MemFree: 1 kB\n' >"$PLATFORM_PROC_DIR/meminfo"
+  in_platform 'platform_memory_gb || echo "status $?"'
+  contains "$output" "warn  could not read the memory size (MemTotal in $PLATFORM_PROC_DIR/meminfo)" && contains "$output" "status 1" ||
+    fail "output: $output"
+}
+
+@test "platform_boot_time prints btime from the proc directory, and fails silently without one" {
+  in_platform platform_boot_time
+  [ "$status" -eq 0 ] && [ "$output" = 1700000000 ] || fail "$status: $output"
+  rm "$PLATFORM_PROC_DIR/stat"
+  in_platform 'platform_boot_time || echo "status $?"'
+  [ "$output" = "status 1" ] || fail "output: $output"
+}
+
+@test "platform_runner_archive and platform_runner_sha256 name the pinned x64 or arm64 runner by the architecture" {
+  in_platform 'platform_runner_archive; platform_runner_sha256'
+  [ "$status" -eq 0 ] && [ "$output" = "actions-runner-linux-x64-$ACTIONS_RUNNER_VERSION.tar.gz
+$ACTIONS_RUNNER_SHA256_LINUX_X64" ] || fail "x64: $status $output"
+  FAKE_ARCH=aarch64 in_platform 'platform_runner_archive; platform_runner_sha256'
+  [ "$status" -eq 0 ] && [ "$output" = "actions-runner-linux-arm64-$ACTIONS_RUNNER_VERSION.tar.gz
+$ACTIONS_RUNNER_SHA256_LINUX_ARM64" ] || fail "arm64: $status $output"
+}
+
+@test "platform_runner_archive and platform_runner_sha256 die on another architecture and a missing pin" {
+  FAKE_ARCH=riscv64 in_platform platform_runner_archive
+  [ "$status" -eq 1 ] && contains "$output" "no GitHub Actions runner for a riscv64 Linux machine; it comes for x86_64 and aarch64" || fail "$status: $output"
+  FAKE_ARCH=riscv64 in_platform platform_runner_sha256
+  [ "$status" -eq 1 ] && contains "$output" "no GitHub Actions runner for a riscv64 Linux machine" || fail "$status: $output"
+  ACTIONS_RUNNER_SHA256_LINUX_ARM64="" FAKE_ARCH=aarch64 in_platform platform_runner_sha256
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "no pinned SHA-256 for actions-runner-linux-arm64-$ACTIONS_RUNNER_VERSION.tar.gz: ACTIONS_RUNNER_SHA256_LINUX_ARM64 is not in lib/versions.sh; ship runner files that pin it" ||
+    fail "output: $output"
+}
+
+@test "platform_login_path prints a login bash's PATH as the runners' user, or as this user, and dies when it fails or prints nothing" {
+  linux_user github-runner
+  FAKE_LOGIN_PATH=/home/github-runner/.local/bin:/usr/bin in_platform 'printf "[%s]\n" "$(platform_login_path)"'
+  [ "$status" -eq 0 ] && [ "$output" = "[/home/github-runner/.local/bin:/usr/bin]" ] || fail "$status: $output"
+  [ "$(stub_calls sudo)" = "-u github-runner -H bash -lc printf %s \"\$PATH\"" ] || fail "sudo: $(stub_calls sudo)"
+  FAKE_LOGIN_FAIL=1 in_platform platform_login_path
+  [ "$status" -eq 1 ] && contains "$output" "a login bash of github-runner could not print its PATH" || fail "$status: $output"
+  FAKE_LOGIN_PATH="" in_platform platform_login_path
+  [ "$status" -eq 1 ] && contains "$output" "a login bash of github-runner printed an empty PATH" || fail "$status: $output"
+  : >"$(stub_log sudo)"
+  RUNNER_USER=admin in_platform 'printf "[%s]\n" "$(platform_login_path)"'
+  [ "$status" -eq 0 ] && contains "$output" "/usr/bin" || fail "as this user: $status $output"
+  RUNNER_USER=not-yet in_platform 'printf "[%s]\n" "$(platform_login_path)"'
+  [ "$status" -eq 0 ] && contains "$output" "/usr/bin" || fail "no such user yet: $status $output"
+  [ -z "$(stub_calls sudo)" ] || fail "sudo ran: $(stub_calls sudo)"
+}
+
+@test "platform_service_install installs the service to run as the runners' user once, and dies when svc.sh fails or records none" {
+  local dir unit=actions.runner.example.1.service
+  dir="$(service_dir 1)"
+  RUNNER_USER=ci-runs in_platform "platform_service_install '$dir'; platform_service_name '$dir'"
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "ok    installed the service $unit, run as ci-runs" || fail "output: $output"
+  [ "${lines[${#lines[@]} - 1]}" = "$unit" ] || fail "name: $output"
+  [ "$(cat "$STATE/unit-$unit")" = ci-runs ] || fail "the service runs as $(cat "$STATE/unit-$unit")"
+  [ "$(stub_calls sudo)" = "./svc.sh install ci-runs" ] || fail "sudo: $(stub_calls sudo)"
+  in_platform "platform_service_install '$dir'"
+  contains "$output" "ok    the service $unit is installed" || fail "output: $output"
+  [ "$(calls svc.sh)" = "svc.sh install ci-runs in 1" ] || fail "svc.sh: $(calls svc.sh)"
+  dir="$(service_dir 2)"
+  FAKE_SVC_INSTALL_FAIL=1 in_platform "platform_service_install '$dir'"
+  [ "$status" -eq 1 ] && contains "$output" "svc.sh install failed in $dir" || fail "$status: $output"
+  FAKE_SVC_NO_SERVICE=1 in_platform "platform_service_install '$dir'"
+  [ "$status" -eq 1 ] && contains "$output" "svc.sh install in $dir recorded no service in .service" || fail "$status: $output"
+}
+
+@test "platform_service_state and platform_service_describe tell absent, not loaded, running and stopped apart" {
+  local dir unit=actions.runner.example.1.service
+  dir="$(service_dir 1)"
+  in_platform "platform_service_state '$dir'; platform_service_describe '$dir'; printf '[%s]\n' \"\$(platform_service_name '$dir')\""
+  [ "$output" = "absent
+not installed
+[]" ] || fail "not installed: $output"
+  echo "$unit" >"$dir/.service"
+  in_platform "platform_service_state '$dir'; platform_service_describe '$dir'"
+  [ "$output" = "absent
+not loaded in the system's service manager (systemd)" ] || fail "not loaded: $output"
+  in_platform "platform_service_install '$dir' >/dev/null; platform_service_state '$dir'; platform_service_describe '$dir'"
+  [ "$output" = "stopped
+loaded, not running" ] || fail "stopped: $output"
+  echo active >"$STATE/active-$unit"
+  in_platform "platform_service_state '$dir'; platform_service_describe '$dir'; platform_service_where"
+  [ "$output" = "running
+running
+the system's service manager (systemd), as github-runner" ] || fail "running: $output"
+  echo failed >"$STATE/active-$unit"
+  in_platform "platform_service_state '$dir'"
+  [ "$output" = stopped ] || fail "failed: $output"
+}
+
+@test "platform_service_restart restarts the service with systemctl, and warns when it cannot" {
+  local dir unit=actions.runner.example.1.service
+  dir="$(service_dir 1)"
+  in_platform "platform_service_install '$dir' >/dev/null; platform_service_restart '$dir'"
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "ok    restarted the service to read the new settings" || fail "output: $output"
+  contains "$(stub_calls sudo)" "systemctl restart $unit" || fail "sudo: $(stub_calls sudo)"
+  [ "$(cat "$STATE/active-$unit")" = active ] || fail "not running"
+  FAKE_RESTART_FAIL=1 in_platform "platform_service_restart '$dir' || echo \"status \$?\""
+  contains "$output" "warn  could not restart $unit; see why with: journalctl -u $unit" && contains "$output" "status 1" ||
+    fail "output: $output"
+  dir="$(service_dir 2)"
+  in_platform "platform_service_restart '$dir' || echo \"status \$?\""
+  contains "$output" "warn  no service recorded in $dir/.service to restart; run the setup again" && contains "$output" "status 1" ||
+    fail "output: $output"
+}
+
+@test "platform_service_remove stops and uninstalls a service, and leaves a runner without one alone" {
+  local dir unit=actions.runner.example.1.service
+  dir="$(service_dir 1)"
+  in_platform "platform_service_install '$dir' >/dev/null; platform_service_restart '$dir' >/dev/null; platform_service_remove '$dir'"
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "ok    stopped and uninstalled its service $unit" || fail "output: $output"
+  [ ! -f "$STATE/unit-$unit" ] && [ ! -f "$STATE/active-$unit" ] && [ ! -f "$dir/.service" ] || fail "the service stayed"
+  contains "$(stub_calls sudo)" "./svc.sh stop" && contains "$(stub_calls sudo)" "./svc.sh uninstall" || fail "sudo: $(stub_calls sudo)"
+  in_platform "platform_service_remove '$dir'"
+  [ "$status" -eq 0 ] && [ -z "$output" ] || fail "$status: $output"
+}
+
+@test "platform_service_remove_hint names sudo svc.sh stop and uninstall in the runner's directory" {
+  in_platform "platform_service_remove_hint '$RUNNER_HOME/2'"
+  [ "$status" -eq 0 ] && [ "$output" = "cd $RUNNER_HOME/2 && sudo ./svc.sh stop && sudo ./svc.sh uninstall" ] || fail "$status: $output"
+}
+
+@test "platform_toolchain adds nothing to toolchain.sh's toolchain yet, running no script" {
+  mkdir -p "$BASE/toolchain"
+  in_platform "platform_toolchain '$BASE/toolchain'"
+  [ "$status" -eq 0 ] && [ -z "$output" ] || fail "$status: $output"
+  [ ! -s "$CALLS" ] || fail "ran: $(cat "$CALLS")"
+}
+
+@test "platform_device_env gives runner i its own virtual device home, adb server and emulator ports, and the machine's SDK" {
+  in_platform 'platform_device_env 1; platform_device_env 3'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$output" = "ANDROID_AVD_HOME=$RUNNER_HOME/1/avd
+ANDROID_ADB_SERVER_PORT=5037
+WORKFLOWS_EMULATOR_PORT=5554
+ANDROID_HOME=$RUNNER_HOME/toolchain/android-sdk
+ANDROID_AVD_HOME=$RUNNER_HOME/3/avd
+ANDROID_ADB_SERVER_PORT=5057
+WORKFLOWS_EMULATOR_PORT=5574
+ANDROID_HOME=$RUNNER_HOME/toolchain/android-sdk" ] || fail "output: $output"
+}
+
+@test "platform_device_ensure makes runner i's virtual device home, and keeps one already there" {
+  in_platform 'platform_device_ensure 2'
+  [ "$status" -eq 0 ] && contains "$output" "ok    created the virtual device home $RUNNER_HOME/2/avd" || fail "$status: $output"
+  [ -d "$RUNNER_HOME/2/avd" ] || fail "no directory"
+  touch "$RUNNER_HOME/2/avd/kept.ini"
+  in_platform 'platform_device_ensure 2'
+  [ "$status" -eq 0 ] && contains "$output" "ok    virtual device home $RUNNER_HOME/2/avd" || fail "$status: $output"
+  [ -f "$RUNNER_HOME/2/avd/kept.ini" ] || fail "emptied"
+  mkdir -p "$RUNNER_HOME/3"
+  touch "$RUNNER_HOME/3/avd"
+  in_platform 'platform_device_ensure 3'
+  [ "$status" -eq 1 ] && contains "$output" "could not create the virtual device home $RUNNER_HOME/3/avd" || fail "$status: $output"
+}
+
+@test "platform_device_erase empties this runner's virtual device home, by ANDROID_AVD_HOME or RUNNER_HOME, each failure a problem" {
+  mkdir -p "$BASE/avd-one/test.avd" "$RUNNER_HOME/2/avd/other.avd"
+  touch "$BASE/avd-one/test.ini"
+  ANDROID_AVD_HOME="$BASE/avd-one" in_platform 'unset RUNNER_HOME; platform_device_erase 1; echo "problems $problems"'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "emptied this runner's virtual device home, $BASE/avd-one" && contains "$output" "problems 0" || fail "output: $output"
+  [ -d "$BASE/avd-one" ] && [ -z "$(ls -A "$BASE/avd-one")" ] || fail "not emptied: $(ls -A "$BASE/avd-one")"
+  in_platform 'platform_device_erase 2; echo "problems $problems"'
+  contains "$output" "emptied this runner's virtual device home, $RUNNER_HOME/2/avd" && contains "$output" "problems 0" || fail "output: $output"
+  [ -z "$(ls -A "$RUNNER_HOME/2/avd")" ] || fail "not emptied"
+  in_platform 'platform_device_erase 4; echo "problems $problems"'
+  contains "$output" "no virtual device home $RUNNER_HOME/4/avd to empty; the runner setup creates it" && contains "$output" "problems 1" ||
+    fail "output: $output"
+  mkdir -p "$BASE/locked/avd/test.avd"
+  chmod 500 "$BASE/locked/avd"
+  ANDROID_AVD_HOME="$BASE/locked/avd" in_platform 'platform_device_erase 1; echo "problems $problems"'
+  chmod 700 "$BASE/locked/avd"
+  contains "$output" "could not empty $BASE/locked/avd" && contains "$output" "problems 1" || fail "unemptiable: $output"
+  chmod 000 "$BASE/locked/avd"
+  ANDROID_AVD_HOME="$BASE/locked/avd" in_platform 'platform_device_erase 1; echo "problems $problems"'
+  chmod 700 "$BASE/locked/avd"
+  contains "$output" "could not enter $BASE/locked/avd" && contains "$output" "problems 1" || fail "unenterable: $output"
+  in_platform 'unset RUNNER_HOME; platform_device_erase 1; echo "problems $problems"'
+  contains "$output" "ANDROID_AVD_HOME is not set, so this runner's virtual devices are not emptied; the runner setup sets it in .env" &&
+    contains "$output" "problems 1" || fail "output: $output"
+  ANDROID_AVD_HOME="$HOME" in_platform 'platform_device_erase 1; echo "problems $problems"'
+  contains "$output" "not emptying $HOME as a virtual device home: it is the home directory or /" && contains "$output" "problems 1" ||
+    fail "output: $output"
+}
+
+@test "platform_device_remove deletes runner i's virtual device home" {
+  mkdir -p "$RUNNER_HOME/1/avd/test.avd"
+  in_platform 'platform_device_remove 1; platform_device_remove 2'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$output" = "  ok    deleted the virtual device home $RUNNER_HOME/1/avd
+  ok    no virtual device home $RUNNER_HOME/2/avd to delete" ] || fail "output: $output"
+  [ ! -e "$RUNNER_HOME/1/avd" ] || fail "it stayed"
+}
+
+@test "platform_caches names Gradle's caches and Android's downloads, in the runners' user's home, with their cap variables, default caps and short names" {
+  in_platform platform_caches
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$output" = "Gradle caches|$HOME/.gradle/caches|RUNNER_GRADLE_CAP_GB|20|Gradle
+Android downloads|$HOME/.android/cache|RUNNER_ANDROID_CACHE_CAP_GB|10|Android" ] || fail "no such user, this home: $output"
+  linux_user github-runner
+  in_platform platform_caches
+  [ "$output" = "Gradle caches|/home/github-runner/.gradle/caches|RUNNER_GRADLE_CAP_GB|20|Gradle
+Android downloads|/home/github-runner/.android/cache|RUNNER_ANDROID_CACHE_CAP_GB|10|Android" ] || fail "the runners' user's home: $output"
+  FAKE_ID_USER=github-runner in_platform platform_caches
+  contains "$output" "Gradle caches|$HOME/.gradle/caches|" || fail "as the runners' user, its HOME: $output"
+}
+
+@test "platform_tmp_dir prints TMPDIR, and /tmp when it is unset" {
+  TMPDIR="$BASE/tmp" in_platform platform_tmp_dir
+  [ "$status" -eq 0 ] && [ "$output" = "$BASE/tmp" ] || fail "set: $status $output"
+  in_platform 'unset TMPDIR; platform_tmp_dir'
+  [ "$status" -eq 0 ] && [ "$output" = /tmp ] || fail "unset: $status $output"
+}
+
+@test "platform_github_app_key prints the PEM from the service's credentials, or decrypted from RUNNER_HOME" {
+  printf -- '-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n' >"$BASE/key.pem"
+  mkdir -p "$BASE/credentials" "$RUNNER_HOME"
+  cp "$BASE/key.pem" "$BASE/credentials/github-app"
+  CREDENTIALS_DIRECTORY="$BASE/credentials" in_platform 'platform_github_app_key 4242'
+  [ "$status" -eq 0 ] && [ "$output" = "$(cat "$BASE/key.pem")" ] || fail "credentials directory: $status $output"
+  [ -z "$(stub_calls systemd-creds)" ] || fail "decrypted: $(stub_calls systemd-creds)"
+  cp "$BASE/key.pem" "$RUNNER_HOME/github-app.cred"
+  in_platform 'platform_github_app_key 4242'
+  [ "$status" -eq 0 ] && [ "$output" = "$(cat "$BASE/key.pem")" ] || fail "decrypted: $status $output"
+  [ "$(stub_calls sudo)" = "systemd-creds decrypt --name=github-app $RUNNER_HOME/github-app.cred -" ] || fail "sudo: $(stub_calls sudo)"
+}
+
+@test "platform_github_app_key dies naming the command that makes the credential, and each failing source" {
+  mkdir -p "$BASE/credentials" "$RUNNER_HOME"
+  CREDENTIALS_DIRECTORY="$BASE/credentials" in_platform 'platform_github_app_key 4242'
+  [ "$status" -eq 1 ] && contains "$output" "no GitHub App key for App 4242 in the service's credentials ($BASE/credentials/github-app)" || fail "credentials: $status $output"
+  in_platform 'platform_github_app_key 4242'
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "no GitHub App key for App 4242 at $RUNNER_HOME/github-app.cred; store it with: sudo systemd-creds encrypt --name=github-app <key.pem> $RUNNER_HOME/github-app.cred" ||
+    fail "missing: $output"
+  echo encrypted >"$RUNNER_HOME/github-app.cred"
+  FAKE_CREDS_FAIL=1 in_platform 'platform_github_app_key 4242'
+  [ "$status" -eq 1 ] && contains "$output" "systemd-creds could not decrypt $RUNNER_HOME/github-app.cred" || fail "decrypt: $status $output"
+  : >"$RUNNER_HOME/github-app.cred"
+  in_platform 'platform_github_app_key 4242'
+  [ "$status" -eq 1 ] && contains "$output" "the GitHub App key in $RUNNER_HOME/github-app.cred is empty" || fail "empty: $status $output"
+  in_platform 'unset RUNNER_HOME; platform_github_app_key 4242'
+  [ "$status" -eq 1 ] && contains "$output" "RUNNER_HOME is not set, so the GitHub App key's credential cannot be found" || fail "no home: $status $output"
+}
