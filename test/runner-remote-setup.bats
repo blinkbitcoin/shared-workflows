@@ -1126,17 +1126,15 @@ EOF
   [ ! -e "$MAC_HOME/host-setup.record" ] || fail "host-setup ran"
 }
 
-@test "Linux: a /dev/kvm that does not open is refused" {
+@test "Linux: a /dev/kvm without KVM in the kernel is refused, naming the kernel or firmware" {
   linux_machine
-  chmod 000 "$PLATFORM_KVM_DEVICE"
-  FAKE_SUDO_FAIL=1 laptop_setup box https://github.com/example-owner
-  { [ "$status" -eq 1 ] && contains "$output" "/dev/kvm exists on box but cannot be opened" &&
-    contains "$output" "--no-android-e2e"; } || fail "unopenable: $status $output"
   # Without KVM in the kernel it opens for nobody, whatever its mode.
-  chmod 600 "$PLATFORM_KVM_DEVICE"
   rmdir "$PLATFORM_SYS_DIR/module/kvm"
   laptop_setup box https://github.com/example-owner
-  { [ "$status" -eq 1 ] && contains "$output" "/dev/kvm exists on box but cannot be opened"; } || fail "no module: $status $output"
+  { [ "$status" -eq 1 ] &&
+    contains "$output" "/dev/kvm exists on box but KVM is not enabled in its kernel or firmware (no /sys/module/kvm)" &&
+    contains "$output" "--no-android-e2e"; } || fail "no KVM: $status $output"
+  not_contains "$output" "modprobe" || fail "suggests a module: $output"
   [ -z "$(stub_calls scp)" ] || fail "shipped: $(stub_calls scp)"
   [ ! -e "$MAC_HOME/host-setup.record" ] || fail "host-setup ran"
   # One the user cannot open but root can (sudo -n) passes: the setup on the
@@ -1146,6 +1144,19 @@ EOF
   laptop_setup box https://github.com/example-owner
   [ "$status" -eq 0 ] || fail "opened by root: $status $output"
   stub_calls sudo | grep -qx -- "-n test -r $PLATFORM_KVM_DEVICE" || fail "sudo: $(stub_calls sudo)"
+}
+
+# A fresh Ubuntu machine: /dev/kvm is 0660 root:kvm, the user is not in the
+# kvm group yet, and sudo asks for a password, so neither opens it from here.
+# The setup on the machine adds the user to the group, so it ships.
+@test "Linux: a /dev/kvm only its group can open ships, for the setup to add the user to the group" {
+  linux_machine
+  chmod 000 "$PLATFORM_KVM_DEVICE"
+  FAKE_SUDO_FAIL=1 laptop_setup box https://github.com/example-owner
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(readlink "$MAC_HOME/linux-runner/current")" = "$(laptop_version)" ] || fail "not shipped: $(ls -A "$MAC_HOME")"
+  [ "$(record no_android_e2e)" = "<unset>" ] || fail "record: $(cat "$MAC_HOME/host-setup.record")"
+  contains "$output" "/dev/kvm on box opens only for its group; the setup there adds you to it" || fail "no note: $output"
 }
 
 @test "Linux: --no-android-e2e ships anyway and passes RUNNER_NO_ANDROID_E2E=1" {

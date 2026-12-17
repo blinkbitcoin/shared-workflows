@@ -220,22 +220,25 @@ fi
 remote_script='set -euo pipefail
 action="$1"
 under_home() { case "$1" in /*) printf "%s\n" "$1" ;; *) printf "%s\n" "$HOME/$1" ;; esac; }
-# Whether the Android emulator can use KVM here: ok when the device exists, the
-# kernel has KVM (/sys/module/kvm, there whether KVM is a loaded module or
-# built in) and the device opens for reading and writing, as this user or as
-# root (sudo -n: the setup adds the user to its group); missing without the
-# device; closed otherwise. PLATFORM_KVM_DEVICE and PLATFORM_SYS_DIR are for
-# the tests.
+# Whether the Android emulator can use KVM here: missing without the device;
+# closed when the kernel has no KVM (no /sys/module/kvm, which is there whether
+# KVM is a loaded module or built in), so the device opens for nobody; ok when
+# the device opens for reading and writing, as this user or as root (sudo -n);
+# group otherwise: only its group opens it, this user is not in it yet, and
+# sudo asks for a password, as on a fresh Ubuntu machine. The setup on the
+# machine adds the user to the group and checks the device opens, with sudo
+# in its terminal. PLATFORM_KVM_DEVICE and PLATFORM_SYS_DIR are for the tests.
 kvm_state() {
   local device="${PLATFORM_KVM_DEVICE:-/dev/kvm}" sys="${PLATFORM_SYS_DIR:-/sys}"
   if [ ! -e "$device" ]; then
     echo missing
-  elif [ -d "$sys/module/kvm" ] &&
-    { { [ -r "$device" ] && [ -w "$device" ]; } ||
-      { sudo -n test -r "$device" && sudo -n test -w "$device"; } 2>/dev/null; }; then
+  elif [ ! -d "$sys/module/kvm" ]; then
+    echo closed
+  elif { [ -r "$device" ] && [ -w "$device" ]; } ||
+    { sudo -n test -r "$device" && sudo -n test -w "$device"; } 2>/dev/null; then
     echo ok
   else
-    echo closed
+    echo group
   fi
 }
 case "$action" in
@@ -534,11 +537,13 @@ if [ "$platform" = linux ]; then
       die "an x86_64 machine is needed for Android E2E; this one is ${machine_arch:-of an unknown architecture} (the workflows run an x86_64 Android system image). Use an x86_64 machine, $past_it"
     case "$machine_kvm" in
       ok) ;;
+      # Opens only for its group: the setup on the machine adds the user to it.
+      group) log "/dev/kvm on $host opens only for its group; the setup there adds you to it" ;;
       missing)
         die "no /dev/kvm on $host: hardware virtualisation is off in the firmware, or this is a cloud machine without nested virtualisation. Turn it on (VT-x or AMD-V in the firmware, or the provider's nested virtualisation), $past_it"
         ;;
       *)
-        die "/dev/kvm exists on $host but cannot be opened: load the kvm module (sudo modprobe kvm_intel, or kvm_amd) and check that the device opens for reading and writing, $past_it"
+        die "/dev/kvm exists on $host but KVM is not enabled in its kernel or firmware (no /sys/module/kvm), so the device opens for nobody. Use a kernel with KVM and turn on VT-x or AMD-V in the firmware, $past_it"
         ;;
     esac
   fi
