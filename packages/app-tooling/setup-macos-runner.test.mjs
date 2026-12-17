@@ -84,9 +84,10 @@ test('as a command it ships runner/, lib/ and setup/ from the package, each of t
   const bin = path.join(work, 'ship-bin');
   const shipped = path.join(work, 'shipped.tar.gz');
   mkdirSync(bin, { recursive: true });
-  // ssh answers the facts with nothing (a new Mac) and fails the unpack, which
-  // ends the run once the tarball is shipped; scp keeps the tarball.
-  writeFileSync(path.join(bin, 'ssh'), '#!/bin/sh\ncat > /dev/null\ncase "$*" in *" facts "*) exit 0 ;; esac\nexit 1\n');
+  // ssh answers the facts as a new Mac would (its operating system and nothing
+  // set up) and fails the unpack, which ends the run once the tarball is
+  // shipped; scp keeps the tarball.
+  writeFileSync(path.join(bin, 'ssh'), '#!/bin/sh\ncat > /dev/null\ncase "$*" in *" facts "*) printf "platform=Darwin\\narch=arm64\\n"; exit 0 ;; esac\nexit 1\n');
   writeFileSync(path.join(bin, 'scp'), `#!/bin/sh\ncp "$2" "${shipped}"\n`);
   chmodSync(path.join(bin, 'ssh'), 0o755);
   chmodSync(path.join(bin, 'scp'), 0o755);
