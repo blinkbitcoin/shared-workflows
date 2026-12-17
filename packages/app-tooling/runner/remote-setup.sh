@@ -74,7 +74,8 @@
 #                              Linux linux-runner)
 #   RUNNER_HOME                where the adapter keeps its runners on the Mac,
 #                              relative to its home or absolute (default
-#                              actions-runners in host mode, macos-runner/tart in tart mode)
+#                              actions-runners in host mode, macos-runner/tart in tart mode;
+#                              on Linux /opt/actions-runners)
 #   REMOTE_SETUP_WAIT_SECONDS  how long to wait for the runners to show as online
 #                              on GitHub (default 60), or in tart mode for every
 #                              slot to register and start its virtual machine
@@ -101,10 +102,14 @@ platform="${REMOTE_SETUP_PLATFORM:-macos}"
 case "$platform" in
   macos)
     default_ship=macos-runner state_dir=.macos-runner default_label=macos-runner
+    default_host_home=actions-runners
     modes="host tart" modes_words="host or tart" machine="the Mac"
     ;;
   linux)
     default_ship=linux-runner state_dir=.linux-runner default_label=linux-runner
+    # Outside the homes, which Ubuntu keeps private: the runners' own user owns
+    # it, and this one reads it (platform/linux.sh's PLATFORM_HOST_HOME).
+    default_host_home=/opt/actions-runners
     modes="host" modes_words="host" machine="the machine"
     ;;
   *) die "REMOTE_SETUP_PLATFORM must be macos or linux (got '$platform'); setup-macos-runner and setup-linux-runner set it" ;;
@@ -462,9 +467,15 @@ if [ "$action" = status ]; then
   exit 0
 fi
 
-# The runners' directory on the Mac in host mode, for the facts read here; the
-# Mac's host-setup.sh has the same default.
-host_home="${RUNNER_HOME:-actions-runners}"
+# The runners' directory on the machine in host mode, for the facts read here;
+# its host-setup.sh has the same default. As a reader finds it there:
+# relative to the home, or absolute.
+host_home="${RUNNER_HOME:-$default_host_home}"
+# shellcheck disable=SC2088 # shown to a reader, not expanded
+case "$host_home" in
+  /*) host_home_shown="$host_home" ;;
+  *) host_home_shown="~/$host_home" ;;
+esac
 
 if [ "$action" = remove ]; then
   require_cmd ssh
@@ -819,10 +830,10 @@ for ((index = 1; index <= count; index++)); do
   if [ "$platform" = macos ]; then
     warn "the service of $runner_name${service:+ ($service)} is not running in the logged-in screen session on $host, where the simulator works"
     printf '  Reboot the Mac: automatic login starts the service in that session. Or log in\n'
-    printf '  at its screen and run from Terminal: cd ~/%s/%s && ./svc.sh stop && ./svc.sh start\n' "$host_home" "$index"
+    printf '  at its screen and run from Terminal: cd %s/%s && ./svc.sh stop && ./svc.sh start\n' "$host_home_shown" "$index"
   else
     warn "the service of $runner_name${service:+ ($service)} is not running on $host"
-    printf '  Start it there: cd ~/%s/%s && sudo ./svc.sh start\n' "$host_home" "$index"
+    printf '  Start it there: cd %s/%s && sudo ./svc.sh start\n' "$host_home_shown" "$index"
   fi
 done
 

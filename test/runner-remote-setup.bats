@@ -265,9 +265,11 @@ shipped() {
 # directory under a sys directory of its own (PLATFORM_SYS_DIR), and sudo -n opens it unless
 # FAKE_SUDO_FAIL. The laptop's tree gets a stand-in platform/linux.sh whose
 # services are FAKE_LINUX_SERVICE_STATE (default running), as the remote half
-# asks it once the files are shipped; Task 9 writes the real one.
+# asks it once the files are shipped; Task 9 writes the real one. RUNNER_HOME
+# is the fake machine's actions-runners, absolute, in place of Linux's
+# default, /opt/actions-runners, which is this machine's own.
 linux_machine() {
-  export REMOTE_SETUP_PLATFORM=linux FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64
+  export REMOTE_SETUP_PLATFORM=linux FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64 RUNNER_HOME="$MAC_HOME/actions-runners"
   export PLATFORM_KVM_DEVICE="$BASE/dev/kvm" PLATFORM_SYS_DIR="$BASE/sys"
   mkdir -p "$BASE/dev" "$PLATFORM_SYS_DIR/module/kvm"
   : >"$PLATFORM_KVM_DEVICE"
@@ -1248,11 +1250,22 @@ EOF
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$output" "::warning::the service of mac-one-1 (actions.runner.example.mac-one-1.plist) is not running on box" ||
     fail "no warning: $output"
-  contains "$output" "cd ~/actions-runners/1 && sudo ./svc.sh start" || fail "no fix: $output"
+  contains "$output" "cd $MAC_HOME/actions-runners/1 && sudo ./svc.sh start" || fail "no fix: $output"
   not_contains "$output" "Reboot the Mac" || fail "a Mac fix: $output"
   # Shipped without a platform layer, the runners cannot be read.
   rm "$LAPTOP/scripts/runner/platform/linux.sh"
   laptop_setup box https://github.com/example-owner
   { [ "$status" -eq 1 ] && contains "$output" "no platform layer at ~/linux-runner/current/runner/platform/linux.sh" &&
     contains "$output" "could not read the runners' state on box over ssh"; } || fail "no layer: $status $output"
+}
+
+@test "Linux: host mode's runners are read from /opt/actions-runners unless RUNNER_HOME names another" {
+  linux_machine
+  unset RUNNER_HOME
+  laptop_setup box https://github.com/example-owner
+  { [ "$status" -eq 1 ] && contains "$output" "no agentName in /opt/actions-runners/1/.runner on box"; } ||
+    fail "not read from /opt/actions-runners: $status $output"
+  [ "$(record home)" = "<unset>" ] || fail "RUNNER_HOME was sent: $(record home)"
+  RUNNER_HOME="$MAC_HOME/actions-runners" laptop_setup box https://github.com/example-owner
+  [ "$status" -eq 0 ] || fail "with RUNNER_HOME: $status $output"
 }

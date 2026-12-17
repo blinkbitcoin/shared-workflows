@@ -31,7 +31,9 @@
 # platform/linux.sh: an aarch64 machine refused in host mode unless
 # RUNNER_NO_ANDROID_E2E=1, which gets past the checks to the adapter's; and a
 # setup that labels the runners no-android-e2e, masks the sleep targets, keeps
-# unattended upgrades from rebooting and records the mode in ~/.linux-runner.
+# unattended upgrades from rebooting and records the mode in ~/.linux-runner;
+# host mode there in /opt/actions-runners with the Linux cache caps (a
+# malformed one refused) and refused past 16 runners with Android E2E.
 #
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
 load test_helper
@@ -501,4 +503,27 @@ tart_fakes() {
   [ ! -e "$tart_home" ] && [ ! -e "$HOME/.macos-runner/mode" ] || fail "left $tart_home or the mode behind"
   [ -z "$(ls "$RUNNER_LAUNCH_AGENTS_DIR")" ] || fail "agents left: $(ls "$RUNNER_LAUNCH_AGENTS_DIR")"
   contains "$output" "ok    removed the tart runners" || fail "output: $output"
+}
+
+@test "Linux: host mode keeps its runners in /opt/actions-runners with Gradle's and Android's cache caps, and at most 16 with Android E2E" {
+  linux_fakes
+  recording_payload host
+  sed -i.bak 's/^ADAPTER_PLATFORMS="macos"$/ADAPTER_PLATFORMS="linux"/' "$BASE/payload/runner/adapters/host.sh"
+  printf '%s\n' 'adapter_check() { record adapter_check; env | grep -E "^RUNNER_[A-Z_]*_CAP_GB=" | sort >>"$CALLS"; }' \
+    >>"$BASE/payload/runner/adapters/host.sh"
+  run bash "$PAYLOAD_SCRIPT" --yes </dev/null
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(sed -n 1,4p "$CALLS")" = "adapter_check /opt/actions-runners 1 linux-one linux-runner 1
+RUNNER_ANDROID_CACHE_CAP_GB=10
+RUNNER_GRADLE_CAP_GB=20
+RUNNER_PNPM_STORE_CAP_GB=20" ] || fail "calls: $(cat "$CALLS")"
+  RUNNER_GRADLE_CAP_GB=big run bash "$PAYLOAD_SCRIPT" --yes </dev/null
+  [ "$status" -eq 1 ] && contains "$output" "RUNNER_GRADLE_CAP_GB" && contains "$output" "must be a non-negative integer (got 'big')" ||
+    fail "a malformed Gradle cap: $status $output"
+  # The real host adapter: past 16 runners, only without Android E2E.
+  : >"$(stub_log sudo)"
+  RUNNER_COUNT=17 host_setup --yes
+  [ "$status" -eq 1 ] && contains "$output" "17 runners is more than the 16 that can run Android E2E on one machine" ||
+    fail "17 runners: $status $output"
+  [ -z "$(stub_calls sudo | grep -v '^-n true$')" ] || fail "changed the machine: $(stub_calls sudo)"
 }

@@ -16,8 +16,18 @@
 #   getent      passwd USER from $STATE/passwd
 #   useradd     appends to $STATE/passwd (FAKE_USERADD_FAIL)
 #   usermod     -aG GROUP USER appends to $STATE/memberships (FAKE_USERMOD_FAIL)
-#   stat        -c %G is FAKE_KVM_GROUP (kvm); anything else the real stat
-#   sha256sum   FAKE_SHA, or the x64 pin
+#   stat        -c %G is FAKE_KVM_GROUP (kvm); -c %U the owner `install -d -o`
+#               recorded in $STATE/owners, else admin; anything else the real stat
+#   install     -d -o USER ... DIR makes DIR and records USER as its owner
+#               (FAKE_INSTALL_FAIL)
+#   dpkg-query  -W -f=${Status} PACKAGE: installed when FAKE_PACKAGES_INSTALLED=1
+#               or PACKAGE is in $STATE/packages
+#   apt-get     update (FAKE_APT_UPDATE_FAIL); install ... PACKAGE... appends
+#               them to $STATE/packages (FAKE_APT_FAIL)
+#   mise        current yq prints $STATE/yq; use --global yq@V writes V there
+#               (FAKE_MISE_FAIL)
+#   sha256sum, shasum
+#               FAKE_SHA, or the x64 pin
 #   systemd-creds decrypt prints the file it is given (FAKE_CREDS_FAIL)
 #   hostname    linux-from-hostname
 #
@@ -26,7 +36,9 @@
 # 64 GB and a boot time), a sys directory with KVM in the kernel
 # (PLATFORM_SYS_DIR), a KVM device (PLATFORM_KVM_DEVICE), a run directory
 # where systemd runs (PLATFORM_RUN_DIR) and an empty apt configuration
-# directory (PLATFORM_APT_CONF_DIR). The runner template's
+# directory (PLATFORM_APT_CONF_DIR). The setup scripts' directory
+# (HOST_SETUP_SCRIPTS) gains a lib.sh and an android.sh that logs how it was
+# run, with its ANDROID_HOME, and exits FAKE_ANDROID_STATUS. The runner template's
 # svc.sh is the Linux one: install USER records the unit in .service and
 # $STATE/unit-<unit>, start, stop and uninstall act on it.
 # shellcheck shell=bash
@@ -38,7 +50,7 @@ load runner_helper
 linux_fakes() {
   [ -n "${TEMPLATE:-}" ] && [ -e "$TEMPLATE/config.sh" ] || runner_fakes
   unset RUNNER_USER RUNNER_NO_ANDROID_E2E CREDENTIALS_DIRECTORY RUNNER_GRADLE_CAP_GB RUNNER_ANDROID_CACHE_CAP_GB \
-    ANDROID_AVD_HOME
+    ANDROID_AVD_HOME WORKFLOWS_EMULATOR_PORT ANDROID_SERIAL ANDROID_ADB_SERVER_PORT
   export RUNNER_NAME=linux-one
   export PLATFORM_OS_RELEASE="$BASE/os-release" PLATFORM_PROC_DIR="$BASE/proc" PLATFORM_SYS_DIR="$BASE/sys" \
     PLATFORM_KVM_DEVICE="$BASE/dev/kvm" PLATFORM_APT_CONF_DIR="$BASE/apt.conf.d" PLATFORM_RUN_DIR="$BASE/run"
@@ -49,9 +61,11 @@ linux_fakes() {
   printf 'PRETTY_NAME="Ubuntu 24.04.1 LTS"\nNAME="Ubuntu"\nVERSION_ID="24.04"\nID=ubuntu\nID_LIKE=debian\n' >"$PLATFORM_OS_RELEASE"
   printf 'MemTotal:       67108864 kB\nMemFree:        1024 kB\n' >"$PLATFORM_PROC_DIR/meminfo"
   printf 'cpu  1 2 3 4\nbtime 1700000000\nprocesses 42\n' >"$PLATFORM_PROC_DIR/stat"
-  # The Linux runner archives' pins until lib/versions.sh carries them.
-  export ACTIONS_RUNNER_SHA256_LINUX_X64="${ACTIONS_RUNNER_SHA256_LINUX_X64:-1111111111111111111111111111111111111111111111111111111111111111}"
-  export ACTIONS_RUNNER_SHA256_LINUX_ARM64="${ACTIONS_RUNNER_SHA256_LINUX_ARM64:-2222222222222222222222222222222222222222222222222222222222222222}"
+  : >"$STATE/owners"
+  : >"$STATE/packages"
+  printf '# the setup scripts lib.sh, for the copy\n' >"$HOST_SETUP_SCRIPTS/lib.sh"
+  printf 'printf "android.sh %%s in %%s with ANDROID_HOME=%%s\\n" "$*" "$PWD" "${ANDROID_HOME:-}" >>"$CALLS"\nexit "${FAKE_ANDROID_STATUS:-0}"\n' \
+    >"$HOST_SETUP_SCRIPTS/android.sh"
 
   stub_cmd uname 'if [ "$1" = -m ]; then echo "${FAKE_ARCH:-x86_64}"; else echo Linux; fi'
   stub_cmd systemctl - <<'EOF'
@@ -115,8 +129,52 @@ printf '%s:x:998:998::%s:/bin/bash\n' "$1" "$home" >>"$STATE/passwd"
 EOF
   stub_cmd usermod '[ -z "${FAKE_USERMOD_FAIL:-}" ] || exit 6
 [ "$1" = -aG ] && printf "%s:%s\n" "$2" "$3" >>"$STATE/memberships"'
-  stub_cmd stat 'if [ "$1 $2" = "-c %G" ]; then printf "%s\n" "${FAKE_KVM_GROUP-kvm}"; else exec /usr/bin/stat "$@"; fi'
+  stub_cmd stat - <<'EOF'
+case "$1 $2" in
+  "-c %G") printf "%s\n" "${FAKE_KVM_GROUP-kvm}" ;;
+  "-c %U")
+    [ -e "$3" ] || exit 1
+    owner="$(awk -v path="$3" '$1 == path { owner = $2 } END { print owner }' "$STATE/owners")"
+    printf '%s\n' "${owner:-admin}" ;;
+  *) exec /usr/bin/stat "$@" ;;
+esac
+EOF
+  stub_cmd install - <<'EOF'
+[ -z "${FAKE_INSTALL_FAIL:-}" ] || exit 1
+[ "$1 $2" = "-d -o" ] || exit 2
+owner="$3"
+dir="${!#}"
+mkdir -p "$dir" && printf '%s %s\n' "$dir" "$owner" >>"$STATE/owners"
+EOF
+  stub_cmd dpkg-query - <<'EOF'
+package="${!#}"
+if [ -n "${FAKE_PACKAGES_INSTALLED:-}" ] || grep -qx "$package" "$STATE/packages"; then
+  printf 'install ok installed'
+else
+  exit 1
+fi
+EOF
+  stub_cmd apt-get - <<'EOF'
+case "$1" in
+  update) [ -z "${FAKE_APT_UPDATE_FAIL:-}" ] || exit 100 ;;
+  install)
+    [ -z "${FAKE_APT_FAIL:-}" ] || exit 100
+    for argument in "$@"; do
+      case "$argument" in install | -*) ;; *) printf '%s\n' "$argument" >>"$STATE/packages" ;; esac
+    done ;;
+  *) exit 1 ;;
+esac
+EOF
+  stub_cmd mise - <<'EOF'
+[ -z "${FAKE_MISE_FAIL:-}" ] || exit 1
+case "$1 ${2:-}" in
+  "current yq") cat "$STATE/yq" 2>/dev/null || true ;;
+  "use --global") printf '%s\n' "${4#yq@}" >"$STATE/yq" ;;
+  *) exit 1 ;;
+esac
+EOF
   stub_cmd sha256sum 'echo "${FAKE_SHA:-$ACTIONS_RUNNER_SHA256_LINUX_X64}  $1"'
+  stub_cmd shasum 'echo "${FAKE_SHA:-$ACTIONS_RUNNER_SHA256_LINUX_X64}  ${3:-}"'
   stub_cmd systemd-creds '[ -z "${FAKE_CREDS_FAIL:-}" ] || exit 1
 [ "$1" = decrypt ] && cat "$3"'
   stub_cmd hostname 'echo linux-from-hostname'

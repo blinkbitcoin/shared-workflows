@@ -9,7 +9,12 @@
 # The runners run as a dedicated service user, RUNNER_USER (default
 # github-runner), with no sudo rights and no Docker in host mode, so a job
 # cannot change what the machine owns; the person running the setup needs
-# sudo. That user's home is /home/<user>.
+# sudo. That user's home is /home/<user>; the runners live in
+# /opt/actions-runners (PLATFORM_HOST_HOME), outside both users' homes, which
+# Ubuntu makes private (750): owned by the runners' user and readable by the
+# person running the setup, who reads their state (--status, remote-setup.sh's
+# facts) without sudo. What the setup writes there, it writes as the runners'
+# user (platform_as_runner, sudo -u).
 #
 # Variables:
 #   PLATFORM                    linux
@@ -24,6 +29,15 @@
 #                               service manager (systemd)
 #   PLATFORM_HOST_TOOLS         what host mode installs beyond the toolchain, in
 #                               words: the Android SDK
+#   PLATFORM_HOST_HOME          /opt/actions-runners, host mode's RUNNER_HOME
+#                               unless one is given
+#   PLATFORM_MACHINE_WORD       machine: "this machine", "the machine"
+#   PLATFORM_SSHD_ACCEPT_ENV    where the machine's sshd accepts the LC_*
+#                               variables the tokens travel in
+#   PLATFORM_KEPT_WORDS         what --remove leaves besides the toolchain mise
+#                               installed and the caches, in words
+#   PLATFORM_JOB_SCRATCH_WORDS  what platform_job_scratch lists, in words
+#   PLATFORM_DISK_HINT          what to remove when a job finds the disk short
 #
 # Read from the environment (the tests point the paths elsewhere):
 #   RUNNER_USER                 the runners' user (github-runner)
@@ -47,7 +61,9 @@
 #                               sudo; reads host-setup.sh's free_gb and
 #                               recorded_mode (empty on a first setup)
 #   platform_host_check         the runners' user: a valid name, and when it
-#                               exists, no sudo, and no Docker in host mode
+#                               exists, no sudo, and no Docker in host mode;
+#                               with Android E2E, at most 16 runners (the
+#                               emulator ports android-emulator-runner takes)
 #   platform_runner_user_ensure that user created (useradd --system) and in the
 #                               KVM device's group, once agreed
 #   platform_keep_awake         sleep, suspend, hibernate and hybrid sleep masked
@@ -71,12 +87,30 @@
 #   platform_service_remove_hint DIR
 #                               the command line that stops and uninstalls it by
 #                               hand
+#   platform_as_runner COMMAND|FUNCTION [ARGUMENT...]
+#                               a command, or a function of lib.sh, run as the
+#                               runners' user (sudo -u), stdin passed on
+#   platform_user_home          the runners' user's home
+#   platform_runner_home_ensure, platform_runner_home_remove
+#                               RUNNER_HOME made, owned by the runners' user, and
+#                               deleted once empty (sudo)
+#   platform_setup_scripts_dir TOOLCHAIN_DIR
+#                               the setup scripts (toolchain.sh, android.sh)
+#                               copied where the runners' user can run them
 #   platform_toolchain TOOLCHAIN_DIR
-#                               what host mode installs beyond toolchain.sh
-#   platform_device_env I       runner I's .env lines: its virtual device home,
-#                               adb server port, emulator port and the SDK
+#                               what host mode installs beyond toolchain.sh: the
+#                               hosted runners' Ubuntu packages, yq, and the
+#                               Android SDK in TOOLCHAIN_DIR/android-sdk
+#   platform_device_env I       runner I's .env lines: its adb server port,
+#                               emulator port, adb serial and the SDK
 #   platform_device_ensure I, platform_device_erase I, platform_device_remove I
-#                               runner I's virtual device home (ANDROID_AVD_HOME)
+#                               runner I's emulator: its ports named; a killed
+#                               job's locks removed, the device and its snapshot
+#                               kept warm; the device deleted
+#   platform_pnpm_store         the runners' user's pnpm store
+#   platform_runner_sha256_variable
+#                               the name of the runner archive's pin
+#   platform_job_scratch        what the job hooks empty every job
 #   platform_caches             the platform's kept caches, `name|path|cap
 #                               variable|default cap|short name`
 #   platform_tmp_dir            the temporary directory the job hooks prune:
@@ -92,6 +126,24 @@ platform_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 platform_sleep_targets="sleep.target suspend.target hibernate.target hybrid-sleep.target"
 platform_apt_conf_file=52linux-runner
 platform_credential=github-app
+# The setup scripts and lib/versions.sh beside runner/, copied for the runners'
+# user by platform_setup_scripts_dir; HOST_SETUP_SCRIPTS is for the tests.
+platform_setup_scripts="${HOST_SETUP_SCRIPTS:-$platform_dir/../../setup}"
+platform_versions="$platform_dir/../../lib/versions.sh"
+# What GitHub's Ubuntu image has that the Linux jobs call and no workflow step
+# installs (docs/runners.md, "Self-hosted Linux runner"): the tools, Java 17
+# (bundletool, and sdkmanager at setup), the libraries Playwright's Chromium
+# and the Android emulator load. yq is not here: Ubuntu's yq is another
+# program, so platform_toolchain installs the pinned one with mise.
+platform_parity_packages="ca-certificates curl git jq unzip zip rsync python3 perl build-essential zstd xz-utils
+openjdk-17-jdk-headless gh
+libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2
+libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6
+libxfixes3 libxkbcommon0 libxrandr2 xvfb fonts-liberation fonts-noto-color-emoji
+libpulse0 libgl1 libxcursor1 libxi6 libxtst6 libx11-xcb1"
+# The most runners with Android E2E: android-emulator-runner takes console
+# ports 5554 to 5584, two apart.
+platform_emulator_runners=16
 
 # shellcheck disable=SC2034 # read by host-setup.sh, the adapters and the job hooks
 {
@@ -102,6 +154,12 @@ platform_credential=github-app
   PLATFORM_MIN_FIRST_FREE_GB=100
   PLATFORM_SERVICE_SESSION="the system's service manager (systemd)"
   PLATFORM_HOST_TOOLS="the Android SDK"
+  PLATFORM_HOST_HOME=/opt/actions-runners
+  PLATFORM_MACHINE_WORD=machine
+  PLATFORM_SSHD_ACCEPT_ENV="AcceptEnv LANG LC_*, which Ubuntu sets by default in /etc/ssh/sshd_config"
+  PLATFORM_KEPT_WORDS="the Ubuntu packages"
+  PLATFORM_JOB_SCRATCH_WORDS="Maestro's test output"
+  PLATFORM_DISK_HINT="Remove Android SDK packages no job uses (sdkmanager --list_installed, then sdkmanager --uninstall, in ANDROID_HOME), old virtual devices in ~/.android/avd, and large files in $HOME"
 }
 
 # linux_runner_user: RUNNER_USER, or github-runner; dies when it is not a
@@ -235,10 +293,92 @@ platform_check() {
 # already, no way to root (linux_user_refused). Changes nothing; the setup
 # makes the user later (platform_runner_user_ensure).
 platform_host_check() {
-  local user
+  local user count="${RUNNER_COUNT:-1}"
   user="$(linux_runner_user)"
   linux_user_refused "$user"
+  if [ "${RUNNER_NO_ANDROID_E2E:-}" != 1 ] && [ "$count" -gt "$platform_emulator_runners" ]; then
+    die "$count runners is more than the $platform_emulator_runners that can run Android E2E on one machine: android-emulator-runner takes emulator console ports 5554 to 5584 only, two apart. Set up at most $platform_emulator_runners, or none of them for Android E2E (--no-android-e2e)"
+  fi
   ok "the runners run as $user, with no sudo"
+}
+
+# platform_as_runner COMMAND|FUNCTION [ARGUMENT...]: COMMAND run as the
+# runners' user, through sudo -u, stdin passed on; a function of lib.sh
+# (runner_write_if_changed, runner_env_set, runner_busy, ...) is sent along
+# with the ones it calls, and finds that user's PLATFORM_STATE_DIR. As this
+# user when it is the runners' user, or that user does not exist yet. Run from
+# / unless the working directory is under RUNNER_HOME, where that user can be.
+platform_as_runner() {
+  local user prelude
+  user="$(linux_runner_user)"
+  if [ "$(id -un)" = "$user" ] || ! getent passwd "$user" >/dev/null 2>&1; then
+    "$@"
+    return
+  fi
+  (
+    case "$PWD/" in "${RUNNER_HOME:-/nonexistent}"/*) ;; *) cd / ;; esac
+    if declare -F "$1" >/dev/null; then
+      # The lib.sh functions, which call one another, and platform_boot_time
+      # (runner_busy's); FUNCTION among them.
+      local sent="runner_write_if_changed runner_env_set runner_env_unset runner_modified runner_busy runner_busy_clear platform_boot_time"
+      # shellcheck disable=SC2086 # the names, one word each
+      prelude="$(declare -f $sent)"
+      case " $sent " in
+        *" $1 "*) ;;
+        *) prelude="$prelude
+$(declare -f "$1")" ;;
+      esac
+      # shellcheck disable=SC2016 # expanded by the runners' user's bash
+      sudo -u "$user" -H bash -c "$prelude"'
+PLATFORM_STATE_DIR="$HOME/.linux-runner"
+"$@"' bash "$@"
+    else
+      sudo -u "$user" -H "$@"
+    fi
+  )
+}
+
+# platform_user_home: the runners' user's home, where its caches are.
+platform_user_home() { linux_runner_home; }
+
+# platform_runner_home_ensure: RUNNER_HOME a directory the runners' user owns,
+# readable by everyone (no secret is kept there unreadable to the runner's
+# own files' modes), made with sudo once agreed.
+platform_runner_home_ensure() {
+  local user owner
+  user="$(linux_runner_user)"
+  owner="$(stat -c %U "$RUNNER_HOME" 2>/dev/null)" || owner=""
+  if [ -d "$RUNNER_HOME" ] && [ "$owner" = "$user" ]; then
+    ok "$RUNNER_HOME, owned by $user"
+    return 0
+  fi
+  consent "Make $RUNNER_HOME, owned by $user, for the runners (sudo install -d)"
+  sudo install -d -o "$user" -g "$user" -m 755 "$RUNNER_HOME" ||
+    die "could not make $RUNNER_HOME owned by $user"
+  ok "made $RUNNER_HOME, owned by $user"
+}
+
+# platform_runner_home_remove: RUNNER_HOME deleted once it is empty; it is
+# in a directory only root writes to.
+platform_runner_home_remove() { sudo rmdir "$RUNNER_HOME" 2>/dev/null || true; }
+
+# platform_setup_scripts_dir TOOLCHAIN_DIR: toolchain.sh, android.sh and their
+# setup/lib.sh, with lib/versions.sh, copied into TOOLCHAIN_DIR/scripts as the
+# runners' user, who cannot read the shipped ones in the setup user's home;
+# prints the setup directory there. Dies when a copy fails.
+platform_setup_scripts_dir() {
+  local scripts="$1/scripts" name status
+  for name in lib.sh toolchain.sh android.sh; do
+    [ -r "$platform_setup_scripts/$name" ] || die "no $name in $platform_setup_scripts to copy; ship the whole scripts directory"
+    status=0
+    platform_as_runner runner_write_if_changed "$scripts/setup/$name" 644 <"$platform_setup_scripts/$name" || status=$?
+    [ "$status" -le 1 ] || die "could not copy $name into $scripts/setup for the runners' user"
+  done
+  [ -r "$platform_versions" ] || die "no $platform_versions to copy; ship the whole scripts directory"
+  status=0
+  platform_as_runner runner_write_if_changed "$scripts/lib/versions.sh" 644 <"$platform_versions" || status=$?
+  [ "$status" -le 1 ] || die "could not copy versions.sh into $scripts/lib for the runners' user"
+  printf '%s\n' "$scripts/setup"
 }
 
 # platform_runner_user_ensure: the runners' user, created as a system user
@@ -491,69 +631,121 @@ platform_service_remove() {
 platform_service_remove_hint() { printf 'cd %s && sudo ./svc.sh stop && sudo ./svc.sh uninstall\n' "$1"; }
 
 # platform_toolchain TOOLCHAIN_DIR: what host mode installs beyond
-# toolchain.sh, which the host adapter has run already. Nothing yet: the
-# Android SDK step is added by the toolchain task.
-platform_toolchain() { :; }
+# toolchain.sh, which the host adapter has run already, each only when it is
+# missing: the Ubuntu packages GitHub's image has that the jobs call
+# (platform_parity_packages), in one apt-get install once agreed; yq at the
+# pin, for the runners' user, with mise; and the Android SDK the jobs build on,
+# in TOOLCHAIN_DIR/android-sdk (every runner's ANDROID_HOME), by android.sh
+# --sdk-only as the runners' user.
+platform_toolchain() {
+  local toolchain="$1" package installed missing=() user home current scripts yes_flag=()
+  for package in $platform_parity_packages; do
+    # shellcheck disable=SC2016 # dpkg-query's format, not an expansion
+    installed="$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null)" || installed=""
+    [ "$installed" = "install ok installed" ] || missing+=("$package")
+  done
+  if [ "${#missing[@]}" = 0 ]; then
+    ok "the Ubuntu packages GitHub's runners have and the jobs call are installed"
+  else
+    consent "Install ${#missing[@]} Ubuntu packages GitHub's runners have and the jobs call: ${missing[*]} (sudo apt-get install)"
+    sudo apt-get update -qq || die "apt-get update failed; fix the package sources and re-run"
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}" ||
+      die "apt-get could not install ${missing[*]}"
+    ok "installed ${missing[*]}"
+  fi
 
-# platform_device_env I: runner I's own virtual device home, adb server port
-# and emulator console port (adb takes the next one), ten apart, and the
-# machine's one Android SDK, in the toolchain directory.
+  user="$(linux_runner_user)"
+  home="$(linux_runner_home)"
+  current="$(platform_as_runner env PATH="$home/.local/bin:$PATH" mise current yq 2>/dev/null)" || current=""
+  if [ "$current" = "$YQ_VERSION" ]; then
+    ok "yq $YQ_VERSION for $user"
+  else
+    platform_as_runner env PATH="$home/.local/bin:$PATH" mise use --global --yes "yq@$YQ_VERSION" >/dev/null ||
+      die "mise could not install yq $YQ_VERSION for $user"
+    ok "installed yq $YQ_VERSION for $user (mise use --global)"
+  fi
+
+  scripts="$(platform_setup_scripts_dir "$toolchain")" || exit 1
+  [ "${SETUP_YES:-0}" != 1 ] || yes_flag=(--yes)
+  (cd "$toolchain" && platform_as_runner env ANDROID_HOME="$toolchain/android-sdk" \
+    bash "$scripts/android.sh" --sdk-only "${yes_flag[@]+"${yes_flag[@]}"}") ||
+    die "android.sh --sdk-only failed; fix what it named and re-run"
+}
+
+# linux_emulator_port I: runner I's emulator console port, two apart from
+# 5554 (adb takes the one after it).
+linux_emulator_port() { printf '%s\n' "$((5554 + 2 * ($1 - 1)))"; }
+
+# linux_avd_name_at PORT: the virtual device of the emulator at console port
+# PORT, as scripts/e2e/emulator-port.sh names it: test at 5554, test-<port>
+# otherwise. linux_avd_name I: runner I's.
+linux_avd_name_at() { if [ "$1" = 5554 ]; then echo test; else echo "test-$1"; fi; }
+linux_avd_name() { linux_avd_name_at "$(linux_emulator_port "$1")"; }
+
+# platform_device_env I: runner I's own adb server port (ten apart), emulator
+# console port (two apart), the adb serial of its emulator, so a bare adb
+# picks it even when another runner's server sees both, and the machine's
+# one Android SDK, in the toolchain directory. Its virtual device lives in the
+# runners' user's ~/.android/avd, where android-emulator-runner keeps it,
+# named by emulator-port.sh from the port.
 platform_device_env() {
-  local index="$1"
-  printf 'ANDROID_AVD_HOME=%s/%s/avd\n' "$RUNNER_HOME" "$index"
+  local index="$1" port
+  port="$(linux_emulator_port "$index")"
   printf 'ANDROID_ADB_SERVER_PORT=%s\n' "$((5037 + 10 * (index - 1)))"
-  printf 'WORKFLOWS_EMULATOR_PORT=%s\n' "$((5554 + 10 * (index - 1)))"
+  printf 'WORKFLOWS_EMULATOR_PORT=%s\n' "$port"
+  printf 'ANDROID_SERIAL=emulator-%s\n' "$port"
   printf 'ANDROID_HOME=%s/toolchain/android-sdk\n' "$RUNNER_HOME"
 }
 
-# platform_device_ensure I: runner I's virtual device home made, unless it is.
+# platform_device_ensure I: nothing to make: runner I's virtual device is
+# made by its first Android E2E job and kept warm after it; names it.
 platform_device_ensure() {
-  local avd="$RUNNER_HOME/$1/avd"
-  if [ -d "$avd" ]; then
-    ok "virtual device home $avd"
-    return 0
-  fi
-  mkdir -p "$avd" 2>/dev/null || die "could not create the virtual device home $avd"
-  ok "created the virtual device home $avd"
+  ok "emulator port $(linux_emulator_port "$1"), virtual device $(linux_avd_name "$1") (its first Android E2E job makes it)"
 }
 
-# platform_device_erase I: this runner's virtual devices deleted, its home
-# kept: ANDROID_AVD_HOME, which the runner's .env sets for the job hooks, or
-# RUNNER_HOME/I/avd. Each failure is a problem (the job hooks' problem).
+# platform_device_erase I: what a killed emulator leaves in runner I's
+# virtual device, its *.lock files (hardware-qemu.ini.lock, multiinstance.lock
+# and the snapshots'), removed, so the next job's emulator starts; the device
+# and its snapshot are kept, warm. Run by the job hooks, as the runners' user;
+# the device is named from WORKFLOWS_EMULATOR_PORT, which the runner's .env
+# sets, else from I. Each failure is a problem (the job hooks' problem).
 platform_device_erase() {
-  local avd real
-  avd="${ANDROID_AVD_HOME:-}"
-  [ -n "$avd" ] || [ -z "${RUNNER_HOME:-}" ] || avd="$RUNNER_HOME/$1/avd"
-  if [ -z "$avd" ]; then
-    problem "ANDROID_AVD_HOME is not set, so this runner's virtual devices are not emptied; the runner setup sets it in .env"
-    return 0
-  fi
+  local port name avd locks
+  port="${WORKFLOWS_EMULATOR_PORT:-$(linux_emulator_port "$1")}"
+  name="$(linux_avd_name_at "$port")"
+  avd="$HOME/.android/avd/$name.avd"
   if [ ! -d "$avd" ]; then
-    problem "no virtual device home $avd to empty; the runner setup creates it"
+    log "no virtual device $name yet ($avd); this runner's first Android E2E job makes it"
     return 0
   fi
-  real="$(cd "$avd" && pwd -P)" || {
-    problem "could not enter $avd"
+  locks="$(find "$avd" -name '*.lock' -prune -print 2>/dev/null)" || {
+    problem "could not look for the locks of $avd"
     return 0
   }
-  case "$real" in
-    / | "$(cd "$HOME" && pwd -P)")
-      problem "not emptying $avd as a virtual device home: it is the home directory or /"
-      return 0
-      ;;
-  esac
-  find "${real:?}" -mindepth 1 -maxdepth 1 -exec rm -rf {} + || problem "could not empty $avd"
-  log "emptied this runner's virtual device home, $avd"
+  if [ -z "$locks" ]; then
+    log "kept this runner's virtual device $name and its snapshot ($avd)"
+    return 0
+  fi
+  find "$avd" -name '*.lock' -prune -exec rm -rf {} + || {
+    problem "could not remove the locks a stopped emulator left in $avd"
+    return 0
+  }
+  log "removed the locks a stopped emulator left in $avd; kept the virtual device $name and its snapshot"
 }
 
-# platform_device_remove I: runner I's virtual device home deleted.
+# platform_device_remove I: runner I's virtual device deleted: its .avd
+# directory, its .ini and the key avd-warm.sh keeps beside it, in the
+# runners' user's ~/.android/avd.
 platform_device_remove() {
-  local avd="$RUNNER_HOME/$1/avd"
-  if [ -d "$avd" ]; then
-    rm -rf "${avd:?}"
-    ok "deleted the virtual device home $avd"
+  local name avd
+  name="$(linux_avd_name "$1")"
+  avd="$(linux_runner_home)/.android/avd"
+  if platform_as_runner test -e "$avd/$name.avd"; then
+    platform_as_runner rm -rf "${avd:?}/$name.avd" "$avd/$name.ini" "$avd/$name.workflows-key" ||
+      die "could not delete the virtual device $name in $avd"
+    ok "deleted the virtual device $name"
   else
-    ok "no virtual device home $avd to delete"
+    ok "no virtual device $name to delete"
   fi
 }
 
@@ -570,6 +762,22 @@ platform_caches() {
 }
 
 platform_tmp_dir() { printf '%s\n' "${TMPDIR:-/tmp}"; }
+
+# platform_job_scratch: what the job hooks empty every job, under the lock
+# (PLATFORM_JOB_SCRATCH_WORDS in words): Maestro's test output.
+platform_job_scratch() { printf '%s\n' "$HOME/.maestro/tests"; }
+
+# platform_pnpm_store: the runners' user's pnpm store: pnpm's own answer, as
+# that user, or its default, ~/.local/share/pnpm/store.
+platform_pnpm_store() {
+  local home store
+  home="$(linux_runner_home)"
+  store="$(platform_as_runner env PATH="$home/.local/share/mise/shims:$PATH" pnpm store path 2>/dev/null)" || store=""
+  printf '%s\n' "${store:-$home/.local/share/pnpm/store}"
+}
+
+# platform_runner_sha256_variable: the name of the runner archive's pin.
+platform_runner_sha256_variable() { printf 'ACTIONS_RUNNER_SHA256_LINUX_%s\n' "$(linux_arch | tr '[:lower:]' '[:upper:]')"; }
 
 # platform_github_app_key APP_ID: the GitHub App's private key, in PEM, from
 # the systemd credential github-app: inside a service that loads it, the file

@@ -27,7 +27,11 @@
 #
 # Cleaned every job: the simulators (shut down and erased), the CoreSimulator
 # caches, Maestro's test output, and TMPDIR entries more than a day old (the
-# last three shared by every runner of the Mac, below).
+# last three shared by every runner of the Mac, below). On Linux
+# (platform/linux.sh): the locks a stopped emulator left in this runner's
+# virtual device, which is kept warm with its snapshot, Maestro's test output
+# and /tmp's day-old entries of this user; the kept caches are Gradle's and
+# the Android SDK manager's downloads, and the disk hint names Android's.
 #
 # Several runners on one Mac, under one user (scripts/runner/adapters/host.sh),
 # share $HOME, so the hooks keep out of each other's way:
@@ -292,11 +296,15 @@ shared_blocked
 before="$(free_kilobytes)"
 log "free on / before: $((${before:-0} / 1048576)) GB"
 
+# What the platform empties every job (on a Mac the CoreSimulator caches and
+# Maestro's test output), listed on a line of its own, then looped over.
+scratch="$(platform_job_scratch)"
 if [ -z "$blocked" ]; then
-  remove_contents "$HOME/Library/Developer/CoreSimulator/Caches" "$home"
-  remove_contents "$HOME/.maestro/tests" "$home"
+  while IFS= read -r scratch_dir; do
+    [ -z "$scratch_dir" ] || remove_contents "$scratch_dir" "$home"
+  done <<<"$scratch"
 else
-  log "left the CoreSimulator caches and Maestro's test output alone: $blocked"
+  log "left $PLATFORM_JOB_SCRATCH_WORDS alone: $blocked"
 fi
 
 # The kept caches: the platform's, read above, and the pnpm store. Every one
@@ -411,7 +419,7 @@ if [ "$phase" = started ]; then
   [ -n "$after" ] || die "could not read the free space on / from df, so the disk check cannot pass"
   free_gb=$((after / 1048576))
   if [ "$free_gb" -lt "$minimum" ]; then
-    die "only $free_gb GB free on / $emptied_note; this runner needs $minimum GB (RUNNER_MIN_FREE_GB) before a job. Remove Xcode versions no job uses (/Applications/Xcode_*.app), unused simulator runtimes (xcrun simctl runtime list, then xcrun simctl runtime delete), and large files in $HOME"
+    die "only $free_gb GB free on / $emptied_note; this runner needs $minimum GB (RUNNER_MIN_FREE_GB) before a job. $PLATFORM_DISK_HINT"
   fi
   log "$free_gb GB free on /, at least the $minimum GB a job needs"
 fi
