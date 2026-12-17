@@ -15,8 +15,10 @@
 # from the platform layer, platform/<RUNNER_PLATFORM>.sh beside this script,
 # where the host adapter copies it with lib.sh.
 #
-# What follows describes a Mac (platform/macos.sh); the state directory is
-# PLATFORM_STATE_DIR, ~/.macos-runner there.
+# What follows describes a Mac (platform/macos.sh) first and then Linux
+# (platform/linux.sh); the state directory is PLATFORM_STATE_DIR, ~/.macos-runner
+# on a Mac and ~/.linux-runner on Linux, and the busy marks and the cache lock
+# below live in it.
 #
 # started    shut the simulators down and clean; then, if / has less than
 #            RUNNER_MIN_FREE_GB (default 60) free, empty the three caches too,

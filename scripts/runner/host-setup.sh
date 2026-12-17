@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Turn a dedicated Apple Silicon Mac into self-hosted GitHub Actions runners
-# for iOS simulator E2E. remote-setup.sh (the app-tooling package's
-# setup-macos-runner) ships it to the Mac with runner/, lib/ and setup/ beside
-# it and runs it there; on the Mac itself, run it from such a tree (a
-# checkout's scripts/ is one), as the user the runners will run as, logged in
-# at the Mac's own screen:
+# Turn a dedicated machine into self-hosted GitHub Actions runners: an Apple
+# Silicon Mac for iOS simulator E2E, or an x86_64 Ubuntu machine for Android
+# E2E. remote-setup.sh (the app-tooling package's setup-macos-runner or
+# setup-linux-runner) ships it to the machine with runner/, lib/ and setup/
+# beside it and runs it there; on the machine itself, run it from such a tree
+# (a checkout's scripts/ is one), as the user the runners will run as (on a
+# Mac, logged in at its own screen; on Linux, a user with sudo, by default
+# github-runner):
 #
 #   RUNNER_URL=https://github.com/<organisation> \
 #   RUNNER_REGISTRATION_TOKEN=<token> \
@@ -13,9 +15,10 @@
 #   RUNNER_REMOVAL_TOKEN=<token> \
 #     bash scripts/runner/host-setup.sh --remove    stop, uninstall, unregister
 #
-# This script does the work every mode shares: it checks the Mac (Apple
-# Silicon, disk, automatic login, a GUI session), keeps it awake and turns off
-# automatic macOS updates. What it does differently per operating system is
+# This script does the work every mode shares: it checks the machine (on a
+# Mac: Apple Silicon, disk, automatic login, a GUI session, kept awake, with
+# automatic macOS updates off; on Linux: x86_64, KVM, disk, with sleep masked
+# and automatic reboots off). What it does differently per operating system is
 # the platform layer's, scripts/runner/platform/<platform>.sh, sourced first
 # by `uname -s` (Darwin: macos, Linux: linux; any other is refused). The
 # runners themselves are a plug-in adapter's, chosen with RUNNER_MODE:
