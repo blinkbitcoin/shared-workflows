@@ -49,15 +49,26 @@ Nothing in this family requires self-hosting, but every `runs-on:` in the
 reusable workflows is a plain input (`linux-runner`, `macos-runner`), so a
 consumer can point them at self-hosted labels (e.g. `['self-hosted', 'linux',
 'x64']` as a JSON array passed through the input, or a single label string) to
-cut cost or get GPU-backed Android emulation. Two things change on
+cut cost or get GPU-backed Android emulation. Three things change on
 self-hosted:
 
-- `free-disk` and `enable-kvm` (`scripts/ci/free-disk.sh`,
-  `scripts/ci/enable-kvm.sh`) both **skip themselves with a log line** unless
-  `GITHUB_ACTIONS=true` *and* `RUNNER_OS=Linux` — true on any Linux
-  self-hosted runner too, so they still run there. Set
-  `WORKFLOWS_FORCE_RUNNER_SCRIPTS=1` to force them on a runner that reports
-  differently (rare) or when testing locally in an actions-like container.
+- **The steps that would change the machine do not.** On GitHub's own
+  runners, `free-disk` (`scripts/ci/free-disk.sh`) deletes preinstalled
+  tooling and prunes every Docker image, `enable-kvm`
+  (`scripts/ci/enable-kvm.sh`) writes a udev rule that opens `/dev/kvm` to
+  every user, and the Playwright install
+  (`scripts/web/playwright-install.sh`) runs `sudo apt-get` for the
+  browsers' system packages (`--with-deps`). On a self-hosted runner
+  (`RUNNER_ENVIRONMENT=self-hosted`, which the runner sets) those would be the
+  machine's own files, images and devices, so `free-disk` skips with a log
+  line, `enable-kvm` only checks that the job can use `/dev/kvm` and fails
+  naming the fix when it cannot (the runner's user in the `kvm` group), and
+  the Playwright install fetches the browsers alone. The machine's setup
+  provides the rest: the `kvm` group and the browsers' system packages. Off
+  a Linux GitHub Actions runner (`GITHUB_ACTIONS=true` and `RUNNER_OS=Linux`)
+  `free-disk` and `enable-kvm` skip as well. `WORKFLOWS_FORCE_RUNNER_SCRIPTS=1`
+  forces `free-disk`'s cleanup and the udev rule anyway, on any runner, for
+  testing them in an actions-like container.
 - `actionlint.yaml`'s `self-hosted-runner.labels` is empty in this repo (it
   never runs its own workflows on self-hosted runners), but a consumer with
   self-hosted labels needs its own `.github/actionlint.yaml` entry or
@@ -475,15 +486,18 @@ suite itself get much slower and less reliable. GitHub-hosted `ubuntu-latest`
 runners already have KVM available at the hardware level; this script only
 adjusts permissions, it doesn't nest virtualization. If you point `android` at
 a self-hosted runner, KVM must already exist on the host (nested
-virtualization inside most cloud VMs does not expose `/dev/kvm`) or the step
-fails loudly rather than silently degrading.
+virtualization inside most cloud VMs does not expose `/dev/kvm`) and the
+runner's user must be in its group: there the script changes nothing, and
+fails naming the fix rather than letting the emulator silently degrade.
 
 ## Disk space (Linux)
 
 `free-disk.sh` removes `/usr/share/dotnet`, `/opt/ghc`, `/usr/local/.ghcup`,
 all but the newest Android NDK version under
-`/usr/local/lib/android/sdk/ndk`, and prunes dangling Docker images — all of
-it pre-installed tooling the Android jobs never use. It runs first in two jobs:
+`/usr/local/lib/android/sdk/ndk`, and prunes every Docker image no container
+uses (`docker image prune -af`) — all of it pre-installed tooling the Android
+jobs never use. It does this on GitHub's own runners only: on a self-hosted
+one it skips, because there those are the machine's own. It runs first in two jobs:
 `test-e2e.yml`'s `android` job, before Maestro install, KVM setup or the
 emulator (the disk-heaviest job in the family: system image + AVD + APK +
 emulator + Maestro CLI can otherwise exhaust a standard runner's ~14GB free),
