@@ -521,7 +521,10 @@ steps the runner's `WORKFLOWS_EMULATOR_PORT` from its `.env` (5554 when unset;
 even, 5554 to 5584, the range `android-emulator-runner` accepts) and a device
 name made from it (`test` at 5554, else `test-<port>`): the action keeps every
 device in `~/.android/avd` whatever `ANDROID_AVD_HOME` says, so two runners of
-one user need a name each.
+one user need a name each. Every adb server on the machine sees every
+emulator, so the `.env` also sets `ANDROID_SERIAL=emulator-<port>`: adb reads
+it itself, and `android-maestro.sh` passes it to Maestro as `--device`, as
+`ios-maestro.sh` passes the simulator's `--udid`.
 
 ## Disk space (Linux)
 

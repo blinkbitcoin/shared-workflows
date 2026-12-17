@@ -5,8 +5,8 @@ source "$(dirname "$0")/../lib/common.sh"
 # The Android job's emulator console port and virtual device name, published as
 # the `port` and `avd-name` outputs for both android-emulator-runner steps.
 #
-# A self-hosted Linux runner's .env sets WORKFLOWS_EMULATOR_PORT (5554, 5564,
-# 5574, ...: scripts/runner/platform/linux.sh), so two runners on one machine
+# A self-hosted Linux runner's .env sets WORKFLOWS_EMULATOR_PORT (5554, 5556,
+# 5558, ...: scripts/runner/platform/linux.sh), so two runners on one machine
 # boot two emulators side by side. The .env is the runner's process
 # environment, not the `env` expression context a `with:` can read, so this
 # step hands it over, the way step-timeout.sh does for the suite bound.

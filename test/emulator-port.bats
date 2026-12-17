@@ -3,8 +3,8 @@
 #
 # scripts/e2e/emulator-port.sh: the Android job's emulator console port and
 # virtual device name, published for both android-emulator-runner steps. A
-# self-hosted Linux runner's .env sets WORKFLOWS_EMULATOR_PORT (5554, 5564,
-# 5574, ...), so two runners on one machine boot two emulators side by side;
+# self-hosted Linux runner's .env sets WORKFLOWS_EMULATOR_PORT (5554, 5556,
+# 5558, ...), so two runners on one machine boot two emulators side by side;
 # a GitHub-hosted runner sets nothing and keeps 5554 and the action's own
 # device name, `test`. Covered here: the default, an empty value, a runner's
 # own port and the name it gives, a leading zero, the refusals (not a number,
@@ -42,13 +42,25 @@ avd-name=test" ] || fail "wrong output: $output"
   # The action keeps every device under ~/.android/avd whatever
   # ANDROID_AVD_HOME says, so two runners of one user would share `test` and
   # the second emulator would refuse it. The port is unique on the machine.
-  WORKFLOWS_EMULATOR_PORT=5574 run bash "$REPO_ROOT/scripts/e2e/emulator-port.sh"
+  WORKFLOWS_EMULATOR_PORT=5556 run bash "$REPO_ROOT/scripts/e2e/emulator-port.sh"
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   run cat "$GITHUB_OUTPUT"
-  [ "$output" = "port=5574
-avd-name=test-5574" ] || fail "wrong output: $output"
-  contains "$(WORKFLOWS_EMULATOR_PORT=5574 bash "$REPO_ROOT/scripts/e2e/emulator-port.sh" 2>&1 >/dev/null)" "5574" ||
+  [ "$output" = "port=5556
+avd-name=test-5556" ] || fail "wrong output: $output"
+  contains "$(WORKFLOWS_EMULATOR_PORT=5556 bash "$REPO_ROOT/scripts/e2e/emulator-port.sh" 2>&1 >/dev/null)" "5556" ||
     fail "the port is not logged"
+}
+
+@test "every even port of the action's range is accepted, sixteen runners at a spacing of 2" {
+  local port accepted=0
+  for port in $(seq 5554 2 5584); do
+    : > "$GITHUB_OUTPUT"
+    WORKFLOWS_EMULATOR_PORT=$port run bash "$REPO_ROOT/scripts/e2e/emulator-port.sh"
+    [ "$status" -eq 0 ] || fail "$port refused: $output"
+    grep -qx "port=$port" "$GITHUB_OUTPUT" || fail "$port published as: $(cat "$GITHUB_OUTPUT")"
+    accepted=$((accepted + 1))
+  done
+  [ "$accepted" -eq 16 ] || fail "accepted $accepted ports, expected 16"
 }
 
 @test "the top of the action's range is accepted" {
@@ -58,17 +70,17 @@ avd-name=test-5574" ] || fail "wrong output: $output"
 }
 
 @test "a leading zero is read as decimal, not octal" {
-  # Bash reads 05574 as octal (and 05584 not at all); the port is a decimal.
-  WORKFLOWS_EMULATOR_PORT=05574 run bash "$REPO_ROOT/scripts/e2e/emulator-port.sh"
+  # Bash reads 05556 as octal (and 05584 not at all); the port is a decimal.
+  WORKFLOWS_EMULATOR_PORT=05556 run bash "$REPO_ROOT/scripts/e2e/emulator-port.sh"
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  grep -qx "port=5574" "$GITHUB_OUTPUT" || fail "wrong output: $(cat "$GITHUB_OUTPUT")"
-  grep -qx "avd-name=test-5574" "$GITHUB_OUTPUT" || fail "wrong output: $(cat "$GITHUB_OUTPUT")"
+  grep -qx "port=5556" "$GITHUB_OUTPUT" || fail "wrong output: $(cat "$GITHUB_OUTPUT")"
+  grep -qx "avd-name=test-5556" "$GITHUB_OUTPUT" || fail "wrong output: $(cat "$GITHUB_OUTPUT")"
 }
 
 @test "a port that is not a number is refused, naming the variable" {
-  WORKFLOWS_EMULATOR_PORT=port5574 run bash "$REPO_ROOT/scripts/e2e/emulator-port.sh"
+  WORKFLOWS_EMULATOR_PORT=port5556 run bash "$REPO_ROOT/scripts/e2e/emulator-port.sh"
   [ "$status" -eq 1 ] || fail "expected exit 1, got $status: $output"
-  contains "$output" "::error::WORKFLOWS_EMULATOR_PORT must be a non-negative integer (got 'port5574')" ||
+  contains "$output" "::error::WORKFLOWS_EMULATOR_PORT must be a non-negative integer (got 'port5556')" ||
     fail "the refusal does not name the variable: $output"
   [ ! -s "$GITHUB_OUTPUT" ] || fail "a port was published after a refusal: $(cat "$GITHUB_OUTPUT")"
 }
@@ -92,17 +104,17 @@ avd-name=test-5574" ] || fail "wrong output: $output"
 @test "a port above the action's range is refused" {
   # android-emulator-runner refuses anything past 5584 itself, later and
   # without saying where the port came from.
-  WORKFLOWS_EMULATOR_PORT=5594 run bash "$REPO_ROOT/scripts/e2e/emulator-port.sh"
+  WORKFLOWS_EMULATOR_PORT=5586 run bash "$REPO_ROOT/scripts/e2e/emulator-port.sh"
   [ "$status" -eq 1 ] || fail "expected exit 1, got $status: $output"
-  contains "$output" "::error::WORKFLOWS_EMULATOR_PORT is 5594, outside 5554 to 5584" ||
+  contains "$output" "::error::WORKFLOWS_EMULATOR_PORT is 5586, outside 5554 to 5584" ||
     fail "the refusal does not name the range: $output"
   [ ! -s "$GITHUB_OUTPUT" ] || fail "a port was published after a refusal: $(cat "$GITHUB_OUTPUT")"
 }
 
 @test "without GITHUB_OUTPUT the port and name are printed on standard output" {
   unset GITHUB_OUTPUT
-  WORKFLOWS_EMULATOR_PORT=5564 run bash -c 'bash "$1" 2>/dev/null' _ "$REPO_ROOT/scripts/e2e/emulator-port.sh"
+  WORKFLOWS_EMULATOR_PORT=5558 run bash -c 'bash "$1" 2>/dev/null' _ "$REPO_ROOT/scripts/e2e/emulator-port.sh"
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$output" = "port=5564
-avd-name=test-5564" ] || fail "expected both on standard output: $output"
+  [ "$output" = "port=5558
+avd-name=test-5558" ] || fail "expected both on standard output: $output"
 }

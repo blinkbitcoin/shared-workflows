@@ -21,7 +21,7 @@ setup() {
   GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out"
   : > "$GITHUB_OUTPUT"
   export GITHUB_OUTPUT
-  export WORKFLOWS_AVD_NAME=test-5564
+  export WORKFLOWS_AVD_NAME=test-5556
   export WORKFLOWS_AVD_KEY=avd-v1-37.0-x86_64-default-hidedialogs
   # The action exports ANDROID_AVD_HOME as ~/.android/avd for every later
   # step; a runner's own value must not move where the device is looked for.
