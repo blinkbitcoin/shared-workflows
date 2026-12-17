@@ -17,7 +17,9 @@
 # early; rm only ever inside $HOME, RUNNER_DIR/_work and TMPDIR, a workspace
 # outside _work and a symbolic link out of $HOME left alone; nothing run for a
 # missing path, a missing xcrun or pnpm; pnpm printing no store; TMPDIR's old
-# entries removed and new ones kept, and TMPDIR set to / refused; and RUNNER_DIR
+# entries removed and new ones kept, TMPDIR set to / refused, and nothing
+# pruned when TMPDIR is unset (a Mac's platform_tmp_dir); RUNNER_PLATFORM
+# missing, malformed or naming no platform layer refused; and RUNNER_DIR
 # found from the hook's own place when unset. For several runners on one Mac:
 # only WORKFLOWS_SIM_NAME's simulator erased (its shutdown failing tolerated,
 # its erase failing a problem); the busy mark written at start, cleared at
@@ -45,6 +47,8 @@ setup() {
   unset RUNNER_TEMP GITHUB_WORKSPACE RUNNER_MIN_FREE_GB GITHUB_STEP_SUMMARY \
     RUNNER_PNPM_STORE_CAP_GB RUNNER_COCOAPODS_CAP_GB RUNNER_DERIVED_DATA_CAP_GB \
     WORKFLOWS_SIM_NAME RUNNER_INDEX RUNNER_CACHE_LOCK_WAIT_SECONDS
+  # The platform layer the installed hook wrappers name.
+  export RUNNER_PLATFORM=macos
   export FREE_FILE="$BASE/free-kb"
   # df -k /: FAKE_FREE_KB free (100 GB unless a test says otherwise), or what
   # the fake rm wrote to $FREE_FILE once it ran; nothing at all with FAKE_DF_FAIL.
@@ -338,10 +342,46 @@ exec /bin/rm "$@"'
   [ -z "$(removed)" ] || fail "rm ran: $(removed)"
 }
 
+# A Mac's hook with no TMPDIR prunes nothing, as before the platform layer: the
+# fallback is the platform's (platform_tmp_dir), and a Mac's is none. The rm
+# here refuses anything outside $BASE, so a fallback to the machine's own /tmp
+# coming back fails this test instead of pruning it.
+@test "an unset TMPDIR prunes nothing on a Mac" {
+  local system_tmp="$BASE/system-tmp"
+  fill "$system_tmp/metro-cache"
+  touch -t 202001010000 "$system_tmp/metro-cache"
+  stub_cmd rm 'for argument in "$@"; do
+  case "$argument" in -*) ;; "$BASE"/*) ;; *) echo "refused to remove $argument" >&2; exit 1 ;; esac
+done
+exec /bin/rm "$@"'
+  unset TMPDIR
+  BASE="$BASE" cleanup completed
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ -f "$system_tmp/metro-cache/file" ] || fail "an old entry was pruned without TMPDIR: $output"
+  not_contains "$output" "entries older than a day" || fail "pruned a temporary directory: $output"
+  not_contains "$output" "could not remove the old entries" || fail "tried to prune one: $output"
+}
+
+@test "a missing, malformed or unknown RUNNER_PLATFORM is refused before anything is cleaned" {
+  fill "$HOME/.maestro/tests"
+  RUNNER_PLATFORM="" cleanup started
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "missing required environment variable: RUNNER_PLATFORM" || fail "output: $output"
+  RUNNER_PLATFORM=../macos cleanup started
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "RUNNER_PLATFORM must name a platform layer, such as macos (got '../macos')" || fail "output: $output"
+  RUNNER_PLATFORM=plan9 cleanup started
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "no platform layer for plan9 ($REPO_ROOT/scripts/runner/platform/plan9.sh)" || fail "output: $output"
+  [ -f "$HOME/.maestro/tests/file" ] || fail "cleaned before refusing"
+  [ -z "$(removed)" ] || fail "rm ran: $(removed)"
+}
+
 @test "unset, RUNNER_DIR is the directory two levels above the hook, as host-setup.sh lays it out" {
   local runner="$BASE/installed" workspace
-  mkdir -p "$runner/hooks/runner" "$runner/hooks/lib"
-  cp "$SCRIPT" "$runner/hooks/runner/"
+  mkdir -p "$runner/hooks/runner/platform" "$runner/hooks/lib"
+  cp "$SCRIPT" "$REPO_ROOT/scripts/runner/lib.sh" "$runner/hooks/runner/"
+  cp "$REPO_ROOT/scripts/runner/platform/macos.sh" "$runner/hooks/runner/platform/"
   cp "$REPO_ROOT/scripts/lib/common.sh" "$runner/hooks/lib/"
   workspace="$runner/_work/app/app"
   fill "$workspace"

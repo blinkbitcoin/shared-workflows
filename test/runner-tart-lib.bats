@@ -95,14 +95,6 @@ in_lib() { run bash -c ": ; source '$LIB'; $1"; }
   [ "$status" -ne 0 ] && contains "$output" "no configuration file given" || fail "none: $output"
 }
 
-@test "tart_github_api names an organisation's or a repository's path, and refuses anything else" {
-  in_lib "tart_github_api https://github.com/example; tart_github_api https://github.com/example/app/"
-  [ "$status" -eq 0 ] || fail "failed: $output"
-  [ "$output" = $'orgs/example\nrepos/example/app' ] || fail "wrong paths: $output"
-  in_lib "tart_github_api https://gitlab.com/example"
-  [ "$status" -ne 0 ] && contains "$output" "RUNNER_URL must be https://github.com/<organisation>" || fail "accepted: $output"
-}
-
 @test "tart_free_gb reads df's last line; it dies on no path, a failing df and a figure that is not one" {
   stub_cmd df 'printf "Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x 1 1 %s 1%% /\n" "${FREE:-5242880}"'
   in_lib "tart_free_gb /"

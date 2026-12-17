@@ -1216,6 +1216,13 @@ pnpm exec setup-macos-runner <host> <url> --remove         # stop, uninstall and
   `REMOTE_RUNNER_HOME` (default
   `macos-runner`, under the Mac's home) moves the unpacked files, and
   `RUNNER_HOME` (default `actions-runners` in host mode) the runners.
+- **The platform:** `REMOTE_SETUP_PLATFORM` names the machine it sets up,
+  `macos` or `linux`; `setup-macos-runner` sets it to `macos`, which is also
+  the script's default. The machine must run that system, or nothing ships.
+  On `linux` it checks the machine before anything ships: x86_64, and a
+  `/dev/kvm` the Android emulator can use. `--no-android-e2e` is the
+  deliberate way past, for a machine that runs no Android E2E. Setting up a
+  Linux machine itself arrives with `setup-linux-runner`.
 - **The copies:** `runner/` is a byte-identical copy of `scripts/runner/` in
   shared-workflows, which a contributor runs as
   `scripts/runner/remote-setup.sh` from a checkout. The full guide is

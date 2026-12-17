@@ -13,6 +13,9 @@
 tart_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TART_SCRIPTS_DIR="${TART_SCRIPTS_DIR:-$tart_lib_dir}"
 export TART_SCRIPTS_DIR
+# The scripts every runner mode shares (github-app.sh), one directory up.
+RUNNER_SHARED_SCRIPTS_DIR="${RUNNER_SHARED_SCRIPTS_DIR:-$tart_lib_dir/..}"
+export RUNNER_SHARED_SCRIPTS_DIR
 
 # Only when nothing sourced it yet: scripts/runner/adapters/tart.sh sources
 # this into host-setup.sh, whose die and warn (scripts/setup/lib.sh's) stay.
@@ -59,19 +62,6 @@ tart_load_config() {
   RUNNER_HOME="$(cd "$(dirname "$file")" && pwd)"
   export RUNNER_HOME RUNNER_CACHE_DIR="$RUNNER_HOME/cache" RUNNER_STATE_DIR="$RUNNER_HOME/state" \
     RUNNER_HOST_KEY="$RUNNER_HOME/ssh/id_ed25519"
-}
-
-# tart_github_api URL - the REST path the runners of URL hang off:
-# orgs/<organisation> or repos/<owner>/<repository>.
-tart_github_api() {
-  local url="${1:-}" pattern='^https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*)(/([A-Za-z0-9._-]+))?/?$'
-  [[ "$url" =~ $pattern ]] ||
-    die "RUNNER_URL must be https://github.com/<organisation> or https://github.com/<owner>/<repository>, got '$url'"
-  if [ -n "${BASH_REMATCH[3]}" ]; then
-    printf 'repos/%s/%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[3]}"
-  else
-    printf 'orgs/%s\n' "${BASH_REMATCH[1]}"
-  fi
 }
 
 # tart_free_gb PATH - the whole gigabytes free on PATH's volume.

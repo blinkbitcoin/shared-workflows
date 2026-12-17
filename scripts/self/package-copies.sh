@@ -95,11 +95,13 @@ copies=(
   scripts/runner/remote-setup.sh:runner/remote-setup.sh
   scripts/runner/host-setup.sh:runner/host-setup.sh
   scripts/runner/job-cleanup.sh:runner/job-cleanup.sh
+  scripts/runner/lib.sh:runner/lib.sh
+  scripts/runner/platform/macos.sh:runner/platform/macos.sh
   scripts/runner/adapters/host.sh:runner/adapters/host.sh
   scripts/runner/adapters/tart.sh:runner/adapters/tart.sh
   scripts/runner/tart/lib.sh:runner/tart/lib.sh
   scripts/runner/tart/slot.sh:runner/tart/slot.sh
-  scripts/runner/tart/github-app.sh:runner/tart/github-app.sh
+  scripts/runner/github-app.sh:runner/github-app.sh
   scripts/runner/tart/disk-clean.sh:runner/tart/disk-clean.sh
   scripts/runner/tart/image-build.sh:runner/tart/image-build.sh
   scripts/runner/tart/vm-provision.sh:runner/tart/vm-provision.sh

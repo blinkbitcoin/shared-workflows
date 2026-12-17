@@ -3,7 +3,7 @@
 # scripts/runner/adapters/tart.sh, sourced the way host-setup.sh sources it
 # (after scripts/lib/common.sh and scripts/setup/lib.sh), against fakes of
 # tart, mise, security, launchctl, ssh-keygen, sudo and curl on PATH and stub
-# image-build.sh and github-app.sh in TART_SCRIPTS_DIR, with every fixed path
+# image-build.sh and github-app.sh in TART_SCRIPTS_DIR (github-app.sh beside it, in RUNNER_SHARED_SCRIPTS_DIR), with every fixed path
 # moved under $BATS_TEST_TMPDIR.
 #
 # Covers adapter_check (the slot limit, mise, the App identifiers and key, the
@@ -33,7 +33,7 @@ setup() {
     RUNNER_MIN_FREE_GB=60 RUNNER_PNPM_STORE_CAP_GB=20 RUNNER_COCOAPODS_CAP_GB=10 \
     RUNNER_APP_ID=4242 RUNNER_APP_INSTALLATION_ID=7 RUNNER_XCODE_XIP="$W/downloads/Xcode_$IOS_XCODE_VERSION.xip" \
     RUNNER_APPLICATIONS_DIR="$W/apps" RUNNER_BIN_DIR="$W/stub-bin" RUNNER_LAUNCH_AGENTS_DIR="$W/agents" \
-    RUNNER_NEWSYSLOG_DIR="$W/newsyslog" TART_SCRIPTS_DIR="$W/scripts" SETUP_YES=1 SETUP_RETRY_DELAY=0 \
+    RUNNER_NEWSYSLOG_DIR="$W/newsyslog" TART_SCRIPTS_DIR="$W/scripts" RUNNER_SHARED_SCRIPTS_DIR="$W" SETUP_YES=1 SETUP_RETRY_DELAY=0 \
     RUNNER_MISE_DIRS="$W/no-mise-here" RUNNER_SLOT_STOP_SECONDS=4
   echo archive > "$RUNNER_XCODE_XIP"
   export ORDER="$W/order.log" VMS_JSON="$W/vms.json"
@@ -75,7 +75,7 @@ esac'
   stub_cmd ssh-keygen 'while [ $# -gt 1 ]; do shift; done; echo key > "$1"; echo "ssh-ed25519 AAAA" > "$1.pub"'
   stub_cmd sudo 'echo "sudo $*" >> "$ORDER"; exec "$@"'
   stub_cmd curl 'while [ $# -gt 0 ]; do case "$1" in -o) cp "$BATS_TEST_TMPDIR/tart.tar.gz" "$2"; shift ;; esac; shift; done'
-  printf 'echo "github-app $*" >> "$ORDER"\nexit "${UNREGISTER_STATUS:-0}"\n' > "$W/scripts/github-app.sh"
+  printf 'echo "github-app $*" >> "$ORDER"\nexit "${UNREGISTER_STATUS:-0}"\n' > "$W/github-app.sh"
 }
 
 # in_adapter BODY - run BODY in a fresh bash with the adapter sourced as
@@ -133,7 +133,7 @@ set_up_once() {
   RUNNER_MISE_DIRS="$W/mise-home" in_adapter "PATH='$system_path'; adapter_remove"
   [ "$status" -eq 0 ] || fail "remove failed: $output"
   contains "$(cat "$ORDER")" "github-app --config $RUNNER_HOME/runner.env remove mini-slot" || fail "not unregistered: $(cat "$ORDER")"
-  grep -q "^mise exec -C $RUNNER_HOME: bash $W/scripts/github-app.sh" "$ORDER.mise" || fail "github-app.sh not run through mise: $(cat "$ORDER.mise")"
+  grep -q "^mise exec -C $RUNNER_HOME: bash $W/github-app.sh" "$ORDER.mise" || fail "github-app.sh not run through mise: $(cat "$ORDER.mise")"
 }
 
 @test "check: no App identifiers dies with the fix; ones kept in runner.env are enough" {
@@ -247,7 +247,7 @@ RUNNER_RETRY_SECONDS=300" ] || fail "wrong configuration: $config"
   grep -q "^mise install --yes$" "$ORDER" || fail "tools not installed: $(cat "$ORDER")"
   grep -q "^mise exec in $RUNNER_HOME: bash $W/scripts/image-build.sh --xip $RUNNER_XCODE_XIP --host-key $RUNNER_HOME/ssh/id_ed25519.pub --work $RUNNER_HOME/build/" "$ORDER" ||
     fail "no build: $(cat "$ORDER")"
-  for file in runner/tart/lib.sh runner/tart/slot.sh runner/tart/disk-clean.sh runner/tart/github-app.sh lib/common.sh; do
+  for file in runner/tart/lib.sh runner/tart/slot.sh runner/tart/disk-clean.sh runner/github-app.sh runner/lib.sh runner/platform/macos.sh lib/common.sh; do
     cmp -s "$RUNNER_HOME/scripts/$file" "$REPO_ROOT/scripts/$file" || fail "$file not copied"
   done
   grep -q "$HOME/Library/Logs/macos-runner/slot2.log" "$W/newsyslog/macos-runner-tart.conf" || fail "no log rotation"
@@ -298,7 +298,7 @@ RUNNER_RETRY_SECONDS=300" ] || fail "wrong configuration: $config"
 # break, under $W/payload/scripts; ADAPTER points at the copy's adapter.
 payload_copy() {
   mkdir -p "$W/payload/scripts/runner" "$W/payload/scripts/lib"
-  cp -R "$REPO_ROOT/scripts/runner/adapters" "$REPO_ROOT/scripts/runner/tart" "$W/payload/scripts/runner/"
+  cp -R "$REPO_ROOT/scripts/runner/adapters" "$REPO_ROOT/scripts/runner/tart" "$REPO_ROOT/scripts/runner/lib.sh" "$W/payload/scripts/runner/"
   cp "$REPO_ROOT/scripts/lib/common.sh" "$W/payload/scripts/lib/"
   ADAPTER="$W/payload/scripts/runner/adapters/tart.sh"
 }
