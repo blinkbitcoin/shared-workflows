@@ -188,7 +188,8 @@ remove_contents() {
 
 # platform_boot_time: the last boot, in seconds since the epoch; a non-zero
 # status where sysctl has no kern.boottime. The lock (runner_take_lock) and
-# the busy marks judge their age by it.
+# the busy marks judge their age by it. The same as platform/macos.sh's, until
+# the hooks source the platform layer.
 platform_boot_time() {
   local booted
   booted="$(sysctl -n kern.boottime 2>/dev/null | sed -n 's/.*{ sec = \([0-9]*\).*/\1/p')" || booted=""

@@ -3,9 +3,10 @@
 #
 # scripts/runner/lib.sh - the helpers the runner setup's parts share: a file
 # written only when it changes, KEY=VALUE lines in an .env, the lock directory
-# with its stale take-over, and the size of each slot. Each case sources it in
-# a fresh bash after scripts/lib/common.sh, as its callers do, with
-# platform_boot_time defined by the case (FAKE_BOOT_TIME, or no boot time).
+# with its stale take-over, the size of each slot and the busy marks. Each case
+# sources it in a fresh bash after scripts/lib/common.sh, as its callers do,
+# with platform_boot_time defined by the case (FAKE_BOOT_TIME, or no boot
+# time).
 #
 # Covers runner_write_if_changed (a new file and its directory, the same
 # content left alone, new content replacing the old; a directory it cannot
@@ -23,7 +24,8 @@
 # made its own first, given back or, when a third took the place, left aside
 # and named; no place for the lock); and runner_size_slots (one and two slots
 # on 12 cores and 32 GB, the smallest slots on a small machine, an overcommit
-# and malformed or zero inputs refused).
+# and malformed or zero inputs refused); and runner_busy (no mark, a fresh one
+# with and without a boot time, one older than the boot, one over a day old).
 load test_helper
 
 setup() {
@@ -276,4 +278,19 @@ exit 1'
     contains "$output" "runner_size_slots: the slot count must be at least 1, and it, the cores and the memory whole numbers" ||
       fail "$arguments: $output"
   done
+}
+@test "runner_busy is true for a fresh busy mark in the platform's state directory, newer than the last boot" {
+  mkdir -p "$W/state/busy"
+  in_lib "PLATFORM_STATE_DIR='$W/state'; runner_busy 1 || echo \"status \$?\""
+  [ "$output" = "status 1" ] || fail "no mark: $output"
+  echo "4242 0" >"$W/state/busy/1"
+  in_lib "PLATFORM_STATE_DIR='$W/state'; runner_busy 1 && echo busy"
+  [ "$output" = busy ] || fail "a fresh mark, no boot time: $output"
+  FAKE_BOOT_TIME=1 in_lib "PLATFORM_STATE_DIR='$W/state'; runner_busy 1 && echo busy"
+  [ "$output" = busy ] || fail "a mark newer than the boot: $output"
+  FAKE_BOOT_TIME=$(($(date +%s) + 3600)) in_lib "PLATFORM_STATE_DIR='$W/state'; runner_busy 1 || echo \"status \$?\""
+  [ "$output" = "status 1" ] || fail "a mark older than the boot: $output"
+  touch -t 202001010000 "$W/state/busy/1"
+  in_lib "PLATFORM_STATE_DIR='$W/state'; runner_busy 1 || echo \"status \$?\""
+  [ "$output" = "status 1" ] || fail "a mark over a day old: $output"
 }

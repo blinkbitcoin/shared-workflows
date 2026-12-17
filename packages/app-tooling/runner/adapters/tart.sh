@@ -37,6 +37,11 @@
 #   RUNNER_SLOT_STOP_SECONDS  how long to wait for slot VMs to stop on unload [180]
 # shellcheck shell=bash
 
+# The platforms this mode runs on, which host-setup.sh reads from this line
+# before it sources the adapter: Tart runs macOS virtual machines on a Mac.
+# shellcheck disable=SC2034 # read by host-setup.sh
+ADAPTER_PLATFORMS="macos"
+
 tart_adapter_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tart_scripts_source="$tart_adapter_dir/../tart"
 # The runner files this was shipped in (scripts/ in a checkout, the package's

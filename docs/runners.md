@@ -125,11 +125,16 @@ The runners themselves are a plug-in adapter's, chosen with `--mode`:
 | `tart` | a fresh Tart virtual machine per job, thrown away after it | at most 2, each sized with `--vm-cpus N` and `--vm-memory-gb N` (default: the Mac's cores and memory shared between them) |
 
 `scripts/runner/host-setup.sh` does what every mode shares (the checks, keeping
-the Mac awake, automatic updates off) and then sources
-`scripts/runner/adapters/<mode>.sh`, which defines `adapter_check`,
-`adapter_setup`, `adapter_status` and `adapter_remove`. The Mac records its mode
-in `~/.macos-runner/mode`; setting up another one is refused until `--remove`
-has run. Tart mode, its image and its GitHub App are described in
+the Mac awake, automatic updates off). What it does differently per operating
+system is the platform layer's, `scripts/runner/platform/<platform>.sh`
+(`macos.sh` on a Mac, chosen by `uname -s`), which it sources first; then it
+sources `scripts/runner/adapters/<mode>.sh`, which defines `adapter_check`,
+`adapter_setup`, `adapter_status` and `adapter_remove`, and names the
+platforms the mode runs on in its `ADAPTER_PLATFORMS` line: a mode the
+machine's platform has not is refused before anything changes. The helpers the
+adapters and the job hooks share are in `scripts/runner/lib.sh`. The Mac
+records its mode in `~/.macos-runner/mode`; setting up another one is refused
+until `--remove` has run. Tart mode, its image and its GitHub App are described in
 [`runners-tart.md`](runners-tart.md); the rest of this section is about both,
 then host mode.
 
@@ -247,8 +252,8 @@ the Mac with `scp` (the Mac needs no access to GitHub for it), mints with your
 removal token only when one is to go (tart mode needs neither), runs
 `host-setup.sh` (below) there over `ssh -t`, so its questions reach you without
 `--yes`, and then checks the runners. The tokens go to the Mac as the
-environment variables `LC_MACOS_RUNNER_REGISTRATION_TOKEN` and
-`LC_MACOS_RUNNER_REMOVAL_TOKEN` (`ssh -o SendEnv`; macOS's sshd accepts
+environment variables `LC_RUNNER_REGISTRATION_TOKEN` and
+`LC_RUNNER_REMOVAL_TOKEN` (`ssh -o SendEnv`; macOS's sshd accepts
 `LC_*` by default, through `AcceptEnv LANG LC_*` in
 `/etc/ssh/sshd_config.d/100-macos.conf`, and a Mac whose sshd does not drops
 them, which the setup's missing-token error names), never as an argument, so
@@ -380,7 +385,7 @@ the runners are registered it needs no token.
 passes as `macos-runner` (above).
 Add the label to the app's `.github/actionlint.yaml` (previous section).
 
-**What the job hooks clean.** `scripts/runner/job-cleanup.sh`, copied into
+**What the job hooks clean.** `scripts/runner/job-cleanup.sh`, copied with `lib.sh` into
 each runner's `hooks/`, runs before and after every job. Each job starts on a
 machine as clean as a hosted runner, except for the toolchain, Xcode, the
 simulator runtimes and three caches kept warm between jobs.

@@ -12,10 +12,12 @@
 #                                       the lock directory, with stale take-over
 #   runner_size_slots COUNT CORES MEMORY_GB
 #                                       the CPUs and memory each slot gets
+#   runner_busy I                       runner I is running a job, by its busy mark
 #
-# The lock judges a lock older than the last boot stale, by the caller's
-# platform_boot_time (the platform layer's: seconds since the epoch, or a
-# non-zero status when it cannot tell).
+# The lock and the busy marks judge their age against the last boot, by the
+# caller's platform_boot_time (the platform layer's: seconds since the epoch,
+# or a non-zero status when it cannot tell); runner_busy finds the marks in
+# its PLATFORM_STATE_DIR.
 # shellcheck shell=bash
 
 # runner_write_if_changed FILE MODE: FILE holds stdin, written only when it
@@ -186,4 +188,16 @@ runner_size_slots() {
     return 1
   fi
   printf '%s %s\n' "$cpus" "$memory"
+}
+
+# runner_busy I: 0 while runner I's busy mark, which its job-started hook
+# writes in PLATFORM_STATE_DIR/busy and its job-completed hook removes, is
+# under a day old and newer than the last boot, which ended any job that wrote
+# it (as job-cleanup.sh judges it).
+runner_busy() {
+  local mark="$PLATFORM_STATE_DIR/busy/$1" booted made
+  [ -f "$mark" ] && [ -n "$(find "$mark" -mmin -1440 2>/dev/null)" ] || return 1
+  booted="$(platform_boot_time)" || booted=""
+  made="$(runner_modified "$mark")"
+  [ -z "$booted" ] || [ -z "$made" ] || [ "$made" -ge "$booted" ]
 }

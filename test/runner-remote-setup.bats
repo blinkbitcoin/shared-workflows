@@ -101,7 +101,7 @@ if [ -n "${FAKE_SCP_CORRUPT:-}" ]; then echo "not a tarball" >"$MAC_HOME/${3#*:}
   # ssh: log the call (the token masked, as it is never to land in a file,
   # and a token in an argument noted in $BASE/token-in-arguments) and its
   # stdin, then run the command on the "Mac", which, as sshd does, gets only
-  # the LC_MACOS_RUNNER_* variables an -o SendEnv= names.
+  # the LC_RUNNER_* variables an -o SendEnv= names.
   cat >"$BATS_TEST_TMPDIR/stub-bin/ssh" <<'EOF'
 #!/bin/bash
 call="$*"
@@ -109,7 +109,7 @@ printf '%s\n' "${call//$FAKE_TOKEN/<token>}" >>"$SSH_LOG"
 case "$call" in *"$FAKE_TOKEN"*) echo "$call" >>"$BASE/token-in-arguments" ;; esac
 [ -z "${FAKE_SSH_FAIL:-}" ] || exit 255
 case "$call" in *"${FAKE_SSH_FAIL_ON:-<none>}"*) exit 255 ;; esac
-for variable in LC_MACOS_RUNNER_REGISTRATION_TOKEN LC_MACOS_RUNNER_REMOVAL_TOKEN; do
+for variable in LC_RUNNER_REGISTRATION_TOKEN LC_RUNNER_REMOVAL_TOKEN; do
   case " $call " in *" SendEnv=$variable "*) ;; *) unset "$variable" ;; esac
 done
 while [ "$#" -gt 0 ]; do
@@ -130,9 +130,9 @@ EOF
   cat >"$LAPTOP/scripts/runner/host-setup.sh" <<'EOF'
 #!/usr/bin/env bash
 set -eu
-# A token as the real one reads it: RUNNER_<KIND>_TOKEN or the LC_MACOS_ one.
+# A token as the real one reads it: RUNNER_<KIND>_TOKEN or the LC_ one.
 token() {
-  local sent="LC_MACOS_$1" value
+  local sent="LC_$1" value
   value="${!1-${!sent-}}"
   if [ -z "${!1+x}" ] && [ -z "${!sent+x}" ]; then echo unset; elif [ "$value" = "$FAKE_TOKEN" ]; then echo passed; else echo wrong; fi
 }
@@ -405,7 +405,7 @@ shipped() {
   [ "$(record mode)" = host ] && [ "$(record count)" = 1 ] || fail "record: $(cat "$MAC_HOME/host-setup.record")"
   { [ "$(record name)" = "<unset>" ] && [ "$(record home)" = "<unset>" ] && [ "$(record args)" = "" ]; } ||
     fail "record: $(cat "$MAC_HOME/host-setup.record")"
-  grep -q '^-o SendEnv=LC_MACOS_RUNNER_REGISTRATION_TOKEN -t mac cd "$HOME"/macos-runner/current && env RUNNER_URL=.* bash runner/host-setup.sh$' "$SSH_LOG" ||
+  grep -q '^-o SendEnv=LC_RUNNER_REGISTRATION_TOKEN -t mac cd "$HOME"/macos-runner/current && env RUNNER_URL=.* bash runner/host-setup.sh$' "$SSH_LOG" ||
     fail "ssh calls: $(cat "$SSH_LOG")"
   stub_calls launchctl | grep -qx "print gui/$(id -u)/actions.runner.example.mac-one-1" || fail "launchctl: $(stub_calls launchctl)"
   { contains "$output" "runner   mac-one-1  online  macos-runner,self-hosted" && contains "$output" "mode     host" &&
@@ -572,7 +572,7 @@ shipped() {
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ "$(record token)" = passed ] && [ "$(record removal)" = passed ] || fail "record: $(cat "$MAC_HOME/host-setup.record")"
   [ ! -e "$BASE/token-in-arguments" ] || fail "a token was an argument to ssh: $(cat "$BASE/token-in-arguments")"
-  grep -q -- "-o SendEnv=LC_MACOS_RUNNER_REGISTRATION_TOKEN -o SendEnv=LC_MACOS_RUNNER_REMOVAL_TOKEN -t mac" "$SSH_LOG" ||
+  grep -q -- "-o SendEnv=LC_RUNNER_REGISTRATION_TOKEN -o SendEnv=LC_RUNNER_REMOVAL_TOKEN -t mac" "$SSH_LOG" ||
     fail "ssh: $(cat "$SSH_LOG")"
   # Not exported to the rest of the run: only the one ssh carries them.
   ! grep -q "SendEnv" <(grep -v -- "-t mac" "$SSH_LOG") || fail "another ssh sent a token: $(cat "$SSH_LOG")"
@@ -809,7 +809,7 @@ EOF
     fail "gh calls: $(stub_calls gh)"
   [ "$(record args)" = --remove ] && [ "$(record removal)" = passed ] && [ "$(record home)" = "$MAC_HOME/actions-runners" ] ||
     fail "record: $(cat "$MAC_HOME/host-setup.record")"
-  grep -q '^-o SendEnv=LC_MACOS_RUNNER_REMOVAL_TOKEN -t mac ' "$SSH_LOG" || fail "no terminal: $(cat "$SSH_LOG")"
+  grep -q '^-o SendEnv=LC_RUNNER_REMOVAL_TOKEN -t mac ' "$SSH_LOG" || fail "no terminal: $(cat "$SSH_LOG")"
   contains "$output" "Removed the runners of https://github.com/example-owner from mac." || fail "output: $output"
   contains "$output" "The runner files (~/macos-runner) and the toolchain stay on the Mac." || fail "output: $output"
   not_contains "$output" "$FAKE_TOKEN" || fail "the token is in the output"

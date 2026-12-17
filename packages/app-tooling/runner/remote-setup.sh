@@ -316,19 +316,19 @@ token_permission() {
 registration_token="" removal_token=""
 
 # ssh_with_tokens ARGUMENT...: ssh, with each minted token sent as an
-# LC_MACOS_RUNNER_* environment variable (SendEnv: macOS's sshd accepts LC_*
+# LC_RUNNER_* environment variable (SendEnv: macOS's sshd accepts LC_*
 # by default) rather than in an argument, so it is in neither this machine's
 # process list nor the remote command line. Exported only in this subshell.
 ssh_with_tokens() {
   (
     send=()
     if [ -n "$registration_token" ]; then
-      export LC_MACOS_RUNNER_REGISTRATION_TOKEN="$registration_token"
-      send+=(-o SendEnv=LC_MACOS_RUNNER_REGISTRATION_TOKEN)
+      export LC_RUNNER_REGISTRATION_TOKEN="$registration_token"
+      send+=(-o SendEnv=LC_RUNNER_REGISTRATION_TOKEN)
     fi
     if [ -n "$removal_token" ]; then
-      export LC_MACOS_RUNNER_REMOVAL_TOKEN="$removal_token"
-      send+=(-o SendEnv=LC_MACOS_RUNNER_REMOVAL_TOKEN)
+      export LC_RUNNER_REMOVAL_TOKEN="$removal_token"
+      send+=(-o SendEnv=LC_RUNNER_REMOVAL_TOKEN)
     fi
     exec ssh ${send[@]+"${send[@]}"} "$@"
   )

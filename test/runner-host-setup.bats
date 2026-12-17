@@ -23,6 +23,10 @@
 # host re-run without a count keeping the runners there are; the tokens, from
 # either name, kept out of every child's environment; and tart mode end to end with the real tart
 # adapter: no token, a re-run keeping runner.env's count, --status, --remove.
+# The platform: uname -s naming neither macOS nor Linux, or failing; a
+# platform with no layer among the runner files; tart asked for on Linux
+# (against a stand-in Linux layer) and an unknown mode there, each naming the
+# platform's modes; and an adapter that declares no platforms.
 #
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
 load test_helper
@@ -48,6 +52,7 @@ recording_payload() {
   cp -R "$REPO_ROOT/scripts/runner" "$REPO_ROOT/scripts/lib" "$REPO_ROOT/scripts/setup" "$payload/"
   cat >"$payload/runner/adapters/$1.sh" <<'EOF'
 # shellcheck shell=bash
+ADAPTER_PLATFORMS="macos"
 record() { printf '%s %s %s %s %s %s\n' "$1" "$RUNNER_HOME" "$RUNNER_COUNT" "$RUNNER_NAME" "$RUNNER_LABELS" "$(env | grep -c '^RUNNER_MIN_FREE_GB=')" >>"$CALLS"; }
 adapter_check() { record adapter_check; [ -z "${FAKE_CHECK_FAIL:-}" ] || die "the adapter's check failed"; }
 adapter_setup() { record adapter_setup; }
@@ -254,7 +259,7 @@ adapter_setup $HOME/macos-runner/recorder 4 mac-one macos-runner 1" ] || fail "c
   contains "$(cat "$CALLS")" "adapter_setup $RUNNER_HOME 1 " || fail "no runners did not default to 1: $(cat "$CALLS")"
 }
 
-@test "a token, sent as RUNNER_* or as the LC_MACOS_RUNNER_* ssh sends, reaches the adapter and no program it starts" {
+@test "a token, sent as RUNNER_* or as the LC_RUNNER_* ssh sends, reaches the adapter and no program it starts" {
   recording_payload recorder
   cat >>"$BASE/payload/runner/adapters/recorder.sh" <<'EOF'
 adapter_setup() {
@@ -262,7 +267,7 @@ adapter_setup() {
   printf 'child %s\n' "$(env | grep -c 'sent-registration\|plain-removal' || true)" >>"$CALLS"
 }
 EOF
-  LC_MACOS_RUNNER_REGISTRATION_TOKEN=sent-registration RUNNER_REMOVAL_TOKEN=plain-removal RUNNER_MODE=recorder \
+  LC_RUNNER_REGISTRATION_TOKEN=sent-registration RUNNER_REMOVAL_TOKEN=plain-removal RUNNER_MODE=recorder \
     run bash "$PAYLOAD_SCRIPT" --yes </dev/null
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   grep -qx "shell sent-registration plain-removal" "$CALLS" || fail "calls: $(cat "$CALLS")"
@@ -323,6 +328,66 @@ EOF
     "\"$RUNNER_NODE_VERSION\" \"$RUNNER_PNPM_VERSION\" \"$RUNNER_RUBY_VERSION\" " ] ||
     fail "toolchain pins: $(cat "$RUNNER_HOME/toolchain/.mise.toml")"
   cmp -s "$RUNNER_HOME/1/hooks/runner/job-cleanup.sh" "$payload/runner/job-cleanup.sh" || fail "the hook is not the payload's"
+}
+
+# linux_payload: the shipped payload in $BASE/payload on a machine whose
+# uname -s says Linux, with a stand-in platform/linux.sh that sets the
+# platform's variables only, and a container adapter that declares Linux.
+linux_payload() {
+  local payload="$BASE/payload"
+  mkdir -p "$payload"
+  cp -R "$REPO_ROOT/scripts/runner" "$REPO_ROOT/scripts/lib" "$REPO_ROOT/scripts/setup" "$payload/"
+  cat >"$payload/runner/platform/linux.sh" <<'EOF'
+# shellcheck shell=bash
+PLATFORM_STATE_DIR="$HOME/.linux-runner"
+PLATFORM_DEFAULT_LABEL=linux-runner
+PLATFORM_SHIP_DIR="$HOME/linux-runner"
+PLATFORM_MIN_FIRST_FREE_GB=60
+EOF
+  printf '# shellcheck shell=bash\nADAPTER_PLATFORMS="linux"\n' >"$payload/runner/adapters/container.sh"
+  stub_cmd uname 'if [ "$1" = -m ]; then echo x86_64; else echo Linux; fi'
+  PAYLOAD_SCRIPT="$payload/runner/host-setup.sh"
+}
+
+@test "tart on a Linux machine is refused before any change, naming host and container" {
+  linux_payload
+  RUNNER_MODE=tart run bash "$PAYLOAD_SCRIPT" --yes </dev/null
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "tart mode runs on macos, not on linux; the modes on linux are: container, host" || fail "output: $output"
+  [ -z "$(stub_calls sudo)" ] || fail "changed the machine: $(stub_calls sudo)"
+  [ ! -e "$HOME/.linux-runner" ] && [ ! -e "$HOME/.macos-runner" ] || fail "recorded a mode"
+  RUNNER_MODE=cloud run bash "$PAYLOAD_SCRIPT" --yes </dev/null
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "unknown runner mode 'cloud' (known: container, host)" || fail "an unknown mode on Linux: $output"
+}
+
+@test "a machine that is neither macOS nor Linux, or whose uname fails, is refused" {
+  stub_cmd uname 'if [ "$1" = -m ]; then echo amd64; else echo FreeBSD; fi'
+  host_setup --yes
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "this machine runs FreeBSD; the runners are set up on macOS (Darwin) and Linux only" || fail "output: $output"
+  stub_cmd uname 'exit 1'
+  host_setup --yes
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "could not read the operating system (uname -s)" || fail "output: $output"
+  [ -z "$(stub_calls sudo)" ] || fail "changed the machine: $(stub_calls sudo)"
+}
+
+@test "a platform with no layer among the runner files is refused, naming it" {
+  linux_payload
+  rm "$BASE/payload/runner/platform/linux.sh"
+  run bash "$PAYLOAD_SCRIPT" --yes </dev/null
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "no platform layer for linux ($BASE/payload/runner/platform/linux.sh)" || fail "output: $output"
+}
+
+@test "an adapter that declares no platforms is refused before it is sourced" {
+  recording_payload recorder
+  printf 'touch "$BASE/sourced"\n' >"$BASE/payload/runner/adapters/silent.sh"
+  RUNNER_MODE=silent run bash "$PAYLOAD_SCRIPT" --yes </dev/null
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "the silent adapter ($BASE/payload/runner/adapters/silent.sh) declares no ADAPTER_PLATFORMS line" || fail "output: $output"
+  [ ! -e "$BASE/sourced" ] || fail "the adapter was sourced"
 }
 
 # tart_fakes: what the real tart adapter needs beyond the fake Mac: tart (an

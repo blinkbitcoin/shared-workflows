@@ -43,6 +43,11 @@
 # from the runner's .service.
 # shellcheck shell=bash
 
+# The platforms this mode runs on, which host-setup.sh reads from this line
+# before it sources the adapter.
+# shellcheck disable=SC2034 # read by host-setup.sh
+ADAPTER_PLATFORMS="macos linux"
+
 host_runner_scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 # shellcheck source=scripts/runner/lib.sh
 . "$host_runner_scripts/lib.sh"
@@ -53,8 +58,8 @@ host_changed=0
 # The runners skipped because they were running a job, for the summary.
 host_skipped=()
 # Added to a missing token's hint: remote-setup.sh sends each token over ssh
-# as an LC_MACOS_RUNNER_* variable (SendEnv), which an sshd drops without a
-# word unless it accepts LC_*.
+# as an LC_RUNNER_* variable (SendEnv), which an sshd drops without a word
+# unless it accepts LC_*.
 host_token_hint="; when remote-setup.sh minted it, it was sent over ssh and dropped: this Mac's sshd must accept LC_* variables (AcceptEnv LANG LC_*, which macOS sets by default in /etc/ssh/sshd_config.d/100-macos.conf)"
 
 # host_dir I: runner I's directory.
