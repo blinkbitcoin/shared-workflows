@@ -1158,7 +1158,7 @@ EOF
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ "$(readlink "$MAC_HOME/linux-runner/current")" = "$(laptop_version)" ] || fail "not shipped: $(ls -A "$MAC_HOME")"
   [ "$(record no_android_e2e)" = "<unset>" ] || fail "record: $(cat "$MAC_HOME/host-setup.record")"
-  contains "$output" "/dev/kvm on box opens only for its group; the setup there adds you to it" || fail "no note: $output"
+  contains "$output" "/dev/kvm on box opens only for its group; the setup there adds the runners' user to it" || fail "no note: $output"
 }
 
 @test "Linux: --no-android-e2e ships anyway and passes RUNNER_NO_ANDROID_E2E=1" {

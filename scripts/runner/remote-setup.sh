@@ -548,8 +548,8 @@ if [ "$platform" = linux ]; then
       die "an x86_64 machine is needed for Android E2E; this one is ${machine_arch:-of an unknown architecture} (the workflows run an x86_64 Android system image). Use an x86_64 machine, $past_it"
     case "$machine_kvm" in
       ok) ;;
-      # Opens only for its group: the setup on the machine adds the user to it.
-      group) log "/dev/kvm on $host opens only for its group; the setup there adds you to it" ;;
+      # Opens only for its group: the setup on the machine adds the runners' user (RUNNER_USER) to it.
+      group) log "/dev/kvm on $host opens only for its group; the setup there adds the runners' user to it" ;;
       missing)
         die "no /dev/kvm on $host: hardware virtualisation is off in the firmware, or this is a cloud machine without nested virtualisation. Turn it on (VT-x or AMD-V in the firmware, or the provider's nested virtualisation), $past_it"
         ;;
