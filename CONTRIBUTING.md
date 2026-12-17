@@ -299,7 +299,8 @@ and on dispatch. It restores the recording store and the action mirrors with
 commit and migrations, `versions.json`, app-tooling's `package.json`, the
 workflows and composite actions, the scenarios, the images and
 `scripts/integration/`) and then the run id, so it takes the newest store of
-those inputs. Without one, or with recorded sigstore metadata past its expiry,
+those inputs. Without one, or with recorded TUF metadata (sigstore's or
+GitHub's) past its expiry,
 `scripts/integration/nightly.sh` records first and then replays, and a green
 night that recorded saves the store with `actions/cache/save` under its own
 run's key: `actions/cache` never saves over a key it restored exactly, so a
@@ -607,7 +608,9 @@ logs ([ADR 0027](docs/decisions/0027-integration-tests-sealed-network.md)).
 The package registries and release downloads (`registry.npmjs.org`,
 `rubygems.org`, the Maven and Gradle hosts, `nodejs.org`, `pypi.org`,
 `tuf-repo-cdn.sigstore.dev` (the sigstore trusted root mise-action refreshes
-before it verifies mise's bundle) and the rest of the list in
+before it verifies mise's bundle), `tuf-repo.github.com` (GitHub's trusted
+root, which mise loads to check a tool's GitHub artifact attestation) and the
+rest of the list in
 `scripts/integration/run.sh`) are answered by the **package proxy**
 (`scripts/integration/package-proxy.mjs`), which joins the network under each
 of their names. A run replays: the proxy answers from
@@ -667,8 +670,8 @@ the same, so it is asked for again: an npm package document, Bundler's compact
 index (`index.rubygems.org/info/<gem>`, `/versions`), PyPI's simple index, a
 Maven repository's `maven-metadata.xml`, Gradle's and Node.js's version lists,
 mise's release listings (`mise.jdx.dev`, `mise-versions.jdx.dev`,
-`mise-java.jdx.dev`), sigstore's TUF metadata, whose timestamp expires within
-days, and what the Semgrep, Expo, React Native Directory and osv.dev APIs
+`mise-java.jdx.dev`), sigstore's and GitHub's TUF metadata, whose timestamps
+expire within days, and what the Semgrep, Expo, React Native Directory and osv.dev APIs
 answer. `LISTINGS` in `scripts/integration/package-proxy.mjs` says, host by
 host, which paths are listings. What never changes once published (a tarball,
 a gem, a wheel, an artifact or download of one version, a release asset) is

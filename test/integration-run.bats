@@ -1797,7 +1797,7 @@ PACKAGE_HOSTS=(
   registry.npmjs.org rubygems.org index.rubygems.org repo.maven.apache.org repo1.maven.org
   dl.google.com maven.google.com plugins.gradle.org plugins-artifacts.gradle.org
   repo.reactnative.dev services.gradle.org downloads.gradle.org objects.githubusercontent.com release-assets.githubusercontent.com nodejs.org mise.jdx.dev
-  semgrep.dev pypi.org files.pythonhosted.org tuf-repo-cdn.sigstore.dev mise-versions.jdx.dev
+  semgrep.dev pypi.org files.pythonhosted.org tuf-repo-cdn.sigstore.dev tuf-repo.github.com mise-versions.jdx.dev
   mise-java.jdx.dev reactnative.directory storage.googleapis.com api.expo.dev exp.host api.osv.dev
 )
 
