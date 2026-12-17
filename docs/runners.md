@@ -511,6 +511,18 @@ virtualization inside most cloud VMs does not expose `/dev/kvm`) and the
 runner's user must be in its group: there the script changes nothing, and
 fails naming the fix rather than letting the emulator silently degrade.
 
+On a self-hosted runner `test-e2e.yml`'s `android` job skips its system image
+and AVD cache steps: the image stays in the machine's SDK and the virtual
+device in `~/.android/avd`, so the snapshot is baked once and reused
+(`scripts/e2e/avd-warm.sh` bakes again only when the device lacks its boot
+snapshot or was made for another AVD cache key, [cache keys](cache-keys.md)).
+The `Emulator port` step (`scripts/e2e/emulator-port.sh`) hands both emulator
+steps the runner's `WORKFLOWS_EMULATOR_PORT` from its `.env` (5554 when unset;
+even, 5554 to 5584, the range `android-emulator-runner` accepts) and a device
+name made from it (`test` at 5554, else `test-<port>`): the action keeps every
+device in `~/.android/avd` whatever `ANDROID_AVD_HOME` says, so two runners of
+one user need a name each.
+
 ## Disk space (Linux)
 
 `free-disk.sh` removes `/usr/share/dotnet`, `/opt/ghc`, `/usr/local/.ghcup`,
