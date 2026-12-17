@@ -159,7 +159,8 @@
     "help": "./bin/help.mjs",
     "trace-run": "./bin/trace-run.mjs",
     "check-dependency-age": "./bin/check-dependency-age.mjs",
-    "setup-macos-runner": "./bin/setup-macos-runner.mjs"
+    "setup-macos-runner": "./bin/setup-macos-runner.mjs",
+    "setup-linux-runner": "./bin/setup-linux-runner.mjs"
   },
   "peerDependencies": {
     "@biomejs/biome": ">=2.5.0",
