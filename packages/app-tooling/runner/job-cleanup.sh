@@ -65,6 +65,10 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 # shellcheck source=scripts/lib/common.sh
 . "$here/../lib/common.sh"
+# The lock and the file ages, shared with the runner setup; beside this script
+# in the runner's hooks, where the host adapter copies both.
+# shellcheck source=scripts/runner/lib.sh
+. "$here/lib.sh"
 
 phase="${1:-}"
 case "$phase" in
@@ -90,14 +94,11 @@ case "$lock_wait" in
 esac
 now="$(date +%s)"
 
-# release_lock: let the cache lock go, when this hook holds it.
+# release_lock: let the cache lock go, when this hook holds it; only a lock
+# that is still this hook's, never another hook's (runner_release_lock).
 release_lock() {
   [ "$lock_held" = 1 ] || return 0
-  # Only a lock that is still this hook's: never another hook's.
-  if [ "$(cat "$lock/pid" 2>/dev/null || true)" = "$$" ]; then
-    unlink "$lock/pid" 2>/dev/null || true
-    rmdir "$lock" 2>/dev/null || true
-  fi
+  runner_release_lock "$lock"
   lock_held=0
 }
 
@@ -185,85 +186,24 @@ remove_contents() {
   log "emptied $directory"
 }
 
-# older_than PATH MINUTES: PATH was last changed more than MINUTES ago. find
-# reads the age the same way on macOS and Linux, with nothing written to read.
-older_than() {
-  local found
-  found="$(find "$1" -maxdepth 0 -mmin "+$2" 2>/dev/null)" || found=""
-  [ -n "$found" ]
+# platform_boot_time: the last boot, in seconds since the epoch; a non-zero
+# status where sysctl has no kern.boottime. The lock (runner_take_lock) and
+# the busy marks judge their age by it.
+platform_boot_time() {
+  local booted
+  booted="$(sysctl -n kern.boottime 2>/dev/null | sed -n 's/.*{ sec = \([0-9]*\).*/\1/p')" || booted=""
+  [ -n "$booted" ] || return 1
+  printf '%s\n' "$booted"
 }
 
-# boot_time: the last boot, in seconds since the epoch, or nothing where
-# sysctl has no kern.boottime.
-boot_time() {
-  sysctl -n kern.boottime 2>/dev/null | sed -n 's/.*{ sec = \([0-9]*\).*/\1/p' || true
-}
-
-# modified PATH: when PATH last changed, in seconds since the epoch.
-modified() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || true; }
-
-# lock_stale DIRECTORY: the lock at DIRECTORY was left by a hook that is gone:
-# its process has exited, it is older than the last boot (a process id is
-# reused after one), or it holds no process id a minute after it was made.
-# The process id it holds is in lock_holder, the reason in lock_reason.
-lock_stale() {
-  local booted made
-  lock_holder="$(cat "$1/pid" 2>/dev/null || true)"
-  made="$(modified "$1")"
-  booted="$(boot_time)"
-  if [ -n "$booted" ] && [ -n "$made" ] && [ "$made" -lt "$booted" ]; then
-    lock_reason="it is older than the last boot"
-    return 0
-  fi
-  if [ -n "$lock_holder" ]; then
-    kill -0 "$lock_holder" 2>/dev/null && return 1
-    lock_reason="its hook, process $lock_holder, has exited"
-    return 0
-  fi
-  older_than "$1" 1 || return 1
-  lock_reason="it holds no process id"
-}
-
-# take_over: remove a stale lock, and only that one; 1 when there is none to
-# take. Judging the lock and moving it aside are two steps, and in between
-# another waiter may take the stale lock over and make its own, which the move
-# would then carry off. So the lock moved aside is judged again: when it no
-# longer names the stale holder, or is no longer stale, it is another hook's
-# live lock, and it is given back and waited on.
-take_over() {
-  local stale_holder aside="$lock.stale.$$"
-  lock_stale "$lock" || return 1
-  stale_holder="$lock_holder"
-  mv "$lock" "$aside" 2>/dev/null || return 1
-  if lock_stale "$aside" && [ "$lock_holder" = "$stale_holder" ]; then
-    log "took over $lock: $lock_reason"
-    rm -rf "$aside"
-    return 0
-  fi
-  if [ ! -e "$lock" ] && mv "$aside" "$lock" 2>/dev/null; then
-    log "gave $lock back: another hook took the stale lock over first"
-  else
-    log "could not give $lock back to the hook that took it over first; it is left at $aside"
-  fi
-  return 1
-}
-
-# take_lock: hold the cache lock, waiting up to lock_wait seconds for another
-# hook to let it go, and taking over a stale one; 1 when the wait ran out, 2
-# when there is no place for the lock at all. The lock is the directory
-# itself: mkdir makes it or fails. A stale lock is taken over (take_over);
-# of two waiters taking it over at once, only one removes it.
+# take_lock: hold the cache lock (runner_take_lock), waiting up to lock_wait
+# seconds for another hook to let it go, and taking over a stale one: one
+# whose hook has exited, that is older than the last boot, or that holds no
+# process id a minute after it was made. 1 when the wait ran out, 2 when there
+# is no place for the lock at all.
 take_lock() {
-  local waited=0
   [ "$lock_held" = 0 ] || return 0
-  mkdir -p "$state" 2>/dev/null || return 2
-  while ! mkdir "$lock" 2>/dev/null; do
-    take_over && continue
-    [ "$waited" -lt "$lock_wait" ] || return 1
-    sleep 1
-    waited=$((waited + 1))
-  done
-  echo "$$" >"$lock/pid"
+  runner_take_lock "$lock" "$lock_wait" || return
   lock_held=1
 }
 
@@ -273,16 +213,16 @@ take_lock() {
 other_busy() {
   local file entry booted made
   busy_others=""
-  booted="$(boot_time)"
+  booted="$(platform_boot_time)" || booted=""
   for file in "$busy_dir"/*; do
     [ -f "$file" ] || continue
     entry="${file##*/}"
     [ "$entry" != "$index" ] || continue
-    if older_than "$file" "$busy_stale_minutes"; then
+    if runner_older_than "$file" "$busy_stale_minutes"; then
       log "passing over runner $entry's busy mark: it is more than 24 hours old ($file)"
       continue
     fi
-    made="$(modified "$file")"
+    made="$(runner_modified "$file")"
     if [ -n "$booted" ] && [ -n "$made" ] && [ "$made" -lt "$booted" ]; then
       log "passing over runner $entry's busy mark: it is older than the last boot ($file)"
       continue

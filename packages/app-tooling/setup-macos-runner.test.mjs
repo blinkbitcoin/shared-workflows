@@ -98,7 +98,7 @@ test('as a command it ships runner/, lib/ and setup/ from the package, each of t
   const listing = spawnSync('tar', ['-tzf', shipped], { encoding: 'utf8' });
   assert.equal(listing.status, 0, listing.stderr);
   const entries = listing.stdout.split('\n').filter(Boolean);
-  for (const file of ['runner/remote-setup.sh', 'runner/host-setup.sh', 'runner/adapters/tart.sh', 'runner/tart/slot.sh', 'lib/common.sh', 'lib/versions.sh', 'setup/lib.sh']) {
+  for (const file of ['runner/remote-setup.sh', 'runner/host-setup.sh', 'runner/lib.sh', 'runner/adapters/tart.sh', 'runner/tart/slot.sh', 'lib/common.sh', 'lib/versions.sh', 'setup/lib.sh']) {
     assert.ok(entries.includes(file), `${file} is not shipped`);
   }
   const { files } = JSON.parse(readFileSync(path.join(here, 'package.json'), 'utf8'));

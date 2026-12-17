@@ -95,6 +95,7 @@ copies=(
   scripts/runner/remote-setup.sh:runner/remote-setup.sh
   scripts/runner/host-setup.sh:runner/host-setup.sh
   scripts/runner/job-cleanup.sh:runner/job-cleanup.sh
+  scripts/runner/lib.sh:runner/lib.sh
   scripts/runner/adapters/host.sh:runner/adapters/host.sh
   scripts/runner/adapters/tart.sh:runner/adapters/tart.sh
   scripts/runner/tart/lib.sh:runner/tart/lib.sh

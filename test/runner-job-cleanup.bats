@@ -341,7 +341,7 @@ exec /bin/rm "$@"'
 @test "unset, RUNNER_DIR is the directory two levels above the hook, as host-setup.sh lays it out" {
   local runner="$BASE/installed" workspace
   mkdir -p "$runner/hooks/runner" "$runner/hooks/lib"
-  cp "$SCRIPT" "$runner/hooks/runner/"
+  cp "$SCRIPT" "$REPO_ROOT/scripts/runner/lib.sh" "$runner/hooks/runner/"
   cp "$REPO_ROOT/scripts/lib/common.sh" "$runner/hooks/lib/"
   workspace="$runner/_work/app/app"
   fill "$workspace"

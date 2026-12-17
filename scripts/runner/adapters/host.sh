@@ -44,6 +44,8 @@
 # shellcheck shell=bash
 
 host_runner_scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# shellcheck source=scripts/runner/lib.sh
+. "$host_runner_scripts/lib.sh"
 # The directory holding toolchain.sh and ios.sh; HOST_SETUP_SCRIPTS is for the
 # tests.
 host_setup_scripts="${HOST_SETUP_SCRIPTS:-$host_runner_scripts/../setup}"
@@ -81,43 +83,63 @@ host_list() {
 }
 
 # host_write_if_changed FILE MODE [CONTENT]: FILE holds CONTENT (or stdin),
-# written only when it differs; a write marks the runner changed.
+# written only when it differs (runner_write_if_changed); a write marks the
+# runner changed.
 host_write_if_changed() {
-  local file="$1" mode="$2" staging
-  staging="$(mktemp)" || die "could not create a temporary file for $file"
-  if [ "$#" -ge 3 ]; then printf '%s' "$3" >"$staging"; else cat >"$staging"; fi
-  if cmp -s "$staging" "$file"; then
-    rm -f "$staging"
-    ok "$file"
-    return 0
+  local file="$1" mode="$2" status=0
+  if [ "$#" -ge 3 ]; then
+    printf '%s' "$3" | runner_write_if_changed "$file" "$mode" || status=$?
+  else
+    runner_write_if_changed "$file" "$mode" || status=$?
   fi
-  mkdir -p "$(dirname "$file")"
-  chmod "$mode" "$staging"
-  mv -f "$staging" "$file"
-  host_changed=1
-  ok "wrote $file"
+  case "$status" in
+    0)
+      host_changed=1
+      ok "wrote $file"
+      ;;
+    1) ok "$file" ;;
+    *) host_write_failed "$file" "$status" ;;
+  esac
+}
+
+# host_write_failed FILE STATUS: die naming why runner_write_if_changed could
+# not write FILE.
+host_write_failed() {
+  case "$2" in
+    2) die "could not create the directory of $1" ;;
+    3) die "could not create a temporary file for $1" ;;
+    *) die "could not write $1" ;;
+  esac
 }
 
 # host_set_env_line DIRECTORY KEY VALUE: KEY=VALUE in DIRECTORY/.env, keeping
-# its other lines.
+# its other lines; a change marks the runner changed.
 host_set_env_line() {
-  local file="$1/.env" key="$2" value="$3" kept
-  if grep -qxF "$key=$value" "$file" 2>/dev/null; then
-    ok "$key in .env"
-    return 0
-  fi
-  kept="$(grep -v "^$key=" "$file" 2>/dev/null || true)"
-  host_write_if_changed "$file" 644 "${kept:+$kept$'\n'}$key=$value"$'\n' >/dev/null
-  ok "set $key in .env"
+  local status=0
+  runner_env_set "$1/.env" "$2" "$3" || status=$?
+  case "$status" in
+    0)
+      host_changed=1
+      ok "set $2 in .env"
+      ;;
+    1) ok "$2 in .env" ;;
+    *) host_write_failed "$1/.env" "$status" ;;
+  esac
 }
 
-# host_unset_env_line DIRECTORY KEY: drop KEY from DIRECTORY/.env, if it is there.
+# host_unset_env_line DIRECTORY KEY: drop KEY from DIRECTORY/.env, if it is
+# there; a removal marks the runner changed.
 host_unset_env_line() {
-  local file="$1/.env" key="$2" kept
-  grep -q "^$key=" "$file" 2>/dev/null || return 0
-  kept="$(grep -v "^$key=" "$file" || true)"
-  host_write_if_changed "$file" 644 "${kept:+$kept$'\n'}" >/dev/null
-  ok "removed $key from .env"
+  local status=0
+  runner_env_unset "$1/.env" "$2" || status=$?
+  case "$status" in
+    0)
+      host_changed=1
+      ok "removed $2 from .env"
+      ;;
+    1) ;;
+    *) host_write_failed "$1/.env" "$status" ;;
+  esac
 }
 
 host_version_newer() {
@@ -144,7 +166,7 @@ host_installed() {
 
 # host_env_value DIRECTORY KEY: KEY's value in DIRECTORY/.env, in host_value.
 host_env_value() {
-  host_value="$(sed -n "s/^$2=//p" "$1/.env" 2>/dev/null | head -n 1)" || host_value=""
+  host_value="$(runner_env_get "$1/.env" "$2")"
 }
 
 adapter_check() {
@@ -379,6 +401,7 @@ host_setup_runner() {
   step "runner $index: $name"
   hooks="$dir/hooks"
   host_write_if_changed "$hooks/runner/job-cleanup.sh" 755 <"$host_runner_scripts/job-cleanup.sh"
+  host_write_if_changed "$hooks/runner/lib.sh" 644 <"$host_runner_scripts/lib.sh"
   host_write_if_changed "$hooks/lib/common.sh" 644 <"$host_runner_scripts/../lib/common.sh"
   for phase in started completed; do
     # shellcheck disable=SC2016  # expanded by the wrapper when the runner runs it

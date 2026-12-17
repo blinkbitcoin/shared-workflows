@@ -298,7 +298,7 @@ RUNNER_RETRY_SECONDS=300" ] || fail "wrong configuration: $config"
 # break, under $W/payload/scripts; ADAPTER points at the copy's adapter.
 payload_copy() {
   mkdir -p "$W/payload/scripts/runner" "$W/payload/scripts/lib"
-  cp -R "$REPO_ROOT/scripts/runner/adapters" "$REPO_ROOT/scripts/runner/tart" "$W/payload/scripts/runner/"
+  cp -R "$REPO_ROOT/scripts/runner/adapters" "$REPO_ROOT/scripts/runner/tart" "$REPO_ROOT/scripts/runner/lib.sh" "$W/payload/scripts/runner/"
   cp "$REPO_ROOT/scripts/lib/common.sh" "$W/payload/scripts/lib/"
   ADAPTER="$W/payload/scripts/runner/adapters/tart.sh"
 }

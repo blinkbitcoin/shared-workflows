@@ -43,6 +43,8 @@ tart_scripts_source="$tart_adapter_dir/../tart"
 # root once installed), and the ones under it that launchd runs, from copies.
 tart_payload_root="$(cd "$tart_adapter_dir/../.." && pwd)"
 tart_agent_scripts="runner/tart/lib.sh runner/tart/slot.sh runner/tart/disk-clean.sh runner/tart/github-app.sh lib/common.sh"
+# shellcheck source=scripts/runner/lib.sh
+. "$tart_adapter_dir/../lib.sh"
 # shellcheck source=scripts/runner/tart/lib.sh
 . "$tart_scripts_source/lib.sh"
 
@@ -101,21 +103,24 @@ tart_setting() {
 
 # tart_write FILE MODE [CONTENT] - write FILE, from CONTENT or else stdin,
 # only when it differs, by a rename, so a script running from FILE keeps
-# reading the old one.
+# reading the old one (runner_write_if_changed).
 tart_write() {
-  local file="$1" mode="$2" staging
-  mkdir -p "$(dirname "$file")" || die "cannot create the directory of $file"
-  staging="$(mktemp "$file.XXXXXX")" || die "could not create a temporary file beside $file"
-  if [ "$#" -ge 3 ]; then printf '%s' "$3" > "$staging"; else cat > "$staging"; fi
-  if cmp -s "$staging" "$file"; then
-    rm -f "$staging"
-    ok "$file"
-    return 0
+  local file="$1" mode="$2" status=0
+  if [ "$#" -ge 3 ]; then
+    printf '%s' "$3" | runner_write_if_changed "$file" "$mode" || status=$?
+  else
+    runner_write_if_changed "$file" "$mode" || status=$?
   fi
-  chmod "$mode" "$staging"
-  mv -f "$staging" "$file"
-  tart_changed=1
-  ok "wrote $file"
+  case "$status" in
+    0)
+      tart_changed=1
+      ok "wrote $file"
+      ;;
+    1) ok "$file" ;;
+    2) die "cannot create the directory of $file" ;;
+    3) die "could not create a temporary file beside $file" ;;
+    *) die "could not write $file" ;;
+  esac
 }
 
 tart_installed_version() {
@@ -140,7 +145,7 @@ tart_image_present() {
 # 8 GB, where an iOS build is slow. Computed once, outside any $(...), so its
 # die stops the setup.
 tart_size_vms() {
-  local count cores bytes memory_gb default_cpus default_memory cpu_fit memory_fit
+  local count cores bytes memory_gb sizing default_cpus default_memory cpu_fit memory_fit
   [ -z "$tart_vm_cpus" ] || return 0
   count="${RUNNER_COUNT:-1}"
   cores="$(sysctl -n hw.ncpu 2> /dev/null)" || cores=""
@@ -148,10 +153,12 @@ tart_size_vms() {
   case "$cores" in '' | *[!0-9]*) die "could not read the number of cores (sysctl -n hw.ncpu) to size the virtual machines" ;; esac
   case "$bytes" in '' | *[!0-9]*) die "could not read the memory size (sysctl -n hw.memsize) to size the virtual machines" ;; esac
   memory_gb=$((bytes / 1073741824))
-  default_cpus=$(((cores - 2) / count))
-  [ "$default_cpus" -ge 1 ] || default_cpus=1
-  default_memory=$(((memory_gb - 8) / count))
-  [ "$default_memory" -ge 1 ] || default_memory=1
+  # The defaults by the rule every mode shares (runner_size_slots). It fails
+  # only when even 1 CPU or 1 GB each is too much for this Mac; then every
+  # size is too much, and the checks below say what fits.
+  sizing="$(runner_size_slots "$count" "$cores" "$memory_gb" 2> /dev/null)" || sizing="1 1"
+  default_cpus="${sizing% *}"
+  default_memory="${sizing#* }"
   tart_vm_cpus="$(tart_setting RUNNER_VM_CPU "$default_cpus")"
   tart_vm_memory_gb="$(tart_setting RUNNER_VM_MEMORY_GB "$default_memory")"
   RUNNER_VM_CPU="$tart_vm_cpus" RUNNER_VM_MEMORY_GB="$tart_vm_memory_gb" require_uint RUNNER_VM_CPU RUNNER_VM_MEMORY_GB
