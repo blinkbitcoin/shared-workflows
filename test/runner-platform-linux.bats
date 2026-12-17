@@ -920,3 +920,17 @@ Android downloads|/home/github-runner/.android/cache|RUNNER_ANDROID_CACHE_CAP_GB
   in_platform 'unset RUNNER_HOME; platform_github_app_key 4242'
   [ "$status" -eq 1 ] && contains "$output" "RUNNER_HOME is not set, so the GitHub App key's credential cannot be found" || fail "no home: $status $output"
 }
+
+@test "platform_toolchain leaves the emulator out on a machine without Android E2E, an aarch64 one among them, and asks for it otherwise" {
+  local toolchain="$RUNNER_HOME/toolchain"
+  mkdir -p "$toolchain"
+  RUNNER_NO_ANDROID_E2E=1 FAKE_ARCH=aarch64 in_platform "platform_toolchain '$toolchain'"
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(calls android.sh)" = "android.sh --sdk-only --no-emulator --yes in $toolchain with ANDROID_HOME=$toolchain/android-sdk" ] ||
+    fail "without Android E2E: $(calls android.sh)"
+  : >"$CALLS"
+  FAKE_ARCH=x86_64 in_platform "platform_toolchain '$toolchain'"
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(calls android.sh)" = "android.sh --sdk-only --yes in $toolchain with ANDROID_HOME=$toolchain/android-sdk" ] ||
+    fail "with Android E2E: $(calls android.sh)"
+}
