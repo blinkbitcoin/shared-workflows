@@ -25,7 +25,8 @@
 #                               recorded_mode (empty on a first setup)
 #   platform_host_check         what host mode needs on the machine: Xcode,
 #                               selected and at the pinned version's name
-#   platform_keep_awake         sleep, disk sleep and display sleep off (pmset)
+#   platform_runner_user_ensure nothing: the runners run as the logged-in user
+#   platform_keep_awake        sleep, disk sleep and display sleep off (pmset)
 #   platform_updates            automatic macOS updates off
 #   platform_cores, platform_memory_gb
 #                               whole numbers; a warning and 1 when unreadable
@@ -128,6 +129,11 @@ platform_host_check() {
     die "Xcode $IOS_XCODE_VERSION is not at $applications/Xcode_$IOS_XCODE_VERSION.app. The iOS jobs select Xcode by that name and nothing else: install Xcode $IOS_XCODE_VERSION there, or rename an App Store Xcode with: sudo mv $applications/Xcode.app $applications/Xcode_$IOS_XCODE_VERSION.app"
   ok "Xcode $IOS_XCODE_VERSION is at $applications/Xcode_$IOS_XCODE_VERSION.app"
 }
+
+# platform_runner_user_ensure: nothing on a Mac. Its runners run as the user
+# logged in at the screen, where the simulator works; Linux makes a dedicated
+# service user here.
+platform_runner_user_ensure() { :; }
 
 # platform_power_ready: 0 when sleep, disk sleep and display sleep are off.
 platform_power_ready() {
