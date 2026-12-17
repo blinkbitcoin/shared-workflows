@@ -424,7 +424,7 @@ Description=GitHub Actions runner in $dir
 After=network-online.target actions-runner-adb.service
 
 [Service]
-ExecStart=$dir/runsvc.sh
+ExecStart=$dir/bin/runsvc.sh
 User=ci-runs
 WorkingDirectory=$dir
 KillMode=process
