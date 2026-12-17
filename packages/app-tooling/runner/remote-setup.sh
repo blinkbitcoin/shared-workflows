@@ -387,16 +387,24 @@ registration_token="" removal_token=""
 # LC_RUNNER_* environment variable (SendEnv: macOS's sshd accepts LC_*
 # by default) rather than in an argument, so it is in neither this machine's
 # process list nor the remote command line. Exported only in this subshell.
+#
+# Each token goes under its previous name too, LC_MACOS_RUNNER_*: --remove
+# ships nothing, so a Mac still on the runner files from before the platform
+# layer runs its own host-setup.sh, which reads only that name. AcceptEnv LC_*
+# lets both through, and host-setup.sh now reads LC_RUNNER_* and drops both.
+# The old name can go once no Mac is left on those files.
 ssh_with_tokens() {
   (
     send=()
     if [ -n "$registration_token" ]; then
       export LC_RUNNER_REGISTRATION_TOKEN="$registration_token"
-      send+=(-o SendEnv=LC_RUNNER_REGISTRATION_TOKEN)
+      export LC_MACOS_RUNNER_REGISTRATION_TOKEN="$registration_token"
+      send+=(-o SendEnv=LC_RUNNER_REGISTRATION_TOKEN -o SendEnv=LC_MACOS_RUNNER_REGISTRATION_TOKEN)
     fi
     if [ -n "$removal_token" ]; then
       export LC_RUNNER_REMOVAL_TOKEN="$removal_token"
-      send+=(-o SendEnv=LC_RUNNER_REMOVAL_TOKEN)
+      export LC_MACOS_RUNNER_REMOVAL_TOKEN="$removal_token"
+      send+=(-o SendEnv=LC_RUNNER_REMOVAL_TOKEN -o SendEnv=LC_MACOS_RUNNER_REMOVAL_TOKEN)
     fi
     exec ssh ${send[@]+"${send[@]}"} "$@"
   )

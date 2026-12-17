@@ -253,7 +253,10 @@ removal token only when one is to go (tart mode needs neither), runs
 `host-setup.sh` (below) there over `ssh -t`, so its questions reach you without
 `--yes`, and then checks the runners. The tokens go to the Mac as the
 environment variables `LC_RUNNER_REGISTRATION_TOKEN` and
-`LC_RUNNER_REMOVAL_TOKEN` (`ssh -o SendEnv`; macOS's sshd accepts
+`LC_RUNNER_REMOVAL_TOKEN`, each also under its previous name,
+`LC_MACOS_RUNNER_REGISTRATION_TOKEN` and `LC_MACOS_RUNNER_REMOVAL_TOKEN`, which
+is all a Mac still on the previous runner files reads: `--remove` ships nothing
+and runs the `host-setup.sh` already there (`ssh -o SendEnv`; macOS's sshd accepts
 `LC_*` by default, through `AcceptEnv LANG LC_*` in
 `/etc/ssh/sshd_config.d/100-macos.conf`, and a Mac whose sshd does not drops
 them, which the setup's missing-token error names), never as an argument, so

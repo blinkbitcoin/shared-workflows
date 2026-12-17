@@ -260,6 +260,9 @@ adapter_setup $HOME/macos-runner/recorder 4 mac-one macos-runner 1" ] || fail "c
 }
 
 @test "a token, sent as RUNNER_* or as the LC_RUNNER_* ssh sends, reaches the adapter and no program it starts" {
+  # remote-setup.sh sends each token under its previous name too,
+  # LC_MACOS_RUNNER_*, for a Mac still on the previous runner files; this
+  # script does not read it, and no program it starts inherits it either.
   recording_payload recorder
   cat >>"$BASE/payload/runner/adapters/recorder.sh" <<'EOF'
 adapter_setup() {
@@ -267,7 +270,8 @@ adapter_setup() {
   printf 'child %s\n' "$(env | grep -c 'sent-registration\|plain-removal' || true)" >>"$CALLS"
 }
 EOF
-  LC_RUNNER_REGISTRATION_TOKEN=sent-registration RUNNER_REMOVAL_TOKEN=plain-removal RUNNER_MODE=recorder \
+  LC_RUNNER_REGISTRATION_TOKEN=sent-registration LC_MACOS_RUNNER_REGISTRATION_TOKEN=sent-registration \
+    RUNNER_REMOVAL_TOKEN=plain-removal LC_MACOS_RUNNER_REMOVAL_TOKEN=plain-removal RUNNER_MODE=recorder \
     run bash "$PAYLOAD_SCRIPT" --yes </dev/null
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   grep -qx "shell sent-registration plain-removal" "$CALLS" || fail "calls: $(cat "$CALLS")"

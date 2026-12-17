@@ -94,10 +94,13 @@ export SETUP_YES="${SETUP_YES:-0}"
 # The tokens, from RUNNER_<KIND>_TOKEN or LC_RUNNER_<KIND>_TOKEN, kept as
 # plain shell variables: unset first, so the assignment does not export them
 # to every program the setup runs (config.sh is given its token itself).
+# remote-setup.sh also sends each under its previous name,
+# LC_MACOS_RUNNER_<KIND>_TOKEN, for a Mac still on the previous runner files;
+# not read here, it is dropped all the same.
 for variable in RUNNER_REGISTRATION_TOKEN RUNNER_REMOVAL_TOKEN; do
   sent="LC_$variable"
   token="${!variable:-${!sent:-}}"
-  unset "$variable" "$sent"
+  unset "$variable" "$sent" "LC_MACOS_$variable"
   [ -z "$token" ] || printf -v "$variable" '%s' "$token"
 done
 unset token sent
