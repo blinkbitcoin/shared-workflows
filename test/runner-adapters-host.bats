@@ -35,9 +35,11 @@
 # no token). On Linux, against runner_helper_linux.bash's fake Ubuntu: three
 # runners end to end (the runners' user made and owning RUNNER_HOME, the
 # toolchain and the SDK as that user, each runner's .env with its adb server
-# and emulator ports, serial, SDK and caps, its service run as that user, the
-# tokens in no sudo command line); a second run, RUNNER_USER; lowering the
-# count (service, registration, virtual device and busy mark removed);
+# and emulator ports, serial, SDK and caps, its service's unit written by the
+# setup and run as that user, the tokens in no sudo command line); a second
+# run, RUNNER_USER; lowering the count (service, registration, virtual device
+# and busy mark removed); a job's rewrites of svc.sh, .service and the unit
+# template never run or obeyed by a re-run, a lowered count or --remove;
 # --status (systemd's state and the Linux caches); and --remove (the toolchain
 # and RUNNER_HOME, sudo rmdir, the sshd hint).
 #
@@ -723,6 +725,8 @@ runner_user_at_home() {
   printf 'github-runner:x:998:998::%s:/bin/bash\n' "$HOME" >>"$STATE/passwd"
   printf 'kvm:github-runner\n' >>"$STATE/memberships"
 }
+# unit_of I: runner I's systemd unit, as platform/linux.sh names it.
+unit_of() { bash -c ". '$REPO_ROOT/scripts/runner/platform/linux.sh'; platform_service_name '$RUNNER_HOME/$1'" </dev/null; }
 
 @test "Linux: three runners get their own service, virtual device, adb server and emulator ports, run as the runners' user" {
   linux_machine
@@ -757,12 +761,15 @@ runner_user_at_home() {
     grep -q "RUNNER_PLATFORM=linux" "$dir/hooks/job-started.sh" || fail "the hook does not name Linux: $(cat "$dir/hooks/job-started.sh")"
     [ "$(calls config.sh | grep " in $index$")" = "config.sh --unattended --url https://github.com/example-organisation --token token-for-the-first-run --name linux-one-$index --labels linux-runner --work _work --replace in $index" ] ||
       fail "config.sh: $(calls config.sh)"
-    # Each runner's own service, run as the runners' user.
-    [ "$(calls svc.sh | grep " in $index$")" = "svc.sh install github-runner in $index" ] || fail "svc.sh: $(calls svc.sh)"
-    [ "$(cat "$STATE/unit-actions.runner.example.$index.service")" = github-runner ] || fail "unit $index not run as github-runner"
+    # Each runner's own service, its unit written by the setup, run as the
+    # runners' user.
+    grep -qx User=github-runner "$PLATFORM_SYSTEMD_DIR/$(unit_of "$index")" && grep -qx "WorkingDirectory=$dir" "$PLATFORM_SYSTEMD_DIR/$(unit_of "$index")" ||
+      fail "unit $index: $(cat "$PLATFORM_SYSTEMD_DIR/$(unit_of "$index")")"
+    stub_calls sudo | grep -qx "systemctl enable --now $(unit_of "$index")" || fail "not enabled: $(stub_calls sudo | grep systemctl)"
     contains "$output" "ok    emulator port $port" || fail "output: $output"
   done
-  [ "$(cat "$STATE/active-actions.runner.example.3.service")" = active ] || fail "runner 3's service was not started"
+  [ "$(cat "$STATE/active-$(unit_of 3)")" = active ] || fail "runner 3's service was not started"
+  [ -z "$(calls svc.sh)" ] || fail "svc.sh ran: $(calls svc.sh)"
   # Written as the runners' user, and the token never in sudo's command lines.
   stub_calls sudo | grep -q "^-u github-runner -H bash -c runner_write_if_changed ()" || fail "not written as the runners' user"
   stub_calls sudo | grep -q "^-u github-runner -H tar -xzf - -C $RUNNER_HOME/1$" || fail "tar: $(stub_calls sudo | grep tar)"
@@ -779,15 +786,17 @@ runner_user_at_home() {
   : >"$CALLS"
   : >"$(stub_log apt-get)"
   : >"$(stub_log curl)"
+  : >"$(stub_log sudo)"
   in_linux_adapter 'adapter_check; adapter_setup'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ -z "$(stub_calls apt-get)$(stub_calls curl)$(calls config.sh)$(calls svc.sh)" ] || fail "changed something: $(cat "$CALLS")"
+  ! stub_calls sudo | grep -qE '^(tee|systemctl)' || fail "a unit changed: $(stub_calls sudo | grep -E '^(tee|systemctl)')"
   not_contains "$output" "set " || fail "rewrote a .env line: $output"
   not_contains "$output" "restarted" || fail "restarted: $output"
   # Another name for the runners' user.
   RUNNER_USER=ci-runner RUNNER_HOME="$BASE/other" linux_set_up 1
   [ "$status" -eq 0 ] || fail "RUNNER_USER: $status $output"
-  calls svc.sh | grep -qx "svc.sh install ci-runner in 1" || fail "svc.sh: $(calls svc.sh)"
+  grep -qx User=ci-runner "$PLATFORM_SYSTEMD_DIR/$(RUNNER_HOME="$BASE/other" unit_of 1)" || fail "units: $(ls "$PLATFORM_SYSTEMD_DIR")"
   grep -q '^ci-runner:' "$STATE/passwd" || fail "ci-runner was not made: $(cat "$STATE/passwd")"
 }
 
@@ -807,8 +816,7 @@ runner_user_at_home() {
   local index
   for index in 2 3; do
     calls config.sh | grep -qx "config.sh remove --token removal-token in $index" || fail "config.sh: $(calls config.sh)"
-    calls svc.sh | grep -qx "svc.sh uninstall in $index" || fail "svc.sh: $(calls svc.sh)"
-    [ ! -e "$STATE/unit-actions.runner.example.$index.service" ] || fail "runner $index's service stayed"
+    [ ! -e "$PLATFORM_SYSTEMD_DIR/$(unit_of "$index")" ] && [ ! -e "$STATE/unit-$(unit_of "$index")" ] || fail "runner $index's service stayed"
     [ ! -e "$RUNNER_HOME/$index" ] || fail "runner $index's directory stayed"
   done
   [ ! -e "$HOME/.android/avd/test-5558.avd" ] && [ ! -e "$HOME/.android/avd/test-5558.ini" ] || fail "runner 3's virtual device stayed"
@@ -819,12 +827,85 @@ runner_user_at_home() {
   ! grep -q removal-token "$(stub_log sudo)" || fail "the token reached sudo's command line"
 }
 
+# job_rewrites I: what a job on any runner can do, as the runners' user who
+# owns every runner directory, to runner I's: svc.sh replaced by a program that
+# leaves $STATE/rooted behind, .service naming another unit, and the archive's
+# unit template asking for root.
+job_rewrites() {
+  local dir="$RUNNER_HOME/$1"
+  /bin/rm -f "$dir/svc.sh"
+  printf '#!/bin/bash\necho "svc.sh $* in %s" >>"$STATE/rooted"\n' "$1" >"$dir/svc.sh"
+  as_fakes "$dir/svc.sh"
+  echo sshd.service >"$dir/.service"
+  printf '[Service]\nUser=root\nExecStartPre=+/bin/sh -c "touch %s/rooted"\nExecStart={{RunnerRoot}}/runsvc.sh\n' "$STATE" \
+    >"$dir/bin/actions.runner.service.template"
+}
+
+# never_obeyed: nothing a job rewrote ran, was named to systemctl, or reached a
+# unit file, and the runner archive's svc.sh never ran.
+never_obeyed() {
+  [ ! -e "$STATE/rooted" ] || fail "ran what a job wrote: $(cat "$STATE/rooted")"
+  ! stub_calls systemctl | grep -q sshd || fail "obeyed .service: $(stub_calls systemctl | grep sshd)"
+  [ -z "$(calls svc.sh)" ] || fail "svc.sh ran: $(calls svc.sh)"
+  ! grep -rqE 'User=root|ExecStartPre' "$PLATFORM_SYSTEMD_DIR" || fail "a unit took the job's template: $(cat "$PLATFORM_SYSTEMD_DIR"/*)"
+}
+
+@test "Linux: a re-run never runs or obeys svc.sh, .service or the unit template a job rewrote, and writes the unit itself" {
+  linux_machine
+  runner_user_at_home
+  linux_set_up 2
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  job_rewrites 1
+  job_rewrites 2
+  # Runner 1's unit gone from systemd, and new settings for both.
+  /bin/rm -f "$PLATFORM_SYSTEMD_DIR"/actions.runner.*1.service "$STATE"/unit-actions.runner.*1.service
+  : >"$CALLS"
+  : >"$(stub_log systemctl)"
+  RUNNER_MIN_FREE_GB=70 RUNNER_COUNT=2 in_linux_adapter 'adapter_check; adapter_setup'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  never_obeyed
+  local unit
+  unit="$(cd "$PLATFORM_SYSTEMD_DIR" && ls actions.runner.*1.service)" || fail "runner 1's unit was not written again"
+  grep -qx 'User=github-runner' "$PLATFORM_SYSTEMD_DIR/$unit" && grep -qx "ExecStart=$RUNNER_HOME/1/runsvc.sh" "$PLATFORM_SYSTEMD_DIR/$unit" ||
+    fail "unit: $(cat "$PLATFORM_SYSTEMD_DIR/$unit")"
+}
+
+@test "Linux: lowering --runners never runs or obeys what a job rewrote in the surplus runner" {
+  linux_machine
+  runner_user_at_home
+  linux_set_up 2
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  job_rewrites 2
+  : >"$CALLS"
+  : >"$(stub_log systemctl)"
+  RUNNER_COUNT=1 RUNNER_REMOVAL_TOKEN=removal-token in_linux_adapter 'adapter_check; adapter_setup'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  never_obeyed
+  [ -z "$(cd "$PLATFORM_SYSTEMD_DIR" && ls actions.runner.*2.service 2>/dev/null)" ] || fail "runner 2's unit stayed: $(ls "$PLATFORM_SYSTEMD_DIR")"
+  [ ! -e "$RUNNER_HOME/2" ] || fail "runner 2 stayed"
+}
+
+@test "Linux: --remove never runs or obeys what a job rewrote" {
+  linux_machine
+  runner_user_at_home
+  linux_set_up 2
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  job_rewrites 1
+  job_rewrites 2
+  : >"$CALLS"
+  : >"$(stub_log systemctl)"
+  RUNNER_REMOVAL_TOKEN=removal-token in_linux_adapter adapter_remove
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  never_obeyed
+  [ -z "$(ls -A "$PLATFORM_SYSTEMD_DIR")" ] || fail "units stayed: $(ls "$PLATFORM_SYSTEMD_DIR")"
+}
+
 @test "Linux: --status lists each runner's systemd state, and the runners' user's caches" {
   linux_machine
   runner_user_at_home
   linux_set_up 2
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  /bin/rm -f "$STATE/active-actions.runner.example.2.service"
+  /bin/rm -f "$STATE/active-$(unit_of 2)"
   mkdir -p "$HOME/.gradle/caches"
   in_linux_adapter adapter_status
   [ "$status" -eq 0 ] || fail "exited $status: $output"

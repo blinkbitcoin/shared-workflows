@@ -276,11 +276,7 @@ linux_machine() {
   stub_cmd sudo '[ -z "${FAKE_SUDO_FAIL:-}" ] || { echo "sudo: a password is required" >&2; exit 1; }'
   cat >"$LAPTOP/scripts/runner/platform/linux.sh" <<'LAYER'
 # shellcheck shell=bash
-platform_service_name() {
-  local unit
-  unit="$(cat "$1/.service" 2>/dev/null)" || unit=""
-  printf '%s\n' "${unit##*/}"
-}
+platform_service_name() { printf 'actions.runner.runners-%s.service\n' "${1##*/}"; }
 platform_service_state() { echo "${FAKE_LINUX_SERVICE_STATE:-running}"; }
 LAYER
 }
@@ -1248,9 +1244,10 @@ EOF
   [ -z "$(stub_calls launchctl)" ] || fail "launchctl ran: $(stub_calls launchctl)"
   FAKE_LINUX_SERVICE_STATE=absent laptop_setup box https://github.com/example-owner
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  contains "$output" "::warning::the service of mac-one-1 (actions.runner.example.mac-one-1.plist) is not running on box" ||
+  contains "$output" "::warning::the service of mac-one-1 (actions.runner.runners-1.service) is not running on box" ||
     fail "no warning: $output"
-  contains "$output" "cd $MAC_HOME/actions-runners/1 && sudo ./svc.sh start" || fail "no fix: $output"
+  contains "$output" "Start it there: sudo systemctl start actions.runner.runners-1.service" || fail "no fix: $output"
+  not_contains "$output" "svc.sh" || fail "names svc.sh, which runs from a directory the jobs can write: $output"
   not_contains "$output" "Reboot the Mac" || fail "a Mac fix: $output"
   # Shipped without a platform layer, the runners cannot be read.
   rm "$LAPTOP/scripts/runner/platform/linux.sh"

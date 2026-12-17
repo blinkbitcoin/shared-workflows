@@ -26,11 +26,17 @@
 # architecture, a missing pin); platform_login_path (as the runner's user
 # through sudo, as this user when that is the runner's user or it does not
 # exist yet, a login bash failing or printing nothing); the service:
-# platform_service_name, platform_service_install (installed to run as the
-# runner's user, already installed, svc.sh failing or recording nothing),
-# platform_service_state and platform_service_describe (absent, not loaded,
-# running, stopped), platform_service_where, platform_service_restart
-# (restarted, failing, none recorded), platform_service_remove and
+# platform_service_name (from the directory's path alone),
+# platform_service_install (its unit written as root from
+# linux-runner.service, run as the runners' user, loaded, enabled and started;
+# already installed; re-enabled; rewritten under a loaded unit, marking the
+# runner changed; a directory that is no plain path, a missing template, an
+# unwritable unit, daemon-reload and enable failing; never reading or running
+# svc.sh, .service or the archive's unit template), platform_service_state and
+# platform_service_describe (absent, not loaded, running, stopped),
+# platform_service_where, platform_service_restart (restarted, failing),
+# platform_service_remove (disabled, deleted, reloaded; nothing without a
+# unit; a reload failing; a unit that cannot be deleted) and
 # platform_service_remove_hint; platform_as_runner (as this user, through
 # sudo -u for a command and for a lib.sh function, which finds that user's
 # state directory); platform_user_home; platform_runner_home_ensure (made
@@ -102,8 +108,9 @@ Remove Android SDK packages no job uses (sdkmanager --list_installed, then sdkma
 }
 
 @test "it sources under set -euo pipefail with nothing but itself, as remote-setup.sh's facts do" {
-  run bash -c "set -euo pipefail; . '$LINUX'; platform_service_state '$RUNNER_HOME/9'; platform_service_name '$RUNNER_HOME/9'" </dev/null
-  [ "$status" -eq 0 ] && [ "$output" = "absent" ] || fail "$status: $output"
+  run bash -c "set -euo pipefail; . '$LINUX'; platform_service_state /opt/actions-runners/9; platform_service_name /opt/actions-runners/9" </dev/null
+  [ "$status" -eq 0 ] && [ "$output" = "absent
+actions.runner.opt-actions-runners-9.service" ] || fail "$status: $output"
 }
 
 @test "platform_check passes Ubuntu 24.04 and 26.04 with systemd, disk, x86_64, KVM and sudo" {
@@ -378,53 +385,134 @@ $ACTIONS_RUNNER_SHA256_LINUX_ARM64" ] || fail "arm64: $status $output"
   [ -z "$(stub_calls sudo)" ] || fail "sudo ran: $(stub_calls sudo)"
 }
 
-@test "platform_service_install installs the service to run as the runners' user once, and dies when svc.sh fails or records none" {
-  local dir unit=actions.runner.example.1.service
-  dir="$(service_dir 1)"
-  RUNNER_USER=ci-runs in_platform "platform_service_install '$dir'; platform_service_name '$dir'"
+@test "platform_service_name names the unit from the runner directory's path alone" {
+  in_platform 'platform_service_name /opt/actions-runners/2; platform_service_name /srv/ci_runners.d//12/; platform_service_name "/home/a b/r@1"'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  contains "$output" "ok    installed the service $unit, run as ci-runs" || fail "output: $output"
-  [ "${lines[${#lines[@]} - 1]}" = "$unit" ] || fail "name: $output"
-  [ "$(cat "$STATE/unit-$unit")" = ci-runs ] || fail "the service runs as $(cat "$STATE/unit-$unit")"
-  [ "$(stub_calls sudo)" = "./svc.sh install ci-runs" ] || fail "sudo: $(stub_calls sudo)"
+  [ "$output" = "actions.runner.opt-actions-runners-2.service
+actions.runner.srv-ci_runners.d-12.service
+actions.runner.home-a-b-r-1.service" ] || fail "output: $output"
+  # Never what svc.sh recorded in the directory, nor the runner's name.
+  local dir
+  dir="$(service_dir 1)"
+  echo sshd.service >"$dir/.service"
+  RUNNER_NAME=another in_platform "platform_service_name '$dir'"
+  contains "$output" "actions.runner." && not_contains "$output" sshd && not_contains "$output" another ||
+    fail "read from the directory or the name: $output"
+}
+
+# unit_of DIR: DIR's unit, as platform_service_name names it.
+unit_of() { bash -c ". '$LINUX'; platform_service_name '$1'" </dev/null; }
+
+@test "platform_service_install writes the unit as root from its own template, runs it as the runners' user, and never touches svc.sh" {
+  local dir unit file
+  dir="$(service_dir 1)"
+  unit="$(unit_of "$dir")"
+  file="$PLATFORM_SYSTEMD_DIR/$unit"
+  # What a job may have left in the runner's directory: none of it is read.
+  printf '[Service]\nUser=root\n' >"$dir/bin/actions.runner.service.template"
+  echo sshd.service >"$dir/.service"
+  RUNNER_USER=ci-runs in_platform "platform_service_install '$dir'; echo \"changed \${host_changed:-0}\""
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "ok    installed the service $unit, run as ci-runs" && contains "$output" "changed 0" || fail "output: $output"
+  [ "$(grep -v '^#' "$file")" = "[Unit]
+Description=GitHub Actions runner in $dir
+After=network-online.target
+
+[Service]
+ExecStart=$dir/runsvc.sh
+User=ci-runs
+WorkingDirectory=$dir
+KillMode=process
+KillSignal=SIGTERM
+TimeoutStopSec=5min
+
+[Install]
+WantedBy=multi-user.target" ] || fail "unit: $(cat "$file")"
+  [ "$(stub_calls sudo)" = "tee $file
+systemctl daemon-reload
+systemctl enable --now $unit" ] || fail "sudo: $(stub_calls sudo)"
+  [ "$(cat "$STATE/active-$unit")" = active ] && [ -f "$STATE/enabled-$unit" ] || fail "not enabled and started"
+  [ -z "$(calls svc.sh)" ] || fail "svc.sh ran: $(calls svc.sh)"
+  # Installed already: nothing changes.
+  : >"$(stub_log sudo)"
+  RUNNER_USER=ci-runs in_platform "platform_service_install '$dir'"
+  [ "$status" -eq 0 ] && [ "$output" = "  ok    the service $unit is installed" ] || fail "kept: $status $output"
+  [ -z "$(stub_calls sudo)" ] || fail "changed again: $(stub_calls sudo)"
+  # Disabled by hand: enabled again, the file left as it is.
+  rm "$STATE/enabled-$unit"
+  RUNNER_USER=ci-runs in_platform "platform_service_install '$dir'"
+  [ "$status" -eq 0 ] && [ "$(stub_calls sudo)" = "systemctl enable --now $unit" ] || fail "re-enabled: $status $(stub_calls sudo)"
+  # Another user: the loaded unit is rewritten, and the runner marked changed
+  # so the adapter restarts it.
+  : >"$(stub_log sudo)"
+  in_platform "host_changed=0; platform_service_install '$dir'; echo \"changed \$host_changed\""
+  [ "$status" -eq 0 ] && contains "$output" "changed 1" || fail "rewritten: $status $output"
+  grep -qx User=github-runner "$file" || fail "unit: $(cat "$file")"
+  contains "$(stub_calls sudo)" "systemctl daemon-reload" || fail "sudo: $(stub_calls sudo)"
+}
+
+@test "platform_service_install dies on a directory a unit cannot hold, an unwritable unit, and systemd refusing it" {
+  local dir unit
+  in_platform "platform_service_install 'relative/1'"
+  [ "$status" -eq 1 ] && contains "$output" "a runner directory must be a plain absolute path, of letters, digits, /, ., _ and -, to go in a systemd unit (got 'relative/1'); set RUNNER_HOME to one" ||
+    fail "relative: $status $output"
+  in_platform "platform_service_install '/srv/with space/1'"
+  [ "$status" -eq 1 ] && contains "$output" "(got '/srv/with space/1')" || fail "space: $status $output"
+  dir="$(service_dir 1)"
+  unit="$(unit_of "$dir")"
+  FAKE_RELOAD_FAIL=1 in_platform "platform_service_install '$dir'"
+  [ "$status" -eq 1 ] && contains "$output" "systemctl daemon-reload failed after writing $PLATFORM_SYSTEMD_DIR/$unit" || fail "reload: $status $output"
+  FAKE_ENABLE_FAIL=1 in_platform "platform_service_install '$dir'"
+  [ "$status" -eq 1 ] && contains "$output" "systemctl could not enable and start $unit; see why with: journalctl -u $unit" ||
+    fail "enable: $status $output"
+  rm -f "${PLATFORM_SYSTEMD_DIR:?}/${unit:?}"
+  chmod 500 "$PLATFORM_SYSTEMD_DIR"
   in_platform "platform_service_install '$dir'"
-  contains "$output" "ok    the service $unit is installed" || fail "output: $output"
-  [ "$(calls svc.sh)" = "svc.sh install ci-runs in 1" ] || fail "svc.sh: $(calls svc.sh)"
-  dir="$(service_dir 2)"
-  FAKE_SVC_INSTALL_FAIL=1 in_platform "platform_service_install '$dir'"
-  [ "$status" -eq 1 ] && contains "$output" "svc.sh install failed in $dir" || fail "$status: $output"
-  FAKE_SVC_NO_SERVICE=1 in_platform "platform_service_install '$dir'"
-  [ "$status" -eq 1 ] && contains "$output" "svc.sh install in $dir recorded no service in .service" || fail "$status: $output"
+  chmod 700 "$PLATFORM_SYSTEMD_DIR"
+  [ "$status" -eq 1 ] && contains "$output" "could not write the unit $PLATFORM_SYSTEMD_DIR/$unit" || fail "unwritable: $status $output"
+  [ -z "$(calls svc.sh)" ] || fail "svc.sh ran: $(calls svc.sh)"
+}
+
+@test "platform_service_install dies naming a missing unit template" {
+  local layer="$BASE/layer/runner" dir
+  mkdir -p "$layer/platform"
+  cp "$LINUX" "$layer/platform/"
+  cp "$REPO_ROOT/scripts/runner/lib.sh" "$layer/"
+  dir="$(service_dir 1)"
+  LINUX="$layer/platform/linux.sh" in_platform "platform_service_install '$dir'"
+  [ "$status" -eq 1 ] && contains "$output" "could not read the unit template $layer/platform/linux-runner.service; ship the whole runner directory" ||
+    fail "$status: $output"
 }
 
 @test "platform_service_state and platform_service_describe tell absent, not loaded, running and stopped apart" {
-  local dir unit=actions.runner.example.1.service
+  local dir unit
   dir="$(service_dir 1)"
-  in_platform "platform_service_state '$dir'; platform_service_describe '$dir'; printf '[%s]\n' \"\$(platform_service_name '$dir')\""
+  unit="$(unit_of "$dir")"
+  in_platform "platform_service_state '$dir'; platform_service_describe '$dir'"
   [ "$output" = "absent
-not installed
-[]" ] || fail "not installed: $output"
-  echo "$unit" >"$dir/.service"
+not installed" ] || fail "not installed: $output"
+  printf '[Unit]\n' >"$PLATFORM_SYSTEMD_DIR/$unit"
   in_platform "platform_service_state '$dir'; platform_service_describe '$dir'"
   [ "$output" = "absent
 not loaded in the system's service manager (systemd)" ] || fail "not loaded: $output"
   in_platform "platform_service_install '$dir' >/dev/null; platform_service_state '$dir'; platform_service_describe '$dir'"
-  [ "$output" = "stopped
-loaded, not running" ] || fail "stopped: $output"
-  echo active >"$STATE/active-$unit"
-  in_platform "platform_service_state '$dir'; platform_service_describe '$dir'; platform_service_where"
   [ "$output" = "running
-running
-the system's service manager (systemd), as github-runner" ] || fail "running: $output"
+running" ] || fail "running: $output"
+  rm "$STATE/active-$unit"
+  in_platform "platform_service_state '$dir'; platform_service_describe '$dir'; platform_service_where"
+  [ "$output" = "stopped
+loaded, not running
+the system's service manager (systemd), as github-runner" ] || fail "stopped: $output"
   echo failed >"$STATE/active-$unit"
   in_platform "platform_service_state '$dir'"
   [ "$output" = stopped ] || fail "failed: $output"
 }
 
 @test "platform_service_restart restarts the service with systemctl, and warns when it cannot" {
-  local dir unit=actions.runner.example.1.service
+  local dir unit
   dir="$(service_dir 1)"
-  in_platform "platform_service_install '$dir' >/dev/null; platform_service_restart '$dir'"
+  unit="$(unit_of "$dir")"
+  in_platform "platform_service_install '$dir' >/dev/null; rm '$STATE/active-$unit'; platform_service_restart '$dir'"
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$output" "ok    restarted the service to read the new settings" || fail "output: $output"
   contains "$(stub_calls sudo)" "systemctl restart $unit" || fail "sudo: $(stub_calls sudo)"
@@ -432,27 +520,38 @@ the system's service manager (systemd), as github-runner" ] || fail "running: $o
   FAKE_RESTART_FAIL=1 in_platform "platform_service_restart '$dir' || echo \"status \$?\""
   contains "$output" "warn  could not restart $unit; see why with: journalctl -u $unit" && contains "$output" "status 1" ||
     fail "output: $output"
-  dir="$(service_dir 2)"
-  in_platform "platform_service_restart '$dir' || echo \"status \$?\""
-  contains "$output" "warn  no service recorded in $dir/.service to restart; run the setup again" && contains "$output" "status 1" ||
-    fail "output: $output"
 }
 
-@test "platform_service_remove stops and uninstalls a service, and leaves a runner without one alone" {
-  local dir unit=actions.runner.example.1.service
+@test "platform_service_remove stops, disables and deletes the unit, never through svc.sh, and leaves a runner without one alone" {
+  local dir unit
   dir="$(service_dir 1)"
-  in_platform "platform_service_install '$dir' >/dev/null; platform_service_restart '$dir' >/dev/null; platform_service_remove '$dir'"
+  unit="$(unit_of "$dir")"
+  in_platform "platform_service_install '$dir' >/dev/null; platform_service_remove '$dir'"
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  contains "$output" "ok    stopped and uninstalled its service $unit" || fail "output: $output"
-  [ ! -f "$STATE/unit-$unit" ] && [ ! -f "$STATE/active-$unit" ] && [ ! -f "$dir/.service" ] || fail "the service stayed"
-  contains "$(stub_calls sudo)" "./svc.sh stop" && contains "$(stub_calls sudo)" "./svc.sh uninstall" || fail "sudo: $(stub_calls sudo)"
+  contains "$output" "ok    stopped and removed its service $unit" || fail "output: $output"
+  [ ! -e "$PLATFORM_SYSTEMD_DIR/$unit" ] && [ ! -f "$STATE/unit-$unit" ] && [ ! -f "$STATE/active-$unit" ] && [ ! -f "$STATE/enabled-$unit" ] ||
+    fail "the service stayed"
+  [ "$(stub_calls sudo | tail -n 3)" = "systemctl disable --now $unit
+rm -f $PLATFORM_SYSTEMD_DIR/$unit
+systemctl daemon-reload" ] || fail "sudo: $(stub_calls sudo)"
+  [ -z "$(calls svc.sh)" ] || fail "svc.sh ran: $(calls svc.sh)"
   in_platform "platform_service_remove '$dir'"
   [ "$status" -eq 0 ] && [ -z "$output" ] || fail "$status: $output"
+  # A unit file systemd never loaded is still deleted; a reload failing warns.
+  printf '[Unit]\n' >"$PLATFORM_SYSTEMD_DIR/$unit"
+  FAKE_RELOAD_FAIL=1 in_platform "platform_service_remove '$dir'"
+  [ "$status" -eq 0 ] && [ ! -e "$PLATFORM_SYSTEMD_DIR/$unit" ] || fail "not deleted: $status $output"
+  contains "$output" "warn  systemctl daemon-reload failed after deleting $PLATFORM_SYSTEMD_DIR/$unit" || fail "output: $output"
+  printf '[Unit]\n' >"$PLATFORM_SYSTEMD_DIR/$unit"
+  stub_cmd rm 'exit 1'
+  in_platform "platform_service_remove '$dir'"
+  [ "$status" -eq 1 ] && contains "$output" "could not delete the unit $PLATFORM_SYSTEMD_DIR/$unit" || fail "undeletable: $status $output"
 }
 
-@test "platform_service_remove_hint names sudo svc.sh stop and uninstall in the runner's directory" {
-  in_platform "platform_service_remove_hint '$RUNNER_HOME/2'"
-  [ "$status" -eq 0 ] && [ "$output" = "cd $RUNNER_HOME/2 && sudo ./svc.sh stop && sudo ./svc.sh uninstall" ] || fail "$status: $output"
+@test "platform_service_remove_hint names systemctl and the unit file, never svc.sh" {
+  in_platform "platform_service_remove_hint /opt/actions-runners/2"
+  [ "$status" -eq 0 ] && [ "$output" = "sudo systemctl disable --now actions.runner.opt-actions-runners-2.service && sudo rm $PLATFORM_SYSTEMD_DIR/actions.runner.opt-actions-runners-2.service && sudo systemctl daemon-reload" ] ||
+    fail "$status: $output"
 }
 
 @test "platform_host_check takes at most 16 runners with Android E2E, as many as wanted without" {

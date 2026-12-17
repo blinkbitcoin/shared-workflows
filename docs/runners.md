@@ -612,9 +612,24 @@ nothing. As you, through `sudo`:
 | The machine never sleeps | `sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target` (only the unmasked ones) |
 | Unattended security upgrades stay on, and never reboot the machine mid-job | `Unattended-Upgrade::Automatic-Reboot "false";` written to `/etc/apt/apt.conf.d/52linux-runner` with `sudo tee` |
 | The hosted image's tools the jobs call (below) | `sudo apt-get update -qq`, then `sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends` of the missing ones |
-| Each runner's systemd service, run as the runners' user | `sudo ./svc.sh install github-runner` in its directory |
+| Each runner's systemd service, run as the runners' user | its unit written with `sudo tee /etc/systemd/system/actions.runner.opt-actions-runners-<i>.service`, then `sudo systemctl daemon-reload` and `sudo systemctl enable --now` it |
 | A restart, when a runner's `.env` or `.path` changed | `sudo systemctl restart <unit>` |
-| `--remove` | `sudo ./svc.sh stop`, `sudo ./svc.sh uninstall` in each runner's directory, then `sudo rmdir /opt/actions-runners` |
+| `--remove` | `sudo systemctl disable --now <unit>`, `sudo rm` of its unit file and `sudo systemctl daemon-reload` for each runner, then `sudo rmdir /opt/actions-runners` |
+
+**The units are the setup's own, never the runner's.** Every runner directory
+belongs to the runners' user, so any job can rewrite what lies in any of them:
+the runner archive's `svc.sh`, its unit template
+(`bin/actions.runner.service.template`) and the `.service` file that names the
+unit. The setup therefore never runs or reads any of them as root. It writes
+each unit itself from `scripts/runner/platform/linux-runner.service`, which is
+the archive's template filled in (`User=github-runner`,
+`WorkingDirectory` and `ExecStart=<directory>/runsvc.sh`, `KillMode=process`,
+`KillSignal=SIGTERM`, `TimeoutStopSec=5min`, no `Restart=`, as the archive's
+has none). It names each unit from the runner's directory,
+`actions.runner.<path>.service` (`/opt/actions-runners/2` is
+`actions.runner.opt-actions-runners-2.service`), the same on every run whatever
+`--name` says. `runsvc.sh` still runs from the runner's directory, as the
+runners' user, which is what the jobs are anyway.
 
 Everything else runs as the runners' user, through `sudo -u github-runner -H`:
 the runner unpacked into each directory (`actions-runner-linux-x64` or
@@ -750,7 +765,8 @@ hosted runners: put no signing keys or store credentials on the machine.
 | `17 runners is more than the 16 that can run Android E2E on one machine` | At most 16, or `--no-android-e2e` |
 | An Android E2E job fails in `enable-kvm`, naming the `kvm` group, though the setup added the user | A service started before its user joined the group keeps the groups it started with: `sudo systemctl restart 'actions.runner.*'` |
 | `--labels` or `--no-android-e2e` changed, but GitHub shows the old labels | Labels, like the name and group, apply only at registration: `--remove`, then set it up again |
-| A runner is not online | `journalctl -u 'actions.runner.*'` on the machine |
+| A runner is not online | `journalctl -u 'actions.runner.*'` on the machine; start one with `sudo systemctl start actions.runner.opt-actions-runners-<i>.service` |
+| `a runner directory must be a plain absolute path ... to go in a systemd unit` | Set `RUNNER_HOME` to a path of letters, digits, `/`, `.`, `_` and `-` only |
 
 ## KVM (Android emulator, Linux)
 

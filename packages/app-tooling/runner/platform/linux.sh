@@ -49,6 +49,8 @@
 #   PLATFORM_SYS_DIR            /sys, where module/kvm says the kernel has KVM
 #   PLATFORM_PROC_DIR           /proc, for meminfo and stat
 #   PLATFORM_APT_CONF_DIR       /etc/apt/apt.conf.d
+#   PLATFORM_SYSTEMD_DIR        /etc/systemd/system, where the setup writes the
+#                               runners' units
 #   ACTIONS_RUNNER_SHA256_LINUX_X64, ACTIONS_RUNNER_SHA256_LINUX_ARM64
 #                               the runner archives' pins, from lib/versions.sh
 #   CREDENTIALS_DIRECTORY       set by systemd inside a service that loads
@@ -78,14 +80,18 @@
 #                               x64 or arm64 by `uname -m`
 #   platform_login_path         a login bash's PATH, as the runners' user
 #   platform_service_install DIR, platform_service_restart DIR,
-#   platform_service_remove DIR the runner's systemd service (svc.sh, run as
-#                               the runners' user)
+#   platform_service_remove DIR the runner's systemd service, run as the
+#                               runners' user: its unit written as root from
+#                               linux-runner.service beside this file, never
+#                               from svc.sh or anything else in DIR, which
+#                               every job can rewrite
 #   platform_service_state DIR  running, stopped or absent (not installed, or
 #                               not loaded in systemd)
 #   platform_service_name DIR, platform_service_describe DIR,
-#   platform_service_where      its unit, its state in words, and where it runs
+#   platform_service_where      its unit, named from DIR's path, its state in
+#                               words, and where it runs
 #   platform_service_remove_hint DIR
-#                               the command line that stops and uninstalls it by
+#                               the command line that stops and removes it by
 #                               hand
 #   platform_as_runner COMMAND|FUNCTION [ARGUMENT...]
 #                               a command, or a function of lib.sh, run as the
@@ -541,37 +547,111 @@ platform_login_path() {
   printf '%s\n' "$login_path"
 }
 
-# platform_service_name DIR: the systemd unit of DIR's service, which svc.sh
-# install records in DIR/.service; empty when there is none.
-platform_service_name() {
-  local unit
-  unit="$(cat "$1/.service" 2>/dev/null)" || unit=""
-  printf '%s\n' "${unit##*/}"
+# linux_unit_file UNIT: the file of the setup's systemd unit UNIT, in
+# PLATFORM_SYSTEMD_DIR (/etc/systemd/system).
+linux_unit_file() { printf '%s/%s\n' "${PLATFORM_SYSTEMD_DIR:-/etc/systemd/system}" "$1"; }
+
+# linux_unit_text TEMPLATE NAME VALUE...: the unit file TEMPLATE, beside this
+# file (the setup's own, which no job can write), with each @NAME@ replaced by
+# its VALUE; dies when it cannot be read.
+linux_unit_text() {
+  local template="$platform_dir/$1" text
+  shift
+  text="$(cat "$template" 2>/dev/null)" || text=""
+  [ -n "$text" ] || die "could not read the unit template $template; ship the whole runner directory"
+  while [ "$#" -ge 2 ]; do
+    text="${text//@$1@/$2}"
+    shift 2
+  done
+  printf '%s\n' "$text"
 }
 
-# platform_service_install DIR: DIR's service installed (sudo svc.sh install,
-# a systemd unit run as the runners' user), unless systemd has it; dies when
-# svc.sh fails or records none.
+# linux_unit_write UNIT TEXT: TEXT in UNIT's file, written as root (sudo tee)
+# only when it differs; 0 when written, 1 when it already held TEXT. Dies when
+# it cannot be written.
+linux_unit_write() {
+  local file
+  file="$(linux_unit_file "$1")"
+  if printf '%s\n' "$2" | cmp -s - "$file"; then return 1; fi
+  printf '%s\n' "$2" | sudo tee "$file" >/dev/null || die "could not write the unit $file"
+}
+
+# linux_unit_ensure UNIT TEXT: UNIT's file holding TEXT, loaded, enabled and
+# running (sudo systemctl daemon-reload, enable --now), each step only when
+# needed; 0 when something changed, 1 when it was all so already. A file
+# rewritten under a unit that was loaded sets linux_unit_reload to 1, for a
+# restart that reads it. Dies when systemd refuses the unit.
+linux_unit_ensure() {
+  local unit="$1" text="$2" written=0 loaded=0
+  linux_unit_reload=0
+  ! linux_unit_loaded "$unit" || loaded=1
+  ! linux_unit_write "$unit" "$text" || written=1
+  if [ "$written" = 0 ] && [ "$loaded" = 1 ] &&
+    [ "$(systemctl is-enabled "$unit" 2>/dev/null || true)" = enabled ]; then
+    return 1
+  fi
+  if [ "$written" = 1 ]; then
+    sudo systemctl daemon-reload || die "systemctl daemon-reload failed after writing $(linux_unit_file "$unit")"
+    linux_unit_reload="$loaded"
+  fi
+  sudo systemctl enable --now "$unit" || die "systemctl could not enable and start $unit; see why with: journalctl -u $unit"
+}
+
+# linux_unit_remove UNIT: UNIT stopped and disabled, its file deleted and
+# systemd reloaded (sudo); status 1, and nothing done, when it has neither a
+# file nor a load.
+linux_unit_remove() {
+  local unit="$1" file
+  file="$(linux_unit_file "$unit")"
+  [ -e "$file" ] || linux_unit_loaded "$unit" || return 1
+  sudo systemctl disable --now "$unit" >/dev/null 2>&1 || true
+  sudo rm -f "$file" || die "could not delete the unit $file"
+  sudo systemctl daemon-reload || warn "systemctl daemon-reload failed after deleting $file"
+}
+
+# platform_service_name DIR: the systemd unit of DIR's runner,
+# actions.runner.<DIR>.service, DIR's path with every character but letters,
+# digits, _ and . as one -, for /opt/actions-runners/2
+# actions.runner.opt-actions-runners-2.service. Named from the directory, the
+# same on every run whatever RUNNER_NAME is, and never read from DIR (svc.sh's
+# .service there is the jobs' to rewrite).
+platform_service_name() {
+  local path="${1#/}"
+  path="${path%/}"
+  path="${path//[^A-Za-z0-9_.]/-}"
+  while [[ "$path" == *--* ]]; do path="${path//--/-}"; done
+  printf 'actions.runner.%s.service\n' "$path"
+}
+
+# platform_service_install DIR: DIR's service installed: its unit, run as the
+# runners' user, written as root from linux-runner.service, loaded, enabled and
+# started, each only when it is not so already. A unit rewritten while loaded
+# marks the runner changed (host_changed), so the host adapter restarts it to
+# read it once the runner is idle. svc.sh is never run. Dies when DIR is not a
+# plain absolute path (a unit file would read it otherwise), or systemd
+# refuses the unit.
 platform_service_install() {
-  local dir="$1" unit user
+  local dir="$1" unit user text
+  [[ "$dir" =~ ^/[A-Za-z0-9/._-]+$ ]] ||
+    die "a runner directory must be a plain absolute path, of letters, digits, /, ., _ and -, to go in a systemd unit (got '$dir'); set RUNNER_HOME to one"
   unit="$(platform_service_name "$dir")"
-  if [ -n "$unit" ] && linux_unit_loaded "$unit"; then
+  user="$(linux_runner_user)"
+  text="$(linux_unit_text linux-runner.service DIR "$dir" USER "$user")" || exit 1
+  if ! linux_unit_ensure "$unit" "$text"; then
     ok "the service $unit is installed"
     return 0
   fi
-  user="$(linux_runner_user)"
-  (cd "$dir" && sudo ./svc.sh install "$user") || die "svc.sh install failed in $dir"
-  unit="$(platform_service_name "$dir")"
-  [ -n "$unit" ] || die "svc.sh install in $dir recorded no service in .service"
+  # shellcheck disable=SC2034 # the host adapter's, read by host_service
+  [ "$linux_unit_reload" = 0 ] || host_changed=1
   ok "installed the service $unit, run as $user"
 }
 
 # platform_service_state DIR: running (active), stopped (anything else) or
-# absent (none recorded, or systemd has no such unit).
+# absent (systemd has no such unit).
 platform_service_state() {
   local unit active
   unit="$(platform_service_name "$1")"
-  if [ -z "$unit" ] || ! linux_unit_loaded "$unit"; then
+  if ! linux_unit_loaded "$unit"; then
     echo absent
     return 0
   fi
@@ -583,14 +663,16 @@ platform_service_state() {
 platform_service_describe() {
   local unit
   unit="$(platform_service_name "$1")"
-  if [ -z "$unit" ]; then
-    echo "not installed"
-    return 0
-  fi
   case "$(platform_service_state "$1")" in
     running) echo running ;;
     stopped) echo "loaded, not running" ;;
-    *) echo "not loaded in $PLATFORM_SERVICE_SESSION" ;;
+    *)
+      if [ -e "$(linux_unit_file "$unit")" ]; then
+        echo "not loaded in $PLATFORM_SERVICE_SESSION"
+      else
+        echo "not installed"
+      fi
+      ;;
   esac
 }
 
@@ -604,12 +686,8 @@ platform_service_where() {
 # platform_service_restart DIR: DIR's service (re)started, to read new
 # settings; a warning, and status 1, when it cannot be.
 platform_service_restart() {
-  local dir="$1" unit
-  unit="$(platform_service_name "$dir")"
-  if [ -z "$unit" ]; then
-    warn "no service recorded in $dir/.service to restart; run the setup again"
-    return 1
-  fi
+  local unit
+  unit="$(platform_service_name "$1")"
   if ! sudo systemctl restart "$unit"; then
     warn "could not restart $unit; see why with: journalctl -u $unit"
     return 1
@@ -617,18 +695,22 @@ platform_service_restart() {
   ok "restarted the service to read the new settings"
 }
 
-# platform_service_remove DIR: DIR's service stopped and uninstalled; nothing
-# when it has none.
+# platform_service_remove DIR: DIR's service stopped, disabled and its unit
+# deleted; nothing when it has none. svc.sh is never run.
 platform_service_remove() {
   local unit
   unit="$(platform_service_name "$1")"
-  [ -n "$unit" ] || return 0
-  (cd "$1" && sudo ./svc.sh stop) >/dev/null 2>&1 || true
-  (cd "$1" && sudo ./svc.sh uninstall) >/dev/null 2>&1 || true
-  ok "stopped and uninstalled its service $unit"
+  linux_unit_remove "$unit" || return 0
+  ok "stopped and removed its service $unit"
 }
 
-platform_service_remove_hint() { printf 'cd %s && sudo ./svc.sh stop && sudo ./svc.sh uninstall\n' "$1"; }
+# platform_service_remove_hint DIR: the command line that stops and removes
+# DIR's service by hand, for a message.
+platform_service_remove_hint() {
+  local unit
+  unit="$(platform_service_name "$1")"
+  printf 'sudo systemctl disable --now %s && sudo rm %s && sudo systemctl daemon-reload\n' "$unit" "$(linux_unit_file "$unit")"
+}
 
 # platform_toolchain TOOLCHAIN_DIR: what host mode installs beyond
 # toolchain.sh, which the host adapter has run already, each only when it is
