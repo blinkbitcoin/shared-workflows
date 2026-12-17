@@ -17,7 +17,10 @@
 # older image (recreated with a yes, refused without), with a config that
 # cannot be read (left alone), or is created; and --boot with an emulator running (at
 # the top of a long list), started with and without CI's flags, and one that
-# never finishes booting.
+# never finishes booting. --sdk-only: the command-line tools and platform-tools
+# into ANDROID_HOME with no app, mise, .env.local or emulator, a second run
+# changing nothing, no yes, ANDROID_HOME unset or relative, --boot refused,
+# and Java missing, too old or of no version it can read.
 #
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
 load test_helper
@@ -42,6 +45,9 @@ setup() {
 
 # android ARGUMENTS...: runs the copy with no terminal to answer consent.
 android() { run bash "$SCRIPT" "$@" </dev/null; }
+# run_sdk_only ARGUMENTS...: the copy with --sdk-only, as a runner's setup
+# runs it, with no terminal.
+run_sdk_only() { run bash "$SCRIPT" --sdk-only "$@" </dev/null; }
 
 # A list whose first line is $1 and which is longer than a pipe buffer holds:
 # a pipe into `grep -q` loses that race, since grep exits at the first match,
@@ -422,4 +428,64 @@ EOF
   [ "$status" -ne 0 ] || fail "succeeded: $output"
   contains "$output" "not confirmed" || fail "output: $output"
   [ -z "$(calls android)" ] || fail "installed anyway: $(calls android)"
+}
+
+@test "--sdk-only installs the command-line tools and platform-tools into ANDROID_HOME, without an app" {
+  local sdk="$WORK/runner-sdk"
+  rm -rf "$APP/node_modules"
+  cd "$WORK"
+  ANDROID_HOME="$sdk" FAKE_OS=Linux FAKE_ARCH=x86_64 run_sdk_only --yes
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ -x "$sdk/cmdline-tools/latest/bin/android" ] || fail "command-line tools not unpacked"
+  contains "$(calls curl)" "commandlinetools-linux-" || fail "curl: $(calls curl)"
+  [ "$(installs)" = platform-tools ] || fail "installs: $(installs)"
+  [ -f "$sdk/platform-tools/source.properties" ] || fail "platform-tools not in $sdk"
+  [ -z "$(calls avdmanager)$(calls emulator)$(calls mise)" ] || fail "made an emulator or used mise: $(cat "$LOG")"
+  [ ! -e "$APP/.env.local" ] && [ ! -e "$WORK/.env.local" ] || fail "wrote a .env.local"
+  contains "$output" "The Android SDK a runner builds on is in $sdk: the command-line tools and platform-tools." ||
+    fail "output: $output"
+  : >"$LOG"
+  ANDROID_HOME="$sdk/" FAKE_OS=Linux FAKE_ARCH=x86_64 run_sdk_only
+  [ "$status" -eq 0 ] || fail "second run exited $status: $output"
+  [ -z "$(calls curl)$(calls android)" ] || fail "a second run changed something: $(cat "$LOG")"
+}
+
+@test "--sdk-only without a yes installs nothing, as a full setup does" {
+  ANDROID_HOME="$WORK/runner-sdk" run_sdk_only
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  [ -z "$(installs)" ] || fail "installed: $(installs)"
+}
+
+@test "--sdk-only needs an absolute ANDROID_HOME, and goes without --boot" {
+  ANDROID_HOME="" run_sdk_only --yes
+  [ "$status" -eq 1 ] && contains "$output" "--sdk-only installs into ANDROID_HOME, which is not set; name the SDK directory, such as ANDROID_HOME=$SDK" ||
+    fail "unset: $status $output"
+  ANDROID_HOME=relative/sdk run_sdk_only --yes
+  [ "$status" -eq 1 ] && contains "$output" "ANDROID_HOME must be an absolute path for --sdk-only (got relative/sdk)" ||
+    fail "relative: $status $output"
+  ANDROID_HOME="$WORK/runner-sdk" run_sdk_only --yes --boot
+  [ "$status" -eq 1 ] && contains "$output" "--sdk-only and --boot do not go together: --sdk-only makes no emulator to boot" ||
+    fail "--boot: $status $output"
+  [ -z "$(calls curl)$(calls android)" ] || fail "installed anyway: $(cat "$LOG")"
+}
+
+@test "--sdk-only needs Java 17 or later on PATH, and names the Ubuntu package" {
+  printf '%s\n' "echo 'openjdk version \"11.0.22\" 2024-01-16' >&2" >"$FAKEBIN/java.impl"
+  ANDROID_HOME="$WORK/runner-sdk" run_sdk_only --yes
+  [ "$status" -eq 1 ] && contains "$output" "java is 11; the Android command-line tools need Java 17 or later (on Ubuntu: sudo apt-get install openjdk-17-jdk-headless)" ||
+    fail "Java 11: $status $output"
+  printf 'echo "no version here" >&2\n' >"$FAKEBIN/java.impl"
+  ANDROID_HOME="$WORK/runner-sdk" run_sdk_only --yes
+  [ "$status" -eq 1 ] && contains "$output" "java is of an unknown version; the Android command-line tools need Java 17 or later" ||
+    fail "unknown: $status $output"
+  # A PATH of the few tools the script reaches before its Java check, and no java.
+  local bin="$WORK/no-java-bin" tool shell
+  shell="$(command -v bash)"
+  mkdir -p "$bin"
+  for tool in dirname sed head tr cat; do ln -s "$(command -v "$tool")" "$bin/$tool"; done
+  ln -s "$FAKEBIN/uname" "$bin/uname"
+  ANDROID_HOME="$WORK/runner-sdk" PATH="$bin" run "$shell" "$SCRIPT" --sdk-only --yes </dev/null
+  [ "$status" -eq 1 ] && contains "$output" "java is not on PATH; the Android command-line tools need Java 17 or later (on Ubuntu: sudo apt-get install openjdk-17-jdk-headless)" ||
+    fail "no java: $status $output"
+  [ -z "$(calls curl)$(calls android)" ] || fail "installed anyway: $(cat "$LOG")"
 }
