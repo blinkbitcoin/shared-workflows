@@ -5,26 +5,55 @@
 # React Native's SDK pins). Run from the app's root.
 #
 #   bash node_modules/@blinkbitcoin/app-tooling/setup/android.sh [--yes] [--boot]
+#   ANDROID_HOME=<directory> bash .../setup/android.sh --sdk-only [--yes]
 #
-#   --yes   accept the Android SDK licences without asking (CI)
-#   --boot  also start the emulator and wait until it has booted
+#   --yes       accept the Android SDK licences without asking (CI)
+#   --boot      also start the emulator and wait until it has booted
+#   --sdk-only  only the SDK a self-hosted runner's jobs build on: the
+#               command-line tools at the pin and platform-tools, into
+#               ANDROID_HOME, with no app: no React Native catalogue, no mise,
+#               no .env.local and no emulator. Java 17 or later must be on PATH
+#               (the runner setup installs it); the jobs add the rest of the SDK
+#               they ask for.
 set -euo pipefail
 # shellcheck source=scripts/setup/lib.sh
 . "$(dirname "$0")/lib.sh"
-parse_common_args "$@"
-# Taken before mise's environment is loaded: that brings in the ANDROID_HOME
-# recorded in .env.local, which would otherwise silently override an explicit
-# one (a CI runner's preinstalled SDK, or a fresh directory to install into).
-explicit_sdk="${ANDROID_HOME:-}"
-use_mise_env
+sdk_only=0
+common_args=()
+for arg in "$@"; do
+  case "$arg" in
+    --sdk-only) sdk_only=1 ;;
+    *) common_args+=("$arg") ;;
+  esac
+done
+parse_common_args "${common_args[@]+"${common_args[@]}"}"
 
 case "$(os)" in
   darwin) default_sdk="$HOME/Library/Android/sdk" ;;
   linux) default_sdk="$HOME/Android/Sdk" ;;
   *) die "unsupported OS $(os): Android setup runs on macOS or Linux" ;;
 esac
-# An explicit ANDROID_HOME, else the one recorded in .env.local, else the default.
-SDK="${explicit_sdk:-${ANDROID_HOME:-$default_sdk}}"
+if [ "$sdk_only" = 1 ]; then
+  [ "$SETUP_BOOT" = 0 ] || die "--sdk-only and --boot do not go together: --sdk-only makes no emulator to boot"
+  case "${ANDROID_HOME:-}" in
+    /*) SDK="${ANDROID_HOME%/}" ;;
+    '') die "--sdk-only installs into ANDROID_HOME, which is not set; name the SDK directory, such as ANDROID_HOME=$default_sdk" ;;
+    *) die "ANDROID_HOME must be an absolute path for --sdk-only (got $ANDROID_HOME)" ;;
+  esac
+  # The command-line tools are Java programs, and the current ones need 17.
+  have java || die "java is not on PATH; the Android command-line tools need Java 17 or later (on Ubuntu: sudo apt-get install openjdk-17-jdk-headless)"
+  java_version="$(java -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | head -n 1)"
+  [ -n "$java_version" ] && [ "$java_version" -ge 17 ] ||
+    die "java is ${java_version:-of an unknown version}; the Android command-line tools need Java 17 or later (on Ubuntu: sudo apt-get install openjdk-17-jdk-headless)"
+else
+  # Taken before mise's environment is loaded: that brings in the ANDROID_HOME
+  # recorded in .env.local, which would otherwise silently override an explicit
+  # one (a CI runner's preinstalled SDK, or a fresh directory to install into).
+  explicit_sdk="${ANDROID_HOME:-}"
+  use_mise_env
+  # An explicit ANDROID_HOME, else the one recorded in .env.local, else the default.
+  SDK="${explicit_sdk:-${ANDROID_HOME:-$default_sdk}}"
+fi
 export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
 # `android sdk` is the command-line tools' replacement for the deprecated
 # sdkmanager (tools 23+), and the only one of the two that takes --no-metrics:
@@ -33,14 +62,17 @@ ANDROID_CLI="$SDK/cmdline-tools/latest/bin/android"
 AVDMANAGER="$SDK/cmdline-tools/latest/bin/avdmanager"
 
 # React Native's own pins, read rather than copied (see scripts/lib/versions.sh).
-CATALOG="$SETUP_ROOT/node_modules/react-native/gradle/libs.versions.toml"
-[ -f "$CATALOG" ] || die "$CATALOG is missing. Run: bash $SETUP_SCRIPTS/toolchain.sh (or pnpm install)"
-pin() { sed -n "s/^$1 *= *\"\(.*\)\"/\1/p" "$CATALOG" | head -1; }
-REACT_NATIVE_COMPILE_SDK="$(pin compileSdk)"
-REACT_NATIVE_BUILD_TOOLS="$(pin buildTools)"
-REACT_NATIVE_NDK="$(pin ndkVersion)"
-[ -n "$REACT_NATIVE_COMPILE_SDK" ] && [ -n "$REACT_NATIVE_BUILD_TOOLS" ] && [ -n "$REACT_NATIVE_NDK" ] ||
-  die "could not read compileSdk/buildTools/ndkVersion from $CATALOG"
+# --sdk-only has no app to read them from, and installs none of them.
+if [ "$sdk_only" = 0 ]; then
+  CATALOG="$SETUP_ROOT/node_modules/react-native/gradle/libs.versions.toml"
+  [ -f "$CATALOG" ] || die "$CATALOG is missing. Run: bash $SETUP_SCRIPTS/toolchain.sh (or pnpm install)"
+  pin() { sed -n "s/^$1 *= *\"\(.*\)\"/\1/p" "$CATALOG" | head -1; }
+  REACT_NATIVE_COMPILE_SDK="$(pin compileSdk)"
+  REACT_NATIVE_BUILD_TOOLS="$(pin buildTools)"
+  REACT_NATIVE_NDK="$(pin ndkVersion)"
+  [ -n "$REACT_NATIVE_COMPILE_SDK" ] && [ -n "$REACT_NATIVE_BUILD_TOOLS" ] && [ -n "$REACT_NATIVE_NDK" ] ||
+    die "could not read compileSdk/buildTools/ndkVersion from $CATALOG"
+fi
 
 case "$(uname -m)" in
   arm64 | aarch64) ABI=arm64-v8a ;;
@@ -86,17 +118,23 @@ read -ra agp_defaults <<<"$ANDROID_AGP_DEFAULT_PACKAGES"
 # React Native's own SDK, then what every app compiles against and targets
 # (versions.json platforms.android: an Expo app through the build-properties
 # preset, a bare one in android/build.gradle), each once when they are the same.
-wanted=(
-  platform-tools
-  emulator
-  "platforms/android-${REACT_NATIVE_COMPILE_SDK}"
-  "build-tools/${REACT_NATIVE_BUILD_TOOLS}"
-  "platforms/android-${ANDROID_COMPILE_SDK_PLATFORM}"
-  "build-tools/${ANDROID_BUILD_TOOLS}"
-  "ndk/${REACT_NATIVE_NDK}"
-  "${agp_defaults[@]}"
-  "$SYSTEM_IMAGE"
-)
+# --sdk-only: platform-tools alone, whose install also accepts the SDK's
+# licence (in $SDK/licenses), which the jobs' sdkmanager and Gradle then find.
+if [ "$sdk_only" = 1 ]; then
+  wanted=(platform-tools)
+else
+  wanted=(
+    platform-tools
+    emulator
+    "platforms/android-${REACT_NATIVE_COMPILE_SDK}"
+    "build-tools/${REACT_NATIVE_BUILD_TOOLS}"
+    "platforms/android-${ANDROID_COMPILE_SDK_PLATFORM}"
+    "build-tools/${ANDROID_BUILD_TOOLS}"
+    "ndk/${REACT_NATIVE_NDK}"
+    "${agp_defaults[@]}"
+    "$SYSTEM_IMAGE"
+  )
+fi
 packages=()
 for package in "${wanted[@]}"; do
   case " ${packages[*]-} " in *" $package "*) ;; *) packages+=("$package") ;; esac
@@ -123,6 +161,11 @@ for package in "${packages[@]}"; do
     ok "$package"
   fi
 done
+
+if [ "$sdk_only" = 1 ]; then
+  printf '\nThe Android SDK a runner builds on is in %s: the command-line tools and platform-tools.\n' "$SDK"
+  exit 0
+fi
 
 step "emulator $SETUP_ANDROID_AVD_NAME"
 # Output is captured before it is searched, and avdmanager's answer comes from a
