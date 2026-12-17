@@ -61,6 +61,7 @@
 #                               RUNNER_HOME deleted once empty
 #   platform_setup_scripts_dir TOOLCHAIN_DIR
 #                               the setup scripts' directory, as shipped
+#   platform_packages           nothing: the Mac's tools come with toolchain.sh
 #   platform_toolchain TOOLCHAIN_DIR
 #                               what host mode installs beyond toolchain.sh: ios.sh
 #   platform_device_env I       runner I's .env lines: WORKFLOWS_SIM_NAME
@@ -392,6 +393,10 @@ platform_service_remove_hint() { printf 'cd %s && ./svc.sh stop && ./svc.sh unin
 platform_machine_services_ensure() { :; }
 platform_machine_services_status() { :; }
 platform_machine_services_remove() { :; }
+
+# platform_packages: nothing before toolchain.sh on a Mac, which has curl and
+# make with the Command Line Tools.
+platform_packages() { :; }
 
 # platform_toolchain TOOLCHAIN_DIR: ios.sh from TOOLCHAIN_DIR, after
 # toolchain.sh: CocoaPods, and a check of Xcode and the iOS runtime. With

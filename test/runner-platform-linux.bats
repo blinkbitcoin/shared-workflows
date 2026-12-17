@@ -46,9 +46,10 @@
 # state directory); platform_user_home; platform_runner_home_ensure (made
 # once agreed, owned by the runners' user, kept, refused, failing) and
 # platform_runner_home_remove; platform_setup_scripts_dir (copied once, a copy
-# failing); platform_toolchain (the missing Ubuntu packages in one apt-get
-# install once agreed, yq through mise and the SDK by android.sh --sdk-only,
-# nothing changed on a second run; apt-get, mise and android.sh failing);
+# failing); platform_packages (the missing Ubuntu packages in one apt-get
+# install once agreed, nothing changed on a second run, apt-get failing);
+# platform_toolchain (yq through mise and the SDK by android.sh --sdk-only, no
+# apt-get, nothing changed on a second run; mise and android.sh failing);
 # the emulator: platform_device_env (ports, serial, SDK),
 # platform_device_ensure, platform_device_erase (a killed emulator's locks
 # removed and the device and its snapshot kept; by the .env's port or the
@@ -650,16 +651,14 @@ idle" ] || fail "busy: $status $output"
     fail "versions.sh: $status $output"
 }
 
-@test "platform_toolchain installs the missing parity packages, yq and the SDK once, and a second run changes nothing" {
-  local toolchain="$RUNNER_HOME/toolchain"
-  mkdir -p "$toolchain"
+@test "platform_packages installs the missing parity packages in one apt-get install once agreed, and a second run changes nothing" {
   printf 'git\ncurl\n' >"$STATE/packages"
-  SETUP_YES=0 in_platform "platform_toolchain '$toolchain'"
+  SETUP_YES=0 in_platform platform_packages
   [ "$status" -eq 1 ] || fail "exited $status: $output"
   contains "$output" "not confirmed: Install" && contains "$output" "Ubuntu packages GitHub's runners have and the jobs call: ca-certificates jq unzip" ||
     fail "no consent: $output"
   [ -z "$(stub_calls apt-get)" ] || fail "installed without consent: $(stub_calls apt-get)"
-  in_platform "platform_toolchain '$toolchain'"
+  in_platform platform_packages
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ "$(stub_calls apt-get | wc -l | tr -d ' ')" = 2 ] || fail "apt-get: $(stub_calls apt-get)"
   stub_calls apt-get | sed -n 1p | grep -qx 'update -qq' || fail "no update first: $(stub_calls apt-get)"
@@ -668,30 +667,43 @@ idle" ] || fail "busy: $status $output"
   ! stub_calls apt-get | grep -qw git || fail "an installed package was installed again: $(stub_calls apt-get)"
   stub_calls sudo | grep -q '^env DEBIAN_FRONTEND=noninteractive apt-get install' || fail "sudo: $(stub_calls sudo)"
   contains "$output" "ok    installed ca-certificates jq" || fail "output: $output"
+  [ -z "$(calls android.sh)" ] && [ -z "$(stub_calls mise)" ] || fail "more than the packages: $(cat "$CALLS") $(stub_calls mise)"
+  : >"$(stub_log apt-get)"
+  in_platform platform_packages
+  [ "$status" -eq 0 ] && [ "$output" = "  ok    the Ubuntu packages GitHub's runners have and the jobs call are installed" ] ||
+    fail "second run: $status $output"
+  [ -z "$(stub_calls apt-get)" ] || fail "installed again: $(stub_calls apt-get)"
+}
+
+@test "platform_packages dies naming apt-get when it fails" {
+  FAKE_APT_UPDATE_FAIL=1 in_platform platform_packages
+  [ "$status" -eq 1 ] && contains "$output" "apt-get update failed; fix the package sources and re-run" || fail "update: $status $output"
+  FAKE_APT_FAIL=1 in_platform platform_packages
+  [ "$status" -eq 1 ] && contains "$output" "apt-get could not install ca-certificates curl git" || fail "install: $status $output"
+}
+
+@test "platform_toolchain installs yq and the SDK once, apt-get not among them, and a second run changes nothing" {
+  local toolchain="$RUNNER_HOME/toolchain"
+  mkdir -p "$toolchain"
+  in_platform "platform_toolchain '$toolchain'"
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ -z "$(stub_calls apt-get)$(stub_calls dpkg-query)" ] || fail "the packages are platform_packages': $(stub_calls apt-get)"
   [ "$(cat "$STATE/yq")" = "$YQ_VERSION" ] || fail "yq: $(cat "$STATE/yq" 2>&1)"
   contains "$output" "ok    installed yq $YQ_VERSION for github-runner (mise use --global)" || fail "output: $output"
   [ "$(calls android.sh)" = "android.sh --sdk-only --yes in $toolchain with ANDROID_HOME=$toolchain/android-sdk" ] ||
     fail "android.sh: $(calls android.sh)"
   [ -f "$toolchain/scripts/setup/android.sh" ] || fail "android.sh was not copied for the runners' user"
   : >"$CALLS"
-  : >"$(stub_log apt-get)"
   in_platform "platform_toolchain '$toolchain'"
   [ "$status" -eq 0 ] || fail "second run exited $status: $output"
-  [ -z "$(stub_calls apt-get)" ] || fail "installed again: $(stub_calls apt-get)"
-  [ "$output" = "  ok    the Ubuntu packages GitHub's runners have and the jobs call are installed
-  ok    yq $YQ_VERSION for github-runner" ] || fail "second run: $output"
+  [ "$output" = "  ok    yq $YQ_VERSION for github-runner" ] || fail "second run: $output"
   [ "$(calls android.sh)" = "android.sh --sdk-only --yes in $toolchain with ANDROID_HOME=$toolchain/android-sdk" ] ||
     fail "android.sh, which checks and changes nothing itself: $(calls android.sh)"
 }
 
-@test "platform_toolchain dies naming apt-get, mise or android.sh when it fails" {
+@test "platform_toolchain dies naming mise or android.sh when it fails" {
   local toolchain="$RUNNER_HOME/toolchain"
   mkdir -p "$toolchain"
-  FAKE_APT_UPDATE_FAIL=1 in_platform "platform_toolchain '$toolchain'"
-  [ "$status" -eq 1 ] && contains "$output" "apt-get update failed; fix the package sources and re-run" || fail "update: $status $output"
-  FAKE_APT_FAIL=1 in_platform "platform_toolchain '$toolchain'"
-  [ "$status" -eq 1 ] && contains "$output" "apt-get could not install ca-certificates curl git" || fail "install: $status $output"
-  export FAKE_PACKAGES_INSTALLED=1
   FAKE_MISE_FAIL=1 in_platform "platform_toolchain '$toolchain'"
   [ "$status" -eq 1 ] && contains "$output" "mise could not install yq $YQ_VERSION for github-runner" || fail "mise: $status $output"
   FAKE_ANDROID_STATUS=1 in_platform "platform_toolchain '$toolchain'"
