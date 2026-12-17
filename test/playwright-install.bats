@@ -18,6 +18,7 @@ echo "unexpected pnpm invocation: $*" >&2
 exit 2
 EOF
   export GITHUB_WORKSPACE="$consumer"
+  unset RUNNER_ENVIRONMENT
 }
 
 @test "defaults to chromium when PLAYWRIGHT_BROWSERS is unset" {
@@ -33,4 +34,12 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$output" == *$'chromium\nfirefox\n--with-deps'* ]] || fail "assertion failed; output: $output"
   traced "$output" "Install Playwright browsers (chromium firefox)" || fail "the install was not timed: $output"
+}
+
+@test "on a self-hosted runner it installs the browsers without their system packages" {
+  RUNNER_ENVIRONMENT=self-hosted run bash "$REPO_ROOT/scripts/web/playwright-install.sh"
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [[ "$output" == *$'chromium'* ]] || fail "chromium not installed: $output"
+  [[ "$output" != *"--with-deps"* ]] || fail "asked for system packages, which need sudo: $output"
+  [[ "$output" == *"self-hosted"* ]] || fail "no notice: $output"
 }
