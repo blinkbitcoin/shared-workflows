@@ -426,9 +426,13 @@ job_containers() {
 
 # declared_jobs CALLER - the jobs CALLER declares, and those of each local
 # workflow it calls, nested, as {"ids": [...], "names": [...]} on stdout: each
-# job's key, and its name: (its key when it has none). act writes no line for
-# a job whose `if:` is false, so assert-run.mjs reads this to refuse a jobs key
-# that names no job at all, which would otherwise pass as `skipped`.
+# job's key, and its name: (its key when it has none). Each called workflow's
+# own name: (its file name when it has none, as act 0.2.99's planner gives it)
+# is among the names too, since act names a called job CALLING-JOB/WORKFLOW/JOB
+# (`Upload Android/Publish store/Store`); the caller's own is not, as no path
+# holds it. act writes no line for a job whose `if:` is false, so
+# assert-run.mjs reads this to refuse a jobs key that names no job at all,
+# which would otherwise pass as `skipped`.
 declared_jobs() {
   local queue=("$1") seen=" " file ids="" names="" more
   while [ "${#queue[@]}" -gt 0 ]; do
@@ -436,6 +440,11 @@ declared_jobs() {
     queue=("${queue[@]:1}")
     case "$seen" in *" $file "*) continue ;; esac
     seen="$seen$file "
+    if [ "$file" != "$1" ]; then
+      more="$(yq -r '.name // ""' "$file")" || setup_error "could not read the name of $file"
+      [ -n "$more" ] || more="${file##*/}"
+      names="$names$more"$'\n'
+    fi
     more="$(yq -r '.jobs // {} | keys | .[]' "$file")" || setup_error "could not read the jobs of $file"
     ids="$ids$more"$'\n'
     more="$(yq -r '.jobs // {} | to_entries | .[] | (.value.name // .key)' "$file")" || setup_error "could not read the jobs of $file"

@@ -2344,13 +2344,18 @@ tuf_timestamp() {
   printf 'on: workflow_call\njobs:\n  build:\n    name: Build it\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n' > "$workflows/inner.yml"
   printf 'name: Outer\non: workflow_call\njobs:\n  deep:\n    uses: ./.github/workflows/inner.yml\n' > "$workflows/outer.yml"
   scenario nested $'on: workflow_dispatch\njobs:\n  own:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n  call:\n    uses: ./.github/workflows/outer.yml'
-  printf '{"jobs": {"own": "skipped", "build": "skipped", "call/Outer/Build it": "skipped", "buildx": "skipped"}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/nested/expect.json"
+  printf '{"jobs": {"own": "skipped", "build": "skipped", "call/Outer/deep": "skipped", "deep/inner.yml/Build it": "skipped", "call/outer.yml/deep": "skipped", "buildx": "skipped"}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/nested/expect.json"
   run bash "$SCRIPT" nested
-  [ "$(cat "$(the_run)/nested/declared-jobs.json")" = '{"ids":["own","call","deep","build"],"names":["own","call","deep","Build it"]}' ] ||
+  [ "$(cat "$(the_run)/nested/declared-jobs.json")" = '{"ids":["own","call","deep","build"],"names":["own","call","Outer","deep","inner.yml","Build it"]}' ] ||
     fail "declared jobs: $(cat "$(the_run)/nested/declared-jobs.json")"
   [ "$status" -eq 1 ] || fail "status $status: $output"
   contains "$output" "jobs.buildx: the caller declares no job buildx; it has: own, call, deep, build" || fail "the misspelled key passed: $output"
+  contains "$output" "jobs.call/outer.yml/deep: the caller declares no job outer.yml, which the path names" || fail "a named workflow passed under its file name: $output"
   not_contains "$output" "jobs.own:" || fail "a declared key failed: $output"
+  # act names a called job CALLING-JOB/WORKFLOW/JOB, WORKFLOW being the called
+  # workflow's name:, or its file name when it has none.
+  not_contains "$output" "jobs.call/Outer/deep:" || fail "a path through a named workflow failed: $output"
+  not_contains "$output" "jobs.deep/inner.yml/Build it:" || fail "a path through an unnamed workflow failed: $output"
 }
 
 # host_platform - the platform a scenario without one of its own runs on here.

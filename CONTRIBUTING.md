@@ -696,7 +696,12 @@ fake GitHub's `GET /__state?repository=<consumer repository>`, read from
 inside the cell) and its `ota-state.json` (the OTA fake's `GET /__state`: each
 platform's updates with their branch, runtime version and status, and every
 manifest asked for with what was served), and checks the scenario's directory
-against its `expect.json`: the jobs' results, the error lines a job must have
+against its `expect.json`: the jobs' results (a job named by its id, or by
+the path act gives a job of a called workflow, `CALLING-JOB/WORKFLOW/JOB`,
+where WORKFLOW is the called workflow's `name:`, or its file name when it has
+none: `Upload Android/Publish store/Store`; a key one segment of which names
+no job or called workflow the caller reaches fails, so a misspelled `skipped`
+cannot pass on a missing line), the error lines a job must have
 written (`"errors": {"<job>": ["text", ...]}`, each text found in one of the
 job's `::error::` lines, which act records in act.jsonl as `command: "error"`
 entries), the artifacts, the GitHub state,
