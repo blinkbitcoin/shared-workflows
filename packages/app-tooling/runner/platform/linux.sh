@@ -107,8 +107,16 @@
 #                               what host mode installs beyond toolchain.sh: the
 #                               hosted runners' Ubuntu packages, yq, and the
 #                               Android SDK in TOOLCHAIN_DIR/android-sdk
-#   platform_device_env I       runner I's .env lines: its adb server port,
-#                               emulator port, adb serial and the SDK
+#   platform_device_env I       runner I's .env lines: its emulator port, adb
+#                               serial and the SDK
+#   platform_machine_services_ensure, platform_machine_services_status,
+#   platform_machine_services_remove
+#                               the one adb server the runners share, a systemd
+#                               unit run as the runners' user (written as root
+#                               from linux-adb.service beside this file): made
+#                               before the runners' services unless
+#                               RUNNER_NO_ANDROID_E2E=1, its state, and removed
+#                               with the last runner
 #   platform_device_ensure I, platform_device_erase I, platform_device_remove I
 #                               runner I's emulator: its ports named; a killed
 #                               job's locks removed, the device and its snapshot
@@ -150,6 +158,9 @@ libpulse0 libgl1 libxcursor1 libxi6 libxtst6 libx11-xcb1"
 # The most runners with Android E2E: android-emulator-runner takes console
 # ports 5554 to 5584, two apart.
 platform_emulator_runners=16
+# The unit of the one adb server the runners share, on adb's default port,
+# which Maestro and dadb use whatever ANDROID_ADB_SERVER_PORT says.
+platform_adb_unit=actions-runner-adb.service
 
 # shellcheck disable=SC2034 # read by host-setup.sh, the adapters and the job hooks
 {
@@ -609,6 +620,41 @@ linux_unit_remove() {
   sudo systemctl daemon-reload || warn "systemctl daemon-reload failed after deleting $file"
 }
 
+# linux_unit_path WHAT PATH: dies, naming WHAT, unless PATH is a plain
+# absolute path, which a unit file takes as it is (no space, %, quote or
+# newline to read otherwise).
+linux_unit_path() {
+  [[ "$2" =~ ^/[A-Za-z0-9/._-]+$ ]] ||
+    die "$1 must be a plain absolute path, of letters, digits, /, ., _ and -, to go in a systemd unit (got '$2'); set RUNNER_HOME to one"
+}
+
+# linux_unit_state UNIT: running (active), stopped (anything else) or absent
+# (systemd has no such unit).
+linux_unit_state() {
+  local active
+  if ! linux_unit_loaded "$1"; then
+    echo absent
+    return 0
+  fi
+  active="$(systemctl is-active "$1" 2>/dev/null || true)"
+  case "$active" in active | reloading) echo running ;; *) echo stopped ;; esac
+}
+
+# linux_unit_describe UNIT: its state in words.
+linux_unit_describe() {
+  case "$(linux_unit_state "$1")" in
+    running) echo running ;;
+    stopped) echo "loaded, not running" ;;
+    *)
+      if [ -e "$(linux_unit_file "$1")" ]; then
+        echo "not loaded in $PLATFORM_SERVICE_SESSION"
+      else
+        echo "not installed"
+      fi
+      ;;
+  esac
+}
+
 # platform_service_name DIR: the systemd unit of DIR's runner,
 # actions.runner.<DIR>.service, DIR's path with every character but letters,
 # digits, _ and . as one -, for /opt/actions-runners/2
@@ -632,8 +678,7 @@ platform_service_name() {
 # refuses the unit.
 platform_service_install() {
   local dir="$1" unit user text
-  [[ "$dir" =~ ^/[A-Za-z0-9/._-]+$ ]] ||
-    die "a runner directory must be a plain absolute path, of letters, digits, /, ., _ and -, to go in a systemd unit (got '$dir'); set RUNNER_HOME to one"
+  linux_unit_path "a runner directory" "$dir"
   unit="$(platform_service_name "$dir")"
   user="$(linux_runner_user)"
   text="$(linux_unit_text linux-runner.service DIR "$dir" USER "$user")" || exit 1
@@ -648,33 +693,10 @@ platform_service_install() {
 
 # platform_service_state DIR: running (active), stopped (anything else) or
 # absent (systemd has no such unit).
-platform_service_state() {
-  local unit active
-  unit="$(platform_service_name "$1")"
-  if ! linux_unit_loaded "$unit"; then
-    echo absent
-    return 0
-  fi
-  active="$(systemctl is-active "$unit" 2>/dev/null || true)"
-  case "$active" in active | reloading) echo running ;; *) echo stopped ;; esac
-}
+platform_service_state() { linux_unit_state "$(platform_service_name "$1")"; }
 
 # platform_service_describe DIR: the service's state in words.
-platform_service_describe() {
-  local unit
-  unit="$(platform_service_name "$1")"
-  case "$(platform_service_state "$1")" in
-    running) echo running ;;
-    stopped) echo "loaded, not running" ;;
-    *)
-      if [ -e "$(linux_unit_file "$unit")" ]; then
-        echo "not loaded in $PLATFORM_SERVICE_SESSION"
-      else
-        echo "not installed"
-      fi
-      ;;
-  esac
-}
+platform_service_describe() { linux_unit_describe "$(platform_service_name "$1")"; }
 
 # platform_service_where: where the services run, and as whom.
 platform_service_where() {
@@ -754,6 +776,47 @@ platform_toolchain() {
     die "android.sh --sdk-only failed; fix what it named and re-run"
 }
 
+# platform_machine_services_ensure: the one adb server the runners share,
+# unless RUNNER_NO_ANDROID_E2E=1 (no emulator to serve, and no adb built for
+# an aarch64 machine): a systemd unit written as root from linux-adb.service,
+# running the shared SDK's adb (RUNNER_HOME/toolchain/android-sdk) on port
+# 5037 as the runners' user, enabled and started before the runners' services,
+# which start after it. Started by systemd, it is no job's, so no job's orphan
+# cleanup kills it under another runner's Maestro. Dies when systemd refuses
+# it.
+platform_machine_services_ensure() {
+  local sdk="$RUNNER_HOME/toolchain/android-sdk" user text
+  [ "${RUNNER_NO_ANDROID_E2E:-}" != 1 ] || return 0
+  step "one adb server for the runners"
+  linux_unit_path "the Android SDK" "$sdk"
+  user="$(linux_runner_user)"
+  text="$(linux_unit_text linux-adb.service HOME "$RUNNER_HOME" SDK "$sdk" USER "$user")" || exit 1
+  if ! linux_unit_ensure "$platform_adb_unit" "$text"; then
+    ok "the adb server $platform_adb_unit is installed"
+    return 0
+  fi
+  # A unit rewritten under a running server waits for its next start: a
+  # restart now would cut every running Android job off its emulator.
+  if [ "$linux_unit_reload" = 1 ]; then
+    warn "rewrote $platform_adb_unit, which the adb server reads when it next starts: restart it while no Android job runs (sudo systemctl restart $platform_adb_unit)"
+    return 0
+  fi
+  ok "installed the adb server $platform_adb_unit, on port 5037, run as $user"
+}
+
+# platform_machine_services_status: the adb server's state, for --status.
+platform_machine_services_status() {
+  step "the machine's adb server ($platform_adb_unit)"
+  ok "state     $(linux_unit_describe "$platform_adb_unit")"
+}
+
+# platform_machine_services_remove: the adb server stopped, disabled and its
+# unit deleted, with the last runner; nothing when there is none.
+platform_machine_services_remove() {
+  linux_unit_remove "$platform_adb_unit" || return 0
+  ok "stopped and removed the adb server $platform_adb_unit"
+}
+
 # linux_emulator_port I: runner I's emulator console port, two apart from
 # 5554 (adb takes the one after it).
 linux_emulator_port() { printf '%s\n' "$((5554 + 2 * ($1 - 1)))"; }
@@ -764,16 +827,16 @@ linux_emulator_port() { printf '%s\n' "$((5554 + 2 * ($1 - 1)))"; }
 linux_avd_name_at() { if [ "$1" = 5554 ]; then echo test; else echo "test-$1"; fi; }
 linux_avd_name() { linux_avd_name_at "$(linux_emulator_port "$1")"; }
 
-# platform_device_env I: runner I's own adb server port (ten apart), emulator
-# console port (two apart), the adb serial of its emulator, so a bare adb
-# picks it even when another runner's server sees both, and the machine's
-# one Android SDK, in the toolchain directory. Its virtual device lives in the
-# runners' user's ~/.android/avd, where android-emulator-runner keeps it,
-# named by emulator-port.sh from the port.
+# platform_device_env I: runner I's own emulator console port (two apart),
+# the adb serial of its emulator, so adb and Maestro pick it among every
+# runner's emulator the machine's one adb server sees
+# (platform_machine_services_ensure), and the machine's one Android SDK, in
+# the toolchain directory. Its virtual device lives in the runners' user's
+# ~/.android/avd, where android-emulator-runner keeps it, named by
+# emulator-port.sh from the port.
 platform_device_env() {
   local index="$1" port
   port="$(linux_emulator_port "$index")"
-  printf 'ANDROID_ADB_SERVER_PORT=%s\n' "$((5037 + 10 * (index - 1)))"
   printf 'WORKFLOWS_EMULATOR_PORT=%s\n' "$port"
   printf 'ANDROID_SERIAL=emulator-%s\n' "$port"
   printf 'ANDROID_HOME=%s/toolchain/android-sdk\n' "$RUNNER_HOME"

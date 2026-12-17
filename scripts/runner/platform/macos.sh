@@ -64,6 +64,9 @@
 #   platform_toolchain TOOLCHAIN_DIR
 #                               what host mode installs beyond toolchain.sh: ios.sh
 #   platform_device_env I       runner I's .env lines: WORKFLOWS_SIM_NAME
+#   platform_machine_services_ensure, platform_machine_services_status,
+#   platform_machine_services_remove
+#                               nothing: a Mac's runners share no service
 #   platform_device_ensure I, platform_device_erase I, platform_device_remove I
 #                               runner I's iPhone simulator (simctl)
 #   platform_caches             the platform's kept caches, `name|path|cap
@@ -382,6 +385,13 @@ platform_service_remove() {
 # platform_service_remove_hint DIR: the command line that stops and
 # uninstalls DIR's service by hand, for a message.
 platform_service_remove_hint() { printf 'cd %s && ./svc.sh stop && ./svc.sh uninstall\n' "$1"; }
+
+# platform_machine_services_ensure, platform_machine_services_status,
+# platform_machine_services_remove: nothing on a Mac, whose runners share no
+# service of the machine's.
+platform_machine_services_ensure() { :; }
+platform_machine_services_status() { :; }
+platform_machine_services_remove() { :; }
 
 # platform_toolchain TOOLCHAIN_DIR: ios.sh from TOOLCHAIN_DIR, after
 # toolchain.sh: CocoaPods, and a check of Xcode and the iOS runtime. With

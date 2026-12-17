@@ -27,8 +27,9 @@
 #                            the mock API's port (8082 unless the workflow's
 #                            mock-api-port input moves it): 8081, 8181, 8281, ...
 #                            and 8082, 8182, 8282, ...
-#                            on Linux its adb server and emulator ports, its
-#                            emulator's adb serial and the SDK
+#                            on Linux its emulator port, its emulator's adb
+#                            serial and the SDK (the runners share one adb
+#                            server, platform_machine_services_ensure)
 #   the two hook variables, RUNNER_MIN_FREE_GB, the pnpm store's cap and each
 #   of the platform's kept caches' caps (platform_caches)
 # Runner 1 keeps the ports a single runner always had. Maestro needs nothing
@@ -361,6 +362,9 @@ host_setup_runner() {
   # added on top of it.
   host_unset_env_line "$dir" WORKFLOWS_METRO_PORT
   host_unset_env_line "$dir" WORKFLOWS_MOCK_API_PORT
+  # An adb server port of the runner's own, which an earlier Linux setup
+  # wrote: Maestro never read it, and the runners share one server now.
+  host_unset_env_line "$dir" ANDROID_ADB_SERVER_PORT
   host_set_env_line "$dir" RUNNER_MIN_FREE_GB "$RUNNER_MIN_FREE_GB"
   host_set_env_line "$dir" RUNNER_PNPM_STORE_CAP_GB "$RUNNER_PNPM_STORE_CAP_GB"
   # Each of the platform's kept caches' caps, host-setup.sh's value or the
@@ -416,6 +420,9 @@ adapter_setup() {
   platform_runner_home_ensure
   host_toolchain
   host_install_runners
+  # What the runners share, before any of their services starts (on Linux the
+  # adb server; on a Mac nothing).
+  platform_machine_services_ensure
 
   # platform_login_path dies, naming why, when there is none.
   login_path="$(platform_login_path)" || exit 1
@@ -478,6 +485,7 @@ adapter_status() {
     work="$(platform_as_runner du -sh "$dir/_work" 2>/dev/null | cut -f1)" || work=""
     ok "work      ${work:-empty}"
   done
+  platform_machine_services_status
   step "disk and the shared caches"
   ok "$(free_gb / || printf 'unknown') GB free on /"
   local store caches pairs pair path size cache_name cache_path short
@@ -511,6 +519,8 @@ adapter_remove() {
   # The toolchain stays while a runner that is left still uses it.
   [ "${#host_skipped[@]}" -eq 0 ] ||
     die "${host_skipped[*]} running a job, so left in place with the toolchain; run --remove again once idle"
+  # The last runner gone, what they shared goes, before the toolchain it runs from.
+  platform_machine_services_remove
   local home="$RUNNER_HOME"
   platform_as_runner rm -rf "${home:?}/toolchain" || die "could not delete $home/toolchain"
   platform_runner_home_remove

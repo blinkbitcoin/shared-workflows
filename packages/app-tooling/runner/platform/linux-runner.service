@@ -5,10 +5,10 @@
 # svc.sh that fills it in, lie in the runner's directory, where every job can
 # rewrite them, so the setup never runs or reads either as root. It fills in
 # the runner's directory and the runners' user; runsvc.sh, in that directory,
-# runs as that user.
+# runs as that user. It starts after the adb server the runners share.
 [Unit]
 Description=GitHub Actions runner in @DIR@
-After=network-online.target
+After=network-online.target actions-runner-adb.service
 
 [Service]
 ExecStart=@DIR@/runsvc.sh

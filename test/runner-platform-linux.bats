@@ -37,7 +37,11 @@
 # platform_service_where, platform_service_restart (restarted, failing),
 # platform_service_remove (disabled, deleted, reloaded; nothing without a
 # unit; a reload failing; a unit that cannot be deleted) and
-# platform_service_remove_hint; platform_as_runner (as this user, through
+# platform_service_remove_hint; the machine's one adb server:
+# platform_machine_services_ensure (its unit written as root from
+# linux-adb.service, run as the runners' user from the shared SDK, enabled once;
+# nothing with RUNNER_NO_ANDROID_E2E=1), platform_machine_services_status and
+# platform_machine_services_remove; platform_as_runner (as this user, through
 # sudo -u for a command and for a lib.sh function, which finds that user's
 # state directory); platform_user_home; platform_runner_home_ensure (made
 # once agreed, owned by the runners' user, kept, refused, failing) and
@@ -416,7 +420,7 @@ unit_of() { bash -c ". '$LINUX'; platform_service_name '$1'" </dev/null; }
   contains "$output" "ok    installed the service $unit, run as ci-runs" && contains "$output" "changed 0" || fail "output: $output"
   [ "$(grep -v '^#' "$file")" = "[Unit]
 Description=GitHub Actions runner in $dir
-After=network-online.target
+After=network-online.target actions-runner-adb.service
 
 [Service]
 ExecStart=$dir/runsvc.sh
@@ -701,21 +705,80 @@ idle" ] || fail "busy: $status $output"
   [ "$(calls android.sh | wc -l | tr -d ' ')" = 2 ] || fail "android.sh ran without its copy: $(calls android.sh)"
 }
 
-@test "platform_device_env gives runner i its own adb server and emulator ports, its emulator's serial, and the machine's SDK" {
+@test "platform_device_env gives runner i its own emulator port and its emulator's serial, the machine's SDK, and no adb server of its own" {
   in_platform 'platform_device_env 1; platform_device_env 3; platform_device_env 16'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$output" = "ANDROID_ADB_SERVER_PORT=5037
-WORKFLOWS_EMULATOR_PORT=5554
+  [ "$output" = "WORKFLOWS_EMULATOR_PORT=5554
 ANDROID_SERIAL=emulator-5554
 ANDROID_HOME=$RUNNER_HOME/toolchain/android-sdk
-ANDROID_ADB_SERVER_PORT=5057
 WORKFLOWS_EMULATOR_PORT=5558
 ANDROID_SERIAL=emulator-5558
 ANDROID_HOME=$RUNNER_HOME/toolchain/android-sdk
-ANDROID_ADB_SERVER_PORT=5187
 WORKFLOWS_EMULATOR_PORT=5584
 ANDROID_SERIAL=emulator-5584
 ANDROID_HOME=$RUNNER_HOME/toolchain/android-sdk" ] || fail "output: $output"
+}
+
+@test "platform_machine_services_ensure runs one adb server for the machine, as the runners' user from the shared SDK, outside every job" {
+  local file="$PLATFORM_SYSTEMD_DIR/actions-runner-adb.service"
+  in_platform platform_machine_services_ensure
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "==> one adb server for the runners" || fail "output: $output"
+  contains "$output" "ok    installed the adb server actions-runner-adb.service, on port 5037, run as github-runner" || fail "output: $output"
+  [ "$(grep -v '^#' "$file")" = "[Unit]
+Description=The adb server the GitHub Actions runners in $RUNNER_HOME share
+After=network-online.target
+
+[Service]
+ExecStart=$RUNNER_HOME/toolchain/android-sdk/platform-tools/adb -P 5037 server nodaemon
+User=github-runner
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target" ] || fail "unit: $(cat "$file")"
+  [ "$(stub_calls sudo)" = "tee $file
+systemctl daemon-reload
+systemctl enable --now actions-runner-adb.service" ] || fail "sudo: $(stub_calls sudo)"
+  [ "$(cat "$STATE/active-actions-runner-adb.service")" = active ] || fail "not started"
+  : >"$(stub_log sudo)"
+  in_platform platform_machine_services_ensure
+  [ "$status" -eq 0 ] && contains "$output" "ok    the adb server actions-runner-adb.service is installed" || fail "kept: $status $output"
+  [ -z "$(stub_calls sudo)" ] || fail "changed again: $(stub_calls sudo)"
+  # Another user: the unit is rewritten, and the running server left for a
+  # restart while no Android job runs.
+  RUNNER_USER=ci-runs in_platform platform_machine_services_ensure
+  [ "$status" -eq 0 ] && grep -qx User=ci-runs "$file" || fail "rewritten: $status $output"
+  contains "$output" "warn  rewrote actions-runner-adb.service, which the adb server reads when it next starts: restart it while no Android job runs (sudo systemctl restart actions-runner-adb.service)" ||
+    fail "output: $output"
+  ! stub_calls sudo | grep -q 'systemctl restart' || fail "restarted under the jobs: $(stub_calls sudo)"
+  # Without Android E2E there is no emulator to serve, and maybe no adb build
+  # for the machine: nothing.
+  rm "$file"
+  RUNNER_NO_ANDROID_E2E=1 in_platform platform_machine_services_ensure
+  [ "$status" -eq 0 ] && [ -z "$output" ] && [ ! -e "$file" ] || fail "with --no-android-e2e: $status $output"
+  RUNNER_HOME="/srv/with space" in_platform platform_machine_services_ensure
+  [ "$status" -eq 1 ] && contains "$output" "the Android SDK must be a plain absolute path, of letters, digits, /, ., _ and -, to go in a systemd unit (got '/srv/with space/toolchain/android-sdk')" ||
+    fail "a path with a space: $status $output"
+}
+
+@test "platform_machine_services_status names the adb server's state, and platform_machine_services_remove removes it" {
+  in_platform 'platform_machine_services_status'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$output" = "
+==> the machine's adb server (actions-runner-adb.service)
+  ok    state     not installed" ] || fail "not installed: $output"
+  in_platform 'platform_machine_services_ensure >/dev/null; platform_machine_services_status'
+  contains "$output" "ok    state     running" || fail "running: $output"
+  : >"$(stub_log sudo)"
+  in_platform platform_machine_services_remove
+  [ "$status" -eq 0 ] && [ "$output" = "  ok    stopped and removed the adb server actions-runner-adb.service" ] || fail "removed: $status $output"
+  [ ! -e "$PLATFORM_SYSTEMD_DIR/actions-runner-adb.service" ] || fail "the unit stayed"
+  [ "$(stub_calls sudo)" = "systemctl disable --now actions-runner-adb.service
+rm -f $PLATFORM_SYSTEMD_DIR/actions-runner-adb.service
+systemctl daemon-reload" ] || fail "sudo: $(stub_calls sudo)"
+  in_platform platform_machine_services_remove
+  [ "$status" -eq 0 ] && [ -z "$output" ] || fail "none to remove: $status $output"
 }
 
 @test "platform_device_ensure names runner i's emulator port and virtual device, and makes nothing" {
