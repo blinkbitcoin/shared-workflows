@@ -624,13 +624,15 @@ the runner archive's `svc.sh`, its unit template
 unit. The setup therefore never runs or reads any of them as root. It writes
 each unit itself from `scripts/runner/platform/linux-runner.service`, which is
 the archive's template filled in (`User=github-runner`,
-`WorkingDirectory` and `ExecStart=<directory>/runsvc.sh`, `KillMode=process`,
+`WorkingDirectory` and `ExecStart=<directory>/bin/runsvc.sh`, `KillMode=process`,
 `KillSignal=SIGTERM`, `TimeoutStopSec=5min`, no `Restart=`, as the archive's
 has none). It names each unit from the runner's directory,
 `actions.runner.<path>.service` (`/opt/actions-runners/2` is
 `actions.runner.opt-actions-runners-2.service`), the same on every run whatever
-`--name` says. `runsvc.sh` still runs from the runner's directory, as the
-runners' user, which is what the jobs are anyway.
+`--name` says. The archive's `bin/runsvc.sh` still runs from the runner's
+directory, as the runners' user, which is what the jobs are anyway; `svc.sh`
+would first copy it to the directory's top, which it does not need, since it
+runs every path relative to `WorkingDirectory`.
 
 Everything else runs as the runners' user, through `sudo -u github-runner -H`:
 the runner unpacked into each directory (`actions-runner-linux-x64` or

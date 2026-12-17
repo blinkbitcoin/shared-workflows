@@ -890,7 +890,7 @@ never_obeyed() {
   never_obeyed
   local unit
   unit="$(cd "$PLATFORM_SYSTEMD_DIR" && ls actions.runner.*1.service)" || fail "runner 1's unit was not written again"
-  grep -qx 'User=github-runner' "$PLATFORM_SYSTEMD_DIR/$unit" && grep -qx "ExecStart=$RUNNER_HOME/1/runsvc.sh" "$PLATFORM_SYSTEMD_DIR/$unit" ||
+  grep -qx 'User=github-runner' "$PLATFORM_SYSTEMD_DIR/$unit" && grep -qx "ExecStart=$RUNNER_HOME/1/bin/runsvc.sh" "$PLATFORM_SYSTEMD_DIR/$unit" ||
     fail "unit: $(cat "$PLATFORM_SYSTEMD_DIR/$unit")"
 }
 
