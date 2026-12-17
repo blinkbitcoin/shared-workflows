@@ -26,7 +26,8 @@
 # kept, replaced when on another runtime unless its runner is busy, and every
 # simctl failure), platform_device_erase (by name, every one, each failure a
 # problem, no xcrun) and platform_device_remove (deleted, gone already, none
-# named); platform_caches; and platform_github_app_key (the PEM, a missing or
+# named); platform_caches; platform_tmp_dir (TMPDIR, or nothing); and
+# platform_github_app_key (the PEM, a missing or
 # empty item, one that is not base64).
 load test_helper
 load runner_helper
@@ -385,6 +386,13 @@ esac'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ "$output" = "Xcode DerivedData|$HOME/Library/Developer/Xcode/DerivedData|RUNNER_DERIVED_DATA_CAP_GB|30|DerivedData
 CocoaPods cache|$HOME/Library/Caches/CocoaPods|RUNNER_COCOAPODS_CAP_GB|10|CocoaPods" ] || fail "output: $output"
+}
+
+@test "platform_tmp_dir prints TMPDIR, and nothing when it is unset, so a Mac's hook prunes no temporary directory then" {
+  TMPDIR="$BASE/tmp" in_platform platform_tmp_dir
+  [ "$status" -eq 0 ] && [ "$output" = "$BASE/tmp" ] || fail "set: $status $output"
+  in_platform 'unset TMPDIR; platform_tmp_dir'
+  [ "$status" -eq 0 ] && [ -z "$output" ] || fail "unset: $status $output"
 }
 
 @test "platform_github_app_key prints the PEM the login keychain keeps in base64" {

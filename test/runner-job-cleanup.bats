@@ -17,8 +17,8 @@
 # early; rm only ever inside $HOME, RUNNER_DIR/_work and TMPDIR, a workspace
 # outside _work and a symbolic link out of $HOME left alone; nothing run for a
 # missing path, a missing xcrun or pnpm; pnpm printing no store; TMPDIR's old
-# entries removed and new ones kept, TMPDIR set to / refused, and /tmp
-# (RUNNER_TMP_DIR in the tests) pruned when TMPDIR is unset; RUNNER_PLATFORM
+# entries removed and new ones kept, TMPDIR set to / refused, and nothing
+# pruned when TMPDIR is unset (a Mac's platform_tmp_dir); RUNNER_PLATFORM
 # missing, malformed or naming no platform layer refused; and RUNNER_DIR
 # found from the hook's own place when unset. For several runners on one Mac:
 # only WORKFLOWS_SIM_NAME's simulator erased (its shutdown failing tolerated,
@@ -46,7 +46,7 @@ setup() {
   mkdir -p "$HOME" "$RUNNER_DIR/_work" "$TMPDIR"
   unset RUNNER_TEMP GITHUB_WORKSPACE RUNNER_MIN_FREE_GB GITHUB_STEP_SUMMARY \
     RUNNER_PNPM_STORE_CAP_GB RUNNER_COCOAPODS_CAP_GB RUNNER_DERIVED_DATA_CAP_GB \
-    WORKFLOWS_SIM_NAME RUNNER_INDEX RUNNER_CACHE_LOCK_WAIT_SECONDS RUNNER_TMP_DIR
+    WORKFLOWS_SIM_NAME RUNNER_INDEX RUNNER_CACHE_LOCK_WAIT_SECONDS
   # The platform layer the installed hook wrappers name.
   export RUNNER_PLATFORM=macos
   export FREE_FILE="$BASE/free-kb"
@@ -342,18 +342,24 @@ exec /bin/rm "$@"'
   [ -z "$(removed)" ] || fail "rm ran: $(removed)"
 }
 
-# Linux leaves TMPDIR unset: /tmp is where the jobs' temporary files go there.
-# RUNNER_TMP_DIR stands in for /tmp, so no test prunes the machine's own.
-@test "an unset TMPDIR prunes /tmp's old entries" {
+# A Mac's hook with no TMPDIR prunes nothing, as before the platform layer: the
+# fallback is the platform's (platform_tmp_dir), and a Mac's is none. The rm
+# here refuses anything outside $BASE, so a fallback to the machine's own /tmp
+# coming back fails this test instead of pruning it.
+@test "an unset TMPDIR prunes nothing on a Mac" {
   local system_tmp="$BASE/system-tmp"
-  fill "$system_tmp/metro-cache" "$system_tmp/haste-map-app"
+  fill "$system_tmp/metro-cache"
   touch -t 202001010000 "$system_tmp/metro-cache"
+  stub_cmd rm 'for argument in "$@"; do
+  case "$argument" in -*) ;; "$BASE"/*) ;; *) echo "refused to remove $argument" >&2; exit 1 ;; esac
+done
+exec /bin/rm "$@"'
   unset TMPDIR
-  RUNNER_TMP_DIR="$system_tmp" cleanup completed
+  BASE="$BASE" cleanup completed
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ ! -e "$system_tmp/metro-cache" ] || fail "the day-old entry is still there: $output"
-  [ -f "$system_tmp/haste-map-app/file" ] || fail "the new entry was removed"
-  contains "$output" "removed this user's entries older than a day from $system_tmp" || fail "output: $output"
+  [ -f "$system_tmp/metro-cache/file" ] || fail "an old entry was pruned without TMPDIR: $output"
+  not_contains "$output" "entries older than a day" || fail "pruned a temporary directory: $output"
+  not_contains "$output" "could not remove the old entries" || fail "tried to prune one: $output"
 }
 
 @test "a missing, malformed or unknown RUNNER_PLATFORM is refused before anything is cleaned" {

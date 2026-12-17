@@ -50,6 +50,8 @@
 #                               runner I's iPhone simulator (simctl)
 #   platform_caches             the platform's kept caches, `name|path|cap
 #                               variable|default cap|short name`
+#   platform_tmp_dir            the temporary directory the job hooks prune:
+#                               TMPDIR, or nothing when it is unset
 #   platform_github_app_key APP_ID
 #                               the GitHub App's private key, in PEM, from the
 #                               login keychain
@@ -447,6 +449,12 @@ platform_caches() {
     "Xcode DerivedData" "$HOME/Library/Developer/Xcode/DerivedData" RUNNER_DERIVED_DATA_CAP_GB 30 DerivedData \
     "CocoaPods cache" "$HOME/Library/Caches/CocoaPods" RUNNER_COCOAPODS_CAP_GB 10 CocoaPods
 }
+
+# platform_tmp_dir: the per-user temporary directory whose day-old entries the
+# job hooks prune: TMPDIR, which macOS sets for every login. Unset, nothing:
+# a hook started without it prunes no temporary directory, never the shared
+# /private/tmp.
+platform_tmp_dir() { printf '%s\n' "${TMPDIR:-}"; }
 
 # platform_github_app_key APP_ID: the GitHub App's private key, in PEM, on
 # stdout. The login keychain keeps it, as the base64 of the PEM, under the

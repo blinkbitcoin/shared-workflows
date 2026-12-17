@@ -66,10 +66,11 @@
 # A malformed cap or minimum fails the job at start; at completion it is a
 # warning, and that cache is left alone.
 #
-# The cleaning deletes only inside $HOME and RUNNER_DIR/_work, and in $TMPDIR
-# (/tmp when it is unset, as on Linux; RUNNER_TMP_DIR moves that for the tests)
-# only entries this user owns that are more than a day old. RUNNER_DIR defaults
-# to two levels above this script, where the host adapter puts it.
+# The cleaning deletes only inside $HOME and RUNNER_DIR/_work, and in the
+# platform's temporary directory (platform_tmp_dir: on a Mac TMPDIR, and none
+# when it is unset) only entries this user owns that are more than a day old.
+# RUNNER_DIR defaults to two levels above this script, where the host adapter
+# puts it.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 # shellcheck source=scripts/lib/common.sh
@@ -340,12 +341,13 @@ for cache_index in "${!cache_names[@]}"; do
 done
 
 # Metro's and Jest's haste caches, and whatever else a job left in the
-# per-user temporary directory, once it is a day old: TMPDIR, or /tmp where it
-# is unset (Linux), which RUNNER_TMP_DIR moves for the tests. Every runner on
-# the machine runs as this user, so it is shared too: a metro-cache keeps the
-# time it was made while another runner's Metro uses it, so it is pruned only
-# under the lock and while no other runner is busy.
-tmp="${TMPDIR:-${RUNNER_TMP_DIR:-/tmp}}"
+# per-user temporary directory, once it is a day old. Which directory that is
+# when TMPDIR is unset is the platform's to say (platform_tmp_dir): none on a
+# Mac, so nothing is pruned there. Every runner on the machine runs as this
+# user, so it is shared too: a metro-cache keeps the time it was made while
+# another runner's Metro uses it, so it is pruned only under the lock and while
+# no other runner is busy.
+tmp="$(platform_tmp_dir)" || tmp=""
 if [ -n "$tmp" ] && [ -d "$tmp" ]; then
   tmp_real="$(cd "$tmp" && pwd -P)"
   if [ "$tmp_real" = / ]; then
