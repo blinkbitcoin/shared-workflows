@@ -17,8 +17,10 @@
 # older image (recreated with a yes, refused without), with a config that
 # cannot be read (left alone), or is created; and --boot with an emulator running (at
 # the top of a long list), started with and without CI's flags, and one that
-# never finishes booting. --sdk-only: the command-line tools and platform-tools
-# into ANDROID_HOME with no app, mise, .env.local or emulator, a second run
+# never finishes booting. --sdk-only: the command-line tools, platform-tools
+# and the emulator package (which every runner's first Android jobs would
+# otherwise download into the shared SDK at once) into ANDROID_HOME with no
+# app, mise, .env.local or virtual device, a second run
 # changing nothing, no yes, ANDROID_HOME unset or relative, --boot refused,
 # and Java missing, too old or of no version it can read.
 #
@@ -430,7 +432,7 @@ EOF
   [ -z "$(calls android)" ] || fail "installed anyway: $(calls android)"
 }
 
-@test "--sdk-only installs the command-line tools and platform-tools into ANDROID_HOME, without an app" {
+@test "--sdk-only installs the command-line tools, platform-tools and the emulator into ANDROID_HOME, without an app" {
   local sdk="$WORK/runner-sdk"
   rm -rf "$APP/node_modules"
   cd "$WORK"
@@ -438,11 +440,12 @@ EOF
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ -x "$sdk/cmdline-tools/latest/bin/android" ] || fail "command-line tools not unpacked"
   contains "$(calls curl)" "commandlinetools-linux-" || fail "curl: $(calls curl)"
-  [ "$(installs)" = platform-tools ] || fail "installs: $(installs)"
-  [ -f "$sdk/platform-tools/source.properties" ] || fail "platform-tools not in $sdk"
+  [ "$(installs)" = "platform-tools
+emulator" ] || fail "installs: $(installs)"
+  [ -f "$sdk/platform-tools/source.properties" ] && [ -f "$sdk/emulator/source.properties" ] || fail "platform-tools or the emulator not in $sdk"
   [ -z "$(calls avdmanager)$(calls emulator)$(calls mise)" ] || fail "made an emulator or used mise: $(cat "$LOG")"
   [ ! -e "$APP/.env.local" ] && [ ! -e "$WORK/.env.local" ] || fail "wrote a .env.local"
-  contains "$output" "The Android SDK a runner builds on is in $sdk: the command-line tools and platform-tools." ||
+  contains "$output" "The Android SDK a runner builds on is in $sdk: the command-line tools, platform-tools and the emulator." ||
     fail "output: $output"
   : >"$LOG"
   ANDROID_HOME="$sdk/" FAKE_OS=Linux FAKE_ARCH=x86_64 run_sdk_only

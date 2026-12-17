@@ -665,6 +665,8 @@ idle" ] || fail "busy: $status $output"
   stub_calls apt-get | sed -n 2p | grep -q '^install -y -qq --no-install-recommends ca-certificates jq unzip zip rsync python3 perl build-essential zstd xz-utils openjdk-17-jdk-headless gh libasound2t64 ' ||
     fail "one install of the missing ones: $(stub_calls apt-get)"
   ! stub_calls apt-get | grep -qw git || fail "an installed package was installed again: $(stub_calls apt-get)"
+  # flock, which android-sdk-install.sh holds on the shared SDK.
+  stub_calls apt-get | sed -n 2p | grep -qw util-linux || fail "no util-linux: $(stub_calls apt-get)"
   stub_calls sudo | grep -q '^env DEBIAN_FRONTEND=noninteractive apt-get install' || fail "sudo: $(stub_calls sudo)"
   contains "$output" "ok    installed ca-certificates jq" || fail "output: $output"
   [ -z "$(calls android.sh)" ] && [ -z "$(stub_calls mise)" ] || fail "more than the packages: $(cat "$CALLS") $(stub_calls mise)"

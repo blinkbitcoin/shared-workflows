@@ -10,11 +10,11 @@
 #   --yes       accept the Android SDK licences without asking (CI)
 #   --boot      also start the emulator and wait until it has booted
 #   --sdk-only  only the SDK a self-hosted runner's jobs build on: the
-#               command-line tools at the pin and platform-tools, into
-#               ANDROID_HOME, with no app: no React Native catalogue, no mise,
-#               no .env.local and no emulator. Java 17 or later must be on PATH
-#               (the runner setup installs it); the jobs add the rest of the SDK
-#               they ask for.
+#               command-line tools at the pin, platform-tools and the emulator
+#               package, into ANDROID_HOME, with no app: no React Native
+#               catalogue, no mise, no .env.local and no virtual device. Java 17
+#               or later must be on PATH (the runner setup installs it); the
+#               jobs add the rest of the SDK they ask for.
 set -euo pipefail
 # shellcheck source=scripts/setup/lib.sh
 . "$(dirname "$0")/lib.sh"
@@ -118,10 +118,12 @@ read -ra agp_defaults <<<"$ANDROID_AGP_DEFAULT_PACKAGES"
 # React Native's own SDK, then what every app compiles against and targets
 # (versions.json platforms.android: an Expo app through the build-properties
 # preset, a bare one in android/build.gradle), each once when they are the same.
-# --sdk-only: platform-tools alone, whose install also accepts the SDK's
-# licence (in $SDK/licenses), which the jobs' sdkmanager and Gradle then find.
+# --sdk-only: platform-tools, whose install also accepts the SDK's licence (in
+# $SDK/licenses), which the jobs' sdkmanager and Gradle then find; and the
+# emulator, which every runner's first Android E2E job would otherwise download
+# into the one shared SDK at the same moment.
 if [ "$sdk_only" = 1 ]; then
-  wanted=(platform-tools)
+  wanted=(platform-tools emulator)
 else
   wanted=(
     platform-tools
@@ -163,7 +165,7 @@ for package in "${packages[@]}"; do
 done
 
 if [ "$sdk_only" = 1 ]; then
-  printf '\nThe Android SDK a runner builds on is in %s: the command-line tools and platform-tools.\n' "$SDK"
+  printf '\nThe Android SDK a runner builds on is in %s: the command-line tools, platform-tools and the emulator.\n' "$SDK"
   exit 0
 fi
 
