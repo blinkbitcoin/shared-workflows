@@ -442,12 +442,13 @@ platform_device_remove() {
 # every platform keeps, one `name|path|cap variable|default cap|short name`
 # line each: the cap variable names its size cap in whole gigabytes, the
 # default is the cap the job hooks keep when it is unset (host-setup.sh's
-# default too), and the short name is the status listing's. DerivedData is
-# the one directory every runner builds into.
+# default too), and the short name is the status listing's. Listed in that
+# listing's order, after the pnpm store: CocoaPods, then DerivedData, the one
+# directory every runner builds into.
 platform_caches() {
   printf '%s|%s|%s|%s|%s\n' \
-    "Xcode DerivedData" "$HOME/Library/Developer/Xcode/DerivedData" RUNNER_DERIVED_DATA_CAP_GB 30 DerivedData \
-    "CocoaPods cache" "$HOME/Library/Caches/CocoaPods" RUNNER_COCOAPODS_CAP_GB 10 CocoaPods
+    "CocoaPods cache" "$HOME/Library/Caches/CocoaPods" RUNNER_COCOAPODS_CAP_GB 10 CocoaPods \
+    "Xcode DerivedData" "$HOME/Library/Developer/Xcode/DerivedData" RUNNER_DERIVED_DATA_CAP_GB 30 DerivedData
 }
 
 # platform_tmp_dir: the per-user temporary directory whose day-old entries the

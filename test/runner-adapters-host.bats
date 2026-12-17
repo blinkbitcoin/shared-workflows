@@ -30,7 +30,7 @@
 # numbered directory with config.sh counted as a runner, and a sort of them
 # failing; the free space unreadable at the end); adapter_status (no runners; each
 # runner's name, state, GUI session, busy mark, last job and work directory;
-# the disk and the shared caches); and adapter_remove (every runner, the
+# the disk and the shared caches, in their order); and adapter_remove (every runner, the
 # toolchain and RUNNER_HOME; nothing to remove; an unregistered runner needing
 # no token).
 #
@@ -521,6 +521,9 @@ set_up() {
   contains "$output" "==> no runners in $RUNNER_HOME" || fail "output: $output"
   contains "$output" "ok    200 GB free on /" || fail "output: $output"
   contains "$output" "ok    pnpm store   0" || fail "output: $output"
+  # The caches in the order the status has always listed them.
+  [ "$(printf '%s\n' "$output" | sed -nE 's/^ *ok +(pnpm store|CocoaPods|DerivedData) .*/\1/p' | tr '\n' ',')" = "pnpm store,CocoaPods,DerivedData," ] ||
+    fail "caches out of order: $output"
   mkdir -p "$HOME/Library/Caches/CocoaPods"
   in_adapter adapter_status
   contains "$output" "ok    CocoaPods    1.5G" || fail "output: $output"

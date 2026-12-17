@@ -381,11 +381,11 @@ esac'
   [ ! -e "$STATE/sims/mac-one-1" ] || fail "the simulator stayed"
 }
 
-@test "platform_caches names Xcode's DerivedData and CocoaPods' cache with their cap variables, default caps and short names" {
+@test "platform_caches names CocoaPods' cache and Xcode's DerivedData, in the status listing's order, with their cap variables, default caps and short names" {
   in_platform platform_caches
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$output" = "Xcode DerivedData|$HOME/Library/Developer/Xcode/DerivedData|RUNNER_DERIVED_DATA_CAP_GB|30|DerivedData
-CocoaPods cache|$HOME/Library/Caches/CocoaPods|RUNNER_COCOAPODS_CAP_GB|10|CocoaPods" ] || fail "output: $output"
+  [ "$output" = "CocoaPods cache|$HOME/Library/Caches/CocoaPods|RUNNER_COCOAPODS_CAP_GB|10|CocoaPods
+Xcode DerivedData|$HOME/Library/Developer/Xcode/DerivedData|RUNNER_DERIVED_DATA_CAP_GB|30|DerivedData" ] || fail "output: $output"
 }
 
 @test "platform_tmp_dir prints TMPDIR, and nothing when it is unset, so a Mac's hook prunes no temporary directory then" {
