@@ -611,7 +611,7 @@ nothing. As you, through `sudo`:
 | `RUNNER_HOME`, owned by that user and readable by you | `sudo install -d -o github-runner -g github-runner -m 755 /opt/actions-runners` |
 | The machine never sleeps | `sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target` (only the unmasked ones) |
 | Unattended security upgrades stay on, and never reboot the machine mid-job | `Unattended-Upgrade::Automatic-Reboot "false";` written to `/etc/apt/apt.conf.d/52linux-runner` with `sudo tee` |
-| The hosted image's tools the jobs call (below) | `sudo apt-get update -qq`, then `sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends` of the missing ones |
+| The hosted image's tools the jobs call (below), before the toolchain, which needs `curl` and `make` from them | `sudo apt-get update -qq`, then `sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends` of the missing ones |
 | Each runner's systemd service, run as the runners' user | its unit written with `sudo tee /etc/systemd/system/actions.runner.opt-actions-runners-<i>.service`, then `sudo systemctl daemon-reload` and `sudo systemctl enable --now` it |
 | The one adb server the runners share, run as the runners' user; not with `--no-android-e2e` | its unit written with `sudo tee /etc/systemd/system/actions-runner-adb.service`, then `sudo systemctl daemon-reload` and `sudo systemctl enable --now` it, before any runner's |
 | A restart, when a runner's `.env` or `.path` changed | `sudo systemctl restart <unit>` |

@@ -35,8 +35,8 @@
 # platform_pnpm_store with pnpm, failing and absent, and
 # platform_runner_sha256_variable); and
 # platform_github_app_key (the PEM, a missing or
-# empty item, one that is not base64); and the machine's services, which a Mac
-# has none of.
+# empty item, one that is not base64); the machine's services, which a Mac
+# has none of; and platform_packages, nothing on a Mac.
 load test_helper
 load runner_helper
 
@@ -481,4 +481,10 @@ $HOME/Library/pnpm/store/v10" ] || fail "output: $output"
   in_platform 'platform_machine_services_ensure; platform_machine_services_status; platform_machine_services_remove'
   [ "$status" -eq 0 ] && [ -z "$output" ] || fail "$status: $output"
   [ -z "$(stub_calls sudo)$(stub_calls launchctl)" ] || fail "changed something: $(stub_calls sudo) $(stub_calls launchctl)"
+}
+
+@test "platform_packages does nothing on a Mac, whose toolchain.sh needs no packages first" {
+  in_platform platform_packages
+  [ "$status" -eq 0 ] && [ -z "$output" ] || fail "$status: $output"
+  [ -z "$(stub_calls sudo)$(cat "$CALLS")" ] || fail "changed something: $(stub_calls sudo) $(cat "$CALLS")"
 }

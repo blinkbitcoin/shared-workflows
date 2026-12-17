@@ -215,9 +215,10 @@ adapter_check() {
   ok "$RUNNER_COUNT runner$([ "$RUNNER_COUNT" = 1 ] || printf s) in $RUNNER_HOME"
 }
 
-# host_toolchain: mise's node, pnpm and ruby at the pins, and what the
-# platform adds (platform_toolchain), from one toolchain directory, as the
-# runners' user.
+# host_toolchain: what toolchain.sh needs from the system first
+# (platform_packages: on Linux the Ubuntu packages, curl and make among them),
+# then mise's node, pnpm and ruby at the pins, and what the platform adds
+# (platform_toolchain), from one toolchain directory, as the runners' user.
 host_toolchain() {
   local toolchain="$RUNNER_HOME/toolchain" scripts yes_flag=()
   step "toolchain and $PLATFORM_HOST_TOOLS"
@@ -232,6 +233,7 @@ host_toolchain() {
   # toolchain directory; on a Mac the shipped one).
   scripts="$(platform_setup_scripts_dir "$toolchain")" || exit 1
   group "Install the toolchain and check $PLATFORM_HOST_TOOLS"
+  platform_packages
   (cd "$toolchain" && platform_as_runner bash "$scripts/toolchain.sh" "${yes_flag[@]+"${yes_flag[@]}"}") ||
     die "toolchain.sh failed; fix what it named and re-run"
   platform_toolchain "$toolchain"

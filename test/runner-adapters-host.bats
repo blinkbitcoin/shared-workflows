@@ -786,6 +786,21 @@ unit_of() { bash -c ". '$REPO_ROOT/scripts/runner/platform/linux.sh'; platform_s
   contains "$output" "ok    labels linux-runner" || fail "output: $output"
 }
 
+@test "Linux: a fresh Ubuntu without curl or make gets the packages before toolchain.sh, which needs both" {
+  linux_machine
+  unset FAKE_PACKAGES_INSTALLED
+  # toolchain.sh fetches mise with curl and runs make install: on a machine
+  # without them it fails, as on Ubuntu Desktop.
+  printf '%s\n' 'for package in curl build-essential; do' \
+    '  grep -qx "$package" "$STATE/packages" || { echo "toolchain.sh: $package is not installed" >&2; exit 127; }' \
+    'done' \
+    'printf "toolchain.sh %s in %s\n" "$*" "$PWD" >>"$CALLS"' >"$HOST_SETUP_SCRIPTS/toolchain.sh"
+  linux_set_up 1
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(calls toolchain.sh)" = "toolchain.sh --yes in $RUNNER_HOME/toolchain" ] || fail "toolchain.sh: $(calls toolchain.sh)"
+  stub_calls apt-get | grep -q '^install .* curl .*build-essential' || fail "apt-get: $(stub_calls apt-get)"
+}
+
 @test "Linux: a second run changes nothing, and RUNNER_USER names another user" {
   linux_machine
   export RUNNER_COUNT=2

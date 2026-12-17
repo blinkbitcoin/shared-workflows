@@ -103,10 +103,11 @@
 #   platform_setup_scripts_dir TOOLCHAIN_DIR
 #                               the setup scripts (toolchain.sh, android.sh)
 #                               copied where the runners' user can run them
+#   platform_packages           the hosted runners' Ubuntu packages, which
+#                               toolchain.sh needs (curl, make), before it runs
 #   platform_toolchain TOOLCHAIN_DIR
-#                               what host mode installs beyond toolchain.sh: the
-#                               hosted runners' Ubuntu packages, yq, and the
-#                               Android SDK in TOOLCHAIN_DIR/android-sdk
+#                               what host mode installs beyond toolchain.sh: yq,
+#                               and the Android SDK in TOOLCHAIN_DIR/android-sdk
 #   platform_device_env I       runner I's .env lines: its emulator port, adb
 #                               serial and the SDK
 #   platform_machine_services_ensure, platform_machine_services_status,
@@ -734,15 +735,12 @@ platform_service_remove_hint() {
   printf 'sudo systemctl disable --now %s && sudo rm %s && sudo systemctl daemon-reload\n' "$unit" "$(linux_unit_file "$unit")"
 }
 
-# platform_toolchain TOOLCHAIN_DIR: what host mode installs beyond
-# toolchain.sh, which the host adapter has run already, each only when it is
-# missing: the Ubuntu packages GitHub's image has that the jobs call
-# (platform_parity_packages), in one apt-get install once agreed; yq at the
-# pin, for the runners' user, with mise; and the Android SDK the jobs build on,
-# in TOOLCHAIN_DIR/android-sdk (every runner's ANDROID_HOME), by android.sh
-# --sdk-only as the runners' user.
-platform_toolchain() {
-  local toolchain="$1" package installed missing=() user home current scripts yes_flag=()
+# platform_packages: the Ubuntu packages GitHub's image has that the jobs
+# call (platform_parity_packages), the missing ones in one apt-get install once
+# agreed. The host adapter runs it before toolchain.sh, which fetches mise with
+# curl and runs make, neither of which a fresh Ubuntu Desktop has.
+platform_packages() {
+  local package installed missing=()
   for package in $platform_parity_packages; do
     # shellcheck disable=SC2016 # dpkg-query's format, not an expansion
     installed="$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null)" || installed=""
@@ -757,7 +755,16 @@ platform_toolchain() {
       die "apt-get could not install ${missing[*]}"
     ok "installed ${missing[*]}"
   fi
+}
 
+# platform_toolchain TOOLCHAIN_DIR: what host mode installs beyond
+# toolchain.sh, which the host adapter has run already (after
+# platform_packages), each only when it is missing: yq at the pin, for the
+# runners' user, with mise; and the Android SDK the jobs build on, in
+# TOOLCHAIN_DIR/android-sdk (every runner's ANDROID_HOME), by android.sh
+# --sdk-only as the runners' user.
+platform_toolchain() {
+  local toolchain="$1" user home current scripts yes_flag=()
   user="$(linux_runner_user)"
   home="$(linux_runner_home)"
   current="$(platform_as_runner env PATH="$home/.local/bin:$PATH" mise current yq 2>/dev/null)" || current=""
