@@ -35,7 +35,8 @@
 # platform_pnpm_store with pnpm, failing and absent, and
 # platform_runner_sha256_variable); and
 # platform_github_app_key (the PEM, a missing or
-# empty item, one that is not base64).
+# empty item, one that is not base64); and the machine's services, which a Mac
+# has none of.
 load test_helper
 load runner_helper
 
@@ -474,4 +475,10 @@ $HOME/Library/pnpm/store/v10" ] || fail "output: $output"
   /bin/rm -f "$BATS_TEST_TMPDIR/stub-bin/pnpm"
   PATH="$BATS_TEST_TMPDIR/stub-bin:/usr/bin:/bin" in_platform platform_pnpm_store
   [ "$output" = "$HOME/Library/pnpm/store" ] || fail "no pnpm: $output"
+}
+
+@test "platform_machine_services_ensure, _status and _remove do nothing on a Mac, whose runners share no service" {
+  in_platform 'platform_machine_services_ensure; platform_machine_services_status; platform_machine_services_remove'
+  [ "$status" -eq 0 ] && [ -z "$output" ] || fail "$status: $output"
+  [ -z "$(stub_calls sudo)$(stub_calls launchctl)" ] || fail "changed something: $(stub_calls sudo) $(stub_calls launchctl)"
 }

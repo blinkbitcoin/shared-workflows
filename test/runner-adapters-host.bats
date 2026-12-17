@@ -34,14 +34,16 @@
 # toolchain and RUNNER_HOME; nothing to remove; an unregistered runner needing
 # no token). On Linux, against runner_helper_linux.bash's fake Ubuntu: three
 # runners end to end (the runners' user made and owning RUNNER_HOME, the
-# toolchain and the SDK as that user, each runner's .env with its adb server
-# and emulator ports, serial, SDK and caps, its service's unit written by the
-# setup and run as that user, the tokens in no sudo command line); a second
-# run, RUNNER_USER; lowering the count (service, registration, virtual device
-# and busy mark removed); a job's rewrites of svc.sh, .service and the unit
+# toolchain and the SDK as that user, the machine's one adb server enabled
+# before the runners, each runner's .env with its emulator port, serial, SDK
+# and caps and no adb server port of its own (an earlier one dropped), its
+# service's unit written by the setup and run as that user, the tokens in no
+# sudo command line); a second run, RUNNER_USER; lowering the count (service,
+# registration, virtual device and busy mark removed, the adb server kept); a job's rewrites of svc.sh, .service and the unit
 # template never run or obeyed by a re-run, a lowered count or --remove;
-# --status (systemd's state and the Linux caches); and --remove (the toolchain
-# and RUNNER_HOME, sudo rmdir, the sshd hint).
+# --status (systemd's state, the adb server's and the Linux caches); and
+# --remove (the adb server, the toolchain and RUNNER_HOME, sudo rmdir, the sshd
+# hint).
 #
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
 load test_helper
@@ -728,7 +730,7 @@ runner_user_at_home() {
 # unit_of I: runner I's systemd unit, as platform/linux.sh names it.
 unit_of() { bash -c ". '$REPO_ROOT/scripts/runner/platform/linux.sh'; platform_service_name '$RUNNER_HOME/$1'" </dev/null; }
 
-@test "Linux: three runners get their own service, virtual device, adb server and emulator ports, run as the runners' user" {
+@test "Linux: three runners get their own service, virtual device and emulator port, and share one adb server, run as the runners' user" {
   linux_machine
   linux_set_up 3
   [ "$status" -eq 0 ] || fail "exited $status: $output"
@@ -750,7 +752,7 @@ unit_of() { bash -c ". '$REPO_ROOT/scripts/runner/platform/linux.sh'; platform_s
     dir="$RUNNER_HOME/$index"
     port=$((5554 + 2 * (index - 1)))
     grep -qx "RUNNER_INDEX=$index" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
-    grep -qx "ANDROID_ADB_SERVER_PORT=$((5037 + 10 * (index - 1)))" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
+    ! grep -q '^ANDROID_ADB_SERVER_PORT=' "$dir/.env" || fail ".env $index names an adb server of its own: $(cat "$dir/.env")"
     grep -qx "WORKFLOWS_EMULATOR_PORT=$port" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
     grep -qx "ANDROID_SERIAL=emulator-$port" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
     grep -qx "ANDROID_HOME=$toolchain/android-sdk" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
@@ -769,6 +771,12 @@ unit_of() { bash -c ". '$REPO_ROOT/scripts/runner/platform/linux.sh'; platform_s
     contains "$output" "ok    emulator port $port" || fail "output: $output"
   done
   [ "$(cat "$STATE/active-$(unit_of 3)")" = active ] || fail "runner 3's service was not started"
+  # One adb server for the machine, its own unit, enabled before any runner's.
+  grep -qx "ExecStart=$toolchain/android-sdk/platform-tools/adb -P 5037 server nodaemon" "$PLATFORM_SYSTEMD_DIR/actions-runner-adb.service" ||
+    fail "adb unit: $(cat "$PLATFORM_SYSTEMD_DIR/actions-runner-adb.service" 2>&1)"
+  [ "$(stub_calls sudo | grep '^systemctl enable --now' | head -n 1)" = "systemctl enable --now actions-runner-adb.service" ] ||
+    fail "not enabled first: $(stub_calls sudo | grep '^systemctl enable')"
+  grep -q '^After=.*actions-runner-adb.service' "$PLATFORM_SYSTEMD_DIR/$(unit_of 1)" || fail "runner 1 not ordered after it: $(cat "$PLATFORM_SYSTEMD_DIR/$(unit_of 1)")"
   [ -z "$(calls svc.sh)" ] || fail "svc.sh ran: $(calls svc.sh)"
   # Written as the runners' user, and the token never in sudo's command lines.
   stub_calls sudo | grep -q "^-u github-runner -H bash -c runner_write_if_changed ()" || fail "not written as the runners' user"
@@ -824,6 +832,7 @@ unit_of() { bash -c ". '$REPO_ROOT/scripts/runner/platform/linux.sh'; platform_s
   contains "$output" "ok    no virtual device test-5556 to delete" || fail "output: $output"
   [ -d "$HOME/.android/avd/test.avd" ] && [ -f "$RUNNER_HOME/1/.runner" ] || fail "runner 1 or its device was touched"
   [ ! -e "$HOME/.linux-runner/busy/3" ] || fail "the removed runner's busy mark stayed"
+  [ -f "$PLATFORM_SYSTEMD_DIR/actions-runner-adb.service" ] || fail "the adb server went with a runner"
   ! grep -q removal-token "$(stub_log sudo)" || fail "the token reached sudo's command line"
 }
 
@@ -900,6 +909,21 @@ never_obeyed() {
   [ -z "$(ls -A "$PLATFORM_SYSTEMD_DIR")" ] || fail "units stayed: $(ls "$PLATFORM_SYSTEMD_DIR")"
 }
 
+@test "Linux: a re-run drops the adb server port an earlier setup gave each runner, and restarts it to read that" {
+  linux_machine
+  runner_user_at_home
+  linux_set_up 2
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  printf 'ANDROID_ADB_SERVER_PORT=5047\n' >>"$RUNNER_HOME/2/.env"
+  : >"$(stub_log sudo)"
+  RUNNER_COUNT=2 in_linux_adapter 'adapter_check; adapter_setup'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  ! grep -q ANDROID_ADB_SERVER_PORT "$RUNNER_HOME/2/.env" || fail ".env: $(cat "$RUNNER_HOME/2/.env")"
+  contains "$output" "ok    removed ANDROID_ADB_SERVER_PORT from .env" || fail "output: $output"
+  stub_calls sudo | grep -qx "systemctl restart $(unit_of 2)" || fail "not restarted: $(stub_calls sudo | grep systemctl)"
+  ! stub_calls sudo | grep -qx "systemctl restart $(unit_of 1)" || fail "runner 1 restarted: $(stub_calls sudo | grep systemctl)"
+}
+
 @test "Linux: --status lists each runner's systemd state, and the runners' user's caches" {
   linux_machine
   runner_user_at_home
@@ -913,6 +937,8 @@ never_obeyed() {
   contains "$output" "ok    state     running, in the system's service manager (systemd)" || fail "output: $output"
   contains "$output" "ok    state     loaded, not running, in the system's service manager (systemd)" || fail "output: $output"
   contains "$output" "ok    Gradle       1.5G" || fail "output: $output"
+  contains "$output" "==> the machine's adb server (actions-runner-adb.service)
+  ok    state     running" || fail "adb server: $output"
   [ "$(printf '%s\n' "$output" | sed -nE 's/^ *ok +(pnpm store|Gradle|Android) .*/\1/p' | tr '\n' ',')" = "pnpm store,Gradle,Android," ] ||
     fail "caches: $output"
 }
@@ -930,5 +956,7 @@ never_obeyed() {
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ ! -e "$RUNNER_HOME" ] || fail "RUNNER_HOME stayed: $(ls -A "$RUNNER_HOME")"
   stub_calls sudo | grep -qx "rmdir $RUNNER_HOME" || fail "RUNNER_HOME not removed with sudo: $(stub_calls sudo | grep rmdir)"
+  [ ! -e "$PLATFORM_SYSTEMD_DIR/actions-runner-adb.service" ] || fail "the adb server stayed"
+  contains "$output" "ok    stopped and removed the adb server actions-runner-adb.service" || fail "output: $output"
   contains "$output" "ok    the toolchain mise installed, the Ubuntu packages and the shared caches stay on the machine" || fail "output: $output"
 }

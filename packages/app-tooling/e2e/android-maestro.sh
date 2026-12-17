@@ -41,9 +41,9 @@ workflows_run_hook WORKFLOWS_E2E_SETUP_SCRIPT || die "WORKFLOWS_E2E_SETUP_SCRIPT
 bash "$HERE/app-launch.sh" android || die "app-launch.sh android failed"
 
 # Several self-hosted Linux runners on one machine each boot an emulator, and
-# every adb server sees them all, so the runner's .env names its own with
-# ANDROID_SERIAL (emulator-<port>). adb reads it itself; Maestro is told, as
-# ios-maestro.sh tells it the simulator. Unset (a GitHub-hosted runner, a
+# the machine's one adb server sees them all, so the runner's .env names its
+# own with ANDROID_SERIAL (emulator-<port>). adb reads it itself; Maestro is
+# told, as ios-maestro.sh tells it the simulator. Unset (a GitHub-hosted runner, a
 # developer's machine), Maestro picks the one emulator it finds.
 device=()
 [ -n "${ANDROID_SERIAL:-}" ] && device=(--device "$ANDROID_SERIAL")

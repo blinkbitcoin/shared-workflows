@@ -71,8 +71,9 @@ maestro_calls() { grep '^maestro ' "$CALLS"; }
 }
 
 # Several self-hosted Linux runners on one machine each boot an emulator, and
-# every adb server sees them all; the runner's .env names its own with
-# ANDROID_SERIAL (emulator-<port>), which adb reads itself and Maestro is given.
+# the machine's one adb server sees them all; the runner's .env names its own
+# with ANDROID_SERIAL (emulator-<port>), which adb reads itself and Maestro is
+# given.
 @test "with ANDROID_SERIAL set, the suite runs on that emulator" {
   ANDROID_SERIAL=emulator-5556 suite
   [ "$status" -eq 0 ] || fail "exited $status: $output"

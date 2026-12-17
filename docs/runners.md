@@ -613,8 +613,9 @@ nothing. As you, through `sudo`:
 | Unattended security upgrades stay on, and never reboot the machine mid-job | `Unattended-Upgrade::Automatic-Reboot "false";` written to `/etc/apt/apt.conf.d/52linux-runner` with `sudo tee` |
 | The hosted image's tools the jobs call (below) | `sudo apt-get update -qq`, then `sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends` of the missing ones |
 | Each runner's systemd service, run as the runners' user | its unit written with `sudo tee /etc/systemd/system/actions.runner.opt-actions-runners-<i>.service`, then `sudo systemctl daemon-reload` and `sudo systemctl enable --now` it |
+| The one adb server the runners share, run as the runners' user; not with `--no-android-e2e` | its unit written with `sudo tee /etc/systemd/system/actions-runner-adb.service`, then `sudo systemctl daemon-reload` and `sudo systemctl enable --now` it, before any runner's |
 | A restart, when a runner's `.env` or `.path` changed | `sudo systemctl restart <unit>` |
-| `--remove` | `sudo systemctl disable --now <unit>`, `sudo rm` of its unit file and `sudo systemctl daemon-reload` for each runner, then `sudo rmdir /opt/actions-runners` |
+| `--remove` | `sudo systemctl disable --now <unit>`, `sudo rm` of its unit file and `sudo systemctl daemon-reload` for each runner, then the same for the adb server, then `sudo rmdir /opt/actions-runners` |
 
 **The units are the setup's own, never the runner's.** Every runner directory
 belongs to the runners' user, so any job can rewrite what lies in any of them:
@@ -673,13 +674,24 @@ work directory, job hooks and `.env`, which the runner hands to every job:
 | --- | --- | --- |
 | `RUNNER_INDEX` | `i` | the job hooks: the runner's busy mark |
 | `WORKFLOWS_PORT_OFFSET` | `100 * (i - 1)` | the E2E scripts: Metro's and the mock API's ports, as on a Mac |
-| `ANDROID_ADB_SERVER_PORT` | `5037 + 10 * (i - 1)` | adb: the runner's own adb server |
 | `WORKFLOWS_EMULATOR_PORT` | `5554 + 2 * (i - 1)` | `emulator-port.sh`: the emulator's console port (adb takes the next one) and the device's name |
 | `ANDROID_SERIAL` | `emulator-<that port>` | adb, and `android-maestro.sh`, which passes it to Maestro as `--device` |
 | `ANDROID_HOME` | `/opt/actions-runners/toolchain/android-sdk` | the Android steps: the machine's one SDK, shared by every runner |
 
 and the job hooks' settings: `RUNNER_MIN_FREE_GB` (60) and the three cache
-caps below. **At most 16 runners with Android E2E:** `android-emulator-runner`
+caps below.
+
+**One adb server for the machine.** Maestro, and the dadb library it reaches
+the device through, talk to an adb server on port 5037 only, whatever
+`ANDROID_ADB_SERVER_PORT` says. So the runners share one server, on 5037, which
+the setup runs as a systemd service of its own (`actions-runner-adb.service`:
+the shared SDK's `adb -P 5037 server nodaemon`, as the runners' user,
+`Restart=always`), started before the runners' services. Started by systemd,
+it belongs to no job, so the orphan cleanup at the end of one runner's job,
+which kills every process that job started, never takes down the server
+another runner's suite is using. `ANDROID_SERIAL` (above) picks each runner's
+own emulator among the ones that server sees. `--status` shows its state;
+`--remove` removes it with the last runner. **At most 16 runners with Android E2E:** `android-emulator-runner`
 takes console ports 5554 to 5584 only, two apart, so the setup refuses a
 17th unless `--no-android-e2e`. An app's mock API on runner 2 and up listens
 on the moved port, which an Android app reaches only through its flows'
@@ -792,7 +804,7 @@ steps the runner's `WORKFLOWS_EMULATOR_PORT` from its `.env` (which
 even, 5554 to 5584, the range `android-emulator-runner` accepts) and a device
 name made from it (`test` at 5554, else `test-<port>`): the action keeps every
 device in `~/.android/avd` whatever `ANDROID_AVD_HOME` says, so two runners of
-one user need a name each. Every adb server on the machine sees every
+one user need a name each. The machine's one adb server sees every
 emulator, so the `.env` also sets `ANDROID_SERIAL=emulator-<port>`: adb reads
 it itself, and `android-maestro.sh` passes it to Maestro as `--device`, as
 `ios-maestro.sh` passes the simulator's `--udid`.
