@@ -310,7 +310,7 @@ same sha, which is how a release refuses to build on a red `main`.
 | `scripts/native/`      | Prebuild, pods, the iOS and Android build and packaging steps; `expo/` and `bare/` hold what differs per native stack     |
 | `scripts/release/`     | Version resolution, fingerprints, build info, store notes (and their draft into the release PR), assets, hashes, secrets |
 | `scripts/security/`    | `check-security.yml`: a runner per scanner job, `scan.sh` (every job, then the verdict), the custom Semgrep rules, the CI bridges |
-| `scripts/runner/`      | A self-hosted macOS runner: the Mac and the runner set up, and the hooks that clean before and after every job            |
+| `scripts/runner/`      | Self-hosted macOS and Linux runners: the machine and the runners set up, and the hooks that clean before and after every job |
 | `scripts/setup/`       | A consumer's machine setup: toolchain, Android SDK and emulator, iOS, and all of them in order                            |
 | `scripts/ota/`         | Fingerprint baseline and gate, export, publish, smoke                                                                     |
 | `scripts/web/`         | Expo web export, Playwright install, cache keys, run                                                                      |
@@ -378,7 +378,9 @@ Two repo variables are worth setting. `E2E_IOS=true` runs the iOS suite on
 every push to `main` — macOS bills at ten times the Linux rate on a private repo, free on a public one, so it is opt-in
 per repo, and a PR runs it only with an `e2e:ios` label.
 `WORKFLOWS_MACOS_RUNNER` moves iOS off `xcode-27` onto another label or a
-self-hosted box, one with the pinned Xcode.
+self-hosted box, one with the pinned Xcode; a caller's `linux-runner` moves
+Android E2E onto a self-hosted Ubuntu machine the same way
+([runners](docs/runners.md)).
 
 A few optional secrets. `pr-release.yml` starts the release PR's CI itself
 (its `ci-workflow` input, through `scripts/release/dispatch-release-pr-ci.sh`),
@@ -404,7 +406,7 @@ they do not have to be rediscovered. The rest explain the parts that surprise
 people — [**cache keys**](docs/cache-keys.md) (what invalidates a cache),
 [**forensics**](docs/forensics.md) (what a failed E2E run leaves behind),
 [**runners**](docs/runners.md) (labels, billing, KVM, disk, the self-hosted
-Mac) and its [**tart mode**](docs/runners-tart.md) (a fresh virtual machine per job).
+Mac and Linux machine) and the Mac's [**tart mode**](docs/runners-tart.md) (a fresh virtual machine per job).
 
 [**Release runbook**](docs/release-runbook.md) is everything between a merged
 PR and users having it: the release steps, versions and build numbers, store

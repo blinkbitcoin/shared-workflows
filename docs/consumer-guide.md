@@ -3903,17 +3903,20 @@ APK calls onto a moved one, since an emulator asks for Metro at 10.0.2.2, which
 `adb reverse` never sees, so an Android app reaches a moved mock API only
 through the port a flow's `launchApp` arguments give it.
 
-So an app on a self-hosted Mac with several runners must take the ports it is
-told: read `WORKFLOWS_MOCK_API_PORT` with `Settings.get` on iOS as above, and
-on both platforms have every flow's `launchApp` pass
+A self-hosted Linux machine with several runners (`setup-linux-runner`) moves
+the ports by the same offset, so this holds for its Android jobs too.
+
+So an app on a self-hosted Mac or Linux machine with several runners must take
+the ports it is told: read `WORKFLOWS_MOCK_API_PORT` with `Settings.get` on iOS
+as above, and on both platforms have every flow's `launchApp` pass
 `${WORKFLOWS_MOCK_API_PORT}` on. An app that does none of this works only where
-the offset is 0: on hosted runners, on runner 1, and on a Mac set up with
+the offset is 0: on hosted runners, on runner 1, and on a machine set up with
 `--runners 1`. On runner 2 and up it fails even with no other job running: its
 mock API listens on 8182 or above while the app calls the 8082 its build holds
 (an Expo app's Release bundle bakes it in), so every flow that needs the API
 fails, and when runner 1 runs a job at the same time the app reaches runner 1's
 mock API instead. Until it reads the port, run its E2E jobs on hosted runners
-or on a one-runner Mac ([runners](runners.md)).
+or on a one-runner machine ([runners](runners.md)).
 
 `e2e-setup-script` / `e2e-teardown-script` are **consumer-relative file
 paths**, not package.json script names, run via `bash` by
@@ -4000,6 +4003,15 @@ term from the example's `ios:` expression.
 (`vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27'`), falling back to `xcode-27`, the GitHub-hosted image with the Xcode this family pins (see [Platform versions](#platform-versions)) —
 `WORKFLOWS_MACOS_RUNNER` is a convention documented here and in `docs/runners.md`,
 not an input any workflow defaults on its own.
+
+`linux-runner` moves the Android jobs the same way: the example passes none,
+so they run on `ubuntu-latest`, and an app with a self-hosted Linux machine
+(set up with `setup-linux-runner`, [`docs/runners.md`](runners.md),
+"Self-hosted Linux runner") passes its label, for example as
+`linux-runner: ${{ vars.WORKFLOWS_LINUX_RUNNER || 'ubuntu-latest' }}`. It
+names the runner of both Android jobs, the APK build and the emulator suite.
+A machine set up with `--no-android-e2e` carries the label `no-android-e2e`
+and can run no emulator: never point this workflow at it.
 
 ## Platform versions
 
