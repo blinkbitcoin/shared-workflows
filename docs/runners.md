@@ -641,8 +641,9 @@ hooks, and the toolchain in `/opt/actions-runners/toolchain`: mise with the
 node, pnpm and Ruby pins (`toolchain.sh`), `yq` at its pin
 (`mise use --global`: Ubuntu's `yq` package is a different program), and the
 Android SDK (`setup/android.sh --sdk-only`: the command-line tools at their
-pin and platform-tools, into `/opt/actions-runners/toolchain/android-sdk`; the
-jobs add the emulator, system image and build tools they ask for).
+pin, platform-tools and the emulator, into
+`/opt/actions-runners/toolchain/android-sdk`; the jobs add the system image
+and build tools they ask for).
 
 The setup refuses a runners' user in the `sudo`, `admin` or `wheel` group, or
 in `docker` (which is root on the machine): remove it
@@ -655,6 +656,7 @@ Ubuntu's packages:
 | Tools | Ubuntu packages |
 | --- | --- |
 | `git`, `curl`, `jq`, `unzip`, `zip`, `rsync`, `python3`, `shasum`, `make` and the compilers, `zstd`, `xz`, `gh` | `git`, `ca-certificates`, `curl`, `jq`, `unzip`, `zip`, `rsync`, `python3`, `perl`, `build-essential`, `zstd`, `xz-utils`, `gh` |
+| `flock`, which the Android jobs hold on the shared SDK (below) | `util-linux` (Ubuntu always has it) |
 | Java 17 (`bundletool`, and `sdkmanager` at setup) | `openjdk-17-jdk-headless` |
 | The libraries Playwright's Chromium loads, and a virtual display | `libasound2t64`, `libatk-bridge2.0-0t64`, `libatk1.0-0t64`, `libatspi2.0-0t64`, `libcairo2`, `libcups2t64`, `libdbus-1-3`, `libdrm2`, `libgbm1`, `libglib2.0-0t64`, `libnspr4`, `libnss3`, `libpango-1.0-0`, `libx11-6`, `libxcb1`, `libxcomposite1`, `libxdamage1`, `libxext6`, `libxfixes3`, `libxkbcommon0`, `libxrandr2`, `xvfb`, `fonts-liberation`, `fonts-noto-color-emoji` |
 | The libraries the Android emulator loads | `libpulse0`, `libgl1`, `libxcursor1`, `libxi6`, `libxtst6`, `libx11-xcb1` |
@@ -751,8 +753,15 @@ hosted runners: put no signing keys or store credentials on the machine.
 - **Host mode only for now.** Jobs share one user and one machine, as in the
   Mac's host mode; a fresh container per job is not here yet.
 - **16 runners with Android E2E** (above).
-- **One shared SDK.** Two jobs installing SDK packages into it at the same
-  moment can collide (`sdkmanager` takes no lock); re-run the job that failed.
+- **One shared SDK.** `sdkmanager` takes no lock, so the Android E2E job's
+  install step (`scripts/ci/android-sdk-install.sh`) holds `flock` on
+  `<SDK>/.workflows-sdk.lock` on a self-hosted runner, and installs under it
+  everything `android-emulator-runner` will ask for (the emulator, the system
+  image, platform-tools and the platform), so a second job waits instead of
+  colliding. What the lock does not cover: `build-tools`, which the action
+  also installs, and what Gradle downloads on demand (build-tools, an NDK).
+  Two jobs fetching one of those into the SDK at the same moment, as when an
+  app moves to a new version, can still collide; re-run the job that failed.
 - **Java comes from Ubuntu**, `openjdk-17-jdk-headless`, not from a pin in
   `versions.json`.
 - **A warm snapshot is tied to the emulator that made it.** After a job

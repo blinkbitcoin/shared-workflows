@@ -148,14 +148,17 @@ platform_versions="$platform_dir/../../lib/versions.sh"
 # What GitHub's Ubuntu image has that the Linux jobs call and no workflow step
 # installs (docs/runners.md, "Self-hosted Linux runner"): the tools, Java 17
 # (bundletool, and sdkmanager at setup), the libraries Playwright's Chromium
-# and the Android emulator load. yq is not here: Ubuntu's yq is another
+# and the Android emulator load, and util-linux for the flock that
+# android-sdk-install.sh holds on the shared SDK (Ubuntu always has it; named so
+# a machine without it gets it). yq is not here: Ubuntu's yq is another
 # program, so platform_toolchain installs the pinned one with mise.
 platform_parity_packages="ca-certificates curl git jq unzip zip rsync python3 perl build-essential zstd xz-utils
 openjdk-17-jdk-headless gh
 libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2
 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6
 libxfixes3 libxkbcommon0 libxrandr2 xvfb fonts-liberation fonts-noto-color-emoji
-libpulse0 libgl1 libxcursor1 libxi6 libxtst6 libx11-xcb1"
+libpulse0 libgl1 libxcursor1 libxi6 libxtst6 libx11-xcb1
+util-linux"
 # The most runners with Android E2E: android-emulator-runner takes console
 # ports 5554 to 5584, two apart.
 platform_emulator_runners=16

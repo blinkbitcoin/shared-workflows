@@ -677,9 +677,17 @@ jobs:
       # no retry, so a download that lands corrupt kills the job before Maestro
       # runs. Installing it here first buys two retries with a purge in
       # between; the action then finds the package current and skips it - the
-      # same no-op property the system-image cache below relies on.
+      # same no-op property the system-image cache below relies on. On a
+      # self-hosted runner, whose SDK every runner on the machine shares, it
+      # installs under the SDK's lock the emulator, system image, platform-tools
+      # and platform the action will ask for, from the API level, target and
+      # arch both emulator steps below are given.
       - name: Install Android emulator package
         timeout-minutes: 15
+        env:
+          WORKFLOWS_ANDROID_API_LEVEL: ${{ inputs.android-api-level }}
+          WORKFLOWS_ANDROID_TARGET: default
+          WORKFLOWS_ANDROID_ARCH: x86_64
         run: bash "$WORKFLOWS_DIR/scripts/ci/android-sdk-install.sh" emulator
       # Not on a self-hosted runner: the system image stays in its SDK and the
       # virtual device under ~/.android/avd between jobs, so these two caches,

@@ -2379,6 +2379,25 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
   done
 }
 
+# On a self-hosted runner every runner shares one SDK, and android-sdk-install.sh
+# installs, under its lock, what android-emulator-runner will ask for, so the
+# action's unlocked sdkmanager finds it current (its own test). It learns what
+# that is from the step's env, which must be what both emulator steps pass.
+@test "test-e2e.yml tells android-sdk-install.sh the API level, target and arch android-emulator-runner is given" {
+  require_cmd yq
+  local f="$REPO_ROOT/.github/workflows/test-e2e.yml" got want name
+  got="$(yq -r '.jobs.android.steps[] | select(.name == "Install Android emulator package") | .run' "$f")"
+  # shellcheck disable=SC2016 # the expressions are GitHub's, not the shell's
+  [ "$got" = 'bash "$WORKFLOWS_DIR/scripts/ci/android-sdk-install.sh" emulator' ] || fail "'Install Android emulator package' runs '$got'"
+  got="$(yq -r '.jobs.android.steps[] | select(.name == "Install Android emulator package") | [.env.WORKFLOWS_ANDROID_API_LEVEL, .env.WORKFLOWS_ANDROID_TARGET, .env.WORKFLOWS_ANDROID_ARCH] | join("|")' "$f")"
+  for name in "Bake AVD snapshot" "Maestro suite (Android)"; do
+    want="$(yq -r ".jobs.android.steps[] | select(.name == \"$name\") | [.with.\"api-level\", .with.target, .with.arch] | join(\"|\")" "$f")"
+    [ "$got" = "$want" ] || fail "'Install Android emulator package' passes '$got', '$name' gives the action '$want'"
+  done
+  # shellcheck disable=SC2016
+  [ "$got" = '${{ inputs.android-api-level }}|default|x86_64' ] || fail "env: '$got'"
+}
+
 # With the AVD restore skipped on a self-hosted runner its cache-hit is always
 # empty, and the bake would run every job over a device that is already warm.
 # There the device on disk decides (scripts/e2e/avd-warm.sh, its own test),
