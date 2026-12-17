@@ -17,18 +17,22 @@ test('REMOTE_SETUP is the package copy of the laptop side of the runner setup', 
   assert.ok(existsSync(REMOTE_SETUP));
 });
 
-test('main runs it with the arguments, the terminal and its own name, and returns its code', () => {
+test('main runs it with the arguments, the terminal, its own name and the macOS platform, and returns its code', () => {
   const calls = [];
   const run = (command, args, options) => {
     calls.push({ command, args, options });
     return { status: 3 };
   };
-  assert.equal(main(['mac', '--status'], { run, env: { PATH: '/bin' } }), 3);
+  // A REMOTE_SETUP_PLATFORM left in the environment never turns it into another platform's setup.
+  assert.equal(main(['mac', '--status'], { run, env: { PATH: '/bin', REMOTE_SETUP_PLATFORM: 'linux' } }), 3);
   assert.deepEqual(calls, [
     {
       command: 'bash',
       args: [REMOTE_SETUP, 'mac', '--status'],
-      options: { stdio: 'inherit', env: { PATH: '/bin', REMOTE_SETUP_COMMAND: 'setup-macos-runner' } },
+      options: {
+        stdio: 'inherit',
+        env: { PATH: '/bin', REMOTE_SETUP_COMMAND: 'setup-macos-runner', REMOTE_SETUP_PLATFORM: 'macos' },
+      },
     },
   ]);
 });

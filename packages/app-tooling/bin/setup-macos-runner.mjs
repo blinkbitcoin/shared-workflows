@@ -34,7 +34,8 @@ export function main(argv = process.argv.slice(2), { run = spawnSync, env = proc
   if (answerHelp(argv, import.meta.url, log)) return 0;
   const result = run('bash', [REMOTE_SETUP, ...argv], {
     stdio: 'inherit',
-    env: { ...env, REMOTE_SETUP_COMMAND: 'setup-macos-runner' },
+    // The platform said outright, never left to the script's default.
+    env: { ...env, REMOTE_SETUP_COMMAND: 'setup-macos-runner', REMOTE_SETUP_PLATFORM: 'macos' },
   });
   if (result.error) throw result.error;
   return result.status ?? 1;
