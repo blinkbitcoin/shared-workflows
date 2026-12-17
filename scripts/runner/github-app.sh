@@ -6,16 +6,22 @@
 #   github-app.sh --config FILE jit NAME      print the encoded just-in-time configuration of runner NAME
 #   github-app.sh --config FILE remove PREFIX unregister every runner whose name starts with PREFIX
 #
-# The key lives in the login keychain, as the base64 of its PEM, under the
-# generic password item macos-runner-github-app (account: the App identifier).
-# It is never written to a file: it reaches openssl through a pipe. The token
+# The key comes from the platform layer (platform/<platform>.sh, picked from
+# uname -s; RUNNER_PLATFORM_LAYER names another file, for the tests):
+# platform_github_app_key APP_ID prints its PEM. On macOS it is the login
+# keychain's. It is never written to a file: it reaches openssl through a
+# pipe. The file named by --config is any mode's runner configuration; only
+# RUNNER_URL, RUNNER_LABELS, RUNNER_GROUP, RUNNER_APP_ID and
+# RUNNER_APP_INSTALLATION_ID are read, and the rest is left to its mode. The token
 # reaches curl through its --config on stdin, never through its arguments.
 # RUNNER_GITHUB_API overrides https://api.github.com (GitHub Enterprise Server).
 set -euo pipefail
-# shellcheck source=scripts/runner/tart/lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/lib/common.sh
+source "$here/../lib/common.sh"
+# shellcheck source=scripts/runner/lib.sh
+source "$here/lib.sh"
 
-keychain_item=macos-runner-github-app
 usage="usage: github-app.sh --config FILE jit NAME | github-app.sh --config FILE remove PREFIX"
 config=""
 positionals=()
@@ -40,9 +46,30 @@ argument="${positionals[1]}"
 case "$command" in jit | remove) ;; *) die "unknown command '$command' - $usage" ;; esac
 [ -n "$argument" ] || die "an empty name - $usage"
 
-tart_load_config "$config"
+[ -f "$config" ] || die "cannot read $config (missing or not a regular file)"
+for key in RUNNER_URL RUNNER_LABELS RUNNER_APP_ID RUNNER_APP_INSTALLATION_ID; do
+  value="$(runner_env_get "$config" "$key")"
+  export "$key=$value"
+done
+RUNNER_GROUP="$(runner_env_get "$config" RUNNER_GROUP)"
+require_env RUNNER_URL RUNNER_LABELS RUNNER_APP_ID RUNNER_APP_INSTALLATION_ID
+require_uint RUNNER_APP_ID RUNNER_APP_INSTALLATION_ID
+
+if [ -z "${RUNNER_PLATFORM_LAYER:-}" ]; then
+  system="$(uname -s)" || die "could not read the operating system (uname -s)"
+  case "$system" in
+    Darwin) RUNNER_PLATFORM_LAYER="$here/platform/macos.sh" ;;
+    Linux) RUNNER_PLATFORM_LAYER="$here/platform/linux.sh" ;;
+    *) die "this machine runs $system; the runners are set up on macOS (Darwin) and Linux only" ;;
+  esac
+fi
+[ -f "$RUNNER_PLATFORM_LAYER" ] ||
+  die "no platform layer ($RUNNER_PLATFORM_LAYER): these runner files cannot read the GitHub App key on this machine; ship a version that can"
+# shellcheck source=scripts/runner/platform/macos.sh
+source "$RUNNER_PLATFORM_LAYER"
+
 api="${RUNNER_GITHUB_API:-https://api.github.com}"
-runners_api="$api/$(tart_github_api "$RUNNER_URL")/actions"
+runners_api="$api/$(runner_github_api "$RUNNER_URL")/actions"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -50,18 +77,15 @@ chmod 700 "$work"
 
 base64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 
-stored="$(security find-generic-password -s "$keychain_item" -a "$RUNNER_APP_ID" -w 2> /dev/null)" || stored=""
-[ -n "$stored" ] || die "no GitHub App key in the keychain item $keychain_item for App $RUNNER_APP_ID; store it with: security add-generic-password -U -s $keychain_item -a \"$RUNNER_APP_ID\" -w \"\$(base64 -i <key.pem>)\""
-pem="$(printf '%s' "$stored" | openssl base64 -d -A 2> /dev/null)" ||
-  die "signing the App JWT failed: the keychain item $keychain_item is not base64"
-stored=""
+pem="$(platform_github_app_key "$RUNNER_APP_ID")" || exit 1
+[ -n "$pem" ] || die "no GitHub App key for App $RUNNER_APP_ID"
 
 now="$(date +%s)"
 header="$(printf '{"alg":"RS256","typ":"JWT"}' | base64url)"
 payload="$(printf '{"iat":%s,"exp":%s,"iss":"%s"}' "$((now - 60))" "$((now + 540))" "$RUNNER_APP_ID" | base64url)"
 printf '%s.%s' "$header" "$payload" > "$work/unsigned"
 printf '%s\n' "$pem" | openssl dgst -sha256 -sign /dev/stdin -out "$work/signature" "$work/unsigned" 2> /dev/null ||
-  die "signing the App JWT failed: the keychain item $keychain_item is not an RSA private key in PEM form"
+  die "signing the App JWT failed: the GitHub App key is not an RSA private key in PEM form"
 pem=""
 jwt="$(cat "$work/unsigned").$(base64url < "$work/signature")"
 

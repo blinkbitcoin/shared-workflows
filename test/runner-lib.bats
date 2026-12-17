@@ -127,6 +127,14 @@ A=9" ] || fail ".env: $(cat "$W/r/.env")"
   [ "$output" = "status 1" ] || fail "a missing file: $output"
 }
 
+@test "runner_github_api names an organisation's or a repository's path, and refuses anything else" {
+  in_lib "runner_github_api https://github.com/example; runner_github_api https://github.com/example/app/"
+  [ "$status" -eq 0 ] || fail "failed: $output"
+  [ "$output" = $'orgs/example\nrepos/example/app' ] || fail "wrong paths: $output"
+  in_lib "runner_github_api https://gitlab.com/example"
+  [ "$status" -ne 0 ] && contains "$output" "RUNNER_URL must be https://github.com/<organisation>" || fail "accepted: $output"
+}
+
 @test "runner_env_get prints the first value, and nothing for an absent key or a missing file" {
   mkdir -p "$W/r"
   printf 'A=first=1\nB=2\nA=second\n' >"$W/r/.env"

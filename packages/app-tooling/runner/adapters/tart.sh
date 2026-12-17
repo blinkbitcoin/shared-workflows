@@ -47,7 +47,7 @@ tart_scripts_source="$tart_adapter_dir/../tart"
 # The runner files this was shipped in (scripts/ in a checkout, the package's
 # root once installed), and the ones under it that launchd runs, from copies.
 tart_payload_root="$(cd "$tart_adapter_dir/../.." && pwd)"
-tart_agent_scripts="runner/tart/lib.sh runner/tart/slot.sh runner/tart/disk-clean.sh runner/tart/github-app.sh lib/common.sh"
+tart_agent_scripts="runner/tart/lib.sh runner/tart/slot.sh runner/tart/disk-clean.sh runner/github-app.sh runner/lib.sh runner/platform/macos.sh lib/common.sh"
 # shellcheck source=scripts/runner/lib.sh
 . "$tart_adapter_dir/../lib.sh"
 # shellcheck source=scripts/runner/tart/lib.sh
@@ -557,7 +557,7 @@ adapter_remove() {
   if [ -f "$config" ]; then
     local prefix
     prefix="$(tart_config_value RUNNER_NAME)-slot"
-    if tart_with_mise bash "$TART_SCRIPTS_DIR/github-app.sh" --config "$config" remove "$prefix"; then
+    if tart_with_mise bash "$RUNNER_SHARED_SCRIPTS_DIR/github-app.sh" --config "$config" remove "$prefix"; then
       ok "no runner named $prefix* is registered"
     else
       warn "could not unregister the runners named $prefix*; remove them on the Runners page of $(tart_config_value RUNNER_URL)"

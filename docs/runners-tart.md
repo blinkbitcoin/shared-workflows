@@ -151,7 +151,7 @@ needs from you:
    list: run it while no one else is logged in to the Mac. (`security`'s own
    prompt, `-w` given no value, would keep it out of the arguments, but it
    cuts a value as long as a key short.)
-   `scripts/runner/tart/github-app.sh` signs the App's token request from the
+   `scripts/runner/github-app.sh` signs the App's token request from the
    keychain through a pipe.
 3. **The Xcode archive**, when no image is built yet.
 

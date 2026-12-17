@@ -12,6 +12,7 @@
 #                                       the lock directory, with stale take-over
 #   runner_size_slots COUNT CORES MEMORY_GB
 #                                       the CPUs and memory each slot gets
+#   runner_github_api URL               the REST path of URL, orgs/<org> or repos/<owner>/<repo>
 #   runner_busy I                       runner I is running a job, by its busy mark
 #
 # The lock and the busy marks judge their age against the last boot, by the
@@ -71,6 +72,19 @@ runner_env_unset() {
 # key or the file is missing.
 runner_env_get() {
   sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1 || true
+}
+
+# runner_github_api URL - the REST path the runners of URL hang off:
+# orgs/<organisation> or repos/<owner>/<repository>.
+runner_github_api() {
+  local url="${1:-}" pattern='^https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*)(/([A-Za-z0-9._-]+))?/?$'
+  [[ "$url" =~ $pattern ]] ||
+    die "RUNNER_URL must be https://github.com/<organisation> or https://github.com/<owner>/<repository>, got '$url'"
+  if [ -n "${BASH_REMATCH[3]}" ]; then
+    printf 'repos/%s/%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[3]}"
+  else
+    printf 'orgs/%s\n' "${BASH_REMATCH[1]}"
+  fi
 }
 
 # runner_modified PATH: when PATH last changed, in seconds since the epoch;

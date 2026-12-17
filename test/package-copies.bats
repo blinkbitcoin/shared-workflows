@@ -33,10 +33,10 @@ tree() {
   cp "$REPO_ROOT/scripts/security/rules/react-native-secrets.yaml" "$tree/scripts/security/rules/"
   cp "$REPO_ROOT/scripts/security/semgrepignore" "$tree/scripts/security/"
   cp "$REPO_ROOT"/scripts/e2e/{ios-maestro,android-maestro,app-launch,ios-simulator,android-emulator,collect-forensics,maestro-bound,maestro-suite,wait-for-http}.sh "$tree/scripts/e2e/"
-  cp "$REPO_ROOT"/scripts/runner/{remote-setup,host-setup,job-cleanup,lib}.sh "$tree/scripts/runner/"
+  cp "$REPO_ROOT"/scripts/runner/{remote-setup,host-setup,job-cleanup,lib,github-app}.sh "$tree/scripts/runner/"
   cp "$REPO_ROOT"/scripts/runner/adapters/{host,tart}.sh "$tree/scripts/runner/adapters/"
   cp "$REPO_ROOT/scripts/runner/platform/macos.sh" "$tree/scripts/runner/platform/"
-  cp "$REPO_ROOT"/scripts/runner/tart/{lib,slot,github-app,disk-clean,image-build,vm-provision}.sh \
+  cp "$REPO_ROOT"/scripts/runner/tart/{lib,slot,disk-clean,image-build,vm-provision}.sh \
     "$REPO_ROOT/scripts/runner/tart/runner.pkr.hcl" "$tree/scripts/runner/tart/"
   cp "$REPO_ROOT/.github/zizmor.yml" "$tree/.github/"
   cp "$REPO_ROOT/LICENSE" "$tree/"
@@ -56,7 +56,7 @@ tree() {
     lib/shared-env.sh lib/e2e-app.sh lib/e2e-ios.sh lib/e2e-maestro.sh lib/e2e-metro.sh lib/e2e-ports.sh \
     lib/expo-config.sh lib/native-stack.sh native/expo/app-config.sh native/expo/fingerprint.sh \
     native/bare/app-config.sh native/bare/fingerprint.sh runner/remote-setup.sh runner/host-setup.sh runner/job-cleanup.sh \
-    runner/lib.sh runner/platform/macos.sh runner/adapters/host.sh runner/adapters/tart.sh runner/tart/lib.sh runner/tart/slot.sh runner/tart/github-app.sh \
+    runner/lib.sh runner/platform/macos.sh runner/adapters/host.sh runner/adapters/tart.sh runner/tart/lib.sh runner/tart/slot.sh runner/github-app.sh \
     runner/tart/disk-clean.sh runner/tart/image-build.sh runner/tart/vm-provision.sh runner/tart/runner.pkr.hcl; do
     cmp -s "$tree/scripts/$rel" "$tree/packages/app-tooling/$rel" || fail "packages/app-tooling/$rel is not a copy"
   done
