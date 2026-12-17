@@ -1048,6 +1048,7 @@ jobs:
       # alone, a third of the wall-clock. See docs/runners.md.
       ios: ${{ (github.event_name != 'pull_request' && vars.E2E_IOS == 'true') || contains(github.event.pull_request.labels.*.name, 'e2e:ios') }}
       macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}
+      linux-runner: ${{ vars.WORKFLOWS_LINUX_RUNNER || 'ubuntu-latest' }}
       dev-client: true
       e2e-setup-script: scripts/e2e/ci-mock-api-up.sh
       e2e-teardown-script: scripts/e2e/ci-mock-api-down.sh
@@ -4004,14 +4005,16 @@ term from the example's `ios:` expression.
 `WORKFLOWS_MACOS_RUNNER` is a convention documented here and in `docs/runners.md`,
 not an input any workflow defaults on its own.
 
-`linux-runner` moves the Android jobs the same way: the example passes none,
-so they run on `ubuntu-latest`, and an app with a self-hosted Linux machine
-(set up with `setup-linux-runner`, [`docs/runners.md`](runners.md),
-"Self-hosted Linux runner") passes its label, for example as
-`linux-runner: ${{ vars.WORKFLOWS_LINUX_RUNNER || 'ubuntu-latest' }}`. It
-names the runner of both Android jobs, the APK build and the emulator suite.
+`linux-runner` moves the Android jobs the same way: the example passes
+`${{ vars.WORKFLOWS_LINUX_RUNNER || 'ubuntu-latest' }}`, so they run on
+`ubuntu-latest` until the repository variable `WORKFLOWS_LINUX_RUNNER` names
+the label of a self-hosted Linux machine (set up with `setup-linux-runner`,
+[`docs/runners.md`](runners.md), "Self-hosted Linux runner"). Like
+`WORKFLOWS_MACOS_RUNNER`, it is a convention of the caller, not a default of
+any workflow. It names the runner of both Android jobs, the APK build and the emulator suite.
 A machine set up with `--no-android-e2e` carries the label `no-android-e2e`
-and can run no emulator: never point this workflow at it.
+and can run no emulator: never point this workflow at it, so a self-hosted
+value of `WORKFLOWS_LINUX_RUNNER` must not be a `no-android-e2e` runner.
 
 ## Platform versions
 
@@ -4172,6 +4175,7 @@ jobs:
       dev-client: false
       ios: ${{ (github.event_name != 'pull_request' && vars.E2E_IOS == 'true') || contains(github.event.pull_request.labels.*.name, 'e2e:ios') }}
       macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}
+      linux-runner: ${{ vars.WORKFLOWS_LINUX_RUNNER || 'ubuntu-latest' }}
 ```
 
 ```yaml

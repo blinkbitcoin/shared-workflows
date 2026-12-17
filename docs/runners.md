@@ -706,13 +706,16 @@ open `/dev/kvm` ([Self-hosted runners](#self-hosted-runners)).
 
 ### Point an app at it
 
-Pass the runners' label as the `linux-runner` input of `test-e2e.yml`, which
-runs both its Android jobs (the APK build and the emulator suite) on it; a
-repository variable lets one setting move every caller, as with the Mac:
+Set the repository variable `WORKFLOWS_LINUX_RUNNER` to the runners' label (as
+`WORKFLOWS_MACOS_RUNNER` does for the Mac). The callers pass it as the
+`linux-runner` input of `test-e2e.yml`, which runs both its Android jobs (the
+APK build and the emulator suite) on it, falling back to `ubuntu-latest` when
+it is unset:
 `linux-runner: ${{ vars.WORKFLOWS_LINUX_RUNNER || 'ubuntu-latest' }}`. Add the
 label to the app's `.github/actionlint.yaml`
 ([Self-hosted runners](#self-hosted-runners)). Never point a test-e2e.yml
-caller at runners labelled `no-android-e2e`. Keep the release builds
+caller at runners labelled `no-android-e2e`: a self-hosted value of
+`WORKFLOWS_LINUX_RUNNER` must not be one. Keep the release builds
 (`build-android.yml` with the upload key, every `publish-*` workflow) on
 hosted runners: put no signing keys or store credentials on the machine.
 
