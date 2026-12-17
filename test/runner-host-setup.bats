@@ -395,16 +395,17 @@ EOF
 # App client, and every fixed path it writes moved under $BASE.
 tart_fakes() {
   export VMS_JSON="$BASE/vms.json" TART_SCRIPTS_DIR="$BASE/tart-scripts" FAKE_TART_VERSION="$TART_VERSION"
+  export RUNNER_SHARED_SCRIPTS_DIR="$BASE/shared-scripts"
   export RUNNER_APPLICATIONS_DIR="$BASE/applications" RUNNER_BIN_DIR="$BATS_TEST_TMPDIR/stub-bin" \
     RUNNER_LAUNCH_AGENTS_DIR="$BASE/agents" RUNNER_NEWSYSLOG_DIR="$BASE/newsyslog"
-  mkdir -p "$TART_SCRIPTS_DIR" "$RUNNER_NEWSYSLOG_DIR"
+  mkdir -p "$TART_SCRIPTS_DIR" "$RUNNER_SHARED_SCRIPTS_DIR" "$RUNNER_NEWSYSLOG_DIR"
   printf '[{"Name":"macos-runner-26.1-built","Running":false}]' >"$VMS_JSON"
   stub_cmd tart 'case "$1" in --version) echo "$FAKE_TART_VERSION" ;; list) cat "$VMS_JSON" ;; *) echo "tart $*" >>"$CALLS" ;; esac'
   # mise exec -C DIR -- COMMAND runs COMMAND, as with node on PATH.
   stub_cmd mise 'echo "mise $*" >>"$CALLS"; if [ "$1 ${2:-}" = "exec -C" ]; then cd "$3" && shift 4 && exec "$@"; fi'
   stub_cmd security
   stub_cmd ssh-keygen 'while [ $# -gt 1 ]; do shift; done; echo key >"$1"; echo "ssh-ed25519 AAAA" >"$1.pub"'
-  printf 'echo "github-app $*" >>"$CALLS"\n' >"$TART_SCRIPTS_DIR/github-app.sh"
+  printf 'echo "github-app $*" >>"$CALLS"\n' >"$RUNNER_SHARED_SCRIPTS_DIR/github-app.sh"
 }
 
 @test "tart mode end to end through the seam: no token, set up, the count kept, status, remove" {
