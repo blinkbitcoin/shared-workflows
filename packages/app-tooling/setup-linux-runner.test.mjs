@@ -93,9 +93,13 @@ test('as a command it ships runner/, lib/ and setup/ from the package, each of t
   // shipped; scp keeps the tarball.
   writeFileSync(path.join(bin, 'ssh'), '#!/bin/sh\ncat > /dev/null\ncase "$*" in *" facts "*) printf "platform=Linux\\narch=x86_64\\nkvm=ok\\n"; exit 0 ;; esac\nexit 1\n');
   writeFileSync(path.join(bin, 'scp'), `#!/bin/sh\ncp "$2" "${shipped}"\n`);
+  // Linux has host mode only, whose tokens come through gh: a fake one that is
+  // logged in and mints a token, so the run never depends on whose machine it is on.
+  writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\ncase "$1" in auth) exit 0 ;; api) echo fake-token ;; esac\n');
   chmodSync(path.join(bin, 'ssh'), 0o755);
   chmodSync(path.join(bin, 'scp'), 0o755);
-  const { GITHUB_STEP_SUMMARY, RUNNER_HOME, REMOTE_RUNNER_HOME, RUNNER_XCODE_XIP, ...rest } = process.env;
+  chmodSync(path.join(bin, 'gh'), 0o755);
+  const { GITHUB_STEP_SUMMARY, RUNNER_HOME, REMOTE_RUNNER_HOME, RUNNER_XCODE_XIP, GH_TOKEN, GITHUB_TOKEN, ...rest } = process.env;
   const env = { ...rest, PATH: `${bin}:${process.env.PATH}` };
   const result = spawnSync(process.execPath, [BIN, 'box', 'https://github.com/example-owner', '--mode', 'host'], { encoding: 'utf8', env });
   assert.equal(result.status, 1, result.stderr);

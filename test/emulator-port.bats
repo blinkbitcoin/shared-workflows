@@ -52,15 +52,19 @@ avd-name=test-5556" ] || fail "wrong output: $output"
 }
 
 @test "every even port of the action's range is accepted, sixteen runners at a spacing of 2" {
-  local port accepted=0
-  for port in $(seq 5554 2 5584); do
-    : > "$GITHUB_OUTPUT"
-    WORKFLOWS_EMULATOR_PORT=$port run bash "$REPO_ROOT/scripts/e2e/emulator-port.sh"
-    [ "$status" -eq 0 ] || fail "$port refused: $output"
-    grep -qx "port=$port" "$GITHUB_OUTPUT" || fail "$port published as: $(cat "$GITHUB_OUTPUT")"
-    accepted=$((accepted + 1))
-  done
-  [ "$accepted" -eq 16 ] || fail "accepted $accepted ports, expected 16"
+  # One child shell runs the sixteen, so bats traps no loop in the test body.
+  run bash -c 'accepted=""
+    for runner in $(seq 0 15); do
+      port=$((5554 + 2 * runner))
+      out="$2/out-$port"
+      : >"$out"
+      GITHUB_OUTPUT="$out" WORKFLOWS_EMULATOR_PORT=$port bash "$1" >/dev/null 2>&1 &&
+        grep -qx "port=$port" "$out" && accepted="$accepted $port"
+    done
+    printf "%s\n" "${accepted# }"' _ "$REPO_ROOT/scripts/e2e/emulator-port.sh" "$BATS_TEST_TMPDIR"
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$output" = "5554 5556 5558 5560 5562 5564 5566 5568 5570 5572 5574 5576 5578 5580 5582 5584" ] ||
+    fail "accepted only: $output"
 }
 
 @test "the top of the action's range is accepted" {
