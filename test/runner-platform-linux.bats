@@ -31,12 +31,21 @@
 # platform_service_state and platform_service_describe (absent, not loaded,
 # running, stopped), platform_service_where, platform_service_restart
 # (restarted, failing, none recorded), platform_service_remove and
-# platform_service_remove_hint; platform_toolchain (nothing beyond
-# toolchain.sh yet); the virtual device home: platform_device_env,
-# platform_device_ensure, platform_device_erase (by ANDROID_AVD_HOME, by
-# RUNNER_HOME, neither, a missing one, one that cannot be entered or emptied,
-# the home itself refused) and
-# platform_device_remove; platform_caches (this user's home, or the runner's
+# platform_service_remove_hint; platform_as_runner (as this user, through
+# sudo -u for a command and for a lib.sh function, which finds that user's
+# state directory); platform_user_home; platform_runner_home_ensure (made
+# once agreed, owned by the runners' user, kept, refused, failing) and
+# platform_runner_home_remove; platform_setup_scripts_dir (copied once, a copy
+# failing); platform_toolchain (the missing Ubuntu packages in one apt-get
+# install once agreed, yq through mise and the SDK by android.sh --sdk-only,
+# nothing changed on a second run; apt-get, mise and android.sh failing);
+# the emulator: platform_device_env (ports, serial, SDK),
+# platform_device_ensure, platform_device_erase (a killed emulator's locks
+# removed and the device and its snapshot kept; by the .env's port or the
+# index; no device yet; locks that cannot be removed) and
+# platform_device_remove; platform_host_check's 16-runner limit; the
+# job-hook words (platform_job_scratch, platform_pnpm_store,
+# platform_runner_sha256_variable); platform_caches (this user's home, or the runner's
 # user's); platform_tmp_dir (TMPDIR, or /tmp); and platform_github_app_key
 # (from the service's credentials directory, decrypted with systemd-creds,
 # and each missing or failing source).
@@ -70,7 +79,7 @@ service_dir() {
 }
 
 @test "the variables name Linux's state, label, ship directory, first-setup disk, service manager and host tools" {
-  in_platform 'printf "%s\n" "$PLATFORM" "$PLATFORM_STATE_DIR" "$PLATFORM_DEFAULT_LABEL" "$PLATFORM_SHIP_DIR" "$PLATFORM_MIN_FIRST_FREE_GB" "$PLATFORM_SERVICE_SESSION" "$PLATFORM_HOST_TOOLS"'
+  in_platform 'printf "%s\n" "$PLATFORM" "$PLATFORM_STATE_DIR" "$PLATFORM_DEFAULT_LABEL" "$PLATFORM_SHIP_DIR" "$PLATFORM_MIN_FIRST_FREE_GB" "$PLATFORM_SERVICE_SESSION" "$PLATFORM_HOST_TOOLS" "$PLATFORM_HOST_HOME" "$PLATFORM_MACHINE_WORD" "$PLATFORM_KEPT_WORDS" "$PLATFORM_SSHD_ACCEPT_ENV" "$PLATFORM_JOB_SCRATCH_WORDS" "$PLATFORM_DISK_HINT"'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ "$output" = "linux
 $HOME/.linux-runner
@@ -78,7 +87,13 @@ linux-runner
 $HOME/linux-runner
 100
 the system's service manager (systemd)
-the Android SDK" ] || fail "output: $output"
+the Android SDK
+/opt/actions-runners
+machine
+the Ubuntu packages
+AcceptEnv LANG LC_*, which Ubuntu sets by default in /etc/ssh/sshd_config
+Maestro's test output
+Remove Android SDK packages no job uses (sdkmanager --list_installed, then sdkmanager --uninstall, in ANDROID_HOME), old virtual devices in ~/.android/avd, and large files in $HOME" ] || fail "output: $output"
 }
 
 @test "the state directory and label are the ones remote-setup.sh names for Linux before anything is shipped" {
@@ -339,7 +354,8 @@ $ACTIONS_RUNNER_SHA256_LINUX_ARM64" ] || fail "arm64: $status $output"
   [ "$status" -eq 1 ] && contains "$output" "no GitHub Actions runner for a riscv64 Linux machine; it comes for x86_64 and aarch64" || fail "$status: $output"
   FAKE_ARCH=riscv64 in_platform platform_runner_sha256
   [ "$status" -eq 1 ] && contains "$output" "no GitHub Actions runner for a riscv64 Linux machine" || fail "$status: $output"
-  ACTIONS_RUNNER_SHA256_LINUX_ARM64="" FAKE_ARCH=aarch64 in_platform platform_runner_sha256
+  # Emptied after lib/versions.sh, which the setup's lib.sh sources, has set it.
+  FAKE_ARCH=aarch64 in_platform 'ACTIONS_RUNNER_SHA256_LINUX_ARM64=""; platform_runner_sha256'
   [ "$status" -eq 1 ] || fail "exited $status: $output"
   contains "$output" "no pinned SHA-256 for actions-runner-linux-arm64-$ACTIONS_RUNNER_VERSION.tar.gz: ACTIONS_RUNNER_SHA256_LINUX_ARM64 is not in lib/versions.sh; ship runner files that pin it" ||
     fail "output: $output"
@@ -439,77 +455,243 @@ the system's service manager (systemd), as github-runner" ] || fail "running: $o
   [ "$status" -eq 0 ] && [ "$output" = "cd $RUNNER_HOME/2 && sudo ./svc.sh stop && sudo ./svc.sh uninstall" ] || fail "$status: $output"
 }
 
-@test "platform_toolchain adds nothing to toolchain.sh's toolchain yet, running no script" {
-  mkdir -p "$BASE/toolchain"
-  in_platform "platform_toolchain '$BASE/toolchain'"
-  [ "$status" -eq 0 ] && [ -z "$output" ] || fail "$status: $output"
-  [ ! -s "$CALLS" ] || fail "ran: $(cat "$CALLS")"
+@test "platform_host_check takes at most 16 runners with Android E2E, as many as wanted without" {
+  RUNNER_COUNT=16 in_platform platform_host_check
+  [ "$status" -eq 0 ] || fail "16: $status $output"
+  RUNNER_COUNT=17 in_platform platform_host_check
+  [ "$status" -eq 1 ] || fail "17: $status $output"
+  contains "$output" "17 runners is more than the 16 that can run Android E2E on one machine: android-emulator-runner takes emulator console ports 5554 to 5584 only, two apart. Set up at most 16, or none of them for Android E2E (--no-android-e2e)" ||
+    fail "output: $output"
+  RUNNER_COUNT=17 RUNNER_NO_ANDROID_E2E=1 in_platform platform_host_check
+  [ "$status" -eq 0 ] || fail "17 without Android E2E: $status $output"
 }
 
-@test "platform_device_env gives runner i its own virtual device home, adb server and emulator ports, and the machine's SDK" {
-  in_platform 'platform_device_env 1; platform_device_env 3'
+@test "platform_as_runner runs as this user before the runners' user exists, and through sudo -u once it does" {
+  in_platform 'platform_as_runner printf "%s\n" here'
+  [ "$status" -eq 0 ] && [ "$output" = here ] || fail "as this user: $status $output"
+  [ -z "$(stub_calls sudo)" ] || fail "sudo ran: $(stub_calls sudo)"
+  FAKE_ID_USER=github-runner linux_user github-runner
+  FAKE_ID_USER=github-runner in_platform 'platform_as_runner printf "%s\n" itself'
+  [ "$status" -eq 0 ] && [ "$output" = itself ] && [ -z "$(stub_calls sudo)" ] || fail "as the runners' user: $status $output"
+  in_platform 'platform_as_runner printf "%s\n" there'
+  [ "$status" -eq 0 ] && [ "$output" = there ] || fail "through sudo: $status $output"
+  [ "$(stub_calls sudo)" = '-u github-runner -H printf %s\n there' ] || fail "sudo: $(stub_calls sudo)"
+}
+
+@test "platform_as_runner sends a lib.sh function with the ones it calls, stdin and the runners' user's state directory" {
+  linux_user github-runner
+  in_platform "printf 'KEY=value\n' | platform_as_runner runner_write_if_changed '$RUNNER_HOME/1/.env' 644; echo \"wrote \$?\""
+  [ "$status" -eq 0 ] && [ "$output" = "wrote 0" ] || fail "write: $status $output"
+  [ "$(cat "$RUNNER_HOME/1/.env")" = KEY=value ] || fail ".env: $(cat "$RUNNER_HOME/1/.env")"
+  in_platform "platform_as_runner runner_env_set '$RUNNER_HOME/1/.env' KEY value || echo \"unchanged \$?\""
+  [ "$output" = "unchanged 1" ] || fail "env set: $output"
+  mkdir -p "$HOME/.linux-runner/busy"
+  printf '1 2\n' >"$HOME/.linux-runner/busy/3"
+  in_platform 'PLATFORM_STATE_DIR=/elsewhere; platform_as_runner runner_busy 3 && echo busy; platform_as_runner runner_busy_clear 3; platform_as_runner runner_busy 3 || echo idle'
+  [ "$status" -eq 0 ] && [ "$output" = "busy
+idle" ] || fail "busy: $status $output"
+  [ ! -e "$HOME/.linux-runner/busy/3" ] || fail "the mark stayed"
+  grep -q '^-u github-runner -H bash -c runner_write_if_changed ()' "$(stub_log sudo)" || fail "sudo: $(stub_calls sudo)"
+}
+
+@test "platform_user_home is the runners' user's home" {
+  linux_user github-runner
+  in_platform platform_user_home
+  [ "$status" -eq 0 ] && [ "$output" = /home/github-runner ] || fail "$status: $output"
+}
+
+@test "platform_runner_home_ensure makes RUNNER_HOME owned by the runners' user once agreed, and keeps it" {
+  SETUP_YES=0 in_platform platform_runner_home_ensure
+  [ "$status" -eq 1 ] && contains "$output" "not confirmed: Make $RUNNER_HOME, owned by github-runner, for the runners (sudo install -d)" ||
+    fail "no consent: $status $output"
+  [ ! -e "$RUNNER_HOME" ] || fail "made without consent"
+  FAKE_INSTALL_FAIL=1 in_platform platform_runner_home_ensure
+  [ "$status" -eq 1 ] && contains "$output" "could not make $RUNNER_HOME owned by github-runner" || fail "failing: $status $output"
+  : >"$(stub_log sudo)"
+  in_platform platform_runner_home_ensure
+  [ "$status" -eq 0 ] && contains "$output" "ok    made $RUNNER_HOME, owned by github-runner" || fail "made: $status $output"
+  [ "$(stub_calls sudo)" = "install -d -o github-runner -g github-runner -m 755 $RUNNER_HOME" ] || fail "sudo: $(stub_calls sudo)"
+  : >"$(stub_log sudo)"
+  in_platform platform_runner_home_ensure
+  [ "$status" -eq 0 ] && [ "$output" = "  ok    $RUNNER_HOME, owned by github-runner" ] || fail "kept: $status $output"
+  [ -z "$(stub_calls sudo)" ] || fail "made again: $(stub_calls sudo)"
+  in_platform platform_runner_home_remove
+  [ "$status" -eq 0 ] && [ ! -e "$RUNNER_HOME" ] || fail "not removed: $status $output"
+  in_platform platform_runner_home_remove
+  [ "$status" -eq 0 ] || fail "a second removal failed: $status $output"
+}
+
+@test "platform_setup_scripts_dir copies the setup scripts and versions.sh where the runners' user reads them, and dies when it cannot" {
+  local toolchain="$RUNNER_HOME/toolchain"
+  in_platform "platform_setup_scripts_dir '$toolchain'"
+  [ "$status" -eq 0 ] && [ "$output" = "$toolchain/scripts/setup" ] || fail "$status: $output"
+  local name
+  for name in lib.sh toolchain.sh android.sh; do
+    cmp -s "$HOST_SETUP_SCRIPTS/$name" "$toolchain/scripts/setup/$name" || fail "$name was not copied"
+  done
+  cmp -s "$REPO_ROOT/scripts/lib/versions.sh" "$toolchain/scripts/lib/versions.sh" || fail "versions.sh was not copied"
+  rm "$HOST_SETUP_SCRIPTS/android.sh"
+  mkdir -p "$BASE/blocked"
+  touch "$BASE/blocked/scripts"
+  in_platform "platform_setup_scripts_dir '$BASE/blocked'"
+  [ "$status" -eq 1 ] && contains "$output" "could not copy lib.sh into $BASE/blocked/scripts/setup for the runners' user" ||
+    fail "blocked: $status $output"
+  in_platform "platform_setup_scripts_dir '$toolchain'"
+  [ "$status" -eq 1 ] && contains "$output" "no android.sh in $HOST_SETUP_SCRIPTS to copy; ship the whole scripts directory" ||
+    fail "a missing android.sh: $status $output"
+  touch "$HOST_SETUP_SCRIPTS/android.sh"
+  mkdir -p "$BASE/half/scripts/setup"
+  touch "$BASE/half/scripts/lib"
+  in_platform "platform_setup_scripts_dir '$BASE/half'"
+  [ "$status" -eq 1 ] && contains "$output" "could not copy versions.sh into $BASE/half/scripts/lib for the runners' user" ||
+    fail "versions.sh: $status $output"
+}
+
+@test "platform_toolchain installs the missing parity packages, yq and the SDK once, and a second run changes nothing" {
+  local toolchain="$RUNNER_HOME/toolchain"
+  mkdir -p "$toolchain"
+  printf 'git\ncurl\n' >"$STATE/packages"
+  SETUP_YES=0 in_platform "platform_toolchain '$toolchain'"
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "not confirmed: Install" && contains "$output" "Ubuntu packages GitHub's runners have and the jobs call: ca-certificates jq unzip" ||
+    fail "no consent: $output"
+  [ -z "$(stub_calls apt-get)" ] || fail "installed without consent: $(stub_calls apt-get)"
+  in_platform "platform_toolchain '$toolchain'"
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$output" = "ANDROID_AVD_HOME=$RUNNER_HOME/1/avd
-ANDROID_ADB_SERVER_PORT=5037
+  [ "$(stub_calls apt-get | wc -l | tr -d ' ')" = 2 ] || fail "apt-get: $(stub_calls apt-get)"
+  stub_calls apt-get | sed -n 1p | grep -qx 'update -qq' || fail "no update first: $(stub_calls apt-get)"
+  stub_calls apt-get | sed -n 2p | grep -q '^install -y -qq --no-install-recommends ca-certificates jq unzip zip rsync python3 perl build-essential zstd xz-utils openjdk-17-jdk-headless gh libasound2t64 ' ||
+    fail "one install of the missing ones: $(stub_calls apt-get)"
+  ! stub_calls apt-get | grep -qw git || fail "an installed package was installed again: $(stub_calls apt-get)"
+  stub_calls sudo | grep -q '^env DEBIAN_FRONTEND=noninteractive apt-get install' || fail "sudo: $(stub_calls sudo)"
+  contains "$output" "ok    installed ca-certificates jq" || fail "output: $output"
+  [ "$(cat "$STATE/yq")" = "$YQ_VERSION" ] || fail "yq: $(cat "$STATE/yq" 2>&1)"
+  contains "$output" "ok    installed yq $YQ_VERSION for github-runner (mise use --global)" || fail "output: $output"
+  [ "$(calls android.sh)" = "android.sh --sdk-only --yes in $toolchain with ANDROID_HOME=$toolchain/android-sdk" ] ||
+    fail "android.sh: $(calls android.sh)"
+  [ -f "$toolchain/scripts/setup/android.sh" ] || fail "android.sh was not copied for the runners' user"
+  : >"$CALLS"
+  : >"$(stub_log apt-get)"
+  in_platform "platform_toolchain '$toolchain'"
+  [ "$status" -eq 0 ] || fail "second run exited $status: $output"
+  [ -z "$(stub_calls apt-get)" ] || fail "installed again: $(stub_calls apt-get)"
+  [ "$output" = "  ok    the Ubuntu packages GitHub's runners have and the jobs call are installed
+  ok    yq $YQ_VERSION for github-runner" ] || fail "second run: $output"
+  [ "$(calls android.sh)" = "android.sh --sdk-only --yes in $toolchain with ANDROID_HOME=$toolchain/android-sdk" ] ||
+    fail "android.sh, which checks and changes nothing itself: $(calls android.sh)"
+}
+
+@test "platform_toolchain dies naming apt-get, mise or android.sh when it fails" {
+  local toolchain="$RUNNER_HOME/toolchain"
+  mkdir -p "$toolchain"
+  FAKE_APT_UPDATE_FAIL=1 in_platform "platform_toolchain '$toolchain'"
+  [ "$status" -eq 1 ] && contains "$output" "apt-get update failed; fix the package sources and re-run" || fail "update: $status $output"
+  FAKE_APT_FAIL=1 in_platform "platform_toolchain '$toolchain'"
+  [ "$status" -eq 1 ] && contains "$output" "apt-get could not install ca-certificates curl git" || fail "install: $status $output"
+  export FAKE_PACKAGES_INSTALLED=1
+  FAKE_MISE_FAIL=1 in_platform "platform_toolchain '$toolchain'"
+  [ "$status" -eq 1 ] && contains "$output" "mise could not install yq $YQ_VERSION for github-runner" || fail "mise: $status $output"
+  FAKE_ANDROID_STATUS=1 in_platform "platform_toolchain '$toolchain'"
+  [ "$status" -eq 1 ] && contains "$output" "android.sh --sdk-only failed; fix what it named and re-run" || fail "android.sh: $status $output"
+  SETUP_YES=0 in_platform "platform_toolchain '$toolchain'"
+  [ "$(calls android.sh | tail -n 1)" = "android.sh --sdk-only in $toolchain with ANDROID_HOME=$toolchain/android-sdk" ] ||
+    fail "without --yes, android.sh asks itself: $(calls android.sh)"
+  rm "$HOST_SETUP_SCRIPTS/toolchain.sh"
+  in_platform "platform_toolchain '$toolchain'"
+  [ "$status" -eq 1 ] && contains "$output" "no toolchain.sh in $HOST_SETUP_SCRIPTS to copy" || fail "ran without the setup scripts: $status $output"
+  [ "$(calls android.sh | wc -l | tr -d ' ')" = 2 ] || fail "android.sh ran without its copy: $(calls android.sh)"
+}
+
+@test "platform_device_env gives runner i its own adb server and emulator ports, its emulator's serial, and the machine's SDK" {
+  in_platform 'platform_device_env 1; platform_device_env 3; platform_device_env 16'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$output" = "ANDROID_ADB_SERVER_PORT=5037
 WORKFLOWS_EMULATOR_PORT=5554
+ANDROID_SERIAL=emulator-5554
 ANDROID_HOME=$RUNNER_HOME/toolchain/android-sdk
-ANDROID_AVD_HOME=$RUNNER_HOME/3/avd
 ANDROID_ADB_SERVER_PORT=5057
-WORKFLOWS_EMULATOR_PORT=5574
+WORKFLOWS_EMULATOR_PORT=5558
+ANDROID_SERIAL=emulator-5558
+ANDROID_HOME=$RUNNER_HOME/toolchain/android-sdk
+ANDROID_ADB_SERVER_PORT=5187
+WORKFLOWS_EMULATOR_PORT=5584
+ANDROID_SERIAL=emulator-5584
 ANDROID_HOME=$RUNNER_HOME/toolchain/android-sdk" ] || fail "output: $output"
 }
 
-@test "platform_device_ensure makes runner i's virtual device home, and keeps one already there" {
-  in_platform 'platform_device_ensure 2'
-  [ "$status" -eq 0 ] && contains "$output" "ok    created the virtual device home $RUNNER_HOME/2/avd" || fail "$status: $output"
-  [ -d "$RUNNER_HOME/2/avd" ] || fail "no directory"
-  touch "$RUNNER_HOME/2/avd/kept.ini"
-  in_platform 'platform_device_ensure 2'
-  [ "$status" -eq 0 ] && contains "$output" "ok    virtual device home $RUNNER_HOME/2/avd" || fail "$status: $output"
-  [ -f "$RUNNER_HOME/2/avd/kept.ini" ] || fail "emptied"
-  mkdir -p "$RUNNER_HOME/3"
-  touch "$RUNNER_HOME/3/avd"
-  in_platform 'platform_device_ensure 3'
-  [ "$status" -eq 1 ] && contains "$output" "could not create the virtual device home $RUNNER_HOME/3/avd" || fail "$status: $output"
+@test "platform_device_ensure names runner i's emulator port and virtual device, and makes nothing" {
+  in_platform 'platform_device_ensure 1; platform_device_ensure 2'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$output" = "  ok    emulator port 5554, virtual device test (its first Android E2E job makes it)
+  ok    emulator port 5556, virtual device test-5556 (its first Android E2E job makes it)" ] || fail "output: $output"
 }
 
-@test "platform_device_erase empties this runner's virtual device home, by ANDROID_AVD_HOME or RUNNER_HOME, each failure a problem" {
-  mkdir -p "$BASE/avd-one/test.avd" "$RUNNER_HOME/2/avd/other.avd"
-  touch "$BASE/avd-one/test.ini"
-  ANDROID_AVD_HOME="$BASE/avd-one" in_platform 'unset RUNNER_HOME; platform_device_erase 1; echo "problems $problems"'
+@test "platform_device_erase removes the locks a killed emulator left and keeps the device and its snapshot warm" {
+  local avd="$HOME/.android/avd/test-5558.avd"
+  mkdir -p "$avd/snapshots/default_boot" "$avd/hardware-qemu.ini.lock"
+  touch "$avd/multiinstance.lock" "$avd/snapshots/default_boot/snapshot.pb" "$avd/config.ini" "$HOME/.android/avd/test-5558.ini"
+  touch "$avd/snapshots/default_boot/ram.img.lock"
+  in_platform 'platform_device_erase 3; echo "problems $problems"'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  contains "$output" "emptied this runner's virtual device home, $BASE/avd-one" && contains "$output" "problems 0" || fail "output: $output"
-  [ -d "$BASE/avd-one" ] && [ -z "$(ls -A "$BASE/avd-one")" ] || fail "not emptied: $(ls -A "$BASE/avd-one")"
+  contains "$output" "removed the locks a stopped emulator left in $avd; kept the virtual device test-5558 and its snapshot" &&
+    contains "$output" "problems 0" || fail "output: $output"
+  [ -z "$(find "$avd" -name '*.lock')" ] || fail "locks stayed: $(find "$avd" -name '*.lock')"
+  [ -f "$avd/config.ini" ] && [ -f "$avd/snapshots/default_boot/snapshot.pb" ] && [ -f "$HOME/.android/avd/test-5558.ini" ] ||
+    fail "the device or its snapshot went"
+  in_platform 'platform_device_erase 3; echo "problems $problems"'
+  contains "$output" "kept this runner's virtual device test-5558 and its snapshot ($avd)" && contains "$output" "problems 0" ||
+    fail "no locks: $output"
+  # The .env's port names the device, before the index.
+  mkdir -p "$HOME/.android/avd/test.avd"
+  touch "$HOME/.android/avd/test.avd/multiinstance.lock"
+  WORKFLOWS_EMULATOR_PORT=5554 in_platform 'platform_device_erase 3'
+  [ ! -e "$HOME/.android/avd/test.avd/multiinstance.lock" ] || fail "the port's device kept its lock: $output"
   in_platform 'platform_device_erase 2; echo "problems $problems"'
-  contains "$output" "emptied this runner's virtual device home, $RUNNER_HOME/2/avd" && contains "$output" "problems 0" || fail "output: $output"
-  [ -z "$(ls -A "$RUNNER_HOME/2/avd")" ] || fail "not emptied"
-  in_platform 'platform_device_erase 4; echo "problems $problems"'
-  contains "$output" "no virtual device home $RUNNER_HOME/4/avd to empty; the runner setup creates it" && contains "$output" "problems 1" ||
-    fail "output: $output"
-  mkdir -p "$BASE/locked/avd/test.avd"
-  chmod 500 "$BASE/locked/avd"
-  ANDROID_AVD_HOME="$BASE/locked/avd" in_platform 'platform_device_erase 1; echo "problems $problems"'
-  chmod 700 "$BASE/locked/avd"
-  contains "$output" "could not empty $BASE/locked/avd" && contains "$output" "problems 1" || fail "unemptiable: $output"
-  chmod 000 "$BASE/locked/avd"
-  ANDROID_AVD_HOME="$BASE/locked/avd" in_platform 'platform_device_erase 1; echo "problems $problems"'
-  chmod 700 "$BASE/locked/avd"
-  contains "$output" "could not enter $BASE/locked/avd" && contains "$output" "problems 1" || fail "unenterable: $output"
-  in_platform 'unset RUNNER_HOME; platform_device_erase 1; echo "problems $problems"'
-  contains "$output" "ANDROID_AVD_HOME is not set, so this runner's virtual devices are not emptied; the runner setup sets it in .env" &&
-    contains "$output" "problems 1" || fail "output: $output"
-  ANDROID_AVD_HOME="$HOME" in_platform 'platform_device_erase 1; echo "problems $problems"'
-  contains "$output" "not emptying $HOME as a virtual device home: it is the home directory or /" && contains "$output" "problems 1" ||
-    fail "output: $output"
+  contains "$output" "no virtual device test-5556 yet ($HOME/.android/avd/test-5556.avd); this runner's first Android E2E job makes it" &&
+    contains "$output" "problems 0" || fail "no device: $output"
 }
 
-@test "platform_device_remove deletes runner i's virtual device home" {
-  mkdir -p "$RUNNER_HOME/1/avd/test.avd"
-  in_platform 'platform_device_remove 1; platform_device_remove 2'
+@test "platform_device_erase makes each failure a problem" {
+  local avd="$HOME/.android/avd/test.avd"
+  mkdir -p "$avd/locked"
+  touch "$avd/locked/multiinstance.lock"
+  chmod 500 "$avd/locked"
+  in_platform 'platform_device_erase 1; echo "problems $problems"'
+  chmod 700 "$avd/locked"
+  contains "$output" "could not remove the locks a stopped emulator left in $avd" && contains "$output" "problems 1" ||
+    fail "unremovable: $output"
+  stub_cmd find 'exit 1'
+  in_platform 'platform_device_erase 1; echo "problems $problems"'
+  contains "$output" "could not look for the locks of $avd" && contains "$output" "problems 1" || fail "find: $output"
+}
+
+@test "platform_device_remove deletes runner i's virtual device, its .ini and its warm key, in the runners' user's home" {
+  local avd="$HOME/.android/avd"
+  mkdir -p "$avd/test-5556.avd/snapshots" "$avd/test.avd"
+  touch "$avd/test-5556.ini" "$avd/test-5556.workflows-key" "$avd/test.ini"
+  in_platform 'platform_device_remove 2; platform_device_remove 3'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$output" = "  ok    deleted the virtual device home $RUNNER_HOME/1/avd
-  ok    no virtual device home $RUNNER_HOME/2/avd to delete" ] || fail "output: $output"
-  [ ! -e "$RUNNER_HOME/1/avd" ] || fail "it stayed"
+  [ "$output" = "  ok    deleted the virtual device test-5556
+  ok    no virtual device test-5558 to delete" ] || fail "output: $output"
+  [ ! -e "$avd/test-5556.avd" ] && [ ! -e "$avd/test-5556.ini" ] && [ ! -e "$avd/test-5556.workflows-key" ] || fail "it stayed"
+  [ -d "$avd/test.avd" ] && [ -f "$avd/test.ini" ] || fail "another runner's device went"
+  stub_cmd rm 'exit 1'
+  in_platform 'platform_device_remove 1'
+  [ "$status" -eq 1 ] && contains "$output" "could not delete the virtual device test in $avd" || fail "failing: $status $output"
+}
+
+@test "the job hooks' words: Maestro's output each job, the runners' user's pnpm store, and the pin's name by architecture" {
+  in_platform 'platform_job_scratch; platform_runner_sha256_variable'
+  [ "$status" -eq 0 ] && [ "$output" = "$HOME/.maestro/tests
+ACTIONS_RUNNER_SHA256_LINUX_X64" ] || fail "$status: $output"
+  FAKE_ARCH=aarch64 in_platform platform_runner_sha256_variable
+  [ "$output" = ACTIONS_RUNNER_SHA256_LINUX_ARM64 ] || fail "arm64: $output"
+  stub_cmd pnpm 'echo /home/github-runner/.local/share/pnpm/store/v10'
+  in_platform platform_pnpm_store
+  [ "$status" -eq 0 ] && [ "$output" = /home/github-runner/.local/share/pnpm/store/v10 ] || fail "pnpm's: $status $output"
+  stub_cmd pnpm 'exit 1'
+  in_platform platform_pnpm_store
+  [ "$output" = "$HOME/.local/share/pnpm/store" ] || fail "the default: $output"
 }
 
 @test "platform_caches names Gradle's caches and Android's downloads, in the runners' user's home, with their cap variables, default caps and short names" {
