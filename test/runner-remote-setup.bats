@@ -58,7 +58,8 @@ setup() {
     >"$GIT_CONFIG_GLOBAL"
   # RUNNER_NAME too: GitHub's Actions runner sets it to its own name in every job.
   unset REMOTE_RUNNER_HOME REMOTE_SETUP_COMMAND RUNNER_HOME RUNNER_NAME FAKE_RUNNER_NAMES GITHUB_STEP_SUMMARY \
-    RUNNER_XCODE_XIP RUNNER_IMAGE RUNNER_APP_ID RUNNER_APP_INSTALLATION_ID RUNNER_VM_CPU RUNNER_VM_MEMORY_GB
+    RUNNER_XCODE_XIP RUNNER_IMAGE RUNNER_APP_ID RUNNER_APP_INSTALLATION_ID RUNNER_VM_CPU RUNNER_VM_MEMORY_GB \
+    REMOTE_SETUP_PLATFORM RUNNER_NO_ANDROID_E2E PLATFORM_KVM_DEVICE PLATFORM_PROC_DIR
   # One look at GitHub unless a test says otherwise, so a broken case fails fast.
   export REMOTE_SETUP_WAIT_SECONDS=0
 
@@ -95,6 +96,10 @@ case "$*" in
 esac
 EOF
   stub_cmd pnpm 'echo "$HOME/pnpm-store"'
+  # uname: the machine is a Mac on Apple Silicon wherever the suite runs,
+  # unless a test says otherwise (FAKE_UNAME_S, FAKE_UNAME_M; FAKE_UNAME_FAIL).
+  stub_cmd uname '[ -z "${FAKE_UNAME_FAIL:-}" ] || exit 1
+case "$1" in -m) echo "${FAKE_UNAME_M:-arm64}" ;; *) echo "${FAKE_UNAME_S:-Darwin}" ;; esac'
   stub_cmd scp '[ -z "${FAKE_SCP_FAIL:-}" ] || exit 1
 case "$3" in *"${FAKE_SCP_FAIL_ON:-<none>}"*) exit 1 ;; esac
 if [ -n "${FAKE_SCP_CORRUPT:-}" ]; then echo "not a tarball" >"$MAC_HOME/${3#*:}"; else cp "$2" "$MAC_HOME/${3#*:}"; fi'
@@ -120,9 +125,12 @@ cd "$MAC_HOME" && HOME="$MAC_HOME" exec bash -c "$*"
 EOF
   as_fakes "$BATS_TEST_TMPDIR/stub-bin/ssh"
 
-  mkdir -p "$LAPTOP/scripts/runner" "$LAPTOP/scripts/lib" "$LAPTOP/scripts/setup"
+  mkdir -p "$LAPTOP/scripts/runner/platform" "$LAPTOP/scripts/lib" "$LAPTOP/scripts/setup"
   echo 'echo the setup library' >"$LAPTOP/scripts/setup/lib.sh"
   cp "$SCRIPT" "$LAPTOP/scripts/runner/remote-setup.sh"
+  # The platform layer the remote half asks about the services through, once shipped.
+  cp "$REPO_ROOT/scripts/runner/lib.sh" "$LAPTOP/scripts/runner/lib.sh"
+  cp "$REPO_ROOT/scripts/runner/platform/macos.sh" "$LAPTOP/scripts/runner/platform/macos.sh"
   cp "$REPO_ROOT/scripts/lib/common.sh" "$LAPTOP/scripts/lib/common.sh"
   # The fake host-setup.sh: records its arguments and inputs (each token as
   # passed, wrong or unset), records the mode as the real one does, and in host
@@ -136,12 +144,12 @@ token() {
   value="${!1-${!sent-}}"
   if [ -z "${!1+x}" ] && [ -z "${!sent+x}" ]; then echo unset; elif [ "$value" = "$FAKE_TOKEN" ]; then echo passed; else echo wrong; fi
 }
-printf 'args=%s\nurl=%s\nmode=%s\ncount=%s\nname=%s\nlabels=%s\ngroup=%s\nhome=%s\ntoken=%s\nremoval=%s\nxip=%s\nimage=%s\napp=%s\ninstallation=%s\nvm_cpu=%s\nvm_memory=%s\n' \
+printf 'args=%s\nurl=%s\nmode=%s\ncount=%s\nname=%s\nlabels=%s\ngroup=%s\nhome=%s\ntoken=%s\nremoval=%s\nxip=%s\nimage=%s\napp=%s\ninstallation=%s\nvm_cpu=%s\nvm_memory=%s\nno_android_e2e=%s\n' \
   "$*" "${RUNNER_URL-<unset>}" "${RUNNER_MODE-<unset>}" "${RUNNER_COUNT-<unset>}" "${RUNNER_NAME-<unset>}" \
   "${RUNNER_LABELS-<unset>}" "${RUNNER_GROUP-<unset>}" "${RUNNER_HOME-<unset>}" "$(token RUNNER_REGISTRATION_TOKEN)" \
   "$(token RUNNER_REMOVAL_TOKEN)" "${RUNNER_XCODE_XIP-<unset>}" "${RUNNER_IMAGE-<unset>}" "${RUNNER_APP_ID-<unset>}" \
   "${RUNNER_APP_INSTALLATION_ID-<unset>}" "${RUNNER_VM_CPU-<unset>}" "${RUNNER_VM_MEMORY_GB-<unset>}" \
-  >"$HOME/host-setup.record"
+  "${RUNNER_NO_ANDROID_E2E-<unset>}" >"$HOME/host-setup.record"
 [ "${FAKE_HOST_SETUP_STATUS:-0}" = 0 ] || exit "$FAKE_HOST_SETUP_STATUS"
 home="${RUNNER_HOME:-$HOME/actions-runners}"
 case "$*" in
@@ -249,6 +257,29 @@ shipped() {
   mkdir -p "$MAC_HOME/macos-runner/1.2.3"
   cp -R "$LAPTOP/scripts/." "$MAC_HOME/macos-runner/1.2.3/"
   ln -s 1.2.3 "$MAC_HOME/macos-runner/current"
+}
+# linux_machine: the machine answers as an x86_64 Linux whose /dev/kvm works:
+# the device is a file under $BASE (PLATFORM_KVM_DEVICE), its module listed in
+# a proc directory of its own (PLATFORM_PROC_DIR), and sudo -n opens it unless
+# FAKE_SUDO_FAIL. The laptop's tree gets a stand-in platform/linux.sh whose
+# services are FAKE_LINUX_SERVICE_STATE (default running), as the remote half
+# asks it once the files are shipped; Task 9 writes the real one.
+linux_machine() {
+  export REMOTE_SETUP_PLATFORM=linux FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64
+  export PLATFORM_KVM_DEVICE="$BASE/dev/kvm" PLATFORM_PROC_DIR="$BASE/proc"
+  mkdir -p "$BASE/dev" "$PLATFORM_PROC_DIR"
+  : >"$PLATFORM_KVM_DEVICE"
+  printf 'kvm_intel 409600 0 - Live 0x0\nkvm 1376256 1 kvm_intel, Live 0x0\n' >"$PLATFORM_PROC_DIR/modules"
+  stub_cmd sudo '[ -z "${FAKE_SUDO_FAIL:-}" ] || { echo "sudo: a password is required" >&2; exit 1; }'
+  cat >"$LAPTOP/scripts/runner/platform/linux.sh" <<'LAYER'
+# shellcheck shell=bash
+platform_service_name() {
+  local unit
+  unit="$(cat "$1/.service" 2>/dev/null)" || unit=""
+  printf '%s\n' "${unit##*/}"
+}
+platform_service_state() { echo "${FAKE_LINUX_SERVICE_STATE:-running}"; }
+LAYER
 }
 
 @test "no HOST is a usage error" {
@@ -1020,4 +1051,181 @@ EOF
   PATH="$path" laptop_setup mac https://github.com/example-owner --mode tart
   { [ "$status" -eq 1 ] && contains "$output" "missing command: git"; } || fail "$status $output"
   [ ! -s "$SSH_LOG" ] || fail "ssh ran: $(cat "$SSH_LOG")"
+}
+# The platform: REMOTE_SETUP_PLATFORM, set by setup-macos-runner and
+# setup-linux-runner, against what the machine's uname says, read before
+# anything is shipped.
+
+@test "REMOTE_SETUP_PLATFORM=linux at a Darwin machine is refused before shipping, naming setup-macos-runner, and the converse" {
+  REMOTE_SETUP_PLATFORM=linux laptop_setup mac https://github.com/example-owner
+  { [ "$status" -eq 1 ] && contains "$output" "mac is a Mac; set it up with setup-macos-runner (REMOTE_SETUP_PLATFORM=macos)"; } ||
+    fail "linux at a Mac: $status $output"
+  FAKE_UNAME_S=Linux laptop_setup mac https://github.com/example-owner
+  { [ "$status" -eq 1 ] && contains "$output" "mac runs Linux; set it up with setup-linux-runner (REMOTE_SETUP_PLATFORM=linux)"; } ||
+    fail "macos at a Linux machine: $status $output"
+  mac_runners 1
+  REMOTE_SETUP_PLATFORM=linux run bash "$SCRIPT" mac https://github.com/example-owner --remove
+  { [ "$status" -eq 1 ] && contains "$output" "set it up with setup-macos-runner"; } || fail "remove: $status $output"
+  [ -z "$(stub_calls scp)" ] || fail "shipped: $(stub_calls scp)"
+  not_contains "$(stub_calls gh)" token || fail "minted a token: $(stub_calls gh)"
+  [ ! -e "$MAC_HOME/host-setup.record" ] || fail "host-setup ran"
+}
+
+@test "a machine that is neither macOS nor Linux, or whose uname fails, is refused before shipping" {
+  FAKE_UNAME_S=FreeBSD laptop_setup mac https://github.com/example-owner
+  { [ "$status" -eq 1 ] && contains "$output" "mac runs FreeBSD; the runners are set up on macOS (setup-macos-runner) and Linux (setup-linux-runner) only"; } ||
+    fail "FreeBSD: $status $output"
+  FAKE_UNAME_FAIL=1 laptop_setup mac https://github.com/example-owner
+  { [ "$status" -eq 1 ] && contains "$output" "could not read the operating system of mac (uname -s)"; } ||
+    fail "no uname: $status $output"
+  [ -z "$(stub_calls scp)" ] || fail "shipped: $(stub_calls scp)"
+  : >"$SSH_LOG"
+  REMOTE_SETUP_PLATFORM=windows run bash "$SCRIPT" mac https://github.com/example-owner
+  { [ "$status" -eq 1 ] && contains "$output" "REMOTE_SETUP_PLATFORM must be macos or linux (got 'windows')"; } ||
+    fail "platform: $status $output"
+  [ ! -s "$SSH_LOG" ] || fail "ssh ran: $(cat "$SSH_LOG")"
+}
+
+@test "Linux: an aarch64 machine is refused before shipping" {
+  linux_machine
+  FAKE_UNAME_M=aarch64 laptop_setup box https://github.com/example-owner
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "an x86_64 machine is needed for Android E2E; this one is aarch64" || fail "reason: $output"
+  contains "$output" "--no-android-e2e" || fail "no way past it: $output"
+  [ -z "$(stub_calls scp)" ] || fail "shipped: $(stub_calls scp)"
+  not_contains "$(stub_calls gh)" token || fail "minted a token: $(stub_calls gh)"
+  [ ! -e "$MAC_HOME/host-setup.record" ] || fail "host-setup ran"
+}
+
+@test "Linux: a machine without /dev/kvm is refused before shipping, naming nested virtualisation" {
+  linux_machine
+  rm "$PLATFORM_KVM_DEVICE"
+  laptop_setup box https://github.com/example-owner
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "no /dev/kvm on box: hardware virtualisation is off in the firmware, or this is a cloud machine without nested virtualisation" ||
+    fail "reason: $output"
+  contains "$output" "--no-android-e2e" || fail "no way past it: $output"
+  [ -z "$(stub_calls scp)" ] || fail "shipped: $(stub_calls scp)"
+  [ ! -e "$MAC_HOME/host-setup.record" ] || fail "host-setup ran"
+}
+
+@test "Linux: a /dev/kvm that does not open is refused" {
+  linux_machine
+  chmod 000 "$PLATFORM_KVM_DEVICE"
+  FAKE_SUDO_FAIL=1 laptop_setup box https://github.com/example-owner
+  { [ "$status" -eq 1 ] && contains "$output" "/dev/kvm exists on box but cannot be opened" &&
+    contains "$output" "--no-android-e2e"; } || fail "unopenable: $status $output"
+  # Without the kvm module loaded it opens for nobody, whatever its mode.
+  chmod 600 "$PLATFORM_KVM_DEVICE"
+  printf 'kvm_intel 409600 0 - Live 0x0\n' >"$PLATFORM_PROC_DIR/modules"
+  laptop_setup box https://github.com/example-owner
+  { [ "$status" -eq 1 ] && contains "$output" "/dev/kvm exists on box but cannot be opened"; } || fail "no module: $status $output"
+  [ -z "$(stub_calls scp)" ] || fail "shipped: $(stub_calls scp)"
+  [ ! -e "$MAC_HOME/host-setup.record" ] || fail "host-setup ran"
+  # One the user cannot open but root can (sudo -n) passes: the setup on the
+  # machine adds the user to its group.
+  chmod 000 "$PLATFORM_KVM_DEVICE"
+  printf 'kvm 1376256 0 - Live 0x0\n' >"$PLATFORM_PROC_DIR/modules"
+  laptop_setup box https://github.com/example-owner
+  [ "$status" -eq 0 ] || fail "opened by root: $status $output"
+  stub_calls sudo | grep -qx -- "-n test -r $PLATFORM_KVM_DEVICE" || fail "sudo: $(stub_calls sudo)"
+}
+
+@test "Linux: --no-android-e2e ships anyway and passes RUNNER_NO_ANDROID_E2E=1" {
+  linux_machine
+  rm "$PLATFORM_KVM_DEVICE"
+  FAKE_UNAME_M=aarch64 laptop_setup box https://github.com/example-owner --no-android-e2e
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(record no_android_e2e)" = 1 ] || fail "record: $(cat "$MAC_HOME/host-setup.record")"
+  [ "$(readlink "$MAC_HOME/linux-runner/current")" = "$(laptop_version)" ] || fail "not shipped: $(ls -A "$MAC_HOME")"
+  contains "$output" "point no Android E2E job at them" || fail "no note: $output"
+  # A machine that can run the emulator, set up without it, gets no such variable.
+  : >"$PLATFORM_KVM_DEVICE"
+  laptop_setup box https://github.com/example-owner
+  [ "$status" -eq 0 ] || fail "second run exited $status: $output"
+  [ "$(record no_android_e2e)" = "<unset>" ] || fail "record: $(cat "$MAC_HOME/host-setup.record")"
+}
+
+@test "--no-android-e2e is refused on macOS, and with --status or --remove" {
+  laptop_setup mac https://github.com/example-owner --no-android-e2e
+  { [ "$status" -eq 1 ] && contains "$output" "--no-android-e2e is for a Linux machine (setup-linux-runner)"; } ||
+    fail "macOS: $status $output"
+  linux_machine
+  run bash "$SCRIPT" box --status --no-android-e2e
+  { [ "$status" -eq 1 ] && contains "$output" "--no-android-e2e goes with a setup, not with --status"; } || fail "status: $status $output"
+  run bash "$SCRIPT" box https://github.com/example-owner --remove --no-android-e2e
+  { [ "$status" -eq 1 ] && contains "$output" "--no-android-e2e goes with a setup, not with --remove"; } || fail "remove: $status $output"
+  [ ! -s "$SSH_LOG" ] || fail "ssh ran: $(cat "$SSH_LOG")"
+}
+
+@test "the tokens travel as LC_RUNNER_*" {
+  linux_machine
+  mac_runners 2
+  rm "$MAC_HOME/actions-runners/1/.runner"
+  laptop_setup box https://github.com/example-owner --runners 1
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(record token)" = passed ] && [ "$(record removal)" = passed ] || fail "record: $(cat "$MAC_HOME/host-setup.record")"
+  grep -q -- "^-o SendEnv=LC_RUNNER_REGISTRATION_TOKEN -o SendEnv=LC_RUNNER_REMOVAL_TOKEN -t box " "$SSH_LOG" ||
+    fail "ssh: $(cat "$SSH_LOG")"
+  ! grep -q "LC_MACOS" "$SSH_LOG" "$SCRIPT" || fail "an old token name: $(grep -n LC_MACOS "$SSH_LOG" "$SCRIPT")"
+  [ ! -e "$BASE/token-in-arguments" ] || fail "a token was an argument to ssh: $(cat "$BASE/token-in-arguments")"
+}
+
+@test "the ship directory and default label follow the platform" {
+  linux_machine
+  FAKE_RUNNER_STATUS=absent REMOTE_SETUP_COMMAND=setup-linux-runner laptop_setup box https://github.com/example-owner
+  [ "$status" -eq 1 ] || fail "Linux exited $status: $output"
+  [ "$(readlink "$MAC_HOME/linux-runner/current")" = "$(laptop_version)" ] || fail "not in linux-runner: $(ls -A "$MAC_HOME")"
+  [ ! -e "$MAC_HOME/macos-runner" ] || fail "shipped to macos-runner"
+  contains "$output" "Shipped $(laptop_version) to box:~/linux-runner/" || fail "ship line: $output"
+  grep -q '^-o SendEnv=LC_RUNNER_REGISTRATION_TOKEN -t box cd "$HOME"/linux-runner/current && ' "$SSH_LOG" ||
+    fail "ssh: $(cat "$SSH_LOG")"
+  { contains "$output" "runner   mac-one-1  not found  linux-runner" &&
+    contains "$output" "journalctl -u 'actions.runner.*' on box"; } || fail "summary: $output"
+  not_contains "$output" "~/Library/Logs" || fail "a Mac log path: $output"
+  run bash "$SCRIPT" box --status
+  { [ "$status" -eq 0 ] && contains "$output" "version:  $(laptop_version)"; } || fail "status: $status $output"
+  run bash "$SCRIPT" box https://github.com/example-owner --remove
+  { [ "$status" -eq 0 ] && contains "$output" "The runner files (~/linux-runner) and the toolchain stay on the machine."; } ||
+    fail "remove: $status $output"
+  REMOTE_RUNNER_HOME=/opt/runner run bash "$SCRIPT" box https://github.com/example-owner
+  { [ "$status" -eq 1 ] && contains "$output" "REMOTE_RUNNER_HOME must be a path relative to the machine's home"; } ||
+    fail "absolute: $status $output"
+  # The same on a Mac: macos-runner, both as the directory and as the label.
+  unset REMOTE_SETUP_PLATFORM FAKE_UNAME_S FAKE_UNAME_M
+  FAKE_RUNNER_STATUS=absent laptop_setup mac https://github.com/example-owner
+  [ "$status" -eq 1 ] || fail "macOS exited $status: $output"
+  { contains "$output" "runner   mac-one-1  not found  macos-runner" &&
+    [ "$(readlink "$MAC_HOME/macos-runner/current")" = "$(laptop_version)" ]; } || fail "macOS: $output"
+}
+
+@test "Linux: the usage names --no-android-e2e and host mode alone, and --mode tart is refused" {
+  linux_machine
+  REMOTE_SETUP_COMMAND=setup-linux-runner run bash "$SCRIPT"
+  { [ "$status" -eq 1 ] && contains "$output" "setup-linux-runner HOST URL [--mode M]" &&
+    contains "$output" "[--no-android-e2e] [--yes]" && contains "$output" "(M: host;" &&
+    not_contains "$output" "--vm-cpus"; } || fail "usage: $status $output"
+  run bash "$SCRIPT" box https://github.com/example-owner --mode tart
+  { [ "$status" -eq 1 ] && contains "$output" "--mode must be host (got 'tart')"; } || fail "tart: $status $output"
+  REMOTE_SETUP_PLATFORM=macos run bash "$SCRIPT"
+  not_contains "$output" "--no-android-e2e" || fail "macOS usage: $output"
+}
+
+@test "Linux: the services are read through the shipped platform layer, and one not running is a warning with the fix" {
+  linux_machine
+  laptop_setup box https://github.com/example-owner
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  not_contains "$output" "is not running" || fail "warned: $output"
+  [ -z "$(stub_calls launchctl)" ] || fail "launchctl ran: $(stub_calls launchctl)"
+  FAKE_LINUX_SERVICE_STATE=absent laptop_setup box https://github.com/example-owner
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "::warning::the service of mac-one-1 (actions.runner.example.mac-one-1.plist) is not running on box" ||
+    fail "no warning: $output"
+  contains "$output" "cd ~/actions-runners/1 && sudo ./svc.sh start" || fail "no fix: $output"
+  not_contains "$output" "Reboot the Mac" || fail "a Mac fix: $output"
+  # Shipped without a platform layer, the runners cannot be read.
+  rm "$LAPTOP/scripts/runner/platform/linux.sh"
+  laptop_setup box https://github.com/example-owner
+  { [ "$status" -eq 1 ] && contains "$output" "no platform layer at ~/linux-runner/current/runner/platform/linux.sh" &&
+    contains "$output" "could not read the runners' state on box over ssh"; } || fail "no layer: $status $output"
 }
