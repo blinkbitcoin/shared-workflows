@@ -98,6 +98,7 @@ copies=(
   scripts/runner/lib.sh:runner/lib.sh
   scripts/runner/platform/macos.sh:runner/platform/macos.sh
   scripts/runner/platform/linux.sh:runner/platform/linux.sh
+  scripts/runner/platform/linux-runner.service:runner/platform/linux-runner.service
   scripts/runner/adapters/host.sh:runner/adapters/host.sh
   scripts/runner/adapters/tart.sh:runner/adapters/tart.sh
   scripts/runner/tart/lib.sh:runner/tart/lib.sh

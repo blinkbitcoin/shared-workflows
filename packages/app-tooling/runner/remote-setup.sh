@@ -833,7 +833,7 @@ for ((index = 1; index <= count; index++)); do
     printf '  at its screen and run from Terminal: cd %s/%s && ./svc.sh stop && ./svc.sh start\n' "$host_home_shown" "$index"
   else
     warn "the service of $runner_name${service:+ ($service)} is not running on $host"
-    printf '  Start it there: cd %s/%s && sudo ./svc.sh start\n' "$host_home_shown" "$index"
+    printf '  Start it there: sudo systemctl start %s\n' "${service:-<its unit>}"
   fi
 done
 

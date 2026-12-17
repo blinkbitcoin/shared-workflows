@@ -4,9 +4,13 @@
 # one the platform layer, scripts/runner/platform/linux.sh, calls:
 #
 #   uname       Linux; -m is FAKE_ARCH (x86_64)
-#   systemctl   is-enabled / mask on $STATE/masked-<target>; show LoadState,
-#               is-active and restart on $STATE/unit-<unit> and
-#               $STATE/active-<unit>
+#   systemctl   is-enabled / mask on $STATE/masked-<target> and
+#               $STATE/enabled-<unit>; daemon-reload loads every unit file in
+#               PLATFORM_SYSTEMD_DIR into $STATE/unit-<unit> and unloads the
+#               ones whose file went; show LoadState, is-active, restart,
+#               enable --now and disable --now on $STATE/unit-<unit>,
+#               $STATE/enabled-<unit> and $STATE/active-<unit>
+#               (FAKE_RELOAD_FAIL, FAKE_ENABLE_FAIL, FAKE_RESTART_FAIL)
 #   sudo        drops its own options and runs the rest; `sudo -n true` fails
 #               with FAKE_SUDO_N_FAIL, `sudo -v` with FAKE_SUDO_V_FAIL; a login
 #               bash it is asked for prints FAKE_LOGIN_PATH (FAKE_LOGIN_FAIL)
@@ -36,11 +40,14 @@
 # 64 GB and a boot time), a sys directory with KVM in the kernel
 # (PLATFORM_SYS_DIR), a KVM device (PLATFORM_KVM_DEVICE), a run directory
 # where systemd runs (PLATFORM_RUN_DIR) and an empty apt configuration
-# directory (PLATFORM_APT_CONF_DIR). The setup scripts' directory
+# directory (PLATFORM_APT_CONF_DIR), and an empty directory for the unit files
+# the setup writes (PLATFORM_SYSTEMD_DIR). The setup scripts' directory
 # (HOST_SETUP_SCRIPTS) gains a lib.sh and an android.sh that logs how it was
-# run, with its ANDROID_HOME, and exits FAKE_ANDROID_STATUS. The runner template's
-# svc.sh is the Linux one: install USER records the unit in .service and
-# $STATE/unit-<unit>, start, stop and uninstall act on it.
+# run, with its ANDROID_HOME, and exits FAKE_ANDROID_STATUS. The runner template
+# carries the Linux archive's svc.sh, which logs its calls (install USER records
+# a unit in .service and $STATE/unit-<unit>, start, stop and uninstall act on
+# it), and its bin/actions.runner.service.template: the setup must never run
+# or read either, since a job can rewrite both.
 # shellcheck shell=bash
 
 load runner_helper
@@ -53,8 +60,10 @@ linux_fakes() {
     ANDROID_AVD_HOME WORKFLOWS_EMULATOR_PORT ANDROID_SERIAL ANDROID_ADB_SERVER_PORT
   export RUNNER_NAME=linux-one
   export PLATFORM_OS_RELEASE="$BASE/os-release" PLATFORM_PROC_DIR="$BASE/proc" PLATFORM_SYS_DIR="$BASE/sys" \
-    PLATFORM_KVM_DEVICE="$BASE/dev/kvm" PLATFORM_APT_CONF_DIR="$BASE/apt.conf.d" PLATFORM_RUN_DIR="$BASE/run"
-  mkdir -p "$PLATFORM_RUN_DIR/systemd/system" "$PLATFORM_PROC_DIR" "$PLATFORM_SYS_DIR/module/kvm" "${PLATFORM_KVM_DEVICE%/*}" "$PLATFORM_APT_CONF_DIR"
+    PLATFORM_KVM_DEVICE="$BASE/dev/kvm" PLATFORM_APT_CONF_DIR="$BASE/apt.conf.d" PLATFORM_RUN_DIR="$BASE/run" \
+    PLATFORM_SYSTEMD_DIR="$BASE/etc-systemd-system"
+  mkdir -p "$PLATFORM_RUN_DIR/systemd/system" "$PLATFORM_PROC_DIR" "$PLATFORM_SYS_DIR/module/kvm" "${PLATFORM_KVM_DEVICE%/*}" "$PLATFORM_APT_CONF_DIR" \
+    "$PLATFORM_SYSTEMD_DIR"
   : >"$PLATFORM_KVM_DEVICE"
   : >"$STATE/passwd"
   : >"$STATE/memberships"
@@ -72,11 +81,22 @@ linux_fakes() {
 case "$1" in
   is-enabled)
     if [ -f "$STATE/masked-$2" ]; then echo masked; exit 1; fi
+    if [ -f "$STATE/enabled-$2" ]; then echo enabled; exit 0; fi
     echo static ;;
   mask)
     [ -z "${FAKE_MASK_FAIL:-}" ] || exit 1
     shift
     for target in "$@"; do touch "$STATE/masked-$target"; done ;;
+  daemon-reload)
+    [ -z "${FAKE_RELOAD_FAIL:-}" ] || exit 1
+    for file in "$PLATFORM_SYSTEMD_DIR"/*; do
+      [ ! -f "$file" ] || cp "$file" "$STATE/unit-${file##*/}"
+    done
+    for loaded in "$STATE"/unit-*; do
+      [ -f "$loaded" ] || continue
+      name="${loaded##*/unit-}"
+      [ -f "$PLATFORM_SYSTEMD_DIR/$name" ] || /bin/rm -f "$loaded"
+    done ;;
   show)
     [ "$2 $3" = "--property=LoadState --value" ] || exit 1
     if [ -f "$STATE/unit-$4" ]; then echo loaded; else echo not-found; fi ;;
@@ -87,6 +107,13 @@ case "$1" in
   restart)
     [ -z "${FAKE_RESTART_FAIL:-}" ] && [ -f "$STATE/unit-$2" ] || exit 1
     echo active >"$STATE/active-$2" ;;
+  enable)
+    [ "$2" = --now ] && [ -z "${FAKE_ENABLE_FAIL:-}" ] && [ -f "$STATE/unit-$3" ] || exit 1
+    touch "$STATE/enabled-$3"
+    echo active >"$STATE/active-$3" ;;
+  disable)
+    [ "$2" = --now ] && [ -f "$STATE/unit-$3" ] || exit 1
+    /bin/rm -f "$STATE/enabled-$3" "$STATE/active-$3" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -196,6 +223,9 @@ case "$1" in
 esac
 EOF
   as_fakes "$TEMPLATE/svc.sh"
+  # The archive's unit template, which svc.sh install fills in.
+  printf '[Unit]\nDescription={{Description}}\n\n[Service]\nExecStart={{RunnerRoot}}/runsvc.sh\nUser={{User}}\n' \
+    >"$TEMPLATE/bin/actions.runner.service.template"
 }
 
 # linux_user NAME [GROUP...]: NAME exists, home /home/NAME, in each GROUP.
