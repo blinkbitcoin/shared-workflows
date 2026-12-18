@@ -103,7 +103,8 @@
 #                               password: for --status, which has no terminal
 #   platform_user_home          the runners' user's home
 #   platform_runner_home_ensure, platform_runner_home_remove
-#                               RUNNER_HOME made, owned by the runners' user, and
+#                               RUNNER_HOME made, owned by the runners' user and
+#                               checked to be reached and written by it, and
 #                               deleted once empty (sudo)
 #   platform_setup_scripts_dir TOOLCHAIN_DIR
 #                               the setup scripts (toolchain.sh, android.sh)
@@ -398,19 +399,41 @@ platform_user_home() { linux_runner_home; }
 
 # platform_runner_home_ensure: RUNNER_HOME a directory the runners' user owns,
 # readable by everyone (no secret is kept there unreadable to the runner's
-# own files' modes), made with sudo once agreed.
+# own files' modes), made with sudo once agreed; then, on every run, reached
+# and written in by that user (linux_runner_home_reachable).
 platform_runner_home_ensure() {
   local user owner
   user="$(linux_runner_user)"
   owner="$(stat -c %U "$RUNNER_HOME" 2>/dev/null)" || owner=""
   if [ -d "$RUNNER_HOME" ] && [ "$owner" = "$user" ]; then
     ok "$RUNNER_HOME, owned by $user"
-    return 0
+  else
+    consent "Make $RUNNER_HOME, owned by $user, for the runners (sudo install -d)"
+    sudo install -d -o "$user" -g "$user" -m 755 "$RUNNER_HOME" ||
+      die "could not make $RUNNER_HOME owned by $user"
+    ok "made $RUNNER_HOME, owned by $user"
   fi
-  consent "Make $RUNNER_HOME, owned by $user, for the runners (sudo install -d)"
-  sudo install -d -o "$user" -g "$user" -m 755 "$RUNNER_HOME" ||
-    die "could not make $RUNNER_HOME owned by $user"
-  ok "made $RUNNER_HOME, owned by $user"
+  linux_runner_home_reachable "$user"
+}
+
+# linux_runner_home_reachable USER: dies naming the first directory, from /
+# down, that USER cannot pass through to RUNNER_HOME (an administrator's 750
+# home above it), or RUNNER_HOME itself when USER cannot write in it. Checked
+# as USER (platform_as_runner), as every later step there runs: `install -d -o`
+# gives it RUNNER_HOME alone, never the directories above.
+linux_runner_home_reachable() {
+  local user="$1" path="${RUNNER_HOME%/}" parent parents=()
+  parent="$path"
+  while [[ "$parent" == */* ]]; do
+    parent="${parent%/*}"
+    parents=("${parent:-/}" "${parents[@]+"${parents[@]}"}")
+  done
+  for parent in "${parents[@]+"${parents[@]}"}"; do
+    platform_as_runner test -x "$parent" ||
+      die "$user cannot pass through $parent to reach $RUNNER_HOME, so no runner could start there: let it through (sudo chmod o+x $parent), or set RUNNER_HOME outside it (the default is $PLATFORM_HOST_HOME)"
+  done
+  platform_as_runner test -w "$path" -a -x "$path" ||
+    die "$user cannot write in $RUNNER_HOME, though it owns it (a read-only mount, an access control list or an immutable flag), so no runner could be set up there: fix that, or set RUNNER_HOME elsewhere (the default is $PLATFORM_HOST_HOME)"
 }
 
 # platform_runner_home_remove: RUNNER_HOME deleted once it is empty; it is
