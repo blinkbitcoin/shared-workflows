@@ -146,3 +146,46 @@ jobs:
         env:
           TARBALL: ${{ steps.pack.outputs.tarball }}
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  publish-story-contract:
+    name: Publish story-contract
+    needs: release-pr
+    if: ${{ contains(fromJSON(needs.release-pr.outputs.paths-released || '[]'), 'packages/story-contract') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up the toolchain
+        uses: jdx/mise-action@v5
+
+      - name: Test @blinkbitcoin/story-contract
+        run: make test-story-contract
+
+      - name: Set up Node and the @blinkbitcoin registry
+        uses: actions/setup-node@v7
+        with:
+          registry-url: https://npm.pkg.github.com
+          scope: '@blinkbitcoin'
+
+      - name: Pack @blinkbitcoin/story-contract
+        id: pack
+        run: bash scripts/self/pack-app-tooling.sh packages/story-contract "$RUNNER_TEMP/story-contract"
+
+      - name: Attest the story-contract tarball
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ steps.pack.outputs.tarball }}
+
+      - name: Publish @blinkbitcoin/story-contract
+        working-directory: packages/story-contract
+        run: npm publish "$TARBALL"
+        env:
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

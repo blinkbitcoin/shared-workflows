@@ -155,12 +155,12 @@ test('it bundles nothing: every tool a preset names is an optional peer dependen
   for (const [name, meta] of Object.entries(pkg.peerDependenciesMeta)) assert.deepEqual(meta, { optional: true }, name);
 });
 
-test('release-please releases it as the one package component, from the version in its package.json', () => {
+test('release-please releases it as a package component, from the version in its package.json', () => {
   const config = JSON.parse(read('../../release-please-config.json'));
   const manifest = JSON.parse(read('../../.release-please-manifest.json'));
   assert.equal(pkg.name, '@blinkbitcoin/app-tooling');
-  assert.deepEqual(Object.keys(config.packages), ['.', 'packages/app-tooling']);
-  assert.deepEqual(Object.keys(manifest), ['.', 'packages/app-tooling']);
+  assert.deepEqual(Object.keys(config.packages), ['.', 'packages/app-tooling', 'packages/story-contract']);
+  assert.deepEqual(Object.keys(manifest), ['.', 'packages/app-tooling', 'packages/story-contract']);
   assert.equal(manifest['packages/app-tooling'], pkg.version);
   const entry = config.packages['packages/app-tooling'];
   assert.equal(entry['release-type'], 'node');

@@ -12,6 +12,13 @@
       "description": "Store setup for an app on the shared release workflows: the resumable checklist, the App Store Connect, Google Play and AppGallery console steps, the credentials, and the listing metadata.",
       "category": "release",
       "tags": ["app-store", "google-play", "fastlane", "release"]
+    },
+    {
+      "name": "story-contract",
+      "source": "./plugins/story-contract",
+      "description": "Executable user stories with @blinkbitcoin/story-contract: canonical step authoring, standardSteps(), scenarioPreconditions(), and deterministic Maestro compilation.",
+      "category": "testing",
+      "tags": ["e2e", "maestro", "gherkin", "story-contract", "testing"]
     }
   ]
 }

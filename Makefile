@@ -106,6 +106,10 @@ test-scripts: ## node:test for the Node scripts under scripts/, with the 100% co
 		--test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 \
 		--test-coverage-include='scripts/**/*.mjs' \
 		"test/*.test.mjs"
+# @blinkbitcoin/story-contract: lint, types, and 100% coverage over src/ and runtime/.
+test-story-contract: ## Lint, typecheck and test packages/story-contract (100% coverage)
+	$(TIMED) pnpm --dir packages/story-contract install --frozen-lockfile
+	$(TIMED) pnpm --dir packages/story-contract check
 # The Ruby lanes under packages/app-tooling/fastlane: their unit tests, the
 # recorded lane arguments replayed against the real fastlane actions, and the
 # package Fastfile loaded by real fastlane. See scripts/self/test-fastlane.sh.
@@ -118,9 +122,9 @@ check-secrets: ## Scan the whole git history for committed secrets (gitleaks)
 # The report is advice, never a gate: the leading `-` lets make carry on past a
 # report that fails, so timing adds no way for `make check` (the pre-push hook)
 # to fail.
-test: test-unit test-package test-scripts test-fastlane ## Every test suite: bats, the packages, the Node scripts and the Ruby lanes
+test: test-unit test-package test-story-contract test-scripts test-fastlane ## Every test suite: bats, the packages, the Node scripts and the Ruby lanes
 	-$(MISE) node scripts/self/timing-report.mjs $(TIMING_DIR)
-check: check-ci test-unit test-package test-scripts test-fastlane check-version-pins check-tool-versions check-spell check-secrets ## Everything self-ci runs
+check: check-ci test-unit test-package test-story-contract test-scripts test-fastlane check-version-pins check-tool-versions check-spell check-secrets ## Everything self-ci runs
 	-$(MISE) node scripts/self/timing-report.mjs $(TIMING_DIR)
 report-timing: ## Show where the last check or test run spent its time
 	$(MISE) node scripts/self/timing-report.mjs
@@ -177,4 +181,4 @@ setup-hooks: ## Install the git hooks (lefthook) - affects the whole clone, not 
 	$(MISE) lefthook install
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
-.PHONY: check-ci check-secrets report-timing test test-unit test-package test-scripts test-fastlane check-version-pins check-tool-versions check-spell check test-smoke-local test-smoke-local-android test-launch-arguments test-integration prune-integration-caches report-run-timing check-dependency-age setup-hooks help
+.PHONY: check-ci check-secrets report-timing test test-unit test-package test-story-contract test-scripts test-fastlane check-version-pins check-tool-versions check-spell check test-smoke-local test-smoke-local-android test-launch-arguments test-integration prune-integration-caches report-run-timing check-dependency-age setup-hooks help

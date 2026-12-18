@@ -1,0 +1,11 @@
+{
+  "name": "story-contract",
+  "description": "Author, simplify, and canonically express executable user stories using @blinkbitcoin/story-contract so they deterministically compile into Maestro E2E flows.",
+  "author": {
+    "name": "Blink Bitcoin",
+    "url": "https://github.com/blinkbitcoin"
+  },
+  "homepage": "https://github.com/blinkbitcoin/shared-workflows/tree/main/plugins/story-contract",
+  "repository": "https://github.com/blinkbitcoin/shared-workflows",
+  "license": "MIT"
+}
