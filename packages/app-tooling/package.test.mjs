@@ -159,8 +159,8 @@ test('release-please releases it as a package component, from the version in its
   const config = JSON.parse(read('../../release-please-config.json'));
   const manifest = JSON.parse(read('../../.release-please-manifest.json'));
   assert.equal(pkg.name, '@blinkbitcoin/app-tooling');
-  assert.deepEqual(Object.keys(config.packages), ['.', 'packages/app-tooling', 'packages/story-contract']);
-  assert.deepEqual(Object.keys(manifest), ['.', 'packages/app-tooling', 'packages/story-contract']);
+  assert.deepEqual(Object.keys(config.packages), ['.', 'packages/app-tooling', 'packages/story-contract', 'packages/shard-runner']);
+  assert.deepEqual(Object.keys(manifest), ['.', 'packages/app-tooling', 'packages/story-contract', 'packages/shard-runner']);
   assert.equal(manifest['packages/app-tooling'], pkg.version);
   const entry = config.packages['packages/app-tooling'];
   assert.equal(entry['release-type'], 'node');
