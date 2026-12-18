@@ -453,8 +453,16 @@ adapter_setup() {
   [ "${#host_skipped[@]}" -eq 0 ] || warn "left for a later run, as they were running a job: ${host_skipped[*]}"
 }
 
+# adapter_status: what --status prints. It runs over ssh without a terminal,
+# so everything it reads as the runners' user goes through sudo -n
+# (platform_as_runner_unattended); where sudo needs a password, whether a
+# runner is running a job and the sizes are unknown, said so, never shown as
+# idle or empty.
 adapter_status() {
-  local index dir name state result log newest busy work
+  local index dir name state result log newest busy work readable=1 unknown="unknown (sudo needs a password)"
+  platform_as_runner_unattended true 2>/dev/null || readable=0
+  [ "$readable" = 1 ] ||
+    warn "sudo needs a password to act as the runners' user and --status has no terminal to ask on, so whether each runner is running a job and the sizes are $unknown; on the $PLATFORM_MACHINE_WORD, run sudo -v and then host-setup.sh --status"
   host_list
   if [ "${#host_found[@]}" = 0 ]; then
     step "no runners in $RUNNER_HOME"
@@ -469,7 +477,11 @@ adapter_status() {
       running | "loaded, not running") state="$state, in $PLATFORM_SERVICE_SESSION" ;;
     esac
     busy=""
-    ! platform_as_runner runner_busy "$index" || busy=", running a job"
+    if [ "$readable" = 0 ]; then
+      busy=", whether running a job $unknown"
+    elif platform_as_runner_unattended runner_busy "$index"; then
+      busy=", running a job"
+    fi
     [ ! -f "$dir/.restart-pending" ] || busy="$busy, a restart pending"
     ok "state     $state$busy"
     newest=""
@@ -482,8 +494,12 @@ adapter_status() {
       result="$(sed -n 's/.*completed with result: \([A-Za-z]*\).*/\1/p' "$newest" | tail -n 1)" || result=""
     fi
     ok "last job  ${result:-unknown}"
-    work="$(platform_as_runner du -sh "$dir/_work" 2>/dev/null | cut -f1)" || work=""
-    ok "work      ${work:-empty}"
+    work="$unknown"
+    if [ "$readable" = 1 ]; then
+      work="$(platform_as_runner_unattended du -sh "$dir/_work" 2>/dev/null | cut -f1)" || work=""
+      work="${work:-empty}"
+    fi
+    ok "work      $work"
   done
   platform_machine_services_status
   step "disk and the shared caches"
@@ -502,7 +518,11 @@ adapter_status() {
     path="${pair#*|}"
     size=""
     # As the runners' user, whose home holds them.
-    if platform_as_runner test -e "$path"; then size="$(platform_as_runner du -sh "$path" 2>/dev/null | cut -f1)" || size=""; fi
+    if [ "$readable" = 0 ]; then
+      size="$unknown"
+    elif platform_as_runner_unattended test -e "$path"; then
+      size="$(platform_as_runner_unattended du -sh "$path" 2>/dev/null | cut -f1)" || size=""
+    fi
     ok "$(printf '%-12s %s' "${pair%%|*}" "${size:-0}")"
   done <<<"$pairs"
 }

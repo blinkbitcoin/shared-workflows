@@ -30,7 +30,7 @@
 # named); platform_caches; platform_tmp_dir (TMPDIR, or nothing); the words
 # and helpers the shared code takes from the platform (the host-mode home, the
 # machine, the sshd hint, the kept tools, the job scratch and the disk hint;
-# platform_as_runner, platform_user_home, platform_runner_home_ensure and
+# platform_as_runner and platform_as_runner_unattended, platform_user_home, platform_runner_home_ensure and
 # _remove, platform_setup_scripts_dir, platform_job_scratch,
 # platform_pnpm_store with pnpm, failing and absent, and
 # platform_runner_sha256_variable); and
@@ -446,9 +446,10 @@ Remove Xcode versions no job uses (/Applications/Xcode_*.app), unused simulator 
 }
 
 @test "the runners' user is this one: commands run as they are, in this home, with the shipped setup scripts" {
-  in_platform 'printf "x\n" | platform_as_runner cat; platform_user_home; platform_setup_scripts_dir /anywhere; platform_runner_sha256_variable'
+  in_platform 'printf "x\n" | platform_as_runner cat; printf "y\n" | platform_as_runner_unattended cat; platform_user_home; platform_setup_scripts_dir /anywhere; platform_runner_sha256_variable'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ "$output" = "x
+y
 $HOME
 $HOST_SETUP_SCRIPTS
 ACTIONS_RUNNER_SHA256" ] || fail "output: $output"

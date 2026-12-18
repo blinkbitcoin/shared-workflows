@@ -11,9 +11,12 @@
 #               enable --now and disable --now on $STATE/unit-<unit>,
 #               $STATE/enabled-<unit> and $STATE/active-<unit>
 #               (FAKE_RELOAD_FAIL, FAKE_ENABLE_FAIL, FAKE_RESTART_FAIL)
-#   sudo        drops its own options and runs the rest; `sudo -n true` fails
-#               with FAKE_SUDO_N_FAIL, `sudo -v` with FAKE_SUDO_V_FAIL; a login
-#               bash it is asked for prints FAKE_LOGIN_PATH (FAKE_LOGIN_FAIL)
+#   sudo        drops its own options and runs the rest; `sudo -n` fails with
+#               FAKE_SUDO_N_FAIL (a password is needed), `sudo -v` with
+#               FAKE_SUDO_V_FAIL, and any sudo without -n with
+#               FAKE_SUDO_NO_TERMINAL, as over ssh without -t, saying so on
+#               stderr; a login bash it is asked for prints FAKE_LOGIN_PATH
+#               (FAKE_LOGIN_FAIL)
 #   nproc       FAKE_CORES (16); empty with FAKE_CORES=""
 #   id          -un is FAKE_ID_USER (admin); -nG USER the user and the groups
 #               $STATE/memberships gives it; anything else the real id
@@ -129,6 +132,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -z "${noninteractive:-}" ] || [ -z "${FAKE_SUDO_N_FAIL:-}" ] || exit 1
+if [ -z "${noninteractive:-}" ] && [ -n "${FAKE_SUDO_NO_TERMINAL:-}" ]; then
+  echo "sudo: a terminal is required to read the password; either use the -S option to read from standard input or configure an askpass helper" >&2
+  exit 1
+fi
 if [ "$1 ${2:-}" = "bash -lc" ]; then
   [ -z "${FAKE_LOGIN_FAIL:-}" ] || exit 1
   printf %s "${FAKE_LOGIN_PATH-/usr/local/bin:/usr/bin:/bin}"

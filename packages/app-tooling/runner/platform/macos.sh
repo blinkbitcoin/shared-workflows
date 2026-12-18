@@ -53,7 +53,8 @@
 #   platform_service_remove_hint DIR
 #                               the command line that stops and uninstalls it by
 #                               hand
-#   platform_as_runner COMMAND|FUNCTION [ARGUMENT...]
+#   platform_as_runner COMMAND|FUNCTION [ARGUMENT...],
+#   platform_as_runner_unattended COMMAND|FUNCTION [ARGUMENT...]
 #                               run as the runners' user: this one, so simply run
 #   platform_user_home          the runners' user's home: HOME
 #   platform_runner_home_ensure, platform_runner_home_remove
@@ -169,6 +170,10 @@ platform_runner_user_ensure() { :; }
 # platform_as_runner COMMAND|FUNCTION [ARGUMENT...]: run as the runners' user,
 # who on a Mac is the one running the setup.
 platform_as_runner() { "$@"; }
+
+# platform_as_runner_unattended COMMAND|FUNCTION [ARGUMENT...]: the same; no
+# sudo, so nothing that could ask for a password.
+platform_as_runner_unattended() { "$@"; }
 
 # platform_user_home: the runners' user's home, this one's.
 platform_user_home() { printf '%s\n' "$HOME"; }

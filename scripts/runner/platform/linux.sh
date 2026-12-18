@@ -96,6 +96,9 @@
 #   platform_as_runner COMMAND|FUNCTION [ARGUMENT...]
 #                               a command, or a function of lib.sh, run as the
 #                               runners' user (sudo -u), stdin passed on
+#   platform_as_runner_unattended COMMAND|FUNCTION [ARGUMENT...]
+#                               the same through sudo -n, never asking for a
+#                               password: for --status, which has no terminal
 #   platform_user_home          the runners' user's home
 #   platform_runner_home_ensure, platform_runner_home_remove
 #                               RUNNER_HOME made, owned by the runners' user, and
@@ -329,9 +332,22 @@ platform_host_check() {
 # with the ones it calls, and finds that user's PLATFORM_STATE_DIR. As this
 # user when it is the runners' user, or that user does not exist yet. Run from
 # / unless the working directory is under RUNNER_HOME, where that user can be.
-platform_as_runner() {
-  local user prelude
+platform_as_runner() { linux_as_runner "" "$@"; }
+
+# platform_as_runner_unattended COMMAND|FUNCTION [ARGUMENT...]:
+# platform_as_runner through sudo -n, which never asks for a password: for
+# --status, which has no terminal over ssh. Fails, as sudo does, where sudo
+# needs one.
+platform_as_runner_unattended() { linux_as_runner -n "$@"; }
+
+# linux_as_runner [-n] COMMAND|FUNCTION [ARGUMENT...]: platform_as_runner,
+# with sudo -n when the first word is -n (an empty one is none).
+linux_as_runner() {
+  local user prelude sudo_flags=()
+  [ -z "$1" ] || sudo_flags=("$1")
+  shift
   user="$(linux_runner_user)"
+  sudo_flags+=(-u "$user" -H)
   if [ "$(id -un)" = "$user" ] || ! getent passwd "$user" >/dev/null 2>&1; then
     "$@"
     return
@@ -350,11 +366,11 @@ platform_as_runner() {
 $(declare -f "$1")" ;;
       esac
       # shellcheck disable=SC2016 # expanded by the runners' user's bash
-      sudo -u "$user" -H bash -c "$prelude"'
+      sudo "${sudo_flags[@]}" bash -c "$prelude"'
 PLATFORM_STATE_DIR="$HOME/.linux-runner"
 "$@"' bash "$@"
     else
-      sudo -u "$user" -H "$@"
+      sudo "${sudo_flags[@]}" "$@"
     fi
   )
 }
@@ -926,11 +942,12 @@ platform_tmp_dir() { printf '%s\n' "${TMPDIR:-/tmp}"; }
 platform_job_scratch() { printf '%s\n' "$HOME/.maestro/tests"; }
 
 # platform_pnpm_store: the runners' user's pnpm store: pnpm's own answer, as
-# that user, or its default, ~/.local/share/pnpm/store.
+# that user, or its default, ~/.local/share/pnpm/store. For --status, so
+# through sudo -n, which never asks for a password.
 platform_pnpm_store() {
   local home store
   home="$(linux_runner_home)"
-  store="$(platform_as_runner env PATH="$home/.local/share/mise/shims:$PATH" pnpm store path 2>/dev/null)" || store=""
+  store="$(platform_as_runner_unattended env PATH="$home/.local/share/mise/shims:$PATH" pnpm store path 2>/dev/null)" || store=""
   printf '%s\n' "${store:-$home/.local/share/pnpm/store}"
 }
 
