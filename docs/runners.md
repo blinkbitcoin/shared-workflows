@@ -608,7 +608,7 @@ nothing. As you, through `sudo`:
 | --- | --- |
 | The runners' user, a system user with no `sudo` rights | `sudo useradd --system --create-home --home-dir /home/github-runner --shell /bin/bash --user-group github-runner` |
 | That user in the group that opens `/dev/kvm` (`kvm` on Ubuntu), then checked to open it as that user, on every run; not with `--no-android-e2e` | `sudo usermod -aG kvm github-runner`, then `sudo -u github-runner test -r /dev/kvm -a -w /dev/kvm` |
-| `RUNNER_HOME`, owned by that user and readable by you | `sudo install -d -o github-runner -g github-runner -m 755 /opt/actions-runners` |
+| `RUNNER_HOME`, owned by that user and readable by you, then checked, as that user, to be reached through every directory above it and written in, on every run | `sudo install -d -o github-runner -g github-runner -m 755 /opt/actions-runners`, then `sudo -u github-runner -H test -x` each directory from `/` down and `test -w` on it |
 | The machine never sleeps | `sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target` (only the unmasked ones) |
 | Unattended security upgrades stay on, and never reboot the machine mid-job | `Unattended-Upgrade::Automatic-Reboot "false";` written to `/etc/apt/apt.conf.d/52linux-runner` with `sudo tee` |
 | The hosted image's tools the jobs call (below), before the toolchain, which needs `curl` and `make` from them | `sudo apt-get update -qq`, then `sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends` of the missing ones |
@@ -812,6 +812,8 @@ hosted runners: put no signing keys or store credentials on the machine.
 | An Android E2E job fails in `enable-kvm`, naming the `kvm` group, though the setup added the user | A service started before its user joined the group keeps the groups it started with. The setup that adds an existing user to the group restarts every runner once it is idle; one that was running a job waits for the next run (it warns), so set it up again once it is idle, or `sudo systemctl restart 'actions.runner.*'` |
 | `--labels` or `--no-android-e2e` changed, but GitHub shows the old labels | Labels, like the name and group, apply only at registration: `--remove`, then set it up again |
 | A runner is not online | `journalctl -u 'actions.runner.*'` on the machine; start one with `sudo systemctl start actions.runner.opt-actions-runners-<i>.service` |
+| `github-runner cannot pass through <directory> to reach <RUNNER_HOME>` | `RUNNER_HOME` is under a directory the runners' user cannot enter, such as your own home (Ubuntu makes it 750): `sudo chmod o+x <directory>`, or leave `RUNNER_HOME` at `/opt/actions-runners` |
+| `github-runner cannot write in <RUNNER_HOME>, though it owns it` | A read-only mount, an access control list (`getfacl`) or an immutable flag (`lsattr -d`) on it: remove it, or set `RUNNER_HOME` elsewhere |
 | `a runner directory must be a plain absolute path ... to go in a systemd unit` | Set `RUNNER_HOME` to a path of letters, digits, `/`, `.`, `_` and `-` only |
 
 ## KVM (Android emulator, Linux)

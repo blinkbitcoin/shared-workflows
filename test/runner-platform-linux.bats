@@ -49,7 +49,9 @@
 # state directory) and platform_as_runner_unattended (the same through sudo -n,
 # failing where sudo needs a password, and the pnpm store read that way);
 # platform_user_home; platform_runner_home_ensure (made
-# once agreed, owned by the runners' user, kept, refused, failing) and
+# once agreed, owned by the runners' user, kept, refused, failing; every
+# directory down to it passed through and it written in as that user, the
+# highest blocking one named, an unwritable one named) and
 # platform_runner_home_remove; platform_setup_scripts_dir (copied once, a copy
 # failing); platform_packages (the missing Ubuntu packages in one apt-get
 # install once agreed, nothing changed on a second run, apt-get failing);
@@ -739,6 +741,47 @@ idle" ] || fail "busy: $status $output"
   [ "$status" -eq 0 ] && [ ! -e "$RUNNER_HOME" ] || fail "not removed: $status $output"
   in_platform platform_runner_home_remove
   [ "$status" -eq 0 ] || fail "a second removal failed: $status $output"
+}
+
+# deny_tests: a test(1) that the sudo fake runs for `sudo -u USER test ...`,
+# failing each `OPERATOR PATH` FAKE_TEST_DENIED lists, as the runners' user
+# would be refused; the real one otherwise.
+deny_tests() {
+  stub_cmd test - <<'EOF'
+path="${!#}"
+case " ${FAKE_TEST_DENIED:-} " in *" $1 $path "*) exit 1 ;; esac
+for real in /usr/bin/test /bin/test; do [ ! -x "$real" ] || exec "$real" "$@"; done
+exit 2
+EOF
+}
+
+@test "platform_runner_home_ensure checks, as the runners' user, every directory down to RUNNER_HOME and RUNNER_HOME itself, and dies naming the one that blocks it" {
+  local parent expected=""
+  linux_user github-runner
+  deny_tests
+  in_platform platform_runner_home_ensure
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  # From / down, each passed through, then RUNNER_HOME written in.
+  parent="$RUNNER_HOME"
+  while [[ "$parent" == */* ]]; do
+    parent="${parent%/*}"
+    expected="-x ${parent:-/}${expected:+
+$expected}"
+  done
+  [ "$(stub_calls test)" = "$expected
+-w $RUNNER_HOME -a -x $RUNNER_HOME" ] || fail "test: $(stub_calls test)"
+  stub_calls sudo | grep -qxF -- "-u github-runner -H test -x /" || fail "not as the runners' user: $(stub_calls sudo)"
+  # A directory above it the user cannot pass through (an administrator's 750
+  # home): the highest one is named, on a run that keeps RUNNER_HOME too.
+  FAKE_TEST_DENIED="-x ${BASE%/*} -x $BASE" in_platform platform_runner_home_ensure
+  [ "$status" -eq 1 ] || fail "a blocked parent: exited $status: $output"
+  contains "$output" "github-runner cannot pass through ${BASE%/*} to reach $RUNNER_HOME, so no runner could start there: let it through (sudo chmod o+x ${BASE%/*}), or set RUNNER_HOME outside it (the default is /opt/actions-runners)" ||
+    fail "output: $output"
+  # RUNNER_HOME itself not writable, though the user owns it.
+  FAKE_TEST_DENIED="-w $RUNNER_HOME" in_platform platform_runner_home_ensure
+  [ "$status" -eq 1 ] || fail "an unwritable home: exited $status: $output"
+  contains "$output" "github-runner cannot write in $RUNNER_HOME, though it owns it (a read-only mount, an access control list or an immutable flag), so no runner could be set up there: fix that, or set RUNNER_HOME elsewhere (the default is /opt/actions-runners)" ||
+    fail "output: $output"
 }
 
 @test "platform_setup_scripts_dir copies the setup scripts and versions.sh where the runners' user reads them, and dies when it cannot" {
