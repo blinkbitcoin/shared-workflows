@@ -67,7 +67,9 @@
 #                               with Android E2E, at most 16 runners (the
 #                               emulator ports android-emulator-runner takes)
 #   platform_runner_user_ensure that user created (useradd --system) and in the
-#                               KVM device's group, once agreed
+#                               KVM device's group, once agreed, and checked to
+#                               open that device; an existing user's new group
+#                               marks every runner for a restart
 #   platform_keep_awake         sleep, suspend, hibernate and hybrid sleep masked
 #   platform_updates            unattended upgrades kept, never rebooting
 #   platform_power_ready, platform_updates_off
@@ -437,12 +439,17 @@ platform_setup_scripts_dir() {
 # platform_runner_user_ensure: the runners' user, created as a system user
 # with its home in /home and no sudo rights, once agreed; refused when it
 # could reach root (linux_user_refused); and, unless RUNNER_NO_ANDROID_E2E=1,
-# in the group that opens the KVM device, which a job's emulator needs.
+# in the group that opens the KVM device, which a job's emulator needs,
+# checked on every run by opening it as that user in a fresh login (sudo -u,
+# which reads its groups anew). A user that existed already and joins the
+# group sets linux_groups_changed, so platform_service_install marks every
+# runner changed: a running service keeps the groups it started with.
 platform_runner_user_ensure() {
-  local user home device group summary
+  local user home device group summary existed=1
   user="$(linux_runner_user)"
   step "the runners' user, $user"
   if ! getent passwd "$user" >/dev/null 2>&1; then
+    existed=0
     home="/home/$user"
     consent "Create the system user $user, home $home, with no sudo rights (sudo useradd)"
     sudo useradd --system --create-home --home-dir "$home" --shell /bin/bash --user-group "$user" ||
@@ -466,9 +473,12 @@ platform_runner_user_ensure() {
       *)
         consent "Add $user to the $group group, which opens $device for the emulator (sudo usermod)"
         sudo usermod -aG "$group" "$user" || die "usermod could not add $user to the $group group"
+        [ "$existed" = 0 ] || linux_groups_changed=1
         ok "added $user to the $group group, which opens $device for the emulator"
         ;;
     esac
+    sudo -u "$user" test -r "$device" -a -w "$device" ||
+      die "$user cannot open $device for reading and writing, though it is in the $group group, so no emulator would start: ls -l $device should show crw-rw---- root $group. Apply its udev rule again (sudo udevadm trigger --name-match=kvm), or reboot, then set it up again"
     summary="$summary, in the $group group"
   fi
   ok "$user: $summary"
@@ -718,6 +728,11 @@ platform_service_install() {
   unit="$(platform_service_name "$dir")"
   user="$(linux_runner_user)"
   text="$(linux_unit_text linux-runner.service DIR "$dir" USER "$user")" || exit 1
+  # The runners' user joined a group this run (platform_runner_user_ensure):
+  # a running service keeps the groups it started with, so every runner is
+  # marked changed, for the restart that gives it the new one.
+  # shellcheck disable=SC2034 # the host adapter's, read by host_service
+  [ "${linux_groups_changed:-0}" = 0 ] || host_changed=1
   if ! linux_unit_ensure "$unit" "$text"; then
     ok "the service $unit is installed"
     return 0

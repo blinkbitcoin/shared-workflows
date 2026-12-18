@@ -607,7 +607,7 @@ nothing. As you, through `sudo`:
 | What | Command |
 | --- | --- |
 | The runners' user, a system user with no `sudo` rights | `sudo useradd --system --create-home --home-dir /home/github-runner --shell /bin/bash --user-group github-runner` |
-| That user in the group that opens `/dev/kvm` (`kvm` on Ubuntu); not with `--no-android-e2e` | `sudo usermod -aG kvm github-runner` |
+| That user in the group that opens `/dev/kvm` (`kvm` on Ubuntu), then checked to open it as that user, on every run; not with `--no-android-e2e` | `sudo usermod -aG kvm github-runner`, then `sudo -u github-runner test -r /dev/kvm -a -w /dev/kvm` |
 | `RUNNER_HOME`, owned by that user and readable by you | `sudo install -d -o github-runner -g github-runner -m 755 /opt/actions-runners` |
 | The machine never sleeps | `sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target` (only the unmasked ones) |
 | Unattended security upgrades stay on, and never reboot the machine mid-job | `Unattended-Upgrade::Automatic-Reboot "false";` written to `/etc/apt/apt.conf.d/52linux-runner` with `sudo tee` |
@@ -808,7 +808,8 @@ hosted runners: put no signing keys or store credentials on the machine.
 | `github-runner is in the sudo group` (or `admin`, `wheel`, `lxd`, `disk`, `docker`) | `sudo gpasswd -d github-runner <group>`, then set it up again |
 | `github-runner may have sudo rights: sudo -l -U github-runner did not say it is not allowed to run sudo` | Remove the line in `/etc/sudoers` or the file in `/etc/sudoers.d` that grants it (`sudo visudo`, or `sudo visudo -f /etc/sudoers.d/<file>`), then set it up again |
 | `17 runners is more than the 16 that can run Android E2E on one machine` | At most 16, or `--no-android-e2e` |
-| An Android E2E job fails in `enable-kvm`, naming the `kvm` group, though the setup added the user | A service started before its user joined the group keeps the groups it started with: `sudo systemctl restart 'actions.runner.*'` |
+| `github-runner cannot open /dev/kvm for reading and writing, though it is in the kvm group` | `ls -l /dev/kvm` should show `crw-rw---- root kvm`: apply its udev rule again (`sudo udevadm trigger --name-match=kvm`), or reboot, then set it up again |
+| An Android E2E job fails in `enable-kvm`, naming the `kvm` group, though the setup added the user | A service started before its user joined the group keeps the groups it started with. The setup that adds an existing user to the group restarts every runner once it is idle; one that was running a job waits for the next run (it warns), so set it up again once it is idle, or `sudo systemctl restart 'actions.runner.*'` |
 | `--labels` or `--no-android-e2e` changed, but GitHub shows the old labels | Labels, like the name and group, apply only at registration: `--remove`, then set it up again |
 | A runner is not online | `journalctl -u 'actions.runner.*'` on the machine; start one with `sudo systemctl start actions.runner.opt-actions-runners-<i>.service` |
 | `a runner directory must be a plain absolute path ... to go in a systemd unit` | Set `RUNNER_HOME` to a path of letters, digits, `/`, `.`, `_` and `-` only |
