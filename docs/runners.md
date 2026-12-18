@@ -652,9 +652,13 @@ and build tools they ask for). With `--no-android-e2e` the emulator is left
 out (`--sdk-only --no-emulator`): no job there boots one, and Google ships no
 Linux emulator for aarch64.
 
-The setup refuses a runners' user in the `sudo`, `admin` or `wheel` group, or
-in `docker` (which is root on the machine): remove it
-(`sudo gpasswd -d github-runner <group>`) and run the setup again.
+The setup refuses a runners' user in the `sudo`, `admin` or `wheel` group, in
+`lxd` or `disk`, or in `docker` (each of the three is root on the machine):
+remove it (`sudo gpasswd -d github-runner <group>`) and run the setup again.
+It refuses one that `/etc/sudoers` or a file in `/etc/sudoers.d` lets run
+anything too: whatever its groups, `sudo -l -U github-runner` must say it is
+not allowed to run `sudo`. Remove the grant (`sudo visudo`, or
+`sudo visudo -f /etc/sudoers.d/<file>`).
 
 **The hosted image's tools.** GitHub's `ubuntu-24.04` image carries tools the
 Linux jobs call without installing them. The setup installs each from
@@ -801,7 +805,8 @@ hosted runners: put no signing keys or store credentials on the machine.
 | `systemd is not running here` | Set it up on the machine itself, not in a container |
 | `only <N> GB free on /; a new runner needs at least 100 GB` | Free or add disk |
 | `sudo did not let <user> in` | Log in as a user with `sudo` rights; `setup-linux-runner` already runs it over `ssh -t`, so `sudo` can ask for the password |
-| `github-runner is in the sudo group` (or `admin`, `wheel`, `docker`) | `sudo gpasswd -d github-runner <group>`, then set it up again |
+| `github-runner is in the sudo group` (or `admin`, `wheel`, `lxd`, `disk`, `docker`) | `sudo gpasswd -d github-runner <group>`, then set it up again |
+| `github-runner may have sudo rights: sudo -l -U github-runner did not say it is not allowed to run sudo` | Remove the line in `/etc/sudoers` or the file in `/etc/sudoers.d` that grants it (`sudo visudo`, or `sudo visudo -f /etc/sudoers.d/<file>`), then set it up again |
 | `17 runners is more than the 16 that can run Android E2E on one machine` | At most 16, or `--no-android-e2e` |
 | An Android E2E job fails in `enable-kvm`, naming the `kvm` group, though the setup added the user | A service started before its user joined the group keeps the groups it started with: `sudo systemctl restart 'actions.runner.*'` |
 | `--labels` or `--no-android-e2e` changed, but GitHub shows the old labels | Labels, like the name and group, apply only at registration: `--remove`, then set it up again |

@@ -16,7 +16,10 @@
 #               FAKE_SUDO_V_FAIL, and any sudo without -n with
 #               FAKE_SUDO_NO_TERMINAL, as over ssh without -t, saying so on
 #               stderr; a login bash it is asked for prints FAKE_LOGIN_PATH
-#               (FAKE_LOGIN_FAIL)
+#               (FAKE_LOGIN_FAIL); `sudo -l -U USER` says USER may run every
+#               command when $STATE/sudoers lists it, else that it is not
+#               allowed to run sudo, in English only under LC_ALL=C; it fails,
+#               asking for a terminal, with FAKE_SUDO_L_FAIL
 #   nproc       FAKE_CORES (16); empty with FAKE_CORES=""
 #   id          -un is FAKE_ID_USER (admin); -nG USER the user and the groups
 #               $STATE/memberships gives it; anything else the real id
@@ -70,6 +73,7 @@ linux_fakes() {
   : >"$PLATFORM_KVM_DEVICE"
   : >"$STATE/passwd"
   : >"$STATE/memberships"
+  : >"$STATE/sudoers"
   printf 'PRETTY_NAME="Ubuntu 24.04.1 LTS"\nNAME="Ubuntu"\nVERSION_ID="24.04"\nID=ubuntu\nID_LIKE=debian\n' >"$PLATFORM_OS_RELEASE"
   printf 'MemTotal:       67108864 kB\nMemFree:        1024 kB\n' >"$PLATFORM_PROC_DIR/meminfo"
   printf 'cpu  1 2 3 4\nbtime 1700000000\nprocesses 42\n' >"$PLATFORM_PROC_DIR/stat"
@@ -125,6 +129,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -n) noninteractive=1; shift ;;
     -v) [ -z "${FAKE_SUDO_V_FAIL:-}" ] || exit 1; exit 0 ;;
+    -l) list=1; shift ;;
+    -U) listed="$2"; shift 2 ;;
     -u) shift 2 ;;
     -H) shift ;;
     --) shift; break ;;
@@ -135,6 +141,20 @@ done
 if [ -z "${noninteractive:-}" ] && [ -n "${FAKE_SUDO_NO_TERMINAL:-}" ]; then
   echo "sudo: a terminal is required to read the password; either use the -S option to read from standard input or configure an askpass helper" >&2
   exit 1
+fi
+if [ -n "${list:-}" ]; then
+  if [ -n "${FAKE_SUDO_L_FAIL:-}" ]; then
+    echo "sudo: a terminal is required to read the password" >&2
+    exit 1
+  fi
+  if grep -qx "$listed" "$STATE/sudoers"; then
+    printf 'User %s may run the following commands on linux-host:\n    (ALL : ALL) NOPASSWD: ALL\n' "$listed"
+  elif [ "${LC_ALL:-}" = C ]; then
+    printf 'User %s is not allowed to run sudo on linux-host.\n' "$listed"
+  else
+    printf 'Benutzer %s darf sudo auf linux-host nicht ausführen.\n' "$listed"
+  fi
+  exit 0
 fi
 if [ "$1 ${2:-}" = "bash -lc" ]; then
   [ -z "${FAKE_LOGIN_FAIL:-}" ] || exit 1

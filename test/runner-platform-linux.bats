@@ -15,7 +15,8 @@
 # and aarch64 passing with the label appended once and another architecture
 # refused, and a malformed RUNNER_NO_ANDROID_E2E; sudo that cannot be used);
 # platform_host_check (the user named, a malformed one, root, or one with sudo
-# or Docker refused); platform_runner_user_ensure (created and put in the
+# or Docker refused, or in lxd or disk, or with a sudoers grant or a listing
+# sudo would not give, asked in English); platform_runner_user_ensure (created and put in the
 # KVM device's group once agreed, kept when there, not asked about the group
 # with RUNNER_NO_ANDROID_E2E=1, refused when its name is malformed or it has
 # sudo or Docker, and useradd, usermod and a device that is root's or missing
@@ -233,7 +234,41 @@ actions.runner.opt-actions-runners-9.service" ] || fail "$status: $output"
     fail "docker: $status $output"
   RUNNER_MODE=container RUNNER_USER=builder in_platform platform_host_check
   [ "$status" -eq 0 ] || fail "docker in container mode: $status $output"
-  [ -z "$(stub_calls sudo)" ] || fail "changed something: $(stub_calls sudo)"
+  [ -z "$(stub_calls sudo | grep -v '^-l -U ')" ] || fail "changed something: $(stub_calls sudo)"
+}
+
+@test "platform_host_check refuses a user in lxd or disk, or one sudoers lets run commands, and asks sudo in English" {
+  local group
+  for group in lxd disk; do
+    linux_user "in-$group" "$group"
+    RUNNER_USER="in-$group" in_platform platform_host_check
+    [ "$status" -eq 1 ] || fail "$group: exited $status: $output"
+    contains "$output" "in-$group is in the $group group, which is root on this machine" &&
+      contains "$output" "Remove it (sudo gpasswd -d in-$group $group), or pick another RUNNER_USER" || fail "$group: $output"
+  done
+  # A grant in /etc/sudoers.d, no group at all.
+  linux_user granted
+  echo granted >>"$STATE/sudoers"
+  RUNNER_USER=granted in_platform platform_host_check
+  [ "$status" -eq 1 ] || fail "a sudoers grant: exited $status: $output"
+  contains "$output" "granted may have sudo rights: sudo -l -U granted did not say it is not allowed to run sudo; it said: User granted may run the following commands on linux-host: (ALL : ALL) NOPASSWD: ALL" ||
+    fail "the grant is not named: $output"
+  contains "$output" "Remove the grant (sudo visudo, or sudo visudo -f /etc/sudoers.d/<file>), or pick another RUNNER_USER" ||
+    fail "the fix is not named: $output"
+  # A listing sudo would not give is no proof either.
+  linux_user plain
+  FAKE_SUDO_L_FAIL=1 RUNNER_USER=plain in_platform platform_host_check
+  [ "$status" -eq 1 ] && contains "$output" "plain may have sudo rights: sudo -l -U plain did not say it is not allowed to run sudo; it said: sudo: a terminal is required to read the password" ||
+    fail "sudo -l failing: $status $output"
+  # Asked in English whatever the machine's language, and passed.
+  : >"$(stub_log sudo)"
+  LC_ALL=de_DE.UTF-8 RUNNER_USER=plain in_platform platform_host_check
+  [ "$status" -eq 0 ] && contains "$output" "ok    the runners run as plain, with no sudo" || fail "plain: $status $output"
+  [ "$(stub_calls sudo)" = "-l -U plain" ] || fail "sudo: $(stub_calls sudo)"
+  # A user that does not exist yet has nothing to list.
+  : >"$(stub_log sudo)"
+  RUNNER_USER=not-yet in_platform platform_host_check
+  [ "$status" -eq 0 ] && [ -z "$(stub_calls sudo)" ] || fail "not yet: $status $(stub_calls sudo)"
 }
 
 @test "platform_runner_user_ensure creates the user, puts it in the KVM device's group once agreed, and only says so once it is" {

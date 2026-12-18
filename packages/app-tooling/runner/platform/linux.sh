@@ -213,14 +213,22 @@ linux_runner_home() {
 }
 
 # linux_user_refused USER: dies when USER exists and could reach root: in the
-# sudo, admin or wheel group, or in host mode the docker group.
+# sudo, admin or wheel group; in lxd (a privileged container mounts the
+# machine's disk) or disk (raw access to it), each root on the machine; in
+# host mode the docker group; or, whatever its groups, with any grant in
+# /etc/sudoers or /etc/sudoers.d: anything `sudo -l -U USER`, asked in
+# English, says but that USER is not allowed to run sudo (the setup has sudo,
+# which listing another user needs).
 linux_user_refused() {
-  local user="$1" groups group
+  local user="$1" groups group listing
   groups="$(id -nG "$user" 2>/dev/null)" || return 0
   for group in $groups; do
     case "$group" in
       sudo | admin | wheel)
         die "$user is in the $group group, so its jobs could use sudo; the runners' user must have no sudo rights. Remove it (sudo gpasswd -d $user $group), or pick another RUNNER_USER"
+        ;;
+      lxd | disk)
+        die "$user is in the $group group, which is root on this machine; the runners' user must have no way to root. Remove it (sudo gpasswd -d $user $group), or pick another RUNNER_USER"
         ;;
       docker)
         [ "${RUNNER_MODE:-host}" != host ] ||
@@ -228,6 +236,14 @@ linux_user_refused() {
         ;;
     esac
   done
+  listing="$(env LC_ALL=C sudo -l -U "$user" 2>&1)" || true
+  case "$listing" in
+    *"is not allowed to run sudo"*) ;;
+    *)
+      listing="$(printf '%s' "${listing:-nothing}" | tr -s '\n\t ' '   ')"
+      die "$user may have sudo rights: sudo -l -U $user did not say it is not allowed to run sudo; it said: ${listing% }. The runners' user must have no sudo rights. Remove the grant (sudo visudo, or sudo visudo -f /etc/sudoers.d/<file>), or pick another RUNNER_USER"
+      ;;
+  esac
 }
 
 # linux_arch: x64 or arm64, the runner archive's name for `uname -m`; dies on
