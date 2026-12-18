@@ -311,7 +311,7 @@ laptop replay is held to) and is held to its 150-minute timeout instead. Each of
 the run's settings there (`INTEGRATION_RUN_LIMIT_SECONDS`,
 `INTEGRATION_NIGHTLY_SET`, `INTEGRATION_SCENARIO_TIMEOUT_SECONDS`,
 `INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS`, `INTEGRATION_STALL_SECONDS`,
-`INTEGRATION_JOBS`, `INTEGRATION_MAX_LOAD`) takes the
+`INTEGRATION_COLD_FACTOR`, `INTEGRATION_JOBS`, `INTEGRATION_MAX_LOAD`) takes the
 repository variable of the same name when one is defined, so a night can be
 tuned without a commit; without one it keeps the workflow's value, or
 `run.sh`'s default. A
@@ -411,8 +411,22 @@ past 1200 seconds even with a warm cache, so it sets 3000. **A scenario
 that is stuck is caught long before its limit:** once act has written nothing
 to its log for `INTEGRATION_STALL_SECONDS`, 600 by default (the longest
 silence seen across 89 runs was 175 seconds, while a job set up its
-containers), its container is stopped and it fails as `timeout`, the reason
-naming the stall and the job and step it was last in; the line that says a cell started names its limit. These ceilings
+containers, 177 in `publish-internal`'s warm Android build, and real Android
+builds on GitHub go quiet for at most 84),
+its container is stopped and it fails as `timeout`, the reason naming the
+stall and the job and step it was last in; a scenario's own
+`"stallSeconds": N` replaces that limit for it alone. **A job stuck in a loop
+that keeps printing is caught by its own limit:** `"jobTimeoutSeconds":
+{"<job>": N, "*": M}` gives each job, by its jobID or trimmed act path as
+`jobs` names it, the most seconds it may run, `"*"` every job it does not
+name, and a job past its limit stops the scenario as `timeout`, naming the
+job (`scripts/integration/job-overrun.mjs` reads act's log every few
+seconds). With a cold act cache each job's limit is multiplied by
+`INTEGRATION_COLD_FACTOR`, 3 by default, since a first build takes about
+three times as long (`publish-internal`: 2656 seconds cold, 911 warm, its
+Android build 815 of them, so its limits are 1800 for that job and 300 for
+each other); the nightly run keeps no act cache, so there every job is held
+to its cold limit; the line that says a cell started names its limit. These ceilings
 are for a warm act cache (below), one a run of the scenario filled to its end:
 a cell whose act ended before its limit writes `.filled` into it. A cold one,
 on the first run or after `--refresh-cache` or `--record`, gets the slow

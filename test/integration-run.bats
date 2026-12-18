@@ -715,6 +715,75 @@ BODY
   [ -z "$(docker_calls "rm -f $(cell_network busy)-act")" ] || fail "the act container of a scenario making progress was stopped"
 }
 
+@test "with a warm act cache, a job still running past its jobTimeoutSeconds is stopped though act keeps writing, and fails naming the job and its limit" {
+  scenario looping
+  printf '{"set": "slow", "timeoutSeconds": 3000, "jobTimeoutSeconds": {"build": 60, "*": 30}, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/looping/expect.json"
+  mkdir -p "$XDG_CACHE_HOME/shared-workflows-integration/actcache/looping"
+  touch "$XDG_CACHE_HOME/shared-workflows-integration/actcache/looping/.filled"
+  # The job started long ago and has no result; the ticks keep the log growing.
+  INTEGRATION_STALL_SECONDS=600 FAKE_ACT_FIRST="$(act_jobs '{"level":"info","time":"2020-01-01T00:00:00Z","job":"caller/Build Android /Build","jobID":"build","msg":"retrying"}')" \
+    FAKE_ACT_TICKS=40 FAKE_ACT_BLOCK=1 FAKE_ACT_STATUS=137 run bash "$SCRIPT" looping
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "overran: job caller/Build Android/Build still running after its 60s (jobTimeoutSeconds)" || fail "the overrun job is not named: $output"
+  grep -qE '^looping +timeout +[0-9]+$' <<< "$output" || fail "the table does not say timeout: $output"
+  [ "$(cut -d' ' -f2 "$(the_run)/looping/result")" -lt 60 ] || fail "the overrun was not caught early: $(cat "$(the_run)/looping/result")"
+  docker_calls "rm -f $(cell_network looping)-act" | grep -q . || fail "the act container was not stopped: $(stub_calls docker)"
+}
+
+@test "with a cold act cache, each jobTimeoutSeconds is multiplied by INTEGRATION_COLD_FACTOR, so a first build gets longer but a looping job is still stopped" {
+  scenario first
+  printf '{"set": "slow", "timeoutSeconds": 3000, "jobTimeoutSeconds": {"*": 5}, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/first/expect.json"
+  # Started now: 5 s would stop it within the 7 s of ticks, 5 x 3 does not.
+  INTEGRATION_COLD_FACTOR=3 FAKE_ACT_FIRST="$(act_jobs "{\"level\":\"info\",\"time\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"job\":\"caller/Build/Build\",\"jobID\":\"build\",\"msg\":\"compiling\"}")" \
+    FAKE_ACT_TICKS=14 run bash "$SCRIPT" first
+  [ "$status" -eq 0 ] || fail "a cold run was held to the warm limit: status $status: $output"
+  contains "$output" "its act cache cold, its jobs' own limits x3" || fail "the cold factor is not said: $output"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  # Started long ago: past 5 x 2 at once, though act keeps writing. The run
+  # above filled the act cache, so this one empties it.
+  INTEGRATION_COLD_FACTOR=2 FAKE_ACT_FIRST="$(act_jobs '{"level":"info","time":"2020-01-01T00:00:00Z","job":"caller/Build/Build","jobID":"build","msg":"retrying"}')" \
+    FAKE_ACT_TICKS=40 FAKE_ACT_BLOCK=1 FAKE_ACT_STATUS=137 run bash "$SCRIPT" --refresh-cache first
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "overran: job caller/Build/Build still running after its 10s (jobTimeoutSeconds x2, its act cache cold)" || fail "the cold overrun is not named: $output"
+}
+
+@test "INTEGRATION_COLD_FACTOR is 3 by default, empty keeps the default, and a bad value is a setup error" {
+  scenario quick
+  printf '{"jobTimeoutSeconds": {"*": 100}, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/quick/expect.json"
+  run bash "$SCRIPT" quick
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "its jobs' own limits x3" || fail "the default factor is not 3: $output"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  INTEGRATION_COLD_FACTOR='' run bash "$SCRIPT" --refresh-cache quick
+  contains "$output" "its jobs' own limits x3" || fail "empty did not keep the default: $output"
+  for bad in 0 -1 two 1.5 03; do
+    rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+    INTEGRATION_COLD_FACTOR="$bad" bash "$SCRIPT" quick > "$BATS_TEST_TMPDIR/out" 2>&1 && fail "INTEGRATION_COLD_FACTOR=$bad passed: $(cat "$BATS_TEST_TMPDIR/out")"
+    contains "$(cat "$BATS_TEST_TMPDIR/out")" "INTEGRATION_COLD_FACTOR=$bad: what a cold act cache multiplies each job's own limit by" || fail "$bad not named: $(cat "$BATS_TEST_TMPDIR/out")"
+    [ ! -d "$WORKFLOWS_INTEGRATION_RUNS" ] || fail "INTEGRATION_COLD_FACTOR=$bad started a run"
+  done
+}
+
+@test "a scenario's stallSeconds replaces INTEGRATION_STALL_SECONDS for it alone" {
+  scenario quiet
+  printf '{"set": "slow", "timeoutSeconds": 3000, "stallSeconds": 2, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/quiet/expect.json"
+  INTEGRATION_STALL_SECONDS=600 FAKE_ACT_BLOCK=1 FAKE_ACT_STATUS=137 run bash "$SCRIPT" quiet
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "stalled: act wrote nothing for 2s" || fail "the scenario's own stall limit was not used: $output"
+}
+
+@test "a stallSeconds or jobTimeoutSeconds that is not whole seconds from 1 is a setup error naming the scenario" {
+  scenario odd
+  local bad
+  for bad in '"stallSeconds": 0' '"stallSeconds": "ten"' '"jobTimeoutSeconds": {"build": 0}' '"jobTimeoutSeconds": [60]'; do
+    rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+    printf '{%s, "jobs": {}}\n' "$bad" > "$WORKFLOWS_INTEGRATION_SCENARIOS/odd/expect.json"
+    run bash "$SCRIPT" odd
+    [ "$status" -eq 2 ] || fail "$bad: status $status: $output"
+    contains "$output" "scenario odd: $WORKFLOWS_INTEGRATION_SCENARIOS/odd/expect.json's" || fail "$bad: the scenario is not named: $output"
+  done
+}
+
 @test "INTEGRATION_STALL_SECONDS is 600 by default, empty keeps the default, and a bad value is a setup error" {
   scenario quick
   run bash "$SCRIPT" quick

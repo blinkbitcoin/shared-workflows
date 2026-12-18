@@ -227,11 +227,20 @@ slow_ceiling="${INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS:-1200}"
 # however long its own limit: a hung build is caught in minutes, not at a
 # 3000-second budget. 600 by default (unset or empty takes it): across 89 runs
 # of every scenario the longest silence was 175 s, while a job set up its
-# containers on a loaded Mac. self-integration.yml reads it from the repository
+# containers on a loaded Mac, and 177 s in publish-internal's warm Android build
+# (Fastlane's Gradle run); real Android builds on GitHub go quiet for at most 84. self-integration.yml reads it from the repository
 # variable of the same name when that is defined.
 stall_seconds="${INTEGRATION_STALL_SECONDS:-600}"
 [[ "$stall_seconds" =~ ^[1-9][0-9]*$ ]] ||
   setup_error "INTEGRATION_STALL_SECONDS=$stall_seconds: the most seconds act may write nothing before its scenario is stopped as stalled, a whole number from 1"
+# INTEGRATION_COLD_FACTOR: what a cold act cache multiplies each job's own
+# limit (expect.json's jobTimeoutSeconds) by, since a first build takes several
+# times as long: 3 by default (unset or empty takes it), publish-internal's
+# cold run (2656 s) over its warm one (911 s). The nightly run on
+# GitHub keeps no act cache, so every job there is held to its cold limit.
+cold_factor="${INTEGRATION_COLD_FACTOR:-3}"
+[[ "$cold_factor" =~ ^[1-9][0-9]*$ ]] ||
+  setup_error "INTEGRATION_COLD_FACTOR=$cold_factor: what a cold act cache multiplies each job's own limit by, a whole number from 1"
 case "$scenario_set" in
   default | slow) ;;
   *) setup_error "SET=$scenario_set: the sets are default and slow" ;;
@@ -1395,7 +1404,7 @@ cell_phases() {
 run_cell() {
   local index="$1" scenario="$2" dir="$scenarios_dir/$2" out="$run_dir/$2"
   local started act_status=0 verdict=0 seconds limit seed="" event needs repository act_pid act_started timed_out=""
-  local stalled="" last_step log_size size quiet_since
+  local stalled="" last_step log_size size quiet_since cell_stall job_limits job_checked overran cold_note=""
   local files=() devices="" substitutions=() word words resolutions ceiling set_of cold="" cell_consumer="$consumer_commit"
   local cell_platform cell_image sdk_options=() container_options recorder_pid permissions_status=0 unexpected
   network="${cell_networks[$index]}"
@@ -1413,8 +1422,28 @@ run_cell() {
   if [ "$set_of" = slow ] && [ -n "$limit" ]; then
     ceiling="$limit"
   fi
+  # stallSeconds: this scenario's own INTEGRATION_STALL_SECONDS.
+  cell_stall="$(yq -p json -o json -r '.stallSeconds // ""' "$dir/expect.json")" || setup_error "could not read $dir/expect.json"
+  [ -z "$cell_stall" ] || [[ "$cell_stall" =~ ^[1-9][0-9]*$ ]] ||
+    setup_error "scenario $scenario: $dir/expect.json's stallSeconds is $cell_stall, not a whole number of seconds from 1"
+  cell_stall="${cell_stall:-$stall_seconds}"
+  # jobTimeoutSeconds: each job's own limit, by jobID or trimmed act path, "*"
+  # for the others (job-overrun.mjs), so a job stuck in a loop that keeps
+  # printing is stopped long before the scenario's limit; with a cold act
+  # cache, each times INTEGRATION_COLD_FACTOR.
+  job_limits="$out/job-limits.json"
+  yq -p json -o json -I0 '.jobTimeoutSeconds // {}' "$dir/expect.json" > "$job_limits" || setup_error "could not read $dir/expect.json"
+  unexpected="$(node "$root/scripts/integration/job-overrun.mjs" --check "$job_limits" 2>&1)" ||
+    setup_error "scenario $scenario: $dir/expect.json's ${unexpected#job-overrun: }"
+  unexpected=""
   if [ ! -f "$actcache/$scenario/.filled" ]; then
     cold=", its act cache cold"
+    if [ "$(cat "$job_limits")" != "{}" ]; then
+      cold="$cold, its jobs' own limits x$cold_factor"
+      cold_note=" x$cold_factor, its act cache cold"
+      yq -p json -o json -I0 -i "with_entries(.value = .value * $cold_factor)" "$job_limits" ||
+        setup_error "could not multiply the job limits in $job_limits"
+    fi
     ceiling="$slow_ceiling"
     if [ -n "$limit" ] && [ "$limit" -gt "$ceiling" ]; then
       ceiling="$limit"
@@ -1531,6 +1560,7 @@ run_cell() {
   act_started=$SECONDS
   log_size=-1
   quiet_since=$SECONDS
+  job_checked=$SECONDS
   while kill -0 "$act_pid" 2> /dev/null; do
     if [ $((SECONDS - act_started)) -ge "$limit" ]; then
       timed_out=1
@@ -1539,11 +1569,21 @@ run_cell() {
       if [ "$size" != "$log_size" ]; then
         log_size="$size"
         quiet_since=$SECONDS
-      elif [ $((SECONDS - quiet_since)) -ge "$stall_seconds" ]; then
+      elif [ $((SECONDS - quiet_since)) -ge "$cell_stall" ]; then
         timed_out=1
-        stalled="stalled: act wrote nothing for ${stall_seconds}s"
+        stalled="stalled: act wrote nothing for ${cell_stall}s"
         last_step="$(act_last_step "$out/act.jsonl")"
         [ -z "$last_step" ] || stalled="$stalled, last in $last_step"
+      fi
+    fi
+    # Each job's own limit, read from act's log every few seconds.
+    if [ -z "$timed_out" ] && [ "$(cat "$job_limits")" != "{}" ] && [ $((SECONDS - job_checked)) -ge 3 ]; then
+      job_checked=$SECONDS
+      overran="$(node "$root/scripts/integration/job-overrun.mjs" "$out/act.jsonl" "$job_limits" "$(date +%s)")" ||
+        setup_error "could not read $scenario's jobs against their limits"
+      if [ -n "$overran" ]; then
+        timed_out=1
+        stalled="overran: job ${overran% *} still running after its ${overran##* }s (jobTimeoutSeconds$cold_note)"
       fi
     fi
     if [ -n "$timed_out" ]; then
@@ -1575,7 +1615,7 @@ run_cell() {
 
   # The run's own fields, which assert-run.mjs did not know at first. Once it
   # accepts and ignores them, this copy can go and assert-run read $dir itself.
-  yq -p json -o json 'del(.set) | del(.timeoutSeconds) | del(.needs) | del(.platform) | del(.repository)' "$dir/expect.json" > "$out/expected/expect.json" ||
+  yq -p json -o json 'del(.set) | del(.timeoutSeconds) | del(.stallSeconds) | del(.jobTimeoutSeconds) | del(.needs) | del(.platform) | del(.repository)' "$dir/expect.json" > "$out/expected/expect.json" ||
     setup_error "could not read $dir/expect.json"
   [ ! -f "$dir/sink-allowed" ] || cp "$dir/sink-allowed" "$out/expected/sink-allowed"
   node "$root/scripts/integration/assert-run.mjs" "$out" "$out/expected" > "$out/verdict.log" 2>&1 || verdict=$?
