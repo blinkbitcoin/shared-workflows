@@ -20,7 +20,9 @@
 # KVM device's group once agreed, kept when there, not asked about the group
 # with RUNNER_NO_ANDROID_E2E=1, refused when its name is malformed or it has
 # sudo or Docker, and useradd, usermod and a device that is root's or missing
-# failing); platform_keep_awake and platform_updates (changed once agreed,
+# failing; the device opened as that user on every run, and a device it cannot
+# open refused; an existing user's new group marking every runner changed, a
+# new user's not); platform_keep_awake and platform_updates (changed once agreed,
 # only the missing ones, only ok lines when ready); platform_cores,
 # platform_memory_gb and platform_boot_time (read, or unreadable);
 # platform_runner_archive and platform_runner_sha256 (x64, arm64, another
@@ -291,6 +293,55 @@ actions.runner.opt-actions-runners-9.service" ] || fail "$status: $output"
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ -z "$(stub_calls useradd)$(stub_calls usermod)" ] || fail "changed again: $(stub_calls useradd) $(stub_calls usermod)"
   [ "$(grep -c '^  ok' <<<"$output")" = 1 ] || fail "more than the ok line: $output"
+}
+
+@test "platform_runner_user_ensure checks, as the runners' user in a fresh login, that it opens the KVM device, and dies naming the fix when not" {
+  in_platform platform_runner_user_ensure
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  stub_calls sudo | grep -qxF -- "-u github-runner test -r $PLATFORM_KVM_DEVICE -a -w $PLATFORM_KVM_DEVICE" ||
+    fail "not checked as the runners' user: $(stub_calls sudo)"
+  # Checked on every run, with the user in the group already too.
+  : >"$(stub_log sudo)"
+  in_platform platform_runner_user_ensure
+  [ "$status" -eq 0 ] || fail "second run: exited $status: $output"
+  stub_calls sudo | grep -qxF -- "-u github-runner test -r $PLATFORM_KVM_DEVICE -a -w $PLATFORM_KVM_DEVICE" ||
+    fail "not checked on a second run: $(stub_calls sudo)"
+  chmod 000 "$PLATFORM_KVM_DEVICE"
+  in_platform platform_runner_user_ensure
+  chmod 644 "$PLATFORM_KVM_DEVICE"
+  [ "$status" -eq 1 ] || fail "a device the user cannot open: exited $status: $output"
+  contains "$output" "github-runner cannot open $PLATFORM_KVM_DEVICE for reading and writing, though it is in the kvm group, so no emulator would start" ||
+    fail "output: $output"
+  contains "$output" "ls -l $PLATFORM_KVM_DEVICE should show crw-rw---- root kvm. Apply its udev rule again (sudo udevadm trigger --name-match=kvm), or reboot, then set it up again" ||
+    fail "the fix is not named: $output"
+  # Without Android E2E there is nothing to open.
+  : >"$(stub_log sudo)"
+  chmod 000 "$PLATFORM_KVM_DEVICE"
+  RUNNER_NO_ANDROID_E2E=1 in_platform platform_runner_user_ensure
+  chmod 644 "$PLATFORM_KVM_DEVICE"
+  [ "$status" -eq 0 ] || fail "without Android E2E: exited $status: $output"
+  ! stub_calls sudo | grep -q -- ' test -r ' || fail "checked without Android E2E: $(stub_calls sudo)"
+}
+
+@test "platform_runner_user_ensure marks every runner changed when an existing user joins the KVM group, so each service restarts into it" {
+  local one two three
+  one="$(service_dir 1)"
+  two="$(service_dir 2)"
+  three="$(service_dir 3)"
+  linux_user ci-runs
+  RUNNER_USER=ci-runs in_platform "platform_runner_user_ensure >/dev/null
+for dir in '$one' '$two'; do host_changed=0; platform_service_install \"\$dir\" >/dev/null; echo \"changed \$host_changed\"; done"
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$output" = "changed 1
+changed 1" ] || fail "a runner kept its old groups: $output"
+  # In the group already: nothing to restart.
+  RUNNER_USER=ci-runs in_platform "platform_runner_user_ensure >/dev/null
+for dir in '$one' '$two'; do host_changed=0; platform_service_install \"\$dir\" >/dev/null; echo \"changed \$host_changed\"; done"
+  [ "$status" -eq 0 ] && [ "$output" = "changed 0
+changed 0" ] || fail "restarted without a change: $status $output"
+  # A user made this run has no service that started without the group.
+  in_platform "platform_runner_user_ensure >/dev/null; host_changed=0; platform_service_install '$three' >/dev/null; echo \"changed \$host_changed\""
+  [ "$status" -eq 0 ] && [ "$output" = "changed 0" ] || fail "a new user: $status $output"
 }
 
 @test "platform_runner_user_ensure asks before adding a user to the group, and leaves the group alone with RUNNER_NO_ANDROID_E2E=1" {
