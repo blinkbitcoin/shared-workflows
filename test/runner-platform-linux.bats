@@ -43,7 +43,9 @@
 # nothing with RUNNER_NO_ANDROID_E2E=1), platform_machine_services_status and
 # platform_machine_services_remove; platform_as_runner (as this user, through
 # sudo -u for a command and for a lib.sh function, which finds that user's
-# state directory); platform_user_home; platform_runner_home_ensure (made
+# state directory) and platform_as_runner_unattended (the same through sudo -n,
+# failing where sudo needs a password, and the pnpm store read that way);
+# platform_user_home; platform_runner_home_ensure (made
 # once agreed, owned by the runners' user, kept, refused, failing) and
 # platform_runner_home_remove; platform_setup_scripts_dir (copied once, a copy
 # failing); platform_packages (the missing Ubuntu packages in one apt-get
@@ -580,6 +582,34 @@ systemctl daemon-reload" ] || fail "sudo: $(stub_calls sudo)"
   in_platform 'platform_as_runner printf "%s\n" there'
   [ "$status" -eq 0 ] && [ "$output" = there ] || fail "through sudo: $status $output"
   [ "$(stub_calls sudo)" = '-u github-runner -H printf %s\n there' ] || fail "sudo: $(stub_calls sudo)"
+}
+
+@test "platform_as_runner_unattended goes through sudo -n, for a command and a lib.sh function, and fails where sudo needs a password" {
+  in_platform 'platform_as_runner_unattended printf "%s\n" here'
+  [ "$status" -eq 0 ] && [ "$output" = here ] && [ -z "$(stub_calls sudo)" ] || fail "before the user exists: $status $output $(stub_calls sudo)"
+  linux_user github-runner
+  in_platform 'platform_as_runner_unattended printf "%s\n" there'
+  [ "$status" -eq 0 ] && [ "$output" = there ] || fail "through sudo: $status $output"
+  [ "$(stub_calls sudo)" = '-n -u github-runner -H printf %s\n there' ] || fail "sudo: $(stub_calls sudo)"
+  mkdir -p "$HOME/.linux-runner/busy"
+  printf '1 2\n' >"$HOME/.linux-runner/busy/3"
+  in_platform 'platform_as_runner_unattended runner_busy 3 && echo busy'
+  [ "$status" -eq 0 ] && [ "$output" = busy ] || fail "a function: $status $output"
+  grep -q '^-n -u github-runner -H bash -c runner_write_if_changed ()' "$(stub_log sudo)" || fail "sudo: $(stub_calls sudo)"
+  # Where sudo needs a password it fails, and never asks, even with no terminal.
+  FAKE_SUDO_N_FAIL=1 FAKE_SUDO_NO_TERMINAL=1 in_platform 'platform_as_runner_unattended true || echo "failed $?"'
+  [ "$status" -eq 0 ] && [ "$output" = "failed 1" ] || fail "sudo needing a password: $status $output"
+  FAKE_SUDO_N_FAIL=1 FAKE_SUDO_NO_TERMINAL=1 in_platform 'platform_as_runner_unattended runner_busy 3 || echo "failed $?"'
+  [ "$output" = "failed 1" ] || fail "a function, sudo needing a password: $output"
+  # The pnpm store, read for --status, the same way: its default when sudo
+  # needs a password.
+  : >"$(stub_log sudo)"
+  stub_cmd pnpm 'echo /home/github-runner/.local/share/pnpm/store/v10'
+  in_platform platform_pnpm_store
+  [ "$output" = /home/github-runner/.local/share/pnpm/store/v10 ] || fail "pnpm's: $output"
+  stub_calls sudo | grep -q '^-n -u github-runner -H env PATH=' || fail "not through sudo -n: $(stub_calls sudo)"
+  FAKE_SUDO_N_FAIL=1 FAKE_SUDO_NO_TERMINAL=1 in_platform platform_pnpm_store
+  [ "$status" -eq 0 ] && [ "$output" = /home/github-runner/.local/share/pnpm/store ] || fail "the default: $status $output"
 }
 
 @test "platform_as_runner sends a lib.sh function with the ones it calls, stdin and the runners' user's state directory" {

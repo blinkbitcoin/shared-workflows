@@ -969,6 +969,37 @@ never_obeyed() {
   ok    state     running" || fail "adb server: $output"
   [ "$(printf '%s\n' "$output" | sed -nE 's/^ *ok +(pnpm store|Gradle|Android) .*/\1/p' | tr '\n' ',')" = "pnpm store,Gradle,Android," ] ||
     fail "caches: $output"
+  # Read without a password (sudo -n), a busy mark shows.
+  mkdir -p "$HOME/.linux-runner/busy"
+  printf '1 2\n' >"$HOME/.linux-runner/busy/1"
+  FAKE_SUDO_NO_TERMINAL=1 in_linux_adapter adapter_status
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "ok    state     running, in the system's service manager (systemd), running a job" || fail "busy: $output"
+  ! contains "$output" "unknown (sudo needs a password)" || fail "unknown though sudo -n works: $output"
+}
+
+@test "Linux: --status where sudo needs a password and has no terminal says what it cannot read, never idle or empty" {
+  linux_machine
+  runner_user_at_home
+  linux_set_up 1
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  mkdir -p "$HOME/.linux-runner/busy" "$HOME/.gradle/caches" "$RUNNER_HOME/1/_work"
+  printf '1 2\n' >"$HOME/.linux-runner/busy/1"
+  : >"$(stub_log sudo)"
+  # Over ssh without -t: sudo -n fails, and so does any sudo that would ask.
+  FAKE_SUDO_N_FAIL=1 FAKE_SUDO_NO_TERMINAL=1 in_linux_adapter adapter_status
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "ok    state     running, in the system's service manager (systemd), whether running a job unknown (sudo needs a password)" ||
+    fail "busy state: $output"
+  contains "$output" "ok    work      unknown (sudo needs a password)" || fail "work: $output"
+  local cache
+  for cache in "pnpm store" Gradle Android; do
+    contains "$output" "$(printf 'ok    %-12s %s' "$cache" "unknown (sudo needs a password)")" || fail "$cache: $output"
+  done
+  contains "$output" "sudo needs a password to act as the runners' user and --status has no terminal to ask on" || fail "no warning: $output"
+  contains "$output" "on the machine, run sudo -v and then host-setup.sh --status" || fail "no fix: $output"
+  ! contains "$output" "a terminal is required" || fail "sudo's own error reached the output: $output"
+  ! stub_calls sudo | grep -vq '^-n ' || fail "a sudo that could ask ran: $(stub_calls sudo)"
 }
 
 @test "Linux: --remove deletes the runners, the toolchain and RUNNER_HOME, and the token hint names Ubuntu's sshd" {

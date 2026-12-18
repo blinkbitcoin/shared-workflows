@@ -782,9 +782,13 @@ hosted runners: put no signing keys or store credentials on the machine.
 - **A warm snapshot is tied to the emulator that made it.** After a job
   updates the emulator the old snapshot may not load, and the emulator boots
   cold: slower, not wrong.
-- **`--status` has no terminal.** It reads the sizes under the runners'
-  user's directories through `sudo -u`, so where `sudo` needs a password they
-  can come back empty.
+- **`--status` has no terminal.** It reads each runner's busy mark and the
+  sizes under the runners' user's directories through `sudo -n -u`, which
+  never asks for a password. Where `sudo` needs one, it warns and shows whether
+  each runner is running a job, and those sizes, as
+  `unknown (sudo needs a password)`, never as idle or empty. To see them, run
+  `sudo -v` and then `bash runner/host-setup.sh --status` on the machine
+  itself, from `~/linux-runner/current`.
 
 ### Troubleshooting
 
