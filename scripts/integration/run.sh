@@ -222,6 +222,16 @@ slow_ceiling="${INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS:-1200}"
   setup_error "INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS=$slow_ceiling: the most seconds a slow-set or cold scenario may run, a whole number from 1"
 [ "$default_ceiling" -le "$slow_ceiling" ] ||
   setup_error "INTEGRATION_SCENARIO_TIMEOUT_SECONDS=$default_ceiling is above INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS=$slow_ceiling: a cold act cache gets the slow ceiling, which must be the higher"
+# INTEGRATION_STALL_SECONDS: a scenario whose act writes nothing to its log for
+# this long is stopped and fails as stalled, naming the job and step it was in,
+# however long its own limit: a hung build is caught in minutes, not at a
+# 3000-second budget. 600 by default (unset or empty takes it): across 89 runs
+# of every scenario the longest silence was 175 s, while a job set up its
+# containers on a loaded Mac. self-integration.yml reads it from the repository
+# variable of the same name when that is defined.
+stall_seconds="${INTEGRATION_STALL_SECONDS:-600}"
+[[ "$stall_seconds" =~ ^[1-9][0-9]*$ ]] ||
+  setup_error "INTEGRATION_STALL_SECONDS=$stall_seconds: the most seconds act may write nothing before its scenario is stopped as stalled, a whole number from 1"
 case "$scenario_set" in
   default | slow) ;;
   *) setup_error "SET=$scenario_set: the sets are default and slow" ;;
@@ -886,6 +896,7 @@ for scenario in "${scenarios_wanted[@]}"; do
 done
 
 log "integration run $run_id: ${scenarios_wanted[*]} on $platform, downloads: $downloads, act caches: ${refresh_cache:+emptied, }$actcache, written to $run_dir"
+log "integration: a scenario is stopped when its time is up, or stalled after ${stall_seconds}s without act output"
 
 group "Create the network"
 creating=1
@@ -1183,6 +1194,14 @@ kill_reason() {
   killed_reason="killed (out of memory?)${jobs:+ in $jobs}"
 }
 
+# act_last_step ACT_LOG - "JOB / STEP" of the last line in ACT_LOG that names a
+# job, where a stalled scenario stopped; empty when no line does.
+act_last_step() {
+  local line
+  line="$(grep '"job":' "$1" | tail -n 1)" || return 0
+  printf '%s\n' "$line" | yq -p json -o json -r '.job + " / " + (.step // .stage // "")' 2> /dev/null || true
+}
+
 # act_failures ACT_LOG EXPECT - the jobs ACT_LOG gives a failure or cancelled
 # result: named_failures, how many EXPECT's jobs names (by act jobID, or by
 # act's `job` path with each segment trimmed, as assert-run.mjs names them),
@@ -1376,6 +1395,7 @@ cell_phases() {
 run_cell() {
   local index="$1" scenario="$2" dir="$scenarios_dir/$2" out="$run_dir/$2"
   local started act_status=0 verdict=0 seconds limit seed="" event needs repository act_pid act_started timed_out=""
+  local stalled="" last_step log_size size quiet_since
   local files=() devices="" substitutions=() word words resolutions ceiling set_of cold="" cell_consumer="$consumer_commit"
   local cell_platform cell_image sdk_options=() container_options recorder_pid permissions_status=0 unexpected
   network="${cell_networks[$index]}"
@@ -1506,11 +1526,27 @@ run_cell() {
     --var "INTEGRATION_CONSUMER_SHA=$cell_consumer" \
     --json > "$out/act.jsonl" 2>&1 &
   act_pid=$!
-  # At its limit the act container is removed, which ends act and its jobs.
+  # At its limit, or once act has written nothing for stall_seconds, the act
+  # container is removed, which ends act and its jobs.
   act_started=$SECONDS
+  log_size=-1
+  quiet_since=$SECONDS
   while kill -0 "$act_pid" 2> /dev/null; do
     if [ $((SECONDS - act_started)) -ge "$limit" ]; then
       timed_out=1
+    else
+      size="$(wc -c < "$out/act.jsonl" 2> /dev/null)" || size=-1
+      if [ "$size" != "$log_size" ]; then
+        log_size="$size"
+        quiet_since=$SECONDS
+      elif [ $((SECONDS - quiet_since)) -ge "$stall_seconds" ]; then
+        timed_out=1
+        stalled="stalled: act wrote nothing for ${stall_seconds}s"
+        last_step="$(act_last_step "$out/act.jsonl")"
+        [ -z "$last_step" ] || stalled="$stalled, last in $last_step"
+      fi
+    fi
+    if [ -n "$timed_out" ]; then
       docker rm -f "$network-act" > /dev/null 2>&1 || warn "could not stop $network-act"
       break
     fi
@@ -1556,7 +1592,9 @@ run_cell() {
   fi
   endgroup
   seconds=$(($(date +%s) - started))
-  if [ -n "$timed_out" ]; then
+  if [ -n "$stalled" ]; then
+    printf 'timeout %s %s, its container stopped (its log: %s/act.jsonl)\n' "$seconds" "$stalled" "$out" > "$out/result"
+  elif [ -n "$timed_out" ]; then
     printf 'timeout %s timeout: act still running after %ss, its container stopped (its log: %s/act.jsonl)\n' "$seconds" "$limit" "$out" > "$out/result"
   elif [ "$verdict" -eq 0 ] && [ -z "$unexpected" ]; then
     printf '0 %s\n' "$seconds" > "$out/result"

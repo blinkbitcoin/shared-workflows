@@ -310,8 +310,8 @@ minutes, so the job sets `INTEGRATION_RUN_LIMIT_SECONDS=0` (the 600 seconds a
 laptop replay is held to) and is held to its 150-minute timeout instead. Each of
 the run's settings there (`INTEGRATION_RUN_LIMIT_SECONDS`,
 `INTEGRATION_NIGHTLY_SET`, `INTEGRATION_SCENARIO_TIMEOUT_SECONDS`,
-`INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS`, `INTEGRATION_JOBS`,
-`INTEGRATION_MAX_LOAD`) takes the
+`INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS`, `INTEGRATION_STALL_SECONDS`,
+`INTEGRATION_JOBS`, `INTEGRATION_MAX_LOAD`) takes the
 repository variable of the same name when one is defined, so a night can be
 tuned without a commit; without one it keeps the workflow's value, or
 `run.sh`'s default. A
@@ -407,7 +407,12 @@ higher), or at its
 `expect.json`'s `"timeoutSeconds": N` when that is lower, and fails as
 `timeout`. A slow-set scenario that sets `timeoutSeconds` is stopped there
 instead, higher or lower than 1200: `publish-internal`'s Android build runs
-past 1200 seconds even with a warm cache, so it sets 3000; the line that says a cell started names its limit. These ceilings
+past 1200 seconds even with a warm cache, so it sets 3000. **A scenario
+that is stuck is caught long before its limit:** once act has written nothing
+to its log for `INTEGRATION_STALL_SECONDS`, 600 by default (the longest
+silence seen across 89 runs was 175 seconds, while a job set up its
+containers), its container is stopped and it fails as `timeout`, the reason
+naming the stall and the job and step it was last in; the line that says a cell started names its limit. These ceilings
 are for a warm act cache (below), one a run of the scenario filled to its end:
 a cell whose act ended before its limit writes `.filled` into it. A cold one,
 on the first run or after `--refresh-cache` or `--record`, gets the slow

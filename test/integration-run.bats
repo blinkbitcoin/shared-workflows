@@ -260,6 +260,16 @@ case "$1" in
           fi
           previous="$word"
         done
+        # FAKE_ACT_FIRST: a file of act log lines written before anything
+        # else (before blocking, too); FAKE_ACT_TICKS: that many progress
+        # lines, half a second apart.
+        [ -z "${FAKE_ACT_FIRST:-}" ] || cat "$FAKE_ACT_FIRST"
+        ticks="${FAKE_ACT_TICKS:-0}"
+        while [ "$ticks" -gt 0 ]; do
+          echo '{"level":"info","job":"caller/Build/Build","step":"Build","msg":"still building"}'
+          sleep 0.5
+          ticks=$((ticks - 1))
+        done
         if [ -n "${FAKE_ACT_BLOCK:-}" ]; then
           touch "$FAKE_STATE/act-started" "$FAKE_STATE/act-started-${out##*/}"
           until [ -f "$FAKE_STATE/release" ]; do sleep 0.1; done
@@ -682,6 +692,43 @@ BODY
   contains "$output" "timeout: act still running after 1s" || fail "the timeout is not named: $output"
   grep -qE '^stuck +timeout +[0-9]+$' <<< "$output" || fail "the table does not say timeout: $output"
   docker_calls "rm -f $(cell_network stuck)-act" | grep -q . || fail "the act container was not stopped: $(stub_calls docker)"
+}
+
+@test "a scenario whose act writes nothing for INTEGRATION_STALL_SECONDS is stopped well before its timeoutSeconds, and fails as stalled naming its job and step" {
+  scenario hung
+  printf '{"set": "slow", "timeoutSeconds": 3000, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/hung/expect.json"
+  INTEGRATION_STALL_SECONDS=2 FAKE_ACT_FIRST="$(act_jobs '{"level":"info","job":"caller/Build Android/Build","step":"Build the app","msg":"> Task :app:minifyReleaseWithR8"}')" FAKE_ACT_BLOCK=1 FAKE_ACT_STATUS=137 run bash "$SCRIPT" hung
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "stalled: act wrote nothing for 2s, last in caller/Build Android/Build / Build the app" || fail "the stall and where it stopped are not named: $output"
+  grep -qE '^hung +timeout +[0-9]+$' <<< "$output" || fail "the table does not say timeout: $output"
+  docker_calls "rm -f $(cell_network hung)-act" | grep -q . || fail "the act container was not stopped: $(stub_calls docker)"
+  [ "$(cut -d' ' -f2 "$(the_run)/hung/result")" -lt 60 ] || fail "the stall was not caught early: $(cat "$(the_run)/hung/result")"
+  [ ! -f "$XDG_CACHE_HOME/shared-workflows-integration/actcache/hung/.filled" ] || fail "a stalled run marked its act cache filled"
+}
+
+@test "a scenario whose act keeps writing outlives INTEGRATION_STALL_SECONDS" {
+  scenario busy
+  # Lines half a second apart, against a 2-second limit: bash's SECONDS
+  # counts whole seconds, so a limit of 1 could read 0.5 s as a full second.
+  INTEGRATION_STALL_SECONDS=2 FAKE_ACT_TICKS=8 run bash "$SCRIPT" busy
+  [ "$status" -eq 0 ] || fail "a scenario making progress was stopped: status $status: $output"
+  [ -z "$(docker_calls "rm -f $(cell_network busy)-act")" ] || fail "the act container of a scenario making progress was stopped"
+}
+
+@test "INTEGRATION_STALL_SECONDS is 600 by default, empty keeps the default, and a bad value is a setup error" {
+  scenario quick
+  run bash "$SCRIPT" quick
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "stalled after 600s without act output" || fail "the default stall limit is not said: $output"
+  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+  INTEGRATION_STALL_SECONDS='' run bash "$SCRIPT" quick
+  contains "$output" "stalled after 600s without act output" || fail "empty did not keep the default: $output"
+  for bad in 0 -1 ten 1.5 010; do
+    rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
+    INTEGRATION_STALL_SECONDS="$bad" bash "$SCRIPT" quick > "$BATS_TEST_TMPDIR/out" 2>&1 && fail "INTEGRATION_STALL_SECONDS=$bad passed: $(cat "$BATS_TEST_TMPDIR/out")"
+    contains "$(cat "$BATS_TEST_TMPDIR/out")" "INTEGRATION_STALL_SECONDS=$bad: the most seconds act may write nothing" || fail "$bad not named: $(cat "$BATS_TEST_TMPDIR/out")"
+    [ ! -d "$WORKFLOWS_INTEGRATION_RUNS" ] || fail "INTEGRATION_STALL_SECONDS=$bad started a run"
+  done
 }
 
 @test "with a warm act cache, a default-set scenario is stopped at 450s or a lower timeoutSeconds, and a slow one at its own timeoutSeconds or else 1200s" {
