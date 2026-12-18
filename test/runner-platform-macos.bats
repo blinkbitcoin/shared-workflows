@@ -12,6 +12,7 @@
 # unset or another user's, never changed, and no GUI session);
 # platform_host_check (the pinned Xcode passing; no Xcode, the Command Line
 # Tools, or an Xcode not named for the pinned version refused);
+# platform_runner_user_ensure (nothing, on a Mac);
 # platform_keep_awake and platform_updates (changed once agreed, only ok lines
 # when ready); platform_cores, platform_memory_gb and platform_boot_time (read,
 # or unreadable); platform_runner_archive and platform_runner_sha256;
@@ -26,9 +27,16 @@
 # kept, replaced when on another runtime unless its runner is busy, and every
 # simctl failure), platform_device_erase (by name, every one, each failure a
 # problem, no xcrun) and platform_device_remove (deleted, gone already, none
-# named); platform_caches; platform_tmp_dir (TMPDIR, or nothing); and
+# named); platform_caches; platform_tmp_dir (TMPDIR, or nothing); the words
+# and helpers the shared code takes from the platform (the host-mode home, the
+# machine, the sshd hint, the kept tools, the job scratch and the disk hint;
+# platform_as_runner and platform_as_runner_unattended, platform_user_home, platform_runner_home_ensure and
+# _remove, platform_setup_scripts_dir, platform_job_scratch,
+# platform_pnpm_store with pnpm, failing and absent, and
+# platform_runner_sha256_variable); and
 # platform_github_app_key (the PEM, a missing or
-# empty item, one that is not base64).
+# empty item, one that is not base64); the machine's services, which a Mac
+# has none of; and platform_packages, nothing on a Mac.
 load test_helper
 load runner_helper
 
@@ -132,6 +140,12 @@ the logged-in screen session" ] || fail "output: $output"
   [ "$status" -eq 1 ] || fail "exited $status: $output"
   contains "$output" "Xcode $IOS_XCODE_VERSION is not at $WORKFLOWS_APPLICATIONS_DIR/Xcode_$IOS_XCODE_VERSION.app. The iOS jobs select Xcode by that name and nothing else" || fail "output: $output"
   contains "$output" "sudo mv $WORKFLOWS_APPLICATIONS_DIR/Xcode.app $WORKFLOWS_APPLICATIONS_DIR/Xcode_$IOS_XCODE_VERSION.app" || fail "output: $output"
+}
+
+@test "platform_runner_user_ensure changes nothing on a Mac, whose runners run as the logged-in user" {
+  in_platform 'platform_runner_user_ensure; echo "status $?"'
+  [ "$status" -eq 0 ] && [ "$output" = "status 0" ] || fail "$status: $output"
+  [ -z "$(stub_calls sudo)" ] || fail "sudo ran: $(stub_calls sudo)"
 }
 
 @test "platform_keep_awake turns sleep off once agreed, and only says so when it is off" {
@@ -417,4 +431,61 @@ Xcode DerivedData|$HOME/Library/Developer/Xcode/DerivedData|RUNNER_DERIVED_DATA_
   stub_cmd openssl 'case "$1" in base64) exit 1 ;; esac'
   in_platform 'platform_github_app_key 4242'
   [ "$status" -eq 1 ] && contains "$output" "signing the App JWT failed: the keychain item macos-runner-github-app is not base64" || fail "not base64: $output"
+}
+
+@test "the words the shared code takes from the platform keep the Mac's own" {
+  in_platform 'printf "%s\n" "$PLATFORM_HOST_HOME" "$PLATFORM_MACHINE_WORD" "$PLATFORM_KEPT_WORDS" "$PLATFORM_SSHD_ACCEPT_ENV" "$PLATFORM_JOB_SCRATCH_WORDS" "$PLATFORM_DISK_HINT"'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$output" = "$HOME/actions-runners
+Mac
+Xcode
+AcceptEnv LANG LC_*, which macOS sets by default in /etc/ssh/sshd_config.d/100-macos.conf
+the CoreSimulator caches and Maestro's test output
+Remove Xcode versions no job uses (/Applications/Xcode_*.app), unused simulator runtimes (xcrun simctl runtime list, then xcrun simctl runtime delete), and large files in $HOME" ] ||
+    fail "output: $output"
+}
+
+@test "the runners' user is this one: commands run as they are, in this home, with the shipped setup scripts" {
+  in_platform 'printf "x\n" | platform_as_runner cat; printf "y\n" | platform_as_runner_unattended cat; platform_user_home; platform_setup_scripts_dir /anywhere; platform_runner_sha256_variable'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$output" = "x
+y
+$HOME
+$HOST_SETUP_SCRIPTS
+ACTIONS_RUNNER_SHA256" ] || fail "output: $output"
+  [ -z "$(stub_calls sudo)" ] || fail "sudo ran: $(stub_calls sudo)"
+  in_platform 'platform_runner_home_ensure'
+  [ "$status" -eq 0 ] && [ -z "$output" ] && [ ! -e "$RUNNER_HOME" ] || fail "made RUNNER_HOME: $status $output"
+  mkdir -p "$RUNNER_HOME"
+  in_platform 'platform_runner_home_remove; platform_runner_home_remove'
+  [ "$status" -eq 0 ] && [ ! -e "$RUNNER_HOME" ] || fail "remove: $status $output"
+  mkdir -p "$RUNNER_HOME/1"
+  in_platform 'platform_runner_home_remove'
+  [ "$status" -eq 0 ] && [ -d "$RUNNER_HOME/1" ] || fail "removed a RUNNER_HOME with a runner in it: $status $output"
+}
+
+@test "platform_job_scratch lists the CoreSimulator caches and Maestro's output, and platform_pnpm_store asks pnpm or takes its default" {
+  in_platform 'platform_job_scratch; platform_pnpm_store'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$output" = "$HOME/Library/Developer/CoreSimulator/Caches
+$HOME/.maestro/tests
+$HOME/Library/pnpm/store/v10" ] || fail "output: $output"
+  stub_cmd pnpm 'exit 1'
+  in_platform platform_pnpm_store
+  [ "$output" = "$HOME/Library/pnpm/store" ] || fail "pnpm failing: $output"
+  /bin/rm -f "$BATS_TEST_TMPDIR/stub-bin/pnpm"
+  PATH="$BATS_TEST_TMPDIR/stub-bin:/usr/bin:/bin" in_platform platform_pnpm_store
+  [ "$output" = "$HOME/Library/pnpm/store" ] || fail "no pnpm: $output"
+}
+
+@test "platform_machine_services_ensure, _status and _remove do nothing on a Mac, whose runners share no service" {
+  in_platform 'platform_machine_services_ensure; platform_machine_services_status; platform_machine_services_remove'
+  [ "$status" -eq 0 ] && [ -z "$output" ] || fail "$status: $output"
+  [ -z "$(stub_calls sudo)$(stub_calls launchctl)" ] || fail "changed something: $(stub_calls sudo) $(stub_calls launchctl)"
+}
+
+@test "platform_packages does nothing on a Mac, whose toolchain.sh needs no packages first" {
+  in_platform platform_packages
+  [ "$status" -eq 0 ] && [ -z "$output" ] || fail "$status: $output"
+  [ -z "$(stub_calls sudo)$(cat "$CALLS")" ] || fail "changed something: $(stub_calls sudo) $(cat "$CALLS")"
 }

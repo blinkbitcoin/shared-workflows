@@ -16,7 +16,7 @@ rest explain the parts of it that surprise people.
 | Know why a CI, release or tooling choice was made | [decisions/README.md](decisions/README.md) |
 | Work out why a cache missed, or what invalidates one | [cache-keys.md](cache-keys.md) |
 | Read what a failed (or passing) E2E run left behind, or where a job spent its time | [forensics.md](forensics.md) |
-| Choose a runner label, or understand the macOS bill | [runners.md](runners.md) |
+| Choose a runner label, understand the macOS bill, or set up a self-hosted Mac or Linux machine | [runners.md](runners.md) |
 | Find where a CI run spent its time: queues, slow steps, the critical path | [consumer-guide.md](consumer-guide.md#where-a-run-spends-its-time) |
 | Find the pinned versions left behind a newer release past their age limit | [consumer-guide.md](consumer-guide.md#dependency-age) |
 
@@ -32,7 +32,7 @@ rest explain the parts of it that surprise people.
 | [decisions/README.md](decisions/README.md) | The architecture decisions behind the CI, release and tooling half of the template, kept under their original numbers |
 | [cache-keys.md](cache-keys.md) | Each cache's key shape, what invalidates it, and the restore/save split |
 | [forensics.md](forensics.md) | The artifacts an E2E job uploads on iOS and Android, what is in each, and retention; the Timings table and `trace:` lines every job leaves |
-| [runners.md](runners.md) | Runner labels, macOS billing at 10x, self-hosted notes and a self-hosted Mac, KVM and disk pressure |
+| [runners.md](runners.md) | Runner labels, macOS billing at 10x, self-hosted notes, a self-hosted Mac (`setup-macos-runner`) and a self-hosted Linux machine (`setup-linux-runner`), KVM and disk pressure |
 | [runners-tart.md](runners-tart.md) | The self-hosted Mac's tart mode: one fresh Tart virtual machine per job, at most two, its image, its GitHub App, its slots and its disk |
 
 ## Elsewhere in the repo

@@ -265,20 +265,18 @@ shipped() {
 # directory under a sys directory of its own (PLATFORM_SYS_DIR), and sudo -n opens it unless
 # FAKE_SUDO_FAIL. The laptop's tree gets a stand-in platform/linux.sh whose
 # services are FAKE_LINUX_SERVICE_STATE (default running), as the remote half
-# asks it once the files are shipped; Task 9 writes the real one.
+# asks it once the files are shipped; Task 9 writes the real one. RUNNER_HOME
+# is the fake machine's actions-runners, absolute, in place of Linux's
+# default, /opt/actions-runners, which is this machine's own.
 linux_machine() {
-  export REMOTE_SETUP_PLATFORM=linux FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64
+  export REMOTE_SETUP_PLATFORM=linux FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64 RUNNER_HOME="$MAC_HOME/actions-runners"
   export PLATFORM_KVM_DEVICE="$BASE/dev/kvm" PLATFORM_SYS_DIR="$BASE/sys"
   mkdir -p "$BASE/dev" "$PLATFORM_SYS_DIR/module/kvm"
   : >"$PLATFORM_KVM_DEVICE"
   stub_cmd sudo '[ -z "${FAKE_SUDO_FAIL:-}" ] || { echo "sudo: a password is required" >&2; exit 1; }'
   cat >"$LAPTOP/scripts/runner/platform/linux.sh" <<'LAYER'
 # shellcheck shell=bash
-platform_service_name() {
-  local unit
-  unit="$(cat "$1/.service" 2>/dev/null)" || unit=""
-  printf '%s\n' "${unit##*/}"
-}
+platform_service_name() { printf 'actions.runner.runners-%s.service\n' "${1##*/}"; }
 platform_service_state() { echo "${FAKE_LINUX_SERVICE_STATE:-running}"; }
 LAYER
 }
@@ -1156,7 +1154,7 @@ EOF
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ "$(readlink "$MAC_HOME/linux-runner/current")" = "$(laptop_version)" ] || fail "not shipped: $(ls -A "$MAC_HOME")"
   [ "$(record no_android_e2e)" = "<unset>" ] || fail "record: $(cat "$MAC_HOME/host-setup.record")"
-  contains "$output" "/dev/kvm on box opens only for its group; the setup there adds you to it" || fail "no note: $output"
+  contains "$output" "/dev/kvm on box opens only for its group; the setup there adds the runners' user to it" || fail "no note: $output"
 }
 
 @test "Linux: --no-android-e2e ships anyway and passes RUNNER_NO_ANDROID_E2E=1" {
@@ -1246,13 +1244,25 @@ EOF
   [ -z "$(stub_calls launchctl)" ] || fail "launchctl ran: $(stub_calls launchctl)"
   FAKE_LINUX_SERVICE_STATE=absent laptop_setup box https://github.com/example-owner
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  contains "$output" "::warning::the service of mac-one-1 (actions.runner.example.mac-one-1.plist) is not running on box" ||
+  contains "$output" "::warning::the service of mac-one-1 (actions.runner.runners-1.service) is not running on box" ||
     fail "no warning: $output"
-  contains "$output" "cd ~/actions-runners/1 && sudo ./svc.sh start" || fail "no fix: $output"
+  contains "$output" "Start it there: sudo systemctl start actions.runner.runners-1.service" || fail "no fix: $output"
+  not_contains "$output" "svc.sh" || fail "names svc.sh, which runs from a directory the jobs can write: $output"
   not_contains "$output" "Reboot the Mac" || fail "a Mac fix: $output"
   # Shipped without a platform layer, the runners cannot be read.
   rm "$LAPTOP/scripts/runner/platform/linux.sh"
   laptop_setup box https://github.com/example-owner
   { [ "$status" -eq 1 ] && contains "$output" "no platform layer at ~/linux-runner/current/runner/platform/linux.sh" &&
     contains "$output" "could not read the runners' state on box over ssh"; } || fail "no layer: $status $output"
+}
+
+@test "Linux: host mode's runners are read from /opt/actions-runners unless RUNNER_HOME names another" {
+  linux_machine
+  unset RUNNER_HOME
+  laptop_setup box https://github.com/example-owner
+  { [ "$status" -eq 1 ] && contains "$output" "no agentName in /opt/actions-runners/1/.runner on box"; } ||
+    fail "not read from /opt/actions-runners: $status $output"
+  [ "$(record home)" = "<unset>" ] || fail "RUNNER_HOME was sent: $(record home)"
+  RUNNER_HOME="$MAC_HOME/actions-runners" laptop_setup box https://github.com/example-owner
+  [ "$status" -eq 0 ] || fail "with RUNNER_HOME: $status $output"
 }

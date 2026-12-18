@@ -5,6 +5,12 @@
 # binary, what it asks it for, and how it retries - not Google's CDN. The stub
 # appends its argv to a log and fails its first $WORKFLOWS_TEST_FAILURES invocations,
 # so a test can assert both the request and the number of attempts.
+#
+# On a self-hosted runner, whose SDK every runner on the machine shares, the
+# script holds `flock` on the SDK's lock around its installs and purges, and
+# installs what android-emulator-runner will ask for under it. `flock` is
+# stubbed too: it marks the lock held, and the sdkmanager stub prefixes each
+# call it receives while it is held with [locked].
 load test_helper
 
 # make_sdk [REL_BIN_DIR] - a fake SDK root with a stub sdkmanager at REL_BIN_DIR
@@ -22,6 +28,7 @@ make_sdk() {
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$SDK_LOG"
 attempts=\$(grep -c . "$SDK_LOG")
+if [ -e "$SDK/.lock-held" ]; then sed -i.bak '\$s/^/[locked] /' "$SDK_LOG"; fi
 if [ "\$attempts" -le "\${WORKFLOWS_TEST_FAILURES:-0}" ]; then
   echo "Error on ZipFile unknown archive" >&2
   exit 1
@@ -48,8 +55,20 @@ calls() { grep -c . "$SDK_LOG"; }
 # Android SDK would otherwise satisfy every lookup and these tests would pass
 # without ever running the stub.
 setup() {
-  unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_SDK_RETRIES WORKFLOWS_TEST_FAILURES
+  unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_SDK_RETRIES WORKFLOWS_TEST_FAILURES RUNNER_ENVIRONMENT \
+    WORKFLOWS_FORCE_RUNNER_SCRIPTS WORKFLOWS_ANDROID_API_LEVEL WORKFLOWS_ANDROID_TARGET WORKFLOWS_ANDROID_ARCH
   make_sdk
+  # flock FD: the lock held from here on (it is held until the script exits);
+  # FAKE_FLOCK_FAIL refuses it.
+  stub_cmd flock '[ -z "${FAKE_FLOCK_FAIL:-}" ] || exit 1
+touch "$ANDROID_HOME/.lock-held"'
+}
+
+# self_hosted ARGS...: the script on a self-hosted runner, with the API level,
+# target and arch android-emulator-runner is given.
+self_hosted() {
+  RUNNER_ENVIRONMENT=self-hosted WORKFLOWS_ANDROID_API_LEVEL="${WORKFLOWS_ANDROID_API_LEVEL-34}" \
+    WORKFLOWS_ANDROID_TARGET="${WORKFLOWS_ANDROID_TARGET-default}" WORKFLOWS_ANDROID_ARCH="${WORKFLOWS_ANDROID_ARCH-x86_64}" install "$@"
 }
 
 # The regression this file exists for: the first cut called a bare `sdkmanager`,
@@ -125,4 +144,69 @@ setup() {
   [ "$status" -eq 2 ] || fail "exited $status: $output"
   contains "$output" "usage:" || fail "unexpected message: $output"
   [ "$(calls)" -eq 0 ] || fail "ran sdkmanager anyway: $(cat "$SDK_LOG")"
+}
+
+@test "on a GitHub-hosted runner it takes no lock and installs only what it is asked for" {
+  WORKFLOWS_ANDROID_API_LEVEL=34 WORKFLOWS_ANDROID_TARGET=default WORKFLOWS_ANDROID_ARCH=x86_64 RUNNER_ENVIRONMENT=github-hosted install emulator
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(cat "$SDK_LOG")" = "--install emulator --channel=0" ] || fail "sdkmanager: $(cat "$SDK_LOG")"
+  [ -z "$(stub_calls flock)" ] && [ ! -e "$SDK/.workflows-sdk.lock" ] || fail "took a lock: $(stub_calls flock)"
+}
+
+@test "on a self-hosted runner it installs what android-emulator-runner asks for, holding the shared SDK's lock" {
+  self_hosted emulator
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(stub_calls flock)" = 9 ] && [ -f "$SDK/.workflows-sdk.lock" ] || fail "flock: $(stub_calls flock)"
+  [ "$(cat "$SDK_LOG")" = "[locked] --install emulator system-images;android-34;default;x86_64 platform-tools platforms;android-34 --channel=0" ] ||
+    fail "sdkmanager: $(cat "$SDK_LOG")"
+  contains "$output" "the shared Android SDK's lock ($SDK/.workflows-sdk.lock)" || fail "output: $output"
+}
+
+@test "on a self-hosted runner the purge between attempts happens under the lock too" {
+  mkdir -p "$SDK/.android/cache"
+  WORKFLOWS_TEST_FAILURES=1 self_hosted emulator
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(stub_calls flock)" = 9 ] || fail "flock: $(stub_calls flock)"
+  [ "$(grep -c '^\[locked\] --install' "$SDK_LOG")" = 2 ] || fail "an attempt outside the lock: $(cat "$SDK_LOG")"
+  [ ! -d "$SDK/.downloadIntermediates" ] && [ ! -d "$SDK/.android/cache" ] || fail "not purged"
+}
+
+@test "on a self-hosted runner without an API level it locks and installs only what it is asked for" {
+  WORKFLOWS_ANDROID_API_LEVEL="" self_hosted emulator
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(cat "$SDK_LOG")" = "[locked] --install emulator --channel=0" ] || fail "sdkmanager: $(cat "$SDK_LOG")"
+  self_hosted "platforms;android-34" emulator
+  [ "$(tail -n 1 "$SDK_LOG")" = "[locked] --install platforms;android-34 emulator system-images;android-34;default;x86_64 platform-tools --channel=0" ] ||
+    fail "a package asked for twice: $(tail -n 1 "$SDK_LOG")"
+}
+
+@test "WORKFLOWS_FORCE_RUNNER_SCRIPTS=1 on a self-hosted runner installs as on a GitHub-hosted one" {
+  WORKFLOWS_FORCE_RUNNER_SCRIPTS=1 self_hosted emulator
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(cat "$SDK_LOG")" = "--install emulator --channel=0" ] || fail "sdkmanager: $(cat "$SDK_LOG")"
+  [ -z "$(stub_calls flock)" ] || fail "took a lock: $(stub_calls flock)"
+}
+
+@test "on a self-hosted runner an API level without its target and arch is refused, naming them" {
+  WORKFLOWS_ANDROID_TARGET="" WORKFLOWS_ANDROID_ARCH="" self_hosted emulator
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "missing required environment variables: WORKFLOWS_ANDROID_TARGET" && contains "$output" "WORKFLOWS_ANDROID_ARCH" ||
+    fail "output: $output"
+  [ ! -s "$SDK_LOG" ] || fail "ran sdkmanager anyway: $(cat "$SDK_LOG")"
+}
+
+@test "on a self-hosted runner without flock, or a lock it cannot open or take, it fails naming why" {
+  local bin="$BATS_TEST_TMPDIR/bare-bin"
+  mkdir -p "$bin"
+  ln -sf "$(command -v dirname)" "$bin/dirname"
+  run env PATH="$bin" RUNNER_ENVIRONMENT=self-hosted ANDROID_HOME="$SDK" HOME="$SDK" "$BASH" "$REPO_ROOT/scripts/ci/android-sdk-install.sh" emulator
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "flock is not on this self-hosted runner's PATH" && contains "$output" "util-linux" || fail "no flock: $output"
+  FAKE_FLOCK_FAIL=1 self_hosted emulator
+  [ "$status" -eq 1 ] && contains "$output" "could not take the shared Android SDK's lock $SDK/.workflows-sdk.lock" || fail "flock failing: $status $output"
+  rm -f "$SDK/.workflows-sdk.lock"
+  mkdir "$SDK/.workflows-sdk.lock"
+  self_hosted emulator
+  [ "$status" -eq 1 ] && contains "$output" "could not open the shared Android SDK's lock $SDK/.workflows-sdk.lock" || fail "unopenable: $status $output"
+  [ ! -s "$SDK_LOG" ] || fail "ran sdkmanager without the lock: $(cat "$SDK_LOG")"
 }

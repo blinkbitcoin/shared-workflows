@@ -25,7 +25,8 @@
 # and named; no place for the lock); and runner_size_slots (one and two slots
 # on 12 cores and 32 GB, the smallest slots on a small machine, an overcommit
 # and malformed or zero inputs refused); and runner_busy (no mark, a fresh one
-# with and without a boot time, one older than the boot, one over a day old).
+# with and without a boot time, one older than the boot, one over a day old);
+# and runner_busy_clear (one runner's mark, every mark, none there).
 load test_helper
 
 setup() {
@@ -301,4 +302,16 @@ exit 1'
   touch -t 202001010000 "$W/state/busy/1"
   in_lib "PLATFORM_STATE_DIR='$W/state'; runner_busy 1 || echo \"status \$?\""
   [ "$output" = "status 1" ] || fail "a mark over a day old: $output"
+}
+
+@test "runner_busy_clear deletes one runner's mark, or every mark, and is fine with none" {
+  mkdir -p "$W/state/busy"
+  printf '1 2\n' >"$W/state/busy/1"
+  printf '1 2\n' >"$W/state/busy/2"
+  in_lib "PLATFORM_STATE_DIR='$W/state'; runner_busy_clear 1"
+  [ "$status" -eq 0 ] && [ ! -e "$W/state/busy/1" ] && [ -f "$W/state/busy/2" ] || fail "one: $status $output"
+  in_lib "PLATFORM_STATE_DIR='$W/state'; runner_busy_clear"
+  [ "$status" -eq 0 ] && [ ! -e "$W/state/busy" ] || fail "every one: $status $output"
+  in_lib "PLATFORM_STATE_DIR='$W/state'; runner_busy_clear 3; runner_busy_clear"
+  [ "$status" -eq 0 ] || fail "none: $status $output"
 }

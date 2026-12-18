@@ -195,6 +195,28 @@ on_block() {
     || fail "$file has no labeled trigger, so adding the label starts no run"
 }
 
+# The self-hosted Linux runner is chosen the way the Mac one is: a repository
+# variable, with the GitHub-hosted label as the fallback, so an app that sets
+# WORKFLOWS_LINUX_RUNNER moves the Android jobs without editing a caller.
+@test "the guide's E2E callers pass linux-runner from WORKFLOWS_LINUX_RUNNER, falling back to ubuntu-latest" {
+  want="\${{ vars.WORKFLOWS_LINUX_RUNNER || 'ubuntu-latest' }}"
+  # The fixtures, and the callers sync-tooling writes into an app.
+  for file in "$CONSUMER/.github/workflows/ci.yml" "$BARE/.github/workflows/ci.yml" \
+    "$REPO_ROOT/packages/app-tooling/sync/files/expo/workflows/ci.yml" \
+    "$REPO_ROOT/packages/app-tooling/sync/files/bare/workflows/ci.yml"; do
+    [ "$(yq -r '.jobs.e2e.with."linux-runner"' "$file")" = "$want" ] \
+      || fail "$file does not pass linux-runner: $want"
+  done
+  for n in 2 23; do
+    guide_yaml_block "$n" | grep -qxF "      linux-runner: $want" \
+      || fail "the guide's caller block $n does not pass linux-runner: $want"
+  done
+  grep -q 'WORKFLOWS_LINUX_RUNNER' "$REPO_ROOT/docs/runners.md" \
+    || fail "docs/runners.md does not name WORKFLOWS_LINUX_RUNNER"
+  tr '\n' ' ' <"$GUIDE" | grep -q 'must not be a `no-android-e2e` runner' \
+    || fail "the guide does not say a no-android-e2e runner is never the E2E call's"
+}
+
 # The guide's `docs-patterns` row restates changed-class.sh's default pattern by
 # hand, with markdown pipe escaping. Two hand-maintained copies of a regex is
 # exactly the kind of drift this suite exists to catch.

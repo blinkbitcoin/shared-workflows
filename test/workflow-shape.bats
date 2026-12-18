@@ -2328,6 +2328,112 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
   done
 }
 
+# A self-hosted Linux runner keeps the Android system image in its SDK and its
+# virtual device under ~/.android/avd between jobs, so the four Actions cache
+# steps that carry them skip themselves there, as the CocoaPods ones do; their
+# existing conditions stay as they were for a GitHub-hosted runner.
+@test "test-e2e.yml's system image and AVD restore and save skip self-hosted runners" {
+  require_cmd yq
+  local f="$REPO_ROOT/.github/workflows/test-e2e.yml" spec name want cond
+  for spec in \
+    "Restore Android system image|\${{ runner.environment != 'self-hosted' }}" \
+    "Restore AVD|\${{ runner.environment != 'self-hosted' }}" \
+    "Save Android system image|\${{ steps.sysimg.outputs.cache-hit != 'true' && github.ref == inputs.default-branch && runner.environment != 'self-hosted' }}" \
+    "Save AVD|\${{ steps.avd.outputs.cache-hit != 'true' && github.ref == inputs.default-branch && runner.environment != 'self-hosted' }}"; do
+    name="${spec%%|*}"
+    want="${spec#*|}"
+    cond="$(yq -r ".jobs.android.steps[] | select(.name == \"$name\") | .if" "$f")"
+    [ "$cond" != "" ] && [ "$cond" != null ] || fail "test-e2e.yml's android job has no condition on '$name' - was it renamed?"
+    [ "$cond" = "$want" ] || fail "'$name' is '$cond', expected '$want'"
+  done
+}
+
+# Each self-hosted Linux runner's .env sets WORKFLOWS_EMULATOR_PORT (5554, 5556,
+# ...), which is the runner's process environment, not the `env` expression
+# context, so a step publishes it (scripts/e2e/emulator-port.sh, its own test)
+# with the device name that goes with it: the action keeps every device under
+# ~/.android/avd whatever ANDROID_AVD_HOME says, so two runners of one user
+# need two names, and on a self-hosted runner the name carries a hash of the
+# AVD cache key. Both emulator steps boot that device on that port.
+@test "test-e2e.yml boots both Android emulators on the runner's own port and device" {
+  require_cmd yq
+  local f="$REPO_ROOT/.github/workflows/test-e2e.yml" names at_port at_restore at_bake got name key
+  names="$(yq -r '.jobs.android.steps[].name' "$f")"
+  at() { grep -nxF "$1" <<<"$names" | cut -d: -f1; }
+  at_port="$(at 'Emulator port')"
+  at_restore="$(at 'Restore AVD')"
+  at_bake="$(at 'Bake AVD snapshot')"
+  [ -n "$at_port" ] || fail "test-e2e.yml's android job has no 'Emulator port' step: $names"
+  [ "$at_port" -gt "$at_restore" ] && [ "$at_port" -lt "$at_bake" ] ||
+    fail "'Emulator port' is step $at_port, not between 'Restore AVD' ($at_restore) and 'Bake AVD snapshot' ($at_bake)"
+  got="$(yq -r '.jobs.android.steps[] | select(.name == "Emulator port") | [.id, .run, (.if // "always")] | join("|")' "$f")"
+  # shellcheck disable=SC2016 # the expressions are GitHub's, not the shell's
+  [ "$got" = 'emulator|bash "$WORKFLOWS_DIR/scripts/e2e/emulator-port.sh"|always' ] ||
+    fail "'Emulator port' is '$got'"
+  # On a self-hosted runner the name carries a hash of the AVD cache key, so
+  # apps with different keys on one runner keep a device each: the step is
+  # given the key the cache and the warm check use.
+  key="$(yq -r '.jobs.android.steps[] | select(.name == "Restore AVD") | .with.key' "$f")"
+  got="$(yq -r '.jobs.android.steps[] | select(.name == "Emulator port") | .env.WORKFLOWS_AVD_KEY' "$f")"
+  [ "$got" = "$key" ] || fail "'Emulator port' names the device for key '$got', the cache is '$key'"
+  got="$(yq -r '[.jobs.android.steps[] | select((.uses // "") | test("android-emulator-runner"))] | length' "$f")"
+  [ "$got" -eq 2 ] || fail "expected two android-emulator-runner steps, found $got"
+  for name in "Bake AVD snapshot" "Maestro suite (Android)"; do
+    got="$(yq -r ".jobs.android.steps[] | select(.name == \"$name\") | [.with.\"emulator-port\", .with.\"avd-name\"] | join(\"|\")" "$f")"
+    # shellcheck disable=SC2016
+    [ "$got" = '${{ steps.emulator.outputs.port }}|${{ steps.emulator.outputs.avd-name }}' ] ||
+      fail "'$name' does not boot the runner's device on its port: '$got'"
+  done
+}
+
+# On a self-hosted runner every runner shares one SDK, and android-sdk-install.sh
+# installs, under its lock, what android-emulator-runner will ask for, so the
+# action's unlocked sdkmanager finds it current (its own test). It learns what
+# that is from the step's env, which must be what both emulator steps pass.
+@test "test-e2e.yml tells android-sdk-install.sh the API level, target and arch android-emulator-runner is given" {
+  require_cmd yq
+  local f="$REPO_ROOT/.github/workflows/test-e2e.yml" got want name
+  got="$(yq -r '.jobs.android.steps[] | select(.name == "Install Android emulator package") | .run' "$f")"
+  # shellcheck disable=SC2016 # the expressions are GitHub's, not the shell's
+  [ "$got" = 'bash "$WORKFLOWS_DIR/scripts/ci/android-sdk-install.sh" emulator' ] || fail "'Install Android emulator package' runs '$got'"
+  got="$(yq -r '.jobs.android.steps[] | select(.name == "Install Android emulator package") | [.env.WORKFLOWS_ANDROID_API_LEVEL, .env.WORKFLOWS_ANDROID_TARGET, .env.WORKFLOWS_ANDROID_ARCH] | join("|")' "$f")"
+  for name in "Bake AVD snapshot" "Maestro suite (Android)"; do
+    want="$(yq -r ".jobs.android.steps[] | select(.name == \"$name\") | [.with.\"api-level\", .with.target, .with.arch] | join(\"|\")" "$f")"
+    [ "$got" = "$want" ] || fail "'Install Android emulator package' passes '$got', '$name' gives the action '$want'"
+  done
+  # shellcheck disable=SC2016
+  [ "$got" = '${{ inputs.android-api-level }}|default|x86_64' ] || fail "env: '$got'"
+}
+
+# With the AVD restore skipped on a self-hosted runner its cache-hit is always
+# empty, and the bake would run every job over a device that is already warm.
+# There the device on disk decides (scripts/e2e/avd-warm.sh, its own test),
+# keyed as the cache is so a native-cache-version bump still reaches it. On a
+# GitHub-hosted runner that step is skipped, its output is empty, and the bake
+# runs on a cache miss exactly as before; it must not run there, because a
+# restored device carries no recorded key and would be thrown away.
+@test "test-e2e.yml bakes the AVD snapshot on a self-hosted runner only when the device on disk is not warm" {
+  require_cmd yq
+  local f="$REPO_ROOT/.github/workflows/test-e2e.yml" names at_port at_warm at_bake got key
+  names="$(yq -r '.jobs.android.steps[].name' "$f")"
+  at() { grep -nxF "$1" <<<"$names" | cut -d: -f1; }
+  at_port="$(at 'Emulator port')"
+  at_warm="$(at 'Check the warm AVD')"
+  at_bake="$(at 'Bake AVD snapshot')"
+  [ -n "$at_warm" ] || fail "test-e2e.yml's android job has no 'Check the warm AVD' step: $names"
+  [ "$at_warm" -gt "$at_port" ] && [ "$at_warm" -lt "$at_bake" ] ||
+    fail "'Check the warm AVD' is step $at_warm, not between 'Emulator port' ($at_port) and 'Bake AVD snapshot' ($at_bake)"
+  got="$(yq -r '.jobs.android.steps[] | select(.name == "Check the warm AVD") | [.id, .if, .run, .env.WORKFLOWS_AVD_NAME] | join("|")' "$f")"
+  [ "$got" = "warm|\${{ runner.environment == 'self-hosted' }}|bash \"\$WORKFLOWS_DIR/scripts/e2e/avd-warm.sh\"|\${{ steps.emulator.outputs.avd-name }}" ] ||
+    fail "'Check the warm AVD' is '$got'"
+  key="$(yq -r '.jobs.android.steps[] | select(.name == "Restore AVD") | .with.key' "$f")"
+  got="$(yq -r '.jobs.android.steps[] | select(.name == "Check the warm AVD") | .env.WORKFLOWS_AVD_KEY' "$f")"
+  [ "$got" = "$key" ] || fail "the warm device is keyed '$got', the cache '$key'"
+  got="$(yq -r '.jobs.android.steps[] | select(.name == "Bake AVD snapshot") | .if' "$f")"
+  [ "$got" = "\${{ steps.avd.outputs.cache-hit != 'true' && steps.warm.outputs.warm != 'true' }}" ] ||
+    fail "'Bake AVD snapshot' runs when '$got'"
+}
+
 # The same holds for build-ios.yml's CocoaPods cache, in the job that holds the
 # signing keys: a miss there would save the runner's shared download cache, other
 # repositories' pods included, into this repository's Actions cache, and a hit

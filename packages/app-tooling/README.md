@@ -1228,11 +1228,48 @@ pnpm exec setup-macos-runner <host> <url> --remove         # stop, uninstall and
   On `linux` it checks the machine before anything ships: x86_64, and a
   `/dev/kvm` the Android emulator can use. `--no-android-e2e` is the
   deliberate way past, for a machine that runs no Android E2E. Setting up a
-  Linux machine itself arrives with `setup-linux-runner`.
+  Linux machine is `setup-linux-runner`, below.
 - **The copies:** `runner/` is a byte-identical copy of `scripts/runner/` in
   shared-workflows, which a contributor runs as
   `scripts/runner/remote-setup.sh` from a checkout. The full guide is
   shared-workflows' `docs/runners.md`, "Self-hosted macOS runner".
+
+### The self-hosted Linux runner
+
+`setup-linux-runner` does the same for an x86_64 Ubuntu machine, the runners
+the Android E2E jobs can run on, over ssh from the app's laptop:
+
+```sh
+pnpm exec setup-linux-runner <host> https://github.com/<owner>[/<repository>] [--mode host] [--runners N] \
+  [--labels L] [--name N] [--group G] [--no-android-e2e] [--yes]
+pnpm exec setup-linux-runner <host> --status               # the active version, each runner, disk and caches
+pnpm exec setup-linux-runner <host> <url> --remove         # stop, uninstall and unregister the runners
+```
+
+- **Mode:** `host` only for now: `--runners N` GitHub runners directly on
+  the machine, each with its own directory in `/opt/actions-runners`, systemd
+  service, ports and emulator; with Android E2E they share one adb server, a
+  service of its own on port 5037. With Android E2E, at most 16
+  (`android-emulator-runner`'s emulator ports).
+- **The machine:** x86_64 Ubuntu 24.04 or 26.04 with a usable `/dev/kvm`,
+  checked over ssh before anything ships and again on the machine.
+  `--no-android-e2e` is the only way past, for a machine that runs no Android
+  E2E: its runners get the label `no-android-e2e` beside `linux-runner`.
+- **The runners' user:** the jobs run as `github-runner`, a system user the
+  setup creates with no `sudo` rights, not in the `docker` group and in the
+  `kvm` group. The user you ssh in as needs `sudo`; the setup asks before each
+  change (unless `--yes`), and installs the Ubuntu packages GitHub's image has
+  that the jobs call, `yq`, mise's node, pnpm and Ruby, and the Android SDK,
+  once, for every runner.
+- **What it ships:** the same `runner/`, `lib/` and `setup/` as
+  `setup-macos-runner`, unpacked into `~/linux-runner/<version>` with
+  `~/linux-runner/current` pointing at it. Upgrading is the same: bump the
+  package in the app and run it again.
+- **What it needs:** ssh, scp and tar on the laptop and a logged-in `gh`
+  that may mint runner tokens for the URL. It sets
+  `REMOTE_SETUP_PLATFORM=linux` itself, as described under the macOS runner
+  above. The full guide, with every command the setup runs on the machine, is
+  shared-workflows' `docs/runners.md`, "Self-hosted Linux runner".
 
 ## End-to-end suites
 
