@@ -155,6 +155,7 @@ EOF
   cat >"$TEMPLATE/config.sh" <<'EOF'
 #!/bin/bash
 printf 'config.sh %s in %s\n' "$*" "${PWD##*/}" >>"$CALLS"
+printf 'config.sh-environment ACTIONS_RUNNER_INPUT_TOKEN=%s in %s\n' "${ACTIONS_RUNNER_INPUT_TOKEN-unset}" "${PWD##*/}" >>"$CALLS"
 [ -z "${FAKE_CONFIG_FAIL:-}" ] || exit 1
 if [ "$1" = remove ]; then /bin/rm -f .runner; exit 0; fi
 while [ $# -gt 0 ]; do case "$1" in --name) name="$2"; shift 2 ;; *) shift ;; esac; done
@@ -188,7 +189,9 @@ EOF
 }
 
 # calls PROGRAM: the lines the fake runner scripts and setup scripts logged
-# for PROGRAM (config.sh, svc.sh, toolchain.sh, ios.sh).
+# for PROGRAM (config.sh, svc.sh, toolchain.sh, ios.sh). config.sh logs its
+# arguments, and as config.sh-environment the token the runner reads from its
+# environment, ACTIONS_RUNNER_INPUT_TOKEN ("unset" when it is not set).
 calls() { grep "^$1 " "$CALLS" || true; }
 
 # plant_runner I: runner I already unpacked and registered in

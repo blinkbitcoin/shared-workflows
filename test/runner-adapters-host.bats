@@ -38,7 +38,8 @@
 # before the runners, each runner's .env with its emulator port, serial, SDK
 # and caps and no adb server port of its own (an earlier one dropped), its
 # service's unit written by the setup and run as that user, the tokens in no
-# sudo command line); a second run, RUNNER_USER; lowering the count (service,
+# command line, sudo's or config.sh's, only in config.sh's
+# ACTIONS_RUNNER_INPUT_TOKEN); a second run, RUNNER_USER; lowering the count (service,
 # registration, virtual device and busy mark removed, the adb server kept); a job's rewrites of svc.sh, .service and the unit
 # template never run or obeyed by a re-run, a lowered count or --remove;
 # --status (systemd's state, the adb server's and the Linux caches); and
@@ -157,8 +158,12 @@ set_up() {
     grep -qx "RUNNER_DERIVED_DATA_CAP_GB=30" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
     stub_calls xcrun | grep -qx "simctl create mac-one-$index com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro com.apple.CoreSimulator.SimRuntime.iOS-${IOS_SDK_VERSION//./-}" ||
       fail "simulator $index: $(stub_calls xcrun)"
-    [ "$(calls config.sh | grep " in $index$")" = "config.sh --unattended --url https://github.com/example-organisation --token token-for-the-first-run --name mac-one-$index --labels macos-runner --work _work --replace in $index" ] ||
+    [ "$(calls config.sh | grep " in $index$")" = "config.sh --unattended --url https://github.com/example-organisation --name mac-one-$index --labels macos-runner --work _work --replace in $index" ] ||
       fail "config.sh: $(calls config.sh)"
+    # The token from the environment the runner reads it from, in no command line.
+    [ "$(calls config.sh-environment | grep " in $index$")" = "config.sh-environment ACTIONS_RUNNER_INPUT_TOKEN=token-for-the-first-run in $index" ] ||
+      fail "config.sh's environment: $(calls config.sh-environment)"
+    ! calls config.sh | grep -q token-for-the-first-run || fail "the token reached config.sh's command line: $(calls config.sh)"
     [ "$(calls svc.sh | grep " in $index$")" = "svc.sh install in $index" ] || fail "svc.sh: $(calls svc.sh)"
     stub_calls launchctl | grep -qx "bootstrap gui/$(id -u) $HOME/Library/LaunchAgents/actions.runner.example.$index.plist" ||
       fail "not loaded into the screen session's domain: $(stub_calls launchctl)"
@@ -492,7 +497,9 @@ set_up() {
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ ! -e "$RUNNER_HOME/2" ] || fail "runner 2's directory stayed"
   [ ! -e "$STATE/sims/mac-one-2" ] || fail "runner 2's simulator stayed"
-  calls config.sh | grep -qx "config.sh remove --token removal-token in 2" || fail "config.sh: $(calls config.sh)"
+  calls config.sh | grep -qx "config.sh remove in 2" || fail "config.sh: $(calls config.sh)"
+  calls config.sh-environment | grep -qx "config.sh-environment ACTIONS_RUNNER_INPUT_TOKEN=removal-token in 2" ||
+    fail "config.sh's environment: $(calls config.sh-environment)"
   stub_calls launchctl | grep -qx "bootout gui/$(id -u)/actions.runner.example.2" || fail "launchctl: $(stub_calls launchctl)"
   calls svc.sh | grep -qx "svc.sh uninstall in 2" || fail "svc.sh: $(calls svc.sh)"
   contains "$output" "ok    deleted the simulator mac-one-2" || fail "output: $output"
@@ -761,8 +768,12 @@ unit_of() { bash -c ". '$REPO_ROOT/scripts/runner/platform/linux.sh'; platform_s
       fail ".env $index: $(cat "$dir/.env")"
     ! grep -qE '^(ANDROID_AVD_HOME|RUNNER_COCOAPODS_CAP_GB|RUNNER_DERIVED_DATA_CAP_GB|WORKFLOWS_SIM_NAME)=' "$dir/.env" || fail ".env $index has a Mac line or a device home: $(cat "$dir/.env")"
     grep -q "RUNNER_PLATFORM=linux" "$dir/hooks/job-started.sh" || fail "the hook does not name Linux: $(cat "$dir/hooks/job-started.sh")"
-    [ "$(calls config.sh | grep " in $index$")" = "config.sh --unattended --url https://github.com/example-organisation --token token-for-the-first-run --name linux-one-$index --labels linux-runner --work _work --replace in $index" ] ||
+    [ "$(calls config.sh | grep " in $index$")" = "config.sh --unattended --url https://github.com/example-organisation --name linux-one-$index --labels linux-runner --work _work --replace in $index" ] ||
       fail "config.sh: $(calls config.sh)"
+    # The token from the environment the runner reads it from, in no command line.
+    [ "$(calls config.sh-environment | grep " in $index$")" = "config.sh-environment ACTIONS_RUNNER_INPUT_TOKEN=token-for-the-first-run in $index" ] ||
+      fail "config.sh's environment: $(calls config.sh-environment)"
+    ! calls config.sh | grep -q token-for-the-first-run || fail "the token reached config.sh's command line: $(calls config.sh)"
     # Each runner's own service, its unit written by the setup, run as the
     # runners' user.
     grep -qx User=github-runner "$PLATFORM_SYSTEMD_DIR/$(unit_of "$index")" && grep -qx "WorkingDirectory=$dir" "$PLATFORM_SYSTEMD_DIR/$(unit_of "$index")" ||
@@ -838,7 +849,9 @@ unit_of() { bash -c ". '$REPO_ROOT/scripts/runner/platform/linux.sh'; platform_s
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   local index
   for index in 2 3; do
-    calls config.sh | grep -qx "config.sh remove --token removal-token in $index" || fail "config.sh: $(calls config.sh)"
+    calls config.sh | grep -qx "config.sh remove in $index" || fail "config.sh: $(calls config.sh)"
+    calls config.sh-environment | grep -qx "config.sh-environment ACTIONS_RUNNER_INPUT_TOKEN=removal-token in $index" ||
+      fail "config.sh's environment: $(calls config.sh-environment)"
     [ ! -e "$PLATFORM_SYSTEMD_DIR/$(unit_of "$index")" ] && [ ! -e "$STATE/unit-$(unit_of "$index")" ] || fail "runner $index's service stayed"
     [ ! -e "$RUNNER_HOME/$index" ] || fail "runner $index's directory stayed"
   done

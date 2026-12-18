@@ -324,7 +324,9 @@ EOF
   [ -f "$HOME/.macos-runner/mode" ] || fail "the mode was forgotten while its runners stayed"
   RUNNER_REMOVAL_TOKEN=removal-token host_setup --remove
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  contains "$(calls config.sh)" "config.sh remove --token removal-token in 1" || fail "config.sh: $(calls config.sh)"
+  contains "$(calls config.sh)" "config.sh remove in 1" || fail "config.sh: $(calls config.sh)"
+  contains "$(calls config.sh-environment)" "config.sh-environment ACTIONS_RUNNER_INPUT_TOKEN=removal-token in 1" ||
+    fail "config.sh's environment: $(calls config.sh-environment)"
   [ ! -e "$RUNNER_HOME" ] || fail "the runners stayed"
   [ ! -e "$HOME/.macos-runner/mode" ] || fail "the mode stayed"
   contains "$output" "ok    removed the host runners" || fail "output: $output"

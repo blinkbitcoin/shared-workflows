@@ -304,20 +304,18 @@ host_service() {
 }
 
 # host_config DIRECTORY TOKEN ARGUMENT...: the runner's config.sh in
-# DIRECTORY, as the runners' user, with TOKEN in place of the argument
-# @token@. The token goes on stdin, so it is in no sudo command line (which
-# sudo logs), only in config.sh's own, as it always was.
+# DIRECTORY, as the runners' user, with ARGUMENT... and TOKEN. The token goes
+# on stdin to the bash that runs config.sh, which hands it on in
+# ACTIONS_RUNNER_INPUT_TOKEN, the variable the runner reads its --token from:
+# so it is in no command line, neither sudo's (which sudo logs) nor
+# config.sh's (which /proc/<pid>/cmdline shows every local user on Linux).
 host_config() {
   local dir="$1" token="$2"
   shift 2
   # shellcheck disable=SC2016 # expanded by the bash that runs config.sh
-  printf '%s\n' "$token" | (cd "$dir" && platform_as_runner bash -c 'IFS= read -r token
-arguments=()
-for argument in "$@"; do
-  [ "$argument" != @token@ ] || argument="$token"
-  arguments+=("$argument")
-done
-exec ./config.sh "${arguments[@]}"' bash "$@")
+  printf '%s\n' "$token" | (cd "$dir" && platform_as_runner bash -c 'IFS= read -r ACTIONS_RUNNER_INPUT_TOKEN
+export ACTIONS_RUNNER_INPUT_TOKEN
+exec ./config.sh "$@"' bash "$@")
 }
 
 # host_setup_runner I LOGIN_PATH: runner I's hooks, device, .env,
@@ -381,7 +379,7 @@ host_setup_runner() {
     ok "registered ($dir/.runner); RUNNER_NAME, RUNNER_LABELS and RUNNER_GROUP apply only at registration"
   else
     [ -z "$RUNNER_GROUP" ] || group_flag=(--runnergroup "$RUNNER_GROUP")
-    host_config "$dir" "$RUNNER_REGISTRATION_TOKEN" --unattended --url "$RUNNER_URL" --token @token@ \
+    host_config "$dir" "$RUNNER_REGISTRATION_TOKEN" --unattended --url "$RUNNER_URL" \
       --name "$name" --labels "$RUNNER_LABELS" "${group_flag[@]+"${group_flag[@]}"}" --work _work --replace ||
       die "config.sh could not register $name with $RUNNER_URL (an expired token is the usual cause: tokens last an hour)"
     ok "registered $name with $RUNNER_URL"
@@ -405,7 +403,7 @@ host_remove_runner() {
   platform_service_remove "$dir"
   if [ -f "$dir/.runner" ]; then
     require_env RUNNER_REMOVAL_TOKEN:"gh api -X POST orgs/<organisation>/actions/runners/remove-token --jq .token$host_token_hint"
-    host_config "$dir" "$RUNNER_REMOVAL_TOKEN" remove --token @token@ ||
+    host_config "$dir" "$RUNNER_REMOVAL_TOKEN" remove ||
       die "config.sh could not unregister the runner in $dir (an expired token is the usual cause: tokens last an hour)"
     ok "unregistered it"
   fi
