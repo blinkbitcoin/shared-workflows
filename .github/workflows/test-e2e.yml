@@ -715,9 +715,13 @@ jobs:
           key: avd-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-x86_64-default-hidedialogs
       # A self-hosted Linux runner's .env sets WORKFLOWS_EMULATOR_PORT, so two
       # runners on one machine boot side by side; the step hands it over with
-      # a device name of the runner's own (5554 and `test` when unset).
+      # a device name of the runner's own (5554 and `test` when unset). On a
+      # self-hosted runner the name also carries a hash of the AVD key, so
+      # apps with different keys taking turns there keep a device each.
       - name: Emulator port
         id: emulator
+        env:
+          WORKFLOWS_AVD_KEY: avd-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-x86_64-default-hidedialogs
         run: bash "$WORKFLOWS_DIR/scripts/e2e/emulator-port.sh"
       # With the AVD restore skipped there, the device on disk decides whether
       # to bake, keyed as the cache is. Never on a GitHub-hosted runner: a

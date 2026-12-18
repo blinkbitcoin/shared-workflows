@@ -839,8 +839,8 @@ unit_of() { bash -c ". '$REPO_ROOT/scripts/runner/platform/linux.sh'; platform_s
   runner_user_at_home
   linux_set_up 3
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  mkdir -p "$HOME/.android/avd/test-5558.avd/snapshots" "$HOME/.android/avd/test.avd"
-  touch "$HOME/.android/avd/test-5558.ini" "$HOME/.android/avd/test.ini"
+  mkdir -p "$HOME/.android/avd/test-5558-0123abcd.avd/snapshots" "$HOME/.android/avd/test-5554-0123abcd.avd"
+  touch "$HOME/.android/avd/test-5558-0123abcd.ini" "$HOME/.android/avd/test-5554-0123abcd.ini"
   mkdir -p "$HOME/.linux-runner/busy"
   printf '1 2\n' >"$HOME/.linux-runner/busy/3"
   touch -t 202001010000 "$HOME/.linux-runner/busy/3"
@@ -855,10 +855,10 @@ unit_of() { bash -c ". '$REPO_ROOT/scripts/runner/platform/linux.sh'; platform_s
     [ ! -e "$PLATFORM_SYSTEMD_DIR/$(unit_of "$index")" ] && [ ! -e "$STATE/unit-$(unit_of "$index")" ] || fail "runner $index's service stayed"
     [ ! -e "$RUNNER_HOME/$index" ] || fail "runner $index's directory stayed"
   done
-  [ ! -e "$HOME/.android/avd/test-5558.avd" ] && [ ! -e "$HOME/.android/avd/test-5558.ini" ] || fail "runner 3's virtual device stayed"
-  contains "$output" "ok    deleted the virtual device test-5558" || fail "output: $output"
-  contains "$output" "ok    no virtual device test-5556 to delete" || fail "output: $output"
-  [ -d "$HOME/.android/avd/test.avd" ] && [ -f "$RUNNER_HOME/1/.runner" ] || fail "runner 1 or its device was touched"
+  [ ! -e "$HOME/.android/avd/test-5558-0123abcd.avd" ] && [ ! -e "$HOME/.android/avd/test-5558-0123abcd.ini" ] || fail "runner 3's virtual device stayed"
+  contains "$output" "ok    deleted the virtual device test-5558-0123abcd" || fail "output: $output"
+  contains "$output" "ok    no virtual device test-5556-* to delete" || fail "output: $output"
+  [ -d "$HOME/.android/avd/test-5554-0123abcd.avd" ] && [ -f "$RUNNER_HOME/1/.runner" ] || fail "runner 1 or its device was touched"
   [ ! -e "$HOME/.linux-runner/busy/3" ] || fail "the removed runner's busy mark stayed"
   [ -f "$PLATFORM_SYSTEMD_DIR/actions-runner-adb.service" ] || fail "the adb server went with a runner"
   ! grep -q removal-token "$(stub_log sudo)" || fail "the token reached sudo's command line"

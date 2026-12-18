@@ -294,6 +294,45 @@ hash_on_stubs() { PATH="$BATS_TEST_TMPDIR/stub-bin" run "$BASH" -c 'source "$1/s
   [ "$status" -eq 1 ] || fail "a malformed digest passed: $output"
   contains "$output" "::error::sha256_file: no SHA-256 for $hello (the hashing tool printed 'ABC')" || fail "output: $output"
 }
+# sha256_text hashes a string where sha256_file hashes a file: the same tools,
+# the same refusals, the text fed on stdin exactly as given.
+text_hash_on_stubs() { PATH="$BATS_TEST_TMPDIR/stub-bin" run "$BASH" -c 'source "$1/scripts/lib/common.sh"; sha256_text "$2"' _ "$REPO_ROOT" "$1"; }
+@test "sha256_text prints the lowercase hex SHA-256 of a text as given, with no newline added" {
+  run sha256_text hello
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$output" = 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824 ] || fail "digest: $output"
+  run sha256_text ""
+  [ "$output" = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ] || fail "the empty text: $output"
+}
+@test "sha256_text asks shasum -a 256, else sha256sum, with the text on stdin" {
+  stub_cmd shasum "IFS= read -r -d '' fed; printf '%s|' \"\$fed\" > '$BATS_TEST_TMPDIR/fed'; printf '%s  -\n' $FAKE_SHASUM"
+  stub_cmd sha256sum "printf '%s  -\n' $FAKE_SHA256SUM"
+  text_hash_on_stubs hello
+  [ "$status" -eq 0 ] && [ "$output" = "$FAKE_SHASUM" ] || fail "shasum first: $status $output"
+  [ "$(stub_calls shasum)" = "-a 256" ] || fail "shasum was asked: $(stub_calls shasum)"
+  [ "$(cat "$BATS_TEST_TMPDIR/fed")" = "hello|" ] || fail "fed: '$(cat "$BATS_TEST_TMPDIR/fed")'"
+  rm "$BATS_TEST_TMPDIR/stub-bin/shasum"
+  text_hash_on_stubs hello
+  [ "$status" -eq 0 ] && [ "$output" = "$FAKE_SHA256SUM" ] || fail "sha256sum alone: $status $output"
+}
+@test "sha256_text dies with neither tool, a failing tool, a digest that is not one, or not one text" {
+  stub_cmd unrelated
+  text_hash_on_stubs hello
+  [ "$status" -eq 1 ] && contains "$output" "::error::sha256_text: neither shasum nor sha256sum is on PATH" || fail "no tool: $output"
+  stub_cmd sha256sum 'exit 3'
+  text_hash_on_stubs hello
+  [ "$status" -eq 1 ] && contains "$output" "::error::sha256_text: sha256sum failed" || fail "sha256sum failing: $output"
+  stub_cmd shasum 'exit 3'
+  text_hash_on_stubs hello
+  [ "$status" -eq 1 ] && contains "$output" "::error::sha256_text: shasum failed" || fail "shasum failing: $output"
+  stub_cmd shasum 'printf "ABC  -\n"'
+  text_hash_on_stubs hello
+  [ "$status" -eq 1 ] && contains "$output" "::error::sha256_text: no SHA-256 (the hashing tool printed 'ABC')" || fail "malformed: $output"
+  run sha256_text
+  [ "$status" -eq 1 ] && contains "$output" "::error::sha256_text: give one text (got 0 arguments)" || fail "none: $output"
+  run sha256_text a b
+  [ "$status" -eq 1 ] && contains "$output" "(got 2 arguments)" || fail "two: $output"
+}
 @test "consumer_root honours WORKING_DIRECTORY" {
   GITHUB_WORKSPACE="$BATS_TEST_TMPDIR"; WORKING_DIRECTORY=app; export GITHUB_WORKSPACE WORKING_DIRECTORY
   mkdir -p "$BATS_TEST_TMPDIR/app"

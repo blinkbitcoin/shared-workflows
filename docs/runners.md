@@ -587,7 +587,7 @@ version on the machine, each runner's name, its service's state, whether it
 is running a job, its last result and work directory's size, then the free
 disk and the kept caches; it changes nothing and needs no token. `--remove`
 stops and uninstalls each service, unregisters each runner, deletes its
-virtual device and directory and the toolchain, and removes
+virtual devices and directory and the toolchain, and removes
 `/opt/actions-runners` once it is empty; the runners' user, the Ubuntu
 packages, the caches, the masked sleep targets and the automatic-reboot
 setting stay.
@@ -687,7 +687,7 @@ work directory, job hooks and `.env`, which the runner hands to every job:
 | --- | --- | --- |
 | `RUNNER_INDEX` | `i` | the job hooks: the runner's busy mark |
 | `WORKFLOWS_PORT_OFFSET` | `100 * (i - 1)` | the E2E scripts: Metro's and the mock API's ports, as on a Mac |
-| `WORKFLOWS_EMULATOR_PORT` | `5554 + 2 * (i - 1)` | `emulator-port.sh`: the emulator's console port (adb takes the next one) and the device's name |
+| `WORKFLOWS_EMULATOR_PORT` | `5554 + 2 * (i - 1)` | `emulator-port.sh`: the emulator's console port (adb takes the next one) and the start of the devices' names |
 | `ANDROID_SERIAL` | `emulator-<that port>` | adb, and `android-maestro.sh`, which passes it to Maestro as `--device` |
 | `ANDROID_HOME` | `/opt/actions-runners/toolchain/android-sdk` | the Android steps: the machine's one SDK, shared by every runner |
 
@@ -716,22 +716,26 @@ on the moved port, which an Android app reaches only through its flows'
 The job hooks are the Mac's (`scripts/runner/job-cleanup.sh`, with
 `platform/linux.sh` beside it). Kept between jobs: the toolchain, the SDK
 with the packages the jobs installed into it, and each runner's virtual
-device with its boot snapshot, named `test` (port 5554) or `test-<port>`, in
-the runners' user's `~/.android/avd`. `scripts/e2e/avd-warm.sh` bakes the
-snapshot again only when the device lacks it or was made for another AVD
-cache key, so a new API level or a `native-cache-version` bump still reaches
-it ([KVM](#kvm-android-emulator-linux) below).
+devices with their boot snapshots, in the runners' user's `~/.android/avd`.
+A device is named `test-<port>-<hash>`, the hash being the first 8 hex digits
+of the SHA-256 of the AVD cache key, so apps with different keys (another
+API level or `native-cache-version`) taking turns on one runner keep a device
+each instead of rebaking one on every switch. `scripts/e2e/avd-warm.sh` bakes
+a snapshot again only when the device lacks it or was made for another AVD
+cache key, so a bump still reaches it, and keeps two devices a port: the one
+the job uses and the most recently used other, removing older ones
+([KVM](#kvm-android-emulator-linux) below).
 
 Cleaned every job:
 
-- the locks a stopped emulator left in this runner's device (`*.lock`); the
-  device and its snapshot stay. An emulator of this runner's that outlived its
-  job (a service restart leaves a job's processes running) is stopped first:
-  asked over adb (`adb -s emulator-<port> emu kill`), then sent `TERM`, then
-  `KILL`, only the process running this runner's own device (`-avd <name>`),
-  never another runner's. Only the locks no process holds are removed; one
-  still held, or an emulator that will not stop, is kept and named as a
-  warning;
+- the locks a stopped emulator left in this runner's devices (`*.lock`); the
+  devices and their snapshots stay. An emulator of this runner's that outlived
+  its job (a service restart leaves a job's processes running) is stopped
+  first: asked over adb (`adb -s emulator-<port> emu kill`), then sent `TERM`,
+  then `KILL`, only the process running one of this runner's own devices
+  (`-avd <name>`), never another runner's. Only the locks no process holds are
+  removed; one still held, or an emulator that will not stop, is kept and
+  named as a warning;
 - Maestro's test output, which the runners share (under the cache lock);
 - after the job, its `RUNNER_TEMP` and its workspace;
 - the runners' user's entries in `/tmp` older than a day.
@@ -841,14 +845,18 @@ On a self-hosted runner `test-e2e.yml`'s `android` job skips its system image
 and AVD cache steps: the image stays in the machine's SDK and the virtual
 device in `~/.android/avd`, so the snapshot is baked once and reused
 (`scripts/e2e/avd-warm.sh` bakes again only when the device lacks its boot
-snapshot or was made for another AVD cache key, [cache keys](cache-keys.md)).
+snapshot or was made for another AVD cache key, [cache keys](cache-keys.md),
+and keeps the port's two most recently used devices).
 The `Emulator port` step (`scripts/e2e/emulator-port.sh`) hands both emulator
 steps the runner's `WORKFLOWS_EMULATOR_PORT` from its `.env` (which
 `setup-linux-runner` writes, [Self-hosted Linux runner](#self-hosted-linux-runner); 5554 when unset;
 even, 5554 to 5584, the range `android-emulator-runner` accepts) and a device
-name made from it (`test` at 5554, else `test-<port>`): the action keeps every
-device in `~/.android/avd` whatever `ANDROID_AVD_HOME` says, so two runners of
-one user need a name each. The machine's one adb server sees every
+name made from it and the AVD cache key (`test-<port>-<first 8 hex digits of
+the key's SHA-256>`; a GitHub-hosted runner keeps the action's `test`, the
+name its AVD cache holds): the action keeps every device in `~/.android/avd`
+whatever `ANDROID_AVD_HOME` says, so two runners of one user need a name each,
+and the organisation's apps, sharing the runners with keys of their own, need
+a device per key. The machine's one adb server sees every
 emulator, so the `.env` also sets `ANDROID_SERIAL=emulator-<port>`: adb reads
 it itself, and `android-maestro.sh` passes it to Maestro as `--device`, as
 `ios-maestro.sh` passes the simulator's `--udid`.
