@@ -60,7 +60,10 @@
 # the emulator: platform_device_env (ports, serial, SDK),
 # platform_device_ensure, platform_device_erase (a killed emulator's locks
 # removed and the device and its snapshot kept; by the .env's port or the
-# index; no device yet; locks that cannot be removed) and
+# index; no device yet; locks that cannot be removed; this runner's emulator
+# that outlived its job stopped over adb, by TERM or by KILL, never another
+# runner's, and its locks kept when it will not stop or pgrep fails; only the
+# locks no process holds removed) and
 # platform_device_remove; platform_host_check's 16-runner limit; the
 # job-hook words (platform_job_scratch, platform_pnpm_store,
 # platform_runner_sha256_variable); platform_caches (this user's home, or the runner's
@@ -86,6 +89,14 @@ recorded_mode=\"\$FAKE_RECORDED_MODE\"
 problems=0
 problem() { warn \"\$*\"; problems=\$((problems + 1)); }
 source '$LINUX'; $1" </dev/null
+}
+
+# The fake emulators a test started (fake_emulator), stopped whatever the
+# test left.
+teardown() {
+  local pid _
+  [ -f "${STATE:-}/emulators" ] || return 0
+  while read -r pid _; do kill -9 "$pid" 2>/dev/null || true; done <"$STATE/emulators"
 }
 
 # service_dir I: runner I's directory with the fake runner scripts in it.
@@ -998,6 +1009,122 @@ systemctl daemon-reload" ] || fail "sudo: $(stub_calls sudo)"
   stub_cmd find 'exit 1'
   in_platform 'platform_device_erase 1; echo "problems $problems"'
   contains "$output" "could not look for the locks of $avd" && contains "$output" "problems 1" || fail "find: $output"
+}
+
+# fake_emulator PORT NAME [ignore-term]: a process standing in for an emulator
+# at console PORT running the virtual device NAME, detached so it is reaped
+# once killed, listed in $STATE/emulators for the fake pgrep; prints its ID.
+# With ignore-term it outlives a TERM.
+fake_emulator() {
+  local pid
+  if [ "${3:-}" = ignore-term ]; then
+    pid="$( (bash -c 'trap "" TERM; while :; do sleep 0.2; done' >/dev/null 2>&1 3>&- &
+      echo $!))"
+  else
+    pid="$( (sleep 120 >/dev/null 2>&1 3>&- &
+      echo $!))"
+  fi
+  printf '%s -port %s -avd %s -no-window\n' "$pid" "$1" "$2" >>"$STATE/emulators"
+  printf '%s\n' "$pid"
+}
+
+# fake_adb: the SDK's adb in $BASE/sdk, logging its calls; `-s emulator-PORT
+# emu kill` stops the fake emulator at PORT when FAKE_ADB_STOPS is set.
+fake_adb() {
+  mkdir -p "$BASE/sdk/platform-tools"
+  cat >"$BASE/sdk/platform-tools/adb" <<'EOF'
+printf 'adb %s\n' "$*" >>"$CALLS"
+[ -n "${FAKE_ADB_STOPS:-}" ] && [ "$1 $3 $4" = "-s emu kill" ] || exit 0
+while read -r pid arguments; do
+  case "$arguments" in *"-port ${2#emulator-} "*) kill "$pid" 2>/dev/null || true ;; esac
+done <"$STATE/emulators"
+EOF
+  as_fakes "$BASE/sdk/platform-tools/adb"
+}
+
+# gone PID: 0 once PID no longer runs.
+gone() { ! kill -0 "$1" 2>/dev/null; }
+
+@test "platform_device_erase stops this runner's emulator that outlived its job, over adb, then TERM, then KILL, before removing its locks, and never another runner's" {
+  local avd="$HOME/.android/avd/test-5558.avd" first other mine
+  export PLATFORM_EMULATOR_STOP_SECONDS=1
+  mkdir -p "$avd"
+  fake_adb
+  # Runner 1's (test, whose name the pattern must not take for a prefix) and runner 2's.
+  first="$(fake_emulator 5554 test)"
+  other="$(fake_emulator 5556 test-5556)"
+  # Asked to quit over adb, by its serial.
+  touch "$avd/multiinstance.lock"
+  mine="$(fake_emulator 5558 test-5558)"
+  ANDROID_HOME="$BASE/sdk" FAKE_ADB_STOPS=1 in_platform 'platform_device_erase 3; echo "problems $problems"'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "stopped this runner's emulator (virtual device test-5558), which outlived its job" &&
+    contains "$output" "removed the locks a stopped emulator left in $avd" && contains "$output" "problems 0" || fail "adb: $output"
+  [ "$(calls adb)" = "adb -s emulator-5558 emu kill" ] || fail "adb: $(calls adb)"
+  [ ! -e "$avd/multiinstance.lock" ] || fail "the lock stayed"
+  wait_for 5 "the emulator adb stopped to end" gone "$mine"
+  stub_calls pgrep | grep -qxF -- '-u admin -f -- -avd test-5558( |$)' || fail "pgrep: $(stub_calls pgrep)"
+  # No adb in the SDK: TERM.
+  : >"$CALLS"
+  touch "$avd/multiinstance.lock"
+  mine="$(fake_emulator 5558 test-5558)"
+  in_platform 'platform_device_erase 3; echo "problems $problems"'
+  [ "$status" -eq 0 ] && contains "$output" "stopped this runner's emulator (virtual device test-5558)" &&
+    contains "$output" "problems 0" || fail "TERM: $status $output"
+  [ -z "$(calls adb)" ] && [ ! -e "$avd/multiinstance.lock" ] || fail "TERM: adb $(calls adb), or the lock stayed"
+  wait_for 5 "the emulator TERM stopped to end" gone "$mine"
+  # adb not heard and TERM ignored: KILL.
+  touch "$avd/multiinstance.lock"
+  mine="$(fake_emulator 5558 test-5558 ignore-term)"
+  ANDROID_HOME="$BASE/sdk" in_platform 'platform_device_erase 3; echo "problems $problems"'
+  [ "$status" -eq 0 ] && contains "$output" "stopped this runner's emulator (virtual device test-5558)" &&
+    contains "$output" "problems 0" || fail "KILL: $status $output"
+  [ ! -e "$avd/multiinstance.lock" ] || fail "KILL: the lock stayed"
+  wait_for 5 "the emulator KILL stopped to end" gone "$mine"
+  # The other runners' emulators were never touched.
+  ! gone "$first" && ! gone "$other" || fail "another runner's emulator was stopped"
+  kill "$first" "$other"
+}
+
+@test "platform_device_erase keeps the locks, a problem, when this runner's emulator will not stop or cannot be looked for" {
+  local avd="$HOME/.android/avd/test-5558.avd"
+  export PLATFORM_EMULATOR_STOP_SECONDS=1
+  mkdir -p "$avd"
+  touch "$avd/multiinstance.lock"
+  FAKE_PGREP_STUCK=99999999 in_platform 'platform_device_erase 3; echo "problems $problems"'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "could not stop this runner's emulator (virtual device test-5558, process 99999999); kept the locks in $avd" &&
+    contains "$output" "problems 1" || fail "stuck: $output"
+  [ -e "$avd/multiinstance.lock" ] || fail "a running emulator's lock was removed"
+  FAKE_PGREP_FAIL=1 in_platform 'platform_device_erase 3; echo "problems $problems"'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "could not look for this runner's emulator (pgrep -f -avd test-5558); kept the locks in $avd" &&
+    contains "$output" "problems 1" || fail "pgrep: $output"
+  [ -e "$avd/multiinstance.lock" ] || fail "the lock was removed unchecked"
+  PLATFORM_EMULATOR_STOP_SECONDS=soon in_platform 'platform_device_erase 3'
+  [ "$status" -eq 1 ] && contains "$output" "PLATFORM_EMULATOR_STOP_SECONDS" || fail "a malformed wait: $status $output"
+}
+
+@test "platform_device_erase removes only the locks no process holds: none open, no live process in its pid file" {
+  local avd="$HOME/.android/avd/test-5558.avd"
+  mkdir -p "$avd/hardware-qemu.ini.lock" "$avd/cache.img.lock" "$avd/snapshots/default_boot/ram.img.lock" \
+    "$PLATFORM_PROC_DIR/4242" "$PLATFORM_PROC_DIR/77/fd" "$PLATFORM_PROC_DIR/78/fd"
+  # The emulator's own kind: a directory with the holder's process ID in it.
+  echo 4242 >"$avd/hardware-qemu.ini.lock/pid"
+  echo 5151 >"$avd/snapshots/default_boot/ram.img.lock/pid"
+  # Held open: the lock itself, or a file inside it.
+  touch "$avd/multiinstance.lock" "$avd/stale.lock"
+  ln -s "$avd/multiinstance.lock" "$PLATFORM_PROC_DIR/77/fd/9"
+  ln -s "$avd/cache.img.lock/owner" "$PLATFORM_PROC_DIR/78/fd/4"
+  in_platform 'platform_device_erase 3; echo "problems $problems"'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "kept the locks a running process holds in $avd:" && contains "$output" "problems 1" || fail "output: $output"
+  local lock
+  for lock in hardware-qemu.ini.lock multiinstance.lock cache.img.lock; do
+    [ -e "$avd/$lock" ] || fail "$lock was removed under its holder"
+    contains "$output" "$lock" || fail "$lock not named: $output"
+  done
+  [ ! -e "$avd/snapshots/default_boot/ram.img.lock" ] && [ ! -e "$avd/stale.lock" ] || fail "a free lock stayed"
 }
 
 @test "platform_device_remove deletes runner i's virtual device, its .ini and its warm key, in the runners' user's home" {

@@ -725,7 +725,13 @@ it ([KVM](#kvm-android-emulator-linux) below).
 Cleaned every job:
 
 - the locks a stopped emulator left in this runner's device (`*.lock`); the
-  device and its snapshot stay;
+  device and its snapshot stay. An emulator of this runner's that outlived its
+  job (a service restart leaves a job's processes running) is stopped first:
+  asked over adb (`adb -s emulator-<port> emu kill`), then sent `TERM`, then
+  `KILL`, only the process running this runner's own device (`-avd <name>`),
+  never another runner's. Only the locks no process holds are removed; one
+  still held, or an emulator that will not stop, is kept and named as a
+  warning;
 - Maestro's test output, which the runners share (under the cache lock);
 - after the job, its `RUNNER_TEMP` and its workspace;
 - the runners' user's entries in `/tmp` older than a day.
@@ -810,6 +816,8 @@ hosted runners: put no signing keys or store credentials on the machine.
 | `17 runners is more than the 16 that can run Android E2E on one machine` | At most 16, or `--no-android-e2e` |
 | `github-runner cannot open /dev/kvm for reading and writing, though it is in the kvm group` | `ls -l /dev/kvm` should show `crw-rw---- root kvm`: apply its udev rule again (`sudo udevadm trigger --name-match=kvm`), or reboot, then set it up again |
 | An Android E2E job fails in `enable-kvm`, naming the `kvm` group, though the setup added the user | A service started before its user joined the group keeps the groups it started with. The setup that adds an existing user to the group restarts every runner once it is idle; one that was running a job waits for the next run (it warns), so set it up again once it is idle, or `sudo systemctl restart 'actions.runner.*'` |
+| A job warns `could not stop this runner's emulator (virtual device <name>, process <id>); kept the locks in <device>` | An emulator from an earlier job would not quit even on `KILL` (stuck in the kernel, usually on KVM): `ps -o pid,stat,args -p <id>` as the runners' user; reboot the machine if it stays |
+| A job warns `kept the locks a running process holds in <device>` | Another process has this runner's device open: `fuser -v <device>/<lock>`, or `cat <device>/<lock>/pid`; stop it, and the next job removes the lock |
 | `--labels` or `--no-android-e2e` changed, but GitHub shows the old labels | Labels, like the name and group, apply only at registration: `--remove`, then set it up again |
 | A runner is not online | `journalctl -u 'actions.runner.*'` on the machine; start one with `sudo systemctl start actions.runner.opt-actions-runners-<i>.service` |
 | `github-runner cannot pass through <directory> to reach <RUNNER_HOME>` | `RUNNER_HOME` is under a directory the runners' user cannot enter, such as your own home (Ubuntu makes it 750): `sudo chmod o+x <directory>`, or leave `RUNNER_HOME` at `/opt/actions-runners` |

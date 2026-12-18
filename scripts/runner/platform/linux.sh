@@ -51,6 +51,10 @@
 #   PLATFORM_APT_CONF_DIR       /etc/apt/apt.conf.d
 #   PLATFORM_SYSTEMD_DIR        /etc/systemd/system, where the setup writes the
 #                               runners' units
+#   PLATFORM_EMULATOR_STOP_SECONDS
+#                               15: how long the job hooks wait for this
+#                               runner's emulator to stop after each of adb's
+#                               emu kill, TERM and KILL
 #   ACTIONS_RUNNER_SHA256_LINUX_X64, ACTIONS_RUNNER_SHA256_LINUX_ARM64
 #                               the runner archives' pins, from lib/versions.sh
 #   CREDENTIALS_DIRECTORY       set by systemd inside a service that loads
@@ -125,9 +129,10 @@
 #                               RUNNER_NO_ANDROID_E2E=1, its state, and removed
 #                               with the last runner
 #   platform_device_ensure I, platform_device_erase I, platform_device_remove I
-#                               runner I's emulator: its ports named; a killed
-#                               job's locks removed, the device and its snapshot
-#                               kept warm; the device deleted
+#                               runner I's emulator: its ports named; one that
+#                               outlived its job stopped and the locks no
+#                               process holds removed, the device and its
+#                               snapshot kept warm; the device deleted
 #   platform_pnpm_store         the runners' user's pnpm store
 #   platform_runner_sha256_variable
 #                               the name of the runner archive's pin
@@ -931,14 +936,94 @@ platform_device_ensure() {
   ok "emulator port $(linux_emulator_port "$1"), virtual device $(linux_avd_name "$1") (its first Android E2E job makes it)"
 }
 
+# linux_emulator_pids NAME: the process IDs of this user's processes running
+# the virtual device NAME (`-avd NAME` on their command line, NAME whole, so
+# test is never test-5556), one a line; status 1 when pgrep fails.
+linux_emulator_pids() {
+  local user status=0
+  user="$(id -un)" || return 1
+  pgrep -u "$user" -f -- "-avd $1( |\$)" || status=$?
+  [ "$status" -le 1 ]
+}
+
+# linux_emulator_gone NAME: 0 once no process runs NAME, polled every half
+# second for PLATFORM_EMULATOR_STOP_SECONDS; 1 when one still does, or pgrep
+# cannot tell.
+linux_emulator_gone() {
+  local tries=$((PLATFORM_EMULATOR_STOP_SECONDS * 2)) pids
+  while :; do
+    pids="$(linux_emulator_pids "$1")" || pids=unknown
+    [ -n "$pids" ] || return 0
+    [ "$tries" -gt 0 ] || return 1
+    tries=$((tries - 1))
+    sleep 0.5
+  done
+}
+
+# linux_emulator_stop PORT NAME AVD: this runner's emulator, at console PORT
+# running the virtual device NAME, stopped when one outlived its job (a
+# service restart, whose KillMode=process leaves a job's processes running,
+# or an orphan cleanup that failed): asked to quit over adb by its serial,
+# emulator-PORT (the SDK's adb, in the ANDROID_HOME the runner's .env sets),
+# then sent TERM, then KILL, each followed by a wait (linux_emulator_gone).
+# Only processes running NAME are looked for, so another runner's emulator is
+# never touched. Status 1, a problem raised naming AVD, when one still runs or
+# pgrep fails: its locks are then kept.
+linux_emulator_stop() {
+  local port="$1" name="$2" avd="$3" pids adb="${ANDROID_HOME:-}/platform-tools/adb" signal
+  pids="$(linux_emulator_pids "$name")" || {
+    problem "could not look for this runner's emulator (pgrep -f -avd $name); kept the locks in $avd"
+    return 1
+  }
+  [ -n "$pids" ] || return 0
+  if [ -n "${ANDROID_HOME:-}" ] && [ -x "$adb" ]; then
+    "$adb" -s "emulator-$port" emu kill >/dev/null 2>&1 || true
+    if linux_emulator_gone "$name"; then
+      log "stopped this runner's emulator (virtual device $name), which outlived its job"
+      return 0
+    fi
+  fi
+  for signal in TERM KILL; do
+    # shellcheck disable=SC2086 # the process IDs, one word each
+    kill -s "$signal" $pids 2>/dev/null || true
+    if linux_emulator_gone "$name"; then
+      log "stopped this runner's emulator (virtual device $name), which outlived its job"
+      return 0
+    fi
+    pids="$(linux_emulator_pids "$name")" || true
+  done
+  pids="$(printf '%s' "$pids" | tr '\n' ' ')"
+  problem "could not stop this runner's emulator (virtual device $name, process ${pids% }); kept the locks in $avd"
+  return 1
+}
+
+# linux_lock_held LOCK: 0 when a running process holds LOCK: the process
+# whose ID the emulator wrote in LOCK/pid (its lock directories), or one with
+# LOCK, or a file in it, open (a link under PLATFORM_PROC_DIR's <pid>/fd).
+# The runners' user reads only its own processes' descriptors there, the
+# emulator's among them: find's complaints about the others are expected, and
+# not a failure.
+linux_lock_held() {
+  local lock="$1" proc="${PLATFORM_PROC_DIR:-/proc}" pid open
+  if [ -f "$lock/pid" ]; then
+    pid="$(tr -cd '0-9' <"$lock/pid" 2>/dev/null)" || pid=""
+    [ -z "$pid" ] || [ ! -d "$proc/$pid" ] || return 0
+  fi
+  open="$(find "$proc" -mindepth 3 -maxdepth 3 -path "$proc/[0-9]*/fd/*" \( -lname "$lock" -o -lname "$lock/*" \) -print 2>/dev/null)" || true
+  [ -n "$open" ]
+}
+
 # platform_device_erase I: what a killed emulator leaves in runner I's
 # virtual device, its *.lock files (hardware-qemu.ini.lock, multiinstance.lock
 # and the snapshots'), removed, so the next job's emulator starts; the device
-# and its snapshot are kept, warm. Run by the job hooks, as the runners' user;
-# the device is named from WORKFLOWS_EMULATOR_PORT, which the runner's .env
-# sets, else from I. Each failure is a problem (the job hooks' problem).
+# and its snapshot are kept, warm. This runner's own emulator is stopped
+# first, when one outlived its job (linux_emulator_stop), and then only the
+# locks no process holds (linux_lock_held) are removed. Run by the job hooks,
+# as the runners' user; the device is named from WORKFLOWS_EMULATOR_PORT,
+# which the runner's .env sets, else from I. Each failure is a problem (the
+# job hooks' problem).
 platform_device_erase() {
-  local port name avd locks
+  local port name avd locks lock held=""
   port="${WORKFLOWS_EMULATOR_PORT:-$(linux_emulator_port "$1")}"
   name="$(linux_avd_name_at "$port")"
   avd="$HOME/.android/avd/$name.avd"
@@ -946,6 +1031,9 @@ platform_device_erase() {
     log "no virtual device $name yet ($avd); this runner's first Android E2E job makes it"
     return 0
   fi
+  PLATFORM_EMULATOR_STOP_SECONDS="${PLATFORM_EMULATOR_STOP_SECONDS:-15}"
+  require_uint PLATFORM_EMULATOR_STOP_SECONDS
+  linux_emulator_stop "$port" "$name" "$avd" || return 0
   locks="$(find "$avd" -name '*.lock' -prune -print 2>/dev/null)" || {
     problem "could not look for the locks of $avd"
     return 0
@@ -954,10 +1042,20 @@ platform_device_erase() {
     log "kept this runner's virtual device $name and its snapshot ($avd)"
     return 0
   fi
-  find "$avd" -name '*.lock' -prune -exec rm -rf {} + || {
-    problem "could not remove the locks a stopped emulator left in $avd"
+  while IFS= read -r lock; do
+    if linux_lock_held "$lock"; then
+      held="${held:+$held, }${lock#"$avd"/}"
+      continue
+    fi
+    rm -rf "$lock" || {
+      problem "could not remove the locks a stopped emulator left in $avd"
+      return 0
+    }
+  done <<<"$locks"
+  if [ -n "$held" ]; then
+    problem "kept the locks a running process holds in $avd: $held"
     return 0
-  }
+  fi
   log "removed the locks a stopped emulator left in $avd; kept the virtual device $name and its snapshot"
 }
 

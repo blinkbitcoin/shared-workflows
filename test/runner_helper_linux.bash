@@ -40,6 +40,10 @@
 #               FAKE_SHA, or the x64 pin
 #   systemd-creds decrypt prints the file it is given (FAKE_CREDS_FAIL)
 #   hostname    linux-from-hostname
+#   pgrep       -u USER -f -- PATTERN: the process IDs in $STATE/emulators (one
+#               `PID ARGUMENTS` line each) still running whose ARGUMENTS
+#               match PATTERN; status 1 with none, 3 with FAKE_PGREP_FAIL;
+#               FAKE_PGREP_STUCK, a process ID, is always among them
 #
 # and the files the layer reads through its overrides: an os-release
 # (PLATFORM_OS_RELEASE, Ubuntu 24.04), a proc directory (PLATFORM_PROC_DIR,
@@ -63,7 +67,7 @@ load runner_helper
 linux_fakes() {
   [ -n "${TEMPLATE:-}" ] && [ -e "$TEMPLATE/config.sh" ] || runner_fakes
   unset RUNNER_USER RUNNER_NO_ANDROID_E2E CREDENTIALS_DIRECTORY RUNNER_GRADLE_CAP_GB RUNNER_ANDROID_CACHE_CAP_GB \
-    ANDROID_AVD_HOME WORKFLOWS_EMULATOR_PORT ANDROID_SERIAL ANDROID_ADB_SERVER_PORT
+    ANDROID_AVD_HOME WORKFLOWS_EMULATOR_PORT ANDROID_SERIAL ANDROID_ADB_SERVER_PORT ANDROID_HOME
   export RUNNER_NAME=linux-one
   export PLATFORM_OS_RELEASE="$BASE/os-release" PLATFORM_PROC_DIR="$BASE/proc" PLATFORM_SYS_DIR="$BASE/sys" \
     PLATFORM_KVM_DEVICE="$BASE/dev/kvm" PLATFORM_APT_CONF_DIR="$BASE/apt.conf.d" PLATFORM_RUN_DIR="$BASE/run" \
@@ -74,6 +78,7 @@ linux_fakes() {
   : >"$STATE/passwd"
   : >"$STATE/memberships"
   : >"$STATE/sudoers"
+  : >"$STATE/emulators"
   printf 'PRETTY_NAME="Ubuntu 24.04.1 LTS"\nNAME="Ubuntu"\nVERSION_ID="24.04"\nID=ubuntu\nID_LIKE=debian\n' >"$PLATFORM_OS_RELEASE"
   printf 'MemTotal:       67108864 kB\nMemFree:        1024 kB\n' >"$PLATFORM_PROC_DIR/meminfo"
   printf 'cpu  1 2 3 4\nbtime 1700000000\nprocesses 42\n' >"$PLATFORM_PROC_DIR/stat"
@@ -232,6 +237,21 @@ EOF
   stub_cmd systemd-creds '[ -z "${FAKE_CREDS_FAIL:-}" ] || exit 1
 [ "$1" = decrypt ] && cat "$3"'
   stub_cmd hostname 'echo linux-from-hostname'
+  stub_cmd pgrep - <<'EOF'
+[ -z "${FAKE_PGREP_FAIL:-}" ] || exit 3
+pattern="${!#}"
+found=1
+[ -z "${FAKE_PGREP_STUCK:-}" ] || { echo "$FAKE_PGREP_STUCK"; found=0; }
+while read -r pid arguments; do
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || continue
+  case "$(ps -o stat= -p "$pid" 2>/dev/null)" in Z*) continue ;; esac
+  if printf '%s\n' "$arguments" | grep -Eq -- "$pattern"; then
+    echo "$pid"
+    found=0
+  fi
+done <"$STATE/emulators"
+exit "$found"
+EOF
 
   /bin/rm -f "$TEMPLATE/svc.sh" "$TEMPLATE/.svc.sh.fake"
   cat >"$TEMPLATE/svc.sh" <<'EOF'
