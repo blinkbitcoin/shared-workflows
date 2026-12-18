@@ -426,9 +426,13 @@ job_containers() {
 
 # declared_jobs CALLER - the jobs CALLER declares, and those of each local
 # workflow it calls, nested, as {"ids": [...], "names": [...]} on stdout: each
-# job's key, and its name: (its key when it has none). act writes no line for
-# a job whose `if:` is false, so assert-run.mjs reads this to refuse a jobs key
-# that names no job at all, which would otherwise pass as `skipped`.
+# job's key, and its name: (its key when it has none). Each called workflow's
+# own name: (its file name when it has none, as act 0.2.99's planner gives it)
+# is among the names too, since act names a called job CALLING-JOB/WORKFLOW/JOB
+# (`Upload Android/Publish store/Store`); the caller's own is not, as no path
+# holds it. act writes no line for a job whose `if:` is false, so
+# assert-run.mjs reads this to refuse a jobs key that names no job at all,
+# which would otherwise pass as `skipped`.
 declared_jobs() {
   local queue=("$1") seen=" " file ids="" names="" more
   while [ "${#queue[@]}" -gt 0 ]; do
@@ -436,6 +440,11 @@ declared_jobs() {
     queue=("${queue[@]:1}")
     case "$seen" in *" $file "*) continue ;; esac
     seen="$seen$file "
+    if [ "$file" != "$1" ]; then
+      more="$(yq -r '.name // ""' "$file")" || setup_error "could not read the name of $file"
+      [ -n "$more" ] || more="${file##*/}"
+      names="$names$more"$'\n'
+    fi
     more="$(yq -r '.jobs // {} | keys | .[]' "$file")" || setup_error "could not read the jobs of $file"
     ids="$ids$more"$'\n'
     more="$(yq -r '.jobs // {} | to_entries | .[] | (.value.name // .key)' "$file")" || setup_error "could not read the jobs of $file"
@@ -495,7 +504,9 @@ fi
 # Each fake joins the network under its own names as it starts.
 github_hosts=(github.com api.github.com codeload.github.com uploads.github.com)
 # tuf-repo-cdn.sigstore.dev serves the TUF metadata (the sigstore trusted root)
-# that mise refreshes before it verifies a release's sigstore bundle.
+# that mise refreshes before it verifies a release's sigstore bundle, and
+# tuf-repo.github.com GitHub's own, which mise loads to check a tool's GitHub
+# artifact attestation.
 # mise-versions.jdx.dev is mise's own copy of the GitHub release listings it
 # reads before it falls back to api.github.com, and mise-java.jdx.dev its list
 # of Java builds, whose downloads are GitHub release assets (Temurin's).
@@ -512,7 +523,7 @@ package_hosts=(
   dl.google.com maven.google.com plugins.gradle.org plugins-artifacts.gradle.org
   repo.reactnative.dev services.gradle.org downloads.gradle.org
   objects.githubusercontent.com release-assets.githubusercontent.com nodejs.org mise.jdx.dev
-  semgrep.dev pypi.org files.pythonhosted.org tuf-repo-cdn.sigstore.dev mise-versions.jdx.dev
+  semgrep.dev pypi.org files.pythonhosted.org tuf-repo-cdn.sigstore.dev tuf-repo.github.com mise-versions.jdx.dev
   mise-java.jdx.dev reactnative.directory storage.googleapis.com api.expo.dev exp.host api.osv.dev
 )
 llm_hosts=(api.openai.com api.anthropic.com)
@@ -979,10 +990,11 @@ fake_address() {
 # github.com paths the proxy answers.
 proxy_cache="$cache/proxy"
 mkdir -p "$proxy_cache"
-# A replay answers sigstore's TUF timestamp.json as recorded, and tuf-js
-# refuses it against the real clock once its signed.expires is past (about 7
-# days after it was issued): every job that runs mise's Setup would then fail
-# with "error refreshing TUF metadata". Said once here instead.
+# A replay answers sigstore's TUF timestamp.json (and GitHub's, from
+# tuf-repo.github.com) as recorded, and a TUF client refuses it against the
+# real clock once its signed.expires is past (about 7 days after it was
+# issued): every job that runs mise's Setup would then fail with "error
+# refreshing TUF metadata". Said once here instead, for the earlier of the two.
 if [ "$downloads" = replay ]; then
   tuf_expires="$(node "$root/scripts/integration/package-proxy.mjs" --mode tuf-expiry --cache "$proxy_cache")" ||
     setup_error "could not read the recorded sigstore metadata under $proxy_cache"

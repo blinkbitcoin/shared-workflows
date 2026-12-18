@@ -12,7 +12,7 @@
 # agree once the run id is taken off. Anything else (a miss, or a restore of
 # other inputs' store) records first: `make test-integration ARGS=--record`,
 # then replays it, which is what proves the store a later night restores. A
-# store whose recorded sigstore metadata has expired is recorded again too:
+# store whose recorded TUF metadata (sigstore's or GitHub's) has expired is recorded again too:
 # run.sh refuses to replay it (about seven days after a recording, whatever
 # the key). A night that recorded writes recorded=true to $GITHUB_OUTPUT once
 # every replay passed, and the workflow then saves the store under this run's

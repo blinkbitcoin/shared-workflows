@@ -45,7 +45,7 @@
 //   any download (package-proxy.mjs).
 // - codeload.github.com/<owner>/<repository>/tar.gz/<ref>: `git archive` of the
 //   ref's commit, under the directory codeload names (codeloadDirectory), a
-//   HEAD getting its headers.
+//   HEAD getting its headers without an archive being built (codeload).
 // - api.github.com and uploads.github.com: the REST and GraphQL calls the
 //   workflows make, answered from the state (fake-github-api.mjs), among them
 //   the two actions/checkout asks before it clones, answered from the bare
@@ -605,7 +605,12 @@ function forward({ req, res, note }, proxyUrl, proxyCa) {
 
 /**
  * codeload.github.com: the tarball of a ref, or for a HEAD (pnpm asks one
- * before it fetches) its headers alone; false for anything else.
+ * before it fetches) its headers alone; false for anything else. A HEAD builds
+ * no archive and, like codeload's, carries no length: pnpm 12 waits on it for
+ * only five to ten seconds, whatever its fetch timeout, and past that resolves
+ * the package through git instead (`git+https://github.com/...` in
+ * pnpm-lock.yaml, which fix-tooling-pin refuses), and `git archive` of the
+ * snapshot on a loaded machine took longer than that.
  */
 async function codeload(route) {
   const match = CODELOAD_TARBALL.exec(route.pathname);
@@ -620,13 +625,16 @@ async function codeload(route) {
   const commit = resolved.stdout.toString().trim();
   // codeload names the directory after the repository as created, whatever the URL's case.
   const top = await codeloadDirectory(route, dir, path.basename(dir, '.git'), ref, commit);
+  const headers = { 'content-type': 'application/x-gzip', 'content-disposition': `attachment; filename=${top}.tar.gz` };
+  if (route.req.method === 'HEAD') {
+    route.res.writeHead(200, headers);
+    route.res.end();
+    route.note(200, 'served');
+    return true;
+  }
   const archive = await runGit(route.git, ['archive', '--format=tar.gz', `--prefix=${top}/`, commit], { cwd: dir });
   succeeded(archive, 'archive');
-  route.res.writeHead(200, {
-    'content-type': 'application/x-gzip',
-    'content-disposition': `attachment; filename=${top}.tar.gz`,
-    'content-length': archive.stdout.length,
-  });
+  route.res.writeHead(200, { ...headers, 'content-length': archive.stdout.length });
   route.res.end(archive.stdout);
   route.note(200, 'served');
   return true;

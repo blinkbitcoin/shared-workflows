@@ -472,6 +472,10 @@ commit come in the same pull request. Until it runs, the contract's
 `one-pin.one-commit` row blocks. The row takes the lockfile entry at that exact
 commit with whatever peer suffix pnpm writes after it, a hash or the peers
 themselves nested, so no `peersSuffixMaxLength` setting is needed for it.
+When codeload.github.com is slow to answer, pnpm 12 takes the commit through
+git instead (`version: git+https://github.com/...` in the lockfile) without a
+word, and keeps it on every later install; the row names that case, and
+`pnpm update @blinkbitcoin/app-tooling` takes the tarball again.
 `pnpm exec check-lockfile` allows exactly that one git source in the lockfile
 and nothing else from outside the npm registry.
 

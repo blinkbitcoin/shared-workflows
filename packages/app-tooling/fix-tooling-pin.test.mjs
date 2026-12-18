@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { main, parseArgs, readCallers } from './bin/fix-tooling-pin.mjs';
-import { specFor, tarballFor } from './lib/pin.mjs';
+import { gitFor, specFor, tarballFor } from './lib/pin.mjs';
 
 const BIN = fileURLToPath(new URL('./bin/fix-tooling-pin.mjs', import.meta.url));
 const SHA = 'c'.repeat(40);
@@ -115,6 +115,20 @@ test('fails when the install leaves the lockfile behind', () => {
   const { out, options } = io(root, lockAt(OLD));
   assert.equal(main([], options), 1);
   assert.match(out.error[0], /pnpm-lock\.yaml does not resolve @blinkbitcoin\/expo-runtime/);
+});
+
+// pnpm 12 resolves the spec through git, with no error, when codeload does not
+// answer its HEAD in time; a second fix-tooling-pin keeps that entry, so the
+// failure names `pnpm update` and not fix-tooling-pin itself.
+test('fails naming pnpm update when the install took the pin through git, not the tarball', () => {
+  const root = consumer();
+  const throughGit = lockAt(SHA).replace(tarballFor(SHA, '/packages/app-tooling'), gitFor(SHA, '/packages/app-tooling'));
+  const { out, options } = io(root, throughGit);
+  assert.equal(main([], options), 1);
+  assert.deepEqual(out.error, [
+    `pnpm-lock.yaml takes @blinkbitcoin/app-tooling at ${SHA} through git (git+https://github.com/blinkbitcoin/shared-workflows.git), not as codeload's tarball: pnpm does that when codeload.github.com does not answer its check in time, and keeps it on every later install, fix-tooling-pin's included; run \`pnpm update @blinkbitcoin/app-tooling\` to take the tarball again`,
+  ]);
+  assert.deepEqual(out.log, []);
 });
 
 test('refuses to guess when the workflows pin no single commit, and changes nothing', () => {

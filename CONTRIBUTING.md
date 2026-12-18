@@ -299,7 +299,8 @@ and on dispatch. It restores the recording store and the action mirrors with
 commit and migrations, `versions.json`, app-tooling's `package.json`, the
 workflows and composite actions, the scenarios, the images and
 `scripts/integration/`) and then the run id, so it takes the newest store of
-those inputs. Without one, or with recorded sigstore metadata past its expiry,
+those inputs. Without one, or with recorded TUF metadata (sigstore's or
+GitHub's) past its expiry,
 `scripts/integration/nightly.sh` records first and then replays, and a green
 night that recorded saves the store with `actions/cache/save` under its own
 run's key: `actions/cache` never saves over a key it restored exactly, so a
@@ -472,7 +473,10 @@ and serves those repositories: git over smart HTTP through `git http-backend`
 (protocol v2, and pushes, each recorded in its state, which `GET /__state`
 returns), `codeload.github.com/<owner>/<repository>/tar.gz/<ref>` as
 `git archive` under the directory codeload names (`<repository>-<tag without
-its v>/`, `<repository>-<branch>/` or `<repository>-<sha>/`), and the two API routes
+its v>/`, `<repository>-<branch>/` or `<repository>-<sha>/`), a `HEAD` of it
+answered with the headers alone and no archive built (pnpm 12 waits on that
+`HEAD` for only five to ten seconds, whatever its fetch timeout, and past them
+resolves the package through git instead, which the pin step refuses), and the two API routes
 `actions/checkout` asks before it clones: the repository, with its default
 branch from the bare repository's `HEAD`, and its hash algorithm. A release
 download (`github.com/<owner>/<repository>/releases/download/<tag>/<name>`) of
@@ -604,7 +608,9 @@ logs ([ADR 0027](docs/decisions/0027-integration-tests-sealed-network.md)).
 The package registries and release downloads (`registry.npmjs.org`,
 `rubygems.org`, the Maven and Gradle hosts, `nodejs.org`, `pypi.org`,
 `tuf-repo-cdn.sigstore.dev` (the sigstore trusted root mise-action refreshes
-before it verifies mise's bundle) and the rest of the list in
+before it verifies mise's bundle), `tuf-repo.github.com` (GitHub's trusted
+root, which mise loads to check a tool's GitHub artifact attestation) and the
+rest of the list in
 `scripts/integration/run.sh`) are answered by the **package proxy**
 (`scripts/integration/package-proxy.mjs`), which joins the network under each
 of their names. A run replays: the proxy answers from
@@ -664,8 +670,8 @@ the same, so it is asked for again: an npm package document, Bundler's compact
 index (`index.rubygems.org/info/<gem>`, `/versions`), PyPI's simple index, a
 Maven repository's `maven-metadata.xml`, Gradle's and Node.js's version lists,
 mise's release listings (`mise.jdx.dev`, `mise-versions.jdx.dev`,
-`mise-java.jdx.dev`), sigstore's TUF metadata, whose timestamp expires within
-days, and what the Semgrep, Expo, React Native Directory and osv.dev APIs
+`mise-java.jdx.dev`), sigstore's and GitHub's TUF metadata, whose timestamps
+expire within days, and what the Semgrep, Expo, React Native Directory and osv.dev APIs
 answer. `LISTINGS` in `scripts/integration/package-proxy.mjs` says, host by
 host, which paths are listings. What never changes once published (a tarball,
 a gem, a wheel, an artifact or download of one version, a release asset) is
@@ -690,7 +696,12 @@ fake GitHub's `GET /__state?repository=<consumer repository>`, read from
 inside the cell) and its `ota-state.json` (the OTA fake's `GET /__state`: each
 platform's updates with their branch, runtime version and status, and every
 manifest asked for with what was served), and checks the scenario's directory
-against its `expect.json`: the jobs' results, the error lines a job must have
+against its `expect.json`: the jobs' results (a job named by its id, or by
+the path act gives a job of a called workflow, `CALLING-JOB/WORKFLOW/JOB`,
+where WORKFLOW is the called workflow's `name:`, or its file name when it has
+none: `Upload Android/Publish store/Store`; a key one segment of which names
+no job or called workflow the caller reaches fails, so a misspelled `skipped`
+cannot pass on a missing line), the error lines a job must have
 written (`"errors": {"<job>": ["text", ...]}`, each text found in one of the
 job's `::error::` lines, which act records in act.jsonl as `command: "error"`
 entries), the artifacts, the GitHub state,
