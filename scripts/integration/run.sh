@@ -199,7 +199,9 @@ permissions_program="${WORKFLOWS_INTEGRATION_PERMISSIONS_PROGRAM:-$root/scripts/
 # those whose expect.json says "set": "slow". A scenario named runs whatever its set.
 scenario_set="${SET:-default}"
 # A scenario is stopped after its set's ceiling, in seconds, or its
-# expect.json's timeoutSeconds when that is lower. The ceilings are for a warm
+# expect.json's timeoutSeconds when that is lower; a slow-set scenario's
+# timeoutSeconds, when it has one, is its limit whatever the slow ceiling
+# (run_cell). The ceilings are for a warm
 # act cache, one a run of the scenario has filled to its end (the cell writes
 # .filled into it when act ended before its limit); a cold one (the first
 # run, or after --refresh-cache or --record) gets the slow set's, since a job
@@ -1385,6 +1387,12 @@ run_cell() {
   [ "$set_of" != slow ] || ceiling="$slow_ceiling"
   limit="$(yq -p json -o json -r '.timeoutSeconds // ""' "$dir/expect.json")" || setup_error "could not read $dir/expect.json"
   [[ "$limit" =~ ^[0-9]*$ ]] || setup_error "scenario $scenario: $dir/expect.json's timeoutSeconds is $limit, not a whole number of seconds"
+  # A slow-set scenario's own timeoutSeconds replaces the slow ceiling, higher
+  # or lower: its author knows how long it takes warm (publish-internal's
+  # Android build runs past 1200 s even then).
+  if [ "$set_of" = slow ] && [ -n "$limit" ]; then
+    ceiling="$limit"
+  fi
   if [ ! -f "$actcache/$scenario/.filled" ]; then
     cold=", its act cache cold"
     ceiling="$slow_ceiling"

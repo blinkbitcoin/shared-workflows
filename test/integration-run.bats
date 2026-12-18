@@ -684,7 +684,7 @@ BODY
   docker_calls "rm -f $(cell_network stuck)-act" | grep -q . || fail "the act container was not stopped: $(stub_calls docker)"
 }
 
-@test "with a warm act cache, a scenario is stopped at its set's ceiling, 450s in the default set and 1200s in the slow one, or at a lower timeoutSeconds" {
+@test "with a warm act cache, a default-set scenario is stopped at 450s or a lower timeoutSeconds, and a slow one at its own timeoutSeconds or else 1200s" {
   scenario quick
   scenario capped
   printf '{"timeoutSeconds": 900, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/capped/expect.json"
@@ -694,19 +694,22 @@ BODY
   printf '{"set": "slow", "timeoutSeconds": 3600, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/long/expect.json"
   scenario shorter
   printf '{"set": "slow", "timeoutSeconds": 700, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/shorter/expect.json"
-  for name in quick capped tight long shorter; do
+  scenario unset
+  printf '{"set": "slow", "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/unset/expect.json"
+  for name in quick capped tight long shorter unset; do
     mkdir -p "$XDG_CACHE_HOME/shared-workflows-integration/actcache/$name"
     touch "$XDG_CACHE_HOME/shared-workflows-integration/actcache/$name/.filled"
   done
-  run bash "$SCRIPT" quick capped tight long shorter
+  run bash "$SCRIPT" quick capped tight long shorter unset
   [ "$status" -eq 0 ] || fail "status $status: $output"
   contains "$output" "quick started on $(cell_network quick), stopped after 450s" || fail "quick's ceiling: $output"
   contains "$output" "capped started on $(cell_network capped), stopped after 450s" || fail "a higher timeoutSeconds passed the default ceiling: $output"
   contains "$output" "tight started on $(cell_network tight), stopped after 120s" || fail "a lower timeoutSeconds was not kept: $output"
-  contains "$output" "long started on $(cell_network long), stopped after 1200s" || fail "a slow scenario passed the slow ceiling: $output"
+  contains "$output" "long started on $(cell_network long), stopped after 3600s" || fail "a slow scenario's own higher timeoutSeconds was capped: $output"
   contains "$output" "shorter started on $(cell_network shorter), stopped after 700s" || fail "a lower slow timeoutSeconds was not kept: $output"
+  contains "$output" "unset started on $(cell_network unset), stopped after 1200s" || fail "a slow scenario without timeoutSeconds did not get the slow ceiling: $output"
   run_dir="$(the_run)"
-  for pair in quick:450 capped:450 tight:120 long:1200 shorter:700; do
+  for pair in quick:450 capped:450 tight:120 long:3600 shorter:700 unset:1200; do
     [ "$(cat "$run_dir/${pair%%:*}/limit")" = "${pair#*:}" ] || fail "${pair%%:*}'s limit file is not ${pair#*:}: $(cat "$run_dir/${pair%%:*}/limit")"
   done
   [ -z "$(docker_calls 'rm -f integration-')" ] || fail "a scenario within its limit was stopped: $(docker_calls 'rm -f')"
@@ -715,7 +718,7 @@ BODY
 @test "the two ceilings move with INTEGRATION_SCENARIO_TIMEOUT_SECONDS and INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS, empty keeps each default, and a bad value is a setup error" {
   scenario quick
   scenario long
-  printf '{"set": "slow", "timeoutSeconds": 3600, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/long/expect.json"
+  printf '{"set": "slow", "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/long/expect.json"
   for name in quick long; do
     mkdir -p "$XDG_CACHE_HOME/shared-workflows-integration/actcache/$name"
     touch "$XDG_CACHE_HOME/shared-workflows-integration/actcache/$name/.filled"
@@ -763,17 +766,21 @@ BODY
   [ ! -e "$actcache/stuck/.filled" ] || fail "a run stopped at its limit was marked filled"
 }
 
-@test "a cold act cache keeps a timeoutSeconds above the slow ceiling, and a warm one is held to the ceiling" {
+@test "a cold act cache keeps a timeoutSeconds above the slow ceiling; warm, a slow scenario keeps it and a default-set one is held to 450s" {
   scenario build
   printf '{"set": "slow", "timeoutSeconds": 3000, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/build/expect.json"
-  run bash "$SCRIPT" build
+  scenario check
+  printf '{"timeoutSeconds": 3000, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/check/expect.json"
+  run bash "$SCRIPT" build check
   [ "$status" -eq 0 ] || fail "status $status: $output"
-  contains "$output" "build started on $(cell_network build), stopped after 3000s, its act cache cold" || fail "a cold cache did not keep timeoutSeconds 3000: $output"
+  contains "$output" "build started on $(cell_network build), stopped after 3000s, its act cache cold" || fail "a cold cache did not keep the slow scenario's timeoutSeconds 3000: $output"
+  contains "$output" "check started on $(cell_network check), stopped after 3000s, its act cache cold" || fail "a cold cache did not keep the default-set scenario's timeoutSeconds 3000: $output"
   [ "$(cat "$(the_run)/build/limit")" = 3000 ] || fail "the limit file is not 3000"
   rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
-  run bash "$SCRIPT" build
+  run bash "$SCRIPT" build check
   [ "$status" -eq 0 ] || fail "status $status: $output"
-  grep -qE "build started on [^ ]+, stopped after 1200s \(its log" <<< "$output" || fail "a warm cache was not held to the slow ceiling: $output"
+  grep -qE "build started on [^ ]+, stopped after 3000s \(its log" <<< "$output" || fail "a warm slow scenario lost its own timeoutSeconds: $output"
+  grep -qE "check started on [^ ]+, stopped after 450s \(its log" <<< "$output" || fail "a warm default-set scenario was not held to its ceiling: $output"
 }
 
 @test "a timeoutSeconds that is not a whole number is a setup error naming the scenario" {
