@@ -293,8 +293,8 @@ and runs the `host-setup.sh` already there (`ssh -o SendEnv`; macOS's sshd accep
 them, which the setup's missing-token error names), never as an argument, so
 neither your laptop's process list nor the remote command line shows them. On
 the Mac `host-setup.sh` takes them out of the environment it passes on, so no
-program it starts inherits them, and `config.sh` has its token as an argument
-while it runs. They are not secret from the Mac's own user, though: macOS keeps
+program it starts inherits them but `config.sh`, which reads its token from
+`ACTIONS_RUNNER_INPUT_TOKEN`, so it is in no command line there either. They are not secret from the Mac's own user, though: macOS keeps
 a process's starting environment readable to that user and to root (`ps -E`),
 so the remote shell and `host-setup.sh` show them for the setup's lifetime,
 and in host mode that user is the one every runner's jobs run as. They last an
@@ -637,8 +637,11 @@ runs every path relative to `WorkingDirectory`.
 Everything else runs as the runners' user, through `sudo -u github-runner -H`:
 the runner unpacked into each directory (`actions-runner-linux-x64` or
 `-arm64`, its SHA-256 pinned in `packages/app-tooling/versions.json`),
-`config.sh` with the registration or removal token on its standard input (so
-the token is in no `sudo` command line), each runner's `.env`, `.path` and job
+`config.sh` with the registration or removal token in
+`ACTIONS_RUNNER_INPUT_TOKEN`, the variable the runner reads its `--token` from,
+handed over on standard input (so the token is in no command line, neither
+`sudo`'s nor `config.sh`'s, which every local user can read in
+`/proc/<pid>/cmdline`), each runner's `.env`, `.path` and job
 hooks, and the toolchain in `/opt/actions-runners/toolchain`: mise with the
 node, pnpm and Ruby pins (`toolchain.sh`), `yq` at its pin
 (`mise use --global`: Ubuntu's `yq` package is a different program), and the

@@ -490,7 +490,7 @@ if [ "$action" = remove ]; then
   fi
   [ -z "${RUNNER_HOME:-}" ] || assignments+=("RUNNER_HOME=$(home_word "$RUNNER_HOME")")
   # The token goes as an environment variable (ssh_with_tokens), out of every
-  # command line but config.sh's. The Mac's own user can still read it in the
+  # command line, config.sh's too (it reads ACTIONS_RUNNER_INPUT_TOKEN). The Mac's own user can still read it in the
   # setup's starting environment (ps -E) while it runs; it lasts an hour.
   status=0
   ssh_with_tokens -t "$host" "cd \"\$HOME\"/$(printf '%q' "$runner_home/current") && env ${assignments[*]+"${assignments[*]}"} bash runner/host-setup.sh --remove" ||
@@ -649,7 +649,7 @@ yes_flag=""
 group "Set up the runners on $host"
 # ssh -t gives host-setup.sh a terminal, so its questions reach you. The
 # tokens go as environment variables (ssh_with_tokens), out of every command
-# line but config.sh's. The Mac's own user can still read them in the setup's
+# line, config.sh's too (it reads ACTIONS_RUNNER_INPUT_TOKEN). The Mac's own user can still read them in the setup's
 # starting environment (ps -E) while it runs; they last an hour.
 status=0
 ssh_with_tokens -t "$host" "cd \"\$HOME\"/$(printf '%q' "$runner_home/current") && env ${assignments[*]+"${assignments[*]}"} bash runner/host-setup.sh$yes_flag" ||
