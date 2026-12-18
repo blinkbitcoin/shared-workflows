@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.1](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.14.0...app-tooling-v0.14.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **app-tooling:** name a lockfile pinned through git, and bring the Android smoke back ([#279](https://github.com/blinkbitcoin/shared-workflows/issues/279)) ([de07cb3](https://github.com/blinkbitcoin/shared-workflows/commit/de07cb30607907f341373e2cdd9688355a4b1b22))
+
 ## [0.14.0](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.13.0...app-tooling-v0.14.0) (2026-12-12)
 
 
