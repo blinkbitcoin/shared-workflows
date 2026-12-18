@@ -18,6 +18,14 @@ source "$(dirname "$0")/../lib/common.sh"
 # the machine, so the name is made from it. 5554, a GitHub-hosted runner's
 # only port, keeps the action's own name `test`, which the AVD cache holds.
 #
+# On a self-hosted runner (RUNNER_ENVIRONMENT=self-hosted) the name also
+# carries the first 8 hex digits of the SHA-256 of the AVD cache key
+# (WORKFLOWS_AVD_KEY, as test-e2e.yml builds it): test-<port>-<hash>, 5554
+# included. The runners serve every app of the organisation, and apps with
+# different keys (another native-cache-version or API level) taking turns on
+# one runner would otherwise delete and rebake its one device on every
+# switch. avd-warm.sh keeps the two most recently used devices of a port.
+#
 # An empty value (no .env, a GitHub-hosted runner) takes 5554 before the
 # integer check sees it.
 WORKFLOWS_EMULATOR_PORT="${WORKFLOWS_EMULATOR_PORT:-5554}"
@@ -33,7 +41,11 @@ port=$((10#$WORKFLOWS_EMULATOR_PORT))
 [ "$port" -ge 5554 ] && [ "$port" -le 5584 ] ||
   die "WORKFLOWS_EMULATOR_PORT is $port, outside 5554 to 5584, the ports android-emulator-runner accepts"
 
-if [ "$port" -eq 5554 ]; then
+if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
+  require_env "WORKFLOWS_AVD_KEY:the AVD cache key test-e2e.yml builds"
+  key_hash="$(sha256_text "$WORKFLOWS_AVD_KEY")"
+  avd_name="test-$port-${key_hash:0:8}"
+elif [ "$port" -eq 5554 ]; then
   avd_name='test'
 else
   avd_name="test-$port"

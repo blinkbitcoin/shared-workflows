@@ -2353,10 +2353,11 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
 # context, so a step publishes it (scripts/e2e/emulator-port.sh, its own test)
 # with the device name that goes with it: the action keeps every device under
 # ~/.android/avd whatever ANDROID_AVD_HOME says, so two runners of one user
-# need two names. Both emulator steps boot that device on that port.
+# need two names, and on a self-hosted runner the name carries a hash of the
+# AVD cache key. Both emulator steps boot that device on that port.
 @test "test-e2e.yml boots both Android emulators on the runner's own port and device" {
   require_cmd yq
-  local f="$REPO_ROOT/.github/workflows/test-e2e.yml" names at_port at_restore at_bake got name
+  local f="$REPO_ROOT/.github/workflows/test-e2e.yml" names at_port at_restore at_bake got name key
   names="$(yq -r '.jobs.android.steps[].name' "$f")"
   at() { grep -nxF "$1" <<<"$names" | cut -d: -f1; }
   at_port="$(at 'Emulator port')"
@@ -2369,6 +2370,12 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
   # shellcheck disable=SC2016 # the expressions are GitHub's, not the shell's
   [ "$got" = 'emulator|bash "$WORKFLOWS_DIR/scripts/e2e/emulator-port.sh"|always' ] ||
     fail "'Emulator port' is '$got'"
+  # On a self-hosted runner the name carries a hash of the AVD cache key, so
+  # apps with different keys on one runner keep a device each: the step is
+  # given the key the cache and the warm check use.
+  key="$(yq -r '.jobs.android.steps[] | select(.name == "Restore AVD") | .with.key' "$f")"
+  got="$(yq -r '.jobs.android.steps[] | select(.name == "Emulator port") | .env.WORKFLOWS_AVD_KEY' "$f")"
+  [ "$got" = "$key" ] || fail "'Emulator port' names the device for key '$got', the cache is '$key'"
   got="$(yq -r '[.jobs.android.steps[] | select((.uses // "") | test("android-emulator-runner"))] | length' "$f")"
   [ "$got" -eq 2 ] || fail "expected two android-emulator-runner steps, found $got"
   for name in "Bake AVD snapshot" "Maestro suite (Android)"; do

@@ -741,18 +741,18 @@ exec /bin/rm "$@"'
 }
 
 @test "Linux: the job-completed hook removes the locks a killed emulator left, and keeps the virtual device and its snapshot" {
-  local avd="$HOME/.android/avd/test-5558.avd"
-  mkdir -p "$avd/snapshots/default_boot" "$avd/hardware-qemu.ini.lock" "$HOME/.android/avd/test.avd"
-  touch "$avd/multiinstance.lock" "$avd/config.ini" "$avd/snapshots/default_boot/ram.bin" "$HOME/.android/avd/test-5558.ini" \
-    "$HOME/.android/avd/test.avd/multiinstance.lock"
+  local avd="$HOME/.android/avd/test-5558-0123abcd.avd"
+  mkdir -p "$avd/snapshots/default_boot" "$avd/hardware-qemu.ini.lock" "$HOME/.android/avd/test-5554-0123abcd.avd"
+  touch "$avd/multiinstance.lock" "$avd/config.ini" "$avd/snapshots/default_boot/ram.bin" "$HOME/.android/avd/test-5558-0123abcd.ini" \
+    "$HOME/.android/avd/test-5554-0123abcd.avd/multiinstance.lock"
   RUNNER_PLATFORM=linux RUNNER_INDEX=3 WORKFLOWS_EMULATOR_PORT=5558 cleanup completed
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  contains "$output" "removed the locks a stopped emulator left in $avd; kept the virtual device test-5558 and its snapshot" ||
+  contains "$output" "removed the locks a stopped emulator left in $avd; kept the virtual device test-5558-0123abcd and its snapshot" ||
     fail "output: $output"
   [ ! -e "$avd/multiinstance.lock" ] && [ ! -e "$avd/hardware-qemu.ini.lock" ] || fail "a lock stayed: $(ls -A "$avd")"
-  [ -f "$avd/config.ini" ] && [ -f "$avd/snapshots/default_boot/ram.bin" ] && [ -f "$HOME/.android/avd/test-5558.ini" ] ||
+  [ -f "$avd/config.ini" ] && [ -f "$avd/snapshots/default_boot/ram.bin" ] && [ -f "$HOME/.android/avd/test-5558-0123abcd.ini" ] ||
     fail "the device or its snapshot went"
-  [ -f "$HOME/.android/avd/test.avd/multiinstance.lock" ] || fail "another runner's emulator lost its lock"
+  [ -f "$HOME/.android/avd/test-5554-0123abcd.avd/multiinstance.lock" ] || fail "another runner's emulator lost its lock"
   not_contains "$output" "problem" || fail "a problem: $output"
   rm_inside_roots
 }
@@ -763,7 +763,7 @@ exec /bin/rm "$@"'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   empty "$HOME/.maestro/tests" || fail "Maestro's output was kept"
   [ -f "$HOME/Library/Developer/CoreSimulator/Caches/file" ] || fail "a Mac directory was emptied on Linux"
-  contains "$output" "no virtual device test yet ($HOME/.android/avd/test.avd); this runner's first Android E2E job makes it" ||
+  contains "$output" "no virtual device test-5554-* yet (in $HOME/.android/avd); this runner's first Android E2E job makes it" ||
     fail "output: $output"
   RUNNER_PLATFORM=linux FAKE_FREE_KB=$((20 * 1048576)) cleanup started
   [ "$status" -eq 1 ] || fail "exited $status: $output"

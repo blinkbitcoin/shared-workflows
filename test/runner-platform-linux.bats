@@ -965,40 +965,46 @@ systemctl daemon-reload" ] || fail "sudo: $(stub_calls sudo)"
   [ "$status" -eq 0 ] && [ -z "$output" ] || fail "none to remove: $status $output"
 }
 
-@test "platform_device_ensure names runner i's emulator port and virtual device, and makes nothing" {
+@test "platform_device_ensure names runner i's emulator port and virtual devices, and makes nothing" {
   in_platform 'platform_device_ensure 1; platform_device_ensure 2'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$output" = "  ok    emulator port 5554, virtual device test (its first Android E2E job makes it)
-  ok    emulator port 5556, virtual device test-5556 (its first Android E2E job makes it)" ] || fail "output: $output"
+  [ "$output" = "  ok    emulator port 5554, virtual devices test-5554-<AVD key hash> (the first Android E2E job of each AVD cache key makes its own)
+  ok    emulator port 5556, virtual devices test-5556-<AVD key hash> (the first Android E2E job of each AVD cache key makes its own)" ] || fail "output: $output"
 }
 
-@test "platform_device_erase removes the locks a killed emulator left and keeps the device and its snapshot warm" {
-  local avd="$HOME/.android/avd/test-5558.avd"
-  mkdir -p "$avd/snapshots/default_boot" "$avd/hardware-qemu.ini.lock"
-  touch "$avd/multiinstance.lock" "$avd/snapshots/default_boot/snapshot.pb" "$avd/config.ini" "$HOME/.android/avd/test-5558.ini"
-  touch "$avd/snapshots/default_boot/ram.img.lock"
+@test "platform_device_erase removes the locks a killed emulator left in each of the port's devices and keeps them warm" {
+  # emulator-port.sh names a self-hosted runner's devices test-<port>-<hash of
+  # the AVD cache key>, one per app key that ran here; any of them may be the
+  # one a killed emulator held.
+  local avd="$HOME/.android/avd/test-5558-2dc5c61b.avd" other="$HOME/.android/avd/test-5558-3a190e99.avd"
+  mkdir -p "$avd/snapshots/default_boot" "$avd/hardware-qemu.ini.lock" "$other/snapshots/default_boot"
+  touch "$avd/multiinstance.lock" "$avd/snapshots/default_boot/snapshot.pb" "$avd/config.ini" "$HOME/.android/avd/test-5558-2dc5c61b.ini"
+  touch "$avd/snapshots/default_boot/ram.img.lock" "$other/multiinstance.lock"
   in_platform 'platform_device_erase 3; echo "problems $problems"'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  contains "$output" "removed the locks a stopped emulator left in $avd; kept the virtual device test-5558 and its snapshot" &&
+  contains "$output" "removed the locks a stopped emulator left in $avd; kept the virtual device test-5558-2dc5c61b and its snapshot" &&
+    contains "$output" "removed the locks a stopped emulator left in $other; kept the virtual device test-5558-3a190e99 and its snapshot" &&
     contains "$output" "problems 0" || fail "output: $output"
-  [ -z "$(find "$avd" -name '*.lock')" ] || fail "locks stayed: $(find "$avd" -name '*.lock')"
-  [ -f "$avd/config.ini" ] && [ -f "$avd/snapshots/default_boot/snapshot.pb" ] && [ -f "$HOME/.android/avd/test-5558.ini" ] ||
+  [ -z "$(find "$avd" "$other" -name '*.lock')" ] || fail "locks stayed: $(find "$avd" "$other" -name '*.lock')"
+  [ -f "$avd/config.ini" ] && [ -f "$avd/snapshots/default_boot/snapshot.pb" ] && [ -f "$HOME/.android/avd/test-5558-2dc5c61b.ini" ] ||
     fail "the device or its snapshot went"
   in_platform 'platform_device_erase 3; echo "problems $problems"'
-  contains "$output" "kept this runner's virtual device test-5558 and its snapshot ($avd)" && contains "$output" "problems 0" ||
+  contains "$output" "kept this runner's virtual device test-5558-2dc5c61b and its snapshot ($avd)" && contains "$output" "problems 0" ||
     fail "no locks: $output"
-  # The .env's port names the device, before the index.
-  mkdir -p "$HOME/.android/avd/test.avd"
-  touch "$HOME/.android/avd/test.avd/multiinstance.lock"
+  # The .env's port names the devices, before the index; another port's are
+  # left alone.
+  mkdir -p "$HOME/.android/avd/test-5554-2dc5c61b.avd" "$HOME/.android/avd/test-5556-2dc5c61b.avd"
+  touch "$HOME/.android/avd/test-5554-2dc5c61b.avd/multiinstance.lock" "$HOME/.android/avd/test-5556-2dc5c61b.avd/multiinstance.lock"
   WORKFLOWS_EMULATOR_PORT=5554 in_platform 'platform_device_erase 3'
-  [ ! -e "$HOME/.android/avd/test.avd/multiinstance.lock" ] || fail "the port's device kept its lock: $output"
-  in_platform 'platform_device_erase 2; echo "problems $problems"'
-  contains "$output" "no virtual device test-5556 yet ($HOME/.android/avd/test-5556.avd); this runner's first Android E2E job makes it" &&
+  [ ! -e "$HOME/.android/avd/test-5554-2dc5c61b.avd/multiinstance.lock" ] || fail "the port's device kept its lock: $output"
+  [ -e "$HOME/.android/avd/test-5556-2dc5c61b.avd/multiinstance.lock" ] || fail "another port's device lost its lock"
+  in_platform 'platform_device_erase 4; echo "problems $problems"'
+  contains "$output" "no virtual device test-5560-* yet (in $HOME/.android/avd); this runner's first Android E2E job makes it" &&
     contains "$output" "problems 0" || fail "no device: $output"
 }
 
 @test "platform_device_erase makes each failure a problem" {
-  local avd="$HOME/.android/avd/test.avd"
+  local avd="$HOME/.android/avd/test-5554-2dc5c61b.avd"
   mkdir -p "$avd/locked"
   touch "$avd/locked/multiinstance.lock"
   chmod 500 "$avd/locked"
@@ -1046,38 +1052,38 @@ EOF
 gone() { ! kill -0 "$1" 2>/dev/null; }
 
 @test "platform_device_erase stops this runner's emulator that outlived its job, over adb, then TERM, then KILL, before removing its locks, and never another runner's" {
-  local avd="$HOME/.android/avd/test-5558.avd" first other mine
+  local avd="$HOME/.android/avd/test-5558-0123abcd.avd" first other mine
   export PLATFORM_EMULATOR_STOP_SECONDS=1
   mkdir -p "$avd"
   fake_adb
-  # Runner 1's (test, whose name the pattern must not take for a prefix) and runner 2's.
-  first="$(fake_emulator 5554 test)"
-  other="$(fake_emulator 5556 test-5556)"
+  # Runner 1's and runner 2's.
+  first="$(fake_emulator 5554 test-5554-0123abcd)"
+  other="$(fake_emulator 5556 test-5556-0123abcd)"
   # Asked to quit over adb, by its serial.
   touch "$avd/multiinstance.lock"
-  mine="$(fake_emulator 5558 test-5558)"
+  mine="$(fake_emulator 5558 test-5558-0123abcd)"
   ANDROID_HOME="$BASE/sdk" FAKE_ADB_STOPS=1 in_platform 'platform_device_erase 3; echo "problems $problems"'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  contains "$output" "stopped this runner's emulator (virtual device test-5558), which outlived its job" &&
+  contains "$output" "stopped this runner's emulator (virtual device test-5558-0123abcd), which outlived its job" &&
     contains "$output" "removed the locks a stopped emulator left in $avd" && contains "$output" "problems 0" || fail "adb: $output"
   [ "$(calls adb)" = "adb -s emulator-5558 emu kill" ] || fail "adb: $(calls adb)"
   [ ! -e "$avd/multiinstance.lock" ] || fail "the lock stayed"
   wait_for 5 "the emulator adb stopped to end" gone "$mine"
-  stub_calls pgrep | grep -qxF -- '-u admin -f -- -avd test-5558( |$)' || fail "pgrep: $(stub_calls pgrep)"
+  stub_calls pgrep | grep -qxF -- '-u admin -f -- -avd test-5558-0123abcd( |$)' || fail "pgrep: $(stub_calls pgrep)"
   # No adb in the SDK: TERM.
   : >"$CALLS"
   touch "$avd/multiinstance.lock"
-  mine="$(fake_emulator 5558 test-5558)"
+  mine="$(fake_emulator 5558 test-5558-0123abcd)"
   in_platform 'platform_device_erase 3; echo "problems $problems"'
-  [ "$status" -eq 0 ] && contains "$output" "stopped this runner's emulator (virtual device test-5558)" &&
+  [ "$status" -eq 0 ] && contains "$output" "stopped this runner's emulator (virtual device test-5558-0123abcd)" &&
     contains "$output" "problems 0" || fail "TERM: $status $output"
   [ -z "$(calls adb)" ] && [ ! -e "$avd/multiinstance.lock" ] || fail "TERM: adb $(calls adb), or the lock stayed"
   wait_for 5 "the emulator TERM stopped to end" gone "$mine"
   # adb not heard and TERM ignored: KILL.
   touch "$avd/multiinstance.lock"
-  mine="$(fake_emulator 5558 test-5558 ignore-term)"
+  mine="$(fake_emulator 5558 test-5558-0123abcd ignore-term)"
   ANDROID_HOME="$BASE/sdk" in_platform 'platform_device_erase 3; echo "problems $problems"'
-  [ "$status" -eq 0 ] && contains "$output" "stopped this runner's emulator (virtual device test-5558)" &&
+  [ "$status" -eq 0 ] && contains "$output" "stopped this runner's emulator (virtual device test-5558-0123abcd)" &&
     contains "$output" "problems 0" || fail "KILL: $status $output"
   [ ! -e "$avd/multiinstance.lock" ] || fail "KILL: the lock stayed"
   wait_for 5 "the emulator KILL stopped to end" gone "$mine"
@@ -1087,18 +1093,18 @@ gone() { ! kill -0 "$1" 2>/dev/null; }
 }
 
 @test "platform_device_erase keeps the locks, a problem, when this runner's emulator will not stop or cannot be looked for" {
-  local avd="$HOME/.android/avd/test-5558.avd"
+  local avd="$HOME/.android/avd/test-5558-0123abcd.avd"
   export PLATFORM_EMULATOR_STOP_SECONDS=1
   mkdir -p "$avd"
   touch "$avd/multiinstance.lock"
   FAKE_PGREP_STUCK=99999999 in_platform 'platform_device_erase 3; echo "problems $problems"'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  contains "$output" "could not stop this runner's emulator (virtual device test-5558, process 99999999); kept the locks in $avd" &&
+  contains "$output" "could not stop this runner's emulator (virtual device test-5558-0123abcd, process 99999999); kept the locks in $avd" &&
     contains "$output" "problems 1" || fail "stuck: $output"
   [ -e "$avd/multiinstance.lock" ] || fail "a running emulator's lock was removed"
   FAKE_PGREP_FAIL=1 in_platform 'platform_device_erase 3; echo "problems $problems"'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  contains "$output" "could not look for this runner's emulator (pgrep -f -avd test-5558); kept the locks in $avd" &&
+  contains "$output" "could not look for this runner's emulator (pgrep -f -avd test-5558-0123abcd); kept the locks in $avd" &&
     contains "$output" "problems 1" || fail "pgrep: $output"
   [ -e "$avd/multiinstance.lock" ] || fail "the lock was removed unchecked"
   PLATFORM_EMULATOR_STOP_SECONDS=soon in_platform 'platform_device_erase 3'
@@ -1106,7 +1112,7 @@ gone() { ! kill -0 "$1" 2>/dev/null; }
 }
 
 @test "platform_device_erase removes only the locks no process holds: none open, no live process in its pid file" {
-  local avd="$HOME/.android/avd/test-5558.avd"
+  local avd="$HOME/.android/avd/test-5558-0123abcd.avd"
   mkdir -p "$avd/hardware-qemu.ini.lock" "$avd/cache.img.lock" "$avd/snapshots/default_boot/ram.img.lock" \
     "$PLATFORM_PROC_DIR/4242" "$PLATFORM_PROC_DIR/77/fd" "$PLATFORM_PROC_DIR/78/fd"
   # The emulator's own kind: a directory with the holder's process ID in it.
@@ -1127,19 +1133,26 @@ gone() { ! kill -0 "$1" 2>/dev/null; }
   [ ! -e "$avd/snapshots/default_boot/ram.img.lock" ] && [ ! -e "$avd/stale.lock" ] || fail "a free lock stayed"
 }
 
-@test "platform_device_remove deletes runner i's virtual device, its .ini and its warm key, in the runners' user's home" {
+@test "platform_device_remove deletes runner i's virtual devices, their .ini and warm keys, in the runners' user's home" {
   local avd="$HOME/.android/avd"
-  mkdir -p "$avd/test-5556.avd/snapshots" "$avd/test.avd"
-  touch "$avd/test-5556.ini" "$avd/test-5556.workflows-key" "$avd/test.ini"
+  mkdir -p "$avd/test-5556-2dc5c61b.avd/snapshots" "$avd/test-5556-3a190e99.avd" "$avd/test-5554-2dc5c61b.avd"
+  touch "$avd/test-5556-2dc5c61b.ini" "$avd/test-5556-2dc5c61b.workflows-key" "$avd/test-5556-3a190e99.ini" "$avd/test-5554-2dc5c61b.ini"
   in_platform 'platform_device_remove 2; platform_device_remove 3'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$output" = "  ok    deleted the virtual device test-5556
-  ok    no virtual device test-5558 to delete" ] || fail "output: $output"
-  [ ! -e "$avd/test-5556.avd" ] && [ ! -e "$avd/test-5556.ini" ] && [ ! -e "$avd/test-5556.workflows-key" ] || fail "it stayed"
-  [ -d "$avd/test.avd" ] && [ -f "$avd/test.ini" ] || fail "another runner's device went"
+  [ "$output" = "  ok    deleted the virtual device test-5556-2dc5c61b
+  ok    deleted the virtual device test-5556-3a190e99
+  ok    no virtual device test-5558-* to delete" ] || fail "output: $output"
+  [ -z "$(find "$avd" -name 'test-5556-*')" ] || fail "it stayed: $(find "$avd" -name 'test-5556-*')"
+  [ -d "$avd/test-5554-2dc5c61b.avd" ] && [ -f "$avd/test-5554-2dc5c61b.ini" ] || fail "another runner's device went"
+  stub_cmd find 'exit 1'
+  in_platform 'platform_device_remove 1'
+  [ "$status" -eq 1 ] && contains "$output" "could not look for the virtual devices test-5554-* in $avd" || fail "find failing: $status $output"
+  rm -f "$BATS_TEST_TMPDIR/stub-bin/find"
   stub_cmd rm 'exit 1'
   in_platform 'platform_device_remove 1'
-  [ "$status" -eq 1 ] && contains "$output" "could not delete the virtual device test in $avd" || fail "failing: $status $output"
+  [ "$status" -eq 1 ] && contains "$output" "could not delete the virtual device test-5554-2dc5c61b in $avd" || fail "failing: $status $output"
+  HOME="$BATS_TEST_TMPDIR/no-home" in_platform 'platform_device_remove 1'
+  [ "$status" -eq 0 ] && [ "$output" = "  ok    no virtual device test-5554-* to delete" ] || fail "no device home: $status $output"
 }
 
 @test "the job hooks' words: Maestro's output each job, the runners' user's pnpm store, and the pin's name by architecture" {

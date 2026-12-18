@@ -6,10 +6,15 @@
 # self-hosted Linux runner's .env sets WORKFLOWS_EMULATOR_PORT (5554, 5556,
 # 5558, ...), so two runners on one machine boot two emulators side by side;
 # a GitHub-hosted runner sets nothing and keeps 5554 and the action's own
-# device name, `test`. Covered here: the default, an empty value, a runner's
-# own port and the name it gives, a leading zero, the refusals (not a number,
-# odd, below and above the action's range), that a refusal publishes nothing,
-# and standard output as the channel when there is no GITHUB_OUTPUT.
+# device name, `test`. On a self-hosted runner the device also carries a short
+# hash of the AVD cache key (`test-<port>-<8 hex>`): the runners serve every
+# app, and apps with different keys taking turns on one runner would
+# otherwise delete and rebake the one device on every switch. Covered here:
+# the default, an empty value, a runner's own port and the name it gives, a
+# leading zero, the self-hosted name and its key, the refusals (not a number,
+# odd, below and above the action's range, a self-hosted runner without the
+# key), that a refusal publishes nothing, and standard output as the channel
+# when there is no GITHUB_OUTPUT.
 
 load test_helper
 
@@ -17,7 +22,11 @@ setup() {
   GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out"
   : > "$GITHUB_OUTPUT"
   export GITHUB_OUTPUT
-  unset WORKFLOWS_EMULATOR_PORT
+  unset WORKFLOWS_EMULATOR_PORT RUNNER_ENVIRONMENT WORKFLOWS_AVD_KEY
+  # Two AVD cache keys as test-e2e.yml builds them, held in names gitleaks'
+  # generic-api-key rule does not read as a credential's.
+  cache_v1=avd-v1-37.0-x86_64-default-hidedialogs
+  cache_v2=avd-v2-37.0-x86_64-default-hidedialogs
 }
 
 @test "without WORKFLOWS_EMULATOR_PORT the port is 5554 and the device the action's own 'test'" {
@@ -49,6 +58,41 @@ avd-name=test" ] || fail "wrong output: $output"
 avd-name=test-5556" ] || fail "wrong output: $output"
   contains "$(WORKFLOWS_EMULATOR_PORT=5556 bash "$REPO_ROOT/scripts/e2e/emulator-port.sh" 2>&1 >/dev/null)" "5556" ||
     fail "the port is not logged"
+}
+
+@test "on a self-hosted runner the device is named by the port and a short hash of the AVD cache key" {
+  # sha256 of the key: 2dc5c61b... for v1, 3a190e99... for v2. Two apps with
+  # different keys on one runner get a device each and keep both warm.
+  export RUNNER_ENVIRONMENT=self-hosted
+  export WORKFLOWS_AVD_KEY="$cache_v1"
+  WORKFLOWS_EMULATOR_PORT=5556 run bash "$REPO_ROOT/scripts/e2e/emulator-port.sh"
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(cat "$GITHUB_OUTPUT")" = "port=5556
+avd-name=test-5556-2dc5c61b" ] || fail "wrong output: $(cat "$GITHUB_OUTPUT")"
+  contains "$output" "virtual device test-5556-2dc5c61b" || fail "the name is not logged: $output"
+  : > "$GITHUB_OUTPUT"
+  export WORKFLOWS_AVD_KEY="$cache_v2"
+  run bash "$REPO_ROOT/scripts/e2e/emulator-port.sh"
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  # 5554 too: the hosted `test` is a cache's name, not a self-hosted device's.
+  [ "$(cat "$GITHUB_OUTPUT")" = "port=5554
+avd-name=test-5554-3a190e99" ] || fail "wrong output for another key at 5554: $(cat "$GITHUB_OUTPUT")"
+}
+
+@test "a GitHub-hosted runner keeps 'test' whatever the key, so its cached device still matches" {
+  export RUNNER_ENVIRONMENT=github-hosted
+  export WORKFLOWS_AVD_KEY="$cache_v1"
+  run bash "$REPO_ROOT/scripts/e2e/emulator-port.sh"
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(cat "$GITHUB_OUTPUT")" = "port=5554
+avd-name=test" ] || fail "wrong output: $(cat "$GITHUB_OUTPUT")"
+}
+
+@test "a self-hosted runner without the AVD cache key is refused, naming it" {
+  RUNNER_ENVIRONMENT=self-hosted WORKFLOWS_EMULATOR_PORT=5556 run bash "$REPO_ROOT/scripts/e2e/emulator-port.sh"
+  [ "$status" -eq 1 ] || fail "expected exit 1, got $status: $output"
+  contains "$output" "::error::" && contains "$output" "WORKFLOWS_AVD_KEY" || fail "the refusal does not name the key: $output"
+  [ ! -s "$GITHUB_OUTPUT" ] || fail "a name was published after a refusal: $(cat "$GITHUB_OUTPUT")"
 }
 
 @test "every even port of the action's range is accepted, sixteen runners at a spacing of 2" {

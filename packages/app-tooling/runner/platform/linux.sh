@@ -909,11 +909,13 @@ platform_machine_services_remove() {
 # 5554 (adb takes the one after it).
 linux_emulator_port() { printf '%s\n' "$((5554 + 2 * ($1 - 1)))"; }
 
-# linux_avd_name_at PORT: the virtual device of the emulator at console port
-# PORT, as scripts/e2e/emulator-port.sh names it: test at 5554, test-<port>
-# otherwise. linux_avd_name I: runner I's.
-linux_avd_name_at() { if [ "$1" = 5554 ]; then echo test; else echo "test-$1"; fi; }
-linux_avd_name() { linux_avd_name_at "$(linux_emulator_port "$1")"; }
+# linux_avd_family_at PORT: what the names of the emulator's virtual devices
+# at console port PORT start with, test-<port>: scripts/e2e/emulator-port.sh
+# names a self-hosted runner's devices test-<port>-<first 8 hex digits of the
+# SHA-256 of the AVD cache key>, one per app key, and avd-warm.sh keeps the
+# two most recently used. linux_avd_family I: runner I's.
+linux_avd_family_at() { printf 'test-%s\n' "$1"; }
+linux_avd_family() { linux_avd_family_at "$(linux_emulator_port "$1")"; }
 
 # platform_device_env I: runner I's own emulator console port (two apart),
 # the adb serial of its emulator, so adb and Maestro pick it among every
@@ -921,7 +923,7 @@ linux_avd_name() { linux_avd_name_at "$(linux_emulator_port "$1")"; }
 # (platform_machine_services_ensure), and the machine's one Android SDK, in
 # the toolchain directory. Its virtual device lives in the runners' user's
 # ~/.android/avd, where android-emulator-runner keeps it, named by
-# emulator-port.sh from the port.
+# emulator-port.sh from the port and the AVD cache key.
 platform_device_env() {
   local index="$1" port
   port="$(linux_emulator_port "$index")"
@@ -930,10 +932,11 @@ platform_device_env() {
   printf 'ANDROID_HOME=%s/toolchain/android-sdk\n' "$RUNNER_HOME"
 }
 
-# platform_device_ensure I: nothing to make: runner I's virtual device is
-# made by its first Android E2E job and kept warm after it; names it.
+# platform_device_ensure I: nothing to make: runner I's virtual devices are
+# made by its Android E2E jobs, one per AVD cache key, and kept warm after
+# them; names them.
 platform_device_ensure() {
-  ok "emulator port $(linux_emulator_port "$1"), virtual device $(linux_avd_name "$1") (its first Android E2E job makes it)"
+  ok "emulator port $(linux_emulator_port "$1"), virtual devices $(linux_avd_family "$1")-<AVD key hash> (the first Android E2E job of each AVD cache key makes its own)"
 }
 
 # linux_emulator_pids NAME: the process IDs of this user's processes running
@@ -1014,25 +1017,35 @@ linux_lock_held() {
 }
 
 # platform_device_erase I: what a killed emulator leaves in runner I's
-# virtual device, its *.lock files (hardware-qemu.ini.lock, multiinstance.lock
-# and the snapshots'), removed, so the next job's emulator starts; the device
-# and its snapshot are kept, warm. This runner's own emulator is stopped
-# first, when one outlived its job (linux_emulator_stop), and then only the
-# locks no process holds (linux_lock_held) are removed. Run by the job hooks,
-# as the runners' user; the device is named from WORKFLOWS_EMULATOR_PORT,
-# which the runner's .env sets, else from I. Each failure is a problem (the
-# job hooks' problem).
+# virtual devices, their *.lock files (hardware-qemu.ini.lock,
+# multiinstance.lock and the snapshots'), removed, so the next job's emulator
+# starts; the devices and their snapshots are kept, warm. This runner's own
+# emulator is stopped first, when one outlived its job (linux_emulator_stop),
+# and then only the locks no process holds (linux_lock_held) are removed. Run
+# by the job hooks, as the runners' user; the devices are named from
+# WORKFLOWS_EMULATOR_PORT, which the runner's .env sets, else from I. Each
+# failure is a problem (the job hooks' problem).
 platform_device_erase() {
-  local port name avd locks lock held=""
+  local port family avd found=""
   port="${WORKFLOWS_EMULATOR_PORT:-$(linux_emulator_port "$1")}"
-  name="$(linux_avd_name_at "$port")"
-  avd="$HOME/.android/avd/$name.avd"
-  if [ ! -d "$avd" ]; then
-    log "no virtual device $name yet ($avd); this runner's first Android E2E job makes it"
-    return 0
-  fi
+  family="$(linux_avd_family_at "$port")"
   PLATFORM_EMULATOR_STOP_SECONDS="${PLATFORM_EMULATOR_STOP_SECONDS:-15}"
   require_uint PLATFORM_EMULATOR_STOP_SECONDS
+  for avd in "$HOME/.android/avd/$family"-*.avd; do
+    [ -d "$avd" ] || continue
+    found=1
+    linux_device_erase "$port" "$avd"
+  done
+  [ -n "$found" ] ||
+    log "no virtual device $family-* yet (in $HOME/.android/avd); this runner's first Android E2E job makes it"
+}
+
+# linux_device_erase PORT AVD: platform_device_erase for the one virtual
+# device directory AVD, whose emulator would run at console PORT.
+linux_device_erase() {
+  local port="$1" avd="$2" name locks lock held=""
+  name="${avd##*/}"
+  name="${name%.avd}"
   linux_emulator_stop "$port" "$name" "$avd" || return 0
   locks="$(find "$avd" -name '*.lock' -prune -print 2>/dev/null)" || {
     problem "could not look for the locks of $avd"
@@ -1059,20 +1072,29 @@ platform_device_erase() {
   log "removed the locks a stopped emulator left in $avd; kept the virtual device $name and its snapshot"
 }
 
-# platform_device_remove I: runner I's virtual device deleted: its .avd
-# directory, its .ini and the key avd-warm.sh keeps beside it, in the
-# runners' user's ~/.android/avd.
+# platform_device_remove I: runner I's virtual devices deleted: each one's
+# .avd directory, its .ini and the key avd-warm.sh keeps beside it, in the
+# runners' user's ~/.android/avd, listed as that user.
 platform_device_remove() {
-  local name avd
-  name="$(linux_avd_name "$1")"
+  local family avd devices="" device name
+  family="$(linux_avd_family "$1")"
   avd="$(linux_runner_home)/.android/avd"
-  if platform_as_runner test -e "$avd/$name.avd"; then
+  if platform_as_runner test -d "$avd"; then
+    devices="$(platform_as_runner find "$avd" -mindepth 1 -maxdepth 1 -name "$family-*.avd")" ||
+      die "could not look for the virtual devices $family-* in $avd"
+  fi
+  if [ -z "$devices" ]; then
+    ok "no virtual device $family-* to delete"
+    return 0
+  fi
+  devices="$(printf '%s\n' "$devices" | env LC_ALL=C sort)"
+  while IFS= read -r device; do
+    name="${device##*/}"
+    name="${name%.avd}"
     platform_as_runner rm -rf "${avd:?}/$name.avd" "$avd/$name.ini" "$avd/$name.workflows-key" ||
       die "could not delete the virtual device $name in $avd"
     ok "deleted the virtual device $name"
-  else
-    ok "no virtual device $name to delete"
-  fi
+  done <<<"$devices"
 }
 
 # platform_caches: Gradle's caches and the Android SDK manager's downloads, in
