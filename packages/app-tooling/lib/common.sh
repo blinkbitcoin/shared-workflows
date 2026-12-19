@@ -258,6 +258,22 @@ sha256_file() {
   [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || die "sha256_file: no SHA-256 for $file (the hashing tool printed '$sum')"
   printf '%s\n' "$sum"
 }
+# sha256_text TEXT - the lowercase hex SHA-256 of TEXT as given, no newline
+# added, from the same tools as sha256_file.
+sha256_text() {
+  local sum
+  [ "$#" -eq 1 ] || die "sha256_text: give one text (got $# arguments)"
+  if command -v shasum >/dev/null 2>&1; then
+    sum="$(printf '%s' "$1" | shasum -a 256)" || die "sha256_text: shasum failed"
+  elif command -v sha256sum >/dev/null 2>&1; then
+    sum="$(printf '%s' "$1" | sha256sum)" || die "sha256_text: sha256sum failed"
+  else
+    die "sha256_text: neither shasum nor sha256sum is on PATH"
+  fi
+  sum="${sum%% *}"
+  [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || die "sha256_text: no SHA-256 (the hashing tool printed '$sum')"
+  printf '%s\n' "$sum"
+}
 # gh_env KEY VALUE - publish KEY for every later step in the job. A value that
 # would break the line-based form is routed through gh_env_multiline, so no
 # caller has to know whether its value can contain a newline.

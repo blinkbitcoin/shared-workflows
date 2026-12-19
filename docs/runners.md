@@ -74,6 +74,14 @@ self-hosted:
   self-hosted labels needs its own `.github/actionlint.yaml` entry or
   `actionlint`/`shellcheck` (via `check.yml`) will flag the unknown label.
 
+The app-tooling package sets such a machine up from your laptop over ssh, one
+command per platform, from the same scripts under `scripts/runner/`:
+
+| Machine | Command | Modes | The jobs it takes |
+| --- | --- | --- | --- |
+| A dedicated Apple Silicon Mac | `setup-macos-runner` | `host`, `tart` | the iOS jobs, through `macos-runner` ([Self-hosted macOS runner](#self-hosted-macos-runner)) |
+| An x86_64 Ubuntu machine with KVM | `setup-linux-runner` | `host` only for now | the Android E2E jobs, through `linux-runner`, and any other Linux job an app points at it ([Self-hosted Linux runner](#self-hosted-linux-runner)) |
+
 ## A self-hosted Mac
 
 A Mac of your own (a Mac mini, say) can take the iOS jobs in place of the
@@ -138,7 +146,8 @@ The runners themselves are a plug-in adapter's, chosen with `--mode`:
 `scripts/runner/host-setup.sh` does what every mode shares (the checks, keeping
 the Mac awake, automatic updates off). What it does differently per operating
 system is the platform layer's, `scripts/runner/platform/<platform>.sh`
-(`macos.sh` on a Mac, chosen by `uname -s`), which it sources first; then it
+(`macos.sh` on a Mac, `linux.sh` on Ubuntu, chosen by `uname -s`), which it
+sources first; then it
 sources `scripts/runner/adapters/<mode>.sh`, which defines `adapter_check`,
 `adapter_setup`, `adapter_status` and `adapter_remove`, and names the
 platforms the mode runs on in its `ADAPTER_PLATFORMS` line: a mode the
@@ -259,9 +268,10 @@ script defaults to `macos`. A machine running another system is refused before
 anything ships, naming the command for it. On `linux` the machine is checked
 before anything ships, too: it must be x86_64 and have a `/dev/kvm` the
 Android emulator can use (one that only its group opens is fine: the setup on
-the machine adds the user to that group). `--no-android-e2e` is the deliberate
-way past both, for a machine that runs no Android E2E. Setting up a Linux
-machine itself arrives with `setup-linux-runner`.
+the machine adds the runners' user to that group). `--no-android-e2e` is the
+deliberate way past both, for a machine that runs no Android E2E.
+`setup-linux-runner` sets `REMOTE_SETUP_PLATFORM` to `linux`; the rest is
+[Self-hosted Linux runner](#self-hosted-linux-runner).
 
 `<host>` is anything `ssh` accepts: an alias from `~/.ssh/config`, or
 `user@host`. Without `--mode` it keeps the mode the Mac is set up in (host on a
@@ -283,8 +293,8 @@ and runs the `host-setup.sh` already there (`ssh -o SendEnv`; macOS's sshd accep
 them, which the setup's missing-token error names), never as an argument, so
 neither your laptop's process list nor the remote command line shows them. On
 the Mac `host-setup.sh` takes them out of the environment it passes on, so no
-program it starts inherits them, and `config.sh` has its token as an argument
-while it runs. They are not secret from the Mac's own user, though: macOS keeps
+program it starts inherits them but `config.sh`, which reads its token from
+`ACTIONS_RUNNER_INPUT_TOKEN`, so it is in no command line there either. They are not secret from the Mac's own user, though: macOS keeps
 a process's starting environment readable to that user and to root (`ps -E`),
 so the remote shell and `host-setup.sh` show them for the setup's lifetime,
 and in host mode that user is the one every runner's jobs run as. They last an
@@ -498,6 +508,326 @@ request from a fork could run on it. Put no signing keys, App Store Connect
 credentials or other secrets on the Mac, and keep the jobs that need them
 (`build-ios.yml`, `publish-store.yml`) on hosted runners.
 
+## Self-hosted Linux runner
+
+A dedicated Ubuntu machine can run the Android E2E jobs in place of
+`ubuntu-latest`, and any other Linux job an app points at it (checks, unit
+tests, the web build). `setup-linux-runner` sets it up from your laptop, as
+`setup-macos-runner` does a Mac: the same scripts under `scripts/runner/`,
+shipped from the app-tooling package the app pins, with the Linux platform
+layer, `scripts/runner/platform/linux.sh`, in place of `macos.sh`. The mode is
+`host` only for now: `--runners N` GitHub runners directly on the machine,
+each with its own directory, systemd service, ports and emulator.
+
+What the [macOS section](#self-hosted-macos-runner) says about the parts both
+platforms share holds here too, with `linux-runner` for `macos-runner` in each
+path: how the tarball ships and where it lands (`~/linux-runner/<version>` and
+`~/linux-runner/current`, in your own home), upgrading by bumping the package,
+how the tokens travel (`LC_RUNNER_*` over ssh; Ubuntu's sshd accepts `LC_*`
+by default), a restart that waits while a runner runs a job, the busy marks
+and the cache lock (in the runners' user's `~/.linux-runner`), the free-disk
+gate before every job, and the security notes.
+
+### What the machine needs
+
+- **x86_64 with KVM, for Android E2E.** The workflows run an x86_64 Android
+  system image: an ARM (aarch64) machine cannot run it at all, and without KVM
+  the emulator is too slow to use. Check before you buy or rent one:
+
+  ```sh
+  uname -m               # x86_64
+  ls -l /dev/kvm         # crw-rw---- 1 root kvm ... /dev/kvm
+  ls -d /sys/module/kvm  # there when the kernel has KVM, as a module or built in
+  ```
+
+  No `/dev/kvm` means hardware virtualisation (VT-x or AMD-V) is off in the
+  firmware, or the machine is a cloud virtual machine without nested
+  virtualisation, which most are: rent bare metal, or a provider that turns
+  nested virtualisation on. The setup asserts all three twice: over ssh before
+  anything ships, and again on the machine (`platform_check`), so a run of
+  `host-setup.sh` there is held to it too. `--no-android-e2e` is the only way
+  past, for a machine meant for checks, unit tests and builds: it accepts
+  x86_64 or aarch64, adds the label `no-android-e2e` beside the runners' own,
+  and Android E2E must never be pointed at those runners.
+- **Ubuntu 24.04 or 26.04 LTS**, with systemd running: the machine itself,
+  not a container.
+- **At least 100 GB free on `/`** at first setup (the Android SDK, system
+  images and builds).
+- **A login with `sudo`**, the user you ssh in as. A password is fine: the
+  setup runs over `ssh -t`, so `sudo` asks. The jobs never get `sudo`: they
+  run as a user of their own (below).
+- **Your ssh key** in that user's `~/.ssh/authorized_keys`.
+
+One runner per 4 cores and 8 GB of memory is what an Android E2E job wants
+(the emulator, Gradle and Metro together): the setup warns past that, and
+allows it. With Android E2E on, at most 16 runners (below).
+
+### Set it up from your laptop
+
+From an app that has the app-tooling package installed, logged in with `gh`
+as for a Mac (an organisation owner with the `admin:org` scope, or a
+repository admin):
+
+```sh
+pnpm exec setup-linux-runner <host> https://github.com/<organisation> --runners 2 --yes
+# a repository runner: https://github.com/<owner>/<repository>
+# optional: --labels linux-runner,big --name ubuntu-one --group <runner group>
+# a machine that runs no Android E2E: --no-android-e2e
+pnpm exec setup-linux-runner <host> --status
+pnpm exec setup-linux-runner <host> https://github.com/<organisation> --remove
+```
+
+`--mode` takes `host` only; `--vm-cpus` and `--vm-memory-gb` are the Mac's
+tart flags and are refused. Without `--runners` it keeps the count the machine
+has (1 on a new one). After the setup it checks that each runner's systemd
+service runs and that GitHub lists every runner as online within 60 seconds
+(`REMOTE_SETUP_WAIT_SECONDS`); if not, it exits 1 and points at
+`journalctl -u 'actions.runner.*'` on the machine. `--status` prints the
+version on the machine, each runner's name, its service's state, whether it
+is running a job, its last result and work directory's size, then the free
+disk and the kept caches; it changes nothing and needs no token. `--remove`
+stops and uninstalls each service, unregisters each runner, deletes its
+virtual devices and directory and the toolchain, and removes
+`/opt/actions-runners` once it is empty; the runners' user, the Ubuntu
+packages, the caches, the masked sleep targets and the automatic-reboot
+setting stay.
+
+On the machine itself, `bash runner/host-setup.sh` from
+`~/linux-runner/current` does the same with the variables the macOS section
+lists ([What runs on the Mac](#self-hosted-macos-runner)), plus `RUNNER_USER`
+(default `github-runner`) and `RUNNER_NO_ANDROID_E2E=1`, which
+`--no-android-e2e` sets. `setup-linux-runner` does not pass `RUNNER_USER` on,
+so another user name is set up only from the machine.
+
+### What the setup changes on the machine
+
+Each change is asked about first unless `--yes`, and a second run changes
+nothing. As you, through `sudo`:
+
+| What | Command |
+| --- | --- |
+| The runners' user, a system user with no `sudo` rights | `sudo useradd --system --create-home --home-dir /home/github-runner --shell /bin/bash --user-group github-runner` |
+| That user in the group that opens `/dev/kvm` (`kvm` on Ubuntu), then checked to open it as that user, on every run; not with `--no-android-e2e` | `sudo usermod -aG kvm github-runner`, then `sudo -u github-runner test -r /dev/kvm -a -w /dev/kvm` |
+| `RUNNER_HOME`, owned by that user and readable by you, then checked, as that user, to be reached through every directory above it and written in, on every run | `sudo install -d -o github-runner -g github-runner -m 755 /opt/actions-runners`, then `sudo -u github-runner -H test -x` each directory from `/` down and `test -w` on it |
+| The machine never sleeps | `sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target` (only the unmasked ones) |
+| Unattended security upgrades stay on, and never reboot the machine mid-job | `Unattended-Upgrade::Automatic-Reboot "false";` written to `/etc/apt/apt.conf.d/52linux-runner` with `sudo tee` |
+| The hosted image's tools the jobs call (below), before the toolchain, which needs `curl` and `make` from them | `sudo apt-get update -qq`, then `sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends` of the missing ones |
+| Each runner's systemd service, run as the runners' user | its unit written with `sudo tee /etc/systemd/system/actions.runner.opt-actions-runners-<i>.service`, then `sudo systemctl daemon-reload` and `sudo systemctl enable --now` it |
+| The one adb server the runners share, run as the runners' user; not with `--no-android-e2e` | its unit written with `sudo tee /etc/systemd/system/actions-runner-adb.service`, then `sudo systemctl daemon-reload` and `sudo systemctl enable --now` it, before any runner's |
+| A restart, when a runner's `.env` or `.path` changed | `sudo systemctl restart <unit>` |
+| `--remove` | `sudo systemctl disable --now <unit>`, `sudo rm` of its unit file and `sudo systemctl daemon-reload` for each runner, then the same for the adb server, then `sudo rmdir /opt/actions-runners` |
+
+**The units are the setup's own, never the runner's.** Every runner directory
+belongs to the runners' user, so any job can rewrite what lies in any of them:
+the runner archive's `svc.sh`, its unit template
+(`bin/actions.runner.service.template`) and the `.service` file that names the
+unit. The setup therefore never runs or reads any of them as root. It writes
+each unit itself from `scripts/runner/platform/linux-runner.service`, which is
+the archive's template filled in (`User=github-runner`,
+`WorkingDirectory` and `ExecStart=<directory>/bin/runsvc.sh`, `KillMode=process`,
+`KillSignal=SIGTERM`, `TimeoutStopSec=5min`, no `Restart=`, as the archive's
+has none). It names each unit from the runner's directory,
+`actions.runner.<path>.service` (`/opt/actions-runners/2` is
+`actions.runner.opt-actions-runners-2.service`), the same on every run whatever
+`--name` says. The archive's `bin/runsvc.sh` still runs from the runner's
+directory, as the runners' user, which is what the jobs are anyway; `svc.sh`
+would first copy it to the directory's top, which it does not need, since it
+runs every path relative to `WorkingDirectory`.
+
+Everything else runs as the runners' user, through `sudo -u github-runner -H`:
+the runner unpacked into each directory (`actions-runner-linux-x64` or
+`-arm64`, its SHA-256 pinned in `packages/app-tooling/versions.json`),
+`config.sh` with the registration or removal token in
+`ACTIONS_RUNNER_INPUT_TOKEN`, the variable the runner reads its `--token` from,
+handed over on standard input (so the token is in no command line, neither
+`sudo`'s nor `config.sh`'s, which every local user can read in
+`/proc/<pid>/cmdline`), each runner's `.env`, `.path` and job
+hooks, and the toolchain in `/opt/actions-runners/toolchain`: mise with the
+node, pnpm and Ruby pins (`toolchain.sh`), `yq` at its pin
+(`mise use --global`: Ubuntu's `yq` package is a different program), and the
+Android SDK (`setup/android.sh --sdk-only`: the command-line tools at their
+pin, platform-tools and the emulator, into
+`/opt/actions-runners/toolchain/android-sdk`; the jobs add the system image
+and build tools they ask for). With `--no-android-e2e` the emulator is left
+out (`--sdk-only --no-emulator`): no job there boots one, and Google ships no
+Linux emulator for aarch64.
+
+The setup refuses a runners' user in the `sudo`, `admin` or `wheel` group, in
+`lxd` or `disk`, or in `docker` (each of the three is root on the machine):
+remove it (`sudo gpasswd -d github-runner <group>`) and run the setup again.
+It refuses one that `/etc/sudoers` or a file in `/etc/sudoers.d` lets run
+anything too: whatever its groups, `sudo -l -U github-runner` must say it is
+not allowed to run `sudo`. Remove the grant (`sudo visudo`, or
+`sudo visudo -f /etc/sudoers.d/<file>`).
+
+**The hosted image's tools.** GitHub's `ubuntu-24.04` image carries tools the
+Linux jobs call without installing them. The setup installs each from
+Ubuntu's packages:
+
+| Tools | Ubuntu packages |
+| --- | --- |
+| `git`, `curl`, `jq`, `unzip`, `zip`, `rsync`, `python3`, `shasum`, `make` and the compilers, `zstd`, `xz`, `gh` | `git`, `ca-certificates`, `curl`, `jq`, `unzip`, `zip`, `rsync`, `python3`, `perl`, `build-essential`, `zstd`, `xz-utils`, `gh` |
+| `flock`, which the Android jobs hold on the shared SDK (below) | `util-linux` (Ubuntu always has it) |
+| Java 17 (`bundletool`, and `sdkmanager` at setup) | `openjdk-17-jdk-headless` |
+| The libraries Playwright's Chromium loads, and a virtual display | `libasound2t64`, `libatk-bridge2.0-0t64`, `libatk1.0-0t64`, `libatspi2.0-0t64`, `libcairo2`, `libcups2t64`, `libdbus-1-3`, `libdrm2`, `libgbm1`, `libglib2.0-0t64`, `libnspr4`, `libnss3`, `libpango-1.0-0`, `libx11-6`, `libxcb1`, `libxcomposite1`, `libxdamage1`, `libxext6`, `libxfixes3`, `libxkbcommon0`, `libxrandr2`, `xvfb`, `fonts-liberation`, `fonts-noto-color-emoji` |
+| The libraries the Android emulator loads | `libpulse0`, `libgl1`, `libxcursor1`, `libxi6`, `libxtst6`, `libx11-xcb1` |
+
+Not installed, on purpose: Docker (only `free-disk` and this repository's own
+tests use it, and the runners' user must not have it), and what each job
+installs itself (node, pnpm, Ruby and the Java Gradle uses from the app's
+`.mise.toml` through the setup action, Maestro, the security scanners).
+
+### Each runner
+
+Runner `i` is `<name>-<i>` (`--name`, default `hostname -s`) in
+`/opt/actions-runners/<i>` (`RUNNER_HOME`), with its own systemd service,
+work directory, job hooks and `.env`, which the runner hands to every job:
+
+| Variable | Runner `i` | Read by |
+| --- | --- | --- |
+| `RUNNER_INDEX` | `i` | the job hooks: the runner's busy mark |
+| `WORKFLOWS_PORT_OFFSET` | `100 * (i - 1)` | the E2E scripts: Metro's and the mock API's ports, as on a Mac |
+| `WORKFLOWS_EMULATOR_PORT` | `5554 + 2 * (i - 1)` | `emulator-port.sh`: the emulator's console port (adb takes the next one) and the start of the devices' names |
+| `ANDROID_SERIAL` | `emulator-<that port>` | adb, and `android-maestro.sh`, which passes it to Maestro as `--device` |
+| `ANDROID_HOME` | `/opt/actions-runners/toolchain/android-sdk` | the Android steps: the machine's one SDK, shared by every runner |
+
+and the job hooks' settings: `RUNNER_MIN_FREE_GB` (60) and the three cache
+caps below.
+
+**One adb server for the machine.** Maestro, and the dadb library it reaches
+the device through, talk to an adb server on port 5037 only, whatever
+`ANDROID_ADB_SERVER_PORT` says. So the runners share one server, on 5037, which
+the setup runs as a systemd service of its own (`actions-runner-adb.service`:
+the shared SDK's `adb -P 5037 server nodaemon`, as the runners' user,
+`Restart=always`), started before the runners' services. Started by systemd,
+it belongs to no job, so the orphan cleanup at the end of one runner's job,
+which kills every process that job started, never takes down the server
+another runner's suite is using. `ANDROID_SERIAL` (above) picks each runner's
+own emulator among the ones that server sees. `--status` shows its state;
+`--remove` removes it with the last runner. **At most 16 runners with Android E2E:** `android-emulator-runner`
+takes console ports 5554 to 5584 only, two apart, so the setup refuses a
+17th unless `--no-android-e2e`. An app's mock API on runner 2 and up listens
+on the moved port, which an Android app reaches only through its flows'
+`launchApp` arguments
+([consumer guide](consumer-guide.md#running-beside-other-jobs-on-a-self-hosted-mac)).
+
+### What stays warm, and what the hooks clean
+
+The job hooks are the Mac's (`scripts/runner/job-cleanup.sh`, with
+`platform/linux.sh` beside it). Kept between jobs: the toolchain, the SDK
+with the packages the jobs installed into it, and each runner's virtual
+devices with their boot snapshots, in the runners' user's `~/.android/avd`.
+A device is named `test-<port>-<hash>`, the hash being the first 8 hex digits
+of the SHA-256 of the AVD cache key, so apps with different keys (another
+API level or `native-cache-version`) taking turns on one runner keep a device
+each instead of rebaking one on every switch. `scripts/e2e/avd-warm.sh` bakes
+a snapshot again only when the device lacks it or was made for another AVD
+cache key, so a bump still reaches it, and keeps two devices a port: the one
+the job uses and the most recently used other, removing older ones
+([KVM](#kvm-android-emulator-linux) below).
+
+Cleaned every job:
+
+- the locks a stopped emulator left in this runner's devices (`*.lock`); the
+  devices and their snapshots stay. An emulator of this runner's that outlived
+  its job (a service restart leaves a job's processes running) is stopped
+  first: asked over adb (`adb -s emulator-<port> emu kill`), then sent `TERM`,
+  then `KILL`, only the process running one of this runner's own devices
+  (`-avd <name>`), never another runner's. Only the locks no process holds are
+  removed; one still held, or an emulator that will not stop, is kept and
+  named as a warning;
+- Maestro's test output, which the runners share (under the cache lock);
+- after the job, its `RUNNER_TEMP` and its workspace;
+- the runners' user's entries in `/tmp` older than a day.
+
+Kept, and emptied alone once past its cap (whole gigabytes, in each `.env`):
+
+| Cache | Setting | Default |
+| --- | --- | --- |
+| The pnpm store | `RUNNER_PNPM_STORE_CAP_GB` | 20 |
+| Gradle's caches (`~/.gradle/caches`) | `RUNNER_GRADLE_CAP_GB` | 20 |
+| The Android SDK manager's downloads (`~/.android/cache`) | `RUNNER_ANDROID_CACHE_CAP_GB` | 10 |
+
+On a self-hosted runner the workflows skip what a kept machine does not need
+or must not do: the system image and AVD cache steps and the pnpm store cache
+(the machine keeps them), `free-disk`, and Playwright's `--with-deps` (the
+setup installed those libraries); `enable-kvm` only checks that the job can
+open `/dev/kvm` ([Self-hosted runners](#self-hosted-runners)).
+
+### Point an app at it
+
+Set the repository variable `WORKFLOWS_LINUX_RUNNER` to the runners' label (as
+`WORKFLOWS_MACOS_RUNNER` does for the Mac). The callers pass it as the
+`linux-runner` input of `test-e2e.yml`, which runs both its Android jobs (the
+APK build and the emulator suite) on it, falling back to `ubuntu-latest` when
+it is unset:
+`linux-runner: ${{ vars.WORKFLOWS_LINUX_RUNNER || 'ubuntu-latest' }}`. Add the
+label to the app's `.github/actionlint.yaml`
+([Self-hosted runners](#self-hosted-runners)). Never point a test-e2e.yml
+caller at runners labelled `no-android-e2e`: a self-hosted value of
+`WORKFLOWS_LINUX_RUNNER` must not be one. Keep the release builds
+(`build-android.yml` with the upload key, every `publish-*` workflow) on
+hosted runners: put no signing keys or store credentials on the machine.
+
+### Limits
+
+- **Host mode only for now.** Jobs share one user and one machine, as in the
+  Mac's host mode; a fresh container per job is not here yet.
+- **16 runners with Android E2E** (above).
+- **One shared SDK.** `sdkmanager` takes no lock, so the Android E2E job's
+  install step (`scripts/ci/android-sdk-install.sh`) holds `flock` on
+  `<SDK>/.workflows-sdk.lock` on a self-hosted runner, and installs under it
+  everything `android-emulator-runner` will ask for (the emulator, the system
+  image, platform-tools and the platform), so a second job waits instead of
+  colliding. What the lock does not cover: `build-tools`, which the action
+  also installs, and what Gradle downloads on demand (build-tools, an NDK).
+  Two jobs fetching one of those into the SDK at the same moment, as when an
+  app moves to a new version, can still collide; re-run the job that failed.
+- **Android builds on aarch64 are unproven.** Google's SDK repository
+  (`repository2-3.xml`) offers the emulator for Linux on x64 only, so an
+  aarch64 machine gets none (`--no-android-e2e`, above). It offers
+  `platform-tools` and `build-tools` as one Linux archive that names no
+  architecture, so `sdkmanager` installs them on aarch64, but whether their
+  binaries (`adb`, `aapt2`) run there is not stated, and nothing here has
+  checked it. Until it has been, give an aarch64 machine checks, unit tests
+  and the web build, and keep the Android builds on x86_64.
+- **Java comes from Ubuntu**, `openjdk-17-jdk-headless`, not from a pin in
+  `versions.json`.
+- **A warm snapshot is tied to the emulator that made it.** After a job
+  updates the emulator the old snapshot may not load, and the emulator boots
+  cold: slower, not wrong.
+- **`--status` has no terminal.** It reads each runner's busy mark and the
+  sizes under the runners' user's directories through `sudo -n -u`, which
+  never asks for a password. Where `sudo` needs one, it warns and shows whether
+  each runner is running a job, and those sizes, as
+  `unknown (sudo needs a password)`, never as idle or empty. To see them, run
+  `sudo -v` and then `bash runner/host-setup.sh --status` on the machine
+  itself, from `~/linux-runner/current`.
+
+### Troubleshooting
+
+| Message or symptom | Fix |
+| --- | --- |
+| `an x86_64 machine is needed for Android E2E; this one is aarch64` | Use an x86_64 machine, or `--no-android-e2e` for one that runs no Android E2E |
+| `no /dev/kvm on <host>: hardware virtualisation is off in the firmware, or this is a cloud machine without nested virtualisation` | Turn on VT-x or AMD-V in the firmware, or the provider's nested virtualisation; or `--no-android-e2e` |
+| `/dev/kvm exists on <host> but KVM is not enabled in its kernel or firmware (no /sys/module/kvm)` | Load the module (`sudo modprobe kvm_intel`, or `kvm_amd`) and turn on VT-x or AMD-V in the firmware |
+| `this machine runs Ubuntu <version>; the runners are set up on Ubuntu 24.04 or 26.04 LTS` | `sudo do-release-upgrade`, or another machine |
+| `systemd is not running here` | Set it up on the machine itself, not in a container |
+| `only <N> GB free on /; a new runner needs at least 100 GB` | Free or add disk |
+| `sudo did not let <user> in` | Log in as a user with `sudo` rights; `setup-linux-runner` already runs it over `ssh -t`, so `sudo` can ask for the password |
+| `github-runner is in the sudo group` (or `admin`, `wheel`, `lxd`, `disk`, `docker`) | `sudo gpasswd -d github-runner <group>`, then set it up again |
+| `github-runner may have sudo rights: sudo -l -U github-runner did not say it is not allowed to run sudo` | Remove the line in `/etc/sudoers` or the file in `/etc/sudoers.d` that grants it (`sudo visudo`, or `sudo visudo -f /etc/sudoers.d/<file>`), then set it up again |
+| `17 runners is more than the 16 that can run Android E2E on one machine` | At most 16, or `--no-android-e2e` |
+| `github-runner cannot open /dev/kvm for reading and writing, though it is in the kvm group` | `ls -l /dev/kvm` should show `crw-rw---- root kvm`: apply its udev rule again (`sudo udevadm trigger --name-match=kvm`), or reboot, then set it up again |
+| An Android E2E job fails in `enable-kvm`, naming the `kvm` group, though the setup added the user | A service started before its user joined the group keeps the groups it started with. The setup that adds an existing user to the group restarts every runner once it is idle; one that was running a job waits for the next run (it warns), so set it up again once it is idle, or `sudo systemctl restart 'actions.runner.*'` |
+| A job warns `could not stop this runner's emulator (virtual device <name>, process <id>); kept the locks in <device>` | An emulator from an earlier job would not quit even on `KILL` (stuck in the kernel, usually on KVM): `ps -o pid,stat,args -p <id>` as the runners' user; reboot the machine if it stays |
+| A job warns `kept the locks a running process holds in <device>` | Another process has this runner's device open: `fuser -v <device>/<lock>`, or `cat <device>/<lock>/pid`; stop it, and the next job removes the lock |
+| `--labels` or `--no-android-e2e` changed, but GitHub shows the old labels | Labels, like the name and group, apply only at registration: `--remove`, then set it up again |
+| A runner is not online | `journalctl -u 'actions.runner.*'` on the machine; start one with `sudo systemctl start actions.runner.opt-actions-runners-<i>.service` |
+| `github-runner cannot pass through <directory> to reach <RUNNER_HOME>` | `RUNNER_HOME` is under a directory the runners' user cannot enter, such as your own home (Ubuntu makes it 750): `sudo chmod o+x <directory>`, or leave `RUNNER_HOME` at `/opt/actions-runners` |
+| `github-runner cannot write in <RUNNER_HOME>, though it owns it` | A read-only mount, an access control list (`getfacl`) or an immutable flag (`lsattr -d`) on it: remove it, or set `RUNNER_HOME` elsewhere |
+| `a runner directory must be a plain absolute path ... to go in a systemd unit` | Set `RUNNER_HOME` to a path of letters, digits, `/`, `.`, `_` and `-` only |
+
 ## KVM (Android emulator, Linux)
 
 `enable-kvm.sh` installs a udev rule so the `/dev/kvm` node is group-writable
@@ -510,6 +840,26 @@ a self-hosted runner, KVM must already exist on the host (nested
 virtualization inside most cloud VMs does not expose `/dev/kvm`) and the
 runner's user must be in its group: there the script changes nothing, and
 fails naming the fix rather than letting the emulator silently degrade.
+
+On a self-hosted runner `test-e2e.yml`'s `android` job skips its system image
+and AVD cache steps: the image stays in the machine's SDK and the virtual
+device in `~/.android/avd`, so the snapshot is baked once and reused
+(`scripts/e2e/avd-warm.sh` bakes again only when the device lacks its boot
+snapshot or was made for another AVD cache key, [cache keys](cache-keys.md),
+and keeps the port's two most recently used devices).
+The `Emulator port` step (`scripts/e2e/emulator-port.sh`) hands both emulator
+steps the runner's `WORKFLOWS_EMULATOR_PORT` from its `.env` (which
+`setup-linux-runner` writes, [Self-hosted Linux runner](#self-hosted-linux-runner); 5554 when unset;
+even, 5554 to 5584, the range `android-emulator-runner` accepts) and a device
+name made from it and the AVD cache key (`test-<port>-<first 8 hex digits of
+the key's SHA-256>`; a GitHub-hosted runner keeps the action's `test`, the
+name its AVD cache holds): the action keeps every device in `~/.android/avd`
+whatever `ANDROID_AVD_HOME` says, so two runners of one user need a name each,
+and the organisation's apps, sharing the runners with keys of their own, need
+a device per key. The machine's one adb server sees every
+emulator, so the `.env` also sets `ANDROID_SERIAL=emulator-<port>`: adb reads
+it itself, and `android-maestro.sh` passes it to Maestro as `--device`, as
+`ios-maestro.sh` passes the simulator's `--udid`.
 
 ## Disk space (Linux)
 

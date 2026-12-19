@@ -14,6 +14,7 @@
 #                                       the CPUs and memory each slot gets
 #   runner_github_api URL               the REST path of URL, orgs/<org> or repos/<owner>/<repo>
 #   runner_busy I                       runner I is running a job, by its busy mark
+#   runner_busy_clear [I]               runner I's busy mark deleted, or every one
 #
 # The lock and the busy marks judge their age against the last boot, by the
 # caller's platform_boot_time (the platform layer's: seconds since the epoch,
@@ -214,4 +215,14 @@ runner_busy() {
   booted="$(platform_boot_time)" || booted=""
   made="$(runner_modified "$mark")"
   [ -z "$booted" ] || [ -z "$made" ] || [ "$made" -ge "$booted" ]
+}
+
+# runner_busy_clear [I]: runner I's busy mark deleted, for a runner that is
+# removed; without I, every mark, the busy directory with them.
+runner_busy_clear() {
+  if [ "$#" -gt 0 ]; then
+    rm -f "$PLATFORM_STATE_DIR/busy/$1"
+  else
+    rm -rf "$PLATFORM_STATE_DIR/busy"
+  fi
 }

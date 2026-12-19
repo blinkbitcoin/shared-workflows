@@ -289,6 +289,22 @@
       ]
     },
     {
+      "name": "ACTIONS_RUNNER_SHA256_LINUX_X64",
+      "value": "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40",
+      "comment": [
+        "SHA-256 of the linux-x64 runner tarball of that release, from the linux-x64",
+        "block of the release notes (github.com/actions/runner, tag v2.338.2)."
+      ]
+    },
+    {
+      "name": "ACTIONS_RUNNER_SHA256_LINUX_ARM64",
+      "value": "670adb2f268fe21dcbb58b3db0e0aa9d5b3bddfe2c651481336e561ff86de945",
+      "comment": [
+        "SHA-256 of the linux-arm64 runner tarball of that release, from the linux-arm64",
+        "block of the release notes (github.com/actions/runner, tag v2.338.2)."
+      ]
+    },
+    {
       "name": "RUNNER_NODE_VERSION",
       "tool": "node",
       "comment": [

@@ -1,0 +1,24 @@
+# The systemd unit of one GitHub Actions runner, which platform/linux.sh
+# (platform_service_install) fills in and writes, as root, to
+# /etc/systemd/system. It is the runner archive's own
+# bin/actions.runner.service.template, kept here instead: that one, and the
+# svc.sh that fills it in, lie in the runner's directory, where every job can
+# rewrite them, so the setup never runs or reads either as root. It fills in
+# the runner's directory and the runners' user. ExecStart is the archive's
+# bin/runsvc.sh where it lies: svc.sh would copy it to the directory's top
+# first, and it runs every path relative to WorkingDirectory, so it needs no
+# copy. It runs as that user, after the adb server the runners share.
+[Unit]
+Description=GitHub Actions runner in @DIR@
+After=network-online.target actions-runner-adb.service
+
+[Service]
+ExecStart=@DIR@/bin/runsvc.sh
+User=@USER@
+WorkingDirectory=@DIR@
+KillMode=process
+KillSignal=SIGTERM
+TimeoutStopSec=5min
+
+[Install]
+WantedBy=multi-user.target

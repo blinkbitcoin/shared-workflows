@@ -32,11 +32,23 @@
 # runner's name, state, GUI session, busy mark, last job and work directory;
 # the disk and the shared caches, in their order); and adapter_remove (every runner, the
 # toolchain and RUNNER_HOME; nothing to remove; an unregistered runner needing
-# no token).
+# no token). On Linux, against runner_helper_linux.bash's fake Ubuntu: three
+# runners end to end (the runners' user made and owning RUNNER_HOME, the
+# toolchain and the SDK as that user, the machine's one adb server enabled
+# before the runners, each runner's .env with its emulator port, serial, SDK
+# and caps and no adb server port of its own (an earlier one dropped), its
+# service's unit written by the setup and run as that user, the tokens in no
+# command line, sudo's or config.sh's, only in config.sh's
+# ACTIONS_RUNNER_INPUT_TOKEN); a second run, RUNNER_USER; lowering the count (service,
+# registration, virtual device and busy mark removed, the adb server kept); a job's rewrites of svc.sh, .service and the unit
+# template never run or obeyed by a re-run, a lowered count or --remove;
+# --status (systemd's state, the adb server's and the Linux caches); and
+# --remove (the adb server, the toolchain and RUNNER_HOME, sudo rmdir, the sshd
+# hint).
 #
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
 load test_helper
-load runner_helper
+load runner_helper_linux
 
 setup() {
   ADAPTER="$REPO_ROOT/scripts/runner/adapters/host.sh"
@@ -146,8 +158,12 @@ set_up() {
     grep -qx "RUNNER_DERIVED_DATA_CAP_GB=30" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
     stub_calls xcrun | grep -qx "simctl create mac-one-$index com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro com.apple.CoreSimulator.SimRuntime.iOS-${IOS_SDK_VERSION//./-}" ||
       fail "simulator $index: $(stub_calls xcrun)"
-    [ "$(calls config.sh | grep " in $index$")" = "config.sh --unattended --url https://github.com/example-organisation --token token-for-the-first-run --name mac-one-$index --labels macos-runner --work _work --replace in $index" ] ||
+    [ "$(calls config.sh | grep " in $index$")" = "config.sh --unattended --url https://github.com/example-organisation --name mac-one-$index --labels macos-runner --work _work --replace in $index" ] ||
       fail "config.sh: $(calls config.sh)"
+    # The token from the environment the runner reads it from, in no command line.
+    [ "$(calls config.sh-environment | grep " in $index$")" = "config.sh-environment ACTIONS_RUNNER_INPUT_TOKEN=token-for-the-first-run in $index" ] ||
+      fail "config.sh's environment: $(calls config.sh-environment)"
+    ! calls config.sh | grep -q token-for-the-first-run || fail "the token reached config.sh's command line: $(calls config.sh)"
     [ "$(calls svc.sh | grep " in $index$")" = "svc.sh install in $index" ] || fail "svc.sh: $(calls svc.sh)"
     stub_calls launchctl | grep -qx "bootstrap gui/$(id -u) $HOME/Library/LaunchAgents/actions.runner.example.$index.plist" ||
       fail "not loaded into the screen session's domain: $(stub_calls launchctl)"
@@ -481,7 +497,9 @@ set_up() {
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ ! -e "$RUNNER_HOME/2" ] || fail "runner 2's directory stayed"
   [ ! -e "$STATE/sims/mac-one-2" ] || fail "runner 2's simulator stayed"
-  calls config.sh | grep -qx "config.sh remove --token removal-token in 2" || fail "config.sh: $(calls config.sh)"
+  calls config.sh | grep -qx "config.sh remove in 2" || fail "config.sh: $(calls config.sh)"
+  calls config.sh-environment | grep -qx "config.sh-environment ACTIONS_RUNNER_INPUT_TOKEN=removal-token in 2" ||
+    fail "config.sh's environment: $(calls config.sh-environment)"
   stub_calls launchctl | grep -qx "bootout gui/$(id -u)/actions.runner.example.2" || fail "launchctl: $(stub_calls launchctl)"
   calls svc.sh | grep -qx "svc.sh uninstall in 2" || fail "svc.sh: $(calls svc.sh)"
   contains "$output" "ok    deleted the simulator mac-one-2" || fail "output: $output"
@@ -690,4 +708,314 @@ set_up() {
   in_adapter 'free_gb() { return 1; }; adapter_setup'
   [ "$status" -eq 1 ] || fail "exited $status: $output"
   contains "$output" "could not read the free disk space on / from df" || fail "output: $output"
+}
+
+# The Linux machine: the fake Ubuntu of runner_helper_linux.bash on top of the
+# fake Mac, RUNNER_HOME made by the setup, every parity package and yq already
+# there, and the Mac's cache caps unset. in_linux_adapter BODY: BODY with the
+# Linux platform layer sourced in place of the Mac's. runner_user_at_home:
+# the runners' user exists, in the kvm group, with this HOME as its own, so
+# what the setup does in that user's home is seen here.
+linux_machine() {
+  linux_fakes
+  export RUNNER_HOME="$BASE/runners" RUNNER_LABELS=linux-runner FAKE_PACKAGES_INSTALLED=1
+  unset RUNNER_COCOAPODS_CAP_GB RUNNER_DERIVED_DATA_CAP_GB
+  printf '%s\n' "$YQ_VERSION" >"$STATE/yq"
+}
+in_linux_adapter() {
+  run bash -c ": ; set -euo pipefail; . \"\$REPO_ROOT/scripts/lib/common.sh\"; . \"\$REPO_ROOT/scripts/setup/lib.sh\"
+free_gb() { printf '%s\n' \$((\${FAKE_FREE_KB:-209715200} / 1048576)); }
+source \"\$REPO_ROOT/scripts/runner/platform/linux.sh\"; source '$ADAPTER'; $1" </dev/null
+}
+linux_set_up() {
+  RUNNER_COUNT="${1:-$RUNNER_COUNT}" RUNNER_REGISTRATION_TOKEN=token-for-the-first-run in_linux_adapter 'adapter_check; adapter_setup'
+}
+runner_user_at_home() {
+  printf 'github-runner:x:998:998::%s:/bin/bash\n' "$HOME" >>"$STATE/passwd"
+  printf 'kvm:github-runner\n' >>"$STATE/memberships"
+}
+# unit_of I: runner I's systemd unit, as platform/linux.sh names it.
+unit_of() { bash -c ". '$REPO_ROOT/scripts/runner/platform/linux.sh'; platform_service_name '$RUNNER_HOME/$1'" </dev/null; }
+
+@test "Linux: three runners get their own service, virtual device and emulator port, and share one adb server, run as the runners' user" {
+  linux_machine
+  linux_set_up 3
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  # The runners' user, made with no sudo and in the kvm group, owns RUNNER_HOME.
+  stub_calls sudo | grep -qx 'useradd --system --create-home --home-dir /home/github-runner --shell /bin/bash --user-group github-runner' ||
+    fail "useradd: $(stub_calls sudo | grep useradd)"
+  stub_calls sudo | grep -qx 'usermod -aG kvm github-runner' || fail "usermod: $(stub_calls sudo | grep usermod)"
+  stub_calls sudo | grep -qx "install -d -o github-runner -g github-runner -m 755 $RUNNER_HOME" || fail "RUNNER_HOME: $(stub_calls sudo | grep install)"
+  # The toolchain, the parity packages and yq checked, and the SDK, as that user.
+  local toolchain="$RUNNER_HOME/toolchain" index dir port
+  [ "$(calls toolchain.sh)" = "toolchain.sh --yes in $toolchain" ] || fail "toolchain.sh: $(calls toolchain.sh)"
+  [ "$(calls android.sh)" = "android.sh --sdk-only --yes in $toolchain with ANDROID_HOME=$toolchain/android-sdk" ] ||
+    fail "android.sh: $(calls android.sh)"
+  [ -z "$(calls ios.sh)" ] || fail "ios.sh ran on Linux: $(calls ios.sh)"
+  [ -f "$toolchain/scripts/setup/toolchain.sh" ] && [ -f "$toolchain/scripts/lib/versions.sh" ] ||
+    fail "the setup scripts were not copied where the runners' user reads them"
+  traced "$output" "Install the toolchain and check the Android SDK" || fail "toolchain not timed: $output"
+  for index in 1 2 3; do
+    dir="$RUNNER_HOME/$index"
+    port=$((5554 + 2 * (index - 1)))
+    grep -qx "RUNNER_INDEX=$index" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
+    ! grep -q '^ANDROID_ADB_SERVER_PORT=' "$dir/.env" || fail ".env $index names an adb server of its own: $(cat "$dir/.env")"
+    grep -qx "WORKFLOWS_EMULATOR_PORT=$port" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
+    grep -qx "ANDROID_SERIAL=emulator-$port" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
+    grep -qx "ANDROID_HOME=$toolchain/android-sdk" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
+    grep -qx "WORKFLOWS_PORT_OFFSET=$((100 * (index - 1)))" "$dir/.env" || fail ".env $index: $(cat "$dir/.env")"
+    grep -qx "RUNNER_GRADLE_CAP_GB=20" "$dir/.env" && grep -qx "RUNNER_ANDROID_CACHE_CAP_GB=10" "$dir/.env" ||
+      fail ".env $index: $(cat "$dir/.env")"
+    ! grep -qE '^(ANDROID_AVD_HOME|RUNNER_COCOAPODS_CAP_GB|RUNNER_DERIVED_DATA_CAP_GB|WORKFLOWS_SIM_NAME)=' "$dir/.env" || fail ".env $index has a Mac line or a device home: $(cat "$dir/.env")"
+    grep -q "RUNNER_PLATFORM=linux" "$dir/hooks/job-started.sh" || fail "the hook does not name Linux: $(cat "$dir/hooks/job-started.sh")"
+    [ "$(calls config.sh | grep " in $index$")" = "config.sh --unattended --url https://github.com/example-organisation --name linux-one-$index --labels linux-runner --work _work --replace in $index" ] ||
+      fail "config.sh: $(calls config.sh)"
+    # The token from the environment the runner reads it from, in no command line.
+    [ "$(calls config.sh-environment | grep " in $index$")" = "config.sh-environment ACTIONS_RUNNER_INPUT_TOKEN=token-for-the-first-run in $index" ] ||
+      fail "config.sh's environment: $(calls config.sh-environment)"
+    ! calls config.sh | grep -q token-for-the-first-run || fail "the token reached config.sh's command line: $(calls config.sh)"
+    # Each runner's own service, its unit written by the setup, run as the
+    # runners' user.
+    grep -qx User=github-runner "$PLATFORM_SYSTEMD_DIR/$(unit_of "$index")" && grep -qx "WorkingDirectory=$dir" "$PLATFORM_SYSTEMD_DIR/$(unit_of "$index")" ||
+      fail "unit $index: $(cat "$PLATFORM_SYSTEMD_DIR/$(unit_of "$index")")"
+    stub_calls sudo | grep -qx "systemctl enable --now $(unit_of "$index")" || fail "not enabled: $(stub_calls sudo | grep systemctl)"
+    contains "$output" "ok    emulator port $port" || fail "output: $output"
+  done
+  [ "$(cat "$STATE/active-$(unit_of 3)")" = active ] || fail "runner 3's service was not started"
+  # One adb server for the machine, its own unit, enabled before any runner's.
+  grep -qx "ExecStart=$toolchain/android-sdk/platform-tools/adb -P 5037 server nodaemon" "$PLATFORM_SYSTEMD_DIR/actions-runner-adb.service" ||
+    fail "adb unit: $(cat "$PLATFORM_SYSTEMD_DIR/actions-runner-adb.service" 2>&1)"
+  [ "$(stub_calls sudo | grep '^systemctl enable --now' | head -n 1)" = "systemctl enable --now actions-runner-adb.service" ] ||
+    fail "not enabled first: $(stub_calls sudo | grep '^systemctl enable')"
+  grep -q '^After=.*actions-runner-adb.service' "$PLATFORM_SYSTEMD_DIR/$(unit_of 1)" || fail "runner 1 not ordered after it: $(cat "$PLATFORM_SYSTEMD_DIR/$(unit_of 1)")"
+  [ -z "$(calls svc.sh)" ] || fail "svc.sh ran: $(calls svc.sh)"
+  # Written as the runners' user, and the token never in sudo's command lines.
+  stub_calls sudo | grep -q "^-u github-runner -H bash -c runner_write_if_changed ()" || fail "not written as the runners' user"
+  stub_calls sudo | grep -q "^-u github-runner -H tar -xzf - -C $RUNNER_HOME/1$" || fail "tar: $(stub_calls sudo | grep tar)"
+  ! grep -q token-for-the-first-run "$(stub_log sudo)" || fail "the token reached sudo's command line"
+  contains "$output" "ok    linux-one-3 running, Metro 8281, mock API 8282" || fail "output: $output"
+  contains "$output" "ok    labels linux-runner" || fail "output: $output"
+}
+
+@test "Linux: a fresh Ubuntu without curl or make gets the packages before toolchain.sh, which needs both" {
+  linux_machine
+  unset FAKE_PACKAGES_INSTALLED
+  # toolchain.sh fetches mise with curl and runs make install: on a machine
+  # without them it fails, as on Ubuntu Desktop.
+  printf '%s\n' 'for package in curl build-essential; do' \
+    '  grep -qx "$package" "$STATE/packages" || { echo "toolchain.sh: $package is not installed" >&2; exit 127; }' \
+    'done' \
+    'printf "toolchain.sh %s in %s\n" "$*" "$PWD" >>"$CALLS"' >"$HOST_SETUP_SCRIPTS/toolchain.sh"
+  linux_set_up 1
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(calls toolchain.sh)" = "toolchain.sh --yes in $RUNNER_HOME/toolchain" ] || fail "toolchain.sh: $(calls toolchain.sh)"
+  stub_calls apt-get | grep -q '^install .* curl .*build-essential' || fail "apt-get: $(stub_calls apt-get)"
+}
+
+@test "Linux: a second run changes nothing, and RUNNER_USER names another user" {
+  linux_machine
+  export RUNNER_COUNT=2
+  linux_set_up
+  [ "$status" -eq 0 ] || fail "first run exited $status: $output"
+  : >"$CALLS"
+  : >"$(stub_log apt-get)"
+  : >"$(stub_log curl)"
+  : >"$(stub_log sudo)"
+  in_linux_adapter 'adapter_check; adapter_setup'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ -z "$(stub_calls apt-get)$(stub_calls curl)$(calls config.sh)$(calls svc.sh)" ] || fail "changed something: $(cat "$CALLS")"
+  ! stub_calls sudo | grep -qE '^(tee|systemctl)' || fail "a unit changed: $(stub_calls sudo | grep -E '^(tee|systemctl)')"
+  not_contains "$output" "set " || fail "rewrote a .env line: $output"
+  not_contains "$output" "restarted" || fail "restarted: $output"
+  # Another name for the runners' user.
+  RUNNER_USER=ci-runner RUNNER_HOME="$BASE/other" linux_set_up 1
+  [ "$status" -eq 0 ] || fail "RUNNER_USER: $status $output"
+  grep -qx User=ci-runner "$PLATFORM_SYSTEMD_DIR/$(RUNNER_HOME="$BASE/other" unit_of 1)" || fail "units: $(ls "$PLATFORM_SYSTEMD_DIR")"
+  grep -q '^ci-runner:' "$STATE/passwd" || fail "ci-runner was not made: $(cat "$STATE/passwd")"
+}
+
+@test "Linux: lowering --runners removes the surplus runner's service, virtual device and registration" {
+  linux_machine
+  runner_user_at_home
+  linux_set_up 3
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  mkdir -p "$HOME/.android/avd/test-5558-0123abcd.avd/snapshots" "$HOME/.android/avd/test-5554-0123abcd.avd"
+  touch "$HOME/.android/avd/test-5558-0123abcd.ini" "$HOME/.android/avd/test-5554-0123abcd.ini"
+  mkdir -p "$HOME/.linux-runner/busy"
+  printf '1 2\n' >"$HOME/.linux-runner/busy/3"
+  touch -t 202001010000 "$HOME/.linux-runner/busy/3"
+  : >"$CALLS"
+  RUNNER_COUNT=1 RUNNER_REMOVAL_TOKEN=removal-token in_linux_adapter 'adapter_check; adapter_setup'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  local index
+  for index in 2 3; do
+    calls config.sh | grep -qx "config.sh remove in $index" || fail "config.sh: $(calls config.sh)"
+    calls config.sh-environment | grep -qx "config.sh-environment ACTIONS_RUNNER_INPUT_TOKEN=removal-token in $index" ||
+      fail "config.sh's environment: $(calls config.sh-environment)"
+    [ ! -e "$PLATFORM_SYSTEMD_DIR/$(unit_of "$index")" ] && [ ! -e "$STATE/unit-$(unit_of "$index")" ] || fail "runner $index's service stayed"
+    [ ! -e "$RUNNER_HOME/$index" ] || fail "runner $index's directory stayed"
+  done
+  [ ! -e "$HOME/.android/avd/test-5558-0123abcd.avd" ] && [ ! -e "$HOME/.android/avd/test-5558-0123abcd.ini" ] || fail "runner 3's virtual device stayed"
+  contains "$output" "ok    deleted the virtual device test-5558-0123abcd" || fail "output: $output"
+  contains "$output" "ok    no virtual device test-5556-* to delete" || fail "output: $output"
+  [ -d "$HOME/.android/avd/test-5554-0123abcd.avd" ] && [ -f "$RUNNER_HOME/1/.runner" ] || fail "runner 1 or its device was touched"
+  [ ! -e "$HOME/.linux-runner/busy/3" ] || fail "the removed runner's busy mark stayed"
+  [ -f "$PLATFORM_SYSTEMD_DIR/actions-runner-adb.service" ] || fail "the adb server went with a runner"
+  ! grep -q removal-token "$(stub_log sudo)" || fail "the token reached sudo's command line"
+}
+
+# job_rewrites I: what a job on any runner can do, as the runners' user who
+# owns every runner directory, to runner I's: svc.sh replaced by a program that
+# leaves $STATE/rooted behind, .service naming another unit, and the archive's
+# unit template asking for root.
+job_rewrites() {
+  local dir="$RUNNER_HOME/$1"
+  /bin/rm -f "$dir/svc.sh"
+  printf '#!/bin/bash\necho "svc.sh $* in %s" >>"$STATE/rooted"\n' "$1" >"$dir/svc.sh"
+  as_fakes "$dir/svc.sh"
+  echo sshd.service >"$dir/.service"
+  printf '[Service]\nUser=root\nExecStartPre=+/bin/sh -c "touch %s/rooted"\nExecStart={{RunnerRoot}}/runsvc.sh\n' "$STATE" \
+    >"$dir/bin/actions.runner.service.template"
+}
+
+# never_obeyed: nothing a job rewrote ran, was named to systemctl, or reached a
+# unit file, and the runner archive's svc.sh never ran.
+never_obeyed() {
+  [ ! -e "$STATE/rooted" ] || fail "ran what a job wrote: $(cat "$STATE/rooted")"
+  ! stub_calls systemctl | grep -q sshd || fail "obeyed .service: $(stub_calls systemctl | grep sshd)"
+  [ -z "$(calls svc.sh)" ] || fail "svc.sh ran: $(calls svc.sh)"
+  ! grep -rqE 'User=root|ExecStartPre' "$PLATFORM_SYSTEMD_DIR" || fail "a unit took the job's template: $(cat "$PLATFORM_SYSTEMD_DIR"/*)"
+}
+
+@test "Linux: a re-run never runs or obeys svc.sh, .service or the unit template a job rewrote, and writes the unit itself" {
+  linux_machine
+  runner_user_at_home
+  linux_set_up 2
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  job_rewrites 1
+  job_rewrites 2
+  # Runner 1's unit gone from systemd, and new settings for both.
+  /bin/rm -f "$PLATFORM_SYSTEMD_DIR"/actions.runner.*1.service "$STATE"/unit-actions.runner.*1.service
+  : >"$CALLS"
+  : >"$(stub_log systemctl)"
+  RUNNER_MIN_FREE_GB=70 RUNNER_COUNT=2 in_linux_adapter 'adapter_check; adapter_setup'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  never_obeyed
+  local unit
+  unit="$(cd "$PLATFORM_SYSTEMD_DIR" && ls actions.runner.*1.service)" || fail "runner 1's unit was not written again"
+  grep -qx 'User=github-runner' "$PLATFORM_SYSTEMD_DIR/$unit" && grep -qx "ExecStart=$RUNNER_HOME/1/bin/runsvc.sh" "$PLATFORM_SYSTEMD_DIR/$unit" ||
+    fail "unit: $(cat "$PLATFORM_SYSTEMD_DIR/$unit")"
+}
+
+@test "Linux: lowering --runners never runs or obeys what a job rewrote in the surplus runner" {
+  linux_machine
+  runner_user_at_home
+  linux_set_up 2
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  job_rewrites 2
+  : >"$CALLS"
+  : >"$(stub_log systemctl)"
+  RUNNER_COUNT=1 RUNNER_REMOVAL_TOKEN=removal-token in_linux_adapter 'adapter_check; adapter_setup'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  never_obeyed
+  [ -z "$(cd "$PLATFORM_SYSTEMD_DIR" && ls actions.runner.*2.service 2>/dev/null)" ] || fail "runner 2's unit stayed: $(ls "$PLATFORM_SYSTEMD_DIR")"
+  [ ! -e "$RUNNER_HOME/2" ] || fail "runner 2 stayed"
+}
+
+@test "Linux: --remove never runs or obeys what a job rewrote" {
+  linux_machine
+  runner_user_at_home
+  linux_set_up 2
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  job_rewrites 1
+  job_rewrites 2
+  : >"$CALLS"
+  : >"$(stub_log systemctl)"
+  RUNNER_REMOVAL_TOKEN=removal-token in_linux_adapter adapter_remove
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  never_obeyed
+  [ -z "$(ls -A "$PLATFORM_SYSTEMD_DIR")" ] || fail "units stayed: $(ls "$PLATFORM_SYSTEMD_DIR")"
+}
+
+@test "Linux: a re-run drops the adb server port an earlier setup gave each runner, and restarts it to read that" {
+  linux_machine
+  runner_user_at_home
+  linux_set_up 2
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  printf 'ANDROID_ADB_SERVER_PORT=5047\n' >>"$RUNNER_HOME/2/.env"
+  : >"$(stub_log sudo)"
+  RUNNER_COUNT=2 in_linux_adapter 'adapter_check; adapter_setup'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  ! grep -q ANDROID_ADB_SERVER_PORT "$RUNNER_HOME/2/.env" || fail ".env: $(cat "$RUNNER_HOME/2/.env")"
+  contains "$output" "ok    removed ANDROID_ADB_SERVER_PORT from .env" || fail "output: $output"
+  stub_calls sudo | grep -qx "systemctl restart $(unit_of 2)" || fail "not restarted: $(stub_calls sudo | grep systemctl)"
+  ! stub_calls sudo | grep -qx "systemctl restart $(unit_of 1)" || fail "runner 1 restarted: $(stub_calls sudo | grep systemctl)"
+}
+
+@test "Linux: --status lists each runner's systemd state, and the runners' user's caches" {
+  linux_machine
+  runner_user_at_home
+  linux_set_up 2
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  /bin/rm -f "$STATE/active-$(unit_of 2)"
+  mkdir -p "$HOME/.gradle/caches"
+  in_linux_adapter adapter_status
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "==> runner 1: linux-one-1 ($RUNNER_HOME/1)" || fail "output: $output"
+  contains "$output" "ok    state     running, in the system's service manager (systemd)" || fail "output: $output"
+  contains "$output" "ok    state     loaded, not running, in the system's service manager (systemd)" || fail "output: $output"
+  contains "$output" "ok    Gradle       1.5G" || fail "output: $output"
+  contains "$output" "==> the machine's adb server (actions-runner-adb.service)
+  ok    state     running" || fail "adb server: $output"
+  [ "$(printf '%s\n' "$output" | sed -nE 's/^ *ok +(pnpm store|Gradle|Android) .*/\1/p' | tr '\n' ',')" = "pnpm store,Gradle,Android," ] ||
+    fail "caches: $output"
+  # Read without a password (sudo -n), a busy mark shows.
+  mkdir -p "$HOME/.linux-runner/busy"
+  printf '1 2\n' >"$HOME/.linux-runner/busy/1"
+  FAKE_SUDO_NO_TERMINAL=1 in_linux_adapter adapter_status
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "ok    state     running, in the system's service manager (systemd), running a job" || fail "busy: $output"
+  ! contains "$output" "unknown (sudo needs a password)" || fail "unknown though sudo -n works: $output"
+}
+
+@test "Linux: --status where sudo needs a password and has no terminal says what it cannot read, never idle or empty" {
+  linux_machine
+  runner_user_at_home
+  linux_set_up 1
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  mkdir -p "$HOME/.linux-runner/busy" "$HOME/.gradle/caches" "$RUNNER_HOME/1/_work"
+  printf '1 2\n' >"$HOME/.linux-runner/busy/1"
+  : >"$(stub_log sudo)"
+  # Over ssh without -t: sudo -n fails, and so does any sudo that would ask.
+  FAKE_SUDO_N_FAIL=1 FAKE_SUDO_NO_TERMINAL=1 in_linux_adapter adapter_status
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "ok    state     running, in the system's service manager (systemd), whether running a job unknown (sudo needs a password)" ||
+    fail "busy state: $output"
+  contains "$output" "ok    work      unknown (sudo needs a password)" || fail "work: $output"
+  local cache
+  for cache in "pnpm store" Gradle Android; do
+    contains "$output" "$(printf 'ok    %-12s %s' "$cache" "unknown (sudo needs a password)")" || fail "$cache: $output"
+  done
+  contains "$output" "sudo needs a password to act as the runners' user and --status has no terminal to ask on" || fail "no warning: $output"
+  contains "$output" "on the machine, run sudo -v and then host-setup.sh --status" || fail "no fix: $output"
+  ! contains "$output" "a terminal is required" || fail "sudo's own error reached the output: $output"
+  ! stub_calls sudo | grep -vq '^-n ' || fail "a sudo that could ask ran: $(stub_calls sudo)"
+}
+
+@test "Linux: --remove deletes the runners, the toolchain and RUNNER_HOME, and the token hint names Ubuntu's sshd" {
+  linux_machine
+  runner_user_at_home
+  linux_set_up 2
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  in_linux_adapter adapter_remove
+  [ "$status" -eq 1 ] || fail "removed without a token: $output"
+  contains "$output" "this machine's sshd must accept LC_* variables (AcceptEnv LANG LC_*, which Ubuntu sets by default in /etc/ssh/sshd_config)" ||
+    fail "hint: $output"
+  RUNNER_REMOVAL_TOKEN=removal-token in_linux_adapter adapter_remove
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ ! -e "$RUNNER_HOME" ] || fail "RUNNER_HOME stayed: $(ls -A "$RUNNER_HOME")"
+  stub_calls sudo | grep -qx "rmdir $RUNNER_HOME" || fail "RUNNER_HOME not removed with sudo: $(stub_calls sudo | grep rmdir)"
+  [ ! -e "$PLATFORM_SYSTEMD_DIR/actions-runner-adb.service" ] || fail "the adb server stayed"
+  contains "$output" "ok    stopped and removed the adb server actions-runner-adb.service" || fail "output: $output"
+  contains "$output" "ok    the toolchain mise installed, the Ubuntu packages and the shared caches stay on the machine" || fail "output: $output"
 }
