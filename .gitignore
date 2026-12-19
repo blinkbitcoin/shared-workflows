@@ -17,3 +17,6 @@ lefthook-local.yml
 
 # Each integration run's logs, requests and artifacts (make test-integration).
 .integration/
+
+# Installed dependencies of packages under packages/ (e.g. packages/story-contract).
+node_modules/

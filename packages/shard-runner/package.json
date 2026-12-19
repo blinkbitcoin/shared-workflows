@@ -1,0 +1,51 @@
+{
+  "name": "@blinkbitcoin/shard-runner",
+  "version": "0.1.0",
+  "description": "Pluggable on-demand E2E runner toolbox: shard user-story flows by namespace, area, group, or family and execute across Namespace.so, local parallel emulators, or custom providers.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/blinkbitcoin/shared-workflows.git",
+    "directory": "packages/shard-runner"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "bin": {
+    "shard-runner": "./bin/shard-runner.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.mts",
+      "default": "./lib/index.mjs"
+    },
+    "./sharding": {
+      "types": "./lib/sharding.d.mts",
+      "default": "./lib/sharding.mjs"
+    },
+    "./orchestrator": {
+      "types": "./lib/orchestrator.d.mts",
+      "default": "./lib/orchestrator.mjs"
+    },
+    "./providers/namespace": {
+      "types": "./lib/providers/namespace.d.mts",
+      "default": "./lib/providers/namespace.mjs"
+    },
+    "./providers/local": {
+      "types": "./lib/providers/local.d.mts",
+      "default": "./lib/providers/local.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": ">=26"
+  }
+}
