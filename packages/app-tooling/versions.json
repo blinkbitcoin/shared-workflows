@@ -5,7 +5,7 @@
     "shellcheck": { "version": "0.11.0", "args": ["--version"], "match": "exact", "release": { "repository": "koalaman/shellcheck", "tagPrefix": "v" } },
     "typos": { "version": "1.52.2", "args": ["--version"], "match": "exact", "release": { "repository": "crate-ci/typos", "tagPrefix": "v" } },
     "yq": { "version": "4.54.3", "args": ["--version"], "match": "exact", "release": { "repository": "mikefarah/yq", "tagPrefix": "v" } },
-    "lefthook": { "version": "2.2.4", "args": ["version"], "match": "exact", "release": { "repository": "evilmartians/lefthook", "tagPrefix": "v" } },
+    "lefthook": { "version": "2.3.2", "args": ["version"], "match": "exact", "release": { "repository": "evilmartians/lefthook", "tagPrefix": "v" } },
     "zizmor": { "version": "1.33.1", "args": ["--version"], "match": "exact", "release": { "repository": "zizmorcore/zizmor", "tagPrefix": "v" } },
     "gitleaks": { "version": "8.30.1", "args": ["version"], "match": "exact", "release": { "repository": "gitleaks/gitleaks", "tagPrefix": "v" } },
     "bats": { "version": "1.14.0", "args": ["--version"], "match": "exact", "release": { "repository": "bats-core/bats-core", "tagPrefix": "v" } },

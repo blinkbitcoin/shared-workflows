@@ -23,7 +23,7 @@ export ACTIONLINT_VERSION="1.7.12"
 export SHELLCHECK_VERSION="0.11.0"
 export YQ_VERSION="4.54.3"
 export TYPOS_VERSION="1.52.2"
-export LEFTHOOK_VERSION="2.2.4"
+export LEFTHOOK_VERSION="2.3.2"
 export ZIZMOR_VERSION="1.33.1"
 export GITLEAKS_VERSION="8.30.1"
 # bundletool derives the universal APK from the .aab in the android build lane;
