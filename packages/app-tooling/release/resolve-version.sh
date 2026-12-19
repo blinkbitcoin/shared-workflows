@@ -68,7 +68,7 @@ extract_version() {
 version=""
 origin=""
 
-tag="$(git tag --points-at HEAD 2>/dev/null | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)"
+tag="$(git tag --points-at HEAD 2>/dev/null | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed -n 1p || true)"
 if [ -n "$tag" ]; then
   version="${tag#v}"
   origin="tag at HEAD ($tag)"
@@ -140,7 +140,7 @@ if [ -z "$version" ] && [ -n "${GH_TOKEN:-}" ] && command -v gh >/dev/null 2>&1;
 fi
 
 if [ -z "$version" ]; then
-  last="$(git tag --list 'v*' --sort=-v:refname 2>/dev/null | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)"
+  last="$(git tag --list 'v*' --sort=-v:refname 2>/dev/null | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed -n 1p || true)"
   if [ -n "$last" ]; then
     base="${last#v}"
     origin="patch bump of the newest stable tag ($last)"

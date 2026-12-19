@@ -289,9 +289,9 @@ platform_check() {
   step "Ubuntu, systemd and disk"
   release="${PLATFORM_OS_RELEASE:-/etc/os-release}"
   [ -r "$release" ] || die "could not read $release; the runners are set up on Ubuntu 24.04 or 26.04 LTS"
-  id="$(sed -n 's/^ID=//p' "$release" | tr -d '"' | head -n 1)"
-  version="$(sed -n 's/^VERSION_ID=//p' "$release" | tr -d '"' | head -n 1)"
-  name="$(sed -n 's/^PRETTY_NAME=//p' "$release" | tr -d '"' | head -n 1)"
+  id="$(sed -n 's/^ID=//p' "$release" | tr -d '"' | sed -n 1p)"
+  version="$(sed -n 's/^VERSION_ID=//p' "$release" | tr -d '"' | sed -n 1p)"
+  name="$(sed -n 's/^PRETTY_NAME=//p' "$release" | tr -d '"' | sed -n 1p)"
   [ "$id" = ubuntu ] || die "this machine runs ${name:-${id:-an unknown system}}; the runners are set up on Ubuntu 24.04 or 26.04 LTS"
   case "$version" in
     24.04 | 26.04) ;;

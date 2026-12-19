@@ -59,3 +59,23 @@ load test_helper
   [[ "$output" == *"No forensics files were produced."* ]] || fail "assertion failed; output: $output"
   [[ "$output" == *"2 passed, 1 failed"* ]] || fail "assertion failed; output: $output"
 }
+
+# Without yq the counts are read with grep. Past a pipe's buffer, `| head -1`
+# exiting after the first attribute killed the grep still writing with SIGPIPE,
+# and the `|| true` turned that into empty counts: "0 passed, 0 failed".
+@test "without yq the first tests and failures attributes win over thousands of later ones" {
+  local junit="$BATS_TEST_TMPDIR/junit.xml" no_yq="" dir
+  {
+    printf '<testsuite tests="5" failures="2">\n'
+    awk 'BEGIN { for (i = 0; i < 200000; i++) print "<testcase tests=\"9\" failures=\"9\"/>" }'
+    printf '</testsuite>\n'
+  } > "$junit"
+  local IFS=:
+  for dir in $PATH; do
+    [ -x "$dir/yq" ] || no_yq="${no_yq:+$no_yq:}$dir"
+  done
+  unset IFS
+  PATH="$no_yq" run bash "$REPO_ROOT/scripts/ci/artifact-summary.sh" "E2E Results" "https://example.com/artifact/1" "$junit"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "3 passed, 2 failed" || fail "wrong counts: $output"
+}

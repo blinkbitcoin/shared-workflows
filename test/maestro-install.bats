@@ -213,3 +213,14 @@ $MAESTRO_PIN"
   run bash "$REPO_ROOT/packages/app-tooling/ci/maestro-install.sh"
   [ "$status" -eq 0 ] || fail "the packaged copy did not run: $output"
 }
+
+@test "a version output of thousands of numbers is read at its first one" {
+  # More than a pipe holds (64 KiB) of numbers: a `| head -1` leaves grep writing
+  # into a closed pipe, pipefail reads the pin as missing and the install is redone.
+  awk -v pin="$MAESTRO_PIN" 'BEGIN { print pin; for (i = 0; i < 20000; i++) print "9.9.9" }' > "$BATS_TEST_TMPDIR/versions"
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$BATS_TEST_TMPDIR/versions" > "$HOME/.maestro/bin/maestro"
+  chmod +x "$HOME/.maestro/bin/maestro"
+  install
+  [ "$status" -eq 0 ] || fail "expected success, got $status: $output"
+  [ ! -s "$CURL_CALLS" ] || fail "downloaded anyway: $(cat "$CURL_CALLS")"
+}

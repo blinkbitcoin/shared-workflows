@@ -35,7 +35,7 @@ case "$key" in
       die "the consumer's working directory does not exist: ${GITHUB_WORKSPACE:-$PWD}/${WORKING_DIRECTORY:-.}"
     # `|| ws=""`: find fails on a missing ios/, and pipefail would end the
     # script there without a word.
-    ws="$(find "$root/ios" -maxdepth 1 -name '*.xcworkspace' 2>/dev/null | head -1)" || ws=""
+    ws="$(find "$root/ios" -maxdepth 1 -name '*.xcworkspace' 2>/dev/null | sed -n 1p)" || ws=""
     [ -n "$ws" ] || die "no ios/*.xcworkspace in $root - run prebuild.sh ios and pods.sh first"
     ws_name="$(basename "$ws" .xcworkspace)"
     # The workspace name is what we return, always. The Expo config is only a

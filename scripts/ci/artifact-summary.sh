@@ -33,8 +33,8 @@ if [ -n "$junit" ]; then
     tests=$(yq -p xml -o json -r '(.testsuites."+@tests" // .testsuite."+@tests") // ""' "$junit")
     failures=$(yq -p xml -o json -r '(.testsuites."+@failures" // .testsuite."+@failures") // "0"' "$junit")
   else
-    tests=$(grep -o 'tests="[0-9]*"' "$junit" | head -1 | grep -o '[0-9]*' || true)
-    failures=$(grep -o 'failures="[0-9]*"' "$junit" | head -1 | grep -o '[0-9]*' || true)
+    tests=$(grep -o 'tests="[0-9]*"' "$junit" | sed -n 1p | grep -o '[0-9]*' || true)
+    failures=$(grep -o 'failures="[0-9]*"' "$junit" | sed -n 1p | grep -o '[0-9]*' || true)
   fi
   tests="${tests:-0}"
   failures="${failures:-0}"

@@ -147,6 +147,13 @@ A=9" ] || fail ".env: $(cat "$W/r/.env")"
   [ "$status" -eq 0 ] && [ -z "$output" ] || fail "missing: $status $output"
 }
 
+@test "runner_env_get prints the first value of a key that thousands of lines repeat" {
+  mkdir -p "$W/r"
+  awk 'BEGIN { print "A=first"; for (i = 0; i < 20000; i++) print "A=again" }' >"$W/r/.env"
+  in_lib "runner_env_get '$W/r/.env' A"
+  [ "$status" -eq 0 ] && [ "$output" = first ] || fail "A: $status $output"
+}
+
 @test "runner_take_lock takes a free lock with this shell's process id, and runner_release_lock lets it go" {
   in_lib "runner_take_lock '$LOCK' 0; [ \"\$(cat '$LOCK/pid')\" = \"\$\$\" ] && echo held; runner_release_lock '$LOCK'; [ ! -e '$LOCK' ] && echo released"
   [ "$status" -eq 0 ] || fail "exited $status: $output"

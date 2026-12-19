@@ -21,8 +21,8 @@ sec_enabled binaries
 apk="${APK:-}"
 ipa="${IPA:-}"
 if [ -n "${SECURITY_BINARIES_DIR:-}" ]; then
-  [ -n "$apk" ] || apk="$(find "$SECURITY_BINARIES_DIR" -maxdepth 1 -name '*.apk' | sort | head -1)"
-  [ -n "$ipa" ] || ipa="$(find "$SECURITY_BINARIES_DIR" -maxdepth 1 -name '*.ipa' | sort | head -1)"
+  [ -n "$apk" ] || apk="$(find "$SECURITY_BINARIES_DIR" -maxdepth 1 -name '*.apk' | sort | sed -n 1p)"
+  [ -n "$ipa" ] || ipa="$(find "$SECURITY_BINARIES_DIR" -maxdepth 1 -name '*.ipa' | sort | sed -n 1p)"
 fi
 if [ -z "$apk" ] && [ -z "$ipa" ]; then
   sec_skip binaries "no binaries to check (set APK and/or IPA, or SECURITY_BINARIES_DIR)"
@@ -79,7 +79,7 @@ if [ -n "$apk" ]; then
     # The network security config is a resource, named by its identifier in
     # the manifest. Resource shrinking can rename the file, so the path comes
     # from the resource table rather than from a guess at res/xml/*.
-    ref="$(sed -n 's/.*:networkSecurityConfig([^)]*)=@\(0x[0-9a-f]*\).*/\1/p' "$work/manifest.txt" | head -1)"
+    ref="$(sed -n 's/.*:networkSecurityConfig([^)]*)=@\(0x[0-9a-f]*\).*/\1/p' "$work/manifest.txt" | sed -n 1p)"
     if [ -n "$ref" ]; then
       path="$("$aapt2" dump resources "$apk" | awk -v id="$ref" '$1 == "resource" && $2 == id { found = 1; next } found && /\(file\)/ { print $3; exit }')"
       [ -n "$path" ] || {
@@ -112,7 +112,7 @@ if [ -n "$ipa" ]; then
     unzip -q -o "$ipa" 'Payload/*.app/Info.plist' 'Payload/*.app/embedded.mobileprovision' -d "$work/ipa" 2>/dev/null || true
     # `|| true`: with no Payload/ at all, find fails, and under pipefail that
     # would end the script with no message instead of reaching the one below.
-    info="$(find "$work/ipa/Payload" -maxdepth 2 -name Info.plist 2>/dev/null | head -1 || true)"
+    info="$(find "$work/ipa/Payload" -maxdepth 2 -name Info.plist 2>/dev/null | sed -n 1p || true)"
     [ -n "$info" ] || {
       echo "binaries: $ipa has no Payload/*.app/Info.plist - not an iOS app archive" >&2
       exit 1

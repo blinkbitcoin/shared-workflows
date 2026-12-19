@@ -469,7 +469,7 @@ adapter_status() {
   fi
   for index in "${host_found[@]+"${host_found[@]}"}"; do
     dir="$(host_dir "$index")"
-    name="$(sed -n 's/.*"agentName"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$dir/.runner" 2>/dev/null | head -n 1)" || name=""
+    name="$(sed -n 's/.*"agentName"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$dir/.runner" 2>/dev/null | sed -n 1p)" || name=""
     step "runner $index: ${name:-not registered} ($dir)"
     state="$(platform_service_describe "$dir")"
     case "$state" in

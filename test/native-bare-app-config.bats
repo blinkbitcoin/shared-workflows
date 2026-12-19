@@ -370,3 +370,54 @@ plist_with_schemes() {
   config scheme
   [ "$status" -eq 0 ] && [ -z "$output" ] || fail "scheme: $status $output"
 }
+
+# --- the first of a long list ---------------------------------------------------
+#
+# Each of these reads the first line of a pipeline that writes far more than a
+# pipe holds (64 KiB). A `| head -1` there makes the writer die of SIGPIPE, and
+# pipefail then turns the pipeline into 141 or, behind `|| x=""`, into an empty
+# value. `sed -n 1p` reads to the end, so the first line is always what comes out.
+
+# many_dirs PARENT SUFFIX COUNT - COUNT directories named z<long name><n>SUFFIX in PARENT.
+many_dirs() {
+  awk -v n="$3" -v s="$2" -v p="$1" 'BEGIN { for (i = 0; i < n; i++) printf "%s/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz%05d%s\n", p, i, s }' |
+    xargs mkdir -p
+}
+
+@test "ios-bundle-id: the first project file of thousands gives its identifier" {
+  mkdir -p "$APP/ios/Aaa.xcodeproj"
+  printf '\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.example.first;\n' > "$APP/ios/Aaa.xcodeproj/project.pbxproj"
+  many_dirs "$APP/ios" .xcodeproj 1500
+  find "$APP/ios" -maxdepth 1 -name 'zzz*.xcodeproj' | sed 's|$|/project.pbxproj|' | xargs touch
+  config ios-bundle-id
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$output" = com.example.first ] || fail "got: $output"
+}
+
+@test "scheme: the scheme of the first workspace of thousands is read from its Info.plist" {
+  mkdir -p "$APP/ios/Aaa.xcworkspace" "$APP/ios/Aaa"
+  plist_with_schemes "$APP/ios/Aaa/Info.plist" firstscheme
+  many_dirs "$APP/ios" .xcworkspace 1500
+  config scheme
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$output" = firstscheme ] || fail "got: $output"
+}
+
+@test "android-package: the first applicationId of thousands" {
+  mkdir -p "$APP/android/app"
+  awk 'BEGIN { print "    applicationId \"com.example.first\""; for (i = 0; i < 4000; i++) printf "    applicationId \"com.example.other%05d\"\n", i }' \
+    > "$APP/android/app/build.gradle"
+  config android-package
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$output" = com.example.first ] || fail "got: $output"
+}
+
+@test "scheme: the first non-web manifest scheme of thousands" {
+  mkdir -p "$APP/android/app/src/main"
+  awk 'BEGIN { print "<manifest>"; print "<data android:scheme=\"https\"/>"; print "<data android:scheme=\"firstscheme\"/>";
+    for (i = 0; i < 6000; i++) printf "<data android:scheme=\"other%05d\"/>\n", i; print "</manifest>" }' \
+    > "$APP/android/app/src/main/AndroidManifest.xml"
+  config scheme
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$output" = firstscheme ] || fail "got: $output"
+}

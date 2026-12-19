@@ -218,3 +218,19 @@ XML
     grep -q '^run_maestro_suite ' "$REPO_ROOT/scripts/e2e/$f.sh" || fail "$f.sh does not run the shared suite"
   done
 }
+
+@test "a report of thousands of tests= lines is read at its first one" {
+  # More than a pipe holds (64 KiB) of sed output, one count per line: a `| head -1` leaves sed
+  # writing into a closed pipe, and pipefail then hides the count.
+  awk 'BEGIN { print "<testsuites>"; print "  <testsuite name=\"Test Suite\" tests=\"3\" failures=\"0\">";
+    for (i = 0; i < 100000; i++) printf "<testsuite tests=\"0000000000\"/>\n";
+    print "</testsuites>" }' > "$JUNIT"
+  # Under pipefail, as every script that sources the library runs.
+  run bash -c '
+    set -euo pipefail
+    source "$1/scripts/lib/common.sh"
+    source "$1/scripts/lib/e2e-maestro.sh"
+    workflows_assert_suite_ran "$2" iOS
+  ' _ "$REPO_ROOT" "$JUNIT"
+  [ "$status" -eq 0 ] || fail "a report whose first count is 3 failed: $output"
+}

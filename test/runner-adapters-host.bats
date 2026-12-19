@@ -547,6 +547,15 @@ set_up() {
   contains "$output" "ok    CocoaPods    1.5G" || fail "output: $output"
 }
 
+@test "adapter_status names a runner whose .runner repeats agentName on thousands of lines" {
+  set_up 1
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  awk 'BEGIN { for (i = 0; i < 20000; i++) print "{\"agentName\":\"mac-one-1\"}" }' >"$RUNNER_HOME/1/.runner"
+  in_adapter adapter_status
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "==> runner 1: mac-one-1 ($RUNNER_HOME/1)" || fail "output: $output"
+}
+
 @test "adapter_status shows each runner's name, state, session, busy mark, last job and work, in order" {
   set_up 2
   [ "$status" -eq 0 ] || fail "exited $status: $output"

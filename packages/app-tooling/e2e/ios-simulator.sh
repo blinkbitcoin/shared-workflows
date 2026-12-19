@@ -134,7 +134,7 @@ case "${1:-}" in
       rm -rf "$dest"
       mkdir -p "$dest"
       tar -C "$dest" -xf "$src"
-      app="$(find "$dest" -maxdepth 1 -name '*.app' | head -1)"
+      app="$(find "$dest" -maxdepth 1 -name '*.app' | sed -n 1p)"
       [ -n "$app" ] || die "no .app inside $src"
     fi
     xcrun simctl install "$sim_udid" "$app"

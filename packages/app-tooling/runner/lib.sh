@@ -72,7 +72,7 @@ runner_env_unset() {
 # runner_env_get FILE KEY: KEY's first value in FILE, an .env; nothing when the
 # key or the file is missing.
 runner_env_get() {
-  sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1 || true
+  sed -n "s/^$2=//p" "$1" 2>/dev/null | sed -n 1p || true
 }
 
 # runner_github_api URL - the REST path the runners of URL hang off:

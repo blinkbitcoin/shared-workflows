@@ -124,7 +124,7 @@ if [ -z "$keep_server" ]; then
     if [[ "$host" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then kind=IP; else kind=DNS; fi
     names="${names:+$names,}$kind:$host"
   done
-  first="$(printf '%s\n' "$hosts" | head -n 1)"
+  first="$(printf '%s\n' "$hosts" | sed -n 1p)"
   cat > "$work/server.cnf" <<CNF
 [req]
 distinguished_name = dn

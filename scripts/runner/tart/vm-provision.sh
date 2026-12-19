@@ -37,7 +37,7 @@ trap 'rm -rf "$work"' EXIT
 group "Install Xcode $XCODE_VERSION"
 [ -f "$XCODE_XIP" ] || die "no Xcode archive at $XCODE_XIP: the template uploads it there"
 (cd "$work" && xip --expand "$XCODE_XIP") || die "xip could not expand $XCODE_XIP"
-expanded="$(compgen -G "$work/Xcode*.app" | head -n 1 || true)"
+expanded="$(compgen -G "$work/Xcode*.app" | sed -n 1p || true)"
 [ -n "$expanded" ] || die "$XCODE_XIP held no Xcode*.app"
 version="$(defaults read "$expanded/Contents/Info" CFBundleShortVersionString)" ||
   die "cannot read the version of $expanded"

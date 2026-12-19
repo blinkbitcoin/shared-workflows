@@ -123,7 +123,8 @@ out=$("$VALIDATE_ASC_KEY" --base64 "$B64_WITH_NEWLINES" --key-id "$GOOD_KEY_ID" 
 check "base64 with embedded newlines passes after stripping" "0" "$?"
 
 TRUNCATED_B64="$WORK/asc_key_truncated.b64"
-base64 -i "$P256_KEY" | head -c 20 >"$TRUNCATED_B64"
+TRUNCATED_FULL="$(base64 -i "$P256_KEY")"
+printf '%s' "${TRUNCATED_FULL:0:20}" >"$TRUNCATED_B64"
 "$VALIDATE_ASC_KEY" --base64 "$TRUNCATED_B64" --key-id "$GOOD_KEY_ID" --issuer-id "$GOOD_ISSUER_ID" >/dev/null 2>&1
 check "truncated base64 fails" "1" "$?"
 
@@ -514,6 +515,59 @@ if [ "$HAVE_REAL_KEYTOOL" -eq 1 ]; then
 else
   echo "  (keytool not on PATH - skipping new-upload-keystore.sh's keytool-dependent cases)"
 fi
+
+echo
+echo "== validate-keystore.sh / new-upload-keystore.sh (keytool -list -v output too large for a pipe's buffer)"
+
+# Both scripts read the first SHA256 line (and validate-keystore.sh the first
+# key algorithm line) of keytool's output through a pipe; a reader that quits
+# early leaves the writer dying of SIGPIPE above 64 KiB. A fake keytool whose
+# -list -v prints thousands of both, the first one distinct, pins the value.
+BIGBIN="$WORK/bigbin"
+mkdir -p "$BIGBIN"
+BIG_CERT="$WORK/big-cert.pem"
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "$WORK/big-cert.key" -out "$BIG_CERT" \
+  -days 12000 -subj "/CN=Big" >/dev/null 2>&1
+cat >"$BIGBIN/keytool" <<FAKE_BIG_KEYTOOL
+#!/bin/bash
+keystore=""
+prev=""
+for a in "\$@"; do
+  [ "\$prev" = "-keystore" ] && keystore="\$a"
+  prev="\$a"
+done
+case "\$1" in
+  -list)
+    awk 'BEGIN {
+      print "Alias name: upload"
+      print "Subject Public Key Algorithm: 2048-bit RSA key"
+      print "\t SHA256: FIRST:AA:BB:CC"
+      for (i = 0; i < 5000; i++) {
+        print "Subject Public Key Algorithm: 4096-bit RSA key, a long line to fill the pipe buffer " i
+        print "\t SHA256: LATER:" i ":DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55"
+      }
+    }'
+    ;;
+  -genkeypair) printf 'fake keystore' >"\$keystore" ;;
+  -exportcert) cat "$BIG_CERT" ;;
+  -certreq) : ;;
+esac
+FAKE_BIG_KEYTOOL
+chmod +x "$BIGBIN/keytool"
+
+BIG_KEYSTORE="$WORK/big.keystore"
+printf 'fake keystore' >"$BIG_KEYSTORE"
+out=$(PATH="$BIGBIN:$PATH" ANDROID_UPLOAD_KEYSTORE_PASSWORD="$STOREPASS" ANDROID_UPLOAD_KEY_PASSWORD="$KEYPASS" \
+  "$VALIDATE_KEYSTORE" --keystore "$BIG_KEYSTORE" --alias upload 2>&1)
+rc=$?
+check "validate-keystore.sh passes with a huge keytool -list -v output" "0" "$rc"
+check "validate-keystore.sh reports the first SHA256, not an empty one" \
+  "ANDROID_UPLOAD_CERT_SHA256=FIRST:AA:BB:CC" "$out"
+
+out=$(PATH="$BIGBIN:$PATH" "$NEW_UPLOAD_KEYSTORE" --out "$KEYSTORE_APP_REPO/certs/upload-big.keystore" --alias upload 2>/dev/null)
+rc=$?
+check "new-upload-keystore.sh succeeds with a huge keytool -list -v output" "0" "$rc"
+check_contains "new-upload-keystore.sh prints the first SHA256" "variable ANDROID_UPLOAD_CERT_SHA256=FIRST:AA:BB:CC" "$out"
 
 echo
 echo "== push-to-github.sh"

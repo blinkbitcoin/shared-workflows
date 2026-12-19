@@ -98,6 +98,12 @@ ruby = \"$RUNNER_RUBY_VERSION\"" ] || fail "wrong toolchain: $(cat "$W/home/tool
   [ "$status" -ne 0 ] && contains "$output" "holds Xcode 26.2, not the 26.1 its name says; rename it Xcode_26.2.xip" || fail "message: $output"
 }
 
+@test "an archive that expands to thousands of Xcode apps is read to the end, and the first one is used" {
+  stub_cmd xip 'mkdir -p Xcode.app/Contents; awk "BEGIN { for (i = 0; i < 6000; i++) printf \"Xcode_%05d_with_a_long_name_to_fill_the_pipe_buffer.app\\n\", i }" | xargs mkdir -p'
+  provision
+  [ "$status" -eq 0 ] || fail "provision failed: $output"
+}
+
 @test "a missing archive, a failing xip and an archive without Xcode die" {
   rm "$XCODE_XIP"
   run bash "$SCRIPT"

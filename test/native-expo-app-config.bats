@@ -90,3 +90,13 @@ config() { run bash "$REPO_ROOT/scripts/native/expo/app-config.sh" "$@"; }
   [ "$status" -ne 0 ] || fail "answered an unknown key: $output"
   contains "$output" "unknown app-config key 'bundle' (one of: ios-bundle-id, android-package, scheme, ios-scheme)" || fail "output: $output"
 }
+
+@test "the Xcode scheme of thousands of workspaces is the first one find lists, not nothing" {
+  # More than a pipe holds (64 KiB) of find output: a `| head -1` leaves find
+  # writing into a closed pipe, and pipefail then hides the name behind `|| ws=""`.
+  mkdir -p "$APP/ios"
+  awk -v p="$APP/ios" 'BEGIN { for (i = 0; i < 1500; i++) printf "%s/Workspace-with-a-rather-long-name-to-fill-the-pipe-%05d.xcworkspace\n", p, i }' | xargs mkdir -p
+  config ios-scheme
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "Workspace-with-a-rather-long-name-to-fill-the-pipe-" || fail "got: $output"
+}

@@ -39,7 +39,7 @@ if [ -z "${FASTLANE_GEM_DIR:-}" ]; then
   # The version the package's Gemfile.lock pins first: once fastlane moves,
   # .gems/ keeps the old version beside the new one, and the glob alone takes
   # whichever sorts first.
-  LOCKED_FASTLANE="$(sed -nE 's/^    fastlane \(([0-9.]+)\)$/\1/p' "$HOME_REPO/packages/app-tooling/fastlane/test/Gemfile.lock" 2>/dev/null | head -1)"
+  LOCKED_FASTLANE="$(sed -nE 's/^    fastlane \(([0-9.]+)\)$/\1/p' "$HOME_REPO/packages/app-tooling/fastlane/test/Gemfile.lock" 2>/dev/null | sed -n 1p)"
   # shellcheck disable=SC2086 # the globs are meant to expand
   FASTLANE_GEM_DIR="$(first_existing ${APP_REPO_ROOT:+$APP_REPO_ROOT/vendor/bundle/ruby/*/gems/fastlane-*} ${LOCKED_FASTLANE:+$HOME_REPO/.gems/ruby/*/gems/fastlane-$LOCKED_FASTLANE} $HOME_REPO/.gems/ruby/*/gems/fastlane-*)"
 fi

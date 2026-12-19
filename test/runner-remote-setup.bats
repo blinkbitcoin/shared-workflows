@@ -759,6 +759,15 @@ exec /usr/bin/mktemp "$@"'
     fail "no fix: $output"
 }
 
+@test "a runner whose .runner repeats agentName on thousands of lines is still named from the first" {
+  mac_runners 1
+  awk 'BEGIN { for (i = 0; i < 20000; i++) print "{\"agentName\":\"mac-one-1\"}" }' >"$MAC_HOME/actions-runners/1/.runner"
+  FAKE_NO_GUI=1 laptop_setup mac https://github.com/example-owner
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "::warning::the service of mac-one-1 (actions.runner.example.mac-one-1) is not running in the logged-in screen session on mac" ||
+    fail "no warning naming the runner: $output"
+}
+
 @test "a runner that comes online after a poll is found" {
   FAKE_ONLINE_AT_POLL=2 REMOTE_SETUP_WAIT_SECONDS=5 laptop_setup mac https://github.com/example-owner
   [ "$status" -eq 0 ] || fail "exited $status: $output"

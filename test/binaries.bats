@@ -211,6 +211,41 @@ binaries_on() { local path="$1"; shift; run env PATH="$path" "$@" "$BASH" "$REPO
   [ "$(uris "$SECURITY_DIR/binaries.sarif")" = 'app.apk App.ipa' ] || fail "findings point at: $(uris "$SECURITY_DIR/binaries.sarif")"
 }
 
+@test "a SECURITY_BINARIES_DIR of thousands of APKs gives the first in sorted order" {
+  export SECURITY_BINARIES_DIR="$BATS_TEST_TMPDIR/assets"
+  mkdir -p "$SECURITY_BINARIES_DIR"
+  awk 'BEGIN { for (i = 0; i < 20000; i++) printf "%s/build-output-with-a-long-name-%05d.apk\n", ENVIRON["SECURITY_BINARIES_DIR"], i }' | xargs touch
+  android_tools "$bin"
+  binaries_on "$bin:$PATH"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  grep -qx "$bin/apksigner verify --print-certs -v $SECURITY_BINARIES_DIR/build-output-with-a-long-name-00000.apk" "$CALLS" ||
+    fail "the first APK was not the one read: $(tail -3 "$CALLS")"
+}
+
+@test "a manifest that names its network config on thousands of lines is read for the first" {
+  export APK="$BATS_TEST_TMPDIR/a.apk"
+  printf 'x' > "$APK"
+  android_tools "$bin"
+  awk 'BEGIN { for (i = 0; i < 20000; i++) print "        A: http://schemas.android.com/apk/res/android:networkSecurityConfig(0x01010527)=@0x7f150002" }' >> "$BATS_TEST_TMPDIR/manifest.txt"
+  binaries_on "$bin:$PATH"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  grep -qx "$bin/aapt2 dump xmltree --file res/xml/nsc.xml $APK" "$CALLS" || fail "the network config was not dumped: $(tail -3 "$CALLS")"
+}
+
+@test "an IPA with thousands of apps in its Payload has its first Info.plist read" {
+  export IPA="$BATS_TEST_TMPDIR/Many.ipa"
+  python3 -c '
+import plistlib, sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    for i in range(5000):
+        z.writestr("Payload/App-with-a-long-name-for-the-pipe-%05d.app/Info.plist" % i, plistlib.dumps({}))
+' "$IPA"
+  fake_openssl "$bin"
+  binaries_on "$bin:$PATH"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ -f "$SECURITY_DIR/binaries.sarif" ] || fail "no report: $output"
+}
+
 @test "an APK named explicitly wins over the one in SECURITY_BINARIES_DIR" {
   export SECURITY_BINARIES_DIR="$BATS_TEST_TMPDIR/assets" APK="$BATS_TEST_TMPDIR/mine.apk"
   mkdir -p "$SECURITY_BINARIES_DIR"

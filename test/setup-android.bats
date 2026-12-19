@@ -236,6 +236,15 @@ ANDROID_HOME=$SDK" ] || fail ".env.local: $(cat "$APP/.env.local")"
   [ -z "$(calls android)" ] || fail "installed anyway: $(calls android)"
 }
 
+@test "a catalogue that repeats each SDK pin on thousands of lines is read for the first" {
+  catalog 36 36.0.0 27.1.12297006
+  awk 'BEGIN { for (i = 0; i < 20000; i++) { print "compileSdk = \"99\""; print "buildTools = \"99.0.0\""; print "ndkVersion = \"99.0.0\"" } }' >>"$WORK/app/node_modules/react-native/gradle/libs.versions.toml"
+  android --yes
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$(installs)" "android-36" || fail "installs: $(installs)"
+  not_contains "$(installs)" "android-99" || fail "read a later pin: $(installs)"
+}
+
 @test "an OS other than macOS or Linux is refused" {
   FAKE_OS=FreeBSD android --yes
   [ "$status" -eq 1 ] || fail "exited $status: $output"
@@ -472,6 +481,13 @@ emulator" ] || fail "installs: $(installs)"
   [ "$status" -eq 1 ] && contains "$output" "--sdk-only and --boot do not go together: --sdk-only makes no emulator to boot" ||
     fail "--boot: $status $output"
   [ -z "$(calls curl)$(calls android)" ] || fail "installed anyway: $(cat "$LOG")"
+}
+
+@test "--sdk-only reads the Java version from output that repeats it on thousands of lines" {
+  printf '%s\n' "awk 'BEGIN { for (i = 0; i < 20000; i++) print \"openjdk version \\\"21.0.1\\\" 2023-10-17\" }' >&2" >"$FAKEBIN/java.impl"
+  ANDROID_HOME="$WORK/runner-sdk" run_sdk_only --yes
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  not_contains "$output" "need Java 17 or later" || fail "refused Java 21: $output"
 }
 
 @test "--sdk-only needs Java 17 or later on PATH, and names the Ubuntu package" {

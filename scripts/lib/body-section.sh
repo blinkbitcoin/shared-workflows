@@ -82,7 +82,7 @@ render_section_block() {
 # fewer than two such lines has no footer, and the block is appended.
 insert_before_footer() {
   local body_file="$1" block_file="$2" first last
-  first="$(grep -nx -- '---' "$body_file" | head -1 | cut -d: -f1 || true)"
+  first="$(grep -nx -- '---' "$body_file" | sed -n 1p | cut -d: -f1 || true)"
   last="$(grep -nx -- '---' "$body_file" | tail -1 | cut -d: -f1 || true)"
   if [ -n "$first" ] && [ -n "$last" ] && [ "$last" -gt "$first" ]; then
     head -n "$((last - 1))" "$body_file"

@@ -147,6 +147,34 @@ merge_release_fixture() {
   contains "$output" "APP_VERSION=0.4.10" || fail "no APP_VERSION=0.4.10 in: $output"
 }
 
+# One awk command writes the tags into packed-refs: `git update-ref --stdin`
+# makes a loose file per tag and took 15 s for 60000, and the lists have to be
+# far past a pipe's buffer for the SIGPIPE to be near certain (12000 tags were not).
+many_tags() { # <count> - v1.0.0 .. v1.<count-1>.0, all on HEAD
+  local sha
+  sha="$(git -C "$REPO" rev-parse HEAD)"
+  awk -v n="$1" -v sha="$sha" 'BEGIN {
+    print "# pack-refs with: peeled fully-peeled"
+    for (i = 0; i < n; i++) print sha " refs/tags/v1." i ".0" }' > "$REPO/.git/packed-refs"
+}
+
+@test "the first of thousands of stable tags on HEAD wins" {
+  commit
+  many_tags 80000
+  resolve
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "APP_VERSION=1.0.0" || fail "no APP_VERSION=1.0.0 in: $output"
+}
+
+@test "the newest of thousands of stable tags is the one the patch bump starts from" {
+  commit
+  many_tags 80000
+  commit second
+  resolve
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "APP_VERSION=1.79999.1" || fail "no APP_VERSION=1.79999.1 in: $output"
+}
+
 # The three prerelease cases below pin the agreed contract with the template's
 # own copy: a prerelease tag is not a version source at all, at any step.
 @test "a prerelease tag on HEAD does not win" {

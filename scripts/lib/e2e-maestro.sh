@@ -47,7 +47,7 @@ workflows_assert_suite_ran() {
   # The attribute off the <testsuites>/<testsuite> element. sed rather than an
   # XML parser: the runners have no xmllint guarantee, and this is one attribute
   # in a file Maestro generates to a fixed shape.
-  tests="$(sed -n 's/.*[^a-zA-Z]tests="\([0-9][0-9]*\)".*/\1/p' "$junit" | head -1)"
+  tests="$(sed -n 's/.*[^a-zA-Z]tests="\([0-9][0-9]*\)".*/\1/p' "$junit" | sed -n 1p)"
   if [ -z "$tests" ]; then
     die "$platform: no tests= count in $junit - cannot confirm the suite ran"
   fi
