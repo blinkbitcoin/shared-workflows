@@ -67,11 +67,14 @@ RUN set -eu; \
 # The shared libraries a Chrome needs, which GitHub's ubuntu runners have (they
 # ship Chrome) and the base image lacks: puppeteer's chrome-headless-shell,
 # which mermaid-cli renders with in the check-diagrams step, otherwise exits
-# 127 (`ldd` names these as not found).
+# 127 (`ldd` names these as not found). On arm64 it renders without some of
+# them, so a laptop's run passed while the nightly's amd64 one failed on
+# libatk-bridge2.0-0t64 and libcups2t64.
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      libnspr4 libnss3 libatk1.0-0t64 libatspi2.0-0t64 libxcomposite1 \
-      libxdamage1 libxfixes3 libxrandr2 libgbm1 libxkbcommon0 libasound2t64 \
+      libnspr4 libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 \
+      libcups2t64 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 \
+      libxkbcommon0 libasound2t64 \
  && rm -rf /var/lib/apt/lists/*
 
 # Ruby RUBY_VERSION in the toolcache, as ruby/setup-ruby lays it out

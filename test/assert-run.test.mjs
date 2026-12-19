@@ -401,6 +401,21 @@ describe('declared jobs', () => {
     assert.deepEqual(assertRun(runDir, { jobs }, []).failures, []);
   });
 
+  test('a name declared as an expression is each quoted name in it: a segment or a bare key naming one passes, any other fails', () => {
+    // publish-store-listing.yml names its jobs by the direction input, so the
+    // name act runs a job under is only known at run time.
+    const expression = JSON.stringify({
+      ids: ['listing', 'ios', 'store'],
+      names: ["${{ inputs.direction == 'pull' && 'Pull iOS listing' || 'Push iOS listing' }}", 'Publish store', 'Store', "${{ format('it''s {0}', 'x') }}"],
+    });
+    const { runDir } = fixture({ run: run({ 'declared-jobs.json': expression }) });
+    const jobs = { 'Push iOS listing/Publish store/Store': 'skipped', 'Pull iOS listing': 'skipped', "it's {0}": 'skipped', 'Push iOS listin/Publish store/Store': 'skipped', 'inputs.direction': 'skipped' };
+    assert.deepEqual(assertRun(runDir, { jobs }, []).failures, [
+      "jobs.Push iOS listin/Publish store/Store: the caller declares no job Push iOS listin, which the path names; it has: ${{ inputs.direction == 'pull' && 'Pull iOS listing' || 'Push iOS listing' }}, Publish store, Store, ${{ format('it''s {0}', 'x') }}",
+      'jobs.inputs.direction: the caller declares no job inputs.direction; it has: listing, ios, store',
+    ]);
+  });
+
   test('without declared-jobs.json an unknown skipped key still passes, as before', () => {
     const { runDir } = fixture({ run: run() });
     assert.deepEqual(assertRun(runDir, { jobs: { nothing: 'skipped' } }, []).failures, []);
