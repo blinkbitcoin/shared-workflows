@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.15.0](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.14.1...app-tooling-v0.15.0) (2026-12-19)
+
+
+### Features
+
+* add @blinkbitcoin/story-contract and @blinkbitcoin/shard-runner ([#282](https://github.com/blinkbitcoin/shared-workflows/issues/282)) ([a40d53d](https://github.com/blinkbitcoin/shared-workflows/commit/a40d53d2df0916bcd7b4cf886017fc0f05c4bf63))
+* **app-tooling:** self-hosted Linux runners in host mode ([#278](https://github.com/blinkbitcoin/shared-workflows/issues/278)) ([25501b0](https://github.com/blinkbitcoin/shared-workflows/commit/25501b00d5cb4b1e55eb80764f604cb26867cb5d))
+
 ## [0.14.1](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.14.0...app-tooling-v0.14.1) (2026-12-19)
 
 
