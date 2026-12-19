@@ -24,7 +24,7 @@ typos = "1.52.2"
 zizmor = "1.33.1"
 # Secret scanner: full history in CI, staged changes in the pre-commit hook.
 gitleaks = "8.30.1"
-lefthook = "2.2.4"
+lefthook = "2.3.2"
 # Runs the integration harness (make test-integration, make test-smoke-local). Needs Docker.
 act = "0.2.99"
 # The Semgrep CLI: test/semgrep-rules.bats runs `semgrep --test` over the rules
@@ -45,7 +45,7 @@ ruby = "3.3"
 # app (sync-files.test.mjs), so they are already in the shape the app's own `biome check`
 # wants. The `@biomejs/biome` pin in sync/dev-dependencies/package.json is the version
 # apps run; the two pins move together, and sync-files.test.mjs fails when they differ.
-"npm:@biomejs/biome" = "2.6.9"
+"npm:@biomejs/biome" = "2.6.10"
 # `make test-package` runs the oxlint preset's own rule, a11y/accessible-name
 # (presets/oxlint-a11y.mjs), through oxlint's RuleTester, in process, so the rule is
 # tested by the parser apps run it under. The `oxlint` pin in

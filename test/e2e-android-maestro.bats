@@ -12,6 +12,9 @@ setup() {
   # The ports are the job's own: a runner's .env (WORKFLOWS_PORT_OFFSET) or a
   # developer's shell must not move the ports these tests assert.
   unset WORKFLOWS_PORT_OFFSET WORKFLOWS_METRO_PORT WORKFLOWS_MOCK_API_PORT WORKFLOWS_PORTS_RESOLVED
+  # So is the device: a runner's .env (ANDROID_SERIAL) must not add --device to
+  # the commands these tests assert.
+  unset ANDROID_SERIAL
   export GITHUB_WORKSPACE="$BATS_TEST_TMPDIR/app" WORKING_DIRECTORY=.
   export WORKFLOWS_OUT="$BATS_TEST_TMPDIR/out"
   export HOME="$BATS_TEST_TMPDIR/home"
@@ -65,6 +68,23 @@ maestro_calls() { grep '^maestro ' "$CALLS"; }
   [ "$(maestro_calls)" = "maestro test .maestro --platform android -e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT=8082 -e WORKFLOWS_METRO_PORT=8081 --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml" ] \
     || fail "maestro: $(maestro_calls)"
   contains "$output" "Android: Maestro ran 2 flow(s)" || fail "output: $output"
+}
+
+# Several self-hosted Linux runners on one machine each boot an emulator, and
+# the machine's one adb server sees them all; the runner's .env names its own
+# with ANDROID_SERIAL (emulator-<port>), which adb reads itself and Maestro is
+# given.
+@test "with ANDROID_SERIAL set, the suite runs on that emulator" {
+  ANDROID_SERIAL=emulator-5556 suite
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(maestro_calls)" = "maestro test .maestro --platform android --device emulator-5556 -e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT=8082 -e WORKFLOWS_METRO_PORT=8081 --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml" ] \
+    || fail "maestro: $(maestro_calls)"
+}
+
+@test "an empty ANDROID_SERIAL names no device, as on a GitHub-hosted runner" {
+  ANDROID_SERIAL= suite
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  not_contains "$(maestro_calls)" "--device" || fail "maestro: $(maestro_calls)"
 }
 
 @test "always stops the recording and collects forensics on the way out" {

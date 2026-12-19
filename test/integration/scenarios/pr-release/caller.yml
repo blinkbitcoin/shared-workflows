@@ -7,6 +7,9 @@
 # then opens one release pull request per package, 0.31.0 for the root and
 # app-tooling 0.12.1 (no release or tag exists, so the manifest's versions are
 # the last ones), and the workflow dispatches self-ci.yml on each one's branch.
+# Before them a chore commit sets the manifest to 0.30.0 and app-tooling
+# 0.12.0, which bumps nothing: the snapshot carries this repository's real
+# manifest, and every release here moved the titles expect.json holds.
 on: push
 permissions:
   contents: write
@@ -25,6 +28,9 @@ jobs:
           git clone -q --branch main "https://github.com/$REPOSITORY.git" repository
           cd repository
           identity=(-c user.name=integration -c user.email=integration@example.invalid)
+          printf '{\n  ".": "0.30.0",\n  "packages/app-tooling": "0.12.0"\n}\n' > .release-please-manifest.json
+          git add .release-please-manifest.json
+          git "${identity[@]}" commit -q -m "chore: hold the release manifest at fixed versions"
           echo 'integration' > integration-feature.txt
           git add integration-feature.txt
           git "${identity[@]}" commit -q -m "feat(workflows): an integration feature"

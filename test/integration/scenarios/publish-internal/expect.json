@@ -24,5 +24,9 @@
   "timeoutSeconds": 3000,
   "needs": [
     "android-sdk"
-  ]
+  ],
+  "jobTimeoutSeconds": {
+    "build": 1800,
+    "*": 300
+  }
 }

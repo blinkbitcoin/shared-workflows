@@ -831,7 +831,7 @@ it to the preset it extends and to the contract's ignore rows. For both stacks:
 
 ```json
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
   "extends": ["@blinkbitcoin/app-tooling/presets/biome"],
   "files": { "includes": ["!**/.workflows"] }
 }
@@ -1048,6 +1048,7 @@ jobs:
       # alone, a third of the wall-clock. See docs/runners.md.
       ios: ${{ (github.event_name != 'pull_request' && vars.E2E_IOS == 'true') || contains(github.event.pull_request.labels.*.name, 'e2e:ios') }}
       macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}
+      linux-runner: ${{ vars.WORKFLOWS_LINUX_RUNNER || 'ubuntu-latest' }}
       dev-client: true
       e2e-setup-script: scripts/e2e/ci-mock-api-up.sh
       e2e-teardown-script: scripts/e2e/ci-mock-api-down.sh
@@ -3903,17 +3904,20 @@ APK calls onto a moved one, since an emulator asks for Metro at 10.0.2.2, which
 `adb reverse` never sees, so an Android app reaches a moved mock API only
 through the port a flow's `launchApp` arguments give it.
 
-So an app on a self-hosted Mac with several runners must take the ports it is
-told: read `WORKFLOWS_MOCK_API_PORT` with `Settings.get` on iOS as above, and
-on both platforms have every flow's `launchApp` pass
+A self-hosted Linux machine with several runners (`setup-linux-runner`) moves
+the ports by the same offset, so this holds for its Android jobs too.
+
+So an app on a self-hosted Mac or Linux machine with several runners must take
+the ports it is told: read `WORKFLOWS_MOCK_API_PORT` with `Settings.get` on iOS
+as above, and on both platforms have every flow's `launchApp` pass
 `${WORKFLOWS_MOCK_API_PORT}` on. An app that does none of this works only where
-the offset is 0: on hosted runners, on runner 1, and on a Mac set up with
+the offset is 0: on hosted runners, on runner 1, and on a machine set up with
 `--runners 1`. On runner 2 and up it fails even with no other job running: its
 mock API listens on 8182 or above while the app calls the 8082 its build holds
 (an Expo app's Release bundle bakes it in), so every flow that needs the API
 fails, and when runner 1 runs a job at the same time the app reaches runner 1's
 mock API instead. Until it reads the port, run its E2E jobs on hosted runners
-or on a one-runner Mac ([runners](runners.md)).
+or on a one-runner machine ([runners](runners.md)).
 
 `e2e-setup-script` / `e2e-teardown-script` are **consumer-relative file
 paths**, not package.json script names, run via `bash` by
@@ -4000,6 +4004,17 @@ term from the example's `ios:` expression.
 (`vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27'`), falling back to `xcode-27`, the GitHub-hosted image with the Xcode this family pins (see [Platform versions](#platform-versions)) —
 `WORKFLOWS_MACOS_RUNNER` is a convention documented here and in `docs/runners.md`,
 not an input any workflow defaults on its own.
+
+`linux-runner` moves the Android jobs the same way: the example passes
+`${{ vars.WORKFLOWS_LINUX_RUNNER || 'ubuntu-latest' }}`, so they run on
+`ubuntu-latest` until the repository variable `WORKFLOWS_LINUX_RUNNER` names
+the label of a self-hosted Linux machine (set up with `setup-linux-runner`,
+[`docs/runners.md`](runners.md), "Self-hosted Linux runner"). Like
+`WORKFLOWS_MACOS_RUNNER`, it is a convention of the caller, not a default of
+any workflow. It names the runner of both Android jobs, the APK build and the emulator suite.
+A machine set up with `--no-android-e2e` carries the label `no-android-e2e`
+and can run no emulator: never point this workflow at it, so a self-hosted
+value of `WORKFLOWS_LINUX_RUNNER` must not be a `no-android-e2e` runner.
 
 ## Platform versions
 
@@ -4160,6 +4175,7 @@ jobs:
       dev-client: false
       ios: ${{ (github.event_name != 'pull_request' && vars.E2E_IOS == 'true') || contains(github.event.pull_request.labels.*.name, 'e2e:ios') }}
       macos-runner: ${{ vars.WORKFLOWS_MACOS_RUNNER || 'xcode-27' }}
+      linux-runner: ${{ vars.WORKFLOWS_LINUX_RUNNER || 'ubuntu-latest' }}
 ```
 
 ```yaml
@@ -5206,6 +5222,7 @@ each one lives so a future edit doesn't quietly regress it.
 | The native dependency hash must be computable before `pnpm install`, or a cache lookup blocks on an install | `scripts/ci/native-hash.sh` reads `pnpm-lock.yaml` directly via `yq` instead of `pnpm list` |
 | `android-emulator-runner`'s `script:` can only run once per invocation and must be a single line | `test/workflow-shape.bats` ("every android-emulator-runner script: is a single 'bash ...' line"); `android-maestro.sh` does prepare→record→launch→suite→forensics itself for exactly this reason |
 | The AVD snapshot must have dialogs suppressed or the suite hangs on a first-boot dialog | `scripts/e2e/android-emulator.sh snapshot-bake` (`hide_error_dialogs 1`, `anr_show_background 0`), cache key suffix `-hidedialogs` documents the content, not a read value |
+| Two runners on one self-hosted Linux machine must not share an emulator port or a virtual device, and a device kept warm there must still be rebuilt by a `native-cache-version` bump | `scripts/e2e/emulator-port.sh` publishes the runner's `WORKFLOWS_EMULATOR_PORT` (5554 when unset) and a device name made from it and the AVD cache key (`test-<port>-<first 8 hex digits of the key's SHA-256>`, so apps with different keys sharing a runner keep a device each) to both `android-emulator-runner` steps; the system image and AVD caches skip a self-hosted runner, and `scripts/e2e/avd-warm.sh` bakes the snapshot there only when the device on disk lacks it or was made for another AVD cache key, and keeps the port's two most recently used devices. The machine's one adb server (a service of the runner setup's, on port 5037, the one Maestro talks to) sees every emulator, so the runner's `.env` also sets `ANDROID_SERIAL=emulator-<port>`, which adb reads and `scripts/e2e/android-maestro.sh` passes to Maestro as `--device` (no `--device` when it is unset, as on a GitHub-hosted runner) |
 | A crash-report scan must not pick up a stale crash from a previous job on the same runner | `scripts/e2e/collect-forensics.sh` filters iOS `DiagnosticReports` to files newer than `$WORKFLOWS_RUN_START`, stamped once by `scripts/lib/e2e-env.sh` (`workflows_e2e_init`); `test/e2e-app.bats` |
 | `docs-only` classification must use merge-base semantics, not raw two-dot diff, so a target-branch advance doesn't retroactively flip a PR to non-docs-only | `scripts/ci/changed-class.sh` (falls back to two-dot only when `git merge-base` itself fails, with a warning) |
 | One docs rule, not two: a caller's `paths-ignore` is a second, narrower list that drifts from the classifier's (it misses `LICENSE` and the issue/PR templates) | `check.yml` derives `BASE_SHA` from `github.event.before` on a push, so `scripts/ci/changed-class.sh` classifies pushes too and the caller's `ci.yml` carries no `paths-ignore` |

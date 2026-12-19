@@ -9,7 +9,7 @@ React Native (Expo) apps, and the developer tooling every repo installs.
 [![Smoke](https://github.com/blinkbitcoin/shared-workflows/actions/workflows/self-smoke.yml/badge.svg?branch=main)](https://github.com/blinkbitcoin/shared-workflows/actions/workflows/self-smoke.yml?query=branch%3Amain)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
-<sub><!--count:reusable-workflows-->23<!--/count--> reusable workflows · <!--count:scripts-->190<!--/count-->+ scripts · <!--count:tests-->3000<!--/count-->+ tests · one pinned commit · one tooling package</sub>
+<sub><!--count:reusable-workflows-->23<!--/count--> reusable workflows · <!--count:scripts-->200<!--/count-->+ scripts · <!--count:tests-->3200<!--/count-->+ tests · one pinned commit · one tooling package</sub>
 
 </div>
 
@@ -310,7 +310,7 @@ same sha, which is how a release refuses to build on a red `main`.
 | `scripts/native/`      | Prebuild, pods, the iOS and Android build and packaging steps; `expo/` and `bare/` hold what differs per native stack     |
 | `scripts/release/`     | Version resolution, fingerprints, build info, store notes (and their draft into the release PR), assets, hashes, secrets |
 | `scripts/security/`    | `check-security.yml`: a runner per scanner job, `scan.sh` (every job, then the verdict), the custom Semgrep rules, the CI bridges |
-| `scripts/runner/`      | A self-hosted macOS runner: the Mac and the runner set up, and the hooks that clean before and after every job            |
+| `scripts/runner/`      | Self-hosted macOS and Linux runners: the machine and the runners set up, and the hooks that clean before and after every job |
 | `scripts/setup/`       | A consumer's machine setup: toolchain, Android SDK and emulator, iOS, and all of them in order                            |
 | `scripts/ota/`         | Fingerprint baseline and gate, export, publish, smoke                                                                     |
 | `scripts/web/`         | Expo web export, Playwright install, cache keys, run                                                                      |
@@ -318,7 +318,7 @@ same sha, which is how a release refuses to build on a red `main`.
 | `scripts/lib/`         | Shared bash: common helpers, env building and validation, the marker-delimited body section, git cleanliness, versions, the integration harness's locks |
 | `scripts/integration/` | The isolated integration tests: the run harness (`make test-integration`), the resolver sink, the package proxy that records the registries once and replays them, the fake GitHub that serves the repositories, tarballs and release downloads and answers the API calls the workflows make from its own state, the stand-ins for the AI provider and the app stores, the check of each run against what its scenario expects, the test authority and the runner and act images, the snapshot of the working tree, the mirror of every action the workflows use, and the fixture consumer, migrated by local patches and pinned to the snapshot |
 | `scripts/self/`        | This repo's own upkeep: version agreement and the files `versions.json` generates, the workflow interfaces the contract check reads, the major tag, the local smoke and its Android SDK, the copies the package ships, the adoption-doc table, the store notes dry run's section check, the self-CI change classifier, the bats groups and the Ruby lanes' tests CI runs, the timing of `make check`, the app-tooling pack the release attests, the proof on a real simulator that the E2E ports reach an iOS app |
-| `test/`                | <!--count:bats-files-->200<!--/count-->+ bats files, <!--count:tests-->3000<!--/count-->+ tests, plus `fixtures/consumer-min/` and `fixtures/consumer-bare/` — the callers the docs are held to |
+| `test/`                | <!--count:bats-files-->200<!--/count-->+ bats files, <!--count:tests-->3200<!--/count-->+ tests, plus `fixtures/consumer-min/` and `fixtures/consumer-bare/` — the callers the docs are held to |
 | `packages/app-tooling/` | `@blinkbitcoin/app-tooling` — the pinned tool table, the contract a consumer is checked against, the repository guards, the badge renderer, the store notes generator, the security scanners, the store lanes (`fastlane/`), the shared app suites, the programs an app's Makefile calls (ports, prebuild check, script tests, doctor), the Maestro suite runners for a laptop and the web preview server, `sync-tooling`, which sets an app up and keeps it in step, and `check-dependency-age`; under `presets/`, the presets any app extends: oxlint, Biome, lefthook, TypeScript, commitlint; under `expo/`, the ones only an Expo app does: Jest, Metro, Playwright, fingerprint, platform versions |
 | `plugins/store-release/` | The Claude Code plugin an app installs for store setup: four skills (consoles, credentials, metadata, setup), each with its offline tests; `.claude-plugin/` at the root is the marketplace that offers it |
 | `deploy/ota/`          | A Docker Compose deployment of the self-hosted OTA update server, only needed when OTA is on                              |
@@ -378,7 +378,9 @@ Two repo variables are worth setting. `E2E_IOS=true` runs the iOS suite on
 every push to `main` — macOS bills at ten times the Linux rate on a private repo, free on a public one, so it is opt-in
 per repo, and a PR runs it only with an `e2e:ios` label.
 `WORKFLOWS_MACOS_RUNNER` moves iOS off `xcode-27` onto another label or a
-self-hosted box, one with the pinned Xcode.
+self-hosted box, one with the pinned Xcode; a caller's `linux-runner` moves
+Android E2E onto a self-hosted Ubuntu machine the same way
+([runners](docs/runners.md)).
 
 A few optional secrets. `pr-release.yml` starts the release PR's CI itself
 (its `ci-workflow` input, through `scripts/release/dispatch-release-pr-ci.sh`),
@@ -404,7 +406,7 @@ they do not have to be rediscovered. The rest explain the parts that surprise
 people — [**cache keys**](docs/cache-keys.md) (what invalidates a cache),
 [**forensics**](docs/forensics.md) (what a failed E2E run leaves behind),
 [**runners**](docs/runners.md) (labels, billing, KVM, disk, the self-hosted
-Mac) and its [**tart mode**](docs/runners-tart.md) (a fresh virtual machine per job).
+Mac and Linux machine) and the Mac's [**tart mode**](docs/runners-tart.md) (a fresh virtual machine per job).
 
 [**Release runbook**](docs/release-runbook.md) is everything between a merged
 PR and users having it: the release steps, versions and build numbers, store

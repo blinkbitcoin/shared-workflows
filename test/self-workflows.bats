@@ -707,7 +707,7 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   # run.sh's defaults for the ceilings and the cells at once, and no load limit
   # on a runner that runs nothing else.
   local name want
-  for pair in INTEGRATION_RUN_LIMIT_SECONDS:"'0'" INTEGRATION_NIGHTLY_SET:"'default'" INTEGRATION_SCENARIO_TIMEOUT_SECONDS:"''" INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS:"''" INTEGRATION_JOBS:"''" INTEGRATION_MAX_LOAD:"'0'"; do
+  for pair in INTEGRATION_RUN_LIMIT_SECONDS:"'0'" INTEGRATION_NIGHTLY_SET:"'default'" INTEGRATION_SCENARIO_TIMEOUT_SECONDS:"''" INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS:"''" INTEGRATION_STALL_SECONDS:"''" INTEGRATION_COLD_FACTOR:"''" INTEGRATION_JOBS:"''" INTEGRATION_MAX_LOAD:"'0'"; do
     name="${pair%%:*}"
     want="\${{ vars.$name || ${pair#*:} }}"
     [ "$(yq -r ".jobs.scenarios.env.$name" "$INTEGRATION")" = "$want" ] || fail "$name is not $want: $(yq -r ".jobs.scenarios.env.$name" "$INTEGRATION")"

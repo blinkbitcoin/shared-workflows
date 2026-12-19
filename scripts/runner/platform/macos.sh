@@ -18,6 +18,15 @@
 #                               screen session, where the simulator works
 #   PLATFORM_HOST_TOOLS         what host mode checks beyond the toolchain, in
 #                               words: Xcode
+#   PLATFORM_HOST_HOME          ~/actions-runners, host mode's RUNNER_HOME unless
+#                               one is given
+#   PLATFORM_MACHINE_WORD       Mac: "this Mac", "the Mac"
+#   PLATFORM_SSHD_ACCEPT_ENV    where the Mac's sshd accepts the LC_* variables
+#                               the tokens travel in
+#   PLATFORM_KEPT_WORDS         what --remove leaves besides the toolchain mise
+#                               installed and the caches, in words
+#   PLATFORM_JOB_SCRATCH_WORDS  what platform_job_scratch lists, in words
+#   PLATFORM_DISK_HINT          what to remove when a job finds the disk short
 #
 # Functions (I is a runner's index, DIR its directory):
 #   platform_check              Apple Silicon, the disk, automatic login, a GUI
@@ -25,7 +34,8 @@
 #                               recorded_mode (empty on a first setup)
 #   platform_host_check         what host mode needs on the machine: Xcode,
 #                               selected and at the pinned version's name
-#   platform_keep_awake         sleep, disk sleep and display sleep off (pmset)
+#   platform_runner_user_ensure nothing: the runners run as the logged-in user
+#   platform_keep_awake        sleep, disk sleep and display sleep off (pmset)
 #   platform_updates            automatic macOS updates off
 #   platform_cores, platform_memory_gb
 #                               whole numbers; a warning and 1 when unreadable
@@ -43,15 +53,32 @@
 #   platform_service_remove_hint DIR
 #                               the command line that stops and uninstalls it by
 #                               hand
+#   platform_as_runner COMMAND|FUNCTION [ARGUMENT...],
+#   platform_as_runner_unattended COMMAND|FUNCTION [ARGUMENT...]
+#                               run as the runners' user: this one, so simply run
+#   platform_user_home          the runners' user's home: HOME
+#   platform_runner_home_ensure, platform_runner_home_remove
+#                               nothing to make (the adapter's mkdir -p does);
+#                               RUNNER_HOME deleted once empty
+#   platform_setup_scripts_dir TOOLCHAIN_DIR
+#                               the setup scripts' directory, as shipped
+#   platform_packages           nothing: the Mac's tools come with toolchain.sh
 #   platform_toolchain TOOLCHAIN_DIR
 #                               what host mode installs beyond toolchain.sh: ios.sh
 #   platform_device_env I       runner I's .env lines: WORKFLOWS_SIM_NAME
+#   platform_machine_services_ensure, platform_machine_services_status,
+#   platform_machine_services_remove
+#                               nothing: a Mac's runners share no service
 #   platform_device_ensure I, platform_device_erase I, platform_device_remove I
 #                               runner I's iPhone simulator (simctl)
 #   platform_caches             the platform's kept caches, `name|path|cap
 #                               variable|default cap|short name`
 #   platform_tmp_dir            the temporary directory the job hooks prune:
 #                               TMPDIR, or nothing when it is unset
+#   platform_job_scratch        what the job hooks empty every job
+#   platform_pnpm_store         the pnpm store
+#   platform_runner_sha256_variable
+#                               the name of the runner archive's pin
 #   platform_github_app_key APP_ID
 #                               the GitHub App's private key, in PEM, from the
 #                               login keychain
@@ -73,6 +100,12 @@ platform_keychain_item=macos-runner-github-app
   PLATFORM_MIN_FIRST_FREE_GB=150
   PLATFORM_SERVICE_SESSION="the logged-in screen session"
   PLATFORM_HOST_TOOLS=Xcode
+  PLATFORM_HOST_HOME="$HOME/actions-runners"
+  PLATFORM_MACHINE_WORD=Mac
+  PLATFORM_SSHD_ACCEPT_ENV="AcceptEnv LANG LC_*, which macOS sets by default in /etc/ssh/sshd_config.d/100-macos.conf"
+  PLATFORM_KEPT_WORDS="Xcode"
+  PLATFORM_JOB_SCRATCH_WORDS="the CoreSimulator caches and Maestro's test output"
+  PLATFORM_DISK_HINT="Remove Xcode versions no job uses (/Applications/Xcode_*.app), unused simulator runtimes (xcrun simctl runtime list, then xcrun simctl runtime delete), and large files in $HOME"
 }
 
 # platform_check: Apple Silicon; at a first setup (host-setup.sh's
@@ -128,6 +161,32 @@ platform_host_check() {
     die "Xcode $IOS_XCODE_VERSION is not at $applications/Xcode_$IOS_XCODE_VERSION.app. The iOS jobs select Xcode by that name and nothing else: install Xcode $IOS_XCODE_VERSION there, or rename an App Store Xcode with: sudo mv $applications/Xcode.app $applications/Xcode_$IOS_XCODE_VERSION.app"
   ok "Xcode $IOS_XCODE_VERSION is at $applications/Xcode_$IOS_XCODE_VERSION.app"
 }
+
+# platform_runner_user_ensure: nothing on a Mac. Its runners run as the user
+# logged in at the screen, where the simulator works; Linux makes a dedicated
+# service user here.
+platform_runner_user_ensure() { :; }
+
+# platform_as_runner COMMAND|FUNCTION [ARGUMENT...]: run as the runners' user,
+# who on a Mac is the one running the setup.
+platform_as_runner() { "$@"; }
+
+# platform_as_runner_unattended COMMAND|FUNCTION [ARGUMENT...]: the same; no
+# sudo, so nothing that could ask for a password.
+platform_as_runner_unattended() { "$@"; }
+
+# platform_user_home: the runners' user's home, this one's.
+platform_user_home() { printf '%s\n' "$HOME"; }
+
+# platform_runner_home_ensure: nothing; the adapter makes what it writes in.
+platform_runner_home_ensure() { :; }
+
+# platform_runner_home_remove: RUNNER_HOME deleted once it is empty.
+platform_runner_home_remove() { rmdir "$RUNNER_HOME" 2>/dev/null || true; }
+
+# platform_setup_scripts_dir TOOLCHAIN_DIR: the shipped setup scripts, which
+# the runners' user, this one, reads where they are.
+platform_setup_scripts_dir() { printf '%s\n' "$platform_setup_scripts"; }
 
 # platform_power_ready: 0 when sleep, disk sleep and display sleep are off.
 platform_power_ready() {
@@ -333,6 +392,17 @@ platform_service_remove() {
 # uninstalls DIR's service by hand, for a message.
 platform_service_remove_hint() { printf 'cd %s && ./svc.sh stop && ./svc.sh uninstall\n' "$1"; }
 
+# platform_machine_services_ensure, platform_machine_services_status,
+# platform_machine_services_remove: nothing on a Mac, whose runners share no
+# service of the machine's.
+platform_machine_services_ensure() { :; }
+platform_machine_services_status() { :; }
+platform_machine_services_remove() { :; }
+
+# platform_packages: nothing before toolchain.sh on a Mac, which has curl and
+# make with the Command Line Tools.
+platform_packages() { :; }
+
 # platform_toolchain TOOLCHAIN_DIR: ios.sh from TOOLCHAIN_DIR, after
 # toolchain.sh: CocoaPods, and a check of Xcode and the iOS runtime. With
 # SETUP_YES=1 it asks nothing.
@@ -456,6 +526,21 @@ platform_caches() {
 # a hook started without it prunes no temporary directory, never the shared
 # /private/tmp.
 platform_tmp_dir() { printf '%s\n' "${TMPDIR:-}"; }
+
+# platform_job_scratch: what the job hooks empty every job, under the lock
+# (PLATFORM_JOB_SCRATCH_WORDS in words): the CoreSimulator caches, then
+# Maestro's test output.
+platform_job_scratch() { printf '%s\n' "$HOME/Library/Developer/CoreSimulator/Caches" "$HOME/.maestro/tests"; }
+
+# platform_pnpm_store: pnpm's own answer, from the home, or its macOS default.
+platform_pnpm_store() {
+  local store="$HOME/Library/pnpm/store"
+  if command -v pnpm >/dev/null 2>&1; then store="$(cd "$HOME" && pnpm store path 2>/dev/null)" || store="$HOME/Library/pnpm/store"; fi
+  printf '%s\n' "$store"
+}
+
+# platform_runner_sha256_variable: the name of the runner archive's pin.
+platform_runner_sha256_variable() { echo ACTIONS_RUNNER_SHA256; }
 
 # platform_github_app_key APP_ID: the GitHub App's private key, in PEM, on
 # stdout. The login keychain keeps it, as the base64 of the PEM, under the

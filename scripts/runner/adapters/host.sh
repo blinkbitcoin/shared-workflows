@@ -11,7 +11,8 @@
 # RUNNER_MIN_FREE_GB, the three cache caps, and the tokens).
 #
 # Runner i (1, 2, ...) is named <RUNNER_NAME>-<i> and lives in RUNNER_HOME/<i>
-# (default ~/actions-runners/<i>), with its own service, its own work
+# (default the platform's PLATFORM_HOST_HOME: ~/actions-runners on a Mac,
+# /opt/actions-runners on Linux), with its own service, its own work
 # directory (so its checkouts are its own; the platform's kept caches are
 # shared), its own job hooks in RUNNER_HOME/<i>/hooks (job-cleanup.sh with
 # lib.sh and the platform layer beside it), and its own .env, which the runner
@@ -26,7 +27,11 @@
 #                            the mock API's port (8082 unless the workflow's
 #                            mock-api-port input moves it): 8081, 8181, 8281, ...
 #                            and 8082, 8182, 8282, ...
-#   the two hook variables, RUNNER_MIN_FREE_GB and the three cache caps
+#                            on Linux its emulator port, its emulator's adb
+#                            serial and the SDK (the runners share one adb
+#                            server, platform_machine_services_ensure)
+#   the two hook variables, RUNNER_MIN_FREE_GB, the pnpm store's cap and each
+#   of the platform's kept caches' caps (platform_caches)
 # Runner 1 keeps the ports a single runner always had. Maestro needs nothing
 # per runner: from 2.x, `maestro test` lets the system pick a free port for its
 # iOS driver unless --driver-host-port names one. The toolchain (mise's node,
@@ -38,6 +43,11 @@
 # devices and directories deleted. A runner whose busy mark says it is
 # running a job (runner_busy) is never removed or restarted: it is skipped
 # with a warning, and the next run does it.
+#
+# The runners run as the platform's runners' user: on a Mac the one running
+# the setup; on Linux a service user of their own (RUNNER_USER, made by
+# platform_runner_user_ensure), who owns RUNNER_HOME. Everything written there
+# is written as that user (platform_as_runner), and the job hooks run as it.
 #
 # Each service runs where the platform says (platform_service_where: on a Mac
 # the logged-in screen session, where the simulator works). The setup runs
@@ -61,7 +71,7 @@ host_skipped=()
 # Added to a missing token's hint: remote-setup.sh sends each token over ssh
 # as an LC_RUNNER_* variable (SendEnv), which an sshd drops without a word
 # unless it accepts LC_*.
-host_token_hint="; when remote-setup.sh minted it, it was sent over ssh and dropped: this Mac's sshd must accept LC_* variables (AcceptEnv LANG LC_*, which macOS sets by default in /etc/ssh/sshd_config.d/100-macos.conf)"
+host_token_hint="; when remote-setup.sh minted it, it was sent over ssh and dropped: this $PLATFORM_MACHINE_WORD's sshd must accept LC_* variables ($PLATFORM_SSHD_ACCEPT_ENV)"
 
 # host_dir I: runner I's directory.
 host_dir() { printf '%s\n' "$RUNNER_HOME/$1"; }
@@ -89,14 +99,14 @@ host_list() {
 }
 
 # host_write_if_changed FILE MODE [CONTENT]: FILE holds CONTENT (or stdin),
-# written only when it differs (runner_write_if_changed); a write marks the
-# runner changed.
+# written only when it differs (runner_write_if_changed), as the runners'
+# user; a write marks the runner changed.
 host_write_if_changed() {
   local file="$1" mode="$2" status=0
   if [ "$#" -ge 3 ]; then
-    printf '%s' "$3" | runner_write_if_changed "$file" "$mode" || status=$?
+    printf '%s' "$3" | platform_as_runner runner_write_if_changed "$file" "$mode" || status=$?
   else
-    runner_write_if_changed "$file" "$mode" || status=$?
+    platform_as_runner runner_write_if_changed "$file" "$mode" || status=$?
   fi
   case "$status" in
     0)
@@ -122,7 +132,7 @@ host_write_failed() {
 # its other lines; a change marks the runner changed.
 host_set_env_line() {
   local status=0
-  runner_env_set "$1/.env" "$2" "$3" || status=$?
+  platform_as_runner runner_env_set "$1/.env" "$2" "$3" || status=$?
   case "$status" in
     0)
       host_changed=1
@@ -137,7 +147,7 @@ host_set_env_line() {
 # there; a removal marks the runner changed.
 host_unset_env_line() {
   local status=0
-  runner_env_unset "$1/.env" "$2" || status=$?
+  platform_as_runner runner_env_unset "$1/.env" "$2" || status=$?
   case "$status" in
     0)
       host_changed=1
@@ -166,7 +176,7 @@ host_version_newer() {
 host_installed() {
   host_version=""
   if [ -x "$1/bin/Runner.Listener" ]; then
-    host_version="$("$1/bin/Runner.Listener" --version 2>/dev/null || true)"
+    host_version="$(platform_as_runner "$1/bin/Runner.Listener" --version 2>/dev/null || true)"
   fi
 }
 
@@ -205,10 +215,12 @@ adapter_check() {
   ok "$RUNNER_COUNT runner$([ "$RUNNER_COUNT" = 1 ] || printf s) in $RUNNER_HOME"
 }
 
-# host_toolchain: mise's node, pnpm and ruby at the pins, and what the
-# platform adds (platform_toolchain), from one toolchain directory.
+# host_toolchain: what toolchain.sh needs from the system first
+# (platform_packages: on Linux the Ubuntu packages, curl and make among them),
+# then mise's node, pnpm and ruby at the pins, and what the platform adds
+# (platform_toolchain), from one toolchain directory, as the runners' user.
 host_toolchain() {
-  local toolchain="$RUNNER_HOME/toolchain" yes_flag=()
+  local toolchain="$RUNNER_HOME/toolchain" scripts yes_flag=()
   step "toolchain and $PLATFORM_HOST_TOOLS"
   host_write_if_changed "$toolchain/.mise.toml" 644 \
     "$(printf '# Written by scripts/runner/adapters/host.sh from the pins of lib/versions.sh.\n[tools]\nnode = "%s"\npnpm = "%s"\nruby = "%s"' \
@@ -217,8 +229,12 @@ host_toolchain() {
   host_write_if_changed "$toolchain/Makefile" 644 \
     "$(printf '# Written by scripts/runner/adapters/host.sh: toolchain.sh runs `make install`\n# when there is one, and the runner has no dependencies of its own.\ninstall:\n\t@true')"$'\n'
   [ "$SETUP_YES" != 1 ] || yes_flag=(--yes)
+  # Where the runners' user can read toolchain.sh (on Linux a copy in the
+  # toolchain directory; on a Mac the shipped one).
+  scripts="$(platform_setup_scripts_dir "$toolchain")" || exit 1
   group "Install the toolchain and check $PLATFORM_HOST_TOOLS"
-  (cd "$toolchain" && bash "$host_setup_scripts/toolchain.sh" "${yes_flag[@]+"${yes_flag[@]}"}") ||
+  platform_packages
+  (cd "$toolchain" && platform_as_runner bash "$scripts/toolchain.sh" "${yes_flag[@]+"${yes_flag[@]}"}") ||
     die "toolchain.sh failed; fix what it named and re-run"
   platform_toolchain "$toolchain"
   endgroup
@@ -227,7 +243,7 @@ host_toolchain() {
 # host_install_runners: the pinned runner in every runner directory that is
 # not registered and does not have it, from one verified download.
 host_install_runners() {
-  local index dir needed=() download archive sha256 url
+  local index dir needed=() download archive sha256 sha_variable url
   step "GitHub Actions runner $ACTIONS_RUNNER_VERSION"
   for ((index = 1; index <= RUNNER_COUNT; index++)); do
     dir="$(host_dir "$index")"
@@ -249,13 +265,16 @@ host_install_runners() {
   trap "rm -rf '$download'" EXIT
   archive="$(platform_runner_archive)"
   sha256="$(platform_runner_sha256)"
+  sha_variable="$(platform_runner_sha256_variable)"
   url="https://github.com/actions/runner/releases/download/v$ACTIONS_RUNNER_VERSION/$archive"
   retry 3 curl -fsSL -o "$download/$archive" "$url" || die "could not download $url"
   sha_ok 256 "$sha256" "$download/$archive" ||
-    die "refusing an unverified runner download: $archive does not match ACTIONS_RUNNER_SHA256"
+    die "refusing an unverified runner download: $archive does not match $sha_variable"
+  # Unpacked as the runners' user, from stdin: the download directory is this
+  # user's alone.
   for dir in "${needed[@]}"; do
-    mkdir -p "$dir"
-    tar -xzf "$download/$archive" -C "$dir" || die "could not unpack $archive into $dir"
+    platform_as_runner mkdir -p "$dir" || die "could not create $dir"
+    platform_as_runner tar -xzf - -C "$dir" <"$download/$archive" || die "could not unpack $archive into $dir"
   done
   endgroup
   for dir in "${needed[@]}"; do ok "runner $ACTIONS_RUNNER_VERSION in $dir"; done
@@ -268,26 +287,41 @@ host_install_runners() {
 host_service() {
   local dir="$1" index="$2" state where
   platform_service_install "$dir"
-  [ "$host_changed" = 0 ] || touch "$dir/.restart-pending"
+  [ "$host_changed" = 0 ] || platform_as_runner touch "$dir/.restart-pending"
   state="$(platform_service_state "$dir")"
   if [ "$state" != absent ] && [ ! -f "$dir/.restart-pending" ]; then
     where="$(platform_service_where)"
     ok "the service runs in $where"
-  elif [ "$state" != absent ] && runner_busy "$index"; then
+  elif [ "$state" != absent ] && platform_as_runner runner_busy "$index"; then
     warn "runner $index is running a job: its restart to read the new settings waits; run the setup again once it is idle"
     host_skipped+=("$RUNNER_NAME-$index (restart)")
   elif platform_service_restart "$dir"; then
     # A loaded service restarted, or one that was not loaded loaded: either
     # reads the new settings. A load that failed has warned, and the restart
     # stays pending.
-    rm -f "$dir/.restart-pending"
+    platform_as_runner rm -f "$dir/.restart-pending"
   fi
+}
+
+# host_config DIRECTORY TOKEN ARGUMENT...: the runner's config.sh in
+# DIRECTORY, as the runners' user, with ARGUMENT... and TOKEN. The token goes
+# on stdin to the bash that runs config.sh, which hands it on in
+# ACTIONS_RUNNER_INPUT_TOKEN, the variable the runner reads its --token from:
+# so it is in no command line, neither sudo's (which sudo logs) nor
+# config.sh's (which /proc/<pid>/cmdline shows every local user on Linux).
+host_config() {
+  local dir="$1" token="$2"
+  shift 2
+  # shellcheck disable=SC2016 # expanded by the bash that runs config.sh
+  printf '%s\n' "$token" | (cd "$dir" && platform_as_runner bash -c 'IFS= read -r ACTIONS_RUNNER_INPUT_TOKEN
+export ACTIONS_RUNNER_INPUT_TOKEN
+exec ./config.sh "$@"' bash "$@")
 }
 
 # host_setup_runner I LOGIN_PATH: runner I's hooks, device, .env,
 # registration, PATH and service.
 host_setup_runner() {
-  local index="$1" login_path="$2" dir name hooks phase device_env line group_flag=()
+  local index="$1" login_path="$2" dir name hooks phase device_env line caches cap_variable cap_default group_flag=()
   dir="$(host_dir "$index")"
   name="$RUNNER_NAME-$index"
   host_changed=0
@@ -328,17 +362,25 @@ host_setup_runner() {
   # added on top of it.
   host_unset_env_line "$dir" WORKFLOWS_METRO_PORT
   host_unset_env_line "$dir" WORKFLOWS_MOCK_API_PORT
+  # An adb server port of the runner's own, which an earlier Linux setup
+  # wrote: Maestro never read it, and the runners share one server now.
+  host_unset_env_line "$dir" ANDROID_ADB_SERVER_PORT
   host_set_env_line "$dir" RUNNER_MIN_FREE_GB "$RUNNER_MIN_FREE_GB"
   host_set_env_line "$dir" RUNNER_PNPM_STORE_CAP_GB "$RUNNER_PNPM_STORE_CAP_GB"
-  host_set_env_line "$dir" RUNNER_COCOAPODS_CAP_GB "$RUNNER_COCOAPODS_CAP_GB"
-  host_set_env_line "$dir" RUNNER_DERIVED_DATA_CAP_GB "$RUNNER_DERIVED_DATA_CAP_GB"
+  # Each of the platform's kept caches' caps, host-setup.sh's value or the
+  # platform's default; listed on a line of their own, then looped over.
+  caches="$(platform_caches)"
+  while IFS='|' read -r _ _ cap_variable cap_default _; do
+    [ -n "$cap_variable" ] || continue
+    host_set_env_line "$dir" "$cap_variable" "${!cap_variable:-$cap_default}"
+  done <<<"$caches"
 
   if [ -f "$dir/.runner" ]; then
     ok "registered ($dir/.runner); RUNNER_NAME, RUNNER_LABELS and RUNNER_GROUP apply only at registration"
   else
     [ -z "$RUNNER_GROUP" ] || group_flag=(--runnergroup "$RUNNER_GROUP")
-    (cd "$dir" && ./config.sh --unattended --url "$RUNNER_URL" --token "$RUNNER_REGISTRATION_TOKEN" \
-      --name "$name" --labels "$RUNNER_LABELS" "${group_flag[@]+"${group_flag[@]}"}" --work _work --replace) ||
+    host_config "$dir" "$RUNNER_REGISTRATION_TOKEN" --unattended --url "$RUNNER_URL" \
+      --name "$name" --labels "$RUNNER_LABELS" "${group_flag[@]+"${group_flag[@]}"}" --work _work --replace ||
       die "config.sh could not register $name with $RUNNER_URL (an expired token is the usual cause: tokens last an hour)"
     ok "registered $name with $RUNNER_URL"
   fi
@@ -353,7 +395,7 @@ host_remove_runner() {
   local index="$1" dir
   dir="$(host_dir "$index")"
   step "remove runner $index ($dir)"
-  if runner_busy "$index"; then
+  if platform_as_runner runner_busy "$index"; then
     warn "runner $index is running a job, so it is not removed now; run this again once it is idle"
     host_skipped+=("$RUNNER_NAME-$index (removal)")
     return 1
@@ -361,24 +403,31 @@ host_remove_runner() {
   platform_service_remove "$dir"
   if [ -f "$dir/.runner" ]; then
     require_env RUNNER_REMOVAL_TOKEN:"gh api -X POST orgs/<organisation>/actions/runners/remove-token --jq .token$host_token_hint"
-    (cd "$dir" && ./config.sh remove --token "$RUNNER_REMOVAL_TOKEN") ||
+    host_config "$dir" "$RUNNER_REMOVAL_TOKEN" remove ||
       die "config.sh could not unregister the runner in $dir (an expired token is the usual cause: tokens last an hour)"
     ok "unregistered it"
   fi
   platform_device_remove "$index"
-  rm -rf "${dir:?}"
-  rm -f "$PLATFORM_STATE_DIR/busy/$index"
+  platform_as_runner rm -rf "${dir:?}" || die "could not delete $dir"
+  platform_as_runner runner_busy_clear "$index"
   ok "deleted $dir"
 }
 
 adapter_setup() {
   local index dir login_path shims free running summary=()
+  # The runners' user and RUNNER_HOME, owned by it (on a Mac, nothing to do).
+  platform_runner_user_ensure
+  platform_runner_home_ensure
   host_toolchain
   host_install_runners
+  # What the runners share, before any of their services starts (on Linux the
+  # adb server; on a Mac nothing).
+  platform_machine_services_ensure
 
   # platform_login_path dies, naming why, when there is none.
   login_path="$(platform_login_path)" || exit 1
-  shims="${MISE_DATA_DIR:-$HOME/.local/share/mise}/shims"
+  shims="$(platform_user_home)" || exit 1
+  shims="${MISE_DATA_DIR:-$shims/.local/share/mise}/shims"
   case ":$login_path:" in
     *":$shims:"*) ;;
     *) login_path="$shims:$login_path" ;;
@@ -404,8 +453,16 @@ adapter_setup() {
   [ "${#host_skipped[@]}" -eq 0 ] || warn "left for a later run, as they were running a job: ${host_skipped[*]}"
 }
 
+# adapter_status: what --status prints. It runs over ssh without a terminal,
+# so everything it reads as the runners' user goes through sudo -n
+# (platform_as_runner_unattended); where sudo needs a password, whether a
+# runner is running a job and the sizes are unknown, said so, never shown as
+# idle or empty.
 adapter_status() {
-  local index dir name state result log newest busy work
+  local index dir name state result log newest busy work readable=1 unknown="unknown (sudo needs a password)"
+  platform_as_runner_unattended true 2>/dev/null || readable=0
+  [ "$readable" = 1 ] ||
+    warn "sudo needs a password to act as the runners' user and --status has no terminal to ask on, so whether each runner is running a job and the sizes are $unknown; on the $PLATFORM_MACHINE_WORD, run sudo -v and then host-setup.sh --status"
   host_list
   if [ "${#host_found[@]}" = 0 ]; then
     step "no runners in $RUNNER_HOME"
@@ -420,7 +477,11 @@ adapter_status() {
       running | "loaded, not running") state="$state, in $PLATFORM_SERVICE_SESSION" ;;
     esac
     busy=""
-    ! runner_busy "$index" || busy=", running a job"
+    if [ "$readable" = 0 ]; then
+      busy=", whether running a job $unknown"
+    elif platform_as_runner_unattended runner_busy "$index"; then
+      busy=", running a job"
+    fi
     [ ! -f "$dir/.restart-pending" ] || busy="$busy, a restart pending"
     ok "state     $state$busy"
     newest=""
@@ -433,13 +494,18 @@ adapter_status() {
       result="$(sed -n 's/.*completed with result: \([A-Za-z]*\).*/\1/p' "$newest" | tail -n 1)" || result=""
     fi
     ok "last job  ${result:-unknown}"
-    work="$(du -sh "$dir/_work" 2>/dev/null | cut -f1)" || work=""
-    ok "work      ${work:-empty}"
+    work="$unknown"
+    if [ "$readable" = 1 ]; then
+      work="$(platform_as_runner_unattended du -sh "$dir/_work" 2>/dev/null | cut -f1)" || work=""
+      work="${work:-empty}"
+    fi
+    ok "work      $work"
   done
+  platform_machine_services_status
   step "disk and the shared caches"
   ok "$(free_gb / || printf 'unknown') GB free on /"
-  local store="$HOME/Library/pnpm/store" caches pairs pair path size cache_name cache_path short
-  if command -v pnpm >/dev/null 2>&1; then store="$(cd "$HOME" && pnpm store path 2>/dev/null)" || store="$HOME/Library/pnpm/store"; fi
+  local store caches pairs pair path size cache_name cache_path short
+  store="$(platform_pnpm_store)" || store=""
   # The pnpm store, then the platform's kept caches by their short names,
   # listed on a line of their own before the loop reads them.
   caches="$(platform_caches)"
@@ -451,7 +517,12 @@ adapter_status() {
   while IFS= read -r pair; do
     path="${pair#*|}"
     size=""
-    if [ -e "$path" ]; then size="$(du -sh "$path" 2>/dev/null | cut -f1)" || size=""; fi
+    # As the runners' user, whose home holds them.
+    if [ "$readable" = 0 ]; then
+      size="$unknown"
+    elif platform_as_runner_unattended test -e "$path"; then
+      size="$(platform_as_runner_unattended du -sh "$path" 2>/dev/null | cut -f1)" || size=""
+    fi
     ok "$(printf '%-12s %s' "${pair%%|*}" "${size:-0}")"
   done <<<"$pairs"
 }
@@ -468,9 +539,11 @@ adapter_remove() {
   # The toolchain stays while a runner that is left still uses it.
   [ "${#host_skipped[@]}" -eq 0 ] ||
     die "${host_skipped[*]} running a job, so left in place with the toolchain; run --remove again once idle"
+  # The last runner gone, what they shared goes, before the toolchain it runs from.
+  platform_machine_services_remove
   local home="$RUNNER_HOME"
-  rm -rf "${home:?}/toolchain"
-  rmdir "$home" 2>/dev/null || true
-  rm -rf "$PLATFORM_STATE_DIR/busy"
-  ok "the toolchain mise installed, $PLATFORM_HOST_TOOLS and the shared caches stay on the Mac"
+  platform_as_runner rm -rf "${home:?}/toolchain" || die "could not delete $home/toolchain"
+  platform_runner_home_remove
+  platform_as_runner runner_busy_clear
+  ok "the toolchain mise installed, $PLATFORM_KEPT_WORDS and the shared caches stay on the $PLATFORM_MACHINE_WORD"
 }

@@ -1,0 +1,19 @@
+# The systemd unit of the one adb server the GitHub Actions runners on this
+# machine share, which platform/linux.sh (platform_machine_services_ensure)
+# fills in and writes, as root, to /etc/systemd/system: the shared SDK's adb,
+# on adb's default port, run as the runners' user. Started by systemd, it
+# belongs to no job, so the orphan cleanup at the end of one runner's job never
+# kills the server another runner's Maestro is talking through; Maestro and
+# dadb only ever use port 5037. The runners' units start after it.
+[Unit]
+Description=The adb server the GitHub Actions runners in @HOME@ share
+After=network-online.target
+
+[Service]
+ExecStart=@SDK@/platform-tools/adb -P 5037 server nodaemon
+User=@USER@
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

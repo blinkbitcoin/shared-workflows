@@ -23,7 +23,7 @@ export ACTIONLINT_VERSION="1.7.12"
 export SHELLCHECK_VERSION="0.11.0"
 export YQ_VERSION="4.54.3"
 export TYPOS_VERSION="1.52.2"
-export LEFTHOOK_VERSION="2.2.4"
+export LEFTHOOK_VERSION="2.3.2"
 export ZIZMOR_VERSION="1.33.1"
 export GITLEAKS_VERSION="8.30.1"
 # bundletool derives the universal APK from the .aab in the android build lane;
@@ -78,6 +78,12 @@ export ACTIONS_RUNNER_VERSION="2.338.2"
 # SHA-256 of the osx-arm64 runner tarball of that release, from the osx-arm64
 # block of the release notes (github.com/actions/runner, tag v2.338.2).
 export ACTIONS_RUNNER_SHA256="25a065af409ffa317ab4d5a3b614dd15fc9c40f2172bc1b35a1b1258e919a388"
+# SHA-256 of the linux-x64 runner tarball of that release, from the linux-x64
+# block of the release notes (github.com/actions/runner, tag v2.338.2).
+export ACTIONS_RUNNER_SHA256_LINUX_X64="baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40"
+# SHA-256 of the linux-arm64 runner tarball of that release, from the linux-arm64
+# block of the release notes (github.com/actions/runner, tag v2.338.2).
+export ACTIONS_RUNNER_SHA256_LINUX_ARM64="670adb2f268fe21dcbb58b3db0e0aa9d5b3bddfe2c651481336e561ff86de945"
 # The node, pnpm and Ruby the runner's toolchain installs, which
 # scripts/runner/host-setup.sh writes into its .mise.toml: the pins of this
 # repository's own .mise.toml, here so the runner payload needs no .mise.toml.

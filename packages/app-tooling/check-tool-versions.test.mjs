@@ -23,7 +23,7 @@ const REAL_OUTPUT = {
   shellcheck: 'ShellCheck - shell script analysis tool\nversion: 0.11.0\nlicense: GNU GPL v3\n',
   typos: 'typos-cli 1.52.2\n',
   yq: 'yq (https://github.com/mikefarah/yq/) version v4.54.3\n',
-  lefthook: '2.2.4\n',
+  lefthook: '2.3.2\n',
   zizmor: 'zizmor 1.33.1\n',
   gitleaks: '8.30.1\n',
   bats: 'Bats 1.14.0\n',

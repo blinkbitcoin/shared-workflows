@@ -35,6 +35,8 @@
 //              line: a bare key must be a declared id, and each segment of a
 //              path a declared id or name (a path one segment of which names
 //              none fails naming that segment, whatever result it expects).
+//              A name holding an expression, known only at run time, stands
+//              for each single-quoted string in it.
 //   errors     { "<job>": ["text", ...] }: each text must appear in the `arg`
 //              of at least one act.jsonl entry with `command: "error"` (a
 //              step's `::error::` line, as act records it) of that job, else
@@ -84,9 +86,9 @@ export const USAGE = 'usage: assert-run.mjs RUN_DIR SCENARIO_DIR';
 
 const RESULTS = ['success', 'failure', 'skipped', 'cancelled'];
 const FIELDS = ['jobs', 'errors', 'artifacts', 'github', 'ota', 'requests'];
-// The harness's own fields: run.sh reads them (the settings, the timeout, the
-// scenarios it needs, the repository), so this program accepts and ignores them.
-const HARNESS_FIELDS = ['set', 'timeoutSeconds', 'needs', 'repository'];
+// The harness's own fields: run.sh reads them (the settings, the time limits,
+// the scenarios it needs, the repository), so this program accepts and ignores them.
+const HARNESS_FIELDS = ['set', 'timeoutSeconds', 'stallSeconds', 'jobTimeoutSeconds', 'needs', 'repository'];
 /** The lists of the OTA fake's state: each platform's updates, and the manifests asked for. */
 const OTA_FIELDS = ['ios', 'android', 'manifests'];
 const OUTCOME_COUNTS = ['denied', 'forbidden', 'missed', 'undeclared', 'error', 'upstream-error'];
@@ -181,22 +183,35 @@ function describeIds(pathsById) {
 }
 
 /**
+ * The names a declared job NAME can run under. A plain name is itself; a name
+ * holding an expression (`${{ inputs.direction == 'pull' && 'Pull iOS listing'
+ * || 'Push iOS listing' }}`) is only resolved at run time, so it stands for
+ * each single-quoted string in it, a doubled quote read as one, as the
+ * expression syntax writes them.
+ */
+function namesOf(name) {
+  if (!name.includes('${{')) return [name];
+  return [...name.matchAll(/'((?:[^']|'')*)'/g)].map(([, literal]) => literal.replaceAll("''", "'"));
+}
+
+/**
  * The failure of a key of FIELD (`jobs`, `errors`) that names no job the
  * caller graph declares, or undefined; always undefined without a
  * declared-jobs.json.
  */
 function checkDeclared(name, declared, field = 'jobs') {
   if (!declared) return undefined;
+  const names = new Set(declared.names.flatMap(namesOf));
   if (!name.includes('/')) {
     // A bare key is a job's id, or the path act writes for a job the caller
     // runs itself: its name, one segment.
-    return declared.ids.includes(name) || declared.names.includes(name)
+    return declared.ids.includes(name) || names.has(name)
       ? undefined
       : `${field}.${name}: the caller declares no job ${name}; it has: ${declared.ids.join(', ')}`;
   }
   // A path names a job at each level (act's `job` field): every segment must
   // be a declared id or job name, or the path names no job the run can have.
-  const unknown = name.split('/').find((segment) => !declared.ids.includes(segment) && !declared.names.includes(segment));
+  const unknown = name.split('/').find((segment) => !declared.ids.includes(segment) && !names.has(segment));
   if (unknown === undefined) return undefined;
   return `${field}.${name}: the caller declares no job ${unknown}, which the path names; it has: ${declared.names.join(', ')}`;
 }

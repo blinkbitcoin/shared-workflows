@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Turn a dedicated Apple Silicon Mac into self-hosted GitHub Actions runners
-# for iOS simulator E2E. remote-setup.sh (the app-tooling package's
-# setup-macos-runner) ships it to the Mac with runner/, lib/ and setup/ beside
-# it and runs it there; on the Mac itself, run it from such a tree (a
-# checkout's scripts/ is one), as the user the runners will run as, logged in
-# at the Mac's own screen:
+# Turn a dedicated machine into self-hosted GitHub Actions runners: an Apple
+# Silicon Mac for iOS simulator E2E, or an x86_64 Ubuntu machine for Android
+# E2E. remote-setup.sh (the app-tooling package's setup-macos-runner or
+# setup-linux-runner) ships it to the machine with runner/, lib/ and setup/
+# beside it and runs it there; on the machine itself, run it from such a tree
+# (a checkout's scripts/ is one), as the user the runners will run as (on a
+# Mac, logged in at its own screen; on Linux, a user with sudo, by default
+# github-runner):
 #
 #   RUNNER_URL=https://github.com/<organisation> \
 #   RUNNER_REGISTRATION_TOKEN=<token> \
@@ -13,9 +15,10 @@
 #   RUNNER_REMOVAL_TOKEN=<token> \
 #     bash scripts/runner/host-setup.sh --remove    stop, uninstall, unregister
 #
-# This script does the work every mode shares: it checks the Mac (Apple
-# Silicon, disk, automatic login, a GUI session), keeps it awake and turns off
-# automatic macOS updates. What it does differently per operating system is
+# This script does the work every mode shares: it checks the machine (on a
+# Mac: Apple Silicon, disk, automatic login, a GUI session, kept awake, with
+# automatic macOS updates off; on Linux: x86_64, KVM, disk, with sleep masked
+# and automatic reboots off). What it does differently per operating system is
 # the platform layer's, scripts/runner/platform/<platform>.sh, sourced first
 # by `uname -s` (Darwin: macos, Linux: linux; any other is refused). The
 # runners themselves are a plug-in adapter's, chosen with RUNNER_MODE:
@@ -57,15 +60,22 @@
 #                              (comma-separated for more)
 #   RUNNER_GROUP               optional: an organisation's runner group
 #   RUNNER_HOME                where the adapter keeps its runners, an absolute
-#                              path other than / and $HOME; default
-#                              $HOME/actions-runners (host), and for another mode
+#                              path other than / and $HOME; default in host mode
+#                              the platform's PLATFORM_HOST_HOME ($HOME/actions-runners
+#                              on a Mac, /opt/actions-runners on Linux, where the
+#                              runners' own user owns it), and for another mode
 #                              its name in the platform's ship directory
 #                              ($HOME/macos-runner/tart on a Mac)
+#   RUNNER_USER                Linux: the runners' user, default github-runner,
+#                              made by the setup with no sudo rights
 #   RUNNER_MIN_FREE_GB         default: 60, the free disk the job-started hook
 #                              demands before every job
-#   RUNNER_PNPM_STORE_CAP_GB, RUNNER_COCOAPODS_CAP_GB, RUNNER_DERIVED_DATA_CAP_GB
-#                              defaults: 20, 10 and 30, the sizes past which the
-#                              job hooks empty the cache they name
+#   RUNNER_PNPM_STORE_CAP_GB   default 20, and each kept cache's cap the platform
+#                              names (platform_caches): on a Mac
+#                              RUNNER_COCOAPODS_CAP_GB and RUNNER_DERIVED_DATA_CAP_GB,
+#                              10 and 30; on Linux RUNNER_GRADLE_CAP_GB and
+#                              RUNNER_ANDROID_CACHE_CAP_GB, 20 and 10: the sizes
+#                              past which the job hooks empty the cache they name
 # For the tests: HOST_SETUP_SCRIPTS, the directory holding toolchain.sh and
 # ios.sh, which the host adapter and the macOS platform layer run (default:
 # scripts/setup beside runner/).
@@ -125,7 +135,7 @@ if [ -f "$mode_file" ]; then
   recorded_mode="$(cat "$mode_file")"
 fi
 if [ -n "${RUNNER_MODE:-}" ] && [ -n "$recorded_mode" ] && [ "$RUNNER_MODE" != "$recorded_mode" ]; then
-  die "this Mac's runners are set up in $recorded_mode mode; run --remove first (it unregisters them), then set up $RUNNER_MODE"
+  die "this $PLATFORM_MACHINE_WORD's runners are set up in $recorded_mode mode; run --remove first (it unregisters them), then set up $RUNNER_MODE"
 fi
 RUNNER_MODE="${RUNNER_MODE:-${recorded_mode:-host}}"
 
@@ -155,7 +165,7 @@ case " $platforms " in
 esac
 
 case "$RUNNER_MODE" in
-  host) default_home="$HOME/actions-runners" ;;
+  host) default_home="$PLATFORM_HOST_HOME" ;;
   *) default_home="$PLATFORM_SHIP_DIR/$RUNNER_MODE" ;;
 esac
 RUNNER_HOME="${RUNNER_HOME:-$default_home}"
@@ -190,18 +200,25 @@ fi
 RUNNER_COUNT="${RUNNER_COUNT:-1}"
 RUNNER_MIN_FREE_GB="${RUNNER_MIN_FREE_GB:-60}"
 RUNNER_PNPM_STORE_CAP_GB="${RUNNER_PNPM_STORE_CAP_GB:-20}"
-RUNNER_COCOAPODS_CAP_GB="${RUNNER_COCOAPODS_CAP_GB:-10}"
-RUNNER_DERIVED_DATA_CAP_GB="${RUNNER_DERIVED_DATA_CAP_GB:-30}"
+# Each kept cache's cap the platform names, its default when unset; listed on
+# a line of their own, then looped over.
+cache_variables=()
+platform_cache_lines="$(platform_caches)" || die "the platform layer could not list its kept caches"
+while IFS='|' read -r _ _ cache_variable cache_default _; do
+  [ -n "$cache_variable" ] || continue
+  printf -v "$cache_variable" '%s' "${!cache_variable:-$cache_default}"
+  export "${cache_variable?}"
+  cache_variables+=("$cache_variable")
+done <<<"$platform_cache_lines"
 if [ -z "${RUNNER_NAME:-}" ]; then
   RUNNER_NAME="$(hostname -s)"
 fi
 export RUNNER_MODE RUNNER_HOME RUNNER_LABELS RUNNER_GROUP RUNNER_COUNT RUNNER_NAME RUNNER_MIN_FREE_GB \
-  RUNNER_PNPM_STORE_CAP_GB RUNNER_COCOAPODS_CAP_GB RUNNER_DERIVED_DATA_CAP_GB
+  RUNNER_PNPM_STORE_CAP_GB
 
 if [ "$action" = setup ]; then
   require_env RUNNER_URL:"the organisation or repository URL, such as https://github.com/<organisation>"
-  require_uint RUNNER_COUNT:"how many runners" RUNNER_MIN_FREE_GB RUNNER_PNPM_STORE_CAP_GB RUNNER_COCOAPODS_CAP_GB \
-    RUNNER_DERIVED_DATA_CAP_GB
+  require_uint RUNNER_COUNT:"how many runners" RUNNER_MIN_FREE_GB RUNNER_PNPM_STORE_CAP_GB ${cache_variables[@]+"${cache_variables[@]}"}
   [ "$RUNNER_COUNT" -ge 1 ] || die "RUNNER_COUNT must be at least 1 (got $RUNNER_COUNT); to remove every runner, run --remove"
   if [ "$RUNNER_MODE" = tart ] && [ "$RUNNER_COUNT" -gt 2 ]; then
     die "tart mode runs at most 2 virtual machines (got RUNNER_COUNT=$RUNNER_COUNT): Apple's macOS licence allows two macOS virtual machines per Mac, and the Virtualization framework refuses a third"

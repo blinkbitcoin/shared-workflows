@@ -677,12 +677,24 @@ jobs:
       # no retry, so a download that lands corrupt kills the job before Maestro
       # runs. Installing it here first buys two retries with a purge in
       # between; the action then finds the package current and skips it - the
-      # same no-op property the system-image cache below relies on.
+      # same no-op property the system-image cache below relies on. On a
+      # self-hosted runner, whose SDK every runner on the machine shares, it
+      # installs under the SDK's lock the emulator, system image, platform-tools
+      # and platform the action will ask for, from the API level, target and
+      # arch both emulator steps below are given.
       - name: Install Android emulator package
         timeout-minutes: 15
+        env:
+          WORKFLOWS_ANDROID_API_LEVEL: ${{ inputs.android-api-level }}
+          WORKFLOWS_ANDROID_TARGET: default
+          WORKFLOWS_ANDROID_ARCH: x86_64
         run: bash "$WORKFLOWS_DIR/scripts/ci/android-sdk-install.sh" emulator
+      # Not on a self-hosted runner: the system image stays in its SDK and the
+      # virtual device under ~/.android/avd between jobs, so these two caches,
+      # and their saves below, skip themselves there, as CocoaPods' do.
       - name: Restore Android system image
         id: sysimg
+        if: ${{ runner.environment != 'self-hosted' }}
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.ANDROID_SDK_DIR || env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}/system-images/android-${{ inputs.android-api-level }}
@@ -694,20 +706,43 @@ jobs:
           key: sysimg-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-default-x86_64
       - name: Restore AVD
         id: avd
+        if: ${{ runner.environment != 'self-hosted' }}
         uses: actions/cache/restore@v6
         with:
           path: |
             ~/.android/avd/*
             ~/.android/adb*
           key: avd-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-x86_64-default-hidedialogs
+      # A self-hosted Linux runner's .env sets WORKFLOWS_EMULATOR_PORT, so two
+      # runners on one machine boot side by side; the step hands it over with
+      # a device name of the runner's own (5554 and `test` when unset). On a
+      # self-hosted runner the name also carries a hash of the AVD key, so
+      # apps with different keys taking turns there keep a device each.
+      - name: Emulator port
+        id: emulator
+        env:
+          WORKFLOWS_AVD_KEY: avd-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-x86_64-default-hidedialogs
+        run: bash "$WORKFLOWS_DIR/scripts/e2e/emulator-port.sh"
+      # With the AVD restore skipped there, the device on disk decides whether
+      # to bake, keyed as the cache is. Never on a GitHub-hosted runner: a
+      # restored device carries no recorded key and would be thrown away.
+      - name: Check the warm AVD
+        id: warm
+        if: ${{ runner.environment == 'self-hosted' }}
+        env:
+          WORKFLOWS_AVD_NAME: ${{ steps.emulator.outputs.avd-name }}
+          WORKFLOWS_AVD_KEY: avd-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-x86_64-default-hidedialogs
+        run: bash "$WORKFLOWS_DIR/scripts/e2e/avd-warm.sh"
       - name: Bake AVD snapshot
-        if: ${{ steps.avd.outputs.cache-hit != 'true' }}
+        if: ${{ steps.avd.outputs.cache-hit != 'true' && steps.warm.outputs.warm != 'true' }}
         timeout-minutes: 20
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
           api-level: ${{ inputs.android-api-level }}
           target: default
           arch: x86_64
+          avd-name: ${{ steps.emulator.outputs.avd-name }}
+          emulator-port: ${{ steps.emulator.outputs.port }}
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: false
@@ -724,6 +759,8 @@ jobs:
           api-level: ${{ inputs.android-api-level }}
           target: default
           arch: x86_64
+          avd-name: ${{ steps.emulator.outputs.avd-name }}
+          emulator-port: ${{ steps.emulator.outputs.port }}
           force-avd-creation: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
@@ -731,13 +768,13 @@ jobs:
       # After the suite, on success, where actions/cache's post-job save ran,
       # and only on the default branch (see the iOS app cache above).
       - name: Save Android system image
-        if: ${{ steps.sysimg.outputs.cache-hit != 'true' && github.ref == inputs.default-branch }}
+        if: ${{ steps.sysimg.outputs.cache-hit != 'true' && github.ref == inputs.default-branch && runner.environment != 'self-hosted' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ env.ANDROID_SDK_DIR || env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}/system-images/android-${{ inputs.android-api-level }}
           key: sysimg-${{ inputs.native-cache-version }}-${{ inputs.android-api-level }}-default-x86_64
       - name: Save AVD
-        if: ${{ steps.avd.outputs.cache-hit != 'true' && github.ref == inputs.default-branch }}
+        if: ${{ steps.avd.outputs.cache-hit != 'true' && github.ref == inputs.default-branch && runner.environment != 'self-hosted' }}
         uses: actions/cache/save@v6
         with:
           path: |

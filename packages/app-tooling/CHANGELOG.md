@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.14.1](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.14.0...app-tooling-v0.14.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **app-tooling:** bump @biomejs/biome from 2.6.9 to 2.6.10 ([#268](https://github.com/blinkbitcoin/shared-workflows/issues/268)) ([d89feed](https://github.com/blinkbitcoin/shared-workflows/commit/d89feedcbb51ed76a18c95878a8303f41bd92b03))
+* **app-tooling:** bump @testing-library/react-native ([#267](https://github.com/blinkbitcoin/shared-workflows/issues/267)) ([753ff53](https://github.com/blinkbitcoin/shared-workflows/commit/753ff536cfe5728d5b77242fecb79aff9615370f))
+* **app-tooling:** bump expo-doctor ([#270](https://github.com/blinkbitcoin/shared-workflows/issues/270)) ([179b00a](https://github.com/blinkbitcoin/shared-workflows/commit/179b00aabfdf30437f4b0d9ddad6b13626620fb7))
+* **app-tooling:** bump knip ([#266](https://github.com/blinkbitcoin/shared-workflows/issues/266)) ([f16c3e9](https://github.com/blinkbitcoin/shared-workflows/commit/f16c3e9e82cca3c1e92acaca88b98fa3beccae9f))
+* **app-tooling:** bump lefthook from 2.2.4 to 2.3.2 in /packages/app-tooling/sync/dev-dependencies ([#269](https://github.com/blinkbitcoin/shared-workflows/issues/269)) ([6b2c189](https://github.com/blinkbitcoin/shared-workflows/commit/6b2c1896e604db91e7244713058cee38406a16f0))
+* **app-tooling:** name a lockfile pinned through git, and bring the Android smoke back ([#279](https://github.com/blinkbitcoin/shared-workflows/issues/279)) ([de07cb3](https://github.com/blinkbitcoin/shared-workflows/commit/de07cb30607907f341373e2cdd9688355a4b1b22))
+* **test:** mark dependency fixture trees ([#259](https://github.com/blinkbitcoin/shared-workflows/issues/259)) ([8a6583d](https://github.com/blinkbitcoin/shared-workflows/commit/8a6583df57dc43b70b16881a654a352ba0493b21))
+
 ## [0.14.0](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.13.0...app-tooling-v0.14.0) (2026-12-12)
 
 

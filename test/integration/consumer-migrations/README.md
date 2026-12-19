@@ -91,6 +91,15 @@ part, a commit on the adoption branch after 4b7dd66 and its pin commit 64122cd
 0009. Applied in name order to 3ca933f, `package.json` matches 4784bb8 apart
 from the pin step's lines.
 
+0012 is the template's d308ead, `git diff 760e2e1 d308ead`, a commit on the
+adoption branch after 4784bb8 and its pin commit 760e2e1 (which is all the pin
+step's): `oxlint.config.mts` names `AppText` among the accessible-name rule's
+text components, so the label inside `Button`'s `AppText` names the control.
+Without it the rule app-tooling added in December 2026 fails the `check`
+scenario's lint on `src/components/Button.tsx`. It applies after 0003, which
+creates the file. Applied in name order to 3ca933f, `oxlint.config.mts`
+matches d308ead.
+
 | Patch | Paths | Stands in for the template's |
 | --- | --- | --- |
 | `0001-move-to-expo-sdk-58-and-its-dependencies.patch` | `package.json`, `pnpm-lock.yaml`, `app.config.ts`, `tsconfig.json`, `src/` | 671418f and 9309cf9 (dependency upgrades), 3758449 (the platform versions preset, `expo-build-properties`, TypeScript 7's `paths`), 235a95e (ws and terser), 5ed13b2 (Expo SDK 58, React Native 0.88 and the source and tests it changes), 53c6400 (metro-config 0.88.1, expo-dev-client 58.0.21), 829d6ec (GraphQL codegen and yoga), and the `src/` parts of fec8903 and c977735 |
@@ -104,6 +113,7 @@ from the pin step's lines.
 | `0009-take-cross-spawn-7-1-2.patch` | `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `osv-scanner.toml`, `docs/security.md` | 6f1a83f (cross-spawn 7.1.2 and the end of its advisory's acceptance; not commitlint, knip or oxlint, which the pin step writes) |
 | `0010-keep-the-pages-grants-without-a-website.patch` | `.github/workflows/cd-production.yml`, `docs/decisions/0026-cd-pipelines-from-shared-workflows.md`, `docs/template-usage.md`, `scripts/init.test.mjs`, `scripts/release-workflows.test.mjs` | 4b7dd66 (the Pages grants stay for an app without a website) |
 | `0011-take-expo-sdk-58-1-2.patch` | `package.json`, `pnpm-lock.yaml` | 4784bb8 (`expo` ~58.1.2, `@expo/metro-runtime` ~58.0.19, `expo-router` ~58.0.35, `expo-secure-store` ~58.0.4, `expo-status-bar` ~58.0.6, `react-native` 0.88.2, and the lockfile) |
+| `0012-read-apptext-as-text-in-the-accessible-name-rule.patch` | `oxlint.config.mts` | d308ead (`AppText` among the accessible-name rule's `textComponents`) |
 
 To regenerate the set when the adoption branch moves, in a scratch clone of the
 template at the branch's new head:
