@@ -73,7 +73,7 @@ in `maestro-suite.sh`, which both call):
 --debug-output "$WORKFLOWS_OUT/maestro" --flatten-debug-output --format junit --output "$WORKFLOWS_OUT/maestro/junit.xml"
 ```
 
-Inside the `forensics-ios` / `forensics-android` artifact, under `maestro/`,
+Inside the `forensics-ios` / `forensics-android` artifact (the default names; `test-e2e.yml`'s `ios-forensics-artifact` and `android-forensics-artifact` set others), under `maestro/`,
 you'll find:
 
 - `junit.xml` — machine-readable pass/fail per flow; this is what

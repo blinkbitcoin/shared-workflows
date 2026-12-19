@@ -9,5 +9,10 @@
   "needs": [
     "kvm"
   ],
-  "timeoutSeconds": 3600
+  "timeoutSeconds": 3600,
+  "jobTimeoutSeconds": {
+    "build-android": 2600,
+    "android": 1000,
+    "*": 600
+  }
 }

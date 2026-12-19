@@ -362,7 +362,9 @@ test('the codeload tarball of a ref unpacks to the commit tree under the directo
   const head = await send(github.port, 'codeload.github.com', '/x/y/tar.gz/main', { method: 'HEAD' });
   await github.close();
   assert.equal(head.status, 200, 'pnpm asks with a HEAD before it fetches');
-  assert.equal(head.headers['content-length'], String(answers[0].body.length));
+  assert.equal(head.headers['content-type'], 'application/x-gzip');
+  assert.equal(head.headers['content-disposition'], 'attachment; filename=y-main.tar.gz');
+  assert.equal(head.headers['content-length'], undefined, 'codeload answers a HEAD without a length, as it streams the tarball');
   assert.equal(head.body.length, 0);
   for (const [index, [ref, top]] of asked.entries()) {
     const answer = answers[index];
@@ -629,6 +631,17 @@ test('git failing is a 500, logged as an error with the reason, on every route t
   await archive.close();
   assert.equal(archiveFailed.status, 500);
   assert.match(archive.entries[0].reason, /archive broke/);
+
+  // A HEAD builds no archive: pnpm 12 waits on its HEAD for only five to ten
+  // seconds, whatever its fetch timeout, then resolves the package through git
+  // instead, which fix-tooling-pin refuses; git archive on a loaded machine
+  // took longer than that.
+  const headOnly = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9', git: failingGit('archive') });
+  const headAnswered = await send(headOnly.port, 'codeload.github.com', `/x/y/tar.gz/${commit}`, { method: 'HEAD' });
+  await headOnly.close();
+  assert.equal(headAnswered.status, 200);
+  assert.equal(headAnswered.headers['content-disposition'], `attachment; filename=y-${commit}.tar.gz`);
+  assert.deepEqual(headOnly.entries.map((entry) => [entry.method, entry.status, entry.outcome]), [['HEAD', 200, 'served']]);
 
   const symbolic = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9', git: failingGit('symbolic-ref') });
   const symbolicFailed = await send(symbolic.port, 'api.github.com', '/repos/x/y');

@@ -8,7 +8,7 @@ developer tooling that is not React Native specific at its top level; under
 `presets/` the Biome, oxlint, lefthook, TypeScript and commitlint presets every
 app extends, Expo or bare; and under `expo/` the Jest, Metro, Playwright,
 fingerprint and platform-versions presets only an Expo app does. Consumers
-pin `@v0` and call the workflows; nothing here is copied into their repos. The published
+pin one release commit (`<sha> # vX.Y.Z`) and call the workflows; nothing here is copied into their repos. The published
 contract is [`docs/consumer-guide.md`](docs/consumer-guide.md) — a change to an
 input, output, secret or env var is a change to every app that pins this repo.
 
@@ -36,16 +36,20 @@ scripts/release/    version and store notes resolution, fastlane invocation, rel
 scripts/security/   check-security.yml: one scanner runner per job and their lib/runner.sh,
                     scan.sh (every job, then the verdict), and the CI bridges
                     (settings, artifact-prefix, run-job, verdict, label-sarif, binaries-fetch)
-scripts/runner/     self-hosted macOS runners: host-setup (the Mac, then the mode's adapter),
-                    adapters/ (one per mode: host, runners directly on the Mac; tart, a
-                    virtual machine per job), tart/ (the tart mode's slot loop, disk cleaner,
-                    GitHub App client, image build and Packer template), job-cleanup (the
+scripts/runner/     self-hosted runners: host-setup (the machine's checks, then the mode's
+                    adapter), platform/ (what differs per operating system, macos.sh,
+                    chosen by uname -s), lib.sh (the helpers every mode shares),
+                    adapters/ (one per mode: host, runners directly on the machine; tart, a
+                    virtual machine per job on a Mac), github-app (the GitHub App client
+                    that registers a just-in-time runner), tart/ (the tart mode's slot loop,
+                    disk cleaner, image build and Packer template), job-cleanup (the
                     job-started and job-completed hooks) and remote-setup (ships them to the
-                    Mac over ssh and runs host-setup there)
+                    machine over ssh and runs host-setup there)
 scripts/setup/      a consumer's machine setup (toolchain, android, ios, all), pins in lib/versions.sh
                     (generated from packages/app-tooling/versions.json)
 scripts/web/        web export, Playwright install and run
-scripts/hooks/      git hooks a consumer installs from the package (install-if-lockfile-changed)
+scripts/hooks/      git hooks a consumer installs from the package (install-if-lockfile-changed,
+                    test-changed)
 scripts/self/       this repo's own upkeep (check-version-pins, render-versions, render-interfaces,
                     render-caller-permissions,
                     tag-major, smoke-android-sdk (the Android SDK the harness provisions), package-copies, pack-app-tooling,
@@ -560,8 +564,13 @@ The suite reads this repository and its fixtures (`test/fixtures/consumer-min`
 and `test/fixtures/consumer-bare`) only. Three workflows check a consumer out.
 `self-smoke.yml`, weekly and on dispatch, calls `check.yml`, `test-unit.yml`,
 `test-e2e.yml`, `build-prepare.yml` and, unsigned on every run, `build-ios.yml` (the one macOS-only
-workflow nothing else runs; about 110 billed minutes a week) against the template (a dispatch naming another repository runs the first
+workflow nothing else runs) against the template (a dispatch naming another repository runs the first
 three against it and skips the last two, which pass the template's identifiers),
+and all five again against `react-native-mobile-template-bare`, a bare
+React Native test app in the same owner, with its own identifiers (a dispatch
+naming another repository, or `bare=false`, skips it); the two unsigned iOS
+builds bill about 250 macOS minutes a week (16 to 21 minutes for the
+template's, 5.5 for the bare app's, at the 10x macOS rate),
 so a change that breaks the family end to end shows there and not first in an
 app. `self-integration.yml`, nightly and on dispatch, runs the integration
 scenarios against the template at the commit `test/integration/consumer.json`

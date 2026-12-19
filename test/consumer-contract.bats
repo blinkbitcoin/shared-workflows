@@ -252,7 +252,7 @@ weekly_off_the_hour() {
   [ "$(yq -r '.on.schedule | length' "$file")" = 1 ] || fail "$file has more than one schedule"
   [ "$(yq -r '.permissions | to_entries | map(.key + "=" + .value) | join(",")' "$file")" = "contents=read" ] \
     || fail "$file grants more than contents: read"
-  [ "$(yq -r '.jobs[].uses' "$file")" = "blinkbitcoin/shared-workflows/.github/workflows/check-dependency-age.yml@v0" ] \
+  [ "$(yq -r '.jobs[].uses' "$file")" = "blinkbitcoin/shared-workflows/.github/workflows/check-dependency-age.yml@b8a28fe92945c24de872699f64562a1bb7c09f75" ] \
     || fail "$file does not call check-dependency-age.yml at the pin in one job"
 }
 

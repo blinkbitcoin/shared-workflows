@@ -1,14 +1,22 @@
 #!/usr/bin/env bash
-# The job hooks of a self-hosted macOS runner (scripts/runner/adapters/host.sh
+# The job hooks of a self-hosted host-mode runner (scripts/runner/adapters/host.sh
 # installs them): each job starts on a machine as clean as a hosted runner,
-# keeping the installed toolchain, Xcode, the simulator runtimes, and three
-# caches that make the next job faster, each under a size cap.
+# keeping the installed toolchain, the platform's tools (on a Mac Xcode and
+# the simulator runtimes), and the kept caches that make the next job faster,
+# each under a size cap.
 #
-#   bash job-cleanup.sh started|completed
+#   RUNNER_PLATFORM=<platform> bash job-cleanup.sh started|completed
 #
 # The runner calls a hook with no arguments, so the host adapter points
 # ACTIONS_RUNNER_HOOK_JOB_STARTED and ACTIONS_RUNNER_HOOK_JOB_COMPLETED at two
-# wrappers in RUNNER_DIR/hooks, each passing its phase here.
+# wrappers in RUNNER_DIR/hooks, each naming the platform (RUNNER_PLATFORM) and
+# passing its phase here. What differs by platform (the boot time, the device
+# erased, the kept caches besides the pnpm store, the state directory) comes
+# from the platform layer, platform/<RUNNER_PLATFORM>.sh beside this script,
+# where the host adapter copies it with lib.sh.
+#
+# What follows describes a Mac (platform/macos.sh); the state directory is
+# PLATFORM_STATE_DIR, ~/.macos-runner there.
 #
 # started    shut the simulators down and clean; then, if / has less than
 #            RUNNER_MIN_FREE_GB (default 60) free, empty the three caches too,
@@ -58,13 +66,19 @@
 # A malformed cap or minimum fails the job at start; at completion it is a
 # warning, and that cache is left alone.
 #
-# The cleaning deletes only inside $HOME and RUNNER_DIR/_work, and in $TMPDIR
-# only entries this user owns that are more than a day old. RUNNER_DIR defaults
-# to two levels above this script, where the host adapter puts it.
+# The cleaning deletes only inside $HOME and RUNNER_DIR/_work, and in the
+# platform's temporary directory (platform_tmp_dir: on a Mac TMPDIR, and none
+# when it is unset) only entries this user owns that are more than a day old.
+# RUNNER_DIR defaults to two levels above this script, where the host adapter
+# puts it.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 # shellcheck source=scripts/lib/common.sh
 . "$here/../lib/common.sh"
+# The lock and the file ages, shared with the runner setup; beside this script
+# in the runner's hooks, where the host adapter copies both.
+# shellcheck source=scripts/runner/lib.sh
+. "$here/lib.sh"
 
 phase="${1:-}"
 case "$phase" in
@@ -72,8 +86,19 @@ case "$phase" in
   *) die "usage: job-cleanup.sh started|completed (got '$phase')" ;;
 esac
 
-# The state the runners of this Mac share: busy marks and the cache lock.
-state="$HOME/.macos-runner"
+# The platform layer the hook wrapper names, beside this script.
+require_env RUNNER_PLATFORM:"the platform the job hook wrappers name (hooks/job-started.sh and hooks/job-completed.sh); run the runner setup again to write them"
+case "$RUNNER_PLATFORM" in
+  *[!a-z0-9]*) die "RUNNER_PLATFORM must name a platform layer, such as macos (got '$RUNNER_PLATFORM')" ;;
+esac
+platform_layer="$here/platform/$RUNNER_PLATFORM.sh"
+[ -f "$platform_layer" ] ||
+  die "no platform layer for $RUNNER_PLATFORM ($platform_layer); run the runner setup again to install it beside this hook"
+# shellcheck source=scripts/runner/platform/macos.sh
+. "$platform_layer"
+
+# The state the runners of this machine share: busy marks and the cache lock.
+state="$PLATFORM_STATE_DIR"
 busy_dir="$state/busy"
 lock="$state/cache-lock"
 lock_held=0
@@ -90,14 +115,11 @@ case "$lock_wait" in
 esac
 now="$(date +%s)"
 
-# release_lock: let the cache lock go, when this hook holds it.
+# release_lock: let the cache lock go, when this hook holds it; only a lock
+# that is still this hook's, never another hook's (runner_release_lock).
 release_lock() {
   [ "$lock_held" = 1 ] || return 0
-  # Only a lock that is still this hook's: never another hook's.
-  if [ "$(cat "$lock/pid" 2>/dev/null || true)" = "$$" ]; then
-    unlink "$lock/pid" 2>/dev/null || true
-    rmdir "$lock" 2>/dev/null || true
-  fi
+  runner_release_lock "$lock"
   lock_held=0
 }
 
@@ -143,11 +165,22 @@ whole_number() {
   esac
   printf -v "$1" '%s' "$value"
 }
-minimum="" pnpm_cap="" cocoapods_cap="" derived_data_cap=""
+minimum="" pnpm_cap=""
 [ "$phase" = completed ] || whole_number minimum RUNNER_MIN_FREE_GB 60
 whole_number pnpm_cap RUNNER_PNPM_STORE_CAP_GB 20
-whole_number cocoapods_cap RUNNER_COCOAPODS_CAP_GB 10
-whole_number derived_data_cap RUNNER_DERIVED_DATA_CAP_GB 30
+# The platform's kept caches, as parallel lists: a name, a directory and a
+# cap, each cap read here, before any cleaning, so a malformed one stops a
+# start first. Listed on a line of their own, then looped over: a failure
+# inside a loop's input would go unnoticed.
+cache_names=() cache_paths=() cache_caps=() cache_cap=""
+platform_cache_lines="$(platform_caches)"
+while IFS='|' read -r cache_name cache_path cache_variable cache_default _; do
+  [ -n "$cache_name" ] || continue
+  whole_number cache_cap "$cache_variable" "$cache_default"
+  cache_names+=("$cache_name")
+  cache_paths+=("$cache_path")
+  cache_caps+=("$cache_cap")
+done <<<"$platform_cache_lines"
 
 # free_kilobytes: kilobytes free on /, or nothing when df gives no number.
 free_kilobytes() {
@@ -185,85 +218,17 @@ remove_contents() {
   log "emptied $directory"
 }
 
-# older_than PATH MINUTES: PATH was last changed more than MINUTES ago. find
-# reads the age the same way on macOS and Linux, with nothing written to read.
-older_than() {
-  local found
-  found="$(find "$1" -maxdepth 0 -mmin "+$2" 2>/dev/null)" || found=""
-  [ -n "$found" ]
-}
+# The lock (runner_take_lock) and the busy marks judge their age by the
+# platform layer's platform_boot_time.
 
-# boot_time: the last boot, in seconds since the epoch, or nothing where
-# sysctl has no kern.boottime.
-boot_time() {
-  sysctl -n kern.boottime 2>/dev/null | sed -n 's/.*{ sec = \([0-9]*\).*/\1/p' || true
-}
-
-# modified PATH: when PATH last changed, in seconds since the epoch.
-modified() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || true; }
-
-# lock_stale DIRECTORY: the lock at DIRECTORY was left by a hook that is gone:
-# its process has exited, it is older than the last boot (a process id is
-# reused after one), or it holds no process id a minute after it was made.
-# The process id it holds is in lock_holder, the reason in lock_reason.
-lock_stale() {
-  local booted made
-  lock_holder="$(cat "$1/pid" 2>/dev/null || true)"
-  made="$(modified "$1")"
-  booted="$(boot_time)"
-  if [ -n "$booted" ] && [ -n "$made" ] && [ "$made" -lt "$booted" ]; then
-    lock_reason="it is older than the last boot"
-    return 0
-  fi
-  if [ -n "$lock_holder" ]; then
-    kill -0 "$lock_holder" 2>/dev/null && return 1
-    lock_reason="its hook, process $lock_holder, has exited"
-    return 0
-  fi
-  older_than "$1" 1 || return 1
-  lock_reason="it holds no process id"
-}
-
-# take_over: remove a stale lock, and only that one; 1 when there is none to
-# take. Judging the lock and moving it aside are two steps, and in between
-# another waiter may take the stale lock over and make its own, which the move
-# would then carry off. So the lock moved aside is judged again: when it no
-# longer names the stale holder, or is no longer stale, it is another hook's
-# live lock, and it is given back and waited on.
-take_over() {
-  local stale_holder aside="$lock.stale.$$"
-  lock_stale "$lock" || return 1
-  stale_holder="$lock_holder"
-  mv "$lock" "$aside" 2>/dev/null || return 1
-  if lock_stale "$aside" && [ "$lock_holder" = "$stale_holder" ]; then
-    log "took over $lock: $lock_reason"
-    rm -rf "$aside"
-    return 0
-  fi
-  if [ ! -e "$lock" ] && mv "$aside" "$lock" 2>/dev/null; then
-    log "gave $lock back: another hook took the stale lock over first"
-  else
-    log "could not give $lock back to the hook that took it over first; it is left at $aside"
-  fi
-  return 1
-}
-
-# take_lock: hold the cache lock, waiting up to lock_wait seconds for another
-# hook to let it go, and taking over a stale one; 1 when the wait ran out, 2
-# when there is no place for the lock at all. The lock is the directory
-# itself: mkdir makes it or fails. A stale lock is taken over (take_over);
-# of two waiters taking it over at once, only one removes it.
+# take_lock: hold the cache lock (runner_take_lock), waiting up to lock_wait
+# seconds for another hook to let it go, and taking over a stale one: one
+# whose hook has exited, that is older than the last boot, or that holds no
+# process id a minute after it was made. 1 when the wait ran out, 2 when there
+# is no place for the lock at all.
 take_lock() {
-  local waited=0
   [ "$lock_held" = 0 ] || return 0
-  mkdir -p "$state" 2>/dev/null || return 2
-  while ! mkdir "$lock" 2>/dev/null; do
-    take_over && continue
-    [ "$waited" -lt "$lock_wait" ] || return 1
-    sleep 1
-    waited=$((waited + 1))
-  done
-  echo "$$" >"$lock/pid"
+  runner_take_lock "$lock" "$lock_wait" || return
   lock_held=1
 }
 
@@ -273,16 +238,16 @@ take_lock() {
 other_busy() {
   local file entry booted made
   busy_others=""
-  booted="$(boot_time)"
+  booted="$(platform_boot_time)" || booted=""
   for file in "$busy_dir"/*; do
     [ -f "$file" ] || continue
     entry="${file##*/}"
     [ "$entry" != "$index" ] || continue
-    if older_than "$file" "$busy_stale_minutes"; then
+    if runner_older_than "$file" "$busy_stale_minutes"; then
       log "passing over runner $entry's busy mark: it is more than 24 hours old ($file)"
       continue
     fi
-    made="$(modified "$file")"
+    made="$(runner_modified "$file")"
     if [ -n "$booted" ] && [ -n "$made" ] && [ "$made" -lt "$booted" ]; then
       log "passing over runner $entry's busy mark: it is older than the last boot ($file)"
       continue
@@ -304,31 +269,8 @@ shared_blocked() {
 }
 
 group "Clean the runner (job $phase)"
-# This runner's own simulator first, outside the lock.
-sim_name="${WORKFLOWS_SIM_NAME:-}"
-if command -v xcrun >/dev/null 2>&1; then
-  # Keeps the runtimes and the device definitions; wipes the apps and their data.
-  if [ -n "$sim_name" ]; then
-    # By its identifier: an unavailable device of the same name (its runtime
-    # gone) may stand beside it, and a name could mean either.
-    devices="$(xcrun simctl list devices available 2>/dev/null)" || devices=""
-    sim_udid="$(printf '%s\n' "$devices" | awk -v prefix="    $sim_name (" '
-      index($0, prefix) == 1 { rest = substr($0, length(prefix) + 1); print substr(rest, 1, index(rest, ")") - 1); exit }')"
-    if [ -z "$sim_udid" ]; then
-      problem "no available simulator named $sim_name to erase; the runner setup creates it"
-    else
-      # Shutting down a device that is already down fails; erase says whether
-      # it is down now.
-      xcrun simctl shutdown "$sim_udid" >/dev/null 2>&1 || true
-      xcrun simctl erase "$sim_udid" >/dev/null 2>&1 || problem "xcrun simctl erase $sim_udid ($sim_name) failed"
-      log "shut down and erased this runner's simulator, $sim_name ($sim_udid)"
-    fi
-  else
-    xcrun simctl shutdown all >/dev/null 2>&1 || problem "xcrun simctl shutdown all failed"
-    xcrun simctl erase all >/dev/null 2>&1 || problem "xcrun simctl erase all failed"
-    log "shut down and erased every simulator"
-  fi
-fi
+# This runner's own device first, outside the lock; each failure is a problem.
+platform_device_erase "$index"
 
 if [ "$phase" = started ]; then
   # Under the lock: a hook emptying a shared cache holds it, so this job
@@ -357,12 +299,9 @@ else
   log "left the CoreSimulator caches and Maestro's test output alone: $blocked"
 fi
 
-# The three kept caches, as parallel lists: a name, a directory and a cap.
-# DerivedData is one directory every runner builds into, so it is shared like
-# the others and emptied only when no other runner is busy.
-cache_names=("Xcode DerivedData" "CocoaPods cache")
-cache_paths=("$HOME/Library/Developer/Xcode/DerivedData" "$HOME/Library/Caches/CocoaPods")
-cache_caps=("$derived_data_cap" "$cocoapods_cap")
+# The kept caches: the platform's, read above, and the pnpm store. Every one
+# is shared by the runners of the machine (DerivedData is one directory every
+# runner builds into), so emptied only when no other runner is busy.
 if command -v pnpm >/dev/null 2>&1; then
   store="$(cd "$home" && pnpm store path 2>/dev/null)" || store=""
   if [ -n "$store" ]; then
@@ -402,11 +341,13 @@ for cache_index in "${!cache_names[@]}"; do
 done
 
 # Metro's and Jest's haste caches, and whatever else a job left in the
-# per-user temporary directory, once it is a day old. Every runner on the Mac
-# runs as this user, so TMPDIR is shared too: a metro-cache keeps the time it
-# was made while another runner's Metro uses it, so it is pruned only under
-# the lock and while no other runner is busy.
-tmp="${TMPDIR:-}"
+# per-user temporary directory, once it is a day old. Which directory that is
+# when TMPDIR is unset is the platform's to say (platform_tmp_dir): none on a
+# Mac, so nothing is pruned there. Every runner on the machine runs as this
+# user, so it is shared too: a metro-cache keeps the time it was made while
+# another runner's Metro uses it, so it is pruned only under the lock and while
+# no other runner is busy.
+tmp="$(platform_tmp_dir)" || tmp=""
 if [ -n "$tmp" ] && [ -d "$tmp" ]; then
   tmp_real="$(cd "$tmp" && pwd -P)"
   if [ "$tmp_real" = / ]; then

@@ -2389,3 +2389,24 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
   raw="$(grep -n 'inputs.ios-configuration' "$f" | grep -v 'WORKFLOWS_IOS_CONFIGURATION_INPUT' || true)"
   [ -z "$raw" ] || fail "a step reads the raw input instead of the choice: $raw"
 }
+
+# The Pods are restored by their exact key only (test/native-keys.bats says
+# why): a restore-keys prefix once gave the bare test app the template's Pods,
+# and pod install failed on hermes-engine. No step that restores ios/Pods may
+# fall back to another key, and the native-key action offers no prefix.
+@test "no CocoaPods cache step restores by a prefix" {
+  require_cmd yq
+  local f step
+  for f in "$REPO_ROOT"/.github/workflows/*.yml; do
+    while IFS= read -r step; do
+      [ -n "$step" ] || continue
+      fail "$(basename "$f"): '$step' caches ios/Pods with restore-keys"
+    done < <(yq -r '.jobs[].steps[]? | select((.with.path // "") | test("ios/Pods")) | select(.with | has("restore-keys")) | .name' "$f")
+  done
+  for f in build-ios test-e2e; do
+    [ "$(yq -r '[.jobs[].steps[]? | select((.with.path // "") | test("ios/Pods"))] | length' "$REPO_ROOT/.github/workflows/$f.yml")" -gt 0 ] ||
+      fail "$f.yml has no step caching ios/Pods - was it moved?"
+  done
+  [ "$(yq -r '.outputs | has("pods-restore-key")' "$REPO_ROOT/.github/actions/native-key/action.yml")" = false ] ||
+    fail "the native-key action still offers pods-restore-key"
+}

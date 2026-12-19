@@ -2133,6 +2133,14 @@
         "android-artifact": {
           "type": "string",
           "required": false
+        },
+        "ios-forensics-artifact": {
+          "type": "string",
+          "required": false
+        },
+        "android-forensics-artifact": {
+          "type": "string",
+          "required": false
         }
       },
       "secrets": {
@@ -2184,6 +2192,10 @@
           "required": false
         },
         "scripts-script": {
+          "type": "string",
+          "required": false
+        },
+        "coverage-artifact": {
           "type": "string",
           "required": false
         },

@@ -43,6 +43,20 @@ regexTarget = "match"
 regexes = ['''^restore-keys: integration-recordings-v1-$''']
 condition = "AND"
 
+# avd-warm.bats gives the Android device's cache key, as test-e2e.yml builds
+# it (`avd-v1-<api level>-<arch>-<target>-<options>`, first committed in
+# 3d9e15c), which the generic-api-key rule reads as a key assigned to a value.
+# It is a cache key, not a credential. Here before the test reaches main: CI
+# scans every branch it fetches, so the branch that adds it fails every PR's
+# scan until this entry is on main. Matched on that shape alone, so any
+# other value in the file is still scanned.
+[[allowlists]]
+description = "the Android device cache key in the avd-warm tests"
+paths = ['''^test/avd-warm\.bats$''']
+regexTarget = "match"
+regexes = ['''WORKFLOWS_AVD_KEY=avd-v1-[0-9.]+-[a-z0-9_]+-[a-z-]+$''']
+condition = "AND"
+
 # The publish-internal integration scenario signs its Android build with a
 # keystore made for the test (CN=Integration Test, alias and passwords
 # `integration`, created 2026-12-01, in 36839a8). It is used nowhere else and

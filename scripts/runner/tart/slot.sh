@@ -310,7 +310,7 @@ slot_iteration() {
   group Register
   register_status=0
   # shellcheck disable=SC2153 # tart_load_config exports RUNNER_NAME
-  jit="$(bash "$TART_SCRIPTS_DIR/github-app.sh" --config "$config" jit "$RUNNER_NAME-$vm" 2> "$work/register-error")" ||
+  jit="$(bash "$RUNNER_SHARED_SCRIPTS_DIR/github-app.sh" --config "$config" jit "$RUNNER_NAME-$vm" 2> "$work/register-error")" ||
     register_status=$?
   cat "$work/register-error" >&2
   if [ "$register_status" -ne 0 ]; then

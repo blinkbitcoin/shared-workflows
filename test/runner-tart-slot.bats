@@ -95,13 +95,14 @@ BODY
   stub_cmd df 'printf "Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/x 1 1 %s 1%% /\n" "$(cat "$FREE_FILE")"'
   stub_cmd du 'printf "%s\t%s\n" "$((3 * 1048576 + 5))" "$2"'
   export TART_SCRIPTS_DIR="$BATS_TEST_TMPDIR/scripts"
-  mkdir -p "$TART_SCRIPTS_DIR"
+  export RUNNER_SHARED_SCRIPTS_DIR="$BATS_TEST_TMPDIR/shared"
+  mkdir -p "$TART_SCRIPTS_DIR" "$RUNNER_SHARED_SCRIPTS_DIR"
   # Called through bash, so plain files: no mode, no fresh executable.
   # JIT_ERROR: what it prints on stderr when JIT_STATUS fails it.
   export JIT_ERROR="::error::minting the App token failed: HTTP 401: Bad credentials"
   printf '%s\n' 'echo "github-app $*" >> "$ORDER"' \
     '[ "$JIT_STATUS" -eq 0 ] || { [ -z "$JIT_ERROR" ] || printf "a retry note\n%s\n\n" "$JIT_ERROR" >&2; exit "$JIT_STATUS"; }' \
-    'echo "$JIT"' > "$TART_SCRIPTS_DIR/github-app.sh"
+    'echo "$JIT"' > "$RUNNER_SHARED_SCRIPTS_DIR/github-app.sh"
   printf '%s\n' 'echo "disk-clean $*" >> "$ORDER"' '[ ! -e "$RUNNER_STATE_DIR"/slot1 ] && [ ! -e "$RUNNER_STATE_DIR"/slot2 ] || echo "state during clean" >> "$ORDER"' '[ -z "${CLEAN_FREES:-}" ] || echo "$CLEAN_FREES" > "$FREE_FILE"' 'echo "free: 1 GB"' \
     > "$TART_SCRIPTS_DIR/disk-clean.sh"
 }
@@ -551,7 +552,7 @@ BODY
   # The first github-app call edits the file, after this iteration read it.
   printf '%s\n' 'echo "github-app $*" >> "$ORDER"' \
     'if ! grep -q "^rotated$" "$ORDER"; then sed -i.bak "s/^RUNNER_IMAGE=.*/RUNNER_IMAGE=macos-runner-image-new/" "$2"; echo rotated >> "$ORDER"; fi' \
-    'echo "$JIT"' > "$TART_SCRIPTS_DIR/github-app.sh"
+    'echo "$JIT"' > "$RUNNER_SHARED_SCRIPTS_DIR/github-app.sh"
   bash "$SCRIPT" 2 --config "$CONFIG" > "$BATS_TEST_TMPDIR/out" 2>&1 &
   pid=$!
   wait_for 20 "a second job" two_jobs

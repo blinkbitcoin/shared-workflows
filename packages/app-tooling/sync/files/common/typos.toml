@@ -1,5 +1,6 @@
 # Spelling. The checkouts below are not this app's text: shared-workflows in
-# CI, and the worktrees Claude Code makes. Add this app's own words under
-# [default.extend-words].
+# CI, and the worktrees Claude Code makes. Nor is a committed Xcode project
+# (a bare app's), whose generated identifiers read as misspellings. Add this
+# app's own words under [default.extend-words].
 [files]
-extend-exclude = [".workflows/", ".claude/worktrees/"]
+extend-exclude = [".workflows/", ".claude/worktrees/", "*.pbxproj"]

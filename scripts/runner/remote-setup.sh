@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Set up, update, inspect or remove the self-hosted macOS runners on a Mac over
-# ssh, from a laptop. An app runs it as `pnpm exec setup-macos-runner`, from
-# the app-tooling package it has installed; a contributor runs
-# scripts/runner/remote-setup.sh from a checkout of this repository, which is
-# the same thing.
+# Set up, update, inspect or remove the self-hosted runners on a Mac or a Linux
+# machine over ssh, from a laptop. An app runs it as `pnpm exec
+# setup-macos-runner` (or setup-linux-runner), from the app-tooling package it
+# has installed; a contributor runs scripts/runner/remote-setup.sh from a
+# checkout of this repository, which is the same thing. The command sets
+# REMOTE_SETUP_PLATFORM, and the machine's `uname -s`, read before anything is
+# shipped, must match it: a Mac set up with setup-linux-runner, or the other
+# way round, is refused, naming the right command. The rest of this comment
+# speaks of a Mac; on Linux the files go to ~/linux-runner instead.
 #
 # It packs the runner files from the tree it sits in (runner/, lib/ and setup/:
 # the package's root, or a checkout's scripts/, as they are on disk) into a
@@ -29,7 +33,7 @@
 # registration or job is live.
 #
 #   remote-setup.sh HOST URL [--mode M] [--runners N] [--labels L] [--name N] [--group G]
-#                   [--vm-cpus N] [--vm-memory-gb N] [--yes]
+#                   [--vm-cpus N] [--vm-memory-gb N] [--no-android-e2e] [--yes]
 #                                         set up or update the runners
 #   remote-setup.sh HOST --status         show their state
 #   remote-setup.sh HOST URL --remove     stop, uninstall, unregister
@@ -52,9 +56,22 @@
 # without them the Mac keeps the sizes runner.env holds, or on the first setup
 # divides its own cores and memory between the slots (docs/runners-tart.md).
 #
+# On Linux only host mode is offered, and the machine must be able to run the
+# Android emulator. Before anything is shipped it must be x86_64, and its
+# /dev/kvm must exist, open for reading and writing (as its user, or as root
+# through sudo -n) and have the kvm module loaded; each failure stops the setup
+# with the reason and the fix. --no-android-e2e, Linux only, sets up a machine
+# that cannot (one meant for checks, unit tests and builds) anyway, passing
+# RUNNER_NO_ANDROID_E2E=1 to host-setup.sh, which labels its runners
+# no-android-e2e.
+#
 # Environment:
+#   REMOTE_SETUP_PLATFORM      macos (the default) or linux: what the machine
+#                              must be, and so its ship and state directories
+#                              and default label; the package's commands set it
 #   REMOTE_RUNNER_HOME         where the runner files are unpacked on the Mac,
-#                              relative to its home (default macos-runner)
+#                              relative to its home (default macos-runner, on
+#                              Linux linux-runner)
 #   RUNNER_HOME                where the adapter keeps its runners on the Mac,
 #                              relative to its home or absolute (default
 #                              actions-runners in host mode, macos-runner/tart in tart mode)
@@ -76,17 +93,39 @@ here="$(cd "$(dirname "$0")" && pwd -P)"
 . "$here/../lib/common.sh"
 
 command_name="${REMOTE_SETUP_COMMAND:-remote-setup.sh}"
+# What differs per platform before its layer is shipped: the ship directory,
+# the state directory the recorded mode is in, the runners' default label, the
+# modes, and the words for the machine. platform/<name>.sh holds the same
+# values for the machine's side.
+platform="${REMOTE_SETUP_PLATFORM:-macos}"
+case "$platform" in
+  macos)
+    default_ship=macos-runner state_dir=.macos-runner default_label=macos-runner
+    modes="host tart" modes_words="host or tart" machine="the Mac"
+    ;;
+  linux)
+    default_ship=linux-runner state_dir=.linux-runner default_label=linux-runner
+    modes="host" modes_words="host" machine="the machine"
+    ;;
+  *) die "REMOTE_SETUP_PLATFORM must be macos or linux (got '$platform'); setup-macos-runner and setup-linux-runner set it" ;;
+esac
 usage() {
   printf 'usage:\n' >&2
   printf '  %s HOST URL [--mode M] [--runners N] [--labels L] [--name N] [--group G]\n' "$command_name" >&2
-  printf '      [--vm-cpus N] [--vm-memory-gb N] [--yes]\n' >&2
-  printf '      set up or update the runners (M: host or tart; the --vm- sizes are for tart only)\n' >&2
+  if [ "$platform" = linux ]; then
+    printf '      [--no-android-e2e] [--yes]\n' >&2
+    printf '      set up or update the runners (M: %s; --no-android-e2e for a machine that runs no Android E2E)\n' "$modes_words" >&2
+  else
+    printf '      [--vm-cpus N] [--vm-memory-gb N] [--yes]\n' >&2
+    printf '      set up or update the runners (M: host or tart; the --vm- sizes are for tart only)\n' >&2
+  fi
   printf '  %s HOST --status         show their state\n' "$command_name" >&2
   printf '  %s HOST URL --remove     stop, uninstall, unregister\n' "$command_name" >&2
   die "$1"
 }
 
 action=setup host="" url="" labels="" name="" runner_group="" yes=0 mode="" runners="" vm_cpus="" vm_memory_gb=""
+no_android_e2e=0
 positionals=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -108,6 +147,7 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     --yes | -y) yes=1 ;;
+    --no-android-e2e) no_android_e2e=1 ;;
     -*) usage "unknown argument: $1" ;;
     *) positionals+=("$1") ;;
   esac
@@ -120,9 +160,9 @@ url="${positionals[1]:-}"
 if [ "$action" != status ]; then
   [ -n "$url" ] || usage "no URL given"
 fi
-case "$mode" in
-  '' | host | tart) ;;
-  *) usage "--mode must be host or tart (got '$mode')" ;;
+case " $modes " in
+  *" ${mode:-host} "*) ;;
+  *) usage "--mode must be $modes_words (got '$mode')" ;;
 esac
 case "$runners" in
   '') ;;
@@ -137,14 +177,19 @@ esac
 if [ -n "$vm_cpus$vm_memory_gb" ] && [ "$action" != setup ]; then
   usage "--vm-cpus and --vm-memory-gb size the tart virtual machines at setup, not with --$action"
 fi
+if [ "$no_android_e2e" = 1 ]; then
+  [ "$platform" = linux ] ||
+    usage "--no-android-e2e is for a Linux machine (setup-linux-runner); a Mac has no emulator check to skip"
+  [ "$action" = setup ] || usage "--no-android-e2e goes with a setup, not with --$action"
+fi
 
-runner_home="${REMOTE_RUNNER_HOME:-macos-runner}"
+runner_home="${REMOTE_RUNNER_HOME:-$default_ship}"
 # The wait's default depends on the mode, known once the Mac is asked.
 wait_seconds="${REMOTE_SETUP_WAIT_SECONDS:-}"
 [ -z "$wait_seconds" ] ||
   require_uint REMOTE_SETUP_WAIT_SECONDS:"seconds to wait for the runners to show as online, or the slots to start"
 case "$runner_home" in
-  '' | /*) die "REMOTE_RUNNER_HOME must be a path relative to the Mac's home (got '$runner_home')" ;;
+  '' | /*) die "REMOTE_RUNNER_HOME must be a path relative to $machine's home (got '$runner_home')" ;;
 esac
 # How many unpacked versions stay on the Mac after a successful setup: the
 # active one and the one before it, to go back to.
@@ -175,19 +220,26 @@ fi
 remote_script='set -euo pipefail
 action="$1"
 under_home() { case "$1" in /*) printf "%s\n" "$1" ;; *) printf "%s\n" "$HOME/$1" ;; esac; }
-# The service name svc.sh recorded: .service in a runner directory holds the plist path.
-service_name() {
-  local plist
-  plist="$(cat "$1/.service" 2>/dev/null)" || return 1
-  plist="${plist##*/}"
-  [ -n "$plist" ] || return 1
-  printf "%s\n" "${plist%.plist}"
-}
-# Whether that service is loaded in the GUI domain, where the simulator works.
-in_gui_session() {
-  local service
-  service="$(service_name "$1")" || return 1
-  launchctl print "gui/$(id -u)/$service" >/dev/null 2>&1
+# Whether the Android emulator can use KVM here: missing without the device;
+# closed when the kernel has no KVM (no /sys/module/kvm, which is there whether
+# KVM is a loaded module or built in), so the device opens for nobody; ok when
+# the device opens for reading and writing, as this user or as root (sudo -n);
+# group otherwise: only its group opens it, this user is not in it yet, and
+# sudo asks for a password, as on a fresh Ubuntu machine. The setup on the
+# machine adds the user to the group and checks the device opens, with sudo
+# in its terminal. PLATFORM_KVM_DEVICE and PLATFORM_SYS_DIR are for the tests.
+kvm_state() {
+  local device="${PLATFORM_KVM_DEVICE:-/dev/kvm}" sys="${PLATFORM_SYS_DIR:-/sys}"
+  if [ ! -e "$device" ]; then
+    echo missing
+  elif [ ! -d "$sys/module/kvm" ]; then
+    echo closed
+  elif { [ -r "$device" ] && [ -w "$device" ]; } ||
+    { sudo -n test -r "$device" && sudo -n test -w "$device"; } 2>/dev/null; then
+    echo ok
+  else
+    echo group
+  fi
 }
 case "$action" in
   ship)
@@ -225,12 +277,27 @@ case "$action" in
     done <<<"$entries"
     ;;
   facts)
-    # The recorded mode, then one line per runner directory of a host-mode
-    # RUNNER_HOME: its index, whether it is registered, its name, its service
-    # and whether that runs in the GUI session, separated by the unit
-    # separator.
-    dir="$(under_home "$2")"
-    printf "mode=%s\n" "$(cat "$HOME/.macos-runner/mode" 2>/dev/null || true)"
+    # The operating system and architecture, and on Linux whether KVM works,
+    # all read without a platform layer, since they are asked before anything
+    # is shipped; the mode recorded in the state directory (relative to the
+    # home); then one line per runner directory of a host-mode RUNNER_HOME:
+    # its index, whether it is registered, its name, and, when a platform
+    # layer is named (relative to the home: the shipped one, after a setup),
+    # its service and whether that is loaded where it runs, asked of that
+    # layer; separated by the unit separator.
+    dir="$(under_home "$2")" layer="$4"
+    system="$(uname -s 2>/dev/null)" || system=""
+    architecture="$(uname -m 2>/dev/null)" || architecture=""
+    printf "platform=%s\narch=%s\n" "$system" "$architecture"
+    if [ "$system" = Linux ]; then
+      kvm="$(kvm_state)"
+      printf "kvm=%s\n" "$kvm"
+    fi
+    if [ -n "$layer" ]; then
+      [ -f "$HOME/$layer" ] || { echo "no platform layer at ~/$layer" >&2; exit 1; }
+      . "$HOME/$layer"
+    fi
+    printf "mode=%s\n" "$(cat "$HOME/$3/mode" 2>/dev/null || true)"
     printf "now=%s\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     for entry in "$dir"/*; do
       index="${entry##*/}"
@@ -241,10 +308,14 @@ case "$action" in
       # agentName from the JSON in .runner; a byte order mark before it is
       # passed over by the leading .*
       runner="$(sed -n "s/.*\"agentName\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$entry/.runner" 2>/dev/null | head -n 1)" || runner=""
-      service="$(service_name "$entry")" || service=""
-      gui=no
-      if in_gui_session "$entry"; then gui=yes; fi
-      printf "runner=%s\037%s\037%s\037%s\037%s\n" "$index" "$registered" "$runner" "$service" "$gui"
+      service="" loaded=""
+      if [ -n "$layer" ]; then
+        service="$(platform_service_name "$entry")" || service=""
+        state="$(platform_service_state "$entry")" || state=absent
+        loaded=no
+        [ "$state" = absent ] || loaded=yes
+      fi
+      printf "runner=%s\037%s\037%s\037%s\037%s\n" "$index" "$registered" "$runner" "$service" "$loaded"
     done
     ;;
   slots)
@@ -316,19 +387,27 @@ token_permission() {
 registration_token="" removal_token=""
 
 # ssh_with_tokens ARGUMENT...: ssh, with each minted token sent as an
-# LC_MACOS_RUNNER_* environment variable (SendEnv: macOS's sshd accepts LC_*
+# LC_RUNNER_* environment variable (SendEnv: macOS's sshd accepts LC_*
 # by default) rather than in an argument, so it is in neither this machine's
 # process list nor the remote command line. Exported only in this subshell.
+#
+# Each token goes under its previous name too, LC_MACOS_RUNNER_*: --remove
+# ships nothing, so a Mac still on the runner files from before the platform
+# layer runs its own host-setup.sh, which reads only that name. AcceptEnv LC_*
+# lets both through, and host-setup.sh now reads LC_RUNNER_* and drops both.
+# The old name can go once no Mac is left on those files.
 ssh_with_tokens() {
   (
     send=()
     if [ -n "$registration_token" ]; then
+      export LC_RUNNER_REGISTRATION_TOKEN="$registration_token"
       export LC_MACOS_RUNNER_REGISTRATION_TOKEN="$registration_token"
-      send+=(-o SendEnv=LC_MACOS_RUNNER_REGISTRATION_TOKEN)
+      send+=(-o SendEnv=LC_RUNNER_REGISTRATION_TOKEN -o SendEnv=LC_MACOS_RUNNER_REGISTRATION_TOKEN)
     fi
     if [ -n "$removal_token" ]; then
+      export LC_RUNNER_REMOVAL_TOKEN="$removal_token"
       export LC_MACOS_RUNNER_REMOVAL_TOKEN="$removal_token"
-      send+=(-o SendEnv=LC_MACOS_RUNNER_REMOVAL_TOKEN)
+      send+=(-o SendEnv=LC_RUNNER_REMOVAL_TOKEN -o SendEnv=LC_MACOS_RUNNER_REMOVAL_TOKEN)
     fi
     exec ssh ${send[@]+"${send[@]}"} "$@"
   )
@@ -340,14 +419,32 @@ require_gh_login() {
   gh auth status >/dev/null 2>&1 || die "gh is not logged in to GitHub; run gh auth login, then re-run"
 }
 
-# read_facts HOME - the Mac's recorded mode in recorded_mode, and its host-mode
-# runners under HOME in runner_lines, one per line, its fields separated by the
-# unit separator (octal 037), which no field holds and which, unlike a tab,
-# read does not merge when a field is empty; the highest index
-# in highest.
+# read_facts HOME [LAYER] - the Mac's recorded mode in recorded_mode, and its
+# host-mode runners under HOME in runner_lines, one per line, its fields
+# separated by the unit separator (octal 037), which no field holds and which,
+# unlike a tab, read does not merge when a field is empty; the highest index
+# in highest. Each runner's service and whether it is loaded only with LAYER,
+# the shipped platform layer, relative to the home. Its architecture and KVM
+# state in machine_arch and machine_kvm. Dies when the machine is not the
+# platform this was run for.
 read_facts() {
-  local facts line index
-  facts="$(remote facts "$1")" || die "could not read the runners' state on $host over ssh"
+  local facts line index system
+  facts="$(remote facts "$1" "$state_dir" "${2:-}")" || die "could not read the runners' state on $host over ssh"
+  system="$(printf '%s\n' "$facts" | sed -n 's/^platform=//p')"
+  case "$system" in
+    Darwin) system=macos ;;
+    Linux) system=linux ;;
+    '') die "could not read the operating system of $host (uname -s)" ;;
+    *) die "$host runs $system; the runners are set up on macOS (setup-macos-runner) and Linux (setup-linux-runner) only" ;;
+  esac
+  if [ "$system" != "$platform" ]; then
+    case "$system" in
+      macos) die "$host is a Mac; set it up with setup-macos-runner (REMOTE_SETUP_PLATFORM=macos)" ;;
+      *) die "$host runs Linux; set it up with setup-linux-runner (REMOTE_SETUP_PLATFORM=linux)" ;;
+    esac
+  fi
+  machine_arch="$(printf '%s\n' "$facts" | sed -n 's/^arch=//p')"
+  machine_kvm="$(printf '%s\n' "$facts" | sed -n 's/^kvm=//p')"
   recorded_mode="$(printf '%s\n' "$facts" | sed -n 's/^mode=//p')"
   mac_now="$(printf '%s\n' "$facts" | sed -n 's/^now=//p')"
   runner_lines="$(printf '%s\n' "$facts" | sed -n 's/^runner=//p')"
@@ -392,7 +489,7 @@ if [ "$action" = remove ]; then
     exit "$status"
   fi
   printf 'Removed the runners of %s from %s.\n' "$url" "$host"
-  printf 'The runner files (~/%s) and the toolchain stay on the Mac.\n' "$runner_home"
+  printf 'The runner files (~/%s) and the toolchain stay on %s.\n' "$runner_home" "$machine"
   exit 0
 fi
 
@@ -429,6 +526,28 @@ fi
 # setup fixes.
 read_facts "$host_home"
 setup_started="$mac_now"
+# On Linux, whether the machine can run the Android emulator, unless it is set
+# up without Android E2E.
+if [ "$platform" = linux ]; then
+  if [ "$no_android_e2e" = 1 ]; then
+    log "--no-android-e2e: the runners on $host get the label no-android-e2e; point no Android E2E job at them"
+  else
+    past_it="or, for a machine that runs no Android E2E (checks, unit tests and builds), set it up with --no-android-e2e"
+    [ "$machine_arch" = x86_64 ] ||
+      die "an x86_64 machine is needed for Android E2E; this one is ${machine_arch:-of an unknown architecture} (the workflows run an x86_64 Android system image). Use an x86_64 machine, $past_it"
+    case "$machine_kvm" in
+      ok) ;;
+      # Opens only for its group: the setup on the machine adds the user to it.
+      group) log "/dev/kvm on $host opens only for its group; the setup there adds you to it" ;;
+      missing)
+        die "no /dev/kvm on $host: hardware virtualisation is off in the firmware, or this is a cloud machine without nested virtualisation. Turn it on (VT-x or AMD-V in the firmware, or the provider's nested virtualisation), $past_it"
+        ;;
+      *)
+        die "/dev/kvm exists on $host but KVM is not enabled in its kernel or firmware (no /sys/module/kvm), so the device opens for nobody. Use a kernel with KVM and turn on VT-x or AMD-V in the firmware, $past_it"
+        ;;
+    esac
+  fi
+fi
 mode="${mode:-${recorded_mode:-host}}"
 if [ -n "$recorded_mode" ] && [ "$mode" != "$recorded_mode" ]; then
   die "$host is set up in $recorded_mode mode; remove it first ($command_name $host $url --remove), then set up $mode"
@@ -487,6 +606,7 @@ fi
 [ -z "$labels" ] || assignments+=("RUNNER_LABELS=$(printf '%q' "$labels")")
 [ -z "$runner_group" ] || assignments+=("RUNNER_GROUP=$(printf '%q' "$runner_group")")
 [ -z "${RUNNER_HOME:-}" ] || assignments+=("RUNNER_HOME=$(home_word "$RUNNER_HOME")")
+[ "$no_android_e2e" != 1 ] || assignments+=("RUNNER_NO_ANDROID_E2E=1")
 
 if [ "$mode" = tart ]; then
   if [ -n "${RUNNER_XCODE_XIP:-}" ] && [ -f "$RUNNER_XCODE_XIP" ]; then
@@ -687,17 +807,22 @@ if [ "$mode" = tart ]; then
 fi
 
 group "Verify the runners"
-read_facts "$host_home"
+# Each runner's service through the platform layer just shipped.
+read_facts "$host_home" "$runner_home/current/runner/platform/$platform.sh"
 names=()
 for ((index = 1; index <= count; index++)); do
   line="$(printf '%s\n' "$runner_lines" | grep "^$index"$'\037' || true)"
-  IFS=$'\037' read -r _ _ runner_name service gui <<<"$line"
+  IFS=$'\037' read -r _ _ runner_name service loaded <<<"$line"
   [ -n "$runner_name" ] || die "no agentName in $host_home/$index/.runner on $host; host-setup.sh did not register runner $index"
   names+=("$runner_name")
-  if [ "$gui" != yes ]; then
+  [ "$loaded" != yes ] || continue
+  if [ "$platform" = macos ]; then
     warn "the service of $runner_name${service:+ ($service)} is not running in the logged-in screen session on $host, where the simulator works"
     printf '  Reboot the Mac: automatic login starts the service in that session. Or log in\n'
     printf '  at its screen and run from Terminal: cd ~/%s/%s && ./svc.sh stop && ./svc.sh start\n' "$host_home" "$index"
+  else
+    warn "the service of $runner_name${service:+ ($service)} is not running on $host"
+    printf '  Start it there: cd ~/%s/%s && sudo ./svc.sh start\n' "$host_home" "$index"
   fi
 done
 
@@ -712,7 +837,7 @@ runners_online() {
   for runner in "${names[@]}"; do
     line="$(printf '%s\n' "$listing" | awk -F '\t' -v name="$runner" '$1 == name { print; exit }')"
     if [ -z "$line" ]; then
-      states+=("$runner"$'\037'"not found"$'\037'"${labels:-macos-runner}")
+      states+=("$runner"$'\037'"not found"$'\037'"${labels:-$default_label}")
       all=1
       continue
     fi
@@ -733,6 +858,10 @@ for line in "${states[@]+"${states[@]}"}"; do
   [ "$runner_status" = online ] || offline="${offline:+$offline, }$runner_name"
 done
 if [ "$online" != 1 ]; then
-  warn "${offline:-the runners} not online on $url after ${wait_seconds}s; look at ~/Library/Logs/actions.runner.*/ on $host"
+  if [ "$platform" = macos ]; then
+    warn "${offline:-the runners} not online on $url after ${wait_seconds}s; look at ~/Library/Logs/actions.runner.*/ on $host"
+  else
+    warn "${offline:-the runners} not online on $url after ${wait_seconds}s; look at journalctl -u 'actions.runner.*' on $host"
+  fi
   exit 1
 fi

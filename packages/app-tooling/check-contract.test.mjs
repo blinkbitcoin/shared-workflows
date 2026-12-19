@@ -57,6 +57,8 @@ import {
   WORKFLOWS_PRESETS,
 } from './bin/check-contract.mjs';
 import { readDevDependencies } from './lib/sync-dependencies.mjs';
+import { ESLINT_CONFIGURATIONS } from './lib/sync-eslint.mjs';
+import { PRETTIER_CONFIGURATIONS } from './lib/sync-prettier.mjs';
 
 // A consumer, as the checks see one. No temp directories: `io` is the only way
 // any check reaches a disk, so a fixture is an object literal.
@@ -1385,6 +1387,17 @@ test('the one-pin requirement fails on a package linked to a local clone, naming
   assert.match(result.reason, /as link:\/clone\/packages\/app-tooling, a local clone that exists on one machine only: run `pnpm exec sync-tooling` without --from to pin a shared-workflows commit/);
 });
 
+// Decision app-0024: one commit covers the calls and the packages. A tag moves
+// on GitHub's side, so a caller on @v0 would run CI on one version and a
+// laptop on another; the row fails it even with no package to compare.
+test('the one-pin requirement fails a caller on a tag, with no package to compare', () => {
+  const c = consumer({ callers: pinnedCaller('v0') });
+  assert.deepEqual(checkRequirement(req('one-pin.one-commit'), c), {
+    status: 'missing',
+    reason: 'ci.yml:3 pins shared-workflows at v0, which is not a full commit SHA: pin the full commit SHA of a release, with its # vX.Y.Z beside it',
+  });
+});
+
 test('the one-pin requirement joins every problem into one reason', () => {
   const c = consumer({ callers: { ...pinnedCaller(), 'cd.yml': pinnedCaller('v0')['ci.yml'] } });
   const result = checkRequirement(req('one-pin.one-commit'), c);
@@ -1423,8 +1436,21 @@ test('an ESLint configuration blocks the contract check, and the fix names what 
   assert.match(result.req.fix, /oxlint and Biome replace ESLint/);
   assert.match(result.req.fix, /oxlint\.config\.mts/);
   assert.match(result.req.fix, /biome\.json/);
-  for (const name of ['js', 'mjs', 'cjs', 'ts', 'mts', 'cts']) assert.ok(result.req.target.includes(`eslint.config.${name}`), name);
+  // The row names exactly the files sync-tooling deletes, legacy .eslintrc ones included.
+  assert.deepEqual(result.req.target, ESLINT_CONFIGURATIONS);
   assert.equal(check(readContract(), consumer({ callers: { 'ci.yml': CALLER } })).find((r) => r.req.id === 'no-copy.eslint-configuration').level, 'ok');
+});
+
+test('a Prettier configuration blocks the contract check, and the fix names what replaces it and where the options go', () => {
+  const c = consumer({ files: { '.prettierrc.js': '' }, callers: { 'ci.yml': CALLER } });
+  const result = check(readContract(), c).find((r) => r.req.id === 'no-copy.prettier-configuration');
+  assert.equal(result.level, 'fail');
+  assert.equal(result.reason, '.prettierrc.js is a copy of the formatting @blinkbitcoin/app-tooling ships as the Biome preset, which replaces Prettier: use that instead');
+  assert.match(result.req.fix, /Biome replaces Prettier/);
+  assert.match(result.req.fix, /biome\.json/);
+  // The row names exactly the files sync-tooling deletes, every name Prettier reads.
+  assert.deepEqual(result.req.target, PRETTIER_CONFIGURATIONS);
+  assert.equal(check(readContract(), consumer({ callers: { 'ci.yml': CALLER } })).find((r) => r.req.id === 'no-copy.prettier-configuration').level, 'ok');
 });
 
 test('a copy blocks the contract check wherever check.yml is called, named by what it copies', () => {
