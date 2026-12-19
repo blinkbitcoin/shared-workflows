@@ -3,7 +3,7 @@
   "root": true,
   "vcs": { "enabled": false },
   "files": {
-    "includes": ["**", "!test/fixtures", "!pnpm-lock.yaml"]
+    "includes": ["**", "!test/fixtures", "!pnpm-lock.yaml", "!CHANGELOG.md"]
   },
   "formatter": {
     "enabled": true,
