@@ -56,7 +56,7 @@ type MetroConfig = {
 const RUNTIME = fileURLToPath(new URL('../../runtime/', import.meta.url));
 export const COVERAGE_ENTRY = path.join(RUNTIME, 'coverage-entry.cjs');
 export const COVERAGE_TRANSFORMER = fileURLToPath(
-  new URL('./metro-transformer.mts', import.meta.url),
+  import.meta.url.replace(/metro(\.m[tj]s)$/, 'metro-transformer$1'),
 );
 
 /** A block-list pattern that would block the coverage module, made to let its folder past. */

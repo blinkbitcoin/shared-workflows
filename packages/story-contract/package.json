@@ -13,7 +13,7 @@
     "registry": "https://npm.pkg.github.com"
   },
   "files": [
-    "src",
+    "dist",
     "maestro",
     "runtime",
     "docs",
@@ -22,17 +22,35 @@
     "LICENSE"
   ],
   "bin": {
-    "story-contract": "./src/cli/main.mts"
+    "story-contract": "./dist/cli/main.mjs"
   },
   "exports": {
-    "./dsl": "./src/dsl/index.mts",
-    "./steps": "./src/dsl/standard-steps.mts",
-    "./testing": "./src/testing/index.mts",
-    "./fixture-catalog": "./src/domain/fixture-catalog.mts",
-    "./runtime/metro": "./src/runtime/metro.mts",
+    "./dsl": {
+      "types": "./dist/dsl/index.d.mts",
+      "default": "./dist/dsl/index.mjs"
+    },
+    "./steps": {
+      "types": "./dist/dsl/standard-steps.d.mts",
+      "default": "./dist/dsl/standard-steps.mjs"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.mts",
+      "default": "./dist/testing/index.mjs"
+    },
+    "./fixture-catalog": {
+      "types": "./dist/domain/fixture-catalog.d.mts",
+      "default": "./dist/domain/fixture-catalog.mjs"
+    },
+    "./runtime/metro": {
+      "types": "./dist/runtime/metro.d.mts",
+      "default": "./dist/runtime/metro.mjs"
+    },
     "./maestro/run-fixture.js": "./maestro/run-fixture.js",
     "./maestro/story-start.js": "./maestro/story-start.js",
-    "./cli": "./src/cli/main.mts",
+    "./cli": {
+      "types": "./dist/cli/main.d.mts",
+      "default": "./dist/cli/main.mjs"
+    },
     "./package.json": "./package.json"
   },
   "engines": {
@@ -40,7 +58,8 @@
   },
   "packageManager": "pnpm@12.23.0",
   "scripts": {
-    "story-contract": "node src/cli/main.mts",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli/main.mjs",
+    "story-contract": "node dist/cli/main.mjs",
     "test": "node --test --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-include='runtime/**' --test-coverage-exclude='runtime/coverage-entry.cjs' --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 'test/unit/**/*.test.mts' 'test/e2e/**/*.test.mts'",
     "test:unit": "node --test 'test/unit/**/*.test.mts'",
     "test:e2e": "node --test 'test/e2e/**/*.test.mts'",

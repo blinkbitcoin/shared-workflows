@@ -2,7 +2,7 @@
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "unicorn", "oxc", "import", "node"],
   "categories": { "correctness": "error", "suspicious": "error" },
-  "ignorePatterns": ["test/fixtures/**"],
+  "ignorePatterns": ["dist/**", "test/fixtures/**"],
   "rules": {
     "complexity": ["error", { "max": 8 }],
     "max-depth": ["error", { "max": 3 }],
