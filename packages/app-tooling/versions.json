@@ -122,7 +122,7 @@
     },
     {
       "tool": "npm:@biomejs/biome",
-      "version": "2.6.9",
+      "version": "2.6.10",
       "comment": [
         "`make test-package` runs `biome format` over the starters sync-tooling copies into an",
         "app (sync-files.test.mjs), so they are already in the shape the app's own `biome check`",
