@@ -84,9 +84,9 @@ export const USAGE = 'usage: assert-run.mjs RUN_DIR SCENARIO_DIR';
 
 const RESULTS = ['success', 'failure', 'skipped', 'cancelled'];
 const FIELDS = ['jobs', 'errors', 'artifacts', 'github', 'ota', 'requests'];
-// The harness's own fields: run.sh reads them (the settings, the timeout, the
-// scenarios it needs, the repository), so this program accepts and ignores them.
-const HARNESS_FIELDS = ['set', 'timeoutSeconds', 'needs', 'repository'];
+// The harness's own fields: run.sh reads them (the settings, the time limits,
+// the scenarios it needs, the repository), so this program accepts and ignores them.
+const HARNESS_FIELDS = ['set', 'timeoutSeconds', 'stallSeconds', 'jobTimeoutSeconds', 'needs', 'repository'];
 /** The lists of the OTA fake's state: each platform's updates, and the manifests asked for. */
 const OTA_FIELDS = ['ios', 'android', 'manifests'];
 const OUTCOME_COUNTS = ['denied', 'forbidden', 'missed', 'undeclared', 'error', 'upstream-error'];
