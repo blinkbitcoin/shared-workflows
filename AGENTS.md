@@ -103,7 +103,12 @@ packages/           app-tooling (tooling any repo installs; presets/ holds the p
                     bin/check-dependency-age.mjs the age limit on pinned versions,
                     runner/ the runner script copies bin/setup-macos-runner.mjs and
                     bin/setup-linux-runner.mjs ship,
-                    fixtures/template/ the template's files, before and after)
+                    fixtures/template/ the template's files, before and after);
+                    story-contract (`@blinkbitcoin/story-contract`: executable user stories
+                    compiled to Maestro flows, with its own lockfile and `make test-story-contract`;
+                    plugins/story-contract is its Claude Code plugin); shard-runner
+                    (`@blinkbitcoin/shard-runner`: E2E flows split into shards and run on a
+                    provider, Namespace.so or local emulators; each module's test at the package root)
 deploy/ota/         the self-hosted OTA update server (Docker Compose), only needed with OTA on
 docs/               consumer-guide, adopting-an-existing-repo, release-runbook, ota, security,
                     decisions/ (the architecture decision records), cache-keys, forensics,
@@ -122,11 +127,12 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
 | Target | |
 |---|---|
 | `make setup-hooks` | Install the git hooks (lefthook, from `.mise.toml`) — clone-wide, see the worktree rule |
-| `make check` | Everything self-ci runs: `check-ci`, the four test suites, the version checks, `check-spell` and `check-secrets`; timed into `.timing/<run>/`, and ends by printing where the time went |
+| `make check` | Everything self-ci runs: `check-ci`, the five test suites, the version checks, `check-spell` and `check-secrets`; timed into `.timing/<run>/`, and ends by printing where the time went |
 | `make check-ci` | The CI code: shellcheck over every script under `scripts/` (bash strict), actionlint over the workflows and composite actions, and zizmor's security audit of both (offline, medium and up; policy in `.github/zizmor.yml`, passed with `--config`) |
-| `make test` | Every test suite: `test-unit`, `test-package`, `test-scripts` and `test-fastlane` |
+| `make test` | Every test suite: `test-unit`, `test-package`, `test-story-contract`, `test-scripts` and `test-fastlane` |
 | `make test-unit` | The bats suite over the scripts, the workflows' shape and the docs' facts; `TEST_UNIT_GROUP=<group>` runs one of the three groups CI runs side by side (`scripts/self/test-group.sh`) |
 | `make test-package` | `node:test` over every package under `packages/`, 100% lines, branches and functions |
+| `make test-story-contract` | Lint, typecheck and test `packages/story-contract` (TypeScript, with its own lockfile), 100% coverage over `src/` and `runtime/` |
 | `make test-scripts` | `node:test` for the Node scripts under `scripts/`, one test file each, 100% coverage |
 | `make test-fastlane` | Unit tests of the Ruby lanes the package ships (`packages/app-tooling/fastlane`), under Bundler, gems in `.gems/` |
 | `make check-version-pins` | Fail when `scripts/lib/versions.sh` or the `[tools]` block of `.mise.toml` is not what `packages/app-tooling/versions.json` generates, or a workflow default disagrees with it |
@@ -549,6 +555,7 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 | The workflow scenarios, executed for real under act on a sealed network | `test/integration/scenarios/<name>/` via `scripts/integration/run.sh` | `make test-integration`, and nightly (`.github/workflows/self-integration.yml`, replaying the recording store) |
 | The consumer contract: guide ↔ fixtures ↔ `contract.json` ↔ the workflows | `test/consumer-contract.bats`, `test/contract-program.bats` | `make test-unit` |
 | The app-tooling programs and modules at 100% lines, branches and functions: the contract checker's rules (including a consumer's make-ci gate set against CI and the lane secret names), `contract.json` against `contract.schema.json` and its profiles against the workflow files, the tool-version check, the store notes generator and its LLM adapters, and each program's flags, messages and exit codes | `packages/app-tooling/*.test.mjs` | `make test-package` |
+| `@blinkbitcoin/story-contract` (TypeScript, its own lockfile): Biome and oxlint, `tsc`, and its unit and end-to-end suites at 100% lines, branches and functions over `src/` and `runtime/`; `@blinkbitcoin/shard-runner` is a plain Node package under `make test-package` | `packages/story-contract/test/{unit,e2e}/**/*.test.mts`, `packages/shard-runner/*.test.mjs` | `make test-story-contract`, `make test-package` |
 | Each preset (`presets/`, `expo/`) against the template: the template's file as it is and the file it becomes, evaluated under the same stand-ins and compared (lefthook through the real `lefthook dump`); the guide's examples are those files | `packages/app-tooling/*.test.mjs` | `make test-package` |
 | Failures at the contract boundary carry a fix, not just a cause | `test/contract-errors.bats` | `make test-unit` |
 | Hooks, the hook environment and the docs command table | `test/hooks.bats`, `test/git-env.bats`, `test/docs-contract.bats` | `make test-unit` |

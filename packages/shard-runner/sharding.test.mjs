@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { discoverFlows, filterFlows, planShards, sliceKeyOf } from './sharding.mjs';
+import { discoverFlows, filterFlows, planShards, sliceKeyOf } from './lib/sharding.mjs';
 
 const mkFlow = (dir, rel, tags = []) => {
   const full = path.join(dir, rel);

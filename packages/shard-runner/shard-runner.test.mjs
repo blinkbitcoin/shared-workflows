@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createProviderRegistry } from '../lib/provider.mjs';
-import { main, USAGE } from './shard-runner.mjs';
+import { createProviderRegistry } from './lib/provider.mjs';
+import { main, USAGE } from './bin/shard-runner.mjs';
 
 const FLOWS = [
   { path: 'custodial/home/h1.yaml', id: 'h1', namespace: 'custodial', area: 'home', group: 'g1', tags: [] },
@@ -87,7 +87,7 @@ describe('shard-runner CLI', () => {
     assert.equal(failCode, 1);
 
     // Default stdout/stderr + empty shards concurrency fallback + subprocess invocation
-    const cliPath = fileURLToPath(new URL('./shard-runner.mjs', import.meta.url));
+    const cliPath = fileURLToPath(new URL('./bin/shard-runner.mjs', import.meta.url));
     const helpOut = execFileSync(process.execPath, [cliPath, '--help'], { encoding: 'utf8' });
     assert.ok(helpOut.includes('shard-runner plan'));
 

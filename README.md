@@ -296,7 +296,7 @@ same sha, which is how a release refuses to build on a red `main`.
 | `self-smoke.yml`   | `Checks`<br>`Unit`<br>`E2E`<br>`Checks (bare)`<br>`Unit (bare)`<br>`E2E (bare)`<br>`Prepare`<br>`Build iOS`<br>`Prepare (bare)`<br>`Build iOS (bare)` | Runs the family against a real consumer repo and a bare React Native test app, each including the unsigned iOS release build (together about 250 billed macOS minutes a week). Weekly, and on dispatch |
 | `self-dependency-age.yml` | `Check` | `make check-dependency-age`: fails when a pinned development dependency or a tool in `versions.json` is past its age limit, 90 days, while a newer release exists. Weekly, and on dispatch |
 | `self-integration.yml` | `Scenarios` | `make test-integration`: every integration scenario under act on a sealed Docker network, replayed from the recording store actions/cache restores, recorded first when its key has no exact hit. Nightly, and on dispatch |
-| `self-release.yml` | `Release PR`<br>`Store notes`<br>`Major tag`<br>`Publish app-tooling` | release-please maintains the version PR; on release, the store notes dry run runs from the release commit, then `v0` and `v0.<minor>` move and the npm package is tested, then packed, attested and published |
+| `self-release.yml` | `Release PR`<br>`Store notes`<br>`Major tag`<br>`Publish app-tooling`<br>`Publish story-contract`<br>`Publish shard-runner` | release-please maintains one version PR per component; on release, the store notes dry run runs from the release commit, then `v0` and `v0.<minor>` move, and each released npm package (`@blinkbitcoin/app-tooling`, `@blinkbitcoin/story-contract`, `@blinkbitcoin/shard-runner`) is tested, then packed, attested and published |
 
 ## Repository layout
 
