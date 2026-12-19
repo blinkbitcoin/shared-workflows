@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.15.0...app-tooling-v0.15.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **lib:** never pipe into head, so a large input cannot fail a script ([#290](https://github.com/blinkbitcoin/shared-workflows/issues/290)) ([42d76b0](https://github.com/blinkbitcoin/shared-workflows/commit/42d76b0914ab62383bd0ab935bd84c8c69400d59))
+
 ## [0.15.0](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.14.1...app-tooling-v0.15.0) (2026-12-19)
 
 
