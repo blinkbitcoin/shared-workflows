@@ -64,18 +64,21 @@ load test_helper
 # exiting after the first attribute killed the grep still writing with SIGPIPE,
 # and the `|| true` turned that into empty counts: "0 passed, 0 failed".
 @test "without yq the first tests and failures attributes win over thousands of later ones" {
-  local junit="$BATS_TEST_TMPDIR/junit.xml" no_yq="" dir
+  local junit="$BATS_TEST_TMPDIR/junit.xml" no_yq tool
   {
     printf '<testsuite tests="5" failures="2">\n'
     awk 'BEGIN { for (i = 0; i < 200000; i++) print "<testcase tests=\"9\" failures=\"9\"/>" }'
     printf '</testsuite>\n'
   } > "$junit"
-  local IFS=:
-  for dir in $PATH; do
-    [ -x "$dir/yq" ] || no_yq="${no_yq:+$no_yq:}$dir"
+  # A PATH of only the tools the script runs, without yq: filtering yq's
+  # directory out of PATH also drops bash, grep and sed where they share one
+  # (/usr/bin on a GitHub runner).
+  no_yq="$BATS_TEST_TMPDIR/no-yq"
+  mkdir -p "$no_yq"
+  for tool in bash dirname grep sed cat date tr; do
+    ln -s "$(command -v "$tool")" "$no_yq/$tool" || fail "no $tool to link"
   done
-  unset IFS
-  PATH="$no_yq" run bash "$REPO_ROOT/scripts/ci/artifact-summary.sh" "E2E Results" "https://example.com/artifact/1" "$junit"
+  PATH="$no_yq" run "$no_yq/bash" "$REPO_ROOT/scripts/ci/artifact-summary.sh" "E2E Results" "https://example.com/artifact/1" "$junit"
   [ "$status" -eq 0 ] || fail "status $status: $output"
   contains "$output" "3 passed, 2 failed" || fail "wrong counts: $output"
 }
