@@ -5,7 +5,7 @@ load test_helper
   unset GITHUB_OUTPUT
   run bash "$REPO_ROOT/scripts/web/playwright-cache-key.sh" "$FIXTURES/consumer/pnpm-lock.yaml"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"version=1.62.1"* ]] || fail "assertion failed; output: $output"
+  [[ "$output" == *"version=1.65.2"* ]] || fail "assertion failed; output: $output"
 }
 
 @test "writes version=<x> to GITHUB_OUTPUT when set" {
@@ -13,5 +13,5 @@ load test_helper
   : > "$out"
   GITHUB_OUTPUT="$out" run bash "$REPO_ROOT/scripts/web/playwright-cache-key.sh" "$FIXTURES/consumer/pnpm-lock.yaml"
   [ "$status" -eq 0 ]
-  grep -q '^version=1.62.1$' "$out"
+  grep -q '^version=1.65.2$' "$out" || fail "no version line: $(cat "$out")"
 }

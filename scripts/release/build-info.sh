@@ -9,7 +9,7 @@
 #    expoSdk, reactNative, workflowRunId, artifacts:{}}
 #
 # Env: APP_VERSION, APP_BUILD_NUMBER (resolve-version.sh), FINGERPRINT_IOS, FINGERPRINT_ANDROID
-# (fingerprint.sh), WORKFLOWS_STAGE, WORKFLOWS_SHA (target-sha.sh; falls back to
+# (fingerprint.sh), WORKFLOWS_STAGE, WORKFLOWS_SHA (target-sha.sh: the checked-out commit; falls back to
 # GITHUB_SHA), GITHUB_RUN_ID.
 # Usage: build-info.sh [--standalone]
 #

@@ -71,7 +71,7 @@ STUB
   grep -q "sha1sum $ANDROID_CMDLINE_TOOLS_SHA1_LINUX " "$calls" || fail "the download was not checked against the pin: $(cat "$calls")"
   [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/android" ] || fail "the android CLI is not in place and executable"
   [ -f "$ANDROID_HOME/licenses/android-sdk-license" ] || fail "no licence was recorded"
-  for package in platform-tools $ANDROID_AGP_DEFAULT_PACKAGES; do
+  for package in platform-tools "platforms/android-$ANDROID_COMPILE_SDK_PLATFORM" "build-tools/$ANDROID_BUILD_TOOLS" $ANDROID_AGP_DEFAULT_PACKAGES; do
     [ -f "$ANDROID_HOME/$package/source.properties" ] || fail "$package was not installed"
     grep -qx -- "android --no-metrics sdk install --sdk=$ANDROID_HOME $package" "$calls" || fail "$package was not installed into the SDK: $(cat "$calls")"
   done

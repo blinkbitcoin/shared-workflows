@@ -13,7 +13,9 @@
 # download; the licence question (refused, --yes, SETUP_YES, already accepted,
 # and a yes or no on a terminal); a package installed, retried, given up on,
 # and one that reports success but leaves nothing; an AVD that exists (at the
-# top of a long list) or is created; and --boot with an emulator running (at
+# top of a long list, its config read where the emulator looks for it), on an
+# older image (recreated with a yes, refused without), with a config that
+# cannot be read (left alone), or is created; and --boot with an emulator running (at
 # the top of a long list), started with and without CI's flags, and one that
 # never finishes booting.
 #
@@ -53,11 +55,12 @@ BLANK_INSTALLS="platform-tools
 emulator
 platforms/android-36
 build-tools/36.0.0
+platforms/android-37.0
+build-tools/37.0.0
 ndk/27.1.12297006
-ndk/27.0.12077973
-build-tools/35.0.0
+ndk/28.2.13676358
 cmake/3.22.1
-system-images/android-36/google_apis/arm64-v8a"
+system-images/android-37.0/default/arm64-v8a"
 
 @test "a blank machine gets the SDK, every build package and the emulator" {
   android --yes
@@ -70,7 +73,7 @@ system-images/android-36/google_apis/arm64-v8a"
   # Every install opts out of the CLI's default-on usage metrics.
   [ -z "$(calls android | grep -v '^android --no-metrics sdk install --sdk=')" ] || fail "calls: $(calls android)"
   # avdmanager wants the semicolon form of the image path.
-  contains "$(calls avdmanager)" "create avd --name Pixel_10_API_36 --package system-images;android-36;google_apis;arm64-v8a -d pixel_10" \
+  contains "$(calls avdmanager)" "create avd --name Pixel_10_API_37 --package system-images;android-37.0;default;arm64-v8a -d pixel_10" \
     || fail "avdmanager: $(calls avdmanager)"
   [ "$(cat "$APP/.env.local")" = "ANDROID_HOME=$SDK" ] || fail ".env.local: $(cat "$APP/.env.local")"
   contains "$output" "Android is ready." || fail "output: $output"
@@ -83,7 +86,7 @@ system-images/android-36/google_apis/arm64-v8a"
   [ -z "$(calls curl)" ] || fail "downloaded the tools again: $(calls curl)"
   contains "$output" "ok    command-line tools ($SDK/cmdline-tools/latest/bin/android)" || fail "output: $output"
   [ "$(installs)" = "$BLANK_INSTALLS" ] || fail "installs: $(installs)"
-  contains "$output" "created Pixel_10_API_36 (pixel_10, API 36, arm64-v8a)" || fail "output: $output"
+  contains "$output" "created Pixel_10_API_37 (pixel_10, API 37.0, arm64-v8a)" || fail "output: $output"
 }
 
 @test "packages follow the React Native catalogue, not a copy of it" {
@@ -95,12 +98,13 @@ system-images/android-36/google_apis/arm64-v8a"
   contains "$all" "platforms/android-37" || fail "installs: $all"
   contains "$all" "build-tools/37.0.0" || fail "installs: $all"
   contains "$all" "ndk/28.0.1" || fail "installs: $all"
+  [ "$(grep -cx 'build-tools/37.0.0' <<<"$all")" -eq 1 ] || fail "the catalogue's and the pinned build-tools are one package, installed once: $all"
 }
 
 @test "installing accepts licences, so nothing installs without a yes" {
   android
   [ "$status" -eq 1 ] || fail "exited $status: $output"
-  contains "$output" "not confirmed: Install 9 Android SDK packages, accepting their licences" || fail "output: $output"
+  contains "$output" "not confirmed: Install 10 Android SDK packages, accepting their licences" || fail "output: $output"
   contains "$output" "SETUP_YES=1" || fail "output: $output"
   [ -z "$(calls android)" ] || fail "installed anyway: $(calls android)"
 }
@@ -126,10 +130,12 @@ system-images/android-36/google_apis/arm64-v8a"
   ANDROID_HOME="$SDK" android --yes
   [ "$status" -eq 0 ] || fail "first run: $output"
   : >"$LOG"
+  # The fake avdmanager writes no config.ini, as the real one does.
+  avd_config "system-images/android-37.0/default/$(uname -m | sed 's/^arm64$/arm64-v8a/;s/^aarch64$/arm64-v8a/')/"
   android
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ -z "$(calls curl)$(calls android)$(calls avdmanager)" ] || fail "changed something: $(cat "$LOG")"
-  contains "$output" "Pixel_10_API_36 exists" || fail "output: $output"
+  contains "$output" "Pixel_10_API_37 exists" || fail "output: $output"
   # Other per-machine values survive; ANDROID_HOME is replaced, not repeated.
   [ "$(cat "$APP/.env.local")" = "OTHER=kept
 ANDROID_HOME=$SDK" ] || fail ".env.local: $(cat "$APP/.env.local")"
@@ -186,7 +192,7 @@ ANDROID_HOME=$SDK" ] || fail ".env.local: $(cat "$APP/.env.local")"
   FAKE_OS=Linux FAKE_ARCH=x86_64 android --yes
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$(calls curl)" "commandlinetools-linux-" || fail "curl: $(calls curl)"
-  contains "$(installs)" "system-images/android-36/google_apis/x86_64" || fail "installs: $(installs)"
+  contains "$(installs)" "system-images/android-37.0/default/x86_64" || fail "installs: $(installs)"
   [ -d "$HOME/Android/Sdk/platform-tools" ] || fail "not in ~/Android/Sdk"
 }
 
@@ -194,14 +200,14 @@ ANDROID_HOME=$SDK" ] || fail ".env.local: $(cat "$APP/.env.local")"
   FAKE_OS=Linux FAKE_ARCH=aarch64 android --yes
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$(calls curl)" "commandlinetools-linux-" || fail "curl: $(calls curl)"
-  contains "$(installs)" "system-images/android-36/google_apis/arm64-v8a" || fail "installs: $(installs)"
+  contains "$(installs)" "system-images/android-37.0/default/arm64-v8a" || fail "installs: $(installs)"
 }
 
 @test "an Intel Mac gets the x86_64 archive and image" {
   FAKE_ARCH=x86_64 android --yes
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$(calls curl)" "commandlinetools-mac_x86_64-" || fail "curl: $(calls curl)"
-  contains "$(installs)" "system-images/android-36/google_apis/x86_64" || fail "installs: $(installs)"
+  contains "$(installs)" "system-images/android-37.0/default/x86_64" || fail "installs: $(installs)"
 }
 
 @test "without node_modules it names the script that installs them" {
@@ -249,11 +255,100 @@ ANDROID_HOME=$SDK" ] || fail ".env.local: $(cat "$APP/.env.local")"
   contains "$output" "cmake/3.22.1 did not install (no source.properties)" || fail "output: $output"
 }
 
-@test "an existing AVD is found even at the top of a long AVD list" {
-  long_list_after Pixel_10_API_36 >"$WORK/avds"
+# avd_config IMAGE [AVD_HOME]: the config.ini of the AVD the fake emulator
+# lists, in AVD_HOME (default ~/.android/avd).
+avd_config() {
+  local home="${2:-$HOME/.android/avd}"
+  mkdir -p "$home/Pixel_10_API_37.avd"
+  printf 'hw.device.name=pixel\nimage.sysdir.1=%s\n' "$1" >"$home/Pixel_10_API_37.avd/config.ini"
+}
+
+# pinned_image: the system image the script pins on this machine's ABI.
+pinned_image() {
+  printf 'system-images/android-37.0/default/%s/\n' "$(uname -m | sed 's/^arm64$/arm64-v8a/;s/^aarch64$/arm64-v8a/')"
+}
+
+@test "an existing AVD on the pinned image is kept" {
+  printf 'Pixel_10_API_37\n' >"$WORK/avds"
+  avd_config "system-images/android-37.0/default/$(uname -m | sed 's/^arm64$/arm64-v8a/;s/^aarch64$/arm64-v8a/')/"
   android --yes
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  contains "$output" "Pixel_10_API_36 exists" || fail "output: $output"
+  contains "$output" "Pixel_10_API_37 exists" || fail "output: $output"
+  [ -z "$(calls avdmanager)" ] || fail "touched anyway: $(calls avdmanager)"
+}
+
+@test "an existing AVD on an older image is deleted and created again" {
+  printf 'Pixel_10_API_37\n' >"$WORK/avds"
+  avd_config "system-images/android-34/google_apis/arm64-v8a/"
+  android --yes
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "is on system-images/android-34/google_apis/arm64-v8a/, not the pinned" || fail "output: $output"
+  contains "$output" "recreating it" || fail "output: $output"
+  [ "$(calls avdmanager | sed -n 1p | cut -d' ' -f2-3)" = "delete avd" ] || fail "calls: $(calls avdmanager)"
+  [ "$(calls avdmanager | sed -n 2p | cut -d' ' -f2-3)" = "create avd" ] || fail "calls: $(calls avdmanager)"
+}
+
+@test "an existing AVD on an older image is not deleted without a yes" {
+  android --yes
+  [ "$status" -eq 0 ] || fail "first run: $output"
+  : >"$LOG"
+  printf 'Pixel_10_API_37\n' >"$WORK/avds"
+  avd_config "system-images/android-34/google_apis/arm64-v8a/"
+  android
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "not confirmed: Delete the emulator Pixel_10_API_37, with its data, and create it again on $(pinned_image | sed 's:/$::')" || fail "output: $output"
+  [ -z "$(calls avdmanager)" ] || fail "touched anyway: $(calls avdmanager)"
+}
+
+# The emulator does not start an AVD it cannot read either, but a config that
+# is only somewhere this script does not look is the developer's emulator with
+# its data: it is left alone, and the output says how to recreate it.
+@test "an existing AVD whose config.ini cannot be read is left alone, saying what to do" {
+  printf 'Pixel_10_API_37\n' >"$WORK/avds"
+  android --yes
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "Pixel_10_API_37 exists, but $HOME/.android/avd/Pixel_10_API_37.avd/config.ini cannot be read, so its system image is unknown; it is left alone" || fail "output: $output"
+  contains "$output" "/cmdline-tools/latest/bin/avdmanager\" delete avd --name Pixel_10_API_37) and run this again" || fail "output: $output"
+  contains "$output" "ANDROID_AVD_HOME" || fail "output: $output"
+  [ -z "$(calls avdmanager)" ] || fail "touched anyway: $(calls avdmanager)"
+}
+
+# Where the emulator itself looks: ANDROID_AVD_HOME, then ANDROID_USER_HOME/avd,
+# then ANDROID_EMULATOR_HOME/avd, then ~/.android/avd. Each variable in turn,
+# from the last: its place holds the pinned config, and every place below it an
+# older one, so reading any of those instead would recreate the AVD.
+@test "the AVD's config is read where the emulator looks for it" {
+  printf 'Pixel_10_API_37\n' >"$WORK/avds"
+  avd_config "system-images/android-34/google_apis/arm64-v8a/"
+  local name value
+  for name in ANDROID_EMULATOR_HOME ANDROID_USER_HOME ANDROID_AVD_HOME; do
+    value="$WORK/$name"
+    if [ "$name" = ANDROID_AVD_HOME ]; then
+      avd_config "$(pinned_image)" "$value"
+    else
+      avd_config "$(pinned_image)" "$value/avd"
+    fi
+    export "$name=$value"
+    : >"$LOG"
+    android --yes
+    [ "$status" -eq 0 ] || fail "$name: exited $status: $output"
+    contains "$output" "Pixel_10_API_37 exists" || fail "$name: output: $output"
+    [ -z "$(calls avdmanager)" ] || fail "$name: touched anyway: $(calls avdmanager)"
+    # The next variable up must win over this one: give this one an older image.
+    if [ "$name" = ANDROID_AVD_HOME ]; then
+      avd_config "system-images/android-34/google_apis/arm64-v8a/" "$value"
+    else
+      avd_config "system-images/android-34/google_apis/arm64-v8a/" "$value/avd"
+    fi
+  done
+}
+
+@test "an existing AVD is found even at the top of a long AVD list" {
+  long_list_after Pixel_10_API_37 >"$WORK/avds"
+  avd_config "system-images/android-37.0/default/$(uname -m | sed 's/^arm64$/arm64-v8a/;s/^aarch64$/arm64-v8a/')/"
+  android --yes
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "Pixel_10_API_37 exists" || fail "output: $output"
   [ -z "$(calls avdmanager)" ] || fail "created anyway: $(calls avdmanager)"
 }
 
@@ -280,7 +375,7 @@ ANDROID_HOME=$SDK" ] || fail ".env.local: $(cat "$APP/.env.local")"
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   local started
   started="$(calls_once_logged emulator ' -avd ')" || fail "the emulator was never started"
-  printf '%s\n' "$started" | grep -qE -- '-avd Pixel_10_API_36 .*-no-window -no-audio -gpu swiftshader_indirect' || fail "flags: $started"
+  printf '%s\n' "$started" | grep -qE -- '-avd Pixel_10_API_37 .*-no-window -no-audio -gpu swiftshader_indirect' || fail "flags: $started"
   [ "$(calls adb | grep -cE 'animation_scale|animator_duration_scale')" = 3 ] || fail "animations: $(calls adb)"
   contains "$output" "booted" || fail "output: $output"
   contains "$output" "animations off" || fail "output: $output"
@@ -312,14 +407,14 @@ true
 EOF
   SETUP_BOOT_TIMEOUT=2 android --boot
   [ "$status" -eq 1 ] || fail "exited $status: $output"
-  printf '%s\n' "$output" | grep -qE 'emulator did not finish booting; see .*emulator-Pixel_10_API_36\.log' || fail "output: $output"
+  printf '%s\n' "$output" | grep -qE 'emulator did not finish booting; see .*emulator-Pixel_10_API_37\.log' || fail "output: $output"
 }
 
 @test "in a terminal, the licence question is asked and a yes installs" {
   in_terminal y "$SCRIPT"
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  printf '%s\n' "$output" | grep -qE '\?\? {4}Install 9 Android SDK packages, accepting their licences.*\[y/N\]' || fail "output: $output"
-  [ "$(installs | wc -l | tr -d ' ')" = 9 ] || fail "installs: $(installs)"
+  printf '%s\n' "$output" | grep -qE '\?\? {4}Install 10 Android SDK packages, accepting their licences.*\[y/N\]' || fail "output: $output"
+  [ "$(installs | wc -l | tr -d ' ')" = 10 ] || fail "installs: $(installs)"
 }
 
 @test "in a terminal, anything but yes is a no" {

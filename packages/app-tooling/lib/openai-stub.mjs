@@ -2,29 +2,59 @@
 // tests that run the store notes generator with a model: the store-notes app
 // suite and the chain test in this repository. Point OPENAI_BASE_URL at
 // `baseUrl` and every request is recorded and answered by `reply`.
+//
+// The same handler answers the isolated integration run as both providers
+// (scripts/integration/llm-stub.mjs): a request to a path ending in
+// `/messages` gets the smallest Anthropic Messages answer llm-anthropic.mjs
+// reads, every other path the chat completions answer llm-openai.mjs reads.
 import { createServer } from 'node:http';
 
+/** The answer body for CONTENT, in the shape the provider at URL's path answers in. */
+function answerBody(url, content) {
+  if (url.split('?')[0].endsWith('/messages')) {
+    return { type: 'message', role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: content }] };
+  }
+  return { choices: [{ message: { content } }] };
+}
+
 /**
- * Starts the stub on a free port on the loopback interface. `reply(body)` gets
- * each parsed request body and returns `{ status, content }`: the HTTP status
- * and the assistant message's content. Resolves to the requests seen so far,
- * the base URL to use, and `close()`.
+ * The stub's request handler, for any node:http or node:https server.
+ * `reply(body)` gets each parsed request body and returns `{ status, content }`:
+ * the HTTP status and the assistant message's content. Each request is pushed
+ * onto REQUESTS as `{ url, body }`; a body that is not JSON gets 400 and is
+ * neither recorded nor passed to `reply`.
  */
-export async function startOpenAiStub(reply) {
-  const requests = [];
-  const server = createServer((request, response) => {
+export function stubHandler(reply, requests = []) {
+  return (request, response) => {
     let text = '';
     request.on('data', (chunk) => {
       text += chunk;
     });
     request.on('end', () => {
-      const body = JSON.parse(text);
+      let body;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        response.writeHead(400, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ error: { message: 'the request body is not JSON' } }));
+        return;
+      }
       requests.push({ url: request.url, body });
       const { status, content } = reply(body);
       response.writeHead(status, { 'content-type': 'application/json' });
-      response.end(JSON.stringify({ choices: [{ message: { content } }] }));
+      response.end(JSON.stringify(answerBody(request.url, content)));
     });
-  });
+  };
+}
+
+/**
+ * Starts the stub on a free port on the loopback interface, answering with
+ * `reply` (see stubHandler). Resolves to the requests seen so far, the base
+ * URL to use, and `close()`.
+ */
+export async function startOpenAiStub(reply) {
+  const requests = [];
+  const server = createServer(stubHandler(reply, requests));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   return {

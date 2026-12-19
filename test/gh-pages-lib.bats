@@ -7,7 +7,8 @@
 #   * gh_pages_worktree - the orphan on a remote without gh-pages, the absent
 #     code with CREATE=0, the existing tip, a reused directory, a stale local
 #     branch from a failed push, the commit identity, and a git failure that is
-#     not read as "absent";
+#     not read as "absent", and the consumer's git hooks turned off for every
+#     git command after it, through the environment only;
 #   * gh_pages_push - a first-attempt push, a rejected push re-applied onto the
 #     fresh tip, a re-apply that reports nothing left to do, a re-apply that
 #     fails, the retry budget and its backoff.
@@ -395,4 +396,63 @@ commit_something() {
   GH_PAGES_RETRY_DELAY=5 GH_PAGES_PUSH_ATTEMPTS=2 run gh_pages_push "$RUNNER_TEMP/gh-pages" redo
   [ "$status" -eq 1 ] || fail "a push that is always rejected did not fail: $output"
   [ "$(tr '\n' ' ' < "$TMP/sleeps")" = "5 10 " ] || fail "GH_PAGES_RETRY_DELAY was not honoured: $(cat "$TMP/sleeps")"
+}
+
+# install_failing_hooks - the consumer's git hooks as an installed hook manager
+# leaves them once the app's packages are installed: lefthook's post-checkout
+# runs a script under node_modules/, which a gh-pages worktree does not have,
+# and fails with 127. Every hook that a checkout, a commit or a push can fire
+# records that it ran and fails, so a hook that runs breaks the publish and
+# leaves a trace. A linked worktree shares the consumer's .git/hooks.
+install_failing_hooks() {
+  local hook
+  for hook in post-checkout pre-commit prepare-commit-msg commit-msg post-commit pre-push reference-transaction; do
+    cat > "$CONSUMER/.git/hooks/$hook" <<HOOK
+#!/bin/sh
+echo "$hook" >> "$TMP/hooks-ran"
+echo "$hook: node_modules/@blinkbitcoin/app-tooling/hooks/install-if-lockfile-changed.sh: not found" >&2
+exit 127
+HOOK
+    as_fakes "$CONSUMER/.git/hooks/$hook"
+  done
+}
+
+@test "the consumer's git hooks never run when gh-pages is created as an orphan and pushed" {
+  install_failing_hooks
+  load_library
+  worktree_with_commit
+  redo() { return 0; }
+  run gh_pages_push "$RUNNER_TEMP/gh-pages" redo
+  [ "$status" -eq 0 ] || fail "the push failed: $output"
+  [ ! -e "$TMP/hooks-ran" ] || fail "the consumer's hooks ran: $(tr '\n' ' ' < "$TMP/hooks-ran")"
+  [ "$(git -C "$REMOTE" rev-parse gh-pages)" = "$(git -C "$RUNNER_TEMP/gh-pages" rev-parse HEAD)" ] \
+    || fail "the remote is not at the pushed commit"
+}
+
+@test "the consumer's git hooks never run when the existing gh-pages is checked out and pushed" {
+  BRANCH=main bash "$PUBLISH"
+  install_failing_hooks
+  load_library
+  worktree_with_commit
+  redo() { return 0; }
+  run gh_pages_push "$RUNNER_TEMP/gh-pages" redo
+  [ "$status" -eq 0 ] || fail "the push failed: $output"
+  [ ! -e "$TMP/hooks-ran" ] || fail "the consumer's hooks ran: $(tr '\n' ' ' < "$TMP/hooks-ran")"
+  [ "$(git -C "$REMOTE" log -1 --pretty=%s gh-pages)" = "chore(ci): ours" ] \
+    || fail "the commit did not reach the remote"
+}
+
+# Turning the hooks off must not reach past this process's own git: the
+# consumer's configuration keeps its hooks for everything else.
+@test "gh_pages_worktree turns hooks off through the environment, not the consumer's configuration" {
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.signingkey GIT_CONFIG_VALUE_0=kept
+  export GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+  load_library
+  gh_pages_worktree "$RUNNER_TEMP/gh-pages"
+  [ "$(git -C "$RUNNER_TEMP/gh-pages" config core.hooksPath)" = /dev/null ] \
+    || fail "git in this process still runs hooks"
+  [ "$(git -C "$RUNNER_TEMP/gh-pages" config user.signingkey)" = kept ] \
+    || fail "a configuration entry the caller already passed through the environment was dropped"
+  [ -z "$(env -u GIT_CONFIG_COUNT git -C "$CONSUMER" config --local core.hooksPath)" ] \
+    || fail "core.hooksPath was written into the consumer's .git/config"
 }

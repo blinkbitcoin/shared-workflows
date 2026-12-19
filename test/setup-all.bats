@@ -69,14 +69,16 @@ milestones() {
   doctor_stub "$TOOLING/bin/doctor.mjs"
   rm -rf "$HOME/.maestro"
   local zip
+  # A pin of its own in the copy, so the test never follows the real one.
+  set_pin MAESTRO_VERSION 9.9.9
   zip="$(make_zip maestro 'maestro/bin/maestro=#!/bin/bash
-echo 2.10.0' 'maestro/lib/maestro.jar=jar')"
+echo 9.9.9' 'maestro/lib/maestro.jar=jar')"
   set_pin MAESTRO_SHA256 "$(sha_of 256 "$zip")"
   run bash "$COPY_SETUP/all.sh" --yes </dev/null
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   grep -qx "mise exec -- node $TOOLING/setup/../bin/doctor.mjs" "$LOG" || fail "doctor: $(calls mise)"
   grep -qx "doctor $TOOLING/bin/doctor.mjs in $APP" "$LOG" || fail "doctor: $(grep '^doctor' "$LOG")"
-  contains "$(calls curl)" "releases/download/cli-2.10.0/maestro.zip" || fail "curl: $(calls curl)"
+  contains "$(calls curl)" "releases/download/cli-9.9.9/maestro.zip" || fail "curl: $(calls curl)"
   [ -x "$HOME/.maestro/bin/maestro" ] || fail "maestro not in ~/.maestro/bin"
   [ -f "$HOME/.maestro/lib/maestro.jar" ] || fail "maestro's lib not in ~/.maestro/lib"
   [ ! -e "$HOME/.zshrc" ] && [ ! -e "$HOME/.bash_profile" ] || fail "a shell profile was written"
@@ -120,7 +122,7 @@ echo 2.10.0' 'maestro/lib/maestro.jar=jar')"
 @test "passes its flags on, so --yes reaches the Android licences" {
   all
   [ "$status" -ne 0 ] || fail "succeeded without a yes: $output"
-  contains "$output" "not confirmed: Install 9 Android SDK packages" || fail "output: $output"
+  contains "$output" "not confirmed: Install 10 Android SDK packages" || fail "output: $output"
 }
 
 @test "a doctor that finds a problem fails the run" {

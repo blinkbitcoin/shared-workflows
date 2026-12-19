@@ -50,12 +50,11 @@ decode() { run bash "$REPO_ROOT/scripts/release/decode-secrets.sh"; }
     || fail "no PLAY_SERVICE_ACCOUNT_JSON_PATH in: $(cat "$GH_ENV")"
 }
 
-@test "the base64 Play variable wins over the raw one" {
-  PLAY_SERVICE_ACCOUNT_JSON='raw' \
-    PLAY_SERVICE_ACCOUNT_JSON_BASE64="$(b64 '{"from":"base64"}')" decode
-  [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$(cat "$SECRETS/play-service-account.json")" = '{"from":"base64"}' ] \
-    || fail "the raw variable won: $(cat "$SECRETS/play-service-account.json")"
+@test "a value that is not base64 is fatal, naming the variable" {
+  ANDROID_UPLOAD_KEYSTORE_BASE64='not*base64!' decode
+  [ "$status" -ne 0 ] || fail "accepted a value that is not base64: $output"
+  contains "$output" "ANDROID_UPLOAD_KEYSTORE_BASE64 is not valid base64" \
+    || fail "unexpected message: $output"
 }
 
 # A one-character paste used to produce a 1-byte "service account" that only
@@ -79,6 +78,8 @@ decode() { run bash "$REPO_ROOT/scripts/release/decode-secrets.sh"; }
   [ "$status" -eq 0 ] || fail "exited $status with no secrets set: $output"
   [ ! -f "$SECRETS/upload.keystore" ] || fail "wrote a keystore with no input"
   [ ! -f "$SECRETS/asc-key.p8" ] || fail "wrote a p8 with no input"
+  [ ! -f "$SECRETS/play-service-account.json" ] || fail "wrote a service account with no input"
+  [ ! -s "$GH_ENV" ] || fail "published a path with no secret set: $(cat "$GH_ENV")"
 }
 
 @test "a value that decodes to nothing is fatal" {

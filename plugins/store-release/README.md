@@ -20,8 +20,10 @@ In the app's committed `.claude/settings.json`, so every teammate is offered it:
 }
 ```
 
-`ref` is a tag or a branch; pin a full release tag, or a `sha`, to move on your own
-schedule. The skills are then `store-release:store-setup`, `store-release:store-consoles`,
+The plugin follows `v0`, the latest release, unlike the workflows, which an app pins to
+a release's commit: it is a tool someone runs at a desk, not code CI runs, so a fix to
+a skill reaches you without a pin bump. `ref` is a tag or a branch; pin a full release
+tag, or a `sha`, to hold it at one release instead. The skills are then `store-release:store-setup`, `store-release:store-consoles`,
 `store-release:store-credentials` and `store-release:store-metadata`.
 
 The skills run the scripts that ship in the plugin (`${CLAUDE_PLUGIN_ROOT}/skills/...`)

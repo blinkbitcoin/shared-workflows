@@ -301,6 +301,14 @@ hash_on_stubs() { PATH="$BATS_TEST_TMPDIR/stub-bin" run "$BASH" -c 'source "$1/s
   run consumer_root; [ "$output" = "$expected" ]
 }
 
+@test "consumer_root names a missing WORKING_DIRECTORY and the fix" {
+  GITHUB_WORKSPACE="$BATS_TEST_TMPDIR"; WORKING_DIRECTORY=nope; export GITHUB_WORKSPACE WORKING_DIRECTORY
+  run consumer_root
+  [ "$status" -eq 1 ] || fail "expected exit 1, got $status: $output"
+  contains "$output" "::error::working-directory 'nope' is not a directory under $BATS_TEST_TMPDIR" || fail "output: $output"
+  contains "$output" "Fix: Set working-directory" || fail "no fix in: $output"
+}
+
 # --- gh_ref_exists -------------------------------------------------------
 #
 # `gh` is faked with the answers the real one gives (gh 2.x): the SHA on stdout
@@ -414,7 +422,7 @@ SH
 
 # package_json_has: present 0, absent 1, no package.json 1, a broken one dies.
 @test "package_json_has finds a script, in the directory named or the current one" {
-  printf '{"scripts":{"check:lint":"eslint ."}}\n' > "$BATS_TEST_TMPDIR/package.json"
+  printf '{"scripts":{"check:lint": "oxlint ."}}\n' > "$BATS_TEST_TMPDIR/package.json"
   run package_json_has scripts check:lint "$BATS_TEST_TMPDIR"
   [ "$status" -eq 0 ] || fail "a present script must return 0; status $status: $output"
   cd "$BATS_TEST_TMPDIR"
@@ -446,7 +454,7 @@ SH
   [ -z "$output" ] || fail "absent must be silent: $output"
 }
 @test "package_json_has dies naming the file and the parse error for a package.json that does not parse" {
-  printf '{"scripts":{"check:lint":"eslint ."},}\n' > "$BATS_TEST_TMPDIR/package.json"
+  printf '{"scripts":{"check:lint": "oxlint ."},}\n' > "$BATS_TEST_TMPDIR/package.json"
   run package_json_has scripts check:lint "$BATS_TEST_TMPDIR"
   [ "$status" -eq 1 ] || fail "a broken package.json must die; status $status: $output"
   contains "$output" "::error::$BATS_TEST_TMPDIR/package.json is not valid JSON: " || fail "no file or cause: $output"
@@ -723,11 +731,15 @@ trace: second 0.5s" ] || fail "stderr: $(cat "$BATS_TEST_TMPDIR/err")"
   [ "$out" = "::endgroup::" ] || fail "stdout: $out"
 }
 @test "without EPOCHREALTIME (bash 3.2, macOS's /bin/bash) the clock is bash's whole SECONDS" {
-  unset EPOCHREALTIME GITHUB_STEP_SUMMARY
-  SECONDS=1000
-  group "Install app on simulator" > /dev/null
-  SECONDS=1004
-  err="$(endgroup 2>&1 >/dev/null)" || fail "endgroup failed"
+  # Unset in a subshell: bats times each test with EPOCHREALTIME in this very
+  # process, and under bash 5.3 an empty one kills it before it reports.
+  err="$(
+    unset EPOCHREALTIME GITHUB_STEP_SUMMARY
+    SECONDS=1000
+    group "Install app on simulator" > /dev/null
+    SECONDS=1004
+    endgroup 2>&1 >/dev/null
+  )" || fail "endgroup failed"
   # SECONDS counts on from each assignment, so a second may tick between the
   # assignment and endgroup's read of it.
   case "$err" in
@@ -788,4 +800,24 @@ trace: second 0.5s" ] || fail "stderr: $(cat "$BATS_TEST_TMPDIR/err")"
 | Phase | Time |
 |---|---|
 | two | 3s |" ] || fail "summary: $(cat "$GITHUB_STEP_SUMMARY")"
+}
+
+@test "version_at_least compares dotted versions part by part, as numbers" {
+  source "$REPO_ROOT/scripts/lib/common.sh"
+  version_at_least 27.2 27.2 || fail "equal is at least"
+  version_at_least 27.10 27.2 || fail "27.10 is newer than 27.2"
+  version_at_least 28 27.2 || fail "a missing part is 0, and a newer major wins"
+  version_at_least 27.2.1 27.2 || fail "a longer newer version"
+  version_at_least 27.0 27 || fail "27.0 is 27"
+  version_at_least 08.1 8.1 || fail "a leading zero is not octal"
+  run version_at_least 27.1 27.2
+  [ "$status" -eq 1 ] || fail "27.1 is older than 27.2: status $status"
+  run version_at_least 26.9.9 27
+  [ "$status" -eq 1 ] || fail "an older major: status $status"
+  for bad in '' 27.x .27 27. 27..2 'Xcode 27'; do
+    run version_at_least "$bad" 27
+    [ "$status" -eq 2 ] || fail "have '$bad' is not a version: status $status"
+    run version_at_least 27 "$bad"
+    [ "$status" -eq 2 ] || fail "want '$bad' is not a version: status $status"
+  done
 }

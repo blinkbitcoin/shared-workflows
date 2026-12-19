@@ -209,10 +209,19 @@ Values reach `gh` on stdin, never on a command line. Apply?
     ${CLAUDE_PLUGIN_ROOT}/skills/store-setup/scripts/state.sh set gh-environments done
 
     Signing on first, then the rehearsal (rehearse-dry-run needs
-    toggle-signing — the lanes read the toggles):
+    toggle-signing in the checklist; the toggles are workflow inputs, so
+    the next push builds signed):
     gh variable set IOS_SIGNING_ENABLED --body true
     gh variable set ANDROID_SIGNING_ENABLED --body true
     ${CLAUDE_PLUGIN_ROOT}/skills/store-setup/scripts/state.sh set toggle-signing done
+
+    The rehearsal runs the lanes a publish job runs, so the shell gets
+    what that job hands them first: APP_VERSION and APP_BUILD_NUMBER, a
+    CI build's build-info.json at BUILD_INFO_FILE (its version and
+    buildNumber equal them) and its store-notes.txt at STORE_NOTES_FILE,
+    both from that build's artifacts; ASC_KEY_ID, ASC_ISSUER_ID and
+    ASC_KEY_P8_BASE64; IOS_BUNDLE_ID, IOS_SCHEME and ANDROID_PACKAGE; and
+    PLAY_SERVICE_ACCOUNT_JSON_PATH=~/keys/play.json.
 
     DRY_RUN=1 bundle exec fastlane ios upload_internal
     DRY_RUN=1 bundle exec fastlane android upload_internal
@@ -232,7 +241,11 @@ gated on its own because it fixes the package name forever.
 
 > yes
 
-    bundle exec fastlane android upload_internal
+    WORKFLOWS_ASSETS_DIR=~/Downloads/hello-world-build \
+      bundle exec fastlane android upload_internal
+      (the rehearsal's shell, with the green build's artifacts downloaded
+       there and BUILD_INFO_FILE pointing at their build-info.json: this
+       time the lane uploads that app-release.aab)
     ok: internal track, one artifact
     ${CLAUDE_PLUGIN_ROOT}/skills/store-setup/scripts/state.sh set first-play-upload done
     gh variable set STORE_UPLOADS_ENABLED --body true

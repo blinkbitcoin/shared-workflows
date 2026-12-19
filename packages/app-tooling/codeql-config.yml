@@ -9,7 +9,7 @@ name: code-scanning
 
 # `security-and-quality`: the default security suite plus the
 # maintainability/reliability queries that GitHub sells separately as "Code
-# quality". They overlap Biome and ESLint in places; the non-overlapping half is
+# quality". They overlap Biome and oxlint in places; the non-overlapping half is
 # dataflow, which neither linter does.
 queries:
   - uses: security-and-quality

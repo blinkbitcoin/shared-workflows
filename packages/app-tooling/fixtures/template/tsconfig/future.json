@@ -1,9 +1,7 @@
 {
-  "extends": ["expo/tsconfig.base", "@blinkbitcoin/app-tooling/expo/tsconfig.base.json"],
+  "extends": ["expo/tsconfig.base", "@blinkbitcoin/app-tooling/presets/tsconfig.base.json"],
   "compilerOptions": {
-    "ignoreDeprecations": "6.0",
-    "baseUrl": ".",
-    "paths": { "@/*": ["src/*"] }
+    "paths": { "@/*": ["./src/*"] }
   },
   "include": [
     "**/*.ts",

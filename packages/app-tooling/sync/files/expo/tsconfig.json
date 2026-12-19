@@ -1,0 +1,5 @@
+{
+  "extends": ["expo/tsconfig.base", "@blinkbitcoin/app-tooling/presets/tsconfig.base.json"],
+  "include": ["**/*.ts", "**/*.tsx", ".expo/types/**/*.ts", "expo-env.d.ts"],
+  "exclude": ["node_modules", "ios", "android", "dist", ".workflows", ".claude/worktrees"]
+}

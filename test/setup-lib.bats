@@ -12,8 +12,8 @@
 # after a failure (with its growing pause) and giving up; consent from
 # SETUP_YES, refused off a terminal, and a yes, a spelled-out yes and a no on
 # one; set_env_local creating the file and replacing a key; sha_ok matching and
-# not; use_mise_env without mise and with it; parse_common_args with each flag,
-# none, and an unknown one.
+# not, with shasum and, without it, sha256sum; use_mise_env without mise and
+# with it; parse_common_args with each flag, none, and an unknown one.
 #
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
 load test_helper
@@ -166,6 +166,22 @@ ANDROID_HOME=/second" ] || fail "replaced: $(cat "$APP/.env.local")"
   [ "$output" = match ] || fail "match: $output"
   in_lib "sha_ok 256 0000 \"$WORK/file\" || echo \"returned \$?\""
   contains "$output" "checksum mismatch for $WORK/file: expected 0000, got $sum" || fail "mismatch: $output"
+  contains "$output" "returned 1" || fail "did not return 1: $output"
+}
+
+# A minimal Ubuntu has sha256sum and no shasum: with only cut and a fake
+# sha256sum on PATH, sha_ok uses it, and still refuses a mismatch.
+@test "sha_ok falls back to sha<algorithm>sum when shasum is missing" {
+  printf 'bytes\n' >"$WORK/file"
+  mkdir -p "$WORK/sumbin"
+  ln -s "$(command -v cut)" "$WORK/sumbin/cut"
+  stub_cmd sha256sum 'printf "%s  %s\n" "abc123" "$1"'
+  local only="$BATS_TEST_TMPDIR/stub-bin:$WORK/sumbin"
+  in_lib "PATH='$only'; sha_ok 256 abc123 \"$WORK/file\" && echo match"
+  [ "$output" = match ] || fail "match: $output"
+  [ "$(stub_calls sha256sum)" = "$WORK/file" ] || fail "sha256sum: $(stub_calls sha256sum)"
+  in_lib "PATH='$only'; sha_ok 256 0000 \"$WORK/file\" || echo \"returned \$?\""
+  contains "$output" "checksum mismatch for $WORK/file: expected 0000, got abc123" || fail "mismatch: $output"
   contains "$output" "returned 1" || fail "did not return 1: $output"
 }
 

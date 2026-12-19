@@ -1,0 +1,47 @@
+# The smallest scenario: one job that checks out the fixture consumer from the
+# fake GitHub, with actions/checkout at the commit the reusable workflows pin,
+# proves it is the commit the run derived (vars.INTEGRATION_CONSUMER_SHA) with
+# @blinkbitcoin/app-tooling pinned to the snapshot (github.sha), and proves
+# the seal from inside its container. A name nobody aliases resolves to the
+# resolver sink, which closes the connection unanswered; example.com is listed
+# in sink-allowed as the one host this scenario reaches on purpose. An address
+# has no route at all.
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  hello:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the fixture consumer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: blinkbitcoin/react-native-mobile-template
+          path: consumer
+          persist-credentials: false
+      - name: Prove the consumer is pinned to the snapshot
+        working-directory: consumer
+        env:
+          CONSUMER_SHA: ${{ vars.INTEGRATION_CONSUMER_SHA }}
+          SNAPSHOT: ${{ github.sha }}
+        run: |
+          head="$(git rev-parse HEAD)"
+          if [ -z "$CONSUMER_SHA" ] || [ "$head" != "$CONSUMER_SHA" ]; then
+            echo "::error::the checkout is at $head, not the fixture consumer the run derived (${CONSUMER_SHA:-none})"
+            exit 1
+          fi
+          grep -qF "github:blinkbitcoin/shared-workflows#$SNAPSHOT&path:/packages/app-tooling" package.json ||
+            { echo "::error::package.json does not take app-tooling at the snapshot $SNAPSHOT"; exit 1; }
+          grep -qF "codeload.github.com/blinkbitcoin/shared-workflows/tar.gz/$SNAPSHOT#path:/packages/app-tooling" pnpm-lock.yaml ||
+            { echo "::error::pnpm-lock.yaml does not lock app-tooling at the snapshot $SNAPSHOT"; exit 1; }
+      - name: Prove the seal
+        run: |
+          if curl -sS --max-time 10 https://example.com > /dev/null; then
+            echo "::error::https://example.com answered: the network is not sealed"
+            exit 1
+          fi
+          if curl -sS --max-time 10 https://1.1.1.1 > /dev/null; then
+            echo "::error::https://1.1.1.1 answered: the network has a route out"
+            exit 1
+          fi

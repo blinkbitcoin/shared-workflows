@@ -2,7 +2,8 @@ name: Self unit
 # The test suites, split so a run says which one failed: the bats cases over
 # the shell scripts and the workflow shapes, node:test over every package under
 # packages/, and the Ruby lanes' own tests. Called from self-ci.yml, which turns these into
-# `Unit / Tests`, `Unit / Package` and `Unit / Ruby`.
+# `Unit / Tests / Native and release`, `Unit / Tests / CI and security`,
+# `Unit / Tests / Repository`, `Unit / Package` and `Unit / Ruby`.
 #
 # Kept apart from self-checks.yml because they answer different questions - "is
 # the code right" rather than "is the repository tidy" - and because this is
@@ -26,11 +27,24 @@ on:
         default: true
 permissions: { contents: read }
 jobs:
+  # The bats suite in three groups side by side, the longest job of a run when
+  # it was one: scripts/self/test-group.sh puts each file in the group of the
+  # script it tests, so the groups need no list and a new file is never left
+  # out. fail-fast off, so one red group does not cancel the other two.
   tests:
-    name: Tests
+    name: Tests / ${{ matrix.title }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env: { TIMING_RUN: "${{ github.run_id }}-${{ github.job }}" }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { group: native-release, title: Native and release }
+          - { group: ci-security, title: CI and security }
+          - { group: repository, title: Repository }
+    env:
+      TIMING_RUN: "${{ github.run_id }}-${{ github.job }}-${{ matrix.group }}"
+      TEST_UNIT_GROUP: ${{ matrix.group }}
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
@@ -46,7 +60,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: timing-${{ github.job }}
+          name: timing-${{ github.job }}-${{ matrix.group }}
           path: |
             .timing/
             !.timing/latest

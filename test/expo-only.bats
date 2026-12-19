@@ -37,7 +37,7 @@ setup() {
 # A consumer with its own check:expo-health script, and expo as a dependency or not.
 write_consumer() { # expo|none
   local deps='{}'
-  [ "$1" = expo ] && deps='{"expo":"~57.0.0"}'
+  [ "$1" = expo ] && deps='{"expo":"~58.1.2"}'
   printf '{"name":"app","dependencies":%s,"scripts":{"check:expo-health":"true"}}\n' "$deps" > "$CONSUMER/package.json"
 }
 

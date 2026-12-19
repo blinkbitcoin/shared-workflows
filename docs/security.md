@@ -32,7 +32,7 @@ where the template's callers run each one; an app places them by its own callers
 | `review` | the diff (an LLM, off by default) | pull requests; the release pull request reviews everything since the last release tag |
 | `bundle` | the exported JavaScript bundle | the release pull request, and the production dispatch |
 | `review-codebase` | the codebase (knostic/OpenAnt, an LLM, off by default) | the release pull request |
-| `mobile` | a fresh prebuild of `android/` and `ios/` (mobsfscan) | the production dispatch |
+| `mobile` | `android/` and `ios/`: a fresh prebuild on an Expo app, the committed ones on a bare app (mobsfscan) | the production dispatch |
 | `binaries` | the release's `.apk` and `.ipa` (OWASP MASTG checks) | the production dispatch, before any store job |
 | `sbom` | the lockfile; writes `.security/sbom.cdx.json` | the production dispatch |
 
@@ -58,8 +58,9 @@ is named after its job, so the tool filter reads `Dependencies`, `Code`,
 `Code scanning results / CodeQL` check still appears on pull requests; see the
 consumer guide's `check-code-scanning.yml` section.
 
-The deterministic scanners can block a run; the two LLM jobs annotate unless
-`failOn` names them (see "Turning things off" below). An LLM that refuses a
+The deterministic scanners can block a run; the two LLM jobs only annotate
+unless `failOn` names their engine class, `review` or `openant` (see "Turning
+things off" below). An LLM that refuses a
 prompt, or answers differently twice, must not be able to hold a release.
 
 gitleaks and zizmor are security gates too, and unlike the scanners above they
@@ -89,6 +90,9 @@ One verdict, several destinations, each written by the file named:
 run could have failed it: `false` when `severity` is `none` or `failOn` is
 empty, and the badge then adds `(advisory)`. In CI, `check-security.yml` turns
 the file into its `verdict` output, which the caller hands to `publish-badges.yml`.
+Without a `verdict.json` the output is `{"verdict":"disabled"}` when
+`security-settings.json` switches the gate off, and `{"verdict":"fail"}` when a
+scanner crashed or the settings or `Verdict` job failed before a verdict.
 Locally, `gen-badges --local` reads the file from the last `check-security`.
 
 ### What each new scanner looks for
@@ -112,9 +116,10 @@ Locally, `gen-badges --local` reads the file from the last `check-security`.
   in `binaries.atsExceptionDomains` (0322), and an exception below TLS 1.2
   (0342). Locally: `APK=... IPA=... check-security binaries`, either or
   both.
-- **`mobile`** prebuilds both platforms into a temporary copy, the way
-  `check-prebuild` does, and runs mobsfscan over it. Reasoned
-  suppressions live in `.mobsf`.
+- **`mobile`** runs mobsfscan over the native projects a release compiles. On
+  an Expo app it prebuilds both platforms into a temporary copy, the way
+  `check-prebuild` does; on a bare app it scans the committed `android/` and
+  `ios/` where they are. Reasoned suppressions live in `.mobsf`.
 - **`sbom`** is a record rather than a scan: a CycloneDX bill of every
   component the lockfile pins, kept as a workflow artifact of the production
   run so a later advisory can be checked against exactly what shipped.
@@ -182,11 +187,19 @@ Three layers, resolved in one order: an environment variable wins over
 | Change one scanner's option | `"jobs": { "bundle": { "hosts": ["api.example.com"] } }`, or `SECURITY_BUNDLE_HOSTS=api.example.com` |
 | Pick the LLM provider | `"llm": { "provider": "openai", "model": "kimi-k3" }`, or `SECURITY_LLM_PROVIDER` and `SECURITY_LLM_MODEL` |
 
+`failOn` names engine classes, not jobs, and there are three: `deterministic`
+(`dependencies`, `code`, `policy`, `bundle`, `mobile`, `binaries`, `sbom`),
+`review` (the `review` job) and `openant` (`review-codebase`). The default is
+`["deterministic"]`, so the two LLM jobs only annotate. A job's name is not a
+class: `"failOn": ["review-codebase"]` fails the run as an unrecognized engine
+class.
+
 Every option has an environment twin named `SECURITY_<JOB>_<KEY>`, the key in
 upper snake case (`review-codebase` becomes `REVIEW_CODEBASE`):
 
 | Option | Type | Default | Environment twin |
 | --- | --- | --- | --- |
+| `jobs.code.rules` | list of the repository's own Semgrep rule files or directories, each of which must exist | empty | `SECURITY_CODE_RULES` |
 | `jobs.bundle.platforms` | list of `ios`, `android` | both | `SECURITY_BUNDLE_PLATFORMS` |
 | `jobs.bundle.hosts` | list | empty (check off) | `SECURITY_BUNDLE_HOSTS` |
 | `jobs.bundle.cleartextHosts` | list | `localhost`, `127.0.0.1` | `SECURITY_BUNDLE_CLEARTEXT_HOSTS` |
@@ -211,7 +224,7 @@ does not know (`androidPermission` for `androidPermissions`), which would
 otherwise leave the real key at its default with no sign anything was wrong.
 Keys starting with `$` are comments. The same is true of `severity` (must be
 one of `none`, `low`, `medium`, `high`, `critical`) and of every entry in
-`failOn` (must be a known engine class): a dropped letter in
+`failOn` (must be `deterministic`, `review` or `openant`): a dropped letter in
 `SECURITY_FAIL_ON=deterministc` fails the run, it does not quietly leave
 nothing able to block.
 

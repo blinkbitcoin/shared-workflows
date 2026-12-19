@@ -42,7 +42,7 @@ setup() {
   unset NATIVE_STACK
   # An Expo app unless a case says otherwise: expo is a dependency, and git
   # tracks no ios/ (this is not a git repository at all).
-  printf '{"name":"app","dependencies":{"expo":"~57.0.0"}}\n' > "$app/package.json"
+  printf '{"name":"app","dependencies":{"expo":"~58.1.2"}}\n' > "$app/package.json"
 }
 
 # A bare React Native app: no expo dependency, its native projects committed.

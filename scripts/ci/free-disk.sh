@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Free disk space on a Linux GitHub-hosted runner before a large native build.
-# A no-op anywhere else: the runner images differ enough that there is
+# A no-op anywhere else, a self-hosted Linux runner included: there the
+# directories it deletes and the Docker images it prunes are the machine's own
+# (a job image, an NDK another job needs), and its disk is the job hooks' to
+# keep (docs/runners.md). Elsewhere: the runner images differ enough that there is
 # nothing safe or useful to prune, and an iOS/macOS caller should be able to
 # call this unconditionally without a platform check of its own. Guarded on
 # GITHUB_ACTIONS+RUNNER_OS (not just `uname -s`) so this never runs its
@@ -13,6 +16,10 @@ source "$(dirname "$0")/../lib/common.sh"
 if [ "${WORKFLOWS_FORCE_RUNNER_SCRIPTS:-}" != "1" ] &&
    { [ "${GITHUB_ACTIONS:-}" != "true" ] || [ "${RUNNER_OS:-}" != "Linux" ]; }; then
   log "free-disk: not a Linux GitHub Actions runner (GITHUB_ACTIONS=${GITHUB_ACTIONS:-}, RUNNER_OS=${RUNNER_OS:-}); nothing to free, skipping"
+  exit 0
+fi
+if [ "${WORKFLOWS_FORCE_RUNNER_SCRIPTS:-}" != "1" ] && [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
+  log "free-disk: a self-hosted runner keeps its own disk; skipping"
   exit 0
 fi
 

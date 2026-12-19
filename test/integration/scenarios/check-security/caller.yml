@@ -1,0 +1,22 @@
+# check-security.yml with the default scanners and the LLM review at the AI
+# provider fake (provider openai, OPENAI_BASE_URL at its address). The SARIF
+# upload to code scanning is off: this scenario is about the scanners and the
+# verdict; check-code-scanning's own scenario covers the sarifs.
+on: push
+permissions:
+  contents: read
+  actions: read
+  security-events: write
+jobs:
+  caller:
+    uses: ./.github/workflows/check-security.yml
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main
+      review: true
+      sarif-upload-enabled: false
+      environment-variables: >-
+        {"SECURITY_LLM_PROVIDER":"openai",
+        "OPENAI_BASE_URL":"https://api.openai.com/v1"}
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

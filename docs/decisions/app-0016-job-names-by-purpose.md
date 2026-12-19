@@ -1,6 +1,6 @@
 # 16. Workflow and job names say what a step is for, not which tool runs it
 
-- **Status:** Accepted
+- **Status:** Accepted. Two caller names in the Decision are retired: no workflow defines `Record stage` or `Fingerprint baseline` any more; the vocabulary and the decision stand.
 - **Date:** 2026-09-19
 
 ## Context

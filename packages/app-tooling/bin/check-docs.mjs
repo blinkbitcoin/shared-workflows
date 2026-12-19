@@ -15,7 +15,9 @@
 //   2. The command table in --agents (default AGENTS.md) and the Makefile's
 //      `##`-documented targets agree in both directions: every documented
 //      target has a `make <target>` in the file, and every `make <target>` it
-//      names exists. The Makefile's includes are followed.
+//      names exists. The Makefile's includes are followed; the targets of the
+//      package's own sync/app.mk, when the Makefile includes it, need no row
+//      (a row for one is fine), so a target added there asks nothing of an app.
 //   3. check-make-target-names, with each --allow-target-name as its --allow.
 //   4. check-docs-tables.
 //   5. check-diagrams, over every diagram under CI (EVENT_NAME set) and the
@@ -49,6 +51,7 @@ import { fileURLToPath } from 'node:url';
 import { ConfigError, CONFIG_FILE, readSection, stringList, stringMap } from '../lib/config.mjs';
 import { isProgram } from '../lib/is-program.mjs';
 import { readAtRef, readWorkingCopy, structuralManifests } from '../lib/manifest-structural.mjs';
+import { includedSharedTargets } from '../lib/sync-files.mjs';
 import { documentedTargets, expandIncludes } from '../lib/makefile.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 
@@ -160,9 +163,12 @@ export function freshness({ architecture, docs, defaultBranch }, { env, git, rea
   return [`warning: architecture-relevant changes without a ${docs} update:`, ...[...new Set(relevant)].map((file) => `  ${file}`)];
 }
 
-/** Where the command table in `agents` and the Makefile disagree, one line each. */
-export function tableProblems(makefile, agents, agentsName) {
-  const documented = new Set(documentedTargets(makefile).map(({ target }) => target));
+/**
+ * Where the command table in `agents` and the Makefile disagree, one line each;
+ * a target in `shared` needs no row.
+ */
+export function tableProblems(makefile, agents, agentsName, shared = new Set()) {
+  const documented = new Set(documentedTargets(makefile).map(({ target }) => target).filter((target) => !shared.has(target)));
   const rules = new Set([...makefile.matchAll(/^([a-zA-Z0-9_.-]+):(?!=)/gm)].map((match) => match[1]));
   const listed = new Set([...agents.matchAll(/`make ([a-z0-9-]+)`/g)].map((match) => match[1]));
   return [
@@ -227,7 +233,7 @@ export function main(
     error(`docs check: no Makefile in ${root}`);
     return 1;
   }
-  const problems = tableProblems(makefile, agents, agentsName);
+  const problems = tableProblems(makefile, agents, agentsName, includedSharedTargets(root, read));
   if (problems.length > 0) {
     for (const problem of problems) error(problem);
     error(`${agentsName} and the Makefile disagree; update whichever is wrong`);

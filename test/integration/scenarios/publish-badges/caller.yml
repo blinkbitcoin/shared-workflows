@@ -1,0 +1,16 @@
+# publish-badges.yml with a red unit and a red e2e result: the renderer writes
+# the placeholder badges (no coverage artifact is downloaded for a unit that
+# did not succeed, which also keeps this scenario independent of a test-unit
+# run), and publish-badges.sh pushes them to the consumer's gh-pages branch
+# through the fake GitHub.
+on: push
+permissions:
+  contents: write
+jobs:
+  badges:
+    uses: ./.github/workflows/publish-badges.yml
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main
+      unit-result: failure
+      e2e-result: failure

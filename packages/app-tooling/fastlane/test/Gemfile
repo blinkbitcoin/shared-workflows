@@ -8,4 +8,12 @@ gem 'fastlane', '~> 2.238'
 # A bundled gem since Ruby 3.4, so under Bundler it has to be asked for.
 gem 'minitest'
 
+# Line and branch coverage of the shipped lanes, held at a floor by
+# simplecov_start.rb. In the test group: this Gemfile is never published (the
+# package ships fastlane/Fastfile and fastlane/lanes only), and the group says
+# so again for anyone who copies it.
+group :test do
+  gem 'simplecov', '~> 1.3'
+end
+
 eval_gemfile File.join(__dir__, 'Pluginfile')

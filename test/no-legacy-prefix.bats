@@ -41,13 +41,31 @@ legacy_hits() {
     grep -zv '^test/no-legacy-prefix.bats$' |
     grep -zv '^CHANGELOG.md$' |
     grep -zv '^test/fixtures/consumer/pnpm-lock.yaml$' |
-    xargs -0 grep -nIi 'rnw' 2>/dev/null || true
+    xargs -0 grep -nIi 'rnw' 2>/dev/null | drop_integrity_hashes || true
+}
+
+# drop_integrity_hashes - drop the grep hits (FILE:LINE:TEXT) whose text is a
+# lockfile's `integrity: sha512-...`, kept or changed in a patch: a base64
+# digest spells rnw by chance (a consumer migration's lockfile diff under
+# test/integration/consumer-migrations/ has five), and it names nothing.
+drop_integrity_hashes() {
+  grep -vE '^[^:]+:[0-9]+:[-+ ]?[[:space:]]*(resolution: )?\{?integrity: sha[0-9]+-' || true
 }
 
 @test "no RNW_ variable, \$RNW or .rnw path survives outside the archives" {
   hits="$(legacy_hits)"
   [ -z "$hits" ] || fail "the old prefix is still here - a half-finished rename reads worse than either name alone:
 $hits"
+}
+
+@test "a lockfile's integrity digest is not a hit, and a name on any other line still is" {
+  hits="$(printf '%s\n' \
+    'a.patch:674:-    resolution: {integrity: sha512-0FabLIjd4M/dm8VFI86RMaLLdgepzbdfiAL2R8cr7V81OYYrP1w7Z73KfAwPK5h9SrEBXTzNG2y+mBwPo9xRnw==}' \
+    'b.patch:9:+    integrity: sha512-abcRNWdef==' \
+    'c.sh:3:export RNW_MAESTRO_FLOWS=1' \
+    'd.patch:4:+  resolution: {tarball: x} # RNW_ITEM' | drop_integrity_hashes)"
+  [ "$hits" = "$(printf '%s\n' 'c.sh:3:export RNW_MAESTRO_FLOWS=1' 'd.patch:4:+  resolution: {tarball: x} # RNW_ITEM')" ] \
+    || fail "the filter kept a digest or dropped a name: $hits"
 }
 
 @test "no file or directory is named with the old prefix" {

@@ -32,7 +32,10 @@ import { validateEnvJson } from '../lib/env-validate.mjs';
 import { expandIncludes } from '../lib/makefile.mjs';
 import { isTracked, resolveNativeStack } from '../lib/native-stack.mjs';
 import { pinProblems } from '../lib/pin.mjs';
+import { describeDevDependencyDrift, devDependencyDrift, readDevDependencies, wantedDevDependencies } from '../lib/sync-dependencies.mjs';
 import { answerHelp } from '../lib/usage.mjs';
+import { dependencyAgeExceptions, readSection } from '../lib/config.mjs';
+import { runtimePrereleases } from '../lib/runtime-prereleases.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -94,6 +97,8 @@ export function readConsumer(repository, io = defaultIo, { nativeStack = '' } = 
     // The rule every consumer of lib/native-stack.mjs applies; git is asked
     // only when no input decides.
     stack: resolveNativeStack({ input, dependencies: deps, iosTracked: input === '' && io.tracked(root, 'ios') }),
+    // The day an exception's `until` is read against.
+    now: Date.now(),
   };
 }
 
@@ -418,11 +423,37 @@ function blockText(lines, at, parent, style) {
 }
 
 /**
+ * A `permissions:` value as a grant, `{ all, scopes }`: `all` is the level
+ * `read-all` or `write-all` gives every scope (null otherwise), `scopes` maps
+ * each scope the value names to its level. `value` is what follows the colon,
+ * its comment dropped; `keys` gives the block mapping under it when that is
+ * empty. `{}` grants nothing, and so does a one-line flow mapping that names
+ * no scope. Anything else (an expression, a nested value) is
+ * `{ unreadable: value }`, never guessed at.
+ */
+export function readGrant(value, keys) {
+  if (value === 'read-all' || value === 'write-all') return { all: value.slice(0, -'-all'.length), scopes: new Map() };
+  const pairs = value === '' ? [...keys()].map(([scope, level]) => [scope, stripQuotes(level.replace(/(^|\s+)#.*$/, '').trim())]) : flowMapping(value);
+  if (pairs === null) return { unreadable: value };
+  return { all: null, scopes: new Map(pairs) };
+}
+
+/** The workflow's own top-level `permissions:`, as a grant, or null when it has none. */
+function topLevelPermissions(lines) {
+  const at = lines.findIndex((raw) => /^permissions:/.test(raw));
+  if (at === -1) return null;
+  return readGrant(lines[at].slice('permissions:'.length).replace(/(^|\s+)#.*$/, '').trim(), () => childKeys(lines, at, 0));
+}
+
+/**
  * Every job that calls a shared workflow, from the caller's text:
- * `{ file, job, workflow, with, secrets, reads, unreadable }`. `with` maps each
- * input to its raw YAML value; `secrets` is a Set of names, or null when the
- * job passes `secrets: inherit`; `reads` is the outputs of that job the file
- * reads (`needs.<job>.outputs.<name>`).
+ * `{ file, job, workflow, with, secrets, permissions, workflowPermissions,
+ * reads, unreadable }`. `with` maps each input to its raw YAML value; `secrets`
+ * is a Set of names, or null when the job passes `secrets: inherit`;
+ * `permissions` is the job's own `permissions:` and `workflowPermissions` the
+ * file's top-level one, each a grant (`readGrant`) or null where there is none;
+ * `reads` is the outputs of that job the file reads
+ * (`needs.<job>.outputs.<name>`).
  *
  * Hand-rolled, like the rest of this file, and conservative in the same way: a
  * `with:` or `secrets:` written inline as a flow mapping is not parsed, and the
@@ -440,11 +471,12 @@ export function callerCalls(callers) {
     }
     const jobsAt = lines.findIndex((raw) => /^jobs:\s*$/.test(raw));
     if (jobsAt === -1) continue;
+    const workflowPermissions = topLevelPermissions(lines);
     let jobIndent = null;
     let current = null;
     let propIndent = null;
     const finish = () => {
-      if (current?.workflow) calls.push({ ...current, reads: reads.get(current.job) ?? new Set() });
+      if (current?.workflow) calls.push({ ...current, workflowPermissions, reads: reads.get(current.job) ?? new Set() });
     };
     for (let i = jobsAt + 1; i < lines.length; i++) {
       const raw = lines[i];
@@ -456,7 +488,7 @@ export function callerCalls(callers) {
         finish();
         const job = /^\s*([A-Za-z0-9_-]+):\s*$/.exec(raw);
         current = job
-          ? { file: name, job: job[1], workflow: null, with: new Map(), blocks: new Map(), secrets: new Set(), unreadable: false }
+          ? { file: name, job: job[1], workflow: null, with: new Map(), blocks: new Map(), secrets: new Set(), permissions: null, unreadable: false }
           : null;
         propIndent = null;
         continue;
@@ -470,8 +502,13 @@ export function callerCalls(callers) {
         continue;
       }
       const pair = KEY_LINE.exec(raw);
-      if (!pair || (pair[1] !== 'with' && pair[1] !== 'secrets')) continue;
+      if (!pair) continue;
       const value = pair[2].replace(/(^|\s+)#.*$/, '').trim();
+      if (pair[1] === 'permissions') {
+        current.permissions = readGrant(value, () => childKeys(lines, i, indent));
+        continue;
+      }
+      if (pair[1] !== 'with' && pair[1] !== 'secrets') continue;
       if (pair[1] === 'secrets' && value === 'inherit') current.secrets = null;
       else if (value === '' || value === '{}') {
         const keys = childKeys(lines, i, indent, pair[1] === 'with' ? current.blocks : null);
@@ -686,11 +723,17 @@ export function activeProfiles(contract, uses, override) {
 // The checks
 // ---------------------------------------------------------------------------
 
-/** The Expo presets that exclude the `.workflows` checkout, by the config that extends or calls them. */
+/**
+ * The presets that exclude the `.workflows` checkout, by the config that
+ * extends or calls them: each path an app may name, the current one first.
+ * expo/biome is the path app-tooling 0.12 published the Biome preset under,
+ * kept as an alias of presets/biome, so an app on it keeps passing while it
+ * moves.
+ */
 export const WORKFLOWS_PRESETS = {
-  'biome.json': 'expo/biome',
-  'eslint.config.mjs': 'expo/eslint',
-  'jest.config.ts': 'expo/jest',
+  'biome.json': ['presets/biome', 'expo/biome'],
+  'jest.config.ts': ['expo/jest'],
+  'oxlint.config.mts': ['presets/oxlint'],
 };
 
 /** Whether `file` exists under the consumer's app directory. */
@@ -707,10 +750,10 @@ function ignoresWorkflows(req, consumer) {
   // preset names it nowhere itself. Which presets hold it is kept in the
   // package's own tests, and check-ignored-directories loads the real
   // configuration to confirm it.
-  const preset = WORKFLOWS_PRESETS[req.target];
-  if (preset && new RegExp(`@blinkbitcoin/app-tooling/${preset}(?:\\.json)?["'\`]`).test(text)) {
-    return ok(`through ${preset}`);
-  }
+  const preset = (WORKFLOWS_PRESETS[req.target] ?? []).find((name) =>
+    new RegExp(`@blinkbitcoin/app-tooling/${name}(?:\\.json)?["'\`]`).test(text),
+  );
+  if (preset) return ok(`through ${preset}`);
   // The guide accepts a second answer for globbed tools: globs that never
   // reach in. A config with no tree-wide `**/` pattern cannot walk into a
   // sibling directory, so there is nothing for it to exclude. Checking this
@@ -720,6 +763,160 @@ function ignoresWorkflows(req, consumer) {
     return ok('no tree-wide glob to exclude it from');
   }
   return missing(`${req.target} does not exclude .workflows`);
+}
+
+/**
+ * The iOS platform this commit pins, from versions.json: `runner`, the
+ * GitHub-hosted label whose image has the Xcode every iOS job selects, and
+ * `xcode`, that Xcode's version.
+ */
+export function readIosPlatform(file = path.join(HERE, '..', 'versions.json')) {
+  return JSON.parse(readFileSync(file, 'utf8')).platforms.ios;
+}
+
+/**
+ * A GitHub-hosted macOS image's label, and only a label GitHub hosts:
+ * macos-<major> or macos-latest, each with the size suffixes GitHub offers
+ * (-large, -xlarge, -intel), and the xcode-<major> family. A label that merely
+ * starts with macos- (macos-26-tart, macos-runner) is a self-hosted runner's,
+ * whatever its owner chose, and passes.
+ */
+export const HOSTED_MACOS = /^(?:macos-(?:latest|[0-9]+)(?:-(?:large|xlarge|intel))*|xcode-[0-9]+(?:-[a-z0-9]+)*)$/i;
+
+/**
+ * The runner labels a raw `with:` value names: the value itself when it is a
+ * literal, and every string literal of an expression otherwise, so the
+ * fallback of `${{ vars.X || 'macos-26' }}` is read as well as a bare
+ * `macos-26`. A trailing comment and YAML's own quotes are dropped first.
+ */
+export function runnerLabels(raw) {
+  const quoted = /^(['"])(.*)\1(?:\s+#.*)?$/.exec(raw);
+  let text = raw.replace(/(^|\s+)#.*$/, '').trim();
+  if (quoted) text = quoted[1] === "'" ? quoted[2].replaceAll("''", "'") : quoted[2];
+  if (!text.includes('${{')) return [text];
+  return [...text.matchAll(/'((?:[^']|'')*)'/g)].map((m) => m[1].replaceAll("''", "'"));
+}
+
+/**
+ * The labels of a raw `with:` value that name a GitHub-hosted macOS image
+ * other than `runner`'s family (`xcode-27`, `xcode-27-xlarge`): an image
+ * without the Xcode this commit pins.
+ */
+export function staleHostedLabels(raw, runner) {
+  const family = runner.toLowerCase();
+  return runnerLabels(raw).filter((label) => {
+    const name = label.toLowerCase();
+    return HOSTED_MACOS.test(name) && name !== family && !name.startsWith(`${family}-`);
+  });
+}
+
+/**
+ * What each reusable workflow needs the job that calls it to grant, as
+ * `{ workflows: { 'x.yml': { always, when } } }`: `always` the scopes GitHub
+ * checks before it starts the run, `when` the ones a step needs only when the
+ * caller passes an input (`{ input, is: 'true' | 'set', default, grants, why }`).
+ * Generated from the workflows and shipped beside contract.json; a missing or
+ * malformed table is a broken install, and says so naming the file.
+ */
+export function readCallerPermissions(file = path.join(HERE, '..', 'caller-permissions.json')) {
+  let text;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    throw new Error(
+      `::error::${file} is missing: check-contract reads from it what each reusable workflow needs its caller to grant. Reinstall @blinkbitcoin/app-tooling at the pinned commit`,
+    );
+  }
+  let table;
+  try {
+    table = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`::error::${file} is not valid JSON: ${error.message}`);
+  }
+  if (typeof table?.workflows !== 'object' || table.workflows === null) {
+    throw new Error(`::error::${file} has no "workflows" object, so it says nothing about what a caller must grant`);
+  }
+  return table;
+}
+
+/**
+ * The token a job gets when neither it nor its workflow declares
+ * `permissions:`: GitHub's default for a new repository (the restricted
+ * setting). The repository's own setting decides in fact, and may be wider;
+ * this family's rule is to declare permissions, so that nothing rests on it.
+ */
+export const DEFAULT_GRANT = Object.freeze({ all: null, scopes: new Map([['contents', 'read'], ['packages', 'read'], ['metadata', 'read']]) });
+
+const LEVEL_RANK = { none: 0, read: 1, write: 2 };
+const rankOf = (level) => LEVEL_RANK[level] ?? 0;
+
+/** The level a grant gives one scope: what it names, else what read-all or write-all gives, else none. */
+export function grantedLevel(grant, scope) {
+  return grant.scopes.get(scope) ?? grant.all ?? 'none';
+}
+
+/**
+ * The grant a calling job runs with, and where it comes from: its own
+ * `permissions:`, which replaces the workflow's rather than adding to it; else
+ * the workflow's top-level one; else the repository's default.
+ */
+export function effectiveGrant(call) {
+  if (call.permissions) return { grant: call.permissions, source: "the job's permissions:" };
+  if (call.workflowPermissions) return { grant: call.workflowPermissions, source: "the workflow's top-level permissions:" };
+  return {
+    grant: DEFAULT_GRANT,
+    source:
+      "no permissions: in the job or the workflow, so the repository's default token setting decides; read as GitHub's default for a new repository (contents, packages and metadata read), and this family declares permissions instead",
+  };
+}
+
+/**
+ * Whether one `when` of the table applies to a call: `true`, `false`, or
+ * `'maybe'` when only the run can say - the job passes the input as an
+ * expression, or writes its `with:` inline where this does not read it. An
+ * input the job leaves out takes the workflow's default.
+ */
+export function whenApplies(need, call) {
+  const raw = call.with.get(need.input);
+  if (raw === undefined && call.unreadable) return 'maybe';
+  const value = raw === undefined ? need.default : stripQuotes(raw.replace(/(^|\s+)#.*$/, '').trim());
+  if (typeof value === 'string' && value.includes('${{')) return 'maybe';
+  if (need.is === 'true') return value === true || (typeof value === 'string' && value.toLowerCase() === 'true');
+  return typeof value === 'string' && value !== '';
+}
+
+/**
+ * Every scope a call's grant falls short of, one sentence each. Per scope the
+ * highest level the call surely needs (`always`, and each `when` that applies)
+ * is held against the grant first; only when that is met is the highest level
+ * it may need (a `when` decided at run time) held against it, as "may need".
+ */
+export function grantProblems(call, needs) {
+  const { grant, source } = effectiveGrant(call);
+  const wanted = [
+    ...Object.entries(needs.always ?? {}).map(([scope, level]) => ({ scope, level, applies: true })),
+    ...(needs.when ?? []).flatMap((need) =>
+      Object.entries(need.grants).map(([scope, level]) => ({ scope, level, need, applies: whenApplies(need, call) })),
+    ),
+  ].filter((entry) => entry.applies !== false);
+  const problems = [];
+  for (const scope of [...new Set(wanted.map((entry) => entry.scope))]) {
+    const granted = grantedLevel(grant, scope);
+    const strongest = (entries) => entries.reduce((best, entry) => (best === null || rankOf(entry.level) > rankOf(best.level) ? entry : best), null);
+    const sure = strongest(wanted.filter((entry) => entry.scope === scope && entry.applies === true));
+    const possible = strongest(wanted.filter((entry) => entry.scope === scope && entry.applies === 'maybe'));
+    const short = [sure, possible].find((entry) => entry !== null && rankOf(entry.level) > rankOf(granted));
+    if (!short) continue;
+    const verb = short.applies === true ? 'needs' : 'may need';
+    let condition = '';
+    if (short.need) {
+      const raw = call.with.get(short.need.input);
+      const decided = short.applies === 'maybe' ? (raw === undefined ? ', and its with: is written inline, which this does not read' : `, and it passes ${short.need.input}: ${raw}, which only the run decides`) : '';
+      condition = ` when ${short.need.input} is ${short.need.is === 'true' ? 'true' : 'set'} (${short.need.why})${decided}`;
+    }
+    problems.push(`${call.file} (job ${call.job}, calling ${call.workflow}) ${verb} ${scope}: ${short.level}${condition}, and grants ${scope}: ${granted} (${source})`);
+  }
+  return problems;
 }
 
 /**
@@ -738,6 +935,15 @@ export const CHECKERS = Object.freeze({
     consumer.deps[req.target]
       ? ok()
       : missing(`${req.target} is not a dependency`),
+
+  // The shared npm packages at the versions this commit pins, for the
+  // profiles this caller runs (check() records them; checks and unit, the
+  // profiles a repository with no caller is held to, otherwise) and its stack.
+  'dev-dependency-pins': (req, consumer) => {
+    const app = { stack: consumer.stack.stack, profiles: consumer.profiles ?? new Set(['checks', 'unit']) };
+    const drift = devDependencyDrift(consumer.pkg ?? {}, wantedDevDependencies(readDevDependencies(), app));
+    return drift.length === 0 ? ok() : missing(drift.map(describeDevDependencyDrift).join('; '));
+  },
 
   file: (req, consumer) => {
     const targets = req.target.map((file) => fastlanePath(file, consumer));
@@ -770,15 +976,59 @@ export const CHECKERS = Object.freeze({
     return unresolved.length === 0 ? ok() : missing(unresolved.join('; '));
   },
 
+  'hosted-runner': (req, consumer) => {
+    // A caller that still passes an older hosted image (macos-26, as the
+    // guide once wrote it, or macos-latest) never reaches the default, and
+    // select-xcode.sh stops its iOS job on a runner without the pinned
+    // Xcode. A self-hosted label, or an expression with no hosted literal in
+    // it, is the owner's to answer for, and passes.
+    const { runner, xcode } = consumer.iosPlatform ?? readIosPlatform();
+    const stale = [];
+    for (const call of callerCalls(consumer.callers)) {
+      const raw = call.with.get(req.target);
+      if (raw === undefined) continue;
+      for (const label of staleHostedLabels(raw, runner)) {
+        stale.push(
+          `${call.file} (job ${call.job}, calling ${call.workflow}) passes ${req.target}: ${raw}, and ${label} is a GitHub-hosted image without Xcode ${xcode}`,
+        );
+      }
+    }
+    return stale.length === 0 ? ok() : missing(stale.join('; '));
+  },
+
+  'caller-permissions': (_req, consumer) => {
+    // A called workflow can only narrow the token its caller hands it, never
+    // widen it. A job granting less than the called jobs declare gets a run
+    // GitHub refuses before any job starts; less than a step needs, a 403 in
+    // that step. The table is read only when there is a call to hold to it.
+    const calls = callerCalls(consumer.callers);
+    if (calls.length === 0) return ok();
+    const table = consumer.callerPermissions ?? readCallerPermissions(consumer.callerPermissionsFile);
+    const problems = [];
+    const unread = [];
+    for (const call of calls) {
+      const needs = table.workflows[call.workflow];
+      if (!needs) continue;
+      const { grant } = effectiveGrant(call);
+      if (grant.unreadable !== undefined) unread.push(`${call.file} (job ${call.job}) grants permissions: ${grant.unreadable}, which this does not read`);
+      else problems.push(...grantProblems(call, needs));
+    }
+    if (problems.length > 0) return missing(problems.join('; '));
+    return ok(unread.length > 0 ? unread.join('; ') : undefined);
+  },
+
   'no-copy': (req, consumer) => {
     // The reverse of every other kind: something this family already ships,
     // which a consumer must therefore not hold. A copy is compared with the
     // original by nothing, so it drifts, and the next fix lands in one place
     // and not the other. The template carried seven of these for months.
+    // The message names the shared one to use instead: neededBy up to its
+    // first semicolon, which names what this family ships and where.
     const found = req.target.filter((file) => has(consumer, file));
+    const shared = req.neededBy.split(';')[0];
     return found.length === 0
       ? ok()
-      : missing(`${found.join(', ')} ${found.length === 1 ? 'is a copy' : 'are copies'} of what this family ships`);
+      : missing(`${found.join(', ')} ${found.length === 1 ? 'is a copy' : 'are copies'} of ${shared}: use that instead`);
   },
 
   'one-pin': (_req, consumer) => {
@@ -799,6 +1049,19 @@ export const CHECKERS = Object.freeze({
   'tracked-dir': (req, consumer) =>
     consumer.io.tracked(consumer.root, req.target) ? ok() : missing(`git tracks nothing under ${req.target}/`),
 
+  'file-mentions': (req, consumer) => {
+    // A value a workflow hands the build, such as the Gradle properties the
+    // Android lane signs with, that the app's own file never reads: the build
+    // goes on without it and signs with whatever the file says instead. A
+    // textual scan, like the lane kind's: it finds a name that is missing, and
+    // claims no more than that.
+    const file = req.files.find((candidate) => consumer.io.exists(path.join(consumer.root, candidate)));
+    if (file === undefined) return missing(`no ${req.files.join(' or ')}`);
+    const text = consumer.io.read(path.join(consumer.root, file)) ?? '';
+    const absent = req.target.filter((name) => !text.includes(name));
+    return absent.length === 0 ? ok(file) : missing(`${file} never mentions ${absent.join(', ')}`);
+  },
+
   lane: (req, consumer) => {
     // A textual scan of <fastlane-directory>/**.rb, not a Ruby parse: enough to catch a
     // lane that was never written, and honest about being no more than that.
@@ -811,6 +1074,24 @@ export const CHECKERS = Object.freeze({
     return absent.length === 0
       ? ok()
       : missing(`${consumer.fastlaneDirectory}/ defines no lane named ${absent.join(', ')}`);
+  },
+
+  // The rule check-dependency-age applies weekly, offline here so it fails on
+  // the pull request that adds a prerelease (lib/runtime-prereleases.mjs).
+  'runtime-prereleases': (req, consumer) => {
+    let rules;
+    try {
+      rules = dependencyAgeExceptions(readSection(consumer.root, 'dependencyAge', consumer.io.read));
+    } catch (error) {
+      return missing(error.message);
+    }
+    const shipped = runtimePrereleases(consumer.pkg, rules, consumer.now);
+    const unnamed = shipped.filter((entry) => !entry.allowed);
+    if (unnamed.length > 0) {
+      const each = unnamed.map((entry) => `${entry.name} ${entry.range} (${entry.field}${entry.rule ? `; its exception lapsed on ${entry.rule.until}` : ''})`);
+      return missing(`no dependencyAge exception in app-tooling.json allows ${each.join(', ')}`);
+    }
+    return ok(shipped.length > 0 ? `${shipped.length} allowed` : undefined);
   },
 
   'make-ci-reaches-ci': (req, consumer) => {
@@ -1017,6 +1298,7 @@ const skip = (reason) => ({ status: 'skip', reason });
 /** Every requirement, resolved against one consumer. */
 export function check(contract, consumer, { profiles } = {}) {
   const active = activeProfiles(contract, consumer.uses, profiles);
+  consumer.profiles = active;
   const { stack, reason } = consumer.stack;
   consumer.ciScripts = ciScripts(contract, consumer.uses, consumer.inputs, profiles, stack);
   return contract.requirements.map((row) => {
@@ -1073,7 +1355,8 @@ function nameOf(req) {
   return Array.isArray(req.target) ? req.target[0] : req.target;
 }
 
-const GUIDE = 'https://github.com/blinkbitcoin/shared-workflows/blob/v0/docs/consumer-guide.md';
+/** The consumer guide at the pin consumers call, for a link to one of its sections. */
+export const GUIDE = 'https://github.com/blinkbitcoin/shared-workflows/blob/v0/docs/consumer-guide.md';
 
 /** The stack line every report starts with, so a skipped row's reason is never a surprise. */
 export const stackLine = ({ stack, reason }) => `native stack: ${stack} (${reason})`;
@@ -1090,7 +1373,9 @@ export function summaryTable(results, stack = null) {
   for (const { req, level, reason } of notable) {
     const name = req.label ?? (Array.isArray(req.target) ? req.target.join(' / ') : req.target);
     const icon = level === 'fail' ? '**blocked**' : 'degraded';
-    lines.push(`| ${icon} | \`${name}\`<br>${reason} | ${req.neededBy} | ${req.fix} [Contract](${GUIDE}#${req.guide}) |`);
+    // A reason may quote a caller's expression, `||` and all: escaped, so the
+    // pipe stays in its cell instead of starting another.
+    lines.push(`| ${icon} | \`${name}\`<br>${reason.replaceAll('|', '\\|')} | ${req.neededBy} | ${req.fix} [Contract](${GUIDE}#${req.guide}) |`);
   }
   lines.push('', `A **blocked** row fails the job that needs it. A degraded row does not: shared-workflows has a fallback, so the gate runs, but not the one this repository defined.`, '');
   return lines.join('\n');
@@ -1159,12 +1444,22 @@ export function parseArgs(argv, cwd = process.cwd()) {
  * The whole program, returning its exit code. Everything it touches outside
  * itself arrives through the second argument, so the tests run every path of
  * it in-process; the defaults are the real process. `cwd` is the root checked
- * when there is no `--root`, and `contractFile` the contract read, this
- * package's own contract.json unless given.
+ * when there is no `--root`, `contractFile` the contract read, this
+ * package's own contract.json unless given, and `callerPermissionsFile` the
+ * table of what each workflow needs its caller to grant, this package's own
+ * caller-permissions.json unless given.
  */
 export function main(
   argv,
-  { io = defaultIo, stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd(), contractFile } = {},
+  {
+    io = defaultIo,
+    stdout = process.stdout,
+    stderr = process.stderr,
+    env = process.env,
+    cwd = process.cwd(),
+    contractFile,
+    callerPermissionsFile,
+  } = {},
 ) {
   if (answerHelp(argv, import.meta.url, (text) => stdout.write(`${text}\n`))) return 0;
   // Every throw below is already a finished ::error:: line - an unreadable
@@ -1172,14 +1467,14 @@ export function main(
   // Printing the message and nothing else is the whole point of this file: a
   // node stack trace here would be the same failure it exists to replace.
   try {
-    return run(argv, { io, stdout, stderr, env, cwd, contractFile });
+    return run(argv, { io, stdout, stderr, env, cwd, contractFile, callerPermissionsFile });
   } catch (error) {
     stderr.write(`${error.message}\n`);
     return 1;
   }
 }
 
-function run(argv, { io, stdout, stderr, env, cwd, contractFile }) {
+function run(argv, { io, stdout, stderr, env, cwd, contractFile, callerPermissionsFile }) {
   const options = parseArgs(argv, cwd);
   const contract = readContract(contractFile);
   // A profile name with a typo matches no requirement, so every check would be
@@ -1190,6 +1485,7 @@ function run(argv, { io, stdout, stderr, env, cwd, contractFile }) {
     throw new Error(`::error::unknown profile(s): ${unknown.join(', ')} (known: ${Object.keys(contract.profiles).join(', ')})`);
   }
   const consumer = readConsumer(path.resolve(options.root), io, { nativeStack: options.nativeStack });
+  consumer.callerPermissionsFile = callerPermissionsFile;
   const results = [...check(contract, consumer, { profiles: options.profiles }), ...checkCalls(consumer, readInterfaces())];
 
   if (!options.json) stdout.write(`${stackLine(consumer.stack)}\n`);

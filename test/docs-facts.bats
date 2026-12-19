@@ -344,3 +344,17 @@ uncovered_directories() {
   [ ! -e "$REPO_ROOT/package.json" ] || fail "a package.json is back at the root: $(head -3 "$REPO_ROOT/package.json")"
   grep -q "ships no package.json" "$REPO_ROOT/.mise.toml" || fail ".mise.toml no longer says it; update this test with it"
 }
+
+# The mise floor (versions.json minimums.mise, the first release with the
+# `pypi:` backend) is stated in every doc that names it, and is what
+# sync-tooling writes and the doctor checks.
+@test "the mise floor in versions.json is the one the docs state and the doctor checks" {
+  require_cmd jq
+  floor="$(jq -r '.minimums.mise' "$REPO_ROOT/packages/app-tooling/versions.json")"
+  [[ "$floor" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "minimums.mise is not a version: $floor"
+  for doc in README.md docs/consumer-guide.md packages/app-tooling/README.md; do
+    grep -qF "$floor" "$REPO_ROOT/$doc" || fail "$doc does not state the mise floor $floor"
+  done
+  [[ "$(jq -r '.tools[] | select(.name == "mise") | .minimum' "$REPO_ROOT/packages/app-tooling/doctor.requirements.json")" == "$floor" ]] \
+    || fail "doctor.requirements.json does not check mise at $floor"
+}

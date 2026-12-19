@@ -1,0 +1,15 @@
+{
+  "jobs": {
+    "badges": "success"
+  },
+  "github": {
+    "refs": {
+      "heads/gh-pages": "<any>"
+    },
+    "pushes": [
+      {
+        "ref": "refs/heads/gh-pages"
+      }
+    ]
+  }
+}

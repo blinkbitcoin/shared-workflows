@@ -640,19 +640,39 @@ check "--verify with no toggle on exits 3 (nothing to verify)" "3" "$?"
 VARS_OTA_ON_SATISFIED="$WORK/vars-ota-on-satisfied.json"
 node -e 'console.log(JSON.stringify([
   {name:"OTA_ENABLED",value:"true"},
-  {name:"OTA_CLI_VERSION",value:"1.2.3"},
   {name:"EXPO_UPDATES_URL",value:"https://updates.example.com"}
 ]))' >"$VARS_OTA_ON_SATISFIED"
 SECRETS_OTA_SATISFIED="$WORK/secrets-ota-satisfied.json"
 echo '[{"name":"OTA_PUBLISH_TOKEN"}]' >"$SECRETS_OTA_SATISFIED"
 out=$(FAKE_GH_VARS="$VARS_OTA_ON_SATISFIED" FAKE_GH_SECRETS="$SECRETS_OTA_SATISFIED" GH_LOG="$GH_LOG" "$PUSH_TO_GITHUB" --verify 2>&1)
-check "--verify with a satisfied toggle exits 0" "0" "$?"
+check "--verify with a satisfied toggle exits 0, OTA_CLI_VERSION unset (it only overrides the pinned default)" "0" "$?"
 
 VARS_OTA_ON="$WORK/vars-ota-on.json"
 echo '[{"name":"OTA_ENABLED","value":"true"}]' >"$VARS_OTA_ON"
 out=$(FAKE_GH_VARS="$VARS_OTA_ON" FAKE_GH_SECRETS="$SECRETS_EMPTY" GH_LOG="$GH_LOG" "$PUSH_TO_GITHUB" --verify 2>&1)
 check "--verify with an unsatisfied toggle exits 1" "1" "$?"
 check_contains "...and reports what is missing" "missing:" "$out"
+
+echo "every documented name is accepted in its own kind, and refused in the other"
+NAMES_ENV="$WORK/documented-names.env"
+cat >"$NAMES_ENV" <<'EOF'
+variable EXPO_APP_ID=abc
+variable OTA_ROLLOUT=100
+variable PLAY_RELEASE_STATUS=draft
+variable OTA_CLI_VERSION=3.2.8
+secret APP_ENV_FILE=A=1
+EOF
+out=$(FAKE_GH_VARS="$VARS_NOTHING_ON" FAKE_GH_SECRETS="$SECRETS_EMPTY" GH_LOG="$GH_LOG" "$PUSH_TO_GITHUB" --plan --from-env-file "$NAMES_ENV" 2>&1)
+check "--plan accepts the documented names" "0" "$?"
+for n in EXPO_APP_ID OTA_ROLLOUT PLAY_RELEASE_STATUS OTA_CLI_VERSION; do
+  check_contains "...$n is a variable to set" "$n (variable): set" "$out"
+done
+check_contains "...APP_ENV_FILE is a secret to set" "APP_ENV_FILE (secret): set" "$out"
+for pair in "secret EXPO_APP_ID=x" "secret OTA_ROLLOUT=x" "secret PLAY_RELEASE_STATUS=x" "variable APP_ENV_FILE=x"; do
+  printf '%s\n' "$pair" >"$WORK/wrong-kind.env"
+  out=$(FAKE_GH_VARS="$VARS_NOTHING_ON" FAKE_GH_SECRETS="$SECRETS_EMPTY" GH_LOG="$GH_LOG" "$PUSH_TO_GITHUB" --plan --from-env-file "$WORK/wrong-kind.env" 2>&1)
+  check "'$pair' is refused (wrong kind)" "2" "$?"
+done
 
 echo "I6: MATCH_GIT_BASIC_AUTHORIZATION is a warn under IOS_SIGNING_ENABLED, not a hard requirement"
 VARS_IOS_SIGNING_ON="$WORK/vars-ios-signing-on.json"

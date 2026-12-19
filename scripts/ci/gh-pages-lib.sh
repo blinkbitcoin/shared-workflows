@@ -59,6 +59,19 @@ gh_pages_worktree() {
   export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"
   export GIT_AUTHOR_EMAIL="${GH_PAGES_USER_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}"
   export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+  # No git hook runs for gh-pages. A linked worktree shares the consumer's
+  # .git/hooks, and once the app's packages are installed those are its hook
+  # manager's: lefthook's post-checkout runs a script under node_modules/,
+  # which this worktree does not have, so `worktree add` failed with 127 and no
+  # badge was ever pushed. core.hooksPath=/dev/null finds no hook of any name,
+  # whatever manager installed them. It goes in the environment for the same
+  # reason as the identity above - per-process, never in .git/config - and
+  # covers every git command after this one, the callers' commits included.
+  # GIT_CONFIG_COUNT is appended to, not replaced, so an entry the caller
+  # already passes this way survives.
+  local index="${GIT_CONFIG_COUNT:-0}"
+  export "GIT_CONFIG_KEY_$index=core.hooksPath" "GIT_CONFIG_VALUE_$index=/dev/null"
+  export GIT_CONFIG_COUNT="$((index + 1))"
   # A runner is reused and a job may publish more than once, so a leftover
   # worktree at DIR (or a stale registration for a directory already deleted)
   # would make `git worktree add` fail on the second call.

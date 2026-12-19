@@ -22,18 +22,19 @@ SCRIPT="$REPO_ROOT/scripts/ci/check-contract.sh"
 write_passing_consumer() { # <directory>
   local dir="$1"
   mkdir -p "$dir/.github/workflows"
-  printf 'jobs:\n  checks:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0\n' \
+  printf 'jobs:\n  checks:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@1111111111111111111111111111111111111111 # v1.0.0\n' \
     > "$dir/.github/workflows/ci.yml"
   cat > "$dir/package.json" <<'JSON'
 {
   "name": "app",
   "scripts": {
-    "check:types": "tsc", "check:lint": "eslint .", "check:format": "biome check",
+    "check:types": "tsc", "check:lint": "oxlint .", "check:format": "biome check",
     "check:unused": "knip", "check:spell": "typos", "check:docs": "true", "check:licenses": "true"
   },
   "devDependencies": { "knip": "^6", "@commitlint/cli": "^19" }
 }
 JSON
+  with_shared_pins "$dir/package.json"
   printf '[tools]\nnode = "24"\npnpm = "12"\n' > "$dir/.mise.toml"
   : > "$dir/pnpm-lock.yaml"
 }
@@ -43,7 +44,7 @@ write_failing_consumer() { # <directory>
   local dir="$1"
   mkdir -p "$dir/.github/workflows"
   printf '{"name":"app"}\n' > "$dir/package.json"
-  printf 'jobs:\n  checks:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0\n' \
+  printf 'jobs:\n  checks:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@1111111111111111111111111111111111111111 # v1.0.0\n' \
     > "$dir/.github/workflows/ci.yml"
 }
 
@@ -57,7 +58,7 @@ write_failing_consumer() { # <directory>
   local ws="$BATS_TEST_TMPDIR/ws"
   mkdir -p "$ws/.github/workflows"
   printf '{"name":"app"}\n' > "$ws/package.json"
-  printf 'jobs:\n  checks:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0\n' \
+  printf 'jobs:\n  checks:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@1111111111111111111111111111111111111111 # v1.0.0\n' \
     > "$ws/.github/workflows/ci.yml"
   ln -s "$REPO_ROOT" "$ws/.workflows"
 
@@ -115,6 +116,11 @@ write_failing_consumer() { # <directory>
   [ "$status" -eq 0 ] || fail "status $status: $output"
   contains "$output" "native stack: bare (expo is not a dependency in package.json)" || fail "the detected stack is not printed: $output"
   not_contains "$output" "check:expo-health" || fail "a bare app was asked for the Expo health script: $output"
+  # Named expo, it is also held to the Expo packages' versions.
+  GITHUB_WORKSPACE="$ws" WORKING_DIRECTORY="." NATIVE_STACK=expo run bash "$SCRIPT"
+  [ "$status" -eq 1 ] || fail "an expo app without the Expo pins passed: $output"
+  contains "$output" "eslint-plugin-expo is missing" || fail "the Expo pins were not asked for: $output"
+  with_shared_pins "$ws/package.json" expo
   GITHUB_WORKSPACE="$ws" WORKING_DIRECTORY="." NATIVE_STACK=expo run bash "$SCRIPT"
   [ "$status" -eq 0 ] || fail "status $status: $output"
   contains "$output" "native stack: expo (the native-stack input)" || fail "the input did not reach the checker: $output"

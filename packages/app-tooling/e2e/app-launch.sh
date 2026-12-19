@@ -31,6 +31,31 @@ YAML
   rm -f "$flow"
 }
 
+# A bare debug build asks for Metro on the port it was built with (8081 unless
+# RCT_METRO_PORT was set at build time), at 10.0.2.2 on an emulator, which `adb
+# reverse` never sees. When this run's Metro listens elsewhere - a checkout's own
+# port from `ports`, with one build serving every checkout - tell the app where:
+# React Native reads its dev server host from the debug_http_host preference, the
+# one its dev menu's "Change bundle location" writes. On an emulator that host is
+# 10.0.2.2, the host's loopback, reached directly: Maestro clears `adb reverse` when it
+# sets up its driver, so a flow that restarts the app would otherwise lose Metro. A
+# USB device has no such alias and gets localhost, carried by the reverse. The app's
+# other preferences are kept; it must not be running, or it writes its own copy back
+# over this one.
+workflows_point_android_at_metro() { # <app id>
+  local prefs="shared_prefs/$1_preferences.xml" current host=localhost
+  [ "$(adb shell getprop ro.kernel.qemu 2>/dev/null | tr -d '\r')" = 1 ] && host=10.0.2.2
+  current="$(adb shell "run-as $1 cat $prefs 2>/dev/null" | tr -d '\r' || true)"
+  current="$(printf '%s\n' "$current" | grep -v 'name="debug_http_host"' | grep -v '^<?xml' | grep -v '^</\?map' || true)"
+  {
+    printf '%s\n' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>" '<map>'
+    [ -z "$current" ] || printf '%s\n' "$current"
+    printf '    <string name="debug_http_host">%s:%s</string>\n' "$host" "$WORKFLOWS_METRO_PORT"
+    printf '%s\n' '</map>'
+  } | adb shell "run-as $1 sh -c 'mkdir -p shared_prefs && cat > $prefs'"
+  log "pointed $1 at Metro on $host:$WORKFLOWS_METRO_PORT (debug_http_host)"
+}
+
 platform="$(workflows_platform "${1:-}")"
 app_id="$(workflows_app_id "$platform")"
 log "launching $app_id on $platform (dev-client=$WORKFLOWS_DEV_CLIENT)"
@@ -76,8 +101,48 @@ dev_client_scheme() {
   printf '%s\n' "$scheme"
 }
 
+# The ports this job's Metro and mock API listen on, as iOS launch arguments:
+# `-KEY value` lands in the app's NSUserDefaults argument domain, which React
+# Native's Settings.get('KEY') reads, so an app can call the mock API its own
+# runner started (several runners on one Mac each add WORKFLOWS_PORT_OFFSET).
+# The build cannot carry them: it may run on another runner than this job.
+# A debug app launched plainly also gets RCT_jsLocation, which
+# RCTBundleURLProvider reads from NSUserDefaults as the packager's host:port,
+# so it loads its bundle from this job's Metro. That holds for a bare app and
+# for an Expo app built without the dev client alike: Expo's AppDelegate asks
+# the same provider, which would otherwise guess port 8081, another runner's
+# Metro or none. A deep link (the dev client) takes no launch arguments; its
+# URL carries the Metro port. Nothing here resolves the native stack.
+ios_launch_arguments() {
+  local js_location=false
+  [ "$needs_metro" != true ] || [ "$WORKFLOWS_DEV_CLIENT" = true ] || js_location=true
+  workflows_ios_launch_arguments "$js_location"
+}
+
+# From Android 37 the local network is a runtime permission, and Expo's dev
+# launcher (SDK 58) asks for it before it follows the link to Metro: the
+# dialog waits for a tap nobody makes in CI, and the app never asks for its
+# bundle. Grant it before the launch, as Maestro's launchApp grants an app's
+# permissions. pm refuses it for an app that does not declare it (an older
+# dev launcher, most release builds), which changes nothing, so that is only
+# logged. An emulator older than 37 has no such permission and is not asked.
+android_grant_local_network() {
+  local sdk out
+  sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+  case "$sdk" in
+    '' | *[!0-9]*) ;;
+    *) [ "$sdk" -ge 37 ] || return 0 ;;
+  esac
+  if out="$(adb shell pm grant "$app_id" android.permission.ACCESS_LOCAL_NETWORK 2>&1)"; then
+    log "granted $app_id android.permission.ACCESS_LOCAL_NETWORK, which the dev launcher would otherwise ask for on screen"
+  else
+    log "did not grant $app_id android.permission.ACCESS_LOCAL_NETWORK, which it does not declare: $(printf '%s' "$out" | tr -d '\r' | tail -1)"
+  fi
+}
+
 if [ "$platform" = ios ]; then
   udid="$(workflows_sim_udid)"
+  ios_launch_arguments
   if [ "$WORKFLOWS_DEV_CLIENT" = "true" ]; then
     scheme="$(dev_client_scheme)"
     url="$scheme://expo-development-client/?url=http%3A%2F%2Flocalhost%3A$WORKFLOWS_METRO_PORT"
@@ -95,13 +160,15 @@ if [ "$platform" = ios ]; then
     xcrun simctl openurl "$udid" "$url"
     workflows_confirm_ios_open "$app_id"
   else
-    xcrun simctl launch "$udid" "$app_id"
+    # shellcheck disable=SC2154 # set by workflows_ios_launch_arguments (scripts/lib/e2e-ports.sh)
+    xcrun simctl launch "$udid" "$app_id" ${launch_arguments[@]+"${launch_arguments[@]}"}
   fi
 else
   if [ "$WORKFLOWS_DEV_CLIENT" = "true" ]; then
     scheme="$(dev_client_scheme)"
     # 10.0.2.2 is the emulator's alias for the host loopback; `adb reverse`
     # covers the app's own localhost traffic but not this launch URL.
+    android_grant_local_network
     adb shell am start -a android.intent.action.VIEW \
       -d "$scheme://expo-development-client/?url=http%3A%2F%2F10.0.2.2%3A$WORKFLOWS_METRO_PORT"
   else
@@ -115,6 +182,8 @@ else
       "$app_id"/*) ;;
       *) die "$app_id has no launcher activity on the device (resolve-activity said: ${component:-nothing}). Is the debug build installed?" ;;
     esac
+    [ "$WORKFLOWS_METRO_PORT" = 8081 ] || workflows_point_android_at_metro "$app_id"
+    android_grant_local_network
     adb shell am start -n "$component"
   fi
 fi

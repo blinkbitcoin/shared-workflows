@@ -1,0 +1,28 @@
+# publish-store.yml: the Android upload_internal lane in a dry run on Linux
+# (macos-enabled off). A store lane's binary comes from an artifact of an
+# earlier job of the same run, which a scenario of one workflow cannot have, so
+# the bundle comes from the pre-release seeded in github.json through
+# release-assets, the path a promotion stage uses. The store secrets are fake
+# values (secrets.env); the dry run keeps every store call inside the lane.
+on: push
+permissions:
+  contents: read
+jobs:
+  store:
+    uses: ./.github/workflows/publish-store.yml
+    secrets: inherit
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main
+      platform: android
+      lane: upload_internal
+      dry-run: true
+      macos-enabled: false
+      release-tag: v0.10.3-build.1272
+      release-assets: '*'
+      environment-variables: '{"APP_VARIANT":"production"}'
+      version: 0.10.3
+      build-number: '1272'
+      ios-bundle-id: com.example.rnmt
+      ios-scheme: RNMobileTemplate
+      android-package: com.example.rnmt

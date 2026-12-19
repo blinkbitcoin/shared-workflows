@@ -1,0 +1,129 @@
+diff --git a/docs/security.md b/docs/security.md
+index 99dc0ae..66c198f 100644
+--- a/docs/security.md
++++ b/docs/security.md
+@@ -42,15 +42,9 @@ to hide one finding: that hides the next one too.
+ 
+ ### Advisories currently accepted
+ 
+-These osv-scanner advisories are suppressed in `osv-scanner.toml` today, each
+-with no clean upgrade available. The ones `auditConfig.ignoreGhsas` in
+-`pnpm-workspace.yaml` also lists carry the same reasons there.
+-
+-- **`cross-spawn@7.0.6`** (GHSA-ghv9-86vm-4v8m, critical) - a Windows-only
+-  command injection, through react-native's debugger-shell and
+-  `@expo/spawn-async`. The fix, 7.1.0, is in range but a minor published
+-  2026-11-28 waits 7 days; on or after 2026-12-05 run
+-  `pnpm update --depth 100 cross-spawn` and delete both entries.
++None. An advisory accepted here is suppressed in `osv-scanner.toml` and in
++`auditConfig.ignoreGhsas` in `pnpm-workspace.yaml`, with the same reason in
++both, and is listed in this section until its fix can be taken.
+ 
+ ### Accepted findings in the other scanners
+ 
+diff --git a/osv-scanner.toml b/osv-scanner.toml
+index c22ad62..be28ddb 100644
+--- a/osv-scanner.toml
++++ b/osv-scanner.toml
+@@ -3,7 +3,3 @@
+ # with no reason is not mergeable (docs/quality.md, "Suppressing something,
+ # correctly"). These mirror auditConfig.ignoreGhsas in pnpm-workspace.yaml.
+ 
+-[[IgnoredVulns]]
+-id = "GHSA-ghv9-86vm-4v8m"
+-reason = "cross-spawn@7.0.6, critical: command injection on Windows when spawning a batch file. Path: react-native's debugger-shell and @expo/spawn-async declare ^7.0.6; 7.0.6 is the newest 7.0.x and the fix is not backported. The fixed 7.1.0 was published 2026-11-28, and a minor release waits 7 days here. Unreachable: the code path is Windows-only, every runner and machine this app builds on is macOS or Linux, and none of it ships in the app. Mirrored in auditConfig.ignoreGhsas. Re-evaluate on or after 2026-12-05: run `pnpm update --depth 100 cross-spawn` and delete this entry."
+-
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 48cef4e..d134be8 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -3820,8 +3820,8 @@ packages:
+     resolution: {integrity: sha512-Pcw1JTvZLSJH83iiGWt6fRcT+BjZlCDRVwYLbUcHzv/CRpB7r0MlSrGbIyQvVSNyGnbt7G4AXuyCiDR3POvZ1A==}
+     engines: {node: '>=16.0.0'}
+ 
+-  cross-spawn@7.0.6:
+-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
++  cross-spawn@7.1.2:
++    resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
+     engines: {node: '>= 8'}
+ 
+   css-in-js-utils@3.1.0:
+@@ -8611,7 +8611,7 @@ snapshots:
+ 
+   '@expo/spawn-async@1.8.0':
+     dependencies:
+-      cross-spawn: 7.0.6
++      cross-spawn: 7.1.2
+ 
+   '@expo/sudo-prompt@9.3.2': {}
+ 
+@@ -10098,7 +10098,7 @@ snapshots:
+ 
+   '@react-native/debugger-shell@0.88.1(supports-color@8.1.1)':
+     dependencies:
+-      cross-spawn: 7.0.6
++      cross-spawn: 7.1.2
+       debug: 4.4.3(supports-color@8.1.1)
+       fb-dotslash: 0.5.8
+     transitivePeerDependencies:
+@@ -11241,7 +11241,7 @@ snapshots:
+     dependencies:
+       tslib: 2.8.1
+ 
+-  cross-spawn@7.0.6:
++  cross-spawn@7.1.2:
+     dependencies:
+       path-key: 3.1.1
+       shebang-command: 2.0.0
+@@ -11697,7 +11697,7 @@ snapshots:
+       '@types/estree': 1.0.9
+       ajv: 6.15.0
+       chalk: 4.1.2
+-      cross-spawn: 7.0.6
++      cross-spawn: 7.1.2
+       debug: 4.4.3(supports-color@8.1.1)
+       escape-string-regexp: 4.0.0
+       eslint-scope: 8.4.0
+@@ -11748,7 +11748,7 @@ snapshots:
+ 
+   execa@5.1.1:
+     dependencies:
+-      cross-spawn: 7.0.6
++      cross-spawn: 7.1.2
+       get-stream: 6.0.1
+       human-signals: 2.1.0
+       is-stream: 2.0.1
+@@ -12195,7 +12195,7 @@ snapshots:
+ 
+   foreground-child@3.3.1:
+     dependencies:
+-      cross-spawn: 7.0.6
++      cross-spawn: 7.1.2
+       signal-exit: 4.1.0
+ 
+   formatly@0.11.4:
+diff --git a/pnpm-workspace.yaml b/pnpm-workspace.yaml
+index 4ea71f1..e1622a6 100644
+--- a/pnpm-workspace.yaml
++++ b/pnpm-workspace.yaml
+@@ -103,19 +103,7 @@ auditConfig:
+   # shorten. Keep each run of comment lines under 32 - pnpm's YAML parser
+   # rejects more ("too many consecutive comments"), and that is a parse error.
+   #
+-  ignoreGhsas:
+-    # GHSA-ghv9-86vm-4v8m (critical) - cross-spawn >=7.0.0 <7.1.0: command
+-    # injection on Windows when spawning a batch file. Path: react-native's
+-    # debugger-shell and @expo/spawn-async declare ^7.0.6, so 7.1.x is in
+-    # range, but 7.1.0 was published 2026-11-28 and a minor waits 7 days here
+-    # (patches 1 day); 7.0.6 is the newest 7.0.x and the fix is not backported.
+-    #
+-    # Unreachable here: the code path is Windows-only, and every runner and
+-    # machine this app builds on is macOS or Linux; none of it ships in the app.
+-    #
+-    # Re-evaluate: on or after 2026-12-05, run
+-    # `pnpm update --depth 100 cross-spawn` and delete this entry.
+-    - GHSA-ghv9-86vm-4v8m
++  ignoreGhsas: []
+ 
+ # babel.config.js names `babel-preset-expo`, and @babel/core resolves a preset
+ # from the config file's own directory -- which pnpm's strict node_modules does

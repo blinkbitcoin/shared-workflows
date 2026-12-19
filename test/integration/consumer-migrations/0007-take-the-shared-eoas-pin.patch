@@ -1,0 +1,68 @@
+diff --git a/.github/workflows/cd-beta.yml b/.github/workflows/cd-beta.yml
+index 80e1587..d4acc8d 100644
+--- a/.github/workflows/cd-beta.yml
++++ b/.github/workflows/cd-beta.yml
+@@ -63,7 +63,6 @@ jobs:
+         "EXPO_PUBLIC_WEB_DOMAIN":"${{ vars.EXPO_PUBLIC_WEB_DOMAIN }}",
+         "EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE":"${{ vars.EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE || 'false' }}"}
+       ota-enabled: ${{ vars.OTA_ENABLED == 'true' }}
+-      ota-cli-version: ${{ vars.OTA_CLI_VERSION }}
+       manifest-url: ${{ vars.EXPO_UPDATES_URL }}
+       huawei-uploads-enabled: ${{ vars.HUAWEI_UPLOADS_ENABLED == 'true' }}
+       huawei-environment-variables: '{"APP_VARIANT":"production", "HUAWEI_APP_ID": "${{ vars.HUAWEI_APP_ID }}", "HUAWEI_UPLOADS_ENABLED": "${{ vars.HUAWEI_UPLOADS_ENABLED }}", "HUAWEI_SUBMIT_DELAY_SECONDS": "${{ vars.HUAWEI_SUBMIT_DELAY_SECONDS }}", "HUAWEI_FEEDBACK_EMAIL": "${{ vars.HUAWEI_FEEDBACK_EMAIL }}", "HUAWEI_TEST_DAYS": "${{ vars.HUAWEI_TEST_DAYS }}"}'
+diff --git a/.github/workflows/cd-internal.yml b/.github/workflows/cd-internal.yml
+index ec38371..1cefda2 100644
+--- a/.github/workflows/cd-internal.yml
++++ b/.github/workflows/cd-internal.yml
+@@ -87,7 +87,6 @@ jobs:
+         "EXPO_PUBLIC_WEB_DOMAIN":"${{ vars.EXPO_PUBLIC_WEB_DOMAIN }}",
+         "EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE":"${{ vars.EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE || 'false' }}"}
+       ota-enabled: ${{ vars.OTA_ENABLED == 'true' }}
+-      ota-cli-version: ${{ vars.OTA_CLI_VERSION }}
+       manifest-url: ${{ vars.EXPO_UPDATES_URL }}
+       huawei-uploads-enabled: ${{ vars.HUAWEI_UPLOADS_ENABLED == 'true' }}
+       huawei-environment-variables: '{"APP_VARIANT":"production", "HUAWEI_APP_ID": "${{ vars.HUAWEI_APP_ID }}", "HUAWEI_UPLOADS_ENABLED": "${{ vars.HUAWEI_UPLOADS_ENABLED }}", "HUAWEI_SUBMIT_DELAY_SECONDS": "${{ vars.HUAWEI_SUBMIT_DELAY_SECONDS }}", "HUAWEI_FEEDBACK_EMAIL": "${{ vars.HUAWEI_FEEDBACK_EMAIL }}", "HUAWEI_TEST_DAYS": "${{ vars.HUAWEI_TEST_DAYS }}"}'
+diff --git a/.github/workflows/cd-ota-hotfix.yml b/.github/workflows/cd-ota-hotfix.yml
+index aecd12f..877c401 100644
+--- a/.github/workflows/cd-ota-hotfix.yml
++++ b/.github/workflows/cd-ota-hotfix.yml
+@@ -61,7 +61,6 @@ jobs:
+       # A production hotfix goes through the same required reviewer as a store
+       # release; internal and beta do not gate.
+       environment: ${{ inputs.channel == 'production' && 'production' || '' }}
+-      ota-cli-version: ${{ vars.OTA_CLI_VERSION }}
+       # The store build currently installed on the channel is the latest
+       # published release that is not a `-build.N` pre-release; publish-ota
+       # resolves `latest` itself. Its build-info.json is the fingerprint
+diff --git a/.github/workflows/cd-production.yml b/.github/workflows/cd-production.yml
+index f8f30cc..b7f0ee5 100644
+--- a/.github/workflows/cd-production.yml
++++ b/.github/workflows/cd-production.yml
+@@ -108,7 +108,6 @@ jobs:
+         "EXPO_PUBLIC_WEB_DOMAIN":"${{ vars.EXPO_PUBLIC_WEB_DOMAIN }}",
+         "EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE":"${{ vars.EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE || 'false' }}"}
+       ota-enabled: ${{ vars.OTA_ENABLED == 'true' }}
+-      ota-cli-version: ${{ vars.OTA_CLI_VERSION }}
+       manifest-url: ${{ vars.EXPO_UPDATES_URL }}
+       huawei-uploads-enabled: ${{ vars.HUAWEI_UPLOADS_ENABLED == 'true' }}
+       huawei-environment-variables: '{"APP_VARIANT":"production", "HUAWEI_APP_ID": "${{ vars.HUAWEI_APP_ID }}", "HUAWEI_UPLOADS_ENABLED": "${{ vars.HUAWEI_UPLOADS_ENABLED }}", "HUAWEI_SUBMIT_DELAY_SECONDS": "${{ vars.HUAWEI_SUBMIT_DELAY_SECONDS }}"}'
+diff --git a/docs/ota.md b/docs/ota.md
+index 6efe518..32351d2 100644
+--- a/docs/ota.md
++++ b/docs/ota.md
+@@ -67,11 +67,13 @@ ever receive an update. Leaving OTA off is a supported end state.
+ | `OTA_ENABLED`       | repo variable           | `true`                                                               |
+ | `EXPO_UPDATES_URL`  | repo variable           | the server's public origin, byte-identical to its `EOO_BASE_URL`     |
+ | `EXPO_APP_ID`       | repo variable           | the app's identifier on the server, sent as the `expo-app-id` header |
+-| `OTA_CLI_VERSION`   | repo variable           | the exact `eoas` version; the publish script refuses to run unpinned |
+ | `OTA_PUBLISH_TOKEN` | secret, per environment | one of the server's `EOO_TOKENS`                                     |
+ 
+ Scope `OTA_PUBLISH_TOKEN` to the `internal`, `beta` and `production` GitHub
+-Environments, so a leaked internal token cannot publish to production.
++Environments, so a leaked internal token cannot publish to production. The
++`eoas` version is the one the shared workflows pin (their `ota-cli-version`
++default), so the callers pass none: an unset variable passed through would
++override that pin with an empty string.
+ `EXPO_UPDATES_URL` also feeds the post-publish manifest check, which fails a
+ publish that serves nothing.
+ 

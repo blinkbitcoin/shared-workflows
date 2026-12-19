@@ -1,0 +1,4 @@
+{
+  "jobs": {"hello": "success"},
+  "requests": {"github": ">=1", "sink": 0, "undeclared": 0, "denied": 0, "missed": 0, "llm": 0, "stores": 0}
+}

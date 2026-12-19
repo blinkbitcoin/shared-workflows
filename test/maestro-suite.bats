@@ -12,6 +12,9 @@
 load test_helper
 
 setup() {
+  # The ports are the job's own: a runner's .env (WORKFLOWS_PORT_OFFSET) or a
+  # developer's shell must not move the ports these tests assert.
+  unset WORKFLOWS_PORT_OFFSET WORKFLOWS_METRO_PORT WORKFLOWS_MOCK_API_PORT WORKFLOWS_PORTS_RESOLVED
   export GITHUB_WORKSPACE="$BATS_TEST_TMPDIR/app" WORKING_DIRECTORY=.
   export WORKFLOWS_OUT="$BATS_TEST_TMPDIR/out"
   export WORKFLOWS_APP_ID=com.example.app
@@ -49,7 +52,7 @@ source "$REPO_ROOT/scripts/e2e/maestro-suite.sh"
 
 maestro_calls() { grep '^maestro ' "$CALLS"; }
 default_call() {
-  printf '%s' "maestro test .maestro --platform $1 -e APP_ID=com.example.app --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml"
+  printf '%s' "maestro test .maestro --platform $1 -e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT=8082 -e WORKFLOWS_METRO_PORT=8081 --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml"
 }
 
 @test "prepare: exports the default driver timeout, enters the consumer and creates the output directory" {
@@ -114,7 +117,7 @@ default_call() {
 @test "run: device arguments follow --platform, inside the consumer, under the exported driver timeout" {
   in_suite_shell 'prepare_maestro_suite; run_maestro_suite ios iOS --udid SIM-1 --; echo "status $?"'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$(maestro_calls)" = "maestro test .maestro --platform ios --udid SIM-1 -e APP_ID=com.example.app --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml" ] \
+  [ "$(maestro_calls)" = "maestro test .maestro --platform ios --udid SIM-1 -e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT=8082 -e WORKFLOWS_METRO_PORT=8081 --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml" ] \
     || fail "maestro: $(maestro_calls)"
   contains "$(cat "$CALLS")" "cwd $(cd "$GITHUB_WORKSPACE" && pwd -P) timeout 300000" || fail "calls: $(cat "$CALLS")"
   contains "$output" "iOS: Maestro ran 3 flow(s)" || fail "output: $output"
@@ -135,7 +138,7 @@ STUB
   WORKFLOWS_MAESTRO_INCLUDE_TAGS=smoke WORKFLOWS_MAESTRO_EXCLUDE_TAGS=slow \
     in_suite_shell 'prepare_maestro_suite; run_maestro_suite ios iOS --udid SIM-1 --'
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$(maestro_calls)" = "maestro test .maestro --platform ios --udid SIM-1 --config .maestro/config.yaml -e APP_ID=com.example.app --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml --include-tags smoke --exclude-tags slow" ] \
+  [ "$(maestro_calls)" = "maestro test .maestro --platform ios --udid SIM-1 --config .maestro/config.yaml -e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT=8082 -e WORKFLOWS_METRO_PORT=8081 --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml --include-tags smoke --exclude-tags slow" ] \
     || fail "maestro: $(maestro_calls)"
 }
 
@@ -160,6 +163,15 @@ STUB
   [ "$(maestro_calls | sort -u | wc -l | tr -d ' ')" -eq 1 ] || fail "the rerun changed the command line: $(maestro_calls)"
   contains "$output" "::warning::Maestro suite failed (status 1) - rerunning the suite once" || fail "output: $output"
   contains "$output" "maestro test (iOS, retry)" || fail "the retry group was not named: $output"
+  contains "$output" "status 0" || fail "output: $output"
+}
+
+@test "run: a platform's workflows_before_retry runs between the attempts, and its failure does not stop the rerun" {
+  MAESTRO_STATUSES="1 0" in_suite_shell 'workflows_before_retry() { echo "before-retry" >> "$CALLS"; return 3; }; prepare_maestro_suite; run_maestro_suite android Android --; echo "status $?"'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(grep -v '^curl' "$CALLS" | grep -E '^(maestro|before-retry)' | cut -d' ' -f1 | tr '\n' ' ')" = "maestro before-retry maestro " ] \
+    || fail "the hook did not run between the attempts: $(cat "$CALLS")"
+  contains "$output" "::warning::workflows_before_retry failed" || fail "output: $output"
   contains "$output" "status 0" || fail "output: $output"
 }
 
@@ -204,4 +216,21 @@ STUB
   contains "$output" "run_maestro_suite: no -- before the Maestro test arguments" || fail "output: $output"
   not_contains "$output" "carried on" || fail "output: $output"
   [ ! -s "$CALLS" ] || fail "maestro ran: $(cat "$CALLS")"
+}
+
+# A flow hands the app the ports this job's servers listen on (launchApp
+# arguments), because the build may have run on another runner: Maestro gets
+# them as -e variables, moved by the runner's offset, and an empty mock API
+# variable when the mock API is turned off: left out, Maestro would hand the
+# app the text `undefined` (scripts/self/test-launch-arguments.sh, leg 3).
+@test "run: the job's effective ports go to Maestro as variables, and an empty mock API port as an empty one" {
+  WORKFLOWS_PORT_OFFSET=100 in_suite_shell 'prepare_maestro_suite; run_maestro_suite ios iOS --; echo "status $?"'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$(maestro_calls)" "-e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT=8182 -e WORKFLOWS_METRO_PORT=8181 --debug-output" ||
+    fail "maestro: $(maestro_calls)"
+  : > "$CALLS"
+  WORKFLOWS_MOCK_API_PORT='' in_suite_shell 'prepare_maestro_suite; run_maestro_suite ios iOS --; echo "status $?"'
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$(maestro_calls)" "-e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT= -e WORKFLOWS_METRO_PORT=8081 --debug-output" ||
+    fail "the mock API off must pass an empty WORKFLOWS_MOCK_API_PORT: $(maestro_calls)"
 }

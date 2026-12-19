@@ -21,7 +21,7 @@ on:
       macos-runner:
         description: Runner label for macOS jobs (unused by this workflow; carried for input-set consistency across the family)
         type: string
-        default: 'macos-26'
+        default: 'xcode-27'
       native-cache-version:
         description: Native cache key prefix (unused by this workflow; carried for input-set consistency across the family)
         type: string
@@ -35,17 +35,17 @@ on:
         type: string
         required: true
       rollout:
-        description: Rollout percentage 0-100 for this update
+        description: Rollout percentage 1-100 for this update; 100 is every device (eoas gets no --rollout-percentage), 1-99 a staged rollout. Anything else fails the publish
         type: number
-        default: 0
+        default: 100
       environment:
         description: GitHub Environment whose secrets/approvals gate the publish (empty means no environment)
         type: string
         default: ''
       ota-cli-version:
-        description: Exact eoas version to publish with; never leave this empty in a real caller (an unpinned CLI can change the update format between runs)
+        description: Exact eoas version to publish with; the default is the one this release of shared-workflows pins (packages/app-tooling/versions.json). Empty fails the publish, since an unpinned CLI can change the update format between runs
         type: string
-        default: ''
+        default: '3.2.8'
       baseline-tag:
         description: Release tag whose `build-info.json` asset is the fingerprint baseline for this channel (the store build currently installed on it); `latest` is the newest published release that is not a draft or a pre-release. Required whenever `ota-enabled` is true - a same-run artifact cannot serve, because it would compare the commit against itself
         type: string
@@ -54,8 +54,12 @@ on:
         description: Manifest URL fetched after publishing as a smoke check (empty skips the check)
         type: string
         default: ''
+      environment-variables:
+        description: 'Flat JSON object of non-secret environment variables published before the fingerprint gate and the publish (e.g. {"OTA_ENABLED":"true","EXPO_UPDATES_URL":"https://...","EXPO_APP_ID":"..."}); pass the build''s own, so the gate and eoas resolve the same app configuration the store build was fingerprinted with. Keys must be UPPER_SNAKE and anything that reads as a credential is refused - this is a workflow input, so GitHub neither masks nor hides it'
+        type: string
+        default: '{}'
       runtime-version:
-        description: Runtime version sent as the expo-runtime-version header in the smoke check; empty takes the baseline's iOS fingerprint, which the fingerprint gate has just proven equal to this commit's
+        description: Runtime version sent as the expo-runtime-version header in the smoke check, for every platform; empty takes each platform's own fingerprint from the baseline (ios and android), which the fingerprint gate has just proven equal to this commit's
         type: string
         default: ''
     secrets:
@@ -75,8 +79,8 @@ jobs:
     if: ${{ inputs.ota-enabled }}
     # One publish per app and channel at a time, so an older bundle can never
     # finish last and overwrite the newer one users receive. The group is on
-    # this job, the only one: export, upload and publish are its steps, so the
-    # whole export -> publish -> smoke sequence of one run never interleaves
+    # this job, the only one: publish (eoas exports inside it), upload and smoke
+    # are its steps, so the whole sequence of one run never interleaves
     # with another's. Queued, never cancelled: a publish stopped half-way
     # leaves the channel in an unknown state. GitHub keeps one *pending* job
     # per group, so a third publish queued behind a running one replaces the
@@ -110,6 +114,16 @@ jobs:
           persist-credentials: false
       - name: Publish the release output directories
         run: bash ".workflows/scripts/release/env-publish.sh"
+      # Before Setup and the gate: the Expo config is fingerprinted, so the gate
+      # and eoas's runtime version have to see the same configuration
+      # (updates.url, the variant's identifiers, EXPO_PUBLIC_*) that build-prepare
+      # fingerprinted the store build with, and eoas reads updates.url and the
+      # expo-app-id header from it. Literal `.workflows/` path: $WORKFLOWS_DIR is
+      # published by Setup.
+      - name: Publish environment-variables
+        env:
+          WORKFLOWS_BUILD_ENV: ${{ inputs.environment-variables }}
+        run: bash ".workflows/scripts/release/build-env.sh"
       - name: Setup
         uses: ./.workflows/.github/actions/setup
         with:
@@ -125,40 +139,47 @@ jobs:
           GH_REPO: ${{ inputs.repository || github.repository }}
           BASELINE_TAG: ${{ inputs.baseline-tag }}
         run: bash "$WORKFLOWS_DIR/scripts/ota/baseline.sh" "$BASELINE_TAG"
-      # Before the export, not after: computing a fingerprint is cheap and an
-      # update that fails the gate must never reach the publish step.
+      # Before the publish, which is where eoas exports: computing a
+      # fingerprint is cheap, and an update that fails the gate must never
+      # reach the publish step.
       - name: Fingerprint gate
         env:
           CHANNEL_BUILD_INFO: ${{ env.WORKFLOWS_ASSETS_DIR }}/build-info.json
         run: bash "$WORKFLOWS_DIR/scripts/ota/fingerprint-gate.sh" "$CHANNEL_BUILD_INFO"
-      - name: Export update
-        run: bash "$WORKFLOWS_DIR/scripts/ota/export.sh"
-      # The export carries the source maps, and an OTA update is the one build
-      # whose crash reports cannot be symbolicated from a store-side
-      # dSYM/mapping - so these are the only way to read a stack trace from it,
-      # and they die with the runner unless they are uploaded. `!cancelled()`:
-      # a failed publish is exactly when the bundle is worth having.
-      - name: Upload OTA export
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: ota-export-${{ inputs.channel }}
-          path: ${{ env.WORKFLOWS_OTA_DIR }}
-          if-no-files-found: error
-          retention-days: 90
-          # Like every other upload in the family: a re-run of the job has to
-          # replace its own artifact rather than fail on the existing one.
-          overwrite: true
+      # eoas 3 runs `expo export` itself, into WORKFLOWS_OTA_DIR, and has no flag
+      # to publish an export made beforehand, so there is no export step.
       - name: Publish update
         env:
           CHANNEL: ${{ inputs.channel }}
           ROLLOUT: ${{ inputs.rollout }}
           OTA_PUBLISH_TOKEN: ${{ secrets.OTA_PUBLISH_TOKEN }}
         run: bash "$WORKFLOWS_DIR/scripts/ota/publish.sh" "$CHANNEL" "$ROLLOUT"
+      # The export eoas made carries the source maps (it dumps them by default),
+      # and an OTA update is the one build whose crash reports cannot be
+      # symbolicated from a store-side dSYM/mapping - so these are the only way
+      # to read a stack trace from it, and they die with the runner unless they
+      # are uploaded. `!cancelled()`: a failed publish is exactly when the bundle
+      # is worth having; `warn`, because a publish that failed before eoas
+      # exported has nothing to upload, and that failure is the publish step's.
+      - name: Upload OTA export
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ota-export-${{ inputs.channel }}
+          path: ${{ env.WORKFLOWS_OTA_DIR }}
+          if-no-files-found: warn
+          retention-days: 90
+          # Like every other upload in the family: a re-run of the job has to
+          # replace its own artifact rather than fail on the existing one.
+          overwrite: true
       - name: Manifest smoke check
         env:
           CHANNEL: ${{ inputs.channel }}
           OTA_MANIFEST_URL: ${{ inputs.manifest-url }}
           OTA_RUNTIME_VERSION: ${{ inputs.runtime-version }}
           OTA_BASELINE_BUILD_INFO: ${{ env.WORKFLOWS_ASSETS_DIR }}/build-info.json
+          # A staged rollout may serve the previous update to the smoke request,
+          # so only a full one is held to the update id eoas just published.
+          # The expo-app-id header comes from EXPO_APP_ID in environment-variables.
+          OTA_ROLLOUT: ${{ inputs.rollout }}
         run: bash "$WORKFLOWS_DIR/scripts/ota/smoke.sh" "$CHANNEL"

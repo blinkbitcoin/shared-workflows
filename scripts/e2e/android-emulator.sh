@@ -3,9 +3,10 @@
 # already sees (reactivecircus/android-emulator-runner boots it).
 #   snapshot-bake  settings that must survive into the saved AVD snapshot
 #   prepare        install the APK, reverse the host ports, arm logcat
+#   reverse        reverse the host ports again (adb drops them on a reconnect)
 #   record start   loop 3-minute screenrecord chunks into $WORKFLOWS_OUT/android-N.mp4
 #   record stop    stop the loop and pull the last chunk
-# Usage: android-emulator.sh snapshot-bake | prepare [apk] | record start|stop
+# Usage: android-emulator.sh snapshot-bake | prepare [apk] | reverse | record start|stop
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 source "$(dirname "$0")/../lib/e2e-env.sh"
@@ -25,7 +26,22 @@ quiet_device() {
   adb shell settings put global animator_duration_scale 0
 }
 
+# Metro and the consumer's mock API both live on the host; the emulator reaches them
+# through reversed ports rather than 10.0.2.2 so the app's localhost URLs work
+# unchanged. adb drops every reverse when it reconnects to the device, so the suite
+# sets them again before a retry (`reverse`).
+reverse_ports() {
+  adb reverse "tcp:$WORKFLOWS_METRO_PORT" "tcp:$WORKFLOWS_METRO_PORT"
+  if [ -n "$WORKFLOWS_MOCK_API_PORT" ]; then
+    adb reverse "tcp:$WORKFLOWS_MOCK_API_PORT" "tcp:$WORKFLOWS_MOCK_API_PORT"
+  fi
+}
+
 case "${1:-}" in
+  reverse)
+    reverse_ports
+    log "ports reversed: $WORKFLOWS_METRO_PORT${WORKFLOWS_MOCK_API_PORT:+, $WORKFLOWS_MOCK_API_PORT}"
+    ;;
   snapshot-bake)
     quiet_device
     log "device quieted (baked into the snapshot)"
@@ -37,13 +53,7 @@ case "${1:-}" in
     group "Install app on emulator"
     adb install -r "$apk"
     endgroup
-    # Metro and the consumer's mock API both live on the host; the emulator
-    # reaches them through reversed ports rather than 10.0.2.2 so the app's
-    # localhost URLs work unchanged.
-    adb reverse "tcp:$WORKFLOWS_METRO_PORT" "tcp:$WORKFLOWS_METRO_PORT"
-    if [ -n "$WORKFLOWS_MOCK_API_PORT" ]; then
-      adb reverse "tcp:$WORKFLOWS_MOCK_API_PORT" "tcp:$WORKFLOWS_MOCK_API_PORT"
-    fi
+    reverse_ports
     # The default 256K main buffer wraps within a couple of minutes on the
     # emulator, losing the app-launch window from the post-mortem dump.
     adb logcat -G 64M

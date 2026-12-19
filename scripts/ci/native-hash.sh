@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hash of every input the native (Xcode/Gradle) build consumes in an Expo prebuild app:
 # the lockfile-resolved versions of runtime dependencies + native-adjacent development dependencies, plus the
-# config/plugin/module/patch files. A jest/eslint bump does not change it.
+# config/plugin/module/patch files. A jest/oxlint bump does not change it.
 # For the bare native stack (scripts/lib/native-stack.sh) the committed ios/ and
 # android/ projects are build input too, so every file git tracks under them is
 # folded in as well; without that an edit to a bare app's Podfile or

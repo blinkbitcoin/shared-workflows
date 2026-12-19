@@ -96,10 +96,40 @@ PHONE_TYPE='{"identifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro",
 
 @test "a runtime download that still leaves no iOS runtime is reported" {
   printf '{"runtimes":[]}' >"$WORK/runtimes.json"
-  printf 'case "$1" in -version) echo "Xcode 27.0" ;; esac\ntrue\n' >"$FAKEBIN/xcodebuild.impl"
+  printf 'case "$1" in -version) echo "Xcode %s" ;; esac\ntrue\n' "$FAKE_XCODE_VERSION" >"$FAKEBIN/xcodebuild.impl"
   ios
   [ "$status" -eq 1 ] || fail "exited $status: $output"
-  contains "$output" "no iOS simulator runtime after xcodebuild -downloadPlatform iOS" || fail "output: $output"
+  contains "$output" "no iOS $FAKE_IOS_SDK simulator runtime after xcodebuild -downloadPlatform iOS" || fail "output: $output"
+}
+
+@test "an older runtime alone is not the pinned one: it is downloaded" {
+  printf '{"runtimes":[{"platform":"iOS","isAvailable":true,"version":"1.0"}]}' >"$WORK/runtimes.json"
+  ios
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$(calls xcodebuild)" "xcodebuild -downloadPlatform iOS" || fail "xcodebuild: $(calls xcodebuild)"
+}
+
+@test "a patch release of the pinned runtime counts as it" {
+  printf '{"runtimes":[{"platform":"iOS","isAvailable":true,"version":"%s.1"}]}' "$FAKE_IOS_SDK" >"$WORK/runtimes.json"
+  ios
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ -z "$(calls xcodebuild | grep -- -downloadPlatform || true)" ] || fail "downloaded a runtime: $(calls xcodebuild)"
+}
+
+@test "an Xcode older than the pin stops with the one to install" {
+  FAKE_XCODE_VERSION=1.0 ios
+  [ "$status" -eq 1 ] || fail "exited $status: $output"
+  contains "$output" "is older than" || fail "output: $output"
+  contains "$output" "xcodes install" || fail "output: $output"
+}
+
+@test "a newer Xcode than the pin passes, and an unreadable version is refused" {
+  FAKE_XCODE_VERSION=99.0 ios
+  [ "$status" -eq 0 ] || fail "newer: exited $status: $output"
+  contains "$output" "ok    Xcode 99.0" || fail "output: $output"
+  FAKE_XCODE_VERSION=beta ios
+  [ "$status" -eq 1 ] || fail "unreadable: exited $status: $output"
+  contains "$output" "Xcode of unknown version is older than" || fail "output: $output"
 }
 
 @test "no signing certificate is a warning, and a certificate is counted" {

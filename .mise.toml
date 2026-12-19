@@ -5,11 +5,11 @@
 shellcheck = "0.11.0"
 actionlint = "1.7.12"
 bats = "1.14.0"
-yq = "4.53.6"
+yq = "4.54.3"
 # label-sarif.sh and release-pr-read.sh need jq (require_cmd jq), and so does a
 # workflow-shape test, which fails without it rather than skipping.
-jq = "1.8.1"
-node = "24"
+jq = "1.8.2"
+node = "26"
 # This repo ships no package.json, but a dozen of its scripts shell out to pnpm
 # on the consumer's behalf - run-script.sh, web-export.sh, playwright.sh,
 # expo-config.sh - and their tests exercise those paths. Without pnpm on PATH
@@ -18,21 +18,42 @@ node = "24"
 # globally, and twelve cases failed in CI. Major only, matching the template's
 # `pnpm = "12"`.
 pnpm = "12"
-typos = "1.50.1"
+typos = "1.52.2"
 # Security linter for the workflows (template injection, permissions, App
 # tokens, dangerous triggers). Policy in .github/zizmor.yml.
-zizmor = "1.30.1"
+zizmor = "1.33.1"
 # Secret scanner: full history in CI, staged changes in the pre-commit hook.
 gitleaks = "8.30.1"
-lefthook = "2.1.14"
-# Runs self-smoke-local.yml on a laptop (make test-smoke-local). Needs Docker.
-act = "0.2.89"
+lefthook = "2.2.4"
+# Runs the integration harness (make test-integration, make test-smoke-local). Needs Docker.
+act = "0.2.99"
 # The Semgrep CLI: test/semgrep-rules.bats runs `semgrep --test` over the rules
 # check-security ships. It once skipped without it, which on a runner without
 # it meant the fixtures were never run; it now fails (require_cmd in
-# test/test_helper.bash). The version the template pins.
-semgrep = "1.177.0"
+# test/test_helper.bash). The template pins the same version, and moves with it.
+semgrep = "1.187.0"
 # The lanes in packages/app-tooling/fastlane are Ruby, and `make test-fastlane` runs
 # their tests. The major and minor the template pins.
 ruby = "3.3"
+# `make test-package` type-checks the package's declarations (the .d.mts files)
+# the way an app's tsc reads them: platform-versions.test.mjs compiles an
+# app.config.ts fixture against them with the TypeScript 7 apps run, the
+# `@typescript/native` alias in sync/dev-dependencies/package.json. The two pins
+# move together, and platform-versions.test.mjs fails when they differ.
+"npm:typescript" = "7.1.0-beta"
+# `make test-package` runs `biome format` over the starters sync-tooling copies into an
+# app (sync-files.test.mjs), so they are already in the shape the app's own `biome check`
+# wants. The `@biomejs/biome` pin in sync/dev-dependencies/package.json is the version
+# apps run; the two pins move together, and sync-files.test.mjs fails when they differ.
+"npm:@biomejs/biome" = "2.6.9"
+# `make test-package` runs the oxlint preset's own rule, a11y/accessible-name
+# (presets/oxlint-a11y.mjs), through oxlint's RuleTester, in process, so the rule is
+# tested by the parser apps run it under. The `oxlint` pin in
+# sync/dev-dependencies/package.json is the version apps run; the two pins move
+# together, and oxlint-a11y.test.mjs fails when they differ.
+"npm:oxlint" = "1.96.0"
+# Builds the Tart runner image (scripts/runner/tart/runner.pkr.hcl): the tart mode
+# installs it on the Mac through mise, and test/runner-tart-image-build.bats
+# validates the template with it.
+packer = "1.16.3"
 # versions:end

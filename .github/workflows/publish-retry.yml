@@ -29,7 +29,7 @@ on:
       macos-runner:
         description: Runner label for macOS jobs (unused by this workflow; carried for input-set consistency across the family)
         type: string
-        default: 'macos-26'
+        default: 'xcode-27'
       native-cache-version:
         description: Native cache key prefix (unused by this workflow; carried for input-set consistency across the family)
         type: string

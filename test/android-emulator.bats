@@ -48,3 +48,11 @@ STUB
   [ "$(grep -c '^reverse ' "$ADB_LOG")" -eq 1 ] || fail "expected one reverse, got: $(cat "$ADB_LOG")"
   grep -qx "reverse tcp:8081 tcp:8081" "$ADB_LOG" || fail "Metro's port was not reversed: $(cat "$ADB_LOG")"
 }
+
+@test "reverse sets the ports again on their own, without reinstalling" {
+  WORKFLOWS_METRO_PORT=33631 WORKFLOWS_MOCK_API_PORT=33632 run bash "$REPO_ROOT/scripts/e2e/android-emulator.sh" reverse
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  grep -qx "reverse tcp:33631 tcp:33631" "$ADB_LOG" || fail "Metro's port was not reversed: $(cat "$ADB_LOG")"
+  grep -qx "reverse tcp:33632 tcp:33632" "$ADB_LOG" || fail "the mock-API port was not reversed: $(cat "$ADB_LOG")"
+  ! grep -q "^install" "$ADB_LOG" || fail "reverse reinstalled the app: $(cat "$ADB_LOG")"
+}

@@ -35,7 +35,7 @@ on:
       macos-runner:
         description: Runner label for macOS jobs
         type: string
-        default: 'macos-26'
+        default: 'xcode-27'
       native-cache-version:
         description: Native cache key prefix
         type: string
@@ -68,6 +68,10 @@ on:
         description: 'JSON object of non-secret variables for the prebuild, the lanes and the consumer scripts (APP_VARIANT, OTA_ENABLED, EXPO_UPDATES_URL, the EXPO_PUBLIC_* values). It is a workflow input, so unmasked: build-env.sh refuses a key that looks like a credential'
         type: string
         default: '{}'
+      app-env-file:
+        description: "Where both builds write the APP_ENV_FILE secret, relative to working-directory (build-ios.yml's and build-android.yml's app-env-file)"
+        type: string
+        default: '.env'
       app-variant:
         description: The APP_VARIANT value the store lanes run under
         type: string
@@ -81,7 +85,7 @@ on:
         type: string
         default: 'internal'
       xcode-version:
-        description: Xcode version for the iOS build (empty takes the runner image's default)
+        description: Xcode version for the iOS build (empty takes the pinned one, versions.json platforms.ios.xcode)
         type: string
         default: ''
       ios-signing-enabled:
@@ -108,6 +112,16 @@ on:
         description: Whether the store jobs run. Off, the pipeline still builds, verifies and publishes its artifacts, so a repository with no store credentials works
         type: boolean
         default: false
+      dry-run:
+        description: >-
+          Run every store job without touching a store. Each publish-store.yml
+          call gets it as its own dry-run input, which sets DRY_RUN=1 for the
+          lane: the package's store_action (fastlane/lanes/shared.rb) logs every
+          App Store Connect, Google Play and AppGallery call and returns canned
+          data instead of making it. The store jobs still run only when
+          store-uploads-enabled is on; off, a release behaves exactly as without it
+        type: boolean
+        default: false
       huawei-uploads-enabled:
         description: Whether the Huawei AppGallery job runs, on top of store-uploads-enabled. A repository shipping only to Apple and Google must not acquire a third submission by turning store uploads on
         type: boolean
@@ -121,9 +135,9 @@ on:
         type: boolean
         default: false
       ota-cli-version:
-        description: Pinned OTA CLI version (empty takes publish-ota.yml's default)
+        description: Exact eoas version for the OTA publish; the default is the one this release of shared-workflows pins (packages/app-tooling/versions.json). Empty fails the publish (scripts/ota/publish.sh refuses an unpinned CLI)
         type: string
-        default: ''
+        default: '3.2.8'
       manifest-url:
         description: Update server manifest URL for the smoke check after a publish (empty skips it)
         type: string
@@ -170,6 +184,9 @@ on:
         required: false
       HUAWEI_CLIENT_SECRET:
         description: Huawei AppGallery Connect API client secret
+        required: false
+      APP_ENV_FILE:
+        description: "The app's build-time env file, its whole text, which both builds write to app-env-file and remove after the build lane"
         required: false
       OTA_PUBLISH_TOKEN:
         description: Update server publish token
@@ -238,8 +255,10 @@ jobs:
       stage: internal
       xcode-version: ${{ inputs.xcode-version }}
       environment-variables: ${{ inputs.environment-variables }}
+      app-env-file: ${{ inputs.app-env-file }}
     secrets:
       consumer-token: ${{ secrets.consumer-token }}
+      APP_ENV_FILE: ${{ secrets.APP_ENV_FILE }}
       MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
       MATCH_GIT_URL: ${{ secrets.MATCH_GIT_URL }}
       MATCH_GIT_BASIC_AUTHORIZATION: ${{ secrets.MATCH_GIT_BASIC_AUTHORIZATION }}
@@ -271,8 +290,10 @@ jobs:
       android-package: ${{ inputs.android-package }}
       stage: internal
       environment-variables: ${{ inputs.environment-variables }}
+      app-env-file: ${{ inputs.app-env-file }}
     secrets:
       consumer-token: ${{ secrets.consumer-token }}
+      APP_ENV_FILE: ${{ secrets.APP_ENV_FILE }}
       ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
       ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
       ANDROID_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
@@ -302,6 +323,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: ios
       lane: upload_internal
+      dry-run: ${{ inputs.dry-run }}
       # Transporter only ships on macOS, so this lane cannot run on ubuntu.
       macos-enabled: true
       environment: ${{ inputs.stage-environment }}
@@ -341,6 +363,7 @@ jobs:
       fastlane-directory: ${{ inputs.fastlane-directory }}
       platform: android
       lane: upload_internal
+      dry-run: ${{ inputs.dry-run }}
       environment: ${{ inputs.stage-environment }}
       artifacts: "*"
       environment-variables: ${{ format('{{"APP_VARIANT":{0},"PLAY_UPDATE_PRIORITY":{1},"PLAY_RELEASE_STATUS":{2}}}', toJSON(inputs.app-variant), toJSON(inputs.play-update-priority), toJSON(inputs.play-release-status)) }}
@@ -381,6 +404,7 @@ jobs:
       # the same submission as the others with the testing flag set and manual
       # review skipped: automated review, hours, up to 100 testers.
       lane: upload_huawei_internal
+      dry-run: ${{ inputs.dry-run }}
       environment: ${{ inputs.stage-environment }}
       artifacts: "*"
       environment-variables: ${{ inputs.huawei-environment-variables }}
@@ -453,11 +477,13 @@ jobs:
       rollout: 100
       environment: ${{ inputs.stage-environment }}
       ota-cli-version: ${{ inputs.ota-cli-version }}
+      # The build's own, so the fingerprint gate and eoas see the configuration
+      # the store build was fingerprinted with.
+      environment-variables: ${{ inputs.environment-variables }}
       # The pre-release this run just created carries the build-info.json of the
       # binary now on the internal track: the fingerprint baseline.
       baseline-tag: v${{ needs.prepare.outputs.version }}-build.${{ needs.prepare.outputs.build-number }}
       manifest-url: ${{ inputs.manifest-url }}
-      runtime-version: ${{ needs.prepare.outputs.fingerprint-ios }}
     secrets:
       consumer-token: ${{ secrets.consumer-token }}
       OTA_PUBLISH_TOKEN: ${{ secrets.OTA_PUBLISH_TOKEN }}

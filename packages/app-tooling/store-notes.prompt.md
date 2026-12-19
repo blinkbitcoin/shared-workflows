@@ -29,7 +29,7 @@ notes exist.
 | Target | Field | Max length |
 | --- | --- | --- |
 | App Store | "What's New" | 4000 characters |
-| App Store | promotional text | 170 characters |
+| TestFlight | "What to Test" | 4000 characters |
 | Google Play | changelog | 500 characters |
 | Huawei AppGallery | changelog | 300 characters, 10 minimum |
 

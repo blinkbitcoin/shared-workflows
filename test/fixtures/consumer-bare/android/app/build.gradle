@@ -1,6 +1,10 @@
 apply plugin: "com.android.application"
 apply plugin: "com.facebook.react"
 
+// The upload key, when the Android lane passes it (see the consumer guide's
+// "A bare app's release signing"); the debug keystore when it does not.
+def uploadKeystore = project.findProperty('ANDROID_UPLOAD_STORE_FILE')
+
 android {
     namespace "com.example.bare"
     defaultConfig {
@@ -9,5 +13,20 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
         versionName "1.0"
+    }
+    signingConfigs {
+        release {
+            if (uploadKeystore) {
+                storeFile file(uploadKeystore)
+                storePassword project.property('ANDROID_UPLOAD_STORE_PASSWORD')
+                keyAlias project.property('ANDROID_UPLOAD_KEY_ALIAS')
+                keyPassword project.property('ANDROID_UPLOAD_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig uploadKeystore ? signingConfigs.release : signingConfigs.debug
+        }
     }
 }

@@ -339,6 +339,36 @@ vc_min_sdk_verdict() { # <actual> <minimum>
   fi
 }
 
+# The platform floor a store holds a build to (versions.json platforms): the
+# Xcode and iOS SDK an iOS app was built with and the lowest iOS it supports,
+# the SDK an Android app compiles against and targets. ok when ACTUAL is the
+# pinned MINIMUM or newer. version_at_least is common.sh's; a script that
+# sourced only this file gets it here.
+command -v version_at_least >/dev/null 2>&1 || source "${BASH_SOURCE[0]%/*}/common.sh"
+vc_version_at_least_verdict() { # <what> <actual> <minimum> <consequence of less>
+  local status=0
+  version_at_least "$2" "$3" || status=$?
+  case "$status" in
+    0) printf 'ok %s %s (>= %s)\n' "$1" "$2" "$3" ;;
+    1) printf 'FAIL %s %s is older than %s, the pinned one: %s\n' "$1" "$2" "$3" "$4" ;;
+    *) printf 'FAIL could not read the %s (got %s)\n' "$1" "${2:-<empty>}" ;;
+  esac
+}
+
+# DTXcode, as a built app's Info.plist holds it (2720), as Xcode names its
+# version (27.2; 2721 is 27.2.1). Anything else comes back unchanged, for the
+# verdict to refuse.
+vc_xcode_version_from_dtxcode() { # <DTXcode>
+  case "$1" in
+    [0-9][0-9][0-9][0-9])
+      local version="$((10#${1:0:2})).${1:2:1}"
+      [ "${1:3:1}" = 0 ] || version="$version.${1:3:1}"
+      printf '%s\n' "$version"
+      ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
 # Is this artifact talking to a Metro dev server?
 #
 # The naive answer -- grep the bundle for `localhost:8081` -- is wrong twice

@@ -40,6 +40,8 @@ PACKAGE=sv.blink.reactnativemobiletemplate
 SHA='abababababababababababababababababababababababababababababababab'
 
 setup() {
+  # The platform pins the build is held to (ANDROID_TARGET_SDK, ANDROID_COMPILE_SDK).
+  source "$REPO_ROOT/scripts/lib/versions.sh"
   unset CI GITHUB_ACTIONS GITHUB_WORKSPACE WORKING_DIRECTORY APP_VERSION APP_BUILD_NUMBER ANDROID_PACKAGE \
     OTA_ENABLED OTA_CHANNEL BUILD_INFO_FILE ANDROID_HOME ANDROID_SDK_ROOT BUNDLETOOL_JAR ANDROID_MIN_SDK \
     ANDROID_MAPPING_TXT ANDROID_UPLOAD_CERT_SHA256
@@ -67,8 +69,8 @@ setup() {
 # The badging dump fake aapt2 prints: the release's package line, then $@.
 badging() {
   {
-    printf "package: name='%s' versionCode='42' versionName='1.2.3' compileSdkVersion='36'\n" "$PACKAGE"
-    printf "minSdkVersion:'24'\ntargetSdkVersion:'36'\n"
+    printf "package: name='%s' versionCode='42' versionName='1.2.3' compileSdkVersion='%s'\n" "$PACKAGE" "${COMPILE_SDK:-$ANDROID_COMPILE_SDK}"
+    printf "minSdkVersion:'24'\ntargetSdkVersion:'%s'\n" "${TARGET_SDK:-$ANDROID_TARGET_SDK}"
     printf "uses-permission: name='android.permission.INTERNET'\n"
     [ $# -eq 0 ] || printf '%s\n' "$@"
   } > "$BATS_TEST_TMPDIR/badging.txt"
@@ -189,7 +191,7 @@ failed_count() { sed -n 's/.* — [0-9]* checks, \([0-9]*\) failed,.*/\1/p' <<< 
 
 # Every check that has a row whether or not its tool is there. debug-signing is
 # absent: it only appears with --expect-debug-signing.
-TOOL_CHECKS='apk-manifest apk-package apk-version-name apk-version-code debuggable min-sdk aab-manifest
+TOOL_CHECKS='apk-manifest apk-package apk-version-name apk-version-code debuggable min-sdk target-sdk compile-sdk aab-manifest
 aab-version-code aab-version-name aab-matches-apk ota signature signing-cert'
 
 # --- well-formed artifacts --------------------------------------------------
@@ -205,6 +207,8 @@ aab-version-code aab-version-name aab-matches-apk ota signature signing-cert'
   for line in 'ok artifacts: app-release.aab + app-universal.apk' \
     "ok apk-manifest: $PACKAGE 1.2.3 (42)" "ok apk-package: $PACKAGE" 'ok apk-version-name: 1.2.3' \
     'ok apk-version-code: 42' 'ok debuggable: not debuggable' 'ok min-sdk: minSdk 24 (>= 24)' \
+    "ok target-sdk: target SDK $ANDROID_TARGET_SDK (>= $ANDROID_TARGET_SDK)" \
+    "ok compile-sdk: compile SDK $ANDROID_COMPILE_SDK (>= $ANDROID_COMPILE_SDK)" \
     "ok aab-manifest: $PACKAGE 1.2.3 (42)" 'ok aab-version-code: 42' 'ok aab-version-name: 1.2.3' \
     "ok aab-matches-apk: $PACKAGE 1.2.3 42" 'ok ota: updates enabled=true, matching OTA_ENABLED' \
     'ok ota-runtime-version: runtime version fp-abc matches the build fingerprint' \
@@ -222,11 +226,9 @@ aab-version-code aab-version-name aab-matches-apk ota signature signing-cert'
 # Past a pipe's buffer, `| head -1` exiting after the first line killed the sed
 # still writing with SIGPIPE, and pipefail ended the gate with 141.
 @test "the AAB manifest's first package and version win over thousands of later ones" {
-  local i
   artifacts
-  for ((i = 0; i < 15000; i++)); do
-    printf '<x android:versionCode="7" android:versionName="9.9.9" package="other.package"/>\n'
-  done >> "$BATS_TEST_TMPDIR/manifest.xml"
+  awk 'BEGIN { for (i = 0; i < 15000; i++) print "<x android:versionCode=\"7\" android:versionName=\"9.9.9\" package=\"other.package\"/>" }' \
+    >> "$BATS_TEST_TMPDIR/manifest.xml"
   verify "${RELEASE[@]}" "$aab" "$apk"
   contains "$output" "ok aab-manifest: $PACKAGE 1.2.3 (42)" || fail "$output"
   contains "$output" 'ok aab-version-code: 42' || fail "$output"
@@ -332,7 +334,7 @@ aab-version-code aab-version-name aab-matches-apk ota signature signing-cert'
   verify "${RELEASE[@]}" AAPT2_EMPTY=1 "$aab" "$apk"
   [ "$status" -eq 1 ] || fail "status $status: $output"
   local check
-  for check in apk-manifest apk-package apk-version-name apk-version-code debuggable min-sdk; do
+  for check in apk-manifest apk-package apk-version-name apk-version-code debuggable min-sdk target-sdk compile-sdk; do
     contains "$output" "FAIL $check: aapt2 could not read $apk" || fail "$check: $output"
   done
   contains "$output" 'skip aab-matches-apk: the APK manifest could not be read' || fail "$output"
@@ -374,6 +376,28 @@ aab-version-code aab-version-name aab-matches-apk ota signature signing-cert'
   contains "$output" 'FAIL min-sdk: minSdk 23 is below the supported minimum 24' || fail "$output"
   verify "${RELEASE[@]}" ANDROID_MIN_SDK=23 "$aab" "$apk"
   contains "$output" 'ok min-sdk: minSdk 23 (>= 23)' || fail "$output"
+}
+
+@test "a build that targets or compiles against less than the pinned SDK fails, and a newer one passes" {
+  artifacts
+  TARGET_SDK=1 COMPILE_SDK=2 badging
+  verify "${RELEASE[@]}" "$aab" "$apk"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "FAIL target-sdk: target SDK 1 is older than $ANDROID_TARGET_SDK, the pinned one: Google Play refuses an update that targets less" || fail "$output"
+  contains "$output" "FAIL compile-sdk: compile SDK 2 is older than $ANDROID_COMPILE_SDK, the pinned one" || fail "$output"
+  TARGET_SDK=99 COMPILE_SDK=99 badging
+  verify "${RELEASE[@]}" "$aab" "$apk"
+  contains "$output" "ok target-sdk: target SDK 99 (>= $ANDROID_TARGET_SDK)" || fail "$output"
+  contains "$output" "ok compile-sdk: compile SDK 99 (>= $ANDROID_COMPILE_SDK)" || fail "$output"
+}
+
+@test "a badging dump with no target or compile SDK fails both rows instead of passing them" {
+  artifacts
+  printf "package: name='%s' versionCode='42' versionName='1.2.3'\nminSdkVersion:'24'\n" "$PACKAGE" > "$BATS_TEST_TMPDIR/badging.txt"
+  verify "${RELEASE[@]}" "$aab" "$apk"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" 'FAIL target-sdk: could not read the target SDK (got <empty>)' || fail "$output"
+  contains "$output" 'FAIL compile-sdk: could not read the compile SDK (got <empty>)' || fail "$output"
 }
 
 # --- the AAB manifest -------------------------------------------------------

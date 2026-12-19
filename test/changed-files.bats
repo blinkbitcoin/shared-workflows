@@ -39,8 +39,7 @@ has_line() { grep -qxF "$1" <<<"$output"; }
 @test "any_path_matches is not fooled by an early grep exit on a long list" {
   # `printf | grep -q` under pipefail turns an early match into status 141.
   set -o pipefail
-  list="src/first.ts"
-  for i in $(seq 1 20000); do list+=$'\n'"docs/file$i.md"; done
+  list="src/first.ts"$'\n'"$(awk 'BEGIN { for (i = 1; i <= 20000; i++) print "docs/file" i ".md" }')"
   [ "$(any_path_matches '^src/' "$list")" = true ] || fail "an early match on a long list was not true"
 }
 

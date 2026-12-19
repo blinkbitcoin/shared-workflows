@@ -1,0 +1,41 @@
+# pr-release.yml on a push to main. release-please acts on github.repository,
+# which under act is this repository's snapshot (blinkbitcoin/shared-workflows),
+# and reads its release-please-config.json (separate-pull-requests, two
+# packages) through the fake GitHub's API. The snapshot is one commit that is
+# not a conventional one, so the seed job first pushes a feat commit outside
+# packages/app-tooling and a fix commit inside it onto main: release-please
+# then opens one release pull request per package, 0.31.0 for the root and
+# app-tooling 0.12.1 (no release or tag exists, so the manifest's versions are
+# the last ones), and the workflow dispatches self-ci.yml on each one's branch.
+on: push
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Push a feature and a fix onto main
+        env:
+          REPOSITORY: ${{ github.repository }}
+          TOKEN: ${{ github.token }}
+        run: |
+          git clone -q --branch main "https://github.com/$REPOSITORY.git" repository
+          cd repository
+          identity=(-c user.name=integration -c user.email=integration@example.invalid)
+          echo 'integration' > integration-feature.txt
+          git add integration-feature.txt
+          git "${identity[@]}" commit -q -m "feat(workflows): an integration feature"
+          echo 'integration' > packages/app-tooling/integration-fix.txt
+          git add packages/app-tooling/integration-fix.txt
+          git "${identity[@]}" commit -q -m "fix(app-tooling): an integration fix"
+          # actions/checkout's persisted credentials, which a push needs: GitHub refuses an anonymous one.
+          credentials="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c "http.extraheader=AUTHORIZATION: basic $credentials" push -q origin HEAD:refs/heads/main
+  release:
+    needs: seed
+    uses: ./.github/workflows/pr-release.yml
+    with:
+      ci-workflow: self-ci.yml

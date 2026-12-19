@@ -1,0 +1,24 @@
+# The negative of build-prepare: the same call with reserve-tag on, from a
+# caller that grants only `contents: read`. build-prepare.yml declares no
+# permissions at any level, so its Prepare job inherits that grant, and the
+# tag reservation (scripts/release/reserve-tag.sh, POST /git/refs) is a
+# contents write the GITHUB_TOKEN may not make: GitHub answers 403 "Resource
+# not accessible by integration", and the job fails. That is how v0.6.0
+# broke every consumer's internal release. The fake GitHub judges the write by
+# the job that sent it and logs it `forbidden`, the one this scenario expects.
+on: push
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    uses: ./.github/workflows/build-prepare.yml
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main
+      stage: internal
+      reserve-tag: true
+      require-green-workflow: ''
+      build-number-offset: 1000
+      environment-variables: >-
+        {"APP_VARIANT":"production","EXPO_PUBLIC_API_URL":"https://api.example.com/graphql","EXPO_PUBLIC_APP_NAME":"RN Mobile Template","EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE":"false"}

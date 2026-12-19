@@ -1,0 +1,13 @@
+# check.yml against the fixture consumer on a push to its default branch. The
+# gates that are off by default (generated, app-suites, prebuild, release) and
+# the pull request title lint are skipped; the rest run for real against the
+# package proxy and the fake GitHub.
+on: push
+permissions:
+  contents: read
+jobs:
+  caller:
+    uses: ./.github/workflows/check.yml
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main

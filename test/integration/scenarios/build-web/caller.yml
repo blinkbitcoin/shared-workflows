@@ -1,0 +1,19 @@
+# build-web.yml against the fixture consumer, without the deploy and without the
+# browser end-to-end run (e2e: false keeps Playwright's browser download out of
+# the sealed cell): the changes classifier, then the web export, which uploads
+# web-dist.
+on: push
+permissions:
+  contents: read
+  # build-web.yml's deploy job asks for these even with deploy off, and GitHub
+  # refuses to start a run whose called job asks for more than its caller grants.
+  pages: write
+  id-token: write
+jobs:
+  caller:
+    uses: ./.github/workflows/build-web.yml
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main
+      deploy: false
+      e2e: false

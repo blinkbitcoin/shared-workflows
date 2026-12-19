@@ -7,8 +7,10 @@
 # lockfile to commit and links the consumer guide.
 #
 # Covered here: a frozen install in the consumer root, a failed install and
-# every part of its message, no pnpm on PATH, and a working directory that does
-# not exist (the case the script's two-step `cd` exists for).
+# every part of its message, an install killed by a signal (exit 137, the
+# out-of-memory killer, and any other status above 128), which must not get the
+# lockfile advice, no pnpm on PATH, and a working directory that does not exist
+# (the case the script's two-step `cd` exists for).
 
 load test_helper
 
@@ -101,6 +103,43 @@ SH
     || fail "the annotation does not name the consumer root: $output"
   contains "$output" "%0AFix: if the lockfile is out of date" || fail "the fix is not on its own annotation line: $output"
   contains "$output" "docs/consumer-guide.md#60-second-start" || fail "the guide link is missing its anchor: $output"
+  ! contains "$output" "killed by signal" || fail "an ordinary failure was reported as a kill: $output"
+}
+
+@test "an install killed with exit 137 names the kill and the memory, not the lockfile" {
+  stub_cmd pnpm "exit 137"
+  run bash "$SCRIPT"
+  [ "$status" -eq 1 ] || fail "expected exit 1, got $status: $output"
+  contains "$output" "was killed by signal 9 (exit 137); the lockfile is not the cause" \
+    || fail "the kill is not named: $output"
+  contains "$output" "most often the runner running out of memory" || fail "the memory is not named: $output"
+  contains "$output" "fewer jobs in parallel" || fail "no smaller-parallelism advice: $output"
+  contains "$output" "larger runner" || fail "no larger-runner advice: $output"
+  ! contains "$output" "out of date with package.json" || fail "a kill got the lockfile advice: $output"
+}
+
+@test "an install that exits 1 keeps the lockfile message" {
+  stub_cmd pnpm "exit 1"
+  run bash "$SCRIPT"
+  [ "$status" -eq 1 ] || fail "expected exit 1, got $status: $output"
+  contains "$output" "if the lockfile is out of date with package.json" || fail "the lockfile advice is gone: $output"
+  ! contains "$output" "killed by signal" || fail "exit 1 was reported as a kill: $output"
+}
+
+@test "any status above 128 is a signal, named by its number" {
+  # 143 is SIGTERM (15): a cancelled job, not a lockfile.
+  stub_cmd pnpm "exit 143"
+  run bash "$SCRIPT"
+  [ "$status" -eq 1 ] || fail "expected exit 1, got $status: $output"
+  contains "$output" "killed by signal 15 (exit 143)" || fail "the signal is not named: $output"
+}
+
+@test "exit 128 is an ordinary failure, not a signal" {
+  # The boundary: only a status above 128 carries a signal number.
+  stub_cmd pnpm "exit 128"
+  run bash "$SCRIPT"
+  [ "$status" -eq 1 ] || fail "expected exit 1, got $status: $output"
+  contains "$output" "out of date with package.json" || fail "exit 128 lost the lockfile advice: $output"
 }
 
 @test "no pnpm on PATH names the missing command" {

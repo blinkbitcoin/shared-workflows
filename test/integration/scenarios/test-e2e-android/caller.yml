@@ -1,0 +1,21 @@
+# test-e2e.yml on Android only: the debug build, the emulator and the Maestro
+# flows against the fixture consumer's mock API. Slow, and it needs KVM.
+on: push
+permissions:
+  contents: read
+jobs:
+  caller:
+    uses: ./.github/workflows/test-e2e.yml
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main
+      default-branch: refs/heads/main
+      ios: false
+      android: true
+      dev-client: true
+      android-package: com.example.rnmt
+      ios-bundle-id: com.example.rnmt
+      ios-scheme: RNMobileTemplate
+      mock-api-command: pnpm dev:api
+      environment-variables: >-
+        {"APP_VARIANT":"production","EXPO_PUBLIC_API_URL":"https://api.example.com/graphql","EXPO_PUBLIC_APP_NAME":"RN Mobile Template","EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE":"false"}

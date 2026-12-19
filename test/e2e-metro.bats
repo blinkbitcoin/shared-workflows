@@ -3,7 +3,8 @@
 #
 # scripts/lib/e2e-metro.sh: the host-side services of the E2E env contract.
 # Covered here: the Metro and mock API port defaults, an override of each and
-# an empty mock API port kept empty (it disables the reverse), that sourcing it
+# an empty mock API port kept empty (it disables the reverse), the runner's
+# port offset added once however often the contract is sourced, that sourcing it
 # creates nothing, and workflows_metro_background starting its command in its
 # own process group with CI=1, the log and the pid file.
 load test_helper
@@ -12,7 +13,7 @@ setup() {
   export WORKFLOWS_OUT="$BATS_TEST_TMPDIR/out"
   export GITHUB_ENV="$BATS_TEST_TMPDIR/ghenv"
   : > "$GITHUB_ENV"
-  unset WORKFLOWS_METRO_PORT WORKFLOWS_MOCK_API_PORT
+  unset WORKFLOWS_METRO_PORT WORKFLOWS_MOCK_API_PORT WORKFLOWS_PORT_OFFSET WORKFLOWS_PORTS_RESOLVED
 }
 
 # The background command has written its whole line into metro.log.
@@ -39,6 +40,18 @@ metro_env() {
   WORKFLOWS_MOCK_API_PORT="" metro_env 'printf "[%s]\n" "$WORKFLOWS_MOCK_API_PORT"'
   [ "$status" -eq 0 ] || fail "status $status: $output"
   [ "$output" = "[]" ] || fail "an empty mock API port was defaulted: $output"
+}
+
+@test "the runner's port offset moves both ports once, however often the E2E contract is sourced" {
+  WORKFLOWS_PORT_OFFSET=100 metro_env 'source "$REPO_ROOT/scripts/lib/e2e-metro.sh"; source "$REPO_ROOT/scripts/lib/e2e-metro.sh"
+    bash -c "source \"\$REPO_ROOT/scripts/lib/common.sh\"; source \"\$REPO_ROOT/scripts/lib/e2e-metro.sh\"; printf \"%s|%s\\n\" \"\$WORKFLOWS_METRO_PORT\" \"\$WORKFLOWS_MOCK_API_PORT\""'
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ "$output" = "8181|8182" ] || fail "the offset was not added exactly once: '$output'"
+  WORKFLOWS_PORT_OFFSET=100 WORKFLOWS_MOCK_API_PORT="" metro_env 'printf "[%s]\n" "$WORKFLOWS_MOCK_API_PORT"'
+  [ "$output" = "[]" ] || fail "an empty mock API port was given a port: $output"
+  WORKFLOWS_PORT_OFFSET=bad metro_env 'echo sourced'
+  [ "$status" -eq 1 ] || fail "a bad offset was let through: $output"
+  contains "$output" "WORKFLOWS_PORT_OFFSET must be a whole number (got 'bad')" || fail "output: $output"
 }
 
 @test "sourcing it creates nothing and publishes nothing" {

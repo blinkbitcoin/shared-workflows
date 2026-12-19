@@ -100,8 +100,8 @@ ${CLAUDE_PLUGIN_ROOT}/skills/store-consoles/tests/run.sh
 
 Offline against a fake `gh` and scratch `REPO_ROOT`/`STORE_SETUP_DIR`
 directories — no network, no real console. Run it after touching
-`scripts/console-step.sh` or either reference file, and again as part of
-before committing.
+`scripts/console-step.sh` or any reference file, and again before
+committing.
 
 ## Common Mistakes
 

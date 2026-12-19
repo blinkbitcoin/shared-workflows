@@ -36,10 +36,10 @@ AVDMANAGER="$SDK/cmdline-tools/latest/bin/avdmanager"
 CATALOG="$SETUP_ROOT/node_modules/react-native/gradle/libs.versions.toml"
 [ -f "$CATALOG" ] || die "$CATALOG is missing. Run: bash $SETUP_SCRIPTS/toolchain.sh (or pnpm install)"
 pin() { sed -n "s/^$1 *= *\"\(.*\)\"/\1/p" "$CATALOG" | head -1; }
-COMPILE_SDK="$(pin compileSdk)"
-BUILD_TOOLS="$(pin buildTools)"
-NDK="$(pin ndkVersion)"
-[ -n "$COMPILE_SDK" ] && [ -n "$BUILD_TOOLS" ] && [ -n "$NDK" ] ||
+REACT_NATIVE_COMPILE_SDK="$(pin compileSdk)"
+REACT_NATIVE_BUILD_TOOLS="$(pin buildTools)"
+REACT_NATIVE_NDK="$(pin ndkVersion)"
+[ -n "$REACT_NATIVE_COMPILE_SDK" ] && [ -n "$REACT_NATIVE_BUILD_TOOLS" ] && [ -n "$REACT_NATIVE_NDK" ] ||
   die "could not read compileSdk/buildTools/ndkVersion from $CATALOG"
 
 case "$(uname -m)" in
@@ -48,7 +48,7 @@ case "$(uname -m)" in
 esac
 # Package names are SDK paths ("build-tools/36.0.0"); avdmanager still wants
 # the old semicolon form for the image, so both spellings are kept.
-SYSTEM_IMAGE="system-images/android-${SETUP_ANDROID_API_LEVEL}/google_apis/${ABI}"
+SYSTEM_IMAGE="system-images/android-${ANDROID_API_LEVEL}/default/${ABI}"
 SYSTEM_IMAGE_ID="${SYSTEM_IMAGE//\//;}"
 
 step "Android SDK in $SDK"
@@ -83,15 +83,24 @@ fi
 # package, not the whole list, and the log names the one that failed.
 installed() { [ -f "$SDK/$1/source.properties" ]; }
 read -ra agp_defaults <<<"$ANDROID_AGP_DEFAULT_PACKAGES"
-packages=(
+# React Native's own SDK, then what every app compiles against and targets
+# (versions.json platforms.android: an Expo app through the build-properties
+# preset, a bare one in android/build.gradle), each once when they are the same.
+wanted=(
   platform-tools
   emulator
-  "platforms/android-${COMPILE_SDK}"
-  "build-tools/${BUILD_TOOLS}"
-  "ndk/${NDK}"
+  "platforms/android-${REACT_NATIVE_COMPILE_SDK}"
+  "build-tools/${REACT_NATIVE_BUILD_TOOLS}"
+  "platforms/android-${ANDROID_COMPILE_SDK_PLATFORM}"
+  "build-tools/${ANDROID_BUILD_TOOLS}"
+  "ndk/${REACT_NATIVE_NDK}"
   "${agp_defaults[@]}"
   "$SYSTEM_IMAGE"
 )
+packages=()
+for package in "${wanted[@]}"; do
+  case " ${packages[*]-} " in *" $package "*) ;; *) packages+=("$package") ;; esac
+done
 missing=()
 for package in "${packages[@]}"; do
   installed "$package" || missing+=("$package")
@@ -123,11 +132,48 @@ step "emulator $SETUP_ANDROID_AVD_NAME"
 # without reading its prompt answer killed the whole script with status 141.
 avds="$("$SDK/emulator/emulator" -list-avds 2>/dev/null || true)"
 if grep -qx "$SETUP_ANDROID_AVD_NAME" <<<"$avds"; then
-  ok "$SETUP_ANDROID_AVD_NAME exists"
+  # An AVD made on an earlier pin keeps its old system image, so a machine set
+  # up before a bump would test on an older Android than CI. Its config.ini
+  # names the image; one on any other image is deleted, with its data, once
+  # the developer agrees, and created again. The config is read where the
+  # emulator looks for AVDs: ANDROID_AVD_HOME, else ANDROID_USER_HOME/avd, else
+  # ANDROID_EMULATOR_HOME/avd, else ~/.android/avd. An AVD whose config cannot
+  # be read there is never deleted: its image is unknown, and it is the
+  # developer's emulator with its data.
+  if [ -n "${ANDROID_AVD_HOME:-}" ]; then
+    avd_home="$ANDROID_AVD_HOME"
+  elif [ -n "${ANDROID_USER_HOME:-}" ]; then
+    avd_home="$ANDROID_USER_HOME/avd"
+  elif [ -n "${ANDROID_EMULATOR_HOME:-}" ]; then
+    avd_home="$ANDROID_EMULATOR_HOME/avd"
+  else
+    avd_home="$HOME/.android/avd"
+  fi
+  avd_config="$avd_home/$SETUP_ANDROID_AVD_NAME.avd/config.ini"
+  avd_image=""
+  if [ -r "$avd_config" ]; then
+    avd_image="$(sed -n '/^image\.sysdir\.1[[:space:]]*=/{s/^[^=]*=[[:space:]]*//;s/[[:space:]]*$//;p;q;}' "$avd_config" || true)"
+  fi
+  avd_recreate=0
+  if [ "${avd_image%/}" = "$SYSTEM_IMAGE" ]; then
+    ok "$SETUP_ANDROID_AVD_NAME exists"
+  elif [ -z "$avd_image" ]; then
+    warn "$SETUP_ANDROID_AVD_NAME exists, but $avd_config cannot be read, so its system image is unknown; it is left alone." \
+      "If it is not on $SYSTEM_IMAGE, delete it (\"$AVDMANAGER\" delete avd --name $SETUP_ANDROID_AVD_NAME) and run this again;" \
+      "if it lives somewhere else, set ANDROID_AVD_HOME to the directory that holds $SETUP_ANDROID_AVD_NAME.avd."
+  else
+    info "$SETUP_ANDROID_AVD_NAME is on $avd_image, not the pinned $SYSTEM_IMAGE; recreating it"
+    consent "Delete the emulator $SETUP_ANDROID_AVD_NAME, with its data, and create it again on $SYSTEM_IMAGE"
+    "$AVDMANAGER" delete avd --name "$SETUP_ANDROID_AVD_NAME" >/dev/null
+    avd_recreate=1
+  fi
 else
+  avd_recreate=1
+fi
+if [ "$avd_recreate" = 1 ]; then
   "$AVDMANAGER" create avd --name "$SETUP_ANDROID_AVD_NAME" \
     --package "$SYSTEM_IMAGE_ID" -d "$SETUP_ANDROID_AVD_DEVICE" >/dev/null <<<no
-  ok "created $SETUP_ANDROID_AVD_NAME ($SETUP_ANDROID_AVD_DEVICE, API $SETUP_ANDROID_API_LEVEL, $ABI)"
+  ok "created $SETUP_ANDROID_AVD_NAME ($SETUP_ANDROID_AVD_DEVICE, API $ANDROID_API_LEVEL, $ABI)"
 fi
 
 step "environment"

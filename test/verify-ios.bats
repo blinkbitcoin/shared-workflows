@@ -17,7 +17,7 @@
 # an .ipa; every usage error and a missing artifact (2); a repository root that
 # does not exist (2); and each FAIL (1) - no .app, an unsupported artifact, an
 # .ipa unzip cannot read, no Info.plist, a wrong version, build number or
-# bundle identifier, no executable, a simulator slice, codesign rejecting the
+# bundle identifier, no scene delegate, no executable, a simulator slice, codesign rejecting the
 # app, an ad-hoc signature, no provisioning profile, get-task-allow, OTA not
 # matching OTA_ENABLED, no update URL, a missing or stale fingerprint, the wrong
 # channel, a text bundle naming Metro, an EXPO_PUBLIC_* value not inlined, a
@@ -34,6 +34,9 @@ HERMES_MAGIC='\306\037\274\003\301\003\031\037'
 BINARY_UUID='UUID: 1A2B3C4D-0000-0000-0000-000000000001 (arm64) Fake'
 
 setup() {
+  # The platform pins the build is held to (IOS_XCODE_VERSION, IOS_SDK_VERSION,
+  # IOS_DEPLOYMENT_TARGET).
+  source "$REPO_ROOT/scripts/lib/versions.sh"
   unset CI GITHUB_ACTIONS GITHUB_WORKSPACE WORKING_DIRECTORY APP_VERSION APP_BUILD_NUMBER IOS_BUNDLE_ID \
     OTA_ENABLED OTA_CHANNEL BUILD_INFO_FILE
   local var
@@ -54,7 +57,9 @@ setup() {
 }
 
 # Fake plutil, lipo, codesign and dwarfdump in $bin, each recording its call.
-#   plutil -extract <key.path> raw -o - <plist>   python3's plistlib, as plutil reads it
+#   plutil -extract <key.path> raw -o - <plist>   python3's plistlib, as plutil reads it;
+#                                                 a dictionary or array fails, as with plutil
+#   plutil -extract <key.path> xml1 -o - <plist>  the value as an XML plist, any type
 #   lipo -archs <binary>                          the binary's text is its slice list
 #   codesign                                      $CODESIGN_VERIFY_EXIT and _OUT for
 #                                                 --verify, $CODESIGN_DETAILS for -dv
@@ -70,16 +75,22 @@ xcode_tools() {
 import os, plistlib, sys
 with open(os.environ["CALLS"], "a") as calls:
     calls.write("plutil " + " ".join(sys.argv[1:]) + "\n")
-key, path = sys.argv[2], sys.argv[-1]
+key, fmt, path = sys.argv[2], sys.argv[3], sys.argv[-1]
 try:
     with open(path, "rb") as f:
         value = plistlib.load(f)
 except Exception:
     sys.exit(1)
 for part in key.split("."):
+    if isinstance(value, list) and part.isdigit() and int(part) < len(value):
+        value = value[int(part)]
+        continue
     if not isinstance(value, dict) or part not in value:
         sys.exit(1)
     value = value[part]
+if fmt == "xml1":
+    sys.stdout.write(plistlib.dumps(value).decode())
+    sys.exit(0)
 if isinstance(value, (dict, list)):
     sys.exit(1)
 print(("true" if value else "false") if isinstance(value, bool) else value)
@@ -147,10 +158,17 @@ RELEASE=(APP_VERSION=1.2.3 APP_BUILD_NUMBER=42 IOS_BUNDLE_ID=sv.blink.reactnativ
 # defect overrides exactly that one thing, so a FAIL in its output can only be
 # the defect. Keys: version, build, bundle_id, arch, bundle (text|hermes|none),
 # expo (a plist to copy in as Expo.plist), fingerprint, executable, plist (no
-# to leave Info.plist out), at (the directory to put it in). Prints its path.
+# to leave Info.plist out), at (the directory to put it in), xcode (DTXcode,
+# the pinned Xcode by default), sdk (DTPlatformVersion) and minimum
+# (MinimumOSVersion), the pinned ones by default, scene (the scene delegate's
+# class, SceneDelegate by default; empty for a scene manifest that names none)
+# and manifest (no to leave the scene manifest out).
+# Prints its path.
 fake_app() {
   local version=1.2.3 build=42 bundle_id=sv.blink.reactnativemobiletemplate arch=arm64 bundle=hermes expo='' \
-    fingerprint='' executable=Fake plist=yes at="$dir" pair
+    fingerprint='' executable=Fake plist=yes at="$dir" xcode sdk="$IOS_SDK_VERSION" minimum="$IOS_DEPLOYMENT_TARGET" scene=SceneDelegate manifest=yes pair
+  # 27.2 is DTXcode 2720.
+  xcode="$(printf '%02d%d0' "${IOS_XCODE_VERSION%%.*}" "${IOS_XCODE_VERSION#*.}")"
   for pair in "$@"; do
     # shellcheck disable=SC2163  # the name is the pair's own key
     local "${pair?}"
@@ -164,6 +182,14 @@ fake_app() {
       printf '<key>CFBundleVersion</key><string>%s</string>\n' "$build"
       printf '<key>CFBundleIdentifier</key><string>%s</string>\n' "$bundle_id"
       [ -z "$executable" ] || printf '<key>CFBundleExecutable</key><string>%s</string>\n' "$executable"
+      [ -z "$xcode" ] || printf '<key>DTXcode</key><string>%s</string>\n' "$xcode"
+      [ -z "$sdk" ] || printf '<key>DTPlatformVersion</key><string>%s</string>\n' "$sdk"
+      [ -z "$minimum" ] || printf '<key>MinimumOSVersion</key><string>%s</string>\n' "$minimum"
+      if [ "$manifest" = yes ] && [ -n "$scene" ]; then
+        printf '<key>UIApplicationSceneManifest</key><dict><key>UISceneConfigurations</key><dict><key>UIWindowSceneSessionRoleApplication</key><array><dict><key>UISceneDelegateClassName</key><string>%s</string></dict></array></dict></dict>\n' "$scene"
+      elif [ "$manifest" = yes ]; then
+        printf '<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>\n'
+      fi
       printf '</dict></plist>\n'
     } > "$app/Info.plist"
   fi
@@ -238,10 +264,14 @@ PY
   contains "$output" 'ok build-number: 42' || fail "build number: $output"
   contains "$output" 'ok bundle-id: sv.blink.reactnativemobiletemplate' || fail "bundle id: $output"
   contains "$output" 'ok arch: arm64 only' || fail "arch: $output"
+  contains "$output" "ok xcode: Xcode $IOS_XCODE_VERSION (>= $IOS_XCODE_VERSION)" || fail "xcode: $output"
+  contains "$output" "ok ios-sdk: iOS SDK $IOS_SDK_VERSION (>= $IOS_SDK_VERSION)" || fail "ios-sdk: $output"
+  contains "$output" "ok minimum-ios: minimum iOS $IOS_DEPLOYMENT_TARGET (>= $IOS_DEPLOYMENT_TARGET)" || fail "minimum-ios: $output"
+  contains "$output" "ok scene-lifecycle: scene delegate SceneDelegate" || fail "scene-lifecycle: $output"
   contains "$output" 'ok ota: no updates configuration, matching OTA_ENABLED=false' || fail "ota: $output"
   contains "$output" 'ok hermes: Hermes bytecode' || fail "hermes: $output"
   contains "$output" 'ok dev-server: no development markers' || fail "dev-server: $output"
-  contains "$output" 'iOS artifact verification — 14 checks, 0 failed' || fail "tally: $output"
+  contains "$output" 'iOS artifact verification — 18 checks, 0 failed' || fail "tally: $output"
 }
 
 @test "the .app inside an .xcarchive is found and verified" {
@@ -396,12 +426,12 @@ PY
   verify "${RELEASE[@]}" "$app" --no-signing
   [ "$status" -eq 0 ] || fail "status $status: $output"
   local check
-  for check in version build-number bundle-id; do
+  for check in version build-number bundle-id xcode ios-sdk minimum-ios scene-lifecycle; do
     contains "$output" "skip $check: requires plutil, which is not on PATH" || fail "$check: $output"
   done
   verify "${RELEASE[@]}" "$app" --no-signing --strict
   [ "$status" -eq 1 ] || fail "--strict: status $status: $output"
-  for check in version build-number bundle-id; do
+  for check in version build-number bundle-id xcode ios-sdk minimum-ios scene-lifecycle; do
     contains "$output" "FAIL $check: requires plutil, which is not on PATH (--strict)" || fail "$check: $output"
   done
 }
@@ -413,6 +443,64 @@ PY
   verify "${RELEASE[@]}" CI=true "$app" --no-signing
   [ "$status" -eq 1 ] || fail "status $status: $output"
   contains "$output" 'FAIL version: requires plutil, which is not on PATH (--strict)' || fail "$output"
+}
+
+# --- platform ---------------------------------------------------------------
+
+@test "a build made with an older Xcode or SDK, or supporting an older iOS, fails each row" {
+  local app
+  app="$(fake_app xcode=2610 sdk=26.1 minimum=16.4)"
+  verify "${RELEASE[@]}" "$app" --no-signing
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "FAIL xcode: Xcode 26.1 is older than $IOS_XCODE_VERSION, the pinned one: App Store Connect refuses an upload built with less" || fail "$output"
+  contains "$output" "FAIL ios-sdk: iOS SDK 26.1 is older than $IOS_SDK_VERSION, the pinned one" || fail "$output"
+  contains "$output" "FAIL minimum-ios: minimum iOS 16.4 is older than $IOS_DEPLOYMENT_TARGET, the pinned one: the app would install on an iOS without what it uses" || fail "$output"
+}
+
+@test "a build whose Info.plist has no scene manifest fails scene-lifecycle: the iOS 27 SDK would stop it at launch" {
+  local app
+  app="$(fake_app manifest=no)"
+  verify "${RELEASE[@]}" "$app" --no-signing
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "FAIL scene-lifecycle: Info.plist has no scene manifest (UIApplicationSceneManifest): built with the iOS 27 SDK, the app stops at launch" || fail "$output"
+  # Only that row: the rest of the build is sound.
+  [ "$(grep -c '^FAIL' <<< "$output")" = 1 ] || fail "another row failed: $output"
+  # A bare app's delegate, named without its module, passes too.
+  app="$(fake_app at="$BATS_TEST_TMPDIR/bare" scene=SceneDelegate)"
+  verify "${RELEASE[@]}" "$app" --no-signing
+  [ "$status" -eq 0 ] || fail "bare: status $status: $output"
+  app="$(fake_app at="$BATS_TEST_TMPDIR/expo" 'scene=$(PRODUCT_MODULE_NAME).SceneDelegate')"
+  verify "${RELEASE[@]}" "$app" --no-signing
+  contains "$output" 'ok scene-lifecycle: scene delegate $(PRODUCT_MODULE_NAME).SceneDelegate' || fail "expo: $output"
+}
+
+# UIKit needs the manifest; the delegate's class may come from code instead,
+# from application(_:configurationForConnecting:options:).
+@test "a scene manifest that names no delegate passes scene-lifecycle, saying the delegate must come from code" {
+  local app
+  app="$(fake_app scene=)"
+  verify "${RELEASE[@]}" "$app" --no-signing
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "ok scene-lifecycle: scene manifest names no delegate class, so the app must return its UISceneConfiguration from application(_:configurationForConnecting:options:)" || fail "$output"
+}
+
+@test "a newer Xcode, with its patch release, passes" {
+  local app
+  app="$(fake_app xcode=9991 sdk=99.9)"
+  verify "${RELEASE[@]}" "$app" --no-signing
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "ok xcode: Xcode 99.9.1 (>= $IOS_XCODE_VERSION)" || fail "$output"
+  contains "$output" "ok ios-sdk: iOS SDK 99.9 (>= $IOS_SDK_VERSION)" || fail "$output"
+}
+
+@test "a plist without the build's Xcode, SDK or minimum iOS fails each row instead of passing it" {
+  local app
+  app="$(fake_app xcode= sdk= minimum=)"
+  verify "${RELEASE[@]}" "$app" --no-signing
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" 'FAIL xcode: could not read the Xcode (got <empty>)' || fail "$output"
+  contains "$output" 'FAIL ios-sdk: could not read the iOS SDK (got <empty>)' || fail "$output"
+  contains "$output" 'FAIL minimum-ios: could not read the minimum iOS (got <empty>)' || fail "$output"
 }
 
 # --- architecture -----------------------------------------------------------
@@ -465,12 +553,12 @@ PY
 # Past a pipe's buffer, `| head -1` exiting after the first line killed the sed
 # still writing with SIGPIPE, and pipefail ended the gate with 141.
 @test "signing takes the first authority and team out of thousands of lines" {
-  local app i
+  local app
   app="$(fake_app)"
   printf 'profile' > "$app/embedded.mobileprovision"
   {
     printf 'Authority=Apple Distribution: Blink (TEAM123)\nTeamIdentifier=TEAM123\n'
-    for ((i = 0; i < 15000; i++)); do printf 'Authority=Apple Root CA\nTeamIdentifier=OTHER\n'; done
+    awk 'BEGIN { for (i = 0; i < 15000; i++) print "Authority=Apple Root CA\nTeamIdentifier=OTHER" }'
   } > "$BATS_TEST_TMPDIR/details.txt"
   verify "${RELEASE[@]}" CODESIGN_DETAILS_FILE="$BATS_TEST_TMPDIR/details.txt" "$app"
   [ "$status" -eq 0 ] || fail "status $status: $output"

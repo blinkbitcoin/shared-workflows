@@ -1,0 +1,14 @@
+{
+  "jobs": {
+    "retry": "success"
+  },
+  "github": {
+    "runs": [
+      {
+        "id": 4242,
+        "status": "queued",
+        "reruns": 1
+      }
+    ]
+  }
+}

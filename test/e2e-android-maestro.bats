@@ -9,6 +9,9 @@
 load test_helper
 
 setup() {
+  # The ports are the job's own: a runner's .env (WORKFLOWS_PORT_OFFSET) or a
+  # developer's shell must not move the ports these tests assert.
+  unset WORKFLOWS_PORT_OFFSET WORKFLOWS_METRO_PORT WORKFLOWS_MOCK_API_PORT WORKFLOWS_PORTS_RESOLVED
   export GITHUB_WORKSPACE="$BATS_TEST_TMPDIR/app" WORKING_DIRECTORY=.
   export WORKFLOWS_OUT="$BATS_TEST_TMPDIR/out"
   export HOME="$BATS_TEST_TMPDIR/home"
@@ -59,7 +62,7 @@ maestro_calls() { grep '^maestro ' "$CALLS"; }
   contains "$calls" "adb reverse tcp:8081 tcp:8081" || fail "calls: $calls"
   contains "$calls" "adb reverse tcp:8082 tcp:8082" || fail "calls: $calls"
   contains "$calls" "adb shell am start -n com.example.app/.MainActivity" || fail "calls: $calls"
-  [ "$(maestro_calls)" = "maestro test .maestro --platform android -e APP_ID=com.example.app --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml" ] \
+  [ "$(maestro_calls)" = "maestro test .maestro --platform android -e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT=8082 -e WORKFLOWS_METRO_PORT=8081 --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml" ] \
     || fail "maestro: $(maestro_calls)"
   contains "$output" "Android: Maestro ran 2 flow(s)" || fail "output: $output"
 }
@@ -106,6 +109,9 @@ maestro_calls() { grep '^maestro ' "$CALLS"; }
 
 @test "a launch that fails stops before the suite" {
   rm "$WORKFLOWS_OUT/metro.log"
+  # No Metro answers: a real curl would ask the machine's own port, where a
+  # developer's Metro may be serving (one did, and the launch went ahead).
+  stub_cmd curl 'exit 7'
   suite
   [ "$status" -ne 0 ] || fail "ran after a failed launch: $output"
   contains "$output" "app-launch.sh android failed" || fail "output: $output"
@@ -143,6 +149,39 @@ maestro_calls() { grep '^maestro ' "$CALLS"; }
 @test "the caller's arguments go to maestro test last, after every flag the script sets" {
   run bash "$REPO_ROOT/scripts/e2e/android-maestro.sh" --include-tags smoke --exclude-tags slow
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$(maestro_calls)" = "maestro test .maestro --platform android -e APP_ID=com.example.app --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml --include-tags smoke --exclude-tags slow" ] \
+  [ "$(maestro_calls)" = "maestro test .maestro --platform android -e APP_ID=com.example.app -e WORKFLOWS_MOCK_API_PORT=8082 -e WORKFLOWS_METRO_PORT=8081 --debug-output $WORKFLOWS_OUT/maestro --flatten-debug-output --format junit --output $WORKFLOWS_OUT/maestro/junit.xml --include-tags smoke --exclude-tags slow" ] \
     || fail "maestro: $(maestro_calls)"
+}
+
+@test "finds maestro in ~/.maestro/bin, where its installer puts it" {
+  mkdir -p "$HOME/.maestro/bin"
+  # as_fakes made maestro a link to the runner, which runs .maestro.fake beside it
+  mv "$bin/maestro" "$bin/.maestro.fake" "$HOME/.maestro/bin/"
+  suite
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+}
+
+@test "a maestro on PATH wins over a stale one in ~/.maestro/bin" {
+  mkdir -p "$HOME/.maestro/bin"
+  printf '#!/usr/bin/env bash\nprintf "stale-maestro %%s\\n" "$*" >> "$CALLS"\nexit 1\n' > "$HOME/.maestro/bin/maestro"
+  chmod +x "$HOME/.maestro/bin/maestro"
+  suite
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  ! grep -q '^stale-maestro' "$CALLS" || fail "ran the copy in ~/.maestro/bin: $(cat "$CALLS")"
+}
+
+@test "maestro runs with its analytics off" {
+  # as_fakes made maestro a link to the runner, which runs .maestro.fake beside it
+  cat > "$bin/.maestro.fake" <<'STUB'
+#!/usr/bin/env bash
+printf 'analytics-off=%s\n' "${MAESTRO_CLI_NO_ANALYTICS:-}" >> "$CALLS"
+set -- "$@" ""
+out=""
+while [ "$#" -gt 1 ]; do [ "$1" = --output ] && out="$2"; shift; done
+[ -n "$out" ] && printf '<testsuites tests="1"/>\n' > "$out"
+exit 0
+STUB
+  suite
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  grep -qx 'analytics-off=1' "$CALLS" || fail "calls: $(cat "$CALLS")"
 }

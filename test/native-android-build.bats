@@ -20,6 +20,10 @@ printf 'gradlew %s | cwd=%s\n' "$*" "$PWD" >> "$CALLS"
 [ "${GRADLE_STATUS:-0}" -eq 0 ] || exit "$GRADLE_STATUS"
 [ -n "${GRADLE_NO_APK:-}" ] && exit 0
 mkdir -p app/build/outputs/apk/debug
+if [ -n "${GRADLE_SPLITS:-}" ]; then
+  for abi in $GRADLE_SPLITS; do printf 'apk\n' > "app/build/outputs/apk/debug/app-$abi-debug.apk"; done
+  exit 0
+fi
 printf 'apk\n' > app/build/outputs/apk/debug/app-debug.apk
 STUB
   chmod +x "$GITHUB_WORKSPACE/android/gradlew"
@@ -58,4 +62,20 @@ STUB
   [ "$status" -ne 0 ] || fail "passed with no APK: $output"
   contains "$output" "assembleDebug succeeded but $root/android/app/build/outputs/apk/debug/app-debug.apk is missing" \
     || fail "output: $output"
+}
+
+# ABI splits on for the debug build: Gradle writes one APK per ABI and a
+# universal one, never app-debug.apk, which the cache, the artifact and the
+# install all take. The failure names what it found and the switch to turn off.
+@test "a debug build split by ABI fails naming the APKs it wrote and how to turn the splits off" {
+  GRADLE_SPLITS="x86_64 universal" run bash "$REPO_ROOT/scripts/native/android-build.sh"
+  [ "$status" -eq 1 ] || fail "expected 1, got $status: $output"
+  contains "$output" "::error::assembleDebug wrote app-universal-debug.apk app-x86_64-debug.apk in $root/android/app/build/outputs/apk/debug, not app-debug.apk: ABI splits are on for the debug build" \
+    || fail "the APKs found are not named: $output"
+  contains "$output" "Fix: turn ABI splits off for debug builds in android/app/build.gradle" || fail "no fix: $output"
+  contains "$output" 'it.toLowerCase().contains("debug")' || fail "the fix does not show the debug-task switch: $output"
+  contains "$output" "consumer-guide.md#a-bare-apps-e2e-build" || fail "no contract link: $output"
+  grep -qx "### A bare app's E2E build" "$REPO_ROOT/docs/consumer-guide.md" || fail "the guide has no section the link lands on"
+  not_contains "$output" "is missing" || fail "fell through to the generic message: $output"
+  [ ! -s "$GITHUB_OUTPUT" ] || fail "published an apk output: $(cat "$GITHUB_OUTPUT")"
 }

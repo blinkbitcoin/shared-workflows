@@ -424,14 +424,10 @@ EXPO_PUBLIC_WEB_DOMAIN' ] || fail "$output"
 # Past a pipe's buffer, `| head -1` exiting after the first line killed the
 # stage still writing with SIGPIPE, and pipefail failed the helper with 141.
 @test "the first match is taken out of thousands of matching lines, with status 0" {
-  local i
   {
     printf "package: name='first.package' versionCode='42' versionName='1.2.3'\nsdkVersion:'24'\n"
     printf '{"expo-channel-name":"production"}\n'
-    for ((i = 0; i < 15000; i++)); do
-      printf "package: name='other.package' versionCode='7'\nsdkVersion:'99'\n"
-      printf '{"expo-channel-name":"other"}\n'
-    done
+    awk -v q="'" 'BEGIN { for (i = 0; i < 15000; i++) print "package: name=" q "other.package" q " versionCode=" q "7" q "\nsdkVersion:" q "99" q "\n{\"expo-channel-name\":\"other\"}" }'
   } > "$dir/many.txt"
   lib "vc_badging_field \"\$(cat '$dir/many.txt')\" name"
   [ "$status" -eq 0 ] || fail "badging field exited $status"

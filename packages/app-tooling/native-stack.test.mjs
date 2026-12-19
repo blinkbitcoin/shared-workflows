@@ -40,7 +40,7 @@ function tree(files = {}, { git = false } = {}) {
   return root;
 }
 
-const EXPO = JSON.stringify({ dependencies: { expo: '~57.0.0' } });
+const EXPO = JSON.stringify({ dependencies: { expo: '~58.1.2' } });
 
 /** A stream stand-in that keeps what was written. */
 function sink() {

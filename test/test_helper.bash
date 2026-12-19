@@ -26,6 +26,28 @@ fail() {
   return 1
 }
 
+# Set the shared npm versions in a consumer's package.json, as sync-tooling would
+# for an app of STACK (bare unless named) running the checks and unit
+# profiles: the contract's
+# dev-dependency-pins row reads them from packages/app-tooling/dev-dependencies,
+# so a consumer meant to pass takes them from there, never written by hand. An
+# Expo app also gets the SDK-tied packages expo install adds.
+with_shared_pins() { # <package.json> [stack]
+  node --input-type=module - "$1" "$REPO_ROOT/packages/app-tooling/lib/sync-dependencies.mjs" "${2:-bare}" <<'NODE'
+import { readFileSync, writeFileSync } from 'node:fs';
+const [file, module, stack] = process.argv.slice(2);
+const { applyDevDependencies, devDependencyDrift, readDevDependencies, wantedExpoPackages, wantedDevDependencies } = await import(module);
+const pkg = JSON.parse(readFileSync(file, 'utf8'));
+const app = { stack, profiles: new Set(['checks', 'unit']) };
+const out = applyDevDependencies(pkg, devDependencyDrift(pkg, wantedDevDependencies(readDevDependencies(), app)));
+// And the SDK-tied packages `expo install` adds, at whatever version it would pick.
+for (const name of wantedExpoPackages(readDevDependencies(), app)) {
+  if (!out.dependencies?.[name] && !out.devDependencies?.[name]) out.dependencies = { ...out.dependencies, [name]: '*' };
+}
+writeFileSync(file, `${JSON.stringify(out, null, 2)}\n`);
+NODE
+}
+
 # stub_cmd NAME [BODY | -] - put a fake NAME first on PATH for this test.
 #
 # The fake appends its arguments, joined by spaces, as one line to its call log
@@ -33,12 +55,16 @@ fail() {
 # with the call's arguments in "$@": its output is the fake's output and its
 # exit status the fake's. No BODY exits 0 silently; `-` reads BODY from stdin,
 # for a heredoc. The fake runs under /bin/bash, named by path, so it still runs
-# when a case narrows PATH to the fakes alone. The fakes live in
+# when a case narrows PATH to the fakes alone. A call of 512 bytes or more is
+# appended with one write(2), through perl named by its full path, because
+# bash writes a long line in pieces and two fakes running at once (a script's
+# parallel jobs) would splice their lines together. The fakes live in
 # $BATS_TEST_TMPDIR/stub-bin, so every test gets its own and parallel tests
 # never share one. Stubbing NAME again replaces the fake and keeps its log.
 # Like every fake made by as_fakes, it is a link to the shared runner.
 stub_cmd() {
-  local name="$1" body="${2:-exit 0}" dir="$BATS_TEST_TMPDIR/stub-bin" log
+  local name="$1" body="${2:-exit 0}" dir="$BATS_TEST_TMPDIR/stub-bin" log perl
+  perl="$(command -v perl || true)"
   [ "$body" != - ] || body="$(cat)"
   log="$(stub_log "$name")"
   mkdir -p "$dir" "${log%/*}"
@@ -50,7 +76,9 @@ stub_cmd() {
   rm -f "$dir/$name"
   {
     printf '#!/bin/bash\n'
-    printf 'printf '\''%%s\\n'\'' "$*" >> %q\n' "$log"
+    printf '__stub_call="$*"\n'
+    printf 'if [ "${#__stub_call}" -lt 512 ] || [ -z %q ]; then printf '\''%%s\\n'\'' "$__stub_call" >> %q\n' "$perl" "$log"
+    printf 'else %q -e '\''open(my $f, ">>", $ARGV[0]) or die "$ARGV[0]: $!"; syswrite($f, "$ARGV[1]\\n") or die "$ARGV[0]: $!"'\'' %q "$__stub_call"; fi\n' "${perl:-perl}" "$log"
     printf '%s\n' "$body"
   } > "$dir/$name"
   as_fakes "$dir/$name"
@@ -59,6 +87,25 @@ stub_cmd() {
 stub_log() { printf '%s\n' "$BATS_TEST_TMPDIR/stub-calls/$1.log"; }
 # stub_calls NAME - every call the fake NAME received, one line each, oldest first.
 stub_calls() { cat "$(stub_log "$1")"; }
+
+# refuse_git_commits [ALLOWED] - put a git first on PATH that lets the first
+# ALLOWED commits through (none by default) and refuses every later one, and
+# hands every other git command to the real git. The way to make a script's
+# own commit fail when the script runs git with the repository's hooks off.
+refuse_git_commits() {
+  local allowed="${1:-0}" real
+  real="$(command -v git)" || { fail "refuse_git_commits: git is not installed"; return 1; }
+  stub_cmd git - <<EOF
+for arg in "\$@"; do
+  [ "\$arg" = commit ] || continue
+  seen="\$(cat "$BATS_TEST_TMPDIR/commits-seen" 2>/dev/null || echo 0)"
+  echo "\$((seen + 1))" > "$BATS_TEST_TMPDIR/commits-seen"
+  [ "\$seen" -lt $allowed ] || { echo "refusing the commit" >&2; exit 1; }
+  break
+done
+exec "$real" "\$@"
+EOF
+}
 
 # as_fakes FILE... - turn each script FILE a test just wrote into a fake that
 # costs no fresh executable: its text moves to .<name>.fake beside it and FILE

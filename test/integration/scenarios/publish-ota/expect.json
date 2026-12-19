@@ -1,0 +1,35 @@
+{
+  "jobs": {
+    "prepare": "success",
+    "release": "success",
+    "ota/Publish OTA/Publish": "success"
+  },
+  "artifacts": [
+    "build-info",
+    "ota-export-internal"
+  ],
+  "github": {
+    "releases": [
+      {
+        "tag": "v0.10.3-build.1272",
+        "prerelease": true,
+        "assets": ["build-info.json"]
+      }
+    ]
+  },
+  "ota": {
+    "ios": [
+      { "branch": "internal", "runtimeVersion": "<any>", "status": "finished", "rolloutPercentage": 100 }
+    ],
+    "android": [
+      { "branch": "internal", "runtimeVersion": "<any>", "status": "finished", "rolloutPercentage": 100 }
+    ],
+    "manifests": [
+      { "channel": "internal", "platform": "ios", "status": 200, "served": "manifest" },
+      { "channel": "internal", "platform": "android", "status": 200, "served": "manifest" }
+    ]
+  },
+  "requests": {
+    "ota": ">=5"
+  }
+}

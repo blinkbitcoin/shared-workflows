@@ -25,7 +25,7 @@ on:
       macos-runner:
         description: Runner label for the lane job when macos-enabled is true
         type: string
-        default: 'macos-26'
+        default: 'xcode-27'
       native-cache-version:
         description: Native cache key prefix (unused by this workflow; carried for input-set consistency across the family)
         type: string
@@ -51,8 +51,8 @@ on:
           branch here - the dry run walks the exact same code path a real
           run does, resolving credentials, building the lane's arguments and
           validating metadata paths, and stops short of only the store call
-          itself. Same name and meaning as the template's cd-store-listing.yml
-          `dry_run` dispatch input, which already forwards its own flag here
+          itself. Same name and meaning as publish-store-listing.yml's
+          `dry-run` input, which already forwards its own flag here
           through `environment-variables`' DRY_RUN key; this input is OR'd with
           that one (see the Fastlane lane step) so neither can disarm the other.
         type: boolean
@@ -244,7 +244,7 @@ jobs:
           ruby-enabled: ${{ inputs.ruby-enabled }}
       - name: Download artifacts
         if: ${{ inputs.artifacts != '' }}
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ inputs.artifacts }}
           # One flat directory: a lane is given file paths, not artifact names,
@@ -283,8 +283,8 @@ jobs:
           # replacing it: a step's own `env:` wins over an inherited
           # $GITHUB_ENV value of the same name, so writing this input's value
           # alone would silently override - and could disarm - a caller like
-          # the template's cd-store-listing.yml, which forwards its own
-          # dry_run dispatch input (default true) through environment-variables' DRY_RUN
+          # publish-store-listing.yml, which forwards its own
+          # dry-run input (default true) through environment-variables' DRY_RUN
           # key rather than through this input.
           DRY_RUN: ${{ (inputs.dry-run || env.DRY_RUN == '1') && '1' || '0' }}
           # The lanes read their binaries out of WORKFLOWS_OUTPUT_DIR, but this

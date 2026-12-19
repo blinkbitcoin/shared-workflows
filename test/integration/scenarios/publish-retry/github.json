@@ -1,0 +1,5 @@
+{
+  "runs": [
+    { "id": 4242, "repository": "blinkbitcoin/react-native-mobile-template", "workflow": "cd-beta.yml", "head_sha": "1111111111111111111111111111111111111111", "head_branch": "main", "status": "completed", "conclusion": "failure", "reruns": 0 }
+  ]
+}

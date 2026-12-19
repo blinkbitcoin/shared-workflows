@@ -1,6 +1,6 @@
 # 11. The release chain is plain `workflow_dispatch`, not a GitHub App
 
-- **Status:** Accepted
+- **Status:** Accepted. Dispatch stays the default, but an optional App is accepted since: shared-workflows' `pr-release.yml` takes `RELEASE_TAGGER_APP_ID` and `RELEASE_TAGGER_APP_PRIVATE_KEY` (or a `RELEASE_PLEASE_TOKEN`), and with the App's two secrets release-please acts as the App, so the release PR's own `pull_request` run is a real one. Without them, "No App, no secrets" below still holds.
 - **Date:** 2026-09-18
 
 ## Context

@@ -1,6 +1,6 @@
 # 20. Huawei AppGallery on every tier, because a tier is a submit flag
 
-- **Status:** Accepted
+- **Status:** Accepted. The lanes it cites ship in shared-workflows' `packages/app-tooling/fastlane/` since #198 (2026-10-02), not in the template's `fastlane/`. The `huawei-binary` job is gone: the Huawei jobs download the `.aab` from the tag themselves, and on beta `promote-huawei` (shared-workflows' `publish-beta.yml`) waits for `github-release`, which moves the bundle onto that tag; the decision stands.
 - **Date:** 2026-09-21
 
 ## Context

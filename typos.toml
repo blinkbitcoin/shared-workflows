@@ -1,7 +1,9 @@
 [files]
 # docs/superpowers/ is history: plans and specs as they were written, which a
-# spell check would only make someone edit.
-extend-exclude = ["test/fixtures/**", "plugins/*/skills/*/tests/fixtures/**", "docs/superpowers/**", "CHANGELOG.md", ".git/**"]
+# spell check would only make someone edit. The integration harness's
+# consumer migrations are the template's own files and lockfile (package names
+# such as anser), which the template's spell check holds.
+extend-exclude = ["test/fixtures/**", "test/integration/consumer-migrations/*.patch", "plugins/*/skills/*/tests/fixtures/**", "docs/superpowers/**", "CHANGELOG.md", ".git/**"]
 
 [default]
 extend-ignore-re = [
@@ -20,6 +22,10 @@ udid = "udid"
 UDID = "UDID"
 # Ruby's File::WRONLY (write only), in the lanes the package ships.
 WRONLY = "WRONLY"
+# Core Audio Format, an asset extension React Native loads with require(), in the oxlint preset.
+caf = "caf"
+# Python's certificate authority bundle package, which the integration runner image installs.
+certifi = "certifi"
 
 [default.extend-identifiers]
 # typos splits this on the case change (PN + Gs) and flags "PN"; treat the
