@@ -258,3 +258,14 @@ sum() { cksum < "$1"; }
   openssl x509 -in "$CA_DIR/ca.pem" -noout -text | grep -q 'Subject Key Identifier' || fail "the remade ca.pem has no subject key identifier"
   openssl verify -CAfile "$CA_DIR/ca.pem" "$CA_DIR/server.pem" || fail "server.pem was not re-issued under the new authority"
 }
+
+@test "thousands of hosts: the subject is the first of them, in sorted order" {
+  # More than a pipe holds (64 KiB) of host names: a `| head -n 1` leaves the
+  # writer dead of SIGPIPE, and pipefail ends the script with 141.
+  local hosts
+  hosts="$(awk 'BEGIN { for (i = 0; i < 3000; i++) printf "host-%05d.with-a-rather-long-name-to-fill-the-pipe.example\n", i }')"
+  # shellcheck disable=SC2086 # one argument per host
+  run bash "$SCRIPT" "$CA_DIR" aaa.example $hosts
+  [ "$status" -eq 0 ] || fail "status $status: ${output:0:500}"
+  openssl x509 -in "$CA_DIR/server.pem" -noout -subject | grep -q 'CN *= *aaa.example$' || fail "subject: $(openssl x509 -in "$CA_DIR/server.pem" -noout -subject)"
+}

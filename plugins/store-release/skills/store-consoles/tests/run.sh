@@ -249,6 +249,36 @@ check "console-step.sh prints that note in the step's Then: line" "yes" \
     grep '^Then:' | grep -qF 'state.sh note production_match_git_url' && echo yes || echo no)"
 
 echo
+echo "a reference file too large for a pipe's buffer"
+
+# The block's first line and the heading's first match are each read through a
+# pipe; a reader that quits early leaves the writer dying of SIGPIPE, which
+# pipefail turns into a failure (or an empty value) above 64 KiB. One copy of
+# the skill with an apple.md of one big block, then thousands of duplicate
+# headings, drives both.
+BIG_SKILL="$WORK/big-skill"
+mkdir -p "$BIG_SKILL/references"
+cp -R "$SKILL_DIR/scripts" "$BIG_SKILL/scripts"
+cp "$GOOGLE_MD" "$HUAWEI_MD" "$BIG_SKILL/references/"
+awk 'BEGIN {
+  print "### `apple-enrolment` — First title"
+  print "**Console:** Apple Developer — https://developer.apple.com/programs/"
+  print "**Click-path:** developer.apple.com/programs → Enroll"
+  print "**Enter:** the legal name, from the human"
+  print "**Take away:** enrolment status"
+  print "**Confirm:** paid — charged immediately on submission"
+  print "**Browser mode:** fill the form up to payment, then hand over"
+  print "**Guided mode:** print the URL, then wait for the human"
+  print "**Then:** next `apple-agreements`"
+  for (i = 0; i < 20000; i++) print "filler line of the first block, long enough to fill a pipe buffer quickly"
+  for (i = 0; i < 5000; i++) print "### `apple-enrolment` — Duplicate heading with a long title " i " to fill the buffer of grep -n"
+}' >"$BIG_SKILL/references/apple.md"
+out=$(FAKE_GH_VARS="$VARS_PLACEHOLDER" "$BIG_SKILL/scripts/console-step.sh" apple-enrolment 2>&1)
+check "a huge reference file still resolves the first block" "0" "$?"
+check "the title is the first heading's, not empty" "yes" \
+  "$(grep -qF 'First title' <<<"$out" && echo yes || echo no)"
+
+echo
 echo "-------------------------------------"
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

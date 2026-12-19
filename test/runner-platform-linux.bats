@@ -151,6 +151,13 @@ actions.runner.opt-actions-runners-9.service" ] || fail "$status: $output"
   contains "$output" "ok    x86_64, KVM in the kernel" || fail "RUNNER_NO_ANDROID_E2E=0 skipped the emulator check: $output"
 }
 
+@test "platform_check reads an os-release that repeats each key on thousands of lines, and takes the first" {
+  awk 'BEGIN { print "PRETTY_NAME=\"Ubuntu 24.04 LTS\""; print "ID=ubuntu"; print "VERSION_ID=\"24.04\""; for (i = 0; i < 20000; i++) { print "PRETTY_NAME=\"Ubuntu again\""; print "ID=ubuntu"; print "VERSION_ID=\"24.04\"" } }' >"$PLATFORM_OS_RELEASE"
+  in_platform platform_check
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "ok    Ubuntu 24.04, systemd, 200 GB free on /" || fail "output: $output"
+}
+
 @test "platform_check refuses no os-release, another distribution and another Ubuntu, naming the supported ones" {
   rm "$PLATFORM_OS_RELEASE"
   in_platform platform_check

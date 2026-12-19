@@ -418,7 +418,7 @@ vc_dev_server_verdict() { # <bundle path> <hermes|text>
       printf 'FAIL could not scan the bundle: %s\n' "${VC_GREP_ERROR:-grep failed with status $rc}"
     elif [ "$rc" -eq 0 ]; then
       printf 'FAIL bundle carries development markers: %s\n' \
-        "$(printf '%s\n' "$VC_GREP_OUTPUT" | sort -u | head -3 | paste -sd' ' - || true)"
+        "$(printf '%s\n' "$VC_GREP_OUTPUT" | sort -u | sed -n 1,3p | paste -sd' ' - || true)"
     else
       printf 'ok no development markers in the Hermes bundle\n'
     fi

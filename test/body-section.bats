@@ -24,6 +24,22 @@ lib() {
   ' _ "$REPO_ROOT" "$@"
 }
 
+# Past a pipe's buffer, `| head -1` exiting after the first rule killed the grep
+# still writing with SIGPIPE; the `|| true` then left `first` empty and the block
+# was appended after the footer instead of placed before the closing rule.
+@test "insert_before_footer finds the first rule among thousands of later ones" {
+  {
+    printf 'header\n---\n'
+    awk 'BEGIN { for (i = 0; i < 200000; i++) print "---" }'
+    printf 'footer text\n'
+  } > "$BODY"
+  printf 'the block\n' > "$BLOCK"
+  run lib insert_before_footer "$BODY" "$BLOCK"
+  [ "$status" -eq 0 ] || fail "exited $status"
+  [ "$(printf '%s\n' "$output" | tail -n 1)" = 'footer text' ] || fail "the block is not before the closing rule"
+  [ "$(printf '%s\n' "$output" | grep -c '^the block$')" -eq 1 ] || fail "the block is missing or repeated"
+}
+
 @test "render wraps the heading and the notes in the markers" {
   run lib render_section_block "Store notes" "$NOTES"
   [ "$status" -eq 0 ] || fail "exited $status: $output"

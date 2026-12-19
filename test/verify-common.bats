@@ -784,3 +784,17 @@ FAIL min-sdk: aapt2 could not read it' ] || fail "$output"
   lib_on "$bin:$(bare_path)" 'vc_find_bundletool || echo "rc=$?"'
   [ "$output" = 'rc=1' ] || fail "nothing: $output"
 }
+
+# The list is the first three of the unique markers, sorted. The writer in front
+# of the `sed` is `sort -u`, whose output is at most the five markers however
+# many matches there are, so this pins the result rather than a SIGPIPE.
+@test "a Hermes bundle with thousands of matches names only the first three markers" {
+  local words
+  hermes_bundle "$dir/index.android.bundle" >/dev/null
+  awk 'BEGIN { for (i = 0; i < 15000; i++) print "dev=true hot=true minify=false /.expo/.virtual-metro-entry index.bundle?platform=ios" }' \
+    >> "$dir/index.android.bundle"
+  lib "vc_dev_server_verdict '$dir/index.android.bundle' hermes"
+  contains "$output" 'FAIL bundle carries development markers: ' || fail "$output"
+  words="$(wc -w <<< "${output#FAIL bundle carries development markers: }")"
+  [ "$words" -eq 3 ] || fail "expected three markers, got $words: $output"
+}

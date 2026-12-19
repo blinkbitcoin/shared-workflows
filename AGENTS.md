@@ -234,6 +234,14 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   integer. A positional `${1:?usage: ...}` and the `rm -rf "${dir:?}/..."`
   guard on a lower-case local stay as they are.
   `test/no-bare-required-variable.bats` fails on a new bare check.
+- **Never pipe into `head`.** Under pipefail, `head` exiting after its lines
+  kills a stage still writing with SIGPIPE, and the pipeline fails with 141:
+  rarely below a pipe's 64 KiB buffer, almost always above it (it failed CI on
+  #227), and behind an `|| true` the script carries on with an empty value
+  instead. Take the first line with `| sed -n 1p` and the first three with
+  `| sed -n 1,3p`: sed reads to the end, so nothing upstream is left writing.
+  `test/no-pipe-into-head.bats` fails naming any pipe into `head` in a shell
+  script under `scripts/`, `plugins/` or `packages/`.
 - **Never set a locale as a command prefix in shell code.** Write
   `env LC_ALL=C sort`, not `LC_ALL=C sort`: with the prefix, bash itself
   switches locale for the one command, and a Homebrew bash on macOS doing that

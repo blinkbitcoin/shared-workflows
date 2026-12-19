@@ -47,7 +47,7 @@ bin="$home/bin/maestro"
 # `expected 2.10.0, got Anonymous analytics enabled...`. The env var alone
 # would fix today's banner; parsing is what survives the next one.
 maestro_version() {
-  "$1" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1
+  "$1" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sed -n 1p
 }
 
 installed_version() {

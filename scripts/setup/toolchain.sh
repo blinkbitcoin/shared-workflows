@@ -39,7 +39,7 @@ step "pinned tools (node, pnpm, java, ruby, linters)"
 retry 3 mise install --yes
 # From here on this script, and anything it runs, sees mise's versions.
 eval "$(cd "$SETUP_ROOT" && mise env --shell bash)"
-ok "java $(java -version 2>&1 | head -1 | cut -d'"' -f2), ruby $(ruby -e 'print RUBY_VERSION'), node $(node --version)"
+ok "java $(java -version 2>&1 | sed -n 1p | cut -d'"' -f2), ruby $(ruby -e 'print RUBY_VERSION'), node $(node --version)"
 
 if [ "$(os)" = darwin ]; then
   step "watchman"

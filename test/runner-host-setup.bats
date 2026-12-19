@@ -435,6 +435,14 @@ adapter_setup $HOME/linux-runner/recorder 1 linux-one linux-runner,no-android-e2
   [ ! -e "$HOME/.macos-runner" ] || fail "wrote the Mac's state directory"
 }
 
+@test "an adapter that declares its platforms on thousands of lines is read to the end, and its first line is used" {
+  recording_payload recorder
+  awk 'BEGIN { for (i = 0; i < 20000; i++) print "ADAPTER_PLATFORMS=\"macos\"" }' >>"$BASE/payload/runner/adapters/recorder.sh"
+  RUNNER_MODE=recorder run bash "$PAYLOAD_SCRIPT" --yes </dev/null
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$(cat "$CALLS")" "adapter_setup " || fail "calls: $(cat "$CALLS")"
+}
+
 @test "an adapter that declares no platforms is refused before it is sourced" {
   recording_payload recorder
   printf 'touch "$BASE/sourced"\n' >"$BASE/payload/runner/adapters/silent.sh"

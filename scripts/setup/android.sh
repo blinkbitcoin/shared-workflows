@@ -50,7 +50,7 @@ if [ "$sdk_only" = 1 ]; then
   esac
   # The command-line tools are Java programs, and the current ones need 17.
   have java || die "java is not on PATH; the Android command-line tools need Java 17 or later (on Ubuntu: sudo apt-get install openjdk-17-jdk-headless)"
-  java_version="$(java -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | head -n 1)"
+  java_version="$(java -version 2>&1 | sed -n 's/.*version "\([0-9]*\).*/\1/p' | sed -n 1p)"
   [ -n "$java_version" ] && [ "$java_version" -ge 17 ] ||
     die "java is ${java_version:-of an unknown version}; the Android command-line tools need Java 17 or later (on Ubuntu: sudo apt-get install openjdk-17-jdk-headless)"
 else
@@ -74,7 +74,7 @@ AVDMANAGER="$SDK/cmdline-tools/latest/bin/avdmanager"
 if [ "$sdk_only" = 0 ]; then
   CATALOG="$SETUP_ROOT/node_modules/react-native/gradle/libs.versions.toml"
   [ -f "$CATALOG" ] || die "$CATALOG is missing. Run: bash $SETUP_SCRIPTS/toolchain.sh (or pnpm install)"
-  pin() { sed -n "s/^$1 *= *\"\(.*\)\"/\1/p" "$CATALOG" | head -1; }
+  pin() { sed -n "s/^$1 *= *\"\(.*\)\"/\1/p" "$CATALOG" | sed -n 1p; }
   REACT_NATIVE_COMPILE_SDK="$(pin compileSdk)"
   REACT_NATIVE_BUILD_TOOLS="$(pin buildTools)"
   REACT_NATIVE_NDK="$(pin ndkVersion)"

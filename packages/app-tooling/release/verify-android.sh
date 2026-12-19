@@ -209,7 +209,7 @@ else
     if vc_contains "$aab_manifest" 'expo.modules.updates.ENABLED'; then
       ota_actual="$(printf '%s\n' "$aab_manifest" |
         grep -A2 'expo.modules.updates.ENABLED' |
-        sed -n 's/.*android:value="\([^"]*\)".*/\1/p' | head -1)"
+        sed -n 's/.*android:value="\([^"]*\)".*/\1/p' | sed -n 1p)"
       case "$ota_actual" in true | false) ;; *) ota_actual='absent' ;; esac
     fi
     vc_verdict ota "$(vc_ota_verdict "$ota_expected" "$ota_actual")"
@@ -222,7 +222,7 @@ else
       # `declared_rv=` assignment below, with no checklist and no reason.
       updates_meta() { # <meta-data name>
         printf '%s\n' "$aab_manifest" | grep -A2 "$1" |
-          sed -n 's/.*android:value="\([^"]*\)".*/\1/p' | head -1 || true
+          sed -n 's/.*android:value="\([^"]*\)".*/\1/p' | sed -n 1p || true
       }
       # A runtime version that does not match the fingerprint this build was
       # made from means the binary silently receives no updates for its life.
@@ -297,7 +297,7 @@ if [ -z "$apksigner" ]; then
 elif ! "$apksigner" verify --print-certs "$apk" >"$work/certs.txt" 2>"$work/certs.err"; then
   vc_fail signature "apksigner verify failed: $(tr '\n' ' ' <"$work/certs.err")"
 else
-  actual_sha="$(sed -n 's/.*SHA-256 digest: *\([0-9a-fA-F]*\).*/\1/p' "$work/certs.txt" | head -1)"
+  actual_sha="$(sed -n 's/.*SHA-256 digest: *\([0-9a-fA-F]*\).*/\1/p' "$work/certs.txt" | sed -n 1p)"
   vc_ok signature "apksigner verified $(basename "$apk")"
   # `--expect-debug-signing` is the unsigned build asserting what it is, not
   # waiving a check: gradle debug-signs the bundle, bundletool signs the APK
@@ -306,7 +306,7 @@ else
   # archive has nothing to check; an APK always does. A regression that produces
   # an unsigned or release-signed APK fails here by name.
   if [ -n "$expect_debug" ]; then
-    signer_dn="$(sed -n 's/.*certificate DN: *//p' "$work/certs.txt" | head -1)"
+    signer_dn="$(sed -n 's/.*certificate DN: *//p' "$work/certs.txt" | sed -n 1p)"
     vc_verdict debug-signing "$(vc_debug_signing_verdict "$signer_dn")"
   fi
   if [ -n "$cert_sha" ]; then

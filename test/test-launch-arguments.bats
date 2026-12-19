@@ -267,3 +267,13 @@ xcrun simctl delete FAKE-UDID" ] || fail "the device was not cleaned up: $(calls
   contains "$output" "could not delete the simulator" || fail "output: $output"
   contains "$output" "xcrun simctl delete FAKE-UDID" || fail "no fix: $output"
 }
+
+@test "a Maestro that prints thousands of numbers is read at its first one" {
+  # More than a pipe holds (64 KiB) of numbers: a `| head -1` leaves grep writing
+  # into a closed pipe, and `|| maestro_version=""` then calls it of no version.
+  awk -v pin="$MAESTRO_VERSION" 'BEGIN { print pin; for (i = 0; i < 20000; i++) print "9.9.9" }' > "$BATS_TEST_TMPDIR/versions"
+  export VERSIONS="$BATS_TEST_TMPDIR/versions"
+  stub_cmd maestro 'printf "maestro %s\n" "$*" >>"$CALLS"; [ "$1" != --version ] || cat "$VERSIONS"; exit 0'
+  launch_test
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+}

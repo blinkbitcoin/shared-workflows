@@ -45,7 +45,7 @@ export PATH="${MAESTRO_DIR:-$HOME/.maestro}/bin:$PATH"
 export MAESTRO_CLI_NO_ANALYTICS=1
 require_cmd xcrun maestro jq
 
-maestro_version="$(maestro --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)" || maestro_version=""
+maestro_version="$(maestro --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sed -n 1p)" || maestro_version=""
 [ "$maestro_version" = "$MAESTRO_VERSION" ] ||
   die "maestro is ${maestro_version:-of no version it would tell}, not the pinned $MAESTRO_VERSION. Install the pinned one with: bash scripts/ci/maestro-install.sh (into ~/.maestro; MAESTRO_DIR=<directory> for another place, which this script then reads too)"
 

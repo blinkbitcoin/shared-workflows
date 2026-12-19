@@ -237,6 +237,28 @@ review_codebase_on() { local path="$1"; shift; run env PATH="$path" "$@" "$BASH"
   [ ! -e "$RECORD/report-args" ] || fail "a report ran with no results"
 }
 
+@test "the first of thousands of results files is the one reported" {
+  fake_openant
+  cat > "$bin/openant" <<STUB
+#!/usr/bin/env bash
+if [ "\$1" = scan ]; then
+  while [ \$# -gt 0 ]; do [ "\$1" = -o ] && out="\$2"; shift; done
+  awk -v out="\$out" 'BEGIN { for (i = 0; i < 5000; i++) printf "%s/directory-with-a-long-name-%05d\\n", out, i }' | xargs mkdir -p
+  awk -v out="\$out" 'BEGIN { for (i = 0; i < 5000; i++) printf "%s/directory-with-a-long-name-%05d/results_verified.json\\n", out, i }' | xargs touch
+  exit 0
+fi
+echo "\$*" > "$RECORD/report-args"
+while [ \$# -gt 0 ]; do
+  [ "\$1" = -o ] && echo '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"OpenAnt"}},"results":[]}]}' > "\$2"
+  shift
+done
+STUB
+  chmod +x "$bin/openant"
+  PATH="$bin:$PATH" review_codebase
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  grep -Eq '/results_verified\.json -f sarif -o ' "$RECORD/report-args" || fail "no results file reached the report: $(cat "$RECORD/report-args" 2>&1)"
+}
+
 @test "an unverified results.json is reported when there is no verified one" {
   fake_openant
   export RESULTS_FILE=results.json

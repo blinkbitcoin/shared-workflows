@@ -138,7 +138,7 @@ fi
 rm -rf "$KEYTOOL_LOG_DIR"
 
 LIST_OUT="$(keytool -list -v -keystore "$OUT" -alias "$ALIAS" -storepass:env ANDROID_UPLOAD_KEYSTORE_PASSWORD 2>/dev/null)"
-SHA256="$(printf '%s\n' "$LIST_OUT" | sed -nE 's/^[[:space:]]*SHA256: (.*)$/\1/p' | head -1)"
+SHA256="$(printf '%s\n' "$LIST_OUT" | sed -nE 's/^[[:space:]]*SHA256: (.*)$/\1/p' | sed -n 1p)"
 [ -n "$SHA256" ] || die_validation "could not read a SHA256 fingerprint from keytool -list -v output for $OUT"
 
 (umask 077 && base64 -i "$OUT" >"$BASE64_FILE")

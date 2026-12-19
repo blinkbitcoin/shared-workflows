@@ -105,8 +105,8 @@ fi
 
 # `|| true`: a scan that wrote nothing leaves no directory to search, and find
 # failing under pipefail would end the script before the skip below.
-results="$(find "$work/scan" -name results_verified.json 2>/dev/null | head -1 || true)"
-[ -n "$results" ] || results="$(find "$work/scan" -name results.json 2>/dev/null | head -1 || true)"
+results="$(find "$work/scan" -name results_verified.json 2>/dev/null | sed -n 1p || true)"
+[ -n "$results" ] || results="$(find "$work/scan" -name results.json 2>/dev/null | sed -n 1p || true)"
 if [ -z "$results" ]; then
   sec_skip review-codebase "OpenAnt finished (exit $status) without a results file: nothing reachable to analyse"
   exit 0

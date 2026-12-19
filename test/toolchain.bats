@@ -41,6 +41,14 @@ mise install --yes
 make -C $APP install" ] || fail "order: $order"
 }
 
+@test "the java version is read from output that repeats it on thousands of lines" {
+  printf '%s\n' "awk 'BEGIN { for (i = 0; i < 20000; i++) print \"openjdk version \\\"21.0.1\\\" 2023-10-17\" }' >&2" >"$FAKEBIN/java.impl"
+  printf 'install:\n\tpnpm install\n' >"$APP/Makefile"
+  toolchain
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "ok    java 21.0.1, ruby" || fail "output: $output"
+}
+
 @test "an app whose Makefile has an install target gets its own make install, and nothing else" {
   printf '.PHONY: install\ninstall: ## Install everything\n\tpnpm install\n' >"$APP/Makefile"
   : >"$APP/Gemfile"

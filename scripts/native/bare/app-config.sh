@@ -80,7 +80,7 @@ bundle_id_from_xcodebuild() {
 # and build-setting references ($(...)) left out, first one first.
 bundle_ids_from_pbxproj() {
   local project
-  project="$(find ios -maxdepth 2 -path 'ios/Pods' -prune -o -name project.pbxproj -path '*.xcodeproj/*' -print 2>/dev/null | env LC_ALL=C sort | head -1)" || project=""
+  project="$(find ios -maxdepth 2 -path 'ios/Pods' -prune -o -name project.pbxproj -path '*.xcodeproj/*' -print 2>/dev/null | env LC_ALL=C sort | sed -n 1p)" || project=""
   [ -n "$project" ] || return 0
   sed -n -E 's/^[[:space:]]*PRODUCT_BUNDLE_IDENTIFIER = "?([^";]*)"?;.*/\1/p' "$project" |
     grep -v -e '[$][(]' -e '[Tt]ests$' | awk '!seen[$0]++' || true
@@ -156,7 +156,7 @@ android_package() {
   for gradle in android/app/build.gradle android/app/build.gradle.kts; do
     [ -f "$gradle" ] || continue
     # applicationId "x", applicationId 'x' and applicationId = "x" (Kotlin).
-    id="$(sed -n -E "s/^[[:space:]]*applicationId[[:space:]]*(=[[:space:]]*)?[\"']([^\"']+)[\"'].*/\\2/p" "$gradle" | head -1)"
+    id="$(sed -n -E "s/^[[:space:]]*applicationId[[:space:]]*(=[[:space:]]*)?[\"']([^\"']+)[\"'].*/\\2/p" "$gradle" | sed -n 1p)"
     [ -n "$id" ] || continue
     [ "$variant" = release ] || id="$id$(debug_suffix "$gradle")"
     printf '%s\n' "$id"
@@ -170,7 +170,7 @@ android_package() {
 # the workspace's scheme when there is one, else the first non-test target's.
 ios_url_scheme() {
   local plist="" candidate name
-  name="$(find ios -maxdepth 1 -name '*.xcworkspace' 2>/dev/null | env LC_ALL=C sort | head -1)" || name=""
+  name="$(find ios -maxdepth 1 -name '*.xcworkspace' 2>/dev/null | env LC_ALL=C sort | sed -n 1p)" || name=""
   name="$(basename "${name:-none}" .xcworkspace)"
   if [ -f "ios/$name/Info.plist" ]; then
     plist="ios/$name/Info.plist"
@@ -196,7 +196,7 @@ android_url_scheme() {
   local manifest="android/app/src/main/AndroidManifest.xml"
   [ -f "$manifest" ] || return 0
   grep -o 'android:scheme="[^"]*"' "$manifest" | sed 's/^android:scheme="//; s/"$//' |
-    grep -v -x -e http -e https | head -1 || true
+    grep -v -x -e http -e https | sed -n 1p || true
 }
 
 url_scheme() {

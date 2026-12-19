@@ -115,6 +115,13 @@ if [ -n "${APKSIGNER_EXIT:-}" ]; then echo 'DOES NOT VERIFY | x' >&2; exit "$APK
 echo 'Verifies'
 [ -z "${SIGNER_DN:-}" ] || echo "Signer #1 certificate DN: $SIGNER_DN"
 echo "Signer #1 certificate SHA-256 digest: ${SIGNER_SHA-abababababababababababababababababababababababababababababababab}"
+# SIGNER_MORE: that many later signers, to put the output past a pipe's buffer.
+if [ -n "${SIGNER_MORE:-}" ]; then
+  for ((i = 2; i < SIGNER_MORE; i++)); do
+    echo "Signer #$i certificate DN: CN=Later Signer $i"
+    echo "Signer #$i certificate SHA-256 digest: cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+  done
+fi
 STUB
   cat > "$at/java" <<STUB
 #!/usr/bin/env bash
@@ -233,6 +240,31 @@ aab-version-code aab-version-name aab-matches-apk ota signature signing-cert'
   contains "$output" "ok aab-manifest: $PACKAGE 1.2.3 (42)" || fail "$output"
   contains "$output" 'ok aab-version-code: 42' || fail "$output"
   contains "$output" 'ok aab-version-name: 1.2.3' || fail "$output"
+}
+
+# The same overflow for the three meta-data reads (ENABLED, the runtime version
+# and the request headers): each is grep -A2 into sed into a first-line pick.
+@test "the first expo-updates meta-data win over thousands of later ones" {
+  artifacts
+  printf '{"artifacts":{"apkSha256":"%s"},"fingerprint":{"android":"fp-abc"}}' "$(apk_sha)" > "$dir/build-info.json"
+  awk 'BEGIN { for (i = 0; i < 3000; i++) {
+    print "<meta-data android:name=\"expo.modules.updates.ENABLED\" android:value=\"false\"/>"
+    print "<meta-data android:name=\"expo.modules.updates.EXPO_RUNTIME_VERSION\" android:value=\"other-" i "\"/>"
+    print "<meta-data android:name=\"expo.modules.updates.UPDATES_CONFIGURATION_REQUEST_HEADERS_KEY\" android:value=\"{&quot;expo-channel-name&quot;:&quot;later&quot;}\"/>" } }' \
+    >> "$BATS_TEST_TMPDIR/manifest.xml"
+  verify "${RELEASE[@]}" "$aab" "$apk"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" 'ok ota: updates enabled=true, matching OTA_ENABLED' || fail "$output"
+  contains "$output" 'ok ota-runtime-version: runtime version fp-abc matches the build fingerprint' || fail "$output"
+  contains "$output" 'ok ota-channel: update channel production' || fail "$output"
+}
+
+@test "the first signer's digest and distinguished name win over thousands of later signers" {
+  artifacts
+  verify "${RELEASE[@]}" SIGNER_MORE=3000 SIGNER_DN='CN=Android Debug, O=Android, C=US' "$aab" "$apk" --expect-debug-signing
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" 'ok debug-signing: signed by the Android debug certificate (CN=Android Debug, O=Android, C=US)' || fail "$output"
+  contains "$output" "skip signing-cert: no --cert-sha256 given; APK is signed by $SHA" || fail "$output"
 }
 
 @test "well-formed artifacts with OTA off pass, with no OTA rows past ota" {

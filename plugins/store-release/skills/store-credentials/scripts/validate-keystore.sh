@@ -69,7 +69,7 @@ if ! keytool -list -v -keystore "$KEYSTORE" -alias "$ALIAS" -storepass:env ANDRO
   exit 1
 fi
 
-BITS="$(sed -nE 's/.*Subject Public Key Algorithm: ([0-9]+)-bit ([A-Za-z]+) key.*/\1 \2/p' "$LIST_OUT" | head -1)"
+BITS="$(sed -nE 's/.*Subject Public Key Algorithm: ([0-9]+)-bit ([A-Za-z]+) key.*/\1 \2/p' "$LIST_OUT" | sed -n 1p)"
 KEY_BITS="${BITS%% *}"
 KEY_ALGO="${BITS##* }"
 if [ "$KEY_ALGO" != "RSA" ]; then
@@ -78,7 +78,7 @@ elif [ -z "$KEY_BITS" ] || [ "$KEY_BITS" -lt 2048 ]; then
   fail "RSA key is ${KEY_BITS:-unknown} bits, expected >= 2048"
 fi
 
-SHA256="$(sed -nE 's/^[[:space:]]*SHA256: (.*)$/\1/p' "$LIST_OUT" | head -1)"
+SHA256="$(sed -nE 's/^[[:space:]]*SHA256: (.*)$/\1/p' "$LIST_OUT" | sed -n 1p)"
 [ -n "$SHA256" ] || fail "could not read a SHA256 fingerprint from keytool -list -v output"
 
 # 25 years, in seconds (365 * 24 * 3600 * 25). openssl -checkend avoids

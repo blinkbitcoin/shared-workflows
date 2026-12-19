@@ -124,7 +124,7 @@ REF_FILE="$(reference_file_for "$ID")" || die "no reference file for '$ID'"
 
 # --- extract the block ------------------------------------------------------
 
-START_LINE="$(grep -n "^### \`${ID}\`" "$REF_FILE" | head -1 | cut -d: -f1)"
+START_LINE="$(grep -n "^### \`${ID}\`" "$REF_FILE" | sed -n 1p | cut -d: -f1)"
 [ -n "$START_LINE" ] || die "no '### \`$ID\`' heading in $REF_FILE"
 END_LINE="$(awk -v s="$START_LINE" 'NR>s && /^### `/{print NR-1; exit}' "$REF_FILE")"
 [ -n "$END_LINE" ] || END_LINE="$(wc -l < "$REF_FILE" | tr -d ' ')"
@@ -136,7 +136,7 @@ field_get() {
 }
 
 # shellcheck disable=SC2016 # the pattern is a literal regex, not a shell expansion
-TITLE="$(printf '%s\n' "$BLOCK" | head -1 | sed -E 's/^### `[a-z0-9-]+` — //')"
+TITLE="$(printf '%s\n' "$BLOCK" | sed -n 1p | sed -E 's/^### `[a-z0-9-]+` — //')"
 CONSOLE_LINE="$(field_get Console)"
 CLICK_PATH="$(field_get Click-path)"
 ENTER="$(field_get Enter)"

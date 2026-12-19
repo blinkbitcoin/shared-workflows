@@ -141,7 +141,7 @@ RUNNER_MODE="${RUNNER_MODE:-${recorded_mode:-host}}"
 
 # adapter_platforms ADAPTER: the platforms ADAPTER runs on, from its
 # ADAPTER_PLATFORMS="..." line, read without sourcing it.
-adapter_platforms() { sed -n 's/^ADAPTER_PLATFORMS="\(.*\)"$/\1/p' "$1" | head -n 1; }
+adapter_platforms() { sed -n 's/^ADAPTER_PLATFORMS="\(.*\)"$/\1/p' "$1" | sed -n 1p; }
 
 # The modes this platform has: the adapters beside this script that name it.
 known_modes=""

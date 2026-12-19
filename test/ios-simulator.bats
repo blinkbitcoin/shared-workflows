@@ -530,3 +530,17 @@ gone() { ! kill -0 "$1" 2>/dev/null; }
   done
   [ ! -s "$CALLS" ] || fail "xcrun was called: $(cat "$CALLS")"
 }
+
+@test "a tar of thousands of bundles installs the first one find lists" {
+  # More than a pipe holds (64 KiB) of find output: a `| head -1` leaves find
+  # writing into a closed pipe, and pipefail fails the install with 141.
+  export STUB_URL_TYPES='[{"CFBundleURLSchemes":["myapp"]}]'
+  local many="$BATS_TEST_TMPDIR/many"
+  mkdir -p "$many"
+  awk -v p="$many" 'BEGIN { for (i = 0; i < 1500; i++) printf "%s/Bundle-with-a-rather-long-name-to-fill-the-pipe-%05d.app\n", p, i }' | xargs mkdir -p
+  find "$many" -maxdepth 1 -name '*.app' | sed 's|$|/Info.plist|' | xargs touch
+  tar -C "$many" -cf "$BATS_TEST_TMPDIR/many.tar" .
+  install_app "$BATS_TEST_TMPDIR/many.tar"
+  [ "$status" -eq 0 ] || fail "status $status; output: $output"
+  grep -q "^simctl install SIM-UDID $WORKFLOWS_OUT/app/Bundle-with-a-rather-long-name-to-fill-the-pipe-" "$CALLS" || fail "calls: $(cat "$CALLS")"
+}

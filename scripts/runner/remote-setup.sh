@@ -312,7 +312,7 @@ case "$action" in
       [ ! -f "$entry/.runner" ] || registered=yes
       # agentName from the JSON in .runner; a byte order mark before it is
       # passed over by the leading .*
-      runner="$(sed -n "s/.*\"agentName\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$entry/.runner" 2>/dev/null | head -n 1)" || runner=""
+      runner="$(sed -n "s/.*\"agentName\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$entry/.runner" 2>/dev/null | sed -n 1p)" || runner=""
       service="" loaded=""
       if [ -n "$layer" ]; then
         service="$(platform_service_name "$entry")" || service=""
