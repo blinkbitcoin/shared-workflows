@@ -86,9 +86,15 @@ set_env_local() {
 }
 
 # sha_ok <algorithm> <expected> <file>: checksum gate for every download.
+# shasum where there is one (macOS), else sha<algorithm>sum (a minimal Ubuntu
+# has sha256sum and no shasum).
 sha_ok() {
   local actual
-  actual="$(shasum -a "$1" "$3" | cut -d' ' -f1)"
+  if command -v shasum >/dev/null 2>&1; then
+    actual="$(shasum -a "$1" "$3" | cut -d' ' -f1)"
+  else
+    actual="$(sha"$1"sum "$3" | cut -d' ' -f1)"
+  fi
   [ "$actual" = "$2" ] || {
     warn "checksum mismatch for $3: expected $2, got $actual"
     return 1

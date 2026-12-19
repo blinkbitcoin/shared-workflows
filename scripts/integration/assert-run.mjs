@@ -27,11 +27,13 @@
 //              key that names no job fails listing the run's job ids (ten at
 //              most). When RUN_DIR holds declared-jobs.json (run.sh writes
 //              it: {"ids": [...], "names": [...]}, every job the caller
-//              graph declares, called workflows included), a key that names
-//              no declared job fails before its result is read, so a
-//              misspelled `skipped` cannot pass on the missing line: a bare
-//              key must be a declared id, and each segment of a path a
-//              declared id or job name (a path one segment of which names
+//              graph declares, called workflows included, and among the
+//              names each called workflow's own name: (its file name when it
+//              has none), the middle segment of act's CALLING-JOB/WORKFLOW/JOB),
+//              a key that names no declared job fails before its result is
+//              read, so a misspelled `skipped` cannot pass on the missing
+//              line: a bare key must be a declared id, and each segment of a
+//              path a declared id or name (a path one segment of which names
 //              none fails naming that segment, whatever result it expects).
 //   errors     { "<job>": ["text", ...] }: each text must appear in the `arg`
 //              of at least one act.jsonl entry with `command: "error"` (a
@@ -82,9 +84,9 @@ export const USAGE = 'usage: assert-run.mjs RUN_DIR SCENARIO_DIR';
 
 const RESULTS = ['success', 'failure', 'skipped', 'cancelled'];
 const FIELDS = ['jobs', 'errors', 'artifacts', 'github', 'ota', 'requests'];
-// The harness's own fields: run.sh reads them (the settings, the timeout, the
-// scenarios it needs, the repository), so this program accepts and ignores them.
-const HARNESS_FIELDS = ['set', 'timeoutSeconds', 'needs', 'repository'];
+// The harness's own fields: run.sh reads them (the settings, the time limits,
+// the scenarios it needs, the repository), so this program accepts and ignores them.
+const HARNESS_FIELDS = ['set', 'timeoutSeconds', 'stallSeconds', 'jobTimeoutSeconds', 'needs', 'repository'];
 /** The lists of the OTA fake's state: each platform's updates, and the manifests asked for. */
 const OTA_FIELDS = ['ios', 'android', 'manifests'];
 const OUTCOME_COUNTS = ['denied', 'forbidden', 'missed', 'undeclared', 'error', 'upstream-error'];

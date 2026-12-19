@@ -24,12 +24,13 @@
 # runner is busy (not for a mark older than the last boot), every deferred
 # runner named in the summary; an existing .env keeping its
 # lines; the token in no file; a runner that updated itself; the hook wrappers
-# finding their runner; lowering RUNNER_COUNT removing the runners past it, and
+# finding their runner, the hooks carrying lib.sh and the platform layer and
+# each wrapper naming the platform, job-cleanup.sh written last; lowering RUNNER_COUNT removing the runners past it, and
 # config.sh failing to unregister one, a busy one left for the next run; only a
 # numbered directory with config.sh counted as a runner, and a sort of them
 # failing; the free space unreadable at the end); adapter_status (no runners; each
 # runner's name, state, GUI session, busy mark, last job and work directory;
-# the disk and the shared caches); and adapter_remove (every runner, the
+# the disk and the shared caches, in their order); and adapter_remove (every runner, the
 # toolchain and RUNNER_HOME; nothing to remove; an unregistered runner needing
 # no token).
 #
@@ -44,12 +45,13 @@ setup() {
     RUNNER_MIN_FREE_GB=60 RUNNER_PNPM_STORE_CAP_GB=20 RUNNER_COCOAPODS_CAP_GB=10 RUNNER_DERIVED_DATA_CAP_GB=30 SETUP_YES=1
 }
 
-# in_adapter BODY: BODY in a fresh bash that has sourced the adapter the way
-# host-setup.sh does, with host-setup.sh's free_gb beside it.
+# in_adapter BODY: BODY in a fresh bash that has sourced the macOS platform
+# layer and the adapter the way host-setup.sh does, with host-setup.sh's
+# free_gb beside them.
 in_adapter() {
   run bash -c ": ; set -euo pipefail; . \"\$REPO_ROOT/scripts/lib/common.sh\"; . \"\$REPO_ROOT/scripts/setup/lib.sh\"
 free_gb() { printf '%s\n' \$((\${FAKE_FREE_KB:-209715200} / 1048576)); }
-source '$ADAPTER'; $1" </dev/null
+source \"\$REPO_ROOT/scripts/runner/platform/macos.sh\"; source '$ADAPTER'; $1" </dev/null
 }
 
 # set_up [COUNT]: check and set up COUNT runners (default RUNNER_COUNT), with
@@ -440,6 +442,34 @@ set_up() {
   contains "$output" "shut down and erased this runner's simulator, mac-one-1" || fail "output: $output"
 }
 
+@test "the hooks carry lib.sh and this platform's layer beside the cleanup, and each wrapper names the platform" {
+  set_up 2
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  local index dir phase
+  for index in 1 2; do
+    dir="$RUNNER_HOME/$index/hooks"
+    cmp -s "$dir/runner/lib.sh" "$REPO_ROOT/scripts/runner/lib.sh" || fail "runner $index: lib.sh was not copied"
+    cmp -s "$dir/runner/platform/macos.sh" "$REPO_ROOT/scripts/runner/platform/macos.sh" || fail "runner $index: the platform layer was not copied"
+    [ "$(ls "$dir/runner/platform")" = macos.sh ] || fail "runner $index: another platform's layer: $(ls "$dir/runner/platform")"
+    for phase in started completed; do
+      grep -qx 'export RUNNER_PLATFORM=macos' "$dir/job-$phase.sh" || fail "job-$phase.sh: $(cat "$dir/job-$phase.sh")"
+      grep -qx "exec bash \"\$(dirname \"\$0\")/runner/job-cleanup.sh\" $phase" "$dir/job-$phase.sh" || fail "job-$phase.sh: $(cat "$dir/job-$phase.sh")"
+    done
+  done
+}
+
+# A job that starts while the setup copies the hooks runs the old cleanup, not
+# a new one beside an old lib.sh or platform layer: job-cleanup.sh is written
+# after everything it sources and the wrappers that run it.
+@test "the hooks are written with job-cleanup.sh last" {
+  set_up
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  local written
+  written="$(printf '%s\n' "$output" | sed -n 's|^ *ok *wrote .*/actions-runners/1/hooks/||p' | tr '\n' ' ')"
+  [ "$written" = "runner/lib.sh runner/platform/macos.sh lib/common.sh job-started.sh job-completed.sh runner/job-cleanup.sh " ] ||
+    fail "written in this order: $written"
+}
+
 @test "lowering RUNNER_COUNT unregisters the runners past it and deletes their simulators and directories, and leaves a busy one for later" {
   set_up 3
   [ "$status" -eq 0 ] || fail "exited $status: $output"
@@ -491,6 +521,9 @@ set_up() {
   contains "$output" "==> no runners in $RUNNER_HOME" || fail "output: $output"
   contains "$output" "ok    200 GB free on /" || fail "output: $output"
   contains "$output" "ok    pnpm store   0" || fail "output: $output"
+  # The caches in the order the status has always listed them.
+  [ "$(printf '%s\n' "$output" | sed -nE 's/^ *ok +(pnpm store|CocoaPods|DerivedData) .*/\1/p' | tr '\n' ',')" = "pnpm store,CocoaPods,DerivedData," ] ||
+    fail "caches out of order: $output"
   mkdir -p "$HOME/Library/Caches/CocoaPods"
   in_adapter adapter_status
   contains "$output" "ok    CocoaPods    1.5G" || fail "output: $output"

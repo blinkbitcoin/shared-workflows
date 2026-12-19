@@ -15,14 +15,21 @@
 #
 # This script does the work every mode shares: it checks the Mac (Apple
 # Silicon, disk, automatic login, a GUI session), keeps it awake and turns off
-# automatic macOS updates. The runners themselves are a plug-in adapter's,
-# chosen with RUNNER_MODE: scripts/runner/adapters/<mode>.sh, sourced, which
-# defines adapter_check, adapter_setup, adapter_status and adapter_remove.
+# automatic macOS updates. What it does differently per operating system is
+# the platform layer's, scripts/runner/platform/<platform>.sh, sourced first
+# by `uname -s` (Darwin: macos, Linux: linux; any other is refused). The
+# runners themselves are a plug-in adapter's, chosen with RUNNER_MODE:
+# scripts/runner/adapters/<mode>.sh, sourced next, which defines
+# adapter_check, adapter_setup, adapter_status and adapter_remove, and names
+# the platforms it runs on in a line of its own, ADAPTER_PLATFORMS="...",
+# read before it is sourced: a mode the platform has not is refused before
+# anything changes, naming the modes it has.
 #   host  (the default) RUNNER_COUNT runners directly on the Mac, under this
 #         user, each with its own directory, service, simulator and ports
 #   tart  one fresh Tart virtual machine per job, at most two at once
-# The active mode is recorded in ~/.macos-runner/mode; setting up another mode
-# while one is installed is refused until --remove has run.
+# The active mode is recorded in the platform's state directory
+# (~/.macos-runner/mode on a Mac); setting up another mode while one is
+# installed is refused until --remove has run.
 #
 # Idempotent: every step checks before it changes anything, so a second run on
 # a ready Mac prints only "ok" lines. Without --yes each change is asked about
@@ -39,25 +46,29 @@
 #                              read from the environment, never written anywhere
 #   RUNNER_REMOVAL_TOKEN       needed to unregister a runner: by --remove, and
 #                              when RUNNER_COUNT drops
-#                              Each token may come as LC_MACOS_RUNNER_<the same
-#                              name without RUNNER_> instead, which is how
+#                              Each token may come as LC_RUNNER_<the same name
+#                              without RUNNER_> instead, which is how
 #                              remote-setup.sh sends it over ssh; either way it
 #                              is taken out of the environment at once, so no
 #                              program this script starts inherits it.
 #   RUNNER_NAME                the name prefix, runner i is <RUNNER_NAME>-<i>;
 #                              default: hostname -s
-#   RUNNER_LABELS              default: macos-runner (comma-separated for more)
+#   RUNNER_LABELS              default: the platform's, macos-runner on a Mac
+#                              (comma-separated for more)
 #   RUNNER_GROUP               optional: an organisation's runner group
 #   RUNNER_HOME                where the adapter keeps its runners, an absolute
 #                              path other than / and $HOME; default
-#                              $HOME/actions-runners (host), $HOME/macos-runner/tart (tart)
+#                              $HOME/actions-runners (host), and for another mode
+#                              its name in the platform's ship directory
+#                              ($HOME/macos-runner/tart on a Mac)
 #   RUNNER_MIN_FREE_GB         default: 60, the free disk the job-started hook
 #                              demands before every job
 #   RUNNER_PNPM_STORE_CAP_GB, RUNNER_COCOAPODS_CAP_GB, RUNNER_DERIVED_DATA_CAP_GB
 #                              defaults: 20, 10 and 30, the sizes past which the
 #                              job hooks empty the cache they name
 # For the tests: HOST_SETUP_SCRIPTS, the directory holding toolchain.sh and
-# ios.sh, which the host adapter runs (default: scripts/setup beside runner/).
+# ios.sh, which the host adapter and the macOS platform layer run (default:
+# scripts/setup beside runner/).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd -P)"
 # shellcheck source=scripts/lib/common.sh
@@ -80,18 +91,34 @@ for arg in "$@"; do
 done
 export SETUP_YES="${SETUP_YES:-0}"
 
-# The tokens, from RUNNER_<KIND>_TOKEN or LC_MACOS_RUNNER_<KIND>_TOKEN, kept as
+# The tokens, from RUNNER_<KIND>_TOKEN or LC_RUNNER_<KIND>_TOKEN, kept as
 # plain shell variables: unset first, so the assignment does not export them
 # to every program the setup runs (config.sh is given its token itself).
+# remote-setup.sh also sends each under its previous name,
+# LC_MACOS_RUNNER_<KIND>_TOKEN, for a Mac still on the previous runner files;
+# not read here, it is dropped all the same.
 for variable in RUNNER_REGISTRATION_TOKEN RUNNER_REMOVAL_TOKEN; do
-  sent="LC_MACOS_$variable"
+  sent="LC_$variable"
   token="${!variable:-${!sent:-}}"
-  unset "$variable" "$sent"
+  unset "$variable" "$sent" "LC_MACOS_$variable"
   [ -z "$token" ] || printf -v "$variable" '%s' "$token"
 done
 unset token sent
 
-state="$HOME/.macos-runner"
+# The platform layer of the operating system this runs on.
+system="$(uname -s)" || die "could not read the operating system (uname -s)"
+case "$system" in
+  Darwin) PLATFORM=macos ;;
+  Linux) PLATFORM=linux ;;
+  *) die "this machine runs $system; the runners are set up on macOS (Darwin) and Linux only" ;;
+esac
+platform_layer="$here/platform/$PLATFORM.sh"
+[ -f "$platform_layer" ] ||
+  die "no platform layer for $PLATFORM ($platform_layer): these runner files cannot set runners up on $PLATFORM; ship a version that can"
+# shellcheck source=scripts/runner/platform/macos.sh
+. "$platform_layer"
+
+state="$PLATFORM_STATE_DIR"
 mode_file="$state/mode"
 recorded_mode=""
 if [ -f "$mode_file" ]; then
@@ -102,18 +129,34 @@ if [ -n "${RUNNER_MODE:-}" ] && [ -n "$recorded_mode" ] && [ "$RUNNER_MODE" != "
 fi
 RUNNER_MODE="${RUNNER_MODE:-${recorded_mode:-host}}"
 
-# The known modes are the adapters beside this script.
+# adapter_platforms ADAPTER: the platforms ADAPTER runs on, from its
+# ADAPTER_PLATFORMS="..." line, read without sourcing it.
+adapter_platforms() { sed -n 's/^ADAPTER_PLATFORMS="\(.*\)"$/\1/p' "$1" | head -n 1; }
+
+# The modes this platform has: the adapters beside this script that name it.
 known_modes=""
 for adapter in "$here"/adapters/*.sh; do
   [ -f "$adapter" ] || continue
+  platforms="$(adapter_platforms "$adapter")"
+  case " $platforms " in *" $PLATFORM "*) ;; *) continue ;; esac
   adapter="${adapter##*/}"
   known_modes="${known_modes:+$known_modes, }${adapter%.sh}"
 done
+# Refused before anything else, so a mode this platform has not never
+# changes it.
+adapter="$here/adapters/$RUNNER_MODE.sh"
+[ -f "$adapter" ] || die "unknown runner mode '$RUNNER_MODE' (known: ${known_modes:-none})"
+platforms="$(adapter_platforms "$adapter")"
+[ -n "$platforms" ] ||
+  die "the $RUNNER_MODE adapter ($adapter) declares no ADAPTER_PLATFORMS line, so the platforms it runs on are unknown"
+case " $platforms " in
+  *" $PLATFORM "*) ;;
+  *) die "$RUNNER_MODE mode runs on $platforms, not on $PLATFORM; the modes on $PLATFORM are: ${known_modes:-none}" ;;
+esac
 
 case "$RUNNER_MODE" in
   host) default_home="$HOME/actions-runners" ;;
-  tart) default_home="$HOME/macos-runner/tart" ;;
-  *) default_home="$HOME/macos-runner/$RUNNER_MODE" ;;
+  *) default_home="$PLATFORM_SHIP_DIR/$RUNNER_MODE" ;;
 esac
 RUNNER_HOME="${RUNNER_HOME:-$default_home}"
 # The adapters delete under RUNNER_HOME: a relative path would depend on where
@@ -126,7 +169,7 @@ RUNNER_HOME="${RUNNER_HOME%/}"
 case "$RUNNER_HOME" in
   "" | "${HOME%/}") die "RUNNER_HOME must be a directory of its own, not ${RUNNER_HOME:-/} (default: $default_home)" ;;
 esac
-RUNNER_LABELS="${RUNNER_LABELS:-macos-runner}"
+RUNNER_LABELS="${RUNNER_LABELS:-$PLATFORM_DEFAULT_LABEL}"
 RUNNER_GROUP="${RUNNER_GROUP:-}"
 # A tart re-run without a count keeps the one in runner.env, as remote-setup.sh
 # keeps the host runners' count from the runners on the Mac.
@@ -154,7 +197,6 @@ if [ -z "${RUNNER_NAME:-}" ]; then
 fi
 export RUNNER_MODE RUNNER_HOME RUNNER_LABELS RUNNER_GROUP RUNNER_COUNT RUNNER_NAME RUNNER_MIN_FREE_GB \
   RUNNER_PNPM_STORE_CAP_GB RUNNER_COCOAPODS_CAP_GB RUNNER_DERIVED_DATA_CAP_GB
-first_setup_free_gb=150
 
 if [ "$action" = setup ]; then
   require_env RUNNER_URL:"the organisation or repository URL, such as https://github.com/<organisation>"
@@ -167,23 +209,21 @@ if [ "$action" = setup ]; then
   if [ "$RUNNER_MODE" = host ]; then
     # An iOS E2E job wants about four cores and 8 GB of memory: Xcode, the
     # simulator and Metro together. More runners than that is allowed, but
-    # their jobs slow each other down and time out.
-    cores="$(sysctl -n hw.ncpu 2>/dev/null)" || cores=""
-    memory="$(sysctl -n hw.memsize 2>/dev/null)" || memory=""
-    case "$cores" in
-      '' | *[!0-9]*) warn "could not read the number of cores (sysctl -n hw.ncpu)" ;;
-      *) [ "$RUNNER_COUNT" -le "$((cores / 4))" ] ||
-        warn "$RUNNER_COUNT runners on $cores cores: more than one per 4 cores ($((cores / 4))), so their jobs will slow each other down" ;;
-    esac
-    case "$memory" in
-      '' | *[!0-9]*) warn "could not read the memory size (sysctl -n hw.memsize)" ;;
-      *) [ "$RUNNER_COUNT" -le "$((memory / 8589934592))" ] ||
-        warn "$RUNNER_COUNT runners in $((memory / 1073741824)) GB of memory: more than one per 8 GB ($((memory / 8589934592))), so their jobs will slow each other down" ;;
-    esac
+    # their jobs slow each other down and time out. An unreadable size is
+    # the platform layer's warning, and no check.
+    if cores="$(platform_cores)"; then
+      [ "$RUNNER_COUNT" -le "$((cores / 4))" ] ||
+        warn "$RUNNER_COUNT runners on $cores cores: more than one per 4 cores ($((cores / 4))), so their jobs will slow each other down"
+    fi
+    if memory_gb="$(platform_memory_gb)"; then
+      [ "$RUNNER_COUNT" -le "$((memory_gb / 8))" ] ||
+        warn "$RUNNER_COUNT runners in $memory_gb GB of memory: more than one per 8 GB ($((memory_gb / 8))), so their jobs will slow each other down"
+    fi
   fi
 fi
 
-# free_gb PATH: whole gigabytes free on PATH's volume; the adapters use it too.
+# free_gb PATH: whole gigabytes free on PATH's volume; the platform layer's
+# platform_check and the adapters use it too.
 free_gb() {
   local kilobytes
   kilobytes="$(df -k "$1" | awk 'NR == 2 { print $4 }')" || return 1
@@ -191,8 +231,6 @@ free_gb() {
   printf '%s\n' "$((kilobytes / 1048576))"
 }
 
-adapter="$here/adapters/$RUNNER_MODE.sh"
-[ -f "$adapter" ] || die "unknown runner mode '$RUNNER_MODE' (known: ${known_modes:-none})"
 # shellcheck source=scripts/runner/adapters/host.sh
 . "$adapter"
 
@@ -214,72 +252,13 @@ case "$action" in
     ;;
 esac
 
-step "Apple Silicon and disk"
-architecture="$(uname -m)"
-[ "$architecture" = arm64 ] || die "this Mac is $architecture; the runner needs Apple Silicon (arm64)"
-free="$(free_gb /)" || die "could not read the free disk space on / from df"
-if [ -z "$recorded_mode" ] && [ "$free" -lt "$first_setup_free_gb" ]; then
-  die "only $free GB free on /; a new runner needs at least $first_setup_free_gb GB (Xcode, simulator runtimes, builds)"
-fi
-ok "arm64, $free GB free on /"
-
-step "automatic login and a GUI session"
-user="$(id -un)"
-login_user="$(defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser 2>/dev/null || true)"
-if [ "$login_user" != "$user" ]; then
-  printf '  the simulator needs a logged-in GUI session after every restart. Set it in\n'
-  printf '  System Settings > Users and Groups > Automatically log in as: %s\n' "$user"
-  printf '  (with FileVault off, or the Mac waits at the login window), then re-run.\n'
-  die "automatic login is not set to $user${login_user:+ (it is $login_user)}"
-fi
-if ! launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
-  printf '  the runner service is a LaunchAgent, which needs %s logged in at the\n' "$user"
-  printf '  Mac'\''s screen. Log in there (System Settings > Users and Groups >\n'
-  printf '  Automatically log in as does it after a restart), then re-run.\n'
-  die "$user has no GUI session"
-fi
-ok "$user logs in automatically and has a GUI session"
+platform_check
 
 step "$RUNNER_MODE mode"
 adapter_check
 
-power_ready() {
-  local settings pair key want
-  settings="$(pmset -g)" || return 1
-  for pair in sleep:0 disksleep:0 displaysleep:0; do
-    key="${pair%%:*}"
-    want="${pair##*:}"
-    [ "$(printf '%s\n' "$settings" | awk -v k="$key" '$1 == k { print $2; exit }')" = "$want" ] || return 1
-  done
-}
-step "keep the Mac awake"
-if power_ready; then
-  ok "sleep, disk sleep and display sleep are off"
-else
-  consent "Turn off sleep, disk sleep and display sleep (sudo pmset)"
-  sudo pmset -a sleep 0 disksleep 0 displaysleep 0
-  ok "sleep, disk sleep and display sleep turned off"
-fi
-
-software_update=/Library/Preferences/com.apple.SoftwareUpdate
-update_keys="AutomaticCheckEnabled AutomaticDownload AutomaticallyInstallMacOSUpdates"
-updates_off() {
-  local key
-  for key in $update_keys; do
-    [ "$(defaults read "$software_update" "$key" 2>/dev/null || true)" = 0 ] || return 1
-  done
-}
-step "automatic macOS updates"
-if updates_off; then
-  ok "automatic macOS updates are off"
-else
-  consent "Turn off automatic macOS updates (sudo softwareupdate, sudo defaults write)"
-  sudo softwareupdate --schedule off >/dev/null
-  for key in $update_keys; do
-    sudo defaults write "$software_update" "$key" -bool false
-  done
-  ok "automatic macOS updates turned off"
-fi
+platform_keep_awake
+platform_updates
 
 if [ "$recorded_mode" != "$RUNNER_MODE" ]; then
   mkdir -p "$state"

@@ -178,7 +178,7 @@ A count in a doc — how many scripts, how many tests — is marked so a test ca
 check it:
 
 ```markdown
-<sub><!--count:scripts-->190<!--/count-->+ scripts · <!--count:tests-->2900<!--/count-->+ tests</sub>
+<sub><!--count:scripts-->190<!--/count-->+ scripts · <!--count:tests-->3000<!--/count-->+ tests</sub>
 ```
 
 `test/docs-facts.bats` derives each one from the repository and fails when they
@@ -299,7 +299,8 @@ and on dispatch. It restores the recording store and the action mirrors with
 commit and migrations, `versions.json`, app-tooling's `package.json`, the
 workflows and composite actions, the scenarios, the images and
 `scripts/integration/`) and then the run id, so it takes the newest store of
-those inputs. Without one, or with recorded sigstore metadata past its expiry,
+those inputs. Without one, or with recorded TUF metadata (sigstore's or
+GitHub's) past its expiry,
 `scripts/integration/nightly.sh` records first and then replays, and a green
 night that recorded saves the store with `actions/cache/save` under its own
 run's key: `actions/cache` never saves over a key it restored exactly, so a
@@ -309,8 +310,8 @@ minutes, so the job sets `INTEGRATION_RUN_LIMIT_SECONDS=0` (the 600 seconds a
 laptop replay is held to) and is held to its 150-minute timeout instead. Each of
 the run's settings there (`INTEGRATION_RUN_LIMIT_SECONDS`,
 `INTEGRATION_NIGHTLY_SET`, `INTEGRATION_SCENARIO_TIMEOUT_SECONDS`,
-`INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS`, `INTEGRATION_JOBS`,
-`INTEGRATION_MAX_LOAD`) takes the
+`INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS`, `INTEGRATION_STALL_SECONDS`,
+`INTEGRATION_COLD_FACTOR`, `INTEGRATION_JOBS`, `INTEGRATION_MAX_LOAD`) takes the
 repository variable of the same name when one is defined, so a night can be
 tuned without a commit; without one it keeps the workflow's value, or
 `run.sh`'s default. A
@@ -404,7 +405,28 @@ move them with `INTEGRATION_SCENARIO_TIMEOUT_SECONDS` and
 `INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS`; the default set's may not be the
 higher), or at its
 `expect.json`'s `"timeoutSeconds": N` when that is lower, and fails as
-`timeout`; the line that says a cell started names its limit. These ceilings
+`timeout`. A slow-set scenario that sets `timeoutSeconds` is stopped there
+instead, higher or lower than 1200: `publish-internal`'s Android build runs
+past 1200 seconds even with a warm cache, so it sets 3000. **A scenario
+that is stuck is caught long before its limit:** once act has written nothing
+to its log for `INTEGRATION_STALL_SECONDS`, 600 by default (the longest
+silence seen across 89 runs was 175 seconds, while a job set up its
+containers, 177 in `publish-internal`'s warm Android build, and real Android
+builds on GitHub go quiet for at most 84),
+its container is stopped and it fails as `timeout`, the reason naming the
+stall and the job and step it was last in; a scenario's own
+`"stallSeconds": N` replaces that limit for it alone. **A job stuck in a loop
+that keeps printing is caught by its own limit:** `"jobTimeoutSeconds":
+{"<job>": N, "*": M}` gives each job, by its jobID or trimmed act path as
+`jobs` names it, the most seconds it may run, `"*"` every job it does not
+name, and a job past its limit stops the scenario as `timeout`, naming the
+job (`scripts/integration/job-overrun.mjs` reads act's log every few
+seconds). With a cold act cache each job's limit is multiplied by
+`INTEGRATION_COLD_FACTOR`, 3 by default, since a first build takes about
+three times as long (`publish-internal`: 2656 seconds cold, 911 warm, its
+Android build 815 of them, so its limits are 1800 for that job and 300 for
+each other); the nightly run keeps no act cache, so there every job is held
+to its cold limit; the line that says a cell started names its limit. These ceilings
 are for a warm act cache (below), one a run of the scenario filled to its end:
 a cell whose act ended before its limit writes `.filled` into it. A cold one,
 on the first run or after `--refresh-cache` or `--record`, gets the slow
@@ -472,7 +494,10 @@ and serves those repositories: git over smart HTTP through `git http-backend`
 (protocol v2, and pushes, each recorded in its state, which `GET /__state`
 returns), `codeload.github.com/<owner>/<repository>/tar.gz/<ref>` as
 `git archive` under the directory codeload names (`<repository>-<tag without
-its v>/`, `<repository>-<branch>/` or `<repository>-<sha>/`), and the two API routes
+its v>/`, `<repository>-<branch>/` or `<repository>-<sha>/`), a `HEAD` of it
+answered with the headers alone and no archive built (pnpm 12 waits on that
+`HEAD` for only five to ten seconds, whatever its fetch timeout, and past them
+resolves the package through git instead, which the pin step refuses), and the two API routes
 `actions/checkout` asks before it clones: the repository, with its default
 branch from the bare repository's `HEAD`, and its hash algorithm. A release
 download (`github.com/<owner>/<repository>/releases/download/<tag>/<name>`) of
@@ -604,7 +629,9 @@ logs ([ADR 0027](docs/decisions/0027-integration-tests-sealed-network.md)).
 The package registries and release downloads (`registry.npmjs.org`,
 `rubygems.org`, the Maven and Gradle hosts, `nodejs.org`, `pypi.org`,
 `tuf-repo-cdn.sigstore.dev` (the sigstore trusted root mise-action refreshes
-before it verifies mise's bundle) and the rest of the list in
+before it verifies mise's bundle), `tuf-repo.github.com` (GitHub's trusted
+root, which mise loads to check a tool's GitHub artifact attestation) and the
+rest of the list in
 `scripts/integration/run.sh`) are answered by the **package proxy**
 (`scripts/integration/package-proxy.mjs`), which joins the network under each
 of their names. A run replays: the proxy answers from
@@ -664,8 +691,8 @@ the same, so it is asked for again: an npm package document, Bundler's compact
 index (`index.rubygems.org/info/<gem>`, `/versions`), PyPI's simple index, a
 Maven repository's `maven-metadata.xml`, Gradle's and Node.js's version lists,
 mise's release listings (`mise.jdx.dev`, `mise-versions.jdx.dev`,
-`mise-java.jdx.dev`), sigstore's TUF metadata, whose timestamp expires within
-days, and what the Semgrep, Expo, React Native Directory and osv.dev APIs
+`mise-java.jdx.dev`), sigstore's and GitHub's TUF metadata, whose timestamps
+expire within days, and what the Semgrep, Expo, React Native Directory and osv.dev APIs
 answer. `LISTINGS` in `scripts/integration/package-proxy.mjs` says, host by
 host, which paths are listings. What never changes once published (a tarball,
 a gem, a wheel, an artifact or download of one version, a release asset) is
@@ -690,7 +717,12 @@ fake GitHub's `GET /__state?repository=<consumer repository>`, read from
 inside the cell) and its `ota-state.json` (the OTA fake's `GET /__state`: each
 platform's updates with their branch, runtime version and status, and every
 manifest asked for with what was served), and checks the scenario's directory
-against its `expect.json`: the jobs' results, the error lines a job must have
+against its `expect.json`: the jobs' results (a job named by its id, or by
+the path act gives a job of a called workflow, `CALLING-JOB/WORKFLOW/JOB`,
+where WORKFLOW is the called workflow's `name:`, or its file name when it has
+none: `Upload Android/Publish store/Store`; a key one segment of which names
+no job or called workflow the caller reaches fails, so a misspelled `skipped`
+cannot pass on a missing line), the error lines a job must have
 written (`"errors": {"<job>": ["text", ...]}`, each text found in one of the
 job's `::error::` lines, which act records in act.jsonl as `command: "error"`
 entries), the artifacts, the GitHub state,

@@ -558,7 +558,7 @@ describe('main', () => {
   });
 
   test('the harness\'s own fields are accepted and ignored, and any other unknown field is still rejected', () => {
-    const harness = { set: { A: '1' }, timeoutSeconds: 60, needs: ['x'], repository: 'x/y' };
+    const harness = { set: { A: '1' }, timeoutSeconds: 60, stallSeconds: 600, jobTimeoutSeconds: { '*': 60 }, needs: ['x'], repository: 'x/y' };
     const ok = fixture({ run: run(), scenario: scenarioFiles({ jobs: {}, ...harness }) });
     const { out, io: fakes } = io();
     assert.equal(main([ok.runDir, ok.scenarioDir], fakes), 0, out.stderr);

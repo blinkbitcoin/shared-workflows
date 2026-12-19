@@ -367,17 +367,21 @@ export async function readEntry(file, { keep = false } = {}) {
   return entry;
 }
 
+/** The TUF repositories whose recorded timestamp.json a replay depends on: sigstore's, and GitHub's for its artifact attestations. */
+export const TUF_HOSTS = ['tuf-repo-cdn.sigstore.dev', 'tuf-repo.github.com'];
+
 /**
- * The `signed.expires` of sigstore's TUF timestamp.json as recorded in
- * CACHEDIR, the earliest when it is recorded under more than one Accept
- * (sigstore-js asks with `*\/*`); null when none is recorded or readable.
- * tuf-js refuses an expired timestamp against the real clock on every
- * refresh, so a replay past this date fails every job that runs mise's Setup.
+ * The `signed.expires` of the TUF timestamp.json recorded in CACHEDIR for
+ * each of TUF_HOSTS, the earliest of them and of the Accepts each is recorded
+ * under (sigstore-js asks with `*\/*`); null when none is recorded or
+ * readable. A TUF client refuses an expired timestamp against the real clock
+ * on every refresh, so a replay past this date fails every job that runs
+ * mise's Setup.
  */
 export async function recordedTufExpiry(cacheDir) {
   let earliest = null;
-  for (const accept of ['*/*', '']) {
-    const file = path.join(cacheDir, cacheKey('GET', 'tuf-repo-cdn.sigstore.dev', '/timestamp.json', accept));
+  for (const [host, accept] of TUF_HOSTS.flatMap((tuf) => ['*/*', ''].map((each) => [tuf, each]))) {
+    const file = path.join(cacheDir, cacheKey('GET', host, '/timestamp.json', accept));
     const entry = await readEntry(file);
     if (entry?.meta.status !== 200) continue;
     let expires;
@@ -605,7 +609,8 @@ const RUBYGEMS_LISTING = (pathname) => !/^\/(?:gems|quick|downloads)\//.test(pat
  *   listings of releases, every path.
  * - storage.googleapis.com: everything but a Chrome for Testing version's own
  *   downloads (`/chrome-for-testing-public/<version>/`).
- * - tuf-repo-cdn.sigstore.dev: TUF metadata, whose timestamp expires within days.
+ * - tuf-repo-cdn.sigstore.dev and tuf-repo.github.com (GitHub's, for artifact
+ *   attestations): TUF metadata, whose timestamp expires within days.
  * - semgrep.dev (its rule packs), reactnative.directory, api.expo.dev and
  *   exp.host (what an SDK bundles, its configuration schema) are APIs whose
  *   answers change, and api.osv.dev's advisories are amended after they are
@@ -630,6 +635,7 @@ export const LISTINGS = new Map([
   ['mise-java.jdx.dev', EVERY_PATH],
   ['storage.googleapis.com', (pathname) => !/^\/chrome-for-testing-public\/\d/.test(pathname)],
   ['tuf-repo-cdn.sigstore.dev', EVERY_PATH],
+  ['tuf-repo.github.com', EVERY_PATH],
   ['semgrep.dev', EVERY_PATH],
   ['reactnative.directory', EVERY_PATH],
   ['api.expo.dev', EVERY_PATH],
