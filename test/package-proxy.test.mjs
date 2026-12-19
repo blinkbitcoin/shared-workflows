@@ -941,6 +941,8 @@ test('changesUpstream is a listing asked by GET or HEAD: a package document or i
     ['mise-java.jdx.dev', '/jvm/ga/linux/aarch64.json'],
     ['storage.googleapis.com', '/chrome-for-testing-public/LATEST_RELEASE_STABLE'],
     ['tuf-repo-cdn.sigstore.dev', '/timestamp.json'],
+    ['tuf-repo.github.com', '/timestamp.json'],
+    ['tuf-repo.github.com', '/targets/trusted_root.json'],
     ['semgrep.dev', '/c/p/secrets'],
     ['reactnative.directory', '/api/libraries/check?packages=expo'],
     ['api.expo.dev', '/v2/versions/latest'],
@@ -2452,11 +2454,23 @@ test('run as a program, it says ready, answers a miss, and exits 0 on SIGTERM', 
   assert.equal(lines(log)[0].outcome, 'missed');
 });
 
-/** A cache entry for GET tuf-repo-cdn.sigstore.dev/timestamp.json under ACCEPT, with STATUS and BODY. */
-function tufEntry(dir, accept, status, body) {
-  const file = path.join(dir, cacheKey('GET', 'tuf-repo-cdn.sigstore.dev', '/timestamp.json', accept));
+/** A cache entry for GET HOST/timestamp.json (sigstore's TUF repository by default) under ACCEPT, with STATUS and BODY. */
+function tufEntry(dir, accept, status, body, host = 'tuf-repo-cdn.sigstore.dev') {
+  const file = path.join(dir, cacheKey('GET', host, '/timestamp.json', accept));
   writeFileSync(file, `${JSON.stringify({ status, headers: {} })}\n${body}`);
 }
+
+// mise verifies a GitHub artifact attestation against GitHub's own TUF
+// repository, tuf-repo.github.com, whose timestamp expires as sigstore's does.
+test('recordedTufExpiry reads GitHub\'s TUF timestamp too, the earliest of both repositories', async () => {
+  const dir = cacheDir();
+  tufEntry(dir, '', 200, JSON.stringify({ signed: { expires: '2026-12-20T00:00:00Z' } }), 'tuf-repo.github.com');
+  assert.equal(await recordedTufExpiry(dir), '2026-12-20T00:00:00Z');
+  tufEntry(dir, '*/*', 200, JSON.stringify({ signed: { expires: '2026-12-24T00:00:00Z' } }));
+  assert.equal(await recordedTufExpiry(dir), '2026-12-20T00:00:00Z');
+  tufEntry(dir, '*/*', 200, JSON.stringify({ signed: { expires: '2026-12-18T00:00:00Z' } }), 'tuf-repo.github.com');
+  assert.equal(await recordedTufExpiry(dir), '2026-12-18T00:00:00Z');
+});
 
 test('recordedTufExpiry reads the recorded timestamp.json signed.expires, the earliest of its Accepts, null without one', async () => {
   const dir = cacheDir();

@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
-# scripts/runner/tart/github-app.sh: the App JWT, the installation token, the
+# scripts/runner/github-app.sh: the App JWT, the installation token, the
 # just-in-time configuration, the runner group lookup and unregistering, against
 # fake security and curl on PATH and a throwaway RSA key.
 
@@ -8,7 +8,9 @@ load test_helper
 bats_require_minimum_version 1.5.0
 
 setup() {
-  SCRIPT="$REPO_ROOT/scripts/runner/tart/github-app.sh"
+  SCRIPT="$REPO_ROOT/scripts/runner/github-app.sh"
+  # The macOS layer reads the key from the keychain (the fake security below).
+  export RUNNER_PLATFORM_LAYER="$REPO_ROOT/scripts/runner/platform/macos.sh"
   CONFIG="$BATS_TEST_TMPDIR/home/runner.env"
   mkdir -p "$BATS_TEST_TMPDIR/home"
   write_config https://github.com/example ""
@@ -77,7 +79,6 @@ RUNNER_URL=$1
 RUNNER_NAME=mini
 RUNNER_LABELS=a, b
 RUNNER_GROUP=$2
-RUNNER_IMAGE=macos-runner-x
 RUNNER_APP_ID=4242
 RUNNER_APP_INSTALLATION_ID=7
 EOF
@@ -210,6 +211,35 @@ app() { run --separate-stderr bash "$SCRIPT" --config "$CONFIG" "$@"; }
 @test "a failed unregister dies naming the runner" {
   DELETE_STATUS=403 app remove mini-slot
   [ "$status" -eq 1 ] && contains "$stderr" "unregistering mini-slot1-a failed: HTTP 403" || fail "message: $stderr"
+}
+
+@test "the key comes from the platform layer" {
+  layer="$BATS_TEST_TMPDIR/layer.sh"
+  {
+    echo 'platform_github_app_key() { echo "asked for $1" >> "$BATS_TEST_TMPDIR/platform-calls"; cat "$BATS_TEST_TMPDIR/key.pem"; }'
+  } > "$layer"
+  RUNNER_PLATFORM_LAYER="$layer" app jit runner-1
+  [ "$status" -eq 0 ] || fail "failed: $output $stderr"
+  [ "$output" = "ENCODED==" ] || fail "stdout was: $output"
+  [ "$(cat "$BATS_TEST_TMPDIR/platform-calls")" = "asked for 4242" ] || fail "the platform was not asked for App 4242: $(cat "$BATS_TEST_TMPDIR/platform-calls")"
+  [ -z "$(stub_calls security)" ] || fail "the script read the keychain itself: $(stub_calls security)"
+}
+
+@test "a configuration of another mode's keys is read, and only the App's keys are required" {
+  printf '%s\n' RUNNER_URL=https://github.com/example RUNNER_LABELS=a RUNNER_APP_ID=4242 RUNNER_APP_INSTALLATION_ID=7 RUNNER_NAME=mini RUNNER_COUNT=3 > "$CONFIG"
+  app jit runner-1
+  [ "$status" -eq 0 ] || fail "failed: $output $stderr"
+  printf '%s\n' RUNNER_URL=https://github.com/example RUNNER_LABELS=a RUNNER_APP_ID=4242 > "$CONFIG"
+  app jit runner-1
+  [ "$status" -eq 1 ] && contains "$stderr" "RUNNER_APP_INSTALLATION_ID" || fail "missing key not named: $stderr"
+  printf '%s\n' RUNNER_URL=https://github.com/example RUNNER_LABELS=a RUNNER_APP_ID=x RUNNER_APP_INSTALLATION_ID=7 > "$CONFIG"
+  app jit runner-1
+  [ "$status" -eq 1 ] && contains "$stderr" "RUNNER_APP_ID must be a non-negative integer" || fail "bad number: $stderr"
+}
+
+@test "a missing platform layer dies naming the platform" {
+  RUNNER_PLATFORM_LAYER="$BATS_TEST_TMPDIR/none.sh" app jit runner-1
+  [ "$status" -eq 1 ] && contains "$stderr" "no platform layer" || fail "message: $stderr"
 }
 
 @test "a missing or empty keychain item dies naming the add-generic-password command" {

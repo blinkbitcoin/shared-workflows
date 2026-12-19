@@ -36,7 +36,7 @@ body:
       label: Impact on consumers
       options:
         - label: Adds or renames a workflow input, output or secret (consumer-guide change)
-        - label: Breaking for a repo pinned at `@v0`
+        - label: Breaking for an app on its next pin bump
         - label: Changes a cache key (`docs/cache-keys.md`)
         - label: Moves a pinned tool version (`packages/app-tooling/versions.json`)
   - type: textarea

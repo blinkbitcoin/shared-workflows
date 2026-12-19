@@ -31,9 +31,11 @@ jobs:
       RELEASE_TAGGER_APP_PRIVATE_KEY: ${{ secrets.RELEASE_TAGGER_APP_PRIVATE_KEY }}
       RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
   # pr-store-notes.yml, run for real against the template from this release
-  # commit before `v0` moves to it: `v0` is the one thing that puts a release
-  # in front of every consumer at once, and no other gate here executes a
-  # reusable workflow. Same called workflow as self-ci.yml.
+  # commit before `v0` moves to it, so `v0` never names a release whose dry run
+  # failed. No consumer runs `v0` (each pins a release's commit, and its own
+  # pin bump is what puts a release in front of it); `v0` marks the latest
+  # release for the docs' links and the store-release plugin. No other gate
+  # here executes a reusable workflow. Same called workflow as self-ci.yml.
   store-notes:
     name: Store notes
     needs: release-pr

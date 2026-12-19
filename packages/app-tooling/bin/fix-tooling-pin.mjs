@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isProgram } from '../lib/is-program.mjs';
-import { isCommit, pinProblems, sharedDeps, specFor, workflowsPin } from '../lib/pin.mjs';
+import { pinProblems, sharedDeps, specFor, workflowsPin } from '../lib/pin.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 
 /** The consumer's workflow files, as `[{ name, text }]`. */
@@ -60,10 +60,6 @@ export function main(
   const { pin, problems } = workflowsPin(callers);
   if (pin === null) {
     for (const problem of problems) error(problem);
-    return 1;
-  }
-  if (!isCommit(pin)) {
-    error(`the workflows call shared-workflows at ${pin}, a tag that moves: pin a commit SHA to take packages at the same commit`);
     return 1;
   }
   const file = path.join(root, 'package.json');

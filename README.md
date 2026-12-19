@@ -9,18 +9,18 @@ React Native (Expo) apps, and the developer tooling every repo installs.
 [![Smoke](https://github.com/blinkbitcoin/shared-workflows/actions/workflows/self-smoke.yml/badge.svg?branch=main)](https://github.com/blinkbitcoin/shared-workflows/actions/workflows/self-smoke.yml?query=branch%3Amain)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
-<sub><!--count:reusable-workflows-->23<!--/count--> reusable workflows · <!--count:scripts-->190<!--/count-->+ scripts · <!--count:tests-->2900<!--/count-->+ tests · one pinned tag · one tooling package</sub>
+<sub><!--count:reusable-workflows-->23<!--/count--> reusable workflows · <!--count:scripts-->190<!--/count-->+ scripts · <!--count:tests-->3000<!--/count-->+ tests · one pinned commit · one tooling package</sub>
 
 </div>
 
 ---
 
 <p align="center">
-  <img src="docs/assets/readme-hero.svg" alt="App repos carry a fifty-line ci.yml that calls the reusable GitHub Actions workflows here at the pinned tag @v0: Checks, Unit and E2E on every pull request; Prepare, Build and sign, and Release on the way to a store. Any repo, React Native or not, can install the @blinkbitcoin/app-tooling npm package for git hooks, linters, pinned tool versions, the security scanners and the store lanes, and an Expo app extends the Expo presets it carries. Every app gets green gates with security scanning, device E2E on iOS and Android, signed and verified builds, and store releases to TestFlight, Google Play and Huawei AppGallery, plus OTA updates." width="960">
+  <img src="docs/assets/readme-hero.svg" alt="App repos carry a fifty-line ci.yml that calls the reusable GitHub Actions workflows here at one pinned release commit: Checks, Unit and E2E on every pull request; Prepare, Build and sign, and Release on the way to a store. Any repo, React Native or not, can install the @blinkbitcoin/app-tooling npm package for git hooks, linters, pinned tool versions, the security scanners and the store lanes, and an Expo app extends the Expo presets it carries. Every app gets green gates with security scanning, device E2E on iOS and Android, signed and verified builds, and store releases to TestFlight, Google Play and Huawei AppGallery, plus OTA updates." width="960">
 </p>
 
 Continuous integration for a React Native app is not a config file. It is
-<!--count:shell-scripts-->170<!--/count-->+ shell scripts: install an Android SDK, boot an emulator that does not
+<!--count:shell-scripts-->180<!--/count-->+ shell scripts: install an Android SDK, boot an emulator that does not
 hang, wait for Metro, hash the native inputs so a build cache means something,
 decode signing secrets without leaving them on disk, upload a build and then
 prove that the artifact uploaded is the one that was built.
@@ -48,7 +48,7 @@ flowchart LR
   subgraph consumer [the app repo]
     caller["ci.yml — 50 lines"]
   end
-  subgraph here [shared-workflows @v0]
+  subgraph here [shared-workflows at the pinned commit]
     checks[Checks] --> unit[Unit] --> e2e[E2E]
     prepare[Prepare] --> build[Build and sign] --> ship[Upload and release]
     ship --> lane["publish-store<br/>a store lane"]
@@ -63,7 +63,7 @@ flowchart LR
 
 - **Adopting it in an app repo** — [Start here](#start-here) takes a new app or
   an existing one to its first green CI run. [Calling it](#calling-it) is the
-  caller it ends with, [Pinning](#pinning) explains why `@v0` moves, and [What a
+  caller it ends with, [Pinning](#pinning) explains the one commit every call pins, and [What a
   consumer provides](#what-a-consumer-provides) is the short list of settings.
 - **Debugging a red run** — [Every workflow and its
   jobs](#every-workflow-and-its-jobs) says which job owns the failure,
@@ -186,12 +186,12 @@ concurrency:
 jobs:
   checks:
     name: Checks
-    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
   unit:
     name: Unit
     needs: checks
     if: ${{ needs.checks.outputs.unit-changed != 'false' }}
-    uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
   e2e:
     name: E2E
     needs: [checks, unit]
@@ -200,7 +200,7 @@ jobs:
       !cancelled() && needs.checks.result == 'success' &&
       contains(fromJSON('["success", "skipped"]'), needs.unit.result) &&
       needs.checks.outputs.e2e-changed != 'false'
-    uses: blinkbitcoin/shared-workflows/.github/workflows/test-e2e.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/test-e2e.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
 ```
 
 That is the trimmed version. The full one — `workflow_dispatch`, the `labeled`
@@ -293,7 +293,7 @@ same sha, which is how a release refuses to build on a red `main`.
 | `self-checks.yml`  | `CI`<br>`Secrets`<br>`Versions`<br>`Spell`<br>`Commits` | shellcheck, actionlint and zizmor; gitleaks; version agreement; typos; commitlint. Called by `self-ci.yml` |
 | `self-unit.yml`    | `Tests / Native and release`<br>`Tests / CI and security`<br>`Tests / Repository`<br>`Package`<br>`Ruby` | The bats suite in three groups (`scripts/self/test-group.sh`), node:test over every package under `packages/`, and the Ruby lanes' unit tests (`make test-fastlane`). Called by `self-ci.yml` |
 | `self-store-notes.yml` | `Dry run`<br>`Validate` | `pr-store-notes.yml` run for real against the template in a dry run, then its `section` output checked. Called by `self-ci.yml` and `self-release.yml` |
-| `self-smoke.yml`   | `Checks`<br>`Unit`<br>`E2E`<br>`Prepare`<br>`Build iOS` | Runs the family against a real consumer repo, including the unsigned iOS build (about 110 billed macOS minutes a week). Weekly, and on dispatch |
+| `self-smoke.yml`   | `Checks`<br>`Unit`<br>`E2E`<br>`Checks (bare)`<br>`Unit (bare)`<br>`E2E (bare)`<br>`Prepare`<br>`Build iOS`<br>`Prepare (bare)`<br>`Build iOS (bare)` | Runs the family against a real consumer repo and a bare React Native test app, each including the unsigned iOS release build (together about 250 billed macOS minutes a week). Weekly, and on dispatch |
 | `self-dependency-age.yml` | `Check` | `make check-dependency-age`: fails when a pinned development dependency or a tool in `versions.json` is past its age limit, 90 days, while a newer release exists. Weekly, and on dispatch |
 | `self-integration.yml` | `Scenarios` | `make test-integration`: every integration scenario under act on a sealed Docker network, replayed from the recording store actions/cache restores, recorded first when its key has no exact hit. Nightly, and on dispatch |
 | `self-release.yml` | `Release PR`<br>`Store notes`<br>`Major tag`<br>`Publish app-tooling` | release-please maintains the version PR; on release, the store notes dry run runs from the release commit, then `v0` and `v0.<minor>` move and the npm package is tested, then packed, attested and published |
@@ -318,7 +318,7 @@ same sha, which is how a release refuses to build on a red `main`.
 | `scripts/lib/`         | Shared bash: common helpers, env building and validation, the marker-delimited body section, git cleanliness, versions, the integration harness's locks |
 | `scripts/integration/` | The isolated integration tests: the run harness (`make test-integration`), the resolver sink, the package proxy that records the registries once and replays them, the fake GitHub that serves the repositories, tarballs and release downloads and answers the API calls the workflows make from its own state, the stand-ins for the AI provider and the app stores, the check of each run against what its scenario expects, the test authority and the runner and act images, the snapshot of the working tree, the mirror of every action the workflows use, and the fixture consumer, migrated by local patches and pinned to the snapshot |
 | `scripts/self/`        | This repo's own upkeep: version agreement and the files `versions.json` generates, the workflow interfaces the contract check reads, the major tag, the local smoke and its Android SDK, the copies the package ships, the adoption-doc table, the store notes dry run's section check, the self-CI change classifier, the bats groups and the Ruby lanes' tests CI runs, the timing of `make check`, the app-tooling pack the release attests, the proof on a real simulator that the E2E ports reach an iOS app |
-| `test/`                | <!--count:bats-files-->200<!--/count-->+ bats files, <!--count:tests-->2900<!--/count-->+ tests, plus `fixtures/consumer-min/` and `fixtures/consumer-bare/` — the callers the docs are held to |
+| `test/`                | <!--count:bats-files-->200<!--/count-->+ bats files, <!--count:tests-->3000<!--/count-->+ tests, plus `fixtures/consumer-min/` and `fixtures/consumer-bare/` — the callers the docs are held to |
 | `packages/app-tooling/` | `@blinkbitcoin/app-tooling` — the pinned tool table, the contract a consumer is checked against, the repository guards, the badge renderer, the store notes generator, the security scanners, the store lanes (`fastlane/`), the shared app suites, the programs an app's Makefile calls (ports, prebuild check, script tests, doctor), the Maestro suite runners for a laptop and the web preview server, `sync-tooling`, which sets an app up and keeps it in step, and `check-dependency-age`; under `presets/`, the presets any app extends: oxlint, Biome, lefthook, TypeScript, commitlint; under `expo/`, the ones only an Expo app does: Jest, Metro, Playwright, fingerprint, platform versions |
 | `plugins/store-release/` | The Claude Code plugin an app installs for store setup: four skills (consoles, credentials, metadata, setup), each with its offline tests; `.claude-plugin/` at the root is the marketplace that offers it |
 | `deploy/ota/`          | A Docker Compose deployment of the self-hosted OTA update server, only needed when OTA is on                              |
@@ -353,11 +353,13 @@ the pin it mirrors.
 
 ## Pinning
 
-Pin `@v0`. It is a moving tag that `self-release.yml` re-points at each
-release, so fixes arrive without editing every caller file, and a breaking
-change arrives as `@v1` rather than as a red build on a Monday morning. Pin a
-full version instead when every change should be reviewed before it lands —
-[Versioning](docs/consumer-guide.md#versioning) covers both.
+Pin every call to a release's full commit SHA with its version beside it
+(`check.yml@<sha> # vX.Y.Z`), and take `@blinkbitcoin/app-tooling` at that same
+commit: one version runs in CI and on a laptop. A tag such as `@v0` is refused
+by the contract check, because it moves on GitHub's side while the package
+stays put. Dependabot moves the pins, and `pnpm exec fix-tooling-pin` moves the
+package on the same pull request -
+[Versioning](docs/consumer-guide.md#versioning) has the details.
 
 ## What a consumer provides
 

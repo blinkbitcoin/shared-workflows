@@ -248,9 +248,8 @@ jobs:
           path: |
             ${{ inputs.working-directory }}/ios/Pods
             ~/Library/Caches/CocoaPods
+          # The exact key only: scripts/ci/native-keys.sh says why.
           key: ${{ steps.keys.outputs.pods-key }}
-          restore-keys: |
-            ${{ steps.keys.outputs.pods-restore-key }}
       # Pod install and the two lanes are the steps that hang (a pod resolve, an
       # Xcode archive, a lane stuck on match or a tool), so each has a bound of
       # its own: a hang fails at about twice that step's slowest normal run,

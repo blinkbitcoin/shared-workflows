@@ -691,7 +691,13 @@ sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF | --from DIR] [-
 
 - `fix-tooling-pin` refuses to run while the calls pin more than one commit, a
   branch or tag, or a SHA with no `# vX.Y.Z` beside it. After the install it
-  checks the lockfile, so a pin it could not reach fails.
+  checks the lockfile, so a pin it could not reach fails. pnpm 12 checks
+  codeload.github.com's tarball with a HEAD it waits on for only five to ten
+  seconds, whatever its fetch timeout; past that it resolves the package
+  through git instead (`git+https://github.com/...` in the lockfile), says
+  nothing, and keeps that entry on every later install. The check names that
+  case and its fix, `pnpm update @blinkbitcoin/app-tooling`, which takes the
+  tarball again; running `fix-tooling-pin` a second time would not.
 - `check-lockfile` allows one git source, shared-workflows' `packages/<name>` at
   the workflows pin. CI already runs that commit's code, so installing it adds
   no trust. Another repository, path or commit fails, and so does every git
@@ -745,11 +751,19 @@ sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF | --from DIR] [-
   app keeps for the tools that import its API, so a `baseUrl` or a `paths` target
   without `./` in the app's `tsconfig.json`, which TypeScript 7 refuses, is named
   as a step for a human (`lib/sync-tsconfig.mjs`). oxlint and Biome replace
-  ESLint, so it deletes an `eslint.config.*` and drops `eslint`,
+  ESLint, so it deletes an `eslint.config.*` or a legacy `.eslintrc*` (with any
+  `.eslintignore` and `package.json` `eslintConfig`) and drops `eslint`,
   `eslint-config-expo`, `globals` and the other ESLint-only packages, keeping
-  `eslint-plugin-expo` for the oxlint preset and `globals` while another file
-  imports it, and rewrites a script that still runs `eslint`: the shared command
+  `eslint-plugin-expo` for the oxlint preset, and `globals`, `typescript-eslint`
+  and `@typescript-eslint/*` while another file imports them, and rewrites a script that still runs `eslint`: the shared command
   of its name, or the script without its `eslint` commands (`lib/sync-eslint.mjs`).
+  Biome formats, so it removes Prettier the same way: a `.prettierrc*` or
+  `prettier.config.*` (with any `.prettierignore` and `package.json` `prettier`
+  key) is deleted, `prettier`, its plugins and shareable configurations dropped
+  (`prettier` kept while another file imports it), and a script that still runs
+  `prettier` rewritten after the ESLint rewrite (`lib/sync-prettier.mjs`; the
+  shared part is `lib/sync-removal.mjs`, and the script rewrite
+  `lib/sync-scripts.mjs`).
   A new `ci.yml` has no E2E job while `.maestro/` holds no flow, so a fresh app
   is not red on the contract's flows row. A run ends with the next steps the app
   as it now is asks for (`lib/sync-next-steps.mjs`): `mise install` when it wrote
@@ -1084,14 +1098,20 @@ whole contract, with an example of what an app adds to the prompt.
 
 ## Git hooks and machine setup
 
-Two more scripts, for a repository's own hooks and setup rather than for CI:
+Three more scripts, for a repository's own hooks and setup rather than for CI:
 
 ```sh
+bash node_modules/@blinkbitcoin/app-tooling/hooks/test-changed.sh
 bash node_modules/@blinkbitcoin/app-tooling/hooks/install-if-lockfile-changed.sh post-merge {1}
 bash node_modules/@blinkbitcoin/app-tooling/hooks/install-if-lockfile-changed.sh post-checkout {1} {2} {3}
 bash node_modules/@blinkbitcoin/app-tooling/ci/maestro-install.sh
 ```
 
+- `hooks/test-changed.sh` is the shared preset's `pre-push` unit tests: `pnpm
+  test --changedSince=origin/main --passWithNoTests`, or every test while there
+  is no `origin/main` yet. A repository's first push has none, and jest's
+  `--changedSince` fails on the unknown revision, so that push used to be
+  refused until the hook was skipped by hand.
 - `hooks/install-if-lockfile-changed.sh` reinstalls dependencies when a merge or
   a branch checkout moved the lockfile, from lefthook's `post-merge` and
   `post-checkout` with git's own hook arguments. It works out the revisions
@@ -1202,6 +1222,13 @@ pnpm exec setup-macos-runner <host> <url> --remove         # stop, uninstall and
   `REMOTE_RUNNER_HOME` (default
   `macos-runner`, under the Mac's home) moves the unpacked files, and
   `RUNNER_HOME` (default `actions-runners` in host mode) the runners.
+- **The platform:** `REMOTE_SETUP_PLATFORM` names the machine it sets up,
+  `macos` or `linux`; `setup-macos-runner` sets it to `macos`, which is also
+  the script's default. The machine must run that system, or nothing ships.
+  On `linux` it checks the machine before anything ships: x86_64, and a
+  `/dev/kvm` the Android emulator can use. `--no-android-e2e` is the
+  deliberate way past, for a machine that runs no Android E2E. Setting up a
+  Linux machine itself arrives with `setup-linux-runner`.
 - **The copies:** `runner/` is a byte-identical copy of `scripts/runner/` in
   shared-workflows, which a contributor runs as
   `scripts/runner/remote-setup.sh` from a checkout. The full guide is

@@ -11,7 +11,7 @@ load test_helper
   [[ "$output" == *"ios-key=ios-app-v1-Linux-X64-xcodedefault-$hash"* ]] || fail "assertion failed; output: $output"
   [[ "$output" == *"android-key=android-apk-v1-$hash"* ]] || fail "assertion failed; output: $output"
   [[ "$output" == *"pods-key=pods-v1-Linux-xcodedefault-$hash"* ]] || fail "assertion failed; output: $output"
-  printf '%s\n' "$output" | grep -qx 'pods-restore-key=pods-v1-Linux-xcodedefault-' || fail "assertion failed; output: $output"
+  [[ "$output" != *"pods-restore-key"* ]] || fail "a Pods restore prefix is emitted: $output"
 }
 
 @test "explicit xcode input and a different version/os/arch fold into the ios key" {
@@ -41,7 +41,7 @@ load test_helper
   grep -q '^ios-key=ios-app-v1-Linux-X64-xcodedefault-' "$out"
   grep -q '^android-key=android-apk-v1-' "$out"
   grep -q '^pods-key=pods-v1-Linux-xcodedefault-' "$out"
-  grep -qx 'pods-restore-key=pods-v1-Linux-xcodedefault-' "$out"
+  ! grep -q '^pods-restore-key=' "$out" || fail "a Pods restore prefix is written: $(cat "$out")"
 }
 
 # Both E2E builds are made with environment-variables published: the iOS .app
@@ -90,37 +90,33 @@ load test_helper
   [ "$(keys_for '{}')" = "$base" ] || fail "{} environment-variables changed a key"
 }
 
-# The bump is documented as invalidating every native cache at once. The Pods
-# key used to carry neither the version nor Xcode, and its restore prefix
-# `pods-{os}-` matched every older entry, so a bump restored the old Pods anyway.
-@test "a cache-version or Xcode bump moves both the Pods key and its restore prefix" {
+# The bump is documented as invalidating every native cache at once, so a
+# cache-version or Xcode bump moves the Pods key.
+@test "a cache-version or Xcode bump moves the Pods key" {
   unset GITHUB_OUTPUT
   pods_for() {
     RUNNER_OS=macOS RUNNER_ARCH=ARM64 NATIVE_CACHE_VERSION="$1" XCODE="$2" \
-      bash "$REPO_ROOT/scripts/ci/native-keys.sh" "$FIXTURES/consumer" | grep '^pods-'
+      bash "$REPO_ROOT/scripts/ci/native-keys.sh" "$FIXTURES/consumer" | grep '^pods-key='
   }
   base="$(pods_for v1 16.4)"
   for other in "$(pods_for v2 16.4)" "$(pods_for v1 26.0)"; do
-    key_a="$(printf '%s\n' "$base" | grep '^pods-key=')"
-    key_b="$(printf '%s\n' "$other" | grep '^pods-key=')"
-    prefix_a="$(printf '%s\n' "$base" | grep '^pods-restore-key=')"
-    prefix_b="$(printf '%s\n' "$other" | grep '^pods-restore-key=')"
-    [ "$key_a" != "$key_b" ] || fail "the Pods key did not move: $key_a"
-    [ "$prefix_a" != "$prefix_b" ] || fail "the Pods restore prefix did not move: $prefix_a"
-    # The old key must not start with the new prefix, or restore-keys would bring it back.
-    case "${key_a#pods-key=}" in "${prefix_b#pods-restore-key=}"*) fail "the new prefix still restores the old key: $prefix_b" ;; esac
+    [ "$base" != "$other" ] || fail "the Pods key did not move: $base"
   done
 }
 
-@test "the Pods key starts with its own restore prefix, so a prefix hit is possible" {
+# No restore prefix for the Pods: an exact key only. Pods restored from another
+# native fingerprint carry Local Podspecs of another React Native version, and
+# React Native's own check then fails pod install on hermes-engine ("differs
+# from the version stored in Pods/Local Podspecs") - after an app's React
+# Native upgrade, and in Self smoke, where the template's and the bare app's
+# Pods share one repository's caches. A miss costs a fresh pod install.
+@test "the Pods cache has no restore prefix: only its exact key restores it" {
   unset GITHUB_OUTPUT
   run env RUNNER_OS=macOS RUNNER_ARCH=ARM64 NATIVE_CACHE_VERSION=v1 XCODE=16.4 \
     bash "$REPO_ROOT/scripts/ci/native-keys.sh" "$FIXTURES/consumer"
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  key="$(printf '%s\n' "$output" | sed -n 's/^pods-key=//p')"
-  prefix="$(printf '%s\n' "$output" | sed -n 's/^pods-restore-key=//p')"
-  [ -n "$prefix" ] || fail "no pods-restore-key: $output"
-  case "$key" in "$prefix"*) ;; *) fail "key $key does not start with prefix $prefix" ;; esac
+  printf '%s\n' "$output" | grep -q '^pods-key=pods-v1-macOS-xcode16.4-' || fail "no Pods key: $output"
+  [[ "$output" != *"pods-restore-key"* ]] || fail "a Pods restore prefix is emitted: $output"
 }
 
 # The iOS key is a digest of environment-variables exactly as given: a port

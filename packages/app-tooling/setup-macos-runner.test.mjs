@@ -17,18 +17,22 @@ test('REMOTE_SETUP is the package copy of the laptop side of the runner setup', 
   assert.ok(existsSync(REMOTE_SETUP));
 });
 
-test('main runs it with the arguments, the terminal and its own name, and returns its code', () => {
+test('main runs it with the arguments, the terminal, its own name and the macOS platform, and returns its code', () => {
   const calls = [];
   const run = (command, args, options) => {
     calls.push({ command, args, options });
     return { status: 3 };
   };
-  assert.equal(main(['mac', '--status'], { run, env: { PATH: '/bin' } }), 3);
+  // A REMOTE_SETUP_PLATFORM left in the environment never turns it into another platform's setup.
+  assert.equal(main(['mac', '--status'], { run, env: { PATH: '/bin', REMOTE_SETUP_PLATFORM: 'linux' } }), 3);
   assert.deepEqual(calls, [
     {
       command: 'bash',
       args: [REMOTE_SETUP, 'mac', '--status'],
-      options: { stdio: 'inherit', env: { PATH: '/bin', REMOTE_SETUP_COMMAND: 'setup-macos-runner' } },
+      options: {
+        stdio: 'inherit',
+        env: { PATH: '/bin', REMOTE_SETUP_COMMAND: 'setup-macos-runner', REMOTE_SETUP_PLATFORM: 'macos' },
+      },
     },
   ]);
 });
@@ -84,9 +88,10 @@ test('as a command it ships runner/, lib/ and setup/ from the package, each of t
   const bin = path.join(work, 'ship-bin');
   const shipped = path.join(work, 'shipped.tar.gz');
   mkdirSync(bin, { recursive: true });
-  // ssh answers the facts with nothing (a new Mac) and fails the unpack, which
-  // ends the run once the tarball is shipped; scp keeps the tarball.
-  writeFileSync(path.join(bin, 'ssh'), '#!/bin/sh\ncat > /dev/null\ncase "$*" in *" facts "*) exit 0 ;; esac\nexit 1\n');
+  // ssh answers the facts as a new Mac would (its operating system and nothing
+  // set up) and fails the unpack, which ends the run once the tarball is
+  // shipped; scp keeps the tarball.
+  writeFileSync(path.join(bin, 'ssh'), '#!/bin/sh\ncat > /dev/null\ncase "$*" in *" facts "*) printf "platform=Darwin\\narch=arm64\\n"; exit 0 ;; esac\nexit 1\n');
   writeFileSync(path.join(bin, 'scp'), `#!/bin/sh\ncp "$2" "${shipped}"\n`);
   chmodSync(path.join(bin, 'ssh'), 0o755);
   chmodSync(path.join(bin, 'scp'), 0o755);
@@ -98,7 +103,7 @@ test('as a command it ships runner/, lib/ and setup/ from the package, each of t
   const listing = spawnSync('tar', ['-tzf', shipped], { encoding: 'utf8' });
   assert.equal(listing.status, 0, listing.stderr);
   const entries = listing.stdout.split('\n').filter(Boolean);
-  for (const file of ['runner/remote-setup.sh', 'runner/host-setup.sh', 'runner/adapters/tart.sh', 'runner/tart/slot.sh', 'lib/common.sh', 'lib/versions.sh', 'setup/lib.sh']) {
+  for (const file of ['runner/remote-setup.sh', 'runner/host-setup.sh', 'runner/lib.sh', 'runner/platform/macos.sh', 'runner/adapters/tart.sh', 'runner/tart/slot.sh', 'lib/common.sh', 'lib/versions.sh', 'setup/lib.sh']) {
     assert.ok(entries.includes(file), `${file} is not shipped`);
   }
   const { files } = JSON.parse(readFileSync(path.join(here, 'package.json'), 'utf8'));

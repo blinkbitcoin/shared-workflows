@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { callerPins, isCommit, linkedDeps, linkSpec, locksAt, pinProblems, pinsIn, refFromRemote, sharedDeps, specFor, tarballFor, workflowsPin } from './lib/pin.mjs';
+import { callerPins, gitFor, isCommit, linkedDeps, linkSpec, locksAt, pinProblems, pinsIn, refFromRemote, sharedDeps, specFor, tarballFor, workflowsPin } from './lib/pin.mjs';
 
 const SHA = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
@@ -31,8 +31,27 @@ test('workflowsPin says when nothing calls shared-workflows', () => {
   assert.deepEqual(workflowsPin(callers('name: CI\n')), { pin: null, problems: ['no workflow calls shared-workflows'] });
 });
 
-test('workflowsPin accepts one tag for every call, as the guide teaches', () => {
-  assert.deepEqual(workflowsPin(callers(call('v0', ''), call('v0', ''))), { pin: 'v0', problems: [] });
+// A tag or a branch moves on GitHub's side, so CI would run whatever it points
+// at that day while the packages stay on their commit: two versions, unseen.
+test('workflowsPin refuses a tag, a branch or a short SHA, naming every call on it once', () => {
+  for (const ref of ['v0', 'v0.30', 'v0.30.0', 'main', 'abc1234']) {
+    assert.deepEqual(workflowsPin(callers(call(ref, ''), call(ref, ' # v0.30.0'))), {
+      pin: null,
+      problems: [`ci-0.yml:3, ci-1.yml:3 pin shared-workflows at ${ref}, which is not a full commit SHA: pin the full commit SHA of a release, with its # vX.Y.Z beside it`],
+    });
+  }
+});
+
+test('workflowsPin names each ref that is not a full commit SHA apart, and still checks the commits', () => {
+  assert.deepEqual(workflowsPin(callers(call('v0'), call(SHA, ''), call('main'), call('v0'))), {
+    pin: null,
+    problems: [
+      'ci-0.yml:3, ci-3.yml:3 pin shared-workflows at v0, which is not a full commit SHA: pin the full commit SHA of a release, with its # vX.Y.Z beside it',
+      'ci-2.yml:3 pins shared-workflows at main, which is not a full commit SHA: pin the full commit SHA of a release, with its # vX.Y.Z beside it',
+      'ci-1.yml:3 has no "# vX.Y.Z" beside its pin',
+      `the calls pin 3 refs (v0, ${SHA}, main): CI would test one and CD run another`,
+    ],
+  });
 });
 
 test('workflowsPin rejects a SHA with no version beside it', () => {
@@ -99,6 +118,31 @@ test('pinProblems still names a peer-suffixed lockfile entry at another path', (
   ]);
 });
 
+// What pnpm 12 writes when codeload.github.com does not answer its HEAD in time
+// (measured: five to ten seconds, whatever its fetch timeout): the same commit,
+// resolved through git, kept on every later `pnpm install`.
+const gitLockAt = (sha, dir = '/packages/app-tooling', suffix = PEER) =>
+  `    version: ${gitFor(sha, dir)}${suffix}\n`;
+
+test('gitFor is the git form pnpm writes for the package in dir at commit', () => {
+  assert.equal(gitFor(SHA, '/packages/app-tooling'), `git+https://github.com/blinkbitcoin/shared-workflows.git#${SHA}&path:/packages/app-tooling`);
+});
+
+test('pinProblems names a lockfile that took the pin through git, and the command that takes the tarball again', () => {
+  const said = `pnpm-lock.yaml takes @blinkbitcoin/app-tooling at ${SHA} through git (git+https://github.com/blinkbitcoin/shared-workflows.git), not as codeload's tarball: pnpm does that when codeload.github.com does not answer its check in time, and keeps it on every later install, fix-tooling-pin's included; run \`pnpm update @blinkbitcoin/app-tooling\` to take the tarball again`;
+  for (const suffix of ['', PEER, '(eslint@9.39.5(supports-color@8.1.1))(typescript@6.0.3)(typescript@7.1.0-beta)']) {
+    assert.deepEqual(pinProblems({ callers: callers(call()), pkg: pkgAt(SHA), lockfile: gitLockAt(SHA, '/packages/app-tooling', suffix) }), [said], suffix);
+  }
+});
+
+test('pinProblems names a git entry at another commit or path as not resolving the pin', () => {
+  for (const lockfile of [gitLockAt(OTHER), gitLockAt(SHA, '/packages/expo-runtime'), gitLockAt(SHA, '/packages/app-tooling', '-extra')]) {
+    assert.deepEqual(pinProblems({ callers: callers(call()), pkg: pkgAt(SHA), lockfile }), [
+      `pnpm-lock.yaml does not resolve @blinkbitcoin/app-tooling at ${SHA}: run \`pnpm exec fix-tooling-pin\``,
+    ]);
+  }
+});
+
 test('locksAt takes the tarball alone or with peer suffixes, and nothing else after it', () => {
   const tarball = tarballFor(SHA, '/packages/app-tooling');
   assert.equal(locksAt(`    version: ${tarball}\n`, SHA, '/packages/app-tooling'), true);
@@ -152,8 +196,10 @@ test('pinProblems skips the lockfile when there is none', () => {
   assert.deepEqual(pinProblems({ callers: callers(call()), pkg: pkgAt(SHA), lockfile: null }), []);
 });
 
-test('pinProblems holds no package to a tag, which moves', () => {
-  assert.deepEqual(pinProblems({ callers: callers(call('v0', '')), pkg: pkgAt(OTHER), lockfile: '' }), []);
+test('pinProblems names a tag pin and checks no package against it', () => {
+  assert.deepEqual(pinProblems({ callers: callers(call('v0', '')), pkg: pkgAt(OTHER), lockfile: '' }), [
+    'ci-0.yml:3 pins shared-workflows at v0, which is not a full commit SHA: pin the full commit SHA of a release, with its # vX.Y.Z beside it',
+  ]);
 });
 
 test('isCommit tells a full SHA from a tag or a short SHA', () => {
@@ -197,11 +243,14 @@ test('linkSpec is link: and the path, and linkedDeps finds this family\'s linked
   assert.deepEqual(linkedDeps(null), []);
 });
 
-test('pinProblems fails on a link, whether the workflows pin a commit, a tag or nothing, and names the fix', () => {
+test('pinProblems fails on a link, whether the workflows pin a commit, a tag or nothing, and names the fix; a tag is its own problem too', () => {
   const pkg = { devDependencies: { '@blinkbitcoin/app-tooling': 'link:/clone/packages/app-tooling' } };
   const message = 'package.json takes @blinkbitcoin/app-tooling as link:/clone/packages/app-tooling, a local clone that exists on one machine only: run `pnpm exec sync-tooling` without --from to pin a shared-workflows commit';
   assert.deepEqual(pinProblems({ callers: callers(call()), pkg, lockfile: null }), [message]);
-  assert.deepEqual(pinProblems({ callers: callers(call('v0', '')), pkg, lockfile: null }), [message]);
+  assert.deepEqual(pinProblems({ callers: callers(call('v0', '')), pkg, lockfile: null }), [
+    message,
+    'ci-0.yml:3 pins shared-workflows at v0, which is not a full commit SHA: pin the full commit SHA of a release, with its # vX.Y.Z beside it',
+  ]);
   assert.deepEqual(pinProblems({ callers: [], pkg, lockfile: null }), [message, 'no workflow calls shared-workflows']);
 });
 

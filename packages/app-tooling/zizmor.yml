@@ -7,9 +7,9 @@
 # The gate runs at --min-severity medium (Makefile, check-ci.sh). Low findings
 # (artipacked, self-repository) are real hardening but not yet a merge blocker.
 rules:
-  # Tags, not commit SHAs, across the family: consumers call these workflows at
-  # the moving `@v0` tag by design, and first- and third-party actions are held
-  # to the same rule so there is one policy to reason about. Dependabot moves
+  # Tags, not commit SHAs, for the actions this family uses: first- and
+  # third-party actions are held to one rule so there is one policy to reason
+  # about. (Consumers pin this repository by commit: decision app-0024.) Dependabot moves
   # the tags. Decided 2026-09-22; revisit by switching this off, not by
   # ignoring findings one at a time.
   #

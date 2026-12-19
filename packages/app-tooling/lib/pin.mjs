@@ -49,20 +49,30 @@ export function isCommit(ref) {
 
 /**
  * The one ref the callers (`[{ name, text }]`) call shared-workflows at, as
- * `{ pin, problems }`. Every call must use the same ref. A tag such as the
- * guide's `@v0` is allowed; a commit SHA must carry its `# vX.Y.Z`, the only
- * place a reader (and Dependabot) sees which release it is. `pin` is null when
- * `problems` is not empty.
+ * `{ pin, problems }`. Every call must use the same full commit SHA, with its
+ * `# vX.Y.Z` beside it, the only place a reader (and Dependabot) sees which
+ * release it is. A tag or a branch is refused: it moves on GitHub's side, so CI
+ * would run whatever it points at that day while this family's packages stay
+ * on their commit (decision app-0024). `pin` is null when `problems` is not
+ * empty.
  */
 export function workflowsPin(callers) {
   const pins = callerPins(callers);
   if (pins.length === 0) return { pin: null, problems: ['no workflow calls shared-workflows'] };
-  const problems = [];
+  // Each ref that is not a full SHA is named once, with every call on it: an
+  // app wholly on @v0 gets one line, not one per call.
+  const notCommits = new Map();
+  const unlabelled = [];
   for (const pin of pins) {
-    if (isCommit(pin.ref) && !/^v\d+\.\d+\.\d+$/.test(pin.comment)) {
-      problems.push(`${pin.file}:${pin.line} has no "# vX.Y.Z" beside its pin`);
-    }
+    const at = `${pin.file}:${pin.line}`;
+    if (!isCommit(pin.ref)) notCommits.set(pin.ref, [...(notCommits.get(pin.ref) ?? []), at]);
+    else if (!/^v\d+\.\d+\.\d+$/.test(pin.comment)) unlabelled.push(`${at} has no "# vX.Y.Z" beside its pin`);
   }
+  const problems = [...notCommits].map(
+    ([ref, calls]) =>
+      `${calls.join(', ')} ${calls.length === 1 ? 'pins' : 'pin'} shared-workflows at ${ref}, which is not a full commit SHA: pin the full commit SHA of a release, with its # vX.Y.Z beside it`,
+  );
+  problems.push(...unlabelled);
   const refs = [...new Set(pins.map((pin) => pin.ref))];
   if (refs.length > 1) {
     problems.push(`the calls pin ${refs.length} refs (${refs.join(', ')}): CI would test one and CD run another`);
@@ -123,6 +133,17 @@ export function tarballFor(commit, dir) {
 }
 
 /**
+ * The same package as pnpm writes it when it resolved the spec through git
+ * rather than as codeload's tarball: pnpm 12 does that, without a word, when
+ * codeload.github.com does not answer its HEAD within five to ten seconds
+ * (measured; its fetch timeout does not lengthen it), and keeps the entry on
+ * every later install until `pnpm update` resolves the package again.
+ */
+export function gitFor(commit, dir) {
+  return `git+https://github.com/${SHARED}.git#${commit}&path:${dir}`;
+}
+
+/**
  * Whether `suffix` is the peer suffix pnpm writes after a package's version:
  * nothing, or parenthesised groups that may nest, such as a hash
  * (`(<hash>)`) or the peers themselves
@@ -147,8 +168,13 @@ function isPeerSuffix(suffix) {
  * after the tarball, such as a longer path, is another package.
  */
 export function locksAt(lockfile, commit, dir) {
-  const tarball = tarballFor(commit, dir).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
-  const lines = lockfile.matchAll(new RegExp(`version: ${tarball}(\\S*)\n`, 'g'));
+  return locksVersion(lockfile, tarballFor(commit, dir));
+}
+
+/** Whether an importer's `version:` line in `lockfile` is `version`, alone or with a peer suffix. */
+function locksVersion(lockfile, version) {
+  const escaped = version.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  const lines = lockfile.matchAll(new RegExp(`version: ${escaped}(\\S*)\n`, 'g'));
   return [...lines].some(([, suffix]) => isPeerSuffix(suffix));
 }
 
@@ -166,9 +192,6 @@ export function pinProblems({ callers, pkg, lockfile }) {
   const { pin, problems: pinned } = workflowsPin(callers);
   const problems = [...linked, ...pinned];
   if (pin === null) return problems;
-  // A tag moves, so no package can be held to it: with `@v0` only the calls
-  // themselves have to agree.
-  if (!isCommit(pin)) return problems;
   for (const dep of sharedDeps(pkg)) {
     if (dep.dir === null) {
       problems.push(`package.json takes ${dep.name} as ${dep.spec}, not github:${SHARED}#<sha>&path:/packages/<name>`);
@@ -178,9 +201,12 @@ export function pinProblems({ callers, pkg, lockfile }) {
       problems.push(`package.json takes ${dep.name} at ${dep.commit}, but the workflows pin ${pin}: run \`pnpm exec fix-tooling-pin\``);
       continue;
     }
-    if (lockfile !== null && !locksAt(lockfile, pin, dep.dir)) {
-      problems.push(`pnpm-lock.yaml does not resolve ${dep.name} at ${pin}: run \`pnpm exec fix-tooling-pin\``);
-    }
+    if (lockfile === null || locksAt(lockfile, pin, dep.dir)) continue;
+    problems.push(
+      locksVersion(lockfile, gitFor(pin, dep.dir))
+        ? `pnpm-lock.yaml takes ${dep.name} at ${pin} through git (git+https://github.com/${SHARED}.git), not as codeload's tarball: pnpm does that when codeload.github.com does not answer its check in time, and keeps it on every later install, fix-tooling-pin's included; run \`pnpm update ${dep.name}\` to take the tarball again`
+        : `pnpm-lock.yaml does not resolve ${dep.name} at ${pin}: run \`pnpm exec fix-tooling-pin\``,
+    );
   }
   return problems;
 }

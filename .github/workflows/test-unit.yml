@@ -42,6 +42,10 @@ on:
         description: Consumer package.json script that tests scripts/ itself (empty skips this step)
         type: string
         default: 'test:scripts'
+      coverage-artifact:
+        description: Artifact name the coverage/ directory is uploaded under
+        type: string
+        default: 'coverage'
       coverage-artifact-retention-days:
         description: Retention (days) for the uploaded coverage/ artifact
         type: number
@@ -89,7 +93,7 @@ jobs:
         if: always() && inputs.coverage
         uses: actions/upload-artifact@v7
         with:
-          name: coverage
+          name: ${{ inputs.coverage-artifact }}
           path: ${{ inputs.working-directory }}/coverage
           if-no-files-found: ignore
           retention-days: ${{ inputs.coverage-artifact-retention-days }}

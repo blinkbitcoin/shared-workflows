@@ -1,5 +1,5 @@
 name: free-disk
-description: Free disk space on Linux GitHub-hosted runners before disk-heavy steps (no-op elsewhere)
+description: Free disk space on Linux GitHub-hosted runners before disk-heavy steps (no-op elsewhere, self-hosted runners included)
 runs:
   using: composite
   steps:

@@ -39,11 +39,18 @@ Pre-1.0: this repo is versioned by
 [release-please](https://github.com/googleapis/release-please) starting at
 `0.1.0`, and the moving major tag is **`v0`** (moved to the tip of each
 `0.x.y` release by `self-release.yml`'s `major-tag` job / `scripts/self/tag-major.sh`).
-Pin callers to `@v0` (or a full tag, e.g. `@v0.3.1`, for maximum
-reproducibility) until this repo reaches `1.0.0`, at which point `@v1` becomes
-available and is the recommended pin going forward. `@v0` and `@v1` behave
-identically in kind — both are moving tags re-pointed on release — the only
-difference is which major line you're tracking.
+
+**Pin every call to a release's full commit SHA, with its version beside it**
+(decision app-0024, [One commit everywhere](#one-commit-everywhere)), as in
+`uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0`.
+The examples in this guide pin `v0.30.0`; take the newest release's commit
+(`git ls-remote https://github.com/blinkbitcoin/shared-workflows refs/tags/vX.Y.Z`).
+`@blinkbitcoin/app-tooling` comes in at that same commit, so CI and a laptop
+run one version. A tag or a branch (`@v0`, `@v0.30`, `@main`) is refused by
+the contract's `one-pin.one-commit` row: it moves on GitHub's side, so CI would
+run whatever it points at that day while the package stays on its commit.
+Dependabot moves the SHA and its `# vX.Y.Z` comment, and `pnpm exec
+fix-tooling-pin` moves the package with it on the same pull request.
 
 A release here is five steps and one force-pushed tag:
 
@@ -56,8 +63,8 @@ flowchart TD
   notes["store-notes job: pr-store-notes.yml against the template, dry run"]
   major["major-tag job, scripts/self/tag-major.sh"]
   moving["v0 and v0.&lt;minor&gt;"]
-  consumer["a consumer pinned @v0"]
-  run["the consumer's next run"]
+  dependabot["Dependabot: a pull request moving the consumer's SHA pins"]
+  run["the consumer's run on that pull request"]
   merged -->|"push to main"| release
   release -->|"opens, or rebuilds on each push"| pr
   pr -->|"squash merge, push to main"| release
@@ -66,22 +73,19 @@ flowchart TD
   notes -->|"passed; a failure leaves the tags where they were"| major
   tag -->|"release-tag"| major
   major -->|"git push -f to that commit"| moving
-  moving -->|"the tag is resolved when a run starts"| consumer
-  consumer -->|"no commit of its own"| run
+  tag -->|"a new release"| dependabot
+  dependabot -->|"fix-tooling-pin, then reviewed and merged"| run
 ```
 
-**A `v0` move can change an app's next continuous-delivery run with nothing
-committed on the app's side.** The pin is resolved when a run starts, so the
-first consumer run after a release here executes the new code — a push that
-touches one line of copy can fail in a build step that changed in this
-repository an hour earlier. Two consequences worth acting on: after a release
-here, the family watches the template's `CD / Internal` run, which is the first
-real execution of the reusable release workflows (the one gate in this
-repository that executes a reusable workflow is the dry run of
-`pr-store-notes.yml`, which `v0` waits on; the build and publish workflows
-run only inside a consumer — see `AGENTS.md`); and a repository that wants to
-decide when it moves pins `@v0.<minor>` or a full commit sha instead of `@v0`,
-and moves the pin as a reviewed commit.
+**A release here reaches an app only through a pin bump the app reviews.**
+Moving `v0` changes no app: each app moves when it merges the pull request
+that moves its SHA. That pull request is where a release first runs inside an
+app, so read its checks before merging: the one gate in this repository that
+executes a reusable workflow is the dry run of `pr-store-notes.yml`, which
+`v0` waits on; the build and publish workflows run only inside a consumer (see
+`AGENTS.md`). After a release here, the family watches the template's bump
+and its `CD / Internal` run, the first real execution of the reusable release
+workflows.
 
 ### Moving to a version that added the docs gate
 
@@ -181,7 +185,7 @@ variable, secret or permission a caller now has to provide, and every required
   followed by `/manifest`.
 
 **`package.json` and the repository's own files** (new required contract
-rows; `pnpm exec sync-tooling` makes the package changes of the first three,
+rows; `pnpm exec sync-tooling` makes the package changes of the first four,
 and each row's fix says the rest)
 
 - **`dev-dependency-pins.package-json`** holds the shared npm packages at the
@@ -190,11 +194,17 @@ and each row's fix says the rest)
   `expo-build-properties`, with `app.config` exported through
   `withPlatformVersions` from `@blinkbitcoin/app-tooling/expo/platform-versions`
   ([Platform versions](#platform-versions)).
-- **`no-copy.eslint-configuration`** fails on any `eslint.config.*`: oxlint and
+- **`no-copy.eslint-configuration`** fails on any `eslint.config.*` or legacy
+  `.eslintrc*`: oxlint and
   Biome replace ESLint. `sync-tooling` deletes it with the ESLint-only
   packages; carry the repository's own rules to `oxlint.config.mts` or
   `biome.json`. The `ignores-workflows` row that read the ESLint
   configuration now reads `oxlint.config.mts`.
+- **`no-copy.prettier-configuration`** fails on any `.prettierrc*` or
+  `prettier.config.*`: Biome replaces Prettier, and `check:format` is
+  `biome format .`. `sync-tooling` deletes it with any `.prettierignore` and
+  the Prettier-only packages; carry the repository's own formatting options to
+  `biome.json`.
 - **`runtime-prereleases.package-json`** fails on a prerelease in
   `dependencies` or `optionalDependencies` unless the `dependencyAge` section
   of `app-tooling.json` names it with a reason; or pin a stable release
@@ -267,7 +277,7 @@ Each calling job is also held to the permissions the called workflow needs
 
 **It is your repository that fails, never this one.** The check runs in your
 CI, from the version of shared-workflows your caller pins, so moving to a new
-`v0` is also when a new requirement starts to apply. shared-workflows' own CI
+pin is also when a new requirement starts to apply. shared-workflows' own CI
 never checks out a consumer. It tests the checker against fixture consumers and
 holds `contract.json` to its own workflows:
 
@@ -275,7 +285,7 @@ holds `contract.json` to its own workflows:
 flowchart LR
   subgraph app["your repository"]
     pr["a push or a PR"]
-    caller["ci.yml calls check.yml@v0"]
+    caller["ci.yml calls check.yml@&lt;sha&gt; # vX.Y.Z"]
     tree["package.json, Makefile, .mise.toml,<br/>the callers' with: toggles, fastlane/,<br/>whether git tracks ios/ and android/"]
   end
   subgraph run["your Checks run"]
@@ -412,7 +422,9 @@ gh workflow run self-smoke.yml -R blinkbitcoin/shared-workflows \
 
 `contract-only=true` stops after the contract check — seconds, and no runners
 spent on gates that cannot pass yet. Drop it for the full suite (Checks, Unit
-and the Android E2E). A private target needs a `SMOKE_TOKEN` secret; see
+and the Android E2E). A run naming your repository runs it alone: the
+template's Prepare and Build iOS, and the bare test app's jobs, run only on a
+run of the template itself. A private target needs a `SMOKE_TOKEN` secret; see
 [Secrets policy](#secrets-policy).
 
 ### The contract is data
@@ -460,11 +472,15 @@ commit come in the same pull request. Until it runs, the contract's
 `one-pin.one-commit` row blocks. The row takes the lockfile entry at that exact
 commit with whatever peer suffix pnpm writes after it, a hash or the peers
 themselves nested, so no `peersSuffixMaxLength` setting is needed for it.
+When codeload.github.com is slow to answer, pnpm 12 takes the commit through
+git instead (`version: git+https://github.com/...` in the lockfile) without a
+word, and keeps it on every later install; the row names that case, and
+`pnpm update @blinkbitcoin/app-tooling` takes the tarball again.
 `pnpm exec check-lockfile` allows exactly that one git source in the lockfile
 and nothing else from outside the npm registry.
 
-A caller on the `@v0` tag passes as long as every call uses it. A tag moves, so
-no package can be held to it; pin a commit SHA to take packages from git.
+A call on a tag or a branch fails the row: a tag moves, so no package can be
+held to it. Pin the release's commit SHA instead.
 
 ### The macOS runner
 
@@ -567,12 +583,19 @@ It arrives in the next release after shared-workflows v0.30.0 and app-tooling
   pinned version whatever copy started it. `--from DIR` takes it from a local
   clone instead ([below](#trying-an-unreleased-app-tooling-locally)).
 - **ESLint, which oxlint and Biome replace.** An `eslint.config.*` (`.js`,
-  `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`) is deleted, and `eslint`,
+  `.mjs`, `.cjs`, `.ts`, `.mts` or `.cts`) or a legacy `.eslintrc*` (the
+  `.eslintrc.js` React Native's own template writes) is deleted with any
+  `.eslintignore`, an `eslintConfig` key leaves `package.json`, and `eslint`,
   `eslint-config-expo`, `globals`, every other `eslint-config-*` and
-  `eslint-plugin-*` and every `@eslint/*` package dropped from `dependencies`
-  and `devDependencies`. `eslint-plugin-expo` stays: the oxlint preset loads it
-  as a JavaScript plugin. `globals` stays too while a file other than the
-  ESLint configuration imports it, and the run names that file. A script that
+  `eslint-plugin-*`, every scoped `@scope/eslint-config*` and
+  `@scope/eslint-plugin*` (`@react-native/eslint-config`), every
+  `@eslint/*` and `@typescript-eslint/*` package, `typescript-eslint`,
+  `@babel/eslint-parser` and `@babel/eslint-plugin` are dropped from
+  `dependencies` and `devDependencies`. `eslint-plugin-expo` stays: the oxlint preset loads it
+  as a JavaScript plugin. `globals`, `typescript-eslint` and `@typescript-eslint/*`
+  stay too while a file other than the ESLint configuration imports them (a
+  browser script's environment, a codegen script's parser), and the run names
+  that file. A script that
   still runs `eslint` would fail once it is gone (and knip reports the binary
   unlisted), so it is rewritten: a script with a shared command takes it
   (`check:lint` becomes `biome lint . && oxlint --deny-warnings .`, and
@@ -585,6 +608,26 @@ It arrives in the next release after shared-workflows v0.30.0 and app-tooling
   [Adopting an existing repository](adopting-an-existing-repo.md#an-apps-own-eslint-rules)).
   The contract's `no-copy.eslint-configuration` row keeps a configuration from
   coming back.
+- **Prettier, which Biome replaces.** Biome formats (`check:format` is
+  `biome format .`), and an editor that finds a Prettier configuration formats
+  with Prettier instead. So a `.prettierrc` (or its `.json`, `.json5`, `.yaml`,
+  `.yml`, `.toml`, `.js`, `.cjs`, `.mjs`, `.ts`, `.cts` or `.mts` form, the
+  `.prettierrc.js` React Native's own template writes among them) or a
+  `prettier.config.*` (`.js`, `.cjs`, `.mjs`, `.ts`, `.cts` or `.mts`) is
+  deleted with any `.prettierignore`, a `prettier` key leaves `package.json`,
+  and `prettier`, every `prettier-plugin-*` and `prettier-config-*`, every
+  `@prettier/*` package and every scoped `@scope/prettier-plugin*` and
+  `@scope/prettier-config*` are dropped from `dependencies` and
+  `devDependencies`. `eslint-config-prettier` and `eslint-plugin-prettier` go
+  with ESLint above. `prettier` stays while a file other than the Prettier
+  configuration imports it (a script that formats what it writes), and the run
+  names that file. A script that still runs `prettier` is rewritten as one that
+  runs `eslint` is (`check:format` becomes `biome format .`), after the ESLint
+  rewrite, so `eslint . && prettier --check .` loses both and is deleted.
+  `--check` and the doctor name each first, so carry the app's own formatting
+  options to `biome.json` and the paths `.prettierignore` lists to its
+  `formatter.includes` before a run. The contract's
+  `no-copy.prettier-configuration` row keeps a configuration from coming back.
 - **The platform versions**: a bare app's Gradle, Podfile and Xcode project raised
   to the latest Android SDK and the latest iOS as the minimum; an Expo app given
   `expo-build-properties`, and told to apply `withPlatformVersions` in its
@@ -621,8 +664,9 @@ It arrives in the next release after shared-workflows v0.30.0 and app-tooling
   `pr-title.yml`, `pr-closed.yml`, `ci-security.yml`, and `ci-web.yml` and `cd-web.yml` for an Expo app with
   `react-native-web`. A caller is created at the ref the app's own callers
   already pin (a full SHA with its `# vX.Y.Z`, as the one-pin rule wants); in
-  an app with none, at this package's commit and the release tag on it (`@v0`,
-  with a note, when no release tag is there). It is not created at all where the app already calls one of its workflows from a file of
+  an app with none, at this package's commit and the release tag on it (or, with a note,
+  at the examples' own pin, a release commit with its `# vX.Y.Z`, when no
+  release tag is there or git cannot list them). It is not created at all where the app already calls one of its workflows from a file of
   its own. The callers decide the profiles, so the run that creates them also
   brings what they need.
 - **`security-settings.json`**, the package's defaults file as it is, for an
@@ -795,10 +839,11 @@ it to the preset it extends and to the contract's ignore rows. For both stacks:
 
 ```toml
 # Spelling. The checkouts below are not this app's text: shared-workflows in
-# CI, and the worktrees Claude Code makes. Add this app's own words under
-# [default.extend-words].
+# CI, and the worktrees Claude Code makes. Nor is a committed Xcode project
+# (a bare app's), whose generated identifiers read as misspellings. Add this
+# app's own words under [default.extend-words].
 [files]
-extend-exclude = [".workflows/", ".claude/worktrees/"]
+extend-exclude = [".workflows/", ".claude/worktrees/", "*.pbxproj"]
 ```
 
 ```json
@@ -973,14 +1018,14 @@ concurrency:
 jobs:
   checks:
     name: Checks
-    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
   unit:
     name: Unit
     needs: checks
     # `!= 'false'`: an output that never arrived runs the suite. A docs-only
     # change is `false` here too.
     if: ${{ needs.checks.outputs.unit-changed != 'false' }}
-    uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
   e2e:
     name: E2E
     # `unit` as well as `checks`: a failed unit run then never reaches E2E. A
@@ -993,7 +1038,7 @@ jobs:
       needs.checks.result == 'success' &&
       contains(fromJSON('["success", "skipped"]'), needs.unit.result) &&
       needs.checks.outputs.e2e-changed != 'false'
-    uses: blinkbitcoin/shared-workflows/.github/workflows/test-e2e.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/test-e2e.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     with:
       # iOS is opt-in because macOS bills at 10x on a private repo. On a
       # public repo standard runners are free, macOS included, so set the repo
@@ -1021,7 +1066,7 @@ jobs:
       needs.checks.outputs.docs-only != 'true'
     permissions:
       contents: write # publish-badges.sh pushes the gh-pages branch
-    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-badges.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-badges.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     with:
       unit-result: ${{ needs.unit.result }}
       e2e-result: ${{ needs.e2e.result }}
@@ -1099,7 +1144,7 @@ concurrency:
 jobs:
   web:
     name: Export
-    uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: read
       # The called workflow's `deploy` job asks for these even when it is
@@ -1127,7 +1172,7 @@ concurrency:
 jobs:
   web:
     name: Deploy
-    uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: read
       # The called workflow's `deploy` job needs these; a called job can only
@@ -1168,7 +1213,7 @@ permissions:
 jobs:
   pr-closed:
     name: Cleanup
-    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-closed.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-closed.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
 ```
 
 ```yaml
@@ -1186,7 +1231,7 @@ jobs:
     # itself changed (`opened`/`synchronize` are already covered by ci.yml's
     # check.yml `commits` toggle, which lints the same PR title).
     if: github.event.changes.title != null
-    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-title.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-title.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
 ```
 
 `pr-closed.yml` is the one workflow in this family with no `inputs:` at all
@@ -1203,8 +1248,9 @@ false`), and passes it to the consumer's `actions/checkout` step as `token: ${{
 secrets.consumer-token || github.token }}`. For a **public** consumer
 repository this is never needed — the default `github.token` has read access
 and every example above omits `secrets:` entirely. It exists for
-`self-smoke.yml`, whose target defaults to the public
-`blinkbitcoin/react-native-mobile-template` but could point at a private
+`self-smoke.yml`, whose targets default to the public
+`blinkbitcoin/react-native-mobile-template` and
+`blinkbitcoin/react-native-mobile-template-bare` but could point at a private
 repository: in that case, add a repo secret (e.g. `SMOKE_TOKEN`, a PAT with
 read access to the target repo) and pass it through:
 
@@ -1505,6 +1551,7 @@ in your `pnpm-workspace.yaml` — with a per-entry reason next to the id.
 | `unit-script` | `test` | Script run when `coverage` is off |
 | `coverage-script` | `test:coverage` | Script run when `coverage` is on. Passing `coverage: true` with an **empty** `coverage-script` silently falls back to `unit-script` (`${{ inputs.coverage && inputs.coverage-script \|\| inputs.unit-script }}`) and then uploads an empty `coverage/`; leave the default or set a real script name |
 | `scripts-script` | `test:scripts` | Script that tests `scripts/` itself; empty skips this step. `check-contract` follows it: empty skips its `test:scripts` row, another name is the script it requires |
+| `coverage-artifact` | `coverage` | Artifact name `coverage/` is uploaded under; a caller running two apps' Unit in one run gives each its own |
 | `coverage-artifact-retention-days` | `30` | Retention for the uploaded `coverage/` artifact |
 
 No outputs. Secrets: `consumer-token` (optional).
@@ -1538,6 +1585,7 @@ No outputs. Secrets: `consumer-token` (optional).
 | `e2e-setup-script` / `e2e-teardown-script` | `''` | Consumer-relative hook scripts (setup: missing file is fatal; teardown: always runs) |
 | `ios-artifact` | `ios-app` | Artifact name between `build-ios` and `ios` |
 | `android-artifact` | `android-apk` | Artifact name between `build-android` and `android` |
+| `ios-forensics-artifact` / `android-forensics-artifact` | `forensics-ios` / `forensics-android` | Artifact names the forensics are uploaded under ([forensics](forensics.md)). Artifact names are unique in a run, so a caller running two apps' E2E in one run gives the second its own names, these and `ios-artifact` / `android-artifact` |
 
 Outputs: `ios-result`, `android-result` (`success`/`failure`/`cancelled`/`skipped`).
 Secrets: `consumer-token` (optional).
@@ -1760,7 +1808,7 @@ jobs:
       contents: read
       actions: read # workflow metadata for the SARIF upload
       security-events: write # upload the SARIF results
-    uses: blinkbitcoin/shared-workflows/.github/workflows/check-code-scanning.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/check-code-scanning.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
 ```
 
 **Leave this out of the required-checks ruleset.** CodeQL here is
@@ -2011,7 +2059,7 @@ jobs:
       contents: read
       actions: read
       security-events: write
-    uses: blinkbitcoin/shared-workflows/.github/workflows/check-security.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/check-security.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
 ```
 
 ### `check-dependency-age.yml`
@@ -2054,7 +2102,7 @@ permissions:
 jobs:
   dependency-age:
     name: Dependency age
-    uses: blinkbitcoin/shared-workflows/.github/workflows/check-dependency-age.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/check-dependency-age.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
 ```
 
 ## Release workflows
@@ -2085,13 +2133,13 @@ flowchart LR
     listing["cd-store-listing.yml"]
     retryapp["cd-beta-retry.yml"]
   end
-  subgraph pipelines["shared-workflows @v0, pipeline workflows"]
+  subgraph pipelines["shared-workflows at the pinned commit, pipeline workflows"]
     pinternal["publish-internal.yml"]
     pbeta["publish-beta.yml"]
     pprod["publish-production.yml"]
     plisting["publish-store-listing.yml"]
   end
-  subgraph shared["shared-workflows @v0, release workflows"]
+  subgraph shared["shared-workflows at the pinned commit, release workflows"]
     prrelease["pr-release.yml"]
     prnotes["pr-store-notes.yml"]
     prepare["build-prepare.yml"]
@@ -2199,7 +2247,7 @@ base URL are non-secret and belong in `environment-variables`).
 >
 > ```yaml
 >   prepare:
->     uses: blinkbitcoin/shared-workflows/.github/workflows/build-prepare.yml@v0
+>     uses: blinkbitcoin/shared-workflows/.github/workflows/build-prepare.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
 >     permissions:
 >       contents: read
 >       actions: read
@@ -2537,7 +2585,7 @@ concurrency:
 jobs:
   release-please:
     name: Release
-    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-release.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-release.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: write
       pull-requests: write
@@ -2549,7 +2597,7 @@ jobs:
     name: Store notes
     needs: release-please
     if: ${{ needs.release-please.outputs.pr-number != '' }}
-    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-store-notes.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-store-notes.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: read
       pull-requests: write
@@ -2626,7 +2674,7 @@ The template's `cd-release.yml` calls it as a second job:
     name: Store notes
     needs: release-please
     if: ${{ needs.release-please.outputs.pr-number != '' }}
-    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-store-notes.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-store-notes.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: read
       pull-requests: write
@@ -2675,7 +2723,7 @@ from the `.workflows` checkout at your pin:
 ```yaml
   store-notes-dry-run:
     name: Store notes dry run
-    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-store-notes.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-store-notes.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: read
       pull-requests: write
@@ -2744,7 +2792,7 @@ jobs:
   retry:
     name: Retry Beta
     if: ${{ github.event.workflow_run.conclusion == 'success' }}
-    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-retry.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-retry.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: read
       actions: write # required: gh run rerun
@@ -3396,7 +3444,7 @@ permissions:
 jobs:
   internal:
     name: Internal
-    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-internal.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-internal.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: write
       actions: read
@@ -3486,7 +3534,7 @@ permissions:
 jobs:
   beta:
     name: Beta
-    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-beta.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-beta.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: write
       actions: write
@@ -3583,7 +3631,7 @@ permissions:
 jobs:
   production:
     name: Production
-    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-production.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-production.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: write
       actions: read
@@ -3666,7 +3714,7 @@ permissions:
 jobs:
   listing:
     name: Store listing
-    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-store-listing.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-store-listing.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: read
     with:
@@ -3759,7 +3807,7 @@ has a shared command all the same, which fixes with both linters the way
 `check:lint` checks with both, on the same paths and with the same flags:
 `biome check --write . && oxlint --fix --deny-warnings .` (oxlint's `--fix`
 applies what it can fix and reports the rest). sync-tooling gives it to an app
-whose own `fix:lint` ran ESLint (`SHARED_FIX_SCRIPTS` in
+whose own `fix:lint` ran ESLint or Prettier (`SHARED_FIX_SCRIPTS` in
 `lib/sync-scripts.mjs`), and leaves any other `fix:lint` alone.
 
 ## The web build / E2E contract
@@ -3843,7 +3891,11 @@ Metro's port), so a flow launching it is what passes the mock API port. A
 debug app launched plainly, bare or Expo without the dev client, is also given
 `-RCT_jsLocation localhost:<Metro port>`, which React Native's
 `RCTBundleURLProvider` reads as the packager's address, so it loads its bundle
-from this job's Metro and not from port 8081. On Android, `app-launch.sh`
+from this job's Metro and not from port 8081. A flow that relaunches it passes
+only the arguments it names, so the relaunched app has no `-RCT_jsLocation`;
+a bare app's first flow keeps the runner's launch with
+`- launchApp: { stopApp: false }` instead, as `react-native-mobile-template-bare`'s
+`.maestro/flows/00-launch.yaml` does. On Android, `app-launch.sh`
 points a debug build at the moved Metro through its `debug_http_host`
 preference (at 10.0.2.2 on an emulator), as it does for a checkout's own port,
 and each moved port is reversed onto itself. No reverse maps a base port the
@@ -3881,7 +3933,8 @@ paths**, not package.json script names, run via `bash` by
   they are the local-run path. Setting both the env var and the workflow input
   runs the hook twice.)
 - `self-smoke.yml` passes neither hook: it starts the template's mock
-  GraphQL API with `mock-api-command: pnpm dev:api` instead. The `ci.yml`
+  GraphQL API with `mock-api-command: pnpm dev:api` instead, and the bare
+  test app's (`react-native-mobile-template-bare`) mock API the same way. The `ci.yml`
   caller above passes `scripts/e2e/ci-mock-api-up.sh` /
   `scripts/e2e/ci-mock-api-down.sh`, two scripts the template ships.
   A consumer that does not ship them must leave both inputs empty, or
@@ -4079,7 +4132,7 @@ concurrency:
 jobs:
   checks:
     name: Checks
-    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     with:
       # The contract rows and the Expo health gate follow the stack; the gate
       # passes with a notice on a bare app.
@@ -4088,7 +4141,7 @@ jobs:
     name: Unit
     needs: checks
     if: ${{ needs.checks.outputs.unit-changed != 'false' }}
-    uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
   e2e:
     name: E2E
     needs: [checks, unit]
@@ -4097,7 +4150,7 @@ jobs:
       needs.checks.result == 'success' &&
       contains(fromJSON('["success", "skipped"]'), needs.unit.result) &&
       needs.checks.outputs.e2e-changed != 'false'
-    uses: blinkbitcoin/shared-workflows/.github/workflows/test-e2e.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/test-e2e.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     with:
       # Detected anyway (no expo dependency, ios/ committed); saying it keeps
       # an app that later adds an expo package on the bare path.
@@ -4124,7 +4177,7 @@ concurrency:
 jobs:
   prepare:
     name: Prepare
-    uses: blinkbitcoin/shared-workflows/.github/workflows/build-prepare.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-prepare.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     permissions:
       contents: read
       actions: read
@@ -4134,7 +4187,7 @@ jobs:
   ios:
     name: iOS
     needs: prepare
-    uses: blinkbitcoin/shared-workflows/.github/workflows/build-ios.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-ios.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     with:
       native-stack: bare
       version: ${{ needs.prepare.outputs.version }}
@@ -4147,7 +4200,7 @@ jobs:
   android:
     name: Android
     needs: prepare
-    uses: blinkbitcoin/shared-workflows/.github/workflows/build-android.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/build-android.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     with:
       native-stack: bare
       version: ${{ needs.prepare.outputs.version }}
@@ -5117,7 +5170,10 @@ Opt in from the app's committed `.claude/settings.json`:
 }
 ```
 
-`ref` takes a tag, a branch or (with `sha`) a commit. The skills run against the app
+The plugin follows `v0`, the latest release, unlike the workflows, which an
+app pins to a release's commit: it is a tool someone runs at a desk, not code CI
+runs, so a fix to a skill reaches you without a pin bump. `ref` takes a tag, a
+branch or (with `sha`) a commit, to hold it at one release instead. The skills run against the app
 you are in and expect what these workflows already expect of it: a `fastlane/`
 directory (set `FASTLANE_DIRECTORY`, relative to the repository root, when it sits
 elsewhere, as `fastlane-directory` does for the workflows), the five Fastfile contract
@@ -5155,7 +5211,7 @@ each one lives so a future edit doesn't quietly regress it.
 | One docs rule, not two: a caller's `paths-ignore` is a second, narrower list that drifts from the classifier's (it misses `LICENSE` and the issue/PR templates) | `check.yml` derives `BASE_SHA` from `github.event.before` on a push, so `scripts/ci/changed-class.sh` classifies pushes too and the caller's `ci.yml` carries no `paths-ignore` |
 | An unclassifiable range must fail open, not abort the step under `set -euo pipefail` | `scripts/lib/changed-files.sh` guards an empty base, the all-zero base of a branch's first push and an unreachable base (`git cat-file -e`); `scripts/ci/changed-class.sh` then emits `docs-only=false` and every `*-changed=true`, and exits 0 |
 | A suite class must never skip a path nobody thought about | `scripts/ci/changed-class.sh`'s classes are ignore-based: a suite runs unless every changed path is on its irrelevant list, so a new directory runs everything |
-| `sudo`-based Linux-runner scripts (free disk, KVM) must no-op safely everywhere else (macOS, a laptop, self-hosted with different env) | `scripts/ci/free-disk.sh` / `scripts/ci/enable-kvm.sh` guard on `GITHUB_ACTIONS=true && RUNNER_OS=Linux`, overridable with `WORKFLOWS_FORCE_RUNNER_SCRIPTS=1` |
+| `sudo`-based Linux-runner scripts (free disk, KVM, Playwright's system packages) must change nothing anywhere but a GitHub-hosted Linux runner (macOS, a laptop, a self-hosted machine) | `scripts/ci/free-disk.sh` / `scripts/ci/enable-kvm.sh` guard on `GITHUB_ACTIONS=true && RUNNER_OS=Linux` and skip on `RUNNER_ENVIRONMENT=self-hosted` (where `enable-kvm.sh` only checks `/dev/kvm`), overridable with `WORKFLOWS_FORCE_RUNNER_SCRIPTS=1`; `scripts/web/playwright-install.sh` drops `--with-deps` there |
 | Forensics collection must never fail the job it's diagnosing | `scripts/e2e/collect-forensics.sh` (`set -uo pipefail`, no `-e`; explicit `exit 0`) |
 | E2E must never run against a production app id/scheme | `scripts/e2e/README.md`: "`APP_VARIANT` must not be `production` for E2E" |
 | A reusable workflow must check out *itself* at the calling job's ref, not the caller's, or `$WORKFLOWS_DIR` scripts silently drift from the pinned version | Every job: `repository: ${{ job.workflow_repository }}`, `ref: ${{ job.workflow_sha }}` into `.workflows/`; enforced by `test/workflow-shape.bats` |

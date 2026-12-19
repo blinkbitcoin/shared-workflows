@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { main, parseArgs, readCallers } from './bin/fix-tooling-pin.mjs';
-import { specFor, tarballFor } from './lib/pin.mjs';
+import { gitFor, specFor, tarballFor } from './lib/pin.mjs';
 
 const BIN = fileURLToPath(new URL('./bin/fix-tooling-pin.mjs', import.meta.url));
 const SHA = 'c'.repeat(40);
@@ -117,6 +117,20 @@ test('fails when the install leaves the lockfile behind', () => {
   assert.match(out.error[0], /pnpm-lock\.yaml does not resolve @blinkbitcoin\/expo-runtime/);
 });
 
+// pnpm 12 resolves the spec through git, with no error, when codeload does not
+// answer its HEAD in time; a second fix-tooling-pin keeps that entry, so the
+// failure names `pnpm update` and not fix-tooling-pin itself.
+test('fails naming pnpm update when the install took the pin through git, not the tarball', () => {
+  const root = consumer();
+  const throughGit = lockAt(SHA).replace(tarballFor(SHA, '/packages/app-tooling'), gitFor(SHA, '/packages/app-tooling'));
+  const { out, options } = io(root, throughGit);
+  assert.equal(main([], options), 1);
+  assert.deepEqual(out.error, [
+    `pnpm-lock.yaml takes @blinkbitcoin/app-tooling at ${SHA} through git (git+https://github.com/blinkbitcoin/shared-workflows.git), not as codeload's tarball: pnpm does that when codeload.github.com does not answer its check in time, and keeps it on every later install, fix-tooling-pin's included; run \`pnpm update @blinkbitcoin/app-tooling\` to take the tarball again`,
+  ]);
+  assert.deepEqual(out.log, []);
+});
+
 test('refuses to guess when the workflows pin no single commit, and changes nothing', () => {
   const root = consumer({ workflows: { 'a.yml': callAt(SHA), 'b.yml': callAt(OLD) } });
   const { out, options } = io(root);
@@ -125,11 +139,11 @@ test('refuses to guess when the workflows pin no single commit, and changes noth
   assert.deepEqual(out.exec, []);
 });
 
-test('refuses a tag, which no package can be held to', () => {
+test('refuses a tag, naming the call and the fix', () => {
   const root = consumer({ workflows: { 'ci.yml': 'jobs:\n  a:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0\n' } });
   const { out, options } = io(root);
   assert.equal(main([], options), 1);
-  assert.match(out.error[0], /at v0, a tag that moves: pin a commit SHA/);
+  assert.equal(out.error[0], 'ci.yml:3 pins shared-workflows at v0, which is not a full commit SHA: pin the full commit SHA of a release, with its # vX.Y.Z beside it');
   assert.deepEqual(out.exec, []);
 });
 

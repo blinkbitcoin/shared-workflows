@@ -20,6 +20,6 @@ scope enum — see CONTRIBUTING.md.
 - [ ] Every script this PR adds or changes has its own test file (`test/<name>.bats` or `test/<name>.test.mjs`) that runs it and covers each exit path
 - [ ] `docs/consumer-guide.md` updated — a new or renamed input, output, secret or env var is a contract change
 - [ ] Every doc and diagram that shows what changed is updated in this PR (searched each changed name with and without `.yml`; mermaid, ASCII and SVG diagrams read)
-- [ ] Breaking for a consumer pinned at `@v0`? Say so here and mark the commit `!`
+- [ ] Breaking for a consumer on its next pin bump? Say so here and mark the commit `!`
 - [ ] Version pins moved in `packages/app-tooling/versions.json` and regenerated (`node scripts/self/render-versions.mjs --write`), and any workflow default that mirrors one moved with it (`make check-version-pins`)
 - [ ] No secret, token or consumer-specific value hardcoded; nothing new reads `${{ secrets.* }}` outside a declared `secrets:` input

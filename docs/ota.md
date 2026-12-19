@@ -72,7 +72,7 @@ caller, passes the same object as its `environment-variables`. The same call
 passes the OTA inputs the pipeline forwards to its `publish-ota.yml` job:
 
 ```yaml
-    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-internal.yml@v0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/publish-internal.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
     with:
       environment-variables: >-
         {"APP_VARIANT":"production",
