@@ -179,6 +179,61 @@ check_install() {
     done <<< "$result"
   fi
   typecheck "$kind" "$app"
+  check_declarations "$kind" "$app"
+}
+
+# check_declarations KIND APP: every declaration file the installed package
+# ships typechecks on its own, strictly (skipLibCheck off), the way an app
+# that does not skip library checks reads it. An error whose first quoted name
+# is an optional peer the scratch app does not have (a module, a type
+# reference, a namespace) is that peer's absence, not the package's fault, and
+# is excused; any other error fails. TypeScript 7.1.1-rc and 7.1.2 wrote such a
+# file for a JavaScript function whose options object has a name without a
+# default: the parameter names it, the type leaves it out (TS2339).
+check_declarations() {
+  local kind="$1" app="$2" installed types_from tsc files output line quoted peer name excused=() count failed=0
+  installed="$(cd "$app/node_modules/$package_name" && pwd -P)"
+  files="$(cd "$installed" && find . -path ./node_modules -prune -o -type f \( -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' \) -print | sed 's#^\./##' | env LC_ALL=C sort)"
+  [ -n "$files" ] || return 0
+  # A package with no TypeScript of its own (shard-runner: plain Node, its
+  # declarations written by hand) is read with app-tooling's, the one
+  # versions.json pins.
+  types_from="$root/packages/$package"
+  [ -x "$types_from/node_modules/.bin/tsc" ] || types_from="$root/packages/app-tooling"
+  tsc="$types_from/node_modules/.bin/tsc"
+  [ -x "$tsc" ] || { fail_check "$package ($kind): no TypeScript at $root/packages/$package/node_modules/.bin/tsc nor $tsc to typecheck the declarations with (make build-packages installs it)"; return 0; }
+  count="$(wc -l <<< "$files" | tr -d ' ')"
+  # shellcheck disable=SC2016 # the single quotes hold JavaScript, not shell
+  node -e '
+    const [out, dir, types, list] = process.argv.slice(1);
+    const files = list.split("\n").filter(Boolean).map((file) => `${dir}/${file}`);
+    const options = { strict: true, noEmit: true, skipLibCheck: false, module: "nodenext", moduleResolution: "nodenext", target: "es2024", types: ["node"], typeRoots: [types] };
+    require("fs").writeFileSync(out, JSON.stringify({ compilerOptions: options, files }));' \
+    "$app/tsconfig.declarations.json" "$installed" "$types_from/node_modules/@types" "$files"
+  output="$(cd "$installed" && "$tsc" -p "$app/tsconfig.declarations.json" --pretty false 2>&1)" || true
+  while IFS= read -r line; do
+    case "$line" in *"error TS"*) ;; *) continue ;; esac
+    quoted="$(sed -n "s/^[^']*'\([^']*\)'.*/\1/p" <<< "${line#*error TS}")"
+    peer=""
+    if [ -n "$quoted" ]; then
+      for name in ${peers[@]+"${peers[@]}"}; do
+        if [ "$quoted" = "$name" ] || [[ "$quoted" == "$name/"* ]]; then peer="$name"; break; fi
+      done
+    fi
+    if [ -n "$peer" ]; then
+      [[ " ${excused[*]:-} " == *" $peer "* ]] || excused+=("$peer")
+    else
+      fail_check "$package ($kind): declaration $line"
+      failed=$((failed + 1))
+    fi
+  done <<< "$output"
+  if [ "$failed" -gt 0 ]; then
+    return 0
+  elif [ -n "${excused[*]:-}" ]; then
+    log "ok   $count declaration files typecheck on their own; excused, as naming an optional peer the app does not have: ${excused[*]}"
+  else
+    log "ok   $count declaration files typecheck on their own"
+  fi
 }
 
 # typecheck KIND APP: the package's app file against the installed declarations.

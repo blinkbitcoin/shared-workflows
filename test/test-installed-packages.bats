@@ -45,6 +45,7 @@ JSON
   printf '#!/usr/bin/env node\nconsole.log("tiny: says hi");\n' > "$package/dist/bin/tiny.mjs"
   chmod +x "$package/dist/bin/tiny.mjs"
   printf "import 'some-peer';\n" > "$package/dist/needs-peer.mjs"
+  printf '/// <reference types="some-peer" />\nimport type { Thing } from '"'"'some-peer'"'"';\nexport declare const thing: Thing;\n' > "$package/dist/needs-peer.d.mts"
   printf 'jestOnly.fn();\n' > "$package/dist/host.cjs"
   printf '{ "a": 1 }\n' > "$package/data.json"
   printf 'a: 1\n' > "$package/config.yml"
@@ -76,7 +77,21 @@ TS
   [[ "$output" == *"ok   ./needs-peer resolved; loading it needs the optional peer some-peer"* ]] || fail "the peer case: $output"
   [[ "$output" == *"ok   ./host resolved; only its host loads it: a file only its host loads"* ]] || fail "the host-only case: $output"
   [[ "$output" == *"ok   typecheck caught the deliberate error: app.mts(4,14): error TS2322"* ]] || fail "the typecheck: $output"
+  [[ "$output" == *"ok   2 declaration files typecheck on their own; excused, as naming an optional peer the app does not have: some-peer"* ]] \
+    || fail "the declarations were not checked, or the peer's absence was not excused: $output"
   [[ "$output" == *"every package installs from git and from its tarball"* ]] || fail "no verdict: $output"
+}
+
+@test "a declaration file that fails its own typecheck fails, naming the file and the error, from the commit and the tarball" {
+  # What TypeScript 7.1.1-rc and 7.1.2 write for a JavaScript function whose
+  # options object has a name without a default: the parameter names x, the
+  # type leaves it out, and the file contradicts itself.
+  printf 'export declare function f(a: any, { x, y }?: {\n    y?: number | undefined;\n}): any[];\n' > "$package/dist/options.d.mts"
+  run bash "$SCRIPT" --root "$repo"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  [[ "$output" == *"tiny (git): declaration dist/options.d.mts(1,37): error TS2339"* ]] || fail "git: $output"
+  [[ "$output" == *"tiny (tarball): declaration dist/options.d.mts(1,37): error TS2339"* ]] || fail "tarball: $output"
+  [[ "$output" != *"declaration files typecheck on their own"* ]] || fail "a failed check also said the declarations typecheck: $output"
 }
 
 @test "an export that points at a file the package does not have fails, from the commit and the tarball" {
@@ -222,4 +237,21 @@ esac'
   stub_cmd pnpm 'case "$1" in pack) printf "not a tarball" > "$3/tiny.tgz" ;; esac'
   run bash "$SCRIPT" --root "$repo" tiny
   [ "$status" -eq 1 ] && [[ "$output" == *"the tarball pnpm pack wrote for packages/tiny could not be listed"* ]] || fail "not a tarball: $output"
+}
+
+@test "a package without TypeScript of its own has its declarations read with app-tooling's, the one versions.json pins" {
+  rm "$repo/test/fixtures/installed-packages/tiny.mts" "$package/node_modules/.bin/tsc" "$package/node_modules/@types"
+  mkdir -p "$repo/packages/app-tooling/node_modules/.bin"
+  ln -s "$REPO_ROOT/packages/app-tooling/node_modules/.bin/tsc" "$repo/packages/app-tooling/node_modules/.bin/tsc"
+  ln -s "$REPO_ROOT/packages/app-tooling/node_modules/@types" "$repo/packages/app-tooling/node_modules/@types"
+  run bash "$SCRIPT" --root "$repo" tiny
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [[ "$output" == *"ok   2 declaration files typecheck on their own"* ]] || fail "the declarations were not checked: $output"
+}
+
+@test "with no TypeScript of its own and none in app-tooling, a package's declarations cannot be checked and fail" {
+  rm "$repo/test/fixtures/installed-packages/tiny.mts" "$package/node_modules/.bin/tsc"
+  run bash "$SCRIPT" --root "$repo" tiny
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  [[ "$output" == *"tiny (git): no TypeScript at "*"/repo/packages/tiny/node_modules/.bin/tsc nor "*"/repo/packages/app-tooling/node_modules/.bin/tsc to typecheck the declarations with"* ]] || fail "$output"
 }
