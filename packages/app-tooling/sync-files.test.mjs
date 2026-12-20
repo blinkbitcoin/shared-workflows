@@ -448,3 +448,12 @@ test('existingRef and atRef read a quoted uses: value, and a rewrite keeps the q
   }
   assert.equal(atRef(quoted('', 'v0'), 'v1'), quoted('', 'v1'), 'a bare value stays bare');
 });
+
+test('wantedFiles includes .editorconfig, .gitattributes, and .git-blame-ignore-revs for both stacks', () => {
+  for (const stack of ['expo', 'bare']) {
+    const paths = wantedFiles({ stack, profiles: new Set(['checks']) }).map((f) => f.path);
+    for (const file of ['.editorconfig', '.gitattributes', '.git-blame-ignore-revs']) {
+      assert.ok(paths.includes(file), `${stack} should include ${file}`);
+    }
+  }
+});

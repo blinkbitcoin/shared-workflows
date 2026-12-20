@@ -2541,3 +2541,32 @@ test('dev-dependency-pins reads the profiles check() found: a caller of build-we
   assert.equal(result.level, 'fail');
   assert.match(result.reason, /^@playwright\/test is missing/);
 });
+
+test('pnpm-workspace.yaml, commitlint config, and lefthook config are required under checks, and commitlint respects commits: false', () => {
+  const contract = readContract();
+  const baseCallers = { 'ci.yml': 'jobs:\n  a:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0\n' };
+  const missing = check(contract, consumer({ callers: baseCallers, stack: BARE_STACK }));
+  for (const id of ['file.pnpm-workspace', 'file.commitlint-config', 'file.lefthook-config']) {
+    const row = missing.find((r) => r.req.id === id);
+    assert.equal(row?.level, 'fail', `${id} should fail when missing`);
+  }
+  const present = check(
+    contract,
+    consumer({
+      callers: baseCallers,
+      stack: BARE_STACK,
+      files: { 'pnpm-workspace.yaml': '', 'commitlint.config.ts': '', '.lefthook.yml': '' },
+    }),
+  );
+  for (const id of ['file.pnpm-workspace', 'file.commitlint-config', 'file.lefthook-config']) {
+    assert.equal(present.find((r) => r.req.id === id)?.level, 'ok', `${id} should pass when present`);
+  }
+  const commitsOff = check(
+    contract,
+    consumer({
+      callers: { 'ci.yml': 'jobs:\n  a:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0\n    with:\n      commits: false\n' },
+      stack: BARE_STACK,
+    }),
+  );
+  assert.equal(commitsOff.find((r) => r.req.id === 'file.commitlint-config')?.level, 'skip', 'commits: false skips file.commitlint-config');
+});

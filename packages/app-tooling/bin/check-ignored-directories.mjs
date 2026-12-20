@@ -219,7 +219,8 @@ const { createRequire } = await import('node:module');
 const { pathToFileURL } = await import('node:url');
 let config;
 try {
-  config = createRequire(process.argv[1])(process.argv[1]);
+  const loaded = createRequire(process.argv[1])(process.argv[1]);
+  config = loaded?.default ?? loaded;
 } catch {
   const loaded = await import(pathToFileURL(process.argv[1]).href);
   config = loaded.default ?? loaded;
@@ -392,7 +393,7 @@ export function main(
     if (config !== null) for (const dir of directories) problems.push(...jestProblems(config, root, dir, worktrees));
   }
 
-  const metroFile = firstOf(root, ['metro.config.js', 'metro.config.cjs', 'metro.config.mjs'], exists);
+  const metroFile = firstOf(root, ['metro.config.ts', 'metro.config.mts', 'metro.config.js', 'metro.config.cjs', 'metro.config.mjs'], exists);
   if (metroFile !== null) {
     checked.push('Metro');
     const blockList = load('Metro', metroFile, () => run(METRO_CHILD, [path.join(root, metroFile)], root));

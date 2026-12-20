@@ -90,6 +90,42 @@
       "fix": "Run pnpm install and commit pnpm-lock.yaml; on npm, yarn or bun, pnpm exec sync-tooling moves the app to pnpm, keeping the versions npm or yarn resolved. This family is pnpm-only: there is no npm or yarn path, and the native cache key is read straight out of the lockfile before any install runs.",
       "guide": "60-second-start"
     },
+    {
+      "id": "file.pnpm-workspace",
+      "kind": "file",
+      "target": ["pnpm-workspace.yaml"],
+      "profile": "checks",
+      "neededBy": "pnpm 12 install policy (allowBuilds for lefthook and @parcel/watcher, and supply-chain settings)",
+      "toggle": null,
+      "defaultOn": true,
+      "severity": "required",
+      "fix": "Run pnpm exec sync-tooling to create pnpm-workspace.yaml with allowBuilds for the shared dev dependencies (lefthook and @parcel/watcher).",
+      "guide": "sync-tooling"
+    },
+    {
+      "id": "file.commitlint-config",
+      "kind": "file",
+      "target": ["commitlint.config.mjs", "commitlint.config.js", "commitlint.config.cjs", "commitlint.config.ts"],
+      "profile": "checks",
+      "neededBy": "check.yml (commits) and pr-title.yml, through scripts/checks/commits.sh",
+      "toggle": "check.yml:commits",
+      "defaultOn": true,
+      "severity": "required",
+      "fix": "Run pnpm exec sync-tooling to create commitlint.config.mjs extending @blinkbitcoin/app-tooling/presets/commitlint, or pass commits: false in your caller.",
+      "guide": "script-contract"
+    },
+    {
+      "id": "file.lefthook-config",
+      "kind": "file",
+      "target": ["lefthook.yml", ".lefthook.yml", "lefthook.yaml", ".lefthook.yaml"],
+      "profile": "checks",
+      "neededBy": "local pre-commit, commit-msg, and post-merge git hooks installed via `lefthook install`",
+      "toggle": null,
+      "defaultOn": true,
+      "severity": "required",
+      "fix": "Run pnpm exec sync-tooling to create lefthook.yml pointing at @blinkbitcoin/app-tooling/presets/lefthook.yml so local commits run the same fast checks as CI.",
+      "guide": "sync-tooling"
+    },
 
     {
       "id": "package-script.check-types",

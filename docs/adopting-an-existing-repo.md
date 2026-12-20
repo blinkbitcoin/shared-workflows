@@ -125,6 +125,9 @@ is a warning in the report, not a failure. See
 | `ruby` in your mise config | only if you set `release: true` | check.yml (release), and every fastlane lane workflow |
 | `package.json` | required | every script gate, through scripts/checks/run-script.sh |
 | `pnpm-lock.yaml` | required | the setup action (pnpm install --frozen-lockfile), and scripts/ci/native-hash.sh |
+| `pnpm-workspace.yaml` | required | pnpm 12 install policy (allowBuilds for lefthook and @parcel/watcher, and supply-chain settings) |
+| `commitlint.config.mjs`, `commitlint.config.js`, `commitlint.config.cjs` or `commitlint.config.ts` | required, or pass `commits: false` | check.yml (commits) and pr-title.yml, through scripts/checks/commits.sh |
+| `lefthook.yml`, `.lefthook.yml`, `lefthook.yaml` or `.lefthook.yaml` | required | local pre-commit, commit-msg, and post-merge git hooks installed via `lefthook install` |
 | `check:types` | required, or pass `types: false` | check.yml (types) |
 | `check:lint` | required, or pass `lint: false` | check.yml (lint) |
 | `check:format` | required, or pass `format: false` | check.yml (format) |

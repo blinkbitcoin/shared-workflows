@@ -132,9 +132,9 @@ test('--check on a fresh app names every difference, changes nothing, and fails'
   assert.ok(error.includes(`the "check:lint" script is missing; the shared one is "${SHARED_SCRIPTS['check:lint']}"`));
   assert.ok(error.includes(`oxlint is missing; the shared version is ${devDependencies.pins.oxlint}`));
   assert.ok(error.includes('jest-expo is missing: expo install jest-expo'));
-  // 14 scripts, the pins, 4 SDK-tied packages, 6 callers, 9 configuration files,
+  // 14 scripts, the pins, 4 SDK-tied packages, 6 callers, 12 configuration files,
   // 2 ignore lines, the .mise.toml block, the Makefile and pnpm-workspace.yaml's allowBuilds.
-  assert.equal(error.at(-1), `sync-tooling: ${14 + EXPO_PINS.length + 4 + 6 + 9 + 2 + 1 + 1 + 1} difference(s); run sync-tooling to apply them`);
+  assert.equal(error.at(-1), `sync-tooling: ${14 + EXPO_PINS.length + 4 + 6 + 12 + 2 + 1 + 1 + 1} difference(s); run sync-tooling to apply them`);
 });
 
 test("an app's own script is kept and noted, a version written another way is set, and a dependency stays where it is", () => {
