@@ -13,11 +13,12 @@
 load test_helper
 
 # FILE:LINE: TEXT for each line that sets a trap on EXIT (or 0), alone or
-# with other signals. at_exit's own trap, in common.sh, is the one allowed.
+# with other signals. at_exit's own trap, in common.sh and in the plugin's
+# copy of it, is the one allowed.
 EXIT_TRAP='
   /^[[:space:]]*#/ { next }
   /(^|[;&|({[:space:]])trap[[:space:]]/ && /[[:space:]](EXIT|0)([[:space:]]|$|;)/ {
-    if (FILENAME ~ /lib\/common\.sh$/ && /at_exit_run/) next
+    if (FILENAME ~ /lib\/(common|at-exit)\.sh$/ && /at_exit_run/) next
     print FILENAME ":" FNR ": " $0
   }
 '
