@@ -10,10 +10,13 @@ import { stubModules } from './fixtures/stubs/register.mjs';
 stubModules({ oxlint: 'oxlint.mjs' });
 
 const { A11Y_DEFAULT_OPTIONS, A11Y_PLUGIN, A11Y_RULE, createOxlintConfig, IGNORES, ESLINT_RULES_NOT_CARRIED, RULES, TYPESCRIPT_FILES, TYPESCRIPT_RULES } = await import(
-  './presets/oxlint.mjs'
+  './src/presets/oxlint.mjs'
 );
-const { DEFAULT_OPTIONS } = await import('./presets/oxlint-a11y.mjs');
+const { DEFAULT_OPTIONS } = await import('./src/presets/oxlint-a11y.mjs');
 const { default: future } = await import('./fixtures/template/oxlint/future.mts');
+// The template's file imports the preset by its package name, which resolves to
+// the built copy under dist/; it is compared with that copy, the one an app runs.
+const { createOxlintConfig: createBuiltOxlintConfig } = await import('@blinkbitcoin/app-tooling/presets/oxlint');
 
 // What the template's ESLint configuration enabled before the switch: the
 // rule names `eslint --print-config` printed for an app file, every rule Biome
@@ -27,7 +30,7 @@ const oxlintName = (rule) => rule.replace(/^react-hooks\//, 'react/').replace(/^
 const carried = new Set([...Object.keys(RULES), ...Object.keys(TYPESCRIPT_RULES)]);
 
 test("the template's future oxlint.config.mts is the preset with the app's own ignores", () => {
-  assert.deepStrictEqual(future, createOxlintConfig({ ignores: ['src/graphql/generated/**', 'src/i18n/locales/**/messages.ts'] }));
+  assert.deepStrictEqual(future, createBuiltOxlintConfig({ ignores: ['src/graphql/generated/**', 'src/i18n/locales/**/messages.ts'] }));
 });
 
 test('every rule the ESLint configuration enabled is carried, or named with the reason it is not', () => {
@@ -153,7 +156,7 @@ test('the a11y rule is an error in both stacks, from the plugin at its path in t
     assert.equal(config.jsPlugins.at(-1), A11Y_PLUGIN, stack);
   }
   assert.ok(path.isAbsolute(A11Y_PLUGIN), 'oxlint resolves a relative entry from the app, so the path is absolute');
-  assert.equal(A11Y_PLUGIN, fileURLToPath(new URL('./presets/oxlint-a11y.mjs', import.meta.url)));
+  assert.equal(A11Y_PLUGIN, fileURLToPath(new URL('./src/presets/oxlint-a11y.mjs', import.meta.url)));
   assert.ok(existsSync(A11Y_PLUGIN));
   assert.ok(!(A11Y_RULE in RULES) && !ESLINT_RULES.includes(A11Y_RULE), 'not one of the rules carried from ESLint');
   assert.equal(A11Y_DEFAULT_OPTIONS, DEFAULT_OPTIONS);

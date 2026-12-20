@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BadgeError, STATUS_RESULTS } from './lib/badge.mjs';
-import { main as statusMain, writeStatusBadge } from './bin/gen-status-badge.mjs';
+import { BadgeError, STATUS_RESULTS } from './src/lib/badge.mjs';
+import { main as statusMain, writeStatusBadge } from './src/bin/gen-status-badge.mjs';
 
 const tmp = mkdtempSync(path.join(tmpdir(), 'gen-status-badge-'));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -63,7 +63,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
  * the coverage run (NODE_V8_COVERAGE) sees the child too.
  */
 const runScript = (script, args, { cwd, env = {} }) =>
-  spawnSync(process.execPath, [path.join(HERE, 'bin', script), ...args], {
+  spawnSync(process.execPath, [path.join(HERE, 'src', 'bin', script), ...args], {
     cwd,
     encoding: 'utf8',
     env: { ...process.env, ...env },

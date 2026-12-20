@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { main, offenders, trackedFiles } from './bin/check-ports.mjs';
-import { portPattern } from './lib/port-literals.mjs';
+import { main, offenders, trackedFiles } from './src/bin/check-ports.mjs';
+import { portPattern } from './src/lib/port-literals.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/check-ports.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/check-ports.mjs', import.meta.url));
 const work = mkdtempSync(path.join(tmpdir(), 'check-ports-'));
 after(() => rmSync(work, { recursive: true, force: true }));
 const PORTS = [8080, 8081, 8082, 8083, 8089, 4000];

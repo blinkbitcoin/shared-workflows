@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { ConfigError } from './lib/config.mjs';
-import { main, parseArgs, plan, runSuites, SUITES_DIR } from './bin/test-app.mjs';
-import { SUITES } from './suites/index.mjs';
+import { ConfigError } from './src/lib/config.mjs';
+import { main, parseArgs, plan, runSuites, SUITES_DIR } from './src/bin/test-app.mjs';
+import { SUITES } from './src/suites/index.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/test-app.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/test-app.mjs', import.meta.url));
 
 const suites = {
   beta: { file: 'beta.suite.mjs', stacks: ['expo', 'bare'], needs: [] },

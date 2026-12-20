@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # scripts/security/verdict.sh - runs the merge,
-# packages/app-tooling/lib/security-verdict.mjs, over the consumer's SARIF, and
+# packages/app-tooling/dist/lib/security-verdict.mjs, over the consumer's SARIF, and
 # writes the report to the step log and the run summary. Covers every way out
 # of it: a clean run that passes, a blocking finding that exits 1, a merge
 # failure whose own exit code and error stream are handed back, the summary on
@@ -26,7 +26,7 @@ setup() {
   for name in $(compgen -e); do
     case "$name" in SECURITY_*) unset "$name" ;; esac
   done
-  SARIF_CLI="$REPO_ROOT/packages/app-tooling/lib/security-sarif.mjs"
+  SARIF_CLI="$REPO_ROOT/packages/app-tooling/dist/lib/security-sarif.mjs"
 }
 
 # An empty consumer checkout named $1; prints its path.
@@ -45,14 +45,14 @@ sarif() {
 }
 
 # A copy of verdict.sh and its library, with a stand-in merge (read from stdin)
-# where packages/app-tooling/lib/security-verdict.mjs would be. Prints the
+# where packages/app-tooling/dist/lib/security-verdict.mjs would be. Prints the
 # copy's verdict.sh.
 layout_with_merge() {
   local root="$BATS_TEST_TMPDIR/layout"
   mkdir -p "$root/scripts/security" "$root/scripts/lib" "$root/packages/app-tooling/lib"
   cp "$REPO_ROOT/scripts/security/verdict.sh" "$root/scripts/security/verdict.sh"
   cp "$REPO_ROOT/scripts/lib/common.sh" "$root/scripts/lib/common.sh"
-  cat > "$root/packages/app-tooling/lib/security-verdict.mjs"
+  cat > "$root/packages/app-tooling/dist/lib/security-verdict.mjs"
   printf '%s' "$root/scripts/security/verdict.sh"
 }
 

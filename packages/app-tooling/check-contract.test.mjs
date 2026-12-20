@@ -55,10 +55,10 @@ import {
   whenApplies,
   workingDirectoryInput,
   WORKFLOWS_PRESETS,
-} from './bin/check-contract.mjs';
-import { readDevDependencies } from './lib/sync-dependencies.mjs';
-import { ESLINT_CONFIGURATIONS } from './lib/sync-eslint.mjs';
-import { PRETTIER_CONFIGURATIONS } from './lib/sync-prettier.mjs';
+} from './src/bin/check-contract.mjs';
+import { readDevDependencies } from './src/lib/sync-dependencies.mjs';
+import { ESLINT_CONFIGURATIONS } from './src/lib/sync-eslint.mjs';
+import { PRETTIER_CONFIGURATIONS } from './src/lib/sync-prettier.mjs';
 
 // A consumer, as the checks see one. No temp directories: `io` is the only way
 // any check reaches a disk, so a fixture is an object literal.
@@ -1198,7 +1198,7 @@ test('a lane reading an App Review name the workflow does not pass fails, naming
 // hold the real `defaultIo`, and the program around it, to the same contract
 // against a temporary directory.
 
-const BIN = fileURLToPath(new URL('./bin/check-contract.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/check-contract.mjs', import.meta.url));
 const GUIDE = 'https://github.com/blinkbitcoin/shared-workflows/blob/v0/docs/consumer-guide.md';
 const temporaryDirectories = [];
 after(() => {
@@ -1764,7 +1764,7 @@ test('an io that cannot append skips the job summary rather than failing the run
 const { GITHUB_STEP_SUMMARY: _summary, WORKFLOWS_CONTRACT_VERBOSE: _verbose, ...CHILD_ENV } = process.env;
 
 test('the file counts as a program only when node was started on it, through any symlink', () => {
-  const url = new URL('./bin/check-contract.mjs', import.meta.url).href;
+  const url = new URL('./src/bin/check-contract.mjs', import.meta.url).href;
   const link = path.join(tree(), 'check-contract');
   symlinkSync(BIN, link);
   assert.equal(isProgram(url, BIN), true);

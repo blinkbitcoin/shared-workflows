@@ -102,9 +102,9 @@ for test in tests:
 # scripts/native/expo/prebuild.sh -> test/native-expo-prebuild.bats). A Node
 # script's own test is a node:test file; a package's program, module or
 # preset has its test at the package root, because bin/, lib/, presets/ and expo/ are
-# what the package publishes (packages/app-tooling/presets/oxlint.mjs ->
+# what the package publishes (packages/app-tooling/dist/presets/oxlint.mjs ->
 # packages/app-tooling/oxlint.test.mjs, and a Jest runtime file one directory
-# deeper, packages/app-tooling/expo/jest/mocks/expo-updates.cjs ->
+# deeper, packages/app-tooling/dist/expo/jest/mocks/expo-updates.cjs ->
 # packages/app-tooling/expo-updates.test.mjs).
 own_tests() {
   local script="$1" file name area path
@@ -182,9 +182,9 @@ or a device runs against fakes of them on PATH (see test/app-launch.bats)."
   [ "$out" = "test/export.bats test/ota-export.bats " ] || fail "bash script: $out"
   out="$(own_tests scripts/lib/x.mjs | tr '\n' ' ')"
   [ "$out" = "test/x.test.mjs test/lib-x.test.mjs " ] || fail "Node script: $out"
-  out="$(own_tests packages/app-tooling/bin/check-tool-versions.mjs)"
+  out="$(own_tests packages/app-tooling/dist/bin/check-tool-versions.mjs)"
   [ "$out" = "packages/app-tooling/check-tool-versions.test.mjs" ] || fail "app-tooling program: $out"
-  out="$(own_tests packages/app-tooling/lib/pin.mjs)"
+  out="$(own_tests packages/app-tooling/dist/lib/pin.mjs)"
   [ "$out" = "packages/app-tooling/pin.test.mjs" ] || fail "package module: $out"
   out="$(own_tests packages/other/bin/x.mjs)"
   [ "$out" = "packages/other/x.test.mjs" ] || fail "another package's program: $out"
@@ -192,11 +192,11 @@ or a device runs against fakes of them on PATH (see test/app-launch.bats)."
   [ "$out" = "test/prebuild.bats test/native-prebuild.bats test/native-bare-prebuild.bats " ] || fail "a script one directory deeper: $out"
   out="$(own_tests scripts/self/lib/x.mjs | tr '\n' ' ')"
   [ "$out" = "test/x.test.mjs test/self-x.test.mjs test/self-lib-x.test.mjs " ] || fail "a Node script one directory deeper: $out"
-  out="$(own_tests packages/app-tooling/presets/oxlint.mjs)"
+  out="$(own_tests packages/app-tooling/dist/presets/oxlint.mjs)"
   [ "$out" = "packages/app-tooling/oxlint.test.mjs" ] || fail "an Expo preset: $out"
-  out="$(own_tests packages/app-tooling/expo/jest/console.cjs)"
+  out="$(own_tests packages/app-tooling/dist/expo/jest/console.cjs)"
   [ "$out" = "packages/app-tooling/console.test.mjs" ] || fail "a Jest runtime file: $out"
-  out="$(own_tests packages/app-tooling/expo/jest/mocks/expo-updates.cjs)"
+  out="$(own_tests packages/app-tooling/dist/expo/jest/mocks/expo-updates.cjs)"
   [ "$out" = "packages/app-tooling/expo-updates.test.mjs" ] || fail "a Jest stand-in one directory deeper: $out"
 }
 
@@ -213,16 +213,16 @@ scripts/ci/d.sh	test/ci-d.bats"
 
 @test "a node:test file runs what it imports" {
   local out
-  out="$(executed_by | grep -F 'packages/app-tooling/bin/check-tool-versions.mjs	packages/app-tooling/check-tool-versions.test.mjs' || true)"
+  out="$(executed_by | grep -F 'packages/app-tooling/dist/bin/check-tool-versions.mjs	packages/app-tooling/check-tool-versions.test.mjs' || true)"
   [ -n "$out" ] || fail "an imported program was not counted as run by its test"
 }
 
 @test "a node:test file runs what it imports dynamically, query string or not" {
   local executed
   executed="$(executed_by)"
-  grep -qxF 'packages/app-tooling/presets/oxlint.mjs	packages/app-tooling/oxlint.test.mjs' <<< "$executed" \
+  grep -qxF 'packages/app-tooling/dist/presets/oxlint.mjs	packages/app-tooling/oxlint.test.mjs' <<< "$executed" \
     || fail "a module imported with import('./expo/x.mjs') was not counted as run by its test"
-  grep -qxF 'packages/app-tooling/expo/jest/mocks/expo-updates.cjs	packages/app-tooling/expo-updates.test.mjs' <<< "$executed" \
+  grep -qxF 'packages/app-tooling/dist/expo/jest/mocks/expo-updates.cjs	packages/app-tooling/expo-updates.test.mjs' <<< "$executed" \
     || fail "a CommonJS Jest stand-in imported by its test was not counted as run"
 }
 

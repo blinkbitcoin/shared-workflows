@@ -159,7 +159,7 @@ test("Biome 2.6's React rules: off where oxlint owns them, otherwise as the base
 });
 
 test("a rule the base turns off as a duplicate is one the oxlint preset enables", async () => {
-  const { RULES } = await import('./presets/oxlint.mjs');
+  const { RULES } = await import('./src/presets/oxlint.mjs');
   assert.equal(RULES['react/no-string-refs'], 'error', 'noReactStringRefs is off because oxlint runs this');
   assert.equal(RULES['react/static-components'], 'error', 'components defined inside others are oxlint\'s to report');
 });
@@ -188,7 +188,7 @@ test("moving the tooling override first changes nothing: no other override's fil
 });
 
 test("the base holds Biome's Playwright rules to the Playwright preset's test directory", async () => {
-  const { createPlaywrightConfig } = await import('./expo/playwright.mjs');
+  const { createPlaywrightConfig } = await import('./src/expo/playwright.mjs');
   const { testDir } = createPlaywrightConfig({ env: { WEB_PREVIEW_PORT: '1', EXPO_PUBLIC_API_URL: 'http://localhost:2' } });
   assert.equal(testDir, PLAYWRIGHT_TESTS, "the override names the preset's default test directory");
   assert.equal(base.linter.domains.playwright, 'none', 'off everywhere else, even with @playwright/test installed');

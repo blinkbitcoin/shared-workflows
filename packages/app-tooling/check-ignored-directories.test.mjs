@@ -18,12 +18,12 @@ import {
   TEXT_CHECKS,
   zizmorCalls,
   zizmorProblems,
-} from './bin/check-ignored-directories.mjs';
+} from './src/bin/check-ignored-directories.mjs';
 
 // Git's own variables are dropped: a pre-push hook exports GIT_DIR, which would
 // point every git call here at the repository being pushed.
 const clean = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
-const BIN = fileURLToPath(new URL('./bin/check-ignored-directories.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/check-ignored-directories.mjs', import.meta.url));
 const DIRS = ['.workflows', '.claude/worktrees'];
 let work;
 before(() => {

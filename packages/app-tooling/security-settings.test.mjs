@@ -16,7 +16,7 @@ import {
   parseTyped,
   resolve,
   snake,
-} from './lib/security-settings.mjs';
+} from './src/lib/security-settings.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -278,7 +278,7 @@ test('enabled with boolean value true from policy', () => {
 });
 
 test('as a command it reads security-settings.json from the working directory', () => {
-  const script = path.join(here, 'lib', 'security-settings.mjs');
+  const script = path.join(here, 'src', 'lib', 'security-settings.mjs');
   // The inherited environment keeps NODE_V8_COVERAGE, so the child counts,
   // and it also runs the file as the entry point rather than an import, so
   // `import.meta.main` is true here the way it never is under `node --test`.

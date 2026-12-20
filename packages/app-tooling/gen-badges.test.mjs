@@ -13,8 +13,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BadgeError, COLORS } from './lib/badge.mjs';
-import { coverageModeFor, localEnvironment, renderBadges, main as renderMain } from './bin/gen-badges.mjs';
+import { BadgeError, COLORS } from './src/lib/badge.mjs';
+import { coverageModeFor, localEnvironment, renderBadges, main as renderMain } from './src/bin/gen-badges.mjs';
 
 const tmp = mkdtempSync(path.join(tmpdir(), 'badge-render-'));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -161,7 +161,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
  * the coverage run (NODE_V8_COVERAGE) sees the child too.
  */
 const runScript = (script, args, { cwd, env = {} }) =>
-  spawnSync(process.execPath, [path.join(HERE, 'bin', script), ...args], {
+  spawnSync(process.execPath, [path.join(HERE, 'src', 'bin', script), ...args], {
     cwd,
     encoding: 'utf8',
     env: { ...process.env, ...env },
@@ -277,7 +277,7 @@ describe('render main', () => {
   test('run through a link, as node_modules/.bin holds it, it still renders', () => {
     const cwd = realpathSync(mkdtempSync(path.join(tmp, 'link-')));
     const link = path.join(cwd, 'gen-badges');
-    symlinkSync(path.join(HERE, 'bin', 'gen-badges.mjs'), link);
+    symlinkSync(path.join(HERE, 'src', 'bin', 'gen-badges.mjs'), link);
     const run = spawnSync(process.execPath, [link], {
       cwd,
       encoding: 'utf8',

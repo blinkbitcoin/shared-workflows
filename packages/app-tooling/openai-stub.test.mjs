@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { startOpenAiStub, stubHandler, systemPrompt } from './lib/openai-stub.mjs';
+import { startOpenAiStub, stubHandler, systemPrompt } from './src/lib/openai-stub.mjs';
 
 test('the stub records each request and answers it with the reply for its body', async () => {
   const stub = await startOpenAiStub((body) => ({ status: body.model === 'bad' ? 500 : 200, content: `for ${body.model}` }));

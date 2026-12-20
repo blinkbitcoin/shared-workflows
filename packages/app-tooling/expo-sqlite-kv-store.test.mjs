@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import mock from './expo/jest/mocks/expo-sqlite-kv-store.cjs';
+import mock from './src/expo/jest/mocks/expo-sqlite-kv-store.cjs';
 
 const Storage = mock.default;
 

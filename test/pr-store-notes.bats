@@ -6,7 +6,7 @@
 # generate, inject, edit - runs without GitHub. The generator gen-store-notes.sh runs is
 # faked too, with a `node` on PATH that turns the body's bullets into
 # store-notes.txt, so each case sees exactly which bullets it was fed; one case
-# runs the real one (packages/app-tooling/bin/gen-store-notes.mjs, whose own test is
+# runs the real one (packages/app-tooling/dist/bin/gen-store-notes.mjs, whose own test is
 # packages/app-tooling/store-notes.test.mjs).
 #
 # A dry run from a body file must not touch `gh` at all, so those cases arm

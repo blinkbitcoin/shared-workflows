@@ -3,8 +3,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { BadgeError, COLORS } from './lib/badge.mjs';
-import { writeSecurityBadge } from './lib/security-badge.mjs';
+import { BadgeError, COLORS } from './src/lib/badge.mjs';
+import { writeSecurityBadge } from './src/lib/security-badge.mjs';
 
 const tmp = mkdtempSync(path.join(tmpdir(), 'security-badge-'));
 after(() => rmSync(tmp, { recursive: true, force: true }));

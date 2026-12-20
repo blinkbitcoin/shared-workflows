@@ -9,7 +9,7 @@ import {
   readAtRef,
   readWorkingCopy,
   structuralManifests,
-} from './lib/manifest-structural.mjs';
+} from './src/lib/manifest-structural.mjs';
 
 const base = {
   name: 'app',

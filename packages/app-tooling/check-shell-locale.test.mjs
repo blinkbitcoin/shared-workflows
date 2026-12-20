@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { isShell, localePrefixes, main, parseArgs, scan } from './bin/check-shell-locale.mjs';
+import { isShell, localePrefixes, main, parseArgs, scan } from './src/bin/check-shell-locale.mjs';
 
-const SCRIPT = fileURLToPath(new URL('./bin/check-shell-locale.mjs', import.meta.url));
+const SCRIPT = fileURLToPath(new URL('./src/bin/check-shell-locale.mjs', import.meta.url));
 const roots = [];
 after(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });

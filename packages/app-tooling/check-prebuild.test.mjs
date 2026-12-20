@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { copyApp, DEFAULT_EXCLUDE, describeFailure, failures, isExcluded, main } from './bin/check-prebuild.mjs';
+import { copyApp, DEFAULT_EXCLUDE, describeFailure, failures, isExcluded, main } from './src/bin/check-prebuild.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/check-prebuild.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/check-prebuild.mjs', import.meta.url));
 const work = mkdtempSync(path.join(tmpdir(), 'check-prebuild-'));
 after(() => rmSync(work, { recursive: true, force: true }));
 const put = (root, file, text = '') => {

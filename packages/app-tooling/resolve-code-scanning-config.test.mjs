@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { main, parseArgs } from './bin/resolve-code-scanning-config.mjs';
-import { yamlList } from './lib/codeql-config.mjs';
+import { main, parseArgs } from './src/bin/resolve-code-scanning-config.mjs';
+import { yamlList } from './src/lib/codeql-config.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/resolve-code-scanning-config.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/resolve-code-scanning-config.mjs', import.meta.url));
 let work;
 before(() => {
   work = mkdtempSync(path.join(tmpdir(), 'resolve-code-scanning-'));

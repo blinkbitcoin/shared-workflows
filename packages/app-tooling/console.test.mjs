@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
-import guard from './expo/jest/console.cjs';
+import guard from './src/expo/jest/console.cjs';
 
 const {
   allowConsole,
@@ -217,7 +217,7 @@ test('a second copy of the module shares the first one\'s recorder', () => {
   // by package name; were those two copies, an allowance made through one
   // would have to reach the recorder the other installed.
   const require = createRequire(import.meta.url);
-  const file = require.resolve('./expo/jest/console.cjs');
+  const file = require.resolve('./src/expo/jest/console.cjs');
   delete require.cache[file];
   const second = require(file);
   assert.notEqual(second, guard, 'a fresh evaluation of the module');

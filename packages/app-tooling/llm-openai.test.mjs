@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EFFORTS } from './lib/llm.mjs';
-import * as openai from './lib/llm-openai.mjs';
+import { EFFORTS } from './src/lib/llm.mjs';
+import * as openai from './src/lib/llm-openai.mjs';
 
 /** A fetch that answers with `payload` and keeps the last request it saw. */
 const respond =

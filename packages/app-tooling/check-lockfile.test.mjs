@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { foreignResolutions, main } from './bin/check-lockfile.mjs';
+import { foreignResolutions, main } from './src/bin/check-lockfile.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/check-lockfile.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/check-lockfile.mjs', import.meta.url));
 const SHA = 'e'.repeat(40);
 const OTHER = 'f'.repeat(40);
 const REGISTRY = '    resolution: {integrity: sha512-abc==}';

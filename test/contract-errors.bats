@@ -62,10 +62,10 @@ export BOUNDARY
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const full = path.join(dir, entry.name);
         if (entry.isDirectory()) walk(full);
-        else if (/\.(sh|mjs)$/.test(entry.name) && !/\.test\.mjs$/.test(entry.name)) files.push(full);
+        else if (/\.(sh|mjs|mts)$/.test(entry.name) && !/\.(test\.mjs|d\.mts)$/.test(entry.name)) files.push(full);
       }
     };
-    for (const dir of ["scripts", "packages/app-tooling/bin", "packages/app-tooling/lib"]) walk(`${root}/${dir}`);
+    for (const dir of ["scripts", "packages/app-tooling/src", "packages/app-tooling/lib"]) walk(`${root}/${dir}`);
     // A die_fix call is its line plus the lines its backslashes continue; its
     // anchor is the last word when that word is a lone quoted or bare name.
     const lastWord = /(?:^|\s)(?:"([a-z0-9-]+)"|\x27([a-z0-9-]+)\x27|([a-z0-9-]+))$/;

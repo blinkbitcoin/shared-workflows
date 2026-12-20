@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { callersUse, GUIDE, readContract, readInterfaces } from './bin/check-contract.mjs';
-import { flowsDirectory, nextSteps, RELEASE_FILES, SETTINGS } from './lib/sync-next-steps.mjs';
+import { callersUse, GUIDE, readContract, readInterfaces } from './src/bin/check-contract.mjs';
+import { flowsDirectory, nextSteps, RELEASE_FILES, SETTINGS } from './src/lib/sync-next-steps.mjs';
 
 const contract = readContract();
 const interfaces = readInterfaces();

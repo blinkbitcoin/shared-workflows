@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { maxTokensFor, renderPrompt, rewriteNotes, TESTFLIGHT_LIMIT, validate } from './lib/store-notes-rewrite.mjs';
+import { maxTokensFor, renderPrompt, rewriteNotes, TESTFLIGHT_LIMIT, validate } from './src/lib/store-notes-rewrite.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixture = (name) => readFileSync(path.join(here, 'fixtures', 'store-notes', name), 'utf8');

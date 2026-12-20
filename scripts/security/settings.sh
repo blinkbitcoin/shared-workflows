@@ -3,7 +3,7 @@
 #
 # A job-level `if:` cannot read a file, so check-security.yml cannot gate its
 # scanner jobs on security-settings.json directly. This runs the resolver
-# (packages/app-tooling/lib/security-settings.mjs, the one `check-security`
+# (packages/app-tooling/dist/lib/security-settings.mjs, the one `check-security`
 # uses on a laptop, with the same environment-beats-file-beats-default order)
 # over the consumer's security-settings.json, and publishes the answer as step
 # outputs that an `if:` can read. A consumer with no settings file gets the
@@ -13,7 +13,7 @@ source "$(dirname "$0")/../lib/common.sh"
 require_cmd node
 
 # Resolved before the cd below: $0 may be a relative path.
-resolver="$(cd "$(dirname "$0")/../../packages/app-tooling/lib" && pwd -P)/security-settings.mjs"
+resolver="$(cd "$(dirname "$0")/../../packages/app-tooling/dist/lib" && pwd -P)/security-settings.mjs"
 root="$(consumer_root)"
 cd "$root"
 

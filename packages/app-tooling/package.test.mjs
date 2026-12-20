@@ -20,20 +20,21 @@ test('every exported file is in the published file list', () => {
   for (const target of targets) assert.ok(published(target), target);
 });
 
-// A program reads its data beside itself (`new URL('../contract.json',
-// import.meta.url)`); a file npm does not pack is a crash in every app, and
-// nothing run from this checkout would notice.
+// A program reads its data from the package directory, two levels above its own
+// (`new URL('../../contract.json', import.meta.url)`, the same from src/bin/ as
+// from the dist/bin/ it is built to); a file npm does not pack is a crash in
+// every app, and nothing run from this checkout would notice.
 test('every file a program or module reads from the package directory is published', () => {
-  const sources = ['bin', 'lib'].flatMap((dir) =>
+  const sources = ['src/bin', 'src/lib'].flatMap((dir) =>
     readdirSync(new URL(`./${dir}/`, import.meta.url))
-      .filter((name) => name.endsWith('.mjs'))
+      .filter((name) => /\.m?ts$|\.mjs$/.test(name) && !name.endsWith('.d.mts'))
       .map((name) => `${dir}/${name}`),
   );
   const reads = new Set();
   for (const source of sources) {
     const text = read(`./${source}`);
-    for (const m of text.matchAll(/new URL\(['`]\.\.\/([^'`]+)['`]/g)) reads.add(m[1]);
-    for (const m of text.matchAll(/'\.\.', '([^']+)'/g)) reads.add(m[1]);
+    for (const m of text.matchAll(/new URL\(['`]\.\.\/\.\.\/([^'`]+)['`]/g)) reads.add(m[1]);
+    for (const m of text.matchAll(/'\.\.', '\.\.', '([^']+)'/g)) reads.add(m[1]);
   }
   assert.ok(reads.has('sync/dev-dependencies/package.json') && reads.has('contract.json'), [...reads].join(', '));
   for (const file of reads) {
@@ -60,16 +61,21 @@ test('the package ships its README, CHANGELOG and LICENSE, the LICENSE the repos
 
 // The presets: presets/ holds the ones both stacks extend, expo/ the ones only
 // an Expo app does. expo/ also keeps the paths 0.12 published presets/ under,
-// as aliases of the same files.
+// as aliases of the same files. The code is built from src/<directory>/ to
+// dist/<directory>/; the configuration files (lefthook, Biome, TypeScript) stay
+// in the package's own presets/ and expo/.
 const PRESET_DIRECTORIES = ['./expo/', './presets/'];
-const isPreset = (path) => PRESET_DIRECTORIES.some((directory) => path.startsWith(directory));
+const isPreset = (path) => PRESET_DIRECTORIES.some((directory) => path.replace(/^\.\/dist\//, './').startsWith(directory));
 
 test('each preset module carries its type declarations', () => {
   for (const directory of PRESET_DIRECTORIES) {
-    const presets = readdirSync(new URL(directory, import.meta.url)).filter((name) => name.endsWith('.mjs'));
-    assert.ok(presets.length > 0, `no preset modules under ${directory}`);
+    const presets = readdirSync(new URL(`./src/${directory.slice(2)}`, import.meta.url)).filter(
+      (name) => /\.m?ts$|\.mjs$/.test(name) && !name.endsWith('.d.mts'),
+    );
+    assert.ok(presets.length > 0, `no preset modules under src/${directory.slice(2)}`);
     for (const file of presets) {
-      assert.ok(targets.includes(`${directory}${file.replace(/\.mjs$/, '.d.mts')}`), `${directory}${file} has no declarations`);
+      const declaration = `./dist/${directory.slice(2)}${file.replace(/\.m?[jt]s$/, '.d.mts')}`;
+      assert.ok(targets.includes(declaration), `${declaration} is not exported: ${file} has no declarations`);
     }
   }
 });
@@ -122,8 +128,8 @@ test('every program in the bin map is executable, so linking the package changes
 });
 
 test('no program is an import: each one is run, from the bin map', () => {
-  for (const [name, file] of modules) assert.ok(!file.startsWith('./bin/'), `${name} -> ${file}`);
-  for (const file of Object.values(pkg.bin)) assert.ok(file.startsWith('./bin/'), file);
+  for (const [name, file] of modules) assert.ok(!file.startsWith('./dist/bin/'), `${name} -> ${file}`);
+  for (const file of Object.values(pkg.bin)) assert.ok(file.startsWith('./dist/bin/'), file);
 });
 
 test('the modules an app imports are the ones the README declares, each exporting exactly its declared names', async () => {

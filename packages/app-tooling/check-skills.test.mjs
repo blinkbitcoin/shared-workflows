@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { findSkillSuites, main, parseArgs } from './bin/check-skills.mjs';
+import { findSkillSuites, main, parseArgs } from './src/bin/check-skills.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/check-skills.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/check-skills.mjs', import.meta.url));
 
 /** A throwaway repository; `skills` maps a skill name to its run.sh body, or null for a skill without tests. */
 const repository = (t, skills = {}) => {

@@ -3,7 +3,7 @@
 # toolchain.sh, then ci/maestro-install.sh under mise, android.sh and ios.sh,
 # then the doctor under mise. The doctor is SETUP_DOCTOR when set, else
 # ../bin/doctor.mjs beside setup/ (the package's layout), else
-# ../../packages/app-tooling/bin/doctor.mjs (this repository's).
+# ../../packages/app-tooling/dist/bin/doctor.mjs (this repository's).
 #
 # Run against the fakes in test/setup_helper.bash, with a stub doctor. The
 # real script runs where the doctor is SETUP_DOCTOR; each probe runs in a copy
@@ -84,20 +84,20 @@ echo 9.9.9' 'maestro/lib/maestro.jar=jar')"
   [ ! -e "$HOME/.zshrc" ] && [ ! -e "$HOME/.bash_profile" ] || fail "a shell profile was written"
 }
 
-@test "this repository's layout finishes with packages/app-tooling/bin/doctor.mjs" {
+@test "this repository's layout finishes with packages/app-tooling/dist/bin/doctor.mjs" {
   tooling_copy repository
-  doctor_stub "$TOOLING/packages/app-tooling/bin/doctor.mjs"
+  doctor_stub "$TOOLING/packages/app-tooling/dist/bin/doctor.mjs"
   run bash "$COPY_SETUP/all.sh" --yes </dev/null
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  grep -qx "mise exec -- node $TOOLING/scripts/setup/../../packages/app-tooling/bin/doctor.mjs" "$LOG" \
+  grep -qx "mise exec -- node $TOOLING/scripts/setup/../../packages/app-tooling/dist/bin/doctor.mjs" "$LOG" \
     || fail "doctor: $(calls mise)"
-  grep -qx "doctor $TOOLING/packages/app-tooling/bin/doctor.mjs in $APP" "$LOG" || fail "doctor: $(grep '^doctor' "$LOG")"
+  grep -qx "doctor $TOOLING/packages/app-tooling/dist/bin/doctor.mjs in $APP" "$LOG" || fail "doctor: $(grep '^doctor' "$LOG")"
 }
 
 @test "the package's doctor is looked for first" {
   tooling_copy repository
   doctor_stub "$TOOLING/scripts/bin/doctor.mjs"
-  doctor_stub "$TOOLING/packages/app-tooling/bin/doctor.mjs"
+  doctor_stub "$TOOLING/packages/app-tooling/dist/bin/doctor.mjs"
   run bash "$COPY_SETUP/all.sh" --yes </dev/null
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ "$(grep '^doctor' "$LOG")" = "doctor $TOOLING/scripts/bin/doctor.mjs in $APP" ] \

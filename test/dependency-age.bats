@@ -17,7 +17,7 @@
 load test_helper
 
 SCRIPT="$REPO_ROOT/scripts/checks/dependency-age.sh"
-PROGRAM="$REPO_ROOT/packages/app-tooling/bin/check-dependency-age.mjs"
+PROGRAM="$REPO_ROOT/packages/app-tooling/dist/bin/check-dependency-age.mjs"
 
 setup() {
   export GITHUB_WORKSPACE="$BATS_TEST_TMPDIR/ws"
@@ -145,7 +145,7 @@ expected() { printf '%s\n' "$@"; }
   cp "$REPO_ROOT/scripts/lib/common.sh" "$tree/scripts/lib/common.sh"
   run bash "$tree/scripts/checks/dependency-age.sh"
   [ "$status" -eq 1 ] || fail "expected exit 1, got $status: $output"
-  contains "$output" "::error::dependency-age.sh: no program at $tree/packages/app-tooling/bin/check-dependency-age.mjs" \
+  contains "$output" "::error::dependency-age.sh: no program at $tree/packages/app-tooling/dist/bin/check-dependency-age.mjs" \
     || fail "does not name where it looked: $output"
   [ ! -e "$ARGS_FILE" ] || fail "node ran with no program to run"
 }

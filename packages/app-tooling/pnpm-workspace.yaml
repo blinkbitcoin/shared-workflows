@@ -1,0 +1,10 @@
+# pnpm settings for building this package alone: only its own devDependencies
+# (TypeScript, Node's types) are installed, never the peers an app brings.
+autoInstallPeers: false
+
+# Never be the first to install a release: a version must be a day old (in
+# minutes) before pnpm resolves it.
+minimumReleaseAge: 1440
+
+# Dependency install scripts pnpm may run (it blocks every one not listed).
+allowBuilds: {}

@@ -5,7 +5,7 @@
 //   llm-stub.mjs --log FILE --cert FILE --key FILE [--port N]
 //
 // It serves the store notes generator's stand-in model
-// (packages/app-tooling/lib/openai-stub.mjs) over HTTPS with the run's server
+// (packages/app-tooling/dist/lib/openai-stub.mjs) over HTTPS with the run's server
 // certificate, so the store notes generator and the security review reach it
 // at the provider's real address. A request to `/v1/messages` gets an
 // Anthropic Messages answer, any other a chat completions one, and both carry
@@ -26,7 +26,7 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import https from 'node:https';
 import { parseArgs } from 'node:util';
-import { stubHandler } from '../../packages/app-tooling/lib/openai-stub.mjs';
+import { stubHandler } from '../../packages/app-tooling/dist/lib/openai-stub.mjs';
 import { NO_NAME } from './resolver-sink.mjs';
 
 export const USAGE = 'usage: llm-stub.mjs --log FILE --cert FILE --key FILE [--port N]';

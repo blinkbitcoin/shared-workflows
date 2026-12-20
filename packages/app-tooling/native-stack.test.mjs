@@ -14,9 +14,9 @@ import {
   readText,
   resolveNativeStack,
   STACKS,
-} from './lib/native-stack.mjs';
+} from './src/lib/native-stack.mjs';
 
-const BIN = fileURLToPath(new URL('./lib/native-stack.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/lib/native-stack.mjs', import.meta.url));
 
 const temporary = [];
 after(() => {

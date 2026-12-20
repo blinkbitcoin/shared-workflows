@@ -22,7 +22,7 @@
 #      devDependencies AND ios/ is not tracked by git (absent, or gitignored);
 #   3. otherwise `bare`.
 #
-# It is implemented once, in packages/app-tooling/lib/native-stack.mjs, which
+# It is implemented once, in packages/app-tooling/dist/lib/native-stack.mjs, which
 # the contract checker, check.yml's Expo health gate and the security scanners
 # ask too; this file runs that module rather than keep a second copy that
 # could drift from it. So resolving needs node (and git, when expo is a
@@ -42,15 +42,16 @@
 WORKFLOWS_NATIVE_ENTRIES="prebuild app-config metro-start fingerprint"
 WORKFLOWS_NATIVE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# workflows_native_resolver -> the path of native-stack.mjs: beside this file in
-# the package, under packages/app-tooling/lib/ in this repository.
+# workflows_native_resolver -> the path of native-stack.mjs: under dist/lib/ beside
+# this file's directory in the package, under packages/app-tooling/dist/lib/ in
+# this repository.
 workflows_native_resolver() {
   local candidate
-  for candidate in "$WORKFLOWS_NATIVE_LIB_DIR/native-stack.mjs" \
-    "$WORKFLOWS_NATIVE_LIB_DIR/../../packages/app-tooling/lib/native-stack.mjs"; do
+  for candidate in "$WORKFLOWS_NATIVE_LIB_DIR/../dist/lib/native-stack.mjs" \
+    "$WORKFLOWS_NATIVE_LIB_DIR/../../packages/app-tooling/dist/lib/native-stack.mjs"; do
     if [ -f "$candidate" ]; then printf '%s\n' "$candidate"; return 0; fi
   done
-  die "no native-stack.mjs beside $WORKFLOWS_NATIVE_LIB_DIR or under packages/app-tooling/lib - the checkout is incomplete"
+  die "no native-stack.mjs under $WORKFLOWS_NATIVE_LIB_DIR/../dist/lib or packages/app-tooling/dist/lib - the checkout is incomplete"
 }
 
 # workflows_native_stack_resolve -> expo|bare on stdout, the reason on stderr.

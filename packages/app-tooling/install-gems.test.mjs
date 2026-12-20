@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { main } from './bin/install-gems.mjs';
+import { main } from './src/bin/install-gems.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/install-gems.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/install-gems.mjs', import.meta.url));
 const work = mkdtempSync(path.join(tmpdir(), 'install-gems-'));
 after(() => rmSync(work, { recursive: true, force: true }));
 

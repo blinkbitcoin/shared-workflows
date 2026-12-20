@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import * as anthropic from './lib/llm-anthropic.mjs';
-import * as openai from './lib/llm-openai.mjs';
-import { adapterFor, KEY_ENV, parseEffort, parseExtraParams } from './lib/llm.mjs';
+import * as anthropic from './src/lib/llm-anthropic.mjs';
+import * as openai from './src/lib/llm-openai.mjs';
+import { adapterFor, KEY_ENV, parseEffort, parseExtraParams } from './src/lib/llm.mjs';
 
 test('parseEffort defaults to max and refuses anything outside the vocabulary', () => {
   assert.equal(parseEffort(undefined, 'X'), 'max');
@@ -58,7 +58,7 @@ test('adapterFor knows the two providers and nothing else', () => {
 
 test('the package exports this module and the request helpers by name', async () => {
   const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.exports['./llm'], './lib/llm.mjs');
-  assert.equal(pkg.exports['./llm-request'], './lib/llm-request.mjs');
-  assert.equal((await import('./lib/llm.mjs')).adapterFor, adapterFor);
+  assert.equal(pkg.exports['./llm'], './dist/lib/llm.mjs');
+  assert.equal(pkg.exports['./llm-request'], './dist/lib/llm-request.mjs');
+  assert.equal((await import('./src/lib/llm.mjs')).adapterFor, adapterFor);
 });

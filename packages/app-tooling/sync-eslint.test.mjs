@@ -13,9 +13,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { defaultIo } from './bin/check-contract.mjs';
-import { ESLINT_CONFIGURATIONS, eslintPlan, isEslintOnly, withoutEslint } from './lib/sync-eslint.mjs';
-import { SHARED_FIX_SCRIPTS, SHARED_SCRIPTS } from './lib/sync-scripts.mjs';
+import { defaultIo } from './src/bin/check-contract.mjs';
+import { ESLINT_CONFIGURATIONS, eslintPlan, isEslintOnly, withoutEslint } from './src/lib/sync-eslint.mjs';
+import { SHARED_FIX_SCRIPTS, SHARED_SCRIPTS } from './src/lib/sync-scripts.mjs';
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'sync-eslint-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));

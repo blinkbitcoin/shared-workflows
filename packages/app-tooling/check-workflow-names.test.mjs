@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { displayName, main, parseArgs, problems } from './bin/check-workflow-names.mjs';
+import { displayName, main, parseArgs, problems } from './src/bin/check-workflow-names.mjs';
 
-const SCRIPT = fileURLToPath(new URL('./bin/check-workflow-names.mjs', import.meta.url));
+const SCRIPT = fileURLToPath(new URL('./src/bin/check-workflow-names.mjs', import.meta.url));
 const roots = [];
 after(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });

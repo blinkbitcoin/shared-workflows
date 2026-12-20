@@ -27,9 +27,9 @@ import {
   parsePin,
   parseVersion,
   toolPins,
-} from './bin/check-dependency-age.mjs';
+} from './src/bin/check-dependency-age.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/check-dependency-age.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/check-dependency-age.mjs', import.meta.url));
 const NOW = Date.parse('2026-12-01T00:00:00Z');
 const REGISTRY = 'https://registry.npmjs.org';
 const GITHUB = 'https://api.github.com/repos';
@@ -539,8 +539,8 @@ test('main answers --help with its usage on stdout and exit 0, before anything e
 
 test('the package publishes it as a program', () => {
   const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.bin['check-dependency-age'], './bin/check-dependency-age.mjs');
-  assert.ok(pkg.files.includes('bin'));
+  assert.equal(pkg.bin['check-dependency-age'], './dist/bin/check-dependency-age.mjs');
+  assert.ok(pkg.files.includes('dist'));
 });
 
 test('a line is a version every release of it precedes, and only a line parses as one', () => {

@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # scripts/security/settings.sh - the bridge from check-security.yml to the
-# settings resolver, packages/app-tooling/lib/security-settings.mjs, run over
+# settings resolver, packages/app-tooling/dist/lib/security-settings.mjs, run over
 # the consumer's security-settings.json. Covers every way out of it: the
 # defaults when the consumer has no settings file, values from the file, an
 # environment override, the outputs on GITHUB_OUTPUT and on stdout without it,
@@ -37,14 +37,14 @@ consumer_with_settings() {
 }
 
 # A copy of settings.sh and its library, with a stand-in resolver (read from
-# stdin) where packages/app-tooling/lib/security-settings.mjs would be. Prints
+# stdin) where packages/app-tooling/dist/lib/security-settings.mjs would be. Prints
 # the copy's settings.sh.
 layout_with_resolver() {
   local root="$BATS_TEST_TMPDIR/layout"
   mkdir -p "$root/scripts/security" "$root/scripts/lib" "$root/packages/app-tooling/lib"
   cp "$REPO_ROOT/scripts/security/settings.sh" "$root/scripts/security/settings.sh"
   cp "$REPO_ROOT/scripts/lib/common.sh" "$root/scripts/lib/common.sh"
-  cat > "$root/packages/app-tooling/lib/security-settings.mjs"
+  cat > "$root/packages/app-tooling/dist/lib/security-settings.mjs"
   printf '%s' "$root/scripts/security/settings.sh"
 }
 

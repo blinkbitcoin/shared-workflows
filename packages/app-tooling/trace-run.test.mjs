@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { ESCAPES_FLAG, ghJson, ghLog, ghText, loadRun, main, runGh } from './bin/trace-run.mjs';
+import { ESCAPES_FLAG, ghJson, ghLog, ghText, loadRun, main, runGh } from './src/bin/trace-run.mjs';
 import {
   analyse,
   attachPhases,
@@ -26,9 +26,9 @@ import {
   uniqueNames,
   USAGE,
   UsageError,
-} from './lib/trace-run.mjs';
+} from './src/lib/trace-run.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/trace-run.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/trace-run.mjs', import.meta.url));
 const work = mkdtempSync(path.join(tmpdir(), 'trace-run-'));
 after(() => rmSync(work, { recursive: true, force: true }));
 
@@ -610,6 +610,6 @@ test('as a program with no arguments it prints the usage and exits 2', () => {
 
 test('imported, it runs nothing', async () => {
   const before = process.exitCode;
-  await import('./bin/trace-run.mjs');
+  await import('./src/bin/trace-run.mjs');
   assert.equal(process.exitCode, before);
 });

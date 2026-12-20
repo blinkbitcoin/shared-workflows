@@ -15,7 +15,7 @@ import {
   main,
   overlongTableLines,
   parseArgs,
-} from './bin/check-docs-tables.mjs';
+} from './src/bin/check-docs-tables.mjs';
 
 const row = (cell) => `| a | ${cell} |`;
 const table = (cell) => ['| h | h |', '| --- | --- |', row(cell)].join('\n');
@@ -139,7 +139,7 @@ test('fencedBlocks reports an unclosed fence as running to the end of the file',
   assert.deepEqual({ end: block.end, closed: block.closed }, { end: 2, closed: false });
 });
 
-const SCRIPT = fileURLToPath(new URL('./bin/check-docs-tables.mjs', import.meta.url));
+const SCRIPT = fileURLToPath(new URL('./src/bin/check-docs-tables.mjs', import.meta.url));
 
 /** Captures what `main` writes, instead of letting it reach the test output. */
 const capture = () => {

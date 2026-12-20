@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
-import { e2eRuns, expoPlatforms, PLATFORM_NAMES, platformScope } from './lib/doctor-scope.mjs';
+import { e2eRuns, expoPlatforms, PLATFORM_NAMES, platformScope } from './src/lib/doctor-scope.mjs';
 
 /** A consumer as check-contract's readConsumer gives it, with only what the scope reads. */
 const consumer = ({ deps = { expo: '~58.0.0', 'react-native': '0.85.3' }, stack = 'expo', uses = [], inputs = {}, pkg = {} } = {}) => ({

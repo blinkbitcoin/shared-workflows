@@ -16,7 +16,7 @@ import {
   review,
   splitDiff,
   validateReview,
-} from './lib/security-review.mjs';
+} from './src/lib/security-review.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = here;
@@ -314,7 +314,7 @@ test('main prints the document and exits 0 whatever the review decided', async (
 });
 
 test('runs as a script', () => {
-  const result = spawnSync(process.execPath, [path.join(here, 'lib', 'security-review.mjs')], {
+  const result = spawnSync(process.execPath, [path.join(here, 'src', 'lib', 'security-review.mjs')], {
     cwd: root,
     encoding: 'utf8',
     env: {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
-import { createFingerprintConfig, IGNORE_PATHS, SOURCE_SKIPS } from './expo/fingerprint.mjs';
+import { createFingerprintConfig, IGNORE_PATHS, SOURCE_SKIPS } from './src/expo/fingerprint.mjs';
 
 const require = createRequire(import.meta.url);
 const today = require('./fixtures/template/fingerprint/today.cjs');

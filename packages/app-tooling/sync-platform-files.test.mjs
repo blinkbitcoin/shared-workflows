@@ -10,8 +10,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { defaultIo } from './bin/check-contract.mjs';
-import { EXPO_CONFIGURATION_FILES, gradleRaised, pbxprojRaised, platformFilesPlan, podfileRaised, PLATFORM_VERSIONS_PRESET } from './lib/sync-platform-files.mjs';
+import { defaultIo } from './src/bin/check-contract.mjs';
+import { EXPO_CONFIGURATION_FILES, gradleRaised, pbxprojRaised, platformFilesPlan, podfileRaised, PLATFORM_VERSIONS_PRESET } from './src/lib/sync-platform-files.mjs';
 
 const VERSIONS = {
   ios: { runner: 'xcode-27', xcode: '27.2', sdk: '27.2', deploymentTarget: '27.0' },

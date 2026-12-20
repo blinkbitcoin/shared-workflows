@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { isAllowed, isBinary, portPattern } from './lib/port-literals.mjs';
+import { isAllowed, isBinary, portPattern } from './src/lib/port-literals.mjs';
 
 const work = mkdtempSync(path.join(tmpdir(), 'port-literals-'));
 after(() => rmSync(work, { recursive: true, force: true }));

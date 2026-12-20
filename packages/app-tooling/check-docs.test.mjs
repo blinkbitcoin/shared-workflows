@@ -10,9 +10,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { freshness, main, parseArgs, runGit, runProgram, tableProblems, withConfig } from './bin/check-docs.mjs';
+import { freshness, main, parseArgs, runGit, runProgram, tableProblems, withConfig } from './src/bin/check-docs.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/check-docs.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/check-docs.mjs', import.meta.url));
 let work;
 
 const MAKEFILE = `.PHONY: help dev gen-i18n internal

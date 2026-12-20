@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { IGNORE_PATHS, SOURCE_SKIPS } from './expo/fingerprint.mjs';
+import { IGNORE_PATHS, SOURCE_SKIPS } from './src/expo/fingerprint.mjs';
 import {
   BUMPED_VERSIONS,
   fingerprintInputProblems,
@@ -13,7 +13,7 @@ import {
   ignoreFileLines,
   NO_VERSIONS,
   PLATFORMS,
-} from './lib/fingerprint-inputs.mjs';
+} from './src/lib/fingerprint-inputs.mjs';
 
 const shared = { sourceSkips: [...SOURCE_SKIPS], ignorePaths: [...IGNORE_PATHS] };
 

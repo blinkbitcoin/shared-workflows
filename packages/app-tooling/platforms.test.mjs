@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { PLATFORMS, versionAtLeast } from './lib/platforms.mjs';
+import { PLATFORMS, versionAtLeast } from './src/lib/platforms.mjs';
 
 const TABLE = JSON.parse(readFileSync(new URL('./versions.json', import.meta.url), 'utf8'));
 

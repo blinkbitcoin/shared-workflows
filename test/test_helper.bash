@@ -33,7 +33,7 @@ fail() {
 # so a consumer meant to pass takes them from there, never written by hand. An
 # Expo app also gets the SDK-tied packages expo install adds.
 with_shared_pins() { # <package.json> [stack]
-  node --input-type=module - "$1" "$REPO_ROOT/packages/app-tooling/lib/sync-dependencies.mjs" "${2:-bare}" <<'NODE'
+  node --input-type=module - "$1" "$REPO_ROOT/packages/app-tooling/dist/lib/sync-dependencies.mjs" "${2:-bare}" <<'NODE'
 import { readFileSync, writeFileSync } from 'node:fs';
 const [file, module, stack] = process.argv.slice(2);
 const { applyDevDependencies, devDependencyDrift, readDevDependencies, wantedExpoPackages, wantedDevDependencies } = await import(module);

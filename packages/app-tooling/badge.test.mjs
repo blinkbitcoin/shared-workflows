@@ -16,7 +16,7 @@ import {
   SUMMARY_PATH,
   securityBadgeFor,
   textWidth,
-} from './lib/badge.mjs';
+} from './src/lib/badge.mjs';
 
 const summaryWith = (covered, total) => ({
   total: { lines: { covered, total, skipped: 0, pct: (covered / total) * 100 } },
