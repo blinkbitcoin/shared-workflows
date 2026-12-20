@@ -63,7 +63,8 @@ today="$(date +%Y%m%d)"
 name="macos-runner-$xcode_version-$today-$inputs"
 
 mkdir -p "$work" || die "cannot create $work"
-trap 'rm -rf "$work"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -rf "$work"'
 cd "$work"
 
 group "Packer plugin"
@@ -83,3 +84,4 @@ packer build \
 endgroup
 
 printf 'RUNNER_IMAGE=%s\n' "$name"
+exit

@@ -129,6 +129,7 @@ release_lock() {
   lock_held=0
 }
 
+# shellcheck disable=SC2329 # at_exit runs it
 on_exit() {
   local status=$?
   release_lock
@@ -140,7 +141,7 @@ on_exit() {
     exit 0
   fi
 }
-trap on_exit EXIT
+at_exit on_exit
 
 runner_dir="${RUNNER_DIR:-$(cd "$here/../.." && pwd -P)}"
 home="$(cd "$HOME" && pwd -P)"
@@ -425,3 +426,4 @@ if [ "$phase" = started ]; then
   fi
   log "$free_gb GB free on /, at least the $minimum GB a job needs"
 fi
+exit

@@ -860,3 +860,119 @@ trace: second 0.5s" ] || fail "stderr: $(cat "$BATS_TEST_TMPDIR/err")"
     [ "$status" -eq 2 ] || fail "want '$bad' is not a version: status $status"
   done
 }
+
+# at_exit COMMAND is `trap COMMAND EXIT` that keeps the script's own status.
+# macOS's /bin/bash 3.2 runs an EXIT trap after an unset variable (set -u) or
+# a ${name:?} has stopped the script with $? set to 0, and the script then
+# exits 0: a script that crashed reports success. Each case runs a script
+# file, as a caller does, on every bash this machine has: the one on PATH,
+# macOS's /bin/bash 3.2 and Homebrew's, where they exist. at_exit holds them
+# all to the same rule, so Linux CI runs what a Mac does.
+at_exit_script() { # BODY
+  printf '#!/usr/bin/env bash\nset -euo pipefail\nsource "%s/scripts/lib/common.sh"\n%s\n' \
+    "$REPO_ROOT" "$1" > "$BATS_TEST_TMPDIR/at-exit.sh"
+}
+# Every bash on this machine, one path each.
+at_exit_shells() {
+  local shell
+  command -v bash
+  for shell in /bin/bash /usr/local/bin/bash /opt/homebrew/bin/bash; do
+    [ ! -x "$shell" ] || [ "$shell" -ef "$(command -v bash)" ] || printf '%s\n' "$shell"
+  done
+}
+
+@test "at_exit runs its command and keeps a script's exit status: 0, or the one exit gave" {
+  local shell
+  while IFS= read -r shell; do
+    at_exit_script 'at_exit "echo cleaned"
+echo work
+exit'
+    run "$shell" "$BATS_TEST_TMPDIR/at-exit.sh"
+    [ "$status" -eq 0 ] || fail "$shell: status $status: $output"
+    [ "$output" = $'work\ncleaned' ] || fail "$shell: the command did not run last: $output"
+    at_exit_script 'at_exit "echo cleaned"
+exit 3'
+    run "$shell" "$BATS_TEST_TMPDIR/at-exit.sh"
+    [ "$status" -eq 3 ] || fail "$shell: exit 3 became $status: $output"
+    [ "$output" = cleaned ] || fail "$shell: $output"
+  done <<< "$(at_exit_shells)"
+}
+
+@test "at_exit's command sees the status as \$? and as at_exit_status, and its own failure changes nothing" {
+  local shell
+  while IFS= read -r shell; do
+    at_exit_script 'cleanup() { local status=$?; echo "saw $status $at_exit_status"; false; echo "carried on"; }
+at_exit cleanup
+exit 4'
+    run "$shell" "$BATS_TEST_TMPDIR/at-exit.sh"
+    [ "$status" -eq 4 ] || fail "$shell: status $status: $output"
+    [ "$output" = $'saw 4 4\ncarried on' ] || fail "$shell: $output"
+  done <<< "$(at_exit_shells)"
+}
+
+@test "an exit in at_exit's command decides the status" {
+  local shell
+  while IFS= read -r shell; do
+    at_exit_script 'at_exit "exit 0"
+false'
+    run "$shell" "$BATS_TEST_TMPDIR/at-exit.sh"
+    [ "$status" -eq 0 ] || fail "$shell: status $status: $output"
+  done <<< "$(at_exit_shells)"
+}
+
+@test "a failing command stops the script with its status, and at_exit's command still runs" {
+  local shell
+  while IFS= read -r shell; do
+    at_exit_script 'at_exit "echo cleaned"
+(exit 5)
+echo never'
+    run "$shell" "$BATS_TEST_TMPDIR/at-exit.sh"
+    [ "$status" -eq 5 ] || fail "$shell: status $status: $output"
+    [ "$output" = cleaned ] || fail "$shell: $output"
+  done <<< "$(at_exit_shells)"
+}
+
+@test "an unset variable or a \${name:?} that stops the script fails it, on every bash, 3.2 included" {
+  local shell body
+  while IFS= read -r shell; do
+    for body in 'echo "$no_such_variable"' 'f() { echo "${1:?f needs an argument}"; }
+f'; do
+      at_exit_script "at_exit 'echo cleaned'
+$body
+exit"
+      run "$shell" "$BATS_TEST_TMPDIR/at-exit.sh"
+      [ "$status" -eq 1 ] || fail "$shell: a script stopped by $body exited $status: $output"
+      [[ "$output" == *cleaned* ]] || fail "$shell: the command did not run: $output"
+    done
+  done <<< "$(at_exit_shells)"
+}
+
+@test "an exit anywhere is a clean end, and ending without one fails, saying why, on every bash" {
+  local shell
+  while IFS= read -r shell; do
+    at_exit_script 'at_exit "echo cleaned"
+f() { [ -n "" ] || exit 0; echo never; }
+f'
+    run "$shell" "$BATS_TEST_TMPDIR/at-exit.sh"
+    [ "$status" -eq 0 ] || fail "$shell: an exit 0 inside a function was not a clean end: $status: $output"
+    at_exit_script 'at_exit "echo cleaned"
+echo work'
+    run "$shell" "$BATS_TEST_TMPDIR/at-exit.sh"
+    [ "$status" -eq 1 ] || fail "$shell: a script that ended without exit was taken as clean: $status: $output"
+    [[ "$output" == *"::error::"*"ended without exit"* ]] || fail "$shell: no reason given: $output"
+    [[ "$output" == *cleaned* ]] || fail "$shell: the command did not run: $output"
+  done <<< "$(at_exit_shells)"
+}
+
+@test "a subshell that calls at_exit is held to the same rule, and its parent's own exit is its own" {
+  local shell
+  while IFS= read -r shell; do
+    at_exit_script 'at_exit "echo parent"
+( at_exit "echo child"; echo work ) || echo "child failed $?"
+( at_exit "echo child2"; exit 0 )
+exit'
+    run "$shell" "$BATS_TEST_TMPDIR/at-exit.sh"
+    [ "$status" -eq 0 ] || fail "$shell: status $status: $output"
+    [[ "$output" == *$'work\n'*"ended without exit"*$'child\nchild failed 1\nchild2\nparent' ]] || fail "$shell: $output"
+  done <<< "$(at_exit_shells)"
+}

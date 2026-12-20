@@ -54,7 +54,8 @@ IFS=',' read -r -a list <<<"$platforms"
 
 out="$(sec_out_dir)"
 export_dir="$(mktemp -d)"
-trap 'rm -rf "$export_dir"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -rf "$export_dir"'
 
 # Whether a bare app builds PLATFORM (android or ios) with Hermes.
 hermes_enabled() {
@@ -123,3 +124,4 @@ fi
 
 node "$SECURITY_LIB/security-bundle.mjs" "${bundles[@]}" > "$out/bundle.sarif"
 echo "bundle: scanned ${#bundles[@]} bundle(s) of the $stack stack, wrote $out/bundle.sarif"
+exit

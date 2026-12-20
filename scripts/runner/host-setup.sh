@@ -283,3 +283,4 @@ if [ "$recorded_mode" != "$RUNNER_MODE" ]; then
   ok "recorded $RUNNER_MODE mode in $mode_file"
 fi
 adapter_setup
+exit

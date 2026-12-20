@@ -33,6 +33,8 @@
 # (network check declined), 64 usage.
 
 set -uo pipefail
+# shellcheck source=plugins/store-release/lib/at-exit.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/at-exit.sh"
 
 die_usage() { echo "FATAL: $*" >&2; exit 64; }
 
@@ -163,7 +165,8 @@ command -v curl >/dev/null 2>&1 || {
 }
 
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/validate-huawei-credentials.XXXXXX")"
-trap 'rm -rf "$WORKDIR"' EXIT INT TERM HUP
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -rf "$WORKDIR"'
 
 TOKEN_BODY="$WORKDIR/token-request.json"
 (umask 077 && : >"$TOKEN_BODY")

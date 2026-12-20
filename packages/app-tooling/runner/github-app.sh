@@ -72,7 +72,8 @@ api="${RUNNER_GITHUB_API:-https://api.github.com}"
 runners_api="$api/$(runner_github_api "$RUNNER_URL")/actions"
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -rf "$work"'
 chmod 700 "$work"
 
 base64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
@@ -92,6 +93,7 @@ jwt="$(cat "$work/unsigned").$(base64url < "$work/signature")"
 # api_once METHOD URL BEARER [BODY_FILE] - one request; the status goes to
 # $work/status and the body to $work/response. A 4xx is an answer, not a
 # reason to retry: it returns 0 and the caller reads the status.
+# shellcheck disable=SC2329 # called by name, through a helper that runs its argument
 api_once() {
   local method="$1" url="$2" bearer="$3" body_file="${4:-}" code=0 http
   local data=()
@@ -194,3 +196,4 @@ NAME="$argument" LABELS="$RUNNER_LABELS" GROUP="$group_id" node -e '
 call "generating the just-in-time configuration" POST "$runners_api/runners/generate-jitconfig" "$token" "$work/jit.json"
 field 'r.encoded_jit_config' || die "generating the just-in-time configuration failed: the response has no encoded_jit_config"
 printf '\n'
+exit

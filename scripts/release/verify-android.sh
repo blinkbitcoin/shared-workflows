@@ -108,7 +108,8 @@ if [ -z "$build_info" ]; then
 fi
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -rf "$work"'
 
 vc_reset
 vc_init_strict "$strict"
@@ -376,3 +377,4 @@ fi
 vc_verdict metadata "$(vc_metadata_placeholder_verdict "$repo_root")"
 
 vc_summary 'Android artifact verification' || exit 1
+exit

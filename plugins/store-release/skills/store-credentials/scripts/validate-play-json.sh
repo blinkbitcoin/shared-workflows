@@ -15,6 +15,8 @@
 # (network check declined), 64 usage.
 
 set -uo pipefail
+# shellcheck source=plugins/store-release/lib/at-exit.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/at-exit.sh"
 
 die_usage() { echo "FATAL: $*" >&2; exit 64; }
 
@@ -50,7 +52,8 @@ FAILURES=()
 fail() { FAILURES+=("$1"); }
 
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/validate-play-json.XXXXXX")"
-trap 'rm -rf "$WORKDIR"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -rf "$WORKDIR"'
 
 FIELDS_OUT="$WORKDIR/fields.json"
 if ! node -e '
@@ -122,3 +125,4 @@ if [ "$CHECK_ACCESS" -eq 1 ]; then
   }
   bundle exec fastlane run validate_play_store_json_key "json_key:$FILE"
 fi
+exit

@@ -58,7 +58,8 @@ installed_version() {
 if [ "$(installed_version || true)" != "$MAESTRO_VERSION" ]; then
   group "Download and install Maestro $MAESTRO_VERSION"
   work="$(mktemp -d)"
-  trap 'rm -rf "$work"' EXIT
+  # shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+  at_exit 'rm -rf "$work"'
   url="https://github.com/mobile-dev-inc/maestro/releases/download/cli-${MAESTRO_VERSION}/maestro.zip"
   curl -fsSL --retry 3 --retry-delay 2 -o "$work/maestro.zip" "$url" ||
     die "could not download Maestro $MAESTRO_VERSION from $url"
@@ -83,3 +84,4 @@ installed="$(maestro_version "$bin")"
 if [ -n "${GITHUB_PATH:-}" ]; then
   echo "$home/bin" >> "$GITHUB_PATH"
 fi
+exit

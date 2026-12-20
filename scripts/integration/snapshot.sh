@@ -58,7 +58,8 @@ fi
 git -C "$bare" symbolic-ref HEAD refs/heads/main || die "could not point the HEAD of $bare at main"
 
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/snapshot.XXXXXX")"
-trap 'rm -rf "$scratch"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -rf "$scratch"'
 mkdir -p "$scratch/objects"
 [ ! -f "$index" ] || cp "$index" "$scratch/index"
 
@@ -116,3 +117,4 @@ commit="$(in_top commit-tree --no-gpg-sign -m "integration snapshot" "$tree")" |
 in_top push -q --no-verify --force "$bare" "$commit:refs/heads/main" ||
   die "could not push the snapshot into $bare"
 printf '%s\n' "$commit"
+exit

@@ -53,7 +53,8 @@ body_file="${RUNNER_TEMP:-/tmp}/workflows-release-body.md"
 stripped_file="$body_file.stripped"
 # Where a $FROM_TAG release's assets are staged before being merged in.
 carry_dir="${RUNNER_TEMP:-/tmp}/workflows-carry-assets"
-trap 'rm -f "$body_file" "$stripped_file" "${RUNNER_TEMP:-/tmp}/workflows-release-note.md"; rm -rf "$carry_dir"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -f "$body_file" "$stripped_file" "${RUNNER_TEMP:-/tmp}/workflows-release-note.md"; rm -rf "$carry_dir"'
 
 # The fixed asset set, as basename globs. Anything else in the directory is
 # deliberately ignored rather than silently published.
@@ -357,3 +358,4 @@ esac
 log "release $tag: $mode done"
 gh_output tag "$tag"
 gh_output url "$(gh release view "$tag" --json url --jq '.url')"
+exit

@@ -40,7 +40,8 @@ superseded_run_id=""
 # made the JSON unparsable, which read as "no run" and dispatched a duplicate
 # or died "never started".
 gh_stderr_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/workflows-gh-run-list.XXXXXX")"
-trap 'rm -f "$gh_stderr_file"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -f "$gh_stderr_file"'
 
 now() { date +%s; }
 start="$(now)"
@@ -143,3 +144,4 @@ while :; do
   [ "$(now)" -lt "$deadline" ] || die "$workflow did not complete for $sha within ${timeout_minutes}m"
   sleep "$poll_seconds"
 done
+exit

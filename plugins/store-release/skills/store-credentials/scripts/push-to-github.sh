@@ -37,6 +37,8 @@
 # env-file line, and a missing --from-env-file or @file= path).
 
 set -uo pipefail
+# shellcheck source=plugins/store-release/lib/at-exit.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/at-exit.sh"
 
 die_usage() { echo "FATAL: $*" >&2; exit 64; }
 die_refused() { echo "FATAL: $*" >&2; exit 2; }
@@ -174,7 +176,8 @@ if [ -n "$FROM_ENV_FILE" ]; then
   [ -f "$FROM_ENV_FILE" ] || die_usage "--from-env-file not found: $FROM_ENV_FILE"
   assert_untrackable "--from-env-file" "$FROM_ENV_FILE"
   ENTRY_DIR="$(mktemp -d "${TMPDIR:-/tmp}/push-to-github.values.XXXXXX")"
-  trap 'rm -rf "$ENTRY_DIR"' EXIT INT TERM HUP
+  # shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+  at_exit 'rm -rf "$ENTRY_DIR"'
   LINE_NO=0
   ENTRY_INDEX=0
   while IFS= read -r LINE || [ -n "$LINE" ]; do
@@ -383,3 +386,4 @@ for name in "${ENTRY_NAMES[@]}"; do
   fi
   echo "set: $name ($class)"
 done
+exit

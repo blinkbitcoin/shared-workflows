@@ -122,7 +122,7 @@ lock_mirror() {
   esac
 }
 unlock_mirror() { lock_release_all; }
-trap lock_release_all EXIT
+at_exit lock_release_all
 
 mirror_ref() {
   local repository="$1" ref="$2" where="$3" held="" refname listing source partial
@@ -261,3 +261,4 @@ while read -r repository first; do
   fi
   git -C "$target" symbolic-ref HEAD refs/heads/main || die "could not point the HEAD of $target at main"
 done <<< "$copies"
+exit

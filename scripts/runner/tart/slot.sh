@@ -129,6 +129,7 @@ slot_cleanup() {
   slot_cleaning=0
   [ -z "$slot_stop_status" ] || exit "$slot_stop_status"
 }
+# shellcheck disable=SC2329 # the INT and TERM traps run it
 slot_signal() {
   if [ "$slot_cleaning" = 1 ]; then
     slot_stop_status="$1"
@@ -168,7 +169,8 @@ slot_cleanup_machine() {
   claimed=""
   current_vm=""
 }
-trap 'slot_cleanup; rm -rf "$work"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'slot_cleanup; rm -rf "$work"'
 trap 'slot_signal 130' INT
 trap 'slot_signal 143' TERM
 
@@ -203,6 +205,7 @@ caches_over_cap() {
   used="$(tart_used_gb "$RUNNER_CACHE_DIR/cocoapods")" && [ "$used" -gt "$RUNNER_COCOAPODS_CAP_GB" ]
 }
 
+# shellcheck disable=SC2329 # called by name, through a helper that runs its argument
 ssh_ready() { ssh "${ssh_options[@]}" "admin@$1" true < /dev/null; }
 
 utc_now() { date -u '+%Y-%m-%dT%H:%M:%SZ'; }
@@ -388,3 +391,4 @@ while :; do
     runner_sleep "$RUNNER_RETRY_SECONDS"
   fi
 done
+exit

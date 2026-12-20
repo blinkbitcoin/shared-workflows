@@ -40,7 +40,8 @@ fi
 
 out="$(cd "$(sec_out_dir)" && pwd)"
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -rf "$tmp"'
 
 if [ "$stack" = expo ]; then
   rsync -a --exclude node_modules --exclude ios --exclude android --exclude .git --exclude .security "$root/" "$tmp/app"
@@ -82,3 +83,4 @@ if grep -qE 'Invalid YAML|is not supported|is invalid' "$log"; then
   exit 1
 fi
 echo "mobile: wrote $out/mobile.sarif"
+exit

@@ -261,8 +261,8 @@ host_install_runners() {
   consent "Download the GitHub Actions runner $ACTIONS_RUNNER_VERSION into ${needed[*]}"
   group "Install the GitHub Actions runner $ACTIONS_RUNNER_VERSION"
   download="$(mktemp -d)" || die "could not create a temporary directory for the runner download"
-  # shellcheck disable=SC2064 # the directory is known now, and only now
-  trap "rm -rf '$download'" EXIT
+  # The directory is known now, and only now, so it is expanded here.
+  at_exit "rm -rf '$download'"
   archive="$(platform_runner_archive)"
   sha256="$(platform_runner_sha256)"
   sha_variable="$(platform_runner_sha256_variable)"

@@ -62,7 +62,8 @@ fi
 
 out="$(cd "$(sec_out_dir)" && pwd)"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -rf "$work"'
 
 # The configuration carries the key, so it lives in a private directory that
 # the trap removes, is written by node (never echoed through the shell) and is
@@ -117,3 +118,4 @@ openant report "$results" -f sarif -o "$out/review-codebase.sarif" > "$work/repo
   exit 1
 }
 echo "review-codebase: wrote $out/review-codebase.sarif"
+exit
