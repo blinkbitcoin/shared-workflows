@@ -100,6 +100,14 @@ scenario's lint on `src/components/Button.tsx`. It applies after 0003, which
 creates the file. Applied in name order to 3ca933f, `oxlint.config.mts`
 matches d308ead.
 
+0013 is not yet a template commit: `scripts/e2e/maestro.test.mjs`'s `pnpm`
+shim runs the package's `ports` program by its name, `node_modules/.bin/ports`,
+instead of the file `node_modules/@blinkbitcoin/app-tooling/bin/ports.mjs`,
+which the package moved to `dist/bin/` when it started building from `src/`.
+Without it the `test-unit` scenario's script tests fail on a module not found.
+It applies after 0004, which holds `scripts/`. The template takes the same
+change, and then this patch goes.
+
 | Patch | Paths | Stands in for the template's |
 | --- | --- | --- |
 | `0001-move-to-expo-sdk-58-and-its-dependencies.patch` | `package.json`, `pnpm-lock.yaml`, `app.config.ts`, `tsconfig.json`, `src/` | 671418f and 9309cf9 (dependency upgrades), 3758449 (the platform versions preset, `expo-build-properties`, TypeScript 7's `paths`), 235a95e (ws and terser), 5ed13b2 (Expo SDK 58, React Native 0.88 and the source and tests it changes), 53c6400 (metro-config 0.88.1, expo-dev-client 58.0.21), 829d6ec (GraphQL codegen and yoga), and the `src/` parts of fec8903 and c977735 |
@@ -114,6 +122,7 @@ matches d308ead.
 | `0010-keep-the-pages-grants-without-a-website.patch` | `.github/workflows/cd-production.yml`, `docs/decisions/0026-cd-pipelines-from-shared-workflows.md`, `docs/template-usage.md`, `scripts/init.test.mjs`, `scripts/release-workflows.test.mjs` | 4b7dd66 (the Pages grants stay for an app without a website) |
 | `0011-take-expo-sdk-58-1-2.patch` | `package.json`, `pnpm-lock.yaml` | 4784bb8 (`expo` ~58.1.2, `@expo/metro-runtime` ~58.0.19, `expo-router` ~58.0.35, `expo-secure-store` ~58.0.4, `expo-status-bar` ~58.0.6, `react-native` 0.88.2, and the lockfile) |
 | `0012-read-apptext-as-text-in-the-accessible-name-rule.patch` | `oxlint.config.mts` | d308ead (`AppText` among the accessible-name rule's `textComponents`) |
+| `0013-run-the-ports-program-by-its-name.patch` | `scripts/e2e/maestro.test.mjs` | no commit yet: the `pnpm` shim runs `node_modules/.bin/ports`, not the package's file under `bin/` |
 
 To regenerate the set when the adoption branch moves, in a scratch clone of the
 template at the branch's new head:

@@ -1,0 +1,20 @@
+diff --git a/scripts/e2e/maestro.test.mjs b/scripts/e2e/maestro.test.mjs
+index 1d14b60..5feb702 100644
+--- a/scripts/e2e/maestro.test.mjs
++++ b/scripts/e2e/maestro.test.mjs
+@@ -51,12 +51,13 @@ const checkout = () => {
+     path.join(root, 'scripts/e2e/maestro.sh'),
+   );
+   // `pnpm exec ports` is the package's program; the checkout has no pnpm, so a
+-  // shim runs the real one from this repository's own node_modules.
++  // shim runs the real one from this repository's own node_modules, by the
++  // program's name: where the package keeps the file is its own business.
+   const shim = path.join(root, 'bin');
+   mkdirSync(shim);
+   writeFileSync(
+     path.join(shim, 'pnpm'),
+-    `#!/usr/bin/env bash\n[ "$1 $2" = "exec ports" ] || exit 64\nshift 2\nexec node "${path.join(REPOSITORY, 'node_modules/@blinkbitcoin/app-tooling/bin/ports.mjs')}" "$@"\n`,
++    `#!/usr/bin/env bash\n[ "$1 $2" = "exec ports" ] || exit 64\nshift 2\nexec "${path.join(REPOSITORY, 'node_modules/.bin/ports')}" "$@"\n`,
+   );
+   chmodSync(path.join(shim, 'pnpm'), 0o755);
+   const steps = {
