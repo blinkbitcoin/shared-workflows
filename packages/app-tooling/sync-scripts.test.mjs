@@ -6,8 +6,8 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { readDevDependencies } from './lib/sync-dependencies.mjs';
-import { SHARED_FIX_SCRIPTS, SHARED_SCRIPTS, scriptsRunning, sharedCommand, withoutCalls, withScripts } from './lib/sync-scripts.mjs';
+import { readDevDependencies } from './src/lib/sync-dependencies.mjs';
+import { SHARED_FIX_SCRIPTS, SHARED_SCRIPTS, scriptsRunning, sharedCommand, withoutCalls, withScripts } from './src/lib/sync-scripts.mjs';
 
 const contract = JSON.parse(readFileSync(new URL('./contract.json', import.meta.url), 'utf8'));
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));

@@ -9,9 +9,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { capture, findings, main, onPath, parseArgs, plan, summarize, yamlList } from './bin/check-code-scanning.mjs';
+import { capture, findings, main, onPath, parseArgs, plan, summarize, yamlList } from './src/bin/check-code-scanning.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/check-code-scanning.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/check-code-scanning.mjs', import.meta.url));
 let work;
 let impl;
 

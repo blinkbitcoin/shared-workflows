@@ -8,7 +8,7 @@ import { stubModules } from './fixtures/stubs/register.mjs';
 // returns a fresh configuration per call, shaped by two globals a case sets.
 stubModules({ 'expo/metro-config': 'expo-metro-config.cjs' });
 
-const { webResolveRequest, withSharedMetroConfig, workflowsBlock, worktreeBlock } = await import('./expo/metro.mjs');
+const { webResolveRequest, withSharedMetroConfig, workflowsBlock, worktreeBlock } = await import('./src/expo/metro.mjs');
 
 const require = createRequire(import.meta.url);
 const TODAY = require.resolve('./fixtures/template/metro/today.cjs');

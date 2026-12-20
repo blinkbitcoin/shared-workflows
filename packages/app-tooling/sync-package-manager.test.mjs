@@ -10,7 +10,7 @@ import {
   toPnpm,
   workspacePackages,
   workspaceYaml,
-} from './lib/sync-package-manager.mjs';
+} from './src/lib/sync-package-manager.mjs';
 
 const files = (...names) => (name) => names.includes(name);
 

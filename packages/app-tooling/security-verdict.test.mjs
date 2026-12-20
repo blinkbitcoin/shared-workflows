@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { annotation, ENGINE_OF, main, severityOf, summarize, verdict } from './lib/security-verdict.mjs';
+import { annotation, ENGINE_OF, main, severityOf, summarize, verdict } from './src/lib/security-verdict.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -544,7 +544,7 @@ test('a skipped job with a run that reports no invocations at all still finds th
 // process, the way settings.test.mjs and codeql-findings.test.mjs both do, so
 // that arm is actually covered rather than assumed.
 test('as a command it reads *.sarif files from the directory named on the command line', () => {
-  const script = path.join(here, 'lib', 'security-verdict.mjs');
+  const script = path.join(here, 'src', 'lib', 'security-verdict.mjs');
   const dir = mkdtempSync(path.join(tmpdir(), 'verdict-cli-'));
   try {
     writeFileSync(

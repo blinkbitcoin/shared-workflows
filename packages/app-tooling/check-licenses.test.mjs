@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_ALLOWED, findViolations, licenseAllowed, main, parseArgs } from './bin/check-licenses.mjs';
+import { DEFAULT_ALLOWED, findViolations, licenseAllowed, main, parseArgs } from './src/bin/check-licenses.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/check-licenses.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/check-licenses.mjs', import.meta.url));
 
 test('flags packages outside the allowlist and ignores allowed ones', () => {
   const report = {

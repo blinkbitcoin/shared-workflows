@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { main } from './bin/build-web.mjs';
+import { main } from './src/bin/build-web.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/build-web.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/build-web.mjs', import.meta.url));
 const work = mkdtempSync(path.join(tmpdir(), 'build-web-'));
 after(() => rmSync(work, { recursive: true, force: true }));
 

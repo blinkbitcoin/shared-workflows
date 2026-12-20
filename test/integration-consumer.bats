@@ -191,7 +191,7 @@ at_main() { git -C "$TARGET" show "main:$1"; }
   [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
   local args
   args="$(cat "$BATS_TEST_TMPDIR/node-args")"
-  [[ "$args" =~ ^"$REPO_ROOT/packages/app-tooling/bin/fix-tooling-pin.mjs --root /" ]] || fail "node was called with: $args"
+  [[ "$args" =~ ^"$REPO_ROOT/packages/app-tooling/dist/bin/fix-tooling-pin.mjs --root /" ]] || fail "node was called with: $args"
   contains "$(cat "$BATS_TEST_TMPDIR/ci-at-call")" "check.yml@$SNAPSHOT # v9.8.7" || fail "the callers at the call: $(cat "$BATS_TEST_TMPDIR/ci-at-call")"
 }
 

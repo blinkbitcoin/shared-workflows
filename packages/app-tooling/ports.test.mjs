@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { main } from './bin/ports.mjs';
+import { main } from './src/bin/ports.mjs';
 import {
   BASE_DEFAULT,
   BASE_VAR,
@@ -22,9 +22,9 @@ import {
   WORKTREE_BASE_SLOTS,
   WORKTREE_BASE_STEP,
   worktreeBase,
-} from './lib/ports.mjs';
+} from './src/lib/ports.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/ports.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/ports.mjs', import.meta.url));
 const work = mkdtempSync(path.join(tmpdir(), 'ports-'));
 after(() => rmSync(work, { recursive: true, force: true }));
 

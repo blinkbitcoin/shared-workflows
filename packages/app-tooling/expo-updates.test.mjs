@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 // `jest` first: the stand-in builds its functions with `jest.fn` as it loads.
 import './fixtures/stubs/jest-globals.mjs';
-import updates from './expo/jest/mocks/expo-updates.cjs';
+import updates from './src/expo/jest/mocks/expo-updates.cjs';
 
 test('update metadata reads as inert defaults', () => {
   assert.equal(updates.__esModule, true);

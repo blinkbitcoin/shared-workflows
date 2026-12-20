@@ -32,12 +32,14 @@ const {
   wantedCallers,
   wantedFiles,
   withoutE2e,
-} = await import('./lib/sync-files.mjs');
-const { check, defaultIo, readConsumer, readContract } = await import('./bin/check-contract.mjs');
-const { readDevDependencies } = await import('./lib/sync-dependencies.mjs');
-const { parseArgs: parseWorkflowNameArgs, problems: workflowNameProblems } = await import('./bin/check-workflow-names.mjs');
-const { createOxlintConfig } = await import('./presets/oxlint.mjs');
-const { createJestConfig } = await import('./expo/jest.mjs');
+} = await import('./src/lib/sync-files.mjs');
+const { check, defaultIo, readConsumer, readContract } = await import('./src/bin/check-contract.mjs');
+const { readDevDependencies } = await import('./src/lib/sync-dependencies.mjs');
+const { parseArgs: parseWorkflowNameArgs, problems: workflowNameProblems } = await import('./src/bin/check-workflow-names.mjs');
+// The starters import the presets by the package name, which resolves to the
+// built copies under dist/; they are compared with those copies.
+const { createOxlintConfig } = await import('@blinkbitcoin/app-tooling/presets/oxlint');
+const { createJestConfig } = await import('@blinkbitcoin/app-tooling/expo/jest');
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'sync-files-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));

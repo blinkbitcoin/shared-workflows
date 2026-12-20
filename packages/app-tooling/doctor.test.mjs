@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { miseSynced } from './lib/sync-files.mjs';
+import { miseSynced } from './src/lib/sync-files.mjs';
 import {
   BOOTSTRAP,
   check,
@@ -19,7 +19,7 @@ import {
   readRequirements,
   repositoryScope,
   syncFix,
-} from './bin/doctor.mjs';
+} from './src/bin/doctor.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const tmp = mkdtempSync(path.join(tmpdir(), 'doctor-'));
@@ -269,7 +269,7 @@ test('main: a bad argument or a malformed requirements file is a usage error', (
 });
 
 test('as a program it checks the package requirements and fails when nothing is on PATH', () => {
-  const result = spawnSync(process.execPath, [path.join(HERE, 'bin', 'doctor.mjs')], {
+  const result = spawnSync(process.execPath, [path.join(HERE, 'src', 'bin', 'doctor.mjs')], {
     cwd: repository(),
     encoding: 'utf8',
     // An empty PATH makes every tool "not found" on any machine. The rest of the
@@ -594,7 +594,7 @@ test('the Android hints say how what android.sh records reaches the shell, and t
 });
 
 test("the pnpm dlx fix is sync-tooling's own usage line", () => {
-  assert.ok(readFileSync(path.join(HERE, 'bin', 'sync-tooling.mjs'), 'utf8').includes(`//   ${BOOTSTRAP}\n`));
+  assert.ok(readFileSync(path.join(HERE, 'src', 'bin', 'sync-tooling.mjs'), 'utf8').includes(`//   ${BOOTSTRAP}\n`));
 });
 
 test('the native requirements say which platform they need, and Xcode and CocoaPods stay on a Mac', () => {

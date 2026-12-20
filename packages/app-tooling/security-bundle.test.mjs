@@ -13,7 +13,7 @@ import {
   privateNames,
   readOptional,
   SECRET_SHAPES,
-} from './lib/security-bundle.mjs';
+} from './src/lib/security-bundle.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const OPTIONS = { names: ['APP_VARIANT'], hosts: [], cleartextHosts: ['localhost'] };
@@ -154,7 +154,7 @@ test('runs as a script', () => {
   try {
     const file = path.join(dir, 'entry.js');
     writeFileSync(file, 'nothing to see');
-    const run = spawnSync(process.execPath, [path.join(here, 'lib', 'security-bundle.mjs'), file], {
+    const run = spawnSync(process.execPath, [path.join(here, 'src', 'lib', 'security-bundle.mjs'), file], {
       encoding: 'utf8',
       cwd: here,
       env: process.env,

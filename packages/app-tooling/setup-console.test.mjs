@@ -3,7 +3,7 @@ import { test } from 'node:test';
 // The lifecycle globals first: a Jest setup file registers its hooks on them
 // as it is evaluated, and module evaluation follows import order.
 import { registered } from './fixtures/stubs/jest-globals.mjs';
-import setup from './expo/jest/setup-console.cjs';
+import setup from './src/expo/jest/setup-console.cjs';
 
 test('the setup file exports nothing and installs the guard on the Jest globals', () => {
   assert.deepEqual(setup, {});

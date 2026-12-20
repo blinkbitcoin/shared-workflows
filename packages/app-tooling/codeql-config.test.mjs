@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { mergeConfig, yamlList } from './lib/codeql-config.mjs';
+import { mergeConfig, yamlList } from './src/lib/codeql-config.mjs';
 
 const DEFAULTS = readFileSync(fileURLToPath(new URL('./codeql-config.yml', import.meta.url)), 'utf8');
 

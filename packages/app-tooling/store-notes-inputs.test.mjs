@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { parseBody } from './bin/gen-store-notes.mjs';
-import { generatorEnvironment, NOT_LOCALES, promptProblem, RELEASE_BODY, skippedLocaleDirectories } from './lib/store-notes-inputs.mjs';
+import { parseBody } from './src/bin/gen-store-notes.mjs';
+import { generatorEnvironment, NOT_LOCALES, promptProblem, RELEASE_BODY, skippedLocaleDirectories } from './src/lib/store-notes-inputs.mjs';
 
 test("deliver's own directories under metadata/ios are not locales", () => {
   assert.deepEqual(NOT_LOCALES, ['default', 'review_information', 'trade_representative_contact_information']);

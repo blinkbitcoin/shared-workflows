@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { collectRules, main, parseArgs, parseMakefile, recipeProblem } from './bin/check-make-recipes.mjs';
+import { collectRules, main, parseArgs, parseMakefile, recipeProblem } from './src/bin/check-make-recipes.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/check-make-recipes.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/check-make-recipes.mjs', import.meta.url));
 const recipe = (...lines) => ({ recipe: lines.map((text, i) => ({ line: i + 2, text })) });
 
 /** A `read` over an in-memory tree rooted at /repo. */

@@ -14,4 +14,4 @@ set -euo pipefail
   exit 2
 }
 here="$(cd "$(dirname "$0")" && pwd -P)"
-exec node "$here/../../packages/app-tooling/bin/resolve-code-scanning-config.mjs" --config "$1" --out "$2"
+exec node "$here/../../packages/app-tooling/dist/bin/resolve-code-scanning-config.mjs" --config "$1" --out "$2"

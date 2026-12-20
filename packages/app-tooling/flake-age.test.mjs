@@ -10,7 +10,7 @@
 // back to its branch, none newer, a comparison without a merge base).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { flakePins, flakeVerdict, releaseLine } from './lib/flake-age.mjs';
+import { flakePins, flakeVerdict, releaseLine } from './src/lib/flake-age.mjs';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 const DAY = 86_400_000;

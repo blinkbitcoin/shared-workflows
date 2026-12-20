@@ -7,8 +7,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { defaultIo } from './bin/check-contract.mjs';
-import { parseTsconfig, TSCONFIG, tsconfigManual } from './lib/sync-tsconfig.mjs';
+import { defaultIo } from './src/bin/check-contract.mjs';
+import { parseTsconfig, TSCONFIG, tsconfigManual } from './src/lib/sync-tsconfig.mjs';
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'sync-tsconfig-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));

@@ -13,8 +13,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { defaultIo } from './bin/check-contract.mjs';
-import { removalPlan, sourceFiles, withoutTool } from './lib/sync-removal.mjs';
+import { defaultIo } from './src/bin/check-contract.mjs';
+import { removalPlan, sourceFiles, withoutTool } from './src/lib/sync-removal.mjs';
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'sync-removal-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));

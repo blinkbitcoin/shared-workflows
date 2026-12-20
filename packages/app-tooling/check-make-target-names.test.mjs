@@ -12,9 +12,9 @@ import {
   namedAfterTools,
   packageNames,
   parseArgs,
-} from './bin/check-make-target-names.mjs';
+} from './src/bin/check-make-target-names.mjs';
 
-const SCRIPT = fileURLToPath(new URL('./bin/check-make-target-names.mjs', import.meta.url));
+const SCRIPT = fileURLToPath(new URL('./src/bin/check-make-target-names.mjs', import.meta.url));
 const roots = [];
 after(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });

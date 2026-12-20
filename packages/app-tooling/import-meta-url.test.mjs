@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import importMetaUrl from './expo/jest/import-meta-url.cjs';
+import importMetaUrl from './src/expo/jest/import-meta-url.cjs';
 
 // The plugin is run as Babel runs it: called with Babel's API, its
 // `MemberExpression` visitor handed a path and the file's state. Babel itself

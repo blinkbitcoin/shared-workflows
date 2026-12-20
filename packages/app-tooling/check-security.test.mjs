@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { main, SCAN } from './bin/check-security.mjs';
+import { main, SCAN } from './src/bin/check-security.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tmp = mkdtempSync(path.join(tmpdir(), 'check-security-'));
@@ -38,7 +38,7 @@ const POLICY_OK = [
 
 /** Runs the program the way a consumer does, in `cwd`, and captures it. */
 const program = (args, cwd, extra) =>
-  spawnSync(process.execPath, [path.join(here, 'bin', 'check-security.mjs'), ...args], {
+  spawnSync(process.execPath, [path.join(here, 'src', 'bin', 'check-security.mjs'), ...args], {
     cwd,
     encoding: 'utf8',
     env: env(extra),

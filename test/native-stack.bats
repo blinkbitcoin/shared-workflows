@@ -3,7 +3,7 @@
 #
 # scripts/lib/native-stack.sh: the one place the workflows' scripts ask which
 # native stack the consumer is, and the dispatch to that stack's entry point.
-# The rule itself is packages/app-tooling/lib/native-stack.mjs (its own cases
+# The rule itself is packages/app-tooling/dist/lib/native-stack.mjs (its own cases
 # are in packages/app-tooling/native-stack.test.mjs); these cases pin that the
 # wrapper asks it, with the input and the consumer root, and what it does with
 # the answer. Covered: each rule's answer reaching the caller, an invalid

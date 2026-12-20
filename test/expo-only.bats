@@ -2,7 +2,7 @@
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
 #
 # scripts/checks/expo-only.sh: check.yml's Expo health step. It resolves the
-# consumer's native stack with packages/app-tooling/lib/native-stack.mjs
+# consumer's native stack with packages/app-tooling/dist/lib/native-stack.mjs
 # (NATIVE_STACK first) and runs the gate through run-consumer-or.sh on the
 # Expo stack, or passes with a notice on a bare React Native app.
 #
@@ -119,5 +119,5 @@ run_gate() { run bash "$SCRIPT" 'check:expo-health' scripts/checks/expo-health.s
   cp "$REPO_ROOT/scripts/lib/common.sh" "$copy/scripts/lib/"
   run bash "$copy/scripts/checks/expo-only.sh" 'check:expo-health' scripts/checks/expo-health.sh
   [ "$status" -eq 1 ] || fail "status $status: $output"
-  contains "$output" "expo-only.sh: no stack resolver at $copy/packages/app-tooling/lib/native-stack.mjs" || fail "the error: $output"
+  contains "$output" "expo-only.sh: no stack resolver at $copy/packages/app-tooling/dist/lib/native-stack.mjs" || fail "the error: $output"
 }

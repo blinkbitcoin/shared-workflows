@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { isProgram } from './lib/is-program.mjs';
+import { isProgram } from './src/lib/is-program.mjs';
 
 // Real path: a module's own URL is always resolved, and the temporary directory
 // may sit behind a link (it does on macOS).

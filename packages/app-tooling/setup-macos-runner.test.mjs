@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { main, REMOTE_SETUP } from './bin/setup-macos-runner.mjs';
+import { main, REMOTE_SETUP } from './src/bin/setup-macos-runner.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const BIN = path.join(here, 'bin', 'setup-macos-runner.mjs');
+const BIN = path.join(here, 'src', 'bin', 'setup-macos-runner.mjs');
 const work = mkdtempSync(path.join(tmpdir(), 'setup-macos-runner-'));
 after(() => rmSync(work, { recursive: true, force: true }));
 

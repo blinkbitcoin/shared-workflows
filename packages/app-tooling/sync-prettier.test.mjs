@@ -12,10 +12,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { defaultIo } from './bin/check-contract.mjs';
-import { isEslintOnly } from './lib/sync-eslint.mjs';
-import { isPrettierOnly, PRETTIER_CONFIGURATIONS, PRETTIER_IGNORE_FILES, prettierPlan, withoutPrettier } from './lib/sync-prettier.mjs';
-import { SHARED_SCRIPTS } from './lib/sync-scripts.mjs';
+import { defaultIo } from './src/bin/check-contract.mjs';
+import { isEslintOnly } from './src/lib/sync-eslint.mjs';
+import { isPrettierOnly, PRETTIER_CONFIGURATIONS, PRETTIER_IGNORE_FILES, prettierPlan, withoutPrettier } from './src/lib/sync-prettier.mjs';
+import { SHARED_SCRIPTS } from './src/lib/sync-scripts.mjs';
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'sync-prettier-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));

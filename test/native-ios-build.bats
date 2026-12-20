@@ -36,7 +36,7 @@ STUB
 printf 'sudo %s\n' "$*" >> "$CALLS"
 STUB
   as_fakes "$bin/xcodebuild" "$bin/sudo"
-  # node for the stack resolver (packages/app-tooling/lib/native-stack.mjs),
+  # node for the stack resolver (packages/app-tooling/dist/lib/native-stack.mjs),
   # which a runner always has; nothing else from this machine.
   export PATH="$bin:$(dirname "$(command -v node)"):/usr/bin:/bin"
 }

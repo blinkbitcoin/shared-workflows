@@ -2265,7 +2265,7 @@ upstream_action() {
   contains "$ota" "--dns 10.0.0.2" || fail "it does not resolve through the sink: $ota"
   contains "$ota" "fake-ota.mjs --log /integration/log/ota.jsonl --cert /integration/tls/server.pem --key /integration/tls/server-key.pem --app-id rnmt-integration --token integration-ota-token" ||
     fail "the program, its log, its certificate, its app or its token: $ota"
-  contains "$ota" "/packages/app-tooling/lib/openai-stub.mjs:ro" || fail "llm-stub.mjs's import is not mounted: $ota"
+  contains "$ota" "/packages/app-tooling/dist/lib/openai-stub.mjs:ro" || fail "llm-stub.mjs's import is not mounted: $ota"
   [ "$(words_after --network-alias "$ota")" = updates.integration.test ] || fail "the OTA fake's aliases: $(words_after --network-alias "$ota")"
   grep -qxF updates.integration.test "$XDG_CACHE_HOME/shared-workflows-integration/ca/server-hosts" || fail "the certificate does not name updates.integration.test"
   [ -z "$(docker_calls "run -d --name $(the_network)-ota")" ] || fail "the setup cell runs an OTA fake: $(docker_calls 'run -d')"

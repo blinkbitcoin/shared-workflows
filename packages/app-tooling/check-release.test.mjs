@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { main, parseArgs, rubyFiles } from './bin/check-release.mjs';
+import { main, parseArgs, rubyFiles } from './src/bin/check-release.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/check-release.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/check-release.mjs', import.meta.url));
 const work = mkdtempSync(path.join(tmpdir(), 'check-release-'));
 after(() => rmSync(work, { recursive: true, force: true }));
 let n = 0;

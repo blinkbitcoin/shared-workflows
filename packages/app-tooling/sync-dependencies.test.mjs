@@ -3,8 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { applies, applyDevDependencies, describeDevDependencyDrift, devDependencyDrift, readDevDependencies, wantedDevDependencies, wantedExpoPackages } from './lib/sync-dependencies.mjs';
-import { SHARED_SCRIPTS } from './lib/sync-scripts.mjs';
+import { applies, applyDevDependencies, describeDevDependencyDrift, devDependencyDrift, readDevDependencies, wantedDevDependencies, wantedExpoPackages } from './src/lib/sync-dependencies.mjs';
+import { SHARED_SCRIPTS } from './src/lib/sync-scripts.mjs';
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'sync-dependencies-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));

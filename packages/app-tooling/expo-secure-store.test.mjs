@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import store from './expo/jest/mocks/expo-secure-store.cjs';
+import store from './src/expo/jest/mocks/expo-secure-store.cjs';
 
 test('it reads Babel\'s ES module shape, so `import * as` sees this object itself', () => {
   assert.equal(store.__esModule, true);

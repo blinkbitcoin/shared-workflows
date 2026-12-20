@@ -13,7 +13,7 @@ import {
   main,
   parseArgs,
   parseXmlTree,
-} from './lib/security-binaries.mjs';
+} from './src/lib/security-binaries.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const NS = 'http://schemas.android.com/apk/res/android';
@@ -418,7 +418,7 @@ test('main with no evidence at all is a clean, empty run; a bad flag exits 2', (
 });
 
 test('runs as a script', () => {
-  const run = spawnSync(process.execPath, [path.join(here, 'lib', 'security-binaries.mjs')], {
+  const run = spawnSync(process.execPath, [path.join(here, 'src', 'lib', 'security-binaries.mjs')], {
     encoding: 'utf8',
     cwd: here,
     env: process.env,

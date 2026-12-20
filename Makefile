@@ -83,19 +83,21 @@ check-version-pins: ## Fail when versions.sh or .mise.toml is not what versions.
 	$(TIMED) node scripts/self/render-versions.mjs --check
 	$(TIMED) bash scripts/self/check-version-pins.sh
 check-tool-versions: ## Fail when an installed tool is not the version the baseline pins
-	$(TIMED) node packages/app-tooling/bin/check-tool-versions.mjs
+	$(TIMED) node packages/app-tooling/dist/bin/check-tool-versions.mjs
 # Every package under packages/, at 100% lines, branches and functions. The
 # exclusions are the tests themselves (node's default, which naming any
 # exclusion replaces) and each package's fixtures/: the configuration files a
 # preset test evaluates as the consumer has them and the stand-ins for the
-# consumer's tools, not code of the package. Never lower a threshold or widen
-# an exclusion to make a change fit.
+# consumer's tools, not code of the package; and each package's dist/, the
+# build of its src/, which the tests cover there (a test reaches dist/ only
+# through the package's own name, as an app does). Never lower a threshold or
+# widen an exclusion to make a change fit.
 test-package: ## node:test for every package under packages/, with the 100% coverage gate
 	$(TIMED) node --test --experimental-test-coverage \
 		--test-reporter=spec --test-reporter-destination=stdout \
 		--test-reporter=junit --test-reporter-destination=$(TIMING_DIR)/test-package.xml \
 		--test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 \
-		--test-coverage-exclude='**/*.test.mjs' --test-coverage-exclude='**/*.suite.mjs' --test-coverage-exclude='packages/*/fixtures/**' \
+		--test-coverage-exclude='**/*.test.mjs' --test-coverage-exclude='**/*.suite.mjs' --test-coverage-exclude='packages/*/fixtures/**' --test-coverage-exclude='packages/*/dist/**' \
 		"packages/*/**/*.test.mjs"
 # The Node scripts under scripts/ each have their own node:test file under
 # test/, and the gate is 100% of lines, branches and functions over them.
@@ -163,7 +165,7 @@ test-launch-arguments: ## Prove on a real iOS simulator, with the pinned Maestro
 # The check is make's own, so an empty RUN names the variable, not just the usage.
 report-run-timing: ## Show where a GitHub Actions run spent its time (RUN=<run URL>, ARGS=<more trace-run options>)
 	$(if $(RUN),,$(error RUN is empty: make report-run-timing RUN=<run URL> [ARGS='--logs --compare <run URL>']))
-	$(MISE) node packages/app-tooling/bin/trace-run.mjs $(RUN) $(ARGS)
+	$(MISE) node packages/app-tooling/dist/bin/trace-run.mjs $(RUN) $(ARGS)
 # Not part of `check`: it reads the npm registry and GitHub releases, so it
 # needs the network, and its verdict moves with each release upstream rather
 # than with a change here. self-dependency-age.yml runs it weekly. It checks
@@ -171,7 +173,7 @@ report-run-timing: ## Show where a GitHub Actions run spent its time (RUN=<run U
 # own devDependencies (--dev-only: its `dependencies` are not read), and the
 # tools versions.json pins (GITHUB_TOKEN, when set, lifts the GitHub rate limit).
 check-dependency-age: ## Fail when a pinned development dependency or tool is past its age limit (90 days) while a newer release exists - needs the network
-	$(MISE) node packages/app-tooling/bin/check-dependency-age.mjs --dev-only \
+	$(MISE) node packages/app-tooling/dist/bin/check-dependency-age.mjs --dev-only \
 		--package-json packages/app-tooling/sync/dev-dependencies/package.json \
 		--package-json packages/app-tooling/package.json \
 		--versions-json packages/app-tooling/versions.json

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import * as anthropic from './lib/llm-anthropic.mjs';
+import * as anthropic from './src/lib/llm-anthropic.mjs';
 
 /** A fetch that answers with `payload` and keeps the last request it saw. */
 const respond =

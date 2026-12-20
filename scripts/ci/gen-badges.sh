@@ -22,7 +22,7 @@ if [ -n "$script" ]; then
   exec bash "$(dirname "$0")/../checks/run-script.sh" "$script"
 fi
 
-renderer="$(cd "$(dirname "$0")/../.." && pwd)/packages/app-tooling/bin/gen-badges.mjs"
+renderer="$(cd "$(dirname "$0")/../.." && pwd)/packages/app-tooling/dist/bin/gen-badges.mjs"
 [ -f "$renderer" ] || die "gen-badges.sh: no renderer at $renderer"
 
 # Two steps, not `cd "$(consumer_root)"`: a command substitution used as an

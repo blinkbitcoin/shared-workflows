@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { coveredFiles, main, nodeArguments, scriptModules } from './bin/test-scripts.mjs';
+import { coveredFiles, main, nodeArguments, scriptModules } from './src/bin/test-scripts.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/test-scripts.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/test-scripts.mjs', import.meta.url));
 const work = mkdtempSync(path.join(tmpdir(), 'test-scripts-'));
 after(() => rmSync(work, { recursive: true, force: true }));
 const CONFIG = { sources: ['scripts/**/*.mjs'], tests: ['scripts/**/*.test.mjs'] };

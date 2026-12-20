@@ -90,7 +90,7 @@ SH
   cp "$REPO_ROOT/scripts/lib/common.sh" "$tree/scripts/lib/"
   run bash "$tree/scripts/ci/gen-badges.sh"
   [ "$status" -eq 1 ] || fail "exited $status without a renderer: $output"
-  contains "$output" "no renderer at $tree/packages/app-tooling/bin/gen-badges.mjs" || fail "output: $output"
+  contains "$output" "no renderer at $tree/packages/app-tooling/dist/bin/gen-badges.mjs" || fail "output: $output"
 }
 
 @test "without node it is fatal, and names the command" {

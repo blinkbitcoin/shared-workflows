@@ -21,10 +21,10 @@
 _security_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/lib/common.sh
 source "$_security_here/../../lib/common.sh"
-if [ -f "$_security_here/../../lib/security-sarif.mjs" ]; then
-  SECURITY_LIB="$(cd "$_security_here/../../lib" && pwd -P)"
+if [ -f "$_security_here/../../dist/lib/security-sarif.mjs" ]; then
+  SECURITY_LIB="$(cd "$_security_here/../../dist/lib" && pwd -P)"
 else
-  SECURITY_LIB="$(cd "$_security_here/../../../packages/app-tooling/lib" && pwd -P)"
+  SECURITY_LIB="$(cd "$_security_here/../../../packages/app-tooling/dist/lib" && pwd -P)"
 fi
 export SECURITY_LIB
 _security_root="$(consumer_root)" || exit 1

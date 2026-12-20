@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { WORKSPACE, workspaceWithBuilds } from './lib/sync-workspace.mjs';
+import { WORKSPACE, workspaceWithBuilds } from './src/lib/sync-workspace.mjs';
 
 const NAMES = ['@parcel/watcher', 'lefthook'];
 

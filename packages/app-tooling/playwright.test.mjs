@@ -5,7 +5,7 @@ import { stubModules } from './fixtures/stubs/register.mjs';
 // @playwright/test is the app's; here its defineConfig returns what it is given.
 stubModules({ '@playwright/test': 'playwright-test.mjs' });
 
-const { createPlaywrightConfig } = await import('./expo/playwright.mjs');
+const { createPlaywrightConfig } = await import('./src/expo/playwright.mjs');
 
 // The template's file reads the environment when it is evaluated, so each case
 // sets the three variables it reads and then loads both files fresh (a

@@ -1035,8 +1035,8 @@ tls_volumes=(
 )
 tls_flags=(--cert /integration/tls/server.pem --key /integration/tls/server-key.pem)
 # llm-stub.mjs, and through it stores-sink.mjs and fake-ota.mjs, import
-# ../../packages/app-tooling/lib/openai-stub.mjs.
-openai_stub_volume=(--volume "$root/packages/app-tooling/lib/openai-stub.mjs:/packages/app-tooling/lib/openai-stub.mjs:ro")
+# ../../packages/app-tooling/dist/lib/openai-stub.mjs.
+openai_stub_volume=(--volume "$root/packages/app-tooling/dist/lib/openai-stub.mjs:/packages/app-tooling/dist/lib/openai-stub.mjs:ro")
 
 # start_fakes REPOSITORIES [SEED] - on $network, logging into $fakes_dir: the
 # resolver sink, the package proxy (every cell shares the one on-disk cache,

@@ -23,7 +23,11 @@ import {
   transformIgnorePattern,
   WORKFLOWS,
   WORKTREES,
-} from './expo/jest.mjs';
+} from './src/expo/jest.mjs';
+
+// The template's file imports the preset by its package name, which resolves to
+// the built copy under dist/, so the paths it points at are the built copy's.
+const built = await import('@blinkbitcoin/app-tooling/expo/jest');
 
 // fixtures/template/jest/today.ts is the template's jest.config.ts as it is
 // before the switch, byte for byte; future.ts is the file it becomes. The
@@ -33,15 +37,15 @@ import {
 function movedIntoThePackage(config) {
   const expected = structuredClone(config);
   const [app, plugins] = expected.projects;
-  for (const [pattern, stub] of Object.entries(EXPO_MOCKS)) {
+  for (const [pattern, stub] of Object.entries(built.EXPO_MOCKS)) {
     assert.match(app.moduleNameMapper[pattern], /^<rootDir>\/src\/test\/mocks\//);
     app.moduleNameMapper[pattern] = stub;
   }
   // src/test/setup.ts stops installing the guard; the preset appends it.
-  app.setupFilesAfterEnv.push(CONSOLE_SETUP);
+  app.setupFilesAfterEnv.push(built.CONSOLE_SETUP);
   // src/test/setup.plugins.ts held nothing but the guard, and is deleted.
   assert.deepEqual(plugins.setupFilesAfterEnv, ['<rootDir>/src/test/setup.plugins.ts']);
-  plugins.setupFilesAfterEnv = [CONSOLE_SETUP];
+  plugins.setupFilesAfterEnv = [built.CONSOLE_SETUP];
   for (const project of expected.projects) {
     project.coveragePathIgnorePatterns = project.coveragePathIgnorePatterns
       // The stand-ins now live under node_modules, which is ignored already.

@@ -10,7 +10,7 @@
 # (so the version resolves as on the real template), and prints that commit. In it, every call
 # of a shared workflow names SNAPSHOT_SHA, with the snapshot's release version
 # beside it (`# vX.Y.Z`, from its .release-please-manifest.json); then the
-# package's own pin program, packages/app-tooling/bin/fix-tooling-pin.mjs, takes
+# package's own pin program, packages/app-tooling/dist/bin/fix-tooling-pin.mjs, takes
 # the pin from those calls: it points package.json at SNAPSHOT_SHA, runs
 # `pnpm install` to refresh pnpm-lock.yaml and `pnpm exec sync-tooling`. The
 # same inputs always give the same commit.
@@ -357,7 +357,7 @@ docker run --rm --network "$WORKFLOWS_INTEGRATION_NETWORK" \
   -w "$work" \
   "$WORKFLOWS_INTEGRATION_RUNNER_IMAGE" \
   bash -c 'corepack enable --install-directory "$HOME/bin" && PATH="$HOME/bin:$PATH" && exec node "$0" --root "$1"' \
-  "$root/packages/app-tooling/bin/fix-tooling-pin.mjs" "$work" >&2 || pin_status=$?
+  "$root/packages/app-tooling/dist/bin/fix-tooling-pin.mjs" "$work" >&2 || pin_status=$?
 docker_could_not_run "$pin_status" "the pin step"
 if [ "$pin_status" -ne 0 ]; then
   die "the pin program could not refresh pnpm-lock.yaml at $snapshot (exit $pin_status) - see its output above, and the package proxy's log $WORKFLOWS_INTEGRATION_PROXY_LOG for a request it missed or refused"

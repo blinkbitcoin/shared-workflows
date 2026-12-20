@@ -628,7 +628,7 @@ DEPENDENCY_AGE="$REPO_ROOT/.github/workflows/self-dependency-age.yml"
 @test "make check-dependency-age reads the dev pins, app-tooling's devDependencies and versions.json, at the default limit" {
   local recipe
   recipe="$(recipe_lines check-dependency-age)"
-  contains "$recipe" "packages/app-tooling/bin/check-dependency-age.mjs --dev-only" || fail "the recipe does not run the program over devDependencies only: $recipe"
+  contains "$recipe" "packages/app-tooling/dist/bin/check-dependency-age.mjs --dev-only" || fail "the recipe does not run the program over devDependencies only: $recipe"
   not_contains "$recipe" "--dev-days" || fail "the recipe overrides the 90-day limit the policy sets: $recipe"
   for file in packages/app-tooling/sync/dev-dependencies/package.json packages/app-tooling/package.json; do
     contains "$recipe" "--package-json $file" || fail "the recipe does not read $file: $recipe"

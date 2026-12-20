@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { buildProperties, withPlatformVersions } from './expo/platform-versions.mjs';
+import { buildProperties, withPlatformVersions } from './src/expo/platform-versions.mjs';
 
 const TABLE = JSON.parse(readFileSync(new URL('./versions.json', import.meta.url), 'utf8'));
 const VERSIONS = {

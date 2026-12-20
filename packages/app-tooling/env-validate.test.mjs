@@ -27,9 +27,9 @@ import {
   VALID_NAME,
   VALID_NAME_ANY_CASE,
   validateEnvJson,
-} from './lib/env-validate.mjs';
+} from './src/lib/env-validate.mjs';
 
-const SCRIPT = fileURLToPath(new URL('./lib/env-validate.mjs', import.meta.url));
+const SCRIPT = fileURLToPath(new URL('./src/lib/env-validate.mjs', import.meta.url));
 
 // This process's environment without the variables the entry reads, so a value
 // set in the calling shell cannot decide a case.

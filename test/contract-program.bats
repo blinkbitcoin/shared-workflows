@@ -8,7 +8,7 @@
 
 load test_helper
 
-PROGRAM="$REPO_ROOT/packages/app-tooling/bin/check-contract.mjs"
+PROGRAM="$REPO_ROOT/packages/app-tooling/dist/bin/check-contract.mjs"
 # Exported, not just set: the two workflow-shape cases below read it from
 # node's process.env. Set in the file body so it is there for every case.
 CHECKS="$REPO_ROOT/.github/workflows/check.yml"

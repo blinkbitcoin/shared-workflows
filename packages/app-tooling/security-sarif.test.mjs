@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { fromBom, fromFindings, main, noted, parseLine, skipped } from './lib/security-sarif.mjs';
+import { fromBom, fromFindings, main, noted, parseLine, skipped } from './src/lib/security-sarif.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -122,7 +122,7 @@ test('a bad invocation exits 2 and says how to call it', () => {
 });
 
 test('runs as a script', () => {
-  const run = spawnSync(process.execPath, [path.join(here, 'lib', 'security-sarif.mjs'), 'skip', 't', 'r'], {
+  const run = spawnSync(process.execPath, [path.join(here, 'src', 'lib', 'security-sarif.mjs'), 'skip', 't', 'r'], {
     encoding: 'utf8',
     env: process.env,
   });

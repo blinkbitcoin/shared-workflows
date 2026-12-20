@@ -15,9 +15,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { SUITES } from './suites/index.mjs';
+import { SUITES } from './src/suites/index.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/test-app.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/test-app.mjs', import.meta.url));
 const FIXTURES = fileURLToPath(new URL('./fixtures/apps/', import.meta.url));
 
 const casesOf = (suite) => {

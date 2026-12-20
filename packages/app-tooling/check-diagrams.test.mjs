@@ -20,7 +20,7 @@ import {
   PROBE_DIAGRAM,
   probeToolchain,
   writePuppeteerConfig,
-} from './bin/check-diagrams.mjs';
+} from './src/bin/check-diagrams.mjs';
 
 const doc = (...lines) => lines.join('\n');
 
@@ -480,7 +480,7 @@ test('as a command it passes a doc set without diagrams without starting the CLI
     writeFileSync(path.join(dir, 'README.md'), '# Title\n');
     const result = spawnSync(
       process.execPath,
-      [fileURLToPath(new URL('./bin/check-diagrams.mjs', import.meta.url))],
+      [fileURLToPath(new URL('./src/bin/check-diagrams.mjs', import.meta.url))],
       { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_CEILING_DIRECTORIES: dir } },
     );
     assert.equal(result.status, 0, result.stderr);

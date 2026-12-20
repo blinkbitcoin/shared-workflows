@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { helpLines, main, parseArgs } from './bin/help.mjs';
+import { helpLines, main, parseArgs } from './src/bin/help.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/help.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/help.mjs', import.meta.url));
 const tree = (files) => (file) => files[file] ?? null;
 function run(files, { argv = [], env = {}, isTTY = false } = {}) {
   const out = { log: [], error: [] };

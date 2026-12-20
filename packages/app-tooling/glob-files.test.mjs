@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { globFiles, segmentPattern } from './lib/glob-files.mjs';
+import { globFiles, segmentPattern } from './src/lib/glob-files.mjs';
 
 const root = mkdtempSync(path.join(tmpdir(), 'glob-files-'));
 after(() => rmSync(root, { recursive: true, force: true }));

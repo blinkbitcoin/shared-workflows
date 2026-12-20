@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CONFIG_FILE, ConfigError, dependencyAgeExceptions, portTable, PREBUILD_ASSERTIONS, prebuildConfig, readSection, SECTIONS, stringList, stringMap, testScriptsConfig } from './lib/config.mjs';
+import { CONFIG_FILE, ConfigError, dependencyAgeExceptions, portTable, PREBUILD_ASSERTIONS, prebuildConfig, readSection, SECTIONS, stringList, stringMap, testScriptsConfig } from './src/lib/config.mjs';
 
 const tree = (files) => (file) => files[file] ?? null;
 const at = (text) => tree({ '/r/app-tooling.json': text });

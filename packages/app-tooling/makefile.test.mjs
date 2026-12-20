@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { documentedTargets, expandIncludes, includedPaths } from './lib/makefile.mjs';
+import { documentedTargets, expandIncludes, includedPaths } from './src/lib/makefile.mjs';
 
 /** A `read` over an in-memory tree. */
 const tree = (files) => (file) => files[file] ?? null;

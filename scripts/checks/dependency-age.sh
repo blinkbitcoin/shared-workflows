@@ -3,7 +3,7 @@
 # @blinkbitcoin/app-tooling ships, over the consumer's checkout. Runtime
 # dependencies may lag a newer release by 30 days, development ones and the
 # flake.lock inputs by 90; the program says the rest
-# (packages/app-tooling/bin/check-dependency-age.mjs).
+# (packages/app-tooling/dist/bin/check-dependency-age.mjs).
 #
 #   WORKING_DIRECTORY  the consumer directory, relative to GITHUB_WORKSPACE
 #   ARGUMENTS          optional: more flags for the program, split on
@@ -19,7 +19,7 @@ source "$(dirname "$0")/../lib/common.sh"
 require_env WORKING_DIRECTORY:"the working-directory input of check-dependency-age.yml"
 require_cmd node
 
-program="$(cd "$(dirname "$0")/../.." && pwd)/packages/app-tooling/bin/check-dependency-age.mjs"
+program="$(cd "$(dirname "$0")/../.." && pwd)/packages/app-tooling/dist/bin/check-dependency-age.mjs"
 [ -f "$program" ] || die "dependency-age.sh: no program at $program"
 
 root="$(consumer_root)"

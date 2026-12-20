@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EFFORTS } from './lib/llm.mjs';
-import { mergeRequest, thinks, unfence } from './lib/llm-request.mjs';
+import { EFFORTS } from './src/lib/llm.mjs';
+import { mergeRequest, thinks, unfence } from './src/lib/llm-request.mjs';
 
 test('thinks is true for every effort but none and unset', () => {
   assert.deepEqual(

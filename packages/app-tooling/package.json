@@ -13,7 +13,7 @@
     "registry": "https://npm.pkg.github.com"
   },
   "files": [
-    "bin",
+    "dist",
     "checks",
     "ci",
     "e2e",
@@ -23,7 +23,6 @@
     "hooks",
     "release",
     "security",
-    "suites",
     "security-settings.json",
     "setup",
     "doctor.requirements.json",
@@ -51,116 +50,116 @@
     "./contract.schema.json": "./contract.schema.json",
     "./interfaces.json": "./interfaces.json",
     "./caller-permissions.json": "./caller-permissions.json",
-    "./llm": "./lib/llm.mjs",
-    "./llm-request": "./lib/llm-request.mjs",
+    "./llm": "./dist/lib/llm.mjs",
+    "./llm-request": "./dist/lib/llm-request.mjs",
     "./ports": {
-      "types": "./lib/ports.d.mts",
-      "default": "./lib/ports.mjs"
+      "types": "./dist/lib/ports.d.mts",
+      "default": "./dist/lib/ports.mjs"
     },
-    "./check-ports": "./lib/check-ports-main.mjs",
+    "./check-ports": "./dist/lib/check-ports-main.mjs",
     "./doctor.requirements.json": "./doctor.requirements.json",
     "./security-settings.json": "./security-settings.json",
     "./expo/jest": {
-      "types": "./expo/jest.d.mts",
-      "default": "./expo/jest.mjs"
+      "types": "./dist/expo/jest.d.mts",
+      "default": "./dist/expo/jest.mjs"
     },
     "./expo/jest/console": {
-      "types": "./expo/jest/console.d.cts",
-      "default": "./expo/jest/console.cjs"
+      "types": "./dist/expo/jest/console.d.cts",
+      "default": "./dist/expo/jest/console.cjs"
     },
-    "./expo/jest/setup-console": "./expo/jest/setup-console.cjs",
+    "./expo/jest/setup-console": "./dist/expo/jest/setup-console.cjs",
     "./expo/jest/mocks/expo-secure-store": {
-      "types": "./expo/jest/mocks/expo-secure-store.d.cts",
-      "default": "./expo/jest/mocks/expo-secure-store.cjs"
+      "types": "./dist/expo/jest/mocks/expo-secure-store.d.cts",
+      "default": "./dist/expo/jest/mocks/expo-secure-store.cjs"
     },
     "./expo/jest/mocks/expo-sqlite-kv-store": {
-      "types": "./expo/jest/mocks/expo-sqlite-kv-store.d.cts",
-      "default": "./expo/jest/mocks/expo-sqlite-kv-store.cjs"
+      "types": "./dist/expo/jest/mocks/expo-sqlite-kv-store.d.cts",
+      "default": "./dist/expo/jest/mocks/expo-sqlite-kv-store.cjs"
     },
     "./expo/jest/mocks/expo-updates": {
-      "types": "./expo/jest/mocks/expo-updates.d.cts",
-      "default": "./expo/jest/mocks/expo-updates.cjs"
+      "types": "./dist/expo/jest/mocks/expo-updates.d.cts",
+      "default": "./dist/expo/jest/mocks/expo-updates.cjs"
     },
     "./expo/metro": {
-      "types": "./expo/metro.d.mts",
-      "default": "./expo/metro.mjs"
+      "types": "./dist/expo/metro.d.mts",
+      "default": "./dist/expo/metro.mjs"
     },
     "./expo/platform-versions": {
-      "types": "./expo/platform-versions.d.mts",
-      "default": "./expo/platform-versions.mjs"
+      "types": "./dist/expo/platform-versions.d.mts",
+      "default": "./dist/expo/platform-versions.mjs"
     },
     "./expo/playwright": {
-      "types": "./expo/playwright.d.mts",
-      "default": "./expo/playwright.mjs"
+      "types": "./dist/expo/playwright.d.mts",
+      "default": "./dist/expo/playwright.mjs"
     },
     "./expo/fingerprint": {
-      "types": "./expo/fingerprint.d.mts",
-      "default": "./expo/fingerprint.mjs"
+      "types": "./dist/expo/fingerprint.d.mts",
+      "default": "./dist/expo/fingerprint.mjs"
     },
     "./presets/biome": "./presets/biome.json",
     "./presets/commitlint": {
-      "types": "./presets/commitlint.d.mts",
-      "default": "./presets/commitlint.mjs"
+      "types": "./dist/presets/commitlint.d.mts",
+      "default": "./dist/presets/commitlint.mjs"
     },
     "./presets/lefthook.yml": "./presets/lefthook.yml",
     "./presets/oxlint": {
-      "types": "./presets/oxlint.d.mts",
-      "default": "./presets/oxlint.mjs"
+      "types": "./dist/presets/oxlint.d.mts",
+      "default": "./dist/presets/oxlint.mjs"
     },
     "./presets/oxlint-a11y": {
-      "types": "./presets/oxlint-a11y.d.mts",
-      "default": "./presets/oxlint-a11y.mjs"
+      "types": "./dist/presets/oxlint-a11y.d.mts",
+      "default": "./dist/presets/oxlint-a11y.mjs"
     },
     "./presets/tsconfig.base.json": "./presets/tsconfig.base.json",
     "./expo/biome": "./presets/biome.json",
     "./expo/commitlint": {
-      "types": "./presets/commitlint.d.mts",
-      "default": "./presets/commitlint.mjs"
+      "types": "./dist/presets/commitlint.d.mts",
+      "default": "./dist/presets/commitlint.mjs"
     },
     "./expo/lefthook.yml": "./expo/lefthook.yml",
     "./expo/tsconfig.base.json": "./presets/tsconfig.base.json",
     "./package.json": "./package.json"
   },
   "bin": {
-    "check-tool-versions": "./bin/check-tool-versions.mjs",
-    "check-contract": "./bin/check-contract.mjs",
-    "check-docs-tables": "./bin/check-docs-tables.mjs",
-    "check-diagrams": "./bin/check-diagrams.mjs",
-    "check-shell-locale": "./bin/check-shell-locale.mjs",
-    "check-make-target-names": "./bin/check-make-target-names.mjs",
-    "check-workflow-names": "./bin/check-workflow-names.mjs",
-    "check-coverage-empty": "./bin/check-coverage-empty.mjs",
-    "check-lockfile": "./bin/check-lockfile.mjs",
-    "fix-tooling-pin": "./bin/fix-tooling-pin.mjs",
-    "sync-tooling": "./bin/sync-tooling.mjs",
-    "check-make-recipes": "./bin/check-make-recipes.mjs",
-    "gen-badges": "./bin/gen-badges.mjs",
-    "gen-coverage-badge": "./bin/gen-coverage-badge.mjs",
-    "gen-status-badge": "./bin/gen-status-badge.mjs",
-    "gen-store-notes": "./bin/gen-store-notes.mjs",
-    "check-test-siblings": "./bin/check-test-siblings.mjs",
-    "check-ignored-directories": "./bin/check-ignored-directories.mjs",
-    "check-docs": "./bin/check-docs.mjs",
-    "check-licenses": "./bin/check-licenses.mjs",
-    "check-skills": "./bin/check-skills.mjs",
-    "check-release": "./bin/check-release.mjs",
-    "install-gems": "./bin/install-gems.mjs",
-    "test-app": "./bin/test-app.mjs",
-    "check-code-scanning": "./bin/check-code-scanning.mjs",
-    "check-security": "./bin/check-security.mjs",
-    "resolve-code-scanning-config": "./bin/resolve-code-scanning-config.mjs",
-    "doctor": "./bin/doctor.mjs",
-    "serve-dist": "./bin/serve-dist.mjs",
-    "ports": "./bin/ports.mjs",
-    "check-ports": "./bin/check-ports.mjs",
-    "build-web": "./bin/build-web.mjs",
-    "check-prebuild": "./bin/check-prebuild.mjs",
-    "test-scripts": "./bin/test-scripts.mjs",
-    "help": "./bin/help.mjs",
-    "trace-run": "./bin/trace-run.mjs",
-    "check-dependency-age": "./bin/check-dependency-age.mjs",
-    "setup-macos-runner": "./bin/setup-macos-runner.mjs",
-    "setup-linux-runner": "./bin/setup-linux-runner.mjs"
+    "check-tool-versions": "./dist/bin/check-tool-versions.mjs",
+    "check-contract": "./dist/bin/check-contract.mjs",
+    "check-docs-tables": "./dist/bin/check-docs-tables.mjs",
+    "check-diagrams": "./dist/bin/check-diagrams.mjs",
+    "check-shell-locale": "./dist/bin/check-shell-locale.mjs",
+    "check-make-target-names": "./dist/bin/check-make-target-names.mjs",
+    "check-workflow-names": "./dist/bin/check-workflow-names.mjs",
+    "check-coverage-empty": "./dist/bin/check-coverage-empty.mjs",
+    "check-lockfile": "./dist/bin/check-lockfile.mjs",
+    "fix-tooling-pin": "./dist/bin/fix-tooling-pin.mjs",
+    "sync-tooling": "./dist/bin/sync-tooling.mjs",
+    "check-make-recipes": "./dist/bin/check-make-recipes.mjs",
+    "gen-badges": "./dist/bin/gen-badges.mjs",
+    "gen-coverage-badge": "./dist/bin/gen-coverage-badge.mjs",
+    "gen-status-badge": "./dist/bin/gen-status-badge.mjs",
+    "gen-store-notes": "./dist/bin/gen-store-notes.mjs",
+    "check-test-siblings": "./dist/bin/check-test-siblings.mjs",
+    "check-ignored-directories": "./dist/bin/check-ignored-directories.mjs",
+    "check-docs": "./dist/bin/check-docs.mjs",
+    "check-licenses": "./dist/bin/check-licenses.mjs",
+    "check-skills": "./dist/bin/check-skills.mjs",
+    "check-release": "./dist/bin/check-release.mjs",
+    "install-gems": "./dist/bin/install-gems.mjs",
+    "test-app": "./dist/bin/test-app.mjs",
+    "check-code-scanning": "./dist/bin/check-code-scanning.mjs",
+    "check-security": "./dist/bin/check-security.mjs",
+    "resolve-code-scanning-config": "./dist/bin/resolve-code-scanning-config.mjs",
+    "doctor": "./dist/bin/doctor.mjs",
+    "serve-dist": "./dist/bin/serve-dist.mjs",
+    "ports": "./dist/bin/ports.mjs",
+    "check-ports": "./dist/bin/check-ports.mjs",
+    "build-web": "./dist/bin/build-web.mjs",
+    "check-prebuild": "./dist/bin/check-prebuild.mjs",
+    "test-scripts": "./dist/bin/test-scripts.mjs",
+    "help": "./dist/bin/help.mjs",
+    "trace-run": "./dist/bin/trace-run.mjs",
+    "check-dependency-age": "./dist/bin/check-dependency-age.mjs",
+    "setup-macos-runner": "./dist/bin/setup-macos-runner.mjs",
+    "setup-linux-runner": "./dist/bin/setup-linux-runner.mjs"
   },
   "peerDependencies": {
     "@biomejs/biome": ">=2.5.0",
@@ -208,5 +207,12 @@
   },
   "engines": {
     "node": ">=22.12"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "typescript": "7.1.0-beta"
+  },
+  "scripts": {
+    "build": "node build.mjs"
   }
 }

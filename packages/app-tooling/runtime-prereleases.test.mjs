@@ -5,7 +5,7 @@
 // prerelease, and the list over a package.json's runtime fields.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { allows, lapsed, nameMatches, prereleaseIn, prereleaseRule, RUNTIME_FIELDS, runtimePrereleases } from './lib/runtime-prereleases.mjs';
+import { allows, lapsed, nameMatches, prereleaseIn, prereleaseRule, RUNTIME_FIELDS, runtimePrereleases } from './src/lib/runtime-prereleases.mjs';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 

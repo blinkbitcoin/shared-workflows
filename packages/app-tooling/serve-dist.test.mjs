@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { main, normalizeBasePath, resolveRequest, startServer } from './bin/serve-dist.mjs';
+import { main, normalizeBasePath, resolveRequest, startServer } from './src/bin/serve-dist.mjs';
 
-const PROGRAM = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bin', 'serve-dist.mjs');
+const PROGRAM = path.join(path.dirname(fileURLToPath(import.meta.url)), 'src', 'bin', 'serve-dist.mjs');
 
 let dist;
 let server;

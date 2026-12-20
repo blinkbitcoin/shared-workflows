@@ -2,10 +2,15 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { answerHelp, HELP_FLAGS, usage, wantsHelp } from './lib/usage.mjs';
+import { answerHelp, HELP_FLAGS, usage, wantsHelp } from './src/lib/usage.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/', import.meta.url));
-const programs = readdirSync(BIN).filter((file) => file.endsWith('.mjs') && !file.includes('.test.'));
+// Each program's source, and the built copy an app runs, whose header --help prints.
+const BINS = ['./src/bin/', './dist/bin/'].map((directory) => fileURLToPath(new URL(directory, import.meta.url)));
+const programs = BINS.flatMap((bin) =>
+  readdirSync(bin)
+    .filter((file) => /\.m?[jt]s$/.test(file) && !file.includes('.test.') && !file.endsWith('.d.mts'))
+    .map((file) => [bin, file]),
+);
 
 test('--help and -h ask for the usage, anywhere on the command line; nothing else does', () => {
   assert.deepEqual(HELP_FLAGS, ['--help', '-h']);
@@ -27,7 +32,7 @@ test('usage reads a source without a #! line, and one with no header at all as e
 
 test('answerHelp prints the usage of the module it is given and says so, or prints nothing', () => {
   const printed = [];
-  const url = new URL('./bin/help.mjs', import.meta.url).href;
+  const url = new URL('./src/bin/help.mjs', import.meta.url).href;
   assert.equal(answerHelp(['--root', 'x'], url, (text) => printed.push(text)), false);
   assert.deepEqual(printed, []);
   assert.equal(answerHelp(['-h'], url, (text) => printed.push(text)), true);
@@ -39,11 +44,11 @@ test('answerHelp prints the usage of the module it is given and says so, or prin
 
 // The header is the one copy of each program's usage, so it is held to naming
 // the program in a synopsis line: an indented line that starts with its name.
-test('every program under bin/ has a header with a synopsis line naming it', () => {
-  assert.ok(programs.length > 30, `only ${programs.length} programs found`);
-  for (const file of programs) {
-    const name = file.replace(/\.mjs$/, '');
-    const text = usage(readFileSync(`${BIN}${file}`, 'utf8'));
+test('every program under src/bin/ and dist/bin/ has a header with a synopsis line naming it', () => {
+  assert.ok(programs.length > 60, `only ${programs.length} programs found`);
+  for (const [bin, file] of programs) {
+    const name = file.replace(/\.m?[jt]s$/, '');
+    const text = usage(readFileSync(`${bin}${file}`, 'utf8'));
     const synopsis = new RegExp(`^ +(?:[A-Z_]+=\\S+ )?${name}(?: |$)`, 'm');
     assert.match(text, synopsis, `${file}: no synopsis line naming ${name} in its header`);
   }

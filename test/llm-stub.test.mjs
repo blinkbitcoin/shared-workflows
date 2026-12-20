@@ -11,10 +11,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { complete as anthropic } from '../packages/app-tooling/lib/llm-anthropic.mjs';
-import { complete as openai } from '../packages/app-tooling/lib/llm-openai.mjs';
-import { validateReview } from '../packages/app-tooling/lib/security-review.mjs';
-import { validate } from '../packages/app-tooling/lib/store-notes-rewrite.mjs';
+import { complete as anthropic } from '../packages/app-tooling/dist/lib/llm-anthropic.mjs';
+import { complete as openai } from '../packages/app-tooling/dist/lib/llm-openai.mjs';
+import { validateReview } from '../packages/app-tooling/dist/lib/security-review.mjs';
+import { validate } from '../packages/app-tooling/dist/lib/store-notes-rewrite.mjs';
 import { NOTE, USAGE, fixedAnswer, loggedHandler, main, requestedLocales, serveFake } from '../scripts/integration/llm-stub.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');

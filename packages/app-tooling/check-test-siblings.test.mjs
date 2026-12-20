@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { configRules, globToRegExp, main, parseArgs, problems, resolveRules, siblingsOf, sourceRule } from './bin/check-test-siblings.mjs';
+import { configRules, globToRegExp, main, parseArgs, problems, resolveRules, siblingsOf, sourceRule } from './src/bin/check-test-siblings.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/check-test-siblings.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/check-test-siblings.mjs', import.meta.url));
 
 // The template's rules, as it will pass them.
 const TEMPLATE = [

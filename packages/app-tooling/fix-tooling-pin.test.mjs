@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { main, parseArgs, readCallers } from './bin/fix-tooling-pin.mjs';
-import { gitFor, specFor, tarballFor } from './lib/pin.mjs';
+import { main, parseArgs, readCallers } from './src/bin/fix-tooling-pin.mjs';
+import { gitFor, specFor, tarballFor } from './src/lib/pin.mjs';
 
-const BIN = fileURLToPath(new URL('./bin/fix-tooling-pin.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/fix-tooling-pin.mjs', import.meta.url));
 const SHA = 'c'.repeat(40);
 const OLD = 'd'.repeat(40);
 const dirs = [];

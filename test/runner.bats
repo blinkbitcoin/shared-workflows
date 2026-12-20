@@ -38,42 +38,42 @@ sarif_note() {
     console.log(d.runs[0].invocations[0].toolExecutionNotifications[0].message.text)' "$1"
 }
 
-@test "from this repository SECURITY_LIB is packages/app-tooling/lib, and the runner moves into the consumer" {
+@test "from this repository SECURITY_LIB is packages/app-tooling/dist/lib, and the runner moves into the consumer" {
   in_runner 'printf "%s\n%s\n" "$SECURITY_LIB" "$PWD"'
   [ "$status" -eq 0 ] || fail "sourcing failed: $output"
-  [ "${lines[0]}" = "$(cd "$REPO_ROOT/packages/app-tooling/lib" && pwd -P)" ] || fail "SECURITY_LIB: ${lines[0]}"
+  [ "${lines[0]}" = "$(cd "$REPO_ROOT/packages/app-tooling/dist/lib" && pwd -P)" ] || fail "SECURITY_LIB: ${lines[0]}"
   [ "${lines[1]}" = "$consumer" ] || fail "the runner is not in the consumer: ${lines[1]}"
 }
 
-@test "the package's copy of runner.sh finds the modules beside it and works" {
+@test "the package's copy of runner.sh finds the modules in its dist/lib and works" {
   run bash -c 'source "$REPO_ROOT/packages/app-tooling/security/lib/runner.sh" && echo "$SECURITY_LIB" && sec_skip policy "from the package"'
   [ "$status" -eq 0 ] || fail "sourcing the package copy failed: $output"
-  [ "${lines[0]}" = "$(cd "$REPO_ROOT/packages/app-tooling/lib" && pwd -P)" ] || fail "SECURITY_LIB: ${lines[0]}"
+  [ "${lines[0]}" = "$(cd "$REPO_ROOT/packages/app-tooling/dist/lib" && pwd -P)" ] || fail "SECURITY_LIB: ${lines[0]}"
   [ "$(sarif_note .security/policy.sarif)" = "skipped: from the package" ] || fail "the package copy wrote no skipped SARIF"
 }
 
 # The two probes land on the same directory in this repository, so each branch
-# is told apart in a tree of its own: one where only ../../lib has the modules
-# (the package layout), one where only ../../../packages/app-tooling/lib does.
-@test "the probe takes ../../lib when security-sarif.mjs is there (the package layout)" {
+# is told apart in a tree of its own: one where only ../../dist/lib has the
+# modules (the package layout), one where only ../../../packages/app-tooling/dist/lib does.
+@test "the probe takes ../../dist/lib when security-sarif.mjs is there (the package layout)" {
   local pkg="$BATS_TEST_TMPDIR/pkg"
-  mkdir -p "$pkg/security/lib" "$pkg/lib"
+  mkdir -p "$pkg/security/lib" "$pkg/lib" "$pkg/dist/lib"
   cp "$REPO_ROOT/packages/app-tooling/security/lib/runner.sh" "$pkg/security/lib/runner.sh"
   cp "$REPO_ROOT/scripts/lib/common.sh" "$pkg/lib/common.sh"
-  : > "$pkg/lib/security-sarif.mjs"
+  : > "$pkg/dist/lib/security-sarif.mjs"
   run bash -c 'source "$1" && echo "$SECURITY_LIB"' _ "$pkg/security/lib/runner.sh"
   [ "$status" -eq 0 ] || fail "sourcing failed: $output"
-  [ "$output" = "$(cd "$pkg/lib" && pwd -P)" ] || fail "SECURITY_LIB: $output"
+  [ "$output" = "$(cd "$pkg/dist/lib" && pwd -P)" ] || fail "SECURITY_LIB: $output"
 }
 
-@test "the probe falls back to ../../../packages/app-tooling/lib (this repository's layout)" {
+@test "the probe falls back to ../../../packages/app-tooling/dist/lib (this repository's layout)" {
   local ws="$BATS_TEST_TMPDIR/ws"
-  mkdir -p "$ws/scripts/security/lib" "$ws/scripts/lib" "$ws/packages/app-tooling/lib"
+  mkdir -p "$ws/scripts/security/lib" "$ws/scripts/lib" "$ws/packages/app-tooling/dist/lib"
   cp "$REPO_ROOT/scripts/security/lib/runner.sh" "$ws/scripts/security/lib/runner.sh"
   cp "$REPO_ROOT/scripts/lib/common.sh" "$ws/scripts/lib/common.sh"
   run bash -c 'source "$1" && echo "$SECURITY_LIB"' _ "$ws/scripts/security/lib/runner.sh"
   [ "$status" -eq 0 ] || fail "sourcing failed: $output"
-  [ "$output" = "$(cd "$ws/packages/app-tooling/lib" && pwd -P)" ] || fail "SECURITY_LIB: $output"
+  [ "$output" = "$(cd "$ws/packages/app-tooling/dist/lib" && pwd -P)" ] || fail "SECURITY_LIB: $output"
 }
 
 @test "under GITHUB_WORKSPACE and WORKING_DIRECTORY the runner moves into that directory" {

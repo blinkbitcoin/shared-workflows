@@ -12,7 +12,7 @@ import {
   main,
   readSummary,
   summaryFiles,
-} from './bin/check-coverage-empty.mjs';
+} from './src/bin/check-coverage-empty.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = path.join(here, 'fixtures/coverage-summary.json');
@@ -128,7 +128,7 @@ test('as a command it reads coverage/coverage-summary.json from the working dire
   const cwd = await mkdtemp(path.join(tmpdir(), 'coverage-empty-cwd-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const run = () =>
-    spawnSync(process.execPath, [path.join(here, 'bin/check-coverage-empty.mjs')], {
+    spawnSync(process.execPath, [path.join(here, 'src/bin/check-coverage-empty.mjs')], {
       cwd,
       encoding: 'utf8',
       env: process.env, // keeps NODE_V8_COVERAGE, so the child counts toward coverage
