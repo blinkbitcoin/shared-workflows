@@ -12,7 +12,7 @@
 // that a file says 24, and would be unusable in a repo that provisions through
 // Nix. Running `node --version` proves what a developer and CI will actually
 // run, under any provisioner.
-import { spawnSync } from 'node:child_process';
+import { type SpawnSyncReturns, spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,8 +20,41 @@ import { answerHelp } from '../lib/usage.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
+/** How one tool is asked its version and held to the pin (versions.json `tools.<name>`). */
+export interface ToolSpec {
+  version: string;
+  /** The arguments that make it print its version; `--version` when absent. */
+  args?: string[];
+  /** A regular expression whose first group, or whole match, is the version. */
+  pattern?: string;
+  /** `major` holds only the first part to the pin; anything else is exact. */
+  match?: 'exact' | 'major';
+}
+
+/** The part of versions.json this program reads. */
+export interface VersionTable {
+  tools: Record<string, ToolSpec>;
+}
+
+/** What one tool turned out to be. */
+export type ToolResult =
+  | { name: string; status: 'unknown' }
+  | { name: string; status: 'missing'; want: string }
+  | { name: string; status: 'ok' | 'mismatch'; want: string; found: string | undefined };
+
+/** What running a tool gave: `status: null` when the command never started. */
+export type ToolRun = { status: null } | Pick<SpawnSyncReturns<string>, 'status' | 'stdout' | 'stderr'>;
+
+/** Runs one tool with its version arguments. */
+export type ToolRunner = (name: string, args: string[]) => ToolRun;
+
+/** Where the program writes; process.stdout and process.stderr by default. */
+export interface Writable {
+  write(text: string): unknown;
+}
+
 /** versions.json, as `{ tools: { name: { version, args, match } } }`. */
-export function readVersions(file = path.join(HERE, '..', '..', 'versions.json')) {
+export function readVersions(file: string = path.join(HERE, '..', '..', 'versions.json')): VersionTable {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
@@ -29,13 +62,13 @@ export function readVersions(file = path.join(HERE, '..', '..', 'versions.json')
 // output - `1.7.12`, `version: 0.11.0`, `typos-cli 1.50.1`, `v24.20.0`,
 // `Bats 1.14.0`. A per-tool `pattern` overrides this when some future tool
 // leads with an unrelated number.
-export function extractVersion(output, pattern) {
+export function extractVersion(output: string | null | undefined, pattern?: string): string | undefined {
   const match = (output ?? '').match(pattern ? new RegExp(pattern) : /\d+(?:\.\d+)+/);
   return match ? (match[1] ?? match[0]) : undefined;
 }
 
 /** Whether `found` satisfies `want` under `match` ("exact" or "major"). */
-export function satisfies(found, want, match) {
+export function satisfies(found: string | undefined, want: string | number, match?: string): boolean {
   if (found === undefined) return false;
   if (match === 'major') return found.split('.')[0] === String(want).split('.')[0];
   return found === want;
@@ -45,31 +78,31 @@ export function satisfies(found, want, match) {
  * Checks `names` against `table`, returning one result per tool. `run` is
  * injected so the tests never depend on what is installed.
  */
-export function checkTools(table, names, run) {
-  return names.map((name) => {
+export function checkTools(table: VersionTable, names: string[], run: ToolRunner): ToolResult[] {
+  return names.map((name): ToolResult => {
     const spec = table.tools[name];
     if (!spec) return { name, status: 'unknown' };
-    const { status, stdout, stderr } = run(name, spec.args ?? ['--version']);
-    if (status === null) return { name, status: 'missing', want: spec.version };
-    const found = extractVersion(`${stdout ?? ''}${stderr ?? ''}`, spec.pattern);
+    const result = run(name, spec.args ?? ['--version']);
+    if (result.status === null) return { name, status: 'missing', want: spec.version };
+    const found = extractVersion(`${result.stdout ?? ''}${result.stderr ?? ''}`, spec.pattern);
     const ok = satisfies(found, spec.version, spec.match);
     return { name, status: ok ? 'ok' : 'mismatch', want: spec.version, found };
   });
 }
 
-export function formatResult(result) {
-  const { name, status, want, found } = result;
-  if (status === 'ok') return `  ok       ${name} ${found}`;
-  if (status === 'unknown') return `  unknown  ${name} is not in versions.json`;
-  if (status === 'missing') return `  missing  ${name} is not on PATH (baseline pins ${want})`;
-  return `  MISMATCH ${name} is ${found ?? 'unreadable'}, baseline pins ${want}`;
+export function formatResult(result: ToolResult): string {
+  const { name } = result;
+  if (result.status === 'unknown') return `  unknown  ${name} is not in versions.json`;
+  if (result.status === 'missing') return `  missing  ${name} is not on PATH (baseline pins ${result.want})`;
+  if (result.status === 'ok') return `  ok       ${name} ${result.found}`;
+  return `  MISMATCH ${name} is ${result.found ?? 'unreadable'}, baseline pins ${result.want}`;
 }
 
 /**
  * Runs one tool the way `checkTools` wants it run: `{ status: null }` when the
  * command never started, the spawnSync result otherwise.
  */
-export function runTool(name, args) {
+export function runTool(name: string, args: string[]): ToolRun {
   const result = spawnSync(name, args, { encoding: 'utf8' });
   // A command that never started has no exit code of its own.
   return result.error ? { status: null } : result;
@@ -81,10 +114,15 @@ export function runTool(name, args) {
  * every path of it in-process; the defaults are the real ones.
  */
 export function main(
-  argv,
-  { table = readVersions(), run = runTool, stdout = process.stdout, stderr = process.stderr } = {},
-) {
-  if (answerHelp(argv, import.meta.url, (text) => stdout.write(`${text}\n`))) return 0;
+  argv: string[],
+  {
+    table = readVersions(),
+    run = runTool,
+    stdout = process.stdout,
+    stderr = process.stderr,
+  }: { table?: VersionTable; run?: ToolRunner; stdout?: Writable; stderr?: Writable } = {},
+): number {
+  if (answerHelp(argv, import.meta.url, (text: string) => stdout.write(`${text}\n`))) return 0;
   const wanted = argv.length > 0 ? argv : Object.keys(table.tools);
   const results = checkTools(table, wanted, run);
   for (const result of results) stdout.write(`${formatResult(result)}\n`);
@@ -110,7 +148,7 @@ export function main(
  * a version gate that silently passed. Only `node packages/.../bin/x.mjs`, the
  * path `make check-tool-versions` happens to use, ever ran.
  */
-export function isProgram(moduleUrl, scriptPath) {
+export function isProgram(moduleUrl: string, scriptPath: string | undefined): boolean {
   if (!scriptPath) return false;
   try {
     return fileURLToPath(moduleUrl) === realpathSync(path.resolve(scriptPath));

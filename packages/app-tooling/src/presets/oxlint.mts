@@ -25,12 +25,54 @@
 // defineConfig.
 
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_OPTIONS as A11Y_DEFAULT_OPTIONS } from './oxlint-a11y.mjs';
+import { DEFAULT_OPTIONS as A11Y_DEFAULT_OPTIONS, type A11yOptions } from './oxlint-a11y.mjs';
 
 export { A11Y_DEFAULT_OPTIONS };
 
+/** A rule's level, alone or with its options. */
+export type RuleSetting = 'off' | 'warn' | 'error' | ['off' | 'warn' | 'error', ...unknown[]];
+
+/** A set of rules that applies to the files its globs match. */
+export interface Override {
+  files: string[];
+  rules: Record<string, RuleSetting>;
+}
+
+export interface OxlintPresetOptions {
+  /** Appended to the generic ignores (generated code, say). */
+  ignores?: string[];
+  /**
+   * The app's native stack: a bare React Native app gets no eslint-plugin-expo,
+   * so none of Expo's rules, and nothing to install for them.
+   */
+  stack?: 'expo' | 'bare';
+  /** This app's rules, merged over the preset's: the app's setting for a rule wins. */
+  rules?: Record<string, RuleSetting>;
+  /** This app's overrides, appended after the preset's TypeScript override, so they win where they overlap. */
+  overrides?: Override[];
+  /**
+   * This app's components for a11y/accessible-name: each list is added to the
+   * rule's React Native defaults (A11Y_DEFAULT_OPTIONS), and `imageModules` and
+   * `ignore` replace theirs. `false` leaves the plugin and the rule out, and
+   * then no `rules` or `overrides` entry may name it; to adopt the rule file
+   * by file, turn it off for the files not yet done in an `overrides` entry
+   * instead.
+   */
+  a11y?: false | Partial<A11yOptions>;
+}
+
+/** The configuration the preset returns, for the app's oxlint defineConfig. */
+export interface OxlintPresetConfig {
+  plugins: string[];
+  jsPlugins: string[];
+  categories: Record<string, 'off' | 'warn' | 'error'>;
+  ignorePatterns: string[];
+  rules: Record<string, RuleSetting>;
+  overrides: Override[];
+}
+
 /** Paths no oxlint run reads: build output, other checkouts, fixtures. */
-export const IGNORES = [
+export const IGNORES: string[] = [
   'ios/**',
   'android/**',
   '.expo/**',
@@ -47,7 +89,7 @@ export const IGNORES = [
  * hook and the lint gate alike (`--deny-warnings`), so the split only says how
  * sure Expo is.
  */
-export const RULES = {
+export const RULES: Record<string, RuleSetting> = {
   // React's hooks rules and the React Compiler's rules (eslint-plugin-react-hooks 7).
   // Biome's useExhaustiveDependencies and useHookAtTopLevel are off in the Biome
   // base, so these are the only copies.
@@ -100,7 +142,7 @@ export const RULES = {
 };
 
 /** The TypeScript rules, which eslint-config-expo applies to TypeScript files only. */
-export const TYPESCRIPT_RULES = {
+export const TYPESCRIPT_RULES: Record<string, RuleSetting> = {
   'typescript/array-type': ['warn', { default: 'array' }],
   'typescript/consistent-type-assertions': ['warn', { assertionStyle: 'as', objectLiteralTypeAssertions: 'allow' }],
   // A require() of an asset Metro bundles is how React Native loads one.
@@ -115,7 +157,7 @@ export const TYPESCRIPT_RULES = {
 };
 
 /** The files TYPESCRIPT_RULES apply to. */
-export const TYPESCRIPT_FILES = ['**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts'];
+export const TYPESCRIPT_FILES: string[] = ['**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts'];
 
 /**
  * The rules the template's ESLint configuration enabled that this preset does
@@ -123,7 +165,7 @@ export const TYPESCRIPT_FILES = ['**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts'];
  * under oxlint's name for it (react-hooks/x is react/x, @typescript-eslint/x
  * is typescript/x).
  */
-export const ESLINT_RULES_NOT_CARRIED = {
+export const ESLINT_RULES_NOT_CARRIED: Record<string, string> = {
   'import/no-unresolved': 'oxlint has no such rule; `tsc` reports an import it cannot resolve',
   'import/export': 'experimental in oxlint (nursery); `tsc` reports a duplicate export',
   'react/jsx-uses-react': "only marks React as used for ESLint's no-unused-vars; the JSX transform needs no import",
@@ -135,15 +177,15 @@ export const ESLINT_RULES_NOT_CARRIED = {
 };
 
 /** The a11y plugin, by its path in the installed package: oxlint loads a path as it is. */
-export const A11Y_PLUGIN = fileURLToPath(new URL('./oxlint-a11y.mjs', import.meta.url));
+export const A11Y_PLUGIN: string = fileURLToPath(new URL('./oxlint-a11y.mjs', import.meta.url));
 
 /** The rule the a11y plugin carries, as the preset turns it on. */
-export const A11Y_RULE = 'a11y/accessible-name';
+export const A11Y_RULE = 'a11y/accessible-name' as const;
 
-const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Throws a TypeError naming what is wrong with the app's `rules` and `overrides`. */
-function validateAppRules(rules, overrides) {
+function validateAppRules(rules: unknown, overrides: unknown): asserts overrides is Override[] {
   if (!isObject(rules)) throw new TypeError('createOxlintConfig: `rules` must be an object of rule name to setting');
   if (!Array.isArray(overrides)) throw new TypeError('createOxlintConfig: `overrides` must be an array of { files, rules }');
   overrides.forEach((override, index) => {
@@ -153,7 +195,8 @@ function validateAppRules(rules, overrides) {
   });
 }
 
-const A11Y_PATTERNS = Object.keys(A11Y_DEFAULT_OPTIONS).filter((key) => typeof A11Y_DEFAULT_OPTIONS[key] === 'string');
+type A11yKey = keyof A11yOptions;
+const A11Y_PATTERNS = (Object.keys(A11Y_DEFAULT_OPTIONS) as A11yKey[]).filter((key) => typeof A11Y_DEFAULT_OPTIONS[key] === 'string');
 
 /**
  * Throws a TypeError naming what is wrong with the app's `a11y`. With
@@ -161,7 +204,7 @@ const A11Y_PATTERNS = Object.keys(A11Y_DEFAULT_OPTIONS).filter((key) => typeof A
  * still names its rule (an override kept from adopting it file by file) stops
  * oxlint on every file with "Plugin 'a11y' not found": that entry is named.
  */
-function validateA11y(a11y, rules, overrides) {
+function validateA11y(a11y: unknown, rules: Record<string, RuleSetting>, overrides: Override[]): asserts a11y is false | Partial<A11yOptions> {
   if (a11y === false) {
     const leftovers = [rules, ...overrides.map((override) => override.rules)];
     const index = leftovers.findIndex((entry) => Object.hasOwn(entry, A11Y_RULE));
@@ -176,12 +219,12 @@ function validateA11y(a11y, rules, overrides) {
     if (!Object.hasOwn(A11Y_DEFAULT_OPTIONS, key)) {
       throw new TypeError(`createOxlintConfig: a11y.${key} is not an a11y/accessible-name option (${Object.keys(A11Y_DEFAULT_OPTIONS).join(', ')})`);
     }
-    if (A11Y_PATTERNS.includes(key)) {
+    if (A11Y_PATTERNS.includes(key as A11yKey)) {
       if (typeof value !== 'string') throw new TypeError(`createOxlintConfig: a11y.${key} must be a regular expression, as a string`);
       try {
         new RegExp(value);
       } catch (error) {
-        throw new TypeError(`createOxlintConfig: a11y.${key} is not a regular expression: ${error.message}`);
+        throw new TypeError(`createOxlintConfig: a11y.${key} is not a regular expression: ${(error as Error).message}`);
       }
     } else if (!Array.isArray(value) || !value.every((name) => typeof name === 'string')) {
       throw new TypeError(`createOxlintConfig: a11y.${key} must be an array of names`);
@@ -194,41 +237,27 @@ function validateA11y(a11y, rules, overrides) {
  * to the default list, the two patterns replace theirs. An app that names
  * nothing gets the rule with its defaults.
  */
-function a11yRule(a11y) {
+function a11yRule(a11y: Partial<A11yOptions>): RuleSetting {
   if (Object.keys(a11y).length === 0) return 'error';
   const options = Object.fromEntries(
-    Object.entries(a11y).map(([key, value]) => [key, A11Y_PATTERNS.includes(key) ? value : [...new Set([...A11Y_DEFAULT_OPTIONS[key], ...value])]]),
+    (Object.entries(a11y) as [A11yKey, string | string[]][]).map(([key, value]) => [
+      key,
+      A11Y_PATTERNS.includes(key) ? value : [...new Set([...(A11Y_DEFAULT_OPTIONS[key] as string[]), ...(value as string[])])],
+    ]),
   );
   return ['error', options];
 }
 
 /**
- * The effective oxlint configuration.
- *
- * @param {object} [options]
- * @param {string[]} [options.ignores] appended to the generic ignores (generated code, say)
- * @param {'expo' | 'bare'} [options.stack] the app's native stack: a bare
- *   React Native app gets no eslint-plugin-expo, so none of Expo's rules, and
- *   nothing to install for them
- * @param {Record<string, unknown>} [options.rules] this app's rules, merged over
- *   the preset's: the app's setting for a rule wins
- * @param {{ files: string[], rules: Record<string, unknown> }[]} [options.overrides]
- *   this app's overrides, appended after the preset's own TypeScript override,
- *   so they win where they overlap
- * @param {false | Partial<import('./oxlint-a11y.mjs').Options>} [options.a11y]
- *   this app's components for a11y/accessible-name: each list is added to the
- *   rule's React Native defaults (A11Y_DEFAULT_OPTIONS), and `imageModules` and
- *   `ignore` replace theirs. `false` leaves the plugin and the rule out, and
- *   then no `rules` or `overrides` entry may name it; to adopt the rule file
- *   by file, turn it off for the files not yet done in an `overrides` entry
- *   instead
+ * The effective oxlint configuration: the preset's, with the app's options
+ * (OxlintPresetOptions, each described there) applied over it.
  */
-export function createOxlintConfig({ ignores = [], stack = 'expo', rules = {}, overrides = [], a11y = {} } = {}) {
+export function createOxlintConfig({ ignores = [], stack = 'expo', rules = {}, overrides = [], a11y = {} }: OxlintPresetOptions = {}): OxlintPresetConfig {
   validateAppRules(rules, overrides);
   validateA11y(a11y, rules, overrides);
   const expo = stack === 'expo';
   const presetRules = expo ? RULES : Object.fromEntries(Object.entries(RULES).filter(([name]) => !name.startsWith('expo/')));
-  const a11yRules = a11y === false ? {} : { [A11Y_RULE]: a11yRule(a11y) };
+  const a11yRules: Record<string, RuleSetting> = a11y === false ? {} : { [A11Y_RULE]: a11yRule(a11y) };
   return {
     plugins: ['import', 'react', 'typescript'],
     jsPlugins: [...(expo ? ['eslint-plugin-expo'] : []), ...(a11y === false ? [] : [A11Y_PLUGIN])],

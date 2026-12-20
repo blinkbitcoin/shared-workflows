@@ -10,7 +10,7 @@ import { stubModules } from './fixtures/stubs/register.mjs';
 stubModules({ oxlint: 'oxlint.mjs' });
 
 const { A11Y_DEFAULT_OPTIONS, A11Y_PLUGIN, A11Y_RULE, createOxlintConfig, IGNORES, ESLINT_RULES_NOT_CARRIED, RULES, TYPESCRIPT_FILES, TYPESCRIPT_RULES } = await import(
-  './src/presets/oxlint.mjs'
+  './src/presets/oxlint.mts'
 );
 const { DEFAULT_OPTIONS } = await import('./src/presets/oxlint-a11y.mjs');
 const { default: future } = await import('./fixtures/template/oxlint/future.mts');

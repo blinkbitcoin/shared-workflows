@@ -1,11 +1,11 @@
-// lib/platforms.mjs: the platform versions and the comparison every reader of
+// lib/platforms.mts: the platform versions and the comparison every reader of
 // them uses. Covered: the table is versions.json's, the consumer guide shows
 // every version at its value, and dotted versions compare part by part as
 // numbers.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { PLATFORMS, versionAtLeast } from './src/lib/platforms.mjs';
+import { PLATFORMS, versionAtLeast } from './src/lib/platforms.mts';
 
 const TABLE = JSON.parse(readFileSync(new URL('./versions.json', import.meta.url), 'utf8'));
 

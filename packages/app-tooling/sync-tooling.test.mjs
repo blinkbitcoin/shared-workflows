@@ -9,7 +9,7 @@ import { defaultIo, readCallers, readConsumer, readContract } from './src/bin/ch
 import { main, parseArgs, plan, pnpmFailed, syncFindings } from './src/bin/sync-tooling.mjs';
 import { pinProblems } from './src/lib/pin.mjs';
 import { withoutE2e } from './src/lib/sync-files.mjs';
-import { PLATFORMS } from './src/lib/platforms.mjs';
+import { PLATFORMS } from './src/lib/platforms.mts';
 import { readDevDependencies } from './src/lib/sync-dependencies.mjs';
 import { SHARED_FIX_SCRIPTS, SHARED_SCRIPTS } from './src/lib/sync-scripts.mjs';
 

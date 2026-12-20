@@ -14,7 +14,7 @@ import {
   readVersions,
   runTool,
   satisfies,
-} from './src/bin/check-tool-versions.mjs';
+} from './src/bin/check-tool-versions.mts';
 
 // The real output of every tool the baseline pins, captured from the binaries
 // mise installs. If a tool changes its banner, this is where it shows up.
@@ -143,7 +143,7 @@ test('each result is formatted as one aligned line', () => {
 
 // --- the program ----------------------------------------------------------------
 
-const BIN = fileURLToPath(new URL('./src/bin/check-tool-versions.mjs', import.meta.url));
+const BIN = fileURLToPath(new URL('./src/bin/check-tool-versions.mts', import.meta.url));
 const temporaryDirectories = [];
 after(() => {
   for (const dir of temporaryDirectories) rmSync(dir, { recursive: true, force: true });
@@ -214,7 +214,7 @@ test('a disagreeing, missing or unknown tool fails the program, naming each', ()
 });
 
 test('the file counts as a program only when node was started on it, through any symlink', () => {
-  const url = new URL('./src/bin/check-tool-versions.mjs', import.meta.url).href;
+  const url = new URL('./src/bin/check-tool-versions.mts', import.meta.url).href;
   const link = path.join(temporaryDirectory(), 'check-tool-versions');
   symlinkSync(BIN, link);
   assert.equal(isProgram(url, BIN), true);

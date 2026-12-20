@@ -47,23 +47,23 @@ export function checkTools(table, names, run) {
         const spec = table.tools[name];
         if (!spec)
             return { name, status: 'unknown' };
-        const { status, stdout, stderr } = run(name, spec.args ?? ['--version']);
-        if (status === null)
+        const result = run(name, spec.args ?? ['--version']);
+        if (result.status === null)
             return { name, status: 'missing', want: spec.version };
-        const found = extractVersion(`${stdout ?? ''}${stderr ?? ''}`, spec.pattern);
+        const found = extractVersion(`${result.stdout ?? ''}${result.stderr ?? ''}`, spec.pattern);
         const ok = satisfies(found, spec.version, spec.match);
         return { name, status: ok ? 'ok' : 'mismatch', want: spec.version, found };
     });
 }
 export function formatResult(result) {
-    const { name, status, want, found } = result;
-    if (status === 'ok')
-        return `  ok       ${name} ${found}`;
-    if (status === 'unknown')
+    const { name } = result;
+    if (result.status === 'unknown')
         return `  unknown  ${name} is not in versions.json`;
-    if (status === 'missing')
-        return `  missing  ${name} is not on PATH (baseline pins ${want})`;
-    return `  MISMATCH ${name} is ${found ?? 'unreadable'}, baseline pins ${want}`;
+    if (result.status === 'missing')
+        return `  missing  ${name} is not on PATH (baseline pins ${result.want})`;
+    if (result.status === 'ok')
+        return `  ok       ${name} ${result.found}`;
+    return `  MISMATCH ${name} is ${result.found ?? 'unreadable'}, baseline pins ${result.want}`;
 }
 /**
  * Runs one tool the way `checkTools` wants it run: `{ status: null }` when the
@@ -79,7 +79,7 @@ export function runTool(name, args) {
  * both output streams arrive through the second argument, so the tests run
  * every path of it in-process; the defaults are the real ones.
  */
-export function main(argv, { table = readVersions(), run = runTool, stdout = process.stdout, stderr = process.stderr } = {}) {
+export function main(argv, { table = readVersions(), run = runTool, stdout = process.stdout, stderr = process.stderr, } = {}) {
     if (answerHelp(argv, import.meta.url, (text) => stdout.write(`${text}\n`)))
         return 0;
     const wanted = argv.length > 0 ? argv : Object.keys(table.tools);
