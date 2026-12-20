@@ -1129,6 +1129,15 @@ test('a script CI runs that make ci cannot reach fails, naming the script', () =
   const { reaches } = gateResults(ALIGNED_MAKEFILE.replace('ci: check coverage test-scripts', 'ci: check coverage'));
   assert.equal(reaches.level, 'fail');
   assert.match(reaches.reason, /"test:scripts"/);
+  assert.match(reaches.reason, /does not reach it$/);
+});
+
+test('two scripts CI runs that make ci cannot reach fail together, naming both', () => {
+  const { reaches } = gateResults(ALIGNED_MAKEFILE.replace('ci: check coverage test-scripts', 'ci: check'));
+  assert.equal(reaches.level, 'fail');
+  assert.match(reaches.reason, /"test:coverage"/);
+  assert.match(reaches.reason, /"test:scripts"/);
+  assert.match(reaches.reason, /does not reach them$/);
 });
 
 test('a gate the caller switched off is neither required locally nor an orphan when present', () => {
@@ -1864,6 +1873,15 @@ test('a caller with no jobs, and a job indented under another shape, yield no ca
     callerCalls([{ name: 'x.yml', text: odd }]).map((c) => c.job),
     ['deep'],
   );
+});
+
+test('a job line that is not a plain key, such as a merge key, is passed over', () => {
+  const text = 'jobs:\n  release:\n    <<: *defaults\n    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-title.yml@a\n    with:\n      x: 1\n';
+  const [only, ...rest] = callerCalls([{ name: 'x.yml', text }]);
+  assert.deepEqual(rest, []);
+  assert.equal(only.workflow, 'pr-title.yml');
+  assert.equal(only.unreadable, false);
+  assert.deepEqual([...only.with.keys()], ['x']);
 });
 
 test('a scalar is typed the way YAML types it, and an expression or empty value is unknown', () => {

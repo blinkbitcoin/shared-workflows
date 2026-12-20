@@ -176,7 +176,8 @@ export const verdict = ({ entries, severity, failOn }) => {
   const blocking = floor >= 0 ? reportable.filter((f) => failOn.includes(ENGINE_OF[f.job])) : [];
   const lines = entries.map(({ job, document }) => {
     if (skipped.includes(job)) {
-      const note = (document.runs ?? [])
+      // A skipped job always has runs: ranOf reads a document without any as one that ran.
+      const note = document.runs
         .flatMap((run) =>
           (run.invocations ?? []).flatMap((i) => i.toolExecutionNotifications ?? []),
         )
