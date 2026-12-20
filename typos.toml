@@ -3,7 +3,7 @@
 # spell check would only make someone edit. The integration harness's
 # consumer migrations are the template's own files and lockfile (package names
 # such as anser), which the template's spell check holds.
-extend-exclude = ["test/fixtures/**", "test/integration/consumer-migrations/*.patch", "plugins/*/skills/*/tests/fixtures/**", "packages/story-contract/test/fixtures/**", "packages/story-contract/pnpm-lock.yaml", "docs/superpowers/**", "CHANGELOG.md", ".git/**"]
+extend-exclude = ["test/fixtures/**", "test/integration/consumer-migrations/*.patch", "plugins/*/skills/*/tests/fixtures/**", "packages/story-contract/dist/**", "packages/story-contract/test/fixtures/**", "packages/story-contract/pnpm-lock.yaml", "docs/superpowers/**", "CHANGELOG.md", ".git/**"]
 
 [default]
 extend-ignore-re = [
