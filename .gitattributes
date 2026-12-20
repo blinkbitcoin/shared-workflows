@@ -1,0 +1,4 @@
+# The built code under each package's dist/ is generated from its src/ (make
+# build-packages), committed so an app can install the package from git: GitHub
+# folds it in a diff and leaves it out of the language statistics.
+packages/*/dist/** linguist-generated=true

@@ -77,6 +77,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
+      # Rebuilds every package's committed dist/ from its src/ and fails on any
+      # difference, before the suites below run the packages by name (dist/).
+      - run: make check-package-builds
       # Carries the 100% line, branch and function thresholds; see the comment
       # on the target in the Makefile for why they ratchet and never drop.
       - run: make test-package

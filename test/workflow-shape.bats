@@ -1757,9 +1757,10 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
     [ -f "$REPO_ROOT/scripts/security/$job.sh" ] || fail "the $job job has no runner at scripts/security/$job.sh"
   done
   ! ls "$REPO_ROOT"/scripts/security/*.mjs >/dev/null 2>&1 \
-    || fail "a security module under scripts/security/; the modules live once, in packages/app-tooling/lib/security-*.mjs"
+    || fail "a security module under scripts/security/; the modules live once, in packages/app-tooling/src/lib/security-*.mjs"
   for module in settings sarif verdict; do
-    [ -f "$REPO_ROOT/packages/app-tooling/lib/security-$module.mjs" ] || fail "no packages/app-tooling/lib/security-$module.mjs"
+    [ -f "$REPO_ROOT/packages/app-tooling/src/lib/security-$module.mjs" ] || fail "no packages/app-tooling/src/lib/security-$module.mjs"
+    [ -f "$REPO_ROOT/packages/app-tooling/dist/lib/security-$module.mjs" ] || fail "no packages/app-tooling/dist/lib/security-$module.mjs, the copy the runners load"
   done
   vline="$(yq -r '.jobs.verdict.steps[] | select(.id == "verdict") | .run' "$f")"
   contains "$vline" 'scripts/security/verdict.sh' || fail "the verdict step does not go through verdict.sh: $vline"
