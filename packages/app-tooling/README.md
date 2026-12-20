@@ -658,8 +658,14 @@ template runs today.
 ### Tests
 
 `make test-package` at the repository root, 100% lines, branches and
-functions, like every other module here. Each preset's test sits at the
-package root beside the others (`presets/oxlint.mjs` has `oxlint.test.mjs`) and
+functions, like every other module here. The code is under `src/`, TypeScript
+or JavaScript, and `build.mjs` compiles it with tsc into `dist/` at the same
+depth, which is committed and what the `bin` and `exports` maps name (an app
+installs this package from git, where pnpm runs no build); module paths this
+README names, such as `lib/native-stack.mjs`, are under `src/`. The tests run
+`src/`, and `make check-package-builds` holds `dist/` to it. Each preset's test
+sits at the package root beside the others (`src/presets/oxlint.mts` has
+`oxlint.test.mjs`) and
 evaluates the template's configuration file as it is today
 (`fixtures/template/<tool>/today.*`, a byte-for-byte copy) and the file it
 becomes (`future.*`), and compares what the two produce. oxlint replaces
@@ -1160,7 +1166,7 @@ pnpm exec doctor                                                              # 
   | xcodebuild, pod | the app builds iOS, on a Mac | as above for iOS; on Linux, where Xcode cannot run |
   | `bundle check` | there is a Gemfile | no Gemfile |
 
-  The stack is [`lib/native-stack.mjs`](lib/native-stack.mjs)'s rule. A
+  The stack is [`src/lib/native-stack.mjs`](src/lib/native-stack.mjs)'s rule. A
   platform is required when a caller in `.github/workflows` builds it in CI:
   `build-ios.yml`, `build-android.yml`, `publish-internal.yml`, or
   `test-e2e.yml` with that suite on (Android by default, iOS when its `ios`
