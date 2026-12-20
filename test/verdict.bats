@@ -49,7 +49,7 @@ sarif() {
 # copy's verdict.sh.
 layout_with_merge() {
   local root="$BATS_TEST_TMPDIR/layout"
-  mkdir -p "$root/scripts/security" "$root/scripts/lib" "$root/packages/app-tooling/lib"
+  mkdir -p "$root/scripts/security" "$root/scripts/lib" "$root/packages/app-tooling/dist/lib"
   cp "$REPO_ROOT/scripts/security/verdict.sh" "$root/scripts/security/verdict.sh"
   cp "$REPO_ROOT/scripts/lib/common.sh" "$root/scripts/lib/common.sh"
   cat > "$root/packages/app-tooling/dist/lib/security-verdict.mjs"
