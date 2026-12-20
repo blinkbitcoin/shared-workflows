@@ -112,7 +112,11 @@ export const main = async (argv, deps = {}) => {
 };
 
 /* node:coverage disable */
-if (import.meta.url === `file://${process.argv[1]}`) {
+// import.meta.main, not import.meta.url against argv[1]: a package manager
+// installs the program into node_modules/.bin as a link, and node loads the file
+// it points at, so the two paths differ and `pnpm exec shard-runner` printed
+// nothing and exited 0.
+if (import.meta.main) {
   main(process.argv.slice(2)).then((code) => {
     process.exitCode = code;
   });
