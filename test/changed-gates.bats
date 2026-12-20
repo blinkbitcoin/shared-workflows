@@ -136,6 +136,8 @@ expect() {
 @test "the baseline's versions run versions and package" {
   gates_for "packages/app-tooling/versions.json"
   expect false true true
+  gates_for "packages/app-tooling/src/bin/check-tool-versions.mts"
+  expect false true true
   gates_for "packages/app-tooling/dist/bin/check-tool-versions.mjs"
   expect false true true
 }
