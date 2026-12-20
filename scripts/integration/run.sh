@@ -704,7 +704,7 @@ cleanup() {
   [ "$(holder_checkout "$$")" != "$root" ] || rm -f "$lock_holder_file"
   lock_release_all
 }
-trap cleanup EXIT
+at_exit cleanup
 # A holder file still here is a run's that ended without its EXIT trap (killed
 # outright), whose stale lock lock_acquire has just cleared.
 previous_holder="$(cat "$lock_holder_file" 2> /dev/null)" || previous_holder=""
@@ -1790,7 +1790,8 @@ for scenario in ${runnable[@]+"${runnable[@]}"}; do
   # The cell's own output goes to its cell.log; its progress lines to the run's stderr.
   (
     # A cell that stopped early tears itself down too, before it counts as ended.
-    trap 'teardown_cell; touch "$run_dir/$scenario/cell-ended"' EXIT
+    # shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+    at_exit 'teardown_cell; touch "$run_dir/$scenario/cell-ended"'
     trap - INT TERM HUP
     # The cells run side by side: their phases' timings stay in each cell.log,
     # never as interleaved rows of the job's Timings table.
@@ -1805,6 +1806,8 @@ for scenario in ${runnable[@]+"${runnable[@]}"}; do
       done
     fi
     run_cell "$index" "$scenario"
+    # at_exit takes a cell that ends without exit for one an error stopped (bash 3.2).
+    exit
   ) 3>&2 > "$run_dir/$scenario/cell.log" 2>&1 &
   cell_pids+=("$!")
   index=$((index + 1))

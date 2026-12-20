@@ -242,6 +242,17 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   `| sed -n 1,3p`: sed reads to the end, so nothing upstream is left writing.
   `test/no-pipe-into-head.bats` fails naming any pipe into `head` in a shell
   script under `scripts/`, `plugins/` or `packages/`.
+- **An EXIT trap is `at_exit COMMAND`, and the script then ends with `exit`.**
+  macOS's `/bin/bash` 3.2 runs an EXIT trap after an unset variable (`set -u`)
+  or a `${name:?}` has stopped the script with `$?` set to 0, and the script
+  exits 0: a script that crashed reported success, on every Mac that ran it
+  with that bash. `at_exit` (`scripts/lib/common.sh`; the plugin's scripts
+  source `plugins/store-release/lib/at-exit.sh`, the same lines) keeps the
+  status. On bash 3.2 it tells a clean end from that crash only by an `exit`,
+  so the last command of a script that calls it is `exit`, and so is the end
+  of a subshell that calls it. `test/exit-trap.bats` fails naming any `trap
+  ... EXIT` under `scripts/`, `plugins/` or `packages/`, and any script that
+  calls `at_exit` without ending in `exit`.
 - **Never set a locale as a command prefix in shell code.** Write
   `env LC_ALL=C sort`, not `LC_ALL=C sort`: with the prefix, bash itself
   switches locale for the one command, and a Homebrew bash on macOS doing that

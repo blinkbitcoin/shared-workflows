@@ -15,6 +15,8 @@
 # Exit codes: 0 all checks pass, 1 one or more checks failed, 64 usage.
 
 set -uo pipefail
+# shellcheck source=plugins/store-release/lib/at-exit.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/at-exit.sh"
 
 die_usage() { echo "FATAL: $*" >&2; exit 64; }
 
@@ -52,7 +54,8 @@ FAILURES=()
 fail() { FAILURES+=("$1"); }
 
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/validate-keystore.XXXXXX")"
-trap 'rm -rf "$WORKDIR"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -rf "$WORKDIR"'
 
 LIST_OUT="$WORKDIR/list.out"
 if ! keytool -list -v -keystore "$KEYSTORE" -alias "$ALIAS" -storepass:env ANDROID_UPLOAD_KEYSTORE_PASSWORD \

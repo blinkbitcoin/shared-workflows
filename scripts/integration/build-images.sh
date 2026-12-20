@@ -79,7 +79,8 @@ act_sha256="$(sha_pin actSha256 "$act_arch")"
 [ "$runner_platform" != linux/amd64 ] || runner_base="$runner_base_amd64"
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -rf "$work"'
 
 # hash_of DOCKERFILE PIN... - the checksum a tag carries: the first 16 hex
 # digits of the SHA-256 of the Dockerfile, each pin on a line and the
@@ -128,3 +129,4 @@ build_image act "$act_tag" "$images/act.Dockerfile" "$act_base" "ACT_VERSION=$ac
 endgroup >&2
 
 printf '%s\n%s\n' "$runner_tag" "$act_tag"
+exit

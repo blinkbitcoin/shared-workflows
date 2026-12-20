@@ -18,6 +18,8 @@
 # Exit codes: 0 reachable, 1 not reachable, 2 refused (production url), 64 usage.
 
 set -uo pipefail
+# shellcheck source=plugins/store-release/lib/at-exit.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/at-exit.sh"
 
 die_usage() { echo "FATAL: $*" >&2; exit 64; }
 
@@ -64,7 +66,8 @@ try {
 fi
 
 LS_REMOTE_ERR="$(mktemp "${TMPDIR:-/tmp}/validate-match-repo.XXXXXX")"
-trap 'rm -f "$LS_REMOTE_ERR"' EXIT INT TERM HUP
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -f "$LS_REMOTE_ERR"'
 
 # The header value travels in the environment, not in argv: `git -c
 # http.extraHeader=...` would put the credential in every process listing.

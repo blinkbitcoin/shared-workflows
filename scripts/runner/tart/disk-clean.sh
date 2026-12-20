@@ -49,6 +49,7 @@ lock="$RUNNER_STATE_DIR/disk-clean.lock"
 # Tart's pull cache keeps the base image a build starts from: one is enough.
 tart_cache_budget_gb=150
 
+# shellcheck disable=SC2329 # called by name, through a helper that runs its argument
 clean_orphan_vms() {
   local names name live kept=" " status=0
   names="$(tart_vm_names stopped-slots)" || return 1
@@ -63,6 +64,7 @@ clean_orphan_vms() {
 }
 
 # Keeps RUNNER_IMAGE and the most recently used other image, to go back to.
+# shellcheck disable=SC2329 # called by name, through a helper that runs its argument
 clean_images() {
   local json doomed image
   json="$(tart_vms_json)" || return 1
@@ -86,10 +88,12 @@ clean_images() {
   done
 }
 
+# shellcheck disable=SC2329 # called by name, through a helper that runs its argument
 clean_tart_cache() { tart prune --entries caches --space-budget "$tart_cache_budget_gb"; }
 
 # slots_idle WHAT - 0 when no slot holds a machine; 1 when one does, which
 # says WHAT waits for it; 2 when it cannot tell, a warning.
+# shellcheck disable=SC2329 # called by name, through a helper that runs its argument
 slots_idle() {
   local status=0
   tart_any_slot_busy || status=$?
@@ -106,6 +110,7 @@ slots_idle() {
 # Kept up, it holds every slot at its claim once its job ends; the slot that
 # ends the last one runs this again from its Gate and finds them all idle. A
 # marker an hour old no longer holds a slot (slot.sh, cache_cleaning).
+# shellcheck disable=SC2329 # called by name, through a helper that runs its argument
 clean_shared_cache() {
   local pair name cap used undecided=0 idle cache_dir="$RUNNER_CACHE_DIR"
   for pair in "pnpm-store:$RUNNER_PNPM_STORE_CAP_GB" "cocoapods:$RUNNER_COCOAPODS_CAP_GB"; do
@@ -134,16 +139,19 @@ clean_shared_cache() {
 
 # image-build.sh removes its own directory when it ends; one older than a day
 # was left by a build that was killed, and no build runs that long.
+# shellcheck disable=SC2329 # called by name, through a helper that runs its argument
 clean_build_leftovers() {
   [ -d "$RUNNER_HOME/build" ] || return 0
   find "$RUNNER_HOME/build" -mindepth 1 -maxdepth 1 -mtime +1 -print -exec rm -rf {} +
 }
 
+# shellcheck disable=SC2329 # called by name, through a helper that runs its argument
 clean_homebrew() {
   command -v brew > /dev/null || { echo "no Homebrew, skipping"; return 0; }
   brew cleanup --prune=all
 }
 
+# shellcheck disable=SC2329 # called by name, through a helper that runs its argument
 clean_snapshots() {
   local remaining
   tmutil thinlocalsnapshots / 999999999999 4 || return 1
@@ -196,7 +204,8 @@ take_lock() {
     mkdir "$lock" 2> /dev/null || return 1
   fi
   echo "$$" > "$lock/pid"
-  trap 'rm -rf "$lock"' EXIT
+  # shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+  at_exit 'rm -rf "$lock"'
 }
 take_lock || exit 0
 
@@ -224,3 +233,4 @@ if [ "${#failed[@]}" -gt 0 ]; then
 fi
 free="$(tart_free_gb /)" || die "could not read the free space"
 echo "free: $free GB"
+exit

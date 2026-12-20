@@ -35,7 +35,7 @@ cleanup() {
   bash "$HERE/collect-forensics.sh" android || true
   workflows_run_hook WORKFLOWS_E2E_TEARDOWN_SCRIPT || true
 }
-trap cleanup EXIT
+at_exit cleanup
 
 workflows_run_hook WORKFLOWS_E2E_SETUP_SCRIPT || die "WORKFLOWS_E2E_SETUP_SCRIPT failed"
 bash "$HERE/app-launch.sh" android || die "app-launch.sh android failed"

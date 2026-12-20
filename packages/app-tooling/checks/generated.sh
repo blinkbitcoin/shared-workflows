@@ -21,7 +21,8 @@ ran=0
 # The running check's snapshot index, removed on any exit: a generator that
 # fails stops the script before check's own rm.
 snapshot=''
-trap 'rm -f "$snapshot"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -f "$snapshot"'
 # check SCRIPT PATH... - run SCRIPT, then fail on any drift under the paths.
 check() {
   local script="$1"
@@ -51,3 +52,4 @@ check gen:graphql "${graphql_paths[@]}"
 
 [ "$ran" -gt 0 ] ||
   die "generated: the consumer has neither a \"gen:i18n\" nor a \"gen:graphql\" script, so there is nothing generated to check - add one, or pass generated: false in your caller"
+exit

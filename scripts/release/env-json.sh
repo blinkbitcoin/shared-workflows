@@ -24,7 +24,8 @@ set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 
 env_file="${RUNNER_TEMP:-/tmp}/workflows-env-json.env"
-trap 'rm -f "$env_file"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -f "$env_file"'
 
 json="${WORKFLOWS_ENV_JSON:-}"
 if [ -z "$json" ] || [ "$json" = '{}' ]; then
@@ -54,3 +55,4 @@ while IFS= read -r -d '' key && IFS= read -r -d '' value; do
   log "env-json: $key"
   gh_env "$key" "$value"
 done < "$env_file"
+exit

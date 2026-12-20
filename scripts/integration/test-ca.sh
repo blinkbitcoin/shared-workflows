@@ -39,7 +39,8 @@ days=30
 margin=86400
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -rf "$work"'
 log="$work/openssl.log"
 
 # openssl ARGS... - run openssl, quietly; on failure show what it said.
@@ -148,3 +149,4 @@ CNF
   mv -f "$work/server-hosts" "$dir/server-hosts"
   chmod 600 "$dir/server-key.pem"
 fi
+exit

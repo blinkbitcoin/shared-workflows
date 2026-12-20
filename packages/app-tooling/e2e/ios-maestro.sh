@@ -20,7 +20,7 @@ require_cmd maestro
 
 prepare_maestro_suite
 
-trap 'workflows_run_hook WORKFLOWS_E2E_TEARDOWN_SCRIPT || true' EXIT
+at_exit 'workflows_run_hook WORKFLOWS_E2E_TEARDOWN_SCRIPT || true'
 workflows_run_hook WORKFLOWS_E2E_SETUP_SCRIPT || die "WORKFLOWS_E2E_SETUP_SCRIPT failed"
 
 # Address the picked simulator explicitly: a developer Mac (and a warm runner)

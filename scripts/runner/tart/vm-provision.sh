@@ -32,7 +32,8 @@ runner_dir="$home/actions-runner"
 toolchain="$home/toolchain"
 xcode="$applications/Xcode_$XCODE_VERSION.app"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -rf "$work"'
 
 group "Install Xcode $XCODE_VERSION"
 [ -f "$XCODE_XIP" ] || die "no Xcode archive at $XCODE_XIP: the template uploads it there"
@@ -125,3 +126,4 @@ printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' |
   sudo tee "$etc/ssh/sshd_config.d/100-macos-runner.conf" > /dev/null ||
   die "could not write $etc/ssh/sshd_config.d/100-macos-runner.conf"
 endgroup
+exit

@@ -124,7 +124,7 @@ cleanup() {
   lock_release_all
   [ -z "$scratch" ] || rm -rf "$scratch"
 }
-trap cleanup EXIT
+at_exit cleanup
 
 # The template's mirror is shared by every checkout and worktree on the
 # machine, so it is created and fetched into only under its lock,
@@ -399,3 +399,4 @@ lock_release "$entry_lock"
 rm -rf "$aside"
 
 publish "$commit" "$work"
+exit

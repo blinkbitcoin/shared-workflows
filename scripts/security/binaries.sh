@@ -52,7 +52,8 @@ json.dump(value, sys.stdout, default=str)
 
 out="$(sec_out_dir)"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -rf "$work"'
 args=()
 
 # A tool the checks need. Locally its absence becomes a note carried into the
@@ -132,3 +133,4 @@ fi
 
 node "$SECURITY_LIB/security-binaries.mjs" "${args[@]}" > "$out/binaries.sarif"
 echo "binaries: wrote $out/binaries.sarif"
+exit

@@ -59,11 +59,14 @@ setup() {
 
 # in_adapter BODY: BODY in a fresh bash that has sourced the macOS platform
 # layer and the adapter the way host-setup.sh does, with host-setup.sh's
-# free_gb beside them.
+# free_gb beside them, and ending with exit as host-setup.sh does: the
+# adapter calls at_exit, which on bash 3.2 takes an end without exit for a
+# crash.
 in_adapter() {
   run bash -c ": ; set -euo pipefail; . \"\$REPO_ROOT/scripts/lib/common.sh\"; . \"\$REPO_ROOT/scripts/setup/lib.sh\"
 free_gb() { printf '%s\n' \$((\${FAKE_FREE_KB:-209715200} / 1048576)); }
-source \"\$REPO_ROOT/scripts/runner/platform/macos.sh\"; source '$ADAPTER'; $1" </dev/null
+source \"\$REPO_ROOT/scripts/runner/platform/macos.sh\"; source '$ADAPTER'; $1
+exit" </dev/null
 }
 
 # set_up [COUNT]: check and set up COUNT runners (default RUNNER_COUNT), with
@@ -734,7 +737,8 @@ linux_machine() {
 in_linux_adapter() {
   run bash -c ": ; set -euo pipefail; . \"\$REPO_ROOT/scripts/lib/common.sh\"; . \"\$REPO_ROOT/scripts/setup/lib.sh\"
 free_gb() { printf '%s\n' \$((\${FAKE_FREE_KB:-209715200} / 1048576)); }
-source \"\$REPO_ROOT/scripts/runner/platform/linux.sh\"; source '$ADAPTER'; $1" </dev/null
+source \"\$REPO_ROOT/scripts/runner/platform/linux.sh\"; source '$ADAPTER'; $1
+exit" </dev/null
 }
 linux_set_up() {
   RUNNER_COUNT="${1:-$RUNNER_COUNT}" RUNNER_REGISTRATION_TOKEN=token-for-the-first-run in_linux_adapter 'adapter_check; adapter_setup'

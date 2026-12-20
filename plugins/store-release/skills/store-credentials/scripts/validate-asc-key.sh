@@ -15,6 +15,8 @@
 # Exit codes: 0 all checks pass, 1 one or more checks failed, 64 usage.
 
 set -uo pipefail
+# shellcheck source=plugins/store-release/lib/at-exit.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../../lib/at-exit.sh"
 
 die_usage() { echo "FATAL: $*" >&2; exit 64; }
 
@@ -66,7 +68,8 @@ fail() { FAILURES+=("$1"); }
 note() { [ "$QUIET" -eq 1 ] || echo "ok: $1"; }
 
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/validate-asc-key.XXXXXX")"
-trap 'rm -rf "$WORKDIR"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -rf "$WORKDIR"'
 PEM_FILE="$WORKDIR/key.p8"
 (umask 077 && : >"$PEM_FILE")
 

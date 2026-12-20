@@ -58,6 +58,7 @@ workflows_resolve_ports
 work="$(mktemp -d "${TMPDIR:-/tmp}/launch-arguments.XXXXXX")"
 device_name="launch-arguments-$$-$(date +%s)"
 udid=""
+# shellcheck disable=SC2329 # at_exit runs it
 cleanup() {
   local status=$?
   if [ -n "$udid" ]; then
@@ -67,7 +68,7 @@ cleanup() {
   rm -rf "$work"
   exit "$status"
 }
-trap cleanup EXIT
+at_exit cleanup
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -185,3 +186,4 @@ run_leg "Leg 3 (launchApp)" "$expected" "$flow" "${maestro_port_arguments[@]}"
 endgroup
 
 log "the ports reach the app: every leg passed on $device_type, $runtime"
+exit

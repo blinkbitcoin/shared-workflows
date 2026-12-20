@@ -251,7 +251,7 @@ case "$action" in
     # Unpacked beside the versions first, then moved into place, so a failed
     # unpack leaves current and every version as they were.
     home="$HOME/$2" version="$3" archive="$HOME/$2.tar.gz" staging=""
-    trap "rm -f \"$archive\"; [ -z \"\$staging\" ] || rm -rf \"\$staging\"" EXIT
+    at_exit "rm -f \"$archive\"; [ -z \"\$staging\" ] || rm -rf \"\$staging\""
     mkdir -p "$home"
     staging="$(mktemp -d "$home/.unpack.XXXXXX")"
     tar -xzf "$archive" -C "$staging"
@@ -352,14 +352,18 @@ case "$action" in
     if [ -n "$3" ]; then export RUNNER_HOME="$(under_home "$3")"; fi
     cd "$home/current" && bash runner/host-setup.sh --status
     ;;
-esac'
+esac
+exit'
 
 # remote ACTION [ARGUMENT...] - run remote_script on the Mac with these arguments.
 remote() {
-  local words="" argument
+  local words="" argument helpers
   for argument in "$@"; do words+=" $(printf '%q' "$argument")"; done
+  # The Mac has no common.sh: at_exit goes with the script, ahead of it.
+  helpers="$(declare -f at_exit at_exit_tracks_exit at_exit_run at_exit_return)" || die "could not read at_exit from common.sh"
   # shellcheck disable=SC2029 # the arguments are quoted here to expand there
-  ssh "$host" "bash -s --$words" <<<"$remote_script"
+  ssh "$host" "bash -s --$words" <<<"$helpers
+$remote_script"
 }
 
 # home_word PATH - PATH as a word for a command the Mac's login shell reads: a
@@ -575,7 +579,8 @@ fi
 [ "$mode" != host ] || require_gh_login
 
 work="$(mktemp -d)" || die "could not create a temporary directory"
-trap 'rm -rf "$work"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -rf "$work"'
 
 group "Ship the runner files"
 # COPYFILE_DISABLE keeps macOS tar from adding a ._ file of extended
@@ -672,6 +677,7 @@ slot_states=() slot_failures=() start_failures=() slot_name="" slot_labels=""
 # slot<i>.last, when it is newer than the slot's last start); 1 while one is
 # still to come. slot_states holds each slot's line. Every time is UTC in one
 # fixed format, so lexical order is time order.
+# shellcheck disable=SC2329 # called by name, through a helper that runs its argument
 slots_registered() {
   local listing lines slot loaded record waiting last ready state rest when message registered_at ready_at starting all=0
   slot_states=() slot_failures=() start_failures=() slots_starting=() slots_pending=0
@@ -743,6 +749,7 @@ slots_registered() {
 listed_runner=""
 # slot_runner_listed - 0 when GitHub lists a runner named <name>-slot..., or
 # one with every label the slots register with; listed_runner holds it.
+# shellcheck disable=SC2329 # called by name, through a helper that runs its argument
 slot_runner_listed() {
   local listing
   listing="$(gh api --paginate "$api/actions/runners" \
@@ -840,6 +847,7 @@ done
 # runners_online - whether GitHub lists every one of names as online; it
 # records the status and labels it saw for each in states, for the summary.
 states=()
+# shellcheck disable=SC2329 # called by name, through a helper that runs its argument
 runners_online() {
   local listing line runner all=0
   listing="$(gh api --paginate "$api/actions/runners" \
@@ -876,3 +884,4 @@ if [ "$online" != 1 ]; then
   fi
   exit 1
 fi
+exit

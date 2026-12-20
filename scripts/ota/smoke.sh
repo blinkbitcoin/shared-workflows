@@ -54,7 +54,8 @@ require_cmd curl yq
 platforms="${OTA_SMOKE_PLATFORMS:-ios android}"
 body="${RUNNER_TEMP:-/tmp}/workflows-ota-manifest"
 part_file="$body.part"
-trap 'rm -f "$body" "$part_file"' EXIT
+# shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+at_exit 'rm -f "$body" "$part_file"'
 
 app_args=()
 app_id="${OTA_APP_ID:-${EXPO_APP_ID:-}}"
@@ -69,6 +70,7 @@ fi
 # overloaded. Any other status is the server's answer, judged below. Its
 # failures are explicit returns, because retry_command runs it where `set -e`
 # does not apply.
+# shellcheck disable=SC2329 # called by name, through a helper that runs its argument
 fetch_manifest() {
   code="$(curl -sS -o "$body" -w '%{http_code}' \
     -H "expo-channel-name: $channel" \
@@ -186,3 +188,4 @@ check_platform() {
 for platform in $platforms; do
   check_platform "$platform"
 done
+exit
