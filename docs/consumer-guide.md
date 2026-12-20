@@ -4969,7 +4969,7 @@ does `ignoreDeprecations`, whose value depends on the app's TypeScript. The
 own options.
 
 `check:types` runs TypeScript 7 (`@typescript/native`, an alias of
-`typescript@7.1.0-beta` or later that `sync-tooling` pins), which removed
+`typescript@7.1.2` or later that `sync-tooling` pins), which removed
 `baseUrl` and resolves each `paths` target from the file's own directory, so
 every target starts with `./`. TypeScript 6 reads that form too, so the move is
 safe before the switch; the app keeps `typescript` itself at the version its

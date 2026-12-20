@@ -110,7 +110,7 @@
     },
     {
       "tool": "npm:typescript",
-      "version": "7.1.0-beta",
+      "version": "7.1.2",
       "comment": [
         "`make test-package` type-checks the package's declarations (the .d.mts files)",
         "the way an app's tsc reads them: platform-versions.test.mjs compiles an",

@@ -747,7 +747,7 @@ sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF | --from DIR] [-
   raised to them, an Expo app gets `expo-build-properties` and is told to apply
   `withPlatformVersions` in its `app.config`, and a bare app without the iOS scene
   lifecycle is named. `check:types` runs TypeScript 7, pinned as
-  `@typescript/native` (`npm:typescript@7.1.0-beta`) beside the `typescript` the
+  `@typescript/native` (`npm:typescript@7.1.2`) beside the `typescript` the
   app keeps for the tools that import its API, so a `baseUrl` or a `paths` target
   without `./` in the app's `tsconfig.json`, which TypeScript 7 refuses, is named
   as a step for a human (`lib/sync-tsconfig.mjs`). oxlint and Biome replace
