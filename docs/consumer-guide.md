@@ -1286,7 +1286,7 @@ flowchart LR
   input["environment-variables input"]
   buildenv["build-env.sh<br/>(the build, E2E and security workflows)"]
   envjson["env-json.sh<br/>(publish-store.yml)"]
-  validate["packages/app-tooling/lib/env-validate.mjs"]
+  validate["packages/app-tooling/src/lib/env-validate.mjs"]
   refused(["step fails, nothing published"])
   laneenv["the job's environment"]
   files["files at mode 600<br/>under the runner's temp directory"]
@@ -1322,7 +1322,7 @@ key named, rather than publishing it.
 Configuration in this family has landed on one shape, worked out first for
 security scanning and now the pattern every feature with more than an on/off
 switch follows: the package's settings resolver
-(`packages/app-tooling/lib/security-settings.mjs`) and its reference
+(`packages/app-tooling/src/lib/security-settings.mjs`) and its reference
 `security-settings.json` (every key at its default, with a `$comment` beside
 each option) are the reference implementation, not a one-off.
 
@@ -2861,7 +2861,7 @@ The same rules apply to `publish-store.yml`'s `environment-variables` input
 reach a fastlane lane, whose own option names (`track`, `lane`) are lower-case.
 
 "The same rules" is now one implementation rather than a promise:
-`packages/app-tooling/lib/env-validate.mjs` is called by both, and the case difference above
+`packages/app-tooling/src/lib/env-validate.mjs` is called by both, and the case difference above
 is the only thing it parameterises. It used to be a promise, and the two had
 drifted — `environment-variables` had no credential-name refusal at all, so a key like
 `SENTRY_AUTH_TOKEN` was published into `$GITHUB_ENV` from an input GitHub does
@@ -4090,7 +4090,7 @@ input, and resolves it by the rule in
 [Expo or bare React Native](#expo-or-bare-react-native): the input when it is
 set (`expo` or `bare`; anything else fails), else `expo` when `package.json`
 depends on `expo` and git tracks no `ios/`, else `bare`. The rule is one module,
-`packages/app-tooling/lib/native-stack.mjs`; every native step asks it through
+`packages/app-tooling/src/lib/native-stack.mjs`; every native step asks it through
 `scripts/lib/native-stack.sh`, which then runs that stack's own script under
 `scripts/native/expo/` or `scripts/native/bare/`. The step's log names the
 stack and why. Leave the input empty when detection is right; pass it when it

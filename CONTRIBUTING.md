@@ -127,11 +127,11 @@ each of its exit paths:
 | --- | --- |
 | `scripts/ci/check-ci.sh` | `test/check-ci.bats` |
 | `scripts/e2e/env-publish.sh` | `test/e2e-env-publish.bats` (`scripts/release/env-publish.sh` has `test/release-env-publish.bats`) |
-| `packages/app-tooling/lib/env-validate.mjs` | `packages/app-tooling/env-validate.test.mjs` (`make test-package`, 100% gate) |
-| `packages/app-tooling/bin/check-tool-versions.mjs` | `packages/app-tooling/check-tool-versions.test.mjs` |
-| `packages/app-tooling/lib/pin.mjs` | `packages/app-tooling/pin.test.mjs` |
-| `packages/app-tooling/presets/oxlint.mjs` (an Expo preset) | `packages/app-tooling/oxlint.test.mjs` |
-| `packages/app-tooling/expo/jest/mocks/expo-updates.cjs` | `packages/app-tooling/expo-updates.test.mjs` |
+| `packages/app-tooling/src/lib/env-validate.mjs` | `packages/app-tooling/env-validate.test.mjs` (`make test-package`, 100% gate) |
+| `packages/app-tooling/src/bin/check-tool-versions.mts` | `packages/app-tooling/check-tool-versions.test.mjs` |
+| `packages/app-tooling/src/lib/pin.mjs` | `packages/app-tooling/pin.test.mjs` |
+| `packages/app-tooling/src/presets/oxlint.mts` (an Expo preset) | `packages/app-tooling/oxlint.test.mjs` |
+| `packages/app-tooling/src/expo/jest/mocks/expo-updates.cjs` | `packages/app-tooling/expo-updates.test.mjs` |
 | `packages/app-tooling/checks/generated.sh` (a copy) | the original's `test/generated.bats`, plus `test/package-copies.bats` |
 
 A case in a shared suite such as `plumbing.bats` or `fallback-gates.bats` is
@@ -214,7 +214,7 @@ has the diagram.
 That puts a rule that spans repositories in one of two places:
 
 - **A requirement in `contract.json`**, checked by
-  `packages/app-tooling/bin/check-contract.mjs`. That covers package scripts,
+  `packages/app-tooling/src/bin/check-contract.mjs`. That covers package scripts,
   files, lanes, the rule that `make ci` and CI run the same gates in both
   directions, and the rule that the lanes read only the `APP_REVIEW_*` names
   `publish-store.yml` passes. Its tests use in-memory fixture consumers,

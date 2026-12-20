@@ -514,7 +514,7 @@
       "kind": "file",
       "target": ["security-settings.json"],
       "profile": "security",
-      "neededBy": "the settings resolver (packages/app-tooling/lib/security-settings.mjs) the Settings job and every runner read it with",
+      "neededBy": "the settings resolver (packages/app-tooling/src/lib/security-settings.mjs) the Settings job and every runner read it with",
       "toggle": null,
       "defaultOn": true,
       "severity": "degrades",

@@ -224,7 +224,7 @@ is a warning in the report, not a failure. See
 | What | You need | Why |
 | --- | --- | --- |
 | no `scripts/security` | required | the scanners, the settings resolver and the verdict check-security.yml runs from this family (scripts/security/, packages/app-tooling/lib/security-*.mjs) and @blinkbitcoin/app-tooling ships as check-security; a copy in your repository is run by nothing and drifts |
-| `security-settings.json` | optional — a fallback runs | the settings resolver (packages/app-tooling/lib/security-settings.mjs) the Settings job and every runner read it with |
+| `security-settings.json` | optional — a fallback runs | the settings resolver (packages/app-tooling/src/lib/security-settings.mjs) the Settings job and every runner read it with |
 
 ### If you call the release workflows
 

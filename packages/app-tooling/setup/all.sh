@@ -25,7 +25,7 @@ if [ -z "$doctor" ]; then
     fi
   done
 fi
-[ -n "$doctor" ] || die "no doctor.mjs beside $here (looked in ../bin and ../../packages/app-tooling/bin)"
+[ -n "$doctor" ] || die "no doctor.mjs beside $here (looked in ../dist/bin and ../../packages/app-tooling/dist/bin)"
 
 bash "$here/toolchain.sh" "$@"
 # toolchain.sh may have installed mise into ~/.local/bin, which it put on its

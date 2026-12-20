@@ -64,9 +64,9 @@ milestones() {
   grep -qx "doctor $WORK/doctor.mjs in $APP" "$LOG" || fail "doctor: $(grep '^doctor' "$LOG")"
 }
 
-@test "the package's layout finishes with bin/doctor.mjs, and installs Maestro into ~/.maestro" {
+@test "the package's layout finishes with dist/bin/doctor.mjs, and installs Maestro into ~/.maestro" {
   tooling_copy package
-  doctor_stub "$TOOLING/bin/doctor.mjs"
+  doctor_stub "$TOOLING/dist/bin/doctor.mjs"
   rm -rf "$HOME/.maestro"
   local zip
   # A pin of its own in the copy, so the test never follows the real one.
@@ -76,8 +76,8 @@ echo 9.9.9' 'maestro/lib/maestro.jar=jar')"
   set_pin MAESTRO_SHA256 "$(sha_of 256 "$zip")"
   run bash "$COPY_SETUP/all.sh" --yes </dev/null
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  grep -qx "mise exec -- node $TOOLING/setup/../bin/doctor.mjs" "$LOG" || fail "doctor: $(calls mise)"
-  grep -qx "doctor $TOOLING/bin/doctor.mjs in $APP" "$LOG" || fail "doctor: $(grep '^doctor' "$LOG")"
+  grep -qx "mise exec -- node $TOOLING/setup/../dist/bin/doctor.mjs" "$LOG" || fail "doctor: $(calls mise)"
+  grep -qx "doctor $TOOLING/dist/bin/doctor.mjs in $APP" "$LOG" || fail "doctor: $(grep '^doctor' "$LOG")"
   contains "$(calls curl)" "releases/download/cli-9.9.9/maestro.zip" || fail "curl: $(calls curl)"
   [ -x "$HOME/.maestro/bin/maestro" ] || fail "maestro not in ~/.maestro/bin"
   [ -f "$HOME/.maestro/lib/maestro.jar" ] || fail "maestro's lib not in ~/.maestro/lib"
@@ -96,11 +96,11 @@ echo 9.9.9' 'maestro/lib/maestro.jar=jar')"
 
 @test "the package's doctor is looked for first" {
   tooling_copy repository
-  doctor_stub "$TOOLING/scripts/bin/doctor.mjs"
+  doctor_stub "$TOOLING/scripts/dist/bin/doctor.mjs"
   doctor_stub "$TOOLING/packages/app-tooling/dist/bin/doctor.mjs"
   run bash "$COPY_SETUP/all.sh" --yes </dev/null
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$(grep '^doctor' "$LOG")" = "doctor $TOOLING/scripts/bin/doctor.mjs in $APP" ] \
+  [ "$(grep '^doctor' "$LOG")" = "doctor $TOOLING/scripts/dist/bin/doctor.mjs in $APP" ] \
     || fail "doctor: $(grep '^doctor' "$LOG")"
 }
 
@@ -108,7 +108,7 @@ echo 9.9.9' 'maestro/lib/maestro.jar=jar')"
   tooling_copy repository
   run bash "$COPY_SETUP/all.sh" --yes </dev/null
   [ "$status" -eq 1 ] || fail "exited $status: $output"
-  contains "$output" "no doctor.mjs beside $COPY_SETUP (looked in ../bin and ../../packages/app-tooling/bin)" || fail "output: $output"
+  contains "$output" "no doctor.mjs beside $COPY_SETUP (looked in ../dist/bin and ../../packages/app-tooling/dist/bin)" || fail "output: $output"
   [ ! -s "$LOG" ] || fail "did something: $(cat "$LOG")"
 }
 
