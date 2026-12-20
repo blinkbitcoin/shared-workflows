@@ -144,7 +144,13 @@ export const buildUserPrompt = (kept, base) => [
     '',
     kept.map((entry) => entry.text).join(''),
 ].join('\n');
-/** The whole review; always returns a SARIF document. */
+/**
+ * The whole review; always returns a SARIF document.
+ * The options are typed here because TypeScript 7.1 leaves an option without a
+ * default out of the declaration it writes for a JavaScript function.
+ *
+ * @param {{ env?: NodeJS.ProcessEnv, run?: typeof git, fetchImpl?: any, read?: typeof readFileSync, exists?: typeof existsSync }} [options]
+ */
 export async function review({ env = process.env, run = git, fetchImpl, read = readFileSync, exists = existsSync, } = {}) {
     const settings = load('security-settings.json', env);
     const { provider, model, effort } = settings.llm;

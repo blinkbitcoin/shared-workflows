@@ -116,10 +116,17 @@ export declare function compareReports(report: any, other: any): {
 }[];
 /** The comparison as text, its first `top` rows. */
 export declare function renderComparison(rows: any, report: any, other: any, top?: number): any[];
-/** The whole tree as one JSON-ready object, for `--json`. */
+/**
+ * The whole tree as one JSON-ready object, for `--json`.
+ * The options are typed here because TypeScript 7.1 leaves an option without a
+ * default out of the declaration it writes for a JavaScript function.
+ *
+ * @param {any} report
+ * @param {{ top?: number, comparison?: any }} [options]
+ */
 export declare function toJson(report: any, { top, comparison }?: {
+    top?: number;
     comparison?: any;
-    top?: number | undefined;
 }): {
     run: any;
     jobs: any;

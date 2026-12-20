@@ -43,13 +43,19 @@ export declare const validateReview: (raw: any, files: any) => {
 export declare const composePrompt: (base: any, addendum: any) => string;
 /** The user turn: the files under review, then their diff. */
 export declare const buildUserPrompt: (kept: any, base: any) => string;
-/** The whole review; always returns a SARIF document. */
+/**
+ * The whole review; always returns a SARIF document.
+ * The options are typed here because TypeScript 7.1 leaves an option without a
+ * default out of the declaration it writes for a JavaScript function.
+ *
+ * @param {{ env?: NodeJS.ProcessEnv, run?: typeof git, fetchImpl?: any, read?: typeof readFileSync, exists?: typeof existsSync }} [options]
+ */
 export declare function review({ env, run, fetchImpl, read, exists, }?: {
-    env?: NodeJS.ProcessEnv | undefined;
-    exists?: typeof existsSync | undefined;
+    env?: NodeJS.ProcessEnv;
+    run?: typeof git;
     fetchImpl?: any;
-    read?: typeof readFileSync | undefined;
-    run?: typeof git | undefined;
+    read?: typeof readFileSync;
+    exists?: typeof existsSync;
 }): Promise<{
     $schema: string;
     version: string;

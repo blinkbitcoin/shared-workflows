@@ -47,7 +47,15 @@ export function isStructuralManifestChange(before, after) {
 export function structuralManifests(files, readAt, readNow) {
     return files.filter((file) => isStructuralManifestChange(readAt(file), readNow(file)));
 }
-/** The manifest `file` as git has it at `ref`, run in `cwd`; undefined when it did not exist there. */
+/**
+ * The manifest `file` as git has it at `ref`, run in `cwd`; undefined when it did not exist there.
+ * The options are typed here because TypeScript 7.1 leaves an option without a
+ * default out of the declaration it writes for a JavaScript function.
+ *
+ * @param {any} ref
+ * @param {any} file
+ * @param {{ cwd?: any, env?: any, exec?: typeof execFileSync }} [options]
+ */
 export function readAtRef(ref, file, { cwd, env, exec = execFileSync } = {}) {
     try {
         return JSON.parse(exec('git', ['show', `${ref}:${file}`], {

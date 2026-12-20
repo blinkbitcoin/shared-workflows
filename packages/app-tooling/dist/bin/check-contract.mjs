@@ -1309,7 +1309,15 @@ function collectRuby(dir, io, depth = 0) {
 const ok = (detail) => ({ status: 'ok', detail });
 const missing = (reason) => ({ status: 'missing', reason });
 const skip = (reason) => ({ status: 'skip', reason });
-/** Every requirement, resolved against one consumer. */
+/**
+ * Every requirement, resolved against one consumer.
+ * The options are typed here because TypeScript 7.1 leaves an option without a
+ * default out of the declaration it writes for a JavaScript function.
+ *
+ * @param {any} contract
+ * @param {any} consumer
+ * @param {{ profiles?: any }} [options]
+ */
 export function check(contract, consumer, { profiles } = {}) {
     const active = activeProfiles(contract, consumer.uses, profiles);
     consumer.profiles = active;
@@ -1466,6 +1474,11 @@ export function parseArgs(argv, cwd = process.cwd()) {
  * package's own contract.json unless given, and `callerPermissionsFile` the
  * table of what each workflow needs its caller to grant, this package's own
  * caller-permissions.json unless given.
+ * The options are typed here because TypeScript 7.1 leaves an option without a
+ * default out of the declaration it writes for a JavaScript function.
+ *
+ * @param {any} argv
+ * @param {{ io?: typeof defaultIo, stdout?: typeof process.stdout, stderr?: typeof process.stderr, env?: NodeJS.ProcessEnv, cwd?: string, contractFile?: any, callerPermissionsFile?: any }} [options]
  */
 export function main(argv, { io = defaultIo, stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd(), contractFile, callerPermissionsFile, } = {}) {
     if (answerHelp(argv, import.meta.url, (text) => stdout.write(`${text}\n`)))

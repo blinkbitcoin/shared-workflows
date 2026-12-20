@@ -549,7 +549,15 @@ export declare function ciScripts(contract: any, uses: any, inputs: any, profile
     on: Set<any>;
     maybe: Set<any>;
 };
-/** Every requirement, resolved against one consumer. */
+/**
+ * Every requirement, resolved against one consumer.
+ * The options are typed here because TypeScript 7.1 leaves an option without a
+ * default out of the declaration it writes for a JavaScript function.
+ *
+ * @param {any} contract
+ * @param {any} consumer
+ * @param {{ profiles?: any }} [options]
+ */
 export declare function check(contract: any, consumer: any, { profiles }?: {
     profiles?: any;
 }): any;
@@ -583,26 +591,20 @@ export declare function parseArgs(argv: any, cwd?: string): {
  * package's own contract.json unless given, and `callerPermissionsFile` the
  * table of what each workflow needs its caller to grant, this package's own
  * caller-permissions.json unless given.
+ * The options are typed here because TypeScript 7.1 leaves an option without a
+ * default out of the declaration it writes for a JavaScript function.
+ *
+ * @param {any} argv
+ * @param {{ io?: typeof defaultIo, stdout?: typeof process.stdout, stderr?: typeof process.stderr, env?: NodeJS.ProcessEnv, cwd?: string, contractFile?: any, callerPermissionsFile?: any }} [options]
  */
 export declare function main(argv: any, { io, stdout, stderr, env, cwd, contractFile, callerPermissionsFile, }?: {
-    callerPermissionsFile?: any;
+    io?: typeof defaultIo;
+    stdout?: typeof process.stdout;
+    stderr?: typeof process.stderr;
+    env?: NodeJS.ProcessEnv;
+    cwd?: string;
     contractFile?: any;
-    cwd?: string | undefined;
-    env?: NodeJS.ProcessEnv | undefined;
-    io?: {
-        read(file: any): string | null;
-        exists(file: any): boolean;
-        isNonEmptyDir(dir: any): boolean;
-        list(dir: any): string[];
-        tracked(root: any, dir: any): boolean;
-        append(file: any, text: any): void;
-    } | undefined;
-    stderr?: (NodeJS.WriteStream & {
-        fd: 2;
-    }) | undefined;
-    stdout?: (NodeJS.WriteStream & {
-        fd: 1;
-    }) | undefined;
+    callerPermissionsFile?: any;
 }): 0 | 1;
 /**
  * Whether the module at `moduleUrl` was run as a program, given the script path

@@ -398,7 +398,14 @@ export function renderComparison(rows, report, other, top = TOP_DEFAULT) {
 
 const iso = (ms) => (ms === null ? null : new Date(ms).toISOString());
 
-/** The whole tree as one JSON-ready object, for `--json`. */
+/**
+ * The whole tree as one JSON-ready object, for `--json`.
+ * The options are typed here because TypeScript 7.1 leaves an option without a
+ * default out of the declaration it writes for a JavaScript function.
+ *
+ * @param {any} report
+ * @param {{ top?: number, comparison?: any }} [options]
+ */
 export function toJson(report, { top = TOP_DEFAULT, comparison } = {}) {
   const tree = {
     run: { ...report.run, wall_s: report.wall_s, running: report.running },

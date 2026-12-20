@@ -24,12 +24,19 @@ export declare function parseArgs(argv: any, cwd: any): {
     root: any;
     minFiles: number;
 };
-/** Command-line entry; returns the exit code. */
+/**
+ * Command-line entry; returns the exit code.
+ * The options are typed here because TypeScript 7.1 leaves an option without a
+ * default out of the declaration it writes for a JavaScript function.
+ *
+ * @param {string[]} [argv]
+ * @param {{ log?: (...data: any[]) => void, error?: (...data: any[]) => void, cwd?: string, list?: any, read?: any }} [options]
+ */
 export declare function main(argv?: string[], { log, error, cwd, list, read }?: {
-    cwd?: string | undefined;
-    error?: ((...data: any[]) => void) | undefined;
+    log?: (...data: any[]) => void;
+    error?: (...data: any[]) => void;
+    cwd?: string;
     list?: any;
-    log?: ((...data: any[]) => void) | undefined;
     read?: any;
 }): 0 | 1;
 export {};
