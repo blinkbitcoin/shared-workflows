@@ -45,6 +45,7 @@
 // --permissions and --addresses, and the seed's app.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import https from 'node:https';
 import net from 'node:net';
@@ -1293,4 +1294,19 @@ test('main judges the GITHUB_TOKEN by --permissions and --addresses, and the App
   assert.deepEqual(JSON.parse(token.body.toString()).permissions, { contents: 'read' });
   assert.equal(app.status, 403);
   assert.deepEqual(lines(log).map((entry) => [entry.outcome, entry.job]), [['served', 'unattributed'], ['served', 'unattributed'], ['forbidden', 'the App installation token']]);
+});
+
+test('the fake listens for SIGTERM before it says ready, so a stop sent the moment it is ready ends it with 0', { timeout: 10_000 }, async () => {
+  const { repos } = repositories();
+  const signals = new EventEmitter();
+  let listening = -1;
+  const stdout = {
+    write(text) {
+      if (!text.startsWith('ready')) return;
+      listening = signals.listenerCount('SIGTERM');
+      signals.emit('SIGTERM');
+    },
+  };
+  assert.equal(await main([...flags(repos, path.join(scratch, 'ordered.jsonl')), '--port', '0'], { stdout, stderr: sink(), signals }), 0);
+  assert.equal(listening, 1, 'the SIGTERM listener was in place when ready went out');
 });

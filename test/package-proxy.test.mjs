@@ -63,6 +63,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
+import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -2500,4 +2501,18 @@ test('main --mode tuf-expiry prints the recorded expiry, or an empty line, and e
   stdout = sink();
   assert.equal(await main(['--mode', 'tuf-expiry', '--cache', dir], { stdout, stderr: sink() }), 0);
   assert.equal(stdout.text, '2026-12-08T01:33:08Z\n');
+});
+
+test('the proxy listens for SIGTERM before it says ready, so a stop sent the moment it is ready ends it with 0', { timeout: 10_000 }, async () => {
+  const signals = new EventEmitter();
+  let listening = -1;
+  const stdout = {
+    write(text) {
+      if (!text.startsWith('ready')) return;
+      listening = signals.listenerCount('SIGTERM');
+      signals.emit('SIGTERM');
+    },
+  };
+  assert.equal(await main([...flags('replay').map((word) => (word.endsWith('main-replay.jsonl') ? path.join(scratch, 'ordered.jsonl') : word)), '--port', '0'], { stdout, stderr: sink(), signals }), 0);
+  assert.equal(listening, 1, 'the SIGTERM listener was in place when ready went out');
 });

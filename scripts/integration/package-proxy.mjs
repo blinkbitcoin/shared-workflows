@@ -1080,11 +1080,15 @@ export async function sweepTemporaries(dir, { now = Date.now(), maxAge = TEMPORA
   return removed;
 }
 
-/** A promise that resolves on the first SIGTERM or SIGINT. */
-function whenSignalled() {
+/**
+ * A promise that resolves on the first SIGTERM or SIGINT SIGNALS emits. Made
+ * before the ready line goes out: a stop sent the moment a caller reads it
+ * would otherwise find no listener, and the default action kills the process.
+ */
+function whenSignalled(signals) {
   return new Promise((resolve) => {
-    process.once('SIGTERM', resolve);
-    process.once('SIGINT', resolve);
+    signals.once('SIGTERM', resolve);
+    signals.once('SIGINT', resolve);
   });
 }
 
@@ -1101,7 +1105,7 @@ function port(value) {
  */
 export async function main(
   argv,
-  { stdout = process.stdout, stderr = process.stderr, append = appendFileSync, fetchImpl, stopped } = {},
+  { stdout = process.stdout, stderr = process.stderr, append = appendFileSync, fetchImpl, stopped, signals = process } = {},
 ) {
   let values;
   try {
@@ -1175,8 +1179,9 @@ export async function main(
     stderr.write(`package-proxy: could not listen on port ${listenPort}: ${error.message}\n`);
     return 1;
   }
+  const stop = stopped ?? whenSignalled(signals);
   stdout.write(`ready port=${server.address().port} mode=${values.mode} hosts=${values.allow.length}\n`);
-  await (stopped ?? whenSignalled());
+  await stop;
   await new Promise((resolve) => {
     server.close(() => resolve());
     server.closeAllConnections();
