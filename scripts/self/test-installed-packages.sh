@@ -66,7 +66,8 @@ work="$(cd "$work" && pwd -P)"
 if [ "$keep" = 1 ]; then
   log "scratch directory: $work"
 else
-  trap 'rm -rf "$work"' EXIT
+  # shellcheck disable=SC2016 # at_exit runs it later, as a trap would
+  at_exit 'rm -rf "$work"'
 fi
 
 if [ "${#packages[@]}" -eq 0 ]; then
@@ -337,3 +338,4 @@ if [ "${#failures[@]}" -gt 0 ]; then
   exit 1
 fi
 log "every package installs from git and from its tarball, and runs, loads and typechecks as an app uses it"
+exit
