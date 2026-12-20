@@ -1806,7 +1806,7 @@ for scenario in ${runnable[@]+"${runnable[@]}"}; do
       done
     fi
     run_cell "$index" "$scenario"
-    # at_exit takes a cell that ends without exit for one an error stopped (bash 3.2).
+    # at_exit takes a cell that ends without exit for one an error stopped.
     exit
   ) 3>&2 > "$run_dir/$scenario/cell.log" 2>&1 &
   cell_pids+=("$!")

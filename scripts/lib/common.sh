@@ -8,30 +8,28 @@ die() { printf '::error::%s\n' "$*" >&2; exit 1; }
 # script's own status. Every script uses it in place of `trap COMMAND EXIT`
 # (test/exit-trap.bats). macOS's /bin/bash 3.2 runs an EXIT trap after an
 # unset variable (set -u) or a ${name:?} has stopped the script with $? set
-# to 0, and the script then exits 0: a script that crashed reported success.
-# So on bash 3.2 at_exit notes every `exit`, and a status of 0 with no exit
-# behind it is taken as that crash; this is why a script that calls at_exit
-# ends with `exit`. COMMAND sees the status as $? and as at_exit_status, runs
-# without errexit, so a failing cleanup changes nothing, and an `exit` in it
-# decides the status itself.
+# to 0, and the script then exits 0: a script that crashed reported success,
+# and nothing the trap can read tells the two apart. So at_exit notes every
+# `exit` the script runs, and a status of 0 with no exit behind it is taken
+# for that crash: the script exits 1 and says why. It does this on every
+# bash, not only 3.2, so a script, or a subshell, that calls at_exit and
+# ends without `exit` fails its own tests on Linux too, never only on a Mac.
+# COMMAND sees the status as $? and as at_exit_status, runs without errexit,
+# so a failing cleanup changes nothing, and an `exit` in it decides the
+# status itself.
 at_exit() {
   at_exit_command="$1"
-  if at_exit_tracks_exit; then
-    at_exit_exited=0
-    # Shadows the builtin for this script, to note that it ran.
-    # shellcheck disable=SC2329 # called as `exit`
-    exit() { at_exit_exited=1; builtin exit "$@"; }
-  fi
+  at_exit_exited=0
+  # Shadows the builtin for this script, to note that it ran.
+  # shellcheck disable=SC2329 # called as `exit`
+  exit() { at_exit_exited=1; builtin exit "$@"; }
   trap 'at_exit_run "$?"' EXIT
 }
-# at_exit_tracks_exit - true where bash loses the status of an error that
-# stopped the script (bash 3.2); a test overrides it to run that path anywhere.
-at_exit_tracks_exit() { [ "${BASH_VERSINFO[0]}" -lt 4 ]; }
 at_exit_run() {
   at_exit_status="$1"
   set +e
-  if [ "$at_exit_status" -eq 0 ] && [ "${at_exit_exited:-1}" -eq 0 ]; then
-    printf '::error::%s\n' "the script ended without exit, or stopped on an error above that bash $BASH_VERSION reports as success; exiting 1" >&2
+  if [ "$at_exit_status" -eq 0 ] && [ "$at_exit_exited" -eq 0 ]; then
+    printf '::error::%s\n' "the script stopped on an error above that bash $BASH_VERSION reports as success, or it ended without exit, which a script that calls at_exit ends with; exiting 1" >&2
     at_exit_status=1
   fi
   at_exit_return "$at_exit_status"

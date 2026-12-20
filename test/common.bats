@@ -865,63 +865,76 @@ trace: second 0.5s" ] || fail "stderr: $(cat "$BATS_TEST_TMPDIR/err")"
 # macOS's /bin/bash 3.2 runs an EXIT trap after an unset variable (set -u) or
 # a ${name:?} has stopped the script with $? set to 0, and the script then
 # exits 0: a script that crashed reports success. Each case runs a script
-# file, as a caller does; `legacy` makes any bash track its exits the way
-# at_exit does on bash 3.2, so CI on Linux runs that path too.
-at_exit_script() { # [legacy] BODY
-  local legacy=""
-  if [ "$1" = legacy ]; then legacy='at_exit_tracks_exit() { return 0; }'; shift; fi
-  printf '#!/usr/bin/env bash\nset -euo pipefail\nsource "%s/scripts/lib/common.sh"\n%s\n%s\n' \
-    "$REPO_ROOT" "$legacy" "$1" > "$BATS_TEST_TMPDIR/at-exit.sh"
+# file, as a caller does, on every bash this machine has: the one on PATH,
+# macOS's /bin/bash 3.2 and Homebrew's, where they exist. at_exit holds them
+# all to the same rule, so Linux CI runs what a Mac does.
+at_exit_script() { # BODY
+  printf '#!/usr/bin/env bash\nset -euo pipefail\nsource "%s/scripts/lib/common.sh"\n%s\n' \
+    "$REPO_ROOT" "$1" > "$BATS_TEST_TMPDIR/at-exit.sh"
 }
-# The bash 3.2 macOS ships, when this machine has it.
-old_bash() { [ -x /bin/bash ] && [ "$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"')" -lt 4 ]; }
-
-@test "at_exit runs its command and keeps a script's exit status: 0, or the one exit gave" {
-  local mode
-  for mode in "" legacy; do
-    at_exit_script $mode 'at_exit "echo cleaned"
-echo work
-exit'
-    run bash "$BATS_TEST_TMPDIR/at-exit.sh"
-    [ "$status" -eq 0 ] || fail "${mode:-bash}: status $status: $output"
-    [ "$output" = $'work\ncleaned' ] || fail "${mode:-bash}: the command did not run last: $output"
-    at_exit_script $mode 'at_exit "echo cleaned"
-exit 3'
-    run bash "$BATS_TEST_TMPDIR/at-exit.sh"
-    [ "$status" -eq 3 ] || fail "${mode:-bash}: exit 3 became $status: $output"
-    [ "$output" = cleaned ] || fail "${mode:-bash}: $output"
+# Every bash on this machine, one path each.
+at_exit_shells() {
+  local shell
+  command -v bash
+  for shell in /bin/bash /usr/local/bin/bash /opt/homebrew/bin/bash; do
+    [ ! -x "$shell" ] || [ "$shell" -ef "$(command -v bash)" ] || printf '%s\n' "$shell"
   done
 }
 
+@test "at_exit runs its command and keeps a script's exit status: 0, or the one exit gave" {
+  local shell
+  while IFS= read -r shell; do
+    at_exit_script 'at_exit "echo cleaned"
+echo work
+exit'
+    run "$shell" "$BATS_TEST_TMPDIR/at-exit.sh"
+    [ "$status" -eq 0 ] || fail "$shell: status $status: $output"
+    [ "$output" = $'work\ncleaned' ] || fail "$shell: the command did not run last: $output"
+    at_exit_script 'at_exit "echo cleaned"
+exit 3'
+    run "$shell" "$BATS_TEST_TMPDIR/at-exit.sh"
+    [ "$status" -eq 3 ] || fail "$shell: exit 3 became $status: $output"
+    [ "$output" = cleaned ] || fail "$shell: $output"
+  done <<< "$(at_exit_shells)"
+}
+
 @test "at_exit's command sees the status as \$? and as at_exit_status, and its own failure changes nothing" {
-  at_exit_script 'cleanup() { local status=$?; echo "saw $status $at_exit_status"; false; echo "carried on"; }
+  local shell
+  while IFS= read -r shell; do
+    at_exit_script 'cleanup() { local status=$?; echo "saw $status $at_exit_status"; false; echo "carried on"; }
 at_exit cleanup
 exit 4'
-  run bash "$BATS_TEST_TMPDIR/at-exit.sh"
-  [ "$status" -eq 4 ] || fail "status $status: $output"
-  [ "$output" = $'saw 4 4\ncarried on' ] || fail "$output"
+    run "$shell" "$BATS_TEST_TMPDIR/at-exit.sh"
+    [ "$status" -eq 4 ] || fail "$shell: status $status: $output"
+    [ "$output" = $'saw 4 4\ncarried on' ] || fail "$shell: $output"
+  done <<< "$(at_exit_shells)"
 }
 
 @test "an exit in at_exit's command decides the status" {
-  at_exit_script 'at_exit "exit 0"
+  local shell
+  while IFS= read -r shell; do
+    at_exit_script 'at_exit "exit 0"
 false'
-  run bash "$BATS_TEST_TMPDIR/at-exit.sh"
-  [ "$status" -eq 0 ] || fail "status $status: $output"
+    run "$shell" "$BATS_TEST_TMPDIR/at-exit.sh"
+    [ "$status" -eq 0 ] || fail "$shell: status $status: $output"
+  done <<< "$(at_exit_shells)"
 }
 
 @test "a failing command stops the script with its status, and at_exit's command still runs" {
-  at_exit_script 'at_exit "echo cleaned"
+  local shell
+  while IFS= read -r shell; do
+    at_exit_script 'at_exit "echo cleaned"
 (exit 5)
 echo never'
-  run bash "$BATS_TEST_TMPDIR/at-exit.sh"
-  [ "$status" -eq 5 ] || fail "status $status: $output"
-  [ "$output" = cleaned ] || fail "$output"
+    run "$shell" "$BATS_TEST_TMPDIR/at-exit.sh"
+    [ "$status" -eq 5 ] || fail "$shell: status $status: $output"
+    [ "$output" = cleaned ] || fail "$shell: $output"
+  done <<< "$(at_exit_shells)"
 }
 
-@test "an unset variable or a \${name:?} that stops the script fails it, on this bash and on macOS's bash 3.2" {
-  local shells=(bash) shell body
-  old_bash && shells+=(/bin/bash)
-  for shell in "${shells[@]}"; do
+@test "an unset variable or a \${name:?} that stops the script fails it, on every bash, 3.2 included" {
+  local shell body
+  while IFS= read -r shell; do
     for body in 'echo "$no_such_variable"' 'f() { echo "${1:?f needs an argument}"; }
 f'; do
       at_exit_script "at_exit 'echo cleaned'
@@ -931,34 +944,35 @@ exit"
       [ "$status" -eq 1 ] || fail "$shell: a script stopped by $body exited $status: $output"
       [[ "$output" == *cleaned* ]] || fail "$shell: the command did not run: $output"
     done
-  done
+  done <<< "$(at_exit_shells)"
 }
 
-@test "where bash loses the status, an exit anywhere counts as a clean end, and ending without one fails, saying why" {
-  at_exit_script legacy 'at_exit "echo cleaned"
+@test "an exit anywhere is a clean end, and ending without one fails, saying why, on every bash" {
+  local shell
+  while IFS= read -r shell; do
+    at_exit_script 'at_exit "echo cleaned"
 f() { [ -n "" ] || exit 0; echo never; }
 f'
-  run bash "$BATS_TEST_TMPDIR/at-exit.sh"
-  [ "$status" -eq 0 ] || fail "an exit 0 inside a function was not a clean end: $status: $output"
-  at_exit_script legacy 'at_exit "echo cleaned"
+    run "$shell" "$BATS_TEST_TMPDIR/at-exit.sh"
+    [ "$status" -eq 0 ] || fail "$shell: an exit 0 inside a function was not a clean end: $status: $output"
+    at_exit_script 'at_exit "echo cleaned"
 echo work'
-  run bash "$BATS_TEST_TMPDIR/at-exit.sh"
-  [ "$status" -eq 1 ] || fail "a script that ended without exit was taken as clean: $status: $output"
-  [[ "$output" == *"::error::"*"ended without exit"* ]] || fail "no reason given: $output"
-  [[ "$output" == *cleaned* ]] || fail "the command did not run: $output"
+    run "$shell" "$BATS_TEST_TMPDIR/at-exit.sh"
+    [ "$status" -eq 1 ] || fail "$shell: a script that ended without exit was taken as clean: $status: $output"
+    [[ "$output" == *"::error::"*"ended without exit"* ]] || fail "$shell: no reason given: $output"
+    [[ "$output" == *cleaned* ]] || fail "$shell: the command did not run: $output"
+  done <<< "$(at_exit_shells)"
 }
 
-@test "at_exit tracks exits on bash 3.2 and only there" {
-  local shells=(bash) shell major
-  [ ! -x /bin/bash ] || shells+=(/bin/bash)
-  [ ! -x /opt/homebrew/bin/bash ] || shells+=(/opt/homebrew/bin/bash)
-  for shell in "${shells[@]}"; do
-    major="$("$shell" -c 'echo "${BASH_VERSINFO[0]}"')"
-    run "$shell" -c "source '$REPO_ROOT/scripts/lib/common.sh'; at_exit_tracks_exit"
-    if [ "$major" -lt 4 ]; then
-      [ "$status" -eq 0 ] || fail "$shell, bash $major, does not track its exits: $status"
-    else
-      [ "$status" -eq 1 ] || fail "$shell, bash $major, tracks its exits: $status"
-    fi
-  done
+@test "a subshell that calls at_exit is held to the same rule, and its parent's own exit is its own" {
+  local shell
+  while IFS= read -r shell; do
+    at_exit_script 'at_exit "echo parent"
+( at_exit "echo child"; echo work ) || echo "child failed $?"
+( at_exit "echo child2"; exit 0 )
+exit'
+    run "$shell" "$BATS_TEST_TMPDIR/at-exit.sh"
+    [ "$status" -eq 0 ] || fail "$shell: status $status: $output"
+    [[ "$output" == *$'work\n'*"ended without exit"*$'child\nchild failed 1\nchild2\nparent' ]] || fail "$shell: $output"
+  done <<< "$(at_exit_shells)"
 }

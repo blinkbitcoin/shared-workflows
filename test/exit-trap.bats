@@ -6,8 +6,8 @@
 # runs an EXIT trap after an unset variable (set -u) or a ${name:?} has stopped
 # the script with $? set to 0, and the script exits 0: a script that crashed
 # reported success, on every Mac that runs it with that bash. at_exit keeps
-# the status; on bash 3.2 it can only tell a clean end from that crash by an
-# `exit`, so the script's last command is one.
+# the status; it tells a clean end from that crash only by an `exit`, on
+# every bash, so the script's last command is one.
 #
 # Comment lines are left out: several say what was replaced, and why.
 load test_helper
@@ -26,9 +26,11 @@ EXIT_TRAP='
 # A runner adapter is sourced by host-setup.sh, whose own end is the one that
 # counts (the test below).
 NO_FINAL_EXIT='
-  FNR == 1 && FILENAME ~ /runner\/adapters\// { nextfile }
-  FNR == 1 { if (file != "" && uses && last !~ /^[[:space:]]*exit([[:space:]]|$)/) print file ": " last; file = FILENAME; uses = 0; last = "" }
-  /^[[:space:]]*(#|$)/ { next }
+  FNR == 1 { if (file != "" && uses && last !~ /^[[:space:]]*exit([[:space:]]|$)/) print file ": " last; file = FILENAME; uses = 0; last = ""; inside = 0 }
+  FNR == 1 && FILENAME ~ /runner\/adapters\// { file = ""; nextfile }
+  /^# at-exit:start/ { inside = 1 }
+  /^# at-exit:end$/ { inside = 0; next }
+  inside || /^[[:space:]]*(#|$)/ { next }
   /(^|[;&|({[:space:]])at_exit[[:space:]]/ && !/^[[:space:]]*at_exit\(\)/ { uses = 1 }
   { last = $0 }
   END { if (file != "" && uses && last !~ /^[[:space:]]*exit([[:space:]]|$)/) print file ": " last }
@@ -55,7 +57,7 @@ $hits"
   listed="$(tracked_scripts)"
   # shellcheck disable=SC2086 # one path per word: none has a space
   hits="$(cd "$REPO_ROOT" && awk "$NO_FINAL_EXIT" $listed)"
-  [ -z "$hits" ] || fail "on bash 3.2 at_exit takes a script that ends without exit for one an error stopped; end it with exit:
+  [ -z "$hits" ] || fail "at_exit takes a script that ends without exit for one an error stopped; end it with exit:
 $hits"
 }
 
@@ -73,8 +75,10 @@ $hits"
   printf '%s\n' 'f() { at_exit "rm -f x"; }' 'f' 'exit' '' > "$BATS_TEST_TMPDIR/exit.sh"
   printf '%s\n' 'at_exit() { :; }' 'echo no call' > "$BATS_TEST_TMPDIR/defines.sh"
   printf '%s\n' 'at_exit cleanup' 'exit 0' > "$BATS_TEST_TMPDIR/exit-zero.sh"
-  hits="$(awk "$NO_FINAL_EXIT" "$BATS_TEST_TMPDIR/no-exit.sh" "$BATS_TEST_TMPDIR/exit.sh" "$BATS_TEST_TMPDIR/defines.sh" "$BATS_TEST_TMPDIR/exit-zero.sh")"
-  [ "$hits" = "$BATS_TEST_TMPDIR/no-exit.sh: main \"\$@\"" ] || fail "expected only no-exit.sh, by its last command: $hits"
+  mkdir -p "$BATS_TEST_TMPDIR/runner/adapters"
+  printf '%s\n' 'f() { at_exit "rm -f x"; }' > "$BATS_TEST_TMPDIR/runner/adapters/sourced.sh"
+  hits="$(awk "$NO_FINAL_EXIT" "$BATS_TEST_TMPDIR/no-exit.sh" "$BATS_TEST_TMPDIR/runner/adapters/sourced.sh" "$BATS_TEST_TMPDIR/exit.sh" "$BATS_TEST_TMPDIR/defines.sh" "$BATS_TEST_TMPDIR/exit-zero.sh")"
+  [ "$hits" = "$BATS_TEST_TMPDIR/no-exit.sh: main \"\$@\"" ] || fail "expected only no-exit.sh, by its last command, also with an adapter after it: $hits"
 }
 
 @test "host-setup.sh, which sources the runner adapter that calls at_exit, ends with exit" {
@@ -95,7 +99,7 @@ $hits"
 @test "the script remote-setup.sh runs on the machine gets at_exit ahead of it and ends with exit" {
   local file="$REPO_ROOT/scripts/runner/remote-setup.sh" last
   # The machine has no common.sh, and the script calls at_exit.
-  grep -q 'declare -f at_exit at_exit_tracks_exit at_exit_run at_exit_return' "$file" || fail "remote() no longer sends at_exit with the script"
+  grep -q 'declare -f at_exit at_exit_run at_exit_return' "$file" || fail "remote() no longer sends at_exit with the script"
   last="$(awk "/^remote_script='/ { on = 1 } on && /'\$/ { print; exit }" "$file")"
   [ "$last" = "exit'" ] || fail "remote_script ends with $last, not exit"
 }

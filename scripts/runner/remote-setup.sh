@@ -360,7 +360,7 @@ remote() {
   local words="" argument helpers
   for argument in "$@"; do words+=" $(printf '%q' "$argument")"; done
   # The Mac has no common.sh: at_exit goes with the script, ahead of it.
-  helpers="$(declare -f at_exit at_exit_tracks_exit at_exit_run at_exit_return)" || die "could not read at_exit from common.sh"
+  helpers="$(declare -f at_exit at_exit_run at_exit_return)" || die "could not read at_exit from common.sh"
   # shellcheck disable=SC2029 # the arguments are quoted here to expand there
   ssh "$host" "bash -s --$words" <<<"$helpers
 $remote_script"

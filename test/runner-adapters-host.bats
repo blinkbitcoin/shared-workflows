@@ -60,7 +60,7 @@ setup() {
 # in_adapter BODY: BODY in a fresh bash that has sourced the macOS platform
 # layer and the adapter the way host-setup.sh does, with host-setup.sh's
 # free_gb beside them, and ending with exit as host-setup.sh does: the
-# adapter calls at_exit, which on bash 3.2 takes an end without exit for a
+# adapter calls at_exit, which takes an end without exit for a
 # crash.
 in_adapter() {
   run bash -c ": ; set -euo pipefail; . \"\$REPO_ROOT/scripts/lib/common.sh\"; . \"\$REPO_ROOT/scripts/setup/lib.sh\"

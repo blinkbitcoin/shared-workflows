@@ -248,9 +248,10 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   exits 0: a script that crashed reported success, on every Mac that ran it
   with that bash. `at_exit` (`scripts/lib/common.sh`; the plugin's scripts
   source `plugins/store-release/lib/at-exit.sh`, the same lines) keeps the
-  status. On bash 3.2 it tells a clean end from that crash only by an `exit`,
-  so the last command of a script that calls it is `exit`, and so is the end
-  of a subshell that calls it. `test/exit-trap.bats` fails naming any `trap
+  status. It tells a clean end from that crash only by an `exit`, and it
+  holds every bash to that, not only 3.2: the last command of a script that
+  calls it is `exit`, and so is the end of a subshell that calls it, and one
+  that is not fails its own tests on Linux as on a Mac. `test/exit-trap.bats` fails naming any `trap
   ... EXIT` under `scripts/`, `plugins/` or `packages/`, and any script that
   calls `at_exit` without ending in `exit`.
 - **Never set a locale as a command prefix in shell code.** Write
