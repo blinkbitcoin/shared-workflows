@@ -79,6 +79,7 @@ test('parseArgs takes --root and reasoned --allow entries, and rejects anything 
   });
   assert.throws(() => parseArgs(['--allow', 'install='], '/w'), /unexpected --allow install=/);
   assert.throws(() => parseArgs(['--root'], '/w'), /unexpected --root/);
+  assert.throws(() => parseArgs(['--allow'], '/w'), /unexpected --allow: pass/);
   assert.throws(() => parseArgs(['--nope', 'x'], '/w'), /unexpected --nope x/);
 });
 
