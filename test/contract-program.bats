@@ -213,7 +213,7 @@ JSON
   # one. Both bins now resolve argv[1] first.
   local bin="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$bin"
-  for f in "$REPO_ROOT"/packages/app-tooling/bin/*.mjs; do
+  for f in "$REPO_ROOT"/packages/app-tooling/dist/bin/*.mjs; do
     ln -s "$f" "$bin/$(basename "$f" .mjs)"
   done
 

@@ -90,9 +90,13 @@ test/               the bats suite + fixtures/ (consumer-min, the Expo caller th
 plugins/            store-release, the Claude Code plugin apps install (four store skills, each
                     with its offline suite under skills/<name>/tests); .claude-plugin/ at the
                     root is the marketplace that offers it
-packages/           app-tooling (tooling any repo installs; presets/ holds the presets every
-                    app extends and expo/ those only an Expo app does (and the 0.12 paths
-                    of presets/, kept as aliases), lib/platforms.mjs the platform versions;
+packages/           app-tooling (tooling any repo installs; its code is in src/ (bin/, lib/,
+                    presets/, expo/), TypeScript or JavaScript, which build.mjs compiles
+                    with tsc into dist/ at the same depth, committed (`make build-packages`;
+                    bin and exports point there, the tests at src/); presets/ holds the
+                    presets every app extends and expo/ those only an Expo app does (and
+                    the 0.12 paths of presets/, kept as aliases), lib/platforms.mts the
+                    platform versions;
                     sync/ what sync-tooling brings into an app: files/ the configuration and
                     CI callers it creates, app.mk the make targets every app includes,
                     dev-dependencies/ the npm versions it pins there,
