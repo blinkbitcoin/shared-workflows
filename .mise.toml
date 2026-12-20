@@ -40,7 +40,7 @@ ruby = "3.3"
 # app.config.ts fixture against them with the TypeScript 7 apps run, the
 # `@typescript/native` alias in sync/dev-dependencies/package.json. The two pins
 # move together, and platform-versions.test.mjs fails when they differ.
-"npm:typescript" = "7.1.0-beta"
+"npm:typescript" = "7.1.2"
 # `make test-package` runs `biome format` over the starters sync-tooling copies into an
 # app (sync-files.test.mjs), so they are already in the shape the app's own `biome check`
 # wants. The `@biomejs/biome` pin in sync/dev-dependencies/package.json is the version
