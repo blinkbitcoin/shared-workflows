@@ -127,9 +127,9 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
 | Target | |
 |---|---|
 | `make setup-hooks` | Install the git hooks (lefthook, from `.mise.toml`) — clone-wide, see the worktree rule |
-| `make check` | Everything self-ci runs: `check-ci`, `check-package-builds`, the five test suites, the version checks, `check-spell` and `check-secrets`; timed into `.timing/<run>/`, and ends by printing where the time went |
+| `make check` | Everything self-ci runs: `check-ci`, `check-package-builds`, the six test suites, the version checks, `check-spell` and `check-secrets`; timed into `.timing/<run>/`, and ends by printing where the time went |
 | `make check-ci` | The CI code: shellcheck over every script under `scripts/` (bash strict), actionlint over the workflows and composite actions, and zizmor's security audit of both (offline, medium and up; policy in `.github/zizmor.yml`, passed with `--config`) |
-| `make test` | Every test suite: `test-unit`, `test-package`, `test-story-contract`, `test-scripts` and `test-fastlane` |
+| `make test` | Every test suite: `test-unit`, `test-package`, `test-story-contract`, `test-scripts`, `test-fastlane` and `test-installed-packages` |
 | `make test-unit` | The bats suite over the scripts, the workflows' shape and the docs' facts; `TEST_UNIT_GROUP=<group>` runs one of the three groups CI runs side by side (`scripts/self/test-group.sh`) |
 | `make test-package` | `node:test` over every package under `packages/`, 100% lines, branches and functions |
 | `make test-story-contract` | Lint, typecheck and test `packages/story-contract` (TypeScript, with its own lockfile), 100% coverage over `src/` and `runtime/` |
@@ -137,6 +137,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
 | `make test-fastlane` | Unit tests of the Ruby lanes the package ships (`packages/app-tooling/fastlane`), under Bundler, gems in `.gems/` |
 | `make build-packages` | Build every package's `dist/` from its `src/`: its dependencies from its own lockfile, then its `build` script (`scripts/self/build-packages.sh`); `dist/` is committed, because an app installs a package from git, where pnpm runs no build |
 | `make check-package-builds` | Fail when a package's committed `dist/` is not what its `src/` builds: rebuild into the tree, then any difference under a `dist/` fails with the fix, `make build-packages` |
+| `make test-installed-packages` | Install every package as an app does, from a commit of the working tree (`git+file`) and from its tarball, into a scratch app, then run each program with `--help`, load each export and typecheck an app file whose one deliberate error must be caught (`scripts/self/test-installed-packages.sh`); nothing from GitHub, the registry only for a dependency pnpm's store lacks |
 | `make check-version-pins` | Fail when `scripts/lib/versions.sh` or the `[tools]` block of `.mise.toml` is not what `packages/app-tooling/versions.json` generates, or a workflow default disagrees with it |
 | `make check-tool-versions` | Fail when an installed tool is not the version `packages/app-tooling/versions.json` pins |
 | `make check-spell` | typos over the whole repo |

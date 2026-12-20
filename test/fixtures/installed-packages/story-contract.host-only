@@ -1,0 +1,3 @@
+# Subpaths of @blinkbitcoin/story-contract only their host loads, each with why
+# (scripts/self/test-installed-packages.sh resolves these and does not import them).
+./maestro/run-fixture.js a Maestro runScript: Maestro's JavaScript engine provides FIXTURE and the other globals it reads

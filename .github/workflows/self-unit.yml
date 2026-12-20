@@ -85,6 +85,10 @@ jobs:
       - run: make test-package
       - run: make test-story-contract
       - run: make test-scripts
+      # Each package installed as an app installs it, from a commit and from
+      # its tarball, then run, loaded and typechecked; after test-story-contract,
+      # whose install fills pnpm's store.
+      - run: make test-installed-packages
       - name: Timing report
         if: always()
         continue-on-error: true

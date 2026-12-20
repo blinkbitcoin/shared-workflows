@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, globSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -44,6 +45,23 @@ test('every file a program or module reads from the package directory is publish
       pkg.files.some((entry) => file === entry || file.startsWith(`${entry}/`) || entry.startsWith(`${file}/`)),
       `${file} is read at run time and not in the published file list`,
     );
+  }
+});
+
+// The tests run src/, and an app runs dist/: a relative import the build left
+// naming a file dist/ does not have (a module since moved to TypeScript, imported
+// by its .mts name from a JavaScript module copied as it was) loads in every
+// test here and fails in every app.
+test('every relative import in dist/ names a file dist/ has', () => {
+  const modules = globSync('dist/**/*.{mjs,cjs}', { cwd: import.meta.dirname });
+  assert.ok(modules.length > 80, `only ${modules.length} modules under dist/`);
+  for (const module of modules) {
+    const text = read(`./${module}`);
+    const imports = [...text.matchAll(/(?:from\s+|import\(\s*|require\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g)].map(([, specifier]) => specifier);
+    for (const specifier of imports) {
+      const target = path.join(path.dirname(module), specifier);
+      assert.ok(existsSync(new URL(`./${target}`, import.meta.url)), `${module} imports ${specifier}, and dist/ has no ${target}`);
+    }
   }
 });
 
