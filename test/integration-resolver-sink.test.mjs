@@ -18,6 +18,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import dgram from 'node:dgram';
 import { Resolver } from 'node:dns/promises';
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
@@ -417,4 +418,23 @@ test('run as a program, it says ready, answers, and exits 0 on SIGTERM', async (
   child.kill('SIGTERM');
   assert.equal(await exited, 0);
   assert.equal(lines(file)[0].host, 'program.example.org');
+});
+
+test('the sink listens for SIGTERM before it says ready, so a stop sent the moment it is ready ends it with 0', { timeout: 10_000 }, async () => {
+  const signals = new EventEmitter();
+  let listening = -1;
+  const stdout = {
+    write(text) {
+      if (!text.startsWith('ready')) return;
+      listening = signals.listenerCount('SIGTERM');
+      signals.emit('SIGTERM');
+    },
+  };
+  assert.equal(await main(['--log', path.join(scratch, 'ordered.jsonl'), '--dns-port', '0', '--http-port', '0', '--https-port', '0'], {
+    stdout,
+    stderr: sink(),
+    signals,
+    interfaces: () => ({ eth0: [{ family: 'IPv4', internal: false, address: '127.0.0.1' }] }),
+  }), 0);
+  assert.equal(listening, 1, 'the SIGTERM listener was in place when ready went out');
 });

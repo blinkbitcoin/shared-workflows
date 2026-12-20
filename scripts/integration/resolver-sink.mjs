@@ -261,11 +261,15 @@ export async function startSink({ address, log, ports, bind = '0.0.0.0', patienc
   }
 }
 
-/** A promise that resolves on the first SIGTERM or SIGINT. */
-function whenSignalled() {
+/**
+ * A promise that resolves on the first SIGTERM or SIGINT SIGNALS emits. Made
+ * before the ready line goes out: a stop sent the moment a caller reads it
+ * would otherwise find no listener, and the default action kills the process.
+ */
+function whenSignalled(signals) {
   return new Promise((resolve) => {
-    process.once('SIGTERM', resolve);
-    process.once('SIGINT', resolve);
+    signals.once('SIGTERM', resolve);
+    signals.once('SIGINT', resolve);
   });
 }
 
@@ -289,6 +293,7 @@ export async function main(
     append = appendFileSync,
     interfaces = os.networkInterfaces,
     stopped,
+    signals = process,
   } = {},
 ) {
   let values;
@@ -325,8 +330,9 @@ export async function main(
     stderr.write(`resolver-sink: could not listen: ${error.message}\n`);
     return 1;
   }
+  const stop = stopped ?? whenSignalled(signals);
   stdout.write(`ready dns=${running.ports.dns} http=${running.ports.http} https=${running.ports.https} address=${address}\n`);
-  await (stopped ?? whenSignalled());
+  await stop;
   await running.close();
   return 0;
 }

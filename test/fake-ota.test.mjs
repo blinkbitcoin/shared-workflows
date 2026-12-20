@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import https from 'node:https';
 import { tmpdir } from 'node:os';
@@ -377,4 +378,18 @@ test('run as a program, it says ready and stops on SIGTERM with exit 0', async (
   }
   child.kill('SIGTERM');
   assert.equal(await new Promise((resolve) => child.on('exit', resolve)), 0);
+});
+
+test('the fake listens for SIGTERM before it says ready, so a stop sent the moment it is ready ends it with 0', { timeout: 10_000 }, async () => {
+  const signals = new EventEmitter();
+  let listening = -1;
+  const stdout = {
+    write(text) {
+      if (!text.startsWith('ready')) return;
+      listening = signals.listenerCount('SIGTERM');
+      signals.emit('SIGTERM');
+    },
+  };
+  assert.equal(await main(['--log', path.join(scratch, 'ordered.jsonl'), '--cert', cert, '--key', key, '--app-id', APP, '--token', TOKEN, '--port', '0'], { stdout, stderr: sink(), signals }), 0);
+  assert.equal(listening, 1, 'the SIGTERM listener was in place when ready went out');
 });
