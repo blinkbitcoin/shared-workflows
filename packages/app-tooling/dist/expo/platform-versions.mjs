@@ -16,7 +16,7 @@
 // sync-tooling installs). An app may ask for more than a version here, never
 // less: a lower value is an error naming the version, not a build the stores
 // refuse later.
-import { PLATFORMS, versionAtLeast } from '../lib/platforms.mts';
+import { PLATFORMS, versionAtLeast } from '../lib/platforms.mjs';
 
 const PLUGIN = 'expo-build-properties';
 

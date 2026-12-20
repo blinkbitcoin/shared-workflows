@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { runShards } from '../lib/orchestrator.mjs';
 import { createProviderRegistry } from '../lib/provider.mjs';
@@ -112,7 +114,11 @@ export const main = async (argv, deps = {}) => {
 };
 
 /* node:coverage disable */
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Run as a program through a link too: a package manager installs the program
+// into node_modules/.bin as a link, and node loads the file it points at, so
+// import.meta.url is the real path while argv[1] is the link. Compared as they
+// were, `pnpm exec shard-runner` printed nothing and exited 0.
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   main(process.argv.slice(2)).then((code) => {
     process.exitCode = code;
   });

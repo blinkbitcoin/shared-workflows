@@ -92,6 +92,14 @@ build-packages: ## Build every package's dist/ from its src/: its dependencies f
 	$(TIMED) bash scripts/self/build-packages.sh
 check-package-builds: ## Fail when a package's committed dist/ is not what its src/ builds (fix: make build-packages)
 	$(TIMED) bash scripts/self/build-packages.sh --check
+# Each package installed the two ways an app gets it, from a commit of the
+# working tree (git+file, as an app's package.json names it) and from its
+# tarball, into a scratch app: every program answers --help, every export
+# loads, and an app file's deliberate type error is caught. Nothing comes from
+# GitHub; --registry lets pnpm fetch a dependency its store lacks (story-contract
+# has some) from the registry. See scripts/self/test-installed-packages.sh.
+test-installed-packages: ## Install every package as an app does, from a local commit and from its tarball, then run its programs, load its exports and typecheck an app file
+	$(TIMED) bash scripts/self/test-installed-packages.sh --registry
 check-tool-versions: ## Fail when an installed tool is not the version the baseline pins
 	$(TIMED) node packages/app-tooling/dist/bin/check-tool-versions.mjs
 # Every package under packages/, at 100% lines, branches and functions. The
@@ -134,9 +142,9 @@ check-secrets: ## Scan the whole git history for committed secrets (gitleaks)
 # The report is advice, never a gate: the leading `-` lets make carry on past a
 # report that fails, so timing adds no way for `make check` (the pre-push hook)
 # to fail.
-test: test-unit test-package test-story-contract test-scripts test-fastlane ## Every test suite: bats, the packages, the Node scripts and the Ruby lanes
+test: test-unit test-package test-story-contract test-scripts test-fastlane test-installed-packages ## Every test suite: bats, the packages, the Node scripts, the Ruby lanes and the packages as an app installs them
 	-$(MISE) node scripts/self/timing-report.mjs $(TIMING_DIR)
-check: check-ci check-package-builds test-unit test-package test-story-contract test-scripts test-fastlane check-version-pins check-tool-versions check-spell check-secrets ## Everything self-ci runs
+check: check-ci check-package-builds test-unit test-package test-story-contract test-scripts test-fastlane test-installed-packages check-version-pins check-tool-versions check-spell check-secrets ## Everything self-ci runs
 	-$(MISE) node scripts/self/timing-report.mjs $(TIMING_DIR)
 report-timing: ## Show where the last check or test run spent its time
 	$(MISE) node scripts/self/timing-report.mjs
@@ -193,4 +201,4 @@ setup-hooks: ## Install the git hooks (lefthook) - affects the whole clone, not 
 	$(MISE) lefthook install
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
-.PHONY: build-packages check-package-builds check-ci check-secrets report-timing test test-unit test-package test-story-contract test-scripts test-fastlane check-version-pins check-tool-versions check-spell check test-smoke-local test-smoke-local-android test-launch-arguments test-integration prune-integration-caches report-run-timing check-dependency-age setup-hooks help
+.PHONY: build-packages check-package-builds test-installed-packages check-ci check-secrets report-timing test test-unit test-package test-story-contract test-scripts test-fastlane check-version-pins check-tool-versions check-spell check test-smoke-local test-smoke-local-android test-launch-arguments test-integration prune-integration-caches report-run-timing check-dependency-age setup-hooks help

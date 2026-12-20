@@ -1,0 +1,4 @@
+# Subpaths of @blinkbitcoin/app-tooling only their host loads, each with why
+# (scripts/self/test-installed-packages.sh resolves these and does not import them).
+./expo/jest/setup-console a Jest setupFilesAfterEnv file: it registers hooks on the globals Jest provides
+./expo/jest/mocks/expo-updates a Jest moduleNameMapper stand-in: it is built with jest.fn, a global only Jest defines

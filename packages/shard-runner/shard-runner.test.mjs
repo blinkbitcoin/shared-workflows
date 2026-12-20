@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -90,6 +90,16 @@ describe('shard-runner CLI', () => {
     const cliPath = fileURLToPath(new URL('./bin/shard-runner.mjs', import.meta.url));
     const helpOut = execFileSync(process.execPath, [cliPath, '--help'], { encoding: 'utf8' });
     assert.ok(helpOut.includes('shard-runner plan'));
+
+    // Through a link, as node_modules/.bin installs it: it still runs.
+    const linkDir = mkdtempSync(path.join(tmpdir(), 'odr-link-'));
+    try {
+      symlinkSync(cliPath, path.join(linkDir, 'shard-runner'));
+      const linkedOut = execFileSync(process.execPath, [path.join(linkDir, 'shard-runner'), '--help'], { encoding: 'utf8' });
+      assert.ok(linkedOut.includes('shard-runner plan'), 'run through a link, the program printed no usage');
+    } finally {
+      rmSync(linkDir, { recursive: true, force: true });
+    }
 
     const emptyDir = mkdtempSync(path.join(tmpdir(), 'odr-cli-'));
     try {

@@ -213,6 +213,6 @@
     "typescript": "7.1.0-beta"
   },
   "scripts": {
-    "build": "node build.mjs"
+    "build": "node build.mjs ."
   }
 }
