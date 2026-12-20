@@ -10,7 +10,7 @@
 // inputs, images and text, and which props name them, are its options, with
 // React Native's (and @rn-vui's) as the defaults. The oxlint preset loads it
 // from this package's own path and turns the rule on; an app passes its own
-// lists through the preset's `a11y` option (presets/oxlint.mjs).
+// lists through the preset's `a11y` option (presets/oxlint.mts).
 
 /**
  * @typedef {object} Options

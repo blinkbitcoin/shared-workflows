@@ -7,7 +7,7 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import plugin, { DEFAULT_OPTIONS, elementName } from './src/presets/oxlint-a11y.mjs';
-import { createOxlintConfig } from './src/presets/oxlint.mjs';
+import { createOxlintConfig } from './src/presets/oxlint.mts';
 
 // oxlint is the app's, not this package's: the rule runs here under the oxlint
 // .mise.toml pins (versions.json), the same version apps install, through its

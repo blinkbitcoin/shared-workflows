@@ -17,7 +17,7 @@
 // plist spells out a package type other than APPL). One it cannot read
 // (another build setting in the path, or no file there) is named as unchecked.
 import path from 'node:path';
-import { PLATFORMS, versionAtLeast } from './platforms.mjs';
+import { PLATFORMS, versionAtLeast } from './platforms.mts';
 
 /** Build settings only a test bundle has: a unit test's host and loader, a UI test's target. */
 const TEST_BUNDLE = /\b(?:TEST_HOST|BUNDLE_LOADER|TEST_TARGET_NAME) = /;

@@ -159,7 +159,7 @@ test("Biome 2.6's React rules: off where oxlint owns them, otherwise as the base
 });
 
 test("a rule the base turns off as a duplicate is one the oxlint preset enables", async () => {
-  const { RULES } = await import('./src/presets/oxlint.mjs');
+  const { RULES } = await import('./src/presets/oxlint.mts');
   assert.equal(RULES['react/no-string-refs'], 'error', 'noReactStringRefs is off because oxlint runs this');
   assert.equal(RULES['react/static-components'], 'error', 'components defined inside others are oxlint\'s to report');
 });
