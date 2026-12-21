@@ -1,6 +1,6 @@
 {
   "name": "@blinkbitcoin/shard-runner",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Pluggable on-demand E2E runner toolbox: shard user-story flows by namespace, area, group, or family and execute across Namespace.so, local parallel emulators, or custom providers.",
   "license": "MIT",
   "type": "module",
