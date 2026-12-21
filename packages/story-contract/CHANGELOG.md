@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.0](https://github.com/blinkbitcoin/shared-workflows/compare/story-contract-v0.1.0...story-contract-v0.2.0) (2026-12-21)
+
+
+### Features
+
+* **story-contract:** add react-navigation app-map scanner and raise secrets timeout ([#304](https://github.com/blinkbitcoin/shared-workflows/issues/304)) ([2b27af1](https://github.com/blinkbitcoin/shared-workflows/commit/2b27af1e39884173af80f0997c7c5f2e5d3481ce))
+
+
+### Bug Fixes
+
+* **story-contract:** ship compiled dist/*.mjs for node_modules consumers ([#292](https://github.com/blinkbitcoin/shared-workflows/issues/292)) ([498a5ee](https://github.com/blinkbitcoin/shared-workflows/commit/498a5ee4aea9886a5516436f7768bca1e1693c48))
+
 ## [0.1.0](https://github.com/blinkbitcoin/shared-workflows/compare/story-contract-v0.1.0...story-contract-v0.1.0) (2026-12-19)
 
 
