@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1](https://github.com/blinkbitcoin/shared-workflows/compare/shard-runner-v0.1.0...shard-runner-v0.1.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* run shard-runner when it is started through node_modules/.bin ([#298](https://github.com/blinkbitcoin/shared-workflows/issues/298)) ([5042474](https://github.com/blinkbitcoin/shared-workflows/commit/50424744cd7486ee398d638b11813962517b6c73))
+* **tooling:** re-export shard-runner's modules through their .mjs paths, as TypeScript requires ([#302](https://github.com/blinkbitcoin/shared-workflows/issues/302)) ([9415def](https://github.com/blinkbitcoin/shared-workflows/commit/9415def4504f095077ef229409ef44f261ba8fd6))
+
 ## [0.1.0](https://github.com/blinkbitcoin/shared-workflows/compare/shard-runner-v0.1.0...shard-runner-v0.1.0) (2026-12-19)
 
 
