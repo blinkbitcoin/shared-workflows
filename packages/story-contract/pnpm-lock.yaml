@@ -191,6 +191,12 @@ importers:
       '@babel/core':
         specifier: 7.29.0
         version: 7.29.0(supports-color@7.2.0)
+      '@babel/parser':
+        specifier: 7.29.18
+        version: 7.29.18
+      '@babel/types':
+        specifier: 7.29.18
+        version: 7.29.18
       '@cucumber/cucumber-expressions':
         specifier: 20.2.0
         version: 20.2.0
