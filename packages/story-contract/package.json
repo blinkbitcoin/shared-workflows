@@ -1,6 +1,6 @@
 {
   "name": "@blinkbitcoin/story-contract",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "User stories as an executable contract: import, resolve, compile and run them against an app.",
   "license": "MIT",
   "type": "module",
