@@ -862,6 +862,53 @@ export default {
 };
 ```
 
+`.editorconfig` (created once if missing, then owned by the app):
+
+```ini
+# EditorConfig helps maintain consistent coding styles across editors and IDEs.
+# https://editorconfig.org
+# Keep defaults aligned with biome.json (useEditorconfig: true).
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 2
+max_line_length = 100
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.md]
+trim_trailing_whitespace = false
+
+[{Makefile,*.mk}]
+indent_style = tab
+
+[*.{kt,kts,java,gradle,swift,m,mm,h}]
+indent_size = 4
+
+[*.{pbxproj,xcscheme}]
+indent_style = tab
+
+[*.bat]
+end_of_line = crlf
+```
+
+`.gitattributes`:
+
+```gitattributes
+*.pbxproj -text
+*.bat text eol=crlf
+```
+
+`.git-blame-ignore-revs`:
+
+```text
+# Formatting-only commits, skipped by `git blame`
+# (`git config blame.ignoreRevsFile .git-blame-ignore-revs`; GitHub reads this file automatically).
+```
+
 `lefthook.yml` is the template's own, shown under [lefthook](#lefthook).
 
 The Makefile, followed by the block of the gates CI runs:
@@ -924,6 +971,28 @@ export default defineConfig(createOxlintConfig({ stack: 'bare' }));
   "exclude": ["node_modules", "ios", "android", ".workflows", ".claude/worktrees"]
 }
 ```
+
+### What stays app-specific
+
+The contract and `sync-tooling` intentionally leave the following root files to
+each consumer repository — `check-contract` does not require them and
+`sync-tooling` never overwrites an existing file:
+
+- **App runtime and bundler specifics:** entry points (`index.tsx`),
+  `babel.config.*`, `react-native.config.*`, `firebase.json`, `.svgrrc`, and
+  app-specific Metro resolvers or plugins (beyond `.workflows/` and
+  `.claude/worktrees/` blocking in `metro.config.*`).
+- **App codegen and i18n:** `codegen.yml`, `.typesafe-i18n.json`, and committed
+  GraphQL schemas.
+- **App Jest helpers:** `jest.setup.*`, `jest.setup-after-env.*`, and custom
+  Jest environments.
+- **Local dev, Nix, and environment files:** `flake.nix`, `flake.lock`
+  (inspected by `check-dependency-age` only when present), `.envrc`,
+  `.env.local*`, `.ruby-version`, and `.editorconfig` (created once by
+  `sync-tooling` if missing, then owned by the app).
+- **Repo-specific secret fingerprints and documentation:** `.gitleaksignore`
+  (per-repository git history fingerprints), `AGENTS.md`, `README.md`,
+  `CONTRIBUTING.md`, and `LICENSE`.
 
 ## The app suites
 

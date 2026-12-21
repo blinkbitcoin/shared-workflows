@@ -132,9 +132,9 @@ test('--check on a fresh app names every difference, changes nothing, and fails'
   assert.ok(error.includes(`the "check:lint" script is missing; the shared one is "${SHARED_SCRIPTS['check:lint']}"`));
   assert.ok(error.includes(`oxlint is missing; the shared version is ${devDependencies.pins.oxlint}`));
   assert.ok(error.includes('jest-expo is missing: expo install jest-expo'));
-  // 14 scripts, the pins, 4 SDK-tied packages, 6 callers, 9 configuration files,
+  // 14 scripts, the pins, 4 SDK-tied packages, 6 callers, 12 configuration files,
   // 2 ignore lines, the .mise.toml block, the Makefile and pnpm-workspace.yaml's allowBuilds.
-  assert.equal(error.at(-1), `sync-tooling: ${14 + EXPO_PINS.length + 4 + 6 + 9 + 2 + 1 + 1 + 1} difference(s); run sync-tooling to apply them`);
+  assert.equal(error.at(-1), `sync-tooling: ${14 + EXPO_PINS.length + 4 + 6 + 12 + 2 + 1 + 1 + 1} difference(s); run sync-tooling to apply them`);
 });
 
 test("an app's own script is kept and noted, a version written another way is set, and a dependency stays where it is", () => {
@@ -1200,4 +1200,18 @@ test('doctor findings carry the links, and a copy with none says so', () => {
   assert.deepEqual(syncFindings(linked, { io }).linked, [{ name: '@blinkbitcoin/app-tooling', field: 'devDependencies', spec: LINK('/some/clone') }]);
   assert.deepEqual(syncFindings(app(BARE), { io }).linked, []);
   assert.deepEqual(syncFindings(app('{'), { io }).linked, []);
+});
+
+test('sync-tooling creates .editorconfig, .gitattributes, and .git-blame-ignore-revs when missing, and never overwrites an existing .editorconfig', () => {
+  const fresh = app(BARE);
+  assert.equal(run([], fresh).code, 0);
+  assert.match(text(fresh, '.editorconfig'), /root = true/);
+  assert.match(text(fresh, '.gitattributes'), /\*\.pbxproj -text/);
+  assert.match(text(fresh, '.git-blame-ignore-revs'), /git blame/);
+
+  const custom = app(BARE);
+  const appOwned = 'root = true\n\n[*]\nindent_size = 4\n';
+  writeFileSync(path.join(custom, '.editorconfig'), appOwned);
+  assert.equal(run([], custom).code, 0);
+  assert.equal(text(custom, '.editorconfig'), appOwned, 'existing app-owned .editorconfig stays untouched');
 });

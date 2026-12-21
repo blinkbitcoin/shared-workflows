@@ -37,6 +37,9 @@ JSON
   with_shared_pins "$dir/package.json"
   printf '[tools]\nnode = "24"\npnpm = "12"\n' > "$dir/.mise.toml"
   : > "$dir/pnpm-lock.yaml"
+  : > "$dir/pnpm-workspace.yaml"
+  : > "$dir/commitlint.config.mjs"
+  : > "$dir/lefthook.yml"
 }
 
 # A consumer that calls check.yml and has nothing it needs.

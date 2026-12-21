@@ -31,6 +31,9 @@ export const FILES = [
   { path: 'knip.json', from: { expo: 'common/knip.json', bare: 'common/knip.json' } },
   { path: 'lefthook.yml', from: { expo: 'common/lefthook.yml', bare: 'common/lefthook.yml' } },
   { path: 'commitlint.config.mjs', from: { expo: 'common/commitlint.config.mjs', bare: 'common/commitlint.config.mjs' } },
+  { path: '.editorconfig', from: { expo: 'common/.editorconfig', bare: 'common/.editorconfig' } },
+  { path: '.gitattributes', from: { expo: 'common/.gitattributes', bare: 'common/.gitattributes' } },
+  { path: '.git-blame-ignore-revs', from: { expo: 'common/.git-blame-ignore-revs', bare: 'common/.git-blame-ignore-revs' } },
   { path: 'jest.config.ts', from: { expo: 'expo/jest.config.ts' }, profile: 'unit' },
   // The settings' starter is the package's own defaults file, which says to copy it.
   { path: 'security-settings.json', from: { expo: '../../security-settings.json', bare: '../../security-settings.json' }, profile: 'security' },
