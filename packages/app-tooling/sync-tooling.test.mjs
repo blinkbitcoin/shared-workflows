@@ -1201,3 +1201,17 @@ test('doctor findings carry the links, and a copy with none says so', () => {
   assert.deepEqual(syncFindings(app(BARE), { io }).linked, []);
   assert.deepEqual(syncFindings(app('{'), { io }).linked, []);
 });
+
+test('sync-tooling creates .editorconfig, .gitattributes, and .git-blame-ignore-revs when missing, and never overwrites an existing .editorconfig', () => {
+  const fresh = app(BARE);
+  assert.equal(run([], fresh).code, 0);
+  assert.match(text(fresh, '.editorconfig'), /root = true/);
+  assert.match(text(fresh, '.gitattributes'), /\*\.pbxproj -text/);
+  assert.match(text(fresh, '.git-blame-ignore-revs'), /git blame/);
+
+  const custom = app(BARE);
+  const appOwned = 'root = true\n\n[*]\nindent_size = 4\n';
+  writeFileSync(path.join(custom, '.editorconfig'), appOwned);
+  assert.equal(run([], custom).code, 0);
+  assert.equal(text(custom, '.editorconfig'), appOwned, 'existing app-owned .editorconfig stays untouched');
+});

@@ -545,25 +545,27 @@ console.log(JSON.stringify(config));`;
     assert.ok(esm.includes("Metro's resolver.blockList does not block .workflows"), esm.join('\n'));
   });
 
-  test('main loads a TypeScript metro.config.ts and validates its blockList', () => {
-    const tsRepo = realpathSync(mkdtempSync(path.join(work, 'metro-ts-')));
-    writeFileSync(path.join(tsRepo, 'package.json'), '{"name":"metro-ts","type":"module"}\n');
-    writeFileSync(
-      path.join(tsRepo, 'metro.config.ts'),
-      [
-        "import path from 'node:path';",
-        'const root: string = import.meta.dirname;',
-        'const config: { resolver: { blockList: RegExp[] } } = {',
-        "  resolver: { blockList: [new RegExp('^' + path.join(root, '.workflows') + '/.*')] },",
-        '};',
-        'export default config;',
-        '',
-      ].join('\n'),
-    );
-    const out = [];
-    const code = main(['--root', tsRepo, '--directory', '.workflows', '--native-stack', 'bare'], { log: (l) => out.push(l), error: (l) => out.push(l), grep: () => [] });
-    assert.equal(code, 0, out.join('\n'));
-    assert.match(out.join('\n'), /Metro/);
+  test('main loads a TypeScript metro.config.ts and validates its blockList (both module and CJS packages)', () => {
+    for (const pkg of ['{"name":"metro-ts","type":"module"}\n', '{"name":"metro-ts-cjs"}\n']) {
+      const tsRepo = realpathSync(mkdtempSync(path.join(work, 'metro-ts-')));
+      writeFileSync(path.join(tsRepo, 'package.json'), pkg);
+      writeFileSync(
+        path.join(tsRepo, 'metro.config.ts'),
+        [
+          "import path from 'node:path';",
+          'const root: string = import.meta.dirname;',
+          'const config: { resolver: { blockList: RegExp[] } } = {',
+          "  resolver: { blockList: [new RegExp('^' + path.join(root, '.workflows') + '/.*')] },",
+          '};',
+          'export default config;',
+          '',
+        ].join('\n'),
+      );
+      const out = [];
+      const code = main(['--root', tsRepo, '--directory', '.workflows', '--native-stack', 'bare'], { log: (l) => out.push(l), error: (l) => out.push(l), grep: () => [] });
+      assert.equal(code, 0, out.join('\n'));
+      assert.match(out.join('\n'), /Metro/);
+    }
   });
 
   test('main runs the installed oxlint with --print-config on the configuration it found', () => {

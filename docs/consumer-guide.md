@@ -862,6 +862,8 @@ export default {
 };
 ```
 
+`.editorconfig` (created once if missing, then owned by the app):
+
 ```ini
 # EditorConfig helps maintain consistent coding styles across editors and IDEs.
 # https://editorconfig.org
@@ -893,10 +895,14 @@ indent_style = tab
 end_of_line = crlf
 ```
 
+`.gitattributes`:
+
 ```gitattributes
 *.pbxproj -text
 *.bat text eol=crlf
 ```
+
+`.git-blame-ignore-revs`:
 
 ```text
 # Formatting-only commits, skipped by `git blame`

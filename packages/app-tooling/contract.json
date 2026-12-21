@@ -105,7 +105,7 @@
     {
       "id": "file.commitlint-config",
       "kind": "file",
-      "target": ["commitlint.config.mjs", "commitlint.config.js", "commitlint.config.cjs", "commitlint.config.ts"],
+      "target": ["commitlint.config.mjs", "commitlint.config.js", "commitlint.config.cjs", "commitlint.config.ts", "commitlint.config.mts", "commitlint.config.cts"],
       "profile": "checks",
       "neededBy": "check.yml (commits) and pr-title.yml, through scripts/checks/commits.sh",
       "toggle": "check.yml:commits",
