@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.16.0](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.15.1...app-tooling-v0.16.0) (2026-12-21)
+
+
+### Features
+
+* **app-tooling:** require root tooling configs, support metro.config.ts, and add hygiene starters ([#303](https://github.com/blinkbitcoin/shared-workflows/issues/303)) ([9d03433](https://github.com/blinkbitcoin/shared-workflows/commit/9d03433f3290787074317b2c2c72a254fc39e821))
+
+
+### Bug Fixes
+
+* **app-tooling:** test the paths no test ran, so the coverage gate stops failing at random ([#296](https://github.com/blinkbitcoin/shared-workflows/issues/296)) ([4d9c55c](https://github.com/blinkbitcoin/shared-workflows/commit/4d9c55c7db4fa5ab7f244ae2267d1dd85eca7706))
+* **lib:** keep a script's failure when bash 3.2 runs its EXIT trap ([#301](https://github.com/blinkbitcoin/shared-workflows/issues/301)) ([2100e72](https://github.com/blinkbitcoin/shared-workflows/commit/2100e721865805b2fad627a28e8161f0ac2af615))
+
 ## [0.15.1](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.15.0...app-tooling-v0.15.1) (2026-12-19)
 
 
