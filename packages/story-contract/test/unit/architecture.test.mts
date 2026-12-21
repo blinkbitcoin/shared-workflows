@@ -13,7 +13,16 @@ import { fileURLToPath } from 'node:url';
  * process globals.
  */
 
-type Layer = 'domain' | 'ports' | 'app' | 'adapters' | 'cli' | 'dsl' | 'testing' | 'runtime';
+type Layer =
+  | 'domain'
+  | 'ports'
+  | 'app'
+  | 'adapters'
+  | 'cli'
+  | 'dsl'
+  | 'testing'
+  | 'runtime'
+  | 'react-navigation';
 
 type Rule = {
   readonly imports: readonly Layer[];
@@ -46,6 +55,13 @@ const RULES: Readonly<Record<Layer, Rule>> = {
   // What runs inside the consumer's bundler (Metro): its config helper and transformer,
   // on the domain, with Node, packages (istanbul's plugin) and the process's environment.
   runtime: { imports: ['domain', 'runtime'], builtins: /^node:/, packages: true, globals: true },
+  // React Navigation AST scanner that builds an app-map.json from a bare RN app's navigators.
+  'react-navigation': {
+    imports: ['dsl', 'testing', 'react-navigation'],
+    builtins: /^node:/,
+    packages: true,
+    globals: false,
+  },
   // The public helpers for a consumer's step tests: the real resolver, no I/O.
   testing: {
     imports: ['domain', 'ports', 'adapters', 'dsl', 'testing'],

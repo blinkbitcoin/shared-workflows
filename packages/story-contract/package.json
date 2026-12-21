@@ -41,6 +41,10 @@
       "types": "./dist/domain/fixture-catalog.d.mts",
       "default": "./dist/domain/fixture-catalog.mjs"
     },
+    "./react-navigation": {
+      "types": "./dist/react-navigation/index.d.mts",
+      "default": "./dist/react-navigation/index.mjs"
+    },
     "./runtime/metro": {
       "types": "./dist/runtime/metro.d.mts",
       "default": "./dist/runtime/metro.mjs"
@@ -69,6 +73,8 @@
   },
   "dependencies": {
     "@babel/core": "7.29.0",
+    "@babel/parser": "7.29.18",
+    "@babel/types": "7.29.18",
     "@anthropic-ai/sdk": "1.19.0",
     "@cucumber/cucumber-expressions": "20.2.0",
     "@cucumber/gherkin": "43.1.0",
