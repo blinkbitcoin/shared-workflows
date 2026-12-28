@@ -29,6 +29,7 @@ import {
   swipe,
   Then,
   tap,
+  testId,
   text,
   type,
   When,
@@ -60,11 +61,12 @@ describe('step DSL', () => {
 
   it('builds selectors and actions', () => {
     assert.deepEqual(
-      [text('a'), a11y('b'), designId('c')],
+      [text('a'), a11y('b'), designId('c'), testId('d')],
       [
         { kind: 'text', value: 'a' },
         { kind: 'a11yLabel', value: 'b' },
         { kind: 'designId', value: 'c' },
+        { kind: 'testId', value: 'd' },
       ],
     );
     const target = text('t');

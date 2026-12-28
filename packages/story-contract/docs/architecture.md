@@ -55,7 +55,7 @@ runtime/     (outside src) the coverage module the app of a coverage run sends i
 | `LlmProposer`      | `cliLlmProposer` (one per row of `CLI_PROVIDERS`: claude, codex, agy, gemini, kimi, grok), `anthropicApiProposer` (the SDK); `cachedProposer` and `budgetedProposer` in `app/` wrap one |                             |
 | `TypeChecker`      | `tscTypeChecker`: the library's TypeScript over generated files                                                                                                                         |                             |
 | `ModuleLoader`     | the CLI's runtime, loading a module past the module cache                                                                                                                               |                             |
-| `SelectorStrategy` | `defaultSelectorStrategy`: text and labels, prefixes and patterns as regular expressions; `designId` is unsupported                                                                     | `SvgDesignSelectorStrategy` |
+| `SelectorStrategy` | `defaultSelectorStrategy`: text, labels and element ids (`testId`) as they are, prefixes and patterns as regular expressions; `designId` is unsupported                                 | `SvgDesignSelectorStrategy` |
 | `StringCatalog`    | `i18nStringCatalog` (a translation tree, and its strings for the LLM's context), `openStringCatalog`                                                                                    |                             |
 | `AppMap`           | `jsonAppMap` (the consumer's map, checked as it is read: navigation by screen name and namespace, the namespaces its paths name, and its text for the LLM's context), `emptyAppMap`     |                             |
 | `Emitter`          | `maestroYamlEmitter`: plans → Maestro flows and their config.yaml                                                                                                                       |                             |
@@ -114,6 +114,7 @@ requirements join the step's,
 and when the map cannot tell, a declined step is pending on the map's reason
 (`unknown-screen`) rather than as declined. The text and accessibility-label selectors a
 step's actions use are looked up in the `StringCatalog`; a miss leaves the scenario pending.
+An element id (`testId`) is no text of the app and is looked up nowhere.
 
 ## Propose pipeline
 
