@@ -1,0 +1,18 @@
+{
+  // Type checking of what runs inside an app's Jest (src/jest) and its tests. They are React
+  // Native code: Babel compiles them, a bundler's rules resolve them, and they use the
+  // browser's names for what Node has as well (fetch, WebSocket).
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["esnext", "dom", "dom.iterable"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "customConditions": ["react-native"],
+    "jsx": "react-jsx",
+    "types": ["node", "react-native", "jest"],
+    // Lists of elements are walked by index throughout; an app's own settings leave this off.
+    "noUncheckedIndexedAccess": false
+  },
+  "include": ["src/jest", "test/jest"],
+  "exclude": ["test/jest/libraries"]
+}

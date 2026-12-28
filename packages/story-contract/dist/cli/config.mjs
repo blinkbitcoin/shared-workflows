@@ -12,8 +12,8 @@ export const loadDefault = async (runtime, file) => {
         return fail('config', `cannot load ${file}: ${error.message}`);
     }
 };
+const orNull = (at, relative) => (relative === null ? null : at(relative));
 const absoluteCoverage = (at, coverage) => {
-    const optional = (relative) => (relative === null ? null : at(relative));
     return {
         ...coverage,
         root: at(coverage.root),
@@ -21,27 +21,29 @@ const absoluteCoverage = (at, coverage) => {
         raw: at(coverage.raw),
         out: at(coverage.out),
         decisions: at(coverage.decisions),
-        jest: optional(coverage.jest),
-        knip: optional(coverage.knip),
+        jest: orNull(at, coverage.jest),
+        knip: orNull(at, coverage.knip),
     };
 };
 const absolute = (base, contract) => {
     const at = (relative) => path.resolve(base, relative);
+    const { jest } = contract;
     return {
         ...contract,
         steps: at(contract.steps),
-        strings: contract.strings === null ? null : at(contract.strings),
-        appMap: contract.appMap === null ? null : at(contract.appMap),
+        strings: orNull(at, contract.strings),
+        appMap: orNull(at, contract.appMap),
         overrides: at(contract.overrides),
         reports: at(contract.reports),
         flows: at(contract.flows),
         fixtureScript: at(contract.fixtureScript),
-        fixtures: contract.fixtures === null ? null : at(contract.fixtures),
-        fixtureCatalog: contract.fixtureCatalog === null ? null : at(contract.fixtureCatalog),
-        declinedPatterns: contract.declinedPatterns === null ? null : at(contract.declinedPatterns),
+        fixtures: orNull(at, contract.fixtures),
+        fixtureCatalog: orNull(at, contract.fixtureCatalog),
+        declinedPatterns: orNull(at, contract.declinedPatterns),
         fixtureFlows: Object.fromEntries(Object.entries(contract.fixtureFlows).map(([name, flow]) => [name, at(flow)])),
         llmCache: at(contract.llmCache),
         coverage: contract.coverage === null ? null : absoluteCoverage(at, contract.coverage),
+        jest: jest && { ...jest, stories: at(jest.stories), story: at(jest.story) },
         namespaces: contract.namespaces === null
             ? null
             : { ...contract.namespaces, overrides: at(contract.namespaces.overrides) },

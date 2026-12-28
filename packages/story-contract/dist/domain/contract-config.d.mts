@@ -1,5 +1,6 @@
 import { type BackgroundConfig } from './background.mts';
 import { type CoverageConfig } from './coverage-config.mts';
+import { type JestConfig } from './jest-config.mts';
 import { type NamespaceConfig } from './namespaces.mts';
 import type { NoShotRule } from './no-shot-rules.mts';
 /**
@@ -56,6 +57,8 @@ export type ContractConfig = {
     readonly background: BackgroundConfig;
     /** E2E coverage (`coverage-config.mts`); null: none is collected, and flows say no story. */
     readonly coverage: CoverageConfig | null;
+    /** The Jest tests `compile` writes beside the flows (`jest-config.mts`); null: none. */
+    readonly jest: JestConfig | null;
     /** The order `--provider auto` tries the subscription CLIs in. */
     readonly llmProviders: readonly string[];
     /** Where LLM answers are cached, keyed by their request; meant to be ignored by git. */

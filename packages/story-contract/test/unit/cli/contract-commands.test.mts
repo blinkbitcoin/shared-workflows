@@ -30,6 +30,40 @@ describe('contract commands', () => {
     ]);
   });
 
+  it('compiles the Jest tests beside the flows when the contract has them, and checks both', async () => {
+    const { runtime } = await contractRuntime({
+      jest: { stories: '../jest/stories', story: '../jest/story.ts' },
+      fixtureFlows: { account: 'fixtures/account.yaml' },
+    });
+    assert.equal(await cli(runtime, 'compile'), 0);
+    const written = lastLines(runtime, 4);
+    assert.deepEqual(written, [
+      SUMMARY,
+      '/repo/flows: 4 files written, 0 removed',
+      SUMMARY,
+      '/repo/jest/stories: 4 files written, 0 removed',
+    ]);
+    const read = (file: string) =>
+      toText(runtime.fs.files.get(`/repo/jest/stories/${file}`) ?? new Uint8Array());
+    assert.deepEqual(JSON.parse(read('fixture-flows.json')), {
+      account: '../../user-stories/fixtures/account.yaml',
+    });
+    const tests = [...runtime.fs.files.keys()].filter((file) => file.endsWith('.story.spec.tsx'));
+    assert.equal(tests.length, 3);
+    for (const file of tests)
+      assert.match(
+        read(file.replace('/repo/jest/stories/', '')),
+        /import \{ story \} from '\.\.\/\.\.\/story';/,
+      );
+    assert.equal(await cli(runtime, 'compile', '--check'), 0);
+    runtime.fs.files.set(tests[0] as string, toBytes('edited by hand'));
+    assert.equal(await cli(runtime, 'compile', '--check'), 1);
+    assert.match(
+      lastLines(runtime, 1)[0] ?? '',
+      /\/repo\/jest\/stories is out of date; run story-contract compile/,
+    );
+  });
+
   it('writes and checks the reports, over every story only', async () => {
     const { runtime } = await contractRuntime();
     assert.equal(await cli(runtime, 'report'), 0);

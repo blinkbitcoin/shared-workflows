@@ -1,4 +1,3 @@
-import { compileFlows } from '../app/compile-flows.mts';
 import {
   readStories,
   type StoryFilter,
@@ -15,9 +14,10 @@ import type { ScenarioOutcome } from '../domain/report.mts';
 import type { Orphan } from '../domain/review.mts';
 import type { StepResolver } from '../ports/step-resolver.mts';
 import type { CliArgs } from './args.mts';
+import { compileOutputs } from './compile-outputs.mts';
 import { flowEmitter, reporters, resolveDeps, verifyDeps } from './compose.mts';
 import { configOf } from './config.mts';
-import { reportCompile, reportRuntime, reportStatusFiles } from './contract-report.mts';
+import { reportRuntime, reportStatusFiles } from './contract-report.mts';
 import { executeRun } from './run-flows.mts';
 import type { Runtime } from './runtime.mts';
 
@@ -70,15 +70,12 @@ export const prepare = async (
 
 export const compileCommand = async (args: CliArgs, runtime: Runtime): Promise<void> => {
   if (args.llm) fail('usage', 'compile never asks the LLM: drop --llm (run --runtime takes it)');
-  const { contract, outcomes, scope, orphans } = await prepare(args, runtime, { filter: args });
-  const result = await compileFlows({ fs: runtime.fs, emitter: flowEmitter(contract) }, outcomes, {
-    directory: contract.flows,
-    scope,
+  const prepared = await prepare(args, runtime, { filter: args });
+  await compileOutputs(runtime, prepared, {
+    scope: prepared.scope,
     check: args.check,
     strict: args.strict,
-    orphans,
   });
-  reportCompile(result, contract.flows, runtime.logger);
 };
 
 const reportCommand = async (args: CliArgs, runtime: Runtime): Promise<void> => {

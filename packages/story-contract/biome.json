@@ -26,6 +26,7 @@
   },
   "linter": {
     "enabled": true,
+    "domains": { "react": "none", "test": "none" },
     "rules": {
       "preset": "recommended",
       "complexity": {
@@ -43,5 +44,16 @@
       "suspicious": { "noConsole": "error", "noExplicitAny": "error" },
       "correctness": { "noUnusedImports": "error", "noUnusedVariables": "error" }
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["src/jest/**", "test/jest/**"],
+      "linter": {
+        "rules": {
+          "complexity": { "noExcessiveCognitiveComplexity": "off" },
+          "suspicious": { "noTemplateCurlyInString": "off" }
+        }
+      }
+    }
+  ]
 }

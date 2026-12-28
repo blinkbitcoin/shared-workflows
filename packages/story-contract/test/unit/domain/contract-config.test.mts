@@ -23,6 +23,7 @@ describe('parseContractConfig', () => {
       fixtureFlows: {},
       background: { required: false, setsNamespace: false, givens: new Map() },
       coverage: null,
+      jest: null,
       run: { command: 'maestro', env: {}, passEnv: [] },
       noShotRules: [],
       llmProviders: ['claude', 'codex', 'agy', 'gemini', 'kimi', 'grok'],
@@ -58,6 +59,7 @@ describe('parseContractConfig', () => {
     const { noShots, ...rest } = raw;
     assert.deepEqual(parseContractConfig(raw), {
       ...rest,
+      jest: null,
       available: new Set(['credentials:breez']),
       noShotRules: noShots,
       namespaces: null,
