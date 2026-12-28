@@ -15,9 +15,11 @@ export declare class PlaywrightPhone implements WebPhone {
     private opened;
     private online;
     constructor(browser: Browser, config: WebConfig);
-    open({ clear }: {
+    open({ clear, link }: {
         readonly clear: boolean;
+        readonly link?: string;
     }): Promise<void>;
+    stop(): Promise<void>;
     screen(): Promise<readonly ScreenNode[]>;
     /** Done once the page has had the tap's click, which gives a field the focus. */
     touch(at: Point): Promise<void>;
@@ -28,6 +30,7 @@ export declare class PlaywrightPhone implements WebPhone {
     type(text: string): Promise<void>;
     erase(): Promise<void>;
     enter(): Promise<void>;
+    keyboardOpen(): Promise<boolean>;
     hideKeyboard(): Promise<void>;
     setOnline(online: boolean): Promise<void>;
     tell(event: PhoneEvent, value?: unknown): Promise<void>;

@@ -33,6 +33,7 @@ export class FakePhone implements WebPhone {
   draw: (phone: FakePhone) => readonly ScreenNode[];
   busyUntil = 0;
   broken = false;
+  typing = false;
 
   constructor(draw: readonly ScreenNode[] | ((phone: FakePhone) => readonly ScreenNode[]) = []) {
     this.draw = typeof draw === 'function' ? draw : () => draw;
@@ -51,7 +52,10 @@ export class FakePhone implements WebPhone {
     this.done.push(what);
   };
 
-  open = ({ clear }: { readonly clear: boolean }) => this.note(clear ? 'open cleared' : 'open');
+  open = ({ clear, link }: { readonly clear: boolean; readonly link?: string }) =>
+    this.note(`${clear ? 'open cleared' : 'open'}${link === undefined ? '' : ` with ${link}`}`);
+  stop = () => this.note('stop');
+  keyboardOpen = async () => this.typing;
   touch = (at: Point) => this.note(`touch ${shortly(at)}`);
   drag = (from: Point, to: Point) => this.note(`drag ${shortly(from)} to ${shortly(to)}`);
   scroll = (by: number) => this.note(`scroll ${Math.round(by)}`);

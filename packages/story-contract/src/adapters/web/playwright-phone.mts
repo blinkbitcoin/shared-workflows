@@ -58,7 +58,7 @@ export class PlaywrightPhone implements WebPhone {
     this.size = { width: config.screen.width, height: config.screen.height };
   }
 
-  async open({ clear }: { readonly clear: boolean }): Promise<void> {
+  async open({ clear, link }: { readonly clear: boolean; readonly link?: string }): Promise<void> {
     if (clear || this.opened === null) {
       await this.close();
       this.opened = await this.unpack();
@@ -66,7 +66,14 @@ export class PlaywrightPhone implements WebPhone {
     }
     if (!this.online) fail('unsupported', 'a browser cannot launch the app offline');
     this.asked.clear();
-    await this.opened.page.goto(this.config.url, { waitUntil: 'domcontentloaded' });
+    const url = new URL(this.config.url);
+    if (link !== undefined) url.searchParams.set('link', link);
+    await this.opened.page.goto(url.href, { waitUntil: 'domcontentloaded' });
+  }
+
+  async stop(): Promise<void> {
+    await this.page().goto('about:blank');
+    this.asked.clear();
   }
 
   screen(): Promise<readonly ScreenNode[]> {
@@ -123,6 +130,10 @@ export class PlaywrightPhone implements WebPhone {
   async enter(): Promise<void> {
     await this.page().keyboard.press('Enter');
     await this.hideKeyboard();
+  }
+
+  async keyboardOpen(): Promise<boolean> {
+    return (await this.page().evaluate(inField)) === true;
   }
 
   async hideKeyboard(): Promise<void> {

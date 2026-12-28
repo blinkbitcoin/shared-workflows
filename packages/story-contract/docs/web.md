@@ -68,8 +68,9 @@ The fixture service's address is `STORY_FIXTURES_URL`, or `http://127.0.0.1:4010
   the screen on the way down, and in the lower 70% on the way up.
 - **Fixture flows.** After a fixture its `fixtureFlows` file runs: the same Maestro YAML a
   phone runs, read by a small interpreter. A command, condition, selector or field it does not
-  know fails the story by name, and so does an `id` that is a pattern. `run-fixture.js` is the
-  one script it can run.
+  know fails the story by name, and so does an `id` that is a pattern, but for `.*inputmethod.*`:
+  Android's keyboard, which is open while a field has the focus. `run-fixture.js` is the one script
+  it can run.
 - **No launch offline.** The app's page comes over the network, so a story that opens the app
   after it went offline fails by name.
 
@@ -95,7 +96,7 @@ A red story fails the command, and is not run again. One the browser or the page
 ## What the web build must do
 
 The app's page is the consumer's to make: which bundler, and what stands in for each native
-library. The run needs two things from it.
+library. The run needs three things from it.
 
 **`globalThis.storyPhone`** holds what a phone does and a page cannot. Each is a function; a
 story that needs a missing one fails by name.
@@ -109,6 +110,10 @@ story that needs a missing one fails by name.
 | `setLocation(value)` | where the phone is, as Maestro's `setLocation` takes it |
 
 Each may answer a promise, which the run waits for.
+
+**`?link=`** in the page's address is the link the app was started with, which a phone hands an app
+that was not running (React Native's `Linking.getInitialURL`). It is there when a flow stops the app
+(`stopApp`) and then opens a link.
 
 **`data-story-ignore`** marks what the build draws to stand for the phone itself, such as a
 keyboard. No story reads it, and what is under it still counts as seen.

@@ -110,6 +110,25 @@ describe('PlaywrightPhone: opening', () => {
     assert.deepEqual(done, [insets, goto, goto, 'closed', insets, goto, 'closed']);
   });
 
+  it('stops the app, and starts it with the link that opened it', async () => {
+    const { phone, done, opened } = await setUp();
+    await phone.stop();
+    await phone.open({ clear: false, link: 'app://login?token=a b&as=x' });
+    assert.equal(opened.length, 1);
+    assert.deepEqual(done, [
+      'goto about:blank',
+      'goto http://localhost:8083/app?link=app%3A%2F%2Flogin%3Ftoken%3Da+b%26as%3Dx',
+    ]);
+  });
+
+  it('has its keyboard open while a field has the focus', async () => {
+    const { phone } = await setUp();
+    page.document = { activeElement: null };
+    assert.equal(await phone.keyboardOpen(), false);
+    page.document = { activeElement: { matches: (css: string) => css === 'input,textarea' } };
+    assert.equal(await phone.keyboardOpen(), true);
+  });
+
   it('does nothing before the app is launched', async () => {
     const phone = new PlaywrightPhone(fakeBrowser().browser, config);
     await assert.rejects(phone.pause(1), {

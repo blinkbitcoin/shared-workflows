@@ -59,6 +59,7 @@ export class WebDriver {
   readonly phone: WebPhone;
   private readonly otherCase = new Set<string>();
   private started = false;
+  private stopped = false;
 
   constructor(phone: WebPhone) {
     this.phone = phone;
@@ -74,7 +75,21 @@ export class WebDriver {
   /** Opens the app, on a phone that never had it when asked to clear. */
   async open(clear: boolean): Promise<void> {
     this.started = false;
+    this.stopped = false;
     await this.phone.open({ clear });
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    await this.phone.stop();
+  }
+
+  /** Opens a link from outside the app: a stopped app starts with it, a running one is told. */
+  async openLink(link: string): Promise<void> {
+    if (!this.stopped) return this.phone.tell('openLink', link);
+    this.started = false;
+    this.stopped = false;
+    await this.phone.open({ clear: false, link });
   }
 
   /** Waits until the app is at rest (no answer due, no spinner) and two looks read the same. */

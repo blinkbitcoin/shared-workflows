@@ -5,10 +5,13 @@ export type PhoneEvent = 'back' | 'background' | 'foreground' | 'openLink' | 'se
 export interface WebPhone {
     /** Everything on screen that has a text, a label or an id. */
     screen(): Promise<readonly ScreenNode[]>;
-    /** Opens the app; with `clear`, on a phone that has never had it. */
+    /** Opens the app; with `clear`, on a phone that has never had it; with `link`, by that link. */
     open(options: {
         readonly clear: boolean;
+        readonly link?: string;
     }): Promise<void>;
+    /** Stops the app: nothing of it runs until it is opened again. */
+    stop(): Promise<void>;
     /** A finger put down and lifted, as long as a person's tap takes. */
     touch(at: Point): Promise<void>;
     /** A finger put down at one point and lifted at another. */
@@ -20,6 +23,8 @@ export interface WebPhone {
     erase(): Promise<void>;
     /** The keyboard's own key that ends the typing. */
     enter(): Promise<void>;
+    /** Whether the keyboard is open: a field has the focus. */
+    keyboardOpen(): Promise<boolean>;
     /** Takes the focus from the field, which closes the keyboard. */
     hideKeyboard(): Promise<void>;
     setOnline(online: boolean): Promise<void>;

@@ -55,7 +55,7 @@ const ACTIONS: Actions = {
     await driver.settle();
     await driver.phone.tell('back');
   },
-  openLink: ({ url }, { driver }) => driver.phone.tell('openLink', url),
+  openLink: ({ url }, { driver }) => driver.openLink(url),
   background: (_action, { driver }) => driver.phone.tell('background'),
   hideKeyboard: (_action, { driver }) => driver.phone.hideKeyboard(),
   wait: ({ ms }, { driver }) => driver.phone.pause(ms),

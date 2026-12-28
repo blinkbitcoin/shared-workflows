@@ -55,8 +55,12 @@ const look = (selector, here, ms) => {
         ? here.driver.show(target, ms)
         : here.driver.below(target, targetOf(below, here), ms);
 };
+/** The id Android gives its keyboard, which is not of the app and so not in the page. */
+const KEYBOARD = '.*inputmethod.*';
 /** Whether what the selector names shows. Only the screen says no: any other failure is one. */
 const shows = async (selector, here) => {
+    if (fieldsOf(selector).id === KEYBOARD)
+        return here.driver.phone.keyboardOpen();
     try {
         await look(selector, here, CONDITION_MS);
         return true;
@@ -162,7 +166,8 @@ const COMMANDS = {
     eraseText: (_value, here) => here.driver.type(''),
     pressKey: (value, here) => (KEYS[String(value).toLowerCase()] ?? unknown(`key "${String(value)}"`))(here),
     launchApp: (value, here) => here.driver.open(known('launchApp', value, LAUNCH).clearState === true),
-    openLink: (value, here) => here.driver.phone.tell('openLink', textOf(value, here)),
+    stopApp: (_value, here) => here.driver.stop(),
+    openLink: (value, here) => here.driver.openLink(textOf(value, here)),
     back: async (_value, { driver }) => {
         await driver.settle();
         await driver.phone.tell('back');

@@ -35,6 +35,10 @@ const setUp = ({ screen = [], output = {}, files = {} }: SetUp = {}) => {
 /** Goes back when the condition holds. */
 const backWhen = (condition: string) => `- runFlow: { when: { ${condition} }, commands: [back] }`;
 
+/** Hides the keyboard when the condition holds of it. */
+const hide = (name: string) =>
+  `- runFlow: { when: { ${name}: { id: ".*inputmethod.*" } }, commands: [hideKeyboard] }`;
+
 const at = (y: number) => ({ box: { x: 0, y, width: 100, height: 20 } });
 
 describe('runMaestroFlow', () => {
@@ -163,6 +167,31 @@ describe('runMaestroFlow', () => {
     assert.equal(await held('{ visible: Home, notVisible: Edit }'), false);
     assert.equal(await held('{ visible: { text: Edit, below: Home } }'), true);
     assert.equal(await held('{ visible: { text: Home, below: Edit } }'), false);
+  });
+
+  it('starts a stopped app with a link, and gives a running one the link', async () => {
+    const { running } = setUp({ output: { account: { token: 't1' } } });
+    const link = '- openLink: ${"app://login?token=" + output.account.token}';
+    assert.deepEqual(await running(['- stopApp', link, link].join('\n')), [
+      'stop',
+      'open with app://login?token=t1',
+      'openLink "app://login?token=t1"',
+    ]);
+    // Launched the usual way after the stop, it runs again: the next link is one to a running app.
+    assert.deepEqual(await running(['- stopApp', '- launchApp', link].join('\n')), [
+      'stop',
+      'open',
+      'openLink "app://login?token=t1"',
+    ]);
+  });
+
+  it('knows the keyboard by the id Android gives it, open while a field takes text', async () => {
+    const { phone, running } = setUp({ screen: [textNode('Home')] });
+    assert.deepEqual(await running(hide('visible')), []);
+    assert.deepEqual(await running(hide('notVisible')), ['hide keyboard']);
+    phone.typing = true;
+    assert.deepEqual(await running(hide('visible')), ['hide keyboard']);
+    assert.deepEqual(await running(hide('notVisible')), []);
   });
 
   it('runs the flow of another file, beside the one that names it', async () => {

@@ -11,11 +11,15 @@ export declare class WebDriver {
     readonly phone: WebPhone;
     private readonly otherCase;
     private started;
+    private stopped;
     constructor(phone: WebPhone);
     /** What was matched only in another case, for the run to warn about. */
     warnings(): string[];
     /** Opens the app, on a phone that never had it when asked to clear. */
     open(clear: boolean): Promise<void>;
+    stop(): Promise<void>;
+    /** Opens a link from outside the app: a stopped app starts with it, a running one is told. */
+    openLink(link: string): Promise<void>;
     /** Waits until the app is at rest (no answer due, no spinner) and two looks read the same. */
     settle(): Promise<void>;
     /** The element a tap on the target would touch now, or null. */

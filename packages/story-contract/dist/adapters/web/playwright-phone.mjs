@@ -33,7 +33,7 @@ export class PlaywrightPhone {
         this.config = config;
         this.size = { width: config.screen.width, height: config.screen.height };
     }
-    async open({ clear }) {
+    async open({ clear, link }) {
         if (clear || this.opened === null) {
             await this.close();
             this.opened = await this.unpack();
@@ -42,7 +42,14 @@ export class PlaywrightPhone {
         if (!this.online)
             fail('unsupported', 'a browser cannot launch the app offline');
         this.asked.clear();
-        await this.opened.page.goto(this.config.url, { waitUntil: 'domcontentloaded' });
+        const url = new URL(this.config.url);
+        if (link !== undefined)
+            url.searchParams.set('link', link);
+        await this.opened.page.goto(url.href, { waitUntil: 'domcontentloaded' });
+    }
+    async stop() {
+        await this.page().goto('about:blank');
+        this.asked.clear();
     }
     screen() {
         return this.page().evaluate(() => globalThis.storyContractScreen());
@@ -89,6 +96,9 @@ export class PlaywrightPhone {
     async enter() {
         await this.page().keyboard.press('Enter');
         await this.hideKeyboard();
+    }
+    async keyboardOpen() {
+        return (await this.page().evaluate(inField)) === true;
     }
     async hideKeyboard() {
         await this.page().evaluate(() => globalThis.document.activeElement?.blur());
