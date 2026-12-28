@@ -23,6 +23,9 @@
    warning before and after that they never count as green. Each red is then a step-library
    bug to fix, a story that conflicts with the app, or an app bug, the last two reported for
    people to decide.
+   - **In a browser** (done; the consumer's web build is the consumer's): `run --web` plays
+     the same plans on a web build of the app, many at once, for quick answers before the
+     run on a device. See [web.md](web.md).
 5. **Coverage** (done): Metro started with `STORY_COVERAGE=1` instruments the files in
    scope with istanbul; the app sends its counters to `fixtures --coverage`; `run --coverage`
    has each flow say which story it is and where its setup ends, so a test's shortcuts (a

@@ -2,6 +2,7 @@ import { type BackgroundConfig } from './background.mts';
 import { type CoverageConfig } from './coverage-config.mts';
 import { type NamespaceConfig } from './namespaces.mts';
 import type { NoShotRule } from './no-shot-rules.mts';
+import { type WebConfig } from './web-config.mts';
 /**
  * The `contract` section of a consumer's config: where its step library, app strings,
  * overrides, reports and compiled flows are, relative to the config module.
@@ -56,6 +57,8 @@ export type ContractConfig = {
     readonly background: BackgroundConfig;
     /** E2E coverage (`coverage-config.mts`); null: none is collected, and flows say no story. */
     readonly coverage: CoverageConfig | null;
+    /** How `run --web` plays the stories in a browser (`web-config.mts`); null: it cannot. */
+    readonly web: WebConfig | null;
     /** The order `--provider auto` tries the subscription CLIs in. */
     readonly llmProviders: readonly string[];
     /** Where LLM answers are cached, keyed by their request; meant to be ignored by git. */

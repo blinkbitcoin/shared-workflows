@@ -1,0 +1,71 @@
+import { defaultSelectorStrategy } from '../adapters/default-selector-strategy.mjs';
+import { FIXTURES_URL, fixtureClient } from '../adapters/web/fixture-client.mjs';
+import { webFlowRunner } from '../adapters/web/web-flow-runner.mjs';
+import { webPlanEmitter } from '../adapters/web/web-plan-emitter.mjs';
+import { runFlows } from '../app/run-flows.mjs';
+import { runRuntime } from '../app/run-runtime.mjs';
+import { fail } from '../domain/errors.mjs';
+import { flowStem, variantName } from '../domain/flows.mjs';
+import { toBytes } from '../domain/text.mjs';
+import { reportRun, runJson } from './run-report.mjs';
+/*
+ * `run --web`: the variants that can run, played in a browser on the app's web build. The
+ * plans are the ones the flows are compiled from. A browser is no physical device, so
+ * device-only variants are skipped as on an emulator, and what the consumer lists as not
+ * drawn by a browser is left out by name. Any red fails the command.
+ */
+export const WEB_RUN_FILE = 'run-web.json';
+export const WEB_ARTIFACTS_DIR = 'run-web-artifacts';
+export const WEB_SHOTS_DIR = 'web-shots';
+/** Why a browser cannot show the variant: said of the variant itself, or of its story. */
+const reasonOf = (web, outcome) => web.notDrawn[variantName(outcome)] ?? web.notDrawn[outcome.storyId];
+const empty = async (runtime, directory) => {
+    for (const file of await runtime.fs.list(directory))
+        await runtime.fs.remove(`${directory}/${file}`);
+};
+const runnerOf = (runtime, args, { contract, web, refused }) => webFlowRunner({
+    fs: runtime.fs,
+    selectors: defaultSelectorStrategy(),
+    shop: () => runtime.openBrowser(web),
+    ask: fixtureClient(runtime.env.STORY_FIXTURES_URL || FIXTURES_URL, runtime.fetch),
+    fixtureFlows: contract.fixtureFlows,
+    workers: args.workers ?? web.workers,
+    exclusive: web.exclusive,
+    artifacts: `${contract.reports}/${WEB_ARTIFACTS_DIR}`,
+    shots: args.shots ? `${contract.reports}/${WEB_SHOTS_DIR}` : null,
+    refused,
+});
+export const executeWebRun = async (args, runtime, { contract, outcomes }) => {
+    const web = contract.web ?? fail('config', 'run --web needs a contract.web section');
+    const drawn = outcomes.filter((outcome) => reasonOf(web, outcome) === undefined);
+    const notDrawn = outcomes
+        .filter((outcome) => !drawn.includes(outcome))
+        .map((outcome) => ({ id: variantName(outcome), reason: reasonOf(web, outcome) }));
+    for (const { id, reason } of notDrawn)
+        runtime.logger.warn(`not in a browser: ${id}: ${reason}`);
+    const refused = new Set();
+    const { directory } = await runRuntime({ fs: runtime.fs, emitter: webPlanEmitter() }, drawn);
+    try {
+        await empty(runtime, `${contract.reports}/${WEB_ARTIFACTS_DIR}`);
+        if (args.shots)
+            await empty(runtime, `${contract.reports}/${WEB_SHOTS_DIR}`);
+        const result = await runFlows({
+            runner: runnerOf(runtime, args, { contract, web, refused }),
+            probe: { hasPhysicalDevice: async () => false },
+            preparer: { prepare: async () => async () => { } },
+            announce: (pick) => runtime.logger.info(`playing ${pick.run.length} flows in a browser`),
+        }, drawn, (plan) => `${directory}/${flowStem(plan)}.json`);
+        reportRun(result, [], runtime.logger);
+        const keptFrom = [...refused].toSorted();
+        if (keptFrom.length > 0)
+            runtime.logger.info(`the page was kept from: ${keptFrom.join(', ')}`);
+        const file = `${contract.reports}/${WEB_RUN_FILE}`;
+        await runtime.fs.write(file, toBytes(runJson(result, [], { notDrawn, refused: keptFrom })));
+        const red = result.rows.filter((row) => row.status.kind === 'red').length;
+        if (red > 0)
+            fail('red', `${red} flows red (${file})`);
+    }
+    finally {
+        await runtime.fs.removeTempDir(directory);
+    }
+};

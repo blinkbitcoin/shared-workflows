@@ -39,6 +39,7 @@ pnpm story-contract accept --config $CONFIG <proposal file>    # move one in, th
 pnpm story-contract refresh --config $CONFIG [--llm]          # new stories: import … report
 pnpm story-contract fixtures --config $CONFIG [--coverage]     # the fixture service
 pnpm story-contract run --config $CONFIG [--coverage]          # the ready flows on a device
+pnpm story-contract run --config $CONFIG --web                 # the same, in a browser
 pnpm story-contract coverage --config $CONFIG                  # E2E coverage and its gaps
 ```
 
@@ -81,6 +82,7 @@ app strings in `test/fixtures/contract`.
   went stale
 - [Fixtures](docs/fixtures.md): the state a flow starts in, the fixture service and script
 - [E2E coverage](docs/coverage.md): what the stories reach, by story, and the gap report
+- [Stories in a browser](docs/web.md): `run --web`, on a web build of the app
 - [Modes](docs/modes.md): compile-time and runtime execution
 - [The LLM proposer](docs/llm.md): providers and their detection, checks, cost control
 - [Authoring an adapter](docs/adapters.md)

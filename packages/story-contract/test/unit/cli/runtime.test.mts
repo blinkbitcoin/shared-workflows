@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { nodeRuntime } from '../../../src/cli/runtime.mts';
+import { parseWebConfig, type WebConfig } from '../../../src/domain/web-config.mts';
 
 describe('nodeRuntime', () => {
   it('works in the process directory and loads modules by path', async () => {
@@ -20,6 +21,11 @@ describe('nodeRuntime', () => {
     const started = performance.now();
     await nodeRuntime().wait(20);
     assert.ok(performance.now() - started >= 15);
+  });
+
+  it('starts the browser the config names', async () => {
+    const config = parseWebConfig({ url: 'http://localhost:1', browser: 'no-such-browser' });
+    await assert.rejects(nodeRuntime().openBrowser(config as WebConfig), { code: 'runner' });
   });
 
   it('tells the time as ISO 8601', () => {

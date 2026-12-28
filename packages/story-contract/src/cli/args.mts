@@ -37,6 +37,12 @@ export type CliArgs = {
   readonly device: string | null;
   /** fixtures: collect the app's coverage; run: have the flows say which story they are. */
   readonly coverage: boolean;
+  /** run: play the stories in a browser, on the app's web build (contract.web). */
+  readonly web: boolean;
+  /** run --web: keep a picture of every screen a story checks. */
+  readonly shots: boolean;
+  /** run --web: how many stories play at once; the config's, when unset. */
+  readonly workers: number | null;
 };
 
 export const USAGE = `Usage: story-contract import --config <path> [--ref <ref>] [--check] [--skip-unavailable]
@@ -45,6 +51,8 @@ export const USAGE = `Usage: story-contract import --config <path> [--ref <ref>]
        story-contract report --config <path> [--check]
        story-contract run --config <path> [--runtime [--dry-run] [--llm …]] [--device <serial>]
                           [--area <area>] [--id <id>] [--coverage]
+       story-contract run --config <path> --web [--shots] [--workers <n>]
+                          [--area <area>] [--id <id>]
        story-contract propose --config <path> --llm [--mode steps|classify] [--top <n>]
                               [--order unlock|frequency] [--area <area>] [--dry-run]
                               [--provider <name>] [--max-cost <usd>] [--max-requests <n>]
@@ -64,6 +72,8 @@ export const USAGE = `Usage: story-contract import --config <path> [--ref <ref>]
                       physical device is attached and are skipped loudly otherwise. Writes
                       <reports>/run.json; any red fails. With --runtime --llm, a scenario the
                       step library leaves pending may be planned by the LLM, unreviewed.
+                      With --web, play them in a browser instead, on the app's web build
+                      (contract.web), and write <reports>/run-web.json.
   propose             Ask an LLM for step definitions and overrides for the pending patterns
                       that complete the most scenarios, checked and written to proposed/ for
                       review; with --mode classify, for the namespaces of the scenarios
@@ -105,6 +115,10 @@ export const USAGE = `Usage: story-contract import --config <path> [--ref <ref>]
   --device <serial>   run: the device to run on (default ANDROID_SERIAL, else Maestro's pick).
   --coverage          fixtures: collect the app's coverage. run: have each flow say which
                       story it is, so its coverage counts for that story (STORY_COVERAGE=1).
+  --web               run: play the stories in a browser, on the app's web build.
+  --shots             run --web: keep a picture of every screen a story checks, under
+                      <reports>/web-shots.
+  --workers <n>       run --web: how many stories play at once (default contract.web.workers).
   --port <port>       fixtures: the port to listen on (default 4010, what the fixture script
                       calls when the flow is given no STORY_FIXTURES_URL; 0 picks a free one).
   -h, --help          Show this help.`;
@@ -129,6 +143,9 @@ const OPTIONS = {
   port: { type: 'string', default: '4010' },
   device: { type: 'string' },
   coverage: { type: 'boolean', default: false },
+  web: { type: 'boolean', default: false },
+  shots: { type: 'boolean', default: false },
+  workers: { type: 'string' },
   help: { type: 'boolean', short: 'h', default: false },
 } as const;
 
@@ -202,5 +219,8 @@ export const parseCliArgs = (argv: readonly string[]): CliArgs => {
     port: portOf(values.port),
     device: values.device ?? null,
     coverage: values.coverage,
+    web: values.web,
+    shots: values.shots,
+    workers: positive(values.workers, 'workers'),
   };
 };
