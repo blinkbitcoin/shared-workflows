@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { ExecResult } from '../../src/provider.mts';
+import { defaultExec, type ExecFn, type ExecResult } from '../../src/provider.mts';
 import {
   createNamespaceProvider,
   type NamespaceProviderOptions,
@@ -26,6 +26,13 @@ const answering = (result: Partial<ExecResult>, options: NamespaceProviderOption
 /** The arguments `nsc create` gets for those settings. */
 const created = (machine: string, duration: string, purpose: string) =>
   `create --machine_type ${machine} --duration ${duration} --purpose ${purpose} --output json`;
+
+/**
+ * `nsc ssh <id> -- <args>` as the real one does it: the arguments joined by spaces, for a shell
+ * on the machine to read again.
+ */
+const remoteShell: ExecFn = (_bin, args) =>
+  defaultExec('sh', ['-c', args.slice(args.indexOf('--') + 1).join(' ')]);
 
 describe('createNamespaceProvider', () => {
   it('creates a machine, with its own settings, those given or those of the shard', async () => {
@@ -67,16 +74,42 @@ describe('createNamespaceProvider', () => {
     }
   });
 
-  it('runs the command over nsc ssh with the shard in front of it', async () => {
+  it('runs the command over nsc ssh, in a login shell of the machine', async () => {
     const { provider, calls } = answering({ stdout: 'green' });
     const result = await provider.run(instanceOf('inst-42'), SHARD, 'pnpm stories:run');
     assert.equal(result.passed, true);
     assert.equal(result.stdout, 'green');
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0]?.slice(0, 6), ['nsc', 'ssh', 'inst-42', '--', 'bash', '-lc']);
+  });
+
+  it('gives every part of the command the shard, and passes on how it ended', async () => {
+    const provider = createNamespaceProvider({ exec: remoteShell });
+    const variables = '$SHARD_ID|$SHARD_INDEX|$SHARD_SLICES|$SHARD_FLOWS';
     const flows = 'custodial/home/home-001.yaml custodial/home/home-002.yaml';
-    const variables = `SHARD_ID=shard-1 SHARD_INDEX=0 SHARD_SLICES="custodial/home" SHARD_FLOWS="${flows}"`;
-    assert.deepEqual(calls, [
-      ['nsc', 'ssh', 'inst-42', '--', 'bash', '-lc', `${variables} pnpm stories:run`],
-    ]);
+    const expected = `shard-1|0|custodial/home|${flows}\n`;
+    const show = `sh -c 'echo "${variables}"'`;
+    for (const command of [show, `cd / && ${show}`, `true; ${show}`]) {
+      const result = await provider.run(instanceOf('i1'), SHARD, command);
+      assert.equal(result.stdout, expected, command);
+      assert.equal(result.passed, true, command);
+    }
+    for (const command of ['exit 9', 'true && exit 9']) {
+      const result = await provider.run(instanceOf('i1'), SHARD, command);
+      assert.equal(result.exitCode, 9, command);
+      assert.equal(result.passed, false, command);
+    }
+  });
+
+  it('hands over a flow path as it is, whatever characters it has', async () => {
+    const provider = createNamespaceProvider({ exec: remoteShell });
+    const odd = `custodial/home/it's "$HOME" \`id\`.yaml`;
+    const result = await provider.run(
+      instanceOf('i1'),
+      shardOf(0, [odd]),
+      `printf '%s' "$SHARD_FLOWS"`,
+    );
+    assert.equal(result.stdout, odd);
   });
 
   it('destroys the machine', async () => {

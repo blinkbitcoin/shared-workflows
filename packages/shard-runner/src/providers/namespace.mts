@@ -31,13 +31,19 @@ const instanceIdOf = (stdout: string): string => {
   return String(id);
 };
 
-const variablesOf = ({ id, index, slices, flows }: Shard): string =>
-  [
-    `SHARD_ID=${id}`,
+/** TEXT as one word of a shell command, nothing in it read by the shell. */
+const quoted = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
+
+/** COMMAND with the shard exported in front of it, so that every part of it sees the shard. */
+const withShard = ({ id, index, slices, flows }: Shard, command: string): string => {
+  const variables = [
+    `SHARD_ID=${quoted(id)}`,
     `SHARD_INDEX=${index}`,
-    `SHARD_SLICES=${JSON.stringify(slices.join(','))}`,
-    `SHARD_FLOWS=${JSON.stringify(flows.map((flow) => flow.path).join(' '))}`,
-  ].join(' ');
+    `SHARD_SLICES=${quoted(slices.join(','))}`,
+    `SHARD_FLOWS=${quoted(flows.map((flow) => flow.path).join(' '))}`,
+  ];
+  return `export ${variables.join(' ')}; ${command}`;
+};
 
 /**
  * Namespace.so (`nsc`) on-demand runner provider.
@@ -70,7 +76,10 @@ export const createNamespaceProvider = (options: NamespaceProviderOptions = {}):
     },
 
     async run(instance, shard, command) {
-      const remote = ['ssh', instance.id, '--', 'bash', '-lc', `${variablesOf(shard)} ${command}`];
+      // nsc joins these by spaces and a shell on the machine reads them again: unquoted, bash
+      // would run the first word alone, and a shard whose command never ran would pass.
+      const script = quoted(withShard(shard, command));
+      const remote = ['ssh', instance.id, '--', 'bash', '-lc', script];
       return shardResult(instance, shard, await exec(bin, remote));
     },
 

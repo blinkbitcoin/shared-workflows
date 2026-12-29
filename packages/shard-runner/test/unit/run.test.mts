@@ -131,18 +131,28 @@ describe('shard-runner', () => {
       await rm(directory, { recursive: true, force: true });
     });
     const calls = path.join(directory, 'calls');
-    const nsc = `#!/bin/sh\necho "$*" >> '${calls}'\necho '{"instance_id":"inst-1"}'\n`;
+    // ssh as the real one does it: the arguments joined, for a shell to read again.
+    const nsc = `#!/bin/sh
+echo "$*" >> '${calls}'
+case "$1" in
+create) echo '{"instance_id":"inst-1"}' ;;
+ssh) shift 3; sh -c "$*" ;;
+esac
+`;
     await writeFile(path.join(directory, 'nsc'), nsc);
     await chmod(path.join(directory, 'nsc'), 0o755);
     process.env.PATH = `${directory}${path.delimiter}${PATH}`;
 
     const command = ['run', '--provider', 'namespace', '--flows', 'flows', '--shards', '1'];
     const machine = ['--machine-type', 'linux/amd64:4x8', '--duration', '10m'];
-    const { code } = await cli([...command, ...machine, '--cmd', 'true']);
+    const show = 'cd / && echo "ran $SHARD_FLOWS"';
+    const { code, out } = await cli([...command, ...machine, '--cmd', show]);
     assert.equal(code, 0);
+    const [result] = JSON.parse(out.join('')).results;
+    assert.equal(result.stdout, 'ran custodial/home/h1.yaml non-custodial/home/h1.yaml\n');
     const [create, ssh, destroy] = (await readFile(calls, 'utf8')).split('\n');
     assert.match(create ?? '', /^create --machine_type linux\/amd64:4x8 --duration 10m /);
-    assert.match(ssh ?? '', /^ssh inst-1 -- bash -lc SHARD_ID=shard-1 .* true$/);
+    assert.match(ssh ?? '', /^ssh inst-1 -- bash -lc /);
     assert.equal(destroy, 'destroy inst-1');
   });
 
