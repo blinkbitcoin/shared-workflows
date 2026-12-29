@@ -51,7 +51,7 @@ ruby = "3.3"
 # tested by the parser apps run it under. The `oxlint` pin in
 # sync/dev-dependencies/package.json is the version apps run; the two pins move
 # together, and oxlint-a11y.test.mjs fails when they differ.
-"npm:oxlint" = "1.96.0"
+"npm:oxlint" = "1.98.0"
 # Builds the Tart runner image (scripts/runner/tart/runner.pkr.hcl): the tart mode
 # installs it on the Mac through mise, and test/runner-tart-image-build.bats
 # validates the template with it.
