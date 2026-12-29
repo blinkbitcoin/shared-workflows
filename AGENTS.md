@@ -87,9 +87,10 @@ scripts/lib/        sourced bash helpers (common, versions, *-env, expo-config, 
                     e2e-app, e2e-ios, e2e-maestro, e2e-metro and e2e-ports
 test/               the bats suite + fixtures/ (consumer-min, the Expo caller the guide is held to;
                     consumer-bare, a bare React Native app; both kept byte-identical to the guide)
-plugins/            store-release, the Claude Code plugin apps install (four store skills, each
-                    with its offline suite under skills/<name>/tests); .claude-plugin/ at the
-                    root is the marketplace that offers it
+plugins/            the Claude Code plugins apps install: store-release (four store skills, each
+                    with its offline suite under skills/<name>/tests) and story-contract (user
+                    story authoring); .claude-plugin/ at the root is the marketplace that
+                    offers them
 packages/           app-tooling (tooling any repo installs; presets/ holds the presets every
                     app extends and expo/ those only an Expo app does (and the 0.12 paths
                     of presets/, kept as aliases), lib/platforms.mjs the platform versions;
@@ -406,22 +407,26 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   run is the `github.token` case only: a PR opened by the App or with
   `RELEASE_PLEASE_TOKEN` gets a real `pull_request` run beside the dispatched
   one.
-  There are two release PRs, one per component - the workflows and
-  `app-tooling` (`separate-pull-requests`) - and each bumps
+  There are four release PRs, one per component - the workflows,
+  `app-tooling`, `story-contract` and `shard-runner`
+  (`separate-pull-requests`) - and each bumps
   `.release-please-manifest.json`. `always-update` in
   `release-please-config.json` rebuilds every open one on each push to
-  `main`, so merging one never leaves the other conflicting. Each rebuild is a
+  `main`, so merging one never leaves the others conflicting. Each rebuild is a
   force push, which dismisses an approval: approve a release PR right
-  before merging it. The `publish-app-tooling` job runs the package's suites
-  (`make test-package`, `make test-fastlane`) again, so a merge that skipped or
-  bypassed the release PR's CI still cannot publish untested code, and checks
-  that the caller permissions table the package ships
-  (`caller-permissions.json`) is what the workflows generate
-  (`node scripts/self/render-caller-permissions.mjs --check`); it then packs
-  the package once (`scripts/self/pack-app-tooling.sh`), attests that tarball
-  with `actions/attest-build-provenance`, and publishes that same tarball to
-  GitHub Packages. `npm publish --provenance` is not an option: it signs only
-  for registry.npmjs.org.
+  before merging it. Each package has its own publish job, run when its
+  component released: `publish-app-tooling`, `publish-story-contract` and
+  `publish-shard-runner`. Each runs the package's tests again, so a merge that
+  skipped or bypassed the release PR's CI still cannot publish untested code:
+  `make test-package` and `make test-fastlane` for `app-tooling`,
+  `make test-story-contract` for `story-contract`, `make test-package` for
+  `shard-runner`. `publish-app-tooling` also checks that the caller permissions
+  table the package ships (`caller-permissions.json`) is what the workflows
+  generate (`node scripts/self/render-caller-permissions.mjs --check`). Each
+  job then packs its package once (`scripts/self/pack-app-tooling.sh`), attests
+  that tarball with `actions/attest-build-provenance`, and publishes that same
+  tarball to GitHub Packages. `npm publish --provenance` is not an option: it
+  signs only for registry.npmjs.org.
 
   The chain, end to end:
 
@@ -447,7 +452,11 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
     rel->>rel: publish-app-tooling job runs make test-package and make test-fastlane, when paths-released names the package
     rel->>rel: publish-app-tooling job checks the caller permissions table is current (render-caller-permissions.mjs --check)
     rel->>tags: publish-app-tooling job packs the npm package, attests the tarball, publishes that tarball, only after those tests and that check passed
-    rel->>pr: the other component's open release PR is rebuilt on the new main, manifest included
+    rel->>rel: publish-story-contract job runs make test-story-contract, when paths-released names the package
+    rel->>tags: publish-story-contract job packs, attests and publishes that tarball, only after that test passed
+    rel->>rel: publish-shard-runner job runs make test-package, when paths-released names the package
+    rel->>tags: publish-shard-runner job packs, attests and publishes that tarball, only after that test passed
+    rel->>pr: each other component's open release PR is rebuilt on the new main, manifest included
   ```
 
 - **No vague abbreviations, anywhere a human reads.** Write the word:

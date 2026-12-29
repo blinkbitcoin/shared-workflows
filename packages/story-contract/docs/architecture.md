@@ -28,6 +28,8 @@ src/
              for, what native code draws, and the page itself (web-app.md)
   jest/      what runs inside the consumer's Jest: the virtual phone, the driver that
              carries out a story's actions on it, and `storiesOf` (jest.md)
+  react-navigation/
+             public: an app map generated from a React Navigation app's source (steps.md)
 runtime/     (outside src) the coverage module the app of a coverage run sends its
              counters from, bundled by Metro as it is; the two Babel transforms of a Jest
              run; the reader `run --web` puts into the app's page, which answers what is on
@@ -37,18 +39,19 @@ runtime/     (outside src) the coverage module the app of a coverage run sends i
 
 ## Layer rules
 
-| Layer      | May import                           | I/O                                   |
-| ---------- | ------------------------------------ | ------------------------------------- |
-| `domain`   | `domain`                             | none (`node:crypto` for hashing only) |
-| `ports`    | `domain`                             | none                                  |
-| `app`      | `domain`, `ports`                    | none, only through ports              |
-| `adapters` | `domain`, `ports`, packages, `node:` | yes                                   |
-| `cli`      | everything above, `node:`            | yes                                   |
-| `dsl`      | `domain`                             | none                                  |
-| `testing`  | `domain`, `ports`, `adapters`, `dsl` | none                                  |
-| `runtime`  | `domain`, packages, `node:`          | yes (inside the consumer's Metro)     |
-| `jest`     | `domain`, packages, `node:`          | yes (inside the consumer's Jest)      |
-| `web-app`  | `domain`, packages                   | yes (in the page, a browser's)        |
+| Layer              | May import                           | I/O                                   |
+| ------------------ | ------------------------------------ | ------------------------------------- |
+| `domain`           | `domain`                             | none (`node:crypto` for hashing only) |
+| `ports`            | `domain`                             | none                                  |
+| `app`              | `domain`, `ports`                    | none, only through ports              |
+| `adapters`         | `domain`, `ports`, packages, `node:` | yes                                   |
+| `cli`              | everything above, `node:`            | yes                                   |
+| `dsl`              | `domain`                             | none                                  |
+| `testing`          | `domain`, `ports`, `adapters`, `dsl` | none                                  |
+| `runtime`          | `domain`, packages, `node:`          | yes (inside the consumer's Metro)     |
+| `jest`             | `domain`, packages, `node:`          | yes (inside the consumer's Jest)      |
+| `web-app`          | `domain`, packages                   | yes (in the page, a browser's)        |
+| `react-navigation` | `dsl`, `testing`, packages, `node:`  | yes (the app's source)                |
 
 `test/unit/architecture.test.mts` checks every import in `src/` against this table, and that
 `process`, `console` and `globalThis` stay out of every layer but `adapters`, `cli`,

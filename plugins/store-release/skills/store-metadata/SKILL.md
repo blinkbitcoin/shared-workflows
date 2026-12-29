@@ -35,6 +35,13 @@ In short:
 
 ## Procedure
 
+`--from-console` and `sync.sh` run fastlane lanes, so export first:
+`APP_VERSION`, `APP_BUILD_NUMBER` (these lanes only check they are set),
+`IOS_BUNDLE_ID`, `IOS_SCHEME`, `ANDROID_PACKAGE`, `ASC_KEY_ID`,
+`ASC_ISSUER_ID`, `ASC_KEY_P8_BASE64`, and `PLAY_SERVICE_ACCOUNT_JSON` or
+`PLAY_SERVICE_ACCOUNT_JSON_PATH`. `sync.sh` also needs
+`STORE_METADATA_SYNC_ENABLED=true`, for a dry run too.
+
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/skills/store-metadata/scripts/scaffold.sh --locale en-US --platform both
 # fill in the files by hand, or:
@@ -50,7 +57,7 @@ ${CLAUDE_PLUGIN_ROOT}/skills/store-metadata/scripts/age-rating.sh --from-answers
 
 ${CLAUDE_PLUGIN_ROOT}/skills/store-metadata/scripts/check-metadata.sh --platform both
 
-${CLAUDE_PLUGIN_ROOT}/skills/store-metadata/scripts/sync.sh both --dry-run
+STORE_METADATA_SYNC_ENABLED=true ${CLAUDE_PLUGIN_ROOT}/skills/store-metadata/scripts/sync.sh both --dry-run
 STORE_METADATA_SYNC_ENABLED=true ${CLAUDE_PLUGIN_ROOT}/skills/store-metadata/scripts/sync.sh both --yes
 ```
 

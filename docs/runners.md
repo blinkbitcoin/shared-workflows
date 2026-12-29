@@ -47,9 +47,8 @@ sets, not an input this repo defines a default for.
 
 Nothing in this family requires self-hosting, but every `runs-on:` in the
 reusable workflows is a plain input (`linux-runner`, `macos-runner`), so a
-consumer can point them at self-hosted labels (e.g. `['self-hosted', 'linux',
-'x64']` as a JSON array passed through the input, or a single label string) to
-cut cost or get GPU-backed Android emulation. Three things change on
+consumer can point them at a self-hosted runner's label (one label: a JSON array passed through the input is read as one label
+name) to cut cost or get GPU-backed Android emulation. Three things change on
 self-hosted:
 
 - **The steps that would change the machine do not.** On GitHub's own
@@ -830,7 +829,7 @@ hosted runners: put no signing keys or store credentials on the machine.
 
 ## KVM (Android emulator, Linux)
 
-`enable-kvm.sh` installs a udev rule so the `/dev/kvm` node is group-writable
+`enable-kvm.sh` installs a udev rule so every user can open the `/dev/kvm` node
 before `ReactiveCircus/android-emulator-runner` starts — without it the
 emulator falls back to software rendering and both the AVD "bake" step and the
 suite itself get much slower and less reliable. GitHub-hosted `ubuntu-latest`

@@ -103,6 +103,16 @@ ${CLAUDE_PLUGIN_ROOT}/skills/store-credentials/scripts/new-upload-keystore.sh \
 rm -f "$TMPDIR/creds.env"
 ```
 
+Play App Signing (`google-play-app-signing`) asks for the upload certificate,
+which the script does not write. Export it, with the password read from the
+file beside the keystore:
+
+```bash
+keytool -exportcert -rfc -keystore certs/upload.keystore -alias upload \
+  -storepass:file certs/upload.keystore.storepass \
+  -file certs/upload-certificate.pem
+```
+
 Already have a keystore? Validate it instead:
 
 ```bash
@@ -207,7 +217,7 @@ and everything else is a secret, including all seven `APP_REVIEW_*` values
 (a reviewer demo login is a real credential, even though the lanes also
 accept it through an `environment-variables`-style input elsewhere).
 
-| | Variables (40) | Secrets (23) |
+| | Variables (43) | Secrets (24) |
 |---|---|---|
 | Visible in logs | Yes | No (masked) |
 | Set with | `gh variable set NAME --body-file -` | `gh secret set NAME --body-file -` |

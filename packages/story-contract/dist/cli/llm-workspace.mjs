@@ -1,9 +1,11 @@
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { libraryStepResolver } from '../adapters/library-step-resolver.mjs';
 import { tscTypeChecker } from '../adapters/tsc-type-checker.mjs';
 import { renderOverride, yamlOverrideStore } from '../adapters/yaml-override-store.mjs';
 import { renderContext } from '../app/proposal-prompt.mjs';
 import { proposedDir } from '../app/write-proposals.mjs';
+import { fail } from '../domain/errors.mjs';
 import { describeFixtures } from '../domain/fixture-catalog.mjs';
 import { flowName } from '../domain/flows.mjs';
 import { relativeSpecifier } from '../domain/paths.mjs';
@@ -15,35 +17,48 @@ import { loadAppMap, loadFixtureCatalog, loadStepLibrary, loadStringCatalog, } f
  * it, the consumer's step library and the helper modules it imports, the app's strings and
  * map, the existing overrides and the scenarios' hashes; and the adapters that check a proposal.
  */
-const DSL = path.join(LIBRARY_ROOT, 'src/dsl/index.mts');
-const TESTING = path.join(LIBRARY_ROOT, 'src/testing/index.mts');
-/** The library's own documentation and types of the DSL, sent as the reference. */
+/** What a proposal imports the library by: its package name, as the consumer's own steps do. */
+const DSL = '@blinkbitcoin/story-contract/dsl';
+const TESTING = '@blinkbitcoin/story-contract/testing';
+/** The built DSL, whose names a proposal may use: an installed package has no `src/`. */
+export const DSL_FILE = path.join(LIBRARY_ROOT, 'dist/dsl/index.mjs');
+/** The library's own documentation and types of the DSL, sent as the reference, as shipped. */
 export const REFERENCE = [
     'docs/steps.md',
-    'src/dsl/actions.mts',
-    'src/dsl/steps.mts',
-    'src/domain/step-definition.mts',
-    'src/domain/ir.mts',
-    'src/domain/requirements.mts',
+    'dist/dsl/actions.d.mts',
+    'dist/dsl/steps.d.mts',
+    'dist/domain/step-definition.d.mts',
+    'dist/domain/ir.d.mts',
+    'dist/domain/requirements.d.mts',
 ];
 const STEP_MODULE = /^[^/]+\.mts$/;
 const RELATIVE_IMPORT = /from\s+'(\.\.?\/[^']+)'/g;
-const readText = async (runtime, file) => toText((await runtime.fs.read(file)) ?? new Uint8Array());
+/** The file's text. A missing one fails: sent as nothing, it would leave the model guessing. */
+const readText = async (runtime, file) => toText((await runtime.fs.read(file)) ?? fail('config', `propose reads ${file}, which is missing`));
+const resolveFromLibrary = createRequire(import.meta.url).resolve;
+/** The directory of a package beside the library: its dependency, or the consumer's own (a peer). */
+export const packageDirectory = (name, resolve = resolveFromLibrary) => {
+    try {
+        return path.dirname(resolve(`${name}/package.json`));
+    }
+    catch {
+        return fail('config', `propose type-checks what a model writes, which needs ${name}: add it to the app's devDependencies`);
+    }
+};
 const stepModules = async (runtime, directory) => {
     const files = (await runtime.fs.list(directory)).filter((file) => STEP_MODULE.test(file) && !file.endsWith('.test.mts'));
     return Promise.all(files.map(async (name) => ({ name, text: await readText(runtime, `${directory}/${name}`) })));
 };
-/** The consumer modules the step library imports from, the DSL aside, as absolute paths. */
+/** The consumer modules the step library imports from, as absolute paths. */
 const helperFiles = (directory, modules) => [
     ...new Set(modules
         .flatMap((module) => [...module.text.matchAll(RELATIVE_IMPORT)].map((match) => match[1]))
-        .map((specifier) => path.resolve(directory, specifier))
-        .filter((file) => file !== DSL)),
+        .map((specifier) => path.resolve(directory, specifier))),
 ];
-const importSource = async (runtime, from, file) => {
+const importSource = async (runtime, specifier, file) => {
     const namespace = (await runtime.loadModule(file));
     return {
-        specifier: relativeSpecifier(from, file),
+        specifier,
         names: Object.keys(namespace).filter((name) => name !== 'default'),
     };
 };
@@ -75,7 +90,10 @@ export const loadLibrary = async (runtime, contract) => {
         appMap,
         fixtures,
         context: renderContext(sources),
-        sources: await Promise.all([DSL, ...helpers].map((file) => importSource(runtime, proposed, file))),
+        sources: await Promise.all([
+            importSource(runtime, DSL, DSL_FILE),
+            ...helpers.map((file) => importSource(runtime, relativeSpecifier(proposed, file), file)),
+        ]),
     };
 };
 export const proposeDeps = (runtime, proposer, library) => ({
@@ -85,8 +103,8 @@ export const proposeDeps = (runtime, proposer, library) => ({
     typeChecker: tscTypeChecker({
         runner: runtime.runner,
         fs: runtime.fs,
-        tsc: path.join(LIBRARY_ROOT, 'node_modules/.bin/tsc'),
-        typeRoots: path.join(LIBRARY_ROOT, 'node_modules/@types'),
+        tsc: path.join(packageDirectory('typescript'), 'bin/tsc'),
+        typeRoots: path.dirname(packageDirectory('@types/node')),
     }),
     loader: {
         load: async (file) => (await runtime.loadFresh(file)),

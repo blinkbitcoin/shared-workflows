@@ -732,8 +732,7 @@ sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF | --from DIR] [-
   package; when the workflows call another commit, the run names each call to
   move to it. So a new repository needs one command:
   `pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" sync-tooling`
-  (once `v0` is the next release after shared-workflows v0.30.0 and
-  app-tooling 0.12.0, which shipped without `sync-tooling`). An app whose installed copy predates `sync-tooling` is
+  An app whose installed copy predates `sync-tooling` is
   re-pinned the same way; when that copy has none either, the run stops and says
   so (at the workflows' commit: move their `uses:` lines to a release that has
   it) rather than leave pnpm to answer "Command not found", and `doctor` names

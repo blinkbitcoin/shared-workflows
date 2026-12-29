@@ -103,8 +103,8 @@ A yes to one row is not a yes to the next.
 
    The binary itself is not read in a rehearsal. To rehearse in CI instead,
    call `publish-store.yml` with `dry-run: true`, which sets `DRY_RUN=1` for
-   the lane step and supplies all of the above from the build's artifacts and
-   the repository's secrets.
+   the lane step; the caller still passes it `version`, `build-number`, the
+   identifiers, `artifacts` (the build's, to download) and the secrets.
 5. **Handover.** `${CLAUDE_PLUGIN_ROOT}/skills/store-setup/scripts/state.sh render --markdown` produces the checklist to paste
    into a PR description or hand to whoever picks this up next.
 

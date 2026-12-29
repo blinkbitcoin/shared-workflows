@@ -18,7 +18,7 @@ import type { Runtime } from './runtime.mts';
  * behind the ceiling and the answer cache.
  */
 
-/** The library's own directory, for the DSL reference and its TypeScript. */
+/** The library's own directory, for the DSL and its reference. */
 export const LIBRARY_ROOT = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
 
 export const DEFAULTS = { top: 20, maxCostUsd: 2, maxRequests: 10 } as const;

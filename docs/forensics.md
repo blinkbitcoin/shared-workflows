@@ -127,7 +127,7 @@ log even though the artifact only carries the final attempt's files.
   in-progress chunk as `android-last.mp4`. Nothing concatenates — a long suite
   leaves several numbered files, in order, and `collect-forensics.sh` copies
   them all out.
-- The video covers install → launch → suite, so a UI assertion failure near
+- The video covers launch → suite (recording starts after the install), so a UI assertion failure near
   the end of a long suite is often faster to diagnose by scrubbing to the last
   30 seconds of the video than by replaying every Maestro screenshot.
 

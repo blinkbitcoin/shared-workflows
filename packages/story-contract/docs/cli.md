@@ -5,7 +5,8 @@ story-contract import --config <path> [--ref <ref>] [--check] [--skip-unavailabl
 story-contract verify --config <path>
 story-contract compile --config <path> [--check] [--strict] [--area <area>] [--id <id>]
 story-contract report --config <path> [--check]
-story-contract run --config <path> --runtime --dry-run [--area <area>] [--id <id>] [--llm …]
+story-contract run --config <path> [--runtime [--dry-run] [--llm …]] [--device <serial>]
+                   [--area <area>] [--id <id>] [--coverage]
 story-contract run --config <path> --web [--shots] [--workers <n>] [--area <area>] [--id <id>]
 story-contract propose --config <path> --llm [--mode steps|classify] [--top <n>]
                        [--order unlock|frequency] [--area <area>] [--dry-run]
@@ -22,7 +23,8 @@ below. `fixtures` and `coverage` are in [fixtures.md](fixtures.md) and
 [coverage.md](coverage.md).
 
 `import` reads the source (network, git); `propose`, and `run` with `--llm`, ask an LLM;
-every other command is offline; `refresh` imports, then works offline unless `--llm`.
+`backgrounds` reads the source too; every other command is offline; `refresh` imports, then
+works offline unless `--llm`.
 `compile`, `report`, `run`, `propose`, `accept` and `refresh` need the config's `contract`
 section. `refresh`, what to run when new stories arrive, is in
 [the runbook](runbook.md). The LLM commands are in [llm.md](llm.md).
@@ -34,9 +36,11 @@ section. `refresh`, what to run when new stories arrive, is in
 | `--check`            | re-derive everything and fail on any difference; writes nothing                                                                          |
 | `--skip-unavailable` | warn and exit 0, instead of failing, when git cannot reach the source                                                                    |
 | `--strict`           | `compile`: fail when any scenario is pending                                                                                             |
-| `--area <area>`      | `compile`, `run`: only the stories of one area                                                                                           |
-| `--id <id>`          | `compile`, `run`: only one story                                                                                                         |
+| `--area <area>`      | `compile`, `run`, `propose`, `backgrounds`: only the stories of one area                                                                 |
+| `--id <id>`          | `compile`, `run`, `propose`, `backgrounds`: only one story                                                                               |
 | `--runtime`          | `run`: runtime mode, nothing written to the repository                                                                                   |
+| `--device <serial>`  | `run`: the device to run on (default `ANDROID_SERIAL`, else Maestro's pick)                                                              |
+| `--coverage`         | `run`: each flow says which story it is; `fixtures`: collect the app's coverage ([coverage.md](coverage.md))                             |
 | `--web`              | `run`: play the stories in a browser, on the app's web build ([web.md](web.md))                                                          |
 | `--shots`            | `run --web`: keep a picture of every screen a story checks                                                                               |
 | `--workers <n>`      | `run --web`: how many stories play at once (default `contract.web.workers`)                                                              |
@@ -48,6 +52,8 @@ section. `refresh`, what to run when new stories arrive, is in
 | `--order <order>`    | `propose`: `unlock` (default: the patterns that would complete the most scenarios first) or `frequency`                                  |
 | `--max-cost <usd>`   | the pay-per-token ceiling of a run (default 2)                                                                                           |
 | `--max-requests <n>` | the requests a run may make, cached answers aside (default 10)                                                                           |
+| `--port <port>`      | `fixtures`: the port to listen on (default 4010; 0 picks a free one)                                                                     |
+| `-h, --help`         | show the usage                                                                                                                           |
 
 Without `--ref`, `--check` re-derives the commit `source.json` pins, so it passes until
 someone edits the output by hand; it also says when the config's ref has moved on.
@@ -129,7 +135,8 @@ export default {
     overrides: 'overrides', // default
     reports: 'reports', // default
     fixtureScript: 'adapter/fixtures/run-fixture.js', // default: what runFixture runs;
-    // the library's own is ../tools/story-contract/maestro/run-fixture.js (fixtures.md)
+    // the library's own is ../node_modules/@blinkbitcoin/story-contract/maestro/run-fixture.js
+    // (fixtures.md)
     // optional: backends and credentials the setup the flows run against has, so a variant
     // needing them is ready, not blocked; said, not sensed, so every machine compiles alike
     available: ['credentials:breez'],
@@ -162,8 +169,10 @@ export default {
     coverage: {
       root: '..',
       include: ['app/**/*.{ts,tsx}'],
-      storyScript: '../tools/story-contract/maestro/story-start.js',
+      storyScript: '../node_modules/@blinkbitcoin/story-contract/maestro/story-start.js',
     },
+    // optional: how `run --web` plays the stories in a browser (web.md)
+    web: { url: 'http://localhost:8083' },
     // what upstream's no_shots.json reasons say a story needs (any case, substring)
     noShots: [{ match: 'BREEZ_API_KEY', requires: 'credentials:breez' }],
     // optional: split the scenarios by a state the stories do not tag (namespaces.md)
@@ -288,14 +297,13 @@ receive, security, send, settings and transactions.
 
 ## Adopting in CI
 
-The library is not part of the app's install, so a CI job that runs it needs two steps of
-its own; the shared workflows do neither yet.
+The library is a development dependency of the app (`@blinkbitcoin/story-contract`, from
+GitHub Packages or pinned to a commit of this repository), so the app's install brings it and its lockfile holds it. The shared
+workflows run none of its commands yet; a CI job adds them:
 
-- **Install:** `pnpm --dir tools/story-contract install --frozen-lockfile` (or
-  `make setup-stories`) before `make check-stories`. The library's `pnpm-workspace.yaml`
-  holds its own `minimumReleaseAge`, so the same release cooldown applies.
-- **Audit:** `pnpm --dir tools/story-contract audit --audit-level=high`; the app's
-  `check:audit` reads only the app's lockfile.
-- **Upstream drift:** `make check-stories-import` needs the network, `git-lfs`, and `gh`
+- **Drift:** `story-contract verify` and `story-contract compile --check` are offline and
+  belong in `make ci`.
+- **Upstream drift:** `story-contract import --check` needs the network, `git-lfs`, and `gh`
   signed in with read access to the story repository, so it belongs in a scheduled or manual
-  job, not in `make ci`. It skips with a warning when git cannot reach the repository.
+  job, not in `make ci`. With `--skip-unavailable` it warns and passes when git cannot reach
+  the repository.

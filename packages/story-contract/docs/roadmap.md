@@ -112,7 +112,10 @@ points are reserved now:
   nodes and actions as edges, and lets the user select a single feature or story flow to
   follow on its own.
 
-## Story-authoring skill (planned)
+## Story-authoring skill (first version shipped)
+
+The `story-contract` Claude Code plugin has the first version: the authoring rules and the
+standard phrases. The rest is planned:
 
 - An AI skill (e.g. a Claude Code skill) that helps product write or rewrite user stories in
   a controlled phrasing the step library already understands, so new stories map

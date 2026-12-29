@@ -3,7 +3,7 @@
 # Shared Workflows
 
 The shared engineering baseline: reusable GitHub Actions workflows for<br>
-React Native (Expo) apps, and the developer tooling every repo installs.
+React Native apps, Expo or bare, and the developer tooling every repo installs.
 
 [![CI](https://github.com/blinkbitcoin/shared-workflows/actions/workflows/self-ci.yml/badge.svg?branch=main)](https://github.com/blinkbitcoin/shared-workflows/actions/workflows/self-ci.yml?query=branch%3Amain)
 [![Smoke](https://github.com/blinkbitcoin/shared-workflows/actions/workflows/self-smoke.yml/badge.svg?branch=main)](https://github.com/blinkbitcoin/shared-workflows/actions/workflows/self-smoke.yml?query=branch%3Amain)
@@ -32,7 +32,7 @@ naming the workflows it calls; everything those workflows do lives here.
 The same argument applies to the tooling that runs on a laptop — the hooks, the
 linters, the pinned tool versions — so that lives here too, as
 [`@blinkbitcoin/app-tooling`](packages/app-tooling). The workflows are React
-Native and Expo specific; the package is not, and any repo can install it.
+Native specific, Expo or bare; the package is not, and any repo can install it.
 It also holds the configuration every app runs as presets: under `presets/`
 the ones any app extends — oxlint, Biome (code, Markdown and YAML), lefthook,
 TypeScript, commitlint — and under `expo/` the ones only an Expo app does —
@@ -79,12 +79,6 @@ flowchart LR
 Two routes, each from nothing to the first green CI run. Each step links to
 the page that explains it.
 
-> [!IMPORTANT]
-> `sync-tooling` is in no release yet: app-tooling 0.12.0 shipped without it.
-> It arrives in the next release after shared-workflows v0.30.0 and
-> app-tooling 0.12.0; until `v0` moves to that release, the
-> `pnpm dlx ...#v0...` command below finds no `sync-tooling`.
-
 **What both need.** [mise](https://mise.jdx.dev) 2026.9.7 or newer (the first with the
 `pypi:` backend the `.mise.toml` uses; `minimums.mise` in `versions.json`), which installs node and pnpm
 from the app's `.mise.toml` at the majors `packages/app-tooling/versions.json`
@@ -130,9 +124,8 @@ page.
    pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" sync-tooling
    ```
 
-   It writes the app's `.mise.toml`, so `mise install` afterwards sets node and
-   pnpm to the exact pins; an older node or pnpm than those only runs this one
-   command.
+   It writes the app's `.mise.toml`: a new one names node and pnpm at those
+   majors, and an existing one keeps its own node and pnpm lines.
 
    It moves an npm, yarn or bun app to pnpm, adds the package at the commit
    `v0` names, then the shared scripts, configuration, Makefile, `.mise.toml`
@@ -186,12 +179,12 @@ concurrency:
 jobs:
   checks:
     name: Checks
-    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@3ec826bdaf20eaed38774915bd9924ca447c9538 # v0.34.0
   unit:
     name: Unit
     needs: checks
     if: ${{ needs.checks.outputs.unit-changed != 'false' }}
-    uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@3ec826bdaf20eaed38774915bd9924ca447c9538 # v0.34.0
   e2e:
     name: E2E
     needs: [checks, unit]
@@ -200,7 +193,7 @@ jobs:
       !cancelled() && needs.checks.result == 'success' &&
       contains(fromJSON('["success", "skipped"]'), needs.unit.result) &&
       needs.checks.outputs.e2e-changed != 'false'
-    uses: blinkbitcoin/shared-workflows/.github/workflows/test-e2e.yml@b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0
+    uses: blinkbitcoin/shared-workflows/.github/workflows/test-e2e.yml@3ec826bdaf20eaed38774915bd9924ca447c9538 # v0.34.0
 ```
 
 That is the trimmed version. The full one — `workflow_dispatch`, the `labeled`
@@ -320,7 +313,10 @@ same sha, which is how a release refuses to build on a red `main`.
 | `scripts/self/`        | This repo's own upkeep: version agreement and the files `versions.json` generates, the workflow interfaces the contract check reads, the major tag, the local smoke and its Android SDK, the copies the package ships, the adoption-doc table, the store notes dry run's section check, the self-CI change classifier, the bats groups and the Ruby lanes' tests CI runs, the timing of `make check`, the app-tooling pack the release attests, the proof on a real simulator that the E2E ports reach an iOS app |
 | `test/`                | <!--count:bats-files-->210<!--/count-->+ bats files, <!--count:tests-->3200<!--/count-->+ tests, plus `fixtures/consumer-min/` and `fixtures/consumer-bare/` — the callers the docs are held to |
 | `packages/app-tooling/` | `@blinkbitcoin/app-tooling` — the pinned tool table, the contract a consumer is checked against, the repository guards, the badge renderer, the store notes generator, the security scanners, the store lanes (`fastlane/`), the shared app suites, the programs an app's Makefile calls (ports, prebuild check, script tests, doctor), the Maestro suite runners for a laptop and the web preview server, `sync-tooling`, which sets an app up and keeps it in step, and `check-dependency-age`; under `presets/`, the presets any app extends: oxlint, Biome, lefthook, TypeScript, commitlint; under `expo/`, the ones only an Expo app does: Jest, Metro, Playwright, fingerprint, platform versions |
+| `packages/story-contract/` | `@blinkbitcoin/story-contract` — user stories as an executable contract, compiled to Maestro flows; its own lockfile and `make test-story-contract` |
+| `packages/shard-runner/` | `@blinkbitcoin/shard-runner` — E2E flows split into shards and run in parallel on a provider, Namespace.so or local emulators |
 | `plugins/store-release/` | The Claude Code plugin an app installs for store setup: four skills (consoles, credentials, metadata, setup), each with its offline tests; `.claude-plugin/` at the root is the marketplace that offers it |
+| `plugins/story-contract/` | The Claude Code plugin for writing user stories with `@blinkbitcoin/story-contract`; the same marketplace offers it |
 | `deploy/ota/`          | A Docker Compose deployment of the self-hosted OTA update server, only needed when OTA is on                              |
 | `docs/`                | The consumer guide, the adoption page, the release runbook, OTA and security pages, the decision records, and the three explainers ([index](docs/README.md)) |
 

@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { libraryStepResolver } from '../adapters/library-step-resolver.mts';
 import { tscTypeChecker } from '../adapters/tsc-type-checker.mts';
@@ -7,6 +8,7 @@ import type { ProposeDeps, ProposeWorkspace } from '../app/propose-steps.mts';
 import type { StoryScenarios } from '../app/read-stories.mts';
 import { proposedDir } from '../app/write-proposals.mts';
 import type { ContractConfig } from '../domain/contract-config.mts';
+import { fail } from '../domain/errors.mts';
 import { describeFixtures, type FixtureCatalog } from '../domain/fixture-catalog.mts';
 import { flowName } from '../domain/flows.mts';
 import { relativeSpecifier } from '../domain/paths.mts';
@@ -32,24 +34,48 @@ import {
  * map, the existing overrides and the scenarios' hashes; and the adapters that check a proposal.
  */
 
-const DSL = path.join(LIBRARY_ROOT, 'src/dsl/index.mts');
-const TESTING = path.join(LIBRARY_ROOT, 'src/testing/index.mts');
+/** What a proposal imports the library by: its package name, as the consumer's own steps do. */
+const DSL = '@blinkbitcoin/story-contract/dsl';
+const TESTING = '@blinkbitcoin/story-contract/testing';
 
-/** The library's own documentation and types of the DSL, sent as the reference. */
+/** The built DSL, whose names a proposal may use: an installed package has no `src/`. */
+export const DSL_FILE = path.join(LIBRARY_ROOT, 'dist/dsl/index.mjs');
+
+/** The library's own documentation and types of the DSL, sent as the reference, as shipped. */
 export const REFERENCE = [
   'docs/steps.md',
-  'src/dsl/actions.mts',
-  'src/dsl/steps.mts',
-  'src/domain/step-definition.mts',
-  'src/domain/ir.mts',
-  'src/domain/requirements.mts',
+  'dist/dsl/actions.d.mts',
+  'dist/dsl/steps.d.mts',
+  'dist/domain/step-definition.d.mts',
+  'dist/domain/ir.d.mts',
+  'dist/domain/requirements.d.mts',
 ];
 
 const STEP_MODULE = /^[^/]+\.mts$/;
 const RELATIVE_IMPORT = /from\s+'(\.\.?\/[^']+)'/g;
 
+/** The file's text. A missing one fails: sent as nothing, it would leave the model guessing. */
 const readText = async (runtime: Runtime, file: string): Promise<string> =>
-  toText((await runtime.fs.read(file)) ?? new Uint8Array());
+  toText(
+    (await runtime.fs.read(file)) ?? fail('config', `propose reads ${file}, which is missing`),
+  );
+
+const resolveFromLibrary = createRequire(import.meta.url).resolve;
+
+/** The directory of a package beside the library: its dependency, or the consumer's own (a peer). */
+export const packageDirectory = (
+  name: string,
+  resolve: (id: string) => string = resolveFromLibrary,
+): string => {
+  try {
+    return path.dirname(resolve(`${name}/package.json`));
+  } catch {
+    return fail(
+      'config',
+      `propose type-checks what a model writes, which needs ${name}: add it to the app's devDependencies`,
+    );
+  }
+};
 
 const stepModules = async (runtime: Runtime, directory: string): Promise<SourceText[]> => {
   const files = (await runtime.fs.list(directory)).filter(
@@ -60,26 +86,25 @@ const stepModules = async (runtime: Runtime, directory: string): Promise<SourceT
   );
 };
 
-/** The consumer modules the step library imports from, the DSL aside, as absolute paths. */
+/** The consumer modules the step library imports from, as absolute paths. */
 const helperFiles = (directory: string, modules: readonly SourceText[]): string[] => [
   ...new Set(
     modules
       .flatMap((module) =>
         [...module.text.matchAll(RELATIVE_IMPORT)].map((match) => match[1] as string),
       )
-      .map((specifier) => path.resolve(directory, specifier))
-      .filter((file) => file !== DSL),
+      .map((specifier) => path.resolve(directory, specifier)),
   ),
 ];
 
 const importSource = async (
   runtime: Runtime,
-  from: string,
+  specifier: string,
   file: string,
 ): Promise<ImportSource> => {
   const namespace = (await runtime.loadModule(file)) as Readonly<Record<string, unknown>>;
   return {
-    specifier: relativeSpecifier(from, file),
+    specifier,
     names: Object.keys(namespace).filter((name) => name !== 'default'),
   };
 };
@@ -126,9 +151,10 @@ export const loadLibrary = async (runtime: Runtime, contract: ContractConfig): P
     appMap,
     fixtures,
     context: renderContext(sources),
-    sources: await Promise.all(
-      [DSL, ...helpers].map((file) => importSource(runtime, proposed, file)),
-    ),
+    sources: await Promise.all([
+      importSource(runtime, DSL, DSL_FILE),
+      ...helpers.map((file) => importSource(runtime, relativeSpecifier(proposed, file), file)),
+    ]),
   };
 };
 
@@ -143,8 +169,8 @@ export const proposeDeps = (
   typeChecker: tscTypeChecker({
     runner: runtime.runner,
     fs: runtime.fs,
-    tsc: path.join(LIBRARY_ROOT, 'node_modules/.bin/tsc'),
-    typeRoots: path.join(LIBRARY_ROOT, 'node_modules/@types'),
+    tsc: path.join(packageDirectory('typescript'), 'bin/tsc'),
+    typeRoots: path.dirname(packageDirectory('@types/node')),
   }),
   loader: {
     load: async (file) => (await runtime.loadFresh(file)) as Readonly<Record<string, unknown>>,

@@ -151,7 +151,7 @@ Next is the API key. I fill the form; you click Generate, because the
     ... service account created, per-app grant read back ("this app
     only"), testing tracks, then the upload keystore:
     store-credentials/scripts/new-upload-keystore.sh \
-      --out ~/keys/hello-world.jks --alias upload > ~/keys/store.env
+      --out certs/upload.keystore --alias upload > certs/store.env
       (passwords come from the environment or `openssl rand`, reach
        keytool through -storepass:env, and are written next to the
        keystore with mode 600 — never onto a command line; the script's
@@ -159,7 +159,7 @@ Next is the API key. I fill the form; you click Generate, because the
     ANDROID_UPLOAD_KEYSTORE_PASSWORD=... \
     ANDROID_UPLOAD_KEY_PASSWORD=... \
       store-credentials/scripts/validate-keystore.sh \
-        --keystore ~/keys/hello-world.jks --alias upload
+        --keystore certs/upload.keystore --alias upload
     ok: alias opens, RSA 2048, valid 10950 days (30 years)
     store-credentials/scripts/validate-play-json.sh --file ~/keys/play.json
     ok: valid JSON, type service_account, every field supply needs
@@ -170,9 +170,12 @@ Next is the API key. I fill the form; you click Generate, because the
     validate-play-json.sh --file ~/keys/play.json --check-access --yes
     ok: validate_play_store_json_key accepted the key
 
+    keytool -exportcert -rfc -keystore certs/upload.keystore \
+      -alias upload -storepass:file certs/upload.keystore.storepass \
+      -file certs/upload-certificate.pem
     Test and release → Setup → App integrity → App signing
     Choice read back: Google-generated signing key, upload certificate
-    from the keystore above.
+    certs/upload-certificate.pem.
 
 This is permanent for the app. Yes to enrol?
 
@@ -180,8 +183,20 @@ This is permanent for the app. Yes to enrol?
 
     ${CLAUDE_PLUGIN_ROOT}/skills/store-setup/scripts/state.sh set google-play-app-signing done
 
+    The env file holds the keystore entries so far; the rest join it
+    (MATCH_PASSWORD from a file with no trailing newline):
+    base64 -i ~/Downloads/AuthKey_ABCD123456.p8 > certs/asc-key.b64
+    cat >> certs/store.env <<EOF
+    variable TESTFLIGHT_EXTERNAL_GROUP=External Testers
+    secret ASC_KEY_ID=ABCD123456
+    secret ASC_ISSUER_ID=00000000-0000-0000-0000-000000000000
+    secret ASC_KEY_P8_BASE64@file=$PWD/certs/asc-key.b64
+    secret PLAY_SERVICE_ACCOUNT_JSON@file=$HOME/keys/play.json
+    secret MATCH_PASSWORD@file=$HOME/keys/match-password
+    secret MATCH_GIT_URL=git@github.com:blinkbitcoin/certificates.git
+    EOF
     store-credentials/scripts/push-to-github.sh --plan \
-      --from-env-file ~/keys/store.env
+      --from-env-file certs/store.env
     IOS_BUNDLE_ID (variable): unchanged
     TESTFLIGHT_EXTERNAL_GROUP (variable): set
     ANDROID_UPLOAD_CERT_SHA256 (variable): set
@@ -202,9 +217,10 @@ Values reach `gh` on stdin, never on a command line. Apply?
 
 > yes
 
-    push-to-github.sh --apply --yes --from-env-file ~/keys/store.env
+    push-to-github.sh --apply --yes --from-env-file certs/store.env
     push-to-github.sh --verify
     ok: every toggle that is on has everything it requires
+    rm -f certs/store.env certs/asc-key.b64
     ${CLAUDE_PLUGIN_ROOT}/skills/store-setup/scripts/state.sh set cred-asc-key done; ... ; ${CLAUDE_PLUGIN_ROOT}/skills/store-setup/scripts/state.sh set cred-push done
     ${CLAUDE_PLUGIN_ROOT}/skills/store-setup/scripts/state.sh set gh-environments done
 
@@ -280,8 +296,13 @@ Continue in (a)?
       --kind phone ~/shots/android/*.png
     store-metadata/scripts/age-rating.sh --set ...
     check-metadata.sh --platform both → ok
-    store-metadata/scripts/sync.sh both --dry-run → ok
-    store-metadata/scripts/sync.sh both --yes
+    The sync lanes need APP_VERSION, APP_BUILD_NUMBER, IOS_BUNDLE_ID,
+    IOS_SCHEME, ANDROID_PACKAGE and the store credentials in the shell,
+    as in the rehearsal above.
+    STORE_METADATA_SYNC_ENABLED=true \
+      store-metadata/scripts/sync.sh both --dry-run → ok
+    STORE_METADATA_SYNC_ENABLED=true \
+      store-metadata/scripts/sync.sh both --yes
     App Store Connect: description and keywords updated, the version
     still "Prepare for Submission"; Play listing updated, rollout
     unchanged.

@@ -46,7 +46,10 @@ jobs:
       TIMING_RUN: "${{ github.run_id }}-${{ github.job }}-${{ matrix.group }}"
       TEST_UNIT_GROUP: ${{ matrix.group }}
     steps:
+      # The whole history: test/consumer-contract.bats looks the pinned workflows
+      # up at the commits the examples name.
       - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
       - uses: jdx/mise-action@v5
       # GNU parallel lets `make test-unit` run one bats job per core, as it does
       # on a laptop, so a test that only passes alone fails here too.

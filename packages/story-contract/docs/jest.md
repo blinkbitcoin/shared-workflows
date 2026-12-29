@@ -100,6 +100,8 @@ its reason.
    story-contract compile --config story-contract.config.mts
    jest -c user-stories/jest/jest.config.ts --selectProjects android --testPathIgnorePatterns '\.serial\.story' /node_modules/
    jest -c user-stories/jest/jest.config.ts --selectProjects android --runInBand -- '\.serial\.story'
+   jest -c user-stories/jest/jest.config.ts --selectProjects ios --testPathIgnorePatterns '\.serial\.story' /node_modules/
+   jest -c user-stories/jest/jest.config.ts --selectProjects ios --runInBand -- '\.serial\.story'
    ```
 
    Never two runs against one backend at once. `compile --check` fails on a test that is

@@ -41,8 +41,8 @@ export const tscTypeChecker = (options) => ({
             };
             const tsconfig = `${scratch}/tsconfig.json`;
             await options.fs.write(tsconfig, toBytes(renderJson(config)));
-            const args = ['-p', tsconfig, '--pretty', 'false'];
-            const result = await options.runner.run(options.tsc, args, { cwd });
+            const args = [options.tsc, '-p', tsconfig, '--pretty', 'false'];
+            const result = await options.runner.run(process.execPath, args, { cwd });
             return parseDiagnostics(`${result.stdout}\n${result.stderr}`, cwd);
         }
         finally {

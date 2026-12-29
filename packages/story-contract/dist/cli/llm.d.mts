@@ -3,7 +3,7 @@ import type { ContractConfig } from '../domain/contract-config.mts';
 import type { LlmProposer } from '../ports/llm-proposer.mts';
 import type { CliArgs } from './args.mts';
 import type { Runtime } from './runtime.mts';
-/** The library's own directory, for the DSL reference and its TypeScript. */
+/** The library's own directory, for the DSL and its reference. */
 export declare const LIBRARY_ROOT: string;
 export declare const DEFAULTS: {
     readonly top: 20;

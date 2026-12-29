@@ -30,7 +30,8 @@ coverage: {
   root: '..', // the app's root; the globs and the report paths are relative to it
   include: ['app/**/*.{ts,tsx}'], // required: the files coverage counts
   exclude: ['**/*.spec.{ts,tsx}'], // optional: files left out of them
-  storyScript: '../tools/story-contract/maestro/story-start.js', // required: the story marker
+  // required: the story marker
+  storyScript: '../node_modules/@blinkbitcoin/story-contract/maestro/story-start.js',
   raw: '.cache/coverage', // default: what the service collects; ignore it in git
   out: 'coverage-e2e', // default: the merged reports
   decisions: 'coverage-decisions.json', // default: the product owner's verdicts
@@ -44,7 +45,7 @@ Use the same scope as the unit tests' coverage, so the gap report compares file 
 The Metro config, when `STORY_COVERAGE=1` only:
 
 ```ts
-import { withStoryCoverage } from './tools/story-contract/src/runtime/metro.mts';
+import { withStoryCoverage } from '@blinkbitcoin/story-contract/runtime/metro';
 import stories from './user-stories/story-contract.config.mts';
 
 export default process.env.STORY_COVERAGE === '1'
@@ -57,8 +58,7 @@ export default process.env.STORY_COVERAGE === '1'
   : config;
 ```
 
-Load the helper only in that branch (with `require`, say) if the app's own type check should
-not read the library's sources. It changes three things:
+Load the helper only in that branch (with `require`, say), so no other build loads it. It changes three things:
 
 - **The Babel transformer** becomes the library's (`src/runtime/metro-transformer.mts`). It
   hands every file to the consumer's own transformer first, then instruments the files in
