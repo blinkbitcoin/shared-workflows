@@ -56,7 +56,8 @@ type Context = {
   readonly select: (selector: Selector) => Readonly<Record<string, string>>;
   /**
    * The selector's text in the story's case alone (`(?-i)`, Java's flag for case-sensitive),
-   * with the text as written; null for a selector that is not a plain text or label.
+   * with the text as written; null for a selector that is not a plain text or label (a
+   * pattern, or an element id, which `select` already holds to its own case).
    */
   readonly exact: (selector: Selector) => ExactText | null;
   /**
@@ -96,12 +97,14 @@ export const START_MS = 180000;
 /**
  * A switch as Maestro finds it: its label, in the state given, to the right of the label's own
  * text. The row's title reads the same words and is never checked, so without `rightOf` a
- * check that the switch is off would pass on the title alone.
+ * check that the switch is off would pass on the title alone. An element id names the switch
+ * itself and nothing beside it, so one found by id has no `rightOf`: no element is to the
+ * right of itself.
  */
 const switchIn = (selector: Readonly<Record<string, string>>, on: boolean | null) => ({
   ...selector,
   ...(on === null ? {} : { checked: on }),
-  rightOf: selector,
+  ...(Object.hasOwn(selector, 'id') ? {} : { rightOf: selector }),
 });
 
 /** Back online: what a flow that takes the device off the network runs when it ends. */
@@ -189,13 +192,17 @@ const COMMANDS: Commands = {
 /**
  * Maestro's `text` matches visible text and accessibility labels alike, as a regular
  * expression the whole text must match: a story's text is escaped to be meant literally, and
- * a pattern goes as it is.
+ * a pattern goes as it is. Its `id` is such an expression too, matched in any case, so an
+ * element id is escaped and held to its own case (`(?-i)`): an id is the app's own name for
+ * one element, and another id that differs from it only in case, or that a `.` in it happens
+ * to match, is another element. There is no fallback to another case as text has: an id in
+ * the wrong case is the wrong id.
  */
 const SELECTORS: Readonly<Record<Target['by'], (value: string) => Record<string, string>>> = {
   text: (value) => ({ text: escapeRegex(value) }),
   label: (value) => ({ text: escapeRegex(value) }),
   pattern: (value) => ({ text: value }),
-  id: (value) => ({ id: value }),
+  id: (value) => ({ id: `(?-i)${escapeRegex(value)}` }),
 };
 
 const CONFIG = 'config.yaml';

@@ -47,6 +47,7 @@ export {
   setSwitch,
   swipe,
   tap,
+  testId,
   text,
   textMatches,
   textStartsWith,
