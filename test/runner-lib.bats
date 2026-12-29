@@ -17,7 +17,8 @@
 # last one); runner_env_get (the first value, an absent key, a missing file);
 # runner_take_lock and runner_release_lock (a free lock taken with this
 # shell's process id and let go; another process's lock never let go; a live
-# holder waited on until the wait runs out; a lock whose process exited, one
+# holder waited on until the wait runs out, and never displaced where mkdir
+# says yes to two processes; a lock whose process exited, one
 # older than the last boot and one holding no process id a minute on, each
 # taken over under its own reason; a fresh lock with no process id waited on;
 # a stale lock another waiter moved first; one the other waiter took over and
@@ -181,6 +182,17 @@ released" ] || fail "output: $output"
   contains "$output" "status 1" || fail "output: $output"
   not_contains "$output" "took over" || fail "took a live lock: $output"
   [ "$(cat "$LOCK/pid")" = "$$" ] || fail "the holder's lock was touched"
+}
+
+# uutils' mkdir, Ubuntu 26.04's, can tell two processes that each made one
+# directory. This one always says so.
+@test "runner_take_lock leaves a live holder its lock where mkdir says yes to both" {
+  mkdir -p "$LOCK"
+  echo "$$" >"$LOCK/pid"
+  stub_cmd mkdir 'exec /bin/mkdir -p "$@"'
+  FAKE_BOOT_TIME=1 in_lib "runner_take_lock '$LOCK' 0 || echo \"status \$?\""
+  contains "$output" "status 1" || fail "took a held lock: $output"
+  [ "$(cat "$LOCK/pid")" = "$$" ] || fail "the holder's process id was overwritten: $(cat "$LOCK/pid")"
 }
 
 @test "runner_take_lock takes over a lock whose process exited, and one older than the last boot" {

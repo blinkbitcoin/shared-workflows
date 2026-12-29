@@ -39,7 +39,7 @@
 # says so once on stderr and waits, then finds the ref the other run fetched.
 # A lock whose pid is no longer running is stale (the run was killed) and is
 # cleared, by one waiting run alone (the one that makes its
-# <lock>.takeover-<pid> directory); one still held, or still being cleared,
+# <lock>.takeover-<pid> file); one still held, or still being cleared,
 # after WORKFLOWS_INTEGRATION_MIRROR_LOCK_WAIT seconds (default 600) fails
 # with exit 1, naming it and its fix. A new mirror is created under a temporary
 # name and renamed whole, so one a killed run left half made is never read.
