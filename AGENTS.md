@@ -76,7 +76,7 @@ scripts/integration/ the isolated integration tests' own parts: run (the harness
                     one commit, never touching the checkout's index or refs), mirror-actions
                     (every action the workflows and callers use, kept in the user's cache; a tag
                     or branch moves only with --record) and consumer (the template at
-                    test/integration/consumer.json, migrated by the patches in
+                    test/integration/consumer.json, migrated by any patches in
                     test/integration/consumer-migrations/ until the template's main carries
                     them, then pinned to the snapshot by the package's fix-tooling-pin, once the
                     fake GitHub runs); the scenarios are test/integration/scenarios/<name>/

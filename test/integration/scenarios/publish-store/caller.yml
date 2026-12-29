@@ -18,11 +18,11 @@ jobs:
       lane: upload_internal
       dry-run: true
       macos-enabled: false
-      release-tag: v0.10.3-build.1272
+      release-tag: v0.10.3-build.1274
       release-assets: '*'
       environment-variables: '{"APP_VARIANT":"production"}'
       version: 0.10.3
-      build-number: '1272'
+      build-number: '1274'
       ios-bundle-id: com.example.rnmt
       ios-scheme: RNMobileTemplate
       android-package: com.example.rnmt

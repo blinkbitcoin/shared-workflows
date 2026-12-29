@@ -241,11 +241,11 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   asserted as the `ota` section; the `publish-ota` scenario publishes both
   platforms through it against a real fingerprint baseline. The real image is
   proven by `deploy/ota`, outside the harness.
-- The fixture template is migrated by local patches,
-  `test/integration/consumer-migrations/*.patch`, which mirror the template's
-  adoption branch (Expo SDK 58 and this tooling), applied with
-  `git apply --index` before the pin, until the template's `main` carries those
-  changes; each patch is then deleted.
+- A change the fixture template needs to take this tooling is a local patch,
+  `test/integration/consumer-migrations/*.patch`, applied with
+  `git apply --index` before the pin, until the template's `main` carries it;
+  the patch is then deleted. There are none since the template's `main` moved to
+  Expo SDK 58 and v0.35.0 (2026-12-30).
 - What runs can reach at once is locked, with one helper,
   `scripts/lib/lock.sh`: the run lock (one run per machine, from any checkout, refused at once:
   runs share the act caches, the job container names, the test authority and

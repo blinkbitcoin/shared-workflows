@@ -47,7 +47,7 @@ legacy_hits() {
 # drop_integrity_hashes - drop the grep hits (FILE:LINE:TEXT) whose text is a
 # lockfile's `integrity: sha512-...`, kept or changed in a patch: a base64
 # digest spells rnw by chance (a consumer migration's lockfile diff under
-# test/integration/consumer-migrations/ has five), and it names nothing.
+# test/integration/consumer-migrations/ can hold several), and it names nothing.
 drop_integrity_hashes() {
   grep -vE '^[^:]+:[0-9]+:[-+ ]?[[:space:]]*(resolution: )?\{?integrity: sha[0-9]+-' || true
 }

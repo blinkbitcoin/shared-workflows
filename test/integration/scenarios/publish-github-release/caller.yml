@@ -14,7 +14,7 @@ jobs:
         run: |
           mkdir binaries
           printf 'fake aab' > binaries/app-release.aab
-          printf '{"stage":"internal","version":"0.10.3","buildNumber":"1272"}' > binaries/build-info.json
+          printf '{"stage":"internal","version":"0.10.3","buildNumber":"1274"}' > binaries/build-info.json
       - name: Upload them
         uses: actions/upload-artifact@v7
         with:
@@ -27,7 +27,7 @@ jobs:
     with:
       repository: blinkbitcoin/react-native-mobile-template
       mode: create-prerelease
-      release-tag: v0.10.3-build.1272
-      title: v0.10.3 build 1272
+      release-tag: v0.10.3-build.1274
+      title: v0.10.3 build 1274
       release-notes-artifact: ''
       assets-artifacts: binaries
