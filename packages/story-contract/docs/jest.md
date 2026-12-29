@@ -22,8 +22,18 @@ its reason.
 
 ## Setting it up
 
-1. The app has `jest`, `react`, `react-native` and `@testing-library/react-native` (this
-   package's optional peers), and `babel-jest` with the app's Babel configuration.
+1. The app has these, and `babel-jest` with the app's Babel configuration:
+
+   | Package                         | Version       |
+   | ------------------------------- | ------------- |
+   | `jest`                          | 30 or later   |
+   | `react`                         | 19 or later   |
+   | `react-native`                  | 0.88 or later |
+   | `@testing-library/react-native` | 14 or later   |
+
+   They are this package's optional peers, of any version: an app that runs its stories as
+   Maestro flows alone installs it with whatever it has. `storyJestConfig` (step 4) checks the
+   versions the app really has, and fails naming each that is missing or too old.
 
 2. Say where the tests go, in the `contract` section of the config ([cli](cli.md)); paths are
    relative to the config module, and `stories` is the compiler's alone:
@@ -77,7 +87,9 @@ its reason.
    });
    ```
 
-   and leave the stories directory out of the app's own tests (`testPathIgnorePatterns`).
+   What the app's configuration says of a whole run (`maxWorkers`, `bail`, `reporters`, the
+   coverage) and how it finds its own tests (`testMatch`, `testRegex`) is left out: say the
+   first on the command line. Leave the stories directory out of the app's own tests (`testPathIgnorePatterns`).
 
 5. Compile, start the backend and the fixture service, and run. Every story runs twice, as
    Android and as iPhone, the two projects of the configuration:
@@ -105,10 +117,17 @@ every list is optional:
 | `releaseBuild`       | requirements a release build answers. A story that needs one runs with a release build installed, also when `available` does not list it                                             |
 | `exclusive`          | fixture parameters that claim what one story at a time can hold (`{ fixture, param, unless? }`): those tests are named `.serial.story.spec.tsx`, to run one at a time after the rest |
 | `iphone.words`       | what the app calls a thing on either phone (`{ android, iphone }`)                                                                                                                   |
-| `iphone.labels`      | by story id, texts an iPhone gives as the label of the element they are in (`{ why, words }`)                                                                                        |
+| `iphone.labels`      | by story id, texts an iPhone gives as the label of the element they are in (`{ why, words }`); each is a text of one of its scenarios                                                |
 | `iphone.swipesBack`  | by story id, why its step back is the swipe from the edge of an iPhone                                                                                                               |
 | `iphone.tapsBack`    | by story id, why its step back is a button there, and what the button says (`{ why, button }`)                                                                                       |
 | `iphone.androidOnly` | by story id, why it is about what only Android has: skipped as an iPhone                                                                                                             |
+
+`hardware` goes to the scenarios of a story that need a physical phone. Those run whatever else
+they need, a backend the setup lacks included: the app's fixture is what plays it, so leave the
+story out when it does not. A label must be a text of at least one scenario of its story.
+
+An entry for a story that is gone is listed with the other reviewed entries for no scenario, and
+warned about ([namespaces](namespaces.md#stale-and-orphaned-reviewed-entries)).
 
 A plan that requires `platform:ios` or `platform:android` runs as that phone only. A plan that
 needs a backend or credentials the setup does not have is a skipped test that says which, as
@@ -162,13 +181,29 @@ too, which is how the two places are held to agree.
 - **At rest before a touch.** A tap, the Back key and a swipe wait until no request is unanswered
   and the screen reads the same twice running, as Maestro waits for the screen to stop changing.
 - **The window on top takes the touch.** A `Modal`, a system dialog or a sheet is a window over
-  the app; on a stack, the screen on top is the screen.
+  the app; on a stack, the screen on top is the screen. In a window, a layer drawn over the
+  whole of what an element is in takes the touch meant for the element, unless it lets touches
+  through (`pointerEvents`).
+- **What is absent is looked for late.** A check that something is not on the screen first waits
+  until what was done last has played out, as the Maestro flow does: an error the app shows a
+  moment after a tap is seen.
+- **After the Home key** nothing of the app is on the screen until it is opened again, by a
+  launch or a link.
+- **An id** in a story is an element's own, to the letter. In a fixture flow it is Maestro's: a
+  pattern, in any case.
 - **What counts as on the screen.** Android's test view includes what is hidden from screen
   readers; an iPhone leaves out what is hidden from VoiceOver and what is beside a modal view. A
   fully transparent element is on neither.
 - **Which of several matches.** The innermost, then on Android one that is clickable, then the
   first in reading order.
-- **Typing** goes to the field that holds the keyboard, and nowhere when none does.
+- **Typing** goes to the field that holds the keyboard, and nowhere when none does. A field has
+  it when a tap landed on it (or on a label laid over it that lets the touch through) or when
+  the app gave it; on Android the first key goes to the first element that can take focus. A tap
+  on a text beside a field gives it nothing.
+- **A field that hides what is typed** (`secureTextEntry`) reads as its placeholder alone.
+- **A fixture flow** fails by name on a command, or a field of one, that is not simulated
+  (`index`, `enabled`, `below`); a tap at a `point` is known in a text field alone. A command
+  with `optional: true` may go without what it looks for, and without nothing else.
 - **Animations run in JavaScript**, so where they end reaches the element tree.
 
 A failure names the step, the action and what the last tap pressed.
@@ -177,6 +212,8 @@ A failure names the step, the action and what the last tap pressed.
 
 - Nothing is laid out: how far a scroll goes, and what a strip along an edge covers, are
   estimates.
+- On an iPhone, Maestro cannot see a text inside an accessible, labelled element; the driver
+  does, so such a text needs an `iphone.labels` entry.
 - A tap takes no time, so a press a phone loses when the app redraws the element under the
   finger is not lost here.
 - `Keyboard.dismiss()` and `TextInput.clear()` are not simulated.

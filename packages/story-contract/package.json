@@ -95,6 +95,7 @@
   "dependencies": {
     "@babel/core": "7.29.0",
     "@babel/parser": "7.29.18",
+    "@babel/preset-typescript": "7.29.17",
     "@babel/types": "7.29.18",
     "@anthropic-ai/sdk": "1.19.0",
     "@cucumber/cucumber-expressions": "20.2.0",
@@ -107,10 +108,10 @@
     "yaml": "2.9.1"
   },
   "peerDependencies": {
-    "@testing-library/react-native": ">=14",
-    "jest": ">=30",
-    "react": ">=19",
-    "react-native": ">=0.88"
+    "@testing-library/react-native": "*",
+    "jest": "*",
+    "react": "*",
+    "react-native": "*"
   },
   "peerDependenciesMeta": {
     "@testing-library/react-native": {
@@ -127,7 +128,6 @@
     }
   },
   "devDependencies": {
-    "@babel/preset-typescript": "^7.28.5",
     "@biomejs/biome": "2.6.9",
     "@react-native/babel-preset": "0.88.2",
     "@react-native/jest-preset": "0.88.2",

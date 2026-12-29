@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseJestConfig } from '../../../src/domain/jest-config.mts';
+import { jestOrphans, parseJestConfig } from '../../../src/domain/jest-config.mts';
 
 const PATHS = { stories: 'jest/stories', story: 'jest/story.ts' };
 const refused = (more: Record<string, unknown>, message: RegExp) =>
@@ -51,5 +51,32 @@ describe('parseJestConfig', () => {
     refused({ exclusive: [{ fixture: 'a' }] }, /contract\.jest\.exclusive\[0\]\.param must be/);
     refused({ hardware: { 'a-1': { nfc: '' } } }, /contract\.jest\.hardware\.a-1\.nfc must be/);
     refused({ iphone: { labels: { x: {} } } }, /contract\.jest\.iphone\.labels\.x\.why must be/);
+  });
+});
+
+describe('jestOrphans', () => {
+  const jest = parseJestConfig({
+    ...PATHS,
+    hardware: { 'a-1': { nfc: 'a card' }, 'gone-1': { nfc: 'a card' } },
+    iphone: {
+      labels: { 'a-1': { why: 'one' }, 'gone-2': { why: 'one' } },
+      swipesBack: { 'gone-3': 'why' },
+      tapsBack: { 'gone-4': { why: 'why', button: 'Close' } },
+      androidOnly: { 'gone-5': 'why', 'a-1': 'why' },
+    },
+  });
+
+  it('names each entry of a list by story whose story is gone, and the list', () => {
+    assert.deepEqual(jestOrphans(jest, new Set(['a-1'])), [
+      { entry: "contract.jest.hardware's gone-1" },
+      { entry: "contract.jest.iphone.labels's gone-2" },
+      { entry: "contract.jest.iphone.swipesBack's gone-3" },
+      { entry: "contract.jest.iphone.tapsBack's gone-4" },
+      { entry: "contract.jest.iphone.androidOnly's gone-5" },
+    ]);
+  });
+
+  it('has none without the section', () => {
+    assert.deepEqual(jestOrphans(null, new Set()), []);
   });
 });

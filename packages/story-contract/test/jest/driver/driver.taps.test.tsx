@@ -1,4 +1,6 @@
 /** What a tap does and, above all, what it must not do. */
+import type { ViewProps } from 'react-native';
+import { NotAsAsked } from '../../../src/jest/driver/not-as-asked';
 import { phone } from '../../../src/jest/phone/phone';
 import { driverFor, freshPhone, onScreen, type Screen } from './test-app';
 
@@ -110,8 +112,42 @@ describe('a tap', () => {
       await expect(app.tap({ text: 'Send' })).rejects.toThrow(
         /^not on screen: "Send"\non screen: Add one \| Count 0/,
       );
-      await expect(app.tap({ id: 'send' })).rejects.toThrow('not on screen: id /send/');
+      await expect(app.tap({ id: 'send' })).rejects.toThrow('not on screen: id "send"');
       await expect(app.tap({ pattern: 'Send .*' })).rejects.toThrow('not on screen: /Send .*/');
+    }));
+
+  it('at a point of an element is known in a field alone, which is one thing all over', () =>
+    onScreen(
+      ({ React, native: { Text, TextInput } }) => {
+        const [text, setText] = React.useState('');
+        return (
+          <>
+            <TextInput testID="amount" value={text} onChangeText={setText} />
+            <Text testID="row">{`Holds ${text}`}</Text>
+          </>
+        );
+      },
+      async (app) => {
+        await app.tapField({ id: 'amount' });
+        await app.typeFocused('5');
+        await app.expectVisible({ text: 'Holds 5' });
+        await expect(app.tapField({ id: 'row' })).rejects.toThrow(
+          'where in id "row" the finger lands is not simulated: it is no text field',
+        );
+        await expect(app.tapField({ id: 'none' }, 10)).rejects.toThrow('not on screen');
+      },
+    ));
+
+  it('fails as something not on the screen, which a flow may allow for', () =>
+    onScreen(counter(), async (app) => {
+      const began = Date.now();
+      await expect(app.tap({ text: 'Nowhere' }, 10)).rejects.toBeInstanceOf(NotAsAsked);
+      // Its own time to look, not this run's half a second.
+      expect(Date.now() - began).toBeLessThan(400);
+      await expect(app.expectNotVisible({ text: 'Add one' }, 10)).rejects.toBeInstanceOf(
+        NotAsAsked,
+      );
+      await expect(app.scroll({ text: 'Nowhere' }, 'down', 10)).rejects.toBeInstanceOf(NotAsAsked);
     }));
 
   it('needs an app that runs', async () => {
@@ -301,6 +337,108 @@ describe('what a finger lands on', () => {
         await app.expectVisible({ text: 'Pressed the outer' });
         await app.tap({ text: 'Inside' });
         await app.expectVisible({ text: 'Pressed the whole' });
+      },
+    ));
+
+  /** A button and a switch, with a layer over the whole of what they are in. */
+  const covered = (over: ViewProps, under: ViewProps = {}): Screen =>
+    function Covered({ React, native: { Pressable, StyleSheet, Switch, Text, View } }) {
+      const [did, setDid] = React.useState('nothing');
+      return (
+        <>
+          <View>
+            <View {...under}>
+              <Pressable onPress={() => setDid('paid')}>
+                <Text>Pay</Text>
+              </Pressable>
+              <Switch
+                accessibilityLabel="Dark"
+                value={false}
+                onValueChange={() => setDid('dark')}
+              />
+            </View>
+            <View {...over} style={[StyleSheet.absoluteFill, over.style]} />
+          </View>
+          <Text>{`Did ${did}`}</Text>
+        </>
+      );
+    };
+
+  it('is a layer over the whole screen, which keeps the touch from what is under it', () =>
+    onScreen(covered({}), async (app) => {
+      await app.tap({ text: 'Pay' });
+      await app.expectVisible({ text: 'Did nothing' });
+      await app.tap({ text: 'Dark' });
+      await app.expectVisible({ text: 'Did nothing' });
+      await expect(app.setSwitch({ text: 'Dark' }, true, async () => {})).rejects.toThrow(
+        'no switch "Dark" that is on',
+      );
+    }));
+
+  it('is a layer by `inset` alone too, and one drawn first that is raised above the rest', () =>
+    onScreen(
+      ({ React, native: { Text, View } }) => {
+        const [did, setDid] = React.useState('nothing');
+        return (
+          <>
+            <View>
+              <Text onPress={() => setDid('one')}>One</Text>
+              <View style={{ position: 'absolute', inset: 0 }} />
+            </View>
+            <View>
+              <View style={{ position: 'absolute', inset: 0, zIndex: 1 }} />
+              <Text onPress={() => setDid('two')}>Two</Text>
+            </View>
+            <Text>{`Did ${did}`}</Text>
+          </>
+        );
+      },
+      async (app) => {
+        for (const text of ['One', 'Two']) {
+          await app.tap({ text });
+          await app.expectVisible({ text: 'Did nothing' });
+        }
+      },
+    ));
+
+  it.each<[string, ViewProps, ViewProps]>([
+    ['lets touches through', { pointerEvents: 'none' }, {}],
+    ['takes only the touches of what is in it', { pointerEvents: 'box-none' }, {}],
+    ['is not laid out', { style: { display: 'none' } }, {}],
+    ['is not over all of it', { style: { bottom: 40 } }, {}],
+    ['is under what is raised above it', {}, { style: { zIndex: 1 } }],
+  ])('is the element itself under a layer that %s', (_what, over, under) =>
+    onScreen(covered(over, under), async (app) => {
+      await app.tap({ text: 'Pay' });
+      await app.expectVisible({ text: 'Did paid' });
+    }),
+  );
+
+  it('is not a fully transparent layer on an iPhone, and is one on Android', () =>
+    onScreen(covered({ style: { opacity: 0 } }), async (app) => {
+      await app.tap({ text: 'Pay' });
+      await app.expectVisible({
+        text: phone().platform === 'android' ? 'Did nothing' : 'Did paid',
+      });
+    }));
+
+  it('is what a window over the app holds, whatever lies over the app under it', () =>
+    onScreen(
+      ({ React, native: { Modal, StyleSheet, Text, View } }) => {
+        const [did, setDid] = React.useState('nothing');
+        return (
+          <>
+            <Modal visible>
+              <Text onPress={() => setDid('agreed')}>Agree</Text>
+              <Text>{`Did ${did}`}</Text>
+            </Modal>
+            <View style={StyleSheet.absoluteFill} />
+          </>
+        );
+      },
+      async (app) => {
+        await app.tap({ text: 'Agree' });
+        await app.expectVisible({ text: 'Did agreed' });
       },
     ));
 

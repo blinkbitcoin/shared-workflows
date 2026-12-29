@@ -15,6 +15,7 @@ import { namespaceClassifier } from '../app/namespace-setup.mjs';
 import { overrideOrphans, overrideResolver } from '../app/override-resolver.mjs';
 import { backgroundProblem } from '../domain/background.mjs';
 import { namespaceProblem } from '../domain/classify.mjs';
+import { jestOrphans } from '../domain/jest-config.mjs';
 import { variantOf } from '../domain/namespaces.mjs';
 import { loadAppMap, loadFixtureCatalog, loadStepLibrary, loadStringCatalog, } from './step-library.mjs';
 /** The one place adapters are chosen and wired to the ports. */
@@ -29,6 +30,13 @@ export const verifyDeps = (runtime) => ({
     fs: runtime.fs,
     features: gherkinParser(),
 });
+const idsOf = (stories) => new Set(stories.map(({ entry }) => entry.id));
+const libraryOf = async (runtime, contract, appMap) => libraryStepResolver({
+    definitions: await loadStepLibrary(runtime, contract.steps),
+    catalog: await loadStringCatalog(runtime, contract.strings),
+    appMap,
+    fixtures: await loadFixtureCatalog(runtime, contract.fixtureCatalog),
+});
 /**
  * The resolver chain for a contract: reviewed overrides, then the step library with the
  * app's strings and map, then the LLM resolver when one is given, which only runtime mode
@@ -41,12 +49,7 @@ export const resolveDeps = async (runtime, contract, { stories, llm }) => {
         directory: contract.overrides,
     }).load();
     const appMap = await loadAppMap(runtime, contract.appMap);
-    const library = libraryStepResolver({
-        definitions: await loadStepLibrary(runtime, contract.steps),
-        catalog: await loadStringCatalog(runtime, contract.strings),
-        appMap,
-        fixtures: await loadFixtureCatalog(runtime, contract.fixtureCatalog),
-    });
+    const library = await libraryOf(runtime, contract, appMap);
     const classifier = await namespaceClassifier({ fs: runtime.fs, config: contract.namespaces, appMap }, stories);
     return {
         deps: {
@@ -63,7 +66,11 @@ export const resolveDeps = async (runtime, contract, { stories, llm }) => {
             invalid: (scenario, classification) => backgroundProblem(scenario, contract.background, contract.namespaces) ??
                 namespaceProblem(classification, contract.namespaces),
         },
-        orphans: [...overrideOrphans(overrides, stories), ...classifier.orphans],
+        orphans: [
+            ...overrideOrphans(overrides, stories),
+            ...classifier.orphans,
+            ...jestOrphans(contract.jest, idsOf(stories)),
+        ],
     };
 };
 /** A path as a file in the directory names it: relative, with POSIX separators. */

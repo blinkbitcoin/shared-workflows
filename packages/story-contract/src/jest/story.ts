@@ -80,6 +80,7 @@ export const storiesOf = ({
         const driver = new Driver(build === 'release' ? released : app);
         try {
           await steps(stepped(driver));
+          await driver.end();
           // An outside host the app tried to reach, and no one said it may, fails the story.
           expect(phone().refused).toEqual([]);
         } finally {

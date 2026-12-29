@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Driver } from '../../../src/jest/driver/driver';
 import { phone } from '../../../src/jest/phone/phone';
 import { host } from '../../../src/jest/phone/system';
 import { driverFor, freshPhone, onScreen, type Screen } from './test-app';
@@ -57,6 +58,34 @@ describe('a start of the app', () => {
     expect(starts).toBe(2);
     await app.stop();
     expect(app.screenText()).toBe('(the app is not running)');
+  });
+
+  it.each([
+    ['time passes', (app: Driver) => app.wait(1)],
+    ['the story ends', (app: Driver) => app.end()],
+  ])('happens when %s too, and fails there when the app cannot start', async (_what, does) => {
+    const app = driverFor(Diary, {
+      load: () => {
+        throw new Error('no such module');
+      },
+    });
+    await app.launch({ clearState: false });
+    await expect(does(app)).rejects.toThrow('no such module');
+  });
+
+  it('is not one more at the end of a story that started the app', async () => {
+    let starts = 0;
+    const app = driverFor(({ native: { Text } }) => {
+      starts += 1;
+      return <Text>Up</Text>;
+    });
+    await app.end();
+    expect(starts).toBe(0);
+    await app.launch({ clearState: false });
+    await app.end();
+    await app.end();
+    expect(starts).toBe(1);
+    await app.stop();
   });
 
   it('is anew: what the app held in memory is gone, what it stored is not', () =>
@@ -199,6 +228,14 @@ describe('a link', () => {
       await app.expectVisible({ text: 'started with null, link shop://one, link shop://two' });
     }));
 
+  it('brings an app in the background to the front, once it has been told of the link', () =>
+    onScreen(Diary, async (app) => {
+      await app.background();
+      await app.openLink('shop://one');
+      expect(phone().running.appState).toBe('active');
+      await app.expectVisible({ text: 'started with null, background, link shop://one, active' });
+    }));
+
   it('made for a debug build fails on a release build, saying what would be missing', async () => {
     phone().build = 'release';
     const debugOnly = (link: string) => (link.includes('login') ? 'it logs the app in' : null);
@@ -221,6 +258,34 @@ describe('the Home key', () => {
     onScreen(Diary, async (app) => {
       await app.background();
       expect(phone().running.appState).toBe('background');
+    }));
+
+  it('leaves nothing of the app on the screen, its dialogs included, until it is opened again', () =>
+    onScreen(Diary, async (app) => {
+      await app.expectVisible({ text: 'Count 0' });
+      await app.background();
+      expect(app.screenText()).toBe('(the app is in the background)');
+      await expect(app.expectVisible({ text: 'Count 0' })).rejects.toThrow('not on screen');
+      await expect(app.tap({ text: 'Count 0' })).rejects.toThrow('not on screen');
+      await app.expectNotVisible({ text: 'Count 0' });
+      phone().running.dialogs.push({ title: 'Sure?', message: '', buttons: [], cancelable: true });
+      expect(await app.isVisible({ text: 'Sure?' })).toBe(false);
+      // The key and a swipe go to the home screen, and nothing of them reaches the app.
+      await app.back();
+      await app.swipe(null, 'left');
+      await app.scroll(null);
+      expect(phone().running.dialogs).toHaveLength(1);
+      phone().running.dialogs.pop();
+      await app.launch({ clearState: false, stopApp: false });
+      await app.expectVisible({ text: 'Count 0' });
+      await app.expectVisible({ text: 'started with null, background, active' });
+    }));
+
+  it('and a new start brings the app to the front', () =>
+    onScreen(Diary, async (app) => {
+      await app.background();
+      await app.launch({ clearState: false });
+      await app.expectVisible({ text: 'Count 0' });
     }));
 });
 

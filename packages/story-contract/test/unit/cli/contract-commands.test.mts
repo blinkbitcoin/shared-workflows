@@ -64,6 +64,19 @@ describe('contract commands', () => {
     );
   });
 
+  it('warns of an entry of the Jest lists for a story that is gone, and does not fail', async () => {
+    const hardware = { 'gone-999': { nfc: 'a card' } };
+    const { runtime } = await contractRuntime({
+      jest: { stories: '../jest/stories', story: '../jest/story.ts', hardware },
+    });
+    assert.equal(await cli(runtime, 'compile'), 0);
+    assert.ok(
+      runtime.logger.lines.some(([, line]) =>
+        line.includes("contract.jest.hardware's gone-999 is for no scenario"),
+      ),
+    );
+  });
+
   it('writes and checks the reports, over every story only', async () => {
     const { runtime } = await contractRuntime();
     assert.equal(await cli(runtime, 'report'), 0);

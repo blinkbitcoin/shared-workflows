@@ -20,6 +20,8 @@ type Style = {
   readonly afterLaunch: boolean;
 };
 
+type Labels = IphoneLists['labels'][string]['words'];
+
 type Writers = {
   readonly [Kind in ActionKind]: (action: Extract<Action, { kind: Kind }>, style: Style) => string;
 };
@@ -93,9 +95,13 @@ const steps = (actions: readonly Action[], style: Style): string =>
     })
     .join('\n');
 
+/** Whether a test names a text with this wording of it for an iPhone. */
+const names = (test: string, word: IphoneLists['words'][number]): boolean =>
+  test.includes(plain(word.android, word.iphone));
+
 /** The plan's steps, as the lines inside its test's function. */
 export const jestSteps = (
-  { storyId, scenario, actions }: Pick<ExecutionPlan, 'storyId' | 'scenario' | 'actions'>,
+  { storyId, actions }: Pick<ExecutionPlan, 'storyId' | 'actions'>,
   iphone: IphoneLists,
 ): string => {
   const labels = iphone.labels[storyId];
@@ -110,11 +116,13 @@ export const jestSteps = (
     indent: '  ',
     afterLaunch: false,
   });
-  const unused = own.find((word) => !written.includes(plain(word.android, word.iphone)));
-  if (unused !== undefined)
-    fail(
-      'config',
-      `contract.jest.iphone.labels: "${unused.android}" is not a text of ${storyId}, scenario "${scenario}"`,
-    );
-  return labels === undefined ? written : `  // On an iPhone: ${labels.why}.\n${written}`;
+  // A scenario that names none of the story's labels has nothing to explain.
+  const told = own.length === 0 || own.some((word) => names(written, word));
+  return labels === undefined || !told ? written : `  // On an iPhone: ${labels.why}.\n${written}`;
 };
+
+/** A label of a story that none of its tests that run names: it would stand there unused. */
+export const unusedLabel = (tests: readonly string[], words: Labels): string | undefined =>
+  Object.entries(words).find(
+    ([android, iphone]) => !tests.some((test) => names(test, { android, iphone })),
+  )?.[0];

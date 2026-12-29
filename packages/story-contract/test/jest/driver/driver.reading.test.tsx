@@ -1,4 +1,5 @@
 /** What counts as on the screen, which of several matches is meant, and what is below what. */
+import type { Driver } from '../../../src/jest/driver/driver';
 import { phone } from '../../../src/jest/phone/phone';
 import { driverFor, freshPhone, onScreen, type Screen } from './test-app';
 
@@ -74,9 +75,51 @@ describe('a text looked for', () => {
         </>
       ),
       async (app) => {
-        await app.expectVisible({ id: 'send-.*' });
+        await app.expectVisible({ id: 'send-button' });
         await app.expectVisible({ id: 'menu' });
         await expect(app.expectVisible({ text: 'menu' })).rejects.toThrow('not on screen');
+      },
+    ));
+
+  it('is an identifier only when it is that one, in its own case and with nothing in it special', () =>
+    onScreen(
+      ({ native: { View } }) => (
+        <>
+          <View testID="saveXbutton" />
+          <View testID="key (1)" />
+        </>
+      ),
+      async (app) => {
+        await app.expectVisible({ id: 'key (1)' });
+        for (const id of ['save.button', 'savexbutton', 'KEY (1)'])
+          await expect(app.expectVisible({ id })).rejects.toThrow(`not on screen: id "${id}"`);
+      },
+    ));
+
+  it('is an identifier by a pattern, in any case, where a Maestro flow gives one', () =>
+    onScreen(
+      ({ native: { View } }) => <View testID="send-button" />,
+      async (app) => {
+        await app.expectVisible({ idPattern: 'SEND-.*' });
+        await expect(app.expectVisible({ idPattern: 'send' })).rejects.toThrow(
+          'not on screen: id /send/',
+        );
+      },
+    ));
+
+  it('is not what a field holds that hides it, which a phone shows as dots', () =>
+    onScreen(
+      ({ native: { TextInput } }) => (
+        <>
+          <TextInput secureTextEntry value="hunter2" placeholder="Password" />
+          <TextInput secureTextEntry defaultValue="hunter3" />
+        </>
+      ),
+      async (app) => {
+        await app.expectVisible({ text: 'Password' });
+        for (const text of ['hunter2', 'hunter3'])
+          await expect(app.expectVisible({ text })).rejects.toThrow('not on screen');
+        expect(app.screenText()).toBe('on screen: Password');
       },
     ));
 });
@@ -131,7 +174,7 @@ describe('of several matches', () => {
         // What a tap leaves in focus is what a field under it would be looked for from.
         await app.expectBelow({ id: 'later' }, { text: 'Card' });
         await expect(app.expectBelow({ id: 'inner' }, { text: 'Card' })).rejects.toThrow(
-          'id /inner/ is not below "Card"',
+          'id "inner" is not below "Card"',
         );
       },
     ));
@@ -431,6 +474,46 @@ describe('what is not on the screen', () => {
       },
     ));
 
+  it('is not what a tap is about to bring up', () =>
+    onScreen(
+      ({ React, native: { Text } }) => {
+        const [failed, setFailed] = React.useState(false);
+        return (
+          <>
+            <Text onPress={() => setTimeout(() => setFailed(true), 100)}>Save</Text>
+            {failed && <Text>Failed</Text>}
+          </>
+        );
+      },
+      async (app) => {
+        await app.tap({ text: 'Save' });
+        await expect(app.expectNotVisible({ text: 'Failed' })).rejects.toThrow(
+          'still visible: "Failed"',
+        );
+      },
+    ));
+
+  it.each([
+    ['a start', async () => {}],
+    ['a link', (app: Driver) => app.openLink('shop://one')],
+  ])('is not what the app is about to show after %s', (_what, does) =>
+    onScreen(
+      ({ React, native: { Linking, Text } }) => {
+        const [failed, setFailed] = React.useState(false);
+        React.useEffect(() => {
+          const later = () => void setTimeout(() => setFailed(true), 100);
+          later();
+          Linking.addEventListener('url', later);
+        }, [Linking]);
+        return <Text>{failed ? 'Failed' : 'Loading'}</Text>;
+      },
+      async (app) => {
+        await does(app);
+        await expect(app.expectNotVisible({ text: 'Failed' })).rejects.toThrow('still visible');
+      },
+    ),
+  );
+
   it('is everything while no app runs', async () => {
     expect(await driverFor(texts('Up')).isVisible({ text: 'Up' })).toBe(false);
   });
@@ -536,6 +619,33 @@ describe('a switch', () => {
         /^no switch "Missing"\n/,
       );
     }));
+
+  it.each([
+    ['is switched off', { disabled: true }],
+    ['takes no touches', { pointerEvents: 'none' }],
+  ])('that %s is not flipped, and fails the story', (_what, props) =>
+    onScreen(
+      ({ React, native: { Switch, View } }) => {
+        const [on, setOn] = React.useState(false);
+        const { disabled, ...around } = props as { disabled?: boolean; pointerEvents?: 'none' };
+        return (
+          <View {...around}>
+            <Switch
+              accessibilityLabel="Dark"
+              disabled={disabled}
+              value={on}
+              onValueChange={setOn}
+            />
+          </View>
+        );
+      },
+      async (app) => {
+        await expect(app.setSwitch({ text: 'Dark' }, true, async () => {})).rejects.toThrow(
+          'no switch "Dark" that is on',
+        );
+      },
+    ),
+  );
 
   it('that does not take the flip fails the story', () =>
     onScreen(

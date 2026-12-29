@@ -57,3 +57,19 @@ export const parseJestConfig = (value) => {
         },
     };
 };
+/** The entries by story for a story that is gone: like any other, they never fail a compile. */
+export const jestOrphans = (jest, stories) => {
+    if (jest === null)
+        return [];
+    const { hardware, iphone } = jest.lists;
+    const lists = [
+        ['hardware', hardware],
+        ['iphone.labels', iphone.labels],
+        ['iphone.swipesBack', iphone.swipesBack],
+        ['iphone.tapsBack', iphone.tapsBack],
+        ['iphone.androidOnly', iphone.androidOnly],
+    ];
+    return lists.flatMap(([name, list]) => Object.keys(list)
+        .filter((story) => !stories.has(story))
+        .map((story) => ({ entry: `contract.jest.${name}'s ${story}` })));
+};

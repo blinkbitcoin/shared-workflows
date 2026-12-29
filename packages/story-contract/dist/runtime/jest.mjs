@@ -2,19 +2,61 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { escapeRegex } from '../domain/text.mjs';
-/** What a configuration says about a whole run, not about one project. */
+import { checkJestVersions } from './jest-versions.mjs';
+/** What a configuration says about a whole run: Jest warns of each of these in one project. */
 const WHOLE_RUN = [
+    'bail',
+    'changedFilesWithAncestor',
+    'changedSince',
+    'ci',
     'collectCoverage',
     'collectCoverageFrom',
+    'collectTests',
     'coverageDirectory',
     'coverageProvider',
     'coverageReporters',
     'coverageThreshold',
+    'expand',
+    'findRelatedTests',
     'forceExit',
+    'json',
+    'lastCommit',
+    'listTests',
+    'logHeapUsage',
+    'maxConcurrency',
+    'maxWorkers',
+    'noStackTrace',
+    'notify',
+    'notifyMode',
+    'onlyChanged',
+    'onlyFailures',
+    'outputFile',
+    'passWithNoTests',
+    'projects',
+    'randomize',
+    'replname',
     'reporters',
+    'runTestsByPath',
+    'showSeed',
+    'testFailureExitCode',
+    'testNamePattern',
+    'testResultsProcessor',
+    'testSequencer',
     'testTimeout',
+    'updateSnapshot',
+    'useStderr',
     'verbose',
+    'watch',
+    'watchAll',
+    'watchman',
+    'watchPlugins',
+    'workerGracefulExitTimeout',
+    'workerIdleMemoryLimit',
+    'workerThreads',
 ];
+/** What the app's own tests are found by, which is not how the stories are. */
+const FINDS_TESTS = ['testMatch', 'testRegex'];
+const PRESET = fileURLToPath(import.meta.resolve('@babel/preset-typescript'));
 const PACKAGE = fileURLToPath(new URL('../../', import.meta.url));
 const RUNTIME = path.join(PACKAGE, 'runtime');
 /** The phone's setup file, beside this one: TypeScript in the sources, built in a release. */
@@ -23,7 +65,8 @@ const BUILT = `${escapeRegex(path.join(PACKAGE, 'dist'))}/.*\\.m?js$`;
 const CROSS_FETCH = 'node_modules/cross-fetch/dist/react-native-ponyfill.js';
 /** What React Native's own preset leaves uncompiled, for an app that says nothing itself. */
 const UNCOMPILED = 'node_modules/(?!((jest-)?react-native|@react-native(-community)?)/)';
-const perProject = (base) => Object.fromEntries(Object.entries(base).filter(([name]) => !WHOLE_RUN.includes(name)));
+const LEFT_OUT = new Set([...WHOLE_RUN, ...FINDS_TESTS]);
+const perProject = (base) => Object.fromEntries(Object.entries(base).filter(([name]) => !LEFT_OUT.has(name)));
 /** A path pattern of a Jest configuration, as Jest reads it for this app. */
 const matches = (pattern, rootDir, file) => new RegExp(pattern.replaceAll('<rootDir>', escapeRegex(rootDir))).test(file);
 const transforms = (base, babelConfig) => {
@@ -36,10 +79,7 @@ const transforms = (base, babelConfig) => {
         // Babel, turns an `import()` into a module loaded on demand: that part is the plugin's.
         '\\.(ts|tsx)$': ['babel-jest', babel],
         // React Native's Babel preset reads TypeScript by a file's ending, and knows .ts and .tsx.
-        '\\.mts$': [
-            'babel-jest',
-            { ...babel, presets: [['@babel/preset-typescript', { allExtensions: true }]] },
-        ],
+        '\\.mts$': ['babel-jest', { ...babel, presets: [[PRESET, { allExtensions: true }]] }],
         [BUILT]: ['babel-jest', babel],
         '^.+\\.svg$': path.join(RUNTIME, 'jest-svg.cjs'),
     };
@@ -74,9 +114,12 @@ const onPlatform = (base, options, platform) => {
         transformIgnorePatterns: uncompiled(base, alsoTransform),
     };
 };
-export const storyJestConfig = (base, options) => ({
-    rootDir: options.rootDir,
-    collectCoverage: false,
-    forceExit: true,
-    projects: ['android', 'ios'].map((platform) => onPlatform(base, options, platform)),
-});
+export const storyJestConfig = (base, options) => {
+    checkJestVersions(options.rootDir);
+    return {
+        rootDir: options.rootDir,
+        collectCoverage: false,
+        forceExit: true,
+        projects: ['android', 'ios'].map((platform) => onPlatform(base, options, platform)),
+    };
+};

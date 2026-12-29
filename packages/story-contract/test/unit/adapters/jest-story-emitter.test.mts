@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import type { Action } from '../../../src/domain/ir.mts';
 import type { JestLists } from '../../../src/domain/jest-config.mts';
 import { toText } from '../../../src/domain/text.mts';
-import { emit, emitterOf, NO_LISTS, text } from '../../support/jest-stories.mts';
+import { emit, emitAll, emitterOf, NO_LISTS, text } from '../../support/jest-stories.mts';
 
 const onPhone = (name: string) =>
   emit({ requirements: [{ kind: `platform:${name}`, reason: 'I am on it' }] });
@@ -146,6 +146,25 @@ describe('jestStoryEmitter: a story that needs what only a physical phone has', 
       { hardware: { 'send-001': { service: 'is down' } } },
     );
     assert.doesNotMatch(made.text, /needsPhone|blocked/);
+  });
+
+  it('is given to the scenarios of the story that need it, and to no other', () => {
+    const [scans, types, lacks] = emitAll(
+      [
+        { requirements },
+        { scenario: 'By hand', slug: 'by-hand' },
+        {
+          scenario: 'On a card',
+          slug: 'on-a-card',
+          requirements: [{ kind: 'backend:x', reason: 'why' }],
+        },
+      ],
+      { hardware: { 'send-001': { camera: 'an invoice' } } },
+    );
+    assert.match(scans ?? '', /runFixture\("hardware"/);
+    assert.match(types ?? '', /\nstory\("send-001: By hand"/);
+    assert.doesNotMatch(types ?? '', /hardware/);
+    assert.match(lacks ?? '', /\nstory\.blocked\(.*needs backend:x/);
   });
 
   it('is what the list is for: a story that needs no such thing is not to be on it', () => {

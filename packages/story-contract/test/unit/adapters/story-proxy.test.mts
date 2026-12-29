@@ -18,6 +18,13 @@ const answerAsked = async (
 ): Promise<void> => {
   if (req.url === '/never') return;
   if (req.url === '/slow') await sleep(300);
+  if (req.url === '/dies') {
+    res.writeHead(200, { 'content-length': '100' });
+    res.write('half of ');
+    await sleep(50);
+    res.destroy();
+    return;
+  }
   const { method, url: path } = req;
   const token = req.headers.authorization ?? null;
   res.writeHead(path === '/missing' ? 404 : 200, {
@@ -238,6 +245,29 @@ describe('startProxy', () => {
     assert.ok(waited >= 290 && waited < 1_000, `waited ${waited} ms`);
     upstream.closeAllConnections();
     assert.equal(await stuck, 'closed');
+  });
+
+  it('ends an answer the backend dies in the middle of, as a phone would see it', async () => {
+    proxy.rules([]);
+    const start = performance.now();
+    const answer = await ask(port, 'me', '/dies');
+    const late = setTimeout(() => upstream.closeAllConnections(), 3_000);
+    const read = answer.text();
+    await assert.rejects(Promise.race([read, sleep(2_000)]), /terminated/);
+    clearTimeout(late);
+    assert.ok(performance.now() - start < 2_000);
+  });
+
+  it('is quiet soon after the app gives a request up', async () => {
+    proxy.rules([]);
+    const given = new AbortController();
+    const asked = fetch(`http://127.0.0.1:${port}/never`, { signal: given.signal });
+    await sleep(50);
+    given.abort();
+    await assert.rejects(asked, /abort/);
+    const start = performance.now();
+    await proxy.quiet(100, 3_000);
+    assert.ok(performance.now() - start < 1_500, 'it waited for an answer nobody is there for');
   });
 
   it('ends a connection when the backend ends its side', async () => {

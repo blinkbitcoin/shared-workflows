@@ -21,7 +21,7 @@ import { backgroundProblem } from '../domain/background.mts';
 import { namespaceProblem } from '../domain/classify.mts';
 import type { ImportConfig } from '../domain/config.mts';
 import type { ContractConfig } from '../domain/contract-config.mts';
-import type { JestConfig } from '../domain/jest-config.mts';
+import { type JestConfig, jestOrphans } from '../domain/jest-config.mts';
 import { variantOf } from '../domain/namespaces.mts';
 import type { Orphan } from '../domain/review.mts';
 import type { Emitter } from '../ports/emitter.mts';
@@ -51,9 +51,24 @@ export const verifyDeps = (runtime: Runtime): VerifyDeps => ({
 
 export type ResolveSetup = {
   readonly deps: ResolveDeps;
-  /** Reviewed entries (overrides, overlay entries) for no scenario of `stories`. */
+  /** Reviewed entries (overrides, overlay entries, the Jest lists') for none of `stories`. */
   readonly orphans: readonly Orphan[];
 };
+
+const idsOf = (stories: readonly StoryScenarios[]): ReadonlySet<string> =>
+  new Set(stories.map(({ entry }) => entry.id));
+
+const libraryOf = async (
+  runtime: Runtime,
+  contract: ContractConfig,
+  appMap: Awaited<ReturnType<typeof loadAppMap>>,
+): Promise<StepResolver> =>
+  libraryStepResolver({
+    definitions: await loadStepLibrary(runtime, contract.steps),
+    catalog: await loadStringCatalog(runtime, contract.strings),
+    appMap,
+    fixtures: await loadFixtureCatalog(runtime, contract.fixtureCatalog),
+  });
 
 /**
  * The resolver chain for a contract: reviewed overrides, then the step library with the
@@ -71,12 +86,7 @@ export const resolveDeps = async (
     directory: contract.overrides,
   }).load();
   const appMap = await loadAppMap(runtime, contract.appMap);
-  const library = libraryStepResolver({
-    definitions: await loadStepLibrary(runtime, contract.steps),
-    catalog: await loadStringCatalog(runtime, contract.strings),
-    appMap,
-    fixtures: await loadFixtureCatalog(runtime, contract.fixtureCatalog),
-  });
+  const library = await libraryOf(runtime, contract, appMap);
   const classifier = await namespaceClassifier(
     { fs: runtime.fs, config: contract.namespaces, appMap },
     stories,
@@ -97,7 +107,11 @@ export const resolveDeps = async (
         backgroundProblem(scenario, contract.background, contract.namespaces) ??
         namespaceProblem(classification, contract.namespaces),
     },
-    orphans: [...overrideOrphans(overrides, stories), ...classifier.orphans],
+    orphans: [
+      ...overrideOrphans(overrides, stories),
+      ...classifier.orphans,
+      ...jestOrphans(contract.jest, idsOf(stories)),
+    ],
   };
 };
 

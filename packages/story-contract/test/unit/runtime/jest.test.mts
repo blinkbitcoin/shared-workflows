@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import type { Config } from 'jest';
 import { type StoryJestOptions, storyJestConfig } from '../../../src/runtime/jest.mts';
+import { fakePackages } from '../../support/packages.mts';
 
 const PACKAGE = path.resolve(import.meta.dirname, '../../..');
 const APP: Config = {
@@ -37,6 +39,7 @@ describe('storyJestConfig', () => {
     projectsOf(base, more)[0] as Config;
   before(async () => {
     rootDir = await mkdtemp(path.join(tmpdir(), 'story-jest-'));
+    await fakePackages(rootDir);
   });
   after(() => rm(rootDir, { recursive: true }));
 
@@ -57,6 +60,34 @@ describe('storyJestConfig', () => {
     assert.equal(config.preset, '@react-native/jest-preset');
     for (const name of ['collectCoverage', 'coverageThreshold', 'reporters', 'testTimeout'])
       assert.ok(!(name in config), name);
+  });
+
+  it('leaves out every option Jest refuses for one project, and warns of', () => {
+    const run: Config = {
+      bail: 1,
+      ci: true,
+      maxConcurrency: 2,
+      maxWorkers: '50%',
+      notify: false,
+      onlyFailures: false,
+      passWithNoTests: true,
+      projects: ['<rootDir>'],
+      testNamePattern: 'x',
+      testSequencer: './sequencer.js',
+      watchPlugins: [],
+      watchman: false,
+      workerIdleMemoryLimit: '1GB',
+      workerThreads: false,
+    };
+    const config = android({ ...APP, ...run });
+    for (const name of Object.keys(run)) assert.ok(!(name in config), name);
+  });
+
+  it('finds the stories by its own pattern, for an app that finds its tests by testMatch', () => {
+    const { testRegex: _, ...app } = APP;
+    const config = android({ ...app, testMatch: ['**/*.spec.tsx'] });
+    assert.ok(!('testMatch' in config), 'Jest takes one of the two, and fails on both');
+    assert.ok(config.testRegex);
   });
 
   it('finds the stories, also where the app’s own tests are told not to look', () => {
@@ -90,7 +121,10 @@ describe('storyJestConfig', () => {
       { configFile: string; presets: unknown[] },
     ];
     assert.equal(named[1].configFile, '/x/babel.cjs');
-    assert.deepEqual(named[1].presets, [['@babel/preset-typescript', { allExtensions: true }]]);
+    // By its path: the app need not have it, nor find it.
+    const preset = fileURLToPath(import.meta.resolve('@babel/preset-typescript'));
+    assert.ok(path.isAbsolute(preset));
+    assert.deepEqual(named[1].presets, [[preset, { allExtensions: true }]]);
   });
 
   it('compiles this package’s own build and the packages it is told, beside the app’s', () => {
@@ -121,5 +155,27 @@ describe('storyJestConfig', () => {
       ...APP.moduleNameMapper,
       '^cross-fetch$': '<rootDir>/node_modules/cross-fetch/dist/react-native-ponyfill.js',
     });
+  });
+
+  it('fails, naming them, for an app without the packages the stories run on, or with old ones', async () => {
+    const app = await mkdtemp(path.join(tmpdir(), 'story-jest-old-'));
+    await fakePackages(app, { jest: '29.7.0', 'react-native': null });
+    assert.throws(
+      () => storyJestConfig(APP, { rootDir: app, stories: 'stories' }),
+      /stories in Jest need jest 30 or later \(found 29\.7\.0\), react-native 0\.88 or later \(not installed\)/,
+    );
+    await rm(app, { recursive: true });
+  });
+
+  it('is asked of the app there and by no peer range, which an app without stories would fail', async () => {
+    const manifest = JSON.parse(await readFile(path.join(PACKAGE, 'package.json'), 'utf8'));
+    const peers = Object.keys(manifest.peerDependencies);
+    assert.deepEqual(
+      Object.values(manifest.peerDependencies),
+      peers.map(() => '*'),
+    );
+    for (const name of peers)
+      assert.equal(manifest.peerDependenciesMeta[name]?.optional, true, name);
+    assert.ok(manifest.dependencies['@babel/preset-typescript'], 'what the configuration names');
   });
 });

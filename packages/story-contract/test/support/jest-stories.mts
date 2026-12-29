@@ -48,6 +48,12 @@ export const emit = (overrides: Overrides, lists: Partial<JestLists> = {}) => {
   assert.ok(file);
   return { path: file.path, text: toText(file.bytes) };
 };
+/** The tests written for the plans of one story. */
+export const emitAll = (plans: readonly Overrides[], lists: Partial<JestLists> = {}): string[] =>
+  emitterOf(lists)
+    .emit(plans.map(plan))
+    .slice(1)
+    .map(({ bytes }) => toText(bytes));
 /** What the test does: the lines inside its function. */
 export const body = (...actions: Action[]): string =>
   /async \(app\) => \{\n(.*)\n\}\);\n$/s.exec(emit({ actions }).text)?.[1] ?? '';

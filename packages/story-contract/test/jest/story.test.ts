@@ -32,6 +32,10 @@ const load = (apps: { app: AppUnderTest; released?: AppUnderTest } = { app: APP 
     async setSwitch(_what: unknown, _on: boolean, after: () => Promise<void>) {
       await after();
     }
+    async end() {
+      done.push('end');
+      if (apps.app.fixturesUrl === 'http://broken') throw new Error('it cannot start');
+    }
     async stop() {
       done.push('stop');
     }
@@ -80,7 +84,14 @@ describe('a story', () => {
     expect(story).toMatchObject({ name: 'sending works', skipped: false });
     await story.run();
     expect(phone()).toMatchObject({ platform: phoneIs, build: 'debug' });
-    expect(done).toEqual(['tap Send', 'stop']);
+    expect(done).toEqual(['tap Send', 'end', 'stop']);
+  });
+
+  it('fails when the app it launched last cannot start', async () => {
+    const { register, done } = load({ app: { ...APP, fixturesUrl: 'http://broken' } });
+    const [story] = register((of) => of('restarts', noSteps));
+    expect(String(await failureOf(story.run))).toContain('it cannot start');
+    expect(done).toEqual(['end', 'stop']);
   });
 
   it('gets what a step answers, and what the driver holds that is no step', async () => {
@@ -154,7 +165,7 @@ describe('a story', () => {
       }),
     );
     expect(String(await failureOf(story.run))).toContain('https://tracker.example');
-    expect(done).toEqual(['stop']);
+    expect(done).toEqual(['end', 'stop']);
   });
 });
 
@@ -166,7 +177,7 @@ describe('a story that cannot run everywhere', () => {
       expect(story).toMatchObject({ name: 'back key', skipped: false });
       await story.run();
       expect(phone().build).toBe('debug');
-      expect(done).toEqual(['stop']);
+      expect(done).toEqual(['end', 'stop']);
     } else {
       expect(story).toMatchObject({
         name: 'back key [Android only: an iPhone has none]',
@@ -182,7 +193,7 @@ describe('a story that cannot run everywhere', () => {
     if (phoneIs === 'ios') {
       expect(story).toMatchObject({ name: 'share sheet', skipped: false });
       await story.run();
-      expect(done).toEqual(['stop']);
+      expect(done).toEqual(['end', 'stop']);
     } else {
       expect(story).toMatchObject({
         name: 'share sheet [iPhone only: Android saves it]',

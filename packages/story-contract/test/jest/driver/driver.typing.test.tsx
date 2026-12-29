@@ -41,15 +41,20 @@ describe('typing', () => {
       await app.expectVisible(reads('Name=Alice;Note='));
     }));
 
-  it('goes to the field under a label that was tapped, or in a box that was', () =>
+  it('goes to the field in a box that was tapped, or under a label laid over it', () =>
     onScreen(
       ({ React, native: { Text, TextInput, View } }) => {
         const [first, setFirst] = React.useState('');
         const [second, setSecond] = React.useState('');
+        const over = { position: 'absolute', top: 8, pointerEvents: 'none' } as const;
         return (
           <>
-            <Text>Label</Text>
-            <TextInput value={first} onChangeText={setFirst} />
+            <View>
+              <TextInput value={first} onChangeText={setFirst} />
+              <View style={over}>
+                <Text>Label</Text>
+              </View>
+            </View>
             <View accessibilityLabel="Box">
               <TextInput value={second} onChangeText={setSecond} />
             </View>
@@ -64,6 +69,55 @@ describe('typing', () => {
       },
     ));
 
+  it('stays in the field the app gave the keyboard after a tap on a label that lies over none', () =>
+    onScreen(
+      ({ React, native: { Text, TextInput, View } }) => {
+        const [text, setText] = React.useState('');
+        return (
+          <>
+            <View>
+              <Text style={{ position: 'absolute', pointerEvents: 'none' }}>Badge</Text>
+            </View>
+            <TextInput autoFocus value={text} onChangeText={setText} />
+            <Text>{`Holds ${text}`}</Text>
+          </>
+        );
+      },
+      async (app) => {
+        await app.tap({ text: 'Badge' });
+        await app.typeFocused('2');
+        await app.expectVisible({ text: 'Holds 2' });
+      },
+    ));
+
+  it.each([
+    ['above a field', {}],
+    ['that lets touches through, beside a field', { pointerEvents: 'none' }],
+    ['laid over a field, which takes the touch', { position: 'absolute' }],
+  ] as const)('is lost after a tap on a text %s', (_what, style) =>
+    onScreen(
+      ({ React, native: { Pressable, Text, TextInput } }) => {
+        const [text, setText] = React.useState('kept');
+        return (
+          <>
+            <Pressable onPress={() => {}}>
+              <Text>Button</Text>
+            </Pressable>
+            <Text style={style}>Send money</Text>
+            <TextInput value={text} onChangeText={setText} />
+            <Text>{`Holds ${text}`}</Text>
+          </>
+        );
+      },
+      async (app) => {
+        await app.type('5', { text: 'Send money' });
+        await app.type('', null);
+        await app.submit();
+        await app.expectVisible({ text: 'Holds kept' });
+      },
+    ),
+  );
+
   it('goes on in the field in focus when none is named, and nothing to type clears it', () =>
     onScreen(fields({ label: 'Name' }, { label: 'Note' }), async (app) => {
       await app.type('one', { id: 'Note' });
@@ -73,12 +127,52 @@ describe('typing', () => {
       await app.expectVisible(reads('Name=;Note='));
     }));
 
-  it('goes to the only field there is, when nothing was tapped', () =>
-    onScreen(fields({ label: 'Name' }), async (app) => {
-      await app.expectVisible(reads('Name='));
-      await app.typeFocused('Al');
-      await app.expectVisible(reads('Name=Al'));
-    }));
+  it('is lost when nothing was tapped, also with one field on the screen', () =>
+    onScreen(
+      above(
+        ({ native: { Button } }) => <Button title="Next" onPress={() => {}} />,
+        fields({ label: 'Name' }),
+      ),
+      async (app) => {
+        await app.expectVisible(reads('Name='));
+        await app.type('Al', null);
+        await app.expectVisible(reads('Name='));
+      },
+    ));
+
+  it('is lost after a tap that pressed nothing, and so is clearing and Enter', () => {
+    let leave = () => {};
+    return onScreen(
+      ({ React, native: { Text, TextInput } }) => {
+        const [there, setThere] = React.useState(true);
+        const [text, setText] = React.useState('kept');
+        const [sent, setSent] = React.useState('nothing');
+        leave = () => void setTimeout(() => setThere(false), 30);
+        return (
+          <>
+            <TextInput
+              autoFocus
+              value={text}
+              onChangeText={setText}
+              onSubmitEditing={() => setSent(text)}
+            />
+            {there && <Text>Leaving</Text>}
+            <Text>{`Holds ${text}, sent ${sent}`}</Text>
+          </>
+        );
+      },
+      async (app) => {
+        await app.expectVisible({ text: 'Leaving' });
+        leave();
+        await app.tap({ text: 'Leaving' });
+        expect(app.screenText()).toContain('nothing pressed');
+        await app.typeFocused('x');
+        await app.erase();
+        await app.submit();
+        await app.expectVisible({ text: 'Holds kept, sent nothing' });
+      },
+    );
+  });
 
   it('goes to the field the app gave the keyboard as it came up', () =>
     onScreen(fields({ label: 'Name' }, { label: 'Note', autoFocus: true }), async (app) => {
