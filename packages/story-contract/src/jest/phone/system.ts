@@ -3,6 +3,7 @@
 import { appendFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { runInThisContext } from 'node:vm';
+import { answerForAbsent } from '../../domain/absent-fields.mts';
 import {
   cutsConnections,
   operationOf,
@@ -11,7 +12,6 @@ import {
   type Rule,
   ruleOn,
 } from '../../domain/network-rules.mts';
-import { answerForAbsent } from './absent-fields';
 import { leaveFor, overTheApp, takerOf } from './outside';
 import { diskPath, never, type Phone, phone, strict } from './phone';
 
@@ -484,7 +484,7 @@ const answerTo = async (sent: Sent, run: Phone['running'], ended: AbortControlle
     return json(address, fault.answer);
   }
   const signal = AbortSignal.any([ended.signal, sent.signal]);
-  // What the backend under test does not have is asked of nobody (absent-fields.ts).
+  // What the backend under test does not have is asked of nobody (domain/absent-fields.mts).
   const absent = answerForAbsent(text, phone().absent);
   if (absent !== null) {
     // The answer stands in for the backend's, so it needs a backend that can be reached.

@@ -6,8 +6,9 @@ import { storyJestConfig } from './src/runtime/jest.mts';
  * The tests of what runs inside an app's Jest (src/jest): that the driver and the virtual
  * phone do what the stories take for granted, and above all that they fail when they should.
  * They run on the configuration an app gets, as either phone, so a branch only one of them
- * takes counts as covered once. No backend and no network. Everything else has node:test
- * tests (test/unit, test/e2e).
+ * takes counts as covered once. No backend and no network. What runs in the page of an app's web
+ * build (src/web-app) is tested beside them. Everything else has node:test tests (test/unit,
+ * test/e2e).
  */
 // Many of these tests wait for something that never comes, to see the driver say so. A story
 // gives the app 15 seconds and more; here it is known beforehand, so half a second will do.
@@ -42,12 +43,26 @@ const stories = storyJestConfig(app, {
   babelConfig,
 });
 
+/** What runs in the page of an app's web build (src/web-app), in a page of jsdom's. */
+const page: Config = {
+  displayName: 'page',
+  rootDir,
+  testRegex: '/test/web-app/.*\\.test\\.tsx?$',
+  testEnvironment: '<rootDir>/test/web-app/environment.cjs',
+  testEnvironmentOptions: { url: 'http://localhost:8083' },
+  transform: { '\\.(ts|tsx|js)$': ['babel-jest', { configFile: babelConfig }] },
+  transformIgnorePatterns: ['node_modules/(?!(\\.pnpm|react-native-web|@noble)/)'],
+};
+
 const config: Config = {
   ...stories,
-  projects: (stories.projects as Config[]).map((project) => ({
-    ...project,
-    testRegex: '/test/jest/.*\\.test\\.tsx?$',
-  })),
+  projects: [
+    ...(stories.projects as Config[]).map((project) => ({
+      ...project,
+      testRegex: '/test/jest/.*\\.test\\.tsx?$',
+    })),
+    page,
+  ],
   collectCoverage: true,
   coverageDirectory: 'node_modules/.cache/coverage-jest',
   coverageReporters: ['text'],
@@ -56,6 +71,8 @@ const config: Config = {
     'runtime/jest-*.cjs',
     // Jest never measures the file it sets tests up with; setup.test.ts holds what it does.
     '!src/jest/phone/setup.ts',
+    'src/web-app/**/*.{ts,tsx}',
+    '!src/web-app/modules.d.ts',
   ],
   coverageThreshold: { global: { lines: 100, branches: 100, functions: 100, statements: 100 } },
 };

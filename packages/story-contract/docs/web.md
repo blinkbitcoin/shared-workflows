@@ -1,13 +1,13 @@
 # Stories in a browser
 
 `story-contract run --web` plays the ready stories in a browser instead of on a device. The
-app is the consumer's own, drawn by react-native-web from a web build the consumer makes and
-serves. The plans are the ones the Maestro flows are compiled from, and each step means what
+app is the consumer's own, drawn by react-native-web from a web build this package makes and
+serves ([web-app.md](web-app.md)). The plans are the ones the Maestro flows are compiled from, and each step means what
 it means on a phone, so a story is written once and runs in both.
 
 It is for quick answers: a story takes seconds, many play at once, and no emulator is needed.
 It is not the last word on a release. What the phone itself draws or does (the map, the
-camera, NFC, biometrics, the system's own windows) is either played by the consumer's web
+camera, NFC, biometrics, the system's own windows) is either played by the web
 build or left out by name, and never counts as green.
 
 ```sh
@@ -112,8 +112,8 @@ A red story fails the command, and is not run again. One the browser or the page
 
 ## What the web build must do
 
-The app's page is the consumer's to make: which bundler, and what stands in for each native
-library. The run needs three things from it.
+[web-app.md](web-app.md) makes one that does all of this. A consumer may make its own; the run
+needs three things from it.
 
 **`globalThis.storyPhone`** holds what a phone does and a page cannot. Each is a function; a
 story that needs a missing one fails by name.

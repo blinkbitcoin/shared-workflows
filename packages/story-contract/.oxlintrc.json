@@ -33,6 +33,24 @@
         "unicorn/consistent-function-scoping": "off",
         "unicorn/no-useless-spread": "off"
       }
+    },
+    {
+      "files": ["src/web-app/**", "test/web-app/**"],
+      "rules": {
+        "complexity": "off",
+        "max-lines-per-function": "off",
+        "max-lines": "off",
+        "max-params": "off",
+        "no-new": "off",
+        "no-underscore-dangle": "off",
+        "import/no-named-as-default": "off",
+        "import/no-named-as-default-member": "off",
+        "import/no-unassigned-import": "off",
+        "typescript/no-extraneous-class": "off",
+        "unicorn/consistent-function-scoping": "off",
+        "unicorn/no-array-reverse": "off",
+        "unicorn/no-useless-spread": "off"
+      }
     }
   ]
 }

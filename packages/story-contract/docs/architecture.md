@@ -22,13 +22,17 @@ src/
   testing/   public: helpers a consumer's step-library tests use
   runtime/   what runs in the consumer's bundler for a coverage run: the Metro config
              helper and the instrumenting transformer (coverage.md); and the Jest
-             configuration for the stories (jest.md)
+             configuration for the stories (jest.md); and the app's web build and its
+             server (web-app.md)
+  web-app/   what runs in the page of that build, beside the app: the phone it stands in
+             for, what native code draws, and the page itself (web-app.md)
   jest/      what runs inside the consumer's Jest: the virtual phone, the driver that
              carries out a story's actions on it, and `storiesOf` (jest.md)
 runtime/     (outside src) the coverage module the app of a coverage run sends its
              counters from, bundled by Metro as it is; the two Babel transforms of a Jest
              run; the reader `run --web` puts into the app's page, which answers what is on
-             screen as plain data (web.md)
+             screen as plain data (web.md); and what the web build bundles for a module
+             there is nothing for, with its Metro worker (web-app.md)
 ```
 
 ## Layer rules
@@ -44,10 +48,11 @@ runtime/     (outside src) the coverage module the app of a coverage run sends i
 | `testing`  | `domain`, `ports`, `adapters`, `dsl` | none                                  |
 | `runtime`  | `domain`, packages, `node:`          | yes (inside the consumer's Metro)     |
 | `jest`     | `domain`, packages, `node:`          | yes (inside the consumer's Jest)      |
+| `web-app`  | `domain`, packages                   | yes (in the page, a browser's)        |
 
 `test/unit/architecture.test.mts` checks every import in `src/` against this table, and that
 `process`, `console` and `globalThis` stay out of every layer but `adapters`, `cli`,
-`runtime` and `jest`.
+`runtime`, `jest` and `web-app`.
 
 ## Ports
 
@@ -167,6 +172,6 @@ Lint fails on cyclomatic complexity over 8 (oxlint `complexity`), cognitive comp
 over 8 (Biome), nesting deeper than 3, more than 3 parameters, and functions over 40 lines.
 Branching gives way to lookup tables (`ROLES`, `SHOT_LINKS`, `COMMANDS`, `EXIT_CODES`, the
 emitter's action → commands table, `CATEGORY_STATUS`, `TARGETS`, `PENDING_REASONS`,
-`CLI_PROVIDERS`, `MEDIA_TYPES`, `PRICES`). `src/jest` is held to the types, the correctness rules
-and 100% coverage, but not to the size and complexity limits: a stand-in is one function shaped as
+`CLI_PROVIDERS`, `MEDIA_TYPES`, `PRICES`). `src/jest` and `src/web-app` are held to the types, the
+correctness rules and 100% coverage, but not to the size and complexity limits: a stand-in is one function shaped as
 the native library it copies, and cutting it up would hide what it is held to.

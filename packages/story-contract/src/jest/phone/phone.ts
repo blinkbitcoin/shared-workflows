@@ -144,7 +144,7 @@ export type Phone = {
   disk: string | null;
   /** Outside hosts the app is known to ask and to do without: refused too, but expected. */
   unreachable: Set<string>;
-  /** GraphQL fields the app asks for that the backend under test does not have (absent-fields.ts). */
+  /** GraphQL fields the app asks for that the backend under test does not have (domain/absent-fields.mts). */
   absent: string[];
   /**
    * Firebase Remote Config. `console` is what the app's Firebase console sets, which a fetch

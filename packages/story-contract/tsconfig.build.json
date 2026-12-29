@@ -8,5 +8,5 @@
     "rewriteRelativeImportExtensions": true
   },
   "include": ["src"],
-  "exclude": ["src/jest"]
+  "exclude": ["src/jest", "src/web-app"]
 }

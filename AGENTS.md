@@ -106,7 +106,8 @@ packages/           app-tooling (tooling any repo installs; presets/ holds the p
                     fixtures/template/ the template's files, before and after);
                     story-contract (`@blinkbitcoin/story-contract`: executable user stories
                     compiled to Maestro flows and to Jest tests on a virtual phone (src/jest), or
-                    played in a browser, with its own lockfile and `make test-story-contract`;
+                    played in a browser on the app's web build (src/web-app), with its own lockfile
+                    and `make test-story-contract`;
                     plugins/story-contract is its Claude Code plugin); shard-runner
                     (`@blinkbitcoin/shard-runner`: E2E flows split into shards and run on a
                     provider, Namespace.so or local emulators; each module's test at the package root)
@@ -576,7 +577,7 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 | The workflow scenarios, executed for real under act on a sealed network | `test/integration/scenarios/<name>/` via `scripts/integration/run.sh` | `make test-integration`, and nightly (`.github/workflows/self-integration.yml`, replaying the recording store) |
 | The consumer contract: guide ↔ fixtures ↔ `contract.json` ↔ the workflows | `test/consumer-contract.bats`, `test/contract-program.bats` | `make test-unit` |
 | The app-tooling programs and modules at 100% lines, branches and functions: the contract checker's rules (including a consumer's make-ci gate set against CI and the lane secret names), `contract.json` against `contract.schema.json` and its profiles against the workflow files, the tool-version check, the store notes generator and its LLM adapters, and each program's flags, messages and exit codes | `packages/app-tooling/*.test.mjs` | `make test-package` |
-| `@blinkbitcoin/story-contract` (TypeScript, its own lockfile): Biome and oxlint, `tsc`, and its unit and end-to-end suites at 100% lines, branches and functions over `src/` and `runtime/`, and its virtual phone (`src/jest`) in Jest as both phones, also at 100%; `@blinkbitcoin/shard-runner` is a plain Node package under `make test-package` | `packages/story-contract/test/{unit,e2e}/**/*.test.mts`, `packages/story-contract/test/jest/**/*.test.{ts,tsx}`, `packages/shard-runner/*.test.mjs` | `make test-story-contract`, `make test-package` |
+| `@blinkbitcoin/story-contract` (TypeScript, its own lockfile): Biome and oxlint, `tsc`, and its unit and end-to-end suites at 100% lines, branches and functions over `src/` and `runtime/`, and its virtual phone (`src/jest`) in Jest as both phones and the page of an app's web build (`src/web-app`) in Jest on jsdom, also at 100%; `@blinkbitcoin/shard-runner` is a plain Node package under `make test-package` | `packages/story-contract/test/{unit,e2e}/**/*.test.mts`, `packages/story-contract/test/{jest,web-app}/**/*.test.{ts,tsx}`, `packages/shard-runner/*.test.mjs` | `make test-story-contract`, `make test-package` |
 | Each preset (`presets/`, `expo/`) against the template: the template's file as it is and the file it becomes, evaluated under the same stand-ins and compared (lefthook through the real `lefthook dump`); the guide's examples are those files | `packages/app-tooling/*.test.mjs` | `make test-package` |
 | Failures at the contract boundary carry a fix, not just a cause | `test/contract-errors.bats` | `make test-unit` |
 | Hooks, the hook environment and the docs command table | `test/hooks.bats`, `test/git-env.bats`, `test/docs-contract.bats` | `make test-unit` |

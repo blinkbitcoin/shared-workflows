@@ -13,38 +13,45 @@
 // it answers, PersistedQueryNotFound, and the app sends the query in full: from then on the
 // hash of a query with nothing absent goes through as it is, and the hash of one with an
 // absent field is always asked for in full.
+
+type Asked = {
+  query?: string;
+  extensions?: { persistedQuery?: { sha256Hash?: string } };
+};
+
 const NOT_SEEN = {
-    errors: [
-        { message: 'PersistedQueryNotFound', extensions: { code: 'PERSISTED_QUERY_NOT_FOUND' } },
-    ],
+  errors: [
+    { message: 'PersistedQueryNotFound', extensions: { code: 'PERSISTED_QUERY_NOT_FOUND' } },
+  ],
 };
 /** Each hash the app has sent in full, and whether its query names an absent field. */
-const hashes = new Map();
+const hashes = new Map<string, boolean>();
+
+const askedIn = (body: string): Asked => {
+  try {
+    return (JSON.parse(body) as Asked | null) ?? {};
+  } catch {
+    return {};
+  }
+};
+
+const answerForHash = (hash: unknown): unknown | null =>
+  typeof hash === 'string' && hashes.get(hash) !== false ? NOT_SEEN : null;
+
 /** What the phone's network answers a GraphQL request with itself: null to send it on. */
-export const answerForAbsent = (body, absent) => {
-    if (typeof body !== 'string' || absent.length === 0)
-        return null;
-    let asked;
-    try {
-        asked = JSON.parse(body);
-    }
-    catch {
-        return null;
-    }
-    const hash = asked?.extensions?.persistedQuery?.sha256Hash;
-    const query = asked?.query;
-    if (typeof query !== 'string')
-        return typeof hash === 'string' && hashes.get(hash) !== false ? NOT_SEEN : null;
-    const named = absent.filter((field) => new RegExp(`\\b${field}\\b`).test(query));
-    if (typeof hash === 'string')
-        hashes.set(hash, named.length > 0);
-    if (named.length === 0)
-        return null;
-    return {
-        data: null,
-        errors: named.map((field) => ({
-            message: `The backend under test has no field "${field}"`,
-            extensions: { code: 'GRAPHQL_VALIDATION_FAILED' },
-        })),
-    };
+export const answerForAbsent = (body: unknown, absent: readonly string[]): unknown | null => {
+  if (typeof body !== 'string' || absent.length === 0) return null;
+  const { query, extensions } = askedIn(body);
+  const hash = extensions?.persistedQuery?.sha256Hash;
+  if (typeof query !== 'string') return answerForHash(hash);
+  const named = absent.filter((field) => new RegExp(`\\b${field}\\b`).test(query));
+  if (typeof hash === 'string') hashes.set(hash, named.length > 0);
+  if (named.length === 0) return null;
+  return {
+    data: null,
+    errors: named.map((field) => ({
+      message: `The backend under test has no field "${field}"`,
+      extensions: { code: 'GRAPHQL_VALIDATION_FAILED' },
+    })),
+  };
 };

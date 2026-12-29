@@ -22,6 +22,7 @@
     "skipLibCheck": true
   },
   "include": ["src", "test", "jest.config.mts"],
-  // What runs inside an app's Jest is React Native code: tsconfig.jest.json.
-  "exclude": ["src/jest", "test/jest"]
+  // What runs inside an app's Jest is React Native code (tsconfig.jest.json), and what runs in
+  // its web build is a page's (tsconfig.web-app.json).
+  "exclude": ["src/jest", "test/jest", "src/web-app", "test/web-app"]
 }
