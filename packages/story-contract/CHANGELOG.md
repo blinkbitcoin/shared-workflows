@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.0](https://github.com/blinkbitcoin/shared-workflows/compare/story-contract-v0.2.0...story-contract-v0.3.0) (2026-12-29)
+
+
+### Features
+
+* play story-contract stories in a browser with run --web ([#314](https://github.com/blinkbitcoin/shared-workflows/issues/314)) ([673053e](https://github.com/blinkbitcoin/shared-workflows/commit/673053eeb06500d9bd04e64453241df57b40f56f))
+* **story-contract:** build and serve the app's web build ([#316](https://github.com/blinkbitcoin/shared-workflows/issues/316)) ([b06413a](https://github.com/blinkbitcoin/shared-workflows/commit/b06413a5a55a45341a1a78205ff6267095c28da1))
+* **story-contract:** find an element by its own id with testId ([#313](https://github.com/blinkbitcoin/shared-workflows/issues/313)) ([c641ef8](https://github.com/blinkbitcoin/shared-workflows/commit/c641ef87ab549b7c851fb30b9622869e0799ada2))
+* **story-contract:** run the user stories in an app's Jest ([#315](https://github.com/blinkbitcoin/shared-workflows/issues/315)) ([102ea47](https://github.com/blinkbitcoin/shared-workflows/commit/102ea477718c75e4a23ae7eea3741b411001b9f8))
+
+
+### Bug Fixes
+
+* **story-contract:** read fixture flows in plain Node again ([#318](https://github.com/blinkbitcoin/shared-workflows/issues/318)) ([25e7ac0](https://github.com/blinkbitcoin/shared-workflows/commit/25e7ac07cd8dae5f23417b8f31bf4f26c1a9058d))
+
 ## [0.2.0](https://github.com/blinkbitcoin/shared-workflows/compare/story-contract-v0.1.0...story-contract-v0.2.0) (2026-12-21)
 
 
