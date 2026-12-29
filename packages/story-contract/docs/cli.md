@@ -6,6 +6,7 @@ story-contract verify --config <path>
 story-contract compile --config <path> [--check] [--strict] [--area <area>] [--id <id>]
 story-contract report --config <path> [--check]
 story-contract run --config <path> --runtime --dry-run [--area <area>] [--id <id>] [--llm …]
+story-contract run --config <path> --web [--shots] [--workers <n>] [--area <area>] [--id <id>]
 story-contract propose --config <path> --llm [--mode steps|classify] [--top <n>]
                        [--order unlock|frequency] [--area <area>] [--dry-run]
                        [--provider <name>] [--max-cost <usd>] [--max-requests <n>]
@@ -36,6 +37,9 @@ section. `refresh`, what to run when new stories arrive, is in
 | `--area <area>`      | `compile`, `run`: only the stories of one area                                                                                           |
 | `--id <id>`          | `compile`, `run`: only one story                                                                                                         |
 | `--runtime`          | `run`: runtime mode, nothing written to the repository                                                                                   |
+| `--web`              | `run`: play the stories in a browser, on the app's web build ([web.md](web.md))                                                          |
+| `--shots`            | `run --web`: keep a picture of every screen a story checks                                                                               |
+| `--workers <n>`      | `run --web`: how many stories play at once (default `contract.web.workers`)                                                              |
 | `--dry-run`          | `run`: resolve and emit into a scratch directory, but do not execute; `propose` (and `refresh --llm`): plan the batches, send nothing    |
 | `--llm`              | `propose`, `run`, `refresh`: use an LLM (also `STORY_CONTRACT_LLM=1`); off by default, refused by `compile`                              |
 | `--provider <name>`  | `auto` (default) or one provider: `claude`, `codex`, `agy`, `gemini`, `kimi`, `grok`, `anthropic-api`                                    |
@@ -91,6 +95,9 @@ device-only ones otherwise, warning before and after the run that they never cou
   `<reports>/run.json` (`formatVersion: 1`: each variant's `id`, `status` `green` or `red`,
   `reason`, `retried`, `artifacts`, `warnings`; `flaky`; `deviceSkipped`; `held`, the counts
   not run). Any red exits 1; a warning does not.
+
+`run --web` plays the same ready variants in a browser, on a web build of the app the
+consumer serves, and writes `<reports>/run-web.json`: see [web.md](web.md).
 
 Exit codes: 0 done or skipped, 1 failed (drift, an inconsistent tree, a malformed story, an
 unreachable source, an ambiguous step, a pending variant under `--strict`, a red flow), 2

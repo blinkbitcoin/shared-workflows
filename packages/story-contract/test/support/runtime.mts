@@ -21,6 +21,13 @@ type FakeRuntimeOptions = {
   readonly runner?: ProcessRunner;
   readonly fs?: MemoryFileSystem;
   readonly env?: Record<string, string>;
+  /** The browser `run --web` starts; none by default. */
+  readonly openBrowser?: Runtime['openBrowser'];
+  readonly fetch?: typeof fetch;
+};
+
+const noBrowser: Runtime['openBrowser'] = async () => {
+  throw new Error('this test has no browser');
 };
 
 export const fakeRuntime = ({
@@ -29,6 +36,7 @@ export const fakeRuntime = ({
   runner,
   fs,
   env = {},
+  ...outside
 }: FakeRuntimeOptions = {}): FakeRuntime => {
   const loadModule = async (file: string) => {
     if (!(file in modules)) throw new Error(`Cannot find module '${file}'`);
@@ -47,5 +55,8 @@ export const fakeRuntime = ({
     now: () => '2026-12-11T12:00:00.000Z',
     // Nothing waits in a test.
     wait: async () => {},
+    openBrowser: noBrowser,
+    fetch: async () => new Response('{}'),
+    ...outside,
   };
 };

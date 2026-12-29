@@ -14,6 +14,9 @@ starting with a clean launch, plus the `Requirement`s that decide its status.
   directory. With `--llm`, the chain's LLM slot plans what the step library leaves pending,
   for that run alone and unreviewed ([llm.md](llm.md)).
 
+Both run on a device. `story-contract run --web` plays the same plans in a browser, from a
+scratch directory ([web.md](web.md)).
+
 Only the persistence and execution differ. The library's tests hold the two together: a unit
 test asserts that runtime mode emits the very plans compile-time mode does, as the same
 files, and the end-to-end test compares the dry run's directory with the compiled flows byte
