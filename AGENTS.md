@@ -111,7 +111,8 @@ packages/           app-tooling (tooling any repo installs; presets/ holds the p
                     and `make test-story-contract`;
                     plugins/story-contract is its Claude Code plugin); shard-runner
                     (`@blinkbitcoin/shard-runner`: E2E flows split into shards and run on a
-                    provider, Namespace.so or local emulators; each module's test at the package root)
+                    provider, Namespace.so or local emulators; TypeScript, with its own lockfile and
+                    `make test-shard-runner`)
 deploy/ota/         the self-hosted OTA update server (Docker Compose), only needed with OTA on
 docs/               consumer-guide, adopting-an-existing-repo, release-runbook, ota, security,
                     decisions/ (the architecture decision records), cache-keys, forensics,
@@ -130,12 +131,13 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
 | Target | |
 |---|---|
 | `make setup-hooks` | Install the git hooks (lefthook, from `.mise.toml`) — clone-wide, see the worktree rule |
-| `make check` | Everything self-ci runs: `check-ci`, the five test suites, the version checks, `check-spell` and `check-secrets`; timed into `.timing/<run>/`, and ends by printing where the time went |
+| `make check` | Everything self-ci runs: `check-ci`, the six test suites, the version checks, `check-spell` and `check-secrets`; timed into `.timing/<run>/`, and ends by printing where the time went |
 | `make check-ci` | The CI code: shellcheck over every script under `scripts/` (bash strict), actionlint over the workflows and composite actions, and zizmor's security audit of both (offline, medium and up; policy in `.github/zizmor.yml`, passed with `--config`) |
-| `make test` | Every test suite: `test-unit`, `test-package`, `test-story-contract`, `test-scripts` and `test-fastlane` |
+| `make test` | Every test suite: `test-unit`, `test-package`, `test-story-contract`, `test-shard-runner`, `test-scripts` and `test-fastlane` |
 | `make test-unit` | The bats suite over the scripts, the workflows' shape and the docs' facts; `TEST_UNIT_GROUP=<group>` runs one of the three groups CI runs side by side (`scripts/self/test-group.sh`) |
-| `make test-package` | `node:test` over every package under `packages/`, 100% lines, branches and functions |
+| `make test-package` | `node:test` over every JavaScript package under `packages/` (`app-tooling`), 100% lines, branches and functions; the TypeScript ones have the two targets below |
 | `make test-story-contract` | Lint, typecheck and test `packages/story-contract` (TypeScript, with its own lockfile), 100% coverage over `src/` and `runtime/`: `node:test`, and Jest for the virtual phone in `src/jest`; fails when the committed `dist/` is not the build of `src/` |
+| `make test-shard-runner` | Lint, typecheck and test `packages/shard-runner` (TypeScript, with its own lockfile), 100% coverage over `src/`; fails when the committed `dist/` is not the build of `src/` |
 | `make test-scripts` | `node:test` for the Node scripts under `scripts/`, one test file each, 100% coverage |
 | `make test-fastlane` | Unit tests of the Ruby lanes the package ships (`packages/app-tooling/fastlane`), under Bundler, gems in `.gems/` |
 | `make check-version-pins` | Fail when `scripts/lib/versions.sh` or the `[tools]` block of `.mise.toml` is not what `packages/app-tooling/versions.json` generates, or a workflow default disagrees with it |
@@ -200,8 +202,9 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   script gets its own test file with a case for each exit path (the rule
   below), every workflow
   rule gets a `test/workflow-shape.bats` or `test/consumer-contract.bats`
-  assertion, and every package under `packages/` is gated by
-  `make test-package` at 100% lines, branches and functions. A threshold is never lowered and no file
+  assertion, and every package under `packages/` is gated at 100% lines,
+  branches and functions, by `make test-package` or its own target
+  (`make test-story-contract`, `make test-shard-runner`). A threshold is never lowered and no file
   is excluded from coverage to make a PR pass; if something truly cannot be
   tested, the PR says what and why.
 - **Shell lives in `scripts/`, never inline in a workflow.** A `run:` block of
@@ -419,7 +422,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   `publish-shard-runner`. Each runs the package's tests again, so a merge that
   skipped or bypassed the release PR's CI still cannot publish untested code:
   `make test-package` and `make test-fastlane` for `app-tooling`,
-  `make test-story-contract` for `story-contract`, `make test-package` for
+  `make test-story-contract` for `story-contract`, `make test-shard-runner` for
   `shard-runner`. `publish-app-tooling` also checks that the caller permissions
   table the package ships (`caller-permissions.json`) is what the workflows
   generate (`node scripts/self/render-caller-permissions.mjs --check`). Each
@@ -454,7 +457,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
     rel->>tags: publish-app-tooling job packs the npm package, attests the tarball, publishes that tarball, only after those tests and that check passed
     rel->>rel: publish-story-contract job runs make test-story-contract, when paths-released names the package
     rel->>tags: publish-story-contract job packs, attests and publishes that tarball, only after that test passed
-    rel->>rel: publish-shard-runner job runs make test-package, when paths-released names the package
+    rel->>rel: publish-shard-runner job runs make test-shard-runner, when paths-released names the package
     rel->>tags: publish-shard-runner job packs, attests and publishes that tarball, only after that test passed
     rel->>pr: each other component's open release PR is rebuilt on the new main, manifest included
   ```
@@ -589,7 +592,8 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 | The workflow scenarios, executed for real under act on a sealed network | `test/integration/scenarios/<name>/` via `scripts/integration/run.sh` | `make test-integration`, and nightly (`.github/workflows/self-integration.yml`, replaying the recording store) |
 | The consumer contract: guide ↔ fixtures ↔ `contract.json` ↔ the workflows | `test/consumer-contract.bats`, `test/contract-program.bats` | `make test-unit` |
 | The app-tooling programs and modules at 100% lines, branches and functions: the contract checker's rules (including a consumer's make-ci gate set against CI and the lane secret names), `contract.json` against `contract.schema.json` and its profiles against the workflow files, the tool-version check, the store notes generator and its LLM adapters, and each program's flags, messages and exit codes | `packages/app-tooling/*.test.mjs` | `make test-package` |
-| `@blinkbitcoin/story-contract` (TypeScript, its own lockfile): Biome and oxlint, `tsc`, and its unit and end-to-end suites at 100% lines, branches and functions over `src/` and `runtime/`, and its virtual phone (`src/jest`) in Jest as both phones and the page of an app's web build (`src/web-app`) in Jest on jsdom, also at 100%; `@blinkbitcoin/shard-runner` is a plain Node package under `make test-package` | `packages/story-contract/test/{unit,e2e}/**/*.test.mts`, `packages/story-contract/test/{jest,web-app}/**/*.test.{ts,tsx}`, `packages/shard-runner/*.test.mjs` | `make test-story-contract`, `make test-package` |
+| `@blinkbitcoin/story-contract` (TypeScript, its own lockfile): Biome and oxlint, `tsc`, and its unit and end-to-end suites at 100% lines, branches and functions over `src/` and `runtime/`, and its virtual phone (`src/jest`) in Jest as both phones and the page of an app's web build (`src/web-app`) in Jest on jsdom, also at 100% | `packages/story-contract/test/{unit,e2e}/**/*.test.mts`, `packages/story-contract/test/{jest,web-app}/**/*.test.{ts,tsx}` | `make test-story-contract` |
+| `@blinkbitcoin/shard-runner` (TypeScript, its own lockfile): Biome and oxlint, `tsc`, its unit suite at 100% lines, branches and functions over `src/`, and the packed package installed, run and type-checked as an app has it | `packages/shard-runner/test/{unit,e2e}/*.test.mts` | `make test-shard-runner` |
 | Each preset (`presets/`, `expo/`) against the template: the template's file as it is and the file it becomes, evaluated under the same stand-ins and compared (lefthook through the real `lefthook dump`); the guide's examples are those files | `packages/app-tooling/*.test.mjs` | `make test-package` |
 | Failures at the contract boundary carry a fix, not just a cause | `test/contract-errors.bats` | `make test-unit` |
 | Hooks, the hook environment and the docs command table | `test/hooks.bats`, `test/git-env.bats`, `test/docs-contract.bats` | `make test-unit` |

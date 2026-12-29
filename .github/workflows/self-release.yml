@@ -209,7 +209,7 @@ jobs:
         uses: jdx/mise-action@v5
 
       - name: Test @blinkbitcoin/shard-runner
-        run: make test-package
+        run: make test-shard-runner
 
       - name: Set up Node and the @blinkbitcoin registry
         uses: actions/setup-node@v7

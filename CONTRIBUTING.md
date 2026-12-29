@@ -21,8 +21,9 @@ There is no root `package.json` and nothing to `npm install` by hand: every tool
 comes from `.mise.toml`, and the hooks call them through `mise exec --` so a hook
 and CI run the same pinned binary. The exceptions are commitlint, which npx
 fetches on demand with the same invocation `scripts/checks/commits.sh` uses in
-CI, and `packages/story-contract`, whose own dependencies
-`make test-story-contract` (part of `make check`) installs with pnpm.
+CI, and `packages/story-contract` and `packages/shard-runner`, whose own
+dependencies `make test-story-contract` and `make test-shard-runner` (parts of
+`make check`) install with pnpm.
 
 ## Branching
 
@@ -70,7 +71,7 @@ their pin. Mark breaking changes with `!` (`feat(workflows)!: ...`) or a
 ## Before you push
 
 ```sh
-make check   # check-ci (shellcheck, actionlint, zizmor), test (bats, the packages, story-contract, the Node scripts, the Ruby lanes), check-version-pins, check-tool-versions, check-spell (typos), check-secrets (gitleaks)
+make check   # check-ci (shellcheck, actionlint, zizmor), test (bats, the packages, story-contract, shard-runner, the Node scripts, the Ruby lanes), check-version-pins, check-tool-versions, check-spell (typos), check-secrets (gitleaks)
 ```
 
 The `pre-push` hook runs exactly that, and `pre-commit` runs a faster subset on
@@ -165,8 +166,12 @@ An allowlist used to excuse eight scripts as "cannot run from a bats suite":
 the native builds, the Maestro runners and Metro. Every one of them could.
 `test/script-coverage.bats` now fails if an allowlist comes back.
 
-`make test-package` holds every Node package under `packages/` at 100% lines,
-branches and functions. Each program's command-line entry is a `main(argv, { ... })` that
+`make test-package` holds every JavaScript package under `packages/` at 100% lines,
+branches and functions, and the TypeScript ones have the same gate in
+`make test-story-contract` and `make test-shard-runner`: change their `src/`, run
+`pnpm build` and commit `dist/` with it, or the suite fails.
+
+Each JavaScript program's command-line entry is a `main(argv, { ... })` that
 takes its streams, environment and filesystem as arguments and returns the exit
 code, so every flag, message and exit path is a `node:test` case in-process; one
 case per program also runs the file as a real child process, which node's
@@ -873,7 +878,7 @@ never leaves the others conflicting. Each rebuild dismisses an approval: approve
 a release PR right before merging it. When a package releases, its publish job
 in `self-release.yml` runs the package's tests first: `Publish app-tooling` runs
 `make test-package` and `make test-fastlane`, `Publish story-contract` runs
-`make test-story-contract`, and `Publish shard-runner` runs `make test-package`.
+`make test-story-contract`, and `Publish shard-runner` runs `make test-shard-runner`.
 The release PR's CI is the gate, and this is the one that still holds when a
 merge skipped it.
 
