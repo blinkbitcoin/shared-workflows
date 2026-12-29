@@ -3,7 +3,7 @@ name: Check security
 # verdict that merges their SARIF and applies the threshold.
 #
 # Every scanner, the settings resolver and the merge live HERE: the runners
-# under scripts/security/, the modules they call in packages/app-tooling/lib/.
+# under scripts/security/, the modules they call in packages/app-tooling/src/lib/.
 # @blinkbitcoin/app-tooling ships the same files, and its `check-security`
 # command runs them on a laptop, so a green laptop and a green pipeline are the
 # same claim. A consumer ships no scanner code: it keeps its

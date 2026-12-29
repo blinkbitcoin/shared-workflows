@@ -54,7 +54,7 @@ exports is there for its own tests, and may change in any release.
 | `@blinkbitcoin/app-tooling/llm` | `adapterFor`, `KEY_ENV`, `EFFORTS`, `parseEffort`, `parseExtraParams` ([`gen-store-notes`](#gen-store-notes)) |
 | `@blinkbitcoin/app-tooling/llm-request` | `thinks`, `mergeRequest`, `unfence` |
 
-`package.test.mjs` holds each module's exports to this table, so a name becomes
+`package.test.mts` holds each module's exports to this table, so a name becomes
 public only by adding it here.
 
 ## Verifying a release
@@ -136,7 +136,7 @@ It judges the repository as one **native stack**, and prints which first:
 `bare` (a React Native app that commits them). The callers' `native-stack`
 input decides, or `--native-stack`; without one it is `expo` when
 `package.json` lists `expo` and git tracks no `ios/`, and `bare` otherwise.
-`lib/native-stack.mjs` holds that rule, and the Expo health gate and the
+`src/lib/native-stack.mts` holds that rule, and the Expo health gate and the
 security scanners ask the same module. A `contract.json` row tagged
 `"stack": "expo"` (the Expo health script, the Expo config, `@expo/fingerprint`)
 or `"stack": "bare"` (`ios/` and `android/` committed to git, for whichever
@@ -181,7 +181,7 @@ reads as empty and a `!= 'false'` gate on it quietly runs every time.
 
 An `environment-variables` value written in the caller, as a block or a quoted
 literal, is rendered and held to the rules `build-env.sh` applies at release
-time (`lib/env-validate.mjs`): a flat JSON object, upper-case keys, nothing that
+time (`src/lib/env-validate.mts`): a flat JSON object, upper-case keys, nothing that
 reads as a credential and nothing the family or the runner owns
 ([`environment-variables`](../../docs/consumer-guide.md#environment-variables)).
 Each `${{ toJSON(...) }}` stands for a JSON string and every other expression
@@ -208,7 +208,7 @@ generated from the template carries its own copies of those tests, and
 nothing compares the copies with each other or with the code they test.
 
 Each suite is a `node:test` file under `suites/`, registered in
-`suites/index.mjs` with the native stacks it applies to and the files it
+`src/suites/index.mts` with the native stacks it applies to and the files it
 needs. `test-app` finds the app the way `check-contract` does (the callers'
 `working-directory`, the same stack rule), prints `run <suite>` or
 `skip <suite>: <reason>` for each one, and runs the rest in one `node --test`
@@ -225,8 +225,8 @@ every run:
 | `fingerprint` | expo | `fingerprint.config.js` | `@expo/fingerprint` resolves from the app; the configuration loads (the library<br>swallows one that throws) and keeps `createFingerprintConfig()`'s source skips and ignore paths;<br>and a release's `APP_VERSION` / `APP_BUILD_NUMBER` move neither the iOS nor the Android hash |
 | `store-notes` | expo, bare | `store-notes.prompt.md` | The prompt says something; every locale directory under<br>`fastlane/metadata/ios` is one the generator takes; without a model every locale gets notes for a release;<br>with one (a local stand-in) the prompt reaches it and every locale takes its answer |
 
-A suite is a test, so no coverage number vouches for it. `suites.test.mjs`
-runs each one against the fixture apps under `fixtures/apps/<suite>/`: one in
+A suite is a test, so no coverage number vouches for it. `suites.test.mts`
+runs each one against the fixture apps under `test/fixtures/apps/<suite>/`: one in
 the template's shape that it must pass, and one broken in each way it guards
 against, which it must fail, naming the problem. A suite with nothing it
 fails on fails that test.
@@ -325,7 +325,7 @@ resolve-code-scanning-config --out FILE     # the CodeQL configuration: the fami
     `ignorePatterns` are matched here, a pattern that matches a parent
     directory ignoring what is under it. Metro is also asked about the
     root-relative directory Expo's crawler prunes, in an Expo app only (the
-    stack is `lib/native-stack.mjs`'s, or `--native-stack expo|bare`'s); and a
+    stack is `src/lib/native-stack.mts`'s, or `--native-stack expo|bare`'s); and a
     block of a whole dot directory, all of `.claude/`, is not too broad for
     also blocking `.claude/worktrees-notes`, since nothing there is app code.
   - Biome, tsc, knip, typos, `.gitignore`, `.semgrepignore` and the CodeQL
@@ -645,7 +645,7 @@ a repository that uses none of the presets installs none of them. One preset
 imports a peer itself (commitlint's base extends
 `@commitlint/config-conventional`), and oxlint's names one for oxlint to load
 from the app (`eslint-plugin-expo`, as a JavaScript plugin) beside one of this
-package's own, `presets/oxlint-a11y.mjs`, named by its absolute path so oxlint
+package's own, `dist/presets/oxlint-a11y.mjs`, named by its absolute path so oxlint
 loads it from the installed package and the app installs nothing for it; Jest's reads two packages as the app has
 them installed, from the working directory, and needs neither (jest-expo's
 script transform, which it extends with one Babel plugin, and the layout of
@@ -657,22 +657,35 @@ template runs today.
 
 ### Tests
 
-`make test-package` at the repository root, 100% lines, branches and
-functions, like every other module here. Each preset's test sits at the
-package root beside the others (`presets/oxlint.mjs` has `oxlint.test.mjs`) and
+`make test-app-tooling` at the repository root: Biome and oxlint, `tsc`, and
+the suites at 100% lines, branches and functions, like every other module here.
+The code is TypeScript under `src/`, and `pnpm build` compiles it with `tsc`
+into `dist/`, which is committed and is what the `bin` and `exports` maps name:
+an app installs this package from git, where nothing is built.
+`test/unit/dist.test.mts` fails when `dist/` is not the build of `src/`, so
+commit both. Each module of `src/` is compiled to the `.mjs` file of the same
+name under `dist/`. `test/e2e/installed.test.mts` packs the package,
+installs it in an empty app, starts every program and loads and type-checks
+every module by the names an app uses. An app starts a program by its name
+(`pnpm exec ports`) and loads a module by its export, never by the path of the
+file in this package, which can change in any release.
+
+The Jest runtime files (`expo/jest/**/*.cjs`) stay JavaScript: Jest loads them
+as CommonJS, and each has its types beside it. Each preset's test
+(`src/presets/oxlint.mts` has `test/unit/oxlint.test.mts`)
 evaluates the template's configuration file as it is today
-(`fixtures/template/<tool>/today.*`, a byte-for-byte copy) and the file it
+(`test/fixtures/template/<tool>/today.*`, a byte-for-byte copy) and the file it
 becomes (`future.*`), and compares what the two produce. oxlint replaces
 ESLint rather than reshaping a file, so its test holds the preset to the
 rules the template's ESLint configuration enabled
-(`fixtures/template/oxlint/eslint-rules.txt`) instead of to a `today.*`. The peers are not
-installed here, so `fixtures/stubs/` stands in for them, the same stand-ins
+(`test/fixtures/template/oxlint/eslint-rules.txt`) instead of to a `today.*`. The peers are not
+installed here, so `test/fixtures/stubs/` stands in for them, the same stand-ins
 for both files; lefthook is the real one, through `lefthook dump`, and so is
-oxlint for the preset's own rule: `oxlint-a11y.test.mjs` runs
-`a11y/accessible-name` through oxlint's `RuleTester`, in process, under the
-oxlint `.mise.toml` pins (the version apps install), and runs the oxlint CLI
+oxlint for the preset's own rule: `oxlint-a11y.test.mts` runs
+`a11y/accessible-name` through oxlint's `RuleTester`, in process, under this
+package's own oxlint (the version apps install), and runs the oxlint CLI
 on the preset's configuration in a directory with no `node_modules`. The
-consumer guide shows each `future.*` file, and `package.test.mjs` holds the
+consumer guide shows each `future.*` file, and `package.test.mts` holds the
 two byte-identical.
 
 ## One commit of shared-workflows
@@ -715,7 +728,7 @@ sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF | --from DIR] [-
   the shared packages bring (`appTooling.allowBuilds`: lefthook's and
   `@parcel/watcher`'s) under `allowBuilds` in `pnpm-workspace.yaml`, which pnpm
   12 reads in place of `onlyBuiltDependencies` and refuses the install without
-  (`lib/sync-workspace.mjs`; the app's own entries stay), and keeps the hooks' mise
+  (`src/lib/sync-workspace.mts`; the app's own entries stay), and keeps the hooks' mise
   tools between `# app-tooling:start` and `# app-tooling:end` in
   `.mise.toml`, with mise's own `min_version = "2026.9.7"` at its top level (an app's
   own stricter line stays), so an older mise says to upgrade instead of failing on `pypi:`. It creates the CI callers the app lacks, at the ref its own
@@ -723,7 +736,7 @@ sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF | --from DIR] [-
   `sync/app.mk`, the shared targets; in a Makefile with that include it keeps
   `check-code`, `check` and `ci` between the same markers, over the gates CI
   runs for the app. An app on npm, yarn or bun is moved to pnpm first
-  (`lib/sync-package-manager.mjs`: `pnpm import` keeps the resolved versions), and
+  (`src/lib/sync-package-manager.mts`: `pnpm import` keeps the resolved versions), and
   an app without this package gets it at the commit its workflows already call
   shared-workflows at, so the `one-pin` row holds from the first run (a full SHA
   as it is, with no `git ls-remote`; a tag or branch looked up; `v0` when they
@@ -742,30 +755,30 @@ sync-tooling [--root DIR] [--native-stack expo|bare] [--ref REF | --from DIR] [-
   `--ref`, and `doctor` and `check-contract` fail on the link until a run
   without `--from` pins a commit again (the consumer guide's
   [Trying an unreleased app-tooling locally](../../docs/consumer-guide.md#trying-an-unreleased-app-tooling-locally)). It also brings the app to the platform versions (`versions.json` `platforms`,
-  `lib/sync-platform-files.mjs`): a bare app's Gradle, Podfile and Xcode project are
+  `src/lib/sync-platform-files.mts`): a bare app's Gradle, Podfile and Xcode project are
   raised to them, an Expo app gets `expo-build-properties` and is told to apply
   `withPlatformVersions` in its `app.config`, and a bare app without the iOS scene
   lifecycle is named. `check:types` runs TypeScript 7, pinned as
   `@typescript/native` (`npm:typescript@7.1.2`) beside the `typescript` the
   app keeps for the tools that import its API, so a `baseUrl` or a `paths` target
   without `./` in the app's `tsconfig.json`, which TypeScript 7 refuses, is named
-  as a step for a human (`lib/sync-tsconfig.mjs`). oxlint and Biome replace
+  as a step for a human (`src/lib/sync-tsconfig.mts`). oxlint and Biome replace
   ESLint, so it deletes an `eslint.config.*` or a legacy `.eslintrc*` (with any
   `.eslintignore` and `package.json` `eslintConfig`) and drops `eslint`,
   `eslint-config-expo`, `globals` and the other ESLint-only packages, keeping
   `eslint-plugin-expo` for the oxlint preset, and `globals`, `typescript-eslint`
   and `@typescript-eslint/*` while another file imports them, and rewrites a script that still runs `eslint`: the shared command
-  of its name, or the script without its `eslint` commands (`lib/sync-eslint.mjs`).
+  of its name, or the script without its `eslint` commands (`src/lib/sync-eslint.mts`).
   Biome formats, so it removes Prettier the same way: a `.prettierrc*` or
   `prettier.config.*` (with any `.prettierignore` and `package.json` `prettier`
   key) is deleted, `prettier`, its plugins and shareable configurations dropped
   (`prettier` kept while another file imports it), and a script that still runs
-  `prettier` rewritten after the ESLint rewrite (`lib/sync-prettier.mjs`; the
-  shared part is `lib/sync-removal.mjs`, and the script rewrite
-  `lib/sync-scripts.mjs`).
+  `prettier` rewritten after the ESLint rewrite (`src/lib/sync-prettier.mts`; the
+  shared part is `src/lib/sync-removal.mts`, and the script rewrite
+  `src/lib/sync-scripts.mts`).
   A new `ci.yml` has no E2E job while `.maestro/` holds no flow, so a fresh app
   is not red on the contract's flows row. A run ends with the next steps the app
-  as it now is asks for (`lib/sync-next-steps.mjs`): `mise install` when it wrote
+  as it now is asks for (`src/lib/sync-next-steps.mts`): `mise install` when it wrote
   `.mise.toml`, the repository variables and secrets the callers read, the
   optional secrets `interfaces.json` says their workflows take, the repository
   settings a called workflow needs, a Maestro flow, the release files it does not
@@ -914,7 +927,7 @@ rather than with the change. On a laptop it is `make check-dependency-age`.
 - **Nix flakes:** `--flake-lock FILE`, or the `flake.lock` beside the
   package.json `--root` (or the current directory) names, reads each input the
   flake names itself as a development dependency, against GitHub
-  (`lib/flake-age.mjs`); an input that `follows` another, and the inputs of
+  (`src/lib/flake-age.mts`); an input that `follows` another, and the inputs of
   inputs, are left out, and a non-GitHub input is skipped with a note. An
   input on a branch (`nixos-unstable`, or none: the default branch) is as old
   as its lock's commit and newer once the branch has a commit after it out of
@@ -940,11 +953,11 @@ rather than with the change. On a laptop it is `make check-dependency-age`.
   allowed. A development dependency, a tool or a flake input may be a
   prerelease without one, and `--dev` counts every dependency as development.
   An exception with the prerelease's `version` (or the whole range) makes each
-  move to another prerelease a decision again. `lib/runtime-prereleases.mjs`
+  move to another prerelease a decision again. `src/lib/runtime-prereleases.mts`
   holds the rule, and `check-contract`'s `runtime-prereleases` row applies it
   offline on every pull request.
 - **Held pins:** the `dependencyAge` section of `app-tooling.json` under
-  `--root` (`lib/config.mjs`) lists exceptions, each
+  `--root` (`src/lib/config.mts`) lists exceptions, each
   `{ "name", "reason", "version"?, "until"? }`. A stale pin one matches is
   printed as held, with its reason, and does not fail the run. `*` in a name
   matches any run of characters (`expo-*`, `@expo/*`: what an Expo SDK fixes);
@@ -1159,7 +1172,7 @@ pnpm exec doctor                                                              # 
   | xcodebuild, pod | the app builds iOS, on a Mac | as above for iOS; on Linux, where Xcode cannot run |
   | `bundle check` | there is a Gemfile | no Gemfile |
 
-  The stack is [`lib/native-stack.mjs`](lib/native-stack.mjs)'s rule. A
+  The stack is [`src/lib/native-stack.mts`](src/lib/native-stack.mts)'s rule. A
   platform is required when a caller in `.github/workflows` builds it in CI:
   `build-ios.yml`, `build-android.yml`, `publish-internal.yml`, or
   `test-e2e.yml` with that suite on (Android by default, iOS when its `ios`
@@ -1295,7 +1308,7 @@ bash $e2e/android-maestro.sh [maestro arguments] # install the debug APK, revers
 - **Metro you started yourself** writes no `metro.log`; when it answers on its
   port, `app-launch.sh` launches without waiting for the bundle receipt.
 - **The app id and URL scheme** come from the app's native stack, unless
-  `WORKFLOWS_APP_ID` is set: `lib/native-stack.sh` asks `lib/native-stack.mjs`
+  `WORKFLOWS_APP_ID` is set: `lib/native-stack.sh` asks `dist/lib/native-stack.mjs`
   (`node`, `git`) and runs `native/expo/app-config.sh` (`expo config`, so `pnpm`
   and `yq`) or `native/bare/app-config.sh` (the committed `ios/` and
   `android/`, with the debug build type's `applicationIdSuffix` on the Android

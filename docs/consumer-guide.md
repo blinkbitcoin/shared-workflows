@@ -828,7 +828,7 @@ trustPolicyExclude:
 
 #### The files it creates
 
-Each is in `packages/app-tooling/sync/files/`, and `sync-files.test.mjs` holds
+Each is in `packages/app-tooling/sync/files/`, and `sync-files.test.mts` holds
 it to the preset it extends and to the contract's ignore rows. For both stacks:
 
 ```json
@@ -1358,7 +1358,7 @@ flowchart LR
   input["environment-variables input"]
   buildenv["build-env.sh<br/>(the build, E2E and security workflows)"]
   envjson["env-json.sh<br/>(publish-store.yml)"]
-  validate["packages/app-tooling/lib/env-validate.mjs"]
+  validate["packages/app-tooling/src/lib/env-validate.mts"]
   refused(["step fails, nothing published"])
   laneenv["the job's environment"]
   files["files at mode 600<br/>under the runner's temp directory"]
@@ -1394,7 +1394,7 @@ key named, rather than publishing it.
 Configuration in this family has landed on one shape, worked out first for
 security scanning and now the pattern every feature with more than an on/off
 switch follows: the package's settings resolver
-(`packages/app-tooling/lib/security-settings.mjs`) and its reference
+(`packages/app-tooling/src/lib/security-settings.mts`) and its reference
 `security-settings.json` (every key at its default, with a `$comment` beside
 each option) are the reference implementation, not a one-off.
 
@@ -1466,7 +1466,7 @@ concepts that happen to look related.
 
 The settings reader - take a schema of defaults, resolve file then
 environment then default, validate every value - ships in
-`@blinkbitcoin/app-tooling` as `lib/security-settings.mjs`, and
+`@blinkbitcoin/app-tooling` as `dist/lib/security-settings.mjs`, and
 `check-security.yml`'s Settings job runs it from the workflows checkout.
 A consumer keeps only its `security-settings.json`; the package reaches it as
 the git dependency at the workflows pin (see
@@ -1953,7 +1953,7 @@ Jobs: `Settings`, `Dependencies`, `Code`, `Policy`, `Bill of Materials`, `Bundle
 
 The family's security scanners, run in CI against your repository. Every
 scanner, the settings resolver and the merge live **here**: the runners under
-`scripts/security/`, the modules they call in `packages/app-tooling/lib/`.
+`scripts/security/`, the modules they call in `packages/app-tooling/src/lib/`.
 `@blinkbitcoin/app-tooling` ships the same files, so running them on a laptop
 is the package's program:
 
@@ -2934,7 +2934,7 @@ The same rules apply to `publish-store.yml`'s `environment-variables` input
 reach a fastlane lane, whose own option names (`track`, `lane`) are lower-case.
 
 "The same rules" is now one implementation rather than a promise:
-`packages/app-tooling/lib/env-validate.mjs` is called by both, and the case difference above
+`packages/app-tooling/src/lib/env-validate.mts` is called by both, and the case difference above
 is the only thing it parameterises. It used to be a promise, and the two had
 drifted — `environment-variables` had no credential-name refusal at all, so a key like
 `SENTRY_AUTH_TOKEN` was published into `$GITHUB_ENV` from an input GitHub does
@@ -3885,7 +3885,7 @@ has a shared command all the same, which fixes with both linters the way
 `biome check --write . && oxlint --fix --deny-warnings .` (oxlint's `--fix`
 applies what it can fix and reports the rest). sync-tooling gives it to an app
 whose own `fix:lint` ran ESLint or Prettier (`SHARED_FIX_SCRIPTS` in
-`lib/sync-scripts.mjs`), and leaves any other `fix:lint` alone.
+`src/lib/sync-scripts.mts`), and leaves any other `fix:lint` alone.
 
 ## The web build / E2E contract
 
@@ -4166,7 +4166,7 @@ input, and resolves it by the rule in
 [Expo or bare React Native](#expo-or-bare-react-native): the input when it is
 set (`expo` or `bare`; anything else fails), else `expo` when `package.json`
 depends on `expo` and git tracks no `ios/`, else `bare`. The rule is one module,
-`packages/app-tooling/lib/native-stack.mjs`; every native step asks it through
+`packages/app-tooling/src/lib/native-stack.mts`; every native step asks it through
 `scripts/lib/native-stack.sh`, which then runs that stack's own script under
 `scripts/native/expo/` or `scripts/native/bare/`. The step's log names the
 stack and why. Leave the input empty when detection is right; pass it when it
@@ -4421,7 +4421,7 @@ whole tree:
 | tsconfig | `tsconfig.json` → `exclude`, add `.workflows` |
 | knip | `knip.json` → `ignore` (or `project`/`entry` globs that don't reach into it) |
 | typos | `typos.toml` → `[files] extend-exclude`, add `.workflows/**` |
-| Jest | `jest.config.ts` → `testPathIgnorePatterns`, add `/\.workflows/`. This repo ships its own `*.test.mjs` under `packages/`, and a consumer's jest-expo project will collect them and die on `import.meta` - a red Unit job over a file the consumer does not own. `createJestConfig` from the Expo preset below covers it in `testPathIgnorePatterns`, `modulePathIgnorePatterns` and `coveragePathIgnorePatterns`, anchored to `<rootDir>` |
+| Jest | `jest.config.ts` → `testPathIgnorePatterns`, add `/\.workflows/`. This repo ships its own `*.test.mjs` under `test/`, and a consumer's jest-expo project will collect them and die on `import.meta` - a red Unit job over a file the consumer does not own. `createJestConfig` from the Expo preset below covers it in `testPathIgnorePatterns`, `modulePathIgnorePatterns` and `coveragePathIgnorePatterns`, anchored to `<rootDir>` |
 | Metro | `metro.config.js` → `resolver.blockList`, a pattern anchored to the project root. `withSharedMetroConfig` from the Expo preset adds it |
 | git | `.gitignore` — not strictly required (`setup` uses `.git/info/exclude`
   instead, which is local-only and never committed), but recommended so a
@@ -4462,12 +4462,12 @@ git dependency at the workflows pin that `fix-tooling-pin` moves (see
 
 Every tool a preset names is an optional peer dependency the app already has;
 nothing is bundled. Below is what each of the template's configuration files
-becomes. Each file shown is `packages/app-tooling/fixtures/template/<tool>/future.*`,
+becomes. Each file shown is `packages/app-tooling/test/fixtures/template/<tool>/future.*`,
 and that preset's test evaluates it next to a byte-for-byte copy of the
 template's file as it was (`today.*`) and compares what the two produce, so the
 switch is behaviour-neutral by test, not by reading. oxlint replaces a tool
 rather than moving one, so its test holds the preset to the rules the
-template's ESLint configuration enabled instead ([oxlint](#oxlint) below). `package.test.mjs` fails
+template's ESLint configuration enabled instead ([oxlint](#oxlint) below). `package.test.mts` fails
 when an example here stops being the tested file.
 
 | Template file | Becomes | What changed |
@@ -4606,7 +4606,7 @@ export default defineConfig(
 
 One rule in the preset is not ESLint's: `a11y/accessible-name`, an error in
 both stacks, from this package's own oxlint JavaScript plugin
-(`presets/oxlint-a11y.mjs`, [ADR 0030](decisions/0030-accessible-names-in-the-oxlint-preset.md)).
+(`src/presets/oxlint-a11y.mts`, [ADR 0030](decisions/0030-accessible-names-in-the-oxlint-preset.md)).
 It fails on:
 
 - a **control** with no accessible name: a `Pressable`, a `Touchable*`, a
@@ -4727,7 +4727,7 @@ Compiler's own options, which no app of the family sets). oxlint's default
 `correctness` category is off, so nothing outside those rules and
 `a11y/accessible-name` (above) runs. The
 preset's test holds both lists to the rules `eslint --print-config` printed
-for the template (`fixtures/template/oxlint/eslint-rules.txt`). An app's
+for the template (`test/fixtures/template/oxlint/eslint-rules.txt`). An app's
 `nodeFiles` has nowhere to go: no rule the preset enables reads globals.
 
 Before the switch, oxlint 1.95.0 was run beside ESLint 9.39.5 with
@@ -4902,7 +4902,7 @@ base handles both:
   release, so the base's last override turns the formatter off for
   `**/CHANGELOG.md`. Biome still lints it.
 
-`biome.test.mjs` runs the pinned Biome over both kinds of file.
+`biome.test.mts` runs the pinned Biome over both kinds of file.
 
 Biome's Playwright rules apply only to Playwright tests. Biome turns its
 `playwright` domain on by itself once `package.json` depends on
@@ -4920,7 +4920,7 @@ directory with the same `linter.domains`.
 Biome 2.6 made 59 nursery rules stable (its CHANGELOG, "Promoted 59 nursery
 rules to stable groups"), nine of them React or React Native rules. The base
 holds them to the split oxlint's section describes, React semantics in oxlint
-and nothing in both, and `biome.test.mjs` gives the reason for each:
+and nothing in both, and `biome.test.mts` gives the reason for each:
 
 - **Off:** `noComponentHookFactories`, a React Compiler rule and so oxlint's
   side (it also flags a deliberate hook factory such as the template's

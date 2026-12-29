@@ -7,7 +7,7 @@
 #   bash node_modules/@blinkbitcoin/app-tooling/setup/all.sh [--yes] [--boot]
 #
 # SETUP_DOCTOR: the doctor to finish with, instead of the one beside this
-# script (bin/doctor.mjs in the package, packages/app-tooling/bin/doctor.mjs in
+# script (dist/bin/doctor.mjs in the package, packages/app-tooling/dist/bin/doctor.mjs in
 # the shared-workflows repository).
 set -euo pipefail
 here="$(dirname "$0")"
@@ -18,14 +18,14 @@ here="$(dirname "$0")"
 # package, and finding out after twenty minutes of downloads helps nobody.
 doctor="${SETUP_DOCTOR:-}"
 if [ -z "$doctor" ]; then
-  for candidate in "$here/../bin/doctor.mjs" "$here/../../packages/app-tooling/bin/doctor.mjs"; do
+  for candidate in "$here/../dist/bin/doctor.mjs" "$here/../../packages/app-tooling/dist/bin/doctor.mjs"; do
     if [ -f "$candidate" ]; then
       doctor="$candidate"
       break
     fi
   done
 fi
-[ -n "$doctor" ] || die "no doctor.mjs beside $here (looked in ../bin and ../../packages/app-tooling/bin)"
+[ -n "$doctor" ] || die "no doctor.mjs beside $here (looked in ../dist/bin and ../../packages/app-tooling/dist/bin)"
 
 bash "$here/toolchain.sh" "$@"
 # toolchain.sh may have installed mise into ~/.local/bin, which it put on its

@@ -80,9 +80,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
-      # Carries the 100% line, branch and function thresholds; see the comment
-      # on the target in the Makefile for why they ratchet and never drop.
-      - run: make test-package
+      # Each package's suite carries its 100% coverage thresholds, and holds the
+      # committed dist/ to a build of src/.
+      - run: make test-app-tooling
       - run: make test-story-contract
       - run: make test-shard-runner
       - run: make test-scripts

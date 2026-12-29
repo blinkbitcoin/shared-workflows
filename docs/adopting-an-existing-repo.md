@@ -148,7 +148,7 @@ is a warning in the report, not a failure. See
 | every gate `make ci` runs, run by CI | required | your Makefile, against check.yml and test-unit.yml |
 | no `eslint.config.js`, `eslint.config.mjs`, `eslint.config.cjs`, `eslint.config.ts`, `eslint.config.mts`, `eslint.config.cts`, `.eslintrc.js`, `.eslintrc.cjs`, `.eslintrc.yaml`, `.eslintrc.yml`, `.eslintrc.json` or `.eslintrc` | required | the lint rules @blinkbitcoin/app-tooling ships as the oxlint and Biome presets, which replace ESLint (docs/decisions/0026); an ESLint configuration is run by nothing and its rules check nothing |
 | no `.prettierrc`, `.prettierrc.json`, `.prettierrc.yml`, `.prettierrc.yaml`, `.prettierrc.json5`, `.prettierrc.js`, `.prettierrc.ts`, `.prettierrc.mjs`, `.prettierrc.mts`, `.prettierrc.cjs`, `.prettierrc.cts`, `.prettierrc.toml`, `prettier.config.js`, `prettier.config.ts`, `prettier.config.mjs`, `prettier.config.mts`, `prettier.config.cjs` or `prettier.config.cts` | required | the formatting @blinkbitcoin/app-tooling ships as the Biome preset, which replaces Prettier; a Prettier configuration is checked by nothing, and an editor that finds it formats with Prettier, against Biome |
-| no `scripts/setup`, `scripts/doctor.mjs` or `scripts/doctor.test.mjs` | required | the machine setup (setup/*.sh) and the doctor (bin/doctor.mjs, doctor.requirements.json) @blinkbitcoin/app-tooling ships; a copy in your repository is compared with them by nothing and drifts |
+| no `scripts/setup`, `scripts/doctor.mjs` or `scripts/doctor.test.mjs` | required | the machine setup (setup/*.sh) and the doctor (dist/bin/doctor.mjs, doctor.requirements.json) @blinkbitcoin/app-tooling ships; a copy in your repository is compared with them by nothing and drifts |
 | `expo-build-properties` | required (Expo apps only) | build-ios.yml, build-android.yml and test-e2e.yml, through the expo/platform-versions preset an app.config applies |
 | `biome.json` | optional — a fallback runs | your own lint gate, which walks the whole tree |
 | `oxlint.config.mts` | optional — a fallback runs | your own lint gate, which walks the whole tree |
@@ -223,8 +223,8 @@ is a warning in the report, not a failure. See
 
 | What | You need | Why |
 | --- | --- | --- |
-| no `scripts/security` | required | the scanners, the settings resolver and the verdict check-security.yml runs from this family (scripts/security/, packages/app-tooling/lib/security-*.mjs) and @blinkbitcoin/app-tooling ships as check-security; a copy in your repository is run by nothing and drifts |
-| `security-settings.json` | optional — a fallback runs | the settings resolver (packages/app-tooling/lib/security-settings.mjs) the Settings job and every runner read it with |
+| no `scripts/security` | required | the scanners, the settings resolver and the verdict check-security.yml runs from this family (scripts/security/, packages/app-tooling/src/lib/security-*.mts) and @blinkbitcoin/app-tooling ships as check-security; a copy in your repository is run by nothing and drifts |
+| `security-settings.json` | optional — a fallback runs | the settings resolver (packages/app-tooling/src/lib/security-settings.mts) the Settings job and every runner read it with |
 
 ### If you call the release workflows
 

@@ -1,5 +1,4 @@
 # The compiled packages, committed because apps install them from a commit of this repository.
 # GitHub folds generated files in a pull request; each package's test/unit/dist.test.mts holds
 # them current.
-packages/shard-runner/dist/** linguist-generated=true
-packages/story-contract/dist/** linguist-generated=true
+packages/*/dist/** linguist-generated=true

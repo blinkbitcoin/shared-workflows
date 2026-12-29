@@ -28,9 +28,7 @@ const matches = (matcher, message) => {
 };
 
 const isAllowed = (allowances, call) =>
-  allowances.some(
-    (allowance) => allowance.method === call.method && matches(allowance.matcher, call.message),
-  );
+  allowances.some((allowance) => allowance.method === call.method && matches(allowance.matcher, call.message));
 
 /**
  * Record `console.error` / `console.warn` on `target` between `start` and

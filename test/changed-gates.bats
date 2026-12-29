@@ -136,7 +136,9 @@ expect() {
 @test "the baseline's versions run versions and package" {
   gates_for "packages/app-tooling/versions.json"
   expect false true true
-  gates_for "packages/app-tooling/bin/check-tool-versions.mjs"
+  gates_for "packages/app-tooling/src/bin/check-tool-versions.mts"
+  expect false true true
+  gates_for "packages/app-tooling/dist/bin/check-tool-versions.mjs"
   expect false true true
 }
 
@@ -146,12 +148,12 @@ expect() {
 }
 
 @test "an Expo preset change runs package alone" {
-  gates_for "packages/app-tooling/expo/jest.mjs"
+  gates_for "packages/app-tooling/dist/expo/jest.mjs"
   expect false false true
 }
 
 @test "a change to any other package runs package alone" {
-  # make test-package covers every package under packages/, not only app-tooling.
+  # The Package job runs every package's suite, not only app-tooling's.
   gates_for "packages/another-package/lib/x.mjs"
   expect false false true
 }

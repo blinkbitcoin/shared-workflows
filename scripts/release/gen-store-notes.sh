@@ -6,7 +6,7 @@
 #   release-notes.md  the human-readable release body (a copy of store-notes.txt)
 #
 # The generator is @blinkbitcoin/app-tooling's gen-store-notes program, run from
-# this checkout of shared-workflows (packages/app-tooling/bin/gen-store-notes.mjs)
+# this checkout of shared-workflows (packages/app-tooling/dist/bin/gen-store-notes.mjs)
 # in the consumer's directory, so it reads the consumer's commits, its
 # fastlane/metadata/ios locales and its optional store-notes.prompt.md. A
 # consumer ships no generator of its own: one left at scripts/release/notes.mjs
@@ -26,7 +26,7 @@ source "$(dirname "$0")/../lib/common.sh"
 source "$(dirname "$0")/../lib/release-env.sh"
 
 # Absolute before the cd below, which would break a relative $0.
-generator="$(cd "$(dirname "$0")/../../packages/app-tooling/bin" && pwd)/gen-store-notes.mjs"
+generator="$(cd "$(dirname "$0")/../../packages/app-tooling/dist/bin" && pwd)/gen-store-notes.mjs"
 root="$(consumer_root)"
 mkdir -p "$WORKFLOWS_RELEASE_META_DIR"
 cd "$root"

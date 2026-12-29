@@ -10,7 +10,7 @@
 # workspace, the path through a symlinked .workflows, the native-stack input
 # passed through as --native-stack and left out when empty, and both refusals
 # - no node, and no checker beside the script.
-# The checker's own rules are packages/app-tooling/check-contract.test.mjs
+# The checker's own rules are packages/app-tooling/test/unit/check-contract.test.mts
 # and contract-program.bats.
 
 load test_helper
@@ -189,6 +189,6 @@ write_failing_consumer() { # <directory>
   write_passing_consumer "$ws"
   GITHUB_WORKSPACE="$ws" WORKING_DIRECTORY="." run bash "$tree/scripts/ci/check-contract.sh"
   [ "$status" -eq 1 ] || fail "expected exit 1, got $status: $output"
-  contains "$output" "::error::check-contract.sh: no checker at $tree/packages/app-tooling/bin/check-contract.mjs" ||
+  contains "$output" "::error::check-contract.sh: no checker at $tree/packages/app-tooling/dist/bin/check-contract.mjs" ||
     fail "does not name where it looked: $output"
 }

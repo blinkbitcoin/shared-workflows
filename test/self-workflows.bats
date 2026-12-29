@@ -80,15 +80,15 @@ RELEASE="$REPO_ROOT/.github/workflows/self-release.yml"
   mise="$(yq -r '[.jobs[].steps[] | select((.uses // "") | test("^jdx/mise-action@")) | .uses] | unique | join(" ")' "$REPO_ROOT/.github/workflows/self-unit.yml")"
   [[ -n "$mise" && "$mise" != *" "* ]] || fail "self-unit.yml should set up mise with exactly one mise-action ref, has: '$mise'"
   toolchain="$(step_index uses "$mise")"
-  package="$(step_index run 'make test-package')"
+  package="$(step_index run 'make test-app-tooling')"
   lanes="$(step_index run 'make test-fastlane')"
   publish="$(yq -r "$job | to_entries[] | select((.value.run // \"\") | test(\"^npm publish\")) | .key" "$RELEASE" | head -1)"
   [ -n "$toolchain" ] || fail "publish-app-tooling does not set up mise the way self-unit.yml does ($mise)"
-  [ -n "$package" ] || fail "publish-app-tooling does not run make test-package"
+  [ -n "$package" ] || fail "publish-app-tooling does not run make test-app-tooling"
   [ -n "$lanes" ] || fail "publish-app-tooling does not run make test-fastlane"
   [ -n "$publish" ] || fail "publish-app-tooling no longer runs npm publish; update this test"
-  [ "$toolchain" -lt "$package" ] || fail "mise is set up at step $toolchain, after make test-package at step $package"
-  [ "$package" -lt "$publish" ] || fail "make test-package runs at step $package, after npm publish at step $publish"
+  [ "$toolchain" -lt "$package" ] || fail "mise is set up at step $toolchain, after make test-app-tooling at step $package"
+  [ "$package" -lt "$publish" ] || fail "make test-app-tooling runs at step $package, after npm publish at step $publish"
   [ "$lanes" -lt "$publish" ] || fail "make test-fastlane runs at step $lanes, after npm publish at step $publish"
 }
 
@@ -482,11 +482,14 @@ recipe_lines() {
   grep -qxF 'TIMING_DIR ?= .timing/$(TIMING_RUN)' "$REPO_ROOT/Makefile" || fail "TIMING_DIR is not .timing/\$(TIMING_RUN)"
   contains "$(recipe_lines test-unit)" '--timing --report-formatter junit --output $(TIMING_DIR) ' \
     || fail "test-unit writes no JUnit report into the run: $(recipe_lines test-unit)"
-  local target
-  for target in test-package test-scripts; do
+  local target directory
+  # pnpm runs app-tooling's tests from the package, so its report's path is absolute.
+  for target in 'test-app-tooling:$(abspath $(TIMING_DIR))' 'test-scripts:$(TIMING_DIR)'; do
+    directory="${target#*:}"
+    target="${target%%:*}"
     contains "$(recipe_lines "$target")" "--test-reporter=spec --test-reporter-destination=stdout" \
       || fail "$target no longer prints its spec report and coverage table: $(recipe_lines "$target")"
-    contains "$(recipe_lines "$target")" "--test-reporter=junit --test-reporter-destination=\$(TIMING_DIR)/$target.xml" \
+    contains "$(recipe_lines "$target")" "--test-reporter=junit --test-reporter-destination=$directory/$target.xml" \
       || fail "$target writes no JUnit report into the run: $(recipe_lines "$target")"
   done
 }
@@ -654,7 +657,7 @@ DEPENDENCY_AGE="$REPO_ROOT/.github/workflows/self-dependency-age.yml"
 @test "make check-dependency-age reads the dev pins, app-tooling's devDependencies and versions.json, at the default limit" {
   local recipe
   recipe="$(recipe_lines check-dependency-age)"
-  contains "$recipe" "packages/app-tooling/bin/check-dependency-age.mjs --dev-only" || fail "the recipe does not run the program over devDependencies only: $recipe"
+  contains "$recipe" "packages/app-tooling/dist/bin/check-dependency-age.mjs --dev-only" || fail "the recipe does not run the program over devDependencies only: $recipe"
   not_contains "$recipe" "--dev-days" || fail "the recipe overrides the 90-day limit the policy sets: $recipe"
   for file in packages/app-tooling/sync/dev-dependencies/package.json packages/app-tooling/package.json; do
     contains "$recipe" "--package-json $file" || fail "the recipe does not read $file: $recipe"

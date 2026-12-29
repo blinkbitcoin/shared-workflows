@@ -3,8 +3,8 @@
 #
 # scripts/lib/native-stack.sh: the one place the workflows' scripts ask which
 # native stack the consumer is, and the dispatch to that stack's entry point.
-# The rule itself is packages/app-tooling/lib/native-stack.mjs (its own cases
-# are in packages/app-tooling/native-stack.test.mjs); these cases pin that the
+# The rule itself is packages/app-tooling/dist/lib/native-stack.mjs (its own cases
+# are in packages/app-tooling/test/unit/native-stack.test.mts); these cases pin that the
 # wrapper asks it, with the input and the consumer root, and what it does with
 # the answer. Covered: each rule's answer reaching the caller, an invalid
 # input failing with the fix, no node, a resolver missing from the checkout and
@@ -83,11 +83,11 @@ tracked_ios() {
   contains "$output" "missing command: node" || fail "output: $output"
 }
 
-@test "the resolver beside it, as in the app-tooling package, is the one it runs" {
+@test "the resolver beside it, as in the app-tooling package (dist/lib/ beside lib/), is the one it runs" {
   lib="$BATS_TEST_TMPDIR/package/lib"
-  mkdir -p "$lib"
+  mkdir -p "$lib" "$BATS_TEST_TMPDIR/package/dist/lib"
   cp "$REPO_ROOT/scripts/lib/native-stack.sh" "$REPO_ROOT/scripts/lib/common.sh" "$lib/"
-  cat > "$lib/native-stack.mjs" <<'JS'
+  cat > "$BATS_TEST_TMPDIR/package/dist/lib/native-stack.mjs" <<'JS'
 process.stderr.write(`native stack: bare (the copy beside it, ${process.argv.slice(2).join(' ')})\n`);
 process.stdout.write('bare\n');
 JS
@@ -102,7 +102,7 @@ JS
   cp "$REPO_ROOT/scripts/lib/native-stack.sh" "$REPO_ROOT/scripts/lib/common.sh" "$lib/"
   run bash "$lib/native-stack.sh"
   [ "$status" -eq 1 ] || fail "resolved without a resolver: $output"
-  contains "$output" "no native-stack.mjs beside $lib" || fail "output: $output"
+  contains "$output" "no native-stack.mjs under $lib/../dist/lib or packages/app-tooling/dist/lib" || fail "output: $output"
 }
 
 @test "a working directory that does not exist fails before the module runs" {

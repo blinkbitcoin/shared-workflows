@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { startOpenAiStub } from '../packages/app-tooling/lib/openai-stub.mjs';
+import { startOpenAiStub } from '../packages/app-tooling/dist/lib/openai-stub.mjs';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 const SCRIPTS = path.join(REPO, 'scripts', 'release');

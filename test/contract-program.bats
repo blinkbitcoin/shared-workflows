@@ -1,14 +1,14 @@
 #!/usr/bin/env bats
 # The consumer-contract checker, end to end, and the shape of the job that runs
 # it. The unit-level behaviour lives in
-# packages/app-tooling/check-contract.test.mjs (node:test); what is here
+# packages/app-tooling/test/unit/check-contract.test.mts (node:test); what is here
 # is what only a real checkout and the real workflow file can answer. The
 # wrapper the Contract job runs, scripts/ci/check-contract.sh, has its own file:
 # check-contract.bats.
 
 load test_helper
 
-PROGRAM="$REPO_ROOT/packages/app-tooling/bin/check-contract.mjs"
+PROGRAM="$REPO_ROOT/packages/app-tooling/dist/bin/check-contract.mjs"
 # Exported, not just set: the two workflow-shape cases below read it from
 # node's process.env. Set in the file body so it is there for every case.
 CHECKS="$REPO_ROOT/.github/workflows/check.yml"
@@ -216,7 +216,7 @@ JSON
   # one. Both bins now resolve argv[1] first.
   local bin="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$bin"
-  for f in "$REPO_ROOT"/packages/app-tooling/bin/*.mjs; do
+  for f in "$REPO_ROOT"/packages/app-tooling/dist/bin/*.mjs; do
     ln -s "$f" "$bin/$(basename "$f" .mjs)"
   done
 

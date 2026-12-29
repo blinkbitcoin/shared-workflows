@@ -6,7 +6,7 @@
 # what reaches the lanes is asserted end to end; the ones about the exact
 # arguments and environment it is handed, or about what happens when it
 # produces nothing, put a fake `node` on PATH that records its call.
-# packages/app-tooling/store-notes.test.mjs covers the generator itself.
+# packages/app-tooling/test/unit/store-notes.test.mts covers the generator itself.
 load test_helper
 
 setup() {
@@ -142,7 +142,7 @@ SH
   RELEASE_BODY_FILE="$BATS_TEST_TMPDIR/body.md" STORE_NOTES_LOCALES='en,de' notes
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   argv="$(cat "$BATS_TEST_TMPDIR/argv.txt")"
-  contains "$argv" "$REPO_ROOT/packages/app-tooling/bin/gen-store-notes.mjs --from-body $BATS_TEST_TMPDIR/body.md --body-section" \
+  contains "$argv" "$REPO_ROOT/packages/app-tooling/dist/bin/gen-store-notes.mjs --from-body $BATS_TEST_TMPDIR/body.md --body-section" \
     || fail "the package's generator was not run on the body: $argv"
   contains "$argv" "--locales en,de" || fail "the locales were not passed as a flag: $argv"
   contains "$argv" "--out $WORKFLOWS_RELEASE_META_DIR" || fail "--out is not the build-info directory: $argv"

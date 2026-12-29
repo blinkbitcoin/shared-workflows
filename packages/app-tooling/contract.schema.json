@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/blinkbitcoin/shared-workflows/packages/app-tooling/contract.schema.json",
   "title": "The consumer contract",
-  "description": "The shape of contract.json: the profiles, each by the reusable workflows that switch it on, and one requirement per thing a reusable workflow reaches for in the calling repository. What each field means is in contract.json's $schema-notes; this file says what a well-formed one looks like, and contract.test.mjs holds contract.json to it.",
+  "description": "The shape of contract.json: the profiles, each by the reusable workflows that switch it on, and one requirement per thing a reusable workflow reaches for in the calling repository. What each field means is in contract.json's $schema-notes; this file says what a well-formed one looks like, and contract.test.mts holds contract.json to it.",
   "type": "object",
   "required": ["profiles", "requirements"],
   "additionalProperties": false,
@@ -31,7 +31,7 @@
       "enum": ["checks", "unit", "e2e", "web", "badges", "code-scanning", "security", "release"]
     },
     "kind": {
-      "description": "How a requirement is checked; one checker in bin/check-contract.mjs per kind.",
+      "description": "How a requirement is checked; one checker in src/bin/check-contract.mts per kind.",
       "enum": [
         "package-script",
         "package-dep",
