@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { parseAllDocuments } from 'yaml';
-import { NotAsAsked } from './not-as-asked';
+import { NotAsAsked } from './not-as-asked.js';
 /** How long a tap the flow can do without looks for its element, as Maestro's own limit. */
 const OPTIONAL_LOOKUP_MS = 7000;
 /** A `${…}` of a flow, worked out as Maestro's own JavaScript does, with the fixtures' answers. */

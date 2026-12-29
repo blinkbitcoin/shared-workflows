@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { parseAllDocuments } from 'yaml';
 import type { Driver, Target } from './driver';
-import { NotAsAsked } from './not-as-asked';
+import { NotAsAsked } from './not-as-asked.ts';
 
 type Command = string | Record<string, unknown>;
 type Fields = Record<string, unknown>;

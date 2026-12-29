@@ -14,7 +14,7 @@ import { endApp, factoryReset, moveTo, phone, setOnline, } from '../phone/phone'
 import { SCREEN } from '../phone/screen';
 import { host as computer } from '../phone/system';
 import { runFlowFile } from './maestro-flow';
-import { NotAsAsked } from './not-as-asked';
+import { NotAsAsked } from './not-as-asked.js';
 /** A run may shorten every wait, to sort a large run's failures sooner (STORY_WAIT_CAP_MS). */
 const CAP_MS = Number(process.env.STORY_WAIT_CAP_MS) || Number.POSITIVE_INFINITY;
 /** How long a tap looks for its element, as Maestro's own limit. */
