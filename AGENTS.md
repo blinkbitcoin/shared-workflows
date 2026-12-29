@@ -106,7 +106,8 @@ packages/           app-tooling (tooling any repo installs; presets/ holds the p
                     fixtures/template/ the template's files, before and after);
                     story-contract (`@blinkbitcoin/story-contract`: executable user stories
                     compiled to Maestro flows and to Jest tests on a virtual phone (src/jest), or
-                    played in a browser on the app's web build (src/web-app), with its own lockfile and `make test-story-contract`;
+                    played in a browser on the app's web build (src/web-app), with its own lockfile
+                    and `make test-story-contract`;
                     plugins/story-contract is its Claude Code plugin); shard-runner
                     (`@blinkbitcoin/shard-runner`: E2E flows split into shards and run on a
                     provider, Namespace.so or local emulators; each module's test at the package root)
