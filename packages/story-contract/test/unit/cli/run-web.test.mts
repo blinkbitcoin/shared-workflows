@@ -110,9 +110,9 @@ describe('run --web', () => {
   });
 
   it('warns of a name in notDrawn no story has, when it looks at every story', async () => {
-    const warning = 'contract.web.notDrawn names no story: setings-044';
+    const warning = 'contract.web.notDrawn names no story: removed-044';
     const { cli, messages } = await setUp({
-      web: { ...web, notDrawn: { 'setings-044': 'a typing error', 'security-001': 'no sensor' } },
+      web: { ...web, notDrawn: { 'removed-044': 'since removed', 'security-001': 'no sensor' } },
     });
     assert.equal(await cli('--web', '--id', 'settings-044'), 0);
     assert.ok(!messages().includes(warning));
