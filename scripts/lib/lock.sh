@@ -18,7 +18,7 @@
 # clearing left behind; the caller names it, with its fix.
 #
 #   lock_acquire LOCK WAIT_SECONDS LABEL
-#     Take LOCK, waiting up to WAIT_SECONDS (0: try once, fail at once) while a
+#     Take LOCK, waiting WAIT_SECONDS (0: try once, fail at once) while a
 #     running process holds it or another is clearing it. LABEL prefixes the
 #     lines it writes on stderr: one when it starts waiting, one when it clears
 #     a stale lock. Returns, setting lock_holder, lock_takeover and lock_error
@@ -83,7 +83,11 @@ lock_acquire() {
     lock_error="could not create ${lock%/*} for the lock $lock"
     return 3
   fi
+  # SECONDS counts whole seconds of the clock: a wait that starts just before
+  # one ends is a second older at once. One more keeps the wait at least as
+  # long as asked for.
   deadline=$((SECONDS + seconds))
+  [ "$seconds" -eq 0 ] || deadline=$((deadline + 1))
   while :; do
     status=0
     lock_link "$lock" || status=$?
@@ -98,11 +102,11 @@ lock_acquire() {
     if [ -n "$holder" ] && kill -0 "$holder" 2> /dev/null; then
       lock_holder="$holder"
       lock_takeover=""
-      [ "$SECONDS" -lt "$deadline" ] || return 1
-      if [ -z "$said" ]; then
+      if [ -z "$said" ] && [ "$seconds" -gt 0 ]; then
         log "$label: waiting for the lock $lock, held by pid $holder"
         said=1
       fi
+      [ "$SECONDS" -lt "$deadline" ] || return 1
       sleep 0.2
       continue
     fi

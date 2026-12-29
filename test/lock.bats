@@ -7,6 +7,7 @@
 # Covered: a free lock taken with this process's pid and its directory made,
 # then released; a lock held by a running process waited for, said once, and
 # failing with 1 naming its holder after the wait (at once with no wait); a
+# wait that starts just before the clock's next second lasting in full; a
 # holder that releases during the wait leaving the lock to the waiter; a stale
 # lock (its pid gone), and an empty one, cleared, said, and taken; two
 # processes taking one stale lock at once, exactly one winning; a lock another
@@ -100,6 +101,28 @@ in_background() {
   contains "$output" "holder=$$ takeover= " || fail "the holder is not given: $output"
   [ "$(grep -c "test-lock: waiting for the lock $LOCK, held by pid $$" <<< "$stderr")" -eq 1 ] || fail "the wait is not said once: $stderr"
   [ "$(cat "$LOCK")" = "$$" ] || fail "the holder's lock was changed: $(cat "$LOCK")"
+}
+
+@test "a wait that starts just before the clock's next second still lasts as long as asked for" {
+  mkdir -p "${LOCK%/*}"
+  printf '%s\n' "$$" > "$LOCK"
+  # A clock of the test's own: an unset SECONDS is an ordinary variable, and
+  # each look at the holder is a second later, the first one included.
+  cat > "$STATE/clock.sh" << EOF
+source "$REPO_ROOT/scripts/lib/common.sh"
+source "$REPO_ROOT/scripts/lib/lock.sh"
+unset SECONDS
+SECONDS=0
+looks=0
+kill() { looks=\$((looks + 1)); SECONDS=\$((SECONDS + 1)); builtin kill "\$@"; }
+sleep() { :; }
+status=0
+lock_acquire "$LOCK" 1 test-lock || status=\$?
+echo "status=\$status looks=\$looks"
+EOF
+  run --separate-stderr bash "$STATE/clock.sh"
+  [ "$output" = "status=1 looks=2" ] || fail "the wait ended early: $output $stderr"
+  contains "$stderr" "test-lock: waiting for the lock $LOCK, held by pid $$" || fail "the wait is not said: $stderr"
 }
 
 @test "with no wait, a held lock fails at once, without saying it waits" {
