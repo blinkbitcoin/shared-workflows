@@ -18,8 +18,8 @@ shard-runner plan --flows .maestro/stories --by family --shards 8
 shard-runner run --provider namespace --flows .maestro/stories --by family --namespaces custodial,non-custodial --areas home,settings --shards 4 --cmd "./run-shard.sh"
 ```
 
-`--cmd` runs once per shard and picks its flows from `SHARD_FLOWS` (paths under `--flows`,
-separated by spaces); `SHARD_ID`, `SHARD_INDEX` and `SHARD_SLICES` name the shard. The `local`
+`--cmd` is a shell command, of one part or several (`cd app && ./run-shard.sh`). It runs once per
+shard and picks its flows from `SHARD_FLOWS` (paths under `--flows`, separated by spaces); `SHARD_ID`, `SHARD_INDEX` and `SHARD_SLICES` name the shard. The `local`
 provider also sets `ANDROID_SERIAL` for a device given with `--devices`. The `namespace`
 provider creates an empty instance and copies nothing to it, so the command there has to fetch
 the code itself.

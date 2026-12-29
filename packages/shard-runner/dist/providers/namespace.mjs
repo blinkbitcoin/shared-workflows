@@ -14,12 +14,18 @@ const instanceIdOf = (stdout) => {
         throw new Error(`nsc create JSON missing instance_id: ${stdout.trim()}`);
     return String(id);
 };
-const variablesOf = ({ id, index, slices, flows }) => [
-    `SHARD_ID=${id}`,
-    `SHARD_INDEX=${index}`,
-    `SHARD_SLICES=${JSON.stringify(slices.join(','))}`,
-    `SHARD_FLOWS=${JSON.stringify(flows.map((flow) => flow.path).join(' '))}`,
-].join(' ');
+/** TEXT as one word of a shell command, nothing in it read by the shell. */
+const quoted = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
+/** COMMAND with the shard exported in front of it, so that every part of it sees the shard. */
+const withShard = ({ id, index, slices, flows }, command) => {
+    const variables = [
+        `SHARD_ID=${quoted(id)}`,
+        `SHARD_INDEX=${index}`,
+        `SHARD_SLICES=${quoted(slices.join(','))}`,
+        `SHARD_FLOWS=${quoted(flows.map((flow) => flow.path).join(' '))}`,
+    ];
+    return `export ${variables.join(' ')}; ${command}`;
+};
 /**
  * Namespace.so (`nsc`) on-demand runner provider.
  * Provisions ephemeral cloud instances via `nsc create`, executes shard commands over
@@ -41,7 +47,10 @@ export const createNamespaceProvider = (options = {}) => {
             return { id: instanceIdOf(result.stdout), provider: 'namespace', meta: { purpose } };
         },
         async run(instance, shard, command) {
-            const remote = ['ssh', instance.id, '--', 'bash', '-lc', `${variablesOf(shard)} ${command}`];
+            // nsc joins these by spaces and a shell on the machine reads them again: unquoted, bash
+            // would run the first word alone, and a shard whose command never ran would pass.
+            const script = quoted(withShard(shard, command));
+            const remote = ['ssh', instance.id, '--', 'bash', '-lc', script];
             return shardResult(instance, shard, await exec(bin, remote));
         },
         async destroy(instance) {
