@@ -1,0 +1,174 @@
+import path from 'node:path';
+import { fail } from '../domain/errors.mts';
+import { flowStem } from '../domain/flows.mts';
+import type { Action, ActionKind, ExecutionPlan } from '../domain/ir.mts';
+import type { JestLists } from '../domain/jest-config.mts';
+import { categoryOf, nameOf } from '../domain/requirements.mts';
+import { resolvedStatus } from '../domain/status.mts';
+import { toBytes } from '../domain/text.mts';
+import type { OutputFile } from '../domain/tree.mts';
+import type { Emitter } from '../ports/emitter.mts';
+import { jestSteps, unusedLabel } from './jest-story-steps.mts';
+
+/*
+ * Plans as Jest tests that run on the virtual phone (src/jest): one file per plan, in the
+ * folders the Maestro flows have. Every plan gets a test, and a test runs as both phones.
+ * Some are marked:
+ *
+ * - one that needs a physical phone (a camera, an NFC reader, a finger) runs with what the
+ *   app's list puts before that phone (`hardware`), given to it once the story's account is
+ *   set up, whatever else it needs: the list may play a service the setup lacks. One the list
+ *   does not have is written as a skipped test that says why;
+ * - one that needs a backend or credentials the setup does not have (`contract.available`) is
+ *   written as a skipped test that says which, as `run` leaves its flow out;
+ * - one that needs a release build of the app (`releaseBuild`) runs with one installed;
+ * - one that claims something only one story can hold at a time on the backend (`exclusive`)
+ *   is named `.serial.story.spec.tsx`, to be run one at a time, apart from the rest;
+ * - one whose steps say which phone it is on (`platform:ios`), or that is listed as about what
+ *   only Android has, runs on that phone alone.
+ */
+
+export type JestStoryOptions = {
+  /** The app's module that exports `story`, relative to the tests' directory (POSIX). */
+  readonly story: string;
+  /** The flow that follows each fixture's script, relative to the tests' directory (POSIX). */
+  readonly fixtureFlows: Readonly<Record<string, string>>;
+  readonly platform: string;
+  readonly available: ReadonlySet<string>;
+  readonly lists: JestLists;
+};
+
+/** The flows that follow a fixture, for the app's story module to hand to the driver. */
+const FLOWS_FILE = 'fixture-flows.json';
+const TEST = '.story.spec.tsx';
+const SETUP: ReadonlySet<ActionKind> = new Set(['launch', 'runFixture']);
+
+const text = JSON.stringify;
+
+/** Why a plan cannot run without a physical phone, or null. */
+const needsPhone = (plan: ExecutionPlan): string | null => {
+  const needs = plan.requirements.filter((need) => categoryOf(need.kind) === 'physical-device');
+  return needs.length === 0
+    ? null
+    : needs.map((need) => `${need.kind} (${need.reason})`).join('; ');
+};
+
+/**
+ * What neither the setup nor this phone has, by the rule the flows' own status follows; or
+ * null. The phone a story is about holds none back: the tests run as either.
+ */
+const lacks = (plan: ExecutionPlan, options: JestStoryOptions): string | null => {
+  const status = resolvedStatus(
+    plan.requirements.filter((need) => categoryOf(need.kind) !== 'platform'),
+    options.platform,
+    new Set([...options.available, ...options.lists.releaseBuild]),
+  );
+  return status.kind === 'blocked' ? status.reason : null;
+};
+
+/** The actions with what the story holds in its hands put there, once its account is set up. */
+const holding = (
+  actions: readonly Action[],
+  hardware: Readonly<Record<string, string>> | undefined,
+): readonly Action[] => {
+  if (hardware === undefined) return actions;
+  const first = actions.findIndex(({ kind }) => !SETUP.has(kind));
+  const at = first === -1 ? actions.length : first;
+  return actions.toSpliced(at, 0, { kind: 'runFixture', name: 'hardware', params: hardware });
+};
+
+/** Whether a plan claims what only one story at a time can hold. */
+const isExclusive = (plan: ExecutionPlan, claims: JestLists['exclusive']): boolean =>
+  plan.actions.some(
+    (action) =>
+      action.kind === 'runFixture' &&
+      claims.some(
+        ({ fixture, param, unless }) =>
+          fixture === action.name &&
+          action.params[param] !== undefined &&
+          !Object.entries(unless).some(([name, value]) => action.params[name] === value),
+      ),
+  );
+
+/** How `story` is called for the one phone a story is about, by its steps or the app's list. */
+const onOnePhone = (plan: ExecutionPlan, { iphone }: JestLists): [call: string, why: string] => {
+  const said = plan.requirements.find((need) => categoryOf(need.kind) === 'platform');
+  if (said !== undefined)
+    return [nameOf(said.kind) === 'ios' ? '.onIphone' : '.onAndroid', `, ${text(said.reason)}`];
+  const why = iphone.androidOnly[plan.storyId];
+  return why === undefined ? ['', ''] : ['.onAndroid', `, ${text(why)}`];
+};
+
+const test = (plan: ExecutionPlan, options: JestStoryOptions, body: string): string => {
+  const depth = '../'.repeat(flowStem(plan).split('/').length - 1);
+  return [
+    `// Generated by story-contract from ${plan.storyId}, scenario "${plan.scenario}".`,
+    '// Do not edit: change the step library, an override or the story, then compile again.',
+    ...(body.includes(', START_MS)')
+      ? ["import { START_MS } from '@blinkbitcoin/story-contract/jest';"]
+      : []),
+    `import { story } from '${depth}${options.story}';`,
+    '',
+    body,
+    '',
+  ].join('\n');
+};
+
+const title = (plan: ExecutionPlan): string => text(`${plan.storyId}: ${plan.scenario}`);
+
+/** Why a story is written as a skipped test, as the call that says so; or null when it runs. */
+const skipped = (plan: ExecutionPlan, options: JestStoryOptions): string | null => {
+  const phone = needsPhone(plan);
+  if (phone !== null && options.lists.hardware[plan.storyId] !== undefined) return null;
+  if (phone !== null) return `story.needsPhone(${title(plan)}, ${text(phone)});`;
+  const lacking = lacks(plan, options);
+  return lacking === null ? null : `story.blocked(${title(plan)}, ${text(lacking)});`;
+};
+
+const running = (plan: ExecutionPlan, { lists }: JestStoryOptions): string => {
+  const release = plan.requirements.some((need) => lists.releaseBuild.includes(need.kind));
+  const [phone, why] = onOnePhone(plan, lists);
+  const hardware = needsPhone(plan) === null ? undefined : lists.hardware[plan.storyId];
+  const actions = holding(plan.actions, hardware);
+  return `story${release ? '.onReleaseBuild' : ''}${phone}(${title(plan)}${why}, async (app) => {\n${jestSteps({ ...plan, actions }, lists.iphone)}\n});`;
+};
+
+/**
+ * Fails on what a list says of a story that none of its scenarios has: a story that needs no
+ * phone given one, or a label for a text no test that runs names. Only the stories written now
+ * are looked at (`compile --id`); one that is gone is listed as a reviewed entry for no
+ * scenario instead (`jestOrphans`).
+ */
+const checkLists = (plans: readonly ExecutionPlan[], options: JestStoryOptions): void => {
+  for (const [story, own] of Map.groupBy(plans, ({ storyId }) => storyId)) {
+    if (options.lists.hardware[story] !== undefined && own.every((plan) => !needsPhone(plan)))
+      fail('config', `contract.jest.hardware: ${story} needs nothing of a physical phone`);
+    const tests = own
+      .filter((plan) => !skipped(plan, options))
+      .map((plan) => running(plan, options));
+    const unused = unusedLabel(tests, options.lists.iphone.labels[story]?.words ?? {});
+    if (tests.length > 0 && unused !== undefined)
+      fail('config', `contract.jest.iphone.labels: "${unused}" is not a text of ${story}`);
+  }
+};
+
+const fileOf = (plan: ExecutionPlan, options: JestStoryOptions): OutputFile => {
+  const left = skipped(plan, options);
+  const serial = left === null && isExclusive(plan, options.lists.exclusive) ? '.serial' : '';
+  return {
+    path: `${flowStem(plan)}${serial}${TEST}`,
+    bytes: toBytes(test(plan, options, left ?? running(plan, options))),
+  };
+};
+
+export const jestStoryEmitter = (options: JestStoryOptions): Emitter => ({
+  emit: (plans) => {
+    checkLists(plans, options);
+    const flows = `${JSON.stringify(options.fixtureFlows, null, 2)}\n`;
+    return [
+      { path: FLOWS_FILE, bytes: toBytes(flows) },
+      ...plans.map((plan) => fileOf(plan, options)),
+    ];
+  },
+  owns: (file) => file === FLOWS_FILE || path.posix.basename(file).endsWith(TEST),
+});

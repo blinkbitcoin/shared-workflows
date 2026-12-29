@@ -7,4 +7,6 @@
 minimumReleaseAge: 1440
 
 # Dependency install scripts pnpm may run (it blocks every one not listed).
-allowBuilds: {}
+allowBuilds:
+  # Watches files for Metro, which nothing here runs.
+  "@parcel/watcher": false

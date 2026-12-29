@@ -35,6 +35,47 @@ describe('YamlOverrideStore', () => {
     );
   });
 
+  it('reads an action on an element id, and fails on an id YAML does not read as text', async () => {
+    const tap = (value: string) =>
+      `hash: ${HASH}\nactions:\n  - { kind: tap, target: { kind: testId, value: ${value} } }\n`;
+    const fs = memoryFileSystem({ '/o/card-111--a-repeated-digit.yaml': tap('pin-key-1') });
+    assert.deepEqual(await yamlOverrideStore({ fs, directory: '/o' }).load(), [
+      {
+        file: 'card-111--a-repeated-digit.yaml',
+        hash: HASH,
+        actions: [{ kind: 'tap', target: { kind: 'testId', value: 'pin-key-1' } }],
+        requirements: [],
+      },
+    ]);
+    const quoted = memoryFileSystem({ '/o/a--b.yaml': tap('"1"') });
+    const [override] = await yamlOverrideStore({ fs: quoted, directory: '/o' }).load();
+    assert.deepEqual(override?.actions, [{ kind: 'tap', target: { kind: 'testId', value: '1' } }]);
+    const number = memoryFileSystem({ '/o/a--b.yaml': tap('1') });
+    await assert.rejects(
+      yamlOverrideStore({ fs: number, directory: '/o' }).load(),
+      (error: unknown) =>
+        error instanceof StoryContractError &&
+        error.code === 'invalid-override' &&
+        error.message.startsWith('a--b.yaml: action 1 (tap): target must be a selector, { kind: '),
+    );
+  });
+
+  it('renders an action on an element id as it is read', async () => {
+    const override = {
+      file: 'a--b.yaml',
+      hash: HASH,
+      actions: [{ kind: 'tap' as const, target: { kind: 'testId' as const, value: 'pin-key-1' } }],
+      requirements: [],
+    };
+    const text = renderOverride(override);
+    assert.equal(
+      text,
+      `hash: ${HASH}\nactions:\n  - { kind: tap, target: { kind: testId, value: pin-key-1 } }\n`,
+    );
+    const fs = memoryFileSystem({ '/o/a--b.yaml': text });
+    assert.deepEqual(await yamlOverrideStore({ fs, directory: '/o' }).load(), [override]);
+  });
+
   it('renders an override as a reviewed one is written, and reads it back the same', async () => {
     const override = {
       file: 'a--b.yaml',

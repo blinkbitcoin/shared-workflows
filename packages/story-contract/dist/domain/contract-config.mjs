@@ -2,9 +2,11 @@ import { parseBackgroundConfig } from './background.mjs';
 import { configRecord, configText } from './config.mjs';
 import { parseCoverageConfig } from './coverage-config.mjs';
 import { fail } from './errors.mjs';
+import { parseJestConfig } from './jest-config.mjs';
 import { DEFAULT_PROVIDER_ORDER } from './llm.mjs';
 import { parseNamespaceConfig } from './namespaces.mjs';
 import { categoryOf, requirementKind } from './requirements.mjs';
+import { parseWebConfig } from './web-config.mjs';
 const DEFAULTS = {
     platform: 'android',
     steps: 'adapter/steps',
@@ -86,6 +88,8 @@ export const parseContractConfig = (raw) => {
         namespaces,
         background: parseBackgroundConfig(fields.background, namespaces),
         coverage: parseCoverageConfig(fields.coverage),
+        jest: parseJestConfig(fields.jest),
+        web: parseWebConfig(fields.web),
         llmProviders: textList(fields.llmProviders, 'llmProviders', DEFAULT_PROVIDER_ORDER),
         llmCache: configText(fields, 'llmCache', DEFAULTS.llmCache),
         format: fields.format === undefined ? null : textList(fields.format, 'format', []),

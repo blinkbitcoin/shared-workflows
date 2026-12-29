@@ -2,8 +2,9 @@
 
 User stories as an executable contract. The library imports a product's user stories as
 Gherkin, resolves each scenario to a platform-neutral plan through the consumer's step
-library, and emits it as an end-to-end flow (Maestro). In later phases it runs the flows and
-reports which stories pass and which app code no story reaches.
+library, and emits it as an end-to-end flow (Maestro) and, when the app asks for it, as a Jest
+test that runs on a virtual phone. It runs the flows and reports which stories pass and which
+app code no story reaches.
 
 It is self-contained so it can move out of the app it sits in: its own package, lockfile,
 lint, type check and tests. Nothing here imports app code, and the app's tooling does not
@@ -19,6 +20,7 @@ read this directory.
 | 4. Run loop on an emulator                                   | done  |
 | 5. End-to-end JS coverage and the gap report                 | done  |
 | 6. LLM-assisted proposer, behind a flag                      | done  |
+| 7. Stories in the app's Jest, on a virtual phone             | done  |
 
 ## Use
 
@@ -39,6 +41,7 @@ pnpm story-contract accept --config $CONFIG <proposal file>    # move one in, th
 pnpm story-contract refresh --config $CONFIG [--llm]          # new stories: import … report
 pnpm story-contract fixtures --config $CONFIG [--coverage]     # the fixture service
 pnpm story-contract run --config $CONFIG [--coverage]          # the ready flows on a device
+pnpm story-contract run --config $CONFIG --web                 # the same, in a browser
 pnpm story-contract coverage --config $CONFIG                  # E2E coverage and its gaps
 ```
 
@@ -56,6 +59,7 @@ imported tree against its own index, and is what the app's `make ci` runs. See
 
 | Script           | What it runs                                                     |
 | ---------------- | ---------------------------------------------------------------- |
+| `pnpm test:jest` | the virtual phone, its driver and the web page, in Jest, at 100% |
 | `pnpm test`      | unit and end-to-end tests, failing under 100% coverage of `src/` |
 | `pnpm test:unit` | `test/unit` only                                                 |
 | `pnpm test:e2e`  | `test/e2e`: the real CLI over fixture stories, with a fake `git` |
@@ -81,6 +85,9 @@ app strings in `test/fixtures/contract`.
   went stale
 - [Fixtures](docs/fixtures.md): the state a flow starts in, the fixture service and script
 - [E2E coverage](docs/coverage.md): what the stories reach, by story, and the gap report
+- [Stories in Jest](docs/jest.md): the virtual phone, its setup in an app, network faults
+- [Stories in a browser](docs/web.md): `run --web`, on a web build of the app
+- [The app's web build](docs/web-app.md): its settings, and what stands in for the phone
 - [Modes](docs/modes.md): compile-time and runtime execution
 - [The LLM proposer](docs/llm.md): providers and their detection, checks, cost control
 - [Authoring an adapter](docs/adapters.md)

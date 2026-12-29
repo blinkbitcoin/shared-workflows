@@ -195,4 +195,56 @@ describe('story-contract compile, report and run, end to end', () => {
       /## Needs review \(1\)\n[\s\S]*\| `home-001--custodial-with-a-username` \| {2}\| override home-001--custodial-with-a-username\.yaml was reviewed against sha256:old, but the scenario is now sha256:[0-9a-f]+: review it again and update its hash \|/,
     );
   });
+
+  it('compiles an override that finds elements by their ids, and fails on an id that is no text', async () => {
+    const index = JSON.parse(await readFile(path.join(out, 'index.json'), 'utf8'));
+    const entry = index.stories.find((story: { id: string }) => story.id === 'home-001');
+    const file = path.join(out, 'overrides/home-001--custodial-with-a-username.yaml');
+    const override = (key: string) =>
+      [
+        `hash: ${entry.scenarios[0].hash}`,
+        'actions:',
+        '  - { kind: expectVisible, target: { kind: testId, value: pin.pad } }',
+        `  - { kind: tap, target: { kind: testId, value: ${key} } }`,
+        `  - { kind: tap, target: { kind: testId, value: ${key} } }`,
+        '',
+      ].join('\n');
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, override('pin-key-1'));
+    const compiled = cli('compile');
+    assert.equal(compiled.code, 0, compiled.stderr);
+    assert.match(compiled.stdout, /^32 scenarios: 2 ready,/);
+    const flow = await readFile(
+      path.join(flows, 'home/home-001--custodial-with-a-username.yaml'),
+      'utf8',
+    );
+    assert.equal(
+      flow.split('\n---\n')[1],
+      [
+        '- launchApp:',
+        '    clearState: true',
+        '- extendedWaitUntil:',
+        '    visible:',
+        '      id: (?-i)pin\\.pad',
+        '    timeout: 180000',
+        '- tapOn:',
+        '    id: (?-i)pin-key-1',
+        '- tapOn:',
+        '    id: (?-i)pin-key-1',
+        '',
+      ].join('\n'),
+    );
+    assert.equal(cli('compile', '--check').code, 0);
+    await writeFile(file, override('1'));
+    const failed = cli('compile');
+    assert.notEqual(failed.code, 0);
+    assert.match(
+      failed.stderr,
+      /home-001--custodial-with-a-username\.yaml: action 2 \(tap\): target must be a selector, \{ kind: text \| [a-zA-Z0-9 |]+ \| testId \| designId, value: "…" \}/,
+    );
+    await rm(file);
+    const restored = cli('compile');
+    assert.equal(restored.code, 0, restored.stderr);
+    assert.match(restored.stdout, new RegExp(`^${SUMMARY}\\n`));
+  });
 });

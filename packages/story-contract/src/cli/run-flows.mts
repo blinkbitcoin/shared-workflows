@@ -1,20 +1,19 @@
 import { adbDevicePreparer } from '../adapters/adb-device-preparer.mts';
 import { adbDeviceProbe } from '../adapters/adb-device-probe.mts';
 import { maestroCliRunner } from '../adapters/maestro-cli-runner.mts';
-import { type RunResult, runFlows } from '../app/run-flows.mts';
+import { runFlows } from '../app/run-flows.mts';
 import { runRuntime } from '../app/run-runtime.mts';
 import type { ContractConfig } from '../domain/contract-config.mts';
 import { fail } from '../domain/errors.mts';
 import { flowStem } from '../domain/flows.mts';
 import type { ExecutionPlan } from '../domain/ir.mts';
 import { deviceWarning, type RunPick } from '../domain/run.mts';
-import type { Flaky } from '../domain/run-history.mts';
 import { toBytes, toText } from '../domain/text.mts';
-import type { Logger } from '../ports/logger.mts';
 import type { CliArgs } from './args.mts';
 import { flowEmitter } from './compose.mts';
 import type { Prepared } from './contract-commands.mts';
 import { recordHistory } from './run-history-file.mts';
+import { reportRun, runJson } from './run-report.mts';
 import type { Runtime } from './runtime.mts';
 
 /*
@@ -80,56 +79,6 @@ const flowEnv = (args: CliArgs, contract: ContractConfig, runtime: Runtime) => (
   ),
 });
 
-/** Each red flow, with where its screenshots and log were kept; each flow's warnings. */
-const reportRows = (rows: RunResult['rows'], logger: Logger): void => {
-  for (const row of rows.filter((item) => item.status.kind === 'red'))
-    logger.error(
-      `red: ${row.variant.name}: ${row.status.reason}` +
-        (row.artifacts === null ? '' : ` (screenshots and log: ${row.artifacts})`),
-    );
-  for (const row of rows)
-    for (const warning of row.warnings) logger.warn(`${row.variant.name}: ${warning}`);
-};
-
-const report = (result: RunResult, flaky: readonly Flaky[], logger: Logger): void => {
-  const red = result.rows.filter((row) => row.status.kind === 'red');
-  reportRows(result.rows, logger);
-  const retried = result.rows.filter((row) => row.retried).map((row) => row.variant.name);
-  if (retried.length > 0)
-    logger.warn(`ran again after the device or runner failed: ${retried.join(', ')}`);
-  for (const item of flaky)
-    logger.warn(
-      `flaky: ${item.id} passed ${item.green} and failed ${item.red} times at ${item.commit.slice(0, 9)}; last: ${item.lastReason}`,
-    );
-  const held = Object.entries(result.pick.held).map(([status, total]) => `${total} ${status}`);
-  logger.info(
-    `${result.rows.length - red.length} green, ${red.length} red` +
-      (held.length === 0 ? '' : `; not run: ${held.join(', ')}`),
-  );
-  const warning = deviceWarning(result.pick.deviceSkipped);
-  if (warning !== null) logger.warn(warning);
-};
-
-const runJson = (result: RunResult, flaky: readonly Flaky[]): string =>
-  `${JSON.stringify(
-    {
-      formatVersion: 1,
-      variants: result.rows.map(({ variant, status, retried, artifacts, warnings }) => ({
-        id: variant.name,
-        status: status.kind,
-        reason: status.reason,
-        retried,
-        artifacts,
-        warnings,
-      })),
-      flaky,
-      deviceSkipped: result.pick.deviceSkipped.map((outcome) => outcome.storyId),
-      held: result.pick.held,
-    },
-    null,
-    2,
-  )}\n`;
-
 const announce = (runtime: Runtime) => (pick: RunPick) => {
   runtime.logger.info(`running ${pick.run.length} flows on the device`);
   const warning = deviceWarning(pick.deviceSkipped);
@@ -169,7 +118,7 @@ export const executeRun = async (args: CliArgs, runtime: Runtime, prepared: Prep
     rows: result.rows,
     fileOf: (row) => fileOf(row.variant.plan),
   });
-  report(result, flaky, runtime.logger);
+  reportRun(result, flaky, runtime.logger);
   await runtime.fs.write(`${contract.reports}/${RUN_FILE}`, toBytes(runJson(result, flaky)));
   const red = result.rows.filter((row) => row.status.kind === 'red').length;
   if (red > 0) fail('red', `${red} flows red (${contract.reports}/${RUN_FILE})`);

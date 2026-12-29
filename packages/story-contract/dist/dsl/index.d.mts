@@ -9,5 +9,5 @@ export type { Action, FixtureParams, Selector } from '../domain/ir.mts';
 export type { RequirementKind } from '../domain/requirements.mts';
 export type { FixtureRequest, Keyword, StepContext, StepDefinition, } from '../domain/step-definition.mts';
 export type { StepArgument } from '../domain/story.mts';
-export { a11y, back, backend, background, credentials, designId, device, dynamicText, dynamicTextMatches, expectBelow, expectDisabled, expectEnabled, expectNotVisible, expectSwitch, expectVisible, hideKeyboard, launch, openLink, platform, runFixture, scroll, setDevSwitch, setNetwork, setSwitch, swipe, tap, text, textMatches, textStartsWith, type, wait, } from './actions.mts';
+export { a11y, back, backend, background, credentials, designId, device, dynamicText, dynamicTextMatches, expectBelow, expectDisabled, expectEnabled, expectNotVisible, expectSwitch, expectVisible, hideKeyboard, launch, openLink, platform, runFixture, scroll, setDevSwitch, setNetwork, setSwitch, swipe, tap, testId, text, textMatches, textStartsWith, type, wait, } from './actions.mts';
 export { type Builder, fixture, Given, type StepOptions, scenarioPreconditions, step, Then, When, } from './steps.mts';

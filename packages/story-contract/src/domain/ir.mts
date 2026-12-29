@@ -9,7 +9,9 @@ import { escapeRegex } from './text.mts';
 /**
  * How a step names what it acts on. `textStartsWith` and `textMatches` find text that is only
  * partly fixed (an amount, a name): a literal prefix, or a regular expression the whole text
- * must match. `designId` is the extension point for design exports.
+ * must match. `testId` finds an element by the id the app gives it, for elements that read the
+ * same and so cannot be told apart by text or label. `designId` is the extension point for
+ * design exports.
  */
 export type Selector =
   | { readonly kind: 'text'; readonly value: string }
@@ -20,6 +22,11 @@ export type Selector =
   /** Runtime/fixture regex pattern exempt from static i18n string checks. */
   | { readonly kind: 'dynamicTextMatches'; readonly value: string }
   | { readonly kind: 'a11yLabel'; readonly value: string }
+  /**
+   * The element's own id (`testID` in React Native), exactly as the app writes it. It is no
+   * text of the app, so it is not checked against the app's strings.
+   */
+  | { readonly kind: 'testId'; readonly value: string }
   | { readonly kind: 'designId'; readonly value: string };
 
 /** Which way a swipe moves. */
@@ -92,20 +99,28 @@ export const ACTION_FIELDS: Readonly<Record<ActionKind, readonly string[]>> = {
   setDevSwitch: ['name', 'on'],
 };
 
-const SELECTOR_KINDS: ReadonlySet<string> = new Set([
-  'text',
-  'dynamicText',
-  'textStartsWith',
-  'textMatches',
-  'dynamicTextMatches',
-  'a11yLabel',
-  'designId',
-]);
+/** Every kind of selector, each once: a kind added to `Selector` does not compile until it is here. */
+const KINDS: Readonly<Record<Selector['kind'], true>> = {
+  text: true,
+  dynamicText: true,
+  textStartsWith: true,
+  textMatches: true,
+  dynamicTextMatches: true,
+  a11yLabel: true,
+  testId: true,
+  designId: true,
+};
+
+/** The kinds of selector, as an override or an app map spells them. */
+export const SELECTOR_KINDS: readonly string[] = Object.keys(KINDS);
+
+/** What a selector is, for the message of whatever reads one and finds something else. */
+export const SELECTOR_SHAPE = `{ kind: ${SELECTOR_KINDS.join(' | ')}, value: "…" }`;
 
 export const isSelector = (value: unknown): value is Selector =>
   typeof value === 'object' &&
   value !== null &&
-  SELECTOR_KINDS.has((value as { kind?: unknown }).kind as string) &&
+  Object.hasOwn(KINDS, (value as { kind?: unknown }).kind as string) &&
   typeof (value as { value?: unknown }).value === 'string';
 
 /** Every selector an action names, in field order. */

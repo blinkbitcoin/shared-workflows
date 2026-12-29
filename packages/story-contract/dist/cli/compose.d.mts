@@ -14,7 +14,7 @@ export declare const importDeps: (config: ImportConfig, runtime: Runtime) => Imp
 export declare const verifyDeps: (runtime: Runtime) => VerifyDeps;
 export type ResolveSetup = {
     readonly deps: ResolveDeps;
-    /** Reviewed entries (overrides, overlay entries) for no scenario of `stories`. */
+    /** Reviewed entries (overrides, overlay entries, the Jest lists') for none of `stories`. */
     readonly orphans: readonly Orphan[];
 };
 /**
@@ -27,7 +27,13 @@ export declare const resolveDeps: (runtime: Runtime, contract: ContractConfig, {
     readonly stories: readonly StoryScenarios[];
     readonly llm?: StepResolver;
 }) => Promise<ResolveSetup>;
-/** The emitter of a contract's flows; the fixture script's and flows' paths relative to them. */
+/** The emitter of a contract's flows, which `run --runtime` uses alone. */
 export declare const flowEmitter: (contract: ContractConfig) => Emitter;
+export type Output = {
+    readonly directory: string;
+    readonly emitter: Emitter;
+};
+/** What a contract compiles to, each output in a directory of its own. */
+export declare const outputsOf: (contract: ContractConfig) => Output[];
 /** pending-steps.md lists the patterns seen twice or more; status.json has every one. */
 export declare const reporters: () => Reporter[];

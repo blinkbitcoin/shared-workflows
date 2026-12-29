@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { defaultSelectorStrategy } from '../../../src/adapters/default-selector-strategy.mts';
 import { StoryContractError } from '../../../src/domain/errors.mts';
-import { a11y, designId, text, textMatches, textStartsWith } from '../../../src/dsl/index.mts';
+import {
+  a11y,
+  designId,
+  testId,
+  text,
+  textMatches,
+  textStartsWith,
+} from '../../../src/dsl/index.mts';
 
 describe('DefaultSelectorStrategy', () => {
   const strategy = defaultSelectorStrategy();
@@ -21,6 +28,10 @@ describe('DefaultSelectorStrategy', () => {
       by: 'pattern',
       value: 'Pay .+ sats',
     });
+  });
+
+  it('maps an element id as it is, to be found by id and not by text', () => {
+    assert.deepEqual(strategy.target(testId('pin-key-1')), { by: 'id', value: 'pin-key-1' });
   });
 
   it('does not support design ids yet', () => {
