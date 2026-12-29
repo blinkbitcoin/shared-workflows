@@ -1,5 +1,5 @@
 import { fail } from './errors.mjs';
-import { isSelector } from './ir.mjs';
+import { isSelector, SELECTOR_SHAPE } from './ir.mjs';
 import { parseActions } from './override.mjs';
 import { requirementKind } from './requirements.mjs';
 export const EMPTY_APP_MAP = { navigators: [], screens: [] };
@@ -55,7 +55,7 @@ const toReach = (value, where) => {
         ? value.map((item, at) => toPath(item, `${where}[${at}]`))
         : invalid(`${where} is an empty list: give null for no path`);
 };
-const toSelector = (value, where) => isSelector(value) ? value : invalid(`${where} must be a selector ({ kind, value })`);
+const toSelector = (value, where) => isSelector(value) ? value : invalid(`${where} must be a selector, ${SELECTOR_SHAPE}`);
 const toScreen = (value, index) => {
     const where = `screens[${index}]`;
     const fields = record(value, where);

@@ -6,7 +6,9 @@ import type { Requirement } from './requirements.mts';
 /**
  * How a step names what it acts on. `textStartsWith` and `textMatches` find text that is only
  * partly fixed (an amount, a name): a literal prefix, or a regular expression the whole text
- * must match. `designId` is the extension point for design exports.
+ * must match. `testId` finds an element by the id the app gives it, for elements that read the
+ * same and so cannot be told apart by text or label. `designId` is the extension point for
+ * design exports.
  */
 export type Selector = {
     readonly kind: 'text';
@@ -29,6 +31,14 @@ export type Selector = {
     readonly value: string;
 } | {
     readonly kind: 'a11yLabel';
+    readonly value: string;
+}
+/**
+ * The element's own id (`testID` in React Native), exactly as the app writes it. It is no
+ * text of the app, so it is not checked against the app's strings.
+ */
+ | {
+    readonly kind: 'testId';
     readonly value: string;
 } | {
     readonly kind: 'designId';
@@ -129,6 +139,10 @@ export type Action = {
 export type ActionKind = Action['kind'];
 /** The fields each action carries besides its kind, which an override's actions must have. */
 export declare const ACTION_FIELDS: Readonly<Record<ActionKind, readonly string[]>>;
+/** The kinds of selector, as an override or an app map spells them. */
+export declare const SELECTOR_KINDS: readonly string[];
+/** What a selector is, for the message of whatever reads one and finds something else. */
+export declare const SELECTOR_SHAPE: string;
 export declare const isSelector: (value: unknown) => value is Selector;
 /** Every selector an action names, in field order. */
 export declare const selectorsOf: (action: Action) => Selector[];

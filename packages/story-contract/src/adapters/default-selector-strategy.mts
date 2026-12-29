@@ -8,8 +8,8 @@ const pattern = (selector: Selector): Target => ({
 });
 
 /**
- * Text and accessibility labels as they are; a prefix or a pattern as the regular expression
- * the whole text must match. A design id has no strategy yet: the design
+ * Text, accessibility labels and element ids as they are; a prefix or a pattern as the regular
+ * expression the whole text must match. A design id has no strategy yet: the design
  * export (SVG/Figma) that maps it to the screen is a later phase (docs/roadmap.md).
  */
 const TARGETS: Readonly<Record<Selector['kind'], (selector: Selector) => Target>> = {
@@ -19,6 +19,7 @@ const TARGETS: Readonly<Record<Selector['kind'], (selector: Selector) => Target>
   textMatches: pattern,
   dynamicTextMatches: pattern,
   a11yLabel: ({ value }) => ({ by: 'label', value }),
+  testId: ({ value }) => ({ by: 'id', value }),
   designId: ({ value }) =>
     fail(
       'unsupported',
