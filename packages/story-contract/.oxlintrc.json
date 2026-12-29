@@ -2,7 +2,7 @@
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "unicorn", "oxc", "import", "node"],
   "categories": { "correctness": "error", "suspicious": "error" },
-  "ignorePatterns": ["dist/**", "test/fixtures/**"],
+  "ignorePatterns": ["dist/**", "test/fixtures/**", "test/jest/libraries/**"],
   "rules": {
     "complexity": ["error", { "max": 8 }],
     "max-depth": ["error", { "max": 3 }],
@@ -21,6 +21,18 @@
     {
       "files": ["test/**"],
       "rules": { "max-lines-per-function": "off", "max-lines": ["error", { "max": 400 }] }
+    },
+    {
+      "files": ["src/jest/**", "test/jest/**"],
+      "rules": {
+        "complexity": "off",
+        "max-lines-per-function": "off",
+        "max-lines": "off",
+        "max-params": "off",
+        "no-underscore-dangle": "off",
+        "unicorn/consistent-function-scoping": "off",
+        "unicorn/no-useless-spread": "off"
+      }
     }
   ]
 }

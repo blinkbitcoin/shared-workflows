@@ -77,7 +77,10 @@
      one Background, 308 as Rules), none rejected; 47 hold an unclassified scenario. With the
      drafts in, 1,453 of 1,500 variants would stop being invalid: 12 ready, 1,426 pending,
      15 blocked.
-7. **Review gate** (planned): in a pull-request workflow, stale or new classifications and
+7. **Stories in Jest** (done): each plan is also emitted as a Jest test, which runs the app's
+   real JavaScript on a virtual phone, as Android and as iPhone, against the same backend and
+   fixtures. See [jest.md](jest.md).
+8. **Review gate** (planned): in a pull-request workflow, stale or new classifications and
    overrides become a required review step on the pull request that brings in a refresh.
    Until then they only hold their scenarios at `needs-review` and are listed in
    `status.md` and `refresh.md`; nothing fails on them.

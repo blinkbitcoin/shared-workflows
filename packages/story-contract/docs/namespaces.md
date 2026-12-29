@@ -138,7 +138,8 @@ It holds nothing for review when a rule now puts the scenario in the same namesp
 story gained a Background whose Given names them): the review it had still holds, and the
 rule says so (`rule: <name>, as the overlay said`). Only an overlay entry: a stale override
 is the scenario's plan, which a person reviews again.
-An entry for a scenario that no longer exists (renamed or removed upstream) is listed the
+An entry for a scenario that no longer exists (renamed or removed upstream), or one of the
+Jest lists for a story that no longer does ([jest.md](jest.md#what-compile-writes)), is listed the
 same way, under "Reviewed entries for no scenario", and warned about. Review one by checking
 the story again and updating the hash (or the namespaces, or the override's actions);
 `propose --mode classify` drafts a fresh entry for a stale classification, and `accept`

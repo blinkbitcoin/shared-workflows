@@ -21,10 +21,14 @@ src/
   dsl/       public: the step DSL a consumer's step library is written in
   testing/   public: helpers a consumer's step-library tests use
   runtime/   what runs in the consumer's bundler for a coverage run: the Metro config
-             helper and the instrumenting transformer (coverage.md)
+             helper and the instrumenting transformer (coverage.md); and the Jest
+             configuration for the stories (jest.md)
+  jest/      what runs inside the consumer's Jest: the virtual phone, the driver that
+             carries out a story's actions on it, and `storiesOf` (jest.md)
 runtime/     (outside src) the coverage module the app of a coverage run sends its
-             counters from, bundled by Metro as it is; the reader `run --web` puts into
-             the app's page, which answers what is on screen as plain data (web.md)
+             counters from, bundled by Metro as it is; the two Babel transforms of a Jest
+             run; the reader `run --web` puts into the app's page, which answers what is on
+             screen as plain data (web.md)
 ```
 
 ## Layer rules
@@ -39,10 +43,11 @@ runtime/     (outside src) the coverage module the app of a coverage run sends i
 | `dsl`      | `domain`                             | none                                  |
 | `testing`  | `domain`, `ports`, `adapters`, `dsl` | none                                  |
 | `runtime`  | `domain`, packages, `node:`          | yes (inside the consumer's Metro)     |
+| `jest`     | `domain`, packages, `node:`          | yes (inside the consumer's Jest)      |
 
 `test/unit/architecture.test.mts` checks every import in `src/` against this table, and that
-`process`, `console` and `globalThis` stay out of every layer but `adapters`, `cli` and
-`runtime`.
+`process`, `console` and `globalThis` stay out of every layer but `adapters`, `cli`,
+`runtime` and `jest`.
 
 ## Ports
 
@@ -59,7 +64,7 @@ runtime/     (outside src) the coverage module the app of a coverage run sends i
 | `SelectorStrategy` | `defaultSelectorStrategy`: text, labels and element ids (`testId`) as they are, prefixes and patterns as regular expressions; `designId` is unsupported                                 | `SvgDesignSelectorStrategy` |
 | `StringCatalog`    | `i18nStringCatalog` (a translation tree, and its strings for the LLM's context), `openStringCatalog`                                                                                    |                             |
 | `AppMap`           | `jsonAppMap` (the consumer's map, checked as it is read: navigation by screen name and namespace, the namespaces its paths name, and its text for the LLM's context), `emptyAppMap`     |                             |
-| `Emitter`          | `maestroYamlEmitter`: plans → Maestro flows and their config.yaml                                                                                                                       |                             |
+| `Emitter`          | `maestroYamlEmitter`: plans → Maestro flows and their config.yaml; `jestStoryEmitter`: plans → Jest tests ([jest.md](jest.md))                                                          |                             |
 | `OverrideStore`    | `yamlOverrideStore`: `<id>--<scenario slug>.yaml` files                                                                                                                                 |                             |
 | `Reporter`         | `jsonReporter` (status.json), `markdownReporter` (status.md, pending-steps.md)                                                                                                          |                             |
 | `FileSystem`       | `nodeFileSystem`                                                                                                                                                                        |                             |
@@ -104,7 +109,8 @@ starting with a clean launch, with its fixture request. Then one of:
 
 - `compileFlows`: `Emitter.emit` over the plans → tree diff against the files the emitter
   owns inside the scope → write and delete, or under `--check` fail on any difference;
-  `--strict` first fails on any pending scenario.
+  `--strict` first fails on any pending scenario. It runs once per output the config has:
+  the flows, then the Jest tests.
 - `reportStatus`: one `StatusReport` (scenarios by area at their worst variant, variants by
   namespace, the scenarios whose variants differ, what needs review, rows per variant with
   every pending step, pending
@@ -161,4 +167,6 @@ Lint fails on cyclomatic complexity over 8 (oxlint `complexity`), cognitive comp
 over 8 (Biome), nesting deeper than 3, more than 3 parameters, and functions over 40 lines.
 Branching gives way to lookup tables (`ROLES`, `SHOT_LINKS`, `COMMANDS`, `EXIT_CODES`, the
 emitter's action → commands table, `CATEGORY_STATUS`, `TARGETS`, `PENDING_REASONS`,
-`CLI_PROVIDERS`, `MEDIA_TYPES`, `PRICES`).
+`CLI_PROVIDERS`, `MEDIA_TYPES`, `PRICES`). `src/jest` is held to the types, the correctness rules
+and 100% coverage, but not to the size and complexity limits: a stand-in is one function shaped as
+the native library it copies, and cutting it up would hide what it is held to.

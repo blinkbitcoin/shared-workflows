@@ -21,5 +21,7 @@
     "noUnusedParameters": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test"]
+  "include": ["src", "test", "jest.config.mts"],
+  // What runs inside an app's Jest is React Native code: tsconfig.jest.json.
+  "exclude": ["src/jest", "test/jest"]
 }

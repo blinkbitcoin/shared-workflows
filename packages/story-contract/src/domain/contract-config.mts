@@ -2,6 +2,7 @@ import { type BackgroundConfig, parseBackgroundConfig } from './background.mts';
 import { type ConfigFields, configRecord, configText } from './config.mts';
 import { type CoverageConfig, parseCoverageConfig } from './coverage-config.mts';
 import { fail } from './errors.mts';
+import { type JestConfig, parseJestConfig } from './jest-config.mts';
 import { DEFAULT_PROVIDER_ORDER } from './llm.mts';
 import { type NamespaceConfig, parseNamespaceConfig } from './namespaces.mts';
 import type { NoShotRule } from './no-shot-rules.mts';
@@ -62,6 +63,8 @@ export type ContractConfig = {
   readonly background: BackgroundConfig;
   /** E2E coverage (`coverage-config.mts`); null: none is collected, and flows say no story. */
   readonly coverage: CoverageConfig | null;
+  /** The Jest tests `compile` writes beside the flows (`jest-config.mts`); null: none. */
+  readonly jest: JestConfig | null;
   /** How `run --web` plays the stories in a browser (`web-config.mts`); null: it cannot. */
   readonly web: WebConfig | null;
   /** The order `--provider auto` tries the subscription CLIs in. */
@@ -175,6 +178,7 @@ export const parseContractConfig = (raw: unknown): ContractConfig => {
     namespaces,
     background: parseBackgroundConfig(fields.background, namespaces),
     coverage: parseCoverageConfig(fields.coverage),
+    jest: parseJestConfig(fields.jest),
     web: parseWebConfig(fields.web),
     llmProviders: textList(fields.llmProviders, 'llmProviders', DEFAULT_PROVIDER_ORDER),
     llmCache: configText(fields, 'llmCache', DEFAULTS.llmCache),

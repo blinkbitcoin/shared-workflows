@@ -90,6 +90,7 @@ describe('loadConfig', () => {
       fixtureFlows: { account: '/repo/user-stories/adapter/fixtures/account.yaml' },
       background: { required: false, setsNamespace: false, givens: new Map() },
       coverage: null,
+      jest: null,
       run: { command: 'maestro', env: {}, passEnv: [] },
       noShotRules: [],
       web: null,

@@ -1,12 +1,12 @@
-import { compileFlows } from '../app/compile-flows.mjs';
 import { readStories, selectStories, } from '../app/read-stories.mjs';
 import { reportStatus } from '../app/report-status.mjs';
 import { resolvePlans } from '../app/resolve-plans.mjs';
 import { runRuntime } from '../app/run-runtime.mjs';
 import { fail } from '../domain/errors.mjs';
+import { compileOutputs } from './compile-outputs.mjs';
 import { flowEmitter, reporters, resolveDeps, verifyDeps } from './compose.mjs';
 import { configOf } from './config.mjs';
-import { reportCompile, reportRuntime, reportStatusFiles } from './contract-report.mjs';
+import { reportRuntime, reportStatusFiles } from './contract-report.mjs';
 import { executeRun } from './run-flows.mjs';
 import { executeWebRun } from './run-web.mjs';
 const EVERY_STORY = { area: null, id: null };
@@ -36,15 +36,12 @@ export const prepare = async (args, runtime, options) => {
 export const compileCommand = async (args, runtime) => {
     if (args.llm)
         fail('usage', 'compile never asks the LLM: drop --llm (run --runtime takes it)');
-    const { contract, outcomes, scope, orphans } = await prepare(args, runtime, { filter: args });
-    const result = await compileFlows({ fs: runtime.fs, emitter: flowEmitter(contract) }, outcomes, {
-        directory: contract.flows,
-        scope,
+    const prepared = await prepare(args, runtime, { filter: args });
+    await compileOutputs(runtime, prepared, {
+        scope: prepared.scope,
         check: args.check,
         strict: args.strict,
-        orphans,
     });
-    reportCompile(result, contract.flows, runtime.logger);
 };
 const reportCommand = async (args, runtime) => {
     if (args.area !== null || args.id !== null)
