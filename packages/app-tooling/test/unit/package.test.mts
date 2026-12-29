@@ -220,12 +220,14 @@ test('it bundles nothing: every tool a preset names is an optional peer dependen
   for (const [name, meta] of Object.entries(pkg.peerDependenciesMeta)) assert.deepEqual(meta, { optional: true }, name);
 });
 
-// The package is linted and compiled with the versions the apps run and .mise.toml installs.
-test('its development tools are the versions versions.json pins', () => {
-  const pins = [...read('./versions.json').matchAll(/"tool": "npm:([^"]+)",\s*"version": "([^"]+)"/g)];
-  const shared = pins.filter(([, name]) => (name as string) in pkg.devDependencies);
-  assert.deepEqual(shared.map(([, name]) => name).toSorted(), ['@biomejs/biome', 'oxlint', 'typescript']);
-  for (const [, name, version] of shared) assert.equal(pkg.devDependencies[name as string], version, name);
+// The presets, the starters and the declarations are tested under this package's own Biome,
+// oxlint and TypeScript, so those are the versions apps install.
+test('its development tools are the versions sync-tooling writes into an app', () => {
+  const apps: Record<string, string> = JSON.parse(read('./sync/dev-dependencies/package.json')).devDependencies;
+  const own = pkg.devDependencies;
+  const fix = 'package.json and sync/dev-dependencies/package.json move together: set both to the same version';
+  for (const tool of ['@biomejs/biome', 'oxlint']) assert.equal(own[tool], apps[tool], `${tool}: ${fix}`);
+  assert.equal(`npm:typescript@${own.typescript}`, apps['@typescript/native'], `@typescript/native: ${fix}`);
 });
 
 test('release-please releases it as a package component, from the version in its package.json', () => {

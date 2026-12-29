@@ -852,12 +852,12 @@ over is the `actions/cache` content the act cache holds.
   the step that needs it, and the render fails naming any such job it does not
   list. `test/render-caller-permissions.test.mjs` fails (`make test-scripts`)
   while the committed table is stale.
-- **A change to an Expo preset** (`packages/app-tooling/expo/`) keeps its test green: the test
+- **A change to a preset** (`packages/app-tooling/src/presets/` and `src/expo/`) keeps its test green: the test
   evaluates the template's file as it was and the file it becomes
   (`packages/app-tooling/test/fixtures/template/<tool>/`), and the change has to
   keep producing the template's configuration, or say in the PR what the
   template has to change with it. The consumer guide shows each `future.*`
-  file, and `package.test.mjs` fails until both move together.
+  file, and `package.test.mts` fails until both move together.
 - **A new `##`-documented make target** needs a row in the `AGENTS.md` command
   table, and vice versa — `test/docs-contract.bats` checks both directions.
 

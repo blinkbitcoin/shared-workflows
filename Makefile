@@ -90,7 +90,7 @@ check-tool-versions: ## Fail when an installed tool is not the version the basel
 # or leave a file out of the coverage to make a change fit.
 test-app-tooling: ## Lint, typecheck and test packages/app-tooling (100% coverage)
 	$(TIMED) pnpm --dir packages/app-tooling install --frozen-lockfile
-	$(TIMED) env TEST_REPORTERS="--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=$(CURDIR)/$(TIMING_DIR)/test-app-tooling.xml" pnpm --dir packages/app-tooling check
+	$(TIMED) env TEST_REPORTERS="--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=$(abspath $(TIMING_DIR))/test-app-tooling.xml" pnpm --dir packages/app-tooling check
 # The Node scripts under scripts/ each have their own node:test file under
 # test/, and the gate is 100% of lines, branches and functions over them.
 test-scripts: ## node:test for the Node scripts under scripts/, with the 100% coverage gate

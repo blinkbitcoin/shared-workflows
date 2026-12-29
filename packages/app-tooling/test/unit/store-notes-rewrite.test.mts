@@ -12,7 +12,7 @@ import {
 } from '../../src/lib/store-notes-rewrite.mts';
 
 const here = path.join(import.meta.dirname, '..', '..');
-const fixture = (name: string) => readFileSync(path.join(here, 'test/fixtures', 'store-notes', name), 'utf8');
+const fixture = (name: string) => readFileSync(path.join(here, 'fixtures', 'store-notes', name), 'utf8');
 
 /** Runs `fn` with `globalThis.fetch` replaced, and restores it afterwards. */
 async function withFetch<T>(impl: FetchLike, fn: () => T) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -284,22 +284,6 @@ describe('the plugin', () => {
     assert.deepEqual(DEFAULT_OPTIONS.inputs, ['TextInput', 'Input', 'ListItem.Input', 'SearchBar']);
     assert.deepEqual(DEFAULT_OPTIONS.textComponents, ['Text']);
     assert.deepEqual(DEFAULT_OPTIONS.altComponents, ['Image']);
-  });
-
-  it('runs under the oxlint apps install: the versions.json pin is the dev-dependencies pin', () => {
-    const read = (file: string) => JSON.parse(readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8'));
-    const pinned = read('versions.json').mise.find((entry: { tool: string }) => entry.tool === 'npm:oxlint')?.version;
-    assert.equal(
-      pinned,
-      read('sync/dev-dependencies/package.json').devDependencies.oxlint,
-      'versions.json mise npm:oxlint and sync/dev-dependencies/package.json oxlint move together: set both to the same version',
-    );
-    const version = spawnSync(OXLINT, ['--version'], { encoding: 'utf8' });
-    assert.equal(
-      version.stdout.trim(),
-      `Version: ${pinned}`,
-      'the oxlint on PATH is not the pinned one: run mise install',
-    );
   });
 });
 

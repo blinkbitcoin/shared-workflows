@@ -37,9 +37,9 @@ load test_helper
 # Prints every tracked script, one per line.
 all_scripts() {
   git -C "$REPO_ROOT" ls-files 'scripts/**/*.sh' 'scripts/**/*.mjs' 'packages/*/bin/*.mjs' 'packages/*/lib/*.mjs' \
-    'packages/*/src/bin/*.mjs' 'packages/*/src/bin/*.mts' 'packages/*/src/lib/*.mjs' 'packages/*/src/lib/*.mts' \
-    'packages/*/src/presets/*.mjs' 'packages/*/src/presets/*.mts' 'packages/*/src/expo/*.mjs' 'packages/*/src/expo/*.mts' \
-    'packages/*/src/expo/jest/**/*.cjs' 'packages/*/**/*.sh' | grep -v '\.test\.mjs$' | grep -v '\.d\.mts$' | grep -v '^packages/[^/]*/dist/'
+    'packages/app-tooling/src/bin/*.mts' 'packages/app-tooling/src/lib/*.mts' 'packages/app-tooling/src/presets/*.mts' \
+    'packages/app-tooling/src/expo/*.mts' 'packages/app-tooling/expo/jest/*.cjs' 'packages/*/**/*.sh' \
+    | grep -v '\.test\.mjs$' | grep -v '^packages/[^/]*/dist/'
 }
 
 # Prints `SCRIPT<TAB>TEST` for every test file that actually runs a script.
@@ -63,7 +63,7 @@ ls = lambda *p: subprocess.run(['git', '-C', root, 'ls-files', *p], capture_outp
 tests = ls('test/*.bats', 'test/*.test.mjs', 'packages/*/*.test.mjs', 'packages/app-tooling/test/unit/*.test.mts')
 scripts = [s for s in ls('scripts/**/*.sh', 'scripts/**/*.mjs', 'packages/*/bin/*.mjs', 'packages/*/lib/*.mjs',
     *(f'packages/app-tooling/src/{area}/*.mts' for area in ('bin', 'lib', 'presets', 'expo')),
-    'packages/app-tooling/expo/jest/**/*.cjs')]
+    'packages/app-tooling/expo/jest/*.cjs')]
 
 RUNNERS = r'(?m)(?:^|[\s;&|(])(?:bash|sh|source|\.|exec|node|run|execFileSync|spawnSync)(?=[\s(])'
 
@@ -219,6 +219,16 @@ scripts/ci/b.sh	test/plumbing.bats
 scripts/ci/d.sh	test/ci-d.bats"
   missing="$(without_own_test "$executed" | tr '\n' ' ')"
   [ "$missing" = "scripts/ci/b.sh scripts/ci/c.sh " ] || fail "expected b (shared suite) and c (no test): $missing"
+}
+
+@test "every kind of script is listed, app-tooling's programs, modules, presets and Jest files included" {
+  local listed script
+  listed="$(all_scripts)"
+  for script in scripts/ci/check-ci.sh scripts/self/time-step.mjs packages/app-tooling/checks/generated.sh \
+    packages/app-tooling/src/{bin/ports,lib/ports,presets/oxlint,expo/jest}.mts \
+    packages/app-tooling/expo/jest/{console,mocks/expo-updates}.cjs; do
+    grep -qxF "$script" <<< "$listed" || fail "$script is not listed, so its test could go unnoticed"
+  done
 }
 
 @test "a node:test file runs what it imports" {

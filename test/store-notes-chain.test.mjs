@@ -21,7 +21,7 @@ import { startOpenAiStub } from '../packages/app-tooling/dist/lib/openai-stub.mj
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 const SCRIPTS = path.join(REPO, 'scripts', 'release');
-const PR_BODY = path.join(REPO, 'packages/app-tooling/test/fixtures/store-notes/release-pr-body.md');
+const PR_BODY = path.join(REPO, 'packages/app-tooling/fixtures/store-notes/release-pr-body.md');
 const BEGIN = '<!-- workflows:append:Store notes -->';
 const END = '<!-- /workflows:append:Store notes -->';
 const PROSE = 'You can now keep the security gate on your own machine, and a blank laptop is ready for Android and iOS in one step.';

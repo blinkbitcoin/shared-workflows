@@ -49,8 +49,8 @@ every other rule.
   that still names the rule throws a `TypeError` naming it, since oxlint would
   otherwise stop on every file with no plugin to find the rule in.
 - **Tested under the real oxlint.** The rule's suite runs through oxlint's
-  `RuleTester` in process, against the oxlint `versions.json` pins for
-  `make test-app-tooling` (`npm:oxlint`, held equal to the pin apps install), and
+  `RuleTester` in process, against the package's own oxlint
+  (held equal to the pin apps install), and
   holds the plugin at 100% like every module here. One case runs the oxlint CLI
   on the preset's configuration in a directory with no `node_modules`, which
   is the proof the plugin loads from the package's path.
@@ -61,8 +61,6 @@ every other rule.
   the upgrade until it names them, marks them decorative, lists the files in
   an override, or sets `a11y: false`. The consumer guide's "Accessible names"
   section is the migration note.
-- `make test-app-tooling` needs oxlint on `PATH`, from `.mise.toml`, as it needs
-  `tsc` and `biome`; the test fails, rather than skipping, without it.
 - The rule reads JSX only. A name built in a helper the rule cannot see (a
   component that names itself in its own file) is declared once in
   `namedComponents`, and the rule checks that component where it is written.
@@ -79,6 +77,6 @@ every other rule.
   `RuleTester`, and the preset run by the oxlint CLI.
 - `packages/app-tooling/test/unit/oxlint.test.mts`: the rule in both stacks, the option,
   the escape hatch and its errors.
-- `packages/app-tooling/versions.json`: the `npm:oxlint` pin for the tests.
+- `packages/app-tooling/package.json`: the oxlint the tests run.
 - `docs/consumer-guide.md`, "Accessible names": what the rule checks, the
   options, decorative elements and adopting it.

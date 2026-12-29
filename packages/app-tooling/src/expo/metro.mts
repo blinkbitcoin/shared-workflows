@@ -17,6 +17,10 @@ export interface MetroPresetOptions {
 // biome-ignore lint/suspicious/noExplicitAny: Metro's types, not this package's
 type ResolveRequest = (context: any, moduleName: string, platform: string | null) => any; // oxlint-disable-line typescript/no-explicit-any
 
+/** A resolver of the app's own, whatever it declares its arguments to be. */
+// biome-ignore lint/suspicious/noExplicitAny: Metro's types, not this package's
+type AppResolveRequest = (...args: any[]) => any; // oxlint-disable-line typescript/no-explicit-any
+
 /** The part of Expo's Metro configuration this preset reads and changes. */
 export interface MetroConfigLike {
   projectRoot: string;
@@ -57,7 +61,7 @@ export const workflowsBlock = (projectRoot: string): RegExp =>
  * directly. Native bundles resolve tslib normally and are untouched.
  */
 export const webResolveRequest =
-  (defaultResolveRequest?: ResolveRequest | null): ResolveRequest =>
+  (defaultResolveRequest?: AppResolveRequest | null): ResolveRequest =>
   (context, moduleName, platform) => {
     const resolve: ResolveRequest = defaultResolveRequest ?? context.resolveRequest;
     if (platform === 'web' && moduleName === 'tslib') {

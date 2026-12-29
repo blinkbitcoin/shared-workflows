@@ -33,8 +33,8 @@ export type Ports = { base: number; metro: number; mockApi: number; webPreview: 
 /** The environment variables the ports are read from. */
 type Environment = Record<string, string | undefined>;
 
-export const BASE_VAR = 'APP_PORT_BASE';
-export const BASE_DEFAULT = 8080;
+export const BASE_VAR: string = 'APP_PORT_BASE';
+export const BASE_DEFAULT: number = 8080;
 
 /** key -> { offset from the base, its own override variable, what listens there } */
 export const SERVICES: Record<string, Service> = {
@@ -68,9 +68,9 @@ export const baseFrom = (env: Environment, fallback = BASE_DEFAULT): number =>
  * WORKTREE_BASE_STEP ports from WORKTREE_BASE_FIRST, room for offsets up to +9 each,
  * and all below 49152, where macOS and Windows hand out ephemeral ports.
  */
-export const WORKTREE_BASE_FIRST = 20000;
-export const WORKTREE_BASE_STEP = 10;
-export const WORKTREE_BASE_SLOTS = 2900;
+export const WORKTREE_BASE_FIRST: number = 20000;
+export const WORKTREE_BASE_STEP: number = 10;
+export const WORKTREE_BASE_SLOTS: number = 2900;
 
 /**
  * The base of the checkout at `root` (an absolute path): one folder always gets the

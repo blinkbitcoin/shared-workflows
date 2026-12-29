@@ -538,7 +538,7 @@
       "label": "no copy of the security scanners",
       "target": ["scripts/security"],
       "profile": "security",
-      "neededBy": "the scanners, the settings resolver and the verdict check-security.yml runs from this family (scripts/security/, packages/app-tooling/lib/security-*.mjs) and @blinkbitcoin/app-tooling ships as check-security; a copy in your repository is run by nothing and drifts",
+      "neededBy": "the scanners, the settings resolver and the verdict check-security.yml runs from this family (scripts/security/, packages/app-tooling/src/lib/security-*.mts) and @blinkbitcoin/app-tooling ships as check-security; a copy in your repository is run by nothing and drifts",
       "toggle": null,
       "defaultOn": true,
       "severity": "required",
@@ -1047,7 +1047,7 @@
       "toggle": null,
       "defaultOn": true,
       "severity": "required",
-      "fix": "Delete the copy, its tests and its fixtures. The workflows run the package's store-notes, and a laptop runs pnpm exec gen-store-notes --from-commits --out -. Keep only what your app adds to the prompt (its product, audience and tone) in store-notes.prompt.md; a test that needs a release body reads $WORKFLOWS_DIR/packages/app-tooling/test/fixtures/store-notes/.",
+      "fix": "Delete the copy, its tests and its fixtures. The workflows run the package's store-notes, and a laptop runs pnpm exec gen-store-notes --from-commits --out -. Keep only what your app adds to the prompt (its product, audience and tone) in store-notes.prompt.md; a test that needs a release body reads $WORKFLOWS_DIR/packages/app-tooling/fixtures/store-notes/.",
       "guide": "no-copies-of-this-family"
     },
     {

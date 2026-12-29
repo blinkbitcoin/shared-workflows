@@ -2,7 +2,7 @@
 # scripts/setup/all.sh - the whole machine setup, from the app's root:
 # toolchain.sh, then ci/maestro-install.sh under mise, android.sh and ios.sh,
 # then the doctor under mise. The doctor is SETUP_DOCTOR when set, else
-# ../bin/doctor.mjs beside setup/ (the package's layout), else
+# ../dist/bin/doctor.mjs beside setup/ (the package's layout), else
 # ../../packages/app-tooling/dist/bin/doctor.mjs (this repository's).
 #
 # Run against the fakes in test/setup_helper.bash, with a stub doctor. The

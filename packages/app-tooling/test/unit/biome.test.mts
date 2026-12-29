@@ -250,8 +250,10 @@ test('the base formats Markdown and YAML, saying so rather than leaning on the d
   }
 });
 
-// Runs the pinned Biome (versions.json, on PATH through mise) over a scratch
-// app whose biome.json extends the base, or the base with `overrides` applied.
+// This package's own Biome, the version apps run.
+const BIOME = fileURLToPath(new URL('../../node_modules/.bin/biome', import.meta.url));
+
+// Runs it over a scratch app whose biome.json extends the base, or the base with `overrides` applied.
 function formatScratchApp(files: Record<string, string>, overrides: { markdown?: object } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'biome-preset-'));
   try {
@@ -267,11 +269,11 @@ function formatScratchApp(files: Record<string, string>, overrides: { markdown?:
       mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
       writeFileSync(path.join(root, name), text);
     }
-    const biome = spawnSync('biome', ['format', '--write', '.'], { cwd: root, encoding: 'utf8' });
+    const biome = spawnSync(BIOME, ['format', '--write', '.'], { cwd: root, encoding: 'utf8' });
     assert.equal(
       biome.error,
       undefined,
-      `could not run biome (${biome.error?.message}): it is pinned in .mise.toml; run mise install, then make test-package`,
+      `could not run biome (${biome.error?.message}): run pnpm install in packages/app-tooling`,
     );
     assert.equal(biome.status, 0, `biome failed:\n${biome.stdout}${biome.stderr}`);
     return Object.fromEntries(Object.keys(files).map((name) => [name, readFileSync(path.join(root, name), 'utf8')]));

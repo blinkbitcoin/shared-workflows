@@ -108,22 +108,6 @@ test('every app value below a shared version is refused, naming its versions.jso
   );
 });
 
-// The type test's compiler is the one apps run: the TypeScript versions.json
-// pins in .mise.toml is the `@typescript/native` alias sync-tooling writes into
-// an app's devDependencies, so the fixture cannot pass on a TypeScript the apps
-// do not use.
-test('the TypeScript the type test runs is the @typescript/native apps run', () => {
-  const appDevDependencies = JSON.parse(
-    readFileSync(new URL('../../sync/dev-dependencies/package.json', import.meta.url), 'utf8'),
-  ).devDependencies;
-  const pinned = TABLE.mise.find((entry: { tool: string }) => entry.tool === 'npm:typescript')?.version;
-  assert.equal(
-    `npm:typescript@${pinned}`,
-    appDevDependencies['@typescript/native'],
-    'versions.json mise npm:typescript and sync/dev-dependencies/package.json @typescript/native move together: set both to the same version',
-  );
-});
-
 // The declarations, read the way an app's tsc reads them: app.config.ts files
 // typed against ExpoConfig (a copy of Expo's own types, since this repository
 // installs no Expo) must compile. The cases are the guide's shape (ios spread
@@ -134,13 +118,15 @@ test('the TypeScript the type test runs is the @typescript/native apps run', () 
 // a constraint of optional properties alone is a weak type, which refuses an ios
 // literal that shares none of them.
 const FIXTURE = fileURLToPath(new URL('../fixtures/platform-versions-types', import.meta.url));
+// The TypeScript apps run (package.test.mts holds the versions equal).
+const TSC = fileURLToPath(new URL('../../node_modules/.bin/tsc', import.meta.url));
 // --pretty false: the diagnostic line below is tsc's plain format, which FORCE_COLOR would otherwise replace.
 const tscProject = (project: string) => {
-  const tsc = spawnSync('tsc', ['-p', project, '--pretty', 'false'], { cwd: FIXTURE, encoding: 'utf8' });
+  const tsc = spawnSync(TSC, ['-p', project, '--pretty', 'false'], { cwd: FIXTURE, encoding: 'utf8' });
   assert.equal(
     tsc.error,
     undefined,
-    `could not run tsc (${tsc.error?.message}): it is pinned in .mise.toml; run mise install, then make test-app-tooling`,
+    `could not run tsc (${tsc.error?.message}): run pnpm install in packages/app-tooling`,
   );
   return tsc;
 };

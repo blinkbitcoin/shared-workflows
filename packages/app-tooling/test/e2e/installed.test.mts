@@ -87,9 +87,11 @@ console.log(Object.keys(await import('${name}')).length > 0)`;
       typeof target === 'string' ? [] : [name.replace('.', NAME)],
     );
     const source = `${typed.map((name, index) => `import * as module${index} from '${name}';`).join('\n')}
-import { withSharedMetroConfig } from '${NAME}/expo/metro';
+import { webResolveRequest, withSharedMetroConfig } from '${NAME}/expo/metro';
 import { withPlatformVersions } from '${NAME}/expo/platform-versions';
-import { resolvePorts, type Ports } from '${NAME}/ports';
+import commitlint from '${NAME}/presets/commitlint';
+import { createOxlintConfig, type OxlintPresetConfig } from '${NAME}/presets/oxlint';
+import { BASE_DEFAULT, BASE_VAR, resolvePorts, type Ports } from '${NAME}/ports';
 export const ports: Ports = resolvePorts({});
 export const names = [${typed.map((_, index) => `Object.keys(module${index})`).join(', ')}];
 export const metro = withSharedMetroConfig({
@@ -97,6 +99,11 @@ export const metro = withSharedMetroConfig({
   resolver: { assetExts: ['png'], resolveRequest: (context, name, platform) => context.resolveRequest(context, name, platform) },
 });
 export const configuration = withPlatformVersions({ name: 'app', slug: 'app' });
+export const resolver = webResolveRequest((context: object, name: string, platform: string) => name + platform);
+export const rules: Record<string, unknown> = commitlint;
+const oxlint = createOxlintConfig();
+export const more: OxlintPresetConfig = { ...oxlint, plugins: [...oxlint.plugins, 'unicorn'] };
+export const moved = BASE_DEFAULT !== 8081 || BASE_VAR === 'PORT_BASE';
 // @ts-expect-error: not a configuration
 withPlatformVersions(1);
 `;

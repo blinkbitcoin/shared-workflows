@@ -560,21 +560,12 @@ test('the consumer guide shows every starter as it is', () => {
 
 // An app runs `biome check` over what sync-tooling copies in, so a starter has
 // to be in the shape the shared preset formats to, or every app inherits a
-// formatting failure on its first sync. Biome is the version versions.json
-// pins (apps run the one in sync/dev-dependencies/package.json, and the two
-// are held equal), run from PATH over each file on standard input, so no copy
-// of a starter is made and `biome.json` among them is not mistaken for this
-// test's configuration.
+// formatting failure on its first sync. Biome is this package's own,
+// the version apps run (package.test.mts holds the two equal), given each file
+// on standard input, so no copy of a starter is made and `biome.json` among
+// them is not mistaken for this test's configuration.
+const BIOME_PROGRAM = fileURLToPath(new URL('../../node_modules/.bin/biome', import.meta.url));
 const BIOME = /\.(json|jsonc|js|mjs|cjs|jsx|ts|mts|cts|tsx|css|graphql|html|md|yml|yaml)$/;
-
-test("the Biome the starters' format test runs is the one apps run", () => {
-  const pinned = versions.mise.find((entry: { tool: string }) => entry.tool === 'npm:@biomejs/biome')?.version;
-  assert.equal(
-    pinned,
-    readDevDependencies().pins['@biomejs/biome'],
-    'versions.json mise npm:@biomejs/biome and sync/dev-dependencies/package.json @biomejs/biome move together: set both to the same version',
-  );
-});
 
 test('every starter Biome covers is in the shape the shared preset formats to', () => {
   const configuration = path.join(scratch, 'biome-shape');
@@ -593,14 +584,14 @@ test('every starter Biome covers is in the shape the shared preset formats to', 
   assert.ok(covered.length > 10, 'the starters Biome covers were found');
   const unformatted = covered.filter((file) => {
     const original = readFileSync(path.join(root, file), 'utf8');
-    const biome = spawnSync('biome', ['format', `--config-path=${configuration}`, `--stdin-file-path=${file}`], {
+    const biome = spawnSync(BIOME_PROGRAM, ['format', `--config-path=${configuration}`, `--stdin-file-path=${file}`], {
       input: original,
       encoding: 'utf8',
     });
     assert.equal(
       biome.error,
       undefined,
-      `could not run biome (${biome.error?.message}): it is pinned in .mise.toml; run mise install, then make test-package`,
+      `could not run biome (${biome.error?.message}): run pnpm install in packages/app-tooling`,
     );
     assert.equal(biome.status, 0, `biome refused ${file}:\n${biome.stderr}`);
     return biome.stdout !== original;

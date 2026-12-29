@@ -38,7 +38,7 @@ import { maxTokensFor, renderPrompt, TESTFLIGHT_LIMIT } from '../../src/lib/stor
 
 const here = path.join(import.meta.dirname, '..', '..');
 const script = path.join(here, 'src', 'bin', 'gen-store-notes.mts');
-const fixtures = path.join(here, 'test/fixtures', 'store-notes');
+const fixtures = path.join(here, 'fixtures', 'store-notes');
 const fixture = (name: string) => readFileSync(path.join(fixtures, name), 'utf8');
 const body = fixture('release-body.md');
 const dirs: string[] = [];

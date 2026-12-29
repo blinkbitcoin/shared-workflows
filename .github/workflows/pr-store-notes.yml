@@ -18,7 +18,7 @@ name: PR store notes
 #
 # `dry-run` with `body-file` runs the whole job - checkout, setup, the store
 # notes generator - against a release-please-shaped body (the consumer's own, or
-# the one this repository keeps in packages/app-tooling/test/fixtures/store-notes/),
+# the one this repository keeps in packages/app-tooling/fixtures/store-notes/),
 # edits no PR and calls no `gh`, and hands the section back as the `section`
 # output. That is what lets a pull request execute this
 # workflow: this repository's own CI does it against the template on every

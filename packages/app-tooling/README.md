@@ -226,7 +226,7 @@ every run:
 | `store-notes` | expo, bare | `store-notes.prompt.md` | The prompt says something; every locale directory under<br>`fastlane/metadata/ios` is one the generator takes; without a model every locale gets notes for a release;<br>with one (a local stand-in) the prompt reaches it and every locale takes its answer |
 
 A suite is a test, so no coverage number vouches for it. `suites.test.mts`
-runs each one against the fixture apps under `fixtures/apps/<suite>/`: one in
+runs each one against the fixture apps under `test/fixtures/apps/<suite>/`: one in
 the template's shape that it must pass, and one broken in each way it guards
 against, which it must fail, naming the problem. A suite with nothing it
 fails on fails that test.
@@ -683,8 +683,8 @@ rules the template's ESLint configuration enabled
 installed here, so `test/fixtures/stubs/` stands in for them, the same stand-ins
 for both files; lefthook is the real one, through `lefthook dump`, and so is
 oxlint for the preset's own rule: `oxlint-a11y.test.mts` runs
-`a11y/accessible-name` through oxlint's `RuleTester`, in process, under the
-oxlint `.mise.toml` pins (the version apps install), and runs the oxlint CLI
+`a11y/accessible-name` through oxlint's `RuleTester`, in process, under this
+package's own oxlint (the version apps install), and runs the oxlint CLI
 on the preset's configuration in a directory with no `node_modules`. The
 consumer guide shows each `future.*` file, and `package.test.mts` holds the
 two byte-identical.

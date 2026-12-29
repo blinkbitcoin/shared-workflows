@@ -318,7 +318,7 @@ SELF_STORE_NOTES="$REPO_ROOT/.github/workflows/self-store-notes.yml"
     || fail "the dry run no longer targets the template"
   [ "$(yq -r '.jobs."dry-run".with.ref' "$SELF_STORE_NOTES")" = "main" ] || fail "the dry run no longer reads the template's main"
   [ "$(yq -r '.jobs."dry-run".with."dry-run"' "$SELF_STORE_NOTES")" = "true" ] || fail "the dry-run input is off - it would edit a PR"
-  [ "$(yq -r '.jobs."dry-run".with."body-file"' "$SELF_STORE_NOTES")" = ".workflows/packages/app-tooling/test/fixtures/store-notes/release-body.md" ] \
+  [ "$(yq -r '.jobs."dry-run".with."body-file"' "$SELF_STORE_NOTES")" = ".workflows/packages/app-tooling/fixtures/store-notes/release-body.md" ] \
     || fail "the dry run reads no body file, so it would need a release PR"
   [ "$(yq -r '.jobs."dry-run".with."pr-number" // ""' "$SELF_STORE_NOTES")" = "" ] || fail "the dry run names a PR"
   [ "$(yq -r '.jobs."dry-run".secrets // "none"' "$SELF_STORE_NOTES")" = "none" ] || fail "the dry run passes secrets"
@@ -484,7 +484,7 @@ recipe_lines() {
     || fail "test-unit writes no JUnit report into the run: $(recipe_lines test-unit)"
   local target directory
   # pnpm runs app-tooling's tests from the package, so its report's path is absolute.
-  for target in 'test-app-tooling:$(CURDIR)/$(TIMING_DIR)' 'test-scripts:$(TIMING_DIR)'; do
+  for target in 'test-app-tooling:$(abspath $(TIMING_DIR))' 'test-scripts:$(TIMING_DIR)'; do
     directory="${target#*:}"
     target="${target%%:*}"
     contains "$(recipe_lines "$target")" "--test-reporter=spec --test-reporter-destination=stdout" \

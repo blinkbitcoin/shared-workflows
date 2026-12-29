@@ -343,9 +343,10 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   file a tool or platform version is edited in. The one other pinned list is
   the npm packages an app takes, in
   `packages/app-tooling/sync/dev-dependencies/package.json`, which Dependabot
-  moves. lefthook is in both, and a test holds the two equal: Dependabot's
-  bump of the package fails until `versions.json` moves in the same pull
-  request. `node scripts/self/render-versions.mjs --write`
+  moves. lefthook is in both, and Biome, oxlint and TypeScript are also
+  app-tooling's own `devDependencies`; tests hold each pair equal, so Dependabot's
+  bump fails until `versions.json`, or app-tooling's `package.json` and lockfile,
+  move in the same pull request. `node scripts/self/render-versions.mjs --write`
   generates `scripts/lib/versions.sh` (and its package copy) and the `[tools]`
   block of `.mise.toml`, between its `# versions:start` / `# versions:end`
   markers, from it; never edit those by hand. The workflow input defaults that

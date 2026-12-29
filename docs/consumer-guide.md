@@ -1466,7 +1466,7 @@ concepts that happen to look related.
 
 The settings reader - take a schema of defaults, resolve file then
 environment then default, validate every value - ships in
-`@blinkbitcoin/app-tooling` as `lib/security-settings.mjs`, and
+`@blinkbitcoin/app-tooling` as `dist/lib/security-settings.mjs`, and
 `check-security.yml`'s Settings job runs it from the workflows checkout.
 A consumer keeps only its `security-settings.json`; the package reaches it as
 the git dependency at the workflows pin (see
@@ -1953,7 +1953,7 @@ Jobs: `Settings`, `Dependencies`, `Code`, `Policy`, `Bill of Materials`, `Bundle
 
 The family's security scanners, run in CI against your repository. Every
 scanner, the settings resolver and the merge live **here**: the runners under
-`scripts/security/`, the modules they call in `packages/app-tooling/lib/`.
+`scripts/security/`, the modules they call in `packages/app-tooling/src/lib/`.
 `@blinkbitcoin/app-tooling` ships the same files, so running them on a laptop
 is the package's program:
 
@@ -2803,7 +2803,7 @@ from the `.workflows` checkout at your pin:
       pull-requests: write
     with:
       dry-run: true
-      body-file: .workflows/packages/app-tooling/test/fixtures/store-notes/release-body.md
+      body-file: .workflows/packages/app-tooling/fixtures/store-notes/release-body.md
 ```
 
 A job that `needs: store-notes-dry-run` can then hold
@@ -3351,7 +3351,7 @@ with exactly the names its README lists under
 [What an app imports](../packages/app-tooling/README.md#what-an-app-imports);
 `gen-store-notes` and every other program is run, never imported. The release
 bodies and model answers its tests use are in
-`packages/app-tooling/test/fixtures/store-notes/`, at `$WORKFLOWS_DIR` in CI.
+`packages/app-tooling/fixtures/store-notes/`, at `$WORKFLOWS_DIR` in CI.
 
 ### Consumer-side release scripts
 

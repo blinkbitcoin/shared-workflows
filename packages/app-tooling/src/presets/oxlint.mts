@@ -63,8 +63,26 @@ export interface OxlintPresetOptions {
 }
 
 /** The configuration the preset returns, for the app's oxlint defineConfig. */
+/** oxlint's own plugins, as its configuration type names them. */
+export type OxlintPlugin =
+  | 'eslint'
+  | 'react'
+  | 'unicorn'
+  | 'typescript'
+  | 'oxc'
+  | 'import'
+  | 'jsdoc'
+  | 'jest'
+  | 'vitest'
+  | 'jsx-a11y'
+  | 'nextjs'
+  | 'react-perf'
+  | 'promise'
+  | 'node'
+  | 'vue';
+
 export interface OxlintPresetConfig {
-  plugins: ('import' | 'react' | 'typescript')[];
+  plugins: OxlintPlugin[];
   jsPlugins: string[];
   categories: Record<string, 'off' | 'warn' | 'error'>;
   ignorePatterns: string[];

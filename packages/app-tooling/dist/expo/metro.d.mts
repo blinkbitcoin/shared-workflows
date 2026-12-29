@@ -8,6 +8,8 @@ export interface MetroPresetOptions {
  * its context as it likes.
  */
 type ResolveRequest = (context: any, moduleName: string, platform: string | null) => any;
+/** A resolver of the app's own, whatever it declares its arguments to be. */
+type AppResolveRequest = (...args: any[]) => any;
 /** The part of Expo's Metro configuration this preset reads and changes. */
 export interface MetroConfigLike {
     projectRoot: string;
@@ -40,7 +42,7 @@ export declare const workflowsBlock: (projectRoot: string) => RegExp;
  * Pinning the web resolution to tslib's ESM build exports the helpers
  * directly. Native bundles resolve tslib normally and are untouched.
  */
-export declare const webResolveRequest: (defaultResolveRequest?: ResolveRequest | null) => ResolveRequest;
+export declare const webResolveRequest: (defaultResolveRequest?: AppResolveRequest | null) => ResolveRequest;
 /**
  * @param config what `getDefaultConfig(__dirname)` from `expo/metro-config` returned
  * @returns the same configuration, changed

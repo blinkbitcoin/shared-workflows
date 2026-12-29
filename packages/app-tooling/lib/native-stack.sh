@@ -26,8 +26,7 @@
 # the contract checker, check.yml's Expo health gate and the security scanners
 # ask too; this file runs that module rather than keep a second copy that
 # could drift from it. So resolving needs node (and git, when expo is a
-# dependency). The module sits beside this file in the app-tooling package and
-# at packages/app-tooling/lib/ in this repository.
+# dependency).
 #
 # Usage:
 #   source native-stack.sh                (after common.sh) resolves the stack,
