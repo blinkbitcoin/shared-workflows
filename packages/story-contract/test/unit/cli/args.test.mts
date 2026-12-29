@@ -32,6 +32,9 @@ describe('parseCliArgs', () => {
         port: 4010,
         device: null,
         coverage: false,
+        web: false,
+        shots: false,
+        workers: null,
       },
     );
   });
@@ -44,6 +47,10 @@ describe('parseCliArgs', () => {
     );
     const run = parseCliArgs(['run', '--runtime', '--dry-run', '--coverage']);
     assert.deepEqual([run.runtime, run.dryRun, run.coverage], [true, true, true]);
+    const web = parseCliArgs(['run', '--web', '--shots', '--workers', '8']);
+    assert.deepEqual([web.web, web.shots, web.workers], [true, true, 8]);
+    for (const workers of ['0', '0.5', 'many'])
+      assert.throws(() => parseCliArgs(['run', '--web', '--workers', workers]), isUsage);
   });
 
   it('defaults what is left out', () => {
@@ -70,6 +77,9 @@ describe('parseCliArgs', () => {
       port: 4010,
       device: null,
       coverage: false,
+      web: false,
+      shots: false,
+      workers: null,
     });
   });
 

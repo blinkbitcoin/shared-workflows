@@ -128,6 +128,28 @@ describe('renderAppMap', () => {
       }),
     );
     assert.equal(bare, '- navigator Root (stack)\n- x [Root]: start › scroll › {"kind":"back"}');
+    const byId = renderAppMap(
+      parseAppMap({
+        navigators: [{ name: 'Root', kind: 'stack', host: null }],
+        screens: [
+          {
+            route: 'pin',
+            navigator: 'Root',
+            titles: [],
+            reach: {
+              from: null,
+              actions: [{ kind: 'tap', target: { kind: 'testId', value: 'pin-row' } }],
+            },
+            landmarks: [{ kind: 'testId', value: 'pin-pad' }],
+            requires: [],
+          },
+        ],
+      }),
+    );
+    assert.equal(
+      byId,
+      '- navigator Root (stack)\n- pin [Root]: start › tap testId "pin-row"; shows testId "pin-pad"',
+    );
     assert.equal(renderAppMap(EMPTY_APP_MAP), '');
     assert.match(
       renderAppMap(parseAppMap(CONDITIONAL_MAP)),

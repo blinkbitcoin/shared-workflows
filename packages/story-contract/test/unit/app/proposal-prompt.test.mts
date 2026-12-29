@@ -18,4 +18,19 @@ describe('the proposal context', () => {
     );
     assert.match(context, /Use only the fixtures and parameters listed below/);
   });
+
+  it('keeps the proposer from making up an element id, which nothing checks', () => {
+    const context = renderContext({
+      reference: [],
+      helpers: [],
+      library: [],
+      strings: [],
+      appMap: '',
+      fixtures: '',
+    });
+    assert.match(
+      context,
+      /\n3\. [^\n]+ Never invent an element id either: nothing checks one, so use testId\(\.\.\.\) only with an id one of the helper modules below exports\.\n4\. /,
+    );
+  });
 });

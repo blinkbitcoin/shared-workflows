@@ -6,6 +6,7 @@ import {
   fixturesOf,
   isSelector,
   patternOf,
+  SELECTOR_KINDS,
   selectorPattern,
   selectorsOf,
   unknownTexts,
@@ -20,6 +21,7 @@ import {
   scroll,
   setSwitch,
   tap,
+  testId,
   text,
   textMatches,
   textStartsWith,
@@ -37,6 +39,31 @@ describe('plan IR helpers', () => {
       assert.ok(!isSelector(value), JSON.stringify(value));
   });
 
+  it('takes an element id as a selector, its value text as any other', () => {
+    assert.ok(isSelector(testId('pin-key-1')));
+    assert.ok(isSelector({ kind: 'testId', value: 'pin-key-1' }));
+    for (const value of [
+      { kind: 'testId' },
+      { kind: 'testId', value: 1 },
+      { kind: 'id', value: 'x' },
+    ])
+      assert.ok(!isSelector(value), JSON.stringify(value));
+  });
+
+  it('names every kind of selector, for whatever reads one to list', () => {
+    assert.deepEqual(SELECTOR_KINDS, [
+      'text',
+      'dynamicText',
+      'textStartsWith',
+      'textMatches',
+      'dynamicTextMatches',
+      'a11yLabel',
+      'testId',
+      'designId',
+    ]);
+    for (const kind of SELECTOR_KINDS) assert.ok(isSelector({ kind, value: 'x' }), kind);
+  });
+
   it('lists the selectors an action names', () => {
     assert.deepEqual(selectorsOf(type('maria', text('To'))), [text('To')]);
     assert.deepEqual(selectorsOf(scroll()), []);
@@ -46,6 +73,10 @@ describe('plan IR helpers', () => {
       text('1'),
     ]);
     assert.deepEqual(selectorsOf(tap(text('Send'))), [text('Send')]);
+    assert.deepEqual(
+      selectorsOf(setSwitch(testId('pin-switch'), true, [tap(testId('pin-key-1'))])),
+      [testId('pin-switch'), testId('pin-key-1')],
+    );
   });
 
   it('lists the fixtures a plan runs, each once', () => {
@@ -63,6 +94,7 @@ describe('plan IR helpers', () => {
     assert.equal(selectorPattern(textMatches('Pay \\d+ sats')), 'Pay \\d+ sats');
     assert.equal(selectorPattern(dynamicTextMatches('Error\\. .+')), 'Error\\. .+');
     assert.equal(selectorPattern(text('Pay')), null);
+    assert.equal(selectorPattern(testId('pay.button')), null);
     assert.ok(patternOf(textStartsWith('pay ')).test('PAY 1,000\nsats'));
     assert.ok(!patternOf(textStartsWith('Pay')).test('To pay'));
     assert.ok(patternOf(text('a.b')).test('A.B'));
@@ -84,6 +116,11 @@ describe('plan IR helpers', () => {
       tap(a11y('Scan')),
     ];
     assert.deepEqual(unknownTexts(actions, catalog), ['Sent', 'Paid …', '/Pay \\d+/', 'Scan']);
+  });
+
+  it('does not look for an element id among the app’s strings: it is no text of the app', () => {
+    const catalog = i18nStringCatalog({ send: 'Send' });
+    assert.deepEqual(unknownTexts([tap(testId('pin-key-1')), tap(testId('Send'))], catalog), []);
   });
 
   it('takes a prefix that is an app text and punctuation, and a pattern that is an app text with .* around it', () => {
