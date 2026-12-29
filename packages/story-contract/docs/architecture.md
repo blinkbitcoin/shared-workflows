@@ -26,7 +26,9 @@ src/
   jest/      what runs inside the consumer's Jest: the virtual phone, the driver that
              carries out a story's actions on it, and `storiesOf` (jest.md)
 runtime/     (outside src) the coverage module the app of a coverage run sends its
-             counters from, bundled by Metro as it is; the two Babel transforms of a Jest run
+             counters from, bundled by Metro as it is; the two Babel transforms of a Jest
+             run; the reader `run --web` puts into the app's page, which answers what is on
+             screen as plain data (web.md)
 ```
 
 ## Layer rules
@@ -71,12 +73,18 @@ runtime/     (outside src) the coverage module the app of a coverage run sends i
 | `FixtureHandlers`  | the consumer's `contract.fixtures` module, served by `startFixtureServer` (HTTP, loopback) ([fixtures.md](fixtures.md))                                                                 |                             |
 | `CoverageReporter` | `istanbulCoverageReporter` (html, lcov, json-summary, json); `markdownCoverageGaps` renders e2e-gaps.md ([coverage.md](coverage.md))                                                    |                             |
 
+`run --web` is a second `FlowRunner`, `webFlowRunner` ([web.md](web.md)): `webPlanEmitter`
+writes the plans as JSON, `webActions` does each action through `WebDriver` (waiting,
+finding, scrolling), and the `WebPhone` port is what a driver needs of a phone, which
+`PlaywrightPhone` gives with one browser context per story. What a selector matches on a
+screen is decided in `domain/web-screen.mts`, not in the page.
+
 The run's ports (`FlowRunner`, `DeviceProbe`, `DevicePreparer`) are in [cli.md](cli.md)'s
 `run`; the coverage service keeps what the app sends through `coverageStore` in `app/`, over
 the `FileSystem` port.
 
 The `@anthropic-ai/sdk` dependency is loaded only when the API provider is used, so no other
-command pays for it.
+command pays for it. `playwright-core` is an optional peer, loaded only by `run --web`.
 
 ## Import pipeline
 

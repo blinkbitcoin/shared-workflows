@@ -19,6 +19,7 @@ import { flowEmitter, reporters, resolveDeps, verifyDeps } from './compose.mts';
 import { configOf } from './config.mts';
 import { reportRuntime, reportStatusFiles } from './contract-report.mts';
 import { executeRun } from './run-flows.mts';
+import { executeWebRun } from './run-web.mts';
 import type { Runtime } from './runtime.mts';
 
 export type Prepared = {
@@ -90,6 +91,14 @@ const reportCommand = async (args: CliArgs, runtime: Runtime): Promise<void> => 
   reportStatusFiles(result, { directory: contract.reports, check: args.check }, runtime.logger);
 };
 
+/** Some options are for a run in a browser alone, and some for one on a device. */
+const assertWebOptions = (args: CliArgs): void => {
+  if (!args.web && (args.shots || args.workers !== null))
+    fail('usage', '--shots and --workers are for run --web');
+  if (args.web && (args.dryRun || args.device !== null || args.coverage))
+    fail('usage', '--dry-run, --device and --coverage are not for run --web');
+};
+
 /** --dry-run and --llm belong to runtime mode alone. */
 const assertRunOptions = (args: CliArgs): void => {
   if (args.dryRun && !args.runtime) fail('usage', '--dry-run is for run --runtime');
@@ -107,11 +116,13 @@ export const runCommand =
   (llmSlot: (args: CliArgs, runtime: Runtime) => LlmSlot | undefined) =>
   async (args: CliArgs, runtime: Runtime): Promise<void> => {
     assertRunOptions(args);
+    assertWebOptions(args);
     const llm = args.runtime ? llmSlot(args, runtime) : undefined;
     const prepared = await prepare(args, runtime, {
       filter: args,
       ...(llm === undefined ? {} : { llm }),
     });
+    if (args.web) return executeWebRun(args, runtime, prepared);
     if (!args.dryRun) return executeRun(args, runtime, prepared);
     const result = await runRuntime(
       { fs: runtime.fs, emitter: flowEmitter(prepared.contract) },

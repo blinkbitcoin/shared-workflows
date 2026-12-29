@@ -3,6 +3,7 @@ import { type CoverageConfig } from './coverage-config.mts';
 import { type JestConfig } from './jest-config.mts';
 import { type NamespaceConfig } from './namespaces.mts';
 import type { NoShotRule } from './no-shot-rules.mts';
+import { type WebConfig } from './web-config.mts';
 /**
  * The `contract` section of a consumer's config: where its step library, app strings,
  * overrides, reports and compiled flows are, relative to the config module.
@@ -59,6 +60,8 @@ export type ContractConfig = {
     readonly coverage: CoverageConfig | null;
     /** The Jest tests `compile` writes beside the flows (`jest-config.mts`); null: none. */
     readonly jest: JestConfig | null;
+    /** How `run --web` plays the stories in a browser (`web-config.mts`); null: it cannot. */
+    readonly web: WebConfig | null;
     /** The order `--provider auto` tries the subscription CLIs in. */
     readonly llmProviders: readonly string[];
     /** Where LLM answers are cached, keyed by their request; meant to be ignored by git. */
