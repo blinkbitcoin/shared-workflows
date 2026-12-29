@@ -566,7 +566,7 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
   a translated `accessibilityLabel`, or a decorative mark (`accessible={false}`) on
   what says nothing. It is what a screen reader reads and what an E2E flow finds an
   element by. The oxlint preset's `a11y/accessible-name` holds it (the plugin is
-  `presets/oxlint-a11y.mjs`); the app's own components go in `createOxlintConfig`'s
+  `src/presets/oxlint-a11y.mts`); the app's own components go in `createOxlintConfig`'s
   `a11y` option, and a file not yet done in an `overrides` entry that only shrinks
   (`docs/consumer-guide.md`, "Accessible names").
 - **Workflow files carry their stage in the name** (the rule above), and an app's

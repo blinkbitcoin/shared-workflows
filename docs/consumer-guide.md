@@ -3885,7 +3885,7 @@ has a shared command all the same, which fixes with both linters the way
 `biome check --write . && oxlint --fix --deny-warnings .` (oxlint's `--fix`
 applies what it can fix and reports the rest). sync-tooling gives it to an app
 whose own `fix:lint` ran ESLint or Prettier (`SHARED_FIX_SCRIPTS` in
-`lib/sync-scripts.mjs`), and leaves any other `fix:lint` alone.
+`src/lib/sync-scripts.mts`), and leaves any other `fix:lint` alone.
 
 ## The web build / E2E contract
 
@@ -4606,7 +4606,7 @@ export default defineConfig(
 
 One rule in the preset is not ESLint's: `a11y/accessible-name`, an error in
 both stacks, from this package's own oxlint JavaScript plugin
-(`presets/oxlint-a11y.mjs`, [ADR 0030](decisions/0030-accessible-names-in-the-oxlint-preset.md)).
+(`src/presets/oxlint-a11y.mts`, [ADR 0030](decisions/0030-accessible-names-in-the-oxlint-preset.md)).
 It fails on:
 
 - a **control** with no accessible name: a `Pressable`, a `Touchable*`, a
