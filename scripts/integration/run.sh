@@ -960,7 +960,7 @@ fake_ready() {
   if [ "$state" != running ]; then
     setup_error "the fake $1 is $state: $(docker logs --tail 20 "$1" 2>&1 | tr '\n' ' ')"
   fi
-  docker logs "$1" 2> /dev/null | grep -q '^ready'
+  docker logs "$1" 2> /dev/null | grep '^ready' > /dev/null
 }
 
 # start_fake NAME IMAGE [--volume HOST:CONTAINER]... [ALIAS...] -- COMMAND
@@ -1842,7 +1842,7 @@ for scenario in "${scenarios_wanted[@]}"; do
       ;;
     1 | timeout)
       results+=("FAIL $scenario ${seconds}s: $reason")
-      [ "$status" = 1 ] || result=timeout
+      [ "$status" = 1 ] || result="timeout"
       [ "$failed" -eq 2 ] || failed=1
       ;;
     *)

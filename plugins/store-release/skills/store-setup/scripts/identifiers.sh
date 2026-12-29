@@ -152,7 +152,7 @@ for entry in "IOS_BUNDLE_ID:$IOS_BUNDLE_ID" "ANDROID_PACKAGE:$ANDROID_PACKAGE"; 
   name="${entry%%:*}"
   val="${entry#*:}"
   [ -n "$val" ] || continue
-  if printf '%s' "$CONFIG_CONTENT" | grep -qF "$val"; then
+  if grep -qF "$val" <<< "$CONFIG_CONTENT"; then
     say_pass "$name value appears in the app's own configuration"
   else
     say_fail "$name variable ('$val') does not appear in the app's own configuration (app.config.ts, the Xcode project or build.gradle) - the gh variable and the repo disagree" \

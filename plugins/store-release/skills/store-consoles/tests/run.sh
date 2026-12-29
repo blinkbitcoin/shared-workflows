@@ -136,30 +136,30 @@ huawei-api-client
 huawei-app-signing" "$NON_SAFE_IDS"
 
 check "google-app-record is safe, and says why in its own block" "yes" \
-  "$(awk '/^### `google-app-record`/{f=1} f && /^### `/ && !/google-app-record/{exit} f' "$GOOGLE_MD" | grep -qi 'first upload' && echo yes || echo no)"
+  "$(awk '/^### `google-app-record`/{f=1} f && /^### `/ && !/google-app-record/{exit} f' "$GOOGLE_MD" | grep -i 'first upload' > /dev/null && echo yes || echo no)"
 
 check "huawei-listing is safe, and its block says the lane's submit is the public step" "yes" \
-  "$(awk '/^### `huawei-listing`/{f=1} f && /^### `/ && !/huawei-listing/{exit} f' "$HUAWEI_MD" | grep -qi 'submit' && echo yes || echo no)"
+  "$(awk '/^### `huawei-listing`/{f=1} f && /^### `/ && !/huawei-listing/{exit} f' "$HUAWEI_MD" | grep -i 'submit' > /dev/null && echo yes || echo no)"
 
 check "huawei-testers is safe, and its block says testers are invited per release" "yes" \
-  "$(awk '/^### `huawei-testers`/{f=1} f && /^### `/ && !/huawei-testers/{exit} f' "$HUAWEI_MD" | grep -qi 'invited \*\*per release\*\*' && echo yes || echo no)"
+  "$(awk '/^### `huawei-testers`/{f=1} f && /^### `/ && !/huawei-testers/{exit} f' "$HUAWEI_MD" | grep -i 'invited \*\*per release\*\*' > /dev/null && echo yes || echo no)"
 
 echo
 echo "value resolution"
 
 out=$(FAKE_GH_VARS="$VARS_PLACEHOLDER" "$CONSOLE_STEP" apple-bundle-id)
 check "apple-bundle-id prints the fake gh variable value" "yes" \
-  "$(printf '%s' "$out" | grep -qF 'com.example.rnmt' && echo yes || echo no)"
+  "$(grep -qF 'com.example.rnmt' <<< "$out" && echo yes || echo no)"
 check "apple-bundle-id warns when the value is a template placeholder" "yes" \
-  "$(printf '%s' "$out" | grep -q 'WARNING: identifiers gate would reject this value' && echo yes || echo no)"
+  "$(grep -q 'WARNING: identifiers gate would reject this value' <<< "$out" && echo yes || echo no)"
 
 out=$(FAKE_GH_VARS="$VARS_REAL" "$CONSOLE_STEP" apple-bundle-id)
 check "apple-bundle-id does not warn on a real value" "no" \
-  "$(printf '%s' "$out" | grep -q 'WARNING' && echo yes || echo no)"
+  "$(grep -q 'WARNING' <<< "$out" && echo yes || echo no)"
 
 out=$(FAKE_GH_VARS="$VARS_PLACEHOLDER" "$CONSOLE_STEP" google-play-grant)
 check "google-play-grant asks the human when no fact is set" "yes" \
-  "$(printf '%s' "$out" | grep -qF '<ask the human>' && echo yes || echo no)"
+  "$(grep -qF '<ask the human>' <<< "$out" && echo yes || echo no)"
 
 STORE_WITH_FACT="$WORK/store-with-fact"
 mkdir -p "$STORE_WITH_FACT"
@@ -168,7 +168,7 @@ cat >"$STORE_WITH_FACT/state.json" <<'EOF'
 EOF
 out=$(STORE_SETUP_DIR="$STORE_WITH_FACT" FAKE_GH_VARS="$VARS_PLACEHOLDER" "$CONSOLE_STEP" google-play-grant)
 check "google-play-grant prints the fact's service account email" "yes" \
-  "$(printf '%s' "$out" | grep -qF 'svc@example-project.iam.gserviceaccount.com' && echo yes || echo no)"
+  "$(grep -qF 'svc@example-project.iam.gserviceaccount.com' <<< "$out" && echo yes || echo no)"
 
 VARS_TESTFLIGHT="$WORK/vars-testflight.json"
 cat >"$VARS_TESTFLIGHT" <<'EOF'
@@ -176,11 +176,11 @@ cat >"$VARS_TESTFLIGHT" <<'EOF'
 EOF
 out=$(FAKE_GH_VARS="$VARS_TESTFLIGHT" "$CONSOLE_STEP" apple-testflight-groups)
 check "apple-testflight-groups prints both gh variable names when set" "yes" \
-  "$(printf '%s' "$out" | grep -qF 'internal=Internal QA, external=Beta Testers' && echo yes || echo no)"
+  "$(grep -qF 'internal=Internal QA, external=Beta Testers' <<< "$out" && echo yes || echo no)"
 
 out=$(FAKE_GH_VARS="$VARS_PLACEHOLDER" "$CONSOLE_STEP" apple-testflight-groups)
 check "apple-testflight-groups asks the human when neither gh variable is set" "yes" \
-  "$(printf '%s' "$out" | grep -qF 'Resolved: TESTFLIGHT_INTERNAL_GROUP/TESTFLIGHT_EXTERNAL_GROUP (gh variables) -> <ask the human>' && echo yes || echo no)"
+  "$(grep -qF 'Resolved: TESTFLIGHT_INTERNAL_GROUP/TESTFLIGHT_EXTERNAL_GROUP (gh variables) -> <ask the human>' <<< "$out" && echo yes || echo no)"
 
 echo
 echo "credential refusal under --format json"
@@ -188,7 +188,7 @@ echo "credential refusal under --format json"
 out=$(FAKE_GH_VARS="$VARS_PLACEHOLDER" "$CONSOLE_STEP" google-app-access --format json 2>&1)
 rc=$?
 check "google-app-access --format json exits 2" "2" "$rc"
-check "the refusal names a credential" "yes" "$(printf '%s' "$out" | grep -qi 'credential' && echo yes || echo no)"
+check "the refusal names a credential" "yes" "$(grep -qi 'credential' <<< "$out" && echo yes || echo no)"
 
 out=$(FAKE_GH_VARS="$VARS_PLACEHOLDER" "$CONSOLE_STEP" apple-agreements --format json 2>&1)
 check "apple-agreements --format json exits 2 too" "2" "$?"
@@ -235,9 +235,9 @@ check "SKILL.md points at store-setup/references/modes.md" "yes" \
 # parses.
 ALLOWED_TOOLS_LINE="$(grep -m1 '^allowed-tools:' "$SKILL_MD")"
 check "SKILL.md's allowed-tools line is comma-separated" "yes" \
-  "$(printf '%s' "$ALLOWED_TOOLS_LINE" | grep -qF ',' && echo yes || echo no)"
+  "$(grep -qF ',' <<< "$ALLOWED_TOOLS_LINE" && echo yes || echo no)"
 check "SKILL.md's allowed-tools line uses the :* prefix form" "yes" \
-  "$(printf '%s' "$ALLOWED_TOOLS_LINE" | grep -qF ':*' && echo yes || echo no)"
+  "$(grep -qF ':*' <<< "$ALLOWED_TOOLS_LINE" && echo yes || echo no)"
 
 echo
 echo "apple-match-repo records the production match repo url"
@@ -246,10 +246,10 @@ echo "apple-match-repo records the production match repo url"
 # some step has to write it; this is that step.
 check "the apple-match-repo block's Then: line notes production_match_git_url" "yes" \
   "$(awk '/^### `apple-match-repo`/{f=1} f && /^### `/ && !/apple-match-repo/{exit} f' "$APPLE_MD" |
-    grep -qF 'state.sh note production_match_git_url' && echo yes || echo no)"
+    grep -F 'state.sh note production_match_git_url' > /dev/null && echo yes || echo no)"
 check "console-step.sh prints that note in the step's Then: line" "yes" \
   "$(FAKE_GH_VARS="$VARS_PLACEHOLDER" "$CONSOLE_STEP" apple-match-repo |
-    grep '^Then:' | grep -qF 'state.sh note production_match_git_url' && echo yes || echo no)"
+    grep '^Then:' | grep -F 'state.sh note production_match_git_url' > /dev/null && echo yes || echo no)"
 
 echo
 echo "a reference file too large for a pipe's buffer"

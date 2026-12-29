@@ -244,6 +244,9 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   `| sed -n 1,3p`: sed reads to the end, so nothing upstream is left writing.
   `test/no-pipe-into-head.bats` fails naming any pipe into `head` in a shell
   script under `scripts/`, `plugins/` or `packages/`.
+  `grep -q` behind a pipe is the same trap, since it stops at the first match:
+  give it a here-string (`grep -q word <<< "$text"`), or let it read to the end
+  (`command | grep word > /dev/null`). shellcheck (SC2337) fails on it.
 - **An EXIT trap is `at_exit COMMAND`, and the script then ends with `exit`.**
   macOS's `/bin/bash` 3.2 runs an EXIT trap after an unset variable (`set -u`)
   or a `${name:?}` has stopped the script with `$?` set to 0, and the script

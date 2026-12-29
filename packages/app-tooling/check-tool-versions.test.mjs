@@ -20,7 +20,7 @@ import {
 // mise installs. If a tool changes its banner, this is where it shows up.
 const REAL_OUTPUT = {
   actionlint: '1.7.12\ninstalled by downloading from release page\n',
-  shellcheck: 'ShellCheck - shell script analysis tool\nversion: 0.11.0\nlicense: GNU GPL v3\n',
+  shellcheck: 'ShellCheck - shell script analysis tool\nversion: 0.12.0\nlicense: GNU GPL v3\n',
   typos: 'typos-cli 1.52.2\n',
   yq: 'yq (https://github.com/mikefarah/yq/) version v4.54.3\n',
   lefthook: '2.3.3\n',
@@ -59,7 +59,7 @@ test('a version leading with a URL is still read correctly', () => {
 });
 
 test('a banner line before the version does not win', () => {
-  assert.equal(extractVersion(REAL_OUTPUT.shellcheck), '0.11.0');
+  assert.equal(extractVersion(REAL_OUTPUT.shellcheck), '0.12.0');
 });
 
 test('a per-tool pattern overrides the first-number rule', () => {
