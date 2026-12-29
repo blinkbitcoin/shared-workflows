@@ -55,10 +55,10 @@ check() {
   if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected '$2', got '$3'"; fi
 }
 check_contains() {
-  if printf '%s' "$3" | grep -qF -- "$2"; then ok "$1"; else bad "$1" "expected output to contain '$2', got: $3"; fi
+  if grep -qF -- "$2" <<< "$3"; then ok "$1"; else bad "$1" "expected output to contain '$2', got: $3"; fi
 }
 check_not_contains() {
-  if printf '%s' "$3" | grep -qF -- "$2"; then bad "$1" "expected output NOT to contain '$2', got: $3"; else ok "$1"; fi
+  if grep -qF -- "$2" <<< "$3"; then bad "$1" "expected output NOT to contain '$2', got: $3"; else ok "$1"; fi
 }
 
 # --- fakes -------------------------------------------------------------------
@@ -929,9 +929,9 @@ check "every cred-* id in SKILL.md is in state.sh --list-steps, and every one of
 # parses.
 ALLOWED_TOOLS_LINE="$(grep -m1 '^allowed-tools:' "$SKILL_MD")"
 check "SKILL.md's allowed-tools line is comma-separated" "yes" \
-  "$(printf '%s' "$ALLOWED_TOOLS_LINE" | grep -qF ',' && echo yes || echo no)"
+  "$(grep -qF ',' <<< "$ALLOWED_TOOLS_LINE" && echo yes || echo no)"
 check "SKILL.md's allowed-tools line uses the :* prefix form" "yes" \
-  "$(printf '%s' "$ALLOWED_TOOLS_LINE" | grep -qF ':*' && echo yes || echo no)"
+  "$(grep -qF ':*' <<< "$ALLOWED_TOOLS_LINE" && echo yes || echo no)"
 
 echo
 echo "-------------------------------------"

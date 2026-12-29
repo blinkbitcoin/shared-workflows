@@ -74,7 +74,7 @@ needs_metro=true
 # without waiting for the receipt, and let the suite's first flow prove the app
 # is up. Nothing answering is the broken pipeline this check has always caught.
 metro_answers() {
-  curl -s --max-time 5 "http://localhost:$WORKFLOWS_METRO_PORT/status" | grep -q packager-status:running
+  curl -s --max-time 5 "http://localhost:$WORKFLOWS_METRO_PORT/status" | grep packager-status:running > /dev/null
 }
 
 metro_log="$WORKFLOWS_OUT/metro.log"
@@ -212,7 +212,7 @@ for i in $(seq 1 60); do
   # "iOS Bundled 1479ms .../entry.js" is what Expo's Metro logs per request;
   # the React Native CLI's Metro logs "BUNDLE  ./index.js", and older ones
   # "Bundling" or a raw ".bundle" URL.
-  if tail -n "+$before" "$metro_log" | grep -qE 'Bundled|Bundling|BUNDLE|\.bundle'; then
+  if tail -n "+$before" "$metro_log" | grep -E 'Bundled|Bundling|BUNDLE|\.bundle' > /dev/null; then
     log "Metro served a bundle after $((i * 2))s - app is up"
     endgroup
     exit 0

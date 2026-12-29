@@ -182,7 +182,7 @@ out=$("$STATE" next 2>&1)
 rc=$?
 check "next before init exits 2 (gated, not a crash)" "2" "$rc"
 check "next before init prints no stack trace" "no" \
-  "$(printf '%s\n' "$out" | grep -Eq '^node:|^[[:space:]]*at ' && echo yes || echo no)"
+  "$(grep -Eq '^node:|^[[:space:]]*at ' <<< "$out" && echo yes || echo no)"
 
 mkdir -p "$STORE_SETUP_DIR"
 cat >"$STORE_SETUP_DIR/state.json" <<'EOF'
@@ -206,7 +206,7 @@ check "state.json ends with a trailing newline" "yes" "$([ -n "$(tail -c1 "$STOR
 out2=$("$STATE" init)
 rc2=$?
 check "second init exits 0" "0" "$rc2"
-check "second init prints the state.json path" "yes" "$(printf '%s' "$out2" | grep -qF "$STORE_SETUP_DIR/state.json" && echo yes || echo no)"
+check "second init prints the state.json path" "yes" "$(grep -qF "$STORE_SETUP_DIR/state.json" <<< "$out2" && echo yes || echo no)"
 
 "$STATE" set preflight "done" >/dev/null
 "$STATE" init >/dev/null
@@ -323,11 +323,11 @@ echo "identifiers.sh"
 
 out=$(REPO_ROOT="$REPO_RNMT" FAKE_GH_VARS="$VARS_RNMT" "$IDENTIFIERS" 2>&1)
 check "template placeholder identifiers exit 2" "2" "$?"
-check "the remedy names make init" "yes" "$(printf '%s' "$out" | grep -q 'make init' && echo yes || echo no)"
+check "the remedy names make init" "yes" "$(grep -q 'make init' <<< "$out" && echo yes || echo no)"
 
 out=$(REPO_ROOT="$REPO_RNMT" FAKE_GH_VARS="$VARS_ACME_DISAGREE" "$IDENTIFIERS" 2>&1)
 check "gh vars disagreeing with app.config.ts exit 2" "2" "$?"
-check "the message says they disagree" "yes" "$(printf '%s' "$out" | grep -qi 'disagree' && echo yes || echo no)"
+check "the message says they disagree" "yes" "$(grep -qi 'disagree' <<< "$out" && echo yes || echo no)"
 
 out=$(REPO_ROOT="$REPO_ACME" FAKE_GH_VARS="$VARS_ACME_DISAGREE" "$IDENTIFIERS" 2>&1)
 check "a consistent repo exits 0" "0" "$?"
@@ -335,7 +335,7 @@ check "a consistent repo exits 0" "0" "$?"
 out=$(REPO_ROOT="$REPO_ACME" FAKE_GH_VARS="$VARS_MISSING_SCHEME" "$IDENTIFIERS" 2>&1)
 check "a missing IOS_SCHEME variable exits 2" "2" "$?"
 check "the remedy gives the exact gh variable set line" "yes" \
-  "$(printf '%s' "$out" | grep -q "gh variable set IOS_SCHEME --body" && echo yes || echo no)"
+  "$(grep -q "gh variable set IOS_SCHEME --body" <<< "$out" && echo yes || echo no)"
 
 VARS_TAB="$WORK/vars-acme-tab.json"
 cat >"$VARS_TAB" <<'EOF'
@@ -354,7 +354,7 @@ printf 'android {\n    defaultConfig {\n        applicationId "com.acme.app"\n  
 printf '{ "name": "acme-app" }\n' >"$REPO_BARE/package.json"
 out=$(REPO_ROOT="$REPO_BARE" FAKE_GH_VARS="$VARS_ACME_DISAGREE" "$IDENTIFIERS" 2>&1)
 check "a bare app whose native projects match the gh variables exits 0" "0" "$?"
-check "...and says where it found them" "yes" "$(printf '%s' "$out" | grep -q "app's own configuration" && echo yes || echo no)"
+check "...and says where it found them" "yes" "$(grep -q "app's own configuration" <<< "$out" && echo yes || echo no)"
 
 VARS_BARE_OTHER="$WORK/vars-bare-other.json"
 cat >"$VARS_BARE_OTHER" <<'EOF'
@@ -362,14 +362,14 @@ cat >"$VARS_BARE_OTHER" <<'EOF'
 EOF
 out=$(REPO_ROOT="$REPO_BARE" FAKE_GH_VARS="$VARS_BARE_OTHER" "$IDENTIFIERS" 2>&1)
 check "a bare app whose native projects disagree with the gh variables exits 2" "2" "$?"
-check "...naming the Xcode project and build.gradle as the place to fix" "yes" "$(printf '%s' "$out" | grep -q 'Xcode project or build.gradle' && echo yes || echo no)"
+check "...naming the Xcode project and build.gradle as the place to fix" "yes" "$(grep -q 'Xcode project or build.gradle' <<< "$out" && echo yes || echo no)"
 
 REPO_NOCONFIG="$WORK/repo-noconfig"
 mkdir -p "$REPO_NOCONFIG"
 printf '{ "name": "acme-app" }\n' >"$REPO_NOCONFIG/package.json"
 out=$(REPO_ROOT="$REPO_NOCONFIG" FAKE_GH_VARS="$VARS_ACME_DISAGREE" "$IDENTIFIERS" 2>&1)
 check "a repo with no app configuration at all cannot be checked, and exits 1" "1" "$?"
-check "...and says which files it looked for" "yes" "$(printf '%s' "$out" | grep -q 'app.json, ios/\*\*/project.pbxproj' && echo yes || echo no)"
+check "...and says which files it looked for" "yes" "$(grep -q 'app.json, ios/\*\*/project.pbxproj' <<< "$out" && echo yes || echo no)"
 
 echo
 echo "SKILL.md and references/modes.md"
@@ -412,9 +412,9 @@ check "SKILL.md warns that state.sh set's free-text note is not screened" "yes" 
 # parses.
 ALLOWED_TOOLS_LINE="$(grep -m1 '^allowed-tools:' "$SKILL_MD")"
 check "SKILL.md's allowed-tools line is comma-separated" "yes" \
-  "$(printf '%s' "$ALLOWED_TOOLS_LINE" | grep -qF ',' && echo yes || echo no)"
+  "$(grep -qF ',' <<< "$ALLOWED_TOOLS_LINE" && echo yes || echo no)"
 check "SKILL.md's allowed-tools line uses the :* prefix form" "yes" \
-  "$(printf '%s' "$ALLOWED_TOOLS_LINE" | grep -qF ':*' && echo yes || echo no)"
+  "$(grep -qF ':*' <<< "$ALLOWED_TOOLS_LINE" && echo yes || echo no)"
 
 echo
 echo "-------------------------------------"
