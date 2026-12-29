@@ -4,6 +4,7 @@ import { fail } from '../../domain/errors.mts';
 import type { WebConfig } from '../../domain/web-config.mts';
 import type { Point, ScreenNode } from '../../domain/web-screen.mts';
 import type { PhoneEvent, WebPhone } from '../../ports/web-phone.mts';
+import { ANSWER_MS, unanswered, within } from './limit.mts';
 
 /*
  * A phone drawn by a browser, through Playwright: a browser context of a phone's size, with
@@ -51,24 +52,32 @@ export class PlaywrightPhone implements WebPhone {
   private readonly keptFrom = new Set<string>();
   private opened: Opened | null = null;
   private online = true;
+  private readonly limit: number;
+  /** Whether the page has left a call unanswered, after which nothing more is asked of it. */
+  private silent = false;
 
-  constructor(browser: Browser, config: WebConfig) {
+  constructor(browser: Browser, config: WebConfig, limit = ANSWER_MS) {
     this.browser = browser;
     this.config = config;
+    this.limit = limit;
     this.size = { width: config.screen.width, height: config.screen.height };
   }
 
   async open({ clear, link }: { readonly clear: boolean; readonly link?: string }): Promise<void> {
+    // Neither does clearing the app's state put a phone back online.
+    if (!this.online) fail('unsupported', 'a browser cannot launch the app offline');
     if (clear || this.opened === null) {
       await this.close();
       this.opened = await this.unpack();
-      this.online = true;
     }
-    if (!this.online) fail('unsupported', 'a browser cannot launch the app offline');
     this.asked.clear();
     const url = new URL(this.config.url);
     if (link !== undefined) url.searchParams.set('link', link);
-    await this.opened.page.goto(url.href, { waitUntil: 'domcontentloaded' });
+    const answer = await this.opened.page.goto(url.href, { waitUntil: 'domcontentloaded' });
+    const status = answer?.status() ?? 0;
+    // The server's own page for an error is not the app, whatever it does not show.
+    if (status >= 400)
+      throw new Error(`the app’s page answered ${status}: ${url.origin}${url.pathname}`);
   }
 
   async stop(): Promise<void> {
@@ -77,17 +86,19 @@ export class PlaywrightPhone implements WebPhone {
   }
 
   screen(): Promise<readonly ScreenNode[]> {
-    return this.page().evaluate(() => (globalThis as unknown as PageGlobals).storyContractScreen());
+    return this.answer((page) =>
+      page.evaluate(() => (globalThis as unknown as PageGlobals).storyContractScreen()),
+    );
   }
 
   /** Done once the page has had the tap's click, which gives a field the focus. */
   async touch(at: Point): Promise<void> {
-    const clicked = this.page()
-      .evaluate(
+    const clicked = this.answer((page) =>
+      page.evaluate(
         (most) => (globalThis as unknown as PageGlobals).storyContractClicked(most),
         CLICK_MS,
-      )
-      .catch(() => null);
+      ),
+    ).catch(() => null);
     await this.finger('touchStart', [at]);
     await this.pause(TAP_MS);
     await this.finger('touchEnd', []);
@@ -110,58 +121,60 @@ export class PlaywrightPhone implements WebPhone {
   }
 
   async scroll(by: number): Promise<void> {
-    const { mouse } = this.page();
-    await mouse.move(this.size.width / 2, this.size.height / 2);
-    await mouse.wheel(0, by);
+    await this.answer(({ mouse }) => mouse.move(this.size.width / 2, this.size.height / 2));
+    await this.answer(({ mouse }) => mouse.wheel(0, by));
   }
 
   /** Types once a field has the focus: the tap that gives it answers before it is there. */
   async type(text: string): Promise<void> {
     await this.focused();
-    await this.page().keyboard.type(text);
+    await this.answer(({ keyboard }) => keyboard.type(text));
   }
 
-  async erase(): Promise<void> {
+  async erase(characters?: number): Promise<void> {
     await this.focused();
-    await this.page().keyboard.press('ControlOrMeta+A');
-    await this.page().keyboard.press('Backspace');
+    await this.press(characters === undefined ? 'ControlOrMeta+A' : 'End');
+    for (let left = characters ?? 1; left > 0; left -= 1) await this.press('Backspace');
   }
 
   async enter(): Promise<void> {
-    await this.page().keyboard.press('Enter');
+    await this.press('Enter');
     await this.hideKeyboard();
   }
 
   async keyboardOpen(): Promise<boolean> {
-    return (await this.page().evaluate(inField)) === true;
+    return (await this.answer((page) => page.evaluate(inField))) === true;
   }
 
   async hideKeyboard(): Promise<void> {
-    await this.page().evaluate(() =>
-      (globalThis as unknown as PageGlobals).document.activeElement?.blur(),
+    await this.answer((page) =>
+      page.evaluate(() => (globalThis as unknown as PageGlobals).document.activeElement?.blur()),
     );
   }
 
   async setOnline(online: boolean): Promise<void> {
-    await this.now().context.setOffline(!online);
+    const { context } = this.now();
+    await this.answer(() => context.setOffline(!online));
     this.online = online;
   }
 
   async tell(event: PhoneEvent, value: unknown = null): Promise<void> {
-    const took = await this.page().evaluate(
-      async ([name, given]) => {
-        const hook = (globalThis as unknown as PageGlobals).storyPhone?.[name as PhoneEvent];
-        if (hook === undefined) return false;
-        await hook(given);
-        return true;
-      },
-      [event, value] as const,
+    const took = await this.answer((page) =>
+      page.evaluate(
+        async ([name, given]) => {
+          const hook = (globalThis as unknown as PageGlobals).storyPhone?.[name as PhoneEvent];
+          if (hook === undefined) return false;
+          await hook(given);
+          return true;
+        },
+        [event, value] as const,
+      ),
     );
     if (!took) fail('unsupported', `the page has no storyPhone.${event} (docs/web.md)`);
   }
 
   picture(): Promise<Uint8Array> {
-    return this.page().screenshot();
+    return this.answer((page) => page.screenshot());
   }
 
   log(): readonly string[] {
@@ -174,9 +187,13 @@ export class PlaywrightPhone implements WebPhone {
 
   async busy(): Promise<boolean> {
     if (this.asked.size > 0) return true;
-    return this.page().evaluate(() =>
-      (globalThis as unknown as PageGlobals).storyContractLoading(),
+    return this.answer((page) =>
+      page.evaluate(() => (globalThis as unknown as PageGlobals).storyContractLoading()),
     );
+  }
+
+  elapsed(): number {
+    return performance.now();
   }
 
   async pause(ms: number): Promise<void> {
@@ -184,15 +201,33 @@ export class PlaywrightPhone implements WebPhone {
   }
 
   async close(): Promise<void> {
-    await this.opened?.context.close();
+    const context = this.opened?.context;
     this.opened = null;
+    this.silent = false;
     this.asked.clear();
+    // One that does not close goes with the browser, and is no story's failure.
+    await within(this.limit, async () => context?.close()).catch(() => null);
+  }
+
+  /** What the page answers, in time: once it has not, it is asked nothing more. */
+  private async answer<Answer>(call: (page: Page) => Promise<Answer>): Promise<Answer> {
+    const page = this.page();
+    if (this.silent) throw unanswered(this.limit);
+    const late = () => {
+      this.silent = true;
+    };
+    return within(this.limit, () => call(page), late);
+  }
+
+  private press(key: string): Promise<void> {
+    return this.answer(({ keyboard }) => keyboard.press(key));
   }
 
   /** A touch of the screen, at the time given in milliseconds, or now. */
   private async finger(type: TouchType, touchPoints: Point[], at?: number): Promise<void> {
     const when = at === undefined ? {} : { timestamp: at / 1000 };
-    await this.now().cdp.send('Input.dispatchTouchEvent', { type, touchPoints, ...when });
+    const { cdp } = this.now();
+    await this.answer(() => cdp.send('Input.dispatchTouchEvent', { type, touchPoints, ...when }));
   }
 
   /** Waits for a field to have the focus; when none takes it, the first on screen is given it. */
@@ -200,7 +235,9 @@ export class PlaywrightPhone implements WebPhone {
     await this.page()
       .waitForFunction(inField, undefined, { timeout: FOCUS_MS })
       .catch(() =>
-        this.page().evaluate(() => (globalThis as unknown as PageGlobals).storyContractFocus()),
+        this.answer((page) =>
+          page.evaluate(() => (globalThis as unknown as PageGlobals).storyContractFocus()),
+        ),
       );
   }
 

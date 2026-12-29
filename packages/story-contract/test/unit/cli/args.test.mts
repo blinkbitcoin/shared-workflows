@@ -49,7 +49,8 @@ describe('parseCliArgs', () => {
     assert.deepEqual([run.runtime, run.dryRun, run.coverage], [true, true, true]);
     const web = parseCliArgs(['run', '--web', '--shots', '--workers', '8']);
     assert.deepEqual([web.web, web.shots, web.workers], [true, true, 8]);
-    assert.throws(() => parseCliArgs(['run', '--web', '--workers', '0']), isUsage);
+    for (const workers of ['0', '0.5', 'many'])
+      assert.throws(() => parseCliArgs(['run', '--web', '--workers', workers]), isUsage);
   });
 
   it('defaults what is left out', () => {

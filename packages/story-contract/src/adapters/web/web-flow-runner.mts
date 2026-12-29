@@ -51,7 +51,8 @@ const CHECKS: ReadonlySet<ActionKind> = new Set([
   'expectSwitch',
 ]);
 
-const INFRASTRUCTURE = /has been closed|crashed|ERR_CONNECTION|ECONNREFUSED|fetch failed/;
+const INFRASTRUCTURE =
+  /has been closed|crashed|ERR_CONNECTION|ECONNREFUSED|fetch failed|the app’s page answered/;
 
 /**
  * Whether the browser or the page's server failed, not the story. What this package says itself

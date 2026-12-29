@@ -22,7 +22,9 @@ const OPEN: Action = { kind: 'launch', clearState: true };
 type Flows = Readonly<Record<string, readonly Action[]>>;
 
 const setUp = (flows: Flows, options: Partial<WebRunnerOptions> = {}) => {
-  const fs = memoryFileSystem({ 'flows/account.yaml': '- inputText: ${output.account.phone}\n' });
+  const fs = memoryFileSystem({
+    'flows/account.yaml': 'appId: x\n---\n- inputText: ${output.account.phone}\n',
+  });
   for (const [name, actions] of Object.entries(flows))
     fs.files.set(
       path.resolve(`${name}.json`),
@@ -104,6 +106,18 @@ describe('webFlowRunner', () => {
     );
     assert.equal((await run()).get('a')?.infrastructure, true);
     assert.deepEqual(await fs.list('artifacts/a'), ['console.log']);
+  });
+
+  it('takes a page its server refused for the server’s failure', async () => {
+    const phone = new FakePhone();
+    phone.open = async () => {
+      throw new Error('the app’s page answered 502: http://localhost:8083/');
+    };
+    const { run } = setUp(
+      { a: [OPEN] },
+      { shop: async () => ({ phone: () => phone, close: async () => {} }) },
+    );
+    assert.equal((await run()).get('a')?.infrastructure, true);
   });
 
   it('never takes a story that failed for a browser that did, whatever the screen reads', async () => {

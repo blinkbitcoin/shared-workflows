@@ -97,7 +97,7 @@
     "playwright-core": "1.65.2"
   },
   "peerDependencies": {
-    "playwright-core": ">=1.60.0"
+    "playwright-core": "*"
   },
   "peerDependenciesMeta": {
     "playwright-core": {

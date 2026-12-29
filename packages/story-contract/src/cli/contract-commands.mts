@@ -94,13 +94,19 @@ const reportCommand = async (args: CliArgs, runtime: Runtime): Promise<void> => 
   reportStatusFiles(result, { directory: contract.reports, check: args.check }, runtime.logger);
 };
 
+/** Some options are for a run in a browser alone, and some for one on a device. */
+const assertWebOptions = (args: CliArgs): void => {
+  if (!args.web && (args.shots || args.workers !== null))
+    fail('usage', '--shots and --workers are for run --web');
+  if (args.web && (args.dryRun || args.device !== null || args.coverage))
+    fail('usage', '--dry-run, --device and --coverage are not for run --web');
+};
+
 /** --dry-run and --llm belong to runtime mode alone. */
 const assertRunOptions = (args: CliArgs): void => {
   if (args.dryRun && !args.runtime) fail('usage', '--dry-run is for run --runtime');
   if (args.llm && !args.runtime)
     fail('usage', 'the committed flows never ask the LLM: --llm needs --runtime');
-  if (!args.web && (args.shots || args.workers !== null))
-    fail('usage', '--shots and --workers are for run --web');
 };
 
 /**
@@ -113,6 +119,7 @@ export const runCommand =
   (llmSlot: (args: CliArgs, runtime: Runtime) => LlmSlot | undefined) =>
   async (args: CliArgs, runtime: Runtime): Promise<void> => {
     assertRunOptions(args);
+    assertWebOptions(args);
     const llm = args.runtime ? llmSlot(args, runtime) : undefined;
     const prepared = await prepare(args, runtime, {
       filter: args,

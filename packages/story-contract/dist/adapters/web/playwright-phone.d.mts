@@ -14,7 +14,10 @@ export declare class PlaywrightPhone implements WebPhone {
     private readonly keptFrom;
     private opened;
     private online;
-    constructor(browser: Browser, config: WebConfig);
+    private readonly limit;
+    /** Whether the page has left a call unanswered, after which nothing more is asked of it. */
+    private silent;
+    constructor(browser: Browser, config: WebConfig, limit?: number);
     open({ clear, link }: {
         readonly clear: boolean;
         readonly link?: string;
@@ -28,7 +31,7 @@ export declare class PlaywrightPhone implements WebPhone {
     scroll(by: number): Promise<void>;
     /** Types once a field has the focus: the tap that gives it answers before it is there. */
     type(text: string): Promise<void>;
-    erase(): Promise<void>;
+    erase(characters?: number): Promise<void>;
     enter(): Promise<void>;
     keyboardOpen(): Promise<boolean>;
     hideKeyboard(): Promise<void>;
@@ -38,8 +41,12 @@ export declare class PlaywrightPhone implements WebPhone {
     log(): readonly string[];
     refused(): readonly string[];
     busy(): Promise<boolean>;
+    elapsed(): number;
     pause(ms: number): Promise<void>;
     close(): Promise<void>;
+    /** What the page answers, in time: once it has not, it is asked nothing more. */
+    private answer;
+    private press;
     /** A touch of the screen, at the time given in milliseconds, or now. */
     private finger;
     /** Waits for a field to have the focus; when none takes it, the first on screen is given it. */

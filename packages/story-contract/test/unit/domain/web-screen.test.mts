@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   belowOf,
   isBehindMessage,
+  isThere,
   matchesOf,
   type ScreenNode,
   screenTexts,
@@ -81,6 +82,18 @@ describe('matchesOf', () => {
     assert.deepEqual(matchesOf([field], { by: 'text', value: 'telephoneNumber' }).nodes, []);
   });
 
+  it('holds an element id to its case, and one a flow file names to none, as Maestro does', () => {
+    const key = node({ texts: [], id: 'pin-key-1' });
+    assert.deepEqual(matchesOf([key], { by: 'id', value: 'Pin-Key-1' }), {
+      nodes: [],
+      caseDiffers: false,
+    });
+    assert.deepEqual(matchesOf([key], { by: 'flowId', value: 'Pin-Key-1' }), {
+      nodes: [key],
+      caseDiffers: false,
+    });
+  });
+
   it('reads a text whose spaces are drawn as other spaces, or wrapped at its ends', () => {
     const nodes = [node({ texts: [' 1\u00a0000 sats '] })];
     assert.equal(matchesOf(nodes, { by: 'text', value: '1 000 sats' }).nodes.length, 1);
@@ -116,6 +129,22 @@ describe('isBehindMessage', () => {
     assert.equal(isBehindMessage([covered, node({ texts: ['Paste'] })], paste), true);
     assert.equal(isBehindMessage([node({ texts: ['Paste'] }), covered], paste), false);
     assert.equal(isBehindMessage([node({ texts: ['Copy'] })], paste), false);
+  });
+});
+
+describe('isThere', () => {
+  const error = { by: 'text', value: 'Error' } as const;
+  const covered = node({ texts: ['Error'], at: null, behindMessage: true });
+
+  it('counts what only a message covers, and not what is out of view', () => {
+    assert.equal(isThere([covered], error, null), true);
+    assert.equal(isThere([node({ texts: ['Error'], at: null })], error, null), false);
+  });
+
+  it('looks under an anchor when there is one', () => {
+    const nodes = [at(['Top'], 100), { ...covered, box: { x: 0, y: 200, width: 1, height: 1 } }];
+    assert.equal(isThere(nodes, error, { by: 'text', value: 'Top' }), true);
+    assert.equal(isThere(nodes, { by: 'text', value: 'Top' }, error), false);
   });
 });
 

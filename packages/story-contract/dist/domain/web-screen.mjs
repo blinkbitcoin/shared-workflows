@@ -9,7 +9,7 @@ const isMatch = (node, target, flags) => {
     const whole = new RegExp(`^(?:${source})$`, flags);
     const texts = node.texts.map(spaced);
     const lines = texts.map((text) => text.replaceAll('\n', ' '));
-    const read = target.by === 'id' ? [node.id] : [...texts, ...lines];
+    const read = target.by === 'id' || target.by === 'flowId' ? [node.id] : [...texts, ...lines];
     const itself = (text) => target.by === 'pattern' && text === target.value;
     return read.some((text) => text !== '' && (whole.test(text) || itself(text)));
 };
@@ -23,25 +23,34 @@ const tappableFirst = (nodes) => [
     ...nodes.filter((node) => node.clickable),
     ...nodes.filter((node) => !node.clickable),
 ];
-/** What is in view and reads as the target: in its own case, or failing that in any. */
+/** Whose case never counts, so that a match says nothing of it. */
+const CASE_BLIND = new Set(['pattern', 'flowId']);
+/**
+ * What is in view and reads as the target: in its own case, or failing that in any, but for an
+ * id: one in another case is another element's.
+ */
 export const matchesOf = (nodes, target) => {
-    const exact = target.by === 'pattern' ? [] : innermost(nodes, target, 's');
-    if (exact.length > 0)
+    const blind = CASE_BLIND.has(target.by);
+    const exact = blind ? [] : innermost(nodes, target, 's');
+    if (exact.length > 0 || target.by === 'id')
         return { nodes: tappableFirst(exact), caseDiffers: false };
     const anyCase = tappableFirst(innermost(nodes, target, 'is'));
-    return { nodes: anyCase, caseDiffers: target.by !== 'pattern' && anyCase.length > 0 };
+    return { nodes: anyCase, caseDiffers: !blind && anyCase.length > 0 };
 };
+/** The screen as it is once the messages over it have gone. */
+const uncovered = (nodes) => nodes.map((node) => (node.behindMessage ? { ...node, at: node.box } : node));
 /** Whether what a tap on the target would go to, were no message shown, is behind one. */
-export const isBehindMessage = (nodes, target) => {
-    const uncovered = nodes.map((node) => (node.behindMessage ? { ...node, at: node.box } : node));
-    return matchesOf(uncovered, target).nodes[0]?.behindMessage === true;
-};
+export const isBehindMessage = (nodes, target) => matchesOf(uncovered(nodes), target).nodes[0]?.behindMessage === true;
 /** The target nearest below the anchor, or null. */
 export const belowOf = (nodes, target, anchor) => {
     const top = matchesOf(nodes, anchor).nodes[0]?.box.y ?? Number.POSITIVE_INFINITY;
     const below = matchesOf(nodes, target).nodes.filter((node) => node.box.y > top);
     return below.toSorted((a, b) => a.box.y - b.box.y)[0] ?? null;
 };
+/** Whether the target is on screen, under the anchor when there is one, a message over it or not. */
+export const isThere = (nodes, target, anchor) => anchor === null
+    ? matchesOf(uncovered(nodes), target).nodes.length > 0
+    : belowOf(uncovered(nodes), target, anchor) !== null;
 /** The switches the target labels: a row's title reads the same and is never one. */
 export const switchesOf = (nodes, target) => matchesOf(nodes.map((node) => (node.checked === null ? { ...node, at: null } : node)), target).nodes.slice();
 /** Every text in view, once, in screen order: what a failed step says was there instead. */

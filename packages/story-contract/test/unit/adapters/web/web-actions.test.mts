@@ -43,6 +43,15 @@ describe('webActions', () => {
     );
   });
 
+  it('starts a stopped app that is asked to the front', async () => {
+    const phone = new FakePhone();
+    const driver = new WebDriver(phone);
+    await driver.stop();
+    await driver.launch({ clear: false, stop: false });
+    await driver.launch({ clear: false, stop: false });
+    assert.deepEqual(phone.done, ['stop', 'open', 'foreground']);
+  });
+
   it('taps and types, into the target when there is one', async () => {
     const { doing } = setUp([send]);
     assert.deepEqual(

@@ -7,16 +7,29 @@ export declare const SHOW_MS = 15000;
 export declare const START_MS = 60000;
 /** How long a check that something is absent gives it to go. */
 export declare const GONE_MS = 7000;
+/** How long a look that may find nothing takes, from the last thing done to the app (Maestro's). */
+export declare const OPTIONAL_MS = 7000;
 export declare class WebDriver {
     readonly phone: WebPhone;
     private readonly otherCase;
     private started;
     private stopped;
+    /** Whether the app has drawn anything since it was opened. */
+    private drew;
+    /** When something was last done to the app, by the phone's clock. */
+    private last;
     constructor(phone: WebPhone);
     /** What was matched only in another case, for the run to warn about. */
     warnings(): string[];
     /** Opens the app, on a phone that never had it when asked to clear. */
     open(clear: boolean): Promise<void>;
+    /** Launches the app: over again, or, unless it is to stop first, back to the front. */
+    launch({ clear, stop }: {
+        readonly clear: boolean;
+        readonly stop: boolean;
+    }): Promise<void>;
+    /** Says something was done to the app, which the time of an optional look counts from. */
+    acted(): void;
     stop(): Promise<void>;
     /** Opens a link from outside the app: a stopped app starts with it, a running one is told. */
     openLink(link: string): Promise<void>;
@@ -33,9 +46,20 @@ export declare class WebDriver {
     steady(target: WebTarget): Promise<ScreenNode>;
     /** Waits for the target to go, from a screen with something on it: a page that died has none. */
     absent(target: WebTarget): Promise<void>;
+    /**
+     * How long a look for the target may still take that may find nothing. An app that has drawn
+     * nothing yet is waited for first, and its launch ends there; a stopped one draws nothing.
+     */
+    optionalMs(target: WebTarget): Promise<number>;
+    /** Whether the target, under the anchor when there is one, goes in the time of such a look. */
+    leaves(target: WebTarget, anchor: WebTarget | null): Promise<boolean>;
+    /** Whether the keyboard opens, or closes, in the time of such a look. */
+    keyboard(open: boolean): Promise<boolean>;
     tap(target: WebTarget): Promise<void>;
     /** Types into the field in use, or empties it: once the app has answered the tap before it. */
     type(text: string): Promise<void>;
+    /** Erases so many characters from the end of the field in use, or all of them. */
+    erase(characters?: number): Promise<void>;
     touch({ at }: ScreenNode): Promise<void>;
     /** Waits for the target to show under the anchor. */
     below(target: WebTarget, anchor: WebTarget, ms?: number): Promise<ScreenNode>;
@@ -51,6 +75,12 @@ export declare class WebDriver {
     swipe(target: WebTarget | null, direction: SwipeDirection): Promise<void>;
     /** Fails the story, saying what was on screen instead. */
     red(message: string): Promise<never>;
+    private starts;
+    private optionalLeft;
+    /** Waits until something is on screen: an empty one says nothing of what is not there. */
+    private drawnBefore;
+    /** Whether the target goes in time; what only a message covers is still there. */
+    private goes;
     private drawn;
     private farIn;
     /**

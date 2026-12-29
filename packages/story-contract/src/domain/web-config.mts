@@ -49,6 +49,13 @@ const count = ({ fields, label }: Count, key: string, fallback: number): number 
     : fail('config', `${label}.${key} must be a number, not ${JSON.stringify(value)}`);
 };
 
+const whole = (at: Count, key: string, fallback: number): number => {
+  const value = count(at, key, fallback);
+  return Number.isInteger(value)
+    ? value
+    : fail('config', `${at.label}.${key} must be a whole number, not ${value}`);
+};
+
 const section = (value: unknown, label: string): Count => ({
   fields: configRecord(value ?? {}, label),
   label,
@@ -88,7 +95,7 @@ export const parseWebConfig = (raw: unknown): WebConfig | null => {
       safeArea: { top: count(safeArea, 'top', 0), bottom: count(safeArea, 'bottom', 0) },
     },
     browser: configText(fields, 'browser', DEFAULTS.browser),
-    workers: Math.max(1, count({ fields, label: 'contract.web' }, 'workers', DEFAULTS.workers)),
+    workers: Math.max(1, whole({ fields, label: 'contract.web' }, 'workers', DEFAULTS.workers)),
     exclusive: exclusiveFixtures(fields.exclusive),
     notDrawn: texts(fields.notDrawn, 'contract.web.notDrawn'),
   };

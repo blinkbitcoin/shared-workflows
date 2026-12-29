@@ -46,6 +46,7 @@ describe('parseWebConfig', () => {
     for (const [fields, message] of [
       [{ screen: { width: 'wide' } }, /contract\.web\.screen\.width must be a number, not "wide"/],
       [{ workers: -1 }, /contract\.web\.workers must be a number, not -1/],
+      [{ workers: 2.5 }, /contract\.web\.workers must be a whole number, not 2\.5/],
       [{ exclusive: {} }, /contract\.web\.exclusive must be a list/],
       [{ exclusive: ['account'] }, /contract\.web\.exclusive\[0\]/],
       [{ notDrawn: { 'map-001': 3 } }, /map-001/],

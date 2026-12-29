@@ -90,6 +90,15 @@ const isText = (element) => element.getAttribute('dir') === 'auto' || ownText(el
 /** Whether the element is a link in a sentence, which Android lists by itself as well. */
 const isLink = (element) => element.getAttribute('role') === 'link' && isText(element);
 
+/** The browser's own checkbox, which react-native-web draws a switch with. */
+const isBox = ({ type }) => type === 'checkbox' || type === 'radio';
+
+/** What is typed in the element: of a password, a dot for each character, as a phone shows. */
+const typedIn = (element) => {
+  if (isBox(element)) return '';
+  return element.type === 'password' ? '•'.repeat(element.value.length) : element.value;
+};
+
 /** What the element reads, apart from what the elements in it read by themselves. */
 const textsOf = (element, inText) =>
   [
@@ -97,7 +106,7 @@ const textsOf = (element, inText) =>
     (!inText && isText(element)) || isLink(element) ? element.innerText : '',
     element.getAttribute('aria-label'),
     element.getAttribute('placeholder'),
-    element.value,
+    typedIn(element),
   ].filter((text) => typeof text === 'string' && text.trim() !== '');
 
 const checkedOf = (element) => {
@@ -118,12 +127,24 @@ const rounded = (box) =>
 /** Where the element is; for a text in a sentence, where its first line is. */
 const placeOf = (element) => boxOf(element.getClientRects()[0] ?? element.getBoundingClientRect());
 
+/** Whether the element is there to draw one checkbox and says nothing by itself. */
+const drawsBox = (element) =>
+  element.textContent.trim() === '' && element.querySelectorAll('input').length === 1;
+
+/** The element's id; react-native-web puts a switch's on what it draws the switch in. */
+const idOf = (element) => {
+  const own = element.getAttribute('data-testid');
+  if (own !== null) return own;
+  const around = isBox(element) && drawsBox(element.parentElement) ? element.parentElement : null;
+  return around?.getAttribute('data-testid') ?? '';
+};
+
 const entryOf = (page, element, { texts, within }) => {
   const box = placeOf(element);
   const at = box.width * box.height > 0 ? pointOf(page, element, box) : null;
   return {
     texts,
-    id: element.getAttribute('data-testid') ?? '',
+    id: idOf(element),
     box: rounded(box),
     at,
     clickable: clickable(page, element),
