@@ -1,4 +1,4 @@
-// expo/platform-versions.mjs: the platform versions applied to an Expo app's
+// expo/platform-versions.mts: the platform versions applied to an Expo app's
 // configuration. Covered: the build properties they set; the configuration with
 // nothing of its own, with an expo-build-properties entry of its own (as a
 // tuple, and named bare), with values above them kept; and every value below
@@ -6,8 +6,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { buildProperties, withPlatformVersions } from '../../src/expo/platform-versions.mts';
 
 const TABLE = JSON.parse(readFileSync(new URL('../../versions.json', import.meta.url), 'utf8'));
@@ -44,7 +44,7 @@ test('a configuration with nothing of its own gets the deployment target and the
     plugins: [['expo-build-properties', PROPERTIES]],
   });
   assert.equal(
-    withPlatformVersions({}).ios.deploymentTarget,
+    withPlatformVersions({} as { ios?: { deploymentTarget?: string } }).ios?.deploymentTarget,
     TABLE.platforms.ios.deploymentTarget,
     'the shipped versions by default',
   );
@@ -85,7 +85,7 @@ test('the app entry is merged in place, keeping its other options and its values
 });
 
 test('every app value below a shared version is refused, naming its versions.json key', () => {
-  const plugin = (options) => ({ plugins: [['expo-build-properties', options]] });
+  const plugin = (options: object) => ({ plugins: [['expo-build-properties', options]] });
   assert.throws(
     () => withPlatformVersions({ ios: { deploymentTarget: '16.4' } }, VERSIONS),
     /^Error: ios\.deploymentTarget 16\.4 is older than 27\.0, what every app of this family is built with \(versions\.json platforms\.ios\.deploymentTarget\): raise it, or leave it out to take that version$/,
@@ -116,7 +116,7 @@ test('the TypeScript the type test runs is the @typescript/native apps run', () 
   const appDevDependencies = JSON.parse(
     readFileSync(new URL('../../sync/dev-dependencies/package.json', import.meta.url), 'utf8'),
   ).devDependencies;
-  const pinned = TABLE.mise.find((entry) => entry.tool === 'npm:typescript')?.version;
+  const pinned = TABLE.mise.find((entry: { tool: string }) => entry.tool === 'npm:typescript')?.version;
   assert.equal(
     `npm:typescript@${pinned}`,
     appDevDependencies['@typescript/native'],
@@ -135,7 +135,7 @@ test('the TypeScript the type test runs is the @typescript/native apps run', () 
 // literal that shares none of them.
 const FIXTURE = fileURLToPath(new URL('../fixtures/platform-versions-types', import.meta.url));
 // --pretty false: the diagnostic line below is tsc's plain format, which FORCE_COLOR would otherwise replace.
-const tscProject = (project) => {
+const tscProject = (project: string) => {
   const tsc = spawnSync('tsc', ['-p', project, '--pretty', 'false'], { cwd: FIXTURE, encoding: 'utf8' });
   assert.equal(
     tsc.error,

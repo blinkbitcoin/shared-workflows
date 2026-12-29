@@ -28,19 +28,44 @@ export const FILES = [
     { path: 'typos.toml', from: { expo: 'common/typos.toml', bare: 'common/typos.toml' } },
     { path: 'knip.json', from: { expo: 'common/knip.json', bare: 'common/knip.json' } },
     { path: 'lefthook.yml', from: { expo: 'common/lefthook.yml', bare: 'common/lefthook.yml' } },
-    { path: 'commitlint.config.mjs', from: { expo: 'common/commitlint.config.mjs', bare: 'common/commitlint.config.mjs' } },
+    {
+        path: 'commitlint.config.mjs',
+        from: { expo: 'common/commitlint.config.mjs', bare: 'common/commitlint.config.mjs' },
+    },
     { path: '.editorconfig', from: { expo: 'common/.editorconfig', bare: 'common/.editorconfig' } },
     { path: '.gitattributes', from: { expo: 'common/.gitattributes', bare: 'common/.gitattributes' } },
-    { path: '.git-blame-ignore-revs', from: { expo: 'common/.git-blame-ignore-revs', bare: 'common/.git-blame-ignore-revs' } },
+    {
+        path: '.git-blame-ignore-revs',
+        from: { expo: 'common/.git-blame-ignore-revs', bare: 'common/.git-blame-ignore-revs' },
+    },
     { path: 'jest.config.ts', from: { expo: 'expo/jest.config.ts' }, profile: 'unit' },
     // The settings' starter is the package's own defaults file, which says to copy it.
-    { path: 'security-settings.json', from: { expo: '../../security-settings.json', bare: '../../security-settings.json' }, profile: 'security' },
+    {
+        path: 'security-settings.json',
+        from: { expo: '../../security-settings.json', bare: '../../security-settings.json' },
+        profile: 'security',
+    },
     { path: '.github/workflows/ci.yml', from: { expo: 'expo/workflows/ci.yml', bare: 'bare/workflows/ci.yml' } },
-    { path: '.github/workflows/ci-code-scanning.yml', from: { expo: 'common/workflows/ci-code-scanning.yml', bare: 'common/workflows/ci-code-scanning.yml' } },
-    { path: '.github/workflows/ci-dependency-age.yml', from: { expo: 'common/workflows/ci-dependency-age.yml', bare: 'common/workflows/ci-dependency-age.yml' } },
-    { path: '.github/workflows/pr-title.yml', from: { expo: 'common/workflows/pr-title.yml', bare: 'common/workflows/pr-title.yml' } },
-    { path: '.github/workflows/pr-closed.yml', from: { expo: 'common/workflows/pr-closed.yml', bare: 'common/workflows/pr-closed.yml' } },
-    { path: '.github/workflows/ci-security.yml', from: { expo: 'common/workflows/ci-security.yml', bare: 'common/workflows/ci-security.yml' } },
+    {
+        path: '.github/workflows/ci-code-scanning.yml',
+        from: { expo: 'common/workflows/ci-code-scanning.yml', bare: 'common/workflows/ci-code-scanning.yml' },
+    },
+    {
+        path: '.github/workflows/ci-dependency-age.yml',
+        from: { expo: 'common/workflows/ci-dependency-age.yml', bare: 'common/workflows/ci-dependency-age.yml' },
+    },
+    {
+        path: '.github/workflows/pr-title.yml',
+        from: { expo: 'common/workflows/pr-title.yml', bare: 'common/workflows/pr-title.yml' },
+    },
+    {
+        path: '.github/workflows/pr-closed.yml',
+        from: { expo: 'common/workflows/pr-closed.yml', bare: 'common/workflows/pr-closed.yml' },
+    },
+    {
+        path: '.github/workflows/ci-security.yml',
+        from: { expo: 'common/workflows/ci-security.yml', bare: 'common/workflows/ci-security.yml' },
+    },
     // A web export, and its deploy, only for an app that renders on the web.
     { path: '.github/workflows/ci-web.yml', from: { expo: 'expo/workflows/ci-web.yml' }, requires: 'react-native-web' },
     { path: '.github/workflows/cd-web.yml', from: { expo: 'expo/workflows/cd-web.yml' }, requires: 'react-native-web' },
@@ -64,7 +89,10 @@ export function wantedFiles(app, deps = {}) {
  * the profiles rather than follow them, so only the stack and `deps` choose.
  */
 export function wantedCallers(stack, deps = {}) {
-    return FILES.filter((file) => isCaller(file) && fits(file, stack, deps)).map((file) => ({ path: file.path, from: file.from[stack] }));
+    return FILES.filter((file) => isCaller(file) && fits(file, stack, deps)).map((file) => ({
+        path: file.path,
+        from: file.from[stack],
+    }));
 }
 // --- the callers' pin ----------------------------------------------------------
 // A call, its value bare, "double-quoted" or 'single-quoted' as GitHub Actions
@@ -118,7 +146,11 @@ export function withoutE2e(text) {
         end++;
     const out = [...lines.slice(0, start), ...lines.slice(end)]
         .join('\n')
-        .replace(/needs: \[([^\]]*)\]/g, (_all, list) => `needs: [${list.split(',').map((name) => name.trim()).filter((name) => name !== 'e2e').join(', ')}]`)
+        .replace(/needs: \[([^\]]*)\]/g, (_all, list) => `needs: [${list
+        .split(',')
+        .map((name) => name.trim())
+        .filter((name) => name !== 'e2e')
+        .join(', ')}]`)
         .replace(/^ *needs\.e2e\.result != 'cancelled' &&\n/m, '')
         .replace('e2e-result: ${{ needs.e2e.result }}', 'e2e-result: skipped # no E2E job until .maestro/ holds a flow');
     if (out.includes('needs.e2e'))
@@ -160,7 +192,9 @@ export function miseBlock(versions = JSON.parse(readFileSync(VERSIONS, 'utf8')))
 }
 /** The major version versions.json pins for node and pnpm, for a .mise.toml made from nothing. */
 function runtimeLines(versions) {
-    return ['node', 'pnpm'].map((tool) => `${tool} = "${versions.tools[tool].version}"`).join('\n');
+    return ['node', 'pnpm']
+        .map((tool) => `${tool} = "${versions.tools[tool].version}"`)
+        .join('\n');
 }
 /**
  * `text` (null when there is no .mise.toml) with the block in place, as
@@ -173,9 +207,12 @@ export function miseSynced(text, versions = JSON.parse(readFileSync(VERSIONS, 'u
     return { ...synced, text: withMinVersion(synced.text, versions.minimums.mise) };
 }
 const MIN_VERSION = /^\s*min_version\s*=\s*"(\d+(?:\.\d+)*)"\s*(#.*)?$/;
+/** A dotted version's parts, as numbers. */
+const numbers = (version) => version.split('.').map(Number);
 /** Whether dotted version `a` is older than `b`, compared number by number. */
 function older(a, b) {
-    const [x, y] = [a, b].map((version) => version.split('.').map(Number));
+    const x = numbers(a);
+    const y = numbers(b);
     const at = x.concat(y).findIndex((_, i) => (x[i] ?? 0) !== (y[i] ?? 0));
     return at !== -1 && (x[at] ?? 0) < (y[at] ?? 0);
 }
@@ -207,7 +244,7 @@ function miseToolsSynced(text, versions) {
         return { text: `${text.slice(0, start)}${block}${text.slice(end + END.length)}`, moved: [] };
     }
     const lines = text.split('\n');
-    let header = lines.findIndex((line) => /^\s*\[tools\]\s*(#.*)?$/.test(line));
+    const header = lines.findIndex((line) => /^\s*\[tools\]\s*(#.*)?$/.test(line));
     if (header === -1) {
         const base = text.endsWith('\n') || text === '' ? text : `${text}\n`;
         return { text: `${base}${base === '' ? '' : '\n'}[tools]\n${block}\n`, moved: [] };
@@ -234,7 +271,13 @@ function miseToolsSynced(text, versions) {
     let last = section.length;
     while (last > 0 && section[last - 1].trim() === '')
         last--;
-    const rebuilt = [...lines.slice(0, header + 1), ...section.slice(0, last), ...block.split('\n'), ...section.slice(last), ...lines.slice(next)];
+    const rebuilt = [
+        ...lines.slice(0, header + 1),
+        ...section.slice(0, last),
+        ...block.split('\n'),
+        ...section.slice(last),
+        ...lines.slice(next),
+    ];
     return { text: rebuilt.join('\n'), moved };
 }
 // --- the Makefile --------------------------------------------------------------
@@ -316,4 +359,4 @@ export function makefileSynced(text, block) {
 /** The prepare script that installs the git hooks lefthook.yml defines. */
 export const PREPARE = 'lefthook install';
 /** Whether a prepare script installs the hooks. */
-export const installsHooks = (prepare) => prepare !== undefined && prepare.includes(PREPARE);
+export const installsHooks = (prepare) => prepare?.includes(PREPARE) === true;

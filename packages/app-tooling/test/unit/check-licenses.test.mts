@@ -77,10 +77,10 @@ test('parseArgs takes each --allow and --root, and refuses anything else', () =>
 });
 
 /** Captures what `main` writes, and answers the license listing with `report`. */
-const run = (report, argv = []) => {
-  const out = [];
-  const err = [];
-  const roots = [];
+const run = (report: unknown, argv: string[] = []) => {
+  const out: string[] = [];
+  const err: string[] = [];
+  const roots: string[] = [];
   const code = main(argv, {
     cwd: '/repo',
     licenses: (root) => {
@@ -119,7 +119,7 @@ test('an --allow passes a license the default refuses', () => {
 test('main fails on a report it cannot read, and on a bad argument', () => {
   const broken = run('not json');
   assert.equal(broken.code, 1);
-  assert.match(broken.err[0], /^licenses: could not read `pnpm licenses list --json --prod` in \/repo: /);
+  assert.match(broken.err[0] as string, /^licenses: could not read `pnpm licenses list --json --prod` in \/repo: /);
   const bad = run({}, ['--nope']);
   assert.deepEqual(bad, {
     code: 1,
@@ -147,11 +147,11 @@ test('as a command it reads the report from pnpm on PATH, in --root', (t) => {
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], {
-    log: (line) => out.push(line),
-    error: (line) => err.push(line),
+    log: (line: string) => out.push(line),
+    error: (line: string) => err.push(line),
     licenses: () => assert.fail('--help ran something'),
   });
   assert.equal(code, 0);

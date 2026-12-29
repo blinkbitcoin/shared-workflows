@@ -13,7 +13,7 @@ after(() => rmSync(work, { recursive: true, force: true }));
 let n = 0;
 
 /** A repository with a fastlane directory holding the given files (names relative to it). */
-const repo = (files = {}, directory = 'fastlane') => {
+const repo = (files: Record<string, string> = {}, directory = 'fastlane') => {
   const root = path.join(work, `repo-${++n}`);
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(root, directory, name)), { recursive: true });
@@ -31,20 +31,31 @@ const FULL = {
   'test/helper.rb': '',
 };
 
-const harness = ({ statuses = {}, skillsStatus = 0 } = {}) => {
-  const out = { log: [], error: [], calls: [], skillsCalls: [] };
+const harness = ({
+  statuses = {},
+  skillsStatus = 0,
+}: {
+  statuses?: Record<string, number>;
+  skillsStatus?: number;
+} = {}) => {
+  const out = {
+    log: [] as string[],
+    error: [] as string[],
+    calls: [] as string[],
+    skillsCalls: [] as [string[], string][],
+  };
   return {
     out,
-    options: (cwd) => ({
+    options: (cwd: string) => ({
       cwd,
-      log: (line) => out.log.push(line),
-      error: (line) => out.error.push(line),
-      run: (command, args, env) => {
+      log: (line: string) => out.log.push(line),
+      error: (line: string) => out.error.push(line),
+      run: (command: string, args: string[], env: Record<string, string>) => {
         const key = [command, ...args].join(' ');
         out.calls.push(env.FASTLANE_SKIP_ENV_ASSERT ? `${key} [skip-env-assert]` : key);
         return statuses[key] ?? 0;
       },
-      skills: (argv, options) => {
+      skills: (argv: string[], options: { cwd: string }) => {
         out.skillsCalls.push([argv, options.cwd]);
         return skillsStatus;
       },
@@ -111,7 +122,7 @@ test('gems that are not installed say how to install them, and nothing else runs
   const { out, options } = harness({ statuses: { 'bundle check': 1 } });
   assert.equal(main([], options(repo(FULL))), 1);
   assert.deepEqual(out.calls, ['bundle check']);
-  assert.match(out.error[0], /the gems are not installed - run: install-gems/);
+  assert.match(out.error[0] as string, /the gems are not installed - run: install-gems/);
 });
 
 test('a Ruby syntax error stops the run with its status', () => {
@@ -142,7 +153,7 @@ test('failing skills end the run with their status', () => {
 test('a bad argument is refused with the usage', () => {
   const { out, options } = harness();
   assert.equal(main(['--nope'], options(repo())), 1);
-  assert.match(out.error[0], /^check-release: unexpected --nope: pass --fastlane-directory DIR$/);
+  assert.match(out.error[0] as string, /^check-release: unexpected --nope: pass --fastlane-directory DIR$/);
   assert.deepEqual(out.calls, []);
 });
 
@@ -184,11 +195,11 @@ test('as a command a tool that cannot start fails the step', () => {
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], {
-    log: (line) => out.push(line),
-    error: (line) => err.push(line),
+    log: (line: string) => out.push(line),
+    error: (line: string) => err.push(line),
     run: () => assert.fail('--help ran something'),
   });
   assert.equal(code, 0);

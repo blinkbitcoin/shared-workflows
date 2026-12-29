@@ -13,11 +13,16 @@ const DEV_DEPENDENCIES_FILE = new URL('../../sync/dev-dependencies/package.json'
  * `pins` maps a package to its exact version, `when` and `expoInstall` map a
  * package to the condition an app must meet to take it (`{ stack?, profile? }`,
  * profile checks when unset), and `allowBuilds` names the packages in their
- * tree whose build scripts pnpm must be allowed to run (lib/sync-workspace.mjs).
+ * tree whose build scripts pnpm must be allowed to run (lib/sync-workspace.mts).
  */
 export function readDevDependencies(file = DEV_DEPENDENCIES_FILE) {
     const pkg = JSON.parse(readFileSync(file, 'utf8'));
-    return { pins: pkg.devDependencies, when: pkg.appTooling.when, expoInstall: pkg.appTooling.expoInstall, allowBuilds: Object.keys(pkg.appTooling.allowBuilds) };
+    return {
+        pins: pkg.devDependencies,
+        when: pkg.appTooling.when,
+        expoInstall: pkg.appTooling.expoInstall,
+        allowBuilds: Object.keys(pkg.appTooling.allowBuilds),
+    };
 }
 /**
  * Whether a condition holds for an app, given as `{ stack, profiles }`: the
@@ -64,7 +69,11 @@ export function applyDevDependencies(pkg, drift) {
             added ||= entry.have === null;
             entries[entry.name] = entry.want;
         }
-        out[field] = added ? Object.fromEntries(Object.keys(entries).sort().map((name) => [name, entries[name]])) : entries;
+        out[field] = added
+            ? Object.fromEntries(Object.keys(entries)
+                .toSorted()
+                .map((name) => [name, entries[name]]))
+            : entries;
     }
     return out;
 }

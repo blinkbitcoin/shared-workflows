@@ -32,23 +32,23 @@ import path from 'node:path';
 import { BadgeError } from '../lib/badge.mts';
 import { isProgram } from '../lib/is-program.mts';
 import { writeSecurityBadge } from '../lib/security-badge.mts';
+import { answerHelp } from '../lib/usage.mts';
 import { BADGE_DIR, SUMMARY_PATH, writeCoverageBadge } from './gen-coverage-badge.mts';
 import { writeStatusBadge } from './gen-status-badge.mts';
-import { answerHelp } from '../lib/usage.mts';
 
 /** What to do about the coverage badge, given the Unit job's result. */
-export function coverageModeFor(unitResult) {
+export function coverageModeFor(unitResult: string): 'measure' | 'failing' | 'skip' {
   if (unitResult === 'success') return 'measure';
   if (unitResult === 'failure') return 'failing';
   return 'skip';
 }
 
 /** Render every badge the environment asks for; returns the file names written. */
-export function renderBadges(env = process.env) {
+export function renderBadges(env: NodeJS.ProcessEnv = process.env): string[] {
   const outDir = env.BADGE_OUT_DIR || BADGE_DIR;
   const unit = env.BADGE_UNIT || '';
   const e2e = env.BADGE_E2E || '';
-  const written = [];
+  const written: string[] = [];
 
   const mode = env.BADGE_COVERAGE || coverageModeFor(unit);
   if (mode !== 'skip') {
@@ -66,7 +66,7 @@ export function renderBadges(env = process.env) {
   for (const [name, label, result] of [
     ['unit', env.BADGE_UNIT_LABEL || 'Unit', unit],
     ['e2e', env.BADGE_E2E_LABEL || 'E2E', e2e],
-  ]) {
+  ] as const) {
     const badge = writeStatusBadge({ outDir, name, label, result });
     console.log(`badges: ${badge.label} ${badge.message}`);
     written.push(`${name}.svg`);
@@ -91,7 +91,7 @@ export function renderBadges(env = process.env) {
 }
 
 /** A file's trimmed text, or '' when it is not there. */
-const readOrEmpty = (file) => {
+const readOrEmpty = (file: string): string => {
   try {
     return readFileSync(file, 'utf8').trim();
   } catch {
@@ -100,7 +100,10 @@ const readOrEmpty = (file) => {
 };
 
 /** The environment a laptop run renders from: the defaults --local stands for. */
-export function localEnvironment(env = process.env, read = readOrEmpty) {
+export function localEnvironment(
+  env: NodeJS.ProcessEnv = process.env,
+  read: (file: string) => string = readOrEmpty,
+): NodeJS.ProcessEnv {
   return {
     ...env,
     BADGE_UNIT: env.BADGE_UNIT || 'success',
@@ -112,9 +115,9 @@ export function localEnvironment(env = process.env, read = readOrEmpty) {
 /** Command-line entry; returns the exit code. */
 export function main(
   argv = process.argv.slice(2),
-  env = process.env,
-  { log = console.log, error = console.error } = {},
-) {
+  env: NodeJS.ProcessEnv = process.env,
+  { log = console.log, error = console.error }: { log?: (line: string) => void; error?: (line: string) => void } = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
   const local = argv.includes('--local');
   const unexpected = argv.filter((arg) => arg !== '--local');

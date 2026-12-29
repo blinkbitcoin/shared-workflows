@@ -31,7 +31,7 @@ export interface OxlintPresetOptions {
 }
 /** The configuration the preset returns, for the app's oxlint defineConfig. */
 export interface OxlintPresetConfig {
-    plugins: string[];
+    plugins: ('import' | 'react' | 'typescript')[];
     jsPlugins: string[];
     categories: Record<string, 'off' | 'warn' | 'error'>;
     ignorePatterns: string[];
@@ -65,4 +65,4 @@ export declare const A11Y_RULE: 'a11y/accessible-name';
  * The effective oxlint configuration: the preset's, with the app's options
  * (OxlintPresetOptions, each described there) applied over it.
  */
-export declare function createOxlintConfig({ ignores, stack, rules, overrides, a11y }?: OxlintPresetOptions): OxlintPresetConfig;
+export declare function createOxlintConfig({ ignores, stack, rules, overrides, a11y, }?: OxlintPresetOptions): OxlintPresetConfig;

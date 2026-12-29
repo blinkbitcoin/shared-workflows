@@ -20,18 +20,46 @@
 // docs' own diagrams. When that probe fails locally the check skips rather than
 // blocking an offline developer; under CI it fails, because a runner that
 // cannot render is a broken gate and a warning nobody reads is how a gate dies.
-import { execFileSync, spawnSync } from 'node:child_process';
+import { type ExecFileSyncOptionsWithStringEncoding, execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { DOC_EXCLUDES, DOC_GLOBS, docFiles, fencedBlocks } from './check-docs-tables.mts';
 import { isProgram } from '../lib/is-program.mts';
 import { answerHelp } from '../lib/usage.mts';
+import { DOC_EXCLUDES, DOC_GLOBS, docFiles, fencedBlocks } from './check-docs-tables.mts';
 
 // Pinned, not `@latest`: the parser is the thing under test, so a mermaid
 // release must be a reviewed commit here rather than a check that changes its
 // mind overnight. Same pin as the sibling repos.
 export const MERMAID_CLI = '@mermaid-js/mermaid-cli@11.16.0';
+
+/** A fenced mermaid block: the line of its opening fence and the diagram. */
+export interface MermaidBlock {
+  line: number;
+  code: string;
+}
+
+/** What one render answered. */
+export interface Render {
+  status: number | null;
+  stderr?: string;
+}
+
+/** Renders one diagram. */
+export type Renderer = (code: string) => Render;
+
+/** Whether the toolchain can render at all, and what it said when it cannot. */
+export type Probe = { available: true } | { available: false; stderr: string | undefined };
+
+/** What `mmdcRunner` needs of `spawnSync`. */
+export type Spawn = (
+  command: string,
+  args: string[],
+  options: { encoding: 'utf8' },
+) => { status: number | null; stdout?: string; stderr?: string; error?: Error };
+
+/** What `changedDocs` needs of `execFileSync`. */
+export type Exec = (file: string, args: string[], options: ExecFileSyncOptionsWithStringEncoding) => string;
 
 /**
  * Every fenced mermaid block in `markdown`, as `{ line, code }` with `line` the
@@ -39,7 +67,7 @@ export const MERMAID_CLI = '@mermaid-js/mermaid-cli@11.16.0';
  * list item) and nested fences: a ```` ```mermaid ```` inside a longer fence is
  * that outer block's content, not a diagram.
  */
-export function extractMermaidBlocks(markdown) {
+export function extractMermaidBlocks(markdown: string): MermaidBlock[] {
   return (
     fencedBlocks(markdown.split('\n'))
       // An unclosed fence is a markdown bug, not a diagram; leave it to the reader.
@@ -49,7 +77,7 @@ export function extractMermaidBlocks(markdown) {
 }
 
 /** The subset of `files` that contains at least one mermaid block. */
-export function filesWithMermaid(files, read) {
+export function filesWithMermaid(files: string[], read: (file: string) => string): string[] {
   return files.filter((file) => extractMermaidBlocks(read(file)).length > 0);
 }
 
@@ -73,7 +101,10 @@ export const BROWSER_PATHS = [
 ];
 
 /** The first entry of `paths` that exists, or undefined. */
-export function findBrowser(paths = BROWSER_PATHS, exists = existsSync) {
+export function findBrowser(
+  paths: (string | undefined)[] = BROWSER_PATHS,
+  exists: (path: string) => boolean = existsSync,
+): string | undefined {
   return paths.find((candidate) => candidate && exists(candidate));
 }
 
@@ -84,8 +115,8 @@ export function findBrowser(paths = BROWSER_PATHS, exists = existsSync) {
  * and `--disable-dev-shm-usage` because its /dev/shm is smaller than Chromium
  * assumes. Both are inert on a developer machine, so there is one code path.
  */
-export function writePuppeteerConfig(dir, executablePath) {
-  const config = { args: ['--no-sandbox', '--disable-dev-shm-usage'] };
+export function writePuppeteerConfig(dir: string, executablePath?: string): string {
+  const config: { args: string[]; executablePath?: string } = { args: ['--no-sandbox', '--disable-dev-shm-usage'] };
   if (executablePath) config.executablePath = executablePath;
   const file = path.join(dir, 'puppeteer.json');
   writeFileSync(file, `${JSON.stringify(config)}\n`);
@@ -107,13 +138,13 @@ export const PROBE_DIAGRAM = 'graph TD;\n  A-->B;';
  * before a single doc block is read, and every later non-zero exit is the
  * diagram's fault by construction.
  */
-export function probeToolchain(run) {
+export function probeToolchain(run: Renderer): Probe {
   const { status, stderr } = run(PROBE_DIAGRAM);
   return status === 0 ? { available: true } : { available: false, stderr };
 }
 
 /** `message` without npx's own config chatter, which is never the diagnosis. */
-export function cleanOutput(message, lines = 4) {
+export function cleanOutput(message: string | null | undefined, lines: number = 4): string {
   return (message ?? '')
     .split('\n')
     .map((l) => l.trim())
@@ -123,7 +154,7 @@ export function cleanOutput(message, lines = 4) {
 }
 
 /** One report line per broken block, pointing at the fence that opened it. */
-export function formatParseError(file, block, message) {
+export function formatParseError(file: string, block: Pick<MermaidBlock, 'line'>, message: string | undefined): string {
   const first = cleanOutput(message);
   return `${file}:${block.line}: mermaid block does not parse — ${first || 'no parser output'}`;
 }
@@ -133,13 +164,13 @@ export function formatParseError(file, block, message) {
  * Called only after `probeToolchain` said the toolchain works, so a non-zero
  * exit here is a parse failure and nothing else.
  */
-export function checkBlock(file, block, run) {
+export function checkBlock(file: string, block: MermaidBlock, run: Renderer): { ok?: true; error?: string } {
   const { status, stderr } = run(block.code);
   return status === 0 ? { ok: true } : { error: formatParseError(file, block, stderr) };
 }
 
 /** Docs changed against origin/main, or undefined when git cannot tell. */
-export function changedDocs(exec = execFileSync) {
+export function changedDocs(exec: Exec = execFileSync): string[] | undefined {
   try {
     const out = exec('git', ['diff', '--name-only', 'origin/main...HEAD'], {
       encoding: 'utf8',
@@ -158,7 +189,11 @@ export function changedDocs(exec = execFileSync) {
 // single block today, so this is two spawns; past roughly three blocks it is
 // worth writing them all into `dir` and handing `mmdc` the directory once
 // (`-i dir`), or resolving the CLI once with a warm `npx --no-install`.
-export function mmdcRunner(dir, spawn = spawnSync, browser = findBrowser()) {
+export function mmdcRunner(
+  dir: string,
+  spawn: Spawn = spawnSync,
+  browser: string | undefined = findBrowser(),
+): Renderer {
   const puppeteerConfig = writePuppeteerConfig(dir, browser);
   let n = 0;
   return (code) => {
@@ -175,9 +210,20 @@ export function mmdcRunner(dir, spawn = spawnSync, browser = findBrowser()) {
   };
 }
 
+/** What `main` reads, writes and renders with, each replaceable in a test. */
+export interface DiagramsIo {
+  log?: (line: string) => void;
+  error?: (line: string) => void;
+  env?: NodeJS.ProcessEnv;
+  read?: (file: string) => string;
+  listDocs?: () => string[];
+  changed?: () => string[] | undefined;
+  runner?: (dir: string) => Renderer;
+}
+
 /** Command-line entry; returns the exit code. */
 export function main(
-  argv = process.argv.slice(2),
+  argv: string[] = process.argv.slice(2),
   {
     log = console.log,
     error = console.error,
@@ -186,8 +232,8 @@ export function main(
     listDocs = () => docFiles(DOC_GLOBS, DOC_EXCLUDES),
     changed = changedDocs,
     runner = mmdcRunner,
-  } = {},
-) {
+  }: DiagramsIo = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
   const all = argv.includes('--all');
   const explicit = argv.filter((a) => a !== '--all');
@@ -211,7 +257,7 @@ export function main(
     return 1;
   }
 
-  let candidates;
+  let candidates: string[];
   if (explicit.length > 0) {
     candidates = explicit;
   } else if (all) {
@@ -239,9 +285,9 @@ export function main(
 
   const dir = mkdtempSync(path.join(tmpdir(), 'check-diagrams-'));
   const run = runner(dir);
-  const errors = [];
+  const errors: string[] = [];
   let blocks = 0;
-  let probe;
+  let probe: Probe;
   try {
     // Availability first, on our own diagram. Nothing from the docs has been
     // handed to the CLI at this point, so nothing in the docs can turn the

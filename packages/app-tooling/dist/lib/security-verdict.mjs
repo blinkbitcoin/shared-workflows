@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Merges the scanners' SARIF files into one verdict.
 //
-//     node lib/security-verdict.mjs .security
+//     node lib/security-verdict.mts .security
 //
 // Exits 1 when a finding at or above the configured severity comes from a job
 // whose engine class is listed in failOn. Every other case exits 0: a finding
@@ -10,8 +10,8 @@
 // answer the pipeline will give.
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { load, SEVERITIES } from './security-settings.mjs';
 import { isProgram } from './is-program.mjs';
+import { load, SEVERITIES } from './security-settings.mjs';
 /** Which engine class each job belongs to. failOn names classes, not jobs. */
 export const ENGINE_OF = {
     dependencies: 'deterministic',
@@ -88,7 +88,7 @@ export const summarize = (entries) => {
             });
         }
     }
-    const highest = [...ORDER].reverse().find((s) => counts[s] > 0) ?? 'none';
+    const highest = ORDER.toReversed().find((s) => counts[s] > 0) ?? 'none';
     return { counts, highest, skipped, findings, suppressed };
 };
 // Workflow command escaping: the data half loses only %, CR and LF; a property
@@ -110,14 +110,14 @@ export const annotation = (level, finding) => {
     return `::${level} ${properties.join(',')}::${escapeData(finding.message || finding.ruleId)}`;
 };
 /** The verdict, its exit code, the lines to print and the annotations for CI. */
-export const verdict = ({ entries, severity, failOn }) => {
+export const verdict = ({ entries, severity, failOn, }) => {
     // This is the only module allowed to fail a run, so it does not trust a
     // caller to have validated severity already: an unrecognized value throws
     // rather than silently behaving like 'none' (report, never block).
     if (!SEVERITIES.includes(severity)) {
         throw new Error(`severity: expected one of ${SEVERITIES.join(', ')}, got ${JSON.stringify(severity)}`);
     }
-    // Same reasoning as severity: `security-settings.mjs`'s parseList accepts any string,
+    // Same reasoning as severity: `security-settings.mts`'s parseList accepts any string,
     // so a dropped letter ("deterministc") or an unrelated word never reaches
     // ENGINE_CLASSES and `failOn.includes(...)` just quietly never matches -
     // every finding reads as informational and nothing can ever block, exactly
@@ -145,7 +145,8 @@ export const verdict = ({ entries, severity, failOn }) => {
     // any other severity drops findings below the floor from both buckets, so
     // a below-threshold finding reads as clean rather than informational.
     const reportable = findings.filter((f) => floor < 0 || ORDER.indexOf(f.severity) >= floor);
-    const blocking = floor >= 0 ? reportable.filter((f) => failOn.includes(ENGINE_OF[f.job])) : [];
+    const engines = ENGINE_OF;
+    const blocking = floor >= 0 ? reportable.filter((f) => failOn.includes(engines[f.job])) : [];
     const lines = entries.map(({ job, document }) => {
         if (skipped.includes(job)) {
             // A skipped job always has runs: ranOf reads a document without any as one that ran.
@@ -158,7 +159,7 @@ export const verdict = ({ entries, severity, failOn }) => {
         const mine = findings.filter((f) => f.job === job);
         if (mine.length === 0)
             return `${job}: clean`;
-        const worst = [...ORDER].reverse().find((s) => mine.some((f) => f.severity === s));
+        const worst = ORDER.toReversed().find((s) => mine.some((f) => f.severity === s));
         return `${job}: ${mine.length} finding(s), highest ${worst}`;
     });
     for (const finding of findings) {
@@ -169,13 +170,7 @@ export const verdict = ({ entries, severity, failOn }) => {
     // the gate did not clear anything - "pass" is the word people and agents
     // grep for, and a laptop missing osv-scanner and semgrep must not get it.
     // The exit code stays 0 either way: nothing ran, so nothing blocks.
-    const name = blocking.length > 0
-        ? 'fail'
-        : reportable.length > 0
-            ? 'informational'
-            : skipped.length > 0
-                ? 'skipped'
-                : 'pass';
+    const name = blocking.length > 0 ? 'fail' : reportable.length > 0 ? 'informational' : skipped.length > 0 ? 'skipped' : 'pass';
     // An empty failOn is a legitimate "everything is advisory" choice, but it
     // must never look like an ordinary pass: nothing in this run could have
     // blocked, whatever it found, and that fact belongs on the one line most
@@ -212,7 +207,7 @@ const writeVerdictFile = (dir, outcome) => writeFileSync(path.join(dir, VERDICT_
 // filesystem error code that a mocked readEntries would not have anyway.
 const read = (dir) => readdirSync(dir)
     .filter((name) => name.endsWith('.sarif'))
-    .sort()
+    .toSorted()
     .map((name) => {
     const file = path.join(dir, name);
     // Kept as two separate steps, each with its own tagged error: a file
@@ -248,8 +243,9 @@ export function main(argv = process.argv.slice(2), { log = console.log, error = 
         entries = readEntries(dir);
     }
     catch (err) {
-        if (err.sarifParseError || err.sarifReadError) {
-            error(err.message);
+        const failure = err;
+        if (failure.sarifParseError || failure.sarifReadError) {
+            error(failure.message);
         }
         else {
             error(`no SARIF files in ${dir}: run a scanner first`);

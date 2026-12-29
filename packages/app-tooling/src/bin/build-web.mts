@@ -25,8 +25,15 @@ export function main(
     run = (command, args, options) => spawnSync(command, args, { stdio: 'inherit', ...options }),
     exists = existsSync,
     copy = copyFileSync,
+  }: {
+    cwd?: string;
+    log?: (line: string) => void;
+    error?: (line: string) => void;
+    run?: (command: string, args: string[], options: { cwd: string }) => { status: number | null; error?: Error };
+    exists?: (file: string) => boolean;
+    copy?: (from: string, to: string) => unknown;
   } = {},
-) {
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
   const exported = run('pnpm', ['exec', 'expo', 'export', '--platform', 'web', ...argv], { cwd });
   if (exported.error) {

@@ -4,7 +4,30 @@
 // so the app keeps calling Expo itself and this package needs no Expo import.
 import path from 'node:path';
 
-const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export interface MetroPresetOptions {
+  /** False for an app with no web target: leaves the web fixes out. */
+  web?: boolean;
+}
+
+/**
+ * A Metro `resolveRequest`. Its context and resolution are Metro's own types, which this
+ * package does not import, so they are left open: a resolver an app writes inline works on
+ * its context as it likes.
+ */
+// biome-ignore lint/suspicious/noExplicitAny: Metro's types, not this package's
+type ResolveRequest = (context: any, moduleName: string, platform: string | null) => any; // oxlint-disable-line typescript/no-explicit-any
+
+/** The part of Expo's Metro configuration this preset reads and changes. */
+export interface MetroConfigLike {
+  projectRoot: string;
+  resolver: {
+    blockList?: RegExp | RegExp[] | undefined;
+    assetExts: string[];
+    resolveRequest?: ResolveRequest | null | undefined;
+  };
+}
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * Claude Code's git worktrees under `.claude/worktrees/` are whole checkouts
@@ -14,14 +37,14 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * project root: a worktree's own root is itself under `.claude/worktrees/`,
  * so an unanchored pattern would block the whole app there.
  */
-export const worktreeBlock = (projectRoot) =>
+export const worktreeBlock = (projectRoot: string): RegExp =>
   new RegExp(`^(?:${escapeRegExp(projectRoot + path.sep)})?\\.claude[\\\\/]worktrees(?:[\\\\/]|$)`);
 
 /**
  * Every CI job checks shared-workflows out under `.workflows/`: a whole
  * repository, not the app. Matched and anchored the same way as the worktrees.
  */
-export const workflowsBlock = (projectRoot) =>
+export const workflowsBlock = (projectRoot: string): RegExp =>
   new RegExp(`^(?:${escapeRegExp(projectRoot + path.sep)})?\\.workflows(?:[\\\\/]|$)`);
 
 /**
@@ -33,23 +56,26 @@ export const workflowsBlock = (projectRoot) =>
  * Pinning the web resolution to tslib's ESM build exports the helpers
  * directly. Native bundles resolve tslib normally and are untouched.
  */
-export const webResolveRequest = (defaultResolveRequest) => (context, moduleName, platform) => {
-  const resolve = defaultResolveRequest ?? context.resolveRequest;
-  if (platform === 'web' && moduleName === 'tslib') {
-    return resolve(context, 'tslib/tslib.es6.mjs', platform);
-  }
-  return resolve(context, moduleName, platform);
-};
+export const webResolveRequest =
+  (defaultResolveRequest?: ResolveRequest | null): ResolveRequest =>
+  (context, moduleName, platform) => {
+    const resolve: ResolveRequest = defaultResolveRequest ?? context.resolveRequest;
+    if (platform === 'web' && moduleName === 'tslib') {
+      return resolve(context, 'tslib/tslib.es6.mjs', platform);
+    }
+    return resolve(context, moduleName, platform);
+  };
 
 /**
- * @param {object} config what `getDefaultConfig(__dirname)` from `expo/metro-config` returned
- * @param {object} [options]
- * @param {boolean} [options.web] false for an app with no web target: leaves the web fixes out
+ * @param config what `getDefaultConfig(__dirname)` from `expo/metro-config` returned
  * @returns the same configuration, changed
  */
-export function withSharedMetroConfig(config, { web = true } = {}) {
+export function withSharedMetroConfig<T extends MetroConfigLike>(
+  config: T,
+  { web = true }: MetroPresetOptions = {},
+): T {
   config.resolver.blockList = [
-    ...[].concat(config.resolver.blockList ?? []),
+    ...([] as RegExp[]).concat(config.resolver.blockList ?? []),
     worktreeBlock(config.projectRoot),
     workflowsBlock(config.projectRoot),
   ];

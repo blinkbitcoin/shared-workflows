@@ -1,3 +1,26 @@
+import type { Config } from 'jest';
+export interface JestPresetOptions {
+    /** The app project's `setupFiles` (environment variables). */
+    setupFiles?: string[];
+    /** The app project's own setup files; the console guard is appended. */
+    setupFilesAfterEnv?: string[];
+    /** The app's aliases, matched after msw 3's `fetch` mapping (the same key replaces it) and before the Expo stand-ins. */
+    moduleNameMapper?: Record<string, string>;
+    /** Appended to the generic list, in both projects. */
+    coveragePathIgnorePatterns?: string[];
+    /** Appended to the app project's generic list. */
+    testPathIgnorePatterns?: string[];
+    /** More packages the app project has to transform. */
+    transformPackages?: string[];
+    /** Replaces the generic list. */
+    collectCoverageFrom?: string[];
+    /** False leaves the silent-tests guard out (an adopting repository with noisy suites). */
+    consoleGuard?: boolean;
+    /** Where jest-expo and msw are read from; the working directory, where Jest and jest-expo run, by default. */
+    appRoot?: string;
+}
+/** A Jest `transform` entry: the transformer and its options. */
+export type TransformEntry = [string, Record<string, unknown>];
 /**
  * Claude Code puts git worktrees under `.claude/worktrees/<name>/`: whole
  * checkouts of the repository, each with its own node_modules. Jest's crawl
@@ -8,14 +31,14 @@
  * `modulePathIgnorePatterns` keeps their package.json files and `__mocks__`
  * out of the module map, which otherwise reports them as naming collisions.
  */
-export declare const WORKTREES = "<rootDir>/\\.claude/worktrees/";
+export declare const WORKTREES: string;
 /**
  * Every CI job checks shared-workflows out under `.workflows/`: a whole
  * repository with its own package.json files and tests, none of it the app's
  * code. Anchored to `<rootDir>` like the worktrees, so a checkout that itself
  * sits under a `.workflows/` directory still runs its own tests.
  */
-export declare const WORKFLOWS = "<rootDir>/\\.workflows/";
+export declare const WORKFLOWS: string;
 /** The directories no project walks into: module map, tests or coverage. */
 export declare const IGNORED_DIRECTORIES: string[];
 /** The file every project's `setupFilesAfterEnv` ends with: the silent-tests guard. */
@@ -25,11 +48,7 @@ export declare const CONSOLE_SETUP: string;
  * module an app does not install is never imported, so mapping it costs
  * nothing.
  */
-export declare const EXPO_MOCKS: {
-    '^expo-secure-store$': string;
-    '^expo-sqlite/kv-store$': string;
-    '^expo-updates$': string;
-};
+export declare const EXPO_MOCKS: Record<string, string>;
 /**
  * Every entry is a claim that the file has no behaviour a test could assert,
  * so the generic list is short; an app appends its own generated and
@@ -67,7 +86,7 @@ export declare const COLLECT_COVERAGE_FROM: string[];
  */
 export declare const IMPORT_META_URL_PLUGIN: string;
 /** jest-expo's `transform` key for scripts, the entry the plugin is added to. */
-export declare const SCRIPT_TRANSFORM = "\\.[jt]sx?$";
+export declare const SCRIPT_TRANSFORM: string;
 /**
  * jest-expo's script transform with `IMPORT_META_URL_PLUGIN` added to its Babel
  * options, as a `transform` map of one entry; empty when jest-expo is not
@@ -76,13 +95,9 @@ export declare const SCRIPT_TRANSFORM = "\\.[jt]sx?$";
  * they are read from its preset as installed in `appRoot`, which resolves
  * them from the working directory.
  */
-export declare function scriptTransform(appRoot: any): {
-    "\\.[jt]sx?$"?: undefined;
-} | {
-    "\\.[jt]sx?$": any[];
-};
+export declare function scriptTransform(appRoot: string): Record<string, TransformEntry>;
 /** The `moduleNameMapper` pattern for the module msw imports to intercept `fetch`. */
-export declare const MSW_FETCH_INTERCEPTOR = "^@mswjs/interceptors/fetch$";
+export declare const MSW_FETCH_INTERCEPTOR: string;
 /**
  * Under msw 3, maps its `fetch` interceptor to the browser build, as a
  * `moduleNameMapper` of one entry; empty under msw 2 and when msw is not
@@ -99,11 +114,7 @@ export declare const MSW_FETCH_INTERCEPTOR = "^@mswjs/interceptors/fetch$";
  * its package.json, so the path comes from resolving the export msw imports,
  * from msw's own directory.
  */
-export declare function mswFetchMapper(appRoot: any): {
-    "^@mswjs/interceptors/fetch$"?: undefined;
-} | {
-    "^@mswjs/interceptors/fetch$": string;
-};
+export declare function mswFetchMapper(appRoot: string): Record<string, string>;
 /**
  * The app project's `fakeTimers`: fake timers leave `queueMicrotask` real.
  * msw 3 finishes each request by emitting its response event from a
@@ -122,95 +133,6 @@ export declare const FAKE_TIMERS: {
  * The regular expression for `transformIgnorePatterns`: ignore node_modules,
  * except the packages that have to be transformed.
  */
-export declare const transformIgnorePattern: (packages: any) => string;
-/**
- * The effective Jest configuration.
- *
- * @param {object} [options]
- * @param {string[]} [options.setupFiles] the app project's `setupFiles` (environment variables)
- * @param {string[]} [options.setupFilesAfterEnv] the app project's own setup files; the console guard is appended
- * @param {Record<string, string>} [options.moduleNameMapper] the app's aliases, matched after msw 3's `fetch` mapping (the same key replaces it) and before the Expo stand-ins
- * @param {string[]} [options.coveragePathIgnorePatterns] appended to the generic list, in both projects
- * @param {string[]} [options.testPathIgnorePatterns] appended to the app project's generic list
- * @param {string[]} [options.transformPackages] more packages the app project has to transform
- * @param {string[]} [options.collectCoverageFrom] replaces the generic list
- * @param {boolean} [options.consoleGuard] false leaves the silent-tests guard out (an adopting repository with noisy suites)
- * @param {string} [options.appRoot] where jest-expo and msw are read from; the working directory, where Jest and jest-expo run, by default
- */
-export declare function createJestConfig({ setupFiles, setupFilesAfterEnv, moduleNameMapper, coveragePathIgnorePatterns, testPathIgnorePatterns, transformPackages, collectCoverageFrom, consoleGuard, appRoot, }?: {
-    appRoot?: string | undefined;
-    collectCoverageFrom?: string[] | undefined;
-    consoleGuard?: boolean | undefined;
-    coveragePathIgnorePatterns?: never[] | undefined;
-    moduleNameMapper?: {} | undefined;
-    setupFiles?: never[] | undefined;
-    setupFilesAfterEnv?: never[] | undefined;
-    testPathIgnorePatterns?: never[] | undefined;
-    transformPackages?: never[] | undefined;
-}): {
-    projects: ({
-        displayName: string;
-        preset: string;
-        testTimeout: number;
-        setupFiles: never[];
-        setupFilesAfterEnv: string[];
-        moduleNameMapper: {
-            '^expo-secure-store$': string;
-            '^expo-sqlite/kv-store$': string;
-            '^expo-updates$': string;
-            "^@mswjs/interceptors/fetch$"?: undefined;
-        } | {
-            '^expo-secure-store$': string;
-            '^expo-sqlite/kv-store$': string;
-            '^expo-updates$': string;
-            "^@mswjs/interceptors/fetch$": string;
-        };
-        fakeTimers: {
-            doNotFake: string[];
-        };
-        transform: {
-            "\\.[jt]sx?$"?: undefined;
-            '\\.mjs$': string;
-            '^.+\\.tsx?$'?: undefined;
-        } | {
-            "\\.[jt]sx?$": any[];
-            '\\.mjs$': string;
-            '^.+\\.tsx?$'?: undefined;
-        };
-        transformIgnorePatterns: string[];
-        testPathIgnorePatterns: string[];
-        modulePathIgnorePatterns: string[];
-        coveragePathIgnorePatterns: string[];
-        testEnvironment?: undefined;
-        testMatch?: undefined;
-    } | {
-        preset?: undefined;
-        setupFiles?: undefined;
-        moduleNameMapper?: undefined;
-        fakeTimers?: undefined;
-        transformIgnorePatterns?: undefined;
-        testPathIgnorePatterns?: undefined;
-        displayName: string;
-        testEnvironment: string;
-        testTimeout: number;
-        setupFilesAfterEnv: string[];
-        testMatch: string[];
-        modulePathIgnorePatterns: string[];
-        transform: {
-            '^.+\\.tsx?$': (string | {
-                presets: string[];
-            })[];
-        };
-        coveragePathIgnorePatterns: string[];
-    })[];
-    collectCoverageFrom: string[];
-    coverageReporters: string[];
-    coverageThreshold: {
-        global: {
-            lines: number;
-            branches: number;
-            functions: number;
-            statements: number;
-        };
-    };
-};
+export declare const transformIgnorePattern: (packages: string[]) => string;
+/** The effective Jest configuration. */
+export declare function createJestConfig({ setupFiles, setupFilesAfterEnv, moduleNameMapper, coveragePathIgnorePatterns, testPathIgnorePatterns, transformPackages, collectCoverageFrom, consoleGuard, appRoot, }?: JestPresetOptions): Config;

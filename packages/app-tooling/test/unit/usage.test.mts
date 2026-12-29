@@ -11,7 +11,7 @@ const BINS = ['../../src/bin/', '../../dist/bin/'].map((directory) =>
 const programs = BINS.flatMap((bin) =>
   readdirSync(bin)
     .filter((file) => /\.m?[jt]s$/.test(file) && !file.includes('.test.') && !file.endsWith('.d.mts'))
-    .map((file) => [bin, file]),
+    .map((file) => [bin, file] as const),
 );
 
 test('--help and -h ask for the usage, anywhere on the command line; nothing else does', () => {
@@ -37,21 +37,21 @@ test('usage reads a source without a #! line, and one with no header at all as e
 });
 
 test('answerHelp prints the usage of the module it is given and says so, or prints nothing', () => {
-  const printed = [];
+  const printed: string[] = [];
   const url = new URL('../../src/bin/help.mts', import.meta.url).href;
   assert.equal(
     answerHelp(['--root', 'x'], url, (text) => printed.push(text)),
     false,
   );
-  assert.deepEqual(printed, []);
+  assert.deepEqual(printed, [] as string[]);
   assert.equal(
     answerHelp(['-h'], url, (text) => printed.push(text)),
     true,
   );
   assert.equal(printed.length, 1);
-  assert.match(printed[0], /^`make help`: every `##`-documented target/);
-  assert.match(printed[0], /^ {2}help \[--root DIR\]$/m);
-  assert.doesNotMatch(printed[0], /^\/\//m);
+  assert.match(printed[0] as string, /^`make help`: every `##`-documented target/);
+  assert.match(printed[0] as string, /^ {2}help \[--root DIR\]$/m);
+  assert.doesNotMatch(printed[0] as string, /^\/\//m);
 });
 
 // The header is the one copy of each program's usage, so it is held to naming

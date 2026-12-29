@@ -15,24 +15,58 @@
 //   optional  the app has the platform, but no caller builds it in CI, so a
 //             missing tool warns and never fails.
 //
-// The stack is lib/native-stack.mjs's rule, as check-contract reads it.
+// The stack is lib/native-stack.mts's rule, as check-contract reads it.
 import path from 'node:path';
 
-export const PLATFORM_NAMES = { ios: 'iOS', android: 'Android' };
-const BUILDS = {
+/** The two platforms an app builds for. */
+export type Target = 'ios' | 'android';
+
+/** How much a platform is needed on this machine. */
+export type Level = 'skip' | 'optional' | 'required';
+
+/** A level, and why. */
+export interface Requirement {
+  level: Level;
+  reason: string;
+}
+
+/** `app` is either platform. */
+export type PlatformScope = Record<Target | 'app', Requirement>;
+
+/** The `with:` inputs the callers pass, keyed `workflow:input`. */
+interface CallerInputs {
+  get(key: string): string | undefined;
+  has(key: string): boolean;
+}
+
+/** As much of check-contract's readConsumer result as the scope reads. */
+export interface ScopeConsumer {
+  root: string;
+  pkg: object | null;
+  deps: Record<string, unknown>;
+  stack: { stack: string };
+  uses: { has(workflow: string): boolean };
+  inputs: CallerInputs;
+}
+
+type Exists = (file: string) => boolean;
+type Read = (file: string) => string | null;
+
+export const PLATFORM_NAMES: Record<Target, string> = { ios: 'iOS', android: 'Android' };
+const BUILDS: Record<Target, string[]> = {
   ios: ['build-ios.yml', 'publish-internal.yml'],
   android: ['build-android.yml', 'publish-internal.yml'],
 };
 const E2E = 'test-e2e.yml';
-const E2E_DEFAULT = { ios: false, android: true };
-const LEVELS = ['skip', 'optional', 'required'];
+const E2E_DEFAULT: Record<Target, boolean> = { ios: false, android: true };
+const LEVELS: Level[] = ['skip', 'optional', 'required'];
 
 /** app.json's expo.platforms, or null when it names none (Expo's default, both) or cannot be read. */
-export function expoPlatforms(root, read) {
+export function expoPlatforms(root: string, read: Read): unknown[] | null {
   const text = read(path.join(root, 'app.json'));
   if (text === null) return null;
   try {
-    const platforms = JSON.parse(text)?.expo?.platforms;
+    const platforms = (JSON.parse(text) as { expo?: { platforms?: unknown } } | null)?.expo?.platforms;
     return Array.isArray(platforms) ? platforms : null;
   } catch {
     return null;
@@ -44,14 +78,14 @@ export function expoPlatforms(root, read) {
  * literal input, else the workflow's default. An expression, or a `with:` the
  * reader could not parse, may turn it on, so it counts.
  */
-export function e2eRuns(inputs, target) {
+export function e2eRuns(inputs: CallerInputs, target: Target): boolean {
   const value = inputs.get(`${E2E}:${target}`) ?? (inputs.has(`${E2E}:*`) ? '${{ }}' : '');
   if (value === '') return E2E_DEFAULT[target];
   return value.includes('${{') || value === 'true';
 }
 
 /** Why the React Native app has no `target` build, or null when it has one. */
-function noBuild(consumer, target, exists, read) {
+function noBuild(consumer: ScopeConsumer, target: Target, exists: Exists, read: Read) {
   if (consumer.stack.stack === 'bare') {
     return exists(path.join(consumer.root, target)) ? null : `there is no ${target}/ native project`;
   }
@@ -60,7 +94,7 @@ function noBuild(consumer, target, exists, read) {
 }
 
 /** The workflow that builds `target` in CI, or null when none does. */
-function builtBy(consumer, target) {
+function builtBy(consumer: ScopeConsumer, target: Target) {
   const direct = BUILDS[target].find((workflow) => consumer.uses.has(workflow));
   if (direct) return direct;
   return consumer.uses.has(E2E) && e2eRuns(consumer.inputs, target) ? E2E : null;
@@ -72,7 +106,10 @@ function builtBy(consumer, target) {
  * consumer is a repository that could not be read: everything is required,
  * as nothing says otherwise.
  */
-export function platformScope(consumer, { platform = process.platform, exists, read }) {
+export function platformScope(
+  consumer: ScopeConsumer | null,
+  { platform = process.platform, exists, read }: { platform?: string; exists: Exists; read: Read },
+): PlatformScope {
   if (consumer !== null && consumer.deps['react-native'] === undefined && consumer.deps.expo === undefined) {
     const why =
       consumer.pkg === null ? 'there is no package.json' : 'package.json has no react-native or expo dependency';
@@ -82,8 +119,8 @@ export function platformScope(consumer, { platform = process.platform, exists, r
       app: { level: 'skip', reason: `no React Native app in this repository (${why})` },
     };
   }
-  const scope = {};
-  for (const target of ['ios', 'android']) {
+  const scope = {} as PlatformScope;
+  for (const target of ['ios', 'android'] as const) {
     const name = PLATFORM_NAMES[target];
     const missing = consumer === null ? null : noBuild(consumer, target, exists, read);
     const workflow = consumer === null ? null : builtBy(consumer, target);

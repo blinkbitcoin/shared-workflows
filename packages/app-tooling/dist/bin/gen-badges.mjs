@@ -32,9 +32,9 @@ import path from 'node:path';
 import { BadgeError } from '../lib/badge.mjs';
 import { isProgram } from '../lib/is-program.mjs';
 import { writeSecurityBadge } from '../lib/security-badge.mjs';
+import { answerHelp } from '../lib/usage.mjs';
 import { BADGE_DIR, SUMMARY_PATH, writeCoverageBadge } from './gen-coverage-badge.mjs';
 import { writeStatusBadge } from './gen-status-badge.mjs';
-import { answerHelp } from '../lib/usage.mjs';
 /** What to do about the coverage badge, given the Unit job's result. */
 export function coverageModeFor(unitResult) {
     if (unitResult === 'success')

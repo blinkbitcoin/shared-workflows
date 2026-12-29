@@ -4,10 +4,18 @@
 //
 // commitlint resolves this `extends` from this file's own directory, so
 // @commitlint/config-conventional is a peer dependency the app installs.
-export default {
+/** A commitlint configuration, as far as this base writes it. */
+export interface CommitlintConfig {
+  extends: string[];
+  rules: Record<string, [number, ...unknown[]]>;
+}
+
+const config: CommitlintConfig = {
   extends: ['@commitlint/config-conventional'],
   rules: {
     'body-max-line-length': [0],
     'footer-max-line-length': [0],
   },
 };
+
+export default config;

@@ -153,7 +153,7 @@ expect() {
 }
 
 @test "a change to any other package runs package alone" {
-  # make test-package covers every package under packages/, not only app-tooling.
+  # The Package job runs every package's suite, not only app-tooling's.
   gates_for "packages/another-package/lib/x.mjs"
   expect false false true
 }

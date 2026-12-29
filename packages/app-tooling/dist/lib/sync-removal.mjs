@@ -1,11 +1,11 @@
 // What sync-tooling removes of a tool another one replaces in this family:
-// ESLint, which oxlint and Biome replace (lib/sync-eslint.mjs), and Prettier,
-// which Biome replaces (lib/sync-prettier.mjs). An app that keeps such a tool's
+// ESLint, which oxlint and Biome replace (lib/sync-eslint.mts), and Prettier,
+// which Biome replaces (lib/sync-prettier.mts). An app that keeps such a tool's
 // configuration and packages has an editor that still finds and runs it, and a
 // knip that reports the packages unused. Each tool is a description, and this
 // module reads the app through it: the configuration and ignore files, the
 // configuration key in package.json, the packages only the tool uses, and the
-// scripts that still run it (lib/sync-scripts.mjs).
+// scripts that still run it (lib/sync-scripts.mts).
 //
 // Some of a tool's packages other code imports too: `globals` in a browser
 // script, a TypeScript ESLint parser in a codegen script, `prettier` in a
@@ -14,17 +14,6 @@
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { scriptsRunning } from './sync-scripts.mjs';
-/**
- * A tool sync-tooling removes, as lib/sync-eslint.mjs and lib/sync-prettier.mjs
- * describe one.
- * @typedef {object} RemovedTool
- * @property {string} command the program a script runs it by
- * @property {string[]} configurations the names it reads a configuration from
- * @property {string[]} ignoreFiles its ignore files, which nothing reads once it is gone
- * @property {string} configKey its configuration key in package.json
- * @property {(name: string) => boolean} isOnly whether a package is only the tool's
- * @property {(name: string) => boolean} mayBeImported whether other code may import such a package
- */
 const FIELDS = ['dependencies', 'devDependencies'];
 const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 /** Directories no app source lives in: installed packages, native projects and build output. */
@@ -62,11 +51,12 @@ const importsPackage = (text, name) => new RegExp(`(?:\\bfrom\\s*|\\bimport\\s*\
  * `{ name, files }` (empty when none do), the scripts that run the tool
  * (scriptsRunning), and whether package.json holds the tool's configuration
  * key. `list(root)` names the app's source files.
- * @param {RemovedTool} tool
  */
 export function removalPlan(tool, pkg, root, io, list = sourceFiles) {
     const files = [...tool.configurations, ...tool.ignoreFiles].filter((name) => io.exists(path.join(root, name)));
-    const candidates = [...new Set(FIELDS.flatMap((field) => Object.keys(pkg[field] ?? {}).filter((name) => tool.isOnly(name) && tool.mayBeImported(name))))];
+    const candidates = [
+        ...new Set(FIELDS.flatMap((field) => Object.keys(pkg[field] ?? {}).filter((name) => tool.isOnly(name) && tool.mayBeImported(name)))),
+    ];
     // The tree is read only when there is such a package to keep or drop.
     const texts = candidates.length === 0
         ? []
@@ -84,18 +74,24 @@ export function removalPlan(tool, pkg, root, io, list = sourceFiles) {
                 packages.push({ name, field });
         }
     }
-    return { files, packages, kept, scripts: scriptsRunning(pkg.scripts, tool.command), configKey: Object.hasOwn(pkg, tool.configKey) };
+    return {
+        files,
+        packages,
+        kept,
+        scripts: scriptsRunning(pkg.scripts, tool.command),
+        configKey: Object.hasOwn(pkg, tool.configKey),
+    };
 }
 /**
  * `pkg` without the packages `plan.packages` names, and without the tool's
  * configuration key when the plan found one.
- * @param {RemovedTool} tool
  */
 export function withoutTool(tool, pkg, plan) {
     const out = { ...pkg };
     for (const { name, field } of plan.packages) {
-        out[field] = { ...out[field] };
-        delete out[field][name];
+        const left = { ...out[field] };
+        delete left[name];
+        out[field] = left;
     }
     if (plan.configKey)
         delete out[tool.configKey];

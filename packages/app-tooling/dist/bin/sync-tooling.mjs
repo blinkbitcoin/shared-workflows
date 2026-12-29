@@ -84,20 +84,20 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { activeProfiles, callerInputs, callersUse, check, defaultIo, readConsumer, readContract, readInterfaces, resolved } from './check-contract.mjs';
 import { isProgram } from '../lib/is-program.mjs';
-import { atRef, existingRef, gitignoreMissing, gitignoreWith, installsHooks, loopingScripts, makeBlock, makefileSynced, miseSynced, MAKE_INCLUDE, PREPARE, starter, wantedCallers, wantedFiles, withoutE2e, } from '../lib/sync-files.mjs';
+import { callerPins, isCommit, linkedDeps, linkSpec, refFromRemote, SHARED, sharedDeps, specFor, } from '../lib/pin.mjs';
+import { applyDevDependencies, describeDevDependencyDrift, devDependencyDrift, readDevDependencies, wantedDevDependencies, wantedExpoPackages, } from '../lib/sync-dependencies.mjs';
+import { ESLINT_IGNORE_FILES, eslintPlan, withoutEslint } from '../lib/sync-eslint.mjs';
+import { atRef, existingRef, gitignoreMissing, gitignoreWith, installsHooks, loopingScripts, MAKE_INCLUDE, makeBlock, makefileSynced, miseSynced, PREPARE, starter, wantedCallers, wantedFiles, withoutE2e, } from '../lib/sync-files.mjs';
 import { flowsDirectory, nextSteps } from '../lib/sync-next-steps.mjs';
-import { applyDevDependencies, describeDevDependencyDrift, devDependencyDrift, readDevDependencies, wantedDevDependencies, wantedExpoPackages } from '../lib/sync-dependencies.mjs';
-import { SHARED_SCRIPTS, sharedCommand, withScripts } from '../lib/sync-scripts.mjs';
-import { migratedPackage, migrationNotes, migrationPlan, workspaceYaml } from '../lib/sync-package-manager.mjs';
+import { migratedPackage, migrationNotes, migrationPlan, workspaceYaml, } from '../lib/sync-package-manager.mjs';
 import { platformFilesPlan } from '../lib/sync-platform-files.mjs';
+import { PRETTIER_IGNORE_FILES, prettierPlan, withoutPrettier } from '../lib/sync-prettier.mjs';
+import { SHARED_SCRIPTS, sharedCommand, withScripts } from '../lib/sync-scripts.mjs';
 import { tsconfigManual } from '../lib/sync-tsconfig.mjs';
 import { WORKSPACE, workspaceWithBuilds } from '../lib/sync-workspace.mjs';
-import { ESLINT_IGNORE_FILES, eslintPlan, withoutEslint } from '../lib/sync-eslint.mjs';
-import { PRETTIER_IGNORE_FILES, prettierPlan, withoutPrettier } from '../lib/sync-prettier.mjs';
-import { callerPins, isCommit, linkedDeps, linkSpec, refFromRemote, SHARED, sharedDeps, specFor } from '../lib/pin.mjs';
 import { answerHelp } from '../lib/usage.mjs';
+import { activeProfiles, callerInputs, callersUse, check, defaultIo, readConsumer, readContract, readInterfaces, resolved, } from './check-contract.mjs';
 const PACKAGE = '@blinkbitcoin/app-tooling';
 const PACKAGE_DIR = '/packages/app-tooling';
 /** The config plugin withPlatformVersions adds to an Expo app's configuration. */
@@ -186,7 +186,7 @@ const where = (pin) => `${pin.file}:${pin.line} @${pin.ref}`;
  * Where to pin this package, as `{ ref, source, pins }`: --ref when given
  * (source '--ref'); else the one ref the app's workflows call shared-workflows
  * at (source 'workflows'), so the package and the workflows are one commit;
- * else v0 (source 'default'). `pins` is every call (lib/pin.mjs callerPins, the
+ * else v0 (source 'default'). `pins` is every call (lib/pin.mts callerPins, the
  * one-pin row's reader). Workflows that call two or more refs are `{ error }`,
  * naming each call and the fix.
  */
@@ -216,7 +216,9 @@ export function notAClone(dir, io) {
     catch {
         name = null;
     }
-    return name === PACKAGE ? null : `--from ${dir}: ${file} is not ${PACKAGE} (it names ${name === null ? 'nothing readable' : name}): give the root of a shared-workflows clone or worktree`;
+    return name === PACKAGE
+        ? null
+        : `--from ${dir}: ${file} is not ${PACKAGE} (it names ${name === null ? 'nothing readable' : name}): give the root of a shared-workflows clone or worktree`;
 }
 /**
  * What sync-tooling would change in an app, as `{ missingScripts,
@@ -235,11 +237,11 @@ export function notAClone(dir, io) {
  * when it is), the scripts that loop through sync/app.mk, how to move the app
  * to pnpm (null when it is on pnpm), whether it lacks this package, and the
  * platform versions in its own files (`{ edits, manual }`,
- * lib/sync-platform-files.mjs), and each step TypeScript 7 needs in its
- * tsconfig.json (lib/sync-tsconfig.mjs), each caller that passes an older
+ * lib/sync-platform-files.mts), and each step TypeScript 7 needs in its
+ * tsconfig.json (lib/sync-tsconfig.mts), each caller that passes an older
  * hosted macOS image as macos-runner, and the ESLint and the Prettier
- * configuration, packages and scripts to remove or rewrite (lib/sync-eslint.mjs,
- * lib/sync-prettier.mjs).
+ * configuration, packages and scripts to remove or rewrite (lib/sync-eslint.mts,
+ * lib/sync-prettier.mts).
  *
  * The CI callers it would create are counted as there already: they decide the
  * profiles, so a fresh app gets what its new callers need in the same run. A
@@ -255,9 +257,15 @@ export function plan(given, contract, devDependencies) {
         const text = atRef(starter(file.from), ref);
         return { ...file, text: flows ? text : withoutE2e(text), caller: true };
     })
-        .filter((file) => !given.io.exists(path.join(given.root, file.path)) && ![...callersUse([file])].some((workflow) => called.has(workflow)));
-    const callers = [...given.callers, ...newCallers.map((file) => ({ name: path.basename(file.path), text: file.text }))];
+        .filter((file) => !given.io.exists(path.join(given.root, file.path)) &&
+        ![...callersUse([file])].some((workflow) => called.has(workflow)));
+    const callers = [
+        ...given.callers,
+        ...newCallers.map((file) => ({ name: path.basename(file.path), text: file.text })),
+    ];
     const consumer = { ...given, callers, uses: callersUse(callers), inputs: callerInputs(callers) };
+    // There is one: every caller of plan has read a package.json.
+    const pkg = consumer.pkg;
     const results = check(contract, consumer);
     const app = { stack: consumer.stack.stack, profiles: activeProfiles(contract, consumer.uses) };
     const missingScripts = {};
@@ -286,32 +294,42 @@ export function plan(given, contract, devDependencies) {
         if (req.kind !== 'package-script' || !(req.profile in gates))
             continue;
         const { target } = resolved(req, consumer.inputs);
-        if (consumer.ciScripts.on.has(target) && !gates[req.profile].includes(target))
-            gates[req.profile].push(target);
+        const profile = gates[req.profile];
+        // check() recorded the scripts CI runs on the consumer.
+        if (consumer.ciScripts.on.has(target) && !profile.includes(target))
+            profile.push(target);
     }
     const makeText = consumer.io.read(path.join(consumer.root, 'Makefile'));
     const makefile = { ...makefileSynced(makeText, makeBlock(gates)), created: makeText === null };
     // A script that runs a shared target whose recipe runs that script back
     // loops once the Makefile includes sync/app.mk. The shared command replaces
     // it; a script with none (want null) is the app's to fix.
-    const loops = (makefile.foreign ? [] : loopingScripts(consumer.scripts)).map((name) => ({ name, have: consumer.scripts[name], want: SHARED_SCRIPTS[name] ?? null }));
-    const eslint = eslintPlan(consumer.pkg, consumer.root, consumer.io);
+    const loops = (makefile.foreign ? [] : loopingScripts(consumer.scripts)).map((name) => ({
+        name,
+        have: consumer.scripts[name],
+        want: SHARED_SCRIPTS[name] ?? null,
+    }));
+    const eslint = eslintPlan(pkg, consumer.root, consumer.io);
     // Prettier's scripts are read as ESLint's rewrite leaves them, so a script
     // that runs both loses both, and the two rewrites apply in this order.
-    const prettier = prettierPlan({ ...consumer.pkg, scripts: withScripts(consumer.pkg.scripts, eslint.scripts) }, consumer.root, consumer.io);
+    const prettier = prettierPlan({ ...pkg, scripts: withScripts(pkg.scripts, eslint.scripts) }, consumer.root, consumer.io);
     // A script that runs ESLint or Prettier is rewritten, not noted as the app's own.
     const rewritten = new Set([...eslint.scripts, ...prettier.scripts].map((script) => script.name));
     const differing = Object.entries(SHARED_SCRIPTS)
-        .filter(([name, command]) => consumer.scripts[name] !== undefined && consumer.scripts[name] !== command && !loops.some((loop) => loop.name === name))
+        .filter(([name, command]) => consumer.scripts[name] !== undefined &&
+        consumer.scripts[name] !== command &&
+        !loops.some((loop) => loop.name === name))
         .filter(([name]) => !rewritten.has(name))
         .map(([name, command]) => ({ name, have: consumer.scripts[name], want: command }));
     return {
         missingScripts,
         scriptsWithoutSharedCommand,
         differing,
-        drift: devDependencyDrift(consumer.pkg, wanted),
+        drift: devDependencyDrift(pkg, wanted),
         missingExpoPackages: wantedExpoPackages(devDependencies, app).filter((name) => consumer.deps[name] === undefined),
-        packagesNotInstalled: wanted.filter(({ name, version }) => installedVersion(consumer, name) !== version).map(({ name }) => name),
+        packagesNotInstalled: wanted
+            .filter(({ name, version }) => installedVersion(consumer, name) !== version)
+            .map(({ name }) => name),
         files: [
             ...newCallers,
             ...wantedFiles(app, consumer.deps)
@@ -323,7 +341,7 @@ export function plan(given, contract, devDependencies) {
         hooksNotInstalled: prepare !== undefined && !installsHooks(prepare),
         makefile,
         loops,
-        migration: migrationPlan(consumer.pkg, (name) => consumer.io.exists(path.join(consumer.root, name))),
+        migration: migrationPlan(pkg, (name) => consumer.io.exists(path.join(consumer.root, name))),
         appToolingMissing: consumer.deps[PACKAGE] === undefined,
         platformFiles: platformFilesPlan(consumer.stack.stack, consumer.root, consumer.io),
         tsconfig: tsconfigManual(consumer.root, consumer.io),
@@ -402,7 +420,9 @@ function describeRemoval(tool, removal) {
         ...removal.files.map((file) => tool.ignoreFiles.includes(file)
             ? `${file} is ${tool.name}'s ignore file, which nothing reads once ${tool.name} is gone: sync-tooling deletes it; ${tool.paths}`
             : `${file} is ${tool.configuration}, ${tool.which}: sync-tooling deletes it; ${tool.options}`),
-        ...(removal.configKey ? [`package.json holds ${tool.holdsKey}, ${tool.which}: sync-tooling drops it; ${tool.options}`] : []),
+        ...(removal.configKey
+            ? [`package.json holds ${tool.holdsKey}, ${tool.which}: sync-tooling drops it; ${tool.options}`]
+            : []),
         ...removal.packages.map(({ name, field }) => `${name} is only for ${tool.name}, ${tool.which}: sync-tooling drops it from ${field}`),
         ...removal.scripts.map((script) => describeRemovedScript(tool, script)),
     ];
@@ -415,7 +435,9 @@ function describeRemoval(tool, removal) {
  * configuration does not apply it yet, that package is added with pnpm add.
  */
 function viaPnpm(changes) {
-    return changes.platformFiles.manual.length > 0 ? changes.missingExpoPackages.filter((name) => name === BUILD_PROPERTIES) : [];
+    return changes.platformFiles.manual.length > 0
+        ? changes.missingExpoPackages.filter((name) => name === BUILD_PROPERTIES)
+        : [];
 }
 /**
  * What is out of sync, in words, as `{ problems, manual, notes }`: each
@@ -423,13 +445,15 @@ function viaPnpm(changes) {
  * cannot fix, the required scripts with no shared command, the looping ones
  * with none, and the platform versions a program cannot write (an Expo
  * configuration, the iOS scene lifecycle), what TypeScript 7 refuses in the
- * app's tsconfig.json (lib/sync-tsconfig.mjs) and a caller on an older hosted
+ * app's tsconfig.json (lib/sync-tsconfig.mts) and a caller on an older hosted
  * macOS image; each note is a script the app keeps as its own.
  */
 export function describePlan(changes) {
     const manual = [
         ...changes.scriptsWithoutSharedCommand.map((name) => `"${name}" is required and there is no shared command for it: add it to package.json by hand`),
-        ...changes.loops.filter((loop) => loop.want === null).map((loop) => `${looping(loop)}: give it a command of its own`),
+        ...changes.loops
+            .filter((loop) => loop.want === null)
+            .map((loop) => `${looping(loop)}: give it a command of its own`),
         ...changes.platformFiles.manual,
         ...changes.tsconfig,
         ...changes.runners,
@@ -439,28 +463,58 @@ export function describePlan(changes) {
         manual,
         problems: [
             ...(changes.migration
-                ? [`the app is on ${changes.migration.manager}${changes.migration.lockfiles.length > 0 ? ` (${changes.migration.lockfiles.join(', ')})` : ''}: sync-tooling moves it to pnpm`]
+                ? [
+                    `the app is on ${changes.migration.manager}${changes.migration.lockfiles.length > 0 ? ` (${changes.migration.lockfiles.join(', ')})` : ''}: sync-tooling moves it to pnpm`,
+                ]
                 : []),
-            ...(changes.appToolingMissing ? [`${PACKAGE} is not a dependency: sync-tooling adds it at the commit the workflows call shared-workflows at (the commit v0 names when they call none, or the one --ref names)`] : []),
+            ...(changes.appToolingMissing
+                ? [
+                    `${PACKAGE} is not a dependency: sync-tooling adds it at the commit the workflows call shared-workflows at (the commit v0 names when they call none, or the one --ref names)`,
+                ]
+                : []),
             ...manual,
             ...Object.entries(changes.missingScripts).map(([name, command]) => `the "${name}" script is missing; the shared one is "${command}"`),
-            ...changes.loops.filter((loop) => loop.want !== null).map((loop) => `${looping(loop)}; the shared one is "${loop.want}"`),
+            ...changes.loops
+                .filter((loop) => loop.want !== null)
+                .map((loop) => `${looping(loop)}; the shared one is "${loop.want}"`),
             ...changes.drift.map(describeDevDependencyDrift),
             ...changes.missingExpoPackages.map((name) => viaPnpm(changes).includes(name)
                 ? `${name} is missing: sync-tooling adds it with pnpm add at the version the Expo SDK bundles, because expo install fails on a configuration that does not apply withPlatformVersions yet`
                 : `${name} is missing: expo install ${name}`),
             ...changes.files.map((file) => `${file.path} is missing; the shared starter is ${path.posix.normalize(`sync/files/${file.from}`)}`),
             ...changes.gitignore.map((dir) => `.gitignore does not ignore ${dir}/`),
-            ...(changes.workspace.added.length > 0 ? [`${WORKSPACE} does not allow the build scripts of ${changes.workspace.added.join(', ')} (allowBuilds), so pnpm 12 refuses the install: sync-tooling adds them`] : []),
-            ...(changes.mise ? ['.mise.toml does not hold the shared tools at their pinned versions, between # app-tooling:start and # app-tooling:end'] : []),
-            ...(changes.makefile.text === null ? [] : [changes.makefile.created ? 'Makefile is missing; the shared one includes sync/app.mk' : 'the Makefile does not hold the gates CI runs for this app, between # app-tooling:start and # app-tooling:end']),
+            ...(changes.workspace.added.length > 0
+                ? [
+                    `${WORKSPACE} does not allow the build scripts of ${changes.workspace.added.join(', ')} (allowBuilds), so pnpm 12 refuses the install: sync-tooling adds them`,
+                ]
+                : []),
+            ...(changes.mise
+                ? [
+                    '.mise.toml does not hold the shared tools at their pinned versions, between # app-tooling:start and # app-tooling:end',
+                ]
+                : []),
+            ...(changes.makefile.text === null
+                ? []
+                : [
+                    changes.makefile.created
+                        ? 'Makefile is missing; the shared one includes sync/app.mk'
+                        : 'the Makefile does not hold the gates CI runs for this app, between # app-tooling:start and # app-tooling:end',
+                ]),
             ...changes.platformFiles.edits.map((edit) => `${edit.path} is below the platform versions: sync-tooling raises ${edit.change}`),
             ...REMOVED.flatMap((tool) => describeRemoval(tool, changes[tool.key])),
         ],
         notes: [
             ...changes.differing.map(({ name, have, want }) => `the "${name}" script is the app's own ("${have}"); the shared one is "${want}"`),
-            ...(changes.hooksNotInstalled ? [`the "prepare" script is the app's own and does not run ${PREPARE}, so the git hooks are not installed: add it`] : []),
-            ...(changes.makefile.foreign ? [`the Makefile is the app's own and does not include the shared targets: put "${MAKE_INCLUDE}" at its top, delete the targets that file defines, and run sync-tooling`] : []),
+            ...(changes.hooksNotInstalled
+                ? [
+                    `the "prepare" script is the app's own and does not run ${PREPARE}, so the git hooks are not installed: add it`,
+                ]
+                : []),
+            ...(changes.makefile.foreign
+                ? [
+                    `the Makefile is the app's own and does not include the shared targets: put "${MAKE_INCLUDE}" at its top, delete the targets that file defines, and run sync-tooling`,
+                ]
+                : []),
             ...REMOVED.flatMap((tool) => changes[tool.key].kept).map(({ name, files }) => `${name} stays in package.json: ${files.join(', ')} import${files.length === 1 ? 's' : ''} it`),
         ],
     };
@@ -473,24 +527,43 @@ export function describePlan(changes) {
  * sync-tooling can run there: without this package installed, and under which
  * package manager. The doctor's repository section.
  */
-export function syncFindings(root, { io = defaultIo, contract = readContract(), devDependencies = readDevDependencies() } = {}) {
+export function syncFindings(root, { io = defaultIo, contract = readContract(), devDependencies = readDevDependencies(), } = {}) {
     let consumer;
     try {
         consumer = readConsumer(root, io);
     }
     catch (e) {
         const problem = e.message.replace(/^::error::/, '');
-        return { problems: [problem], manual: [problem], notes: [], appToolingMissing: false, packageManager: 'pnpm', predates: null, linked: [] };
+        return {
+            problems: [problem],
+            manual: [problem],
+            notes: [],
+            appToolingMissing: false,
+            packageManager: 'pnpm',
+            predates: null,
+            linked: [],
+        };
     }
     if (consumer.pkg === null)
         return null;
     const changes = plan(consumer, contract, devDependencies);
     const { problems, manual, notes } = describePlan(changes);
-    return { problems, manual, notes, appToolingMissing: changes.appToolingMissing, packageManager: changes.migration?.manager ?? 'pnpm', predates: predatesSyncTooling(consumer.root, consumer.io), linked: linkedDeps(consumer.pkg) };
+    return {
+        problems,
+        manual,
+        notes,
+        appToolingMissing: changes.appToolingMissing,
+        packageManager: changes.migration?.manager ?? 'pnpm',
+        predates: predatesSyncTooling(consumer.root, consumer.io),
+        linked: linkedDeps(consumer.pkg),
+    };
 }
 /** shared-workflows' tags and branches, as `git ls-remote` lists them; throws when git cannot list them. */
 function listShared(exec) {
-    return String(exec('git', ['ls-remote', '--tags', '--heads', `https://github.com/${SHARED}.git`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+    return String(exec('git', ['ls-remote', '--tags', '--heads', `https://github.com/${SHARED}.git`], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+    }));
 }
 /** What `ref` names in shared-workflows, as `{ commit, version }`, or null; throws when git cannot list it. */
 function resolveSharedRef(ref, exec) {
@@ -504,7 +577,8 @@ function resolveSharedRef(ref, exec) {
  */
 function migrate(consumer, { exec, write, log, error }) {
     const at = (name) => path.join(consumer.root, name);
-    const migration = migrationPlan(consumer.pkg, (name) => consumer.io.exists(at(name)));
+    const pkg = consumer.pkg;
+    const migration = migrationPlan(pkg, (name) => consumer.io.exists(at(name)));
     if (migration === null)
         return false;
     let version;
@@ -516,7 +590,7 @@ function migrate(consumer, { exec, write, log, error }) {
         return null;
     }
     const hadPnpmLock = consumer.io.exists(at('pnpm-lock.yaml'));
-    write(at('package.json'), json(migratedPackage(consumer.pkg, migration, version)));
+    write(at('package.json'), json(migratedPackage(pkg, migration, version)));
     if (migration.workspaces)
         write(at('pnpm-workspace.yaml'), workspaceYaml(migration.workspaces));
     if (migration.importLockfile) {
@@ -531,7 +605,11 @@ function migrate(consumer, { exec, write, log, error }) {
     const removed = hadPnpmLock ? migration.lockfiles : [...migration.lockfiles, 'node_modules'];
     for (const name of removed)
         rmSync(at(name), { recursive: true, force: true });
-    const lock = migration.importLockfile ? 'pnpm-lock.yaml imported from it' : hadPnpmLock ? 'pnpm-lock.yaml kept' : 'pnpm-lock.yaml written by the install';
+    const lock = migration.importLockfile
+        ? 'pnpm-lock.yaml imported from it'
+        : hadPnpmLock
+            ? 'pnpm-lock.yaml kept'
+            : 'pnpm-lock.yaml written by the install';
     log(`moved from ${migration.manager} to pnpm ${version}: ${lock}; removed ${removed.join(', ') || 'nothing'}`);
     for (const { name, have, want } of migration.scripts.changed)
         log(`the "${name}" script: "${have}" -> "${want}"`);
@@ -562,7 +640,9 @@ function pinTarget(source, { exec, log, error }) {
     }
     const found = refFromRemote(listing, source.ref);
     if (found === null) {
-        const called = source.source === 'workflows' ? `, which the workflows call (${source.pins.map(where).join(', ')}): move them to a tag or commit that is there, or give --ref` : '';
+        const called = source.source === 'workflows'
+            ? `, which the workflows call (${source.pins.map(where).join(', ')}): move them to a tag or commit that is there, or give --ref`
+            : '';
         error(`sync-tooling: ${source.ref} is no tag, branch or commit of ${SHARED}${called}`);
         return 1;
     }
@@ -582,19 +662,21 @@ function pinTarget(source, { exec, log, error }) {
  * with --no-install, and when only --ref brought it here and the package is at
  * that commit already.
  */
-function bootstrap(consumer, args, { refOnly }, { exec, write, log, error, io, devDependencies }) {
+function bootstrap(consumer, args, { refOnly }, effects) {
+    const { exec, write, log, error, io, devDependencies } = effects;
+    const manifest = consumer.pkg;
     const have = consumer.deps[PACKAGE] ?? null;
-    const field = consumer.pkg.dependencies?.[PACKAGE] === undefined ? 'devDependencies' : 'dependencies';
+    const field = manifest.dependencies?.[PACKAGE] === undefined ? 'devDependencies' : 'dependencies';
     let want;
     let said;
     let source = null;
     if (args.from === null) {
         source = pinSource(consumer.callers, args.ref);
-        if (source.error) {
+        if (source.error !== undefined) {
             error(source.error);
             return 2;
         }
-        const found = pinTarget(source, { exec, log, error });
+        const found = pinTarget(source, effects);
         if (typeof found === 'number')
             return found;
         want = specFor(found.commit, PACKAGE_DIR);
@@ -610,13 +692,20 @@ function bootstrap(consumer, args, { refOnly }, { exec, write, log, error, io, d
         want = linkSpec(path.join(args.from, PACKAGE_DIR));
         said = `${have === null ? 'added' : 'linked'} ${PACKAGE} as ${want}, no request to GitHub; doctor and check-contract fail on a link, so run sync-tooling without --from before this is merged`;
     }
-    const pkg = applyDevDependencies(consumer.pkg, [{ name: PACKAGE, have, want, field }]);
+    const pkg = applyDevDependencies(manifest, [{ name: PACKAGE, have, want, field }]);
     write(path.join(consumer.root, 'package.json'), json(pkg));
     log(said);
     if (!args.install)
         return null;
     allowBuilds(consumer.root, io, devDependencies.allowBuilds, { write, log });
-    const handOff = ['exec', 'sync-tooling', '--root', consumer.root, ...(args.nativeStack ? ['--native-stack', args.nativeStack] : []), ...(args.from === null ? [] : ['--from', args.from])];
+    const handOff = [
+        'exec',
+        'sync-tooling',
+        '--root',
+        consumer.root,
+        ...(args.nativeStack ? ['--native-stack', args.nativeStack] : []),
+        ...(args.from === null ? [] : ['--from', args.from]),
+    ];
     for (const command of [['install'], handOff]) {
         const old = command === handOff ? predatesSyncTooling(consumer.root, io) : null;
         if (old !== null) {
@@ -632,7 +721,9 @@ function bootstrap(consumer, args, { refOnly }, { exec, write, log, error, io, d
             exec('pnpm', command, { cwd: consumer.root, stdio: 'inherit' });
         }
         catch {
-            error(command[0] === 'install' ? pnpmFailed('install') : `sync-tooling: pnpm ${command.slice(0, 2).join(' ')} failed: see its output above, then run sync-tooling again`);
+            error(command[0] === 'install'
+                ? pnpmFailed('install')
+                : `sync-tooling: pnpm ${command.slice(0, 2).join(' ')} failed: see its output above, then run sync-tooling again`);
             return 1;
         }
     }
@@ -650,6 +741,7 @@ function packageRef(consumer, starterRef, { exec, log }) {
     if (commit === null || !isCommit(commit))
         return null;
     try {
+        // A full SHA always resolves to itself.
         const { version } = resolveSharedRef(commit, exec);
         if (version !== null)
             return `${commit} # ${version}`;
@@ -668,7 +760,8 @@ function packageRef(consumer, starterRef, { exec, log }) {
  * release as a downgrade.
  */
 function addBundled(consumer, name, { exec, log, error }) {
-    const bundled = JSON.parse(consumer.io.read(path.join(consumer.root, 'node_modules', 'expo', 'bundledNativeModules.json')) ?? '{}')[name] ?? null;
+    const versions = JSON.parse(consumer.io.read(path.join(consumer.root, 'node_modules', 'expo', 'bundledNativeModules.json')) ?? '{}');
+    const bundled = versions[name] ?? null;
     if (bundled === null) {
         error(`sync-tooling: node_modules/expo/bundledNativeModules.json names no version of ${name}: check that pnpm install put expo there, then run sync-tooling again`);
         return false;
@@ -677,10 +770,15 @@ function addBundled(consumer, name, { exec, log, error }) {
     let output;
     try {
         // Captured, so a trust refusal can be named; passed through either way.
-        output = exec('pnpm', ['add', spec], { cwd: consumer.root, encoding: 'utf8', stdio: ['inherit', 'pipe', 'pipe'] });
+        output = exec('pnpm', ['add', spec], {
+            cwd: consumer.root,
+            encoding: 'utf8',
+            stdio: ['inherit', 'pipe', 'pipe'],
+        });
     }
     catch (e) {
-        const said = [e.stdout, e.stderr].join('').trimEnd();
+        const { stdout, stderr } = e;
+        const said = [stdout, stderr].join('').trimEnd();
         if (said !== '')
             error(said);
         const refused = /trust\s+downgrade\s+for\s+"([^"]+)"/i.exec(said)?.[1];
@@ -703,7 +801,7 @@ export function main(argv = process.argv.slice(2), { cwd = process.cwd(), log = 
     // process runs with it off. Harmless without corepack.
     const exec = (command, commandArgs, options) => spawn(command, commandArgs, { ...options, env: { ...process.env, ...options.env, COREPACK_ENABLE_STRICT: '0' } });
     const args = parseArgs(argv, cwd);
-    if (args.error) {
+    if (args.error !== undefined) {
         error(args.error);
         return 2;
     }
@@ -767,7 +865,11 @@ export function main(argv = process.argv.slice(2), { cwd = process.cwd(), log = 
     const changed = added.length > 0 || unlooped.length > 0 || changes.drift.length > 0 || removesFromPackage;
     if (changed) {
         const pkg = withoutPrettier(withoutEslint(applyDevDependencies(consumer.pkg, changes.drift), changes.eslint), changes.prettier);
-        const scripts = { ...consumer.scripts, ...changes.missingScripts, ...Object.fromEntries(unlooped.map((loop) => [loop.name, loop.want])) };
+        const scripts = {
+            ...consumer.scripts,
+            ...changes.missingScripts,
+            ...Object.fromEntries(unlooped.map((loop) => [loop.name, loop.want])),
+        };
         // In REMOVED's order: Prettier's rewrite reads what ESLint's leaves (plan).
         pkg.scripts = withScripts(withScripts(scripts, changes.eslint.scripts), changes.prettier.scripts);
         write(path.join(consumer.root, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`);
@@ -784,7 +886,9 @@ export function main(argv = process.argv.slice(2), { cwd = process.cwd(), log = 
             for (const { name, field } of removal.packages)
                 log(`dropped ${name} from ${field}: ${tool.because}`);
             for (const { name, have, want } of removal.scripts) {
-                log(want === null ? `deleted the "${name}" script ("${have}"): it ran only ${tool.name}` : `the "${name}" script: "${have}" -> "${want}": ${tool.because}`);
+                log(want === null
+                    ? `deleted the "${name}" script ("${have}"): it ran only ${tool.name}`
+                    : `the "${name}" script: "${have}" -> "${want}": ${tool.because}`);
             }
         }
     }
@@ -797,7 +901,9 @@ export function main(argv = process.argv.slice(2), { cwd = process.cwd(), log = 
     // The files need no install: a starter is written only where there is none,
     // and the two kept-current files only where they differ.
     const starters = changes.files.filter((file) => file.caller);
-    const callerRef = starters.length > 0 && existingRef(consumer.callers) === null ? packageRef(consumer, existingRef(starters), effects) : null;
+    const callerRef = starters.length > 0 && existingRef(consumer.callers) === null
+        ? packageRef(consumer, existingRef(starters), effects)
+        : null;
     for (const file of changes.files) {
         mkdirSync(path.dirname(path.join(consumer.root, file.path)), { recursive: true });
         write(path.join(consumer.root, file.path), file.caller && callerRef !== null ? atRef(file.text, callerRef) : file.text);
@@ -816,7 +922,9 @@ export function main(argv = process.argv.slice(2), { cwd = process.cwd(), log = 
     }
     if (changes.makefile.text !== null) {
         write(path.join(consumer.root, 'Makefile'), changes.makefile.text);
-        log(changes.makefile.created ? 'created Makefile' : 'Makefile: the gates CI runs written between # app-tooling:start and # app-tooling:end');
+        log(changes.makefile.created
+            ? 'created Makefile'
+            : 'Makefile: the gates CI runs written between # app-tooling:start and # app-tooling:end');
     }
     for (const edit of changes.platformFiles.edits) {
         write(path.join(consumer.root, edit.path), edit.text);
@@ -824,7 +932,13 @@ export function main(argv = process.argv.slice(2), { cwd = process.cwd(), log = 
     }
     if (changes.workspace.text !== null)
         allowBuilds(consumer.root, consumer.io, devDependencies.allowBuilds, effects);
-    const wrote = REMOVED.some(({ key }) => changes[key].files.length > 0) || changes.files.length > 0 || changes.gitignore.length > 0 || changes.mise !== null || changes.makefile.text !== null || changes.platformFiles.edits.length > 0 || changes.workspace.text !== null;
+    const wrote = REMOVED.some(({ key }) => changes[key].files.length > 0) ||
+        changes.files.length > 0 ||
+        changes.gitignore.length > 0 ||
+        changes.mise !== null ||
+        changes.makefile.text !== null ||
+        changes.platformFiles.edits.length > 0 ||
+        changes.workspace.text !== null;
     if (args.install) {
         // That package is added with pnpm add instead (viaPnpm), and the run ends on
         // the manual step, not Expo's error.
@@ -842,7 +956,9 @@ export function main(argv = process.argv.slice(2), { cwd = process.cwd(), log = 
             catch {
                 // Its own output said why; package.json is already written, so the
                 // next run picks up from here.
-                error(command[0] === 'install' ? pnpmFailed('install') : `sync-tooling: pnpm ${command.join(' ')} failed: see its output above, then run sync-tooling again`);
+                error(command[0] === 'install'
+                    ? pnpmFailed('install')
+                    : `sync-tooling: pnpm ${command.join(' ')} failed: see its output above, then run sync-tooling again`);
                 return 1;
             }
         }
@@ -851,9 +967,18 @@ export function main(argv = process.argv.slice(2), { cwd = process.cwd(), log = 
                 return 1;
         }
     }
-    const acted = changed || wrote || changes.missingExpoPackages.length > 0 || (args.install && changes.packagesNotInstalled.length > 0);
+    const acted = changed ||
+        wrote ||
+        changes.missingExpoPackages.length > 0 ||
+        (args.install && changes.packagesNotInstalled.length > 0);
     const after = reread();
-    const steps = nextSteps({ consumer: after, results: check(contract, after), contract, interfaces, wroteMise: changes.mise !== null });
+    const steps = nextSteps({
+        consumer: after,
+        results: check(contract, after),
+        contract,
+        interfaces,
+        wroteMise: changes.mise !== null,
+    });
     // What the run could not do itself comes right after mise install: the Expo
     // packages a --no-install run leaves, then the edits sync-tooling cannot make.
     const own = [...manual];
@@ -867,7 +992,9 @@ export function main(argv = process.argv.slice(2), { cwd = process.cwd(), log = 
     }
     steps.splice(changes.mise !== null ? 1 : 0, 0, ...own);
     log('next steps:');
-    steps.forEach((step, i) => log(`  ${i + 1}. ${step}`));
+    steps.forEach((step, i) => {
+        log(`  ${i + 1}. ${step}`);
+    });
     // Exit 0 once the sync is applied: the steps left are a human's, not a failure.
     // There are always two or more (the callers' variables, and the confirm step).
     log(acted ? `sync-tooling: done: ${steps.length} steps left` : 'sync-tooling: in sync');

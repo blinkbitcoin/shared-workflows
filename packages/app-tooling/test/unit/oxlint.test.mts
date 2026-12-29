@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import type { Override, OxlintPresetOptions, RuleSetting } from '../../src/presets/oxlint.mts';
 import { stubModules } from '../fixtures/stubs/register.mjs';
 
 // oxlint is the app's; here its defineConfig is a stand-in that, like the real
@@ -21,7 +22,8 @@ const {
   TYPESCRIPT_RULES,
 } = await import('../../src/presets/oxlint.mts');
 const { DEFAULT_OPTIONS } = await import('../../src/presets/oxlint-a11y.mts');
-const { default: future } = await import('../fixtures/template/oxlint/future.mts');
+// Loaded by URL: an app's file, whose types are the app's to check.
+const { default: future } = await import(new URL('../fixtures/template/oxlint/future.mts', import.meta.url).href);
 // The template's file imports the preset by its package name, which resolves to
 // the built copy under dist/; it is compared with that copy, the one an app runs.
 const { createOxlintConfig: createBuiltOxlintConfig } = await import('@blinkbitcoin/app-tooling/presets/oxlint');
@@ -34,7 +36,8 @@ const ESLINT_RULES = readFileSync(new URL('../fixtures/template/oxlint/eslint-ru
   .filter(Boolean);
 
 /** oxlint's name for an ESLint rule. */
-const oxlintName = (rule) => rule.replace(/^react-hooks\//, 'react/').replace(/^@typescript-eslint\//, 'typescript/');
+const oxlintName = (rule: string) =>
+  rule.replace(/^react-hooks\//, 'react/').replace(/^@typescript-eslint\//, 'typescript/');
 const carried = new Set([...Object.keys(RULES), ...Object.keys(TYPESCRIPT_RULES)]);
 
 test("the template's future oxlint.config.mts is the preset with the app's own ignores", () => {
@@ -88,7 +91,7 @@ test('every rule names a plugin the configuration loads, and the TypeScript rule
     const plugin = rule.includes('/') ? rule.split('/')[0] : null;
     if (plugin === 'expo') assert.ok(config.jsPlugins.includes('eslint-plugin-expo'), rule);
     else if (plugin === 'a11y') assert.ok(config.jsPlugins.includes(A11Y_PLUGIN), rule);
-    else if (plugin) assert.ok(config.plugins.includes(plugin), rule);
+    else if (plugin) assert.ok((config.plugins as string[]).includes(plugin), rule);
   }
   for (const rule of Object.keys(RULES))
     assert.ok(!rule.startsWith('typescript/'), `${rule} would run on JavaScript files`);
@@ -123,7 +126,7 @@ test("an app's rule wins over the preset's, a new rule is added, and the other r
 });
 
 test("an app's overrides come after the preset's TypeScript override, which is unchanged", () => {
-  const mine = { files: ['**/*.test.tsx'], rules: { 'no-unused-expressions': 'off' } };
+  const mine: Override = { files: ['**/*.test.tsx'], rules: { 'no-unused-expressions': 'off' } };
   const { overrides } = createOxlintConfig({ overrides: [mine] });
   assert.equal(overrides.length, 2);
   assert.deepStrictEqual(overrides[0], { files: TYPESCRIPT_FILES, rules: TYPESCRIPT_RULES });
@@ -131,19 +134,20 @@ test("an app's overrides come after the preset's TypeScript override, which is u
 });
 
 test('the options are not mutated, and the result shares nothing with them', () => {
-  const rules = { 'no-var': 'off' };
-  const overrides = [{ files: ['a/**'], rules: { 'no-var': 'off' } }];
+  const rules: Record<string, RuleSetting> = { 'no-var': 'off' };
+  const overrides: Override[] = [{ files: ['a/**'], rules: { 'no-var': 'off' } }];
   const before = structuredClone({ rules, overrides });
   const config = createOxlintConfig({ rules, overrides });
   assert.deepStrictEqual({ rules, overrides }, before);
-  config.overrides[1].files.push('b/**');
-  config.overrides[1].rules['x'] = 'off';
+  (config.overrides[1] as Override).files.push('b/**');
+  (config.overrides[1] as Override).rules.x = 'off';
   assert.deepStrictEqual(overrides, before.overrides);
   assert.equal(RULES['no-var'], 'error');
 });
 
 test('options that are not what they should be throw a TypeError that names the problem', () => {
-  const bad = (options, message) => assert.throws(() => createOxlintConfig(options), { name: 'TypeError', message });
+  const bad = (options: unknown, message: RegExp) =>
+    assert.throws(() => createOxlintConfig(options as never), { name: 'TypeError', message });
   bad({ rules: null }, /`rules` must be an object/);
   bad({ rules: [] }, /`rules` must be an object/);
   bad({ rules: 'off' }, /`rules` must be an object/);
@@ -162,11 +166,11 @@ test('a bare app keeps no expo rule, and its own rules still apply', () => {
 });
 
 // a11y/accessible-name: the one rule the preset carries that ESLint did not
-// enable, from the package's own plugin (presets/oxlint-a11y.mjs, whose own
+// enable, from the package's own plugin (presets/oxlint-a11y.mts, whose own
 // test runs it through oxlint).
 
 test('the a11y rule is an error in both stacks, from the plugin at its path in the installed package', () => {
-  for (const stack of ['expo', 'bare']) {
+  for (const stack of ['expo', 'bare'] as const) {
     const config = createOxlintConfig({ stack });
     assert.equal(config.rules[A11Y_RULE], 'error', stack);
     assert.equal(config.jsPlugins.at(-1), A11Y_PLUGIN, stack);
@@ -206,7 +210,7 @@ test("an app's a11y lists are added to the defaults, once each, and its patterns
 });
 
 test('a11y: false leaves the plugin and the rule out, in both stacks, and nothing else changes', () => {
-  for (const stack of ['expo', 'bare']) {
+  for (const stack of ['expo', 'bare'] as const) {
     const on = createOxlintConfig({ stack });
     const off = createOxlintConfig({ stack, a11y: false });
     assert.ok(!off.jsPlugins.includes(A11Y_PLUGIN), stack);
@@ -217,7 +221,7 @@ test('a11y: false leaves the plugin and the rule out, in both stacks, and nothin
 });
 
 test('a11y: false with the rule still named in rules or an override throws a TypeError that names the entry: oxlint would find no plugin for it', () => {
-  const bad = (options, message) =>
+  const bad = (options: OxlintPresetOptions, message: RegExp) =>
     assert.throws(() => createOxlintConfig({ a11y: false, ...options }), { name: 'TypeError', message });
   bad(
     { rules: { [A11Y_RULE]: 'off' } },
@@ -242,9 +246,9 @@ test('a11y: false with the rule still named in rules or an override throws a Typ
 });
 
 test('an app adopts the rule file by file through overrides, or sets it itself through rules', () => {
-  const baseline = { files: ['src/legacy/**'], rules: { [A11Y_RULE]: 'off' } };
+  const baseline: Override = { files: ['src/legacy/**'], rules: { [A11Y_RULE]: 'off' } };
   assert.deepStrictEqual(createOxlintConfig({ overrides: [baseline] }).overrides.at(-1), baseline);
-  const own = ['error', { images: ['Icon'] }];
+  const own: RuleSetting = ['error', { images: ['Icon'] }];
   assert.deepStrictEqual(
     createOxlintConfig({ a11y: { images: ['AppIcon'] }, rules: { [A11Y_RULE]: own } }).rules[A11Y_RULE],
     own,
@@ -255,13 +259,14 @@ test('an app adopts the rule file by file through overrides, or sets it itself t
 test("the app's a11y lists are not mutated, and the rule's options share nothing with them or the defaults", () => {
   const a11y = { images: ['AppIcon'] };
   const config = createOxlintConfig({ a11y });
-  config.rules[A11Y_RULE][1].images.push('More');
+  (config.rules[A11Y_RULE] as [string, { images: string[] }])[1].images.push('More');
   assert.deepStrictEqual(a11y, { images: ['AppIcon'] });
   assert.deepStrictEqual(DEFAULT_OPTIONS.images, ['Image', 'Svg', 'Icon']);
 });
 
 test('an a11y option that is not what it should be throws a TypeError that names the problem', () => {
-  const bad = (a11y, message) => assert.throws(() => createOxlintConfig({ a11y }), { name: 'TypeError', message });
+  const bad = (a11y: unknown, message: RegExp) =>
+    assert.throws(() => createOxlintConfig({ a11y: a11y as never }), { name: 'TypeError', message });
   bad(true, /`a11y` must be false or an object/);
   bad(null, /`a11y` must be false or an object/);
   bad([], /`a11y` must be false or an object/);

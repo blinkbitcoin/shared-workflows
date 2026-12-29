@@ -35,9 +35,7 @@ export const webResolveRequest = (defaultResolveRequest) => (context, moduleName
     return resolve(context, moduleName, platform);
 };
 /**
- * @param {object} config what `getDefaultConfig(__dirname)` from `expo/metro-config` returned
- * @param {object} [options]
- * @param {boolean} [options.web] false for an app with no web target: leaves the web fixes out
+ * @param config what `getDefaultConfig(__dirname)` from `expo/metro-config` returned
  * @returns the same configuration, changed
  */
 export function withSharedMetroConfig(config, { web = true } = {}) {

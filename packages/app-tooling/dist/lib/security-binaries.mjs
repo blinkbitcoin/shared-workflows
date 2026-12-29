@@ -16,9 +16,9 @@
 // finding links straight to the test that explains it. Allowlists live in
 // security-settings.json under jobs.binaries.
 import { readFileSync } from 'node:fs';
+import { isProgram } from './is-program.mjs';
 import { fromFindings } from './security-sarif.mjs';
 import { load } from './security-settings.mjs';
-import { isProgram } from './is-program.mjs';
 // Android's "dangerous" runtime permissions plus the special-access ones a
 // user grants in Settings. Both are what MASTG-TEST-0254 means by a permission
 // the app should have to justify.
@@ -109,11 +109,14 @@ export const parseXmlTree = (text) => {
     return root;
 };
 /** Every element named `name` anywhere under `node`. */
-export const findAll = (node, name) => node.children.flatMap((child) => [
-    ...(child.name === name ? [child] : []),
-    ...findAll(child, name),
-]);
-const finding = (ruleId, file, severity, message) => ({ ruleId, file, line: 1, severity, message });
+export const findAll = (node, name) => node.children.flatMap((child) => [...(child.name === name ? [child] : []), ...findAll(child, name)]);
+const finding = (ruleId, file, severity, message) => ({
+    ruleId,
+    file,
+    line: 1,
+    severity,
+    message,
+});
 const isLauncher = (component) => findAll(component, 'intent-filter').some((filter) => findAll(filter, 'action').some((a) => a.attrs.name === 'android.intent.action.MAIN') &&
     findAll(filter, 'category').some((c) => c.attrs.name === 'android.intent.category.LAUNCHER'));
 // Without an explicit android:exported, a component with an intent filter was
@@ -128,7 +131,7 @@ const COMPONENT_RULES = {
     provider: 'binaries/exported-provider',
 };
 /** Findings from the APK's manifest, its network security config and its signature. */
-export const androidFindings = ({ manifest, nsc, signer, file, options }) => {
+export const androidFindings = ({ manifest, nsc, signer, file, options, }) => {
     const findings = [];
     const application = findAll(manifest, 'application')[0];
     if (!application) {
@@ -143,9 +146,7 @@ export const androidFindings = ({ manifest, nsc, signer, file, options }) => {
     if (app.usesCleartextTraffic === 'true') {
         findings.push(finding('MASTG-TEST-0235', file, 'high', 'android:usesCleartextTraffic is true: the release app may send traffic unencrypted'));
     }
-    if (app.allowBackup !== 'false' &&
-        app.fullBackupContent === undefined &&
-        app.dataExtractionRules === undefined) {
+    if (app.allowBackup !== 'false' && app.fullBackupContent === undefined && app.dataExtractionRules === undefined) {
         findings.push(finding('MASTG-TEST-0262', file, 'medium', 'backups are allowed with no backup rules: everything the app stores goes into device and cloud backups'));
     }
     for (const permission of findAll(manifest, 'uses-permission')) {
@@ -196,7 +197,7 @@ export const androidFindings = ({ manifest, nsc, signer, file, options }) => {
 };
 const WEAK_TLS = new Set(['TLSv1.0', 'TLSv1.1']);
 /** Findings from the IPA's Info.plist and its provisioning profile's entitlements. */
-export const iosFindings = ({ info, entitlements, file, options }) => {
+export const iosFindings = ({ info, entitlements, file, options, }) => {
     const findings = [];
     if (entitlements?.['get-task-allow'] === true) {
         findings.push(finding('MASTG-TEST-0261', file, 'critical', 'get-task-allow is true: the build is debuggable, which also means App Store review will reject it'));
@@ -240,7 +241,7 @@ export const parseArgs = (argv) => {
     return args;
 };
 /** Command-line entry; returns the exit code. */
-export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, env = process.env, read = readFileSync } = {}) {
+export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, env = process.env, read = readFileSync, } = {}) {
     let args;
     try {
         args = parseArgs(argv);

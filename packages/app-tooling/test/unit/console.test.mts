@@ -16,21 +16,21 @@ const {
 
 /** A stand-in console, so the recorder is driven without touching the real one. */
 function fakeConsole() {
-  const seen = [];
+  const seen: string[] = [];
   const target = {
-    error: (...args) => seen.push(`real error ${args.join(' ')}`),
-    warn: (...args) => seen.push(`real warn ${args.join(' ')}`),
+    error: (...args: unknown[]) => seen.push(`real error ${args.join(' ')}`),
+    warn: (...args: unknown[]) => seen.push(`real warn ${args.join(' ')}`),
   };
   return { target, seen };
 }
 
 /** Lifecycle hooks that hand back what was registered, as Jest's globals would take it. */
 function fakeHooks() {
-  const registered = { beforeEach: [], afterEach: [] };
+  const registered: { beforeEach: (() => void)[]; afterEach: (() => void)[] } = { beforeEach: [], afterEach: [] };
   return {
     registered,
-    beforeEach: (fn) => registered.beforeEach.push(fn),
-    afterEach: (fn) => registered.afterEach.push(fn),
+    beforeEach: (fn: () => void) => registered.beforeEach.push(fn),
+    afterEach: (fn: () => void) => registered.afterEach.push(fn),
   };
 }
 
@@ -127,7 +127,7 @@ test('a spy installed on top is never mistaken for the real method', () => {
   recorder.start();
   // A test that spies takes the method over: the recorder sees nothing.
   const outer = target.warn;
-  target.warn = () => {};
+  target.warn = (() => {}) as unknown as typeof target.warn;
   target.warn('swallowed by the spy');
   assert.deepEqual(recorder.stop(), []);
   // ...and the pristine method comes back, not the recorder and not the spy.
@@ -186,8 +186,8 @@ test('installConsoleGuard wires the shared recorder into the lifecycle hooks it 
   installConsoleGuard(hooks);
   assert.equal(hooks.registered.beforeEach.length, 1);
   assert.equal(hooks.registered.afterEach.length, 1);
-  const [start] = hooks.registered.beforeEach;
-  const [finish] = hooks.registered.afterEach;
+  const [start] = hooks.registered.beforeEach as [() => void];
+  const [finish] = hooks.registered.afterEach as [() => void];
 
   start();
   console.warn('a line nobody allowed');
@@ -201,7 +201,9 @@ test('installConsoleGuard wires the shared recorder into the lifecycle hooks it 
 
 test('installConsoleGuard defaults to the lifecycle globals a Jest setup file sees', () => {
   const hooks = fakeHooks();
-  const saved = { beforeEach: globalThis.beforeEach, afterEach: globalThis.afterEach };
+  // Jest's lifecycle globals, which node:test does not define.
+  const globals = globalThis as { beforeEach?: unknown; afterEach?: unknown };
+  const saved = { beforeEach: globals.beforeEach, afterEach: globals.afterEach };
   Object.assign(globalThis, { beforeEach: hooks.beforeEach, afterEach: hooks.afterEach });
   try {
     installConsoleGuard();
@@ -224,8 +226,8 @@ test("a second copy of the module shares the first one's recorder", () => {
 
   const hooks = fakeHooks();
   installConsoleGuard(hooks);
-  const [start] = hooks.registered.beforeEach;
-  const [finish] = hooks.registered.afterEach;
+  const [start] = hooks.registered.beforeEach as [() => void];
+  const [finish] = hooks.registered.afterEach as [() => void];
   start();
   second.allowConsole('error', 'through the second copy');
   console.error('allowed through the second copy');

@@ -11,13 +11,14 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isProgram } from '../lib/is-program.mts';
-import { pinProblems, sharedDeps, specFor, workflowsPin } from '../lib/pin.mts';
+import { type Caller, pinProblems, sharedDeps, specFor, workflowsPin } from '../lib/pin.mts';
+import type { PackageJson } from '../lib/sync-dependencies.mts';
 import { answerHelp } from '../lib/usage.mts';
 
 /** The consumer's workflow files, as `[{ name, text }]`. */
-export function readCallers(root) {
+export function readCallers(root: string): Caller[] {
   const dir = path.join(root, '.github', 'workflows');
-  let names;
+  let names: string[];
   try {
     names = readdirSync(dir);
   } catch {
@@ -25,11 +26,22 @@ export function readCallers(root) {
   }
   return names
     .filter((name) => name.endsWith('.yml') || name.endsWith('.yaml'))
-    .sort()
+    .toSorted()
     .map((name) => ({ name, text: readFileSync(path.join(dir, name), 'utf8') }));
 }
 
-function readOrNull(file) {
+/** What main runs its commands with, execFileSync's part it uses. */
+export type Exec = (command: string, args: string[], options: { cwd: string; stdio: 'inherit' }) => unknown;
+
+/** The effects main has, each replaceable in a test. */
+export interface FixToolingPinEffects {
+  cwd?: string;
+  log?: (line: string) => void;
+  error?: (line: string) => void;
+  exec?: Exec;
+}
+
+function readOrNull(file: string): string | null {
   try {
     return readFileSync(file, 'utf8');
   } catch {
@@ -38,20 +50,23 @@ function readOrNull(file) {
 }
 
 /** `{ root }` from the arguments, or `{ error }`. */
-export function parseArgs(argv, cwd) {
+export function parseArgs(
+  argv: string[],
+  cwd: string,
+): { root: string; error?: undefined } | { error: string; root?: undefined } {
   if (argv.length === 0) return { root: cwd };
-  if (argv[0] === '--root' && argv.length === 2) return { root: path.resolve(cwd, argv[1]) };
+  if (argv[0] === '--root' && argv.length === 2) return { root: path.resolve(cwd, argv[1] as string) };
   return { error: 'usage: fix-tooling-pin [--root DIR]' };
 }
 
 /** Command-line entry; returns the exit code. */
 export function main(
-  argv = [],
-  { cwd = process.cwd(), log = console.log, error = console.error, exec = execFileSync } = {},
-) {
+  argv: string[] = [],
+  { cwd = process.cwd(), log = console.log, error = console.error, exec = execFileSync }: FixToolingPinEffects = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
   const args = parseArgs(argv, cwd);
-  if (args.error) {
+  if (args.error !== undefined) {
     error(args.error);
     return 2;
   }
@@ -68,13 +83,13 @@ export function main(
     error(`no package.json in ${root}`);
     return 1;
   }
-  const pkg = JSON.parse(text);
+  const pkg = JSON.parse(text) as PackageJson;
   const deps = sharedDeps(pkg).filter((dep) => dep.dir !== null);
   if (deps.length === 0) {
     error(`package.json takes no package from shared-workflows as github:...#<sha>&path:/packages/<name>`);
     return 1;
   }
-  for (const dep of deps) pkg[dep.field][dep.name] = specFor(pin, dep.dir);
+  for (const dep of deps) (pkg[dep.field] as Record<string, string>)[dep.name] = specFor(pin, dep.dir as string);
   writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
   try {
     exec('pnpm', ['install'], { cwd: root, stdio: 'inherit' });

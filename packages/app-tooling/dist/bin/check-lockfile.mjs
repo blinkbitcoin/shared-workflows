@@ -21,8 +21,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { isProgram } from '../lib/is-program.mjs';
 import { isCommit, SHARED, workflowsPin } from '../lib/pin.mjs';
-import { parseArgs, readCallers } from './fix-tooling-pin.mjs';
 import { answerHelp } from '../lib/usage.mjs';
+import { parseArgs, readCallers } from './fix-tooling-pin.mjs';
 const HASH = '[^,{}\\s]+';
 const REGISTRY = new RegExp(`^resolution: \\{integrity: ${HASH}(, tarball: https://registry\\.npmjs\\.org/${HASH})?\\}$`);
 /** The allowed git resolution for this family's packages at `pin`. */
@@ -50,11 +50,11 @@ export function foreignResolutions(lockfile, pin) {
     return found;
 }
 /** Command-line entry; returns the exit code. */
-export function main(argv = [], { cwd = process.cwd(), log = console.log, error = console.error } = {}) {
+export function main(argv = [], { cwd = process.cwd(), log = console.log, error = console.error, } = {}) {
     if (answerHelp(argv, import.meta.url, log))
         return 0;
     const args = parseArgs(argv, cwd);
-    if (args.error) {
+    if (args.error !== undefined) {
         error(args.error.replace('fix-tooling-pin', 'check-lockfile'));
         return 2;
     }

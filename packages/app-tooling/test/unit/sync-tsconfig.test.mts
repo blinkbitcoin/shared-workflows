@@ -1,4 +1,4 @@
-// lib/sync-tsconfig.mjs: what TypeScript 7 refuses in an app's tsconfig.json.
+// lib/sync-tsconfig.mts: what TypeScript 7 refuses in an app's tsconfig.json.
 // Covered: comments and trailing commas parse, inside strings left alone; no
 // file; a file that is not JSON; no compilerOptions; baseUrl; paths targets
 // that are relative, absolute, bare, in a list or a lone string.
@@ -13,13 +13,13 @@ import { parseTsconfig, TSCONFIG, tsconfigManual } from '../../src/lib/sync-tsco
 const scratch = mkdtempSync(path.join(tmpdir(), 'sync-tsconfig-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 let count = 0;
-function app(text) {
+function app(text?: string) {
   const root = path.join(scratch, String(count++));
   mkdirSync(root, { recursive: true });
   if (text !== undefined) writeFileSync(path.join(root, TSCONFIG), text);
   return root;
 }
-const manual = (text) => tsconfigManual(app(text), defaultIo);
+const manual = (text?: string) => tsconfigManual(app(text), defaultIo);
 
 test('parseTsconfig reads comments and trailing commas, and leaves strings alone', () => {
   assert.deepEqual(parseTsconfig('{ // a\n "a": ["x,]", "y//z",], /* b */ "b": { "c": 1, }, }'), {
@@ -34,7 +34,7 @@ test('no tsconfig.json needs nothing', () => {
 
 test('a tsconfig.json TypeScript cannot read is a step of its own', () => {
   const [line, ...rest] = manual('{ "compilerOptions": ');
-  assert.match(line, /^tsconfig\.json is not JSON with comments \(.+\): fix it so TypeScript can read it$/);
+  assert.match(line as string, /^tsconfig\.json is not JSON with comments \(.+\): fix it so TypeScript can read it$/);
   assert.deepEqual(rest, []);
 });
 

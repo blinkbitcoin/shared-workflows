@@ -27,11 +27,11 @@ import { execSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defaultIo, readConsumer } from './check-contract.mjs';
 import { platformScope } from '../lib/doctor-scope.mjs';
 import { isProgram } from '../lib/is-program.mjs';
-import { predates, syncFindings } from './sync-tooling.mjs';
 import { answerHelp } from '../lib/usage.mjs';
+import { defaultIo, readConsumer } from './check-contract.mjs';
+import { predates, syncFindings } from './sync-tooling.mjs';
 export const DEFAULTS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'doctor.requirements.json');
 const SECTIONS = ['tools', 'commands', 'env'];
 /** sync-tooling run with this package not installed: its own usage line (the doctor test holds the two equal). */
@@ -43,7 +43,7 @@ export function parseVersion(output) {
     return [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)];
 }
 export function compareVersions(a, b) {
-    for (let i = 0; i < 3; i++) {
+    for (const i of [0, 1, 2]) {
         if (a[i] > b[i])
             return 1;
         if (a[i] < b[i])
@@ -80,7 +80,8 @@ export function checkCommand(entry, run = execSync) {
     catch (error) {
         // Whichever stream carried the message: `bundle check` writes its
         // "Could not find ..." to stderr and leaves stdout empty.
-        const detail = [error.stdout, error.stderr].map((stream) => String(stream ?? '').trim()).find(Boolean);
+        const { stdout, stderr } = error;
+        const detail = [stdout, stderr].map((stream) => String(stream ?? '').trim()).find(Boolean);
         return { ok: false, reason: detail?.split('\n')[0] || 'command failed' };
     }
 }
@@ -96,20 +97,22 @@ export function mergeRequirements(base, local = {}) {
             byName.set(entry.name, entry);
         merged[section] = [...byName.values()].filter((entry) => !entry.skip);
     }
+    // Every section is there now, and what is left of it is not a skip, so it is whole.
     return merged;
+}
+/** One requirements file, parsed. */
+function readFile(file) {
+    try {
+        return JSON.parse(readFileSync(file, 'utf8'));
+    }
+    catch (error) {
+        throw new Error(`${file}: ${error.message}`, { cause: error });
+    }
 }
 /** The requirements for the repository at `root`. A malformed file throws, naming it. */
 export function readRequirements(root, { defaults = DEFAULTS } = {}) {
-    const read = (file) => {
-        try {
-            return JSON.parse(readFileSync(file, 'utf8'));
-        }
-        catch (error) {
-            throw new Error(`${file}: ${error.message}`);
-        }
-    };
     const local = path.join(root, 'doctor.requirements.json');
-    return mergeRequirements(read(defaults), existsSync(local) ? read(local) : {});
+    return mergeRequirements(readFile(defaults), existsSync(local) ? readFile(local) : {});
 }
 /** Where a finding's fix goes: a line of its own under it, so the command reads at a glance. */
 const FIX = '\n      fix: ';
@@ -144,20 +147,24 @@ function skipReason(entry, { root, platform, exists, scope }) {
     return null;
 }
 /** What `check` assumes with no scope: every platform required. */
-export const EVERYTHING = Object.fromEntries(['ios', 'android', 'app'].map((name) => [name, { level: 'required', reason: '' }]));
+export const EVERYTHING = {
+    ios: { level: 'required', reason: '' },
+    android: { level: 'required', reason: '' },
+    app: { level: 'required', reason: '' },
+};
 /**
  * The doctor itself; returns the exit code. Everything it touches is
  * injectable, so a test decides what is installed, what is set, which files
- * the repository has and what it builds (`scope`, lib/doctor-scope.mjs).
+ * the repository has and what it builds (`scope`, lib/doctor-scope.mts).
  */
-export function check(req, { root = '.', platform = process.platform, env = process.env, run = execSync, write, exists = existsSync, scope = EVERYTHING, syncFindings = null }) {
+export function check(req, { root = '.', platform = process.platform, env = process.env, run = execSync, write, exists = existsSync, scope = EVERYTHING, syncFindings: findingsOf = null, }) {
     const entries = [
         ...req.tools.map((entry) => ({ entry, label: entry.name, probe: () => checkTool(entry, run) })),
         ...req.commands.map((entry) => ({ entry, label: entry.name, probe: () => checkCommand(entry, run) })),
         ...req.env.map((entry) => ({
             entry,
             label: `$${entry.name}`,
-            probe: () => (env[entry.name] ? { ok: true, version: `=${env[entry.name]}` } : { ok: false, reason: 'is not set' }),
+            probe: () => env[entry.name] ? { ok: true, version: `=${env[entry.name]}` } : { ok: false, reason: 'is not set' },
         })),
     ];
     let failures = 0;
@@ -176,9 +183,10 @@ export function check(req, { root = '.', platform = process.platform, env = proc
         }
         // "$ANDROID_HOME is not set", "adb: not found".
         const why = label.startsWith('$') ? ` ${result.reason}` : `: ${result.reason}`;
-        const optionalHere = Boolean(entry.needs) && scope[entry.needs].level === 'optional';
-        if (entry.optional || optionalHere) {
-            write(`warn  ${label}${why}${optionalHere ? ` (${scope[entry.needs].reason})` : ''}${FIX}${entry.hint}\n`);
+        const needed = entry.needs ? scope[entry.needs] : null;
+        const optionalHere = needed?.level === 'optional' ? ` (${needed.reason})` : null;
+        if (entry.optional || optionalHere !== null) {
+            write(`warn  ${label}${why}${optionalHere ?? ''}${FIX}${entry.hint}\n`);
         }
         else {
             failures++;
@@ -187,7 +195,7 @@ export function check(req, { root = '.', platform = process.platform, env = proc
     }
     // syncFindings reads the repository's findings; only main passes it, so a
     // test of the machine's checks alone leaves it out.
-    const findings = syncFindings?.(root);
+    const findings = findingsOf?.(root);
     if (findings) {
         const fix = syncFix(findings);
         for (const problem of findings.problems) {
@@ -214,7 +222,7 @@ export function check(req, { root = '.', platform = process.platform, env = proc
     return 0;
 }
 /**
- * What the repository at `root` builds, for `check`: lib/doctor-scope.mjs over
+ * What the repository at `root` builds, for `check`: lib/doctor-scope.mts over
  * what check-contract reads of it. One it cannot read has every tool checked,
  * and sync-tooling's findings say why it cannot.
  */

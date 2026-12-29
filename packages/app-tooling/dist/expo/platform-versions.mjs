@@ -47,7 +47,8 @@ function refuseLower(where, have, want, key) {
 export function withPlatformVersions(config, platforms = PLATFORMS) {
     const plugins = [...(config.plugins ?? [])];
     const index = plugins.findIndex((plugin) => (Array.isArray(plugin) ? plugin[0] : plugin) === PLUGIN);
-    const own = (index === -1 ? undefined : Array.isArray(plugins[index]) ? plugins[index][1] : undefined) ?? {};
+    const entry = index === -1 ? undefined : plugins[index];
+    const own = ((Array.isArray(entry) ? entry[1] : undefined) ?? {});
     const deploymentTarget = config.ios?.deploymentTarget ?? platforms.ios.deploymentTarget;
     refuseLower('ios.deploymentTarget', deploymentTarget, platforms.ios.deploymentTarget, 'ios.deploymentTarget');
     refuseLower(`${PLUGIN} ios.deploymentTarget`, own.ios?.deploymentTarget, platforms.ios.deploymentTarget, 'ios.deploymentTarget');

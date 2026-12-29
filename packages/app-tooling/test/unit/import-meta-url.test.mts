@@ -7,45 +7,63 @@ import importMetaUrl from '../../expo/jest/import-meta-url.cjs';
 // is the app's, never this package's, so `types` is a stand-in that builds
 // and recognises the same node shapes (`@babel/types`), and `print` reads a
 // node back as source.
+/** A Babel syntax node, as far as these cases build one. */
+interface Node {
+  type: string;
+  name?: string;
+  value?: string;
+  meta?: Node;
+  object?: Node;
+  property?: Node;
+  callee?: Node;
+  arguments?: Node[];
+  computed?: boolean;
+}
+
 const types = {
-  isMetaProperty: (node) => node.type === 'MetaProperty',
-  isIdentifier: (node, { name }) => node.type === 'Identifier' && node.name === name,
-  identifier: (name) => ({ type: 'Identifier', name }),
-  stringLiteral: (value) => ({ type: 'StringLiteral', value }),
-  memberExpression: (object, property, computed = false) => ({ type: 'MemberExpression', object, property, computed }),
-  callExpression: (callee, args) => ({ type: 'CallExpression', callee, arguments: args }),
+  isMetaProperty: (node: Node) => node.type === 'MetaProperty',
+  isIdentifier: (node: Node, { name }: { name: string }) => node.type === 'Identifier' && node.name === name,
+  identifier: (name: string): Node => ({ type: 'Identifier', name }),
+  stringLiteral: (value: string): Node => ({ type: 'StringLiteral', value }),
+  memberExpression: (object: Node, property: Node, computed = false): Node => ({
+    type: 'MemberExpression',
+    object,
+    property,
+    computed,
+  }),
+  callExpression: (callee: Node, args: Node[]): Node => ({ type: 'CallExpression', callee, arguments: args }),
 };
 
 /** `meta.property`, as Babel parses `import.meta` or `new.target`. */
-const metaProperty = (meta, property) => ({
+const metaProperty = (meta: string, property: string): Node => ({
   type: 'MetaProperty',
   meta: types.identifier(meta),
   property: types.identifier(property),
 });
 
 /** The source a node reads back as. */
-function print(node) {
+function print(node: Node): string | undefined {
   switch (node.type) {
     case 'Identifier':
       return node.name;
     case 'StringLiteral':
       return JSON.stringify(node.value);
     case 'MetaProperty':
-      return `${node.meta.name}.${node.property.name}`;
+      return `${node.meta?.name}.${node.property?.name}`;
     case 'MemberExpression':
       return node.computed
-        ? `${print(node.object)}[${print(node.property)}]`
-        : `${print(node.object)}.${print(node.property)}`;
+        ? `${print(node.object as Node)}[${print(node.property as Node)}]`
+        : `${print(node.object as Node)}.${print(node.property as Node)}`;
     default:
-      return `${print(node.callee)}(${node.arguments.map(print).join(', ')})`;
+      return `${print(node.callee as Node)}(${(node.arguments as Node[]).map(print).join(', ')})`;
   }
 }
 
 /** The member expression after the plugin has visited it in `filename`, as source. */
-function visit(node, filename) {
+function visit(node: Node, filename: string | undefined) {
   const path = {
     node,
-    replaceWith(replacement) {
+    replaceWith(replacement: Node) {
       this.node = replacement;
     },
   };
@@ -53,7 +71,7 @@ function visit(node, filename) {
   return print(path.node);
 }
 
-const importMeta = (property, computed) =>
+const importMeta = (property: string, computed?: boolean) =>
   types.memberExpression(metaProperty('import', 'meta'), types.identifier(property), computed);
 const DEPENDENCY = '/app/node_modules/@mswjs/interceptors/lib/node/source-abc.js';
 const OWN_FILE_URL = 'require("node:url").pathToFileURL(__filename).href';

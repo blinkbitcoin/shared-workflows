@@ -5,27 +5,40 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { ESCAPES_FLAG, ghJson, ghLog, ghText, loadRun, main, runGh } from '../../src/bin/trace-run.mts';
 import {
+  ESCAPES_FLAG,
+  type Gh,
+  type GhResult,
+  ghJson,
+  ghLog,
+  ghText,
+  loadRun,
+  main,
+  runGh,
+} from '../../src/bin/trace-run.mts';
+import {
+  type ApiJob,
   analyse,
   attachPhases,
   compareReports,
   criticalPath,
   formatChange,
   formatDuration,
+  type Job,
   parseArgs,
   parseJsonStream,
   parseRunUrl,
   renderReport,
   runRef,
   slowestSteps,
+  TraceError,
+  type TraceJson,
   table,
   toJson,
-  TraceError,
   tracePhases,
-  uniqueNames,
   USAGE,
   UsageError,
+  uniqueNames,
 } from '../../src/lib/trace-run.mts';
 
 const BIN = fileURLToPath(new URL('../../src/bin/trace-run.mts', import.meta.url));
@@ -33,8 +46,8 @@ const work = mkdtempSync(path.join(tmpdir(), 'trace-run-'));
 after(() => rmSync(work, { recursive: true, force: true }));
 
 // Recorded answers of the GitHub REST API, cut to the fields trace-run reads.
-const T = (clock) => `2026-10-01T${clock}Z`;
-const step = (name, from, to, conclusion = 'success') => ({
+const T = (clock: string) => `2026-10-01T${clock}Z`;
+const step = (name: string, from: string, to: string, conclusion = 'success') => ({
   name,
   status: 'completed',
   conclusion,
@@ -53,7 +66,7 @@ const RUN = {
 // build step failed, an E2E job that waited for the Android build, and the
 // report job that waited for everything. A step name holds braces and an
 // escaped quote, the characters a page splitter could trip on.
-const PAGE_ONE = {
+const PAGE_ONE: { total_count: number; jobs: [ApiJob, ApiJob] } = {
   total_count: 5,
   jobs: [
     {
@@ -88,7 +101,7 @@ const PAGE_ONE = {
     },
   ],
 };
-const PAGE_TWO = {
+const PAGE_TWO: { total_count: number; jobs: [ApiJob, ApiJob, ApiJob] } = {
   total_count: 5,
   jobs: [
     {
@@ -144,10 +157,13 @@ const LOGS = {
 };
 const NOW = Date.parse(T('11:00:00'));
 
+/** What a fake gh answers, by its arguments: the text it prints, or the whole result. */
+type Answers = Record<string, string | (() => GhResult)>;
+
 /** A fake gh answering from `answers` by its arguments, recording each call. */
-function fakeGh(answers) {
-  const calls = [];
-  const gh = (args) => {
+function fakeGh(answers: Answers) {
+  const calls: string[] = [];
+  const gh = (args: string[]): GhResult => {
     calls.push(args.join(' '));
     const answer = answers[args.join(' ')];
     if (answer === undefined) return { status: 1, stdout: '', stderr: `gh: Not Found (HTTP 404)\n` };
@@ -158,8 +174,8 @@ function fakeGh(answers) {
 
 const RUN_PATH = 'api repos/blinkbitcoin/app/actions/runs/1001';
 const JOBS_PATH = 'api --paginate repos/blinkbitcoin/app/actions/runs/1001/attempts/2/jobs?per_page=100';
-const logPath = (id) => `api --allow-escape-sequences repos/blinkbitcoin/app/actions/jobs/${id}/logs`;
-const ANSWERS = {
+const logPath = (id: number) => `api --allow-escape-sequences repos/blinkbitcoin/app/actions/jobs/${id}/logs`;
+const ANSWERS: Answers = {
   [RUN_PATH]: JSON.stringify(RUN),
   [JOBS_PATH]: PAGES,
   [logPath(1)]: LOGS[1],
@@ -174,8 +190,8 @@ const OTHER_RUN = {
   id: 1000,
   run_attempt: 1,
   html_url: 'https://github.com/blinkbitcoin/app/actions/runs/1000',
-};
-const OTHER_JOBS = {
+} as typeof ANALYSED;
+const OTHER_JOBS: { jobs: ApiJob[] } = {
   jobs: [
     { ...PAGE_ONE.jobs[1], completed_at: T('10:08:10'), steps: [step('Build', '10:00:12', '10:08:00')] },
     {
@@ -195,26 +211,26 @@ const OTHER_JOBS = {
     },
   ],
 };
-const COMPARE_ANSWERS = {
+const COMPARE_ANSWERS: Answers = {
   ...ANSWERS,
   'api repos/blinkbitcoin/app/actions/runs/1000': JSON.stringify(OTHER_RUN),
   'api --paginate repos/blinkbitcoin/app/actions/runs/1000/attempts/1/jobs?per_page=100': JSON.stringify(OTHER_JOBS),
 };
 
 /** main with a fake gh, a fixed clock and captured output. */
-function run(argv, answers = ANSWERS) {
-  const out = [];
-  const err = [];
-  const written = {};
+function run(argv: string[], answers = ANSWERS) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const written: Record<string, string> = {};
   const { gh, calls } = fakeGh(answers);
   const code = main(argv, {
     gh,
     now: () => NOW,
-    writeFile: (file, text) => {
+    writeFile: (file: string, text: string) => {
       written[file] = text;
     },
-    stdout: { write: (text) => out.push(text) },
-    stderr: { write: (text) => err.push(text) },
+    stdout: { write: (text: string) => out.push(text) },
+    stderr: { write: (text: string) => err.push(text) },
   });
   return { code, out: out.join(''), err: err.join(''), written, calls };
 }
@@ -247,7 +263,7 @@ test('a run is a URL or owner/repository and a run id; a bare id only beside a r
   for (const words of [['7'], ['o/r', 'x'], ['o', '7'], ['a', 'b', 'c'], ['x'], ['nope'], ['o/r', '7', '8']]) {
     assert.throws(
       () => runRef(words, words[0] === 'nope' ? 'o/r' : undefined),
-      (e) => e instanceof UsageError && /^not a run: /.test(e.message),
+      (e) => e instanceof UsageError && e.message.startsWith('not a run: '),
       words.join(' '),
     );
   }
@@ -294,7 +310,7 @@ test('the options parse, with their defaults', () => {
 });
 
 test('every malformed command line is a usage error naming what is wrong', () => {
-  const cases = [
+  const cases: [string[], RegExp][] = [
     [[], /name a run/],
     [['o/r', '7', '--nope'], /unknown option --nope/],
     [['o/r', '7', '-x'], /unknown option -x/],
@@ -315,7 +331,7 @@ test('every malformed command line is a usage error naming what is wrong', () =>
 test('concatenated pages are read as separate values, strings and escapes included', () => {
   assert.deepEqual(parseJsonStream('{"a":"}{\\"\\\\"}[1,[2]]\n{"b":2}'), [{ a: '}{"\\' }, [1, [2]], { b: 2 }]);
   assert.deepEqual(
-    parseJsonStream(PAGES).map((page) => page.jobs.length),
+    pagesOf(PAGES).map((page) => page.jobs.length),
     [2, 3],
   );
   assert.deepEqual(parseJsonStream(''), []);
@@ -369,14 +385,20 @@ test('a table aligns its columns left or right and drops trailing spaces', () =>
   assert.deepEqual(table(['A', 'B'], [], 'll'), ['  A  B']);
 });
 
-const jobs = () => parseJsonStream(PAGES).flatMap((page) => page.jobs);
+/** A fake gh's answer holding only what the case is about. */
+const answering = (result: Partial<GhResult>) => () => result as GhResult;
+/** The jobs of every page `gh` printed. */
+const pagesOf = (text: string) => parseJsonStream(text) as { jobs: ApiJob[] }[];
+/** A run as analyse takes it, for the cases that read neither the repository nor the attempt. */
+const ANALYSED = RUN as typeof RUN & { repository: string; attempt: number };
+const jobs = () => pagesOf(PAGES).flatMap((page) => page.jobs);
 const report = () => analyse({ ...RUN, repository: 'blinkbitcoin/app', attempt: 2 }, jobs(), NOW);
 
 test('each job has its queue and run time, each step its time, and the run its wall clock', () => {
   const r = report();
   assert.equal(r.wall_s, 36 * 60 + 10);
   assert.equal(r.running, false);
-  const ios = r.jobs.find((job) => job.name === 'Build iOS');
+  const ios = r.jobs.find((job) => job.name === 'Build iOS') as Job;
   assert.deepEqual([ios.queue_s, ios.run_s, ios.conclusion, ios.runner], [1200, 900, 'failure', 'macos-15']);
   assert.deepEqual(
     ios.steps.map((s) => [s.name, s.s, s.conclusion]),
@@ -407,7 +429,7 @@ test('the critical path walks back from the last job to finish through the job t
     ['Build Android', 'Build iOS', 'Report'],
   );
   // The E2E job waited for the Android build: alone, the pair is the path.
-  const pair = analyse(RUN, [PAGE_ONE.jobs[1], PAGE_TWO.jobs[1]], NOW);
+  const pair = analyse(ANALYSED, [PAGE_ONE.jobs[1], PAGE_TWO.jobs[1]], NOW);
   assert.deepEqual(
     pair.critical_path.map((job) => job.name),
     ['Build Android', 'E2E Android'],
@@ -421,7 +443,7 @@ test('the critical path walks back from the last job to finish through the job t
 
 test('a run still going is measured up to now: a running job, a running step, a queued step and a queued job', () => {
   const live = analyse(
-    RUN,
+    ANALYSED,
     [
       {
         id: 9,
@@ -445,12 +467,12 @@ test('a run still going is measured up to now: a running job, a running step, a 
         started_at: null,
         completed_at: null,
       },
-    ],
+    ] as (ApiJob & { status?: string })[],
     NOW,
   );
   assert.equal(live.running, true);
   assert.equal(live.wall_s, 600);
-  const [build, deploy] = live.jobs;
+  const [build, deploy] = live.jobs as [Job, Job];
   assert.deepEqual([build.conclusion, build.queue_s, build.run_s, build.end], ['running', 60, 540, NOW]);
   assert.deepEqual(
     build.steps.map((s) => [s.conclusion, s.s]),
@@ -478,7 +500,7 @@ test('a run still going is measured up to now: a running job, a running step, a 
 });
 
 test('a run with no jobs has no wall clock and an empty path', () => {
-  const empty = analyse(RUN, [], NOW);
+  const empty = analyse(ANALYSED, [], NOW);
   assert.deepEqual([empty.wall_s, empty.start, empty.running, empty.critical_path], [null, null, false, []]);
 });
 
@@ -497,12 +519,12 @@ test('the trace: lines of a log are read with their time; everything else is not
 
 test('a phase goes under the step running when it was written, or on the job before any step', () => {
   const r = report();
-  const lint = attachPhases(r.jobs[0], tracePhases(LOGS[1]));
+  const lint = attachPhases(r.jobs[0] as Job, tracePhases(LOGS[1]));
   assert.deepEqual(lint.phases, [{ name: 'restore cache', s: 0.5 }]);
-  assert.deepEqual(lint.steps[1].phases, [{ name: 'biome', s: 12 }]);
-  const live = analyse(RUN, [{ ...PAGE_TWO.jobs[1], steps: [{ name: 'Waiting', started_at: null }] }], NOW);
+  assert.deepEqual(lint.steps[1]?.phases, [{ name: 'biome', s: 12 }]);
+  const live = analyse(ANALYSED, [{ ...PAGE_TWO.jobs[1], steps: [{ name: 'Waiting', started_at: null }] }], NOW);
   assert.deepEqual(
-    attachPhases(live.jobs[0], tracePhases(LOGS[4])).phases.map((p) => p.name),
+    attachPhases(live.jobs[0] as Job, tracePhases(LOGS[4])).phases.map((p) => p.name),
     ['boot emulator', 'run flows'],
   );
 });
@@ -560,7 +582,9 @@ test('the text report has the header, the jobs in the order they finished, the s
 
 test('--sort run lists the jobs by run time, longest first', () => {
   const { out } = run(['blinkbitcoin/app', '1001', '--sort', 'run']);
-  const jobsTable = out.split('Jobs, longest run first\n')[1].split('\n\n')[0].split('\n').slice(1);
+  const jobsTable = ((out.split('Jobs, longest run first\n')[1] as string).split('\n\n')[0] as string)
+    .split('\n')
+    .slice(1);
   assert.deepEqual(
     jobsTable.map((line) => line.trim().split(/ {2,}/)[0]),
     ['E2E Android', 'Build iOS', 'Build Android', 'Lint', 'Report'],
@@ -660,7 +684,7 @@ test('--json writes the whole tree, and says where', () => {
   );
   assert.equal(code, 0);
   assert.match(out, /\nwrote trace\.json\n$/);
-  const tree = JSON.parse(written['trace.json']);
+  const tree = JSON.parse(written['trace.json'] as string) as TraceJson;
   assert.deepEqual(Object.keys(tree), ['run', 'jobs', 'critical_path', 'slowest', 'comparison']);
   assert.deepEqual(tree.run, {
     id: 1001,
@@ -702,11 +726,11 @@ test('--json writes the whole tree, and says where', () => {
     tree.slowest.map((s) => s.step),
     ['Run Maestro', 'Build'],
   );
-  assert.equal(tree.comparison[0].name, 'wall clock');
-  const plain = toJson(analyse(RUN, [PAGE_TWO.jobs[1]], NOW));
+  assert.equal(tree.comparison?.[0]?.name, 'wall clock');
+  const plain = toJson(analyse(ANALYSED, [PAGE_TWO.jobs[1]], NOW));
   assert.equal(plain.comparison, undefined);
   assert.equal(
-    toJson(analyse(RUN, [{ ...PAGE_TWO.jobs[1], started_at: null, completed_at: null }], NOW)).jobs[0].started_at,
+    toJson(analyse(ANALYSED, [{ ...PAGE_TWO.jobs[1], started_at: null, completed_at: null }], NOW)).jobs[0]?.started_at,
     null,
   );
 });
@@ -731,7 +755,7 @@ test('--help prints the header on stdout and exits 0, before anything else', () 
 
 test('a missing gh names the fix, and a failing gh is reported with its own message; both exit 1', () => {
   const missing = run(['o/r', '7'], {
-    [`api repos/o/r/actions/runs/7`]: () => ({
+    'api repos/o/r/actions/runs/7': answering({
       error: Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }),
     }),
   });
@@ -740,7 +764,7 @@ test('a missing gh names the fix, and a failing gh is reported with its own mess
     [1, 'trace-run: gh is not installed or not on PATH: install gh and run gh auth login\n'],
   );
   const denied = run(['o/r', '7'], {
-    [`api repos/o/r/actions/runs/7`]: () => ({
+    'api repos/o/r/actions/runs/7': answering({
       error: Object.assign(new Error('spawn gh EACCES'), { code: 'EACCES' }),
     }),
   });
@@ -748,13 +772,13 @@ test('a missing gh names the fix, and a failing gh is reported with its own mess
   const failing = run(['o/r', '7']);
   assert.equal(failing.code, 1);
   assert.equal(failing.err, 'trace-run: gh api repos/o/r/actions/runs/7 failed (exit 1):\ngh: Not Found (HTTP 404)\n');
-  const silent = run(['o/r', '7'], { [`api repos/o/r/actions/runs/7`]: () => ({ status: 4 }) });
+  const silent = run(['o/r', '7'], { 'api repos/o/r/actions/runs/7': answering({ status: 4 }) });
   assert.equal(silent.err, 'trace-run: gh api repos/o/r/actions/runs/7 failed (exit 4):\n\n');
-  const nothing = run(['o/r', '7'], { [`api repos/o/r/actions/runs/7`]: '\n' });
+  const nothing = run(['o/r', '7'], { 'api repos/o/r/actions/runs/7': '\n' });
   assert.equal(nothing.err, 'trace-run: gh api repos/o/r/actions/runs/7 answered nothing\n');
-  const garbage = run(['o/r', '7'], { [`api repos/o/r/actions/runs/7`]: '{"id":}' });
+  const garbage = run(['o/r', '7'], { 'api repos/o/r/actions/runs/7': '{"id":}' });
   assert.match(garbage.err, /^trace-run: gh answered something that is not JSON: /);
-  const jobsMissing = run(['blinkbitcoin/app', '1001'], { [RUN_PATH]: ANSWERS[RUN_PATH] });
+  const jobsMissing = run(['blinkbitcoin/app', '1001'], { [RUN_PATH]: ANSWERS[RUN_PATH] as string });
   assert.match(jobsMissing.err, /attempts\/2\/jobs\?per_page=100 failed/);
 });
 
@@ -762,7 +786,7 @@ test('an error that is not about the run is not swallowed', () => {
   const boom = () => {
     throw new TypeError('boom');
   };
-  assert.throws(() => main([42], { stdout: { write() {} }, stderr: { write() {} } }), TypeError);
+  assert.throws(() => main([42 as never], { stdout: { write() {} }, stderr: { write() {} } }), TypeError);
   assert.throws(
     () => main(['o/r', '7'], { gh: boom, now: () => NOW, stdout: { write() {} }, stderr: { write() {} } }),
     /boom/,
@@ -776,12 +800,12 @@ test('an error that is not about the run is not swallowed', () => {
 
 test('a job log is read with the escape-sequence flag, and without it from a gh too old to know it', () => {
   assert.equal(ESCAPES_FLAG, '--allow-escape-sequences');
-  const old = (args) =>
-    args.includes(ESCAPES_FLAG)
+  const old: Gh = (args) =>
+    (args.includes(ESCAPES_FLAG)
       ? { status: 1, stderr: `unknown flag: ${ESCAPES_FLAG}\n\nUsage:  gh api <endpoint> [flags]\n` }
-      : { status: 0, stdout: `log of ${args.join(' ')}` };
+      : { status: 0, stdout: `log of ${args.join(' ')}` }) as GhResult;
   assert.equal(ghLog(old, 'repos/o/r/actions/jobs/1/logs'), 'log of api repos/o/r/actions/jobs/1/logs');
-  const gone = () => ({ status: 1, stderr: 'gh: HTTP 410' });
+  const gone = answering({ status: 1, stderr: 'gh: HTTP 410' });
   assert.throws(
     () => ghLog(gone, 'repos/o/r/actions/jobs/1/logs'),
     (e) => e instanceof TraceError && /HTTP 410/.test(e.message),
@@ -790,7 +814,7 @@ test('a job log is read with the escape-sequence flag, and without it from a gh 
 
 test('--logs does not ask for the log of a job that has not finished', () => {
   const live = { ...PAGE_ONE.jobs[0], conclusion: null, completed_at: null };
-  const answers = { [RUN_PATH]: ANSWERS[RUN_PATH], [JOBS_PATH]: JSON.stringify({ jobs: [live] }) };
+  const answers = { [RUN_PATH]: ANSWERS[RUN_PATH] as string, [JOBS_PATH]: JSON.stringify({ jobs: [live] }) };
   const { code, err, calls } = run(['blinkbitcoin/app', '1001', '--logs'], answers);
   assert.equal(code, 0);
   assert.deepEqual(calls, [RUN_PATH, JOBS_PATH]);
@@ -807,7 +831,7 @@ test('runGh runs the command it is given, and a command that is not there is ENO
   const ran = runGh(['-e', 'process.stdout.write("hello")'], process.execPath);
   assert.deepEqual([ran.status, ran.stdout], [0, 'hello']);
   const missing = runGh(['api'], path.join(work, 'no-such-gh'));
-  assert.equal(missing.error.code, 'ENOENT');
+  assert.equal(missing.error?.code, 'ENOENT');
   assert.throws(
     () => ghText((args) => runGh(args, path.join(work, 'no-such-gh')), ['api']),
     /install gh and run gh auth login/,

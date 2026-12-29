@@ -11,15 +11,15 @@ const BIN = fileURLToPath(new URL('../../src/bin/install-gems.mts', import.meta.
 const work = mkdtempSync(path.join(tmpdir(), 'install-gems-'));
 after(() => rmSync(work, { recursive: true, force: true }));
 
-const io = (statuses = []) => {
-  const out = { log: [], error: [], calls: [] };
+const io = (statuses: number[] = []) => {
+  const out = { log: [] as string[], error: [] as string[], calls: [] as string[] };
   return {
     out,
     options: {
-      env: {},
-      log: (line) => out.log.push(line),
-      error: (line) => out.error.push(line),
-      run: (args) => {
+      env: {} as NodeJS.ProcessEnv,
+      log: (line: string) => out.log.push(line),
+      error: (line: string) => out.error.push(line),
+      run: (args: string[]) => {
         out.calls.push(args.join(' '));
         return statuses.shift() ?? 0;
       },
@@ -84,11 +84,11 @@ test('as a command it runs bundle, and a bundle that cannot start is a failure',
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], {
-    log: (line) => out.push(line),
-    error: (line) => err.push(line),
+    log: (line: string) => out.push(line),
+    error: (line: string) => err.push(line),
     run: () => assert.fail('--help ran something'),
   });
   assert.equal(code, 0);

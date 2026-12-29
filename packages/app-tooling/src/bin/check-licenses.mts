@@ -35,7 +35,10 @@ export const DEFAULT_ALLOWED = [
 ];
 
 /** Whether the SPDX expression `expression` is satisfied by the licenses in `allowed`. */
-export function licenseAllowed(expression, allowed = DEFAULT_ALLOWED) {
+/** What `pnpm licenses list --json` prints, as read here: license expression to the packages under it. */
+export type LicenseReport = Record<string, { name: string }[]>;
+
+export function licenseAllowed(expression: string, allowed: string[] = DEFAULT_ALLOWED): boolean {
   const stripped = expression.replace(/^\(/, '').replace(/\)$/, '');
   if (stripped.includes('(') || stripped.includes(')')) return false;
   return stripped
@@ -44,8 +47,11 @@ export function licenseAllowed(expression, allowed = DEFAULT_ALLOWED) {
 }
 
 /** Each package of a `pnpm licenses list --json` report whose license is not allowed, as `{ name, license }`. */
-export function findViolations(report, allowed = DEFAULT_ALLOWED) {
-  const out = [];
+export function findViolations(
+  report: LicenseReport,
+  allowed: string[] = DEFAULT_ALLOWED,
+): { name: string; license: string }[] {
+  const out: { name: string; license: string }[] = [];
   for (const [license, packages] of Object.entries(report)) {
     if (licenseAllowed(license, allowed)) continue;
     for (const { name } of packages) out.push({ name, license });
@@ -54,14 +60,14 @@ export function findViolations(report, allowed = DEFAULT_ALLOWED) {
 }
 
 /** `--allow SPDX` (repeatable) and `--root DIR`, as `{ root, extra }`. */
-export function parseArgs(argv, cwd) {
+export function parseArgs(argv: string[], cwd: string): { root: string; extra: string[] } {
   let root = cwd;
-  const extra = [];
+  const extra: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const value = argv[++i];
     if (arg === '--root' && value) root = path.resolve(cwd, value);
-    else if (arg === '--allow' && /^[A-Za-z0-9.+-]+$/.test(value ?? '')) extra.push(value);
+    else if (arg === '--allow' && /^[A-Za-z0-9.+-]+$/.test(value ?? '')) extra.push(value as string);
     else
       throw new Error(
         `unexpected ${[arg, value].filter(Boolean).join(' ')}: pass --allow SPDX-IDENTIFIER and --root DIR`,
@@ -70,7 +76,7 @@ export function parseArgs(argv, cwd) {
   return { root, extra };
 }
 
-const pnpmLicenses = (root) =>
+const pnpmLicenses = (root: string) =>
   execFileSync('pnpm', ['licenses', 'list', '--json', '--prod'], {
     cwd: root,
     encoding: 'utf8',
@@ -80,22 +86,32 @@ const pnpmLicenses = (root) =>
 /** Command-line entry; returns the exit code. */
 export function main(
   argv = process.argv.slice(2),
-  { log = console.log, error = console.error, cwd = process.cwd(), licenses = pnpmLicenses } = {},
-) {
+  {
+    log = console.log,
+    error = console.error,
+    cwd = process.cwd(),
+    licenses = pnpmLicenses,
+  }: {
+    log?: (line: string) => void;
+    error?: (line: string) => void;
+    cwd?: string;
+    licenses?: (root: string) => string;
+  } = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
-  let options;
+  let options: { root: string; extra: string[] };
   try {
     options = parseArgs(argv, cwd);
   } catch (e) {
-    error(`licenses: ${e.message}`);
+    error(`licenses: ${(e as Error).message}`);
     return 1;
   }
   const { root, extra } = options;
-  let report;
+  let report: LicenseReport;
   try {
-    report = JSON.parse(licenses(root));
+    report = JSON.parse(licenses(root)) as LicenseReport;
   } catch (e) {
-    error(`licenses: could not read \`pnpm licenses list --json --prod\` in ${root}: ${e.message}`);
+    error(`licenses: could not read \`pnpm licenses list --json --prod\` in ${root}: ${(e as Error).message}`);
     return 1;
   }
   const violations = findViolations(report, [...DEFAULT_ALLOWED, ...extra]);

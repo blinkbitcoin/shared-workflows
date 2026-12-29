@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -8,9 +10,11 @@ import { main, normalizeBasePath, resolveRequest, startServer } from '../../src/
 
 const PROGRAM = path.join(import.meta.dirname, '..', '..', 'src', 'bin', 'serve-dist.mts');
 
-let dist;
-let server;
-let port;
+let dist: string;
+let server: Server;
+let port: number;
+
+const portOf = (listening: Server) => (listening.address() as AddressInfo).port;
 
 before(async () => {
   dist = mkdtempSync(path.join(tmpdir(), 'serve-dist-'));
@@ -23,7 +27,7 @@ before(async () => {
   writeFileSync(path.join(dist, 'guide', 'index.html'), 'guide');
   server = startServer({ dist, basePath: '/repo', port: 0 });
   await new Promise((resolve) => server.once('listening', resolve));
-  port = server.address().port;
+  port = portOf(server);
 });
 
 after(() => {
@@ -40,18 +44,18 @@ test('normalizes the base path the way Pages needs it', () => {
 });
 
 test('resolves the root, an html route and a directory index', () => {
-  assert.equal(resolveRequest(dist, '/repo', '/repo').file, path.join(dist, 'index.html'));
-  assert.equal(resolveRequest(dist, '/repo', '/repo/').file, path.join(dist, 'index.html'));
-  assert.equal(resolveRequest(dist, '/repo', '/repo/settings').file, path.join(dist, 'settings.html'));
-  assert.equal(resolveRequest(dist, '/repo', '/repo/settings?tab=2').file, path.join(dist, 'settings.html'));
-  assert.equal(resolveRequest(dist, '', '/settings').file, path.join(dist, 'settings.html'));
+  assert.equal(resolveRequest(dist, '/repo', '/repo')?.file, path.join(dist, 'index.html'));
+  assert.equal(resolveRequest(dist, '/repo', '/repo/')?.file, path.join(dist, 'index.html'));
+  assert.equal(resolveRequest(dist, '/repo', '/repo/settings')?.file, path.join(dist, 'settings.html'));
+  assert.equal(resolveRequest(dist, '/repo', '/repo/settings?tab=2')?.file, path.join(dist, 'settings.html'));
+  assert.equal(resolveRequest(dist, '', '/settings')?.file, path.join(dist, 'settings.html'));
   assert.deepEqual(resolveRequest(dist, '', '/guide'), { file: path.join(dist, 'guide', 'index.html'), status: 200 });
 });
 
 test('a path with no file gets 404.html with a 404, like Pages', () => {
   const hit = resolveRequest(dist, '/repo', '/repo/details/42');
-  assert.equal(hit.file, path.join(dist, '404.html'));
-  assert.equal(hit.status, 404);
+  assert.equal(hit?.file, path.join(dist, '404.html'));
+  assert.equal(hit?.status, 404);
 });
 
 test('a path outside the base path is not this site', () => {
@@ -65,7 +69,7 @@ test('a path that escapes dist is answered with the 404 page, not a file', () =>
 });
 
 test('serves over http with the status and type Pages would send', async () => {
-  const get = (p) => fetch(`http://localhost:${port}${p}`);
+  const get = (p: string) => fetch(`http://localhost:${port}${p}`);
   const home = await get('/repo/');
   assert.equal(home.status, 200);
   assert.equal(home.headers.get('content-type'), 'text/html; charset=utf-8');
@@ -106,7 +110,7 @@ test('a missing 404 page is answered with plain text', async () => {
   const plain = startServer({ dist: bare, basePath: '', port: 0 });
   try {
     await new Promise((resolve) => plain.once('listening', resolve));
-    const response = await fetch(`http://localhost:${plain.address().port}/nothing`);
+    const response = await fetch(`http://localhost:${portOf(plain)}/nothing`);
     assert.equal(response.status, 404);
     assert.equal(await response.text(), 'not found');
   } finally {
@@ -116,10 +120,10 @@ test('a missing 404 page is answered with plain text', async () => {
 });
 
 test('a request without a url is treated as the root', () => {
-  const written = {};
+  const written: { status?: number; headers?: unknown; body?: string } = {};
   const response = {
-    writeHead: (status, headers) => Object.assign(written, { status, headers }),
-    end: (body) => Object.assign(written, { body }),
+    writeHead: (status: number, headers: unknown) => Object.assign(written, { status, headers }),
+    end: (body: string) => Object.assign(written, { body }),
   };
   server.emit('request', {}, response);
   assert.deepEqual(written, {
@@ -130,10 +134,10 @@ test('a request without a url is treated as the root', () => {
 });
 
 /** Runs `main` with a fake server start and captures what it writes. */
-const runMain = (argv, env, cwd = path.dirname(dist)) => {
-  const started = [];
-  const out = [];
-  const err = [];
+const runMain = (argv: string[], env: NodeJS.ProcessEnv, cwd = path.dirname(dist)) => {
+  const started: unknown[] = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = main(argv, {
     env,
     cwd,
@@ -199,7 +203,7 @@ test('as a command it refuses to start without a preview port', () => {
 test('as a command it serves until it is stopped', async () => {
   const probe = startServer({ dist, basePath: '', port: 0 });
   await new Promise((resolve) => probe.once('listening', resolve));
-  const free = probe.address().port;
+  const free = portOf(probe);
   await new Promise((resolve) => probe.close(resolve));
   const app = mkdtempSync(path.join(tmpdir(), 'serve-dist-program-'));
   mkdirSync(path.join(app, 'dist'));
@@ -209,7 +213,9 @@ test('as a command it serves until it is stopped', async () => {
     env: { ...process.env, WEB_PREVIEW_PORT: String(free), EXPO_PUBLIC_BASE_URL: '' },
   });
   try {
-    const line = await new Promise((resolve) => served.stdout.once('data', (chunk) => resolve(String(chunk))));
+    const line = await new Promise<string>((resolve) =>
+      served.stdout.once('data', (chunk: Buffer) => resolve(String(chunk))),
+    );
     assert.match(line, /^serving .*dist at http:\/\/localhost:\d+\/ \(404 -> 404\.html\)/);
     const response = await fetch(`http://localhost:${free}/`);
     assert.equal(await response.text(), 'program home');
@@ -221,11 +227,11 @@ test('as a command it serves until it is stopped', async () => {
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], {
-    log: (line) => out.push(line),
-    error: (line) => err.push(line),
+    log: (line: string) => out.push(line),
+    error: (line: string) => err.push(line),
     start: () => assert.fail('--help started a server'),
   });
   assert.equal(code, 0);

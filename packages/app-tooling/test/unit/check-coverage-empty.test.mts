@@ -45,8 +45,8 @@ test('a malformed row without a statements block is not reported as empty', () =
 test('each line names the file relative to the repo root and the fix', () => {
   const lines = formatEmptyFiles(['/repo/src/types/only.ts'], '/repo');
   assert.equal(lines.length, 1);
-  assert.match(lines[0], /^src\/types\/only\.ts has no statements to cover/);
-  assert.match(lines[0], /coveragePathIgnorePatterns/);
+  assert.match(lines[0] as string, /^src\/types\/only\.ts has no statements to cover/);
+  assert.match(lines[0] as string, /coveragePathIgnorePatterns/);
 });
 
 test('the file count excludes the totals row rather than assuming one', () => {
@@ -67,8 +67,8 @@ test('readSummary parses a real summary file', () => {
 test('readSummary reports a missing report and names the reporter', () => {
   const { summary, error } = readSummary(path.join(here, 'test/fixtures/does-not-exist.json'));
   assert.equal(summary, undefined);
-  assert.match(error, /is missing or unreadable/);
-  assert.match(error, /json-summary/);
+  assert.match(error as string, /is missing or unreadable/);
+  assert.match(error as string, /json-summary/);
 });
 
 test('readSummary reports a malformed report rather than throwing', async (t) => {
@@ -80,15 +80,15 @@ test('readSummary reports a malformed report rather than throwing', async (t) =>
   const { summary, error } = readSummary(file);
 
   assert.equal(summary, undefined);
-  assert.match(error, /is missing or unreadable/);
-  assert.match(error, /json-summary/);
+  assert.match(error as string, /is missing or unreadable/);
+  assert.match(error as string, /json-summary/);
 });
 
 /** Captures what `main` writes, instead of letting it reach the test output. */
 const capture = () => {
-  const out = [];
-  const err = [];
-  return { out, err, io: { log: (line) => out.push(line), error: (line) => err.push(line) } };
+  const out: string[] = [];
+  const err: string[] = [];
+  return { out, err, io: { log: (line: string) => out.push(line), error: (line: string) => err.push(line) } };
 };
 
 test('main passes a summary with no empty rows and counts its files', async (t) => {
@@ -111,13 +111,13 @@ test('main fails with one line per empty file', () => {
   assert.equal(main(FIXTURE, io), 1);
   assert.deepEqual(out, []);
   assert.equal(err.length, 2);
-  assert.match(err[0], /has no statements to cover/);
+  assert.match(err[0] as string, /has no statements to cover/);
 });
 
 test('main fails when the summary is missing', () => {
   const { err, io } = capture();
   assert.equal(main(path.join(here, 'test/fixtures/absent.json'), io), 1);
-  assert.match(err[0], /is missing or unreadable/);
+  assert.match(err[0] as string, /is missing or unreadable/);
 });
 
 test('as a command it reads coverage/coverage-summary.json from the working directory', async (t) => {
@@ -142,9 +142,9 @@ test('as a command it reads coverage/coverage-summary.json from the working dire
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
-  const code = await main('--help', { log: (line) => out.push(line), error: (line) => err.push(line) });
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await main('--help', { log: (line: string) => out.push(line), error: (line: string) => err.push(line) });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +check-coverage-empty(?: |$)/m);
   assert.deepEqual(err, []);

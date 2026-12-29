@@ -1,4 +1,4 @@
-// lib/flake-age.mjs: the inputs of a flake.lock and how far each lags.
+// lib/flake-age.mts: the inputs of a flake.lock and how far each lags.
 // Covered: a release line read from a ref (prefix, suffix, none); the root
 // inputs as pins (another root name, follows left out, a non-github or
 // unlocked input skipped, an input without a ref named by its commit); a
@@ -10,20 +10,21 @@
 // back to its branch, none newer, a comparison without a merge base).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { flakePins, flakeVerdict, releaseLine } from '../../src/lib/flake-age.mts';
+import { flakePins, flakeVerdict, type LockedFlakePin, releaseLine } from '../../src/lib/flake-age.mts';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
 const DAY = 86_400_000;
-const daysAgo = (days) => new Date(NOW - days * DAY).toISOString();
+const daysAgo = (days: number) => new Date(NOW - days * DAY).toISOString();
 const API = 'https://api.github.com/repos/NixOS/nixpkgs';
-const commit = (sha, age) => ({ sha, commit: { committer: { date: daysAgo(age) } } });
-const branchPoint = (age) => ({ merge_base_commit: commit('f'.repeat(40), age) });
-const commits = (ref, list) => ({
+const commit = (sha: string, age: number) => ({ sha, commit: { committer: { date: daysAgo(age) } } });
+const branchPoint = (age: number) => ({ merge_base_commit: commit('f'.repeat(40), age) });
+const commits = (ref: string, list: unknown[]) => ({
   [`${API}/commits?sha=${encodeURIComponent(ref)}&until=${daysAgo(7)}&per_page=1`]: list,
 });
 
 /** A pin as flakePins makes it: locked `lockedAge` days ago at a commit of `a`s. */
-const pin = (ref, lockedAge) => ({
+const pin = (ref: string | undefined, lockedAge: number): LockedFlakePin => ({
+  file: 'flake.lock',
   source: 'flake',
   kind: 'dev',
   name: 'nixpkgs',
@@ -31,13 +32,13 @@ const pin = (ref, lockedAge) => ({
   ref,
   rev: 'a'.repeat(40),
   lockedDate: new Date(daysAgo(lockedAge)),
-  version: { text: ref },
+  version: { text: ref as string },
 });
 
 /** flakeVerdict over a table of answers, with the URLs it asked for. */
-async function verdict(input, routes) {
-  const calls = [];
-  const get = async (url, what) => {
+async function verdict(input: LockedFlakePin, routes: Record<string, unknown>) {
+  const calls: string[] = [];
+  const get = async (url: string, what: string) => {
     calls.push(url);
     if (!(url in routes)) throw new Error(`unexpected ${url} (${what})`);
     return routes[url];
@@ -128,7 +129,7 @@ test('a branch input is stale once its branch has moved past the cooldown and th
   });
   const young = await verdict(pin('nixos-unstable', 30), commits('nixos-unstable', [commit('c'.repeat(40), 8)]));
   assert.equal(young.result.stale, false, 'moved, but the lock is within the limit');
-  assert.equal(young.result.newest.version.text, 'nixos-unstable@ccccccc');
+  assert.equal(young.result.newest?.version.text, 'nixos-unstable@ccccccc');
   const same = await verdict(
     pin('nixos-unstable', 135),
     commits('nixos-unstable', [{ ...commit('a'.repeat(40), 135) }]),

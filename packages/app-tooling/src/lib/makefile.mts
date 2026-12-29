@@ -14,10 +14,10 @@ import path from 'node:path';
 const INCLUDE = /^(?:-|s)?include\s+(.+)$/;
 
 /** The plain paths an `include`, `-include` or `sinclude` line names, or null for any other line. */
-export function includedPaths(line) {
+export function includedPaths(line: string): string[] | null {
   const match = INCLUDE.exec(line);
   if (!match) return null;
-  return match[1]
+  return (match[1] as string)
     .replace(/\s#.*$/, '')
     .trim()
     .split(/\s+/)
@@ -30,11 +30,16 @@ export function includedPaths(line) {
  * directory make runs in, as make resolves them; each file is read once, so an
  * include cycle ends.
  */
-export function expandIncludes(file, read, root = path.dirname(file), seen = new Set()) {
+export function expandIncludes(
+  file: string,
+  read: (file: string) => string | null,
+  root = path.dirname(file),
+  seen = new Set<string>(),
+): string | null {
   const text = read(file);
   if (text === null) return null;
   seen.add(file);
-  const lines = [];
+  const lines: string[] = [];
   for (const line of text.split('\n')) {
     const includes = includedPaths(line);
     if (includes === null) {
@@ -51,10 +56,15 @@ export function expandIncludes(file, read, root = path.dirname(file), seen = new
   return lines.join('\n');
 }
 
+export interface DocumentedTarget {
+  target: string;
+  description: string;
+}
+
 /** The `##`-documented targets of a Makefile's text, as `[{ target, description }]`, in file order. */
-export function documentedTargets(text) {
+export function documentedTargets(text: string): DocumentedTarget[] {
   return [...text.matchAll(/^([a-zA-Z0-9_.-]+):[^#\n=]*## ?(.*)$/gm)].map((match) => ({
-    target: match[1],
-    description: match[2].trim(),
+    target: match[1] as string,
+    description: (match[2] as string).trim(),
   }));
 }

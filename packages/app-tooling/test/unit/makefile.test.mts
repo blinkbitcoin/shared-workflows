@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { documentedTargets, expandIncludes, includedPaths } from '../../src/lib/makefile.mts';
 
 /** A `read` over an in-memory tree. */
-const tree = (files) => (file) => files[file] ?? null;
+const tree = (files: Record<string, string>) => (file: string) => files[file] ?? null;
 
 test('includedPaths reads include, -include and sinclude, without variables or a trailing comment', () => {
   assert.deepEqual(includedPaths('include make/a.mk make/b.mk'), ['make/a.mk', 'make/b.mk']);

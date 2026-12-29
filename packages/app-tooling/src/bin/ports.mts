@@ -19,6 +19,15 @@ import { answerHelp } from '../lib/usage.mts';
 
 const USAGE = 'usage: ports [--sh] [--root DIR]';
 
+/** What main reads and writes, each defaulting to the process. */
+export interface PortsIo {
+  env?: Record<string, string | undefined>;
+  cwd?: string;
+  log?: (line: string) => void;
+  error?: (line: string) => void;
+  read?: (file: string) => string | null;
+}
+
 /** Command-line entry; returns the exit code. */
 export function main(
   argv = process.argv.slice(2),
@@ -34,14 +43,14 @@ export function main(
         return null;
       }
     },
-  } = {},
-) {
+  }: PortsIo = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
   let shell = false;
   let root = cwd;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--sh') shell = true;
-    else if (argv[i] === '--root' && argv[i + 1]) root = path.resolve(cwd, argv[++i]);
+    else if (argv[i] === '--root' && argv[i + 1]) root = path.resolve(cwd, argv[++i] as string);
     else {
       error(USAGE);
       return 2;
@@ -55,12 +64,12 @@ export function main(
     return 0;
   } catch (e) {
     if (!(e instanceof ConfigError || e instanceof PortError)) throw e;
-    error(`ports: ${e.message}`);
+    error(`ports: ${(e as Error).message}`);
     return 2;
   }
 }
 
-function realpathOr(dir) {
+function realpathOr(dir: string): string {
   try {
     return realpathSync(dir);
   } catch {

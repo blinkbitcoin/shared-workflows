@@ -28,13 +28,14 @@ import path from 'node:path';
 import { ConfigError, readSection, testScriptsConfig } from '../lib/config.mjs';
 import { globFiles } from '../lib/glob-files.mjs';
 import { isProgram } from '../lib/is-program.mjs';
-import { main as siblings } from './check-test-siblings.mjs';
 import { answerHelp } from '../lib/usage.mjs';
+import { main as siblings } from './check-test-siblings.mjs';
 const USAGE = 'usage: test-scripts [--root DIR]';
-/** The script modules: what `sources` names, less the test files. */
 export function scriptModules(root, config, glob = globFiles) {
     const tests = new Set(config.tests.flatMap((pattern) => glob(root, pattern)));
-    return [...new Set(config.sources.flatMap((pattern) => glob(root, pattern)))].filter((file) => !tests.has(file)).sort();
+    return [...new Set(config.sources.flatMap((pattern) => glob(root, pattern)))]
+        .filter((file) => !tests.has(file))
+        .toSorted();
 }
 /** The repository-relative paths an lcov report covers, one `SF:` line each. */
 export function coveredFiles(lcov, root) {
@@ -42,7 +43,10 @@ export function coveredFiles(lcov, root) {
         .split('\n')
         .filter((line) => line.startsWith('SF:'))
         // Absolute from a plain run, relative to the working directory under an outer test runner.
-        .map((line) => path.relative(root, path.resolve(root, line.slice(3).trim())).split(path.sep).join('/')));
+        .map((line) => path
+        .relative(root, path.resolve(root, line.slice(3).trim()))
+        .split(path.sep)
+        .join('/')));
 }
 /** The `node --test` arguments: the gates, the coverage over the sources, both reporters, the tests. */
 export function nodeArguments(config, lcovFile) {

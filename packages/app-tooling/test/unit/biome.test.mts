@@ -6,7 +6,33 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const json = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
+/** One entry of Biome's `overrides`, as far as these tests read it. */
+interface BiomeOverride {
+  includes: string[];
+  formatter?: { enabled: boolean };
+  linter?: { domains?: Record<string, string>; rules?: Record<string, Record<string, string>> };
+}
+
+/** A biome.json, as far as these tests read it. */
+interface BiomeConfig {
+  $schema?: string;
+  extends?: string[];
+  files: { includes: string[] };
+  overrides: BiomeOverride[];
+  formatter: { enabled: boolean };
+  linter: {
+    domains: Record<string, string>;
+    rules: {
+      suspicious: Record<string, unknown>;
+      correctness: Record<string, unknown>;
+      [group: string]: Record<string, unknown> | undefined;
+    };
+  };
+  markdown: object;
+  yaml: object;
+}
+
+const json = (file: string): BiomeConfig => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
 const base = json('../../presets/biome.json');
 const today = json('../fixtures/template/biome/today.json');
 const future = json('../fixtures/template/biome/future.json');
@@ -17,7 +43,7 @@ const future = json('../fixtures/template/biome/future.json');
 // winning; arrays - `files.includes` and `overrides` - are CONCATENATED, the
 // base's entries first. And the base's globs resolve against the project root
 // (the directory of the app's biome.json), not against node_modules.
-function merge(first, second) {
+function merge(first: unknown, second: unknown): unknown {
   if (Array.isArray(first) && Array.isArray(second)) return [...first, ...second];
   if (isObject(first) && isObject(second)) {
     const merged = { ...first };
@@ -26,11 +52,12 @@ function merge(first, second) {
   }
   return second;
 }
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
 
 const effective = (() => {
   const { extends: _extends, $schema: _schema, ...own } = future;
-  return merge(base, own);
+  return merge(base, own) as BiomeConfig;
 })();
 
 const TOOLING = ['scripts/**', 'plugins/**', 'mocks/**', '*.config.*', 'codegen.ts'];
@@ -39,20 +66,23 @@ const TOOLING = ['scripts/**', 'plugins/**', 'mocks/**', '*.config.*', 'codegen.
 // it, which is where its accessible label belongs; a <title> in the file itself
 // is not what a screen reader is given. The base adds this beyond the
 // template's file, so the comparison expects it after the tooling override.
-const SVG = { includes: ['**/*.svg'], linter: { rules: { a11y: { noSvgWithoutTitle: 'off' } } } };
+const SVG: BiomeOverride = { includes: ['**/*.svg'], linter: { rules: { a11y: { noSvgWithoutTitle: 'off' } } } };
 
 // Biome turns its Playwright domain on by itself when package.json depends on
 // @playwright/test (https://biomejs.dev/linter/domains/), and then holds every
 // file to it: a node:test file with an async `describe` broke
 // usePlaywrightValidDescribeCallback. The base turns the domain off in
 // `linter.domains` and back on in an override for the directory the family's
-// Playwright preset tests (expo/playwright.mjs); an override's `linter.domains`
+// Playwright preset tests (expo/playwright.mts); an override's `linter.domains`
 // applies over the top level's to the files it includes
 // (https://biomejs.dev/reference/configuration/#overrides). Measured with Biome
 // 2.6.9 on the template: an async describe in e2e/web/ is still reported, the
 // same file under src/ is not.
 const PLAYWRIGHT_TESTS = 'e2e/web';
-const PLAYWRIGHT = { includes: [`${PLAYWRIGHT_TESTS}/**`], linter: { domains: { playwright: 'recommended' } } };
+const PLAYWRIGHT: BiomeOverride = {
+  includes: [`${PLAYWRIGHT_TESTS}/**`],
+  linter: { domains: { playwright: 'recommended' } },
+};
 
 // Biome 2.6 formats Markdown and YAML, on by default (2.6.2, biomejs/biome#11394
 // and #11451). The base says so itself, so a later default cannot switch it off
@@ -70,7 +100,7 @@ const MARKDOWN = { parser: { frontmatter: true }, formatter: { enabled: true, pr
 // release-please writes CHANGELOG.md with `*` bullets and no blank line before
 // each `###` heading, and rewrites it on every release, so formatting it would
 // fail every release pull request's Format job. Biome still lints it.
-const CHANGELOG = { includes: ['**/CHANGELOG.md'], formatter: { enabled: false } };
+const CHANGELOG: BiomeOverride = { includes: ['**/CHANGELOG.md'], formatter: { enabled: false } };
 const YAML = { formatter: { enabled: true, quoteStyle: 'single' } };
 
 // The template's switch deletes three files an override named (the console
@@ -144,15 +174,17 @@ const BIOME_26_REACT_RULES = {
   },
 };
 
-const BIOME_26_REACT_SETTINGS = {};
+const BIOME_26_REACT_SETTINGS: Record<string, Record<string, unknown>> = {};
 for (const [name, { setting }] of Object.entries(BIOME_26_REACT_RULES)) {
-  const [group, rule] = name.split('/');
-  if (setting !== undefined) (BIOME_26_REACT_SETTINGS[group] ??= {})[rule] = setting;
+  const [group, rule] = name.split('/') as [string, string];
+  if (setting === undefined) continue;
+  BIOME_26_REACT_SETTINGS[group] ??= {};
+  BIOME_26_REACT_SETTINGS[group][rule] = setting;
 }
 
 test("Biome 2.6's React rules: off where oxlint owns them, otherwise as the base's preset gives them", () => {
   for (const [name, { setting, reason }] of Object.entries(BIOME_26_REACT_RULES)) {
-    const [group, rule] = name.split('/');
+    const [group, rule] = name.split('/') as [string, string];
     assert.ok(reason.length > 0, `${name} has a reason`);
     assert.deepStrictEqual(base.linter.rules[group]?.[rule], setting, `${name}: ${reason}`);
   }
@@ -172,8 +204,11 @@ test("an app's noReactNativeRawText skip list adds to the base's Trans", () => {
   const app = {
     linter: { rules: { correctness: { noReactNativeRawText: { level: 'error', options: { skip: ['AppText'] } } } } },
   };
-  const merged = merge(base, app);
-  assert.deepStrictEqual(merged.linter.rules.correctness.noReactNativeRawText.options.skip, ['Trans', 'AppText']);
+  const merged = merge(base, app) as BiomeConfig;
+  assert.deepStrictEqual(
+    (merged.linter.rules.correctness.noReactNativeRawText as { options: { skip: string[] } }).options.skip,
+    ['Trans', 'AppText'],
+  );
 });
 
 test("the template's future biome.json, merged over this base, is today's", () => {
@@ -217,7 +252,7 @@ test('the base formats Markdown and YAML, saying so rather than leaning on the d
 
 // Runs the pinned Biome (versions.json, on PATH through mise) over a scratch
 // app whose biome.json extends the base, or the base with `overrides` applied.
-function formatScratchApp(files, overrides = {}) {
+function formatScratchApp(files: Record<string, string>, overrides: { markdown?: object } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'biome-preset-'));
   try {
     const preset = overrides.markdown
@@ -266,7 +301,7 @@ test('the pinned Biome keeps front matter as written and formats the Markdown un
 test('without parser.frontmatter the pinned Biome rewrites a permission pattern, which is why the base sets it', () => {
   const { 'SKILL.md': text } = formatScratchApp({ 'SKILL.md': SKILL }, { markdown: { formatter: MARKDOWN.formatter } });
   assert.match(
-    text,
+    text as string,
     /Bash\(make setup:_\)/,
     `Biome now keeps front matter without the option; the option and this test can go:\n${text}`,
   );

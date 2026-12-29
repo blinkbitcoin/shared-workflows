@@ -16,17 +16,17 @@ export declare const HASH_PATTERN: RegExp;
  * trimmed line, and a comment line is a pattern that matches nothing, so it is
  * left out here.
  */
-export declare function ignoreFileLines(text: any): any;
+export declare function ignoreFileLines(text: string): string[];
 /**
  * What is wrong with an app's fingerprint inputs: its loaded
  * fingerprint.config.js and the text of its .fingerprintignore ('' when it has
  * none). An empty list is a pass.
  */
-export declare function fingerprintInputProblems(config: any, ignoreFileText?: string): string[];
+export declare function fingerprintInputProblems(config: unknown, ignoreFileText?: string): string[];
 /**
  * A `node -e` program that prints the app's fingerprint hash for `platform`,
  * reaching the library through a plain require from the working directory. Not
  * through node_modules/.bin/fingerprint: its shim exports NODE_PATH, and can
  * make a package resolve inside that one invocation and nowhere else.
  */
-export declare function hashProgram(platform: any): string;
+export declare function hashProgram(platform: string): string;

@@ -13,14 +13,14 @@ const OTHER = 'f'.repeat(40);
 const REGISTRY = '    resolution: {integrity: sha512-abc==}';
 const OFF_PATH =
   '    resolution: {integrity: sha512-abc==, tarball: https://registry.npmjs.org/@scope/x/-/x-1.0.0.tgz}';
-const shared = (sha, dir = '/packages/app-tooling', repo = 'blinkbitcoin/shared-workflows') =>
+const shared = (sha: string, dir = '/packages/app-tooling', repo = 'blinkbitcoin/shared-workflows') =>
   `    resolution: {gitHosted: true, integrity: sha512-def==, path: ${dir}, tarball: https://codeload.github.com/${repo}/tar.gz/${sha}}`;
 
-const dirs = [];
+const dirs: string[] = [];
 after(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
-function consumer(lockLines, sha = SHA) {
+function consumer(lockLines: string[] | null, sha = SHA) {
   const root = mkdtempSync(path.join(tmpdir(), 'check-lockfile-'));
   dirs.push(root);
   mkdirSync(path.join(root, '.github', 'workflows'), { recursive: true });
@@ -32,8 +32,8 @@ function consumer(lockLines, sha = SHA) {
     writeFileSync(path.join(root, 'pnpm-lock.yaml'), `lockfileVersion: '9.0'\n${lockLines.join('\n')}\n`);
   return root;
 }
-function run(argv, cwd) {
-  const out = { log: [], error: [] };
+function run(argv: string[], cwd: string) {
+  const out = { log: [] as string[], error: [] as string[] };
   const code = main(argv, { cwd, log: (l) => out.log.push(l), error: (l) => out.error.push(l) });
   return { code, ...out };
 }
@@ -102,9 +102,12 @@ test('runs as a program', () => {
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
-  const code = await main(['--help'], { log: (line) => out.push(line), error: (line) => err.push(line) });
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await main(['--help'], {
+    log: (line: string) => out.push(line),
+    error: (line: string) => err.push(line),
+  });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +check-lockfile(?: |$)/m);
   assert.deepEqual(err, []);

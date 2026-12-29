@@ -23,7 +23,7 @@
 //
 // Usage as a CLI (what the two shell scripts do):
 //   WORKFLOWS_ENV_VALIDATE_JSON='{"A":"1"}' WORKFLOWS_ENV_VALIDATE_LABEL=build-env \
-//     node packages/app-tooling/lib/env-validate.mjs
+//     node packages/app-tooling/src/lib/env-validate.mts
 // It writes `key\0value\0` pairs to stdout and exits non-zero, with an ::error::
 // annotation naming the offending key, on any violation.
 
@@ -62,25 +62,29 @@ export const VALID_NAME_ANY_CASE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /**
  * Validates a flat JSON object of environment variables.
  *
- * @param {string} raw JSON text.
- * @param {string} label the input's name, used in every message.
- * @param {{allowLowerCase?: boolean}} [opts] `allowLowerCase` for env-json,
+ * @param raw JSON text.
+ * @param label the input's name, used in every message.
+ * @param opts `allowLowerCase` for env-json,
  *   whose keys reach a fastlane lane and may be lower-case by design.
- * @returns {Array<[string, string]>} key/value pairs, values stringified.
+ * @returns key/value pairs, values stringified.
  * @throws {Error} with a message already formatted as a ::error:: annotation.
  */
-export function validateEnvJson(raw, label, opts = {}) {
+export function validateEnvJson(
+  raw: string,
+  label: string,
+  opts: { allowLowerCase?: boolean } = {},
+): [string, string][] {
   const namePattern = opts.allowLowerCase ? VALID_NAME_ANY_CASE : VALID_NAME;
-  let obj;
+  let obj: unknown;
   try {
     obj = JSON.parse(raw);
   } catch (e) {
-    throw new Error(`::error::${label} is not valid JSON: ${e.message}`);
+    throw new Error(`::error::${label} is not valid JSON: ${(e as Error).message}`, { cause: e });
   }
   if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) {
     throw new Error(`::error::${label} must be a flat JSON object`);
   }
-  const pairs = [];
+  const pairs: [string, string][] = [];
   for (const [k, v] of Object.entries(obj)) {
     if (!namePattern.test(k)) {
       throw new Error(
@@ -133,7 +137,7 @@ if (isProgram(import.meta.url, process.argv[1]) && process.env.WORKFLOWS_ENV_VAL
       process.stdout.write(`${k}\0${v}\0`);
     }
   } catch (e) {
-    console.error(e.message);
+    console.error((e as Error).message);
     process.exit(1);
   }
 }

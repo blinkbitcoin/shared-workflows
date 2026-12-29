@@ -6,7 +6,7 @@
 # the words of ARGUMENTS, and the program's exit code is the step's. `node` is
 # a fake on PATH that writes each argument on a line of its own, so these
 # assert what the program is asked, not the program: its own suite is
-# packages/app-tooling/check-dependency-age.test.mjs.
+# packages/app-tooling/test/unit/check-dependency-age.test.mts.
 #
 # Covered: the root and the arguments in order; no arguments; words that look
 # like shell (never globbed or evaluated) and a newline between them; a working

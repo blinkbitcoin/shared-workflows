@@ -15,7 +15,7 @@ import {
 } from '../../src/bin/check-make-target-names.mts';
 
 const SCRIPT = fileURLToPath(new URL('../../src/bin/check-make-target-names.mts', import.meta.url));
-const roots = [];
+const roots: string[] = [];
 after(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
@@ -73,11 +73,11 @@ const MAKEFILE =
   'check-unused: ## Unused\n\ttrue\ngen-graphql: ## Codegen\n\ttrue\nsetup-maestro: ## Install\n\ttrue\n';
 const MISE = '[tools]\nmaestro = "2"\n';
 const PKG = JSON.stringify({ devDependencies: { knip: '1', graphql: '1', '@scope/x': '1' } });
-const tree = (files) => (file) => files[path.basename(file)] ?? null;
+const tree = (files: Record<string, string>) => (file: string) => files[path.basename(file)] ?? null;
 const capture = () => {
-  const out = [];
-  const err = [];
-  return { out, err, io: { log: (l) => out.push(l), error: (l) => err.push(l) } };
+  const out: string[] = [];
+  const err: string[] = [];
+  return { out, err, io: { log: (l: string) => out.push(l), error: (l: string) => err.push(l) } };
 };
 
 test('main passes a Makefile whose targets name what they do', () => {
@@ -111,7 +111,7 @@ test('main follows include and -include to the fragments that exist, and holds t
   });
   assert.equal(main(['--allow', 'gen-graphql=generated'], { ...io, cwd: '/r', read }), 1);
   assert.deepEqual(out, []);
-  assert.match(err[0], /^check-knip \(knip\) is named after a tool/);
+  assert.match(err[0] as string, /^check-knip \(knip\) is named after a tool/);
 });
 
 test("the shared sync/app.mk's targets are spared when the Makefile includes it, and an allowance for one is stale", () => {
@@ -139,7 +139,7 @@ test("the shared sync/app.mk's targets are spared when the Makefile includes it,
   // Included under another name it is any fragment, held to the rule.
   const other = capture();
   assert.equal(main([], { ...other.io, cwd: '/r', read: tree({ ...files, Makefile: 'include vendor/app.mk\n' }) }), 1);
-  assert.match(other.err[0], /^check-expo-health \(expo\) is named after a tool/);
+  assert.match(other.err[0] as string, /^check-expo-health \(expo\) is named after a tool/);
   // The include with the package not installed spares nothing: the Makefile's own
   // target named after a tool (the same name app.mk would have supplied) is held to the rule.
   const missing = capture();
@@ -154,7 +154,7 @@ test("the shared sync/app.mk's targets are spared when the Makefile includes it,
     }),
     1,
   );
-  assert.match(missing.err[0], /^check-expo-health \(expo\) is named after a tool/);
+  assert.match(missing.err[0] as string, /^check-expo-health \(expo\) is named after a tool/);
 });
 
 test('main works with neither a .mise.toml nor a package.json', () => {
@@ -169,7 +169,7 @@ test('main refuses no Makefile, a package.json that does not parse, and bad argu
   assert.deepEqual(none.err, ['make target names: no Makefile in /r']);
   const broken = capture();
   assert.equal(main([], { ...broken.io, cwd: '/r', read: tree({ Makefile: MAKEFILE, 'package.json': '{' }) }), 1);
-  assert.match(broken.err[0], /^make target names: \/r\/package\.json is not valid JSON: /);
+  assert.match(broken.err[0] as string, /^make target names: \/r\/package\.json is not valid JSON: /);
   const bad = capture();
   assert.equal(main(['--nope', 'x'], { ...bad.io, cwd: '/r', read: tree({}) }), 1);
   assert.deepEqual(bad.err, [
@@ -207,7 +207,7 @@ test('--require-mise passes when .mise.toml pins tools, and still checks the tar
   const named = capture();
   const read = tree({ Makefile: `${MAKEFILE}check-maestro: ## Flows\n\ttrue\n`, '.mise.toml': MISE });
   assert.equal(main(['--require-mise'], { ...named.io, cwd: '/r', read }), 1);
-  assert.match(named.err[0], /^check-maestro \(maestro\) is named after a tool/);
+  assert.match(named.err[0] as string, /^check-maestro \(maestro\) is named after a tool/);
 });
 
 test('as a command it reads the files of --root', () => {
@@ -225,8 +225,8 @@ test('as a command it reads the files of --root', () => {
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], { log: (line) => out.push(line), error: (line) => err.push(line) });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +check-make-target-names(?: |$)/m);

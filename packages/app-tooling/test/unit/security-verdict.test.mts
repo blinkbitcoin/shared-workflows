@@ -4,11 +4,21 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { annotation, ENGINE_OF, main, severityOf, summarize, verdict } from '../../src/lib/security-verdict.mts';
+import type { SarifLog, SarifResult, SarifRule } from '../../src/lib/security-sarif.mts';
+import {
+  annotation,
+  ENGINE_OF,
+  type FindingSeverity,
+  main,
+  severityOf,
+  summarize,
+  type Verdict,
+  verdict,
+} from '../../src/lib/security-verdict.mts';
 
 const here = path.join(import.meta.dirname, '..', '..');
 
-const result = (severity, ruleId = 'r') => ({
+const result = (severity: FindingSeverity, ruleId = 'r') => ({
   ruleId,
   level: severity === 'low' ? 'note' : severity === 'medium' ? 'warning' : 'error',
   message: { text: 'boom' },
@@ -18,7 +28,7 @@ const result = (severity, ruleId = 'r') => ({
   locations: [{ physicalLocation: { artifactLocation: { uri: 'f.ts' }, region: { startLine: 1 } } }],
 });
 
-const doc = (tool, results, successful = true, rules = []) => ({
+const doc = (tool: string, results: SarifResult[], successful = true, rules: SarifRule[] = []) => ({
   version: '2.1.0',
   runs: [
     {
@@ -29,7 +39,7 @@ const doc = (tool, results, successful = true, rules = []) => ({
   ],
 });
 
-const entry = (job, document) => ({ job, document });
+const entry = (job: string, document: SarifLog) => ({ job, document });
 
 test('severity comes from security-severity, then from level', () => {
   assert.equal(severityOf(result('critical')), 'critical');
@@ -150,7 +160,7 @@ test('an unrecognized severity throws rather than behaving like none', () => {
   );
 });
 
-// settings.mjs's parseList accepts any comma-separated string, so a dropped
+// settings.mts's parseList accepts any comma-separated string, so a dropped
 // letter (SECURITY_FAIL_ON=deterministc) or a stray value never reaches
 // ENGINE_CLASSES - failOn.includes(...) just quietly never matches, every
 // finding reads as informational, and nothing can ever block, however
@@ -285,7 +295,7 @@ test('a run with zero findings is "skipped", not "pass", when any job skipped', 
   });
   assert.equal(allSkipped.verdict, 'skipped');
   assert.equal(allSkipped.exitCode, 0);
-  assert.ok(allSkipped.lines.some((line) => /^security: skipped, /.test(line)));
+  assert.ok(allSkipped.lines.some((line) => line.startsWith('security: skipped, ')));
 
   const oneSkippedOneClean = verdict({
     entries: [entry('dependencies', doc('osv-scanner', [], false)), entry('policy', doc('policy', []))],
@@ -306,10 +316,10 @@ test('a run with zero findings and nothing skipped is still "pass"', () => {
 });
 
 test('the CLI prints the summary and returns the exit code', () => {
-  const out = [];
+  const out: string[] = [];
   const readEntries = () => [entry('dependencies', doc('osv-scanner', [result('critical')]))];
   const code = main(['.security'], {
-    log: (l) => out.push(l),
+    log: (l: string) => out.push(l),
     error: () => {},
     env: {},
     readEntries,
@@ -320,12 +330,12 @@ test('the CLI prints the summary and returns the exit code', () => {
 });
 
 test('a missing directory exits 2 with advice', () => {
-  const out = [];
+  const out: string[] = [];
   const readEntries = () => {
     throw new Error('ENOENT');
   };
-  assert.equal(main([], { log: () => {}, error: (l) => out.push(l), env: {}, readEntries }), 2);
-  assert.match(out[0], /run a scanner first/);
+  assert.equal(main([], { log: () => {}, error: (l: string) => out.push(l), env: {}, readEntries }), 2);
+  assert.match(out[0] as string, /run a scanner first/);
 });
 
 // Every test above injects readEntries, which never exercises the module's
@@ -339,9 +349,9 @@ test('the real directory reader lists *.sarif files and parses them', () => {
     writeFileSync(path.join(dir, 'dependencies.sarif'), JSON.stringify(doc('osv-scanner', [result('critical')])));
     writeFileSync(path.join(dir, 'code.sarif'), JSON.stringify(doc('semgrep', [], false)));
     writeFileSync(path.join(dir, 'notes.txt'), 'not a sarif file');
-    const out = [];
+    const out: string[] = [];
     const code = main([dir], {
-      log: (l) => out.push(l),
+      log: (l: string) => out.push(l),
       error: () => {},
       env: { SECURITY_SEVERITY: 'high', SECURITY_FAIL_ON: 'deterministic' },
     });
@@ -366,7 +376,7 @@ test('the real directory reader lists *.sarif files and parses them', () => {
 // injected readEntries), so the distinction has to survive the real
 // readdirSync/readFileSync/JSON.parse path, not just a mocked one.
 test('a malformed SARIF file names itself, distinct from a missing directory', () => {
-  const missing = [];
+  const missing: string[] = [];
   // Inside a private temporary directory, not a fixed name in the shared one:
   // main() now writes verdict.json into the directory it is given, and a
   // predictable path under os.tmpdir() is one another user could create first
@@ -376,7 +386,7 @@ test('a malformed SARIF file names itself, distinct from a missing directory', (
     assert.equal(
       main([path.join(parent, 'does-not-exist')], {
         log: () => {},
-        error: (l) => missing.push(l),
+        error: (l: string) => missing.push(l),
         env: {},
       }),
       2,
@@ -384,16 +394,16 @@ test('a malformed SARIF file names itself, distinct from a missing directory', (
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
-  assert.match(missing[0], /run a scanner first/);
+  assert.match(missing[0] as string, /run a scanner first/);
 
   const dir = mkdtempSync(path.join(tmpdir(), 'verdict-malformed-'));
   try {
     writeFileSync(path.join(dir, 'code.sarif'), '{ not valid json');
-    const out = [];
-    const code = main([dir], { log: () => {}, error: (l) => out.push(l), env: {} });
+    const out: string[] = [];
+    const code = main([dir], { log: () => {}, error: (l: string) => out.push(l), env: {} });
     assert.equal(code, 2);
-    assert.match(out[0], /code\.sarif: not valid JSON/);
-    assert.doesNotMatch(out[0], /run a scanner first/);
+    assert.match(out[0] as string, /code\.sarif: not valid JSON/);
+    assert.doesNotMatch(out[0] as string, /run a scanner first/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -416,11 +426,11 @@ test('an unreadable SARIF file names itself, distinct from a malformed one', (t)
   try {
     writeFileSync(file, JSON.stringify(doc('semgrep', [])));
     chmodSync(file, 0o000);
-    const out = [];
-    const code = main([dir], { log: () => {}, error: (l) => out.push(l), env: {} });
+    const out: string[] = [];
+    const code = main([dir], { log: () => {}, error: (l: string) => out.push(l), env: {} });
     assert.equal(code, 2);
-    assert.match(out[0], /code\.sarif: could not be read/);
-    assert.doesNotMatch(out[0], /not valid JSON/);
+    assert.match(out[0] as string, /code\.sarif: could not be read/);
+    assert.doesNotMatch(out[0] as string, /not valid JSON/);
   } finally {
     chmodSync(file, 0o644);
     rmSync(dir, { recursive: true, force: true });
@@ -429,7 +439,7 @@ test('an unreadable SARIF file names itself, distinct from a malformed one', (t)
 
 // The functions below read SARIF fields defensively (`?? []`) because the
 // spec makes several of them optional, and this module reads whatever a
-// scanner wrote, not only what sarif.mjs produces. The tests above never
+// scanner wrote, not only what sarif.mts produces. The tests above never
 // exercise those fallbacks - every document, run and result they build is
 // fully populated - so these fill in the malformed-but-spec-legal shapes:
 // a document with no runs, a run with no results or invocations, and a
@@ -450,16 +460,16 @@ test('a run with no results and no invocations is clean, not skipped', () => {
 test('a finding with no ruleId or message text still gets recorded, with placeholders', () => {
   const bare = { level: 'note', locations: [] };
   const s = summarize([entry('dependencies', doc('tool', [bare]))]);
-  assert.equal(s.findings[0].ruleId, '<no rule>');
-  assert.equal(s.findings[0].message, '');
+  assert.equal(s.findings[0]?.ruleId, '<no rule>');
+  assert.equal(s.findings[0]?.message, '');
 });
 
-// The shape sarif.mjs's skipped() actually produces: an executionSuccessful:
+// The shape sarif.mts's skipped() actually produces: an executionSuccessful:
 // false invocation carrying a toolExecutionNotifications note. Only this
 // shape exercises the code that reads the reason out of it - the tests
 // above only ever see a skipped run with no notification at all, which
 // takes the 'no reason given' fallback instead.
-const skippedWithReason = (tool, reason) => ({
+const skippedWithReason = (tool: string, reason: string) => ({
   version: '2.1.0',
   runs: [
     {
@@ -516,7 +526,7 @@ test('a skipped job with a run that reports no invocations at all still finds th
 
 // import.meta.main only runs when the file is its own entry point - never
 // when it is merely imported under `node --test`. Spawn it as a child
-// process, the way settings.test.mjs and codeql-findings.test.mjs both do, so
+// process, the way settings.test.mts and codeql-findings.test.mts both do, so
 // that arm is actually covered rather than assumed.
 test('as a command it reads *.sarif files from the directory named on the command line', () => {
   const script = path.join(here, 'src', 'lib', 'security-verdict.mts');
@@ -533,7 +543,8 @@ test('as a command it reads *.sarif files from the directory named on the comman
       SECURITY_SEVERITY: 'high',
       SECURITY_FAIL_ON: 'deterministic',
     };
-    const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env: childEnv });
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env: childEnv });
     const found = run(dir);
     assert.equal(found.status, 1);
     assert.match(found.stdout, /security: fail/);
@@ -589,10 +600,10 @@ test('an annotation without a location, or a message, still names the rule', () 
 });
 
 test('the CLI prints annotations on a runner only', () => {
-  const run = (env) => {
-    const out = [];
+  const run = (env: NodeJS.ProcessEnv) => {
+    const out: string[] = [];
     main(['.security'], {
-      log: (l) => out.push(l),
+      log: (l: string) => out.push(l),
       error: () => {},
       env,
       readEntries: () => [entry('dependencies', doc('osv-scanner', [result('critical')]))],
@@ -612,7 +623,7 @@ test('canBlock says whether anything in this run could have failed it', () => {
 });
 
 test('the CLI hands the verdict file its word, highest severity and canBlock', () => {
-  const written = [];
+  const written: { dir: string; outcome: Verdict }[] = [];
   const code = main(['.security'], {
     log: () => {},
     error: () => {},
@@ -622,17 +633,17 @@ test('the CLI hands the verdict file its word, highest severity and canBlock', (
   });
   assert.equal(code, 1);
   assert.equal(written.length, 1);
-  assert.equal(written[0].dir, '.security');
-  assert.equal(written[0].outcome.verdict, 'fail');
-  assert.equal(written[0].outcome.highest, 'critical');
-  assert.equal(written[0].outcome.canBlock, true);
+  assert.equal(written[0]?.dir, '.security');
+  assert.equal(written[0]?.outcome.verdict, 'fail');
+  assert.equal(written[0]?.outcome.highest, 'critical');
+  assert.equal(written[0]?.outcome.canBlock, true);
 });
 
 test('a verdict file that cannot be written exits 2 and names the file', () => {
-  const out = [];
+  const out: string[] = [];
   const code = main(['.security'], {
     log: () => {},
-    error: (l) => out.push(l),
+    error: (l: string) => out.push(l),
     env: {},
     readEntries: () => [entry('dependencies', doc('osv-scanner', []))],
     writeVerdict: () => {
@@ -640,5 +651,5 @@ test('a verdict file that cannot be written exits 2 and names the file', () => {
     },
   });
   assert.equal(code, 2);
-  assert.match(out[0], /verdict\.json: could not be written \(EROFS\)/);
+  assert.match(out[0] as string, /verdict\.json: could not be written \(EROFS\)/);
 });

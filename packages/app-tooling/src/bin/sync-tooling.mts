@@ -81,96 +81,237 @@
 // adds, and this run goes on itself; the steps it leaves say what to install.
 // fix-tooling-pin runs this (with an install) after it moves the pin, so the
 // change that moves shared-workflows brings the versions with it.
-import { execFileSync } from 'node:child_process';
+import { type ExecFileSyncOptions, execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import {
-  activeProfiles,
-  callerInputs,
-  callersUse,
-  check,
-  defaultIo,
-  readConsumer,
-  readContract,
-  readInterfaces,
-  resolved,
-} from './check-contract.mts';
 import { isProgram } from '../lib/is-program.mts';
+import {
+  type CallerPin,
+  callerPins,
+  type DependencyField,
+  type FamilyDependency,
+  isCommit,
+  linkedDeps,
+  linkSpec,
+  refFromRemote,
+  SHARED,
+  sharedDeps,
+  specFor,
+} from '../lib/pin.mts';
+import {
+  applyDevDependencies,
+  type DevDependencies,
+  type Drift,
+  describeDevDependencyDrift,
+  devDependencyDrift,
+  type PackageJson,
+  readDevDependencies,
+  wantedDevDependencies,
+  wantedExpoPackages,
+} from '../lib/sync-dependencies.mts';
+import { ESLINT_IGNORE_FILES, eslintPlan, withoutEslint } from '../lib/sync-eslint.mts';
 import {
   atRef,
   existingRef,
+  type Gates,
   gitignoreMissing,
   gitignoreWith,
   installsHooks,
   loopingScripts,
+  MAKE_INCLUDE,
+  type MakefileSynced,
+  type MiseSynced,
   makeBlock,
   makefileSynced,
   miseSynced,
-  MAKE_INCLUDE,
   PREPARE,
   starter,
+  type WantedFile,
   wantedCallers,
   wantedFiles,
   withoutE2e,
 } from '../lib/sync-files.mts';
 import { flowsDirectory, nextSteps } from '../lib/sync-next-steps.mts';
 import {
-  applyDevDependencies,
-  describeDevDependencyDrift,
-  devDependencyDrift,
-  readDevDependencies,
-  wantedDevDependencies,
-  wantedExpoPackages,
-} from '../lib/sync-dependencies.mts';
-import { SHARED_SCRIPTS, sharedCommand, withScripts } from '../lib/sync-scripts.mts';
-import { migratedPackage, migrationNotes, migrationPlan, workspaceYaml } from '../lib/sync-package-manager.mts';
-import { platformFilesPlan } from '../lib/sync-platform-files.mts';
-import { tsconfigManual } from '../lib/sync-tsconfig.mts';
-import { WORKSPACE, workspaceWithBuilds } from '../lib/sync-workspace.mts';
-import { ESLINT_IGNORE_FILES, eslintPlan, withoutEslint } from '../lib/sync-eslint.mts';
+  type MigrationPlan,
+  migratedPackage,
+  migrationNotes,
+  migrationPlan,
+  workspaceYaml,
+} from '../lib/sync-package-manager.mts';
+import { type PlatformPlan, platformFilesPlan } from '../lib/sync-platform-files.mts';
 import { PRETTIER_IGNORE_FILES, prettierPlan, withoutPrettier } from '../lib/sync-prettier.mts';
-import { callerPins, isCommit, linkedDeps, linkSpec, refFromRemote, SHARED, sharedDeps, specFor } from '../lib/pin.mts';
+import type { RemovalPlan } from '../lib/sync-removal.mts';
+import { type ScriptChange, SHARED_SCRIPTS, sharedCommand, withScripts } from '../lib/sync-scripts.mts';
+import { tsconfigManual } from '../lib/sync-tsconfig.mts';
+import { WORKSPACE, type WorkspaceBuilds, workspaceWithBuilds } from '../lib/sync-workspace.mts';
 import { answerHelp } from '../lib/usage.mts';
+import {
+  activeProfiles,
+  type Caller,
+  type CheckedConsumer,
+  type Consumer,
+  type ConsumerIo,
+  type Contract,
+  callerInputs,
+  callersUse,
+  check,
+  defaultIo,
+  type Finding,
+  type Interfaces,
+  type Requirement,
+  readConsumer,
+  readContract,
+  readInterfaces,
+  resolved,
+} from './check-contract.mts';
 
 const PACKAGE = '@blinkbitcoin/app-tooling';
 const PACKAGE_DIR = '/packages/app-tooling';
 /** The config plugin withPlatformVersions adds to an Expo app's configuration. */
 const BUILD_PROPERTIES = 'expo-build-properties';
-const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
+
+/** How a command is run: execFileSync, or a test's fake of it. */
+export type Exec = (command: string, args: string[], options: ExecFileSyncOptions) => unknown;
+
+/** What a run does to the world, each replaceable in a test. */
+interface Effects {
+  exec: Exec;
+  write: (file: string, text: string) => void;
+  log: (line: string) => void;
+  error: (line: string) => void;
+  io: ConsumerIo;
+  devDependencies: DevDependencies;
+}
+
+/** The effects main takes, every one optional, and what it reads of this package. */
+export type MainEffects = Partial<Effects> & {
+  cwd?: string;
+  contract?: Contract;
+  interfaces?: Interfaces;
+};
+
+/** The arguments of a run, as parseArgs reads them. */
+export interface Args {
+  root: string;
+  nativeStack: string;
+  ref: string | null;
+  from: string | null;
+  checkOnly: boolean;
+  install: boolean;
+  error?: undefined;
+}
+
+/** Where to pin this package, or why there is no one commit (pinSource). */
+export type PinSource =
+  { ref: string; source: '--ref' | 'workflows' | 'default'; pins: CallerPin[]; error?: undefined } | { error: string };
+
+/** A file the run creates; `caller` marks a CI caller. */
+export interface PlannedFile extends WantedFile {
+  text: string;
+  caller?: true;
+}
+
+/** A script that loops through sync/app.mk; `want` is null when there is no shared command. */
+export interface Loop {
+  name: string;
+  have: string;
+  want: string | null;
+}
+
+/** What sync-tooling would change in an app, as plan gives it. */
+export interface SyncPlan {
+  missingScripts: Record<string, string>;
+  scriptsWithoutSharedCommand: string[];
+  differing: { name: string; have: string; want: string }[];
+  drift: Drift[];
+  missingExpoPackages: string[];
+  packagesNotInstalled: string[];
+  files: PlannedFile[];
+  gitignore: string[];
+  mise: MiseSynced | null;
+  hooksNotInstalled: boolean;
+  makefile: MakefileSynced & { created: boolean };
+  loops: Loop[];
+  migration: MigrationPlan | null;
+  appToolingMissing: boolean;
+  platformFiles: PlatformPlan;
+  tsconfig: string[];
+  runners: string[];
+  eslint: RemovalPlan;
+  prettier: RemovalPlan;
+  workspace: WorkspaceBuilds;
+}
+
+/** What is out of sync, in words (describePlan). */
+export interface PlanDescription {
+  problems: string[];
+  manual: string[];
+  notes: string[];
+}
+
+/** An app's findings, as syncFindings gives them. */
+export interface SyncFindings extends PlanDescription {
+  appToolingMissing: boolean;
+  packageManager: string;
+  predates: string | null;
+  linked: FamilyDependency[];
+}
+
+/** A tool sync-tooling removes, with the words its findings and its log use. */
+interface RemovedDescription {
+  key: 'eslint' | 'prettier';
+  name: string;
+  ignoreFiles: string[];
+  configuration: string;
+  configKey: string;
+  holdsKey: string;
+  which: string;
+  because: string;
+  options: string;
+  paths: string;
+}
+
+const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 /**
  * What to do when a pnpm command run with its output on the terminal failed:
  * the cause pnpm 12 gives most often after a sync, ERR_PNPM_IGNORED_BUILDS for
  * a dependency of the app's own (sync-tooling allows the shared ones), and the
  * fix, or else the output to read.
  */
-export const pnpmFailed = (command) =>
+export const pnpmFailed = (command: string): string =>
   `sync-tooling: pnpm ${command} failed. If its output above says ERR_PNPM_IGNORED_BUILDS, a dependency's build script is neither allowed nor denied: add "<name>: true" (or false, to skip it) for each package it names under allowBuilds in ${WORKSPACE}, then run sync-tooling again; otherwise fix what it says, then run sync-tooling again`;
 /**
  * The version of the copy of this package installed in the app when it has no
  * sync-tooling (pinned before shared-workflows v0.31.0, the first release that
  * has it), else null: not installed, unreadable, or with sync-tooling.
  */
-export function predatesSyncTooling(root, io) {
+export function predatesSyncTooling(root: string, io: Pick<ConsumerIo, 'read'>): string | null {
   const text = io.read(path.join(root, 'node_modules', PACKAGE, 'package.json'));
   if (text === null) return null;
   try {
-    const pkg = JSON.parse(text);
+    const pkg = JSON.parse(text) as { bin?: Record<string, string>; version?: string };
     return pkg.bin?.['sync-tooling'] ? null : String(pkg.version);
   } catch {
     return null;
   }
 }
 /** Why `pnpm exec sync-tooling` is not found in an app whose copy is `version`, and how to move on. */
-export const predates = (version, ref) =>
+export const predates = (version: string, ref: string): string =>
   `the installed ${PACKAGE} ${version} predates sync-tooling, so pnpm exec finds no sync-tooling; ${ref} is such a copy: run sync-tooling with --ref and the commit of shared-workflows v0.31.0 or later, the first release that has it`;
 /**
  * Why `pnpm exec sync-tooling` is not found when this package follows the
  * workflows to a commit whose copy is `version`: the workflows move first.
  */
-const predatesAtWorkflows = (version, source) =>
+const predatesAtWorkflows = (version: string, source: Extract<PinSource, { ref: string }>) =>
   `the installed ${PACKAGE} ${version} predates sync-tooling, so pnpm exec finds no sync-tooling; ${PACKAGE} is pinned at ${source.ref}, the commit the workflows call (${source.pins.map(where).join(', ')}): move those uses: lines to a shared-workflows release that has sync-tooling (v0.31.0 or later), then run sync-tooling again`;
 /** pnpm-workspace.yaml with the shared build scripts allowed, written when it lacks one; the names added. */
-function allowBuilds(root, io, names, { write, log }) {
+function allowBuilds(
+  root: string,
+  io: Pick<ConsumerIo, 'read'>,
+  names: string[],
+  { write, log }: Pick<Effects, 'write' | 'log'>,
+) {
   const workspace = workspaceWithBuilds(io.read(path.join(root, WORKSPACE)), names);
   if (workspace.text === null) return;
   write(path.join(root, WORKSPACE), workspace.text);
@@ -188,10 +329,10 @@ const VALUED = new Set(['--root', '--native-stack', '--ref', '--from']);
  * pinSource); `from` is the absolute path of the clone, or null. An option's
  * value is never the next option: `--from --check` is a missing value.
  */
-export function parseArgs(argv, cwd) {
-  const args = { root: cwd, nativeStack: '', ref: null, from: null, checkOnly: false, install: true };
+export function parseArgs(argv: string[], cwd: string): Args | { error: string } {
+  const args: Args = { root: cwd, nativeStack: '', ref: null, from: null, checkOnly: false, install: true };
   for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
+    const arg = argv[i] as string;
     if (arg === '--check') args.checkOnly = true;
     else if (arg === '--no-install') args.install = false;
     else if (VALUED.has(arg)) {
@@ -211,35 +352,35 @@ export function parseArgs(argv, cwd) {
 }
 
 /** A call to shared-workflows, as `file:line @ref`. */
-const where = (pin) => `${pin.file}:${pin.line} @${pin.ref}`;
+const where = (pin: CallerPin) => `${pin.file}:${pin.line} @${pin.ref}`;
 
 /**
  * Where to pin this package, as `{ ref, source, pins }`: --ref when given
  * (source '--ref'); else the one ref the app's workflows call shared-workflows
  * at (source 'workflows'), so the package and the workflows are one commit;
- * else v0 (source 'default'). `pins` is every call (lib/pin.mjs callerPins, the
+ * else v0 (source 'default'). `pins` is every call (lib/pin.mts callerPins, the
  * one-pin row's reader). Workflows that call two or more refs are `{ error }`,
  * naming each call and the fix.
  */
-export function pinSource(callers, ref) {
+export function pinSource(callers: Caller[], ref: string | null): PinSource {
   const pins = callerPins(callers);
   if (ref !== null) return { ref, source: '--ref', pins };
   const refs = [...new Set(pins.map((pin) => pin.ref))];
   if (refs.length === 0) return { ref: 'v0', source: 'default', pins };
-  if (refs.length === 1) return { ref: refs[0], source: 'workflows', pins };
+  if (refs.length === 1) return { ref: refs[0] as string, source: 'workflows', pins };
   return {
     error: `sync-tooling: the workflows call shared-workflows at ${refs.length} refs, so there is no one commit to pin ${PACKAGE} at: ${pins.map(where).join(', ')}. Move every one of those uses: lines to the same ref (check-contract's one-pin row asks it too), or give --ref`,
   };
 }
 
 /** Why `dir` is no shared-workflows clone that holds this package, or null when it is one. */
-export function notAClone(dir, io) {
+export function notAClone(dir: string, io: Pick<ConsumerIo, 'read'>): string | null {
   const file = path.join(dir, PACKAGE_DIR, 'package.json');
   const text = io.read(file);
   if (text === null) return `--from ${dir}: no ${file}: give the root of a shared-workflows clone or worktree`;
-  let name;
+  let name: string | null | undefined;
   try {
-    name = JSON.parse(text).name;
+    name = (JSON.parse(text) as PackageJson).name;
   } catch {
     name = null;
   }
@@ -265,23 +406,23 @@ export function notAClone(dir, io) {
  * when it is), the scripts that loop through sync/app.mk, how to move the app
  * to pnpm (null when it is on pnpm), whether it lacks this package, and the
  * platform versions in its own files (`{ edits, manual }`,
- * lib/sync-platform-files.mjs), and each step TypeScript 7 needs in its
- * tsconfig.json (lib/sync-tsconfig.mjs), each caller that passes an older
+ * lib/sync-platform-files.mts), and each step TypeScript 7 needs in its
+ * tsconfig.json (lib/sync-tsconfig.mts), each caller that passes an older
  * hosted macOS image as macos-runner, and the ESLint and the Prettier
- * configuration, packages and scripts to remove or rewrite (lib/sync-eslint.mjs,
- * lib/sync-prettier.mjs).
+ * configuration, packages and scripts to remove or rewrite (lib/sync-eslint.mts,
+ * lib/sync-prettier.mts).
  *
  * The CI callers it would create are counted as there already: they decide the
  * profiles, so a fresh app gets what its new callers need in the same run. A
  * caller is created only where the app has no file of that name and calls none
  * of its workflows from a file of its own, and at the ref its callers pin.
  */
-export function plan(given, contract, devDependencies) {
+export function plan(given: Consumer, contract: Contract, devDependencies: DevDependencies): SyncPlan {
   const ref = existingRef(given.callers);
   const called = callersUse(given.callers);
   const flows = given.io.isNonEmptyDir(path.join(given.root, flowsDirectory(contract)));
   const newCallers = wantedCallers(given.stack.stack, given.deps)
-    .map((file) => {
+    .map((file): PlannedFile => {
       const text = atRef(starter(file.from), ref);
       return { ...file, text: flows ? text : withoutE2e(text), caller: true };
     })
@@ -294,14 +435,16 @@ export function plan(given, contract, devDependencies) {
     ...given.callers,
     ...newCallers.map((file) => ({ name: path.basename(file.path), text: file.text })),
   ];
-  const consumer = { ...given, callers, uses: callersUse(callers), inputs: callerInputs(callers) };
+  const consumer: Consumer = { ...given, callers, uses: callersUse(callers), inputs: callerInputs(callers) };
+  // There is one: every caller of plan has read a package.json.
+  const pkg = consumer.pkg as PackageJson;
   const results = check(contract, consumer);
   const app = { stack: consumer.stack.stack, profiles: activeProfiles(contract, consumer.uses) };
-  const missingScripts = {};
-  const scriptsWithoutSharedCommand = [];
+  const missingScripts: Record<string, string> = {};
+  const scriptsWithoutSharedCommand: string[] = [];
   for (const { req, level } of results) {
     if (req.kind !== 'package-script' || (level !== 'fail' && level !== 'warn')) continue;
-    if (SHARED_SCRIPTS[req.target]) missingScripts[req.target] = SHARED_SCRIPTS[req.target];
+    if (SHARED_SCRIPTS[req.target]) missingScripts[req.target] = SHARED_SCRIPTS[req.target] as string;
     else scriptsWithoutSharedCommand.push(req.target);
   }
   const wanted = wantedDevDependencies(devDependencies, app);
@@ -314,11 +457,13 @@ export function plan(given, contract, devDependencies) {
   const mise = miseSynced(miseText);
   // The gates check() found CI runs, by profile, in contract order, under the
   // names the callers give them.
-  const gates = { checks: [], unit: [] };
+  const gates: Gates = { checks: [], unit: [] };
   for (const req of contract.requirements) {
     if (req.kind !== 'package-script' || !(req.profile in gates)) continue;
     const { target } = resolved(req, consumer.inputs);
-    if (consumer.ciScripts.on.has(target) && !gates[req.profile].includes(target)) gates[req.profile].push(target);
+    const profile = gates[req.profile as keyof Gates];
+    // check() recorded the scripts CI runs on the consumer.
+    if ((consumer as CheckedConsumer).ciScripts.on.has(target) && !profile.includes(target)) profile.push(target);
   }
   const makeText = consumer.io.read(path.join(consumer.root, 'Makefile'));
   const makefile = { ...makefileSynced(makeText, makeBlock(gates)), created: makeText === null };
@@ -327,14 +472,14 @@ export function plan(given, contract, devDependencies) {
   // it; a script with none (want null) is the app's to fix.
   const loops = (makefile.foreign ? [] : loopingScripts(consumer.scripts)).map((name) => ({
     name,
-    have: consumer.scripts[name],
+    have: consumer.scripts[name] as string,
     want: SHARED_SCRIPTS[name] ?? null,
   }));
-  const eslint = eslintPlan(consumer.pkg, consumer.root, consumer.io);
+  const eslint = eslintPlan(pkg, consumer.root, consumer.io);
   // Prettier's scripts are read as ESLint's rewrite leaves them, so a script
   // that runs both loses both, and the two rewrites apply in this order.
   const prettier = prettierPlan(
-    { ...consumer.pkg, scripts: withScripts(consumer.pkg.scripts, eslint.scripts) },
+    { ...pkg, scripts: withScripts(pkg.scripts, eslint.scripts) },
     consumer.root,
     consumer.io,
   );
@@ -348,12 +493,12 @@ export function plan(given, contract, devDependencies) {
         !loops.some((loop) => loop.name === name),
     )
     .filter(([name]) => !rewritten.has(name))
-    .map(([name, command]) => ({ name, have: consumer.scripts[name], want: command }));
+    .map(([name, command]) => ({ name, have: consumer.scripts[name] as string, want: command }));
   return {
     missingScripts,
     scriptsWithoutSharedCommand,
     differing,
-    drift: devDependencyDrift(consumer.pkg, wanted),
+    drift: devDependencyDrift(pkg, wanted),
     missingExpoPackages: wantedExpoPackages(devDependencies, app).filter((name) => consumer.deps[name] === undefined),
     packagesNotInstalled: wanted
       .filter(({ name, version }) => installedVersion(consumer, name) !== version)
@@ -362,14 +507,14 @@ export function plan(given, contract, devDependencies) {
       ...newCallers,
       ...wantedFiles(app, consumer.deps)
         .filter((file) => !consumer.io.exists(path.join(consumer.root, file.path)))
-        .map((file) => ({ ...file, text: starter(file.from) })),
+        .map((file): PlannedFile => ({ ...file, text: starter(file.from) })),
     ],
     gitignore: gitignoreMissing(consumer.io.read(path.join(consumer.root, '.gitignore'))),
     mise: mise.text === miseText ? null : mise,
     hooksNotInstalled: prepare !== undefined && !installsHooks(prepare),
     makefile,
     loops,
-    migration: migrationPlan(consumer.pkg, (name) => consumer.io.exists(path.join(consumer.root, name))),
+    migration: migrationPlan(pkg, (name) => consumer.io.exists(path.join(consumer.root, name))),
     appToolingMissing: consumer.deps[PACKAGE] === undefined,
     platformFiles: platformFilesPlan(consumer.stack.stack, consumer.root, consumer.io),
     tsconfig: tsconfigManual(consumer.root, consumer.io),
@@ -386,30 +531,31 @@ export function plan(given, contract, devDependencies) {
  * fallback of `${{ vars.X || 'macos-26' }}`). A workflow file is the app's, so
  * this is a step for a human, never an edit.
  */
-function staleRunners(results) {
+function staleRunners(results: Finding<Requirement>[]) {
   return results
     .filter(({ req, level }) => req.kind === 'hosted-runner' && level === 'fail')
     .map(({ req, reason }) => `${reason}: ${req.fix.charAt(0).toLowerCase()}${req.fix.slice(1)}`);
 }
 
 /** The version of `name` in the app's node_modules, or null. */
-function installedVersion(consumer, name) {
+function installedVersion(consumer: Consumer, name: string): string | null {
   const text = consumer.io.read(path.join(consumer.root, 'node_modules', name, 'package.json'));
   if (text === null) return null;
   try {
-    return JSON.parse(text).version;
+    return (JSON.parse(text) as { version: string }).version;
   } catch {
     return null;
   }
 }
 
-const looping = ({ name, have }) => `the "${name}" script runs "${have}", which sync/app.mk runs back as pnpm ${name}`;
+const looping = ({ name, have }: Loop) =>
+  `the "${name}" script runs "${have}", which sync/app.mk runs back as pnpm ${name}`;
 
 /**
  * The tools sync-tooling removes, in the order it reads and applies them: the
  * plan's key for each, and the words its findings and its log name it with.
  */
-const REMOVED = [
+const REMOVED: RemovedDescription[] = [
   {
     key: 'eslint',
     name: 'ESLint',
@@ -437,7 +583,7 @@ const REMOVED = [
 ];
 
 /** A script that runs a removed tool, and what sync-tooling does with it, in words. */
-function describeRemovedScript(tool, { name, have, want }) {
+function describeRemovedScript(tool: RemovedDescription, { name, have, want }: ScriptChange) {
   const runs = `the "${name}" script runs ${tool.name} ("${have}"), ${tool.which}`;
   if (want === null) return `${runs}: sync-tooling deletes it, as it runs nothing else`;
   if (want === sharedCommand(name)) return `${runs}: sync-tooling sets it to the shared "${want}"`;
@@ -445,7 +591,7 @@ function describeRemovedScript(tool, { name, have, want }) {
 }
 
 /** What sync-tooling removes or rewrites of `tool` (REMOVED), as `--check` problems. */
-function describeRemoval(tool, removal) {
+function describeRemoval(tool: RemovedDescription, removal: RemovalPlan) {
   return [
     ...removal.files.map((file) =>
       tool.ignoreFiles.includes(file)
@@ -469,7 +615,7 @@ function describeRemoval(tool, removal) {
  * withPlatformVersions names expo-build-properties itself, so while the
  * configuration does not apply it yet, that package is added with pnpm add.
  */
-function viaPnpm(changes) {
+function viaPnpm(changes: SyncPlan): string[] {
   return changes.platformFiles.manual.length > 0
     ? changes.missingExpoPackages.filter((name) => name === BUILD_PROPERTIES)
     : [];
@@ -481,10 +627,10 @@ function viaPnpm(changes) {
  * cannot fix, the required scripts with no shared command, the looping ones
  * with none, and the platform versions a program cannot write (an Expo
  * configuration, the iOS scene lifecycle), what TypeScript 7 refuses in the
- * app's tsconfig.json (lib/sync-tsconfig.mjs) and a caller on an older hosted
+ * app's tsconfig.json (lib/sync-tsconfig.mts) and a caller on an older hosted
  * macOS image; each note is a script the app keeps as its own.
  */
-export function describePlan(changes) {
+export function describePlan(changes: SyncPlan): PlanDescription {
   const manual = [
     ...changes.scriptsWithoutSharedCommand.map(
       (name) => `"${name}" is required and there is no shared command for it: add it to package.json by hand`,
@@ -580,14 +726,18 @@ export function describePlan(changes) {
  * package manager. The doctor's repository section.
  */
 export function syncFindings(
-  root,
-  { io = defaultIo, contract = readContract(), devDependencies = readDevDependencies() } = {},
-) {
-  let consumer;
+  root: string,
+  {
+    io = defaultIo,
+    contract = readContract(),
+    devDependencies = readDevDependencies(),
+  }: { io?: ConsumerIo; contract?: Contract; devDependencies?: DevDependencies } = {},
+): SyncFindings | null {
+  let consumer: Consumer;
   try {
     consumer = readConsumer(root, io);
   } catch (e) {
-    const problem = e.message.replace(/^::error::/, '');
+    const problem = (e as Error).message.replace(/^::error::/, '');
     return {
       problems: [problem],
       manual: [problem],
@@ -613,7 +763,7 @@ export function syncFindings(
 }
 
 /** shared-workflows' tags and branches, as `git ls-remote` lists them; throws when git cannot list them. */
-function listShared(exec) {
+function listShared(exec: Exec) {
   return String(
     exec('git', ['ls-remote', '--tags', '--heads', `https://github.com/${SHARED}.git`], {
       encoding: 'utf8',
@@ -623,7 +773,7 @@ function listShared(exec) {
 }
 
 /** What `ref` names in shared-workflows, as `{ commit, version }`, or null; throws when git cannot list it. */
-function resolveSharedRef(ref, exec) {
+function resolveSharedRef(ref: string, exec: Exec) {
   return refFromRemote(listShared(exec), ref);
 }
 
@@ -633,11 +783,12 @@ function resolveSharedRef(ref, exec) {
  * package.json is written first, so pnpm accepts the directory, and the old
  * lockfile goes last, so a failed import is retried by the next run.
  */
-function migrate(consumer, { exec, write, log, error }) {
-  const at = (name) => path.join(consumer.root, name);
-  const migration = migrationPlan(consumer.pkg, (name) => consumer.io.exists(at(name)));
+function migrate(consumer: Consumer, { exec, write, log, error }: Effects): boolean | null {
+  const at = (name: string) => path.join(consumer.root, name);
+  const pkg = consumer.pkg as PackageJson;
+  const migration = migrationPlan(pkg, (name) => consumer.io.exists(at(name)));
   if (migration === null) return false;
-  let version;
+  let version: string;
   try {
     version = String(exec('pnpm', ['--version'], { cwd: consumer.root, encoding: 'utf8' })).trim();
   } catch {
@@ -647,7 +798,7 @@ function migrate(consumer, { exec, write, log, error }) {
     return null;
   }
   const hadPnpmLock = consumer.io.exists(at('pnpm-lock.yaml'));
-  write(at('package.json'), json(migratedPackage(consumer.pkg, migration, version)));
+  write(at('package.json'), json(migratedPackage(pkg, migration, version)));
   if (migration.workspaces) write(at('pnpm-workspace.yaml'), workspaceYaml(migration.workspaces));
   if (migration.importLockfile) {
     try {
@@ -679,17 +830,20 @@ function migrate(consumer, { exec, write, log, error }) {
  * the exit code, having said why on `error`. A full SHA the workflows call is
  * taken as it is, with its `# vX.Y.Z`, and asks git nothing.
  */
-function pinTarget(source, { exec, log, error }) {
+function pinTarget(
+  source: Extract<PinSource, { ref: string }>,
+  { exec, log, error }: Effects,
+): { commit: string; version: string | null } | number {
   if (source.source === 'workflows' && isCommit(source.ref)) {
-    const comment = source.pins[0].comment;
+    const comment = (source.pins[0] as CallerPin).comment;
     return { commit: source.ref, version: /^v\d+\.\d+\.\d+$/.test(comment) ? comment : null };
   }
-  let listing;
+  let listing: string;
   try {
     listing = listShared(exec);
   } catch (e) {
     error(
-      `sync-tooling: git ls-remote failed, so ${PACKAGE} cannot be added at ${source.ref}: ${String(e.message).split('\n')[0]}`,
+      `sync-tooling: git ls-remote failed, so ${PACKAGE} cannot be added at ${source.ref}: ${String((e as Error).message).split('\n')[0]}`,
     );
     return 1;
   }
@@ -723,19 +877,21 @@ function pinTarget(source, { exec, log, error }) {
  * with --no-install, and when only --ref brought it here and the package is at
  * that commit already.
  */
-function bootstrap(consumer, args, { refOnly }, { exec, write, log, error, io, devDependencies }) {
+function bootstrap(consumer: Consumer, args: Args, { refOnly }: { refOnly: boolean }, effects: Effects): number | null {
+  const { exec, write, log, error, io, devDependencies } = effects;
+  const manifest = consumer.pkg as PackageJson;
   const have = consumer.deps[PACKAGE] ?? null;
-  const field = consumer.pkg.dependencies?.[PACKAGE] === undefined ? 'devDependencies' : 'dependencies';
-  let want;
-  let said;
-  let source = null;
+  const field: DependencyField = manifest.dependencies?.[PACKAGE] === undefined ? 'devDependencies' : 'dependencies';
+  let want: string;
+  let said: string;
+  let source: PinSource | null = null;
   if (args.from === null) {
     source = pinSource(consumer.callers, args.ref);
-    if (source.error) {
+    if (source.error !== undefined) {
       error(source.error);
       return 2;
     }
-    const found = pinTarget(source, { exec, log, error });
+    const found = pinTarget(source, effects);
     if (typeof found === 'number') return found;
     want = specFor(found.commit, PACKAGE_DIR);
     if (refOnly && want === have) {
@@ -748,7 +904,7 @@ function bootstrap(consumer, args, { refOnly }, { exec, write, log, error, io, d
     want = linkSpec(path.join(args.from, PACKAGE_DIR));
     said = `${have === null ? 'added' : 'linked'} ${PACKAGE} as ${want}, no request to GitHub; doctor and check-contract fail on a link, so run sync-tooling without --from before this is merged`;
   }
-  const pkg = applyDevDependencies(consumer.pkg, [{ name: PACKAGE, have, want, field }]);
+  const pkg = applyDevDependencies(manifest, [{ name: PACKAGE, have, want, field }]);
   write(path.join(consumer.root, 'package.json'), json(pkg));
   log(said);
   if (!args.install) return null;
@@ -794,11 +950,12 @@ function bootstrap(consumer, args, { refOnly }, { exec, write, log, error, io, d
  * starters' pin, `starterRef` (a release commit with its `# vX.Y.Z`, the
  * guide's), which the contract accepts.
  */
-function packageRef(consumer, starterRef, { exec, log }) {
+function packageRef(consumer: Consumer, starterRef: string | null, { exec, log }: Effects): string | null {
   const commit = sharedDeps(consumer.pkg).find((dep) => dep.name === PACKAGE)?.commit ?? null;
   if (commit === null || !isCommit(commit)) return null;
   try {
-    const { version } = resolveSharedRef(commit, exec);
+    // A full SHA always resolves to itself.
+    const { version } = resolveSharedRef(commit, exec) as { version: string | null };
     if (version !== null) return `${commit} # ${version}`;
     log(
       `note: no release tag is at ${commit}, so the new CI callers keep the starters' pin, ${starterRef}; pin them to a release with its # vX.Y.Z`,
@@ -818,11 +975,11 @@ function packageRef(consumer, starterRef, { exec, log }) {
  * line naming the package and the fix when pnpm's trust policy refused a
  * release as a downgrade.
  */
-function addBundled(consumer, name, { exec, log, error }) {
-  const bundled =
-    JSON.parse(consumer.io.read(path.join(consumer.root, 'node_modules', 'expo', 'bundledNativeModules.json')) ?? '{}')[
-      name
-    ] ?? null;
+function addBundled(consumer: Consumer, name: string, { exec, log, error }: Effects): boolean {
+  const versions = JSON.parse(
+    consumer.io.read(path.join(consumer.root, 'node_modules', 'expo', 'bundledNativeModules.json')) ?? '{}',
+  ) as Record<string, string>;
+  const bundled = versions[name] ?? null;
   if (bundled === null) {
     error(
       `sync-tooling: node_modules/expo/bundledNativeModules.json names no version of ${name}: check that pnpm install put expo there, then run sync-tooling again`,
@@ -830,12 +987,17 @@ function addBundled(consumer, name, { exec, log, error }) {
     return false;
   }
   const spec = `${name}@${bundled}`;
-  let output;
+  let output: string | undefined;
   try {
     // Captured, so a trust refusal can be named; passed through either way.
-    output = exec('pnpm', ['add', spec], { cwd: consumer.root, encoding: 'utf8', stdio: ['inherit', 'pipe', 'pipe'] });
+    output = exec('pnpm', ['add', spec], {
+      cwd: consumer.root,
+      encoding: 'utf8',
+      stdio: ['inherit', 'pipe', 'pipe'],
+    }) as string | undefined;
   } catch (e) {
-    const said = [e.stdout, e.stderr].join('').trimEnd();
+    const { stdout, stderr } = e as { stdout?: string; stderr?: string };
+    const said = [stdout, stderr].join('').trimEnd();
     if (said !== '') error(said);
     const refused = /trust\s+downgrade\s+for\s+"([^"]+)"/i.exec(said)?.[1];
     error(
@@ -865,16 +1027,16 @@ export function main(
     contract = readContract(),
     devDependencies = readDevDependencies(),
     interfaces = readInterfaces(),
-  } = {},
-) {
+  }: MainEffects = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
   // Corepack refuses every pnpm command in an app whose packageManager names
   // another manager (npm, yarn, bun) unless strict mode is off; every pnpm
   // process runs with it off. Harmless without corepack.
-  const exec = (command, commandArgs, options) =>
+  const exec: Exec = (command, commandArgs, options) =>
     spawn(command, commandArgs, { ...options, env: { ...process.env, ...options.env, COREPACK_ENABLE_STRICT: '0' } });
   const args = parseArgs(argv, cwd);
-  if (args.error) {
+  if (args.error !== undefined) {
     error(args.error);
     return 2;
   }
@@ -883,11 +1045,11 @@ export function main(
     error(`sync-tooling: ${notClone}`);
     return 2;
   }
-  let consumer;
+  let consumer: Consumer;
   try {
     consumer = readConsumer(args.root, io, { nativeStack: args.nativeStack });
   } catch (e) {
-    error(e.message.replace(/^::error::/, ''));
+    error((e as Error).message.replace(/^::error::/, ''));
     return 1;
   }
   if (consumer.pkg === null) {
@@ -896,7 +1058,7 @@ export function main(
     );
     return 1;
   }
-  const effects = { exec, write, log, error, io, devDependencies };
+  const effects: Effects = { exec, write, log, error, io, devDependencies };
   const reread = () => readConsumer(args.root, io, { nativeStack: args.nativeStack });
   if (!args.checkOnly) {
     const moved = migrate(consumer, effects);
@@ -938,13 +1100,13 @@ export function main(
   const changed = added.length > 0 || unlooped.length > 0 || changes.drift.length > 0 || removesFromPackage;
   if (changed) {
     const pkg = withoutPrettier(
-      withoutEslint(applyDevDependencies(consumer.pkg, changes.drift), changes.eslint),
+      withoutEslint(applyDevDependencies(consumer.pkg as PackageJson, changes.drift), changes.eslint),
       changes.prettier,
     );
     const scripts = {
       ...consumer.scripts,
       ...changes.missingScripts,
-      ...Object.fromEntries(unlooped.map((loop) => [loop.name, loop.want])),
+      ...Object.fromEntries(unlooped.map((loop) => [loop.name, loop.want as string])),
     };
     // In REMOVED's order: Prettier's rewrite reads what ESLint's leaves (plan).
     pkg.scripts = withScripts(withScripts(scripts, changes.eslint.scripts), changes.prettier.scripts);
@@ -1075,7 +1237,9 @@ export function main(
   }
   steps.splice(changes.mise !== null ? 1 : 0, 0, ...own);
   log('next steps:');
-  steps.forEach((step, i) => log(`  ${i + 1}. ${step}`));
+  steps.forEach((step, i) => {
+    log(`  ${i + 1}. ${step}`);
+  });
   // Exit 0 once the sync is applied: the steps left are a human's, not a failure.
   // There are always two or more (the callers' variables, and the confirm step).
   log(acted ? `sync-tooling: done: ${steps.length} steps left` : 'sync-tooling: in sync');

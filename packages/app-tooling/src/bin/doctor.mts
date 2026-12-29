@@ -27,27 +27,89 @@ import { execSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defaultIo, readConsumer } from './check-contract.mts';
-import { platformScope } from '../lib/doctor-scope.mts';
+import { type PlatformScope, platformScope } from '../lib/doctor-scope.mts';
 import { isProgram } from '../lib/is-program.mts';
-import { predates, syncFindings } from './sync-tooling.mts';
 import { answerHelp } from '../lib/usage.mts';
+import { type Consumer, type ConsumerIo, defaultIo, readConsumer } from './check-contract.mts';
+import { predates, syncFindings } from './sync-tooling.mts';
 
 export const DEFAULTS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'doctor.requirements.json');
-const SECTIONS = ['tools', 'commands', 'env'];
+const SECTIONS = ['tools', 'commands', 'env'] as const;
+
+/** A version as its major, minor and patch numbers. */
+export type Version = [major: number, minor: number, patch: number];
+
+/** What every entry of doctor.requirements.json may say, whatever its section. */
+export interface RequirementEntry {
+  name: string;
+  /** The command that fixes it. */
+  hint: string;
+  /** Only where this file exists in the repository. */
+  when?: string;
+  /** Only on this operating system. */
+  platform?: string;
+  /** Only as much as the repository builds this platform. */
+  needs?: keyof PlatformScope;
+  optional?: boolean;
+  /** In a repository's own file: drops the package's entry of this name. */
+  skip?: boolean;
+}
+
+/** An entry whose command must succeed. */
+export interface CommandRequirement extends RequirementEntry {
+  command: string;
+}
+
+/** An entry whose command prints a version, which must be at least `minimum`. */
+export interface ToolRequirement extends CommandRequirement {
+  minimum: string;
+}
+
+/** What the doctor checks: versioned tools, commands that must succeed, variables that must be set. */
+export interface Requirements {
+  tools: ToolRequirement[];
+  commands: CommandRequirement[];
+  env: RequirementEntry[];
+}
+
+/** A doctor.requirements.json: any section may be left out, and a skipped entry holds only its name. */
+export type RequirementsFile = { [Section in keyof Requirements]?: Partial<Requirements[Section][number]>[] };
+
+/** What one probe found. */
+export type ProbeResult = { ok: true; version?: string } | { ok: false; reason: string };
+
+/** Runs a shell command and returns what it printed; throws when it fails, as `execSync` does. */
+export type CommandRunner = (
+  command: string,
+  options: { encoding: 'utf8'; stdio: ['ignore', 'pipe', 'pipe'] },
+) => string;
+
+/** What sync-tooling finds of an app, as far as the doctor reads it (sync-tooling's `syncFindings`). */
+export interface RepositoryFindings {
+  problems: string[];
+  /** The problems among them sync-tooling cannot fix. */
+  manual: string[];
+  notes: string[];
+  appToolingMissing: boolean;
+  packageManager: string;
+  /** The installed version of this package, when it is older than sync-tooling. */
+  predates?: string | null;
+  /** This family's packages linked to a local clone. */
+  linked?: { name: string; spec: string }[];
+}
 
 /** sync-tooling run with this package not installed: its own usage line (the doctor test holds the two equal). */
 export const BOOTSTRAP =
   'pnpm dlx --package="github:blinkbitcoin/shared-workflows#v0&path:/packages/app-tooling" sync-tooling';
 
-export function parseVersion(output) {
+export function parseVersion(output: string): Version | null {
   const m = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(output);
   if (!m) return null;
   return [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)];
 }
 
-export function compareVersions(a, b) {
-  for (let i = 0; i < 3; i++) {
+export function compareVersions(a: Version, b: Version): -1 | 0 | 1 {
+  for (const i of [0, 1, 2] as const) {
     if (a[i] > b[i]) return 1;
     if (a[i] < b[i]) return -1;
   }
@@ -55,17 +117,20 @@ export function compareVersions(a, b) {
 }
 
 /** A versioned tool: found, and at least its minimum. `run` is injectable. */
-export function checkTool(tool, run = execSync) {
-  let output;
+export function checkTool(
+  tool: Pick<ToolRequirement, 'command' | 'minimum'>,
+  run: CommandRunner = execSync,
+): ProbeResult {
+  let output: string;
   try {
     output = run(tool.command, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (error) {
-    output = error.stdout ?? '';
+    output = (error as { stdout?: string }).stdout ?? '';
     if (!output) return { ok: false, reason: 'not found' };
   }
   const found = parseVersion(output);
   if (!found) return { ok: false, reason: `no version in its output: ${output.trim()}` };
-  const minimum = parseVersion(tool.minimum);
+  const minimum = parseVersion(tool.minimum) as Version;
   if (compareVersions(found, minimum) < 0) {
     return { ok: false, reason: `found ${found.join('.')}, need >= ${tool.minimum}` };
   }
@@ -73,14 +138,15 @@ export function checkTool(tool, run = execSync) {
 }
 
 /** A pass/fail probe: no version to parse, the exit status is the answer. */
-export function checkCommand(entry, run = execSync) {
+export function checkCommand(entry: Pick<CommandRequirement, 'command'>, run: CommandRunner = execSync): ProbeResult {
   try {
     run(entry.command, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     return { ok: true };
   } catch (error) {
     // Whichever stream carried the message: `bundle check` writes its
     // "Could not find ..." to stderr and leaves stdout empty.
-    const detail = [error.stdout, error.stderr].map((stream) => String(stream ?? '').trim()).find(Boolean);
+    const { stdout, stderr } = error as { stdout?: unknown; stderr?: unknown };
+    const detail = [stdout, stderr].map((stream) => String(stream ?? '').trim()).find(Boolean);
     return { ok: false, reason: detail?.split('\n')[0] || 'command failed' };
   }
 }
@@ -89,34 +155,39 @@ export function checkCommand(entry, run = execSync) {
  * The package's requirements with a repository's on top: an entry of the same
  * name replaces the package's, a new one is added, and `"skip": true` drops it.
  */
-export function mergeRequirements(base, local = {}) {
-  const merged = {};
+export function mergeRequirements(base: RequirementsFile, local: RequirementsFile = {}): Requirements {
+  const merged: RequirementsFile = {};
   for (const section of SECTIONS) {
     const byName = new Map((base[section] ?? []).map((entry) => [entry.name, entry]));
     for (const entry of local[section] ?? []) byName.set(entry.name, entry);
     merged[section] = [...byName.values()].filter((entry) => !entry.skip);
   }
-  return merged;
+  // Every section is there now, and what is left of it is not a skip, so it is whole.
+  return merged as Requirements;
+}
+
+/** One requirements file, parsed. */
+function readFile(file: string): RequirementsFile {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')) as RequirementsFile;
+  } catch (error) {
+    throw new Error(`${file}: ${(error as Error).message}`, { cause: error });
+  }
 }
 
 /** The requirements for the repository at `root`. A malformed file throws, naming it. */
-export function readRequirements(root, { defaults = DEFAULTS } = {}) {
-  const read = (file) => {
-    try {
-      return JSON.parse(readFileSync(file, 'utf8'));
-    } catch (error) {
-      throw new Error(`${file}: ${error.message}`);
-    }
-  };
+export function readRequirements(root: string, { defaults = DEFAULTS }: { defaults?: string } = {}): Requirements {
   const local = path.join(root, 'doctor.requirements.json');
-  return mergeRequirements(read(defaults), existsSync(local) ? read(local) : {});
+  return mergeRequirements(readFile(defaults), existsSync(local) ? readFile(local) : {});
 }
 
 /** Where a finding's fix goes: a line of its own under it, so the command reads at a glance. */
 const FIX = '\n      fix: ';
 
 /** The command that applies sync-tooling's findings in this app, given how it can run there. */
-export function syncFix(findings) {
+export function syncFix(
+  findings: Pick<RepositoryFindings, 'appToolingMissing' | 'packageManager' | 'predates'>,
+): string {
   if (findings.appToolingMissing) return BOOTSTRAP;
   // A copy pinned before sync-tooling has none for pnpm exec to find: re-pin
   // with the README's command (the note line under the findings says why).
@@ -134,7 +205,10 @@ export function syncFix(findings) {
  * `needs` names is not built here, it is for another operating system, or the
  * file its `when` names is absent.
  */
-function skipReason(entry, { root, platform, exists, scope }) {
+function skipReason(
+  entry: RequirementEntry,
+  { root, platform, exists, scope }: Required<Pick<CheckOptions, 'root' | 'platform' | 'exists' | 'scope'>>,
+): string | null {
   if (entry.needs && scope[entry.needs].level === 'skip') return scope[entry.needs].reason;
   if (entry.platform && entry.platform !== platform) return `checked on ${entry.platform} only`;
   if (entry.when && !exists(path.join(root, entry.when))) return `no ${entry.when} in this repository`;
@@ -142,17 +216,31 @@ function skipReason(entry, { root, platform, exists, scope }) {
 }
 
 /** What `check` assumes with no scope: every platform required. */
-export const EVERYTHING = Object.fromEntries(
-  ['ios', 'android', 'app'].map((name) => [name, { level: 'required', reason: '' }]),
-);
+export const EVERYTHING: PlatformScope = {
+  ios: { level: 'required', reason: '' },
+  android: { level: 'required', reason: '' },
+  app: { level: 'required', reason: '' },
+};
+
+/** What `check` touches outside itself, and what it holds the requirements to. */
+export interface CheckOptions {
+  root?: string;
+  platform?: string;
+  env?: NodeJS.ProcessEnv;
+  run?: CommandRunner;
+  write: (text: string) => unknown;
+  exists?: (file: string) => boolean;
+  scope?: PlatformScope;
+  syncFindings?: ((root: string) => RepositoryFindings | null) | null;
+}
 
 /**
  * The doctor itself; returns the exit code. Everything it touches is
  * injectable, so a test decides what is installed, what is set, which files
- * the repository has and what it builds (`scope`, lib/doctor-scope.mjs).
+ * the repository has and what it builds (`scope`, lib/doctor-scope.mts).
  */
 export function check(
-  req,
+  req: Requirements,
   {
     root = '.',
     platform = process.platform,
@@ -161,16 +249,16 @@ export function check(
     write,
     exists = existsSync,
     scope = EVERYTHING,
-    syncFindings = null,
-  },
-) {
-  const entries = [
+    syncFindings: findingsOf = null,
+  }: CheckOptions,
+): number {
+  const entries: { entry: RequirementEntry; label: string; probe: () => ProbeResult }[] = [
     ...req.tools.map((entry) => ({ entry, label: entry.name, probe: () => checkTool(entry, run) })),
     ...req.commands.map((entry) => ({ entry, label: entry.name, probe: () => checkCommand(entry, run) })),
     ...req.env.map((entry) => ({
       entry,
       label: `$${entry.name}`,
-      probe: () =>
+      probe: (): ProbeResult =>
         env[entry.name] ? { ok: true, version: `=${env[entry.name]}` } : { ok: false, reason: 'is not set' },
     })),
   ];
@@ -191,9 +279,10 @@ export function check(
     }
     // "$ANDROID_HOME is not set", "adb: not found".
     const why = label.startsWith('$') ? ` ${result.reason}` : `: ${result.reason}`;
-    const optionalHere = Boolean(entry.needs) && scope[entry.needs].level === 'optional';
-    if (entry.optional || optionalHere) {
-      write(`warn  ${label}${why}${optionalHere ? ` (${scope[entry.needs].reason})` : ''}${FIX}${entry.hint}\n`);
+    const needed = entry.needs ? scope[entry.needs] : null;
+    const optionalHere = needed?.level === 'optional' ? ` (${needed.reason})` : null;
+    if (entry.optional || optionalHere !== null) {
+      write(`warn  ${label}${why}${optionalHere ?? ''}${FIX}${entry.hint}\n`);
     } else {
       failures++;
       write(`FAIL  ${label}${why}${FIX}${entry.hint}\n`);
@@ -201,7 +290,7 @@ export function check(
   }
   // syncFindings reads the repository's findings; only main passes it, so a
   // test of the machine's checks alone leaves it out.
-  const findings = syncFindings?.(root);
+  const findings = findingsOf?.(root);
   if (findings) {
     const fix = syncFix(findings);
     for (const problem of findings.problems) {
@@ -231,12 +320,15 @@ export function check(
 }
 
 /**
- * What the repository at `root` builds, for `check`: lib/doctor-scope.mjs over
+ * What the repository at `root` builds, for `check`: lib/doctor-scope.mts over
  * what check-contract reads of it. One it cannot read has every tool checked,
  * and sync-tooling's findings say why it cannot.
  */
-export function repositoryScope(root, { platform = process.platform, repositoryIo = defaultIo } = {}) {
-  let consumer;
+export function repositoryScope(
+  root: string,
+  { platform = process.platform, repositoryIo = defaultIo }: { platform?: string; repositoryIo?: ConsumerIo } = {},
+): PlatformScope {
+  let consumer: Consumer | null;
   try {
     consumer = readConsumer(root, repositoryIo);
   } catch {
@@ -245,23 +337,37 @@ export function repositoryScope(root, { platform = process.platform, repositoryI
   return platformScope(consumer, { platform, exists: repositoryIo.exists, read: repositoryIo.read });
 }
 
+/** What `main` touches outside itself: `check`'s options, and what it reads them with. */
+export interface DoctorOptions extends Omit<Partial<CheckOptions>, 'root'> {
+  cwd?: string;
+  error?: (line: string) => unknown;
+  /** The requirements file read before the repository's own. */
+  defaults?: string;
+  repositoryIo?: ConsumerIo;
+}
+
 /** Command-line entry; returns the exit code. */
 export function main(
   argv = process.argv.slice(2),
-  { cwd = process.cwd(), write = (text) => process.stdout.write(text), error = console.error, ...io } = {},
-) {
-  if (answerHelp(argv, import.meta.url, (text) => write(`${text}\n`))) return 0;
+  {
+    cwd = process.cwd(),
+    write = (text) => process.stdout.write(text),
+    error = console.error,
+    ...io
+  }: DoctorOptions = {},
+): number {
+  if (answerHelp(argv, import.meta.url, (text: string) => write(`${text}\n`))) return 0;
   let root = cwd;
-  if (argv.length === 2 && argv[0] === '--root') root = path.resolve(cwd, argv[1]);
+  if (argv.length === 2 && argv[0] === '--root') root = path.resolve(cwd, argv[1] as string);
   else if (argv.length > 0) {
     error('usage: doctor [--root DIR]');
     return 2;
   }
-  let req;
+  let req: Requirements;
   try {
     req = readRequirements(root, io);
   } catch (e) {
-    error(`doctor: ${e.message}`);
+    error(`doctor: ${(e as Error).message}`);
     return 2;
   }
   return check(req, { root, write, syncFindings, scope: repositoryScope(root, io), ...io });

@@ -3,10 +3,10 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
+import { type TestContext, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { main, parseArgs, plan, runSuites, type Spawn, SUITES_DIR } from '../../src/bin/test-app.mts';
 import { ConfigError } from '../../src/lib/config.mts';
-import { main, parseArgs, plan, runSuites, SUITES_DIR } from '../../src/bin/test-app.mts';
 import { SUITES } from '../../src/suites/index.mts';
 
 const BIN = fileURLToPath(new URL('../../src/bin/test-app.mts', import.meta.url));
@@ -17,7 +17,7 @@ const suites = {
 };
 
 test('every registered suite has its file beside the registry, a stack and a list of needs', () => {
-  const names = Object.keys(SUITES);
+  const names = Object.keys(SUITES) as (keyof typeof SUITES)[];
   assert.ok(names.length > 0);
   for (const name of names) {
     const { file, stacks, needs } = SUITES[name];
@@ -56,8 +56,8 @@ test('plan gives the reason for each suite it skips', () => {
     run: false,
     reason: 'a bare app (it is for expo)',
   });
-  const asked = [];
-  const missing = plan({ suites, stack: 'expo', exists: (file) => asked.push(file) && false });
+  const asked: string[] = [];
+  const missing = plan({ suites, stack: 'expo', exists: (file) => asked.push(file) < 0 });
   assert.deepEqual(missing[0], { name: 'alpha', run: false, reason: 'no alpha.config.js' });
   assert.deepEqual(asked, ['alpha.config.js']);
   assert.deepEqual(
@@ -90,7 +90,7 @@ test('plan refuses a skip for a suite that does not exist, as a configuration er
 });
 
 test('runSuites runs node --test with the spec reporter from the app, with APP_ROOT and without the parent test context', (t) => {
-  const calls = [];
+  const calls: { command: string; args: string[]; options: Parameters<Spawn>[2] }[] = [];
   const before = process.env.NODE_TEST_CONTEXT;
   t.after(() => {
     if (before === undefined) delete process.env.NODE_TEST_CONTEXT;
@@ -102,7 +102,7 @@ test('runSuites runs node --test with the spec reporter from the app, with APP_R
     return { status: 3 };
   });
   assert.equal(status, 3);
-  const [{ command, args, options }] = calls;
+  const [{ command, args, options }] = calls as [(typeof calls)[number]];
   assert.equal(command, process.execPath);
   assert.deepEqual(args, ['--test', '--test-reporter=spec', '/s/a.suite.mjs']);
   assert.equal(options.cwd, '/app');
@@ -117,7 +117,7 @@ test('runSuites runs node --test with the spec reporter from the app, with APP_R
 });
 
 /** A throwaway repository: `files` maps a relative path to its text. */
-const repository = (t, files = {}) => {
+const repository = (t: TestContext, files: Record<string, string> = {}) => {
   const root = mkdtempSync(path.join(tmpdir(), 'test-app-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const [file, text] of Object.entries(files)) {
@@ -130,10 +130,10 @@ const repository = (t, files = {}) => {
 const expoApp = { 'package.json': '{"dependencies":{"expo":"*"}}', 'alpha.config.js': '' };
 
 /** Runs main against `root` with the fake suites, recording what it would run. */
-const capture = (root, argv = []) => {
-  const out = [];
-  const err = [];
-  const ran = [];
+const capture = (root: string, argv: string[] = []) => {
+  const out: string[] = [];
+  const err: string[] = [];
+  const ran: { files: string[]; appRoot: string }[] = [];
   const code = main(['--root', root, ...argv], {
     cwd: '/elsewhere',
     suites,
@@ -165,7 +165,7 @@ test('main finds the app under the working-directory its callers pass', (t) => {
     'app/package.json': '{"dependencies":{"expo":"*"}}',
     'app/alpha.config.js': '',
   });
-  assert.equal(capture(root).ran[0].appRoot, path.join(root, 'app'));
+  assert.equal(capture(root).ran[0]?.appRoot, path.join(root, 'app'));
 });
 
 test('main reads the skips from app-tooling.json, and --list prints the plan without running it', (t) => {
@@ -211,7 +211,7 @@ test('main exits 2 on a configuration that is wrong, and 1 on a bad argument, an
   ]);
   const unreadable = capture(repository(t, { 'package.json': '{' }));
   assert.equal(unreadable.code, 1);
-  assert.match(unreadable.err[0], /^app suites: ::error::.*package\.json is not valid JSON/);
+  assert.match(unreadable.err[0] as string, /^app suites: ::error::.*package\.json is not valid JSON/);
 });
 
 test('as a command it lists the real suites for the repository it is pointed at', (t) => {
@@ -225,8 +225,8 @@ test('as a command it lists the real suites for the repository it is pointed at'
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], {
     log: (line) => out.push(line),
     error: (line) => err.push(line),

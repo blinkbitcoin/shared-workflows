@@ -15,6 +15,7 @@
 // otherwise silently check nothing. A program's flags override its section,
 // field by field.
 import path from 'node:path';
+import type { PortTable, Service } from './ports.mts';
 
 export const CONFIG_FILE = 'app-tooling.json';
 
@@ -32,25 +33,74 @@ export const SECTIONS = {
 /** A configuration file that is there and wrong; a program exits 2 on one. */
 export class ConfigError extends Error {}
 
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+/** The name of a section the file may hold. */
+export type SectionName = keyof typeof SECTIONS;
+
+/** A section as read: its keys are known, its values not yet checked. */
+export type ConfigSection = Record<string, unknown>;
+
+/** One `dependencyAge` exception, checked. */
+export interface DependencyAgeException {
+  name: string;
+  reason: string;
+  version?: string;
+  until?: string;
+}
+
+/** What a prebuild assertion asserts: a key of PREBUILD_ASSERTIONS. */
+export type AssertionKind = keyof typeof PREBUILD_ASSERTIONS;
+
+export interface PrebuildAssertion {
+  kind: AssertionKind;
+  value: string;
+  file: string | null;
+  message: string | null;
+}
+
+export interface PrebuildScenario {
+  name: string;
+  label: string;
+  env: Record<string, string>;
+  assertions: PrebuildAssertion[];
+}
+
+export interface PrebuildConfig {
+  exclude: string[];
+  command: string[];
+  scenarios: PrebuildScenario[];
+}
+
+export interface TestScriptsConfig {
+  sources: string[];
+  tests: string[];
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** Throws the ConfigError that names the file and the reason. */
+function fail(reason: string): never {
+  throw new ConfigError(`${CONFIG_FILE}: ${reason}`);
+}
 
 /**
  * The section `name` of `app-tooling.json` under `root`, or null when the file
  * or the section is absent. `read(file)` returns the text or null. Throws a
  * ConfigError naming the file and what is wrong with it.
  */
-export function readSection(root, name, read) {
+export function readSection(
+  root: string,
+  name: SectionName,
+  read: (file: string) => string | null,
+): ConfigSection | null {
   const file = path.join(root, CONFIG_FILE);
   const text = read(file);
   if (text === null) return null;
-  const fail = (reason) => {
-    throw new ConfigError(`${CONFIG_FILE}: ${reason}`);
-  };
-  let config;
+  let config: unknown;
   try {
     config = JSON.parse(text);
   } catch (e) {
-    fail(`not valid JSON: ${e.message}`);
+    fail(`not valid JSON: ${(e as Error).message}`);
   }
   if (!isObject(config)) fail('the top level must be an object of sections');
   for (const key of Object.keys(config)) {
@@ -67,32 +117,29 @@ export function readSection(root, name, read) {
 }
 
 /** `value` as a list of non-empty strings, or a ConfigError naming `where`. */
-export function stringList(value, where) {
-  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string' && item !== '')) {
+export function stringList(value: unknown, where: string): string[] {
+  if (!Array.isArray(value) || !value.every((item: unknown) => typeof item === 'string' && item !== '')) {
     throw new ConfigError(`${CONFIG_FILE}: "${where}" must be a list of non-empty strings`);
   }
   return value;
 }
 
 /** `value` as an object of non-empty strings, or a ConfigError naming `where`. */
-export function stringMap(value, where) {
+export function stringMap(value: unknown, where: string): Record<string, string> {
   if (!isObject(value) || !Object.values(value).every((item) => typeof item === 'string' && item.trim() !== '')) {
     throw new ConfigError(`${CONFIG_FILE}: "${where}" must be an object of non-empty strings`);
   }
-  return value;
+  return value as Record<string, string>;
 }
 
 /** `value` as a port table (base, services, apiPath), or a ConfigError naming the first thing wrong. */
-export function portTable(section) {
-  const table = {};
+export function portTable(section: ConfigSection | null): PortTable {
+  const table: PortTable = {};
   if (section === null) return table;
-  const fail = (reason) => {
-    throw new ConfigError(`${CONFIG_FILE}: ${reason}`);
-  };
   if (section.base !== undefined) {
-    if (!Number.isInteger(section.base) || section.base < 1 || section.base > 65535)
-      fail('"ports.base" must be a port number (1-65535)');
-    table.base = section.base;
+    const base = section.base as number;
+    if (!Number.isInteger(base) || base < 1 || base > 65535) fail('"ports.base" must be a port number (1-65535)');
+    table.base = base;
   }
   if (section.apiPath !== undefined) {
     if (typeof section.apiPath !== 'string' || !section.apiPath.startsWith('/'))
@@ -106,7 +153,7 @@ export function portTable(section) {
       const ok =
         isObject(service) &&
         Number.isInteger(service.offset) &&
-        service.offset >= 1 &&
+        (service.offset as number) >= 1 &&
         typeof service.env === 'string' &&
         /^[A-Z][A-Z0-9_]*$/.test(service.env) &&
         typeof service.what === 'string';
@@ -115,11 +162,12 @@ export function portTable(section) {
           `"ports.services.${key}" needs an integer offset (1 or more), an env variable name in capitals, and what listens there`,
         );
     }
-    const offsets = Object.values(section.services).map((service) => service.offset);
-    const names = Object.values(section.services).map((service) => service.env);
+    const services = section.services as Record<string, Service>;
+    const offsets = Object.values(services).map((service) => service.offset);
+    const names = Object.values(services).map((service) => service.env);
     if (new Set(offsets).size !== offsets.length) fail('"ports.services" gives two services the same offset');
     if (new Set(names).size !== names.length) fail('"ports.services" gives two services the same env variable');
-    table.services = section.services;
+    table.services = services;
   }
   return table;
 }
@@ -136,13 +184,10 @@ const EXCEPTION_KEYS = ['name', 'reason', 'version', 'until'];
  * day it holds. None when the section is absent. A ConfigError names the first
  * thing wrong.
  */
-export function dependencyAgeExceptions(section) {
+export function dependencyAgeExceptions(section: ConfigSection | null): DependencyAgeException[] {
   if (section === null || section.exceptions === undefined) return [];
-  const fail = (reason) => {
-    throw new ConfigError(`${CONFIG_FILE}: ${reason}`);
-  };
   if (!Array.isArray(section.exceptions)) fail('"dependencyAge.exceptions" must be a list of exceptions');
-  return section.exceptions.map((exception, i) => {
+  return section.exceptions.map((exception: unknown, i) => {
     const where = `"dependencyAge.exceptions[${i}]"`;
     if (!isObject(exception)) fail(`${where} must be an object with a name and a reason`);
     for (const key of Object.keys(exception)) {
@@ -157,12 +202,13 @@ export function dependencyAgeExceptions(section) {
       fail(`${where}.version must be a non-empty string`);
     }
     if (exception.until !== undefined) {
-      const day = /^\d{4}-\d{2}-\d{2}$/.test(exception.until) ? new Date(`${exception.until}T00:00:00Z`) : null;
+      const until = exception.until as string;
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(until) ? new Date(`${until}T00:00:00Z`) : null;
       if (day === null || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== exception.until) {
         fail(`${where}.until must be a date, YYYY-MM-DD`);
       }
     }
-    return exception;
+    return exception as unknown as DependencyAgeException;
   });
 }
 
@@ -179,10 +225,7 @@ export const PREBUILD_ASSERTIONS = {
  * `{ name, label, env, assertions }` and each assertion `{ kind, value, file, message }`. A ConfigError
  * names the first thing wrong, and says what the key takes.
  */
-export function prebuildConfig(section) {
-  const fail = (reason) => {
-    throw new ConfigError(`${CONFIG_FILE}: ${reason}`);
-  };
+export function prebuildConfig(section: ConfigSection | null): PrebuildConfig {
   if (section === null) fail('no "prebuild" section: name at least one scenario');
   const exclude = section.exclude === undefined ? [] : stringList(section.exclude, 'prebuild.exclude');
   const command =
@@ -209,7 +252,7 @@ export function prebuildConfig(section) {
       if (!isObject(assertion)) fail(`"${at}" must be an object`);
       const kinds = Object.keys(PREBUILD_ASSERTIONS).filter((kind) => kind in assertion);
       if (kinds.length !== 1) fail(`"${at}" needs exactly one of ${Object.keys(PREBUILD_ASSERTIONS).join(', ')}`);
-      const [kind] = kinds;
+      const kind = kinds[0] as AssertionKind;
       for (const key of Object.keys(assertion)) {
         if (!(kind === 'exists' ? [kind, 'message'] : [kind, 'file', 'message']).includes(key))
           fail(`unknown key "${at}.${key}"; "${kind}" takes ${kind}${kind === 'exists' ? '' : ', file'}, message`);
@@ -218,18 +261,23 @@ export function prebuildConfig(section) {
         fail(`"${at}.${kind}" must be a non-empty string`);
       if (kind === 'pattern') {
         try {
-          new RegExp(assertion.pattern, 's');
+          RegExp(assertion.pattern as string, 's');
         } catch (e) {
-          fail(`"${at}.pattern" is not a regular expression: ${e.message}`);
+          fail(`"${at}.pattern" is not a regular expression: ${(e as Error).message}`);
         }
       }
       if (kind !== 'exists' && (typeof assertion.file !== 'string' || assertion.file === ''))
         fail(`"${at}.file" must name the files to look in`);
       if (assertion.message !== undefined && typeof assertion.message !== 'string')
         fail(`"${at}.message" must be a string`);
-      return { kind, value: assertion[kind], file: assertion.file ?? null, message: assertion.message ?? null };
+      return {
+        kind,
+        value: assertion[kind] as string,
+        file: (assertion.file as string | undefined) ?? null,
+        message: (assertion.message as string | undefined) ?? null,
+      };
     });
-    return { name, label: scenario.label ?? name, env, assertions };
+    return { name, label: (scenario.label as string | undefined) ?? name, env, assertions };
   });
   return { exclude, command, scenarios };
 }
@@ -238,7 +286,7 @@ export function prebuildConfig(section) {
  * The `testScripts` section with its defaults: `{ sources, tests }`, the path patterns of the
  * script modules held to 100% coverage and of the test files that run them.
  */
-export function testScriptsConfig(section) {
+export function testScriptsConfig(section: ConfigSection | null): TestScriptsConfig {
   const sources =
     section?.sources === undefined ? ['scripts/**/*.mjs'] : stringList(section.sources, 'testScripts.sources');
   const tests =

@@ -108,7 +108,7 @@ export function validate(raw, locales) {
  * Rewritten notes per locale, or null when the rewrite cannot be trusted.
  * `provider` is `anthropic`, `openai`, or anything else (meaning: don't).
  * `effort` and `extraParams` are passed to the adapter as they are
- * (llm.mjs parses both from the environment).
+ * (llm.mts parses both from the environment).
  * `prompt` is the whole system prompt as a template: the package's
  * store-notes.prompt.md, then the app's store-notes.prompt.md when it has one.
  */
@@ -116,8 +116,9 @@ export async function rewriteNotes({ items, prompt, locales, provider, model, ef
     const adapter = adapterFor(provider);
     if (!adapter)
         return null;
-    if (!process.env[KEY_ENV[provider]]) {
-        console.warn(`store notes: ${KEY_ENV[provider]} is not set, keeping the generated notes`);
+    const keyName = KEY_ENV[provider];
+    if (!process.env[keyName]) {
+        console.warn(`store notes: ${keyName} is not set, keeping the generated notes`);
         return null;
     }
     if (!prompt?.trim()) {
@@ -145,7 +146,7 @@ export async function rewriteNotes({ items, prompt, locales, provider, model, ef
         return null;
     }
     const result = validate(raw, locales);
-    if (result.error) {
+    if (result.error !== undefined) {
         console.warn(`store notes: ${provider} rewrite rejected (${result.error}), keeping the generated notes`);
         return null;
     }

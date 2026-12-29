@@ -17,11 +17,11 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { isProgram } from '../lib/is-program.mts';
-import { main as checkSkills } from './check-skills.mts';
 import { answerHelp } from '../lib/usage.mts';
+import { main as checkSkills } from './check-skills.mts';
 
 /** The arguments, as `{ directory }`. */
-export function parseArgs(argv) {
+export function parseArgs(argv: string[]): { directory: string } {
   let directory = 'fastlane';
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -33,20 +33,20 @@ export function parseArgs(argv) {
 }
 
 /** The Ruby files under `directory` to syntax-check, relative to `root`, in order. */
-export function rubyFiles(root, directory) {
-  const rb = (sub) => {
+export function rubyFiles(root: string, directory: string): string[] {
+  const rb = (sub: string) => {
     const dir = path.join(root, directory, sub);
     return existsSync(dir)
       ? readdirSync(dir)
           .filter((name) => name.endsWith('.rb'))
-          .sort()
+          .toSorted()
           .map((name) => path.posix.join(directory, sub, name))
       : [];
   };
   return [path.posix.join(directory, 'Fastfile'), ...rb('lanes'), ...rb('test')];
 }
 
-const spawn = (command, args, env) =>
+const spawn = (command: string, args: string[], env: Record<string, string>) =>
   spawnSync(command, args, { stdio: 'inherit', env: { ...process.env, ...env } }).status ?? 1;
 
 /** Command-line entry; returns the exit code. */
@@ -59,17 +59,24 @@ export function main(
     run = spawn,
     skills = checkSkills,
     exists = existsSync,
+  }: {
+    log?: (line: string) => void;
+    error?: (line: string) => void;
+    cwd?: string;
+    run?: (command: string, args: string[], env: Record<string, string>) => number;
+    skills?: (argv: string[], options: { cwd: string }) => number;
+    exists?: (file: string) => boolean;
   } = {},
-) {
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
-  let directory;
+  let directory: string;
   try {
     ({ directory } = parseArgs(argv));
   } catch (e) {
-    error(`check-release: ${e.message}`);
+    error(`check-release: ${(e as Error).message}`);
     return 1;
   }
-  const step = (label, command, args, env = {}) => {
+  const step = (label: string, command: string, args: string[], env: Record<string, string> = {}) => {
     log(`== ${label}`);
     const status = run(command, args, env);
     if (status !== 0) error(`check-release: ${label} failed (exit ${status})`);

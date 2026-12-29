@@ -8,9 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { helpLines, main, parseArgs } from '../../src/bin/help.mts';
 
 const BIN = fileURLToPath(new URL('../../src/bin/help.mts', import.meta.url));
-const tree = (files) => (file) => files[file] ?? null;
-function run(files, { argv = [], env = {}, isTTY = false } = {}) {
-  const out = { log: [], error: [] };
+const tree = (files: Record<string, string>) => (file: string) => files[file] ?? null;
+function run(
+  files: Record<string, string>,
+  { argv = [], env = {}, isTTY = false }: { argv?: string[]; env?: Record<string, string>; isTTY?: boolean } = {},
+) {
+  const out = { log: [] as string[], error: [] as string[] };
   const code = main(argv, {
     cwd: '/repo',
     read: tree(files),
@@ -66,7 +69,7 @@ test('main fails on no Makefile, a Makefile with nothing documented, and a bad a
   assert.deepEqual(run({}, { argv: ['--nope'] }).error, ['make help: unexpected --nope: pass --root DIR']);
 });
 
-const dirs = [];
+const dirs: string[] = [];
 after(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
@@ -87,9 +90,12 @@ test('runs as a program against a real directory, plain when piped', () => {
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
-  const code = await main(['--help'], { log: (line) => out.push(line), error: (line) => err.push(line) });
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await main(['--help'], {
+    log: (line: string) => out.push(line),
+    error: (line: string) => err.push(line),
+  });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +help(?: |$)/m);
   assert.deepEqual(err, []);

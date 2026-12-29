@@ -17,7 +17,7 @@ import { isProgram } from '../lib/is-program.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 export const SCAN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'security', 'scan.sh');
 /** Command-line entry; returns the exit code. */
-export function main(argv = process.argv.slice(2), { run = spawnSync, cwd = process.cwd(), log = console.log } = {}) {
+export function main(argv = process.argv.slice(2), { run = spawnSync, cwd = process.cwd(), log = console.log, } = {}) {
     if (answerHelp(argv, import.meta.url, log))
         return 0;
     const result = run('bash', [SCAN, ...argv], { cwd, stdio: 'inherit' });

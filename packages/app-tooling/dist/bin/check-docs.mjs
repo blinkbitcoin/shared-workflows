@@ -48,16 +48,23 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ConfigError, CONFIG_FILE, readSection, stringList, stringMap } from '../lib/config.mjs';
+import { CONFIG_FILE, ConfigError, readSection, stringList, stringMap } from '../lib/config.mjs';
 import { isProgram } from '../lib/is-program.mjs';
+import { documentedTargets, expandIncludes } from '../lib/makefile.mjs';
 import { readAtRef, readWorkingCopy, structuralManifests } from '../lib/manifest-structural.mjs';
 import { includedSharedTargets } from '../lib/sync-files.mjs';
-import { documentedTargets, expandIncludes } from '../lib/makefile.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** The arguments, as `{ root, architecture, docs, agents, defaultBranch, allowTargetNames }`. */
 export function parseArgs(argv, cwd) {
-    const options = { root: cwd, architecture: [], docs: 'docs/', agents: 'AGENTS.md', defaultBranch: 'main', allowTargetNames: [] };
+    const options = {
+        root: cwd,
+        architecture: [],
+        docs: 'docs/',
+        agents: 'AGENTS.md',
+        defaultBranch: 'main',
+        allowTargetNames: [],
+    };
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
         const value = argv[++i];
@@ -95,7 +102,9 @@ export function withConfig(options, section) {
     return {
         ...options,
         architecture: options.architecture.length > 0 ? options.architecture : architecture,
-        allowTargetNames: options.allowTargetNames.length > 0 ? options.allowTargetNames : Object.entries(allowed).map(([target, reason]) => `${target}=${reason}`),
+        allowTargetNames: options.allowTargetNames.length > 0
+            ? options.allowTargetNames
+            : Object.entries(allowed).map(([target, reason]) => `${target}=${reason}`),
     };
 }
 /**
@@ -108,7 +117,11 @@ export function runGit(args, { cwd, env }) {
 }
 /** One of this package's programs, run in `cwd` with its output passed through; returns its exit status. */
 export function runProgram(name, args, { cwd, env, stdio = 'inherit' }) {
-    return spawnSync(process.execPath, [path.join(HERE, `${name}${path.extname(import.meta.filename)}`), ...args], { cwd, env, stdio }).status;
+    return spawnSync(process.execPath, [path.join(HERE, `${name}${path.extname(import.meta.filename)}`), ...args], {
+        cwd,
+        env,
+        stdio,
+    }).status;
 }
 /**
  * The advisory: what it says, one line each (empty when there is nothing to
@@ -164,19 +177,30 @@ export function freshness({ architecture, docs, defaultBranch }, { env, git, rea
         return [];
     if (relevant.length === 0 || changed.some((file) => file.startsWith(docs)))
         return [];
-    return [`warning: architecture-relevant changes without a ${docs} update:`, ...[...new Set(relevant)].map((file) => `  ${file}`)];
+    return [
+        `warning: architecture-relevant changes without a ${docs} update:`,
+        ...[...new Set(relevant)].map((file) => `  ${file}`),
+    ];
 }
 /**
  * Where the command table in `agents` and the Makefile disagree, one line each;
  * a target in `shared` needs no row.
  */
 export function tableProblems(makefile, agents, agentsName, shared = new Set()) {
-    const documented = new Set(documentedTargets(makefile).map(({ target }) => target).filter((target) => !shared.has(target)));
+    const documented = new Set(documentedTargets(makefile)
+        .map(({ target }) => target)
+        .filter((target) => !shared.has(target)));
     const rules = new Set([...makefile.matchAll(/^([a-zA-Z0-9_.-]+):(?!=)/gm)].map((match) => match[1]));
     const listed = new Set([...agents.matchAll(/`make ([a-z0-9-]+)`/g)].map((match) => match[1]));
     return [
-        ...[...documented].sort().filter((target) => !listed.has(target)).map((target) => `${agentsName} is missing a command-table row for make target: ${target}`),
-        ...[...listed].sort().filter((target) => !rules.has(target)).map((target) => `${agentsName} references missing make target: ${target}`),
+        ...[...documented]
+            .toSorted()
+            .filter((target) => !listed.has(target))
+            .map((target) => `${agentsName} is missing a command-table row for make target: ${target}`),
+        ...[...listed]
+            .toSorted()
+            .filter((target) => !rules.has(target))
+            .map((target) => `${agentsName} references missing make target: ${target}`),
     ];
 }
 const readOrNull = (file) => {

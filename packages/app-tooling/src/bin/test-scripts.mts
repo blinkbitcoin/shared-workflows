@@ -25,24 +25,26 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { ConfigError, readSection, testScriptsConfig } from '../lib/config.mts';
+import { ConfigError, readSection, type TestScriptsConfig, testScriptsConfig } from '../lib/config.mts';
 import { globFiles } from '../lib/glob-files.mts';
 import { isProgram } from '../lib/is-program.mts';
-import { main as siblings } from './check-test-siblings.mts';
 import { answerHelp } from '../lib/usage.mts';
+import { main as siblings } from './check-test-siblings.mts';
 
 const USAGE = 'usage: test-scripts [--root DIR]';
 
 /** The script modules: what `sources` names, less the test files. */
-export function scriptModules(root, config, glob = globFiles) {
+type Glob = (root: string, pattern: string) => string[];
+
+export function scriptModules(root: string, config: TestScriptsConfig, glob: Glob = globFiles): string[] {
   const tests = new Set(config.tests.flatMap((pattern) => glob(root, pattern)));
   return [...new Set(config.sources.flatMap((pattern) => glob(root, pattern)))]
     .filter((file) => !tests.has(file))
-    .sort();
+    .toSorted();
 }
 
 /** The repository-relative paths an lcov report covers, one `SF:` line each. */
-export function coveredFiles(lcov, root) {
+export function coveredFiles(lcov: string, root: string): Set<string> {
   return new Set(
     lcov
       .split('\n')
@@ -58,7 +60,7 @@ export function coveredFiles(lcov, root) {
 }
 
 /** The `node --test` arguments: the gates, the coverage over the sources, both reporters, the tests. */
-export function nodeArguments(config, lcovFile) {
+export function nodeArguments(config: TestScriptsConfig, lcovFile: string): string[] {
   return [
     '--test',
     '--experimental-test-coverage',
@@ -108,19 +110,30 @@ export function main(
         return directory;
       }
     },
+  }: {
+    cwd?: string;
+    log?: (line: string) => void;
+    error?: (line: string) => void;
+    read?: (file: string) => string | null;
+    run?: (command: string, args: string[], options: { cwd: string }) => { status: number | null; error?: Error };
+    checkSiblings?: (argv: string[]) => number;
+    makeTemp?: () => string;
+    remove?: (directory: string) => void;
+    glob?: Glob;
+    realpath?: (directory: string) => string;
   } = {},
-) {
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
   let root = cwd;
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--root' && argv[i + 1]) root = path.resolve(cwd, argv[++i]);
+    if (argv[i] === '--root' && argv[i + 1]) root = path.resolve(cwd, argv[++i] as string);
     else {
       error(USAGE);
       return 2;
     }
   }
   root = realpath(root);
-  let config;
+  let config: TestScriptsConfig;
   try {
     config = testScriptsConfig(readSection(root, 'testScripts', read));
   } catch (e) {

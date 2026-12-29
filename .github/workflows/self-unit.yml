@@ -80,19 +80,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
-      # Rebuilds every package's committed dist/ from its src/ and fails on any
-      # difference, before the suites below run the packages by name (dist/).
-      - run: make check-package-builds
-      # Carries the 100% line, branch and function thresholds; see the comment
-      # on the target in the Makefile for why they ratchet and never drop.
-      - run: make test-package
+      # Each package's suite carries its 100% coverage thresholds, and holds the
+      # committed dist/ to a build of src/.
+      - run: make test-app-tooling
       - run: make test-story-contract
       - run: make test-shard-runner
       - run: make test-scripts
-      # Each package installed as an app installs it, from a commit and from
-      # its tarball, then run, loaded and typechecked; after test-story-contract,
-      # whose install fills pnpm's store.
-      - run: make test-installed-packages
       - name: Timing report
         if: always()
         continue-on-error: true

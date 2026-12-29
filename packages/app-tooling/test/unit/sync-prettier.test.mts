@@ -1,12 +1,12 @@
-// lib/sync-prettier.mjs: what sync-tooling removes of Prettier from an app.
+// lib/sync-prettier.mts: what sync-tooling removes of Prettier from an app.
 // Covered: which packages are Prettier's only, scoped plugins and shareable
 // configurations included, and the ESLint ones that name Prettier left to
-// lib/sync-eslint.mjs; every configuration name Prettier reads, with
+// lib/sync-eslint.mts; every configuration name Prettier reads, with
 // .prettierignore; the prettier key in package.json found and dropped;
 // packages in either field; prettier dropped when nothing imports it and kept
 // while another file does; and the scripts that run prettier, an ESLint one
-// left to lib/sync-eslint.mjs. The shared parts are lib/sync-removal.mjs's and
-// lib/sync-scripts.mjs's, each covered by its own test.
+// left to lib/sync-eslint.mts. The shared parts are lib/sync-removal.mts's and
+// lib/sync-scripts.mts's, each covered by its own test.
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,7 +27,7 @@ const scratch = mkdtempSync(path.join(tmpdir(), 'sync-prettier-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 let count = 0;
 /** An app directory holding `files` (relative path to text). */
-function app(files = {}) {
+function app(files: Record<string, string> = {}) {
   const root = path.join(scratch, String(count++));
   mkdirSync(root, { recursive: true });
   for (const [file, text] of Object.entries(files)) {
@@ -74,7 +74,7 @@ test('every configuration name Prettier reads is found and removed, with .pretti
   // Prettier's own list (prettier.io/docs/configuration): .prettierrc and its
   // JSON, YAML, JSON5, JavaScript, TypeScript and TOML forms, and prettier.config.*.
   assert.deepEqual(
-    [...PRETTIER_CONFIGURATIONS].sort(),
+    [...PRETTIER_CONFIGURATIONS].toSorted(),
     [
       '.prettierrc',
       '.prettierrc.json',
@@ -94,7 +94,7 @@ test('every configuration name Prettier reads is found and removed, with .pretti
       'prettier.config.mts',
       'prettier.config.cjs',
       'prettier.config.cts',
-    ].sort(),
+    ].toSorted(),
   );
   assert.deepEqual(PRETTIER_IGNORE_FILES, ['.prettierignore']);
   const root = app(

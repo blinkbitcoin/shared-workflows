@@ -13,9 +13,34 @@
 import { createRequire } from 'node:module';
 import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { Config } from 'jest';
+
+export interface JestPresetOptions {
+  /** The app project's `setupFiles` (environment variables). */
+  setupFiles?: string[];
+  /** The app project's own setup files; the console guard is appended. */
+  setupFilesAfterEnv?: string[];
+  /** The app's aliases, matched after msw 3's `fetch` mapping (the same key replaces it) and before the Expo stand-ins. */
+  moduleNameMapper?: Record<string, string>;
+  /** Appended to the generic list, in both projects. */
+  coveragePathIgnorePatterns?: string[];
+  /** Appended to the app project's generic list. */
+  testPathIgnorePatterns?: string[];
+  /** More packages the app project has to transform. */
+  transformPackages?: string[];
+  /** Replaces the generic list. */
+  collectCoverageFrom?: string[];
+  /** False leaves the silent-tests guard out (an adopting repository with noisy suites). */
+  consoleGuard?: boolean;
+  /** Where jest-expo and msw are read from; the working directory, where Jest and jest-expo run, by default. */
+  appRoot?: string;
+}
+
+/** A Jest `transform` entry: the transformer and its options. */
+export type TransformEntry = [string, Record<string, unknown>];
 
 /** A path inside this package, absolute, so Jest finds it from any rootDir. */
-const own = (relative) => fileURLToPath(new URL(relative, import.meta.url));
+const own = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
 
 /**
  * Claude Code puts git worktrees under `.claude/worktrees/<name>/`: whole
@@ -27,7 +52,7 @@ const own = (relative) => fileURLToPath(new URL(relative, import.meta.url));
  * `modulePathIgnorePatterns` keeps their package.json files and `__mocks__`
  * out of the module map, which otherwise reports them as naming collisions.
  */
-export const WORKTREES = '<rootDir>/\\.claude/worktrees/';
+export const WORKTREES: string = '<rootDir>/\\.claude/worktrees/';
 
 /**
  * Every CI job checks shared-workflows out under `.workflows/`: a whole
@@ -35,23 +60,23 @@ export const WORKTREES = '<rootDir>/\\.claude/worktrees/';
  * code. Anchored to `<rootDir>` like the worktrees, so a checkout that itself
  * sits under a `.workflows/` directory still runs its own tests.
  */
-export const WORKFLOWS = '<rootDir>/\\.workflows/';
+export const WORKFLOWS: string = '<rootDir>/\\.workflows/';
 
 /** The directories no project walks into: module map, tests or coverage. */
-export const IGNORED_DIRECTORIES = [WORKTREES, WORKFLOWS];
+export const IGNORED_DIRECTORIES: string[] = [WORKTREES, WORKFLOWS];
 
 /** `require` as a module in `directory` would have it, for an app's installed packages. */
-const requireFrom = (directory) => createRequire(join(directory, 'package.json'));
+const requireFrom = (directory: string) => createRequire(join(directory, 'package.json'));
 
 /** The file every project's `setupFilesAfterEnv` ends with: the silent-tests guard. */
-export const CONSOLE_SETUP = own('../../expo/jest/setup-console.cjs');
+export const CONSOLE_SETUP: string = own('../../expo/jest/setup-console.cjs');
 
 /**
  * Stand-ins for native Expo modules, wired in through `moduleNameMapper`. A
  * module an app does not install is never imported, so mapping it costs
  * nothing.
  */
-export const EXPO_MOCKS = {
+export const EXPO_MOCKS: Record<string, string> = {
   '^expo-secure-store$': own('../../expo/jest/mocks/expo-secure-store.cjs'),
   '^expo-sqlite/kv-store$': own('../../expo/jest/mocks/expo-sqlite-kv-store.cjs'),
   '^expo-updates$': own('../../expo/jest/mocks/expo-updates.cjs'),
@@ -64,7 +89,7 @@ export const EXPO_MOCKS = {
  * to a project, not to the root configuration, so both projects carry it - a
  * root-level copy is silently ignored when `projects` is set.
  */
-export const COVERAGE_PATH_IGNORE_PATTERNS = [
+export const COVERAGE_PATH_IGNORE_PATTERNS: string[] = [
   // Jest's own default, which declaring this option would otherwise drop.
   '/node_modules/',
   // Other checkouts of this repository and of shared-workflows, not files of this one.
@@ -79,7 +104,7 @@ export const COVERAGE_PATH_IGNORE_PATTERNS = [
  * `.pnpm/<pkg>/node_modules/` hop, so the list matches against the real inner
  * package name, not the pnpm store directory.
  */
-export const TRANSFORM_PACKAGES = [
+export const TRANSFORM_PACKAGES: string[] = [
   '((jest-)?react-native|@react-native(-community)?)',
   'expo(nent)?',
   '@expo(nent)?/.*',
@@ -124,7 +149,7 @@ export const TRANSFORM_PACKAGES = [
  * Jest suite), anchored to the root so an app's own `src/rules/` is still
  * tested.
  */
-export const TEST_PATH_IGNORE_PATTERNS = [
+export const TEST_PATH_IGNORE_PATTERNS: string[] = [
   '/node_modules/',
   '/e2e/',
   '/plugins/',
@@ -135,7 +160,7 @@ export const TEST_PATH_IGNORE_PATTERNS = [
 ];
 
 /** What the coverage gate measures: the app, the local modules' wrappers, the config plugins. */
-export const COLLECT_COVERAGE_FROM = [
+export const COLLECT_COVERAGE_FROM: string[] = [
   'src/**/*.{ts,tsx}',
   // Only the module's public wrapper: everything under `modules/*/src/` is
   // either the `requireNativeModule` bridge or type-only.
@@ -150,10 +175,10 @@ export const COLLECT_COVERAGE_FROM = [
  * (see the file). Without it msw 3's interceptors throw "Invalid URL:
  * ./llhttp/llhttp.wasm" as `msw/node` loads.
  */
-export const IMPORT_META_URL_PLUGIN = own('../../expo/jest/import-meta-url.cjs');
+export const IMPORT_META_URL_PLUGIN: string = own('../../expo/jest/import-meta-url.cjs');
 
 /** jest-expo's `transform` key for scripts, the entry the plugin is added to. */
-export const SCRIPT_TRANSFORM = '\\.[jt]sx?$';
+export const SCRIPT_TRANSFORM: string = '\\.[jt]sx?$';
 
 /**
  * jest-expo's script transform with `IMPORT_META_URL_PLUGIN` added to its Babel
@@ -163,22 +188,23 @@ export const SCRIPT_TRANSFORM = '\\.[jt]sx?$';
  * they are read from its preset as installed in `appRoot`, which resolves
  * them from the working directory.
  */
-export function scriptTransform(appRoot) {
-  let presetFile;
+export function scriptTransform(appRoot: string): Record<string, TransformEntry> {
+  let presetFile: string;
   try {
     presetFile = requireFrom(appRoot).resolve('jest-expo/jest-preset');
   } catch {
     return {};
   }
-  const entry = requireFrom(appRoot)(presetFile).transform?.[SCRIPT_TRANSFORM];
+  const preset = requireFrom(appRoot)(presetFile) as { transform?: Record<string, unknown> };
+  const entry = preset.transform?.[SCRIPT_TRANSFORM];
   if (!Array.isArray(entry)) return {};
-  const [transformer, options = {}] = entry;
+  const [transformer, options = {}] = entry as [string, { plugins?: unknown[] }?];
   const plugins = [...(options.plugins ?? []), IMPORT_META_URL_PLUGIN];
   return { [SCRIPT_TRANSFORM]: [transformer, { ...options, plugins }] };
 }
 
 /** The `moduleNameMapper` pattern for the module msw imports to intercept `fetch`. */
-export const MSW_FETCH_INTERCEPTOR = '^@mswjs/interceptors/fetch$';
+export const MSW_FETCH_INTERCEPTOR: string = '^@mswjs/interceptors/fetch$';
 
 /** msw 3's interceptor, for Node: it intercepts at the socket. */
 const NODE_FETCH = join('lib', 'node', 'interceptors', 'fetch', 'node.js');
@@ -202,8 +228,8 @@ const BROWSER_FETCH = join('lib', 'browser', 'interceptors', 'fetch', 'web.js');
  * its package.json, so the path comes from resolving the export msw imports,
  * from msw's own directory.
  */
-export function mswFetchMapper(appRoot) {
-  let nodeFetch;
+export function mswFetchMapper(appRoot: string): Record<string, string> {
+  let nodeFetch: string;
   try {
     const msw = requireFrom(appRoot).resolve('msw/package.json');
     nodeFetch = createRequire(msw).resolve('@mswjs/interceptors/fetch');
@@ -225,28 +251,16 @@ export function mswFetchMapper(appRoot) {
  * test can no longer step a `queueMicrotask` callback with Jest's timer
  * functions; it runs as the current task ends, as it does outside a test.
  */
-export const FAKE_TIMERS = { doNotFake: ['queueMicrotask'] };
+export const FAKE_TIMERS: { doNotFake: string[] } = { doNotFake: ['queueMicrotask'] };
 
 /**
  * The regular expression for `transformIgnorePatterns`: ignore node_modules,
  * except the packages that have to be transformed.
  */
-export const transformIgnorePattern = (packages) => `node_modules/(?!\\.pnpm/)(?!${packages.join('|')})`;
+export const transformIgnorePattern = (packages: string[]): string =>
+  `node_modules/(?!\\.pnpm/)(?!${packages.join('|')})`;
 
-/**
- * The effective Jest configuration.
- *
- * @param {object} [options]
- * @param {string[]} [options.setupFiles] the app project's `setupFiles` (environment variables)
- * @param {string[]} [options.setupFilesAfterEnv] the app project's own setup files; the console guard is appended
- * @param {Record<string, string>} [options.moduleNameMapper] the app's aliases, matched after msw 3's `fetch` mapping (the same key replaces it) and before the Expo stand-ins
- * @param {string[]} [options.coveragePathIgnorePatterns] appended to the generic list, in both projects
- * @param {string[]} [options.testPathIgnorePatterns] appended to the app project's generic list
- * @param {string[]} [options.transformPackages] more packages the app project has to transform
- * @param {string[]} [options.collectCoverageFrom] replaces the generic list
- * @param {boolean} [options.consoleGuard] false leaves the silent-tests guard out (an adopting repository with noisy suites)
- * @param {string} [options.appRoot] where jest-expo and msw are read from; the working directory, where Jest and jest-expo run, by default
- */
+/** The effective Jest configuration. */
 export function createJestConfig({
   setupFiles = [],
   setupFilesAfterEnv = [],
@@ -257,7 +271,7 @@ export function createJestConfig({
   collectCoverageFrom = COLLECT_COVERAGE_FROM,
   consoleGuard = true,
   appRoot = process.cwd(),
-} = {}) {
+}: JestPresetOptions = {}): Config {
   const coverageIgnores = [...COVERAGE_PATH_IGNORE_PATTERNS, ...coveragePathIgnorePatterns];
   // Last on purpose: its `afterEach` then runs after RNTL's auto-cleanup and
   // MSW's reset, so an un-acted update surfacing during unmount still fails

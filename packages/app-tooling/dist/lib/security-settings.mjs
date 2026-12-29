@@ -3,7 +3,7 @@
 // environment variable wins over security-settings.json, which wins over the
 // built-in default. Bash runners read one key at a time
 //
-//     node lib/security-settings.mjs get jobs.dependencies
+//     node lib/security-settings.mts get jobs.dependencies
 //
 // and CI reads the lot with `--json`, or as the `name=value` lines
 // scripts/security/settings.sh publishes as step outputs with `--outputs`. A value that is not a boolean throws
@@ -171,10 +171,11 @@ export const resolve = (policy = {}, env = process.env) => {
         ? parseSeverity(env.SECURITY_SEVERITY, 'SECURITY_SEVERITY')
         : parseSeverity(policy.severity ?? DEFAULTS.severity, 'severity');
     const failOn = parseList(env.SECURITY_FAIL_ON ?? policy.failOn ?? DEFAULTS.failOn);
-    for (const name of Object.keys(policy.jobs ?? {})) {
+    const schemas = OPTIONS;
+    for (const [name, job] of Object.entries(policy.jobs ?? {})) {
         if (!(name in DEFAULTS.jobs))
             throw new Error(`security-settings.json: unknown job jobs.${name}`);
-        assertKnownKeys(policy.jobs[name], ['enabled', ...Object.keys(OPTIONS[name] ?? {})], `jobs.${name}`);
+        assertKnownKeys(job, ['enabled', ...Object.keys(schemas[name] ?? {})], `jobs.${name}`);
     }
     assertKnownKeys(policy.llm, Object.keys(LLM), 'llm');
     const options = Object.fromEntries(Object.entries(OPTIONS).map(([name, schema]) => [
@@ -226,7 +227,7 @@ export function outputRows(settings) {
     return rows;
 }
 /** Command-line entry; returns the exit code. */
-export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, env = process.env } = {}) {
+export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, env = process.env, } = {}) {
     const settings = load('security-settings.json', env);
     if (argv[0] === '--json') {
         log(JSON.stringify(settings));

@@ -4,12 +4,27 @@
 // app usually needs; each step is there because something in the app asks
 // for it, and goes once that thing is done.
 import path from 'node:path';
-import { callerCalls, GUIDE } from '../bin/check-contract.mts';
+import {
+  type Caller,
+  type CallerCall,
+  type Consumer,
+  type Contract,
+  callerCalls,
+  type Finding,
+  GUIDE,
+  type Interfaces,
+  type Requirement,
+  type RequirementOf,
+} from '../bin/check-contract.mts';
 import { linkedDeps } from './pin.mts';
 
 /** The directory the contract's flows row wants a Maestro flow in. */
-export const flowsDirectory = (contract) =>
-  contract.requirements.find((req) => req.kind === 'dir-nonempty' && req.profile === 'e2e').target;
+export const flowsDirectory = (contract: Contract): string =>
+  (
+    contract.requirements.find(
+      (req) => req.kind === 'dir-nonempty' && req.profile === 'e2e',
+    ) as RequirementOf<'dir-nonempty'>
+  ).target;
 
 /**
  * A repository setting a called workflow depends on and cannot make itself,
@@ -48,29 +63,36 @@ export const RELEASE_FILES = [
   { path: '.github/workflows/cd-store-listing.yml', guide: 'publish-store-listingyml' },
 ];
 
-const link = (anchor) => `${GUIDE}#${anchor}`;
+/** What the callers pass or read: repository variables or secrets. */
+type Kind = 'vars' | 'secrets';
+
+const link = (anchor: string) => `${GUIDE}#${anchor}`;
 
 /** Each entry of a map of name to the files naming it, in name order, as `show` words it. */
-const byName = (map, show) => [...map].sort(([a], [b]) => a.localeCompare(b)).map(([name, files]) => show(name, files));
+const byName = <Files,>(map: Map<string, Files>, show: (name: string, files: Files) => string): string[] =>
+  [...map].toSorted(([a], [b]) => a.localeCompare(b)).map(([name, files]) => show(name, files));
 
 /** Each `<kind>.NAME` a caller's text reads, in name order. */
-const reads = (text, kind) =>
-  [...new Set([...text.matchAll(new RegExp(`\\b${kind}\\.([A-Za-z_][A-Za-z0-9_]*)`, 'g'))].map(([, name]) => name))]
+const reads = (text: string, kind: Kind) =>
+  [
+    ...new Set(
+      [...text.matchAll(new RegExp(`\\b${kind}\\.([A-Za-z_][A-Za-z0-9_]*)`, 'g'))].map(([, name]) => name as string),
+    ),
+  ]
     .filter((name) => name !== 'GITHUB_TOKEN')
-    .sort();
+    .toSorted();
 
 /**
  * Whether a caller cannot pass while `<kind>.NAME` is unset, by interfaces.json:
  * one of its calls hands it, with no `||` fallback, to an input or a secret the
  * called workflow marks required.
  */
-function requiredBy(calls, interfaces, kind, name) {
+function requiredBy(calls: CallerCall[], interfaces: Interfaces, kind: Kind, name: string) {
   const pattern = new RegExp(`\\b${kind}\\.${name}\\b`);
   return calls.some((call) => {
     const face = interfaces.workflows[call.workflow];
     if (!face || call.unreadable) return false;
-    if (kind === 'secrets')
-      return call.secrets !== null && call.secrets.has(name) && face.secrets[name]?.required === true;
+    if (kind === 'secrets') return call.secrets?.has(name) === true && face.secrets[name]?.required === true;
     return [...call.with].some(
       ([input, value]) =>
         face.inputs[input]?.required === true && pattern.test(String(value)) && !String(value).includes('||'),
@@ -78,19 +100,20 @@ function requiredBy(calls, interfaces, kind, name) {
   });
 }
 
+// A sort key, not a comparator that tests each side: engines differ in which side they pass first.
+const rank = (file: Caller) => `${file.name === 'ci.yml' ? 0 : 1}${file.name}`;
+
 /**
  * The repository variables and secrets each caller reads, one per line under
  * a heading per file, ci.yml first, each marked required or optional for that
  * caller to pass; null when no caller reads any.
  */
-function perCaller(callers, interfaces) {
-  // A sort key, not a comparator that tests each side: engines differ in which side they pass first.
-  const rank = (file) => `${file.name === 'ci.yml' ? 0 : 1}${file.name}`;
-  const files = [...callers].sort((a, b) => rank(a).localeCompare(rank(b)));
-  const blocks = [];
+function perCaller(callers: Caller[], interfaces: Interfaces): string | null {
+  const files = [...callers].toSorted((a, b) => rank(a).localeCompare(rank(b)));
+  const blocks: string[] = [];
   for (const { name, text } of files) {
     const calls = callerCalls([{ name, text }]);
-    const lines = ['vars', 'secrets'].flatMap((kind) =>
+    const lines = (['vars', 'secrets'] as const).flatMap((kind) =>
       reads(text, kind).map(
         (read) =>
           `       ${kind === 'vars' ? 'variable' : 'secret'} ${read}: ${requiredBy(calls, interfaces, kind, read) ? 'required' : 'optional'}`,
@@ -108,25 +131,31 @@ function perCaller(callers, interfaces) {
 }
 
 /** The optional secrets the called workflows declare and their call does not pass, by name, with the workflows. */
-function unpassedSecrets(callers, interfaces) {
-  const found = new Map();
+function unpassedSecrets(callers: Caller[], interfaces: Interfaces): Map<string, Set<string>> {
+  const found = new Map<string, Set<string>>();
   for (const call of callerCalls(callers)) {
     const face = interfaces.workflows[call.workflow];
     if (!face || call.unreadable || call.secrets === null) continue;
     for (const [name, secret] of Object.entries(face.secrets)) {
       if (secret.required || call.secrets.has(name)) continue;
       if (!found.has(name)) found.set(name, new Set());
-      found.get(name).add(call.workflow);
+      (found.get(name) as Set<string>).add(call.workflow);
     }
   }
   return found;
 }
 
 /** The release files the app does not have, the contract's release rows first. */
-function missingReleaseFiles(consumer, contract) {
+function missingReleaseFiles(consumer: Consumer, contract: Contract): { path: string; guide: string }[] {
   const rows = contract.requirements
-    .filter((req) => req.kind === 'file' && (req.profile === 'release' || req.toggle === 'check.yml:release'))
-    .map((req) => ({ path: req.target[0].replace(/^fastlane\//, `${consumer.fastlaneDirectory}/`), guide: req.guide }));
+    .filter(
+      (req): req is RequirementOf<'file'> =>
+        req.kind === 'file' && (req.profile === 'release' || req.toggle === 'check.yml:release'),
+    )
+    .map((req) => ({
+      path: (req.target[0] as string).replace(/^fastlane\//, `${consumer.fastlaneDirectory}/`),
+      guide: req.guide,
+    }));
   return [...rows, ...RELEASE_FILES].filter((file) => !consumer.io.exists(path.join(consumer.root, file.path)));
 }
 
@@ -138,8 +167,20 @@ function missingReleaseFiles(consumer, contract) {
  * empty, the release files the app lacks, then doctor and check-contract to
  * confirm. `results` is check-contract's verdict on the app as the run left it.
  */
-export function nextSteps({ consumer, results, contract, interfaces, wroteMise }) {
-  const steps = [];
+export function nextSteps({
+  consumer,
+  results,
+  contract,
+  interfaces,
+  wroteMise,
+}: {
+  consumer: Consumer;
+  results: readonly Finding<Requirement>[];
+  contract: Contract;
+  interfaces: Interfaces;
+  wroteMise: boolean;
+}): string[] {
+  const steps: string[] = [];
   for (const dep of linkedDeps(consumer.pkg)) {
     steps.push(
       `${dep.name} is linked to ${dep.spec.slice('link:'.length)}, for trying it before a release: before this is merged, run sync-tooling without --from, which replaces the link with a pin to a shared-workflows commit (doctor and check-contract fail on the link)`,

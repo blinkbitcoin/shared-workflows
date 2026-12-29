@@ -14,7 +14,6 @@ import path from 'node:path';
 import { isProgram } from '../lib/is-program.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 export const SUMMARY_PATH = 'coverage/coverage-summary.json';
-/** Files in a coverage-summary.json with no statements at all. */
 export function emptyCoverageFiles(summary) {
     return Object.entries(summary)
         .filter(([file, metrics]) => file !== 'total' && metrics?.statements?.total === 0)
@@ -47,11 +46,12 @@ export function readSummary(file = SUMMARY_PATH) {
 export function main(summaryFile = SUMMARY_PATH, { log = console.log, error = console.error } = {}) {
     if (answerHelp([summaryFile], import.meta.url, log))
         return 0;
-    const { summary, error: unreadable } = readSummary(summaryFile);
-    if (unreadable) {
-        error(unreadable);
+    const report = readSummary(summaryFile);
+    if (report.summary === undefined) {
+        error(report.error);
         return 1;
     }
+    const { summary } = report;
     const empty = emptyCoverageFiles(summary);
     if (empty.length > 0) {
         for (const line of formatEmptyFiles(empty))

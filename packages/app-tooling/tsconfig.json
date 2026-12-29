@@ -21,5 +21,7 @@
     "noUnusedParameters": true,
     "skipLibCheck": true
   },
-  "include": ["src", "test"]
+  "include": ["src", "test"],
+  // Files of an app: compared as text, or compiled by a test with a configuration of their own.
+  "exclude": ["test/fixtures"]
 }

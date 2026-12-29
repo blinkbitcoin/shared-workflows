@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { RuleTester } from 'oxlint/plugins-dev';
+import { createOxlintConfig, type OxlintPresetOptions } from '../../src/presets/oxlint.mts';
 import plugin, { DEFAULT_OPTIONS, elementName } from '../../src/presets/oxlint-a11y.mts';
-import { createOxlintConfig } from '../../src/presets/oxlint.mts';
 
 // The rule runs under the oxlint this package pins, the version apps install
 // (package.test.mts holds the two equal), through its RuleTester, in this
@@ -17,7 +17,7 @@ RuleTester.describe = describe;
 RuleTester.it = it;
 
 const tester = new RuleTester({ languageOptions: { parserOptions: { lang: 'tsx' } } });
-const rule = plugin.rules['accessible-name'];
+const rule = plugin.rules['accessible-name'] as Parameters<typeof tester.run>[1];
 
 const control = { messageId: 'control' };
 const input = { messageId: 'input' };
@@ -287,8 +287,8 @@ describe('the plugin', () => {
   });
 
   it('runs under the oxlint apps install: the versions.json pin is the dev-dependencies pin', () => {
-    const read = (file) => JSON.parse(readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8'));
-    const pinned = read('versions.json').mise.find((entry) => entry.tool === 'npm:oxlint')?.version;
+    const read = (file: string) => JSON.parse(readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8'));
+    const pinned = read('versions.json').mise.find((entry: { tool: string }) => entry.tool === 'npm:oxlint')?.version;
     assert.equal(
       pinned,
       read('sync/dev-dependencies/package.json').devDependencies.oxlint,
@@ -320,11 +320,12 @@ describe("the preset's rule, run by oxlint in an app", () => {
       '',
     ].join('\n'),
   );
-  const lint = (options) => {
+  const lint = (options: OxlintPresetOptions) => {
     writeFileSync(path.join(app, '.oxlintrc.json'), JSON.stringify(createOxlintConfig({ stack: 'bare', ...options })));
     return spawnSync(OXLINT, ['--format', 'unix', 'screen.tsx'], { cwd: app, encoding: 'utf8' });
   };
-  const findings = (result) => result.stdout.split('\n').filter((line) => line.includes('a11y(accessible-name)'));
+  const findings = (result: { stdout: string }) =>
+    result.stdout.split('\n').filter((line) => line.includes('a11y(accessible-name)'));
 
   it('reports a control without a name, and passes one with visible text', () => {
     const result = lint({});

@@ -20,17 +20,17 @@ export const SKILLS_DIR = '.claude/skills';
 export const SUITE = 'tests/run.sh';
 
 /** Each skill's suite under `root`, relative to it, in name order. */
-export function findSkillSuites(root) {
+export function findSkillSuites(root: string): string[] {
   const skills = path.join(root, SKILLS_DIR);
   if (!existsSync(skills)) return [];
   return readdirSync(skills, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => path.posix.join(SKILLS_DIR, entry.name, SUITE))
     .filter((suite) => existsSync(path.join(root, suite)))
-    .sort();
+    .toSorted();
 }
 
-export function parseArgs(argv, cwd) {
+export function parseArgs(argv: string[], cwd: string): { root: string } {
   let root = cwd;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -41,19 +41,27 @@ export function parseArgs(argv, cwd) {
   return { root };
 }
 
-const bash = (suite, root) => spawnSync('bash', [suite], { cwd: root, stdio: 'inherit' }).status ?? 1;
+const bash = (suite: string, root: string) => spawnSync('bash', [suite], { cwd: root, stdio: 'inherit' }).status ?? 1;
+
+/** What `main` reads and writes, each replaceable in a test; `run` returns a suite's exit status. */
+export interface SkillsIo {
+  log?: (line: string) => void;
+  error?: (line: string) => void;
+  cwd?: string;
+  run?: (suite: string, root: string) => number;
+}
 
 /** Command-line entry; returns the exit code. */
 export function main(
-  argv = process.argv.slice(2),
-  { log = console.log, error = console.error, cwd = process.cwd(), run = bash } = {},
-) {
+  argv: string[] = process.argv.slice(2),
+  { log = console.log, error = console.error, cwd = process.cwd(), run = bash }: SkillsIo = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
-  let root;
+  let root: string;
   try {
     ({ root } = parseArgs(argv, cwd));
   } catch (e) {
-    error(`skills: ${e.message}`);
+    error(`skills: ${(e as Error).message}`);
     return 1;
   }
   const suites = findSkillSuites(root);

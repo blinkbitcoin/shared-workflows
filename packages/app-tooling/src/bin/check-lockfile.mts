@@ -21,8 +21,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { isProgram } from '../lib/is-program.mts';
 import { isCommit, SHARED, workflowsPin } from '../lib/pin.mts';
-import { parseArgs, readCallers } from './fix-tooling-pin.mts';
 import { answerHelp } from '../lib/usage.mts';
+import { parseArgs, readCallers } from './fix-tooling-pin.mts';
 
 const HASH = '[^,{}\\s]+';
 const REGISTRY = new RegExp(
@@ -30,7 +30,7 @@ const REGISTRY = new RegExp(
 );
 
 /** The allowed git resolution for this family's packages at `pin`. */
-function sharedResolution(pin) {
+function sharedResolution(pin: string) {
   const repo = SHARED.replace('/', '\\/');
   return new RegExp(
     `^resolution: \\{gitHosted: true, integrity: ${HASH}, path: /packages/[\\w.-]+, tarball: https://codeload\\.github\\.com/${repo}/tar\\.gz/${pin}\\}$`,
@@ -43,9 +43,9 @@ function sharedResolution(pin) {
  * no git source is allowed. A caller through `workflowsPin` never passes a tag
  * (it refuses one); the guard is for this function called on its own.
  */
-export function foreignResolutions(lockfile, pin) {
+export function foreignResolutions(lockfile: string, pin: string | null): string[] {
   const shared = pin !== null && isCommit(pin) ? sharedResolution(pin) : null;
-  const found = [];
+  const found: string[] = [];
   for (const [index, raw] of lockfile.split('\n').entries()) {
     const line = raw.trim();
     if (!line.startsWith('resolution:')) continue;
@@ -56,14 +56,21 @@ export function foreignResolutions(lockfile, pin) {
 }
 
 /** Command-line entry; returns the exit code. */
-export function main(argv = [], { cwd = process.cwd(), log = console.log, error = console.error } = {}) {
+export function main(
+  argv: string[] = [],
+  {
+    cwd = process.cwd(),
+    log = console.log,
+    error = console.error,
+  }: { cwd?: string; log?: (line: string) => void; error?: (line: string) => void } = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
   const args = parseArgs(argv, cwd);
-  if (args.error) {
+  if (args.error !== undefined) {
     error(args.error.replace('fix-tooling-pin', 'check-lockfile'));
     return 2;
   }
-  let lockfile;
+  let lockfile: string;
   try {
     lockfile = readFileSync(path.join(args.root, 'pnpm-lock.yaml'), 'utf8');
   } catch {

@@ -13,8 +13,10 @@ import {
   composePrompt,
   DEFAULT_PROMPT_FILE,
   discoverLocales,
+  type Exec,
   extractStoreSection,
   fetchBody,
+  type LocaleNotes,
   limitText,
   loadPrompt,
   main,
@@ -26,17 +28,20 @@ import {
   resolveLocales,
   resolveSource,
   STORE_LIMITS,
+  type StoreNotesIo,
   TRUNCATION_SUFFIX,
   toStoreNotes,
 } from '../../src/bin/gen-store-notes.mts';
+import type { FetchLike } from '../../src/lib/llm-request.mts';
+import type { RewriteOptions } from '../../src/lib/store-notes-rewrite.mts';
 import { maxTokensFor, renderPrompt, TESTFLIGHT_LIMIT } from '../../src/lib/store-notes-rewrite.mts';
 
 const here = path.join(import.meta.dirname, '..', '..');
 const script = path.join(here, 'src', 'bin', 'gen-store-notes.mts');
 const fixtures = path.join(here, 'test/fixtures', 'store-notes');
-const fixture = (name) => readFileSync(path.join(fixtures, name), 'utf8');
+const fixture = (name: string) => readFileSync(path.join(fixtures, name), 'utf8');
 const body = fixture('release-body.md');
-const dirs = [];
+const dirs: string[] = [];
 
 after(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
@@ -49,9 +54,9 @@ function tempDir() {
 }
 
 /** Runs `fn` with `globalThis.fetch` replaced, and restores it afterwards. */
-async function withFetch(impl, fn) {
+async function withFetch<T>(impl: FetchLike, fn: () => T) {
   const original = globalThis.fetch;
-  globalThis.fetch = impl;
+  globalThis.fetch = impl as typeof fetch;
   try {
     return await fn();
   } finally {
@@ -60,8 +65,8 @@ async function withFetch(impl, fn) {
 }
 
 /** Runs `fn` with the given env vars set (empty string = unset), then restores. */
-async function withEnv(vars, fn) {
-  const previous = {};
+async function withEnv<T>(vars: Record<string, string | undefined>, fn: () => T) {
+  const previous: Record<string, string | undefined> = {};
   for (const [key, value] of Object.entries(vars)) {
     previous[key] = process.env[key];
     if (value === '') delete process.env[key];
@@ -77,8 +82,11 @@ async function withEnv(vars, fn) {
   }
 }
 
+/** One request a stub fetch received. */
+type Call = { url: string; init: Parameters<FetchLike>[1] };
+
 /** A fetch that answers once with `payload`, recording the call it received. */
-function stubFetch(payload, calls, ok = true) {
+function stubFetch(payload: unknown, calls: Call[], ok = true): FetchLike {
   return async (url, init) => {
     calls.push({ url, init });
     return { ok, status: ok ? 200 : 500, json: async () => payload };
@@ -171,10 +179,10 @@ test('a single long word keeps the window rather than losing nearly all of it', 
 test('every store field is produced within its own limit', () => {
   const long = 'Something changed and here is a sentence about it. '.repeat(200);
   const notes = toStoreNotes({ 'en-US': long });
-  assert.equal(notes['en-US'].play.length <= STORE_LIMITS.play, true);
-  assert.equal(notes['en-US'].appstore.length <= STORE_LIMITS.appstore, true);
-  assert.equal(notes['en-US'].testflight.length <= STORE_LIMITS.testflight, true);
-  assert.equal(notes['en-US'].play.endsWith(TRUNCATION_SUFFIX), true);
+  assert.equal((notes['en-US'] as LocaleNotes).play.length <= STORE_LIMITS.play, true);
+  assert.equal((notes['en-US'] as LocaleNotes).appstore.length <= STORE_LIMITS.appstore, true);
+  assert.equal((notes['en-US'] as LocaleNotes).testflight.length <= STORE_LIMITS.testflight, true);
+  assert.equal((notes['en-US'] as LocaleNotes).play.endsWith(TRUNCATION_SUFFIX), true);
 });
 
 // ---------- body section + changelog ----------
@@ -227,7 +235,7 @@ test('the cli writes store-notes.json and store-notes.txt into --out', () => {
 
   const notes = JSON.parse(readFileSync(path.join(out, 'store-notes.json'), 'utf8'));
   assert.deepEqual(Object.keys(notes), ['en-US']);
-  assert.deepEqual(Object.keys(notes['en-US']).sort(), ['appstore', 'play', 'testflight']);
+  assert.deepEqual(Object.keys(notes['en-US']).toSorted(), ['appstore', 'play', 'testflight']);
   assert.match(notes['en-US'].testflight, /^New\n• Stay signed in after a cold start\./);
   assert.equal(readFileSync(path.join(out, 'store-notes.txt'), 'utf8'), `${notes['en-US'].testflight}\n`);
 });
@@ -274,7 +282,7 @@ test('a hand-written "## Store notes" override is cleaned, not trusted', () => {
 test('a section appended by the shared workflow ends at its end marker', () => {
   // The exact shape cd-beta leaves behind: the shared append mode wraps
   // the section in HTML-comment markers, and production reads it back.
-  const body = [
+  const markdown = [
     '## [0.6.1](https://example.com/compare/v0.6.0...v0.6.1) (2026-09-21)',
     '',
     '### Bug Fixes',
@@ -288,13 +296,13 @@ test('a section appended by the shared workflow ends at its end marker', () => {
     '• Close the alerts.',
     '<!-- /workflows:append:Store notes -->',
   ].join('\n');
-  const cleaned = cleanSection(extractStoreSection(body));
+  const cleaned = cleanSection(extractStoreSection(markdown));
   assert.equal(cleaned, 'Fixed\n• Close the alerts.');
   assert.doesNotMatch(cleaned, /!--/);
 });
 
 test('a section inside a release PR body ends at the footer rule', () => {
-  const body = [
+  const markdown = [
     ':robot: I have created a release *beep* *boop*',
     '---',
     '',
@@ -310,7 +318,7 @@ test('a section inside a release PR body ends at the footer rule', () => {
     '---',
     'This PR was generated with Release Please.',
   ].join('\n');
-  assert.equal(cleanSection(extractStoreSection(body)), 'Fixed\n• Close the alerts.');
+  assert.equal(cleanSection(extractStoreSection(markdown)), 'Fixed\n• Close the alerts.');
 });
 
 test('a real release PR body yields its changelog and the section a previous run wrote', () => {
@@ -333,8 +341,8 @@ test('a real release PR body yields its changelog and the section a previous run
 });
 
 test('a comment line inside a section is dropped, not shipped', () => {
-  const body = ['## Store notes', '', 'New', '<!-- a note to self -->', '• Thing.'].join('\n');
-  assert.equal(cleanSection(extractStoreSection(body)), 'New\n• Thing.');
+  const markdown = ['## Store notes', '', 'New', '<!-- a note to self -->', '• Thing.'].join('\n');
+  assert.equal(cleanSection(extractStoreSection(markdown)), 'New\n• Thing.');
 });
 
 test('the cli sends --body-section through the same filter', () => {
@@ -363,13 +371,13 @@ test('the cli sends --body-section through the same filter', () => {
 
 test('bracket tags, html and ticket keys never survive cleanText', () => {
   assert.equal(cleanText('fix: crash on launch [ios]'), 'Fix: crash on launch ios.');
-  assert.equal(parseCommits(['fix: crash on launch [ios]'])[0].text, 'Crash on launch ios.');
-  assert.equal(parseCommits(['feat: new tab bar [WIP] <b>x</b>'])[0].text, 'New tab bar WIP x.');
+  assert.equal(parseCommits(['fix: crash on launch [ios]'])[0]?.text, 'Crash on launch ios.');
+  assert.equal(parseCommits(['feat: new tab bar [WIP] <b>x</b>'])[0]?.text, 'New tab bar WIP x.');
   // A tag broken open by another tag: the tag strip runs to a fixpoint, and
   // the bracket strip takes apart whatever is left, so no `<` or `>` ever
   // reaches a store.
-  assert.equal(parseCommits(['feat: x <scr<b>ipt>alert(1)</script>'])[0].text, 'X iptalert(1).');
-  assert.equal(parseCommits(['fix: JIRA-123 handle retry'])[0].text, 'Handle retry.');
+  assert.equal(parseCommits(['feat: x <scr<b>ipt>alert(1)</script>'])[0]?.text, 'X iptalert(1).');
+  assert.equal(parseCommits(['fix: JIRA-123 handle retry'])[0]?.text, 'Handle retry.');
 });
 
 test('a revert keeps the reverted change, not its header', () => {
@@ -405,15 +413,15 @@ test("the app's addendum follows the package's prompt after a blank line", () =>
   assert.equal(composePrompt('Base.', ''), 'Base.');
   assert.equal(composePrompt('Base.', undefined), 'Base.');
   assert.equal(composePrompt('', 'Only the app.'), 'Only the app.');
-  assert.equal(composePrompt('  ', null), '');
+  assert.equal(composePrompt('  ', null as never), '');
 });
 
 test("main reads the app's store-notes.prompt.md from its working directory", async () => {
   const app = tempDir();
   writeFileSync(path.join(app, APP_PROMPT_FILE), '## Product\n\n- **Name:** Acme for {{locales}}\n');
-  const seen = [];
-  const rewrite = async (request) => {
-    seen.push(request.prompt);
+  const seen: string[] = [];
+  const rewrite = async (request: RewriteOptions) => {
+    seen.push(request.prompt as string);
     return null;
   };
   const env = { STORE_NOTES_LLM_PROVIDER: 'anthropic' };
@@ -425,7 +433,7 @@ test("main reads the app's store-notes.prompt.md from its working directory", as
   assert.equal(seen[0], `${base}\n\n## Product\n\n- **Name:** Acme for {{locales}}`);
   assert.equal(seen[1], base);
   // The addendum is rendered with the package's prompt, placeholders and all.
-  assert.match(renderPrompt(seen[0], { locales: 'en-US', limit: TESTFLIGHT_LIMIT }), /Acme for en-US$/);
+  assert.match(renderPrompt(seen[0] as string, { locales: 'en-US', limit: TESTFLIGHT_LIMIT }), /Acme for en-US$/);
 });
 
 test("main finds the app's locales and commits in its working directory, not the package's", async () => {
@@ -433,7 +441,7 @@ test("main finds the app's locales and commits in its working directory, not the
   for (const name of ['de-DE', 'en-US', 'review_information']) {
     mkdirSync(path.join(app, 'fastlane', 'metadata', 'ios', name), { recursive: true });
   }
-  const git = (...args) => execFileSync('git', args, { cwd: app, stdio: 'pipe' });
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: app, stdio: 'pipe' });
   git('init', '--quiet', '--initial-branch=main');
   git('config', 'user.email', 'test@example.com');
   git('config', 'user.name', 'Test');
@@ -510,7 +518,7 @@ test('--help prints the usage and exits 0 without rendering anything', () => {
 
 test('commit subjects default to the range since the last v* tag', () => {
   const repo = tempDir();
-  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
   git('init', '--quiet', '--initial-branch=main');
   git('config', 'user.email', 'test@example.com');
   git('config', 'user.name', 'Test');
@@ -553,9 +561,9 @@ test('store-notes.txt falls back to the first locale when en-US is not requested
 // ---------- main, in process ----------
 
 /** Runs `main` with its output captured; returns the exit code and both streams. */
-async function runMain(argv, io = {}) {
-  const out = [];
-  const err = [];
+async function runMain(argv: string[], io: Partial<StoreNotesIo> = {}) {
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(argv, {
     env: { STORE_NOTES_LLM_PROVIDER: '' },
     write: (text) => out.push(text),
@@ -602,23 +610,23 @@ test('main renders an empty commit range from --from-commits', async () => {
 });
 
 test('main hands the provider and model from its environment to the rewrite', async () => {
-  const seen = [];
+  const seen: RewriteOptions[] = [];
   const { code, out } = await runMain(['--from-body', releaseBody, '--locales', 'en-US'], {
     env: { STORE_NOTES_LLM_PROVIDER: 'openai', STORE_NOTES_LLM_MODEL: 'gpt-5-mini' },
-    rewrite: async (request) => {
+    rewrite: async (request: RewriteOptions) => {
       seen.push(request);
       return { 'en-US': 'Rewritten.' };
     },
   });
   assert.equal(code, 0);
-  assert.equal(seen[0].provider, 'openai');
-  assert.equal(seen[0].model, 'gpt-5-mini');
+  assert.equal(seen[0]?.provider, 'openai');
+  assert.equal(seen[0]?.model, 'gpt-5-mini');
   assert.equal(JSON.parse(out)['en-US'].play, 'Rewritten.');
 });
 
 /** main with the real rewrite and adapter, stopping only at the network. */
-async function mainRequest(extraEnv) {
-  const calls = [];
+async function mainRequest(extraEnv: NodeJS.ProcessEnv) {
+  const calls: Call[] = [];
   const result = await withEnv(
     { OPENAI_API_KEY: 'sk-test', OPENAI_BASE_URL: 'https://models.github.ai/inference' },
     () =>
@@ -656,7 +664,7 @@ test('an unset effort from the environment thinks at max, with room to think', a
 test('an effort outside the vocabulary fails the draft and names the variable', async () => {
   const { code, err, sent } = await mainRequest({ STORE_NOTES_LLM_EFFORT: 'off' });
   assert.equal(code, 1);
-  assert.match(err[0], /STORE_NOTES_LLM_EFFORT: expected one of none, low, medium, high, max/);
+  assert.match(err[0] as string, /STORE_NOTES_LLM_EFFORT: expected one of none, low, medium, high, max/);
   assert.equal(sent.length, 0);
 });
 
@@ -735,8 +743,11 @@ test('the package publishes the program and the prompt it reads', () => {
 
 // ---------- --tag, --pr and --preview: the body from GitHub ----------
 
+/** One call a fake `gh` received. */
+type GhCall = { command: string; args: string[]; cwd: string };
+
 /** A stand-in for execFileSync that answers `gh` with `body`, recording each call. */
-function fakeGh(calls, answer = () => fixture('release-body.md')) {
+function fakeGh(calls: GhCall[], answer: (args: string[]) => string = () => fixture('release-body.md')): Exec {
   return (command, args, options) => {
     calls.push({ command, args, cwd: options.cwd });
     return answer(args);
@@ -744,7 +755,7 @@ function fakeGh(calls, answer = () => fixture('release-body.md')) {
 }
 
 /** An error shaped like execFileSync's when the command ran and failed. */
-function ghFailure(stderr, message = 'Command failed: gh') {
+function ghFailure(stderr: string, message = 'Command failed: gh') {
   return () => {
     throw Object.assign(new Error(message), { status: 1, stderr });
   };
@@ -782,13 +793,13 @@ test('a flag wins over the environment, and without --preview the environment is
   assert.deepEqual([flagged.tag, flagged.pr], ['', '5']);
   const commits = resolveSource(parseArgs(['--from-commits']), { TAG: 'v9' });
   assert.deepEqual([commits.tag, commits.fromCommits, commits.bodySection], ['', true, false]);
-  const body = resolveSource(parseArgs(['--from-body', 'a.md']));
-  assert.deepEqual([body.fromBody, body.bodySection], ['a.md', false]);
+  const fromFile = resolveSource(parseArgs(['--from-body', 'a.md']));
+  assert.deepEqual([fromFile.fromBody, fromFile.bodySection], ['a.md', false]);
   assert.throws(() => resolveSource(parseArgs(['--pr', '0'])), /^Error: --pr takes a pull request number, got "0"$/);
 });
 
 test('fetchBody asks gh for the release or the pull request body, in the app directory', () => {
-  const calls = [];
+  const calls: GhCall[] = [];
   assert.equal(fetchBody({ tag: 'v1.4.0' }, { cwd: '/app', exec: fakeGh(calls) }), fixture('release-body.md'));
   fetchBody({ pr: '67' }, { cwd: '/app', exec: fakeGh(calls) });
   assert.deepEqual(calls, [
@@ -821,25 +832,25 @@ test('fetchBody says gh is missing when it is not on PATH', async () => {
 });
 
 test("main --tag previews that release's reviewed Store notes section", async () => {
-  const calls = [];
+  const calls: GhCall[] = [];
   const { code, out, err } = await runMain(['--tag', 'v1.4.0', '--locales', 'en-US'], {
     cwd: fixtures,
     exec: fakeGh(calls),
   });
   assert.equal(code, 0);
   assert.deepEqual(err, []);
-  assert.equal(calls[0].cwd, fixtures);
+  assert.equal(calls[0]?.cwd, fixtures);
   assert.match(JSON.parse(out)['en-US'].play, /^Signing in sticks now/);
 });
 
 test("main --preview with PR in its environment reads that pull request's body", async () => {
-  const calls = [];
+  const calls: GhCall[] = [];
   const { code, out } = await runMain(['--preview', '--locales', 'en-US'], {
     env: { PR: '67' },
     exec: fakeGh(calls, () => fixture('release-pr-body.md')),
   });
   assert.equal(code, 0);
-  assert.deepEqual(calls[0].args.slice(0, 3), ['pr', 'view', '67']);
+  assert.deepEqual(calls[0]?.args.slice(0, 3), ['pr', 'view', '67']);
   assert.match(JSON.parse(out)['en-US'].testflight, /^New\n• Add the local half of the security gate\./);
 });
 

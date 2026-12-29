@@ -25,7 +25,7 @@ export function readCallers(root) {
     }
     return names
         .filter((name) => name.endsWith('.yml') || name.endsWith('.yaml'))
-        .sort()
+        .toSorted()
         .map((name) => ({ name, text: readFileSync(path.join(dir, name), 'utf8') }));
 }
 function readOrNull(file) {
@@ -49,7 +49,7 @@ export function main(argv = [], { cwd = process.cwd(), log = console.log, error 
     if (answerHelp(argv, import.meta.url, log))
         return 0;
     const args = parseArgs(argv, cwd);
-    if (args.error) {
+    if (args.error !== undefined) {
         error(args.error);
         return 2;
     }

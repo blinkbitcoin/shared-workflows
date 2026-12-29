@@ -14,7 +14,7 @@ const scratch = mkdtempSync(path.join(tmpdir(), 'app-tooling-lefthook-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** A git repository holding `config` as its lefthook.yml, this package installed. */
-function repository(name, config) {
+function repository(name: string, config: string | { file: string }) {
   const dir = path.join(scratch, name);
   mkdirSync(path.join(dir, 'node_modules', '@blinkbitcoin'), { recursive: true });
   symlinkSync(PACKAGE, path.join(dir, 'node_modules', '@blinkbitcoin', 'app-tooling'));
@@ -24,7 +24,22 @@ function repository(name, config) {
   return dir;
 }
 
-const dump = (dir) =>
+/** One command of a hook. */
+interface Command {
+  glob?: string[];
+  run?: string;
+  skip?: unknown;
+}
+
+/** What `lefthook dump` prints, as far as these tests read it. */
+interface Hooks {
+  extends?: string[];
+  'pre-commit': { commands: Record<string, Command> & { oxlint: Command; biome: Command } };
+  'pre-push': { commands: Record<string, Command> & { unit: Command } };
+  [key: string]: unknown;
+}
+
+const dump = (dir: string): Hooks =>
   JSON.parse(execFileSync('lefthook', ['dump', '--format', 'json'], { cwd: dir, encoding: 'utf8' }));
 
 test("the template's future lefthook.yml runs today's hooks", () => {

@@ -20,13 +20,7 @@ export const MAX_LINE = 120;
 // The docs GitHub renders for this repo. `docs/superpowers/**` is excluded:
 // those are agent plans and specs, not published documentation, and they carry
 // wide tables on purpose.
-export const DOC_GLOBS = [
-    'README.md',
-    'AGENTS.md',
-    'CONTRIBUTING.md',
-    'SECURITY.md',
-    'docs/**/*.md',
-];
+export const DOC_GLOBS = ['README.md', 'AGENTS.md', 'CONTRIBUTING.md', 'SECURITY.md', 'docs/**/*.md'];
 export const DOC_EXCLUDES = ['docs/superpowers/'];
 /**
  * Every fenced block in `lines`, as
@@ -47,28 +41,27 @@ export const DOC_EXCLUDES = ['docs/superpowers/'];
 export function fencedBlocks(lines) {
     const blocks = [];
     let open = null;
-    for (let i = 0; i < lines.length; i++) {
-        const match = /^(\s*)(`{3,}|~{3,})(.*)$/.exec(lines[i]);
+    for (const [i, line] of lines.entries()) {
+        const match = /^(\s*)(`{3,}|~{3,})(.*)$/.exec(line);
+        // All three groups take part in every match.
+        const [, indent, fence, rest] = (match ?? []);
         if (open) {
-            const closes = match &&
-                match[2][0] === open.char &&
-                match[2].length >= open.length &&
-                match[3].trim() === '';
+            const closes = fence !== undefined && fence[0] === open.char && fence.length >= open.length && rest?.trim() === '';
             if (closes) {
                 blocks.push({ ...open, end: i, closed: true });
                 open = null;
             }
             else {
-                open.body.push(lines[i].slice(open.indent));
+                open.body.push(line.slice(open.indent));
             }
             continue;
         }
         if (match) {
             open = {
-                char: match[2][0],
-                length: match[2].length,
-                indent: match[1].length,
-                info: match[3].trim().split(/\s+/)[0].toLowerCase(),
+                char: fence.charAt(0),
+                length: fence.length,
+                indent: indent.length,
+                info: rest.trim().split(/\s+/)[0].toLowerCase(),
                 start: i,
                 body: [],
             };
@@ -126,8 +119,7 @@ export function overlongTableLines(markdown, max = MAX_LINE) {
     const findings = [];
     const lines = markdown.split('\n');
     const inFence = fencedLines(lines);
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
+    for (const [i, line] of lines.entries()) {
         if (inFence.has(i) || !isTableRow(line) || isSeparator(line))
             continue;
         cells(line).forEach((cell, column) => {
@@ -156,7 +148,7 @@ function expand(glob) {
     const flat = /^(.*)\/\*(\.[A-Za-z0-9]+)$/.exec(glob) ?? /^()\*(\.[A-Za-z0-9]+)$/.exec(glob);
     if (!tree && !flat)
         return existsSync(glob) && statSync(glob).isFile() ? [glob] : [];
-    const [, dir, extension] = tree ?? flat;
+    const [, dir, extension] = (tree ?? flat);
     const base = dir || '.';
     if (!existsSync(base))
         return [];
@@ -169,7 +161,7 @@ function expand(glob) {
 export function docFiles(globs = DOC_GLOBS, excludes = DOC_EXCLUDES) {
     return [...new Set(globs.flatMap(expand))]
         .filter((file) => !excludes.some((prefix) => file.startsWith(prefix)))
-        .sort();
+        .toSorted();
 }
 /**
  * `[--max N] [file...]` as `{ max, files }`: the width limit (MAX_LINE unless

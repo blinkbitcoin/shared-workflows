@@ -12,7 +12,34 @@
 // names no registry version, so none of them counts.
 
 /** The runtime fields of a package.json: what ships in the app. */
-export const RUNTIME_FIELDS = ['dependencies', 'optionalDependencies'];
+export const RUNTIME_FIELDS = ['dependencies', 'optionalDependencies'] as const;
+
+export type RuntimeField = (typeof RUNTIME_FIELDS)[number];
+
+/** The runtime tables of a package.json. */
+export type RuntimeManifest = Partial<Record<RuntimeField, Record<string, unknown>>>;
+
+/** As much of a dependencyAge exception as allowing a prerelease reads. */
+export interface PrereleaseRule {
+  name: string;
+  version?: string;
+  until?: string;
+}
+
+/** The prerelease a spec names. */
+export interface Prerelease {
+  version: string;
+  range: string;
+}
+
+/** A runtime dependency on a prerelease, and the rule that names it. */
+export interface RuntimePrerelease<Rule extends PrereleaseRule = PrereleaseRule> extends Prerelease {
+  field: RuntimeField;
+  name: string;
+  spec: string;
+  rule: Rule | undefined;
+  allowed: boolean;
+}
 
 // A prerelease counts where a range can resolve to it, and an upper bound is
 // no exception: semver lets `<X.Y.Z-pre` and `<=X.Y.Z-pre` take X.Y.Z's own
@@ -23,31 +50,33 @@ export const RUNTIME_FIELDS = ['dependencies', 'optionalDependencies'];
 const PRERELEASE = /(?:^|[\s^~>=|]|(<=?)\s*)v?(\d+\.\d+\.\d+-[0-9A-Za-z.-]+)/g;
 
 /** Whether a match is a `<X.Y.Z-0` bound, which admits no prerelease. */
-const excludesPrereleases = ([, operator, version]) => operator === '<' && /^\d+\.\d+\.\d+-0$/.test(version);
+const excludesPrereleases = ([, operator, version]: RegExpMatchArray) =>
+  operator === '<' && /^\d+\.\d+\.\d+-0$/.test(version as string);
 
 /**
  * The prerelease a spec names, `{ version, range }` (the prerelease version,
  * and the spec without its alias), or null when it names none.
  */
-export function prereleaseIn(spec) {
+export function prereleaseIn(spec: string): Prerelease | null {
   const alias = /^npm:(?:@[^/@]+\/)?[^@]+@(.+)$/.exec(spec);
-  const range = (alias ? alias[1] : spec).trim();
+  const range = (alias ? (alias[1] as string) : spec).trim();
   if (range.includes(':') || range.includes('/')) return null;
   const match = [...range.matchAll(PRERELEASE)].find((found) => !excludesPrereleases(found));
-  return match ? { version: match[2], range } : null;
+  return match ? { version: match[2] as string, range } : null;
 }
 
 /** Whether `name` matches a rule's name, `*` standing for any run of characters. */
-export function nameMatches(pattern, name) {
+export function nameMatches(pattern: string, name: string): boolean {
   const escaped = pattern.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'));
   return new RegExp(`^${escaped.join('.*')}$`).test(name);
 }
 
 /** Whether a rule's `until` day is over at `now` (the day itself still holds). */
-export const lapsed = (rule, now) => rule.until !== undefined && now > Date.parse(`${rule.until}T23:59:59.999Z`);
+export const lapsed = (rule: Partial<PrereleaseRule>, now: number): boolean =>
+  rule.until !== undefined && now > Date.parse(`${rule.until}T23:59:59.999Z`);
 
 /** The package an `npm:` alias names, or the dependency's own name. */
-const registryName = (name, spec) => /^npm:((?:@[^/@]+\/)?[^@]+)@/.exec(spec)?.[1] ?? name;
+const registryName = (name: string, spec: string) => /^npm:((?:@[^/@]+\/)?[^@]+)@/.exec(spec)?.[1] ?? name;
 
 /**
  * The first rule that names this prerelease: by the dependency's name or the
@@ -55,7 +84,12 @@ const registryName = (name, spec) => /^npm:((?:@[^/@]+\/)?[^@]+)@/.exec(spec)?.[
  * prerelease version or the whole range. A lapsed rule is still returned, so a
  * caller can say it lapsed; `allows` says whether it holds at `now`.
  */
-export function prereleaseRule(name, spec, prerelease, rules) {
+export function prereleaseRule<Rule extends PrereleaseRule>(
+  name: string,
+  spec: string,
+  prerelease: Prerelease,
+  rules: Rule[],
+): Rule | undefined {
   const target = registryName(name, spec);
   return rules.find(
     (rule) =>
@@ -65,14 +99,19 @@ export function prereleaseRule(name, spec, prerelease, rules) {
 }
 
 /** Whether a rule allows a prerelease at `now`: there is one and it has not lapsed. */
-export const allows = (rule, now) => rule !== undefined && !lapsed(rule, now);
+export const allows = (rule: Partial<PrereleaseRule> | undefined, now: number): boolean =>
+  rule !== undefined && !lapsed(rule, now);
 
 /**
  * Every prerelease among a package.json's runtime dependencies, in field
  * order: `{ field, name, spec, version, range, rule, allowed }`.
  */
-export function runtimePrereleases(manifest, rules, now) {
-  const found = [];
+export function runtimePrereleases<Rule extends PrereleaseRule>(
+  manifest: RuntimeManifest | null | undefined,
+  rules: Rule[],
+  now: number,
+): RuntimePrerelease<Rule>[] {
+  const found: RuntimePrerelease<Rule>[] = [];
   for (const field of RUNTIME_FIELDS) {
     for (const [name, spec] of Object.entries(manifest?.[field] ?? {})) {
       if (typeof spec !== 'string') continue;

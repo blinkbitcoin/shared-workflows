@@ -26,9 +26,9 @@
 // shared-workflows, not in each app.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { includedSharedTargets } from '../lib/sync-files.mjs';
 import { isProgram } from '../lib/is-program.mjs';
 import { documentedTargets as documented, expandIncludes } from '../lib/makefile.mjs';
+import { includedSharedTargets } from '../lib/sync-files.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 /** The `##`-documented targets of a Makefile, the ones `make help` lists. */
 export function documentedTargets(makefile) {
@@ -41,7 +41,7 @@ export function miseTools(toml) {
         .split('\n')
         .slice(1)
         .map((line) => line.match(/^"?([^"=\s]+)"?\s*=/)?.[1])
-        .filter(Boolean)
+        .filter((name) => Boolean(name))
         .map((name) => name
         .replace(/^[a-z]+:/, '')
         .split('/')
@@ -76,8 +76,9 @@ export function parseArgs(argv, cwd) {
         if (arg === '--root' && value)
             root = path.resolve(cwd, value);
         else if (arg === '--allow' && /^[a-zA-Z0-9_-]+=\s*\S/.test(value ?? '')) {
-            const at = value.indexOf('=');
-            allowed.set(value.slice(0, at), value.slice(at + 1).trim());
+            const allowance = value;
+            const at = allowance.indexOf('=');
+            allowed.set(allowance.slice(0, at), allowance.slice(at + 1).trim());
         }
         else
             throw new Error(`unexpected ${[arg, value].filter(Boolean).join(' ')}: pass --root DIR, --allow TARGET=REASON and --require-mise`);

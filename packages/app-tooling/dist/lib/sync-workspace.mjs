@@ -24,22 +24,33 @@ export function workspaceWithBuilds(text, names) {
     if (start === -1) {
         if (names.length === 0)
             return NONE;
-        return { text: `${[...lines, 'allowBuilds:', ...names.map((name) => `  ${key(name)}: true`)].join('\n')}\n`, added: names, manual: null };
+        return {
+            text: `${[...lines, 'allowBuilds:', ...names.map((name) => `  ${key(name)}: true`)].join('\n')}\n`,
+            added: names,
+            manual: null,
+        };
     }
-    if (lines[start].replace(/\s#.*$/, '').trim() !== 'allowBuilds:') {
-        const missing = names.filter((name) => !lines[start].includes(name));
+    const header = lines[start];
+    if (header.replace(/\s#.*$/, '').trim() !== 'allowBuilds:') {
+        const missing = names.filter((name) => !header.includes(name));
         if (missing.length === 0)
             return NONE;
-        return { ...NONE, manual: `${WORKSPACE} writes allowBuilds inline: add ${missing.map((name) => `${key(name)}: true`).join(', ')} to it by hand, or pnpm refuses the install` };
+        return {
+            ...NONE,
+            manual: `${WORKSPACE} writes allowBuilds inline: add ${missing.map((name) => `${key(name)}: true`).join(', ')} to it by hand, or pnpm refuses the install`,
+        };
     }
     const have = new Set();
     let last = start;
     let indent = '  ';
-    for (let i = start + 1; i < lines.length && (/^\s/.test(lines[i]) || lines[i].trim() === '' || lines[i].startsWith('#')); i++) {
-        const entry = /^(\s+)(['"]?)([^'":#\s]+)\2\s*:/.exec(lines[i]);
+    for (let i = start + 1; i < lines.length; i++) {
+        const line = lines[i];
+        if (!(/^\s/.test(line) || line.trim() === '' || line.startsWith('#')))
+            break;
+        const entry = /^(\s+)(['"]?)([^'":#\s]+)\2\s*:/.exec(line);
         if (!entry)
             continue;
-        [, indent] = entry;
+        indent = entry[1];
         have.add(entry[3]);
         last = i;
     }

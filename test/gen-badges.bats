@@ -5,7 +5,7 @@
 # By default it runs @blinkbitcoin/app-tooling's gen-badges from this
 # checkout, in the consumer root; a caller's `badges-script` hands the render
 # to that consumer script through run-script.sh instead. The renderer's own
-# cases are in packages/app-tooling/gen-badges.test.mjs; these are the
+# cases are in packages/app-tooling/test/unit/gen-badges.test.mts; these are the
 # wrapper's: which renderer, where it runs, and each way it fails.
 load test_helper
 

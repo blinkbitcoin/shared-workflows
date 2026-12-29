@@ -13,20 +13,20 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
+import { type TestContext, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { SUITES } from '../../src/suites/index.mts';
 
 const BIN = fileURLToPath(new URL('../../src/bin/test-app.mts', import.meta.url));
 const FIXTURES = fileURLToPath(new URL('../fixtures/apps/', import.meta.url));
 
-const casesOf = (suite) => {
+const casesOf = (suite: string) => {
   const dir = path.join(FIXTURES, suite, 'cases');
-  return existsSync(dir) ? readdirSync(dir).sort() : [];
+  return existsSync(dir) ? readdirSync(dir).toSorted() : [];
 };
 
 /** The fixture app for one case, in a temporary directory. */
-const fixtureApp = (t, suite, name, spec) => {
+const fixtureApp = (t: TestContext, suite: string, name: string, spec: { removes?: string[]; modules?: boolean }) => {
   const app = mkdtempSync(path.join(tmpdir(), `app-suite-${suite}-`));
   t.after(() => rmSync(app, { recursive: true, force: true }));
   cpSync(path.join(FIXTURES, suite, 'base'), app, { recursive: true });

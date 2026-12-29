@@ -13,7 +13,7 @@ after(() => rmSync(work, { recursive: true, force: true }));
 const CONFIG = { sources: ['scripts/**/*.mjs'], tests: ['scripts/**/*.test.mjs'] };
 
 test('the modules are the sources less the tests, sorted, once each', () => {
-  const glob = (_root, pattern) =>
+  const glob = (_root: string, pattern: string) =>
     pattern === 'scripts/**/*.test.mjs'
       ? ['scripts/b.test.mjs']
       : ['scripts/b.mjs', 'scripts/b.test.mjs', 'scripts/a.mjs'];
@@ -55,16 +55,28 @@ test('node is told the 100% gates, the coverage sources, both reporters and the 
 });
 
 function run(
-  argv,
+  argv: string[],
   {
     config = null,
     siblings = 0,
     result = { status: 0 },
     lcov = 'SF:/app/scripts/a.mjs\nend_of_record\n',
     modules = ['scripts/a.mjs'],
+  }: {
+    config?: string | null;
+    siblings?: number;
+    result?: { status: number | null; error?: Error };
+    lcov?: string | null;
+    modules?: string[];
   } = {},
 ) {
-  const out = { log: [], error: [], ran: [], removed: [], siblings: [] };
+  const out = {
+    log: [] as string[],
+    error: [] as string[],
+    ran: [] as [string, string[], unknown][],
+    removed: [] as string[],
+    siblings: [] as string[][],
+  };
   const code = main(argv, {
     cwd: '/app',
     read: (file) => {
@@ -93,9 +105,9 @@ test('with every module covered it runs the siblings check, then node, and passe
   const result = run([]);
   assert.equal(result.code, 0);
   assert.deepEqual(result.siblings, [['--root', '/app']]);
-  assert.equal(result.ran[0][0], process.execPath);
-  assert.deepEqual(result.ran[0][1], nodeArguments(CONFIG, '/tmp/ts/lcov.info'));
-  assert.deepEqual(result.ran[0][2], { cwd: '/app' });
+  assert.equal(result.ran[0]?.[0], process.execPath);
+  assert.deepEqual(result.ran[0]?.[1], nodeArguments(CONFIG, '/tmp/ts/lcov.info'));
+  assert.deepEqual(result.ran[0]?.[2], { cwd: '/app' });
   assert.deepEqual(result.log, ['script tests ok (1 modules at 100%)']);
   assert.deepEqual(result.removed, ['/tmp/ts']);
 });
@@ -121,7 +133,7 @@ test('a module no test loaded is named, because the coverage report cannot show 
   const result = run([], { modules: ['scripts/a.mjs', 'scripts/orphan.mjs'] });
   assert.equal(result.code, 1);
   assert.equal(result.error[0], 'scripts/orphan.mjs: no test loaded it, so the coverage report does not contain it');
-  assert.match(result.error[1], /^test-scripts: 1 script module\(s\) are not covered at all\./);
+  assert.match(result.error[1] as string, /^test-scripts: 1 script module\(s\) are not covered at all\./);
   assert.equal(run([], { lcov: null, modules: ['scripts/a.mjs'] }).code, 1, 'no report at all is every module missing');
 });
 
@@ -132,16 +144,19 @@ test('the sources and tests come from the configuration, and a bad configuration
     modules: ['tools/a.mjs'],
   });
   assert.equal(configured.code, 0);
-  assert.ok(configured.ran[0][1].includes('--test-coverage-include=tools/**/*.mjs'));
+  assert.ok(configured.ran[0]?.[1].includes('--test-coverage-include=tools/**/*.mjs'));
   const wrong = run([], { config: '{"testScripts":{"sources":[]}}' });
   assert.equal(wrong.code, 2);
   assert.match(
-    wrong.error[0],
+    wrong.error[0] as string,
     /^test-scripts: app-tooling\.json: "testScripts\.sources" must name at least one path pattern/,
   );
   const none = run([], { modules: [] });
   assert.equal(none.code, 2);
-  assert.match(none.error[0], /no script module matches scripts\/\*\*\/\*\.mjs; name them in "testScripts\.sources"/);
+  assert.match(
+    none.error[0] as string,
+    /no script module matches scripts\/\*\*\/\*\.mjs; name them in "testScripts\.sources"/,
+  );
   assert.throws(
     () =>
       main([], {
@@ -157,7 +172,7 @@ test('the sources and tests come from the configuration, and a bad configuration
 });
 
 test('the root is read through a link to the real directory, which is how node reports coverage', () => {
-  const seen = [];
+  const seen: string[][] = [];
   main(['--root', '/link/app'], {
     cwd: '/',
     realpath: (directory) => directory.replace('/link', '/real'),
@@ -182,7 +197,7 @@ test('--root names another directory, and a bad argument exits 2 with the usage'
 });
 
 // The real thing, in a throwaway repository: node, the 100% gate and the report.
-function project(name, files) {
+function project(name: string, files: Record<string, string>) {
   const dir = path.join(work, name);
   mkdirSync(dir, { recursive: true });
   writeFileSync(
@@ -197,7 +212,7 @@ function project(name, files) {
   execFileSync('git', ['add', '.'], { cwd: dir });
   return dir;
 }
-const exec = (dir) => spawnSync(process.execPath, [BIN], { cwd: dir, encoding: 'utf8' });
+const exec = (dir: string) => spawnSync(process.execPath, [BIN], { cwd: dir, encoding: 'utf8' });
 const MODULE = 'export const double = (n) => n * 2;\n';
 const TEST =
   "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { double } from './a.mjs';\ntest('doubles', () => assert.equal(double(2), 4));\n";
@@ -242,8 +257,8 @@ test('as a program it stops at a script with no test file of its own', () => {
 
 test("with the defaults it runs node itself, in the app, and passes the app's own coverage", () => {
   const dir = project('defaults', { 'scripts/a.mjs': MODULE, 'scripts/a.test.mjs': TEST });
-  const logs = [];
-  const errors = [];
+  const logs: string[] = [];
+  const errors: string[] = [];
   // This test is itself running under node:test: the child node must not take that for its own context.
   const code = main(['--root', dir], { log: (line) => logs.push(line), error: (line) => errors.push(line) });
   assert.equal(code, 0, errors.join('\n'));
@@ -253,15 +268,18 @@ test("with the defaults it runs node itself, in the app, and passes the app's ow
 test('a directory with no app-tooling.json and no scripts reads as the defaults and finds no module', () => {
   const dir = path.join(work, 'nothing');
   mkdirSync(dir);
-  const errors = [];
+  const errors: string[] = [];
   assert.equal(main(['--root', dir], { log() {}, error: (line) => errors.push(line) }), 2);
-  assert.match(errors[0], /no script module matches scripts\/\*\*\/\*\.mjs/);
+  assert.match(errors[0] as string, /no script module matches scripts\/\*\*\/\*\.mjs/);
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
-  const code = await main(['--help'], { log: (line) => out.push(line), error: (line) => err.push(line) });
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await main(['--help'], {
+    log: (line: string) => out.push(line),
+    error: (line: string) => err.push(line),
+  });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +test-scripts(?: |$)/m);
   assert.deepEqual(err, []);

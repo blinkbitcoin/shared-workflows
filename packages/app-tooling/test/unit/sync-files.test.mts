@@ -46,14 +46,14 @@ const { createJestConfig } = await import('@blinkbitcoin/app-tooling/expo/jest')
 const scratch = mkdtempSync(path.join(tmpdir(), 'sync-files-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 const versions = JSON.parse(readFileSync(new URL('../../versions.json', import.meta.url), 'utf8'));
-const profiles = (...names) => new Set(names);
+const profiles = (...names: string[]) => new Set(names);
 
 // --- the starters ----------------------------------------------------------------
 
 test('every starter under sync/files/ is one FILES names or the Makefile, and every one FILES names exists', () => {
   // The settings' starter is the package's own defaults file, outside sync/files/.
   const named = new Set([
-    ...FILES.flatMap((file) => Object.values(file.from)).filter((from) => !from.startsWith('../../')),
+    ...FILES.flatMap((file) => Object.values(file.from)).filter((from) => !from?.startsWith('../../')),
     'common/Makefile',
   ]);
   const onDisk = readdirSync(new URL('../../sync/files/', import.meta.url), { recursive: true, withFileTypes: true })
@@ -64,9 +64,10 @@ test('every starter under sync/files/ is one FILES names or the Makefile, and ev
         .split(path.sep)
         .join('/'),
     );
-  assert.deepEqual([...named].sort(), onDisk.sort());
+  assert.deepEqual([...named].toSorted(), onDisk.toSorted());
   for (const file of FILES)
-    for (const from of Object.values(file.from)) assert.equal(path.basename(from), path.basename(file.path), from);
+    for (const from of Object.values(file.from))
+      assert.equal(path.basename(from as string), path.basename(file.path), from);
   assert.equal(
     starter('../../security-settings.json'),
     readFileSync(new URL('../../security-settings.json', import.meta.url), 'utf8'),
@@ -76,7 +77,7 @@ test('every starter under sync/files/ is one FILES names or the Makefile, and ev
 const CONFIG = FILES.filter((file) => !file.path.startsWith('.github/')).map((file) => file.path);
 
 test('an Expo app gets every configuration file, Jest only with unit and the security settings only with security; a bare app has its own Jest', () => {
-  const paths = (app) => wantedFiles(app).map((file) => file.path);
+  const paths = (app: Parameters<typeof wantedFiles>[0]) => wantedFiles(app).map((file) => file.path);
   assert.deepEqual(paths({ stack: 'expo', profiles: profiles('checks', 'unit', 'security') }), CONFIG);
   assert.ok(!paths({ stack: 'expo', profiles: profiles('checks') }).includes('jest.config.ts'));
   assert.ok(!paths({ stack: 'expo', profiles: profiles('checks', 'unit') }).includes('security-settings.json'));
@@ -92,11 +93,11 @@ test('an Expo app gets every configuration file, Jest only with unit and the sec
 
 // --- the CI callers ------------------------------------------------------------
 
-const fixture = (consumer, name) =>
+const fixture = (consumer: string, name: string) =>
   readFileSync(new URL(`../../../../test/fixtures/${consumer}/.github/workflows/${name}`, import.meta.url), 'utf8');
 
 test('every app gets the callers whatever its profiles; the web export and deploy only on Expo with react-native-web', () => {
-  const paths = (stack, deps) => wantedCallers(stack, deps).map((file) => file.path);
+  const paths = (stack: string, deps?: Record<string, string>) => wantedCallers(stack, deps).map((file) => file.path);
   const common = [
     'ci.yml',
     'ci-code-scanning.yml',
@@ -112,7 +113,7 @@ test('every app gets the callers whatever its profiles; the web export and deplo
     '.github/workflows/cd-web.yml',
   ]);
   assert.deepEqual(paths('bare', { 'react-native-web': '0.21.0' }), common);
-  assert.equal(wantedCallers('bare')[0].from, 'bare/workflows/ci.yml');
+  assert.equal(wantedCallers('bare')[0]?.from, 'bare/workflows/ci.yml');
 });
 
 test("the callers are the guide's examples: the fixtures' files, the Expo ci.yml without the fixture's own mock API hooks", () => {
@@ -138,7 +139,7 @@ test("the callers are the guide's examples: the fixtures' files, the Expo ci.yml
 });
 
 test('existingRef is the ref the first shared-workflows call pins, with its version comment; null with none', () => {
-  const caller = (ref) => ({
+  const caller = (ref: string) => ({
     text: `jobs:\n  a:\n    uses: actions/checkout@v7\n  b:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@${ref}\n`,
   });
   assert.equal(existingRef([]), null);
@@ -152,7 +153,7 @@ test('existingRef is the ref the first shared-workflows call pins, with its vers
 test("atRef moves every shared-workflows call to the ref, replacing the starters' # vX.Y.Z, and leaves the starters' release pin without one", () => {
   const text = starter('expo/workflows/ci.yml');
   const pin = '3ec826bdaf20eaed38774915bd9924ca447c9538 # v0.34.0';
-  const calls = (moved) => moved.split('\n').filter((line) => line.includes('blinkbitcoin/shared-workflows/'));
+  const calls = (moved: string) => moved.split('\n').filter((line) => line.includes('blinkbitcoin/shared-workflows/'));
   assert.equal(atRef(text, null), text);
   assert.equal(calls(text).length, 4);
   for (const line of calls(text)) assert.ok(line.endsWith(`@${pin}`), line);
@@ -177,7 +178,7 @@ const ALL = {
 
 test('withoutE2e takes the e2e job out of each ci.yml starter, the badges reporting E2E skipped, and leaves a caller without one as it is', () => {
   for (const stack of ['expo', 'bare']) {
-    const from = wantedCallers(stack)[0].from;
+    const from = wantedCallers(stack)[0]?.from as string;
     const out = withoutE2e(starter(from));
     assert.ok(
       !out.includes('  e2e:') &&
@@ -245,13 +246,13 @@ test("every starter caller passes check-workflow-names with the groups sync/app.
   const mk = readFileSync(new URL('../../sync/app.mk', import.meta.url), 'utf8');
   const line = /^\tpnpm exec check-workflow-names (.+)$/m.exec(mk);
   assert.ok(line, 'check-ci runs check-workflow-names');
-  const { groups } = parseWorkflowNameArgs(line[1].split(' '), '/');
+  const { groups } = parseWorkflowNameArgs((line[1] as string).split(' '), '/');
   assert.deepEqual(
     groups.map(({ prefix, display }) => `${prefix}=${display}`),
     ['ci=CI', 'cd=CD', 'pr=PR'],
   );
   const callers = FILES.filter((file) => file.path.startsWith('.github/workflows/')).flatMap((file) =>
-    Object.values(file.from).map((from) => ({ file: path.basename(file.path), text: starter(from) })),
+    Object.values(file.from).map((from) => ({ file: path.basename(file.path), text: starter(from as string) })),
   );
   assert.deepEqual(workflowNameProblems(callers, groups), []);
   assert.ok(
@@ -266,17 +267,17 @@ test('every sync/app.mk target is in a prefix family, or one of the words every 
   for (const target of sharedTargets()) {
     const family = target.split('-')[0];
     assert.ok(
-      words.includes(target) || (target.includes('-') && families.includes(family)),
+      words.includes(target) || (target.includes('-') && families.includes(family as string)),
       `${target} is in no family`,
     );
   }
   const header = readFileSync(new URL('../../sync/app.mk', import.meta.url), 'utf8').split('\n.DEFAULT_GOAL')[0];
   for (const family of families)
-    assert.match(header, new RegExp(`\`${family}-\``), `the header does not name ${family}-`);
+    assert.match(header as string, new RegExp(`\`${family}-\``), `the header does not name ${family}-`);
 });
 
 test("includedSharedTargets is sync/app.mk's targets when the Makefile includes it and the package is installed; none otherwise", () => {
-  const files = (map) => (file) => map[path.relative('/app', file)] ?? null;
+  const files = (map: Record<string, string>) => (file: string) => map[path.relative('/app', file)] ?? null;
   const mk = 'node_modules/@blinkbitcoin/app-tooling/sync/app.mk';
   assert.deepEqual(
     includedSharedTargets('/app', files({ Makefile: `${MAKE_INCLUDE}\n`, [mk]: 'doctor: ## D\n\ttrue\n' })),
@@ -309,7 +310,7 @@ test('loopingScripts names each script that runs a shared target whose only reci
 
 test('makeBlock aggregates the gates CI runs, fast ones under check-code, and gives a renamed script its own target', () => {
   const block = makeBlock({ checks: [...ALL.checks, 'lint:mine'], unit: ['test:coverage', 'test:mine'] }).split('\n');
-  assert.ok(block[0].startsWith('# app-tooling:start'));
+  assert.ok(block[0]?.startsWith('# app-tooling:start'));
   assert.equal(block.at(-1), '# app-tooling:end');
   assert.ok(
     block.includes(
@@ -391,8 +392,8 @@ test('each TypeScript starter extends the shared base and excludes the checkouts
 // read as misspellings to typos; an Expo app has no ios/ in git, so the line
 // costs it nothing.
 test('the typos starter skips the checkouts and an Xcode project file', () => {
-  const exclude = starter('common/typos.toml').match(/^extend-exclude = (\[.*\])$/m)[1];
-  assert.deepEqual(JSON.parse(exclude), [...IGNORED.map((dir) => `${dir}/`), '*.pbxproj']);
+  const exclude = starter('common/typos.toml').match(/^extend-exclude = (\[.*\])$/m)?.[1];
+  assert.deepEqual(JSON.parse(exclude as string), [...IGNORED.map((dir) => `${dir}/`), '*.pbxproj']);
 });
 
 test("the lefthook starter is the template's own file, and commitlint extends the preset", () => {
@@ -419,9 +420,9 @@ test('an app made of the starters meets every ignore row of the contract, on eit
     const rows = check(readContract(), consumer).filter(({ req }) => req.kind.startsWith('ignores-workflows'));
     assert.ok(rows.length >= 7, `${stack}: ${rows.length} rows`);
     // A row for a file this stack does not get (a bare app's Jest is its own) is skipped.
-    const gets = (target) => target === '.gitignore' || written.some((file) => file.path === target);
+    const gets = (target: string) => target === '.gitignore' || written.some((file) => file.path === target);
     for (const { req, level, reason } of rows)
-      assert.equal(level, gets(req.target) ? 'ok' : 'skip', `${stack}: ${req.id}: ${reason}`);
+      assert.equal(level, gets(req.target as string) ? 'ok' : 'skip', `${stack}: ${req.id}: ${reason}`);
   }
 });
 
@@ -461,7 +462,7 @@ test('the block holds the tools the shared hooks run, at the versions versions.j
   for (const tool of MISE_TOOLS)
     assert.match(hooks, new RegExp(`mise exec -- ${tool} `), `the hooks no longer run ${tool}`);
   assert.equal(
-    miseBlock({ tools: { typos: { version: '1' }, gitleaks: { version: '2' } } })
+    miseBlock({ tools: { typos: { version: '1' }, gitleaks: { version: '2' } }, minimums: { mise: '1' } })
       .split('\n')
       .slice(2, 4)
       .join(' '),
@@ -552,8 +553,8 @@ test('the consumer guide shows every starter as it is', () => {
     // shows; the callers are the guide's examples, held to the fixtures above;
     // the security settings are the package's defaults file, which the
     // security guide shows.
-    if (from === 'common/lefthook.yml' || from.includes('/workflows/') || from.startsWith('../')) continue;
-    assert.ok(blocks.includes(starter(from)), `the guide does not show sync/files/${from} as it is`);
+    if (from === 'common/lefthook.yml' || from?.includes('/workflows/') || from?.startsWith('../')) continue;
+    assert.ok(blocks.includes(starter(from as string)), `the guide does not show sync/files/${from} as it is`);
   }
 });
 
@@ -567,7 +568,7 @@ test('the consumer guide shows every starter as it is', () => {
 const BIOME = /\.(json|jsonc|js|mjs|cjs|jsx|ts|mts|cts|tsx|css|graphql|html|md|yml|yaml)$/;
 
 test("the Biome the starters' format test runs is the one apps run", () => {
-  const pinned = versions.mise.find((entry) => entry.tool === 'npm:@biomejs/biome')?.version;
+  const pinned = versions.mise.find((entry: { tool: string }) => entry.tool === 'npm:@biomejs/biome')?.version;
   assert.equal(
     pinned,
     readDevDependencies().pins['@biomejs/biome'],
@@ -609,7 +610,7 @@ test('every starter Biome covers is in the shape the shared preset formats to', 
 
 test('existingRef and atRef read a quoted uses: value, and a rewrite keeps the quotes with the version comment after them', () => {
   const sha = 'c'.repeat(40);
-  const quoted = (q, ref, comment = '') =>
+  const quoted = (q: string, ref: string, comment = '') =>
     `jobs:\n  a:\n    uses: ${q}blinkbitcoin/shared-workflows/.github/workflows/check.yml@${ref}${q}${comment}\n`;
   for (const q of ['"', "'"]) {
     assert.equal(existingRef([{ text: quoted(q, sha, ' # v0.30.0') }]), `${sha} # v0.30.0`, q);

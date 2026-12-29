@@ -26,39 +26,57 @@
 // shared-workflows, not in each app.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { includedSharedTargets } from '../lib/sync-files.mts';
 import { isProgram } from '../lib/is-program.mts';
 import { documentedTargets as documented, expandIncludes } from '../lib/makefile.mts';
+import { includedSharedTargets } from '../lib/sync-files.mts';
 import { answerHelp } from '../lib/usage.mts';
 
+/** What this reads of a `package.json`. */
+export interface PackageJson {
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+}
+
+/** The arguments, parsed. */
+export interface Options {
+  root: string;
+  allowed: Map<string, string>;
+  requireMise: boolean;
+}
+
 /** The `##`-documented targets of a Makefile, the ones `make help` lists. */
-export function documentedTargets(makefile) {
+export function documentedTargets(makefile: string): string[] {
   return documented(makefile).map(({ target }) => target);
 }
 
 /** The tools a `.mise.toml` pins: its [tools] keys, without a backend prefix. */
-export function miseTools(toml) {
+export function miseTools(toml: string): string[] {
   const tools = toml.split(/^\[/m).find((section) => section.startsWith('tools]')) ?? '';
   return tools
     .split('\n')
     .slice(1)
     .map((line) => line.match(/^"?([^"=\s]+)"?\s*=/)?.[1])
-    .filter(Boolean)
-    .map((name) =>
-      name
-        .replace(/^[a-z]+:/, '')
-        .split('/')
-        .pop(),
+    .filter((name): name is string => Boolean(name))
+    .map(
+      (name) =>
+        name
+          .replace(/^[a-z]+:/, '')
+          .split('/')
+          .pop() as string,
     );
 }
 
 /** The unscoped package names a package.json depends on. */
-export function packageNames(pkg) {
+export function packageNames(pkg: PackageJson): string[] {
   return Object.keys({ ...pkg.dependencies, ...pkg.devDependencies }).filter((name) => !name.startsWith('@'));
 }
 
 /** `target (word)` for each target with a dash-separated word that is a tool's name. */
-export function namedAfterTools(targets, tools, allowed) {
+export function namedAfterTools(
+  targets: string[],
+  tools: string[],
+  allowed: { has(target: string): boolean },
+): string[] {
   const names = new Set(tools);
   return targets
     .filter((target) => !target.startsWith('setup-') && !allowed.has(target))
@@ -69,10 +87,10 @@ export function namedAfterTools(targets, tools, allowed) {
 }
 
 /** `--root DIR`, each `--allow TARGET=REASON` and `--require-mise`, as `{ root, allowed, requireMise }`. */
-export function parseArgs(argv, cwd) {
+export function parseArgs(argv: string[], cwd: string): Options {
   let root = cwd;
   let requireMise = false;
-  const allowed = new Map();
+  const allowed = new Map<string, string>();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--require-mise') {
@@ -82,8 +100,9 @@ export function parseArgs(argv, cwd) {
     const value = argv[++i];
     if (arg === '--root' && value) root = path.resolve(cwd, value);
     else if (arg === '--allow' && /^[a-zA-Z0-9_-]+=\s*\S/.test(value ?? '')) {
-      const at = value.indexOf('=');
-      allowed.set(value.slice(0, at), value.slice(at + 1).trim());
+      const allowance = value as string;
+      const at = allowance.indexOf('=');
+      allowed.set(allowance.slice(0, at), allowance.slice(at + 1).trim());
     } else
       throw new Error(
         `unexpected ${[arg, value].filter(Boolean).join(' ')}: pass --root DIR, --allow TARGET=REASON and --require-mise`,
@@ -92,7 +111,7 @@ export function parseArgs(argv, cwd) {
   return { root, allowed, requireMise };
 }
 
-const readOrNull = (file) => {
+const readOrNull = (file: string): string | null => {
   try {
     return readFileSync(file, 'utf8');
   } catch {
@@ -100,17 +119,25 @@ const readOrNull = (file) => {
   }
 };
 
+/** What `main` reads and writes, each replaceable in a test. */
+export interface MakeTargetNamesIo {
+  log?: (line: string) => void;
+  error?: (line: string) => void;
+  cwd?: string;
+  read?: (file: string) => string | null;
+}
+
 /** Command-line entry; returns the exit code. */
 export function main(
-  argv = process.argv.slice(2),
-  { log = console.log, error = console.error, cwd = process.cwd(), read = readOrNull } = {},
-) {
+  argv: string[] = process.argv.slice(2),
+  { log = console.log, error = console.error, cwd = process.cwd(), read = readOrNull }: MakeTargetNamesIo = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
-  let options;
+  let options: Options;
   try {
     options = parseArgs(argv, cwd);
   } catch (e) {
-    error(`make target names: ${e.message}`);
+    error(`make target names: ${(e as Error).message}`);
     return 1;
   }
   const { root, allowed, requireMise } = options;
@@ -121,13 +148,13 @@ export function main(
   }
   const shared = includedSharedTargets(root, read);
   const targets = documentedTargets(makefile).filter((target) => !shared.has(target));
-  let pkg = {};
+  let pkg: PackageJson = {};
   const pkgText = read(path.join(root, 'package.json'));
   if (pkgText !== null) {
     try {
-      pkg = JSON.parse(pkgText);
+      pkg = JSON.parse(pkgText) as PackageJson;
     } catch (e) {
-      error(`make target names: ${path.join(root, 'package.json')} is not valid JSON: ${e.message}`);
+      error(`make target names: ${path.join(root, 'package.json')} is not valid JSON: ${(e as Error).message}`);
       return 1;
     }
   }

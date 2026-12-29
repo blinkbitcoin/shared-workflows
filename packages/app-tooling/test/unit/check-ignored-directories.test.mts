@@ -6,8 +6,10 @@ import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  type BlockList,
   biomeExtends,
   evaluate,
+  type IgnoredDirectoriesIo,
   jestProblems,
   main,
   metroProblems,
@@ -16,6 +18,7 @@ import {
   parseArgs,
   stripComments,
   TEXT_CHECKS,
+  type TextCheck,
   zizmorCalls,
   zizmorProblems,
 } from '../../src/bin/check-ignored-directories.mts';
@@ -25,7 +28,7 @@ import {
 const clean = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
 const BIN = fileURLToPath(new URL('../../src/bin/check-ignored-directories.mts', import.meta.url));
 const DIRS = ['.workflows', '.claude/worktrees'];
-let work;
+let work: string;
 before(() => {
   work = mkdtempSync(path.join(tmpdir(), 'ignored-directories-'));
 });
@@ -33,9 +36,9 @@ after(() => {
   rmSync(work, { recursive: true, force: true });
 });
 
-const check = (tool) => TEXT_CHECKS.find((c) => c.tool === tool);
+const check = (tool: string) => TEXT_CHECKS.find((c) => c.tool === tool) as TextCheck;
 /** Which of the two directories a text check finds skipped in `text`. */
-const skipped = (tool, text) => DIRS.filter((dir) => check(tool).skips(check(tool).parse(text), dir));
+const skipped = (tool: string, text: string) => DIRS.filter((dir) => check(tool).skips(check(tool).parse(text), dir));
 
 describe('reading the configurations', () => {
   test('namesDirectory takes the directory with or without a leading slash, a trailing slash or /**, or **/ before it', () => {
@@ -228,7 +231,9 @@ describe('Jest', () => {
 });
 
 describe('Metro', () => {
-  const anchored = (root) => [[`^(?:${root.replaceAll('/', '\\/')}\\/)?\\.claude[\\\\/]worktrees(?:[\\\\/]|$)`, '']];
+  const anchored = (root: string): BlockList => [
+    [`^(?:${root.replaceAll('/', '\\/')}\\/)?\\.claude[\\\\/]worktrees(?:[\\\\/]|$)`, ''],
+  ];
 
   test('an anchored block of the directory passes', () => {
     assert.deepEqual(metroProblems(anchored('/r'), '/r', '.claude/worktrees'), []);
@@ -310,7 +315,7 @@ describe('zizmor', () => {
   test('zizmorCalls reads the tracked files, not markdown, and no match is no call', () => {
     const repo = mkdtempSync(path.join(work, 'grep-'));
     const env = { ...clean(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CEILING_DIRECTORIES: work };
-    const git = (...args) => execFileSync('git', args, { cwd: repo, env });
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, env });
     git('init', '-q');
     writeFileSync(path.join(repo, 'README.md'), 'zizmor --offline .\n');
     writeFileSync(path.join(repo, 'a.sh'), 'echo\n');
@@ -349,8 +354,19 @@ test('parseArgs takes the directories, the worktrees directory, the root and the
 });
 
 /** main over an in-memory tree; `loaded` answers the child processes by kind. */
-function run(files, { argv = [], loaded = {}, calls = [], stack = 'expo', stacks = [] } = {}) {
-  const out = { log: [], error: [] };
+/** How a case answers for the child processes and the stack; `stacks` records what the stack was asked with. */
+interface RunFixture {
+  argv?: string[];
+  loaded?: Partial<Record<'oxlint' | 'metro' | 'jest', unknown>>;
+  calls?: string[] | Error;
+  stack?: ReturnType<IgnoredDirectoriesIo['stackOf']>;
+  stacks?: string[][];
+}
+function run(
+  files: Record<string, string>,
+  { argv = [], loaded = {}, calls = [], stack = 'expo', stacks = [] }: RunFixture = {},
+) {
+  const out: { log: string[]; error: string[] } = { log: [], error: [] };
   const code = main(argv, {
     cwd: '/r',
     // The stack lib/native-stack.mjs would detect, or the --native-stack input.
@@ -415,7 +431,7 @@ test('every text check says how to fix it', () => {
 test('Semgrep counts the package list: the default pair needs no line of the app, another directory does', () => {
   const files = { ...ALIGNED, '.semgrepignore': '# nothing of its own\n' };
   assert.equal(run(files).code, 0);
-  const semgrep = (argv) => run(files, { argv }).error.filter((line) => line.startsWith('Semgrep'));
+  const semgrep = (argv: string[]) => run(files, { argv }).error.filter((line) => line.startsWith('Semgrep'));
   assert.deepEqual(semgrep(['--directory', 'generated']), [
     'Semgrep (.semgrepignore) does not skip generated: add generated/',
   ]);
@@ -425,7 +441,7 @@ test('Semgrep counts the package list: the default pair needs no line of the app
 test("CodeQL counts the package defaults, so only a directory they do not name needs the app's own entry", () => {
   const files = { ...ALIGNED, '.github/codeql/codeql-config.yml': 'paths-ignore:\n  - src/generated\n' };
   assert.equal(run(files).code, 0);
-  const codeql = (argv) => run(files, { argv }).error.filter((line) => line.startsWith('CodeQL'));
+  const codeql = (argv: string[]) => run(files, { argv }).error.filter((line) => line.startsWith('CodeQL'));
   assert.deepEqual(codeql(['--directory', 'vendor']), [
     'CodeQL (.github/codeql/codeql-config.yml) does not skip vendor: add "- vendor" to paths-ignore',
   ]);
@@ -457,11 +473,11 @@ test('main names each configuration that misses a directory, with the fix', () =
 
 describe('Biome extends', () => {
   const PRESET = '{"files":{"includes":["**","!**/.workflows","!!.claude/worktrees"]}}';
-  const reader = (files) => (file) => {
+  const reader = (files: Record<string, string>) => (file: string) => {
     if (!(file in files)) throw new Error(`ENOENT: ${file}`);
-    return files[file];
+    return files[file] as string;
   };
-  const resolve = (specifier) => `/r/node_modules/${specifier}.json`;
+  const resolve = (specifier: string) => `/r/node_modules/${specifier}.json`;
 
   test('a preset the configuration extends counts, base first, ahead of its own entries', () => {
     const config = biomeExtends(
@@ -505,7 +521,7 @@ describe('Biome extends', () => {
   test('main reports an extends it cannot read', () => {
     const { code, error } = run({ ...ALIGNED, 'biome.json': '{"extends":["@scope/missing"]}' });
     assert.equal(code, 1);
-    assert.match(error[0], /^Biome \(biome\.json\) could not be read: ENOENT: .*@scope\/missing\.json$/);
+    assert.match(error[0] as string, /^Biome \(biome\.json\) could not be read: ENOENT: .*@scope\/missing\.json$/);
   });
 
   test('main resolves a package preset through the repository node_modules, package exports included', () => {
@@ -518,7 +534,7 @@ describe('Biome extends', () => {
     );
     writeFileSync(path.join(pkg, 'biome.json'), PRESET);
     writeFileSync(path.join(root, 'biome.json'), '{"extends":["@scope/preset/biome"]}');
-    const out = [];
+    const out: string[] = [];
     const code = main(['--root', root], {
       cwd: root,
       grep: () => [],
@@ -536,19 +552,19 @@ test('main reports a configuration it cannot parse, or a tool it cannot load, as
     { loaded: { jest: new Error('Cannot find module jest\nstack') }, calls: new Error('not a git repository') },
   );
   assert.equal(code, 1);
-  assert.match(error[0], /^Biome \(biome\.json\) could not be read: /);
+  assert.match(error[0] as string, /^Biome \(biome\.json\) could not be read: /);
   assert.equal(error[1], 'Jest (jest.config.ts) could not be read: Cannot find module jest');
   assert.equal(error[2], 'zizmor (git grep) could not be read: not a git repository');
 });
 
 test('main asks Jest and Metro through their own configurations, and no longer ESLint', () => {
   const both = ['<rootDir>/\\.workflows/', '<rootDir>/\\.claude/worktrees/'];
-  const seen = [];
+  const seen: string[][] = [];
   const { code, log, error } = run(
     { 'jest.config.ts': '', 'metro.config.js': '', 'eslint.config.mjs': '' },
     {
       loaded: {
-        jest: (args) => {
+        jest: (args: string[]) => {
           seen.push(args);
           return { testPathIgnorePatterns: both, modulePathIgnorePatterns: both, coveragePathIgnorePatterns: both };
         },
@@ -585,12 +601,12 @@ test('oxlintIgnores matches a path or any of its parent directories, as a gitign
 });
 
 test('main asks oxlint for the configuration it resolved, and accepts the preset ignores', () => {
-  const seen = [];
+  const seen: string[][] = [];
   const { code, log, error } = run(
     { 'oxlint.config.mts': '' },
     {
       loaded: {
-        oxlint: (args) => {
+        oxlint: (args: string[]) => {
           seen.push(args);
           return ['ios/**', '.workflows/**', '.claude/worktrees/**'];
         },
@@ -634,11 +650,11 @@ test("main asks Expo's crawler question of an Expo app only, by the detected sta
     "Metro's resolver.blockList does not block the relative .workflows, which Expo's crawler asks about",
     'ignored directories: 1 problem(s)',
   ]);
-  const stacks = [];
+  const stacks: string[][] = [];
   const detected = run(files, { argv: ['--directory', '.workflows'], loaded, stack: 'bare', stacks });
   assert.equal(detected.code, 0, detected.error.join('\n'));
   assert.deepEqual(stacks, [['/r', '']]);
-  const forced = [];
+  const forced: string[][] = [];
   assert.equal(
     run(files, { argv: ['--directory', '.workflows', '--native-stack', 'bare'], loaded, stacks: forced }).code,
     0,
@@ -647,7 +663,7 @@ test("main asks Expo's crawler question of an Expo app only, by the detected sta
 });
 
 describe('loading the real configurations in a child process', () => {
-  let repo;
+  let repo: string;
   before(() => {
     repo = mkdtempSync(path.join(work, 'repo-'));
     writeFileSync(path.join(repo, 'package.json'), '{"name":"fixture"}');
@@ -675,7 +691,7 @@ console.log(JSON.stringify(config));`;
   });
 
   test('main loads Jest and Metro (CommonJS or an ES module)', () => {
-    const out = [];
+    const out: string[] = [];
     const code = main(['--root', repo, '--directory', '.workflows'], {
       log: (l) => out.push(l),
       error: (l) => out.push(l),
@@ -689,7 +705,7 @@ console.log(JSON.stringify(config));`;
       'ignored directories: 3 problem(s)',
     ]);
     rmSync(path.join(repo, 'metro.config.js'));
-    const esm = [];
+    const esm: string[] = [];
     main(['--root', repo, '--directory', '.workflows'], {
       log: (l) => esm.push(l),
       error: (l) => esm.push(l),
@@ -714,7 +730,7 @@ console.log(JSON.stringify(config));`;
           '',
         ].join('\n'),
       );
-      const out = [];
+      const out: string[] = [];
       const code = main(['--root', tsRepo, '--directory', '.workflows', '--native-stack', 'bare'], {
         log: (l) => out.push(l),
         error: (l) => out.push(l),
@@ -743,18 +759,18 @@ console.log(JSON.stringify(config));`;
         '',
       ].join('\n'),
     );
-    const check = () => {
-      const out = [];
+    const checkApp = () => {
+      const out: string[] = [];
       const code = main(['--root', app], { log: (l) => out.push(l), error: (l) => out.push(l), grep: () => [] });
       return { code, out };
     };
     writeFileSync(path.join(app, 'patterns.json'), JSON.stringify(['.workflows/**', '.claude/worktrees/**']));
-    assert.deepEqual(check(), {
+    assert.deepEqual(checkApp(), {
       code: 0,
       out: ['ignored directories ok (.workflows, .claude/worktrees; oxlint, zizmor)'],
     });
     writeFileSync(path.join(app, 'patterns.json'), JSON.stringify(['.workflows/**']));
-    assert.deepEqual(check(), {
+    assert.deepEqual(checkApp(), {
       code: 1,
       out: [
         "oxlint (oxlint.config.mts) does not ignore .claude/worktrees: add '.claude/worktrees/**' to ignorePatterns",
@@ -774,8 +790,8 @@ console.log(JSON.stringify(config));`;
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], { log: (line) => out.push(line), error: (line) => err.push(line) });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +check-ignored-directories(?: |$)/m);

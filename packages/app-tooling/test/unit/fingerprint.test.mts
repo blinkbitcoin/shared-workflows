@@ -16,7 +16,7 @@ const fingerprintIgnore = readFileSync(
 // configuration's `ignorePaths`, then every non-empty trimmed line of
 // .fingerprintignore - comment lines included, which minimatch reads as
 // patterns that match nothing.
-const ignoreFileLines = (text) =>
+const ignoreFileLines = (text: string) =>
   text
     .split('\n')
     .map((line) => line.trim())

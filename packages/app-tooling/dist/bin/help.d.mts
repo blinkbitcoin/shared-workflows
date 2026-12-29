@@ -1,20 +1,18 @@
 #!/usr/bin/env node
 /** The help lines for a Makefile's text: sorted, one per target, padded to the longest name. */
-export declare function helpLines(text: any, { colour }?: {
-    colour?: boolean | undefined;
+export declare function helpLines(text: string, { colour }?: {
+    colour?: boolean;
 }): string[];
 /** `--root DIR`, as `{ root }`. */
-export declare function parseArgs(argv: any, cwd: any): {
-    root: any;
+export declare function parseArgs(argv: string[], cwd: string): {
+    root: string;
 };
-declare const readOrNull: (file: any) => string | null;
 /** Command-line entry; returns the exit code. */
 export declare function main(argv?: string[], { log, error, cwd, read, env, isTTY, }?: {
-    cwd?: string | undefined;
-    env?: NodeJS.ProcessEnv | undefined;
-    error?: ((...data: any[]) => void) | undefined;
-    isTTY?: boolean | undefined;
-    log?: ((...data: any[]) => void) | undefined;
-    read?: typeof readOrNull | undefined;
-}): 0 | 1;
-export {};
+    log?: (line: string) => void;
+    error?: (line: string) => void;
+    cwd?: string;
+    read?: (file: string) => string | null;
+    env?: Record<string, string | undefined>;
+    isTTY?: boolean;
+}): number;

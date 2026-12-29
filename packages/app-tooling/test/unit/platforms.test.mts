@@ -16,23 +16,23 @@ test('the platform versions are versions.json platforms, shipped in the package'
 test("the consumer guide's Platform versions table shows every version at its value", () => {
   const guide = readFileSync(new URL('../../../../docs/consumer-guide.md', import.meta.url), 'utf8');
   const section = guide.slice(guide.indexOf('\n## Platform versions\n'), guide.indexOf('\n## Expo or bare\n'));
-  const ticked = (cell) => [...cell.matchAll(/`([^`]+)`/g)].map(([, text]) => text);
-  const shown = [];
+  const ticked = (cell: string) => [...cell.matchAll(/`([^`]+)`/g)].map(([, text]) => text as string);
+  const shown: string[] = [];
   for (const [, keyCell, valueCell] of section.matchAll(/^\| (`[a-z]+\.[^|]+) \| ([^|]+) \|/gm)) {
-    const keys = ticked(keyCell);
-    const values = ticked(valueCell);
+    const keys = ticked(keyCell as string);
+    const values = ticked(valueCell as string);
     // One value for several keys says they are all that value.
-    keys.forEach((key, i) =>
+    keys.forEach((key, i) => {
       assert.equal(
         values.length === 1 ? values[0] : values[i],
-        key.split('.').reduce((node, part) => node[part], TABLE.platforms),
+        key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown>)[part], TABLE.platforms),
         key,
-      ),
-    );
+      );
+    });
     shown.push(...keys);
   }
   const every = ['ios', 'android'].flatMap((os) => Object.keys(TABLE.platforms[os]).map((key) => `${os}.${key}`));
-  assert.deepEqual(shown.sort(), every.sort(), 'every version has a row');
+  assert.deepEqual(shown.toSorted(), every.toSorted(), 'every version has a row');
 });
 
 test('versionAtLeast compares dotted versions part by part, as numbers', () => {

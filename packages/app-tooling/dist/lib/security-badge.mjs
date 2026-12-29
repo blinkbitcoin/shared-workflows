@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { BADGE_DIR, renderBadgeJson, renderBadgeSvg, securityBadgeFor } from './badge.mjs';
 /** Write `security.svg` + `security.json` into `outDir`; returns the badge. */
-export function writeSecurityBadge({ outDir = BADGE_DIR, label = 'Security', verdict }) {
+export function writeSecurityBadge({ outDir = BADGE_DIR, label = 'Security', verdict, }) {
     // Parsed before anything touches the disk, so a bad verdict leaves no file.
     const badge = securityBadgeFor(verdict, label);
     mkdirSync(outDir, { recursive: true });

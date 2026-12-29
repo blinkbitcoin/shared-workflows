@@ -12,16 +12,27 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isProgram } from '../lib/is-program.mts';
 import { mergeConfig } from '../lib/codeql-config.mts';
+import { isProgram } from '../lib/is-program.mts';
 import { answerHelp } from '../lib/usage.mts';
 
 const DEFAULTS = fileURLToPath(new URL('../../codeql-config.yml', import.meta.url));
 const USAGE = 'pass --out FILE, and optionally --root DIR and --config FILE';
 
+/** What the command line asks for. */
+export interface ResolveOptions {
+  root: string;
+  config: string;
+  out: string;
+}
+
 /** The arguments, as `{ root, config, out }`. */
-export function parseArgs(argv, cwd) {
-  const options = { root: cwd, config: '.github/codeql/codeql-config.yml', out: null };
+export function parseArgs(argv: readonly string[], cwd: string): ResolveOptions {
+  const options: { root: string; config: string; out: string | null } = {
+    root: cwd,
+    config: '.github/codeql/codeql-config.yml',
+    out: null,
+  };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const value = argv[++i];
@@ -31,37 +42,41 @@ export function parseArgs(argv, cwd) {
     else throw new Error(`unexpected ${[arg, value].filter(Boolean).join(' ')}: ${USAGE}`);
   }
   if (options.out === null) throw new Error(`no --out: ${USAGE}`);
-  return options;
+  return options as ResolveOptions;
 }
 
 /** Command-line entry; returns the exit code. */
 export function main(
   argv = process.argv.slice(2),
-  { log = console.log, error = console.error, cwd = process.cwd() } = {},
-) {
+  {
+    log = console.log,
+    error = console.error,
+    cwd = process.cwd(),
+  }: { log?: (line: string) => void; error?: (line: string) => void; cwd?: string } = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
-  let options;
+  let options: ResolveOptions;
   try {
     options = parseArgs(argv, cwd);
   } catch (e) {
-    error(`resolve-code-scanning-config: ${e.message}`);
+    error(`resolve-code-scanning-config: ${(e as Error).message}`);
     return 1;
   }
   const { root, config, out } = options;
-  let own = null;
+  let own: string | null = null;
   try {
     own = readFileSync(path.join(root, config), 'utf8');
   } catch (e) {
-    if (e.code !== 'ENOENT') {
-      error(`::error::${config} could not be read: ${e.message}`);
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+      error(`::error::${config} could not be read: ${(e as Error).message}`);
       return 1;
     }
   }
-  let merged;
+  let merged: string;
   try {
     merged = mergeConfig(readFileSync(DEFAULTS, 'utf8'), own, config);
   } catch (e) {
-    error(`::error::${e.message}`);
+    error(`::error::${(e as Error).message}`);
     return 1;
   }
   const target = path.join(root, out);

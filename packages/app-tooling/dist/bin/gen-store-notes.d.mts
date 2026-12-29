@@ -1,7 +1,59 @@
 #!/usr/bin/env node
-import { execFileSync } from 'node:child_process';
-import { rewriteNotes } from '../lib/store-notes-rewrite.mts';
+import { type Effort, type ExtraParams, type FetchLike } from '../lib/llm.mts';
+import { type NoteItem, type RewriteOptions } from '../lib/store-notes-rewrite.mts';
 /** Store caps, in characters -- which is how both stores count. */
+export type { NoteItem } from '../lib/store-notes-rewrite.mts';
+/** The notes of one locale, cut to each store's limit. */
+export interface LocaleNotes {
+    testflight: string;
+    play: string;
+    appstore: string;
+}
+/** The function that rewrites the notes with a model, or gives null to keep the generated ones. */
+export type Rewrite = (options: RewriteOptions) => Promise<Record<string, string> | null>;
+/** What buildNotes makes the notes from. */
+export interface BuildNotesOptions {
+    items: NoteItem[];
+    locales: string[];
+    verbatim?: string;
+    includeChangelog?: boolean;
+    provider?: string | undefined;
+    model?: string | undefined;
+    effort?: Effort;
+    extraParams?: ExtraParams;
+    prompt?: string;
+    fetchImpl?: FetchLike;
+    rewrite?: Rewrite;
+}
+/** The command line, parsed. */
+export interface StoreNotesArgs {
+    fromBody: string;
+    fromCommits: boolean;
+    range: string;
+    tag: string;
+    pr: string;
+    preview: boolean;
+    locales: string[];
+    out: string;
+    includeChangelog: boolean;
+    bodySection: boolean;
+    fastlaneDirectory: string;
+}
+/** `execFileSync` as this program calls it. */
+export type Exec = (file: string, args: string[], options: {
+    cwd: string;
+    encoding: 'utf8';
+    stdio: ['ignore', 'pipe', 'pipe'];
+}) => string;
+/** What main reads and writes, each replaceable in a test. */
+export interface StoreNotesIo {
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+    write: (text: string) => unknown;
+    error: (text: string) => unknown;
+    rewrite: Rewrite;
+    exec: Exec;
+}
 export declare const STORE_LIMITS: {
     testflight: number;
     play: number;
@@ -23,18 +75,18 @@ export declare const APP_PROMPT_FILE = "store-notes.prompt.md";
  * from `cleanText` because a hand-written `## Store notes` override has to pass
  * through exactly the same filter without being reflowed into one sentence.
  */
-export declare function stripRepoReferences(raw: any): string;
+export declare function stripRepoReferences(raw: string): string;
 /**
  * Strips every trace of the repository from a changelog line and reflows it
  * into one sentence a person can read on a store page.
  */
-export declare function cleanText(raw: any): string;
+export declare function cleanText(raw: string): string;
 /**
  * A hand-written `## Store notes` override, made safe for a store while its
  * line structure is left alone: headings lose their `#`, markdown bullets
  * become plain ones, and everything `stripRepoReferences` catches is gone.
  */
-export declare function cleanSection(section: any): string;
+export declare function cleanSection(section: string): string;
 /**
  * `text` cut to `limit` characters at a word boundary, with a pointer to the
  * full changelog. Mirrors `store_notes` in fastlane/lanes/shared.rb: a word
@@ -42,28 +94,22 @@ export declare function cleanSection(section: any): string;
  * suffix is dropped when the limit cannot hold it, and the result is never
  * longer than `limit`.
  */
-export declare function limitText(text: any, limit: any): string;
+export declare function limitText(text: string, limit: number): string;
 /** Release-please markdown body -> items. Unknown `###` sections become Other. */
-export declare function parseBody(markdown: any): {
-    group: string;
-    text: string;
-}[];
+export declare function parseBody(markdown: string): NoteItem[];
 /** Conventional commit subjects -> items. */
-export declare function parseCommits(subjects: any): {
-    group: any;
-    text: string;
-}[];
+export declare function parseCommits(subjects: string[]): NoteItem[];
 /** `git log --format=%s RANGE` for the repository at `cwd`, defaulting to "since the last tag". */
-export declare function commitSubjects(range: any, cwd?: string): string[];
-export declare function extractStoreSection(markdown: any): string;
+export declare function commitSubjects(range?: string, cwd?: string): string[];
+export declare function extractStoreSection(markdown: string): string;
 /** Grouped bullets, in plain text. Empty input gets one honest line. */
-export declare function renderNotes(items: any): string;
+export declare function renderNotes(items: NoteItem[]): string;
 /**
  * The compact, complete list -- including the work that never reaches the
  * user-facing groups. Deliberately denser than the prose it follows: it has to
  * survive Google Play's 500 characters alongside it.
  */
-export declare function renderChangelog(items: any): string;
+export declare function renderChangelog(items: NoteItem[]): string;
 /** A prompt file's text, or '' when the file is not there. */
 export declare function loadPrompt(file?: string): string;
 /**
@@ -71,44 +117,18 @@ export declare function loadPrompt(file?: string): string;
  * blank line. An app without one gets the package's alone; either part may be
  * empty, and the LLM pass declines only when both are.
  */
-export declare function composePrompt(base: any, addendum: any): string;
+export declare function composePrompt(base?: string, addendum?: string): string;
 /** Locale directories under fastlane/metadata/ios (`review_information` is not one). */
 export declare function discoverLocales(dir?: string): string[];
 /** `{locale: {testflight, play, appstore}}` from one text per locale. */
-export declare function toStoreNotes(textByLocale: any): {};
+export declare function toStoreNotes(textByLocale: Record<string, string>): Record<string, LocaleNotes>;
 /**
  * The whole pipeline: items in, one text per locale out. `rewrite` is the LLM
  * pass; it returns null whenever it cannot be trusted, and this falls back to
  * the deterministic prose without saying anything else about it.
  */
-export declare function buildNotes({ items, locales, verbatim, includeChangelog, provider, model, effort, extraParams, prompt, fetchImpl, rewrite, }: {
-    effort: any;
-    extraParams: any;
-    fetchImpl: any;
-    includeChangelog?: boolean | undefined;
-    items: any;
-    locales: any;
-    model: any;
-    prompt: any;
-    provider: any;
-    rewrite?: typeof rewriteNotes | undefined;
-    verbatim?: string | undefined;
-}): Promise<{
-    [k: string]: any;
-}>;
-export declare function parseArgs(argv: any): {
-    fromBody: string;
-    fromCommits: boolean;
-    range: string;
-    tag: string;
-    pr: string;
-    preview: boolean;
-    locales: never[];
-    out: string;
-    includeChangelog: boolean;
-    bodySection: boolean;
-    fastlaneDirectory: string;
-};
+export declare function buildNotes({ items, locales, verbatim, includeChangelog, provider, model, effort, extraParams, prompt, fetchImpl, rewrite, }: BuildNotesOptions): Promise<Record<string, string>>;
+export declare function parseArgs(argv: string[]): StoreNotesArgs;
 /**
  * `options` with its source settled. `--preview` is the laptop preview `make
  * gen-store-notes` runs: with no source flag it takes `$TAG`, then `$PR`, the
@@ -118,7 +138,7 @@ export declare function parseArgs(argv: any): {
  * A release or pull request body always means `--body-section`, as the recipe
  * this replaced did, so a reviewed `## Store notes` section is what shows.
  */
-export declare function resolveSource(options: any, env?: NodeJS.ProcessEnv): any;
+export declare function resolveSource(options: StoreNotesArgs, env?: NodeJS.ProcessEnv): StoreNotesArgs;
 /**
  * The body of release `tag` or pull request `pr` in the repository at `cwd`,
  * read with the GitHub CLI through `exec` (execFileSync's shape). A missing
@@ -127,11 +147,11 @@ export declare function resolveSource(options: any, env?: NodeJS.ProcessEnv): an
  * nothing in it.
  */
 export declare function fetchBody({ tag, pr }: {
-    pr: any;
-    tag: any;
+    tag?: string;
+    pr?: string;
 }, { cwd, exec }?: {
-    cwd?: string | undefined;
-    exec?: typeof execFileSync | undefined;
+    cwd?: string;
+    exec?: Exec;
 }): string;
 /**
  * The locales to emit notes for, most specific source first:
@@ -149,17 +169,13 @@ export declare function fetchBody({ tag, pr }: {
  * names (`en-US`, not `en`): a key the lanes do not look up sends every locale
  * back to the single-locale fallback and throws the LLM pass away.
  */
-export declare function resolveLocales(options: any, env?: NodeJS.ProcessEnv, cwd?: string): any;
+export declare function resolveLocales(options: {
+    locales: string[];
+    fastlaneDirectory?: string;
+}, env?: NodeJS.ProcessEnv, cwd?: string): string[];
 /**
  * Command-line entry; returns the exit code. Any failure is one line on stderr
  * and exit 1. `rewrite` is the LLM pass, injectable like `buildNotes`'s, and
  * `exec` runs `gh` for --tag and --pr (execFileSync's shape).
  */
-export declare function main(argv?: string[], { cwd, env, write, error, rewrite, exec, }?: {
-    cwd?: string | undefined;
-    env?: NodeJS.ProcessEnv | undefined;
-    error?: ((...data: any[]) => void) | undefined;
-    exec?: typeof execFileSync | undefined;
-    rewrite?: typeof rewriteNotes | undefined;
-    write?: ((text: any) => boolean) | undefined;
-}): Promise<0 | 1>;
+export declare function main(argv?: string[], { cwd, env, write, error, rewrite, exec, }?: Partial<StoreNotesIo>): Promise<number>;

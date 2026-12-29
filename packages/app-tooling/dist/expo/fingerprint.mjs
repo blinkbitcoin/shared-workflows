@@ -36,10 +36,6 @@ export const IGNORE_PATHS = [
     'dist/**',
     'scripts/**',
 ];
-/**
- * @param {object} [options]
- * @param {string[]} [options.ignorePaths] appended to the generic list
- */
 export function createFingerprintConfig({ ignorePaths = [] } = {}) {
     return {
         sourceSkips: [...SOURCE_SKIPS],

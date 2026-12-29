@@ -9,7 +9,7 @@ test('thinks is true for every effort but none and unset', () => {
     [false, true, true, true, true],
   );
   assert.equal(thinks(undefined), false);
-  assert.equal(thinks(''), false);
+  assert.equal(thinks('' as never), false);
 });
 
 test('mergeRequest overrides, adds and removes top-level fields', () => {

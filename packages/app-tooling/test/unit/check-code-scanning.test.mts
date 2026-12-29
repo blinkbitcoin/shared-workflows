@@ -30,8 +30,8 @@ import {
 } from '../../src/bin/check-code-scanning.mts';
 
 const BIN = fileURLToPath(new URL('../../src/bin/check-code-scanning.mts', import.meta.url));
-let work;
-let impl;
+let work: string;
+let impl: string;
 
 const CONFIG = '.github/codeql/codeql-config.yml';
 
@@ -74,7 +74,7 @@ case "$1 $2" in
 esac
 `;
 
-const fakeGh = (implPath) => `#!/bin/bash
+const fakeGh = (implPath: string) => `#!/bin/bash
 printf 'gh %s\\n' "$*" >> "$FAKE_LOG"
 case "$1" in
   extension) printf '%s\\n' "\${FAKE_GH_EXTENSIONS:-}" ;;
@@ -83,7 +83,7 @@ case "$1" in
 esac
 `;
 
-function executable(file, text) {
+function executable(file: string, text: string) {
   writeFileSync(file, text);
   chmodSync(file, 0o755);
 }
@@ -97,7 +97,7 @@ after(() => {
   rmSync(work, { recursive: true, force: true });
 });
 
-const result = (ruleId, uri, line, text, extra = {}) => ({
+const result = (ruleId: string, uri: string, line: number, text: string, extra: object = {}) => ({
   ruleId,
   message: { text },
   locations: [{ physicalLocation: { artifactLocation: { uri }, region: { startLine: line } } }],
@@ -120,12 +120,16 @@ const SARIF = {
   ],
 };
 
-/**
- * @param {object} options
- * @param {string | null} [options.config] the CodeQL configuration, null for none
- * @param {Array<'codeql' | 'gh'>} [options.tools] which CLIs are on PATH
- */
-function run({ config = DEFAULT_CONFIG, tools = ['codeql'], env = {}, argv = [] } = {}) {
+interface RunCase {
+  /** The CodeQL configuration, null for none. */
+  config?: string | null;
+  /** Which CLIs are on PATH. */
+  tools?: ('codeql' | 'gh')[];
+  env?: NodeJS.ProcessEnv;
+  argv?: string[];
+}
+
+function run({ config = DEFAULT_CONFIG, tools = ['codeql'], env = {}, argv = [] }: RunCase = {}) {
   const dir = mkdtempSync(path.join(work, 'case-'));
   const repo = path.join(dir, 'repo');
   mkdirSync(repo);
@@ -139,12 +143,12 @@ function run({ config = DEFAULT_CONFIG, tools = ['codeql'], env = {}, argv = [] 
   if (tools.includes('gh')) executable(path.join(bin, 'gh'), fakeGh(impl));
   const log = path.join(dir, 'calls.log');
   writeFileSync(log, '');
-  const out = { stdout: [], stderr: [] };
+  const out: { stdout: string[]; stderr: string[] } = { stdout: [], stderr: [] };
   const status = main(argv, {
     cwd: repo,
     env: { PATH: bin, FAKE_LOG: log, ...env },
-    log: (line) => out.stdout.push(line),
-    error: (line) => out.stderr.push(line),
+    log: (line: string) => out.stdout.push(line),
+    error: (line: string) => out.stderr.push(line),
   });
   return {
     status,
@@ -158,7 +162,7 @@ function run({ config = DEFAULT_CONFIG, tools = ['codeql'], env = {}, argv = [] 
 const SUITE = 'codeql/javascript-queries:codeql-suites/javascript-security-and-quality.qls';
 const SUPPRESSION = 'codeql/javascript-queries:AlertSuppression.ql';
 const CREATE = 'codeql database create .codeql/db --language=javascript-typescript --source-root . --overwrite';
-const analyze = (...queries) =>
+const analyze = (...queries: string[]) =>
   `codeql database analyze .codeql/db ${queries.join(' ')} --download --format=sarif-latest --output=.codeql/results.sarif`;
 
 describe('finding the CLI', () => {
@@ -258,12 +262,12 @@ describe('the run', () => {
     assert.equal(r.stdout.split('\n')[0], '== codeql 2.99.0, config codeql.yml');
     const dir = r.repo;
     writeFileSync(path.join(dir, 'codeql.yml'), DEFAULT_CONFIG);
-    const out = [];
+    const out: string[] = [];
     const status = main(['--root', dir, '--config', 'codeql.yml'], {
       cwd: work,
       env: { PATH: path.join(path.dirname(dir), 'bin'), FAKE_LOG: path.join(path.dirname(dir), 'calls.log') },
-      log: (line) => out.push(line),
-      error: (line) => out.push(line),
+      log: (line: string) => out.push(line),
+      error: (line: string) => out.push(line),
     });
     assert.equal(status, 0, out.join('\n'));
     assert.equal(out[0], '== codeql 2.99.0, config codeql.yml');
@@ -291,12 +295,12 @@ describe('the run', () => {
     const bin = path.join(dir, 'bin');
     mkdirSync(bin);
     symlinkSync(impl, path.join(bin, 'codeql'));
-    const out = [];
+    const out: string[] = [];
     const status = main(['--root', dir], {
       cwd: dir,
       env: { PATH: bin },
-      log: (line) => out.push(line),
-      error: (line) => out.push(line),
+      log: (line: string) => out.push(line),
+      error: (line: string) => out.push(line),
     });
     assert.equal(status, 1, out.join('\n'));
     assert.match(out.join('\n'), /EISDIR|illegal operation on a directory/);
@@ -435,7 +439,7 @@ describe('the findings', () => {
 
   test('an empty suppressions array is not a suppression', () => {
     assert.equal(
-      findings({ runs: [{ results: [result('js/x', 'a.ts', 1, 'm', { suppressions: [] })] }] })[0].suppressed,
+      findings({ runs: [{ results: [result('js/x', 'a.ts', 1, 'm', { suppressions: [] })] }] })[0]?.suppressed,
       false,
     );
   });
@@ -485,8 +489,8 @@ test('parseArgs reads every option, refuses a language it has no mapping for, an
     () => parseArgs(['--config'], '/w'),
     /unexpected --config: pass --root DIR, --config FILE and --language LANGUAGE/,
   );
-  const out = [];
-  assert.equal(main(['--nope'], { error: (line) => out.push(line) }), 1);
+  const out: string[] = [];
+  assert.equal(main(['--nope'], { error: (line: string) => out.push(line) }), 1);
   assert.deepEqual(out, ['code scanning: unexpected --nope: pass --root DIR, --config FILE and --language LANGUAGE']);
 });
 
@@ -504,9 +508,12 @@ test('as a command it finds the CLI on PATH and runs in --root', () => {
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
-  const code = await main(['--help'], { log: (line) => out.push(line), error: (line) => err.push(line) });
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await main(['--help'], {
+    log: (line: string) => out.push(line),
+    error: (line: string) => err.push(line),
+  });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +check-code-scanning(?: |$)/m);
   assert.deepEqual(err, []);

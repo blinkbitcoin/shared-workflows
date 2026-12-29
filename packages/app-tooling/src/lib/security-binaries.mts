@@ -16,9 +16,9 @@
 // finding links straight to the test that explains it. Allowlists live in
 // security-settings.json under jobs.binaries.
 import { readFileSync } from 'node:fs';
-import { fromFindings } from './security-sarif.mts';
-import { load } from './security-settings.mts';
 import { isProgram } from './is-program.mts';
+import { fromFindings, type SarifFinding } from './security-sarif.mts';
+import { load, type SecurityOptions } from './security-settings.mts';
 
 // Android's "dangerous" runtime permissions plus the special-access ones a
 // user grants in Settings. Both are what MASTG-TEST-0254 means by a permission
@@ -75,36 +75,84 @@ export const DANGEROUS_PERMISSIONS = new Set(
   ].map((name) => `android.permission.${name}`),
 );
 
+/** One element of an `aapt2 dump xmltree` listing. */
+export interface XmlElement {
+  name: string;
+  attrs: Record<string, string | undefined>;
+  children: XmlElement[];
+  /** The indentation it was read at. */
+  depth?: number;
+}
+
+/** The allowlists of jobs.binaries. */
+export type BinaryOptions = SecurityOptions['binaries'];
+
+/** One domain's exception in App Transport Security. */
+interface AtsException {
+  NSExceptionAllowsInsecureHTTPLoads?: boolean;
+  NSTemporaryExceptionAllowsInsecureHTTPLoads?: boolean;
+  NSExceptionMinimumTLSVersion?: string;
+  NSTemporaryExceptionMinimumTLSVersion?: string;
+}
+
+/** What an Info.plist holds that is checked. */
+export interface InfoPlist {
+  NSAppTransportSecurity?: {
+    NSAllowsArbitraryLoads?: boolean;
+    NSAllowsArbitraryLoadsInWebContent?: boolean;
+    NSAllowsArbitraryLoadsForMedia?: boolean;
+    NSExceptionDomains?: Record<string, AtsException>;
+  };
+}
+
+/** What a provisioning profile's entitlements hold that is checked. */
+export interface Entitlements {
+  'get-task-allow'?: boolean;
+}
+
+/** The `--flag value` pairs this program takes. */
+export interface BinaryArguments {
+  notes: string[];
+  androidManifest?: string;
+  androidNsc?: string;
+  androidSigner?: string;
+  androidFile?: string;
+  iosInfo?: string;
+  iosEntitlements?: string;
+  iosFile?: string;
+}
+
 const ELEMENT = /^(\s*)E: (\S+)/;
 const TEXT = /^\s*T: '(.*)'$/;
 const ATTRIBUTE = /^\s*A: (?:[^\s=]*:)?([A-Za-z_][\w]*)(?:\(0x[0-9a-f]+\))?=(.*)$/;
 
 /** An attribute's value from its aapt2 spelling: `"x" (Raw: "x")`, `true`, `@0x7f..`, `0x00000002`. */
-export const attributeValue = (raw) => {
+export const attributeValue = (raw: string): string => {
   const quoted = /^"(.*)" \(Raw: .*\)$/.exec(raw) ?? /^"(.*)"$/.exec(raw);
-  return quoted ? quoted[1] : raw.trim();
+  return quoted ? (quoted[1] as string) : raw.trim();
 };
 
 /**
  * The element tree of an `aapt2 dump xmltree` listing: `{name, attrs, children}`.
  * Nesting is the indentation, which is the only structure the format has.
  */
-export const parseXmlTree = (text) => {
-  const root = { name: '#root', attrs: {}, children: [], depth: -1 };
+export const parseXmlTree = (text: string): XmlElement => {
+  type Nested = XmlElement & { depth: number };
+  const root: Nested = { name: '#root', attrs: {}, children: [], depth: -1 };
   const stack = [root];
-  let current = null;
+  let current: Nested | null = null;
   for (const line of text.split('\n')) {
     const element = ELEMENT.exec(line);
     if (element) {
-      const depth = element[1].length;
-      while (stack.length > 1 && stack.at(-1).depth >= depth) stack.pop();
-      current = { name: element[2], attrs: {}, children: [], depth };
-      stack.at(-1).children.push(current);
+      const depth = (element[1] as string).length;
+      while (stack.length > 1 && (stack.at(-1) as Nested).depth >= depth) stack.pop();
+      current = { name: element[2] as string, attrs: {}, children: [], depth };
+      (stack.at(-1) as Nested).children.push(current);
       stack.push(current);
       continue;
     }
     const attribute = ATTRIBUTE.exec(line);
-    if (attribute && current) current.attrs[attribute[1]] = attributeValue(attribute[2]);
+    if (attribute && current) current.attrs[attribute[1] as string] = attributeValue(attribute[2] as string);
     // A text node (a <domain>'s host name) belongs to the element above it.
     const textNode = TEXT.exec(line);
     if (textNode && current) current.attrs.text = textNode[1];
@@ -113,12 +161,18 @@ export const parseXmlTree = (text) => {
 };
 
 /** Every element named `name` anywhere under `node`. */
-export const findAll = (node, name) =>
+export const findAll = (node: XmlElement, name: string): XmlElement[] =>
   node.children.flatMap((child) => [...(child.name === name ? [child] : []), ...findAll(child, name)]);
 
-const finding = (ruleId, file, severity, message) => ({ ruleId, file, line: 1, severity, message });
+const finding = (ruleId: string, file: string, severity: string, message: string): SarifFinding => ({
+  ruleId,
+  file,
+  line: 1,
+  severity,
+  message,
+});
 
-const isLauncher = (component) =>
+const isLauncher = (component: XmlElement): boolean =>
   findAll(component, 'intent-filter').some(
     (filter) =>
       findAll(filter, 'action').some((a) => a.attrs.name === 'android.intent.action.MAIN') &&
@@ -128,7 +182,7 @@ const isLauncher = (component) =>
 // Without an explicit android:exported, a component with an intent filter was
 // exported by default before API 31. Treating the absence as exported is the
 // reading that cannot miss one.
-const isExported = (component) =>
+const isExported = (component: XmlElement): boolean =>
   component.attrs.exported === 'true' ||
   (component.attrs.exported === undefined && findAll(component, 'intent-filter').length > 0);
 
@@ -140,8 +194,20 @@ const COMPONENT_RULES = {
 };
 
 /** Findings from the APK's manifest, its network security config and its signature. */
-export const androidFindings = ({ manifest, nsc, signer, file, options }) => {
-  const findings = [];
+export const androidFindings = ({
+  manifest,
+  nsc,
+  signer,
+  file,
+  options,
+}: {
+  manifest: XmlElement;
+  nsc?: XmlElement | null;
+  signer?: string | null;
+  file: string;
+  options: BinaryOptions;
+}): SarifFinding[] => {
+  const findings: SarifFinding[] = [];
   const application = findAll(manifest, 'application')[0];
   if (!application) {
     return [
@@ -185,7 +251,7 @@ export const androidFindings = ({ manifest, nsc, signer, file, options }) => {
     );
   }
   for (const permission of findAll(manifest, 'uses-permission')) {
-    const name = permission.attrs.name;
+    const name = permission.attrs.name as string;
     if (DANGEROUS_PERMISSIONS.has(name) && !options.androidPermissions.includes(name)) {
       findings.push(
         finding(
@@ -199,7 +265,7 @@ export const androidFindings = ({ manifest, nsc, signer, file, options }) => {
   }
   for (const [kind, ruleId] of Object.entries(COMPONENT_RULES)) {
     for (const component of findAll(application, kind)) {
-      const name = component.attrs.name;
+      const name = component.attrs.name as string;
       if (!isExported(component) || component.attrs.permission || isLauncher(component)) continue;
       if (options.exportedComponents.includes(name)) continue;
       findings.push(
@@ -242,7 +308,7 @@ export const androidFindings = ({ manifest, nsc, signer, file, options }) => {
     }
   }
   if (signer) {
-    const scheme = (n) => new RegExp(`Verified using v${n} scheme[^:]*: true`).test(signer);
+    const scheme = (n: number): boolean => new RegExp(`Verified using v${n} scheme[^:]*: true`).test(signer);
     if (!scheme(2) && !scheme(3)) {
       findings.push(
         finding(
@@ -267,8 +333,18 @@ export const androidFindings = ({ manifest, nsc, signer, file, options }) => {
 const WEAK_TLS = new Set(['TLSv1.0', 'TLSv1.1']);
 
 /** Findings from the IPA's Info.plist and its provisioning profile's entitlements. */
-export const iosFindings = ({ info, entitlements, file, options }) => {
-  const findings = [];
+export const iosFindings = ({
+  info,
+  entitlements,
+  file,
+  options,
+}: {
+  info?: InfoPlist | null;
+  entitlements?: Entitlements | null;
+  file: string;
+  options: BinaryOptions;
+}): SarifFinding[] => {
+  const findings: SarifFinding[] = [];
   if (entitlements?.['get-task-allow'] === true) {
     findings.push(
       finding(
@@ -279,12 +355,12 @@ export const iosFindings = ({ info, entitlements, file, options }) => {
       ),
     );
   }
-  const ats = info?.NSAppTransportSecurity ?? {};
+  const ats: NonNullable<InfoPlist['NSAppTransportSecurity']> = info?.NSAppTransportSecurity ?? {};
   for (const key of [
     'NSAllowsArbitraryLoads',
     'NSAllowsArbitraryLoadsInWebContent',
     'NSAllowsArbitraryLoadsForMedia',
-  ]) {
+  ] as const) {
     if (ats[key] === true) {
       findings.push(
         finding(
@@ -311,7 +387,7 @@ export const iosFindings = ({ info, entitlements, file, options }) => {
       );
     }
     const floor = exception.NSExceptionMinimumTLSVersion ?? exception.NSTemporaryExceptionMinimumTLSVersion;
-    if (WEAK_TLS.has(floor)) {
+    if (WEAK_TLS.has(floor as string)) {
       findings.push(
         finding('MASTG-TEST-0342', file, 'high', `App Transport Security lets ${domain} use ${floor}, below TLS 1.2`),
       );
@@ -321,15 +397,15 @@ export const iosFindings = ({ info, entitlements, file, options }) => {
 };
 
 /** Parses `--flag value` pairs; `--note` may repeat. */
-export const parseArgs = (argv) => {
-  const args = { notes: [] };
+export const parseArgs = (argv: readonly string[]): BinaryArguments => {
+  const args: BinaryArguments = { notes: [] };
   for (let i = 0; i < argv.length; i += 2) {
-    const [flag, value] = [argv[i], argv[i + 1]];
+    const [flag, value] = [argv[i] as string, argv[i + 1]];
     if (!flag.startsWith('--') || value === undefined)
       throw new Error(`expected --flag value, got ${JSON.stringify(flag)}`);
-    const key = flag.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    const key = flag.slice(2).replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
     if (key === 'note') args.notes.push(value);
-    else args[key] = value;
+    else (args as unknown as Record<string, string>)[key] = value;
   }
   return args;
 };
@@ -337,24 +413,34 @@ export const parseArgs = (argv) => {
 /** Command-line entry; returns the exit code. */
 export function main(
   argv = process.argv.slice(2),
-  { log = console.log, error = console.error, env = process.env, read = readFileSync } = {},
-) {
-  let args;
+  {
+    log = console.log,
+    error = console.error,
+    env = process.env,
+    read = readFileSync,
+  }: {
+    log?: (line: string) => void;
+    error?: (line: string) => void;
+    env?: NodeJS.ProcessEnv;
+    read?: (file: string, encoding: 'utf8') => string;
+  } = {},
+): number {
+  let args: BinaryArguments;
   try {
     args = parseArgs(argv);
   } catch (cause) {
-    error(`security-binaries.mjs: ${cause.message}`);
+    error(`security-binaries.mjs: ${(cause as Error).message}`);
     return 2;
   }
   const options = load('security-settings.json', env).options.binaries;
-  const text = (file) => (file ? read(file, 'utf8') : undefined);
-  const json = (file) => (file ? JSON.parse(read(file, 'utf8')) : undefined);
-  const findings = [];
+  const text = (file: string | undefined): string | undefined => (file ? read(file, 'utf8') : undefined);
+  const json = (file: string | undefined): unknown => (file ? JSON.parse(read(file, 'utf8')) : undefined);
+  const findings: SarifFinding[] = [];
   if (args.androidManifest) {
     findings.push(
       ...androidFindings({
-        manifest: parseXmlTree(text(args.androidManifest)),
-        nsc: args.androidNsc ? parseXmlTree(text(args.androidNsc)) : null,
+        manifest: parseXmlTree(text(args.androidManifest) as string),
+        nsc: args.androidNsc ? parseXmlTree(text(args.androidNsc) as string) : null,
         signer: text(args.androidSigner),
         file: args.androidFile ?? 'app.apk',
         options,
@@ -364,8 +450,8 @@ export function main(
   if (args.iosInfo || args.iosEntitlements) {
     findings.push(
       ...iosFindings({
-        info: json(args.iosInfo),
-        entitlements: json(args.iosEntitlements),
+        info: json(args.iosInfo) as InfoPlist | undefined,
+        entitlements: json(args.iosEntitlements) as Entitlements | undefined,
         file: args.iosFile ?? 'app.ipa',
         options,
       }),

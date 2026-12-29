@@ -26,28 +26,54 @@ import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { isProgram } from '../lib/is-program.mts';
 import {
+  type ApiJob,
+  type ApiRun,
   analyse,
   attachPhases,
+  type ComparisonRow,
   compareReports,
+  type Options,
   parseArgs,
   parseJsonStream,
+  type Report,
+  type RunRef,
   renderComparison,
   renderReport,
-  toJson,
   TraceError,
+  toJson,
   tracePhases,
   USAGE,
   UsageError,
 } from '../lib/trace-run.mts';
 import { answerHelp } from '../lib/usage.mts';
 
+/** As much of spawnSync's result as is read. */
+export interface GhResult {
+  error?: NodeJS.ErrnoException;
+  status: number | null;
+  stdout: string;
+  stderr?: string;
+}
+
+/** Runs `gh` with these arguments. */
+export type Gh = (args: string[]) => GhResult;
+
+/** What main runs, reads and writes, each defaulting to the real one. */
+export interface TraceIo {
+  gh?: Gh;
+  now?: () => number;
+  writeFile?: (file: string, text: string) => void;
+  stdout?: { write(text: string): unknown };
+  stderr?: { write(text: string): unknown };
+}
+
 /** Runs `gh` with `args` and returns spawnSync's result; a job log can be large, hence the buffer. */
-export function runGh(args, command = 'gh') {
+export function runGh(args: string[], command = 'gh'): GhResult {
   return spawnSync(command, args, { encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
 }
 
 /** What `gh` printed, or a TraceError that says why there is nothing: gh missing, or gh failing with its own message. */
-export function ghText(gh, args) {
+export function ghText(gh: Gh, args: string[]): string {
   const result = gh(args);
   if (result.error?.code === 'ENOENT') {
     throw new TraceError('gh is not installed or not on PATH: install gh and run gh auth login');
@@ -60,7 +86,7 @@ export function ghText(gh, args) {
 }
 
 /** Every JSON value `gh` printed, at least one. */
-export function ghJson(gh, args) {
+export function ghJson(gh: Gh, args: string[]): unknown[] {
   const values = parseJsonStream(ghText(gh, args));
   if (values.length === 0) throw new TraceError(`gh ${args.join(' ')} answered nothing`);
   return values;
@@ -69,17 +95,17 @@ export function ghJson(gh, args) {
 /**
  * The gh flag that lets `gh api` print a body holding terminal escape
  * sequences: a job log has colour codes, and a recent gh refuses to print one
- * without it. The log is only parsed, never printed, and lib/trace-run.mjs
+ * without it. The log is only parsed, never printed, and lib/trace-run.mts
  * strips the sequences from what it keeps.
  */
 export const ESCAPES_FLAG = '--allow-escape-sequences';
 
 /** A job's log, through `gh api`; with ESCAPES_FLAG, or without it for a gh too old to know it. */
-export function ghLog(gh, logPath) {
+export function ghLog(gh: Gh, logPath: string): string {
   try {
     return ghText(gh, ['api', ESCAPES_FLAG, logPath]);
   } catch (error) {
-    if (!error.message.includes(`unknown flag: ${ESCAPES_FLAG}`)) throw error;
+    if (!(error as Error).message.includes(`unknown flag: ${ESCAPES_FLAG}`)) throw error;
     return ghText(gh, ['api', logPath]);
   }
 }
@@ -90,11 +116,18 @@ export function ghLog(gh, logPath) {
  * steps. A log that cannot be read (expired, or the job has not finished) is a
  * warning, not a failure: the timings stand without it.
  */
-export function loadRun(ref, { gh, now, logs = false, warn }) {
+export function loadRun(
+  ref: RunRef,
+  { gh, now, logs = false, warn }: { gh: Gh; now: number; logs?: boolean; warn: (line: string) => void },
+): Report {
   const base = `repos/${ref.repository}/actions`;
-  const [run] = ghJson(gh, ['api', `${base}/runs/${ref.runId}`]);
-  const attempt = ref.attempt ?? run.run_attempt;
-  const pages = ghJson(gh, ['api', '--paginate', `${base}/runs/${ref.runId}/attempts/${attempt}/jobs?per_page=100`]);
+  const [run] = ghJson(gh, ['api', `${base}/runs/${ref.runId}`]) as [ApiRun];
+  const attempt = ref.attempt ?? (run.run_attempt as number);
+  const pages = ghJson(gh, [
+    'api',
+    '--paginate',
+    `${base}/runs/${ref.runId}/attempts/${attempt}/jobs?per_page=100`,
+  ]) as { jobs: ApiJob[] }[];
   const report = analyse(
     { ...run, repository: ref.repository, attempt },
     pages.flatMap((page) => page.jobs),
@@ -123,24 +156,30 @@ export function loadRun(ref, { gh, now, logs = false, warn }) {
  * every path in-process against recorded answers; the defaults are the real ones.
  */
 export function main(
-  argv,
-  { gh = runGh, now = Date.now, writeFile = writeFileSync, stdout = process.stdout, stderr = process.stderr } = {},
-) {
-  if (answerHelp(argv, import.meta.url, (text) => stdout.write(`${text}\n`))) return 0;
-  let options;
+  argv: string[],
+  {
+    gh = runGh,
+    now = Date.now,
+    writeFile = writeFileSync,
+    stdout = process.stdout,
+    stderr = process.stderr,
+  }: TraceIo = {},
+): number {
+  if (answerHelp(argv, import.meta.url, (text: string) => stdout.write(`${text}\n`))) return 0;
+  let options: Options;
   try {
     options = parseArgs(argv);
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
-    stderr.write(`trace-run: ${error.message}\n${USAGE}\n`);
+    stderr.write(`trace-run: ${(error as Error).message}\n${USAGE}\n`);
     return 2;
   }
-  const warn = (line) => stderr.write(`${line}\n`);
+  const warn = (line: string) => stderr.write(`${line}\n`);
   try {
     const at = now();
     const report = loadRun(options.target, { gh, now: at, logs: options.logs, warn });
     const lines = renderReport(report, options);
-    let comparison;
+    let comparison: ComparisonRow[] | undefined;
     if (options.compare) {
       const other = loadRun(options.compare, { gh, now: at, warn });
       comparison = compareReports(report, other);

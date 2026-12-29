@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { adapterFor, KEY_ENV, parseEffort, parseExtraParams } from '../../src/lib/llm.mts';
 import * as anthropic from '../../src/lib/llm-anthropic.mts';
 import * as openai from '../../src/lib/llm-openai.mts';
-import { adapterFor, KEY_ENV, parseEffort, parseExtraParams } from '../../src/lib/llm.mts';
 
 test('parseEffort defaults to max and refuses anything outside the vocabulary', () => {
   assert.equal(parseEffort(undefined, 'X'), 'max');
@@ -38,7 +38,7 @@ test('parseExtraParams refuses what is not an object, and the fields that choose
 test('the value of a bad extra-parameters setting never reaches the error', () => {
   assert.throws(
     () => parseExtraParams('{"api_key": "sk-secret"', 'X'),
-    (error) => !error.message.includes('sk-secret'),
+    (error: Error) => !error.message.includes('sk-secret'),
   );
 });
 

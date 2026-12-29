@@ -1,4 +1,5 @@
-import { sourceFiles } from './sync-removal.mts';
+import type { PackageJson } from './sync-dependencies.mts';
+import { type ListSources, type RemovalIo, type RemovalPlan, type RemovedTool } from './sync-removal.mts';
 /**
  * The names Prettier reads a configuration from (prettier.io/docs/configuration):
  * .prettierrc, as JSON or YAML, and its other forms, then prettier.config.*.
@@ -8,33 +9,10 @@ export declare const PRETTIER_CONFIGURATIONS: string[];
 /** Prettier's ignore file: no copy of the formatting options, but nothing reads it once Prettier is gone. */
 export declare const PRETTIER_IGNORE_FILES: string[];
 /** Whether `name` is a package only Prettier uses. */
-export declare function isPrettierOnly(name: any): any;
-/** Prettier, as lib/sync-removal.mjs reads a tool. Only `prettier` itself is a package other code imports. */
-export declare const PRETTIER: {
-    command: string;
-    configurations: string[];
-    ignoreFiles: string[];
-    configKey: string;
-    isOnly: typeof isPrettierOnly;
-    mayBeImported: (name: any) => boolean;
-};
+export declare function isPrettierOnly(name: string): boolean;
+/** Prettier, as lib/sync-removal.mts reads a tool. Only `prettier` itself is a package other code imports. */
+export declare const PRETTIER: RemovedTool;
 /** What to remove of Prettier (removalPlan): its files, packages, the ones that stay, its scripts and the prettier key. */
-export declare function prettierPlan(pkg: any, root: any, io: any, list?: typeof sourceFiles): {
-    files: any[];
-    packages: {
-        name: string;
-        field: string;
-    }[];
-    kept: {
-        name: string;
-        files: any;
-    }[];
-    scripts: {
-        name: string;
-        have: unknown;
-        want: any;
-    }[];
-    configKey: boolean;
-};
+export declare function prettierPlan(pkg: PackageJson, root: string, io: RemovalIo, list?: ListSources): RemovalPlan;
 /** `pkg` without the packages `plan.packages` names, and without its prettier key when the plan found one. */
-export declare function withoutPrettier(pkg: any, plan: any): any;
+export declare function withoutPrettier(pkg: PackageJson, plan: Pick<RemovalPlan, 'packages' | 'configKey'>): PackageJson;

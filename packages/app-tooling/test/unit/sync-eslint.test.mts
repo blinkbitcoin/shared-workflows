@@ -1,4 +1,4 @@
-// lib/sync-eslint.mjs: what sync-tooling removes of ESLint from an app.
+// lib/sync-eslint.mts: what sync-tooling removes of ESLint from an app.
 // Covered: which packages are ESLint's only, scoped ones included,
 // eslint-plugin-expo kept, and the parsers ESLint alone reads; every
 // configuration name found, flat and legacy, with .eslintignore; the
@@ -6,8 +6,8 @@
 // the configuration imports it, kept for each import form elsewhere, and the
 // tree not read without it; an unreadable listed file; withoutEslint leaving
 // every other package; and the scripts that run eslint, a Prettier one left
-// to lib/sync-prettier.mjs. The shared parts are lib/sync-removal.mjs's and
-// lib/sync-scripts.mjs's, each covered by its own test.
+// to lib/sync-prettier.mts. The shared parts are lib/sync-removal.mts's and
+// lib/sync-scripts.mts's, each covered by its own test.
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,7 +21,7 @@ const scratch = mkdtempSync(path.join(tmpdir(), 'sync-eslint-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 let count = 0;
 /** An app directory holding `files` (relative path to text). */
-function app(files = {}) {
+function app(files: Record<string, string> = {}) {
   const root = path.join(scratch, String(count++));
   mkdirSync(root, { recursive: true });
   for (const [file, text] of Object.entries(files)) {

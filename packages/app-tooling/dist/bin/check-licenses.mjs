@@ -32,7 +32,6 @@ export const DEFAULT_ALLOWED = [
     'Python-2.0',
     'BlueOak-1.0.0',
 ];
-/** Whether the SPDX expression `expression` is satisfied by the licenses in `allowed`. */
 export function licenseAllowed(expression, allowed = DEFAULT_ALLOWED) {
     const stripped = expression.replace(/^\(/, '').replace(/\)$/, '');
     if (stripped.includes('(') || stripped.includes(')'))
@@ -68,9 +67,13 @@ export function parseArgs(argv, cwd) {
     }
     return { root, extra };
 }
-const pnpmLicenses = (root) => execFileSync('pnpm', ['licenses', 'list', '--json', '--prod'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+const pnpmLicenses = (root) => execFileSync('pnpm', ['licenses', 'list', '--json', '--prod'], {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+});
 /** Command-line entry; returns the exit code. */
-export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, cwd = process.cwd(), licenses = pnpmLicenses } = {}) {
+export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, cwd = process.cwd(), licenses = pnpmLicenses, } = {}) {
     if (answerHelp(argv, import.meta.url, log))
         return 0;
     let options;

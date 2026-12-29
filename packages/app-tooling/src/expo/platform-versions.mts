@@ -18,6 +18,46 @@
 // refuse later.
 import { PLATFORMS, versionAtLeast } from '../lib/platforms.mts';
 
+export interface Platforms {
+  ios: { runner: string; xcode: string; sdk: string; deploymentTarget: string };
+  android: {
+    compileSdk: string;
+    targetSdk: string;
+    compileSdkPlatform: string;
+    buildTools: string;
+    emulatorApiLevel: string;
+  };
+}
+
+export interface BuildProperties {
+  ios: { enableSceneSupport: boolean } & Record<string, unknown>;
+  android: { compileSdkVersion: number; targetSdkVersion: number; buildToolsVersion: string } & Record<string, unknown>;
+  [option: string]: unknown;
+}
+
+/**
+ * What withPlatformVersions reads of an Expo configuration: `ios.deploymentTarget`
+ * and `plugins`. Optional properties and no index signature, so Expo's own
+ * `ExpoConfig`, whose `ios` is an interface, satisfies it; a `Record<string, unknown>`
+ * here would refuse it, and `ExpoConfig` would then no longer type the app's object
+ * literal (`runtimeVersion: { policy: 'fingerprint' }` widening to string).
+ * `ios` is intersected with `object`, and so is the helper's constraint, because a
+ * type of optional properties alone is a weak type: TypeScript refuses an object
+ * that shares none of its properties, such as an `ios` literal with a
+ * `bundleIdentifier` and no `deploymentTarget`, or a configuration with neither
+ * `ios` nor `plugins`. A `deploymentTarget` of any type but string is still refused.
+ */
+export interface PlatformVersionsConfig {
+  ios?: object & { deploymentTarget?: string };
+  plugins?: unknown[];
+}
+
+/** The app's own expo-build-properties options, as far as they are held to the platform versions. */
+interface OwnBuildProperties {
+  ios?: { deploymentTarget?: string };
+  android?: { compileSdkVersion?: number; targetSdkVersion?: number; buildToolsVersion?: string };
+}
+
 const PLUGIN = 'expo-build-properties';
 
 /**
@@ -25,7 +65,7 @@ const PLUGIN = 'expo-build-properties';
  * the UIKit scene lifecycle, without which an app built with the iOS 27 SDK
  * does not launch (Expo 58 has it built in, where the option does nothing).
  */
-export function buildProperties(platforms = PLATFORMS) {
+export function buildProperties(platforms: Platforms = PLATFORMS): BuildProperties {
   return {
     ios: { enableSceneSupport: true },
     android: {
@@ -36,7 +76,7 @@ export function buildProperties(platforms = PLATFORMS) {
   };
 }
 
-function refuseLower(where, have, want, key) {
+function refuseLower(where: string, have: string | number | undefined, want: string, key: string) {
   if (have !== undefined && !versionAtLeast(have, want)) {
     throw new Error(
       `${where} ${have} is older than ${want}, what every app of this family is built with (versions.json platforms.${key}): raise it, or leave it out to take that version`,
@@ -50,10 +90,14 @@ function refuseLower(where, have, want, key) {
  * merged into the app's own (whose other options it keeps). Throws on an app
  * value lower than one of them.
  */
-export function withPlatformVersions(config, platforms = PLATFORMS) {
+export function withPlatformVersions<T extends object & PlatformVersionsConfig>(
+  config: T,
+  platforms: Platforms = PLATFORMS,
+): T {
   const plugins = [...(config.plugins ?? [])];
   const index = plugins.findIndex((plugin) => (Array.isArray(plugin) ? plugin[0] : plugin) === PLUGIN);
-  const own = (index === -1 ? undefined : Array.isArray(plugins[index]) ? plugins[index][1] : undefined) ?? {};
+  const entry = index === -1 ? undefined : plugins[index];
+  const own = ((Array.isArray(entry) ? entry[1] : undefined) ?? {}) as OwnBuildProperties;
   const deploymentTarget = config.ios?.deploymentTarget ?? platforms.ios.deploymentTarget;
   refuseLower('ios.deploymentTarget', deploymentTarget, platforms.ios.deploymentTarget, 'ios.deploymentTarget');
   refuseLower(

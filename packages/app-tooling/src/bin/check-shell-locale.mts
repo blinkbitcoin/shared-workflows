@@ -43,9 +43,27 @@ const LOCALE_ASSIGNMENT_RE =
 // between those words and the match are part of the same list.
 const ALLOWED_HEAD_RE = /\b(?:env|export|local|declare|readonly|typeset)(?:[ \t]+-\S+)*(?:[ \t]+\w+=\S*)*[ \t]+$/;
 
+/** How the files are listed and read, each replaceable in a test. */
+export interface ScanIo {
+  list?: (root: string) => string[];
+  read?: (file: string) => string | null;
+}
+
+/** How many shell files were read, and each locale prefix found in them. */
+export interface Scan {
+  scanned: number;
+  offenders: string[];
+}
+
+/** The arguments, parsed. */
+export interface Options {
+  root: string;
+  minFiles: number;
+}
+
 /** Every locale-prefix assignment in `text`, as `<line number>: <line>`. */
-export function localePrefixes(text) {
-  const found = [];
+export function localePrefixes(text: string): string[] {
+  const found: string[] = [];
   text.split('\n').forEach((line, i) => {
     if (line.trimStart().startsWith('#')) return;
     for (const match of line.matchAll(LOCALE_ASSIGNMENT_RE)) {
@@ -62,7 +80,7 @@ export function localePrefixes(text) {
  * recipes, a workflow's `run:` blocks (bash on the macOS runners too), or a
  * bats file.
  */
-export function isShell(file, text) {
+export function isShell(file: string, text: string): boolean {
   if (/\.(?:sh|bash|bats)$/.test(file)) return true;
   if (path.basename(file) === 'Makefile') return true;
   if (/^\.github\/workflows\/.*\.ya?ml$/.test(file)) return true;
@@ -70,12 +88,12 @@ export function isShell(file, text) {
 }
 
 /** The files git tracks under `root`. */
-function trackedFiles(root) {
+function trackedFiles(root: string): string[] {
   return execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
 }
 
 /** A file's text, or null for one that cannot be read (gone, a submodule entry). */
-function readText(file) {
+function readText(file: string): string | null {
   try {
     return readFileSync(file, 'utf8');
   } catch {
@@ -84,8 +102,8 @@ function readText(file) {
 }
 
 /** `{ scanned, offenders }` over every tracked shell file under `root`. */
-export function scan(root, { list = trackedFiles, read = readText } = {}) {
-  const offenders = [];
+export function scan(root: string, { list = trackedFiles, read = readText }: ScanIo = {}): Scan {
+  const offenders: string[] = [];
   let scanned = 0;
   for (const file of list(root)) {
     const text = read(path.join(root, file));
@@ -97,7 +115,7 @@ export function scan(root, { list = trackedFiles, read = readText } = {}) {
 }
 
 /** `--root DIR` and `--min-files N`, as `{ root, minFiles }`. */
-export function parseArgs(argv, cwd) {
+export function parseArgs(argv: string[], cwd: string): Options {
   let root = cwd;
   let minFiles = 1;
   for (let i = 0; i < argv.length; i++) {
@@ -114,32 +132,32 @@ export function parseArgs(argv, cwd) {
   return { root, minFiles };
 }
 
-/**
- * Command-line entry; returns the exit code.
- * The options are typed here because TypeScript 7.1 leaves an option without a
- * default out of the declaration it writes for a JavaScript function.
- *
- * @param {string[]} [argv]
- * @param {{ log?: (...data: any[]) => void, error?: (...data: any[]) => void, cwd?: string, list?: any, read?: any }} [options]
- */
+/** What `main` reads and writes, each replaceable in a test. */
+export interface ShellLocaleIo extends ScanIo {
+  log?: (line: string) => void;
+  error?: (line: string) => void;
+  cwd?: string;
+}
+
+/** Command-line entry; returns the exit code. */
 export function main(
-  argv = process.argv.slice(2),
-  { log = console.log, error = console.error, cwd = process.cwd(), list, read } = {},
-) {
+  argv: string[] = process.argv.slice(2),
+  { log = console.log, error = console.error, cwd = process.cwd(), list, read }: ShellLocaleIo = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
-  let options;
+  let options: Options;
   try {
     options = parseArgs(argv, cwd);
   } catch (e) {
-    error(`shell locale: ${e.message}`);
+    error(`shell locale: ${(e as Error).message}`);
     return 1;
   }
   const { root, minFiles } = options;
-  let result;
+  let result: Scan;
   try {
     result = scan(root, { list, read });
   } catch (e) {
-    error(`shell locale: could not list the files of ${root}: ${e.message}`);
+    error(`shell locale: could not list the files of ${root}: ${(e as Error).message}`);
     return 1;
   }
   // A guard that silently scanned nothing would pass forever.

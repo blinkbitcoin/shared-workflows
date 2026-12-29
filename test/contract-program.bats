@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # The consumer-contract checker, end to end, and the shape of the job that runs
 # it. The unit-level behaviour lives in
-# packages/app-tooling/check-contract.test.mjs (node:test); what is here
+# packages/app-tooling/test/unit/check-contract.test.mts (node:test); what is here
 # is what only a real checkout and the real workflow file can answer. The
 # wrapper the Contract job runs, scripts/ci/check-contract.sh, has its own file:
 # check-contract.bats.

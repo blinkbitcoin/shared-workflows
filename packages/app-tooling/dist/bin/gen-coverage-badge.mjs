@@ -30,7 +30,9 @@ export function argValue(argv, name, fallback) {
 export function writeCoverageBadge({ outDir = BADGE_DIR, summaryFile = SUMMARY_PATH, status = null, } = {}) {
     let result;
     if (status) {
-        result = { message: status, color: PLACEHOLDERS[status], detail: 'placeholder' };
+        // A status that is not one of the placeholders has no colour, and rendering it is a BadgeError.
+        const color = PLACEHOLDERS[status];
+        result = { message: status, color, detail: 'placeholder' };
     }
     else {
         let summary;

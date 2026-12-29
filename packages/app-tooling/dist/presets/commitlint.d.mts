@@ -1,8 +1,7 @@
-declare const _default: {
+/** A commitlint configuration, as far as this base writes it. */
+export interface CommitlintConfig {
     extends: string[];
-    rules: {
-        'body-max-line-length': number[];
-        'footer-max-line-length': number[];
-    };
-};
-export default _default;
+    rules: Record<string, [number, ...unknown[]]>;
+}
+declare const config: CommitlintConfig;
+export default config;

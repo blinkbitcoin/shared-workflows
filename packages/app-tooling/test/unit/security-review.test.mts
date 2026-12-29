@@ -9,13 +9,16 @@ import {
   DEFAULT_PROMPT_FILE,
   EXCLUDED,
   fitDiff,
+  type Git,
   main,
   PROMPT_FILE,
+  type ReviewOptions,
   resolveBase,
   review,
   splitDiff,
   validateReview,
 } from '../../src/lib/security-review.mts';
+import type { SarifReport } from '../../src/lib/security-sarif.mts';
 
 const here = path.join(import.meta.dirname, '..', '..');
 const root = here;
@@ -42,19 +45,31 @@ const ENV = {
   SECURITY_REVIEW_BASE: 'abc123',
 };
 
-const answer = (text) => ({
+/** What the Anthropic adapter sends, as far as the cases read it. */
+interface SentBody {
+  system: string;
+  messages: { content: string }[];
+  max_tokens: number;
+  thinking?: unknown;
+  output_config?: unknown;
+  metadata?: unknown;
+}
+
+const answer = (text: string) => ({
   ok: true,
+  status: 200,
   json: async () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text }] }),
 });
 const git =
-  (diff = DIFF) =>
+  (diff = DIFF): Git =>
   (args) => {
     if (args[0] === 'diff') return diff;
     throw new Error(`unexpected git ${args.join(' ')}`);
   };
-const noteOf = (doc) => doc.runs[0].invocations[0].toolExecutionNotifications?.[0]?.message.text;
+const noteOf = (doc: SarifReport) =>
+  doc.runs[0].invocations[0].toolExecutionNotifications?.[0]?.message?.text as string;
 
-const run = (overrides = {}) =>
+const run = (overrides: ReviewOptions = {}) =>
   review({
     env: ENV,
     run: git(),
@@ -66,8 +81,8 @@ const run = (overrides = {}) =>
 
 test('resolveBase: an explicit base, the last release tag, or the merge base', () => {
   assert.deepEqual(resolveBase({ SECURITY_REVIEW_BASE: 'sha1' }), { base: 'sha1' });
-  const calls = [];
-  const fake = (result) => (args) => {
+  const calls: string[] = [];
+  const fake = (result: string | Error) => (args: string[]) => {
     calls.push(args.join(' '));
     if (result instanceof Error) throw result;
     return result;
@@ -75,11 +90,14 @@ test('resolveBase: an explicit base, the last release tag, or the merge base', (
   assert.deepEqual(resolveBase({ SECURITY_REVIEW_FULL_RANGE: 'true' }, fake('v1.2.3')), {
     base: 'v1.2.3',
   });
-  assert.match(calls[0], /describe --tags --abbrev=0 --match v\[0-9\]\* --exclude \*-\*/);
-  assert.match(resolveBase({ SECURITY_REVIEW_FULL_RANGE: 'true' }, fake(new Error('none'))).reason, /no release tag/);
+  assert.match(calls[0] as string, /describe --tags --abbrev=0 --match v\[0-9\]\* --exclude \*-\*/);
+  assert.match(
+    resolveBase({ SECURITY_REVIEW_FULL_RANGE: 'true' }, fake(new Error('none'))).reason as string,
+    /no release tag/,
+  );
   assert.deepEqual(resolveBase({}, fake('mb')), { base: 'mb' });
-  assert.match(calls.at(-1), /^merge-base HEAD origin\/main$/);
-  assert.match(resolveBase({}, fake(new Error('no origin'))).reason, /no base to diff against/);
+  assert.match(calls.at(-1) as string, /^merge-base HEAD origin\/main$/);
+  assert.match(resolveBase({}, fake(new Error('no origin'))).reason as string, /no base to diff against/);
 });
 
 test('the default git runner works against this repository', () => {
@@ -92,7 +110,7 @@ test('splitDiff gives one entry per file, and nothing for an empty diff', () => 
     files.map((f) => f.file),
     ['src/a.ts', 'src/b.ts'],
   );
-  assert.match(files[0].text, /^diff --git a\/src\/a\.ts/);
+  assert.match(files[0]?.text as string, /^diff --git a\/src\/a\.ts/);
   assert.deepEqual(splitDiff(''), []);
 });
 
@@ -124,7 +142,7 @@ test('validateReview accepts a well-formed answer, fenced or not', () => {
 test('validateReview rejects the whole answer on any bad finding', () => {
   const files = new Set(['src/a.ts']);
   const good = { file: 'src/a.ts', line: 3, severity: 'low', title: 't', detail: 'd' };
-  const cases = [
+  const cases: [raw: string, message: RegExp][] = [
     ['not json', /not JSON/],
     ['{"nope": []}', /no findings list/],
     ['null', /no findings list/],
@@ -138,7 +156,7 @@ test('validateReview rejects the whole answer on any bad finding', () => {
     [JSON.stringify({ findings: [{ ...good, detail: 5 }] }), /no usable detail/],
     [JSON.stringify({ findings: [{ ...good, detail: 'x'.repeat(2001) }] }), /no usable detail/],
   ];
-  for (const [raw, message] of cases) assert.match(validateReview(raw, files).error, message);
+  for (const [raw, message] of cases) assert.match(validateReview(raw, files).error as string, message);
 });
 
 test('the user turn names the base and the files, and says the diff is data', () => {
@@ -158,7 +176,7 @@ test('the diff leaves out generated files and the lockfile', () => {
 });
 
 test('every missing precondition is a skip with its reason', async () => {
-  const cases = [
+  const cases: [overrides: ReviewOptions, reason: RegExp][] = [
     [{ env: { ...ENV, SECURITY_LLM_PROVIDER: '' } }, /no LLM provider configured/],
     [{ env: { ...ENV, ANTHROPIC_API_KEY: '' } }, /ANTHROPIC_API_KEY is not set/],
     [{ env: { ...ENV, SECURITY_LLM_PROVIDER: 'openai' } }, /OPENAI_API_KEY is not set/],
@@ -180,7 +198,10 @@ test('every missing precondition is a skip with its reason', async () => {
       /git could not diff against abc123/,
     ],
     [{ env: { ...ENV, SECURITY_REVIEW_MAX_DIFF_BYTES: '1' } }, /larger than review\.maxDiffBytes \(1\)/],
-    [{ fetchImpl: async () => ({ ok: false, status: 529 }) }, /anthropic did not answer \(anthropic: HTTP 529\)/],
+    [
+      { fetchImpl: async () => ({ ok: false, status: 529, json: async () => ({}) }) },
+      /anthropic did not answer \(anthropic: HTTP 529\)/,
+    ],
     [{ fetchImpl: async () => answer('I cannot help with that') }, /answer was rejected: the answer is not JSON/],
   ];
   for (const [overrides, reason] of cases) {
@@ -197,7 +218,7 @@ test('an empty diff is a clean run that says there was nothing to review', async
 });
 
 test('a review at effort none sends no effort field, for a model with no reasoning switch', async () => {
-  const calls = [];
+  const calls: SentBody[] = [];
   await run({
     env: { ...ENV, SECURITY_LLM_EFFORT: 'none' },
     fetchImpl: async (_url, init) => {
@@ -206,12 +227,12 @@ test('a review at effort none sends no effort field, for a model with no reasoni
     },
   });
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].thinking, undefined);
-  assert.equal(calls[0].output_config, undefined);
+  assert.equal(calls[0]?.thinking, undefined);
+  assert.equal(calls[0]?.output_config, undefined);
 });
 
 test('a repository without a prompt file of its own is reviewed with the package prompt alone', async () => {
-  const calls = [];
+  const calls: SentBody[] = [];
   await run({
     exists: () => false,
     fetchImpl: async (_url, init) => {
@@ -219,7 +240,7 @@ test('a repository without a prompt file of its own is reviewed with the package
       return answer('{"findings": []}');
     },
   });
-  assert.equal(calls[0].system, 'the default');
+  assert.equal(calls[0]?.system, 'the default');
 });
 
 test('composePrompt joins what is there and drops the rest', () => {
@@ -239,7 +260,7 @@ test('the package ships a prompt that asks for the JSON the validator reads', ()
 });
 
 test('a review sends the prompt, the diff and the effort, and reports its findings', async () => {
-  const calls = [];
+  const calls: SentBody[] = [];
   const finding = {
     file: 'src/a.ts',
     line: 1,
@@ -258,16 +279,16 @@ test('a review sends the prompt, the diff and the effort, and reports its findin
       return answer(JSON.stringify({ findings: [finding] }));
     },
   });
-  const [sent] = calls;
+  const [sent] = calls as [SentBody];
   assert.equal(sent.system, 'the default\n\nthe addendum');
-  assert.match(sent.messages[0].content, /\+const token/);
+  assert.match(sent.messages[0]?.content as string, /\+const token/);
   assert.deepEqual(sent.output_config, { effort: 'high' });
   assert.deepEqual(sent.metadata, { user_id: 'ci' });
   assert.equal(sent.max_tokens, 16000);
   const run0 = doc.runs[0];
   assert.equal(run0.invocations[0].executionSuccessful, true);
-  assert.equal(run0.results[0].level, 'error');
-  assert.equal(run0.results[0].properties['security-severity'], '9.0');
+  assert.equal(run0.results[0]?.level, 'error');
+  assert.equal(run0.results[0]?.properties?.['security-severity'], '9.0');
 });
 
 test('files over the cap go unreviewed, and the run says so rather than reading as complete', async () => {
@@ -281,23 +302,23 @@ test('files over the cap go unreviewed, and the run says so rather than reading 
 });
 
 test('an invalid extra-parameters value is the run failing, not a skip', async () => {
-  const errors = [];
+  const errors: string[] = [];
   const code = await main({
-    error: (l) => errors.push(l),
+    error: (l: string) => errors.push(l),
     env: { ...ENV, SECURITY_LLM_EXTRA_PARAMS: '[1]' },
     run: git(),
     exists: () => true,
     read: () => 'p',
   });
   assert.equal(code, 1);
-  assert.match(errors[0], /^review: SECURITY_LLM_EXTRA_PARAMS: expected a JSON object/);
+  assert.match(errors[0] as string, /^review: SECURITY_LLM_EXTRA_PARAMS: expected a JSON object/);
 });
 
 test('main prints the document and exits 0 whatever the review decided', async () => {
-  const out = [];
-  const code = await main({ log: (l) => out.push(l), env: { ...ENV, SECURITY_LLM_PROVIDER: '' } });
+  const out: string[] = [];
+  const code = await main({ log: (l: string) => out.push(l), env: { ...ENV, SECURITY_LLM_PROVIDER: '' } });
   assert.equal(code, 0);
-  assert.match(out[0], /no LLM provider configured/);
+  assert.match(out[0] as string, /no LLM provider configured/);
 });
 
 test('runs as a script', () => {

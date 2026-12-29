@@ -1,4 +1,4 @@
-// lib/sync-scripts.mjs: the scripts sync-tooling gives an app. Covered: one
+// lib/sync-scripts.mts: the scripts sync-tooling gives an app. Covered: one
 // shared command for every script the contract requires and no other, and each
 // command runs something an app has; the scripts that run a tool sync-tooling
 // removes (ESLint, Prettier), each separator kept, a script left with nothing
@@ -20,9 +20,15 @@ const contract = JSON.parse(readFileSync(new URL('../../contract.json', import.m
 const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
 const devDependencies = readDevDependencies();
 
+/** A contract row, as far as these cases read it. */
+interface Row {
+  kind: string;
+  target: string;
+}
+
 test('every script the contract requires has a shared command, and nothing else does', () => {
-  const required = contract.requirements.filter((r) => r.kind === 'package-script').map((r) => r.target);
-  assert.deepEqual(Object.keys(SHARED_SCRIPTS).sort(), [...new Set(required)].sort());
+  const required = contract.requirements.filter((r: Row) => r.kind === 'package-script').map((r: Row) => r.target);
+  assert.deepEqual(Object.keys(SHARED_SCRIPTS).toSorted(), [...new Set(required)].toSorted());
 });
 
 test('every shared command runs something an app has: a program of this package, a pinned package, a mise tool or make', () => {
@@ -44,19 +50,19 @@ test('every shared command runs something an app has: a program of this package,
       if (part[0] === 'node') {
         // A pinned package's program run by path: the TypeScript 7 alias, whose
         // `tsc` would collide with the SDK-tied typescript's.
-        const [, owner, scoped] = /^node_modules\/((?:@[^/]+\/)?[^/]+)\/(.+)$/.exec(part[1]) ?? [];
-        assert.ok(owner in devDependencies.pins, `${name}: ${part[1]} is no pinned package's file`);
+        const [, owner, scoped] = /^node_modules\/((?:@[^/]+\/)?[^/]+)\/(.+)$/.exec(part[1] as string) ?? [];
+        assert.ok((owner as string) in devDependencies.pins, `${name}: ${part[1]} is no pinned package's file`);
         assert.equal(scoped, 'bin/tsc', name);
       } else if (part[0] === 'bash') {
-        assert.match(part[1], /^node_modules\/@blinkbitcoin\/app-tooling\//, name);
+        assert.match(part[1] as string, /^node_modules\/@blinkbitcoin\/app-tooling\//, name);
         assert.ok(
           existsSync(
-            new URL(`../../${part[1].replace('node_modules/@blinkbitcoin/app-tooling/', '')}`, import.meta.url),
+            new URL(`../../${part[1]?.replace('node_modules/@blinkbitcoin/app-tooling/', '')}`, import.meta.url),
           ),
           `${name}: ${part[1]}`,
         );
       } else {
-        assert.ok(programs.has(part[0]), `${name}: ${part[0]} is nothing an app has`);
+        assert.ok(programs.has(part[0] as string), `${name}: ${part[0]} is nothing an app has`);
       }
     }
   }
@@ -67,9 +73,9 @@ test('every shared command runs something an app has: a program of this package,
 });
 
 test('fix:lint fixes with the two linters check:lint checks with, on the same paths and with the same flags', () => {
-  const linters = (command) => command.split('&&').map((part) => part.trim().split(/\s+/));
-  const [biomeCheck, oxlintCheck] = linters(SHARED_SCRIPTS['check:lint']);
-  const [biomeFix, oxlintFix] = linters(SHARED_FIX_SCRIPTS['fix:lint']);
+  const linters = (command: string) => command.split('&&').map((part) => part.trim().split(/\s+/));
+  const [biomeCheck, oxlintCheck] = linters(SHARED_SCRIPTS['check:lint'] as string) as [string[], string[]];
+  const [biomeFix, oxlintFix] = linters(SHARED_FIX_SCRIPTS['fix:lint'] as string) as [string[], string[]];
   assert.deepEqual(
     biomeFix,
     ['biome', 'check', '--write', '.'],
@@ -106,7 +112,8 @@ test('a command loses the commands that run a tool, and keeps the separators of 
     ['prettier', 'npx prettier --check "src/**/*.ts" && tsc', 'tsc'],
     ['prettier', 'echo prettier-plugin-x', 'echo prettier-plugin-x'],
   ];
-  for (const [tool, command, want] of cases) assert.equal(withoutCalls(command, tool), want, `${tool}: ${command}`);
+  for (const [tool, command, want] of cases)
+    assert.equal(withoutCalls(command as string, tool as string), want, `${tool}: ${command}`);
 });
 
 test('the scripts that run a tool: the shared command for the name (fix:lint too), else the rest, else deleted; others not listed', () => {

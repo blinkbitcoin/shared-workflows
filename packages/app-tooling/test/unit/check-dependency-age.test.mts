@@ -1,4 +1,4 @@
-// bin/check-dependency-age.mjs: a pin older than its limit while a newer
+// bin/check-dependency-age.mts: a pin older than its limit while a newer
 // release exists. Covered: version precedence and the prerelease rule, the
 // verdict (stale, still the newest, young, exactly at the limit, a newer
 // release inside its cooldown), a runtime prerelease no exception names,
@@ -20,29 +20,34 @@ import {
   assess,
   compareVersions,
   countsAsNewer,
+  type Fetch,
   label,
   main,
   nameMatches,
   parseLine,
   parsePin,
   parseVersion,
+  type RegistryPin,
+  type ReleaseSource,
   toolPins,
+  type Version,
+  type VersionsTable,
 } from '../../src/bin/check-dependency-age.mts';
 
 const BIN = fileURLToPath(new URL('../../src/bin/check-dependency-age.mts', import.meta.url));
 const NOW = Date.parse('2026-12-01T00:00:00Z');
 const REGISTRY = 'https://registry.npmjs.org';
 const GITHUB = 'https://api.github.com/repos';
-const daysAgo = (days) => new Date(NOW - days * 86_400_000).toISOString();
-const v = (text) => parseVersion(text);
+const daysAgo = (days: number) => new Date(NOW - days * 86_400_000).toISOString();
+const v = (text: string) => parseVersion(text) as Version;
 
-const dirs = [];
+const dirs: string[] = [];
 after(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
 /** A directory holding the given files, each an object written as JSON or a string as is. */
-function tree(files) {
+function tree(files: Record<string, unknown>) {
   const root = mkdtempSync(path.join(tmpdir(), 'check-dependency-age-'));
   dirs.push(root);
   for (const [name, content] of Object.entries(files)) {
@@ -57,9 +62,9 @@ const NOT_JSON = Symbol('not JSON');
  * A fetch answering from `routes` (URL to body): a missing URL is a 404, an
  * Error is thrown as a network failure, NOT_JSON answers a body that does not parse.
  */
-function fakeFetch(routes) {
-  const calls = [];
-  const fetch = async (url, init) => {
+function fakeFetch(routes: Record<string, unknown>) {
+  const calls: { url: string; init: { headers: Record<string, string> } }[] = [];
+  const fetch = async (url: string, init: { headers: Record<string, string> }) => {
     calls.push({ url, init });
     const body = routes[url];
     if (body === undefined) return { ok: false, status: 404 };
@@ -73,11 +78,12 @@ function fakeFetch(routes) {
       },
     };
   };
-  return { fetch, calls };
+  // A 404 answers without a body to read.
+  return { fetch: fetch as Fetch, calls };
 }
 
 /** An npm registry document: version to days ago, with `deprecated` for the ones named. */
-function npmDocument(versions, deprecated = []) {
+function npmDocument(versions: Record<string, number>, deprecated: string[] = []) {
   return {
     time: {
       created: daysAgo(1000),
@@ -93,9 +99,16 @@ function npmDocument(versions, deprecated = []) {
   };
 }
 
-async function run(argv, { cwd = '/', routes = {}, env = {} } = {}) {
-  const out = [];
-  const err = [];
+async function run(
+  argv: string[],
+  {
+    cwd = '/',
+    routes = {},
+    env = {},
+  }: { cwd?: string; routes?: Record<string, unknown>; env?: NodeJS.ProcessEnv } = {},
+) {
+  const out: string[] = [];
+  const err: string[] = [];
   const { fetch, calls } = fakeFetch(routes);
   const code = await main(argv, {
     cwd,
@@ -130,8 +143,14 @@ test('precedence follows semantic versioning, prerelease identifiers included', 
     '2.0.0',
   ];
   for (let i = 1; i < ordered.length; i++) {
-    assert.ok(compareVersions(v(ordered[i - 1]), v(ordered[i])) < 0, `${ordered[i - 1]} < ${ordered[i]}`);
-    assert.ok(compareVersions(v(ordered[i]), v(ordered[i - 1])) > 0, `${ordered[i]} > ${ordered[i - 1]}`);
+    assert.ok(
+      compareVersions(v(ordered[i - 1] as string), v(ordered[i] as string)) < 0,
+      `${ordered[i - 1]} < ${ordered[i]}`,
+    );
+    assert.ok(
+      compareVersions(v(ordered[i] as string), v(ordered[i - 1] as string)) > 0,
+      `${ordered[i]} > ${ordered[i - 1]}`,
+    );
   }
   assert.equal(compareVersions(v('1.0.0-beta.2'), v('v1.0.0-beta.2')), 0);
   assert.equal(compareVersions(v('1.0.0'), v('1.0.0')), 0);
@@ -161,7 +180,11 @@ test('against a prerelease pin, a higher stable, the same channel or a later sta
 
 test('a pin is stale only when it is past its limit and a newer release is out of its cooldown', () => {
   const pinned = v('1.0.0');
-  const release = (text, age) => ({ version: v(text), date: new Date(daysAgo(age)), prerelease: false });
+  const release = (text: string, age: number) => ({
+    version: v(text),
+    date: new Date(daysAgo(age)),
+    prerelease: false,
+  });
   const base = {
     pinned,
     pinnedDate: new Date(daysAgo(100)),
@@ -183,7 +206,7 @@ test('a pin is stale only when it is past its limit and a newer release is out o
   assert.equal(stale.age, 100);
   assert.equal(stale.stale, true);
   assert.equal(
-    stale.newest.version.text,
+    stale.newest?.version.text,
     '2.0.0',
     'the highest out of its cooldown, a new major included, not the one inside it',
   );
@@ -205,7 +228,7 @@ test('a pin is stale only when it is past its limit and a newer release is out o
   );
   const patched = assess({ ...base, releases: [release('1.0.1', 1)] });
   assert.equal(patched.stale, true, 'a patch counts once it is a day old, not after 7');
-  assert.equal(patched.newest.version.text, '1.0.1');
+  assert.equal(patched.newest?.version.text, '1.0.1');
   const preview = { version: v('1.0.1-rc.1'), date: new Date(daysAgo(1)), prerelease: true };
   assert.equal(
     assess({ ...base, pinned: v('1.0.1-beta'), releases: [preview] }).stale,
@@ -226,19 +249,22 @@ test('a pin is stale only when it is past its limit and a newer release is out o
 
 test('a dependency resolves through an npm: alias, and a spec that is not an exact version is skipped', () => {
   assert.deepEqual(parsePin('jest', '30.5.2'), { name: 'jest', registryName: 'jest', version: v('30.5.2') });
-  assert.equal(parsePin('jest', '=30.5.2').version.text, '30.5.2');
+  assert.equal(parsePin('jest', '=30.5.2').version?.text, '30.5.2');
   assert.equal(parsePin('@typescript/native', 'npm:typescript@7.1.0-beta').registryName, 'typescript');
   assert.equal(parsePin('old', 'npm:@scope/real@1.0.0').registryName, '@scope/real');
   assert.equal(parsePin('jest', '^30.0.0').skip, '^30.0.0 is not an exact version, so it has no age');
   assert.equal(parsePin('local', 'workspace:*').skip, 'workspace:* is not an exact version, so it has no age');
 });
 
+/** `label` of as much of a pin as it reads. */
+const labelOf = (pin: Partial<Parameters<typeof label>[0]>) => label(pin as Parameters<typeof label>[0]);
+
 test('a label names an alias with its package, and a tool or flake input with its repository or its file', () => {
-  assert.equal(label({ source: 'npm', name: 'jest', registryName: 'jest' }), 'jest');
-  assert.equal(label({ source: 'npm', name: 'tsgo', registryName: 'typescript' }), 'tsgo (npm:typescript)');
-  assert.equal(label({ source: 'github', name: 'yq', repository: 'mikefarah/yq' }), 'yq (mikefarah/yq)');
-  assert.equal(label({ source: 'github', name: 'node', file: '/x/versions.json' }), 'node (versions.json)');
-  assert.equal(label({ source: 'flake', name: 'local', file: '/x/flake.lock' }), 'local (flake.lock)');
+  assert.equal(labelOf({ source: 'npm', name: 'jest', registryName: 'jest' }), 'jest');
+  assert.equal(labelOf({ source: 'npm', name: 'tsgo', registryName: 'typescript' }), 'tsgo (npm:typescript)');
+  assert.equal(labelOf({ source: 'github', name: 'yq', repository: 'mikefarah/yq' }), 'yq (mikefarah/yq)');
+  assert.equal(labelOf({ source: 'github', name: 'node', file: '/x/versions.json' }), 'node (versions.json)');
+  assert.equal(labelOf({ source: 'flake', name: 'local', file: '/x/flake.lock' }), 'local (flake.lock)');
 });
 
 const APP = {
@@ -271,7 +297,7 @@ test('runtime pins are held to 30 days and dev pins to 90, a newer major countin
     result.stderr,
     '::error::2 pinned versions are older than their limit while a newer release exists: react, jest\n',
   );
-  assert.equal(result.calls[0].init.headers.accept, 'application/json');
+  assert.equal(result.calls[0]?.init.headers.accept, 'application/json');
 });
 
 test('--dev counts every dependency as development, --dev-only reads devDependencies alone', async () => {
@@ -335,7 +361,7 @@ test('a prerelease pinned through an alias is read as the package it names', asy
   const nightly = { '7.1.0-beta': 120, '7.1.0-dev.20261120': 11, '6.0.3': 10 };
   const fine = await run(['--root', root], { routes: { [`${REGISTRY}/typescript`]: npmDocument(nightly) } });
   assert.equal(fine.code, 0, fine.stdout);
-  assert.equal(fine.calls[0].url, `${REGISTRY}/typescript`);
+  assert.equal(fine.calls[0]?.url, `${REGISTRY}/typescript`);
   const released = await run(['--root', root], {
     routes: { [`${REGISTRY}/typescript`]: npmDocument({ ...nightly, '7.1.0': 8 }) },
   });
@@ -466,7 +492,7 @@ test('deprecated versions, versions without a date and keys that are not version
 });
 
 test('exception rules in app-tooling.json hold a stale pin with their reason, by name, pattern, alias or version, until their day', async () => {
-  const stale = (name) => [`${REGISTRY}/${name}`, npmDocument({ '1.0.0': 200, '2.0.0': 20 })];
+  const stale = (name: string) => [`${REGISTRY}/${name}`, npmDocument({ '1.0.0': 200, '2.0.0': 20 })];
   const root = tree({
     'package.json': {
       dependencies: { 'expo-router': '1.0.0', 'expo-font': '2.0.0', left: '1.0.0', lapsed: '1.0.0' },
@@ -595,7 +621,7 @@ test('versions.json tools are read against GitHub releases', async () => {
     assert.equal(call.init.headers['user-agent'], 'check-dependency-age');
   }
   const anonymous = await run(['--versions-json', path.join(root, 'versions.json')], { routes });
-  assert.equal(anonymous.calls[0].init.headers.authorization, undefined);
+  assert.equal(anonymous.calls[0]?.init.headers.authorization, undefined);
 });
 
 test('a versions.json without tools checks nothing, and a tool without a release is a usage error', async () => {
@@ -638,7 +664,7 @@ test('registry and network failures exit 2, naming what could not be read', asyn
       `check-dependency-age: registry error: jest@30.0.0 is not in ${REGISTRY}\n`,
     ],
     [{ [url]: {} }, `check-dependency-age: registry error: jest@30.0.0 is not in ${REGISTRY}\n`],
-  ];
+  ] as [Record<string, unknown>, string][];
   for (const [routes, stderr] of cases) {
     const result = await run(['--root', root], { routes });
     assert.deepEqual([result.code, result.stdout, result.stderr], [2, '', stderr]);
@@ -689,13 +715,17 @@ test('the package publishes it as a program', () => {
 
 test('a line is a version every release of it precedes, and only a line parses as one', () => {
   assert.deepEqual(parseLine('3.3'), { text: '3.3', core: [3, 3, Infinity], pre: [], line: [3, 3] });
-  assert.deepEqual(parseLine(26).core, [26, Infinity, Infinity]);
+  assert.deepEqual(parseLine(26)?.core, [26, Infinity, Infinity]);
   assert.equal(parseLine('3.3.1'), null);
   assert.equal(parseLine('nightly'), null);
-  assert.equal(countsAsNewer(v('3.3.14'), false, parseLine('3.3')), false, 'a patch of the line is the line');
-  assert.equal(countsAsNewer(v('3.4.0'), false, parseLine('3.3')), true);
   assert.equal(
-    countsAsNewer(v('4.1.0-preview1'), true, parseLine('3.3')),
+    countsAsNewer(v('3.3.14'), false, parseLine('3.3') as Version),
+    false,
+    'a patch of the line is the line',
+  );
+  assert.equal(countsAsNewer(v('3.4.0'), false, parseLine('3.3') as Version), true);
+  assert.equal(
+    countsAsNewer(v('4.1.0-preview1'), true, parseLine('3.3') as Version),
     false,
     'a prerelease never counts against a line',
   );
@@ -718,7 +748,7 @@ test('toolPins reads each mise entry with a version of its own and each shell en
     'versions.json',
   );
   assert.deepEqual(
-    pins.map(({ name, version, tagSeparator }) => [name, version.text, tagSeparator]),
+    (pins as RegistryPin[]).map(({ name, version, tagSeparator }) => [name, version?.text, tagSeparator]),
     [
       ['jq', '1.8.2', '.'],
       ['ruby', '3.3', '_'],
@@ -741,9 +771,9 @@ test('toolPins reads an npm: mise entry against the npm registry as its package,
       ],
     },
     'versions.json',
-  );
+  ) as [RegistryPin, RegistryPin];
   assert.deepEqual(
-    [beta.source, beta.kind, beta.name, beta.registryName, beta.version.text],
+    [beta.source, beta.kind, beta.name, beta.registryName, beta.version?.text],
     ['npm', 'dev', 'npm:typescript', 'typescript', '7.1.0-beta'],
   );
   assert.equal(beta.repository, undefined);
@@ -777,7 +807,7 @@ test('a line pin is as old as its first release, read from the list or by its ow
     '  STALE    ruby (ruby/ruby) 3.3 (2024-01-05) is 1061 days old; newer: 4.0.10 (2026-11-18); limit 90 days for a dev dependency\n',
   );
   assert.equal(
-    stale.calls[1].url,
+    stale.calls[1]?.url,
     `${GITHUB}/ruby/ruby/releases/tags/v3_3_0`,
     'the first release, by its own tag with the separator',
   );
@@ -787,14 +817,14 @@ test('a line pin is as old as its first release, read from the list or by its ow
 });
 
 test('a major pin is a line: Node 26 is stale only once a newer LTS major is out, and pnpm 12 once 13 is', async () => {
-  const lts = (tag, age, codename) => ({
+  const lts = (tag: string, age: number, codename: string) => ({
     tag_name: tag,
     published_at: daysAgo(age),
     draft: false,
     prerelease: false,
     name: `Version ${tag.slice(1)} '${codename}' (LTS)`,
   });
-  const current = (tag, age) => ({
+  const current = (tag: string, age: number) => ({
     tag_name: tag,
     published_at: daysAgo(age),
     draft: false,
@@ -820,7 +850,7 @@ test('a major pin is a line: Node 26 is stale only once a newer LTS major is out
     },
   });
   const file = path.join(root, 'versions.json');
-  const pnpm = (releases) => ({ [`${GITHUB}/pnpm/pnpm/releases?per_page=100`]: releases });
+  const pnpm = (releases: unknown[]) => ({ [`${GITHUB}/pnpm/pnpm/releases?per_page=100`]: releases });
   const odd = await run(['--versions-json', file], {
     routes: {
       [`${GITHUB}/nodejs/node/releases?per_page=100`]: today,
@@ -848,15 +878,18 @@ test('a major pin is a line: Node 26 is stale only once a newer LTS major is out
 });
 
 test('every tool in the package versions.json names the repository it is released from', () => {
-  const table = JSON.parse(readFileSync(new URL('../../versions.json', import.meta.url), 'utf8'));
+  const table = JSON.parse(
+    readFileSync(new URL('../../versions.json', import.meta.url), 'utf8'),
+  ) as Required<VersionsTable>;
   for (const [name, tool] of Object.entries(table.tools)) {
     assert.match(tool.release?.repository ?? '', /^[\w.-]+\/[\w.-]+$/, `${name} has no release.repository`);
-    assert.equal(typeof tool.release.tagPrefix, 'string', `${name} has no release.tagPrefix`);
+    assert.equal(typeof tool.release?.tagPrefix, 'string', `${name} has no release.tagPrefix`);
   }
-  for (const entry of [
+  const entries: { tool?: string; name?: string; release?: ReleaseSource }[] = [
     ...table.mise.filter((e) => e.version !== undefined),
-    table.shell.find((e) => e.name === 'MAESTRO_VERSION'),
-  ]) {
+    table.shell.find((e) => e.name === 'MAESTRO_VERSION') as (typeof table.shell)[number],
+  ];
+  for (const entry of entries) {
     assert.match(
       entry.release?.repository ?? '',
       /^[\w.-]+\/[\w.-]+$/,
@@ -892,7 +925,7 @@ const FLAKE_LOCK = {
     },
   },
 };
-const commit = (sha, age) => ({ sha, commit: { committer: { date: daysAgo(age) } } });
+const commit = (sha: string, age: number) => ({ sha, commit: { committer: { date: daysAgo(age) } } });
 
 test('a flake.lock at the root is checked with the package.json, its stale inputs printed and held like any pin', async () => {
   const root = tree({

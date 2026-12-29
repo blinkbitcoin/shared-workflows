@@ -13,12 +13,12 @@
 // before the suite starts, so nothing here chooses one. The expo/playwright
 // preset starts this as its preview server.
 import { createReadStream, existsSync, statSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, type Server } from 'node:http';
 import path from 'node:path';
 import { isProgram } from '../lib/is-program.mts';
 import { answerHelp } from '../lib/usage.mts';
 
-const TYPES = {
+const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -31,8 +31,17 @@ const TYPES = {
   '.woff2': 'font/woff2',
 };
 
+/** The file a request is answered with and its status; a path that cannot be decoded has none. */
+export type RequestHit = { file: string; status: 200 | 404 } | { file: null; status: 400 };
+
+export interface ServeOptions {
+  dist: string;
+  basePath: string;
+  port: number;
+}
+
 /** Trailing slashes off, exactly one leading slash on; '' for the root. */
-export function normalizeBasePath(raw) {
+export function normalizeBasePath(raw: string | undefined): string {
   const trimmed = (raw ?? '').trim().replace(/\/+$/, '');
   if (trimmed === '') return '';
   return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
@@ -44,10 +53,10 @@ export function normalizeBasePath(raw) {
  * outside the base path (Pages would serve another site there), or
  * { file: null, status: 400 } when the path is not valid percent-encoding.
  */
-export function resolveRequest(dist, basePath, urlPath) {
-  let decoded;
+export function resolveRequest(dist: string, basePath: string, urlPath: string): RequestHit | null {
+  let decoded: string;
   try {
-    decoded = decodeURIComponent(urlPath.split('?')[0]);
+    decoded = decodeURIComponent(urlPath.split('?')[0] as string);
   } catch {
     // A URIError thrown in the request handler used to stop the server, so one
     // malformed request refused every request the test run made after it.
@@ -66,7 +75,7 @@ export function resolveRequest(dist, basePath, urlPath) {
   return { file: path.join(dist, '404.html'), status: 404 };
 }
 
-export function startServer({ dist, basePath, port }) {
+export function startServer({ dist, basePath, port }: ServeOptions): Server {
   const server = createServer((req, res) => {
     const hit = resolveRequest(dist, basePath, req.url ?? '/');
     if (hit?.status === 400) {
@@ -96,8 +105,20 @@ export function startServer({ dist, basePath, port }) {
  */
 export function main(
   argv = process.argv.slice(2),
-  { env = process.env, cwd = process.cwd(), start = startServer, log = console.log, error = console.error } = {},
-) {
+  {
+    env = process.env,
+    cwd = process.cwd(),
+    start = startServer,
+    log = console.log,
+    error = console.error,
+  }: {
+    env?: NodeJS.ProcessEnv;
+    cwd?: string;
+    start?: (options: ServeOptions) => unknown;
+    log?: (line: string) => void;
+    error?: (line: string) => void;
+  } = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
   const dist = path.resolve(cwd, argv[0] ?? 'dist');
   const basePath = normalizeBasePath(env.EXPO_PUBLIC_BASE_URL);

@@ -61,7 +61,7 @@ export function toPnpm(command) {
         .replace(on('yarn run (?=[A-Za-z])'), '$1pnpm ')
         .replace(on(`yarn install${END}`), '$1pnpm install')
         .replace(on('yarn(?= *(?:$|[;&|)]))'), '$1pnpm install')
-        .replace(on('yarn ([A-Za-z][\\w:.-]*)'), (all, before, word) => (YARN_OWN.has(word) ? all : `${before}pnpm ${word}`));
+        .replace(on('yarn ([A-Za-z][\\w:.-]*)'), (all, before, word) => YARN_OWN.has(word) ? all : `${before}pnpm ${word}`);
 }
 const OTHER = new RegExp(`${AT}(npm|npx|yarn|bun|bunx)${END}`);
 /**
@@ -134,10 +134,20 @@ export function migratedPackage(pkg, plan, version) {
 /** What a human still has to do after the move, one line each. */
 export function migrationNotes(plan) {
     return [
-        ...(plan.resolvesAfresh ? ["bun's lockfile has no importer: pnpm resolves the versions afresh, within package.json's ranges; compare before you commit"] : []),
+        ...(plan.resolvesAfresh
+            ? [
+                "bun's lockfile has no importer: pnpm resolves the versions afresh, within package.json's ranges; compare before you commit",
+            ]
+            : []),
         ...plan.scripts.stillOtherManager.map(({ name, command }) => `the "${name}" script still calls another package manager ("${command}"): make it pnpm's`),
-        ...(plan.workspacesToMoveByHand ? ['package.json has "workspaces" and pnpm-workspace.yaml exists: put the globs under its packages: by hand'] : []),
-        ...(plan.hasOverrides ? ['package.json has npm "overrides": pnpm reads overrides from pnpm-workspace.yaml, in its own syntax; move them by hand'] : []),
+        ...(plan.workspacesToMoveByHand
+            ? ['package.json has "workspaces" and pnpm-workspace.yaml exists: put the globs under its packages: by hand']
+            : []),
+        ...(plan.hasOverrides
+            ? [
+                'package.json has npm "overrides": pnpm reads overrides from pnpm-workspace.yaml, in its own syntax; move them by hand',
+            ]
+            : []),
         ...plan.leftovers.map((name) => `${name} belongs to ${name.includes('bun') ? 'bun' : 'yarn'}: carry over any setting pnpm needs, then delete it`),
     ];
 }

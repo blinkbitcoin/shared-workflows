@@ -11,8 +11,16 @@ const BIN = fileURLToPath(new URL('../../src/bin/build-web.mts', import.meta.url
 const work = mkdtempSync(path.join(tmpdir(), 'build-web-'));
 after(() => rmSync(work, { recursive: true, force: true }));
 
-function run(argv, { status = 0, error, present = true } = {}) {
-  const calls = { run: [], copy: [], error: [] };
+function run(
+  argv: string[],
+  { status = 0, error, present = true }: { status?: number | null; error?: Error; present?: boolean } = {},
+) {
+  const calls = {
+    run: [] as unknown[],
+    copy: [] as [string, string][],
+    error: [] as string[],
+    exists: undefined as string | undefined,
+  };
   const code = main(argv, {
     cwd: '/app',
     run: (command, args, options) => {
@@ -53,7 +61,7 @@ test('a command that could not run says so', () => {
 test('an export with no not-found page fails naming why there is no 404.html', () => {
   const result = run([], { present: false });
   assert.equal(result.code, 1);
-  assert.match(result.error[0], /no dist\/\+not-found\.html, so there is no 404\.html to publish/);
+  assert.match(result.error[0] as string, /no dist\/\+not-found\.html, so there is no 404\.html to publish/);
   assert.deepEqual(result.copy, []);
 });
 
@@ -76,11 +84,11 @@ test('as a program it runs pnpm and copies the page', () => {
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], {
-    log: (line) => out.push(line),
-    error: (line) => err.push(line),
+    log: (line: string) => out.push(line),
+    error: (line: string) => err.push(line),
     run: () => assert.fail('--help ran something'),
   });
   assert.equal(code, 0);

@@ -18,7 +18,7 @@ import {
   textWidth,
 } from '../../src/lib/badge.mts';
 
-const summaryWith = (covered, total) => ({
+const summaryWith = (covered: number, total: number) => ({
   total: { lines: { covered, total, skipped: 0, pct: (covered / total) * 100 } },
 });
 
@@ -58,7 +58,7 @@ describe('formatPercent', () => {
 
 describe('STATUS_RESULTS', () => {
   test('covers every result GitHub can hand a dependent job', () => {
-    assert.deepEqual(Object.keys(STATUS_RESULTS).sort(), ['cancelled', 'failure', 'skipped', 'success']);
+    assert.deepEqual(Object.keys(STATUS_RESULTS).toSorted(), ['cancelled', 'failure', 'skipped', 'success']);
   });
 
   test('only success is green', () => {
@@ -147,11 +147,11 @@ describe('renderBadgeSvg', () => {
   });
 
   test('the two boxes tile the full width exactly', () => {
-    const width = Number(svg.match(/<svg[^>]*width="(\d+)"/)[1]);
-    const label = Number(svg.match(/<rect width="(\d+)" height="20" fill="#555"\/>/)[1]);
-    const message = Number(svg.match(/<rect x="\d+" width="(\d+)"/)[1]);
+    const width = Number(svg.match(/<svg[^>]*width="(\d+)"/)?.[1]);
+    const label = Number(svg.match(/<rect width="(\d+)" height="20" fill="#555"\/>/)?.[1]);
+    const message = Number(svg.match(/<rect x="\d+" width="(\d+)"/)?.[1]);
     assert.equal(label + message, width);
-    assert.equal(Number(svg.match(/<rect x="(\d+)" width="\d+"/)[1]), label);
+    assert.equal(Number(svg.match(/<rect x="(\d+)" width="\d+"/)?.[1]), label);
   });
 
   // The centring arithmetic is written asymmetrically (`labelBox * 5` against
@@ -162,24 +162,24 @@ describe('renderBadgeSvg', () => {
     const texts = [...svg.matchAll(/<text x="(\d+)" y="140" transform="scale\(\.1\)" textLength="(\d+)"/g)];
     assert.equal(texts.length, 2);
     // The two coloured halves, not the clipPath rect that spans the whole badge.
-    const label = Number(svg.match(/<rect width="(\d+)" height="20" fill="#555"\/>/)[1]);
-    const message = Number(svg.match(/<rect x="\d+" width="(\d+)" height="20" fill="#/)[1]);
-    assert.equal(Number(texts[0][1]), (label * 10) / 2);
-    assert.equal(Number(texts[0][2]), (label - 10) * 10);
-    assert.equal(Number(texts[1][1]), (label + message / 2) * 10);
-    assert.equal(Number(texts[1][2]), (message - 10) * 10);
+    const label = Number(svg.match(/<rect width="(\d+)" height="20" fill="#555"\/>/)?.[1]);
+    const message = Number(svg.match(/<rect x="\d+" width="(\d+)" height="20" fill="#/)?.[1]);
+    assert.equal(Number(texts[0]?.[1]), (label * 10) / 2);
+    assert.equal(Number(texts[0]?.[2]), (label - 10) * 10);
+    assert.equal(Number(texts[1]?.[1]), (label + message / 2) * 10);
+    assert.equal(Number(texts[1]?.[2]), (message - 10) * 10);
   });
 
   // A badge with a CSS width should scale, not stretch its viewport.
   test('carries a viewBox matching its declared size', () => {
-    const width = svg.match(/<svg[^>]*width="(\d+)"/)[1];
+    const width = svg.match(/<svg[^>]*width="(\d+)"/)?.[1];
     assert.ok(svg.includes(`viewBox="0 0 ${width} 20"`));
   });
 
   test('a longer message makes a wider badge', () => {
     const short = renderBadgeSvg({ label: 'E2E', message: 'passing', color: 'brightgreen' });
     const long = renderBadgeSvg({ label: 'E2E', message: 'cancelled', color: 'lightgrey' });
-    const width = (s) => Number(s.match(/<svg[^>]*width="(\d+)"/)[1]);
+    const width = (s: string) => Number(s.match(/<svg[^>]*width="(\d+)"/)?.[1]);
     assert.ok(width(long) > width(short));
   });
 
@@ -208,7 +208,7 @@ describe('renderBadgeJson', () => {
 });
 
 describe('securityBadgeFor', () => {
-  const badge = (value) => securityBadgeFor(JSON.stringify(value));
+  const badge = (value: unknown) => securityBadgeFor(JSON.stringify(value));
 
   test('each verdict word has its own message and colour', () => {
     assert.deepEqual(badge({ verdict: 'pass', highest: 'none', canBlock: true }), {

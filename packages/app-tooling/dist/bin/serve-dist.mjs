@@ -94,7 +94,7 @@ export function startServer({ dist, basePath, port }) {
  * the process alive), or returns 1 when no port is configured or there is no
  * export to serve.
  */
-export function main(argv = process.argv.slice(2), { env = process.env, cwd = process.cwd(), start = startServer, log = console.log, error = console.error } = {}) {
+export function main(argv = process.argv.slice(2), { env = process.env, cwd = process.cwd(), start = startServer, log = console.log, error = console.error, } = {}) {
     if (answerHelp(argv, import.meta.url, log))
         return 0;
     const dist = path.resolve(cwd, argv[0] ?? 'dist');

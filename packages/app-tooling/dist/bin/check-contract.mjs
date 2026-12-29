@@ -28,14 +28,14 @@
 import { appendFileSync, existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { dependencyAgeExceptions, readSection } from '../lib/config.mjs';
 import { validateEnvJson } from '../lib/env-validate.mjs';
 import { expandIncludes } from '../lib/makefile.mjs';
 import { isTracked, resolveNativeStack } from '../lib/native-stack.mjs';
 import { pinProblems } from '../lib/pin.mjs';
-import { describeDevDependencyDrift, devDependencyDrift, readDevDependencies, wantedDevDependencies } from '../lib/sync-dependencies.mjs';
-import { answerHelp } from '../lib/usage.mjs';
-import { dependencyAgeExceptions, readSection } from '../lib/config.mjs';
 import { runtimePrereleases } from '../lib/runtime-prereleases.mjs';
+import { describeDevDependencyDrift, devDependencyDrift, readDevDependencies, wantedDevDependencies, } from '../lib/sync-dependencies.mjs';
+import { answerHelp } from '../lib/usage.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /**
  * The contract, as `{ profiles, requirements }`, refused when a requirement is
@@ -68,10 +68,12 @@ export function readConsumer(repository, io = defaultIo, { nativeStack = '' } = 
         catch (error) {
             // A package.json that does not parse is worth saying out loud rather than
             // reporting as "no scripts": every script finding below would be a lie.
-            throw new Error(`::error::${path.join(root, 'package.json')} is not valid JSON: ${error.message}`);
+            throw new Error(`::error::${path.join(root, 'package.json')} is not valid JSON: ${error.message}`, {
+                cause: error,
+            });
         }
     }
-    const deps = { ...(pkg?.dependencies ?? {}), ...(pkg?.devDependencies ?? {}) };
+    const deps = { ...pkg?.dependencies, ...pkg?.devDependencies };
     const input = nativeStack.trim() || stackInput(inputs);
     return {
         // Where the Fastfile, the lanes and the store metadata live: the callers'
@@ -91,7 +93,7 @@ export function readConsumer(repository, io = defaultIo, { nativeStack = '' } = 
         callers,
         uses: callersUse(callers),
         inputs,
-        // The rule every consumer of lib/native-stack.mjs applies; git is asked
+        // The rule every consumer of lib/native-stack.mts applies; git is asked
         // only when no input decides.
         stack: resolveNativeStack({ input, dependencies: deps, iosTracked: input === '' && io.tracked(root, 'ios') }),
         // The day an exception's `until` is read against.
@@ -398,10 +400,11 @@ function childKeys(lines, at, parent, blocks = null) {
         const pair = KEY_LINE.exec(raw);
         if (!pair)
             continue;
-        const value = pair[2].trim();
-        keys.set(pair[1], value);
+        const [, name, rest] = pair;
+        const value = rest.trim();
+        keys.set(name, value);
         if (blocks && /^[|>][-+0-9]*$/.test(value))
-            blocks.set(pair[1], blockText(lines, i, indent, value[0]));
+            blocks.set(name, blockText(lines, i, indent, value.charAt(0)));
     }
     return keys;
 }
@@ -435,17 +438,25 @@ function blockText(lines, at, parent, style) {
 export function readGrant(value, keys) {
     if (value === 'read-all' || value === 'write-all')
         return { all: value.slice(0, -'-all'.length), scopes: new Map() };
-    const pairs = value === '' ? [...keys()].map(([scope, level]) => [scope, stripQuotes(level.replace(/(^|\s+)#.*$/, '').trim())]) : flowMapping(value);
+    const pairs = value === ''
+        ? [...keys()].map(([scope, level]) => [
+            scope,
+            stripQuotes(level.replace(/(^|\s+)#.*$/, '').trim()),
+        ])
+        : flowMapping(value);
     if (pairs === null)
         return { unreadable: value };
     return { all: null, scopes: new Map(pairs) };
 }
 /** The workflow's own top-level `permissions:`, as a grant, or null when it has none. */
 function topLevelPermissions(lines) {
-    const at = lines.findIndex((raw) => /^permissions:/.test(raw));
+    const at = lines.findIndex((raw) => raw.startsWith('permissions:'));
     if (at === -1)
         return null;
-    return readGrant(lines[at].slice('permissions:'.length).replace(/(^|\s+)#.*$/, '').trim(), () => childKeys(lines, at, 0));
+    return readGrant(lines[at]
+        .slice('permissions:'.length)
+        .replace(/(^|\s+)#.*$/, '')
+        .trim(), () => childKeys(lines, at, 0));
 }
 /**
  * Every job that calls a shared workflow, from the caller's text:
@@ -467,21 +478,27 @@ export function callerCalls(callers) {
     for (const { name, text } of callers) {
         const lines = text.split('\n');
         const reads = new Map();
-        for (const [, job, output] of text.matchAll(/\bneeds\.([\w-]+)\.outputs\.([\w-]+)/g)) {
-            if (!reads.has(job))
-                reads.set(job, new Set());
-            reads.get(job).add(output);
+        for (const match of text.matchAll(/\bneeds\.([\w-]+)\.outputs\.([\w-]+)/g)) {
+            const [, job, output] = match;
+            const outputs = reads.get(job) ?? new Set();
+            reads.set(job, outputs.add(output));
         }
         const jobsAt = lines.findIndex((raw) => /^jobs:\s*$/.test(raw));
         if (jobsAt === -1)
             continue;
         const workflowPermissions = topLevelPermissions(lines);
         let jobIndent = null;
+        // The job being read: its workflow is null until its `uses:` line names one.
         let current = null;
         let propIndent = null;
         const finish = () => {
             if (current?.workflow)
-                calls.push({ ...current, workflowPermissions, reads: reads.get(current.job) ?? new Set() });
+                calls.push({
+                    ...current,
+                    workflow: current.workflow,
+                    workflowPermissions,
+                    reads: reads.get(current.job) ?? new Set(),
+                });
         };
         for (let i = jobsAt + 1; i < lines.length; i++) {
             const raw = lines[i];
@@ -495,7 +512,16 @@ export function callerCalls(callers) {
                 finish();
                 const job = /^\s*([A-Za-z0-9_-]+):\s*$/.exec(raw);
                 current = job
-                    ? { file: name, job: job[1], workflow: null, with: new Map(), blocks: new Map(), secrets: new Set(), permissions: null, unreadable: false }
+                    ? {
+                        file: name,
+                        job: job[1],
+                        workflow: null,
+                        with: new Map(),
+                        blocks: new Map(),
+                        secrets: new Set(),
+                        permissions: null,
+                        unreadable: false,
+                    }
                     : null;
                 propIndent = null;
                 continue;
@@ -566,13 +592,15 @@ export function scalarType(raw) {
  * read it, rendered here before any run: every `${{ toJSON(...) }}` stands for
  * a JSON string and every other `${{ ... }}` for a bare word, so a value that
  * only parses for some variable values fails now rather than on a release. The
- * rules are lib/env-validate.mjs's, the ones build-env.sh applies;
+ * rules are lib/env-validate.mts's, the ones build-env.sh applies;
  * `allowLowerCase` is env-json.sh's one difference, for the keys
  * publish-store.yml hands a fastlane lane.
  */
 export function environmentVariablesProblems(text, { allowLowerCase = false } = {}) {
     if (/["']\s*\$\{\{\s*toJSON\(/.test(text)) {
-        return ['environment-variables quotes a ${{ toJSON(...) }}, which is a JSON string already: drop the quotes around it'];
+        return [
+            'environment-variables quotes a ${{ toJSON(...) }}, which is a JSON string already: drop the quotes around it',
+        ];
     }
     const rendered = text.replace(/\$\{\{\s*toJSON\([\s\S]*?\)\s*\}\}/g, '"x"').replace(/\$\{\{[\s\S]*?\}\}/g, 'x');
     try {
@@ -668,7 +696,11 @@ export function checkCalls(consumer, interfaces) {
     for (const call of calls) {
         const label = `${call.file}: ${call.job} -> ${call.workflow}`;
         if (call.unreadable) {
-            results.push({ req: callRule(label), level: 'skip', reason: 'its with: or secrets: is an inline mapping this cannot read' });
+            results.push({
+                req: callRule(label),
+                level: 'skip',
+                reason: 'its with: or secrets: is an inline mapping this cannot read',
+            });
             continue;
         }
         checked += 1;
@@ -677,7 +709,11 @@ export function checkCalls(consumer, interfaces) {
         }
     }
     if (!results.some((r) => r.level === 'fail')) {
-        results.push({ req: callRule('calls to shared workflows'), level: 'ok', detail: `${checked} within their workflows' interfaces` });
+        results.push({
+            req: callRule('calls to shared workflows'),
+            level: 'ok',
+            detail: `${checked} within their workflows' interfaces`,
+        });
     }
     return results;
 }
@@ -814,8 +850,10 @@ export const HOSTED_MACOS = /^(?:macos-(?:latest|[0-9]+)(?:-(?:large|xlarge|inte
 export function runnerLabels(raw) {
     const quoted = /^(['"])(.*)\1(?:\s+#.*)?$/.exec(raw);
     let text = raw.replace(/(^|\s+)#.*$/, '').trim();
-    if (quoted)
-        text = quoted[1] === "'" ? quoted[2].replaceAll("''", "'") : quoted[2];
+    if (quoted) {
+        const [, quote, content] = quoted;
+        text = quote === "'" ? content.replaceAll("''", "'") : content;
+    }
     if (!text.includes('${{'))
         return [text];
     return [...text.matchAll(/'((?:[^']|'')*)'/g)].map((m) => m[1].replaceAll("''", "'"));
@@ -853,7 +891,7 @@ export function readCallerPermissions(file = path.join(HERE, '..', '..', 'caller
         table = JSON.parse(text);
     }
     catch (error) {
-        throw new Error(`::error::${file} is not valid JSON: ${error.message}`);
+        throw new Error(`::error::${file} is not valid JSON: ${error.message}`, { cause: error });
     }
     if (typeof table?.workflows !== 'object' || table.workflows === null) {
         throw new Error(`::error::${file} has no "workflows" object, so it says nothing about what a caller must grant`);
@@ -866,7 +904,14 @@ export function readCallerPermissions(file = path.join(HERE, '..', '..', 'caller
  * setting). The repository's own setting decides in fact, and may be wider;
  * this family's rule is to declare permissions, so that nothing rests on it.
  */
-export const DEFAULT_GRANT = Object.freeze({ all: null, scopes: new Map([['contents', 'read'], ['packages', 'read'], ['metadata', 'read']]) });
+export const DEFAULT_GRANT = Object.freeze({
+    all: null,
+    scopes: new Map([
+        ['contents', 'read'],
+        ['packages', 'read'],
+        ['metadata', 'read'],
+    ]),
+});
 const LEVEL_RANK = { none: 0, read: 1, write: 2 };
 const rankOf = (level) => LEVEL_RANK[level] ?? 0;
 /** The level a grant gives one scope: what it names, else what read-all or write-all gives, else none. */
@@ -918,7 +963,7 @@ export function grantProblems(call, needs) {
         ...(needs.when ?? []).flatMap((need) => Object.entries(need.grants).map(([scope, level]) => ({ scope, level, need, applies: whenApplies(need, call) }))),
     ].filter((entry) => entry.applies !== false);
     const problems = [];
-    for (const scope of [...new Set(wanted.map((entry) => entry.scope))]) {
+    for (const scope of new Set(wanted.map((entry) => entry.scope))) {
         const granted = grantedLevel(grant, scope);
         const strongest = (entries) => entries.reduce((best, entry) => (best === null || rankOf(entry.level) > rankOf(best.level) ? entry : best), null);
         const sure = strongest(wanted.filter((entry) => entry.scope === scope && entry.applies === true));
@@ -930,7 +975,11 @@ export function grantProblems(call, needs) {
         let condition = '';
         if (short.need) {
             const raw = call.with.get(short.need.input);
-            const decided = short.applies === 'maybe' ? (raw === undefined ? ', and its with: is written inline, which this does not read' : `, and it passes ${short.need.input}: ${raw}, which only the run decides`) : '';
+            const decided = short.applies === 'maybe'
+                ? raw === undefined
+                    ? ', and its with: is written inline, which this does not read'
+                    : `, and it passes ${short.need.input}: ${raw}, which only the run decides`
+                : '';
             condition = ` when ${short.need.input} is ${short.need.is === 'true' ? 'true' : 'set'} (${short.need.why})${decided}`;
         }
         problems.push(`${call.file} (job ${call.job}, calling ${call.workflow}) ${verb} ${scope}: ${short.level}${condition}, and grants ${scope}: ${granted} (${source})`);
@@ -944,16 +993,12 @@ export function grantProblems(call, needs) {
  * other kind fails the run when the contract is read (`validateContract`).
  */
 export const CHECKERS = Object.freeze({
-    'package-script': (req, consumer) => consumer.scripts[req.target]
-        ? ok()
-        : missing(`no "${req.target}" script in package.json`),
-    'package-dep': (req, consumer) => consumer.deps[req.target]
-        ? ok()
-        : missing(`${req.target} is not a dependency`),
+    'package-script': (req, consumer) => consumer.scripts[req.target] ? ok() : missing(`no "${req.target}" script in package.json`),
+    'package-dep': (req, consumer) => (consumer.deps[req.target] ? ok() : missing(`${req.target} is not a dependency`)),
     // The shared npm packages at the versions this commit pins, for the
     // profiles this caller runs (check() records them; checks and unit, the
     // profiles a repository with no caller is held to, otherwise) and its stack.
-    'dev-dependency-pins': (req, consumer) => {
+    'dev-dependency-pins': (_req, consumer) => {
         const app = { stack: consumer.stack.stack, profiles: consumer.profiles ?? new Set(['checks', 'unit']) };
         const drift = devDependencyDrift(consumer.pkg ?? {}, wantedDevDependencies(readDevDependencies(), app));
         return drift.length === 0 ? ok() : missing(drift.map(describeDevDependencyDrift).join('; '));
@@ -1037,7 +1082,7 @@ export const CHECKERS = Object.freeze({
         // The message names the shared one to use instead: neededBy up to its
         // first semicolon, which names what this family ships and where.
         const found = req.target.filter((file) => has(consumer, file));
-        const shared = req.neededBy.split(';')[0];
+        const [shared] = req.neededBy.split(';');
         return found.length === 0
             ? ok()
             : missing(`${found.join(', ')} ${found.length === 1 ? 'is a copy' : 'are copies'} of ${shared}: use that instead`);
@@ -1085,8 +1130,8 @@ export const CHECKERS = Object.freeze({
             : missing(`${consumer.fastlaneDirectory}/ defines no lane named ${absent.join(', ')}`);
     },
     // The rule check-dependency-age applies weekly, offline here so it fails on
-    // the pull request that adds a prerelease (lib/runtime-prereleases.mjs).
-    'runtime-prereleases': (req, consumer) => {
+    // the pull request that adds a prerelease (lib/runtime-prereleases.mts).
+    'runtime-prereleases': (_req, consumer) => {
         let rules;
         try {
             rules = dependencyAgeExceptions(readSection(consumer.root, 'dependencyAge', consumer.io.read));
@@ -1156,8 +1201,10 @@ export const CHECKERS = Object.freeze({
         if (text === null)
             return skip(`no ${consumer.fastlaneDirectory}/`);
         const prefix = req.prefix;
-        const read = new Set([...text.matchAll(/ENV(?:\.fetch\(|\[)\s*['"]([A-Z0-9_]+)['"]/g)].map((m) => m[1]).filter((n) => n.startsWith(prefix)));
-        const unknown = [...read].filter((n) => !req.target.includes(n)).sort();
+        const read = new Set([...text.matchAll(/ENV(?:\.fetch\(|\[)\s*['"]([A-Z0-9_]+)['"]/g)]
+            .map((m) => m[1])
+            .filter((n) => n.startsWith(prefix)));
+        const unknown = [...read].filter((n) => !req.target.includes(n)).toSorted();
         return unknown.length === 0
             ? ok(`${read.size} ${prefix}* names`)
             : missing(`the lanes read ${unknown.join(', ')}, which publish-store.yml does not pass`);
@@ -1167,7 +1214,9 @@ export const CHECKERS = Object.freeze({
 const knownKind = (kind) => Object.hasOwn(CHECKERS, kind);
 /** The one error line for requirements of a kind this version has no check for. */
 function unknownKindError(requirements) {
-    const each = requirements.map((r) => `${r.id ?? JSON.stringify(r.target)} (kind ${JSON.stringify(r.kind)})`).join(', ');
+    const each = requirements
+        .map((r) => `${r.id ?? JSON.stringify(r.target)} (kind ${JSON.stringify(r.kind)})`)
+        .join(', ');
     return new Error(`::error::contract.json has a requirement of a kind this check-contract has no check for, which would otherwise check nothing: ${each} (known kinds: ${Object.keys(CHECKERS).join(', ')})`);
 }
 /**
@@ -1189,7 +1238,9 @@ export function validateContract(contract) {
 export function checkRequirement(req, consumer) {
     if (!knownKind(req.kind))
         throw unknownKindError([req]);
-    return CHECKERS[req.kind](req, consumer);
+    // The kind picks the one check that takes this requirement, which the compiler cannot follow.
+    const checker = CHECKERS[req.kind];
+    return checker(req, consumer);
 }
 /**
  * The consumer's Makefile as `{ rules, reachable(target) }`: each rule's
@@ -1210,9 +1261,10 @@ export function readMakefile(root, io = defaultIo) {
         // with leading whitespace is never a rule, and `:=` is an assignment.
         const rule = /^([A-Za-z0-9_-]+):([^=]*)$/.exec(line);
         if (rule) {
-            const rhs = rule[2].split('##')[0].trim();
+            const [, target, rest] = rule;
+            const rhs = rest.split('##')[0].trim();
             current = { deps: rhs ? rhs.split(/\s+/) : [], recipe: '' };
-            rules.set(rule[1], current);
+            rules.set(target, current);
             continue;
         }
         if (current && /^\s/.test(line) && line.trim() !== '') {
@@ -1285,7 +1337,13 @@ function laneRuby(dir, io) {
     if (own === null || !IMPORTS_PACKAGE_LANES.test(own))
         return own;
     const lanes = path.join(PACKAGE_FASTLANE, 'lanes');
-    const packaged = [path.join(PACKAGE_FASTLANE, 'Fastfile'), ...defaultIo.list(lanes).filter((name) => name.endsWith('.rb')).map((name) => path.join(lanes, name))];
+    const packaged = [
+        path.join(PACKAGE_FASTLANE, 'Fastfile'),
+        ...defaultIo
+            .list(lanes)
+            .filter((name) => name.endsWith('.rb'))
+            .map((name) => path.join(lanes, name)),
+    ];
     // These files ship with this program, so an unreadable one is a broken install
     // and should say so rather than read as empty.
     return `${own}${packaged.map((file) => `${readFileSync(file, 'utf8')}\n`).join('')}`;
@@ -1310,13 +1368,8 @@ const ok = (detail) => ({ status: 'ok', detail });
 const missing = (reason) => ({ status: 'missing', reason });
 const skip = (reason) => ({ status: 'skip', reason });
 /**
- * Every requirement, resolved against one consumer.
- * The options are typed here because TypeScript 7.1 leaves an option without a
- * default out of the declaration it writes for a JavaScript function.
- *
- * @param {any} contract
- * @param {any} consumer
- * @param {{ profiles?: any }} [options]
+ * Every requirement, resolved against one consumer, which then holds the active
+ * profiles and the scripts CI runs (`CheckedConsumer`).
  */
 export function check(contract, consumer, { profiles } = {}) {
     const active = activeProfiles(contract, consumer.uses, profiles);
@@ -1329,7 +1382,11 @@ export function check(contract, consumer, { profiles } = {}) {
             return { req, level: 'skip', reason: `${req.profile} workflows are not called from this repository` };
         }
         if (req.stack && req.stack !== stack) {
-            return { req, level: 'skip', reason: `only the ${req.stack} stack needs it, and this repository is ${stack} (${reason})` };
+            return {
+                req,
+                level: 'skip',
+                reason: `only the ${req.stack} stack needs it, and this repository is ${stack} (${reason})`,
+            };
         }
         // One workflow, or a list of them: the leaf and the pipeline that calls it.
         const workflows = [req.workflow ?? []].flat();
@@ -1429,24 +1486,21 @@ export function skeleton(results, stack = null) {
         const byWorkflow = new Map();
         for (const { req } of toggles) {
             const [workflow, input] = req.toggle.split(':');
-            if (!byWorkflow.has(workflow))
-                byWorkflow.set(workflow, []);
-            byWorkflow.get(workflow).push(`${input}: ${req.toggleValue === 'script-name' ? "''" : 'false'}`);
+            const list = byWorkflow.get(workflow) ?? [];
+            list.push(`${input}: ${req.toggleValue === 'script-name' ? "''" : 'false'}`);
+            byWorkflow.set(workflow, list);
         }
         lines.push('Or turn the gates off in your caller until you have them:', '');
         for (const [workflow, list] of byWorkflow) {
             lines.push(`  # the job calling ${workflow}`);
             lines.push('    with:');
-            for (const input of [...new Set(list)])
+            for (const input of new Set(list))
                 lines.push(`      ${input}`);
         }
         lines.push('');
     }
     return lines.join('\n');
 }
-// ---------------------------------------------------------------------------
-// CLI
-// ---------------------------------------------------------------------------
 export function parseArgs(argv, cwd = process.cwd()) {
     const options = { root: cwd, profiles: null, json: false, skeleton: false, nativeStack: '' };
     for (let i = 0; i < argv.length; i++) {
@@ -1454,7 +1508,10 @@ export function parseArgs(argv, cwd = process.cwd()) {
         if (arg === '--root')
             options.root = argv[++i];
         else if (arg === '--profile')
-            options.profiles = argv[++i].split(',').map((s) => s.trim()).filter(Boolean);
+            options.profiles = argv[++i]
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean);
         else if (arg === '--json')
             options.json = true;
         else if (arg === '--skeleton')
@@ -1474,11 +1531,6 @@ export function parseArgs(argv, cwd = process.cwd()) {
  * package's own contract.json unless given, and `callerPermissionsFile` the
  * table of what each workflow needs its caller to grant, this package's own
  * caller-permissions.json unless given.
- * The options are typed here because TypeScript 7.1 leaves an option without a
- * default out of the declaration it writes for a JavaScript function.
- *
- * @param {any} argv
- * @param {{ io?: typeof defaultIo, stdout?: typeof process.stdout, stderr?: typeof process.stderr, env?: NodeJS.ProcessEnv, cwd?: string, contractFile?: any, callerPermissionsFile?: any }} [options]
  */
 export function main(argv, { io = defaultIo, stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd(), contractFile, callerPermissionsFile, } = {}) {
     if (answerHelp(argv, import.meta.url, (text) => stdout.write(`${text}\n`)))
@@ -1507,7 +1559,10 @@ function run(argv, { io, stdout, stderr, env, cwd, contractFile, callerPermissio
     }
     const consumer = readConsumer(path.resolve(options.root), io, { nativeStack: options.nativeStack });
     consumer.callerPermissionsFile = callerPermissionsFile;
-    const results = [...check(contract, consumer, { profiles: options.profiles }), ...checkCalls(consumer, readInterfaces())];
+    const results = [
+        ...check(contract, consumer, { profiles: options.profiles }),
+        ...checkCalls(consumer, readInterfaces()),
+    ];
     if (!options.json)
         stdout.write(`${stackLine(consumer.stack)}\n`);
     if (options.json) {
@@ -1533,7 +1588,9 @@ function run(argv, { io, stdout, stderr, env, cwd, contractFile, callerPermissio
             parts.push(`${failures.length} blocked`);
         if (warnings.length > 0)
             parts.push(`${warnings.length} degraded`);
-        stdout.write(parts.length > 0 ? `\n${parts.join(', ')}. See ${GUIDE}\n` : '\nEvery requirement of the workflows this repository calls is satisfied.\n');
+        stdout.write(parts.length > 0
+            ? `\n${parts.join(', ')}. See ${GUIDE}\n`
+            : '\nEvery requirement of the workflows this repository calls is satisfied.\n');
     }
     if (failures.length > 0) {
         stderr.write(`::error::consumer contract: ${failures.length} requirement(s) of the workflows this repository calls are not met\n`);

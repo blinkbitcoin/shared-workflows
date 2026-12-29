@@ -12,6 +12,7 @@ import {
   parseArgs,
   problems,
   resolveRules,
+  type SourceRule,
   siblingsOf,
   sourceRule,
 } from '../../src/bin/check-test-siblings.mts';
@@ -43,12 +44,12 @@ const TEMPLATE = [
 ];
 const options = parseArgs(TEMPLATE, '/repo');
 // The rule alone, without the stale-exclude report, for the cases about siblings.
-const missing = (files) =>
+const missing = (files: string[]) =>
   problems(files, {
     ...options,
     excludes: options.excludes.filter((glob) => files.some((f) => globToRegExp(glob).test(f))),
   }).found;
-const without = (files) => missing(files).map((line) => line.split(' ')[0]);
+const without = (files: string[]) => missing(files).map((line) => line.split(' ')[0]);
 
 describe('globs', () => {
   test('** crosses directories, * and ? stay inside one, {a,b} is either', () => {
@@ -121,7 +122,11 @@ describe('the rule', () => {
     ];
     assert.deepEqual(without(files), ['src/app/details/[id].tsx', 'src/app/details/[id].test.tsx']);
     assert.deepEqual(
-      siblingsOf('src/app/details/[id].tsx', sourceRule('src/app/details/[id].tsx', options), options.mirrors),
+      siblingsOf(
+        'src/app/details/[id].tsx',
+        sourceRule('src/app/details/[id].tsx', options) as SourceRule,
+        options.mirrors,
+      ),
       ['src/__tests__/app/details/[id].test.ts', 'src/__tests__/app/details/[id].test.tsx'],
     );
   });
@@ -141,8 +146,8 @@ describe('the rule', () => {
 
   test('the first --source a file matches decides its suffixes', () => {
     const own = parseArgs(['--source', 'scripts/*.mjs=.spec.mjs', '--source', '**/*.mjs=.test.mjs'], '/r');
-    assert.deepEqual(sourceRule('scripts/a.mjs', own).suffixes, ['.spec.mjs']);
-    assert.deepEqual(sourceRule('lib/a.mjs', own).suffixes, ['.test.mjs']);
+    assert.deepEqual(sourceRule('scripts/a.mjs', own)?.suffixes, ['.spec.mjs']);
+    assert.deepEqual(sourceRule('lib/a.mjs', own)?.suffixes, ['.test.mjs']);
     assert.equal(sourceRule('lib/a.test.mjs', own), null);
   });
 });
@@ -224,11 +229,11 @@ test('parseArgs reads every option, and refuses a malformed one', () => {
 });
 
 /** Runs main over an in-memory file list. */
-function run(files, argv = TEMPLATE, config = {}) {
-  const out = { log: [], error: [] };
-  const read = (file) => config[file] ?? null;
-  const roots = [];
-  const listFiles = (root) => {
+function run(files: string[] | Error, argv = TEMPLATE, config: Record<string, string> = {}) {
+  const out: { log: string[]; error: string[] } = { log: [], error: [] };
+  const read = (file: string) => config[file] ?? null;
+  const roots: string[] = [];
+  const listFiles = (root: string) => {
     roots.push(root);
     if (files instanceof Error) throw files;
     return files;
@@ -296,7 +301,7 @@ const TEMPLATE_FILE = JSON.stringify({
   },
   docs: { architecture: ['scripts/'] },
 });
-const withFile = (text) => ({ '/repo/app-tooling.json': text });
+const withFile = (text: string) => ({ '/repo/app-tooling.json': text });
 
 describe('app-tooling.json', () => {
   test('with no flags the rules come from the file, and give what the flags gave', () => {
@@ -394,22 +399,25 @@ describe('app-tooling.json', () => {
       '{"testSiblings":{"mirror":{"src/app":"src/__tests__/app/"}}}',
       /maps a directory to a directory, each ending in a slash/,
     ],
-  ]) {
+  ] as [string, string, RegExp][]) {
     test(`a file with ${what} exits 2 with the reason`, () => {
       const { code, error, roots } = run(TREE, [], withFile(file));
       assert.equal(code, 2);
       assert.equal(error.length, 1);
-      assert.match(error[0], reason);
+      assert.match(error[0] as string, reason);
       assert.deepEqual(roots, [], 'nothing is listed once the file is wrong');
     });
   }
 
   test('the file is read from --root', () => {
-    const read = [];
+    const read: string[] = [];
     main(['--root', 'app'], {
       cwd: '/w',
       listFiles: () => [],
-      read: (file) => (read.push(file), null),
+      read: (file) => {
+        read.push(file);
+        return null;
+      },
       log: () => {},
       error: () => {},
     });
@@ -417,7 +425,7 @@ describe('app-tooling.json', () => {
   });
 });
 
-const dirs = [];
+const dirs: string[] = [];
 after(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
@@ -431,7 +439,7 @@ test('as a command it lists the tracked and the untracked files git does not ign
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
     GIT_CONFIG_GLOBAL: '/dev/null',
   };
-  const git = (...args) => execFileSync('git', args, { cwd: root, env });
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, env });
   git('init', '-q');
   mkdirSync(path.join(root, 'lib'));
   writeFileSync(path.join(root, '.gitignore'), 'build/\n');
@@ -464,8 +472,8 @@ test('as a command it lists the tracked and the untracked files git does not ign
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], { log: (line) => out.push(line), error: (line) => err.push(line) });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +check-test-siblings(?: |$)/m);

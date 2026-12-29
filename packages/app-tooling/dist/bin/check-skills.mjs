@@ -26,7 +26,7 @@ export function findSkillSuites(root) {
         .filter((entry) => entry.isDirectory())
         .map((entry) => path.posix.join(SKILLS_DIR, entry.name, SUITE))
         .filter((suite) => existsSync(path.join(root, suite)))
-        .sort();
+        .toSorted();
 }
 export function parseArgs(argv, cwd) {
     let root = cwd;

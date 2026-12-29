@@ -4,8 +4,8 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
-import { BadgeError, COLORS } from '../../src/lib/badge.mts';
 import { coverageModeFor, localEnvironment, renderBadges, main as renderMain } from '../../src/bin/gen-badges.mts';
+import { BadgeError, COLORS } from '../../src/lib/badge.mts';
 
 const tmp = mkdtempSync(path.join(tmpdir(), 'badge-render-'));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -14,7 +14,7 @@ after(() => rmSync(tmp, { recursive: true, force: true }));
 let n = 0;
 const outDir = () => path.join(tmp, `out-${++n}`);
 
-const summaryWith = (covered, total) => ({
+const summaryWith = (covered: number, total: number) => ({
   total: { lines: { covered, total, skipped: 0, pct: (covered / total) * 100 } },
 });
 
@@ -137,9 +137,9 @@ describe('renderBadges', () => {
 
 /** Captures what a `main` writes, instead of letting it reach the test output. */
 const capture = () => {
-  const out = [];
-  const err = [];
-  return { out, err, io: { log: (line) => out.push(line), error: (line) => err.push(line) } };
+  const out: string[] = [];
+  const err: string[] = [];
+  return { out, err, io: { log: (line: string) => out.push(line), error: (line: string) => err.push(line) } };
 };
 
 const HERE = path.join(import.meta.dirname, '..', '..');
@@ -148,7 +148,7 @@ const HERE = path.join(import.meta.dirname, '..', '..');
  * Runs a badge script as a command, in `cwd`. The environment is inherited so
  * the coverage run (NODE_V8_COVERAGE) sees the child too.
  */
-const runScript = (script, args, { cwd, env = {} }) =>
+const runScript = (script: string, args: string[], { cwd, env = {} }: { cwd: string; env?: NodeJS.ProcessEnv }) =>
   spawnSync(process.execPath, [path.join(HERE, 'src', 'bin', script), ...args], {
     cwd,
     encoding: 'utf8',
@@ -166,7 +166,7 @@ describe('render main', () => {
   test('a badge error exits 1 with the reason', () => {
     const { err, io } = capture();
     assert.equal(renderMain([], { BADGE_OUT_DIR: outDir(), BADGE_COVERAGE: 'skip' }, io), 1);
-    assert.match(err[0], /unknown job result ""/);
+    assert.match(err[0] as string, /unknown job result ""/);
   });
 
   test('an unrecognised security verdict exits 1 with the reason', () => {
@@ -178,7 +178,7 @@ describe('render main', () => {
       BADGE_SECURITY: '{"verdict":"nope"}',
     };
     assert.equal(renderMain([], env, io), 1);
-    assert.match(err[0], /unknown verdict/);
+    assert.match(err[0] as string, /unknown verdict/);
   });
 
   test('an error that is not a badge error is not swallowed', () => {
@@ -205,11 +205,11 @@ describe('render main', () => {
   });
 
   test('--local reads the security verdict the last scan left, or the one it is given, even empty', () => {
-    const read = (file) => (file === path.join('.security', 'verdict.json') ? '{"verdict":"pass"}' : '');
+    const read = (file: string) => (file === path.join('.security', 'verdict.json') ? '{"verdict":"pass"}' : '');
     assert.equal(localEnvironment({}, read).BADGE_SECURITY, '{"verdict":"pass"}');
     assert.equal(localEnvironment({ BADGE_SECURITY: '' }, read).BADGE_SECURITY, '');
     assert.equal(localEnvironment({ BADGE_SECURITY: 'x' }, read).BADGE_SECURITY, 'x');
-    const elsewhere = (file) => (file === path.join('out', 'verdict.json') ? 'v' : '');
+    const elsewhere = (file: string) => (file === path.join('out', 'verdict.json') ? 'v' : '');
     assert.equal(localEnvironment({ SECURITY_DIR: 'out' }, elsewhere).BADGE_SECURITY, 'v');
   });
 
@@ -276,9 +276,13 @@ describe('render main', () => {
 });
 
 test('renderMain answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
-  const code = await renderMain(['--help'], {}, { log: (line) => out.push(line), error: (line) => err.push(line) });
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await renderMain(
+    ['--help'],
+    {},
+    { log: (line: string) => out.push(line), error: (line: string) => err.push(line) },
+  );
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +gen-badges(?: |$)/m);
   assert.deepEqual(err, []);

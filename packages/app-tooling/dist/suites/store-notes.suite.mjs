@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { discoverLocales } from '../bin/gen-store-notes.mjs';
 import { startOpenAiStub, systemPrompt } from '../lib/openai-stub.mjs';
-import { generatorEnvironment, promptProblem, RELEASE_BODY, skippedLocaleDirectories } from '../lib/store-notes-inputs.mjs';
+import { generatorEnvironment, promptProblem, RELEASE_BODY, skippedLocaleDirectories, } from '../lib/store-notes-inputs.mjs';
 const root = process.env.APP_ROOT;
 if (!root)
     throw new Error('APP_ROOT is not set: run the app suites through test-app');
@@ -51,10 +51,10 @@ test('every locale directory of the store listing is one the generator writes no
 test('without a model, every locale gets notes for a release', async () => {
     const { code, stderr, notes } = await generate();
     assert.equal(code, 0, stderr);
-    assert.deepEqual(Object.keys(notes).sort(), [...locales].sort());
+    assert.deepEqual(Object.keys(notes).toSorted(), [...locales].toSorted());
     for (const locale of locales) {
         for (const store of ['testflight', 'play', 'appstore'])
-            assert.notEqual(notes[locale][store].trim(), '', `${locale} ${store}`);
+            assert.notEqual(notes[locale]?.[store].trim(), '', `${locale} ${store}`);
     }
 });
 test("with a model, the app's prompt reaches it and every locale takes its answer", async () => {
@@ -74,7 +74,7 @@ test("with a model, the app's prompt reaches it and every locale takes its answe
         assert.equal(stub.requests.length, 1);
         assert.ok(systemPrompt(stub.requests[0].body).includes(prompt.trim()), "the model's system prompt does not carry store-notes.prompt.md");
         for (const locale of locales)
-            assert.equal(notes[locale].testflight, `Notes for ${locale}.`);
+            assert.equal(notes[locale]?.testflight, `Notes for ${locale}.`);
     }
     finally {
         await stub.close();

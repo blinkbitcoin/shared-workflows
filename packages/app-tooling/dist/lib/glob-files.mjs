@@ -7,7 +7,10 @@ import { readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 /** A single segment as an anchored regular expression: `*` is any run of characters but `/`. */
 export function segmentPattern(segment) {
-    return new RegExp(`^${segment.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')}$`);
+    return new RegExp(`^${segment
+        .split('*')
+        .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+        .join('[^/]*')}$`);
 }
 /**
  * The relative paths under `root` that match `pattern`, sorted, files and
@@ -56,5 +59,5 @@ export function globFiles(root, pattern) {
     };
     walk('', segments);
     found.delete('');
-    return [...found].sort();
+    return [...found].toSorted();
 }

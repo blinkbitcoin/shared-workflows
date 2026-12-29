@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import {
   androidFindings,
   attributeValue,
+  type BinaryOptions,
   findAll,
   iosFindings,
   main,
@@ -16,12 +17,22 @@ import {
 
 const here = path.join(import.meta.dirname, '..', '..');
 const NS = 'http://schemas.android.com/apk/res/android';
-const OPTIONS = { androidPermissions: [], exportedComponents: [], atsExceptionDomains: [] };
-const rules = (findings) => findings.map((f) => f.ruleId);
+const OPTIONS: BinaryOptions = { androidPermissions: [], exportedComponents: [], atsExceptionDomains: [] };
+const rules = (findings: { ruleId?: string }[]) => findings.map((f) => f.ruleId);
 
 // The shape `aapt2 dump xmltree` prints, trimmed to what the checks read.
-const attr = (depth, name, value) => `${' '.repeat(depth)}A: ${NS}:${name}(0x01010000)=${value}`;
-const manifest = ({ application = [], permissions = [], components = [] } = {}) =>
+const attr = (depth: number, name: string, value: string) =>
+  `${' '.repeat(depth)}A: ${NS}:${name}(0x01010000)=${value}`;
+type Attribute = [name: string, value: string];
+const manifest = ({
+  application = [],
+  permissions = [],
+  components = [],
+}: {
+  application?: Attribute[];
+  permissions?: string[];
+  components?: string[];
+} = {}) =>
   [
     'N: android=http://schemas.android.com/apk/res/android (line=2)',
     '  E: manifest (line=2)',
@@ -35,7 +46,7 @@ const manifest = ({ application = [], permissions = [], components = [] } = {}) 
     ...components,
   ].join('\n');
 
-const SAFE_APP = [
+const SAFE_APP: Attribute[] = [
   ['allowBackup', 'true'],
   ['fullBackupContent', '@0x7f140006'],
 ];
@@ -46,7 +57,7 @@ const SIGNED_V2 = [
   'Signer #1 key size (bits): 2048',
 ].join('\n');
 
-const android = (overrides) =>
+const android = (overrides: Partial<Parameters<typeof androidFindings>[0]> = {}) =>
   androidFindings({
     manifest: parseXmlTree(manifest({ application: SAFE_APP })),
     nsc: null,
@@ -80,12 +91,12 @@ test('parseXmlTree rebuilds the nesting from indentation, text nodes included', 
     tree.children.map((n) => n.name),
     ['a', 'd'],
   );
-  assert.equal(tree.children[0].attrs.plain, '1');
+  assert.equal(tree.children[0]?.attrs.plain, '1');
   assert.deepEqual(
-    tree.children[0].children.map((n) => n.name),
+    tree.children[0]?.children.map((n) => n.name),
     ['b', 'c'],
   );
-  assert.equal(findAll(tree, 'b')[0].attrs.text, 'hello');
+  assert.equal(findAll(tree, 'b')[0]?.attrs.text, 'hello');
   // An attribute or text before any element has nowhere to go and is dropped.
   assert.deepEqual(parseXmlTree("A: x=1\nT: 'y'").children, []);
 });
@@ -115,7 +126,7 @@ test('debuggable is critical (MASTG-TEST-0226) and cleartext is high (MASTG-TEST
 });
 
 test('backups with no rules are MASTG-TEST-0262; rules or allowBackup=false clear it', () => {
-  const tree = (application) => parseXmlTree(manifest({ application }));
+  const tree = (application: Attribute[]) => parseXmlTree(manifest({ application }));
   assert.deepEqual(rules(android({ manifest: tree([['allowBackup', 'true']]) })), ['MASTG-TEST-0262']);
   assert.deepEqual(rules(android({ manifest: tree([]) })), ['MASTG-TEST-0262']);
   assert.deepEqual(android({ manifest: tree([['allowBackup', 'false']]) }), []);
@@ -137,17 +148,17 @@ test('a dangerous permission is medium unless allowlisted (MASTG-TEST-0254)', ()
   const allowed = { ...OPTIONS, androidPermissions: ['android.permission.CAMERA'] };
   const findings = android({ manifest: tree, options: allowed });
   assert.equal(findings.length, 1);
-  assert.match(findings[0].message, /SYSTEM_ALERT_WINDOW/);
+  assert.match(findings[0]?.message as string, /SYSTEM_ALERT_WINDOW/);
 });
 
 test('an exported component with no permission is reported under its own MASTG test', () => {
-  const component = (kind, name, extra = []) => [
+  const component = (kind: string, name: string, extra: string[] = []) => [
     `          E: ${kind} (line=9)`,
     attr(12, 'name', `"${name}" (Raw: "${name}")`),
     ...extra,
   ];
   const exported = attr(12, 'exported', 'true');
-  const filter = (action, category) => [
+  const filter = (action: string, category: string) => [
     '              E: intent-filter (line=10)',
     '                  E: action (line=11)',
     attr(20, 'name', `"${action}" (Raw: "${action}")`),
@@ -228,10 +239,10 @@ test('the network security config: cleartext is MASTG-TEST-0235, user CAs MASTG-
     'MASTG-TEST-0235',
     'MASTG-TEST-0286',
   ]);
-  assert.match(findings[0].message, /for every domain/);
-  assert.match(findings[1].message, /for legacy\.example\.com/);
-  assert.match(findings[2].message, /for a domain$/);
-  assert.match(findings[3].message, /for \(unnamed\)/);
+  assert.match(findings[0]?.message as string, /for every domain/);
+  assert.match(findings[1]?.message as string, /for legacy\.example\.com/);
+  assert.match(findings[2]?.message as string, /for a domain$/);
+  assert.match(findings[3]?.message as string, /for \(unnamed\)/);
 });
 
 test('v1-only signing is MASTG-TEST-0224 and a short key MASTG-TEST-0225', () => {
@@ -255,7 +266,7 @@ test('iOS: get-task-allow is critical (MASTG-TEST-0261)', () => {
     options: OPTIONS,
   });
   assert.deepEqual(rules(findings), ['MASTG-TEST-0261']);
-  assert.equal(findings[0].severity, 'critical');
+  assert.equal(findings[0]?.severity, 'critical');
   assert.deepEqual(
     iosFindings({
       info: {},
@@ -296,7 +307,7 @@ test('iOS: App Transport Security exceptions (MASTG-TEST-0322, MASTG-TEST-0342)'
     'MASTG-TEST-0342',
     'MASTG-TEST-0342',
   ]);
-  assert.match(findings[2].message, /cleartext HTTP to legacy\.example\.com, which is not in/);
+  assert.match(findings[2]?.message as string, /cleartext HTTP to legacy\.example\.com, which is not in/);
 });
 
 test('parseArgs reads flag pairs and repeats --note', () => {
@@ -308,17 +319,20 @@ test('parseArgs reads flag pairs and repeats --note', () => {
   assert.throws(() => parseArgs(['--ios-info']), /expected --flag value/);
 });
 
-const withFiles = (files, fn) => {
+const withFiles = <Name extends string>(
+  files: Record<Name, string>,
+  fn: (paths: Record<Name, string>, dir: string) => void,
+) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'binaries-'));
   try {
     const paths = Object.fromEntries(
-      Object.entries(files).map(([name, content]) => {
+      Object.entries<string>(files).map(([name, content]) => {
         const file = path.join(dir, name);
         writeFileSync(file, content);
         return [name, file];
       }),
-    );
-    return fn(paths, dir);
+    ) as Record<Name, string>;
+    fn(paths, dir);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -335,7 +349,7 @@ test('main runs both platforms and writes one SARIF document', () => {
       'entitlements.json': JSON.stringify({ 'get-task-allow': true }),
     },
     (f, dir) => {
-      const out = [];
+      const out: string[] = [];
       const code = main(
         [
           '--android-manifest',
@@ -349,10 +363,10 @@ test('main runs both platforms and writes one SARIF document', () => {
           '--ios-entitlements',
           f['entitlements.json'],
         ],
-        { log: (l) => out.push(l), env: { SECURITY_SETTINGS_FILE: path.join(dir, 'none.json') } },
+        { log: (l: string) => out.push(l), env: { SECURITY_SETTINGS_FILE: path.join(dir, 'none.json') } },
       );
       assert.equal(code, 0);
-      const run = JSON.parse(out[0]).runs[0];
+      const run = JSON.parse(out[0] as string).runs[0];
       assert.equal(run.invocations[0].executionSuccessful, true);
       assert.deepEqual(rules(run.results), [
         'MASTG-TEST-0226',
@@ -369,7 +383,7 @@ test('main runs both platforms and writes one SARIF document', () => {
 
 test('a note means part of the checks did not run: the run is skipped, not clean', () => {
   withFiles({ 'info.json': '{}' }, (f, dir) => {
-    const out = [];
+    const out: string[] = [];
     main(
       [
         '--ios-entitlements',
@@ -380,29 +394,29 @@ test('a note means part of the checks did not run: the run is skipped, not clean
         'aapt2 is not installed: those checks did not run',
       ],
       {
-        log: (l) => out.push(l),
+        log: (l: string) => out.push(l),
         env: { SECURITY_SETTINGS_FILE: path.join(dir, 'none.json') },
       },
     );
-    const [invocation] = JSON.parse(out[0]).runs[0].invocations;
+    const [invocation] = JSON.parse(out[0] as string).runs[0].invocations;
     assert.equal(invocation.executionSuccessful, false);
     assert.match(invocation.toolExecutionNotifications[0].message.text, /^skipped: aapt2 is not installed/);
   });
 });
 
 test('main with no evidence at all is a clean, empty run; a bad flag exits 2', () => {
-  const out = [];
-  const errors = [];
+  const out: string[] = [];
+  const errors: string[] = [];
   assert.equal(
     main([], {
-      log: (l) => out.push(l),
+      log: (l: string) => out.push(l),
       env: { SECURITY_SETTINGS_FILE: '/nonexistent/policy.json' },
     }),
     0,
   );
-  assert.deepEqual(JSON.parse(out[0]).runs[0].results, []);
-  assert.equal(main(['oops'], { error: (l) => errors.push(l) }), 2);
-  assert.match(errors[0], /^security-binaries\.mjs: expected --flag value/);
+  assert.deepEqual(JSON.parse(out[0] as string).runs[0].results, []);
+  assert.equal(main(['oops'], { error: (l: string) => errors.push(l) }), 2);
+  assert.match(errors[0] as string, /^security-binaries\.mjs: expected --flag value/);
 });
 
 test('runs as a script', () => {
@@ -417,11 +431,11 @@ test('runs as a script', () => {
 
 test('main with a manifest and no signer output still checks the manifest', () => {
   withFiles({ 'manifest.txt': manifest({ application: SAFE_APP }) }, (f, dir) => {
-    const out = [];
+    const out: string[] = [];
     main(['--android-manifest', f['manifest.txt'], '--android-file', 'x.apk'], {
-      log: (l) => out.push(l),
+      log: (l: string) => out.push(l),
       env: { SECURITY_SETTINGS_FILE: path.join(dir, 'none.json') },
     });
-    assert.deepEqual(JSON.parse(out[0]).runs[0].results, []);
+    assert.deepEqual(JSON.parse(out[0] as string).runs[0].results, []);
   });
 });

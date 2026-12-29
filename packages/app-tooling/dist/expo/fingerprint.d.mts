@@ -25,13 +25,12 @@ export declare const SOURCE_SKIPS: string[];
  * projects and are deliberately left fingerprinted.
  */
 export declare const IGNORE_PATHS: string[];
-/**
- * @param {object} [options]
- * @param {string[]} [options.ignorePaths] appended to the generic list
- */
-export declare function createFingerprintConfig({ ignorePaths }?: {
-    ignorePaths?: never[] | undefined;
-}): {
+export interface FingerprintPresetOptions {
+    /** Appended to the generic list. */
+    ignorePaths?: string[];
+}
+export interface FingerprintConfig {
     sourceSkips: string[];
     ignorePaths: string[];
-};
+}
+export declare function createFingerprintConfig({ ignorePaths }?: FingerprintPresetOptions): FingerprintConfig;

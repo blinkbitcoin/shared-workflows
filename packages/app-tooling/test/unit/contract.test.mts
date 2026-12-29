@@ -8,10 +8,50 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import type { Contract, ProfileName } from '../../src/bin/check-contract.mts';
 
-const read = (file) => JSON.parse(readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8'));
-const CONTRACT = read('contract.json');
-const SCHEMA = read('contract.schema.json');
+/** The keywords of a schema this validator reads. */
+interface Schema {
+  $schema?: string;
+  $ref?: string;
+  $defs?: Record<string, Schema>;
+  type?: string;
+  enum?: unknown[];
+  const?: unknown;
+  anyOf?: Schema[];
+  allOf?: Schema[];
+  if?: Schema;
+  then?: Schema;
+  minLength?: number;
+  pattern?: string;
+  minItems?: number;
+  uniqueItems?: boolean;
+  items?: Schema;
+  minProperties?: number;
+  required?: string[];
+  propertyNames?: Schema;
+  properties?: Record<string, Schema>;
+  additionalProperties?: false | Schema;
+}
+
+/** contract.schema.json, with the definitions the tests name. */
+type ContractSchema = Schema & {
+  $defs: {
+    kind: { enum: string[] };
+    profileName: { enum: string[] };
+    profile: { properties: Record<string, Schema> };
+  };
+};
+
+/** A copy of the contract as a case breaks it: any field may be written or removed. */
+interface Breakable {
+  requirements: [Record<string, unknown>, ...Record<string, unknown>[]];
+  profiles: { web: Record<string, unknown>; security?: Record<string, unknown>; nightly?: unknown };
+}
+
+const read = (file: string): unknown => JSON.parse(readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8'));
+const CONTRACT = read('contract.json') as Contract & { $schema?: string };
+const SCHEMA = read('contract.schema.json') as ContractSchema;
 
 // Keywords that only describe: they never make an instance invalid.
 const ANNOTATIONS = new Set(['$schema', '$id', '$comment', 'title', 'description']);
@@ -32,69 +72,73 @@ const ASSERTIONS = new Set([
   '$ref',
 ]);
 
-const typeOf = (value) => (value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value);
-const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const typeOf = (value: unknown) => (value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value);
+const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Every problem with `value` against `schema`, as `<path>: <what>` lines; empty when it is valid. */
-function validate(value, schema, root = schema, at = '$') {
-  if (schema.$ref) return validate(value, root.$defs[schema.$ref.replace('#/$defs/', '')], root, at);
-  const problems = [];
+function validate(value: unknown, schema: Schema, root: Schema = schema, at = '$'): string[] {
+  if (schema.$ref) return validate(value, root.$defs?.[schema.$ref.replace('#/$defs/', '')] as Schema, root, at);
+  const problems: string[] = [];
   const type = typeOf(value);
   if (schema.type && schema.type !== type) return [`${at}: is ${type}, not ${schema.type}`];
   if (schema.enum && !schema.enum.some((option) => equal(option, value)))
     problems.push(`${at}: ${JSON.stringify(value)} is not one of ${schema.enum.join(', ')}`);
   if ('const' in schema && !equal(schema.const, value)) problems.push(`${at}: must be ${JSON.stringify(schema.const)}`);
-  if (schema.anyOf && schema.anyOf.every((option) => validate(value, option, root, at).length > 0))
+  if (schema.anyOf?.every((option) => validate(value, option, root, at).length > 0))
     problems.push(`${at}: matches none of its allowed shapes`);
   for (const part of schema.allOf ?? []) problems.push(...validate(value, part, root, at));
   if (schema.if && validate(value, schema.if, root, at).length === 0)
-    problems.push(...validate(value, schema.then, root, at));
+    problems.push(...validate(value, schema.then as Schema, root, at));
   if (type === 'string') {
-    if (value.length < (schema.minLength ?? 0)) problems.push(`${at}: shorter than ${schema.minLength}`);
-    if (schema.pattern && !new RegExp(schema.pattern, 'u').test(value))
+    const text = value as string;
+    if (text.length < (schema.minLength ?? 0)) problems.push(`${at}: shorter than ${schema.minLength}`);
+    if (schema.pattern && !new RegExp(schema.pattern, 'u').test(text))
       problems.push(`${at}: does not match ${schema.pattern}`);
   }
   if (type === 'array') {
-    if (value.length < (schema.minItems ?? 0)) problems.push(`${at}: fewer than ${schema.minItems} items`);
-    if (schema.uniqueItems && new Set(value.map((item) => JSON.stringify(item))).size !== value.length)
+    const items = value as unknown[];
+    if (items.length < (schema.minItems ?? 0)) problems.push(`${at}: fewer than ${schema.minItems} items`);
+    if (schema.uniqueItems && new Set(items.map((item) => JSON.stringify(item))).size !== items.length)
       problems.push(`${at}: repeats an item`);
-    if (schema.items) value.forEach((item, i) => problems.push(...validate(item, schema.items, root, `${at}[${i}]`)));
+    const each = schema.items;
+    if (each) for (const [i, item] of items.entries()) problems.push(...validate(item, each, root, `${at}[${i}]`));
   }
   if (type === 'object') {
-    const keys = Object.keys(value);
+    const object = value as Record<string, unknown>;
+    const keys = Object.keys(object);
     if (keys.length < (schema.minProperties ?? 0))
       problems.push(`${at}: fewer than ${schema.minProperties} properties`);
-    for (const key of schema.required ?? []) if (!(key in value)) problems.push(`${at}: has no ${key}`);
+    for (const key of schema.required ?? []) if (!(key in object)) problems.push(`${at}: has no ${key}`);
     for (const key of keys) {
       if (schema.propertyNames) problems.push(...validate(key, schema.propertyNames, root, `${at} key ${key}`));
       const own = schema.properties?.[key];
-      if (own) problems.push(...validate(value[key], own, root, `${at}.${key}`));
+      if (own) problems.push(...validate(object[key], own, root, `${at}.${key}`));
       else if (schema.additionalProperties === false) problems.push(`${at}: unknown property ${key}`);
       else if (schema.additionalProperties)
-        problems.push(...validate(value[key], schema.additionalProperties, root, `${at}.${key}`));
+        problems.push(...validate(object[key], schema.additionalProperties, root, `${at}.${key}`));
     }
   }
   return problems;
 }
 
 /** Every keyword the schema uses, at any depth. */
-function keywords(schema, found = new Set()) {
+function keywords(schema: object, found = new Set<string>()) {
   for (const [key, value] of Object.entries(schema)) {
     found.add(key);
-    if (SCHEMA_MAPS.has(key)) for (const sub of Object.values(value)) keywords(sub, found);
-    if (ONE_SCHEMA.has(key) && typeof value === 'object') keywords(value, found);
-    if (SCHEMA_LISTS.has(key)) for (const sub of value) keywords(sub, found);
+    if (SCHEMA_MAPS.has(key)) for (const sub of Object.values(value as Record<string, object>)) keywords(sub, found);
+    if (ONE_SCHEMA.has(key) && typeof value === 'object') keywords(value as object, found);
+    if (SCHEMA_LISTS.has(key)) for (const sub of value as object[]) keywords(sub, found);
   }
   return found;
 }
 
 /** The contract with one change made to a copy. */
-const mutated = (change) => {
-  const copy = structuredClone(CONTRACT);
+const mutated = (change: (copy: Breakable) => unknown) => {
+  const copy = structuredClone(CONTRACT) as unknown as Breakable;
   change(copy);
   return copy;
 };
-const problemsOf = (contract) => validate(contract, SCHEMA);
+const problemsOf = (contract: unknown) => validate(contract, SCHEMA);
 
 test('the schema uses only the keywords this validator checks', () => {
   const known = new Set([...ANNOTATIONS, ...SCHEMA_MAPS, ...ONE_SCHEMA, ...SCHEMA_LISTS, ...ASSERTIONS]);
@@ -122,7 +166,9 @@ test('a requirement with no kind, an unknown kind, or a wrong type is malformed'
   assert.deepEqual(problemsOf(mutated((c) => (c.requirements[0].target = []))), [
     '$.requirements[0].target: matches none of its allowed shapes',
   ]);
-  assert.deepEqual(problemsOf(mutated((c) => (c.requirements = {}))), ['$.requirements: is object, not array']);
+  assert.deepEqual(problemsOf(mutated((c) => (c.requirements = {} as never))), [
+    '$.requirements: is object, not array',
+  ]);
 });
 
 test('a requirement naming a profile the contract does not have is malformed', () => {
@@ -132,7 +178,8 @@ test('a requirement naming a profile the contract does not have is malformed', (
 });
 
 test('every other field a requirement can carry is held to its shape', () => {
-  const one = (change) => problemsOf(mutated((c) => change(c.requirements[0])));
+  const one = (change: (requirement: Record<string, unknown>) => unknown) =>
+    problemsOf(mutated((c) => change(c.requirements[0])));
   assert.deepEqual(
     one((r) => (r.toggle = 'check.yml')),
     ['$.requirements[0].toggle: matches none of its allowed shapes'],
@@ -174,17 +221,20 @@ test('every other field a requirement can carry is held to its shape', () => {
     ['$.requirements[0].id: does not match ^[a-z-]+\\.[a-z0-9-]+$'],
   );
   const lane = CONTRACT.requirements.findIndex((r) => r.kind === 'lane-environment');
-  assert.deepEqual(problemsOf(mutated((c) => delete c.requirements[lane].prefix)), [
+  assert.deepEqual(problemsOf(mutated((c) => delete c.requirements[lane]?.prefix)), [
     `$.requirements[${lane}]: has no prefix`,
   ]);
   const mentions = CONTRACT.requirements.findIndex((r) => r.kind === 'file-mentions');
-  assert.deepEqual(problemsOf(mutated((c) => delete c.requirements[mentions].files)), [
+  assert.deepEqual(problemsOf(mutated((c) => delete c.requirements[mentions]?.files)), [
     `$.requirements[${mentions}]: has no files`,
   ]);
-  assert.deepEqual(problemsOf(mutated((c) => (c.requirements[mentions].target = 'ANDROID_UPLOAD_STORE_FILE'))), [
-    `$.requirements[${mentions}].target: is string, not array`,
-  ]);
-  assert.deepEqual(problemsOf(mutated((c) => (c.requirements[mentions].files = []))), [
+  assert.deepEqual(
+    problemsOf(
+      mutated((c) => ((c.requirements[mentions] as Record<string, unknown>).target = 'ANDROID_UPLOAD_STORE_FILE')),
+    ),
+    [`$.requirements[${mentions}].target: is string, not array`],
+  );
+  assert.deepEqual(problemsOf(mutated((c) => ((c.requirements[mentions] as Record<string, unknown>).files = []))), [
     `$.requirements[${mentions}].files: fewer than 1 items`,
   ]);
 });
@@ -202,7 +252,7 @@ test('the profiles are all there, each by its workflow files', () => {
     '$.profiles.web.makeCi: must be true',
   ]);
   assert.deepEqual(problemsOf(mutated((c) => (c.profiles.web.title = ''))), ['$.profiles.web.title: shorter than 1']);
-  assert.deepEqual(problemsOf(mutated((c) => (c.profiles = {}))).length, 8);
+  assert.deepEqual(problemsOf(mutated((c) => (c.profiles = {} as never))).length, 8);
   assert.deepEqual(problemsOf({ profiles: CONTRACT.profiles, requirements: [] }), [
     '$.requirements: fewer than 1 items',
   ]);
@@ -218,7 +268,7 @@ test('the validator checks minProperties, which the contract schema leaves to re
 });
 
 test('every workflow a profile names is a workflow file of this repository, in one profile only', () => {
-  const owner = new Map();
+  const owner = new Map<string, string>();
   for (const [profile, { workflows }] of Object.entries(CONTRACT.profiles)) {
     for (const name of workflows) {
       assert.ok(
@@ -239,7 +289,7 @@ test("a requirement's own workflow and toggle are workflows of its profile, and 
       assert.ok(workflows.includes(name), `${r.id}: ${name} is not a ${r.profile} workflow`);
     if (r.toggle)
       assert.ok(
-        workflows.includes(r.toggle.split(':')[0]),
+        workflows.includes(r.toggle.split(':')[0] as string),
         `${r.id}: ${r.toggle} is not a ${r.profile} workflow's input`,
       );
     assert.ok(r.id.startsWith(`${r.kind}.`), `${r.id}: does not start with ${r.kind}.`);
@@ -247,13 +297,14 @@ test("a requirement's own workflow and toggle are workflows of its profile, and 
 });
 
 test('the profiles a repository with no caller is held to, and the make ci profiles, are checks and unit', () => {
-  const flagged = (flag) => Object.keys(CONTRACT.profiles).filter((name) => CONTRACT.profiles[name][flag]);
+  const flagged = (flag: 'withoutCaller' | 'makeCi') =>
+    (Object.keys(CONTRACT.profiles) as ProfileName[]).filter((name) => CONTRACT.profiles[name][flag]);
   assert.deepEqual(flagged('withoutCaller'), ['checks', 'unit']);
   assert.deepEqual(flagged('makeCi'), ['checks', 'unit']);
 });
 
 test('$schema-notes explains every profile field the schema allows', () => {
   for (const field of Object.keys(SCHEMA.$defs.profile.properties).filter((name) => name !== '$comment')) {
-    assert.ok(CONTRACT['$schema-notes'][`profiles.${field}`], `no $schema-notes entry for profiles.${field}`);
+    assert.ok(CONTRACT['$schema-notes']?.[`profiles.${field}`], `no $schema-notes entry for profiles.${field}`);
   }
 });

@@ -9,7 +9,7 @@ import { main, parseArgs } from '../../src/bin/resolve-code-scanning-config.mts'
 import { yamlList } from '../../src/lib/codeql-config.mts';
 
 const BIN = fileURLToPath(new URL('../../src/bin/resolve-code-scanning-config.mts', import.meta.url));
-let work;
+let work: string;
 before(() => {
   work = mkdtempSync(path.join(tmpdir(), 'resolve-code-scanning-'));
 });
@@ -17,7 +17,7 @@ after(() => {
   rmSync(work, { recursive: true, force: true });
 });
 
-const repo = (own) => {
+const repo = (own?: string) => {
   const dir = mkdtempSync(path.join(work, 'repo-'));
   if (own !== undefined) {
     mkdirSync(path.join(dir, '.github', 'codeql'), { recursive: true });
@@ -25,9 +25,13 @@ const repo = (own) => {
   }
   return dir;
 };
-const run = (dir, argv) => {
-  const out = { log: [], error: [] };
-  const code = main(argv, { cwd: dir, log: (line) => out.log.push(line), error: (line) => out.error.push(line) });
+const run = (dir: string, argv: string[]) => {
+  const out: { log: string[]; error: string[] } = { log: [], error: [] };
+  const code = main(argv, {
+    cwd: dir,
+    log: (line: string) => out.log.push(line),
+    error: (line: string) => out.error.push(line),
+  });
   return { code, ...out };
 };
 
@@ -74,7 +78,7 @@ test('a key the merge does not carry fails, and nothing is written', () => {
   const dir = repo('paths:\n  - src\n');
   const r = run(dir, ['--out', 'o.yml']);
   assert.equal(r.code, 1);
-  assert.match(r.error[0], /^::error::\.github\/codeql\/codeql-config\.yml sets paths, which the merge/);
+  assert.match(r.error[0] as string, /^::error::\.github\/codeql\/codeql-config\.yml sets paths, which the merge/);
   assert.ok(!existsSync(path.join(dir, 'o.yml')));
 });
 
@@ -83,7 +87,7 @@ test('a file that cannot be read for another reason than being absent fails', ()
   mkdirSync(path.join(dir, '.github', 'codeql', 'codeql-config.yml'), { recursive: true });
   const r = run(dir, ['--out', 'o.yml']);
   assert.equal(r.code, 1);
-  assert.match(r.error[0], /^::error::\.github\/codeql\/codeql-config\.yml could not be read: /);
+  assert.match(r.error[0] as string, /^::error::\.github\/codeql\/codeql-config\.yml could not be read: /);
 });
 
 test('a bad argument is refused with the usage', () => {
@@ -104,9 +108,12 @@ test('as a command it runs in --root', () => {
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
-  const code = await main(['--help'], { log: (line) => out.push(line), error: (line) => err.push(line) });
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await main(['--help'], {
+    log: (line: string) => out.push(line),
+    error: (line: string) => err.push(line),
+  });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +resolve-code-scanning-config(?: |$)/m);
   assert.deepEqual(err, []);

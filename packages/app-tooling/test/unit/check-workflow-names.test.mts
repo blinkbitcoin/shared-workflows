@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { displayName, main, parseArgs, problems } from '../../src/bin/check-workflow-names.mts';
 
 const SCRIPT = fileURLToPath(new URL('../../src/bin/check-workflow-names.mts', import.meta.url));
-const roots = [];
+const roots: string[] = [];
 after(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
@@ -17,7 +17,10 @@ const TEMPLATE = [
   { prefix: 'ci', display: 'CI' },
   { prefix: 'cd', display: 'CD' },
 ];
-const wf = (file, name) => ({ file, text: name === null ? 'on: push\n' : `name: ${name}\non: push\n` });
+const wf = (file: string, name: string | null) => ({
+  file,
+  text: name === null ? 'on: push\n' : `name: ${name}\non: push\n`,
+});
 
 test('the display name is the top-level name:, unquoted, or null', () => {
   assert.equal(displayName('name: "CI / Web"\non: push\n'), 'CI / Web');
@@ -103,9 +106,9 @@ test('a group without a display name requires only the prefix', () => {
 });
 
 const capture = () => {
-  const out = [];
-  const err = [];
-  return { out, err, io: { log: (l) => out.push(l), error: (l) => err.push(l) } };
+  const out: string[] = [];
+  const err: string[] = [];
+  return { out, err, io: { log: (l: string) => out.push(l), error: (l: string) => err.push(l) } };
 };
 
 test('main reports every problem, an empty directory, one that cannot be read, and bad arguments', () => {
@@ -135,7 +138,7 @@ test('as a command it reads the workflows of --root', () => {
   mkdirSync(path.join(root, '.github/workflows'), { recursive: true });
   writeFileSync(path.join(root, '.github/workflows/ci.yml'), 'name: CI\n');
   writeFileSync(path.join(root, '.github/workflows/cd-beta.yml'), 'name: CD / Beta\n');
-  const run = (...groups) =>
+  const run = (...groups: string[]) =>
     spawnSync(process.execPath, [SCRIPT, '--root', root, ...groups.flatMap((g) => ['--group', g])], {
       encoding: 'utf8',
       env: process.env,
@@ -149,8 +152,8 @@ test('as a command it reads the workflows of --root', () => {
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], { log: (line) => out.push(line), error: (line) => err.push(line) });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +check-workflow-names(?: |$)/m);

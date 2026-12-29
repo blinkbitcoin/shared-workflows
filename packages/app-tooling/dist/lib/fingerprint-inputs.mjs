@@ -32,14 +32,17 @@ export function ignoreFileLines(text) {
  */
 export function fingerprintInputProblems(config, ignoreFileText = '') {
     if (config === null || typeof config !== 'object') {
-        return ['fingerprint.config.js exports no configuration object; export createFingerprintConfig() from @blinkbitcoin/app-tooling/expo/fingerprint'];
+        return [
+            'fingerprint.config.js exports no configuration object; export createFingerprintConfig() from @blinkbitcoin/app-tooling/expo/fingerprint',
+        ];
     }
     const problems = [];
-    const skips = Array.isArray(config.sourceSkips) ? [...config.sourceSkips].sort() : config.sourceSkips;
-    if (JSON.stringify(skips) !== JSON.stringify([...SOURCE_SKIPS].sort())) {
-        problems.push(`fingerprint.config.js's sourceSkips is ${JSON.stringify(config.sourceSkips)}, not ${JSON.stringify(SOURCE_SKIPS)}: a configuration sourceSkips replaces the library's defaults, so both have to be listed`);
+    const { sourceSkips, ignorePaths } = config;
+    const skips = Array.isArray(sourceSkips) ? [...sourceSkips].toSorted() : sourceSkips;
+    if (JSON.stringify(skips) !== JSON.stringify([...SOURCE_SKIPS].toSorted())) {
+        problems.push(`fingerprint.config.js's sourceSkips is ${JSON.stringify(sourceSkips)}, not ${JSON.stringify(SOURCE_SKIPS)}: a configuration sourceSkips replaces the library's defaults, so both have to be listed`);
     }
-    const ignored = new Set([...(Array.isArray(config.ignorePaths) ? config.ignorePaths : []), ...ignoreFileLines(ignoreFileText)]);
+    const ignored = new Set([...(Array.isArray(ignorePaths) ? ignorePaths : []), ...ignoreFileLines(ignoreFileText)]);
     const missing = IGNORE_PATHS.filter((glob) => !ignored.has(glob));
     if (missing.length > 0) {
         problems.push(`the fingerprint does not ignore ${missing.join(', ')}: add them to fingerprint.config.js's ignorePaths (createFingerprintConfig() has them all)`);

@@ -30,6 +30,10 @@ export const SECTIONS = {
 export class ConfigError extends Error {
 }
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+/** Throws the ConfigError that names the file and the reason. */
+function fail(reason) {
+    throw new ConfigError(`${CONFIG_FILE}: ${reason}`);
+}
 /**
  * The section `name` of `app-tooling.json` under `root`, or null when the file
  * or the section is absent. `read(file)` returns the text or null. Throws a
@@ -40,9 +44,6 @@ export function readSection(root, name, read) {
     const text = read(file);
     if (text === null)
         return null;
-    const fail = (reason) => {
-        throw new ConfigError(`${CONFIG_FILE}: ${reason}`);
-    };
     let config;
     try {
         config = JSON.parse(text);
@@ -86,13 +87,11 @@ export function portTable(section) {
     const table = {};
     if (section === null)
         return table;
-    const fail = (reason) => {
-        throw new ConfigError(`${CONFIG_FILE}: ${reason}`);
-    };
     if (section.base !== undefined) {
-        if (!Number.isInteger(section.base) || section.base < 1 || section.base > 65535)
+        const base = section.base;
+        if (!Number.isInteger(base) || base < 1 || base > 65535)
             fail('"ports.base" must be a port number (1-65535)');
-        table.base = section.base;
+        table.base = base;
     }
     if (section.apiPath !== undefined) {
         if (typeof section.apiPath !== 'string' || !section.apiPath.startsWith('/'))
@@ -112,13 +111,14 @@ export function portTable(section) {
             if (!ok)
                 fail(`"ports.services.${key}" needs an integer offset (1 or more), an env variable name in capitals, and what listens there`);
         }
-        const offsets = Object.values(section.services).map((service) => service.offset);
-        const names = Object.values(section.services).map((service) => service.env);
+        const services = section.services;
+        const offsets = Object.values(services).map((service) => service.offset);
+        const names = Object.values(services).map((service) => service.env);
         if (new Set(offsets).size !== offsets.length)
             fail('"ports.services" gives two services the same offset');
         if (new Set(names).size !== names.length)
             fail('"ports.services" gives two services the same env variable');
-        table.services = section.services;
+        table.services = services;
     }
     return table;
 }
@@ -136,9 +136,6 @@ const EXCEPTION_KEYS = ['name', 'reason', 'version', 'until'];
 export function dependencyAgeExceptions(section) {
     if (section === null || section.exceptions === undefined)
         return [];
-    const fail = (reason) => {
-        throw new ConfigError(`${CONFIG_FILE}: ${reason}`);
-    };
     if (!Array.isArray(section.exceptions))
         fail('"dependencyAge.exceptions" must be a list of exceptions');
     return section.exceptions.map((exception, i) => {
@@ -157,7 +154,8 @@ export function dependencyAgeExceptions(section) {
             fail(`${where}.version must be a non-empty string`);
         }
         if (exception.until !== undefined) {
-            const day = /^\d{4}-\d{2}-\d{2}$/.test(exception.until) ? new Date(`${exception.until}T00:00:00Z`) : null;
+            const until = exception.until;
+            const day = /^\d{4}-\d{2}-\d{2}$/.test(until) ? new Date(`${until}T00:00:00Z`) : null;
             if (day === null || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== exception.until) {
                 fail(`${where}.until must be a date, YYYY-MM-DD`);
             }
@@ -178,13 +176,12 @@ export const PREBUILD_ASSERTIONS = {
  * names the first thing wrong, and says what the key takes.
  */
 export function prebuildConfig(section) {
-    const fail = (reason) => {
-        throw new ConfigError(`${CONFIG_FILE}: ${reason}`);
-    };
     if (section === null)
         fail('no "prebuild" section: name at least one scenario');
     const exclude = section.exclude === undefined ? [] : stringList(section.exclude, 'prebuild.exclude');
-    const command = section.command === undefined ? ['./node_modules/.bin/expo', 'prebuild', '--platform', 'all', '--clean', '--no-install'] : stringList(section.command, 'prebuild.command');
+    const command = section.command === undefined
+        ? ['./node_modules/.bin/expo', 'prebuild', '--platform', 'all', '--clean', '--no-install']
+        : stringList(section.command, 'prebuild.command');
     if (command.length === 0)
         fail('"prebuild.command" must name a program');
     if (!isObject(section.scenarios) || Object.keys(section.scenarios).length === 0) {
@@ -210,7 +207,7 @@ export function prebuildConfig(section) {
             const kinds = Object.keys(PREBUILD_ASSERTIONS).filter((kind) => kind in assertion);
             if (kinds.length !== 1)
                 fail(`"${at}" needs exactly one of ${Object.keys(PREBUILD_ASSERTIONS).join(', ')}`);
-            const [kind] = kinds;
+            const kind = kinds[0];
             for (const key of Object.keys(assertion)) {
                 if (!(kind === 'exists' ? [kind, 'message'] : [kind, 'file', 'message']).includes(key))
                     fail(`unknown key "${at}.${key}"; "${kind}" takes ${kind}${kind === 'exists' ? '' : ', file'}, message`);
@@ -219,7 +216,7 @@ export function prebuildConfig(section) {
                 fail(`"${at}.${kind}" must be a non-empty string`);
             if (kind === 'pattern') {
                 try {
-                    new RegExp(assertion.pattern, 's');
+                    RegExp(assertion.pattern, 's');
                 }
                 catch (e) {
                     fail(`"${at}.pattern" is not a regular expression: ${e.message}`);
@@ -229,7 +226,12 @@ export function prebuildConfig(section) {
                 fail(`"${at}.file" must name the files to look in`);
             if (assertion.message !== undefined && typeof assertion.message !== 'string')
                 fail(`"${at}.message" must be a string`);
-            return { kind, value: assertion[kind], file: assertion.file ?? null, message: assertion.message ?? null };
+            return {
+                kind,
+                value: assertion[kind],
+                file: assertion.file ?? null,
+                message: assertion.message ?? null,
+            };
         });
         return { name, label: scenario.label ?? name, env, assertions };
     });

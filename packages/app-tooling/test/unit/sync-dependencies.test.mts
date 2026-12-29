@@ -20,12 +20,23 @@ after(() => rmSync(scratch, { recursive: true, force: true }));
 const devDependencies = readDevDependencies();
 const contract = JSON.parse(readFileSync(new URL('../../contract.json', import.meta.url), 'utf8'));
 const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
-const profiles = (...names) => new Set(names);
+const profiles = (...names: string[]) => new Set(names);
+
+/** A contract row, as far as these cases read it. */
+interface Row {
+  id: string;
+  kind: string;
+  target: string;
+  profile: string;
+  stack?: string;
+}
 
 // --- the devDependencies itself -------------------------------------------------------
 
 test('TypeScript 7.1 or later is pinned as @typescript/native for every app, and check:types runs it, beside the SDK-chosen typescript', () => {
-  const match = /^npm:typescript@(\d+)\.(\d+)\.\d+(?:-[\w.]+)?$/.exec(devDependencies.pins['@typescript/native']);
+  const match = /^npm:typescript@(\d+)\.(\d+)\.\d+(?:-[\w.]+)?$/.exec(
+    devDependencies.pins['@typescript/native'] as string,
+  );
   assert.ok(match, devDependencies.pins['@typescript/native']);
   const [major, minor] = [Number(match[1]), Number(match[2])];
   assert.ok(major > 7 || (major === 7 && minor >= 1), `TypeScript ${major}.${minor} is below the 7.1 minimum`);
@@ -41,7 +52,7 @@ test('every pin is an exact version, with a condition, and every condition names
   // An exact version, or an npm alias of one (`npm:typescript@7.1.0-beta`), prerelease included.
   for (const [name, version] of Object.entries(devDependencies.pins))
     assert.match(version, /^(?:npm:(?:@[\w.-]+\/)?[\w.-]+@)?\d+\.\d+\.\d+(?:-[\w.]+)?$/, name);
-  assert.deepEqual(Object.keys(devDependencies.when).sort(), Object.keys(devDependencies.pins).sort());
+  assert.deepEqual(Object.keys(devDependencies.when).toSorted(), Object.keys(devDependencies.pins).toSorted());
   for (const name of Object.keys(devDependencies.expoInstall))
     assert.ok(!(name in devDependencies.pins), `${name} is SDK-tied and also pinned`);
   const known = new Set(Object.keys(contract.profiles));
@@ -52,7 +63,7 @@ test('every pin is an exact version, with a condition, and every condition names
 });
 
 test('every package the contract requires is pinned or added with expo install, under the same profile and stack', () => {
-  for (const row of contract.requirements.filter((r) => r.kind === 'package-dep')) {
+  for (const row of contract.requirements.filter((r: Row) => r.kind === 'package-dep')) {
     const condition = devDependencies.when[row.target] ?? devDependencies.expoInstall[row.target];
     assert.ok(condition, `${row.target} (${row.id}) is in neither list`);
     assert.equal(condition.profile ?? 'checks', row.profile, row.id);
@@ -61,13 +72,13 @@ test('every package the contract requires is pinned or added with expo install, 
 });
 
 test("every package a preset names as a peer dependency, and the devDependencies pins, is pinned within the preset's range floor", () => {
-  for (const [name, range] of Object.entries(pkg.peerDependencies)) {
+  for (const [name, range] of Object.entries(pkg.peerDependencies as Record<string, string>)) {
     if (!(name in devDependencies.pins)) continue;
     const floor = range.replace(/^>=/, '').split('.').map(Number);
-    const pin = devDependencies.pins[name].split('.').map(Number);
-    const below = floor.findIndex((part, index) => pin[index] !== part);
+    const pin = (devDependencies.pins[name] as string).split('.').map(Number);
+    const below = floor.findIndex((part: number, index: number) => pin[index] !== part);
     assert.ok(
-      below === -1 || pin[below] > floor[below],
+      below === -1 || (pin[below] as number) > (floor[below] as number),
       `${name} ${devDependencies.pins[name]} is below the peer floor ${range}`,
     );
   }
@@ -112,7 +123,7 @@ test('a condition holds on the stack it names and the profile it names, checks w
 });
 
 test('an Expo app takes the Expo packages, a bare one the shared ones only, and web takes Playwright', () => {
-  const names = (app) => wantedDevDependencies(devDependencies, app).map((p) => p.name);
+  const names = (app: Parameters<typeof applies>[1]) => wantedDevDependencies(devDependencies, app).map((p) => p.name);
   const bare = names({ stack: 'bare', profiles: profiles('checks', 'unit') });
   assert.deepEqual(bare, [
     '@biomejs/biome',
@@ -178,19 +189,20 @@ test('devDependencyDrift names a package at another version, written any other w
 test('applyDevDependencies sets each version where it was found, sorts a field that gained a package, and leaves the input alone', () => {
   const before = { name: 'app', devDependencies: { z: '1.0.0', b: '^2.0.0' }, dependencies: { c: '2.9.0' } };
   const copy = structuredClone(before);
-  const after_ = applyDevDependencies(before, devDependencyDrift(before, want));
+  const updated = applyDevDependencies(before, devDependencyDrift(before, want));
   assert.deepEqual(before, copy, 'the input is not changed');
-  assert.deepEqual(Object.entries(after_.devDependencies), [
+  assert.deepEqual(Object.entries(updated.devDependencies as Record<string, string>), [
     ['a', '1.0.0'],
     ['b', '2.0.0'],
     ['z', '1.0.0'],
   ]);
-  assert.deepEqual(after_.dependencies, { c: '3.0.0' });
+  assert.deepEqual(updated.dependencies, { c: '3.0.0' });
   // Only versions changed: the order the app wrote stays.
   const unsorted = { devDependencies: { z: '0.1.0', b: '1.0.0' } };
   assert.deepEqual(
     Object.keys(
-      applyDevDependencies(unsorted, devDependencyDrift(unsorted, [{ name: 'b', version: '2.0.0' }])).devDependencies,
+      applyDevDependencies(unsorted, devDependencyDrift(unsorted, [{ name: 'b', version: '2.0.0' }]))
+        .devDependencies as Record<string, string>,
     ),
     ['z', 'b'],
   );

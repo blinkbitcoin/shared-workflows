@@ -12,7 +12,7 @@
 //
 // It reads DIR/targets.jsonl - one line per timed recipe line, written by
 // time-step.mjs, summed per target - and every JUnit report under DIR: bats'
-// report.xml and node's test-package.xml and test-scripts.xml. It prints the
+// report.xml and node's test-app-tooling.xml and test-scripts.xml. It prints the
 // wall clock (first start to last end), each target with its duration, status
 // and share of that, the 20 slowest tests with their suite, and the 20 suites
 // that took longest, each with its test count and summed time. It writes all of

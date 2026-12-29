@@ -73,9 +73,7 @@ export const defaultBase = (env, table = {}, root = undefined) => {
 /**
  * Every service's port: its own override variable if set, else base + offset.
  *
- * @param {Record<string, string | undefined>} env
- * @param {{ base?: number, services?: typeof SERVICES }} [table]
- * @param {string} [root] the checkout's folder, for its per-worktree default base
+ * @param root the checkout's folder, for its per-worktree default base
  */
 export const resolvePorts = (env, table = {}, root = undefined) => {
     const services = table.services ?? SERVICES;
@@ -109,7 +107,9 @@ export const tableLines = (env, table = {}, root = undefined) => {
     const services = table.services ?? SERVICES;
     const ports = resolvePorts(env, table, root);
     const fallback = defaultBase(env, table, root);
-    const why = table.base === undefined && fallback !== BASE_DEFAULT ? `default ${fallback}, this worktree's` : `default ${fallback}`;
+    const why = table.base === undefined && fallback !== BASE_DEFAULT
+        ? `default ${fallback}, this worktree's`
+        : `default ${fallback}`;
     return [
         `${BASE_VAR}=${ports.base} (${why})`,
         ...Object.entries(services).map(([key, { offset, env: name, what }]) => `  ${String(ports[key]).padEnd(6)} base+${offset}  ${name}  ${what}`),

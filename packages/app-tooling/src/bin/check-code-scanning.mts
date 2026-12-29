@@ -24,17 +24,52 @@
 // pack, which takes minutes. Exits 1 while any finding is unsuppressed, so it
 // works as a pre-push gate. It is a local check: CI runs CodeQL on GitHub.
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants, mkdirSync, openSync, closeSync, readFileSync } from 'node:fs';
+import { accessSync, closeSync, constants, mkdirSync, openSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isProgram } from '../lib/is-program.mts';
 import { mergeConfig, yamlList } from '../lib/codeql-config.mts';
+import { isProgram } from '../lib/is-program.mts';
+import type { SarifLog, SarifResult } from '../lib/security-sarif.mts';
 import { answerHelp } from '../lib/usage.mts';
 
 export { yamlList };
 export const DEFAULT_CONFIG = fileURLToPath(new URL('../../codeql-config.yml', import.meta.url));
 
-const LANGUAGES = {
+/** What a CodeQL language is analysed with. */
+interface Language {
+  pack: string;
+  suitePrefix: string;
+}
+
+/** What the configuration asks CodeQL for. */
+export interface Plan {
+  queries: string[];
+  filters: string[];
+  warnings: string[];
+}
+
+/** One result of a SARIF log, as the report prints it. */
+export interface CodeqlFinding {
+  ruleId: string;
+  location: string;
+  message: string;
+  suppressed: boolean;
+}
+
+/** What the command line asks for. */
+export interface ScanOptions {
+  root: string;
+  config: string;
+  language: string;
+}
+
+/** Where a command runs and with which environment. */
+export interface CommandOptions {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+}
+
+const LANGUAGES: Record<string, Language> = {
   'javascript-typescript': { pack: 'codeql/javascript-queries', suitePrefix: 'javascript' },
 };
 const OUT = '.codeql';
@@ -52,22 +87,23 @@ This gate is local-only; CI runs CodeQL on GitHub either way.`;
  * What the configuration asks CodeQL for: `{ queries, filters, warnings }`,
  * or a thrown Error naming the entry it cannot map.
  */
-export function plan(text, config, language) {
-  const { pack, suitePrefix } = LANGUAGES[language];
+export function plan(text: string, config: string, language: string): Plan {
+  const { pack, suitePrefix } = LANGUAGES[language] as Language;
   const entries = yamlList(text, 'queries');
   if (entries.length !== 1) {
     throw new Error(
       `${config} names ${entries.length} entries under 'queries:'; this check maps exactly one suite. Extend it rather than letting the local run analyse less than CI does.`,
     );
   }
-  if (!entries[0].startsWith('uses:')) {
-    throw new Error(`unsupported 'queries:' entry '${entries[0]}' in ${config} - expected 'uses: <suite>'`);
+  const [first] = entries as [string];
+  if (!first.startsWith('uses:')) {
+    throw new Error(`unsupported 'queries:' entry '${first}' in ${config} - expected 'uses: <suite>'`);
   }
   // `uses: security-and-quality` is the action's shorthand for the pack's
   // javascript-security-and-quality.qls; the CLI wants that path spelled out.
   // A path or a local .ql file would be handed to the CLI verbatim by the
   // action and mangled here.
-  const suite = entries[0].slice('uses:'.length).trim();
+  const suite = first.slice('uses:'.length).trim();
   if (suite === '' || /\/|\.qls?$/.test(suite)) {
     throw new Error(
       `unsupported 'uses:' form '${suite}' in ${config} - this check maps a bare suite name (e.g. security-and-quality)`,
@@ -94,7 +130,7 @@ export function plan(text, config, language) {
   return { queries, filters, warnings };
 }
 
-const location = (result) => {
+const location = (result: SarifResult): string => {
   const physical = result.locations?.[0]?.physicalLocation;
   const uri = physical?.artifactLocation?.uri ?? '<no location>';
   const line = physical?.region?.startLine;
@@ -102,7 +138,7 @@ const location = (result) => {
 };
 
 /** Every result across a SARIF log's runs, in report order. */
-export const findings = (sarif) =>
+export const findings = (sarif: SarifLog): CodeqlFinding[] =>
   (sarif.runs ?? []).flatMap((run) =>
     (run.results ?? []).map((result) => ({
       // A result with no ruleId is still a finding; dropping it because it
@@ -116,7 +152,7 @@ export const findings = (sarif) =>
   );
 
 /** The report lines and the counts for a SARIF log. */
-export const summarize = (sarif) => {
+export const summarize = (sarif: SarifLog): { open: number; suppressed: number; lines: string[] } => {
   const all = findings(sarif);
   const open = all.filter((f) => !f.suppressed).length;
   const suppressed = all.length - open;
@@ -130,17 +166,17 @@ export const summarize = (sarif) => {
 };
 
 /** A file's text, or null when it does not exist; any other failure is thrown. */
-export function readOptional(file) {
+export function readOptional(file: string): string | null {
   try {
     return readFileSync(file, 'utf8');
   } catch (e) {
-    if (e.code === 'ENOENT') return null;
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw e;
   }
 }
 
 /** The arguments, as `{ root, config, language }`. */
-export function parseArgs(argv, cwd) {
+export function parseArgs(argv: readonly string[], cwd: string): ScanOptions {
   const options = { root: cwd, config: '.github/codeql/codeql-config.yml', language: 'javascript-typescript' };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -160,7 +196,7 @@ export function parseArgs(argv, cwd) {
 }
 
 /** Whether `name` is an executable on the PATH in `env`. */
-export function onPath(name, env) {
+export function onPath(name: string, env: NodeJS.ProcessEnv): boolean {
   return (env.PATH ?? '').split(path.delimiter).some((dir) => {
     try {
       accessSync(path.join(dir, name), constants.X_OK);
@@ -172,13 +208,21 @@ export function onPath(name, env) {
 }
 
 /** A command's status and output, run in `cwd`. */
-export function capture(command, args, { cwd, env }) {
+export function capture(
+  command: string,
+  args: readonly string[],
+  { cwd, env }: CommandOptions,
+): { status: number | null; stdout: string } {
   const result = spawnSync(command, args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   return { status: result.status, stdout: result.stdout ?? '' };
 }
 
 /** A command run in `cwd` with its output, both streams, written to `logFile`; returns its status. */
-export function logged(command, args, { cwd, env, logFile }) {
+export function logged(
+  command: string,
+  args: readonly string[],
+  { cwd, env, logFile }: CommandOptions & { logFile: string },
+): number | null {
   const fd = openSync(logFile, 'w');
   try {
     return spawnSync(command, args, { cwd, env, stdio: ['ignore', fd, fd] }).status;
@@ -188,7 +232,7 @@ export function logged(command, args, { cwd, env, logFile }) {
 }
 
 /** The CodeQL CLI as a command and its leading arguments, or null when there is none. */
-export function findCli(env, cwd) {
+export function findCli(env: NodeJS.ProcessEnv, cwd: string): [command: string, ...lead: string[]] | null {
   if (onPath('codeql', env)) return ['codeql'];
   // Read whole, not piped into an early-exiting grep: gh then dies of SIGPIPE
   // and an installed extension reads as missing.
@@ -200,14 +244,19 @@ export function findCli(env, cwd) {
 /** Command-line entry; returns the exit code. */
 export function main(
   argv = process.argv.slice(2),
-  { log = console.log, error = console.error, cwd = process.cwd(), env = process.env } = {},
-) {
+  {
+    log = console.log,
+    error = console.error,
+    cwd = process.cwd(),
+    env = process.env,
+  }: { log?: (line: string) => void; error?: (line: string) => void; cwd?: string; env?: NodeJS.ProcessEnv } = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
-  let options;
+  let options: ScanOptions;
   try {
     options = parseArgs(argv, cwd);
   } catch (e) {
-    error(`code scanning: ${e.message}`);
+    error(`code scanning: ${(e as Error).message}`);
     return 1;
   }
   const { root, config, language } = options;
@@ -216,18 +265,18 @@ export function main(
     error(INSTALL);
     return 1;
   }
-  let text;
+  let text: string;
   try {
     text = mergeConfig(readFileSync(DEFAULT_CONFIG, 'utf8'), readOptional(path.join(root, config)), config);
   } catch (e) {
-    error(`::error::${e.message}`);
+    error(`::error::${(e as Error).message}`);
     return 1;
   }
-  let steps;
+  let steps: Plan;
   try {
     steps = plan(text, config, language);
   } catch (e) {
-    error(`::error::${e.message}`);
+    error(`::error::${(e as Error).message}`);
     return 1;
   }
   const [command, ...lead] = cli;
@@ -237,7 +286,7 @@ export function main(
   log(`== codeql ${version}, config ${config}`);
   for (const warning of steps.warnings) log(warning);
 
-  const tail = (name) => {
+  const tail = (name: string): void => {
     const lines = readFileSync(path.join(out, name), 'utf8').replace(/\n$/, '').split('\n');
     for (const line of lines.slice(-30)) error(line);
   };
@@ -277,11 +326,11 @@ export function main(
     return 1;
   }
   log(`== findings (${OUT}/results.sarif)`);
-  let sarif;
+  let sarif: SarifLog;
   try {
-    sarif = JSON.parse(readFileSync(path.join(out, 'results.sarif'), 'utf8'));
+    sarif = JSON.parse(readFileSync(path.join(out, 'results.sarif'), 'utf8')) as SarifLog;
   } catch (e) {
-    error(`::error::could not read ${OUT}/results.sarif: ${e.message}`);
+    error(`::error::could not read ${OUT}/results.sarif: ${(e as Error).message}`);
     return 1;
   }
   const { open, lines } = summarize(sarif);

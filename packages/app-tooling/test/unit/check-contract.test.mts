@@ -7,30 +7,46 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   activeProfiles,
+  type CallerCall,
+  type CallerInputs,
+  type CallerPermissions,
+  CHECKERS,
+  type ConditionalNeed,
+  type Consumer,
+  type ConsumerIo,
+  type Contract,
+  type ContractEnvironment,
   callerCalls,
   callerInputs,
-  flowMapping,
   callersUse,
   callProblems,
-  environmentVariablesProblems,
-  environmentVariablesText,
   check,
   checkCalls,
   checkRequirement,
-  CHECKERS,
   ciScripts,
-  defaultIo,
   DEFAULT_GRANT,
+  defaultIo,
   effectiveGrant,
+  environmentVariablesProblems,
+  environmentVariablesText,
+  type Finding,
   fastlaneInput,
+  flowMapping,
   formatResult,
   grantedLevel,
   grantProblems,
   HOSTED_MACOS,
   isProgram,
+  literalInput,
+  type Makefile,
   main,
+  type PackageJson,
   parseArgs,
   parseMiseTools,
+  type ReadableGrant,
+  type Requirement,
+  type RequirementKind,
+  type RequirementOf,
   readCallerPermissions,
   readCallers,
   readConsumer,
@@ -40,22 +56,23 @@ import {
   readIosPlatform,
   readMakefile,
   readMiseTools,
+  resolved,
   runnerLabels,
   scalarType,
   skeleton,
-  staleHostedLabels,
-  literalInput,
   stackInput,
   stackLine,
+  staleHostedLabels,
   summaryTable,
-  resolved,
   toggleOn,
-  validateContract,
   UNREADABLE_WITH,
+  validateContract,
+  WORKFLOWS_PRESETS,
+  type WorkflowNeeds,
   whenApplies,
   workingDirectoryInput,
-  WORKFLOWS_PRESETS,
 } from '../../src/bin/check-contract.mts';
+import type { NativeStack } from '../../src/lib/native-stack.mts';
 import { readDevDependencies } from '../../src/lib/sync-dependencies.mts';
 import { ESLINT_CONFIGURATIONS } from '../../src/lib/sync-eslint.mts';
 import { PRETTIER_CONFIGURATIONS } from '../../src/lib/sync-prettier.mts';
@@ -64,10 +81,20 @@ import { PRETTIER_CONFIGURATIONS } from '../../src/lib/sync-prettier.mts';
 // any check reaches a disk, so a fixture is an object literal.
 // `stack` is the resolved native stack; the fixtures are the Expo template's
 // shape unless a case says otherwise. `tracked` lists the directories git tracks.
-const EXPO_STACK = { stack: 'expo', reason: 'expo is a dependency and git tracks no ios/' };
-const BARE_STACK = { stack: 'bare', reason: 'expo is not a dependency in package.json' };
+const EXPO_STACK: NativeStack = { stack: 'expo', reason: 'expo is a dependency and git tracks no ios/' };
+const BARE_STACK: NativeStack = { stack: 'bare', reason: 'expo is not a dependency in package.json' };
 // What the program prints first for a temporary directory with no expo dependency.
 const BARE_LINE = 'native stack: bare (expo is not a dependency in package.json)';
+/** What a case says about its consumer; everything it leaves out is empty. */
+interface ConsumerFixture {
+  files?: Record<string, string>;
+  dirs?: string[];
+  pkg?: PackageJson;
+  callers?: Record<string, string>;
+  stack?: NativeStack;
+  tracked?: string[];
+  now?: number;
+}
 function consumer({
   files = {},
   dirs = [],
@@ -76,10 +103,10 @@ function consumer({
   stack = EXPO_STACK,
   tracked = [],
   now = Date.parse('2026-12-01T12:00:00Z'),
-} = {}) {
-  const io = {
+}: ConsumerFixture = {}): Consumer {
+  const io: ConsumerIo = {
     tracked: (_root, dir) => tracked.includes(dir),
-    read: (file) => (file in files ? files[file] : null),
+    read: (file) => files[file] ?? null,
     exists: (file) => file in files || dirs.includes(file),
     isNonEmptyDir: (dir) => dirs.includes(dir),
     list: (dir) => {
@@ -92,11 +119,13 @@ function consumer({
   };
   const callerList = Object.entries(callers).map(([name, text]) => ({ name, text }));
   return {
+    repository: '',
+    workingDirectory: '',
     root: '',
     io,
     pkg,
     scripts: pkg.scripts ?? {},
-    deps: { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) },
+    deps: { ...pkg.dependencies, ...pkg.devDependencies },
     miseTools: { file: '.mise.toml', tools: new Set(['node', 'pnpm']) },
     callers: callerList,
     uses: callersUse(callerList),
@@ -110,7 +139,17 @@ function consumer({
   };
 }
 
-const req = (id) => readContract().requirements.find((r) => r.id === id);
+/** The contract's requirement of one id: every case names one that is there. */
+const req = (id: string) => readContract().requirements.find((r) => r.id === id) as Requirement;
+
+/** A finding as the cases read it: `reason` is typed as there, though a passing one has none. */
+type Row = Exclude<Finding<Requirement>, { level: 'ok' }>;
+/** The finding for the requirement of one id: every case names one that is there. */
+const rowOf = (results: Finding<Requirement>[], id: string) => results.find((r) => r.req.id === id) as Row;
+
+/** A requirement, or a contract, as a case writes it: only the fields the code under test reads. */
+const partRequirement = (fields: object) => fields as Requirement;
+const partContract = (fields: object) => fields as Contract;
 
 // --- the contract itself -----------------------------------------------------
 
@@ -139,10 +178,10 @@ test('every requirement declares the fields the report depends on', () => {
 test('every kind has a check, used by a row of contract.json and described in its $schema-notes', () => {
   const contract = readContract();
   const used = new Set(contract.requirements.map((r) => r.kind));
-  const notes = contract['$schema-notes'].kind;
+  const notes = contract['$schema-notes']?.kind as string;
   for (const kind of used)
     assert.ok(Object.hasOwn(CHECKERS, kind), `contract.json uses kind ${kind}, which has no check`);
-  for (const kind of Object.keys(CHECKERS)) {
+  for (const kind of Object.keys(CHECKERS) as RequirementKind[]) {
     assert.ok(used.has(kind), `the check for kind ${kind} is used by no row of contract.json`);
     assert.match(notes, new RegExp(`(^|[ .])${kind}( and [a-z-]+)?:`), `$schema-notes does not describe kind ${kind}`);
   }
@@ -150,11 +189,11 @@ test('every kind has a check, used by a row of contract.json and described in it
 });
 
 /** The one error line for requirements of a kind with no check, as the program prints it. */
-const unknownKindLine = (each) =>
+const unknownKindLine = (each: string) =>
   `::error::contract.json has a requirement of a kind this check-contract has no check for, which would otherwise check nothing: ${each} (known kinds: ${Object.keys(CHECKERS).join(', ')})`;
 
 test('a contract with a requirement of an unknown kind is refused whole, naming each such requirement and the known kinds', () => {
-  const contract = {
+  const contract = partContract({
     profiles: ['checks'],
     requirements: [
       { id: 'package-script.lint', kind: 'package-script', target: 'lint' },
@@ -163,7 +202,7 @@ test('a contract with a requirement of an unknown kind is refused whole, naming 
       { id: 'no-kind.x', target: 'x' },
       { id: 'inherited.x', kind: 'toString', target: 'x' },
     ],
-  };
+  });
   assert.throws(() => validateContract(contract), {
     message: unknownKindLine(
       'package-scripts.test (kind "package-scripts"), from-the-future.x (kind "from-the-future"), no-kind.x (kind undefined), inherited.x (kind "toString")',
@@ -172,10 +211,10 @@ test('a contract with a requirement of an unknown kind is refused whole, naming 
 });
 
 test('a contract whose every kind has a check is returned as it is', () => {
-  const contract = {
+  const contract = partContract({
     profiles: ['checks'],
     requirements: [{ id: 'package-script.lint', kind: 'package-script', target: 'lint' }],
-  };
+  });
   assert.equal(validateContract(contract), contract);
   assert.equal(validateContract(readContract()).requirements.length, readContract().requirements.length);
 });
@@ -208,7 +247,7 @@ test('the program fails on a contract row of an unknown kind with one error line
 
 test('requirement ids are unique', () => {
   const ids = readContract().requirements.map((r) => r.id);
-  assert.deepEqual([...new Set(ids)].length, ids.length);
+  assert.deepEqual(new Set(ids).size, ids.length);
 });
 
 // --- reading the caller ------------------------------------------------------
@@ -235,7 +274,7 @@ jobs:
 
 test('the caller parser finds which reusable workflows a repository calls', () => {
   const uses = callersUse([{ name: 'ci.yml', text: CALLER }]);
-  assert.deepEqual([...uses].sort(), ['check.yml', 'test-e2e.yml', 'test-unit.yml']);
+  assert.deepEqual([...uses].toSorted(), ['check.yml', 'test-e2e.yml', 'test-unit.yml']);
 });
 
 test('the caller parser attributes each with: key to its own workflow', () => {
@@ -279,7 +318,7 @@ test('a profile is active only when the repository calls that workflow', () => {
 });
 
 test('a repository with no caller yet is checked against what every consumer needs', () => {
-  assert.deepEqual([...activeProfiles(readContract(), new Set())].sort(), ['checks', 'unit']);
+  assert.deepEqual([...activeProfiles(readContract(), new Set())].toSorted(), ['checks', 'unit']);
 });
 
 test('an explicit --profile overrides what the callers say', () => {
@@ -291,7 +330,7 @@ test('an explicit --profile overrides what the callers say', () => {
   );
 });
 
-// The mapping as bin/check-contract.mjs hardcoded it before contract.json held
+// The mapping as bin/check-contract.mts hardcoded it before contract.json held
 // it (check-security.yml included, since #212), kept here as the reference the
 // data must reproduce exactly.
 const LEGACY_RELEASE = [
@@ -305,8 +344,8 @@ const LEGACY_RELEASE = [
   'publish-production.yml',
   'publish-store-listing.yml',
 ];
-function legacyActiveProfiles(uses) {
-  const active = new Set();
+function legacyActiveProfiles(uses: Set<string>) {
+  const active = new Set<string>();
   if (uses.has('check.yml')) active.add('checks');
   if (uses.has('test-unit.yml')) active.add('unit');
   if (uses.has('test-e2e.yml')) active.add('e2e');
@@ -317,7 +356,7 @@ function legacyActiveProfiles(uses) {
   for (const name of LEGACY_RELEASE) if (uses.has(name)) active.add('release');
   return active.size === 0 ? new Set(['checks', 'unit']) : active;
 }
-const sorted = (set) => [...set].sort();
+const sorted = (set: Set<string>) => [...set].toSorted();
 const WORKFLOW_FILES = readdirSync(new URL('../../../../.github/workflows/', import.meta.url)).filter((name) =>
   name.endsWith('.yml'),
 );
@@ -325,7 +364,7 @@ const WORKFLOW_FILES = readdirSync(new URL('../../../../.github/workflows/', imp
 test('the profiles read from the contract are exactly the ones the hardcoded mapping gave, for every workflow and every pair', () => {
   const contract = readContract();
   const cases = [
-    new Set(),
+    new Set<string>(),
     ...WORKFLOW_FILES.map((a) => new Set([a])),
     ...WORKFLOW_FILES.flatMap((a, i) => WORKFLOW_FILES.slice(i + 1).map((b) => new Set([a, b]))),
   ];
@@ -349,10 +388,10 @@ test('the profiles read from the contract are exactly the ones the hardcoded map
 
 test('the make ci gate set is the one the hardcoded checks-and-unit rule gave', () => {
   const contract = readContract();
-  const legacy = (uses, inputs, stack) => {
+  const legacy = (uses: Set<string>, inputs: CallerInputs, stack: string | null) => {
     const active = legacyActiveProfiles(uses);
-    const on = new Set();
-    const maybe = new Set();
+    const on = new Set<string>();
+    const maybe = new Set<string>();
     for (const r of contract.requirements) {
       if (r.kind !== 'package-script' || !['checks', 'unit'].includes(r.profile) || !active.has(r.profile)) continue;
       if (r.stack && stack && r.stack !== stack) continue;
@@ -375,7 +414,7 @@ test('the make ci gate set is the one the hardcoded checks-and-unit rule gave', 
     ]),
   ];
   const uses = [
-    new Set(),
+    new Set<string>(),
     new Set(['check.yml']),
     new Set(['test-unit.yml']),
     new Set(['check.yml', 'test-unit.yml', 'test-e2e.yml']),
@@ -396,7 +435,7 @@ test('the make ci gate set is the one the hardcoded checks-and-unit rule gave', 
 });
 
 test('activeProfiles and ciScripts follow whatever the contract says, not a list of their own', () => {
-  const contract = {
+  const contract = partContract({
     profiles: {
       lint: { workflows: ['lint.yml'], makeCi: true },
       nightly: { workflows: ['nightly.yml', 'nightly-ios.yml'] },
@@ -420,7 +459,7 @@ test('activeProfiles and ciScripts follow whatever the contract says, not a list
         defaultOn: true,
       },
     ],
-  };
+  });
   assert.deepEqual(sorted(activeProfiles(contract, new Set(['nightly-ios.yml', 'lint.yml']))), ['lint', 'nightly']);
   assert.deepEqual(
     sorted(activeProfiles(contract, new Set(['check.yml']))),
@@ -469,7 +508,7 @@ test('a requirement behind an expression is reported but never blocks', () => {
     '      types: ${{ vars.TYPES }}',
   ].join('\n');
   const c = consumer({ callers: { 'ci.yml': caller } });
-  const result = check(readContract(), c).find((r) => r.req.id === 'package-script.check-types');
+  const result = rowOf(check(readContract(), c), 'package-script.check-types');
   assert.equal(result.level, 'warn');
   assert.match(result.reason, /cannot evaluate/);
 });
@@ -499,7 +538,7 @@ test('anything but a flat one-line flow mapping is not read', () => {
   }
 });
 
-const flowCaller = (withLine) =>
+const flowCaller = (withLine: string) =>
   [
     'jobs:',
     '  checks:',
@@ -513,7 +552,7 @@ test('a caller that switches a gate off in a one-line flow mapping is not blocke
   for (const line of ['with: { lint: false }', 'with: { lint: false }  # gate off']) {
     const c = consumer({ callers: { 'ci.yml': flowCaller(line) } });
     assert.equal(c.inputs.get('check.yml:lint'), 'false', line);
-    const result = check(readContract(), c).find((r) => r.req.id === 'package-script.check-lint');
+    const result = rowOf(check(readContract(), c), 'package-script.check-lint');
     assert.equal(result.level, 'skip', line);
     assert.equal(result.reason, 'check.yml:lint is off');
   }
@@ -523,7 +562,7 @@ test('a with: this cannot read makes every toggle of that workflow unknown, so i
   const c = consumer({ callers: { 'ci.yml': flowCaller('with: { lint: false,') } });
   assert.equal(c.inputs.get('check.yml:*'), UNREADABLE_WITH);
   assert.equal(toggleOn(req('package-script.check-lint'), c.inputs), 'unknown');
-  const result = check(readContract(), c).find((r) => r.req.id === 'package-script.check-lint');
+  const result = rowOf(check(readContract(), c), 'package-script.check-lint');
   assert.equal(result.level, 'warn');
   assert.match(result.reason, /cannot evaluate/);
   // Only that workflow: a toggle of another one keeps its own default.
@@ -539,16 +578,17 @@ test('a toggle the caller passes explicitly wins over its workflow being unreada
 });
 
 // test-unit.yml's scripts-script names the script the step runs; '' skips the step.
-const unitCaller = (line) =>
+const unitCaller = (line: string | null) =>
   [
     'jobs:',
     '  unit:',
     '    uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@v0',
     ...(line ? ['    with:', `      ${line}`] : []),
   ].join('\n');
-const scriptsRow = (line, scripts = {}) =>
-  check(readContract(), consumer({ pkg: { scripts }, callers: { 'ci.yml': unitCaller(line) } })).find(
-    (r) => r.req.id === 'package-script.test-scripts',
+const scriptsRow = (line: string | null, scripts: Record<string, string> = {}) =>
+  rowOf(
+    check(readContract(), consumer({ pkg: { scripts }, callers: { 'ci.yml': unitCaller(line) } })),
+    'package-script.test-scripts',
   );
 
 test('test:scripts is required while scripts-script is unset', () => {
@@ -594,7 +634,7 @@ test('a boolean toggle leaves the target as the contract writes it', () => {
 test('the scripts script make ci must reach follows scripts-script', () => {
   const contract = readContract();
   const uses = new Set(['test-unit.yml']);
-  const at = (value) => ciScripts(contract, uses, new Map([['test-unit.yml:scripts-script', value]]), null);
+  const at = (value: string) => ciScripts(contract, uses, new Map([['test-unit.yml:scripts-script', value]]), null);
   assert.ok(ciScripts(contract, uses, new Map(), null).on.has('test:scripts'));
   assert.ok(!at('').maybe.has('test:scripts'));
   assert.ok(at('test:tools').on.has('test:tools'));
@@ -646,7 +686,7 @@ test('the mise check names the tool that is missing, not just the file', () => {
 test('no mise config at all is reported as the missing file', () => {
   const c = consumer();
   c.miseTools = { file: null, tools: new Set() };
-  assert.match(checkRequirement(req('pinned-tool.node-pnpm'), c).reason, /no mise config/);
+  assert.match(checkRequirement(req('pinned-tool.node-pnpm'), c).reason as string, /no mise config/);
 });
 
 test('the mise reader takes only the [tools] table', () => {
@@ -659,7 +699,7 @@ pnpm = "12"
 NODE_ENV = "test"
 EXPO_NO_TELEMETRY = "1"
 `);
-  assert.deepEqual([...tools].sort(), ['node', 'pnpm']);
+  assert.deepEqual([...tools].toSorted(), ['node', 'pnpm']);
 });
 
 test('a file requirement is satisfied by any one of its alternatives', () => {
@@ -690,7 +730,7 @@ const IOS = { runner: 'xcode-27', xcode: '27.2' };
 const VERSIONS = JSON.parse(readFileSync(new URL('../../versions.json', import.meta.url), 'utf8'));
 
 /** A caller with one job per value, each passing it as macos-runner to its workflow. */
-const runnerCaller = (...calls) =>
+const runnerCaller = (...calls: [job: string, workflow: string, value: string][]) =>
   `name: CI\non: [push]\njobs:\n${calls
     .map(
       ([job, workflow, value]) =>
@@ -826,7 +866,7 @@ test('a stale runner blocks the contract check with its fix, and the summary kee
       ['e2e', 'test-e2e.yml', "${{ vars.MACOS_RUNNER || 'macos-26' }}"],
     ),
   };
-  const result = check(readContract(), consumer({ callers })).find((r) => r.req.id === 'hosted-runner.macos-runner');
+  const result = rowOf(check(readContract(), consumer({ callers })), 'hosted-runner.macos-runner');
   assert.equal(result.level, 'fail');
   assert.equal(
     formatResult(result),
@@ -838,7 +878,7 @@ test('a stale runner blocks the contract check with its fix, and the summary kee
     summary
       .split('\n')
       .find((line) => line.startsWith('| **blocked**'))
-      .match(/(?<!\\)\|/g).length,
+      ?.match(/(?<!\\)\|/g)?.length,
     5,
     'the row has four cells',
   );
@@ -848,17 +888,14 @@ test('a stale runner blocks the contract check with its fix, and the summary kee
       ['e2e', 'test-e2e.yml', `\${{ vars.WORKFLOWS_MACOS_RUNNER || '${runner}' }}`],
     ),
   };
-  assert.equal(
-    check(readContract(), consumer({ callers: passing })).find((r) => r.req.id === 'hosted-runner.macos-runner').level,
-    'ok',
-  );
+  assert.equal(rowOf(check(readContract(), consumer({ callers: passing })), 'hosted-runner.macos-runner').level, 'ok');
 });
 
 // --- what a calling job grants ------------------------------------------------
 
 // A hand-written table in the shape caller-permissions.json has, so these cases
 // do not move when the workflows' real needs do.
-const PERMISSIONS = {
+const PERMISSIONS: CallerPermissions = {
   workflows: {
     'build-prepare.yml': {
       always: { contents: 'read' },
@@ -897,14 +934,16 @@ const PERMISSIONS = {
     },
   },
 };
+/** What that table says one workflow needs. */
+const needsOf = (workflow: string) => PERMISSIONS.workflows[workflow] as WorkflowNeeds;
 
 /** A caller file: its top-level lines, then one job per [job, workflow, lines under the job]. */
-const grantCaller = (top, ...jobs) =>
+const grantCaller = (top: string, ...jobs: [job: string, workflow: string, body?: string][]) =>
   `${top}jobs:\n${jobs.map(([job, workflow, body = '']) => `  ${job}:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/${workflow}@v0\n${body}`).join('')}`;
 
 /** One parsed call from a caller written by grantCaller. */
-const grantCall = (top, body, workflow = 'build-prepare.yml') =>
-  callerCalls([{ name: 'cd.yml', text: grantCaller(top, ['release', workflow, body]) }])[0];
+const grantCall = (top: string, body: string, workflow = 'build-prepare.yml') =>
+  callerCalls([{ name: 'cd.yml', text: grantCaller(top, ['release', workflow, body]) }])[0] as CallerCall;
 
 test('a permissions: value reads as a grant, in each form GitHub takes', () => {
   assert.deepEqual(
@@ -971,7 +1010,7 @@ jobs:
   none:
     uses: blinkbitcoin/shared-workflows/.github/workflows/build-prepare.yml@v0
 `;
-  const [block, flow, none] = callerCalls([{ name: 'cd.yml', text }]);
+  const [block, flow, none] = callerCalls([{ name: 'cd.yml', text }]) as [CallerCall, CallerCall, CallerCall];
   const top = {
     all: null,
     scopes: new Map([
@@ -997,13 +1036,13 @@ test("a job's own permissions: replace the workflow's, and with neither the repo
   const replaced = grantCall('permissions:\n  pages: write\n', '    permissions:\n      contents: read\n');
   assert.equal(effectiveGrant(replaced).source, "the job's permissions:");
   assert.equal(
-    grantedLevel(effectiveGrant(replaced).grant, 'pages'),
+    grantedLevel(effectiveGrant(replaced).grant as ReadableGrant, 'pages'),
     'none',
     'the workflow grants pages, and the job block replaced it',
   );
   const inherited = grantCall('permissions:\n  pages: write\n', '');
   assert.equal(effectiveGrant(inherited).source, "the workflow's top-level permissions:");
-  assert.equal(grantedLevel(effectiveGrant(inherited).grant, 'pages'), 'write');
+  assert.equal(grantedLevel(effectiveGrant(inherited).grant as ReadableGrant, 'pages'), 'write');
   const neither = effectiveGrant(grantCall('', ''));
   assert.equal(neither.grant, DEFAULT_GRANT);
   assert.match(
@@ -1023,10 +1062,10 @@ test('read-all and write-all give every scope their level, and a named scope ove
 });
 
 test('a when applies by the input the job passes, or by its default when it passes none, and an expression is decided by the run', () => {
-  const [reserve] = PERMISSIONS.workflows['build-prepare.yml'].when;
-  const [notes, promote] = PERMISSIONS.workflows['publish-store.yml'].when;
-  const passing = (value) => ({
-    with: new Map(
+  const [reserve] = needsOf('build-prepare.yml').when as [ConditionalNeed];
+  const [notes, promote] = needsOf('publish-store.yml').when as [ConditionalNeed, ConditionalNeed];
+  const passing = (value: string | undefined) => ({
+    with: new Map<string, string>(
       value === undefined
         ? []
         : [
@@ -1067,17 +1106,17 @@ test('each scope a grant falls short of is one sentence, naming the file, job, w
     '    permissions:\n      contents: write\n      actions: write\n      pages: read\n',
     'publish-production.yml',
   );
-  assert.deepEqual(grantProblems(production, PERMISSIONS.workflows['publish-production.yml']), [
+  assert.deepEqual(grantProblems(production, needsOf('publish-production.yml')), [
     "cd.yml (job release, calling publish-production.yml) needs security-events: write, and grants security-events: none (the job's permissions:)",
     "cd.yml (job release, calling publish-production.yml) needs pages: write, and grants pages: read (the job's permissions:)",
     "cd.yml (job release, calling publish-production.yml) needs id-token: write, and grants id-token: none (the job's permissions:)",
   ]);
   const everything = grantCall('', '    permissions: write-all\n', 'publish-production.yml');
-  assert.deepEqual(grantProblems(everything, PERMISSIONS.workflows['publish-production.yml']), [], 'write covers read');
+  assert.deepEqual(grantProblems(everything, needsOf('publish-production.yml')), [], 'write covers read');
 });
 
 test('a when that applies names its input and why, and one only the run decides reads as may need', () => {
-  const needs = PERMISSIONS.workflows['build-prepare.yml'];
+  const needs = needsOf('build-prepare.yml');
   const reserving = grantCall('permissions:\n  contents: read\n', '    with:\n      reserve-tag: true\n');
   assert.deepEqual(grantProblems(reserving, needs), [
     "cd.yml (job release, calling build-prepare.yml) needs contents: write when reserve-tag is true (the Reserve tag step pushes the version tag), and grants contents: read (the workflow's top-level permissions:)",
@@ -1101,7 +1140,7 @@ test('a when that applies names its input and why, and one only the run decides 
 });
 
 test('a set input, and a scope the job surely needs, come before what it only may need', () => {
-  const needs = PERMISSIONS.workflows['publish-store.yml'];
+  const needs = needsOf('publish-store.yml');
   const store = grantCall(
     '',
     '    permissions:\n      contents: read\n    with:\n      notes: fastlane/notes\n      promote: ${{ inputs.promote }}\n',
@@ -1112,7 +1151,7 @@ test('a set input, and a scope the job surely needs, come before what it only ma
     "cd.yml (job release, calling publish-store.yml) may need actions: write when promote is true (the promote step dispatches a run), and it passes promote: ${{ inputs.promote }}, which only the run decides, and grants actions: none (the job's permissions:)",
   ]);
   // contents: the job surely needs read and may need write; read granted, so the may-need is what is named.
-  const both = {
+  const both: WorkflowNeeds = {
     always: { contents: 'read' },
     when: [{ input: 'reserve-tag', is: 'true', default: false, grants: { contents: 'write' }, why: 'it pushes' }],
   };
@@ -1128,12 +1167,15 @@ test('a set input, and a scope the job surely needs, come before what it only ma
     'permissions:\n  contents: read\n',
     '    with:\n      reserve-tag: ${{ inputs.reserve }}\n',
   );
-  assert.match(grantProblems(readOnly, both)[0], /may need contents: write when reserve-tag is true \(it pushes\)/);
+  assert.match(
+    grantProblems(readOnly, both)[0] as string,
+    /may need contents: write when reserve-tag is true \(it pushes\)/,
+  );
   assert.deepEqual(grantProblems(readOnly, {}), [], 'a workflow entry with neither always nor when needs nothing');
 });
 
 test('the strongest sure need of a scope is the one named, and a level GitHub does not grant counts as none', () => {
-  const needs = {
+  const needs: WorkflowNeeds = {
     always: { contents: 'write' },
     when: [{ input: 'reserve-tag', is: 'true', default: true, grants: { contents: 'read' }, why: 'it reads' }],
   };
@@ -1174,7 +1216,7 @@ test('the caller-permissions row passes every calling job that grants enough, an
     }),
     { status: 'ok', detail: undefined },
   );
-  const result = check(readContract(), c).find((r) => r.req.id === row.id);
+  const result = rowOf(check(readContract(), c), row.id);
   assert.equal(result.level, 'fail');
   assert.match(
     formatResult(result),
@@ -1209,7 +1251,7 @@ test('the table is read only when a job calls a shared workflow, and a missing o
   };
   assert.throws(
     () => checkRequirement(row, calling),
-    (error) =>
+    (error: Error) =>
       error.message ===
       `::error::${absent} is missing: check-contract reads from it what each reusable workflow needs its caller to grant. Reinstall @blinkbitcoin/app-tooling at the pinned commit`,
   );
@@ -1256,7 +1298,8 @@ test('a config that globs the whole tree must exclude the .workflows checkout', 
 });
 
 test('a config that takes the exclusion from a shared preset is satisfied by naming it', () => {
-  const via = (target, id, text) => checkRequirement(req(id), consumer({ files: { [target]: text } }));
+  const via = (target: string, id: string, text: string) =>
+    checkRequirement(req(id), consumer({ files: { [target]: text } }));
   const biome = via(
     'biome.json',
     'ignores-workflows.biome-json',
@@ -1372,7 +1415,7 @@ test('the imported lanes are held to the same App Review names the workflow pass
     files: { 'fastlane/Fastfile': IMPORT_FASTFILE },
     callers: { 'r.yml': 'uses: blinkbitcoin/shared-workflows/.github/workflows/publish-store.yml@v0\n' },
   });
-  const result = check(readContract(), c).find((r) => r.req.id === 'lane-environment.app-review');
+  const result = rowOf(check(readContract(), c), 'lane-environment.app-review');
   assert.equal(result.level, 'ok', result.reason);
 });
 
@@ -1386,9 +1429,8 @@ test('only the Fastfile that names the package is given its lanes: another one m
 test('a missing required item blocks and a missing fallback item only degrades', () => {
   const c = consumer({ callers: { 'ci.yml': 'uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0\n' } });
   const results = check(readContract(), c);
-  const byId = new Map(results.map((r) => [r.req.id, r]));
-  assert.equal(byId.get('package-script.check-types').level, 'fail');
-  assert.equal(byId.get('package-script.check-audit').level, 'warn');
+  assert.equal(rowOf(results, 'package-script.check-types').level, 'fail');
+  assert.equal(rowOf(results, 'package-script.check-audit').level, 'warn');
 });
 
 test('a workflow this repository does not call produces no findings at all', () => {
@@ -1481,10 +1523,10 @@ test-scripts:
 ci: check coverage test-scripts ## everything
 `;
 
-const gateResults = (makefile, callers = GATE_CALLER) => {
+const gateResults = (makefile: string | null, callers: Record<string, string> = GATE_CALLER) => {
   const c = consumer({ files: makefile === null ? {} : { Makefile: makefile }, callers });
-  const byId = new Map(check(readContract(), c).map((r) => [r.req.id, r]));
-  return { reaches: byId.get('make-ci-reaches-ci.ci'), runs: byId.get('ci-runs-make-ci.ci') };
+  const results = check(readContract(), c);
+  return { reaches: rowOf(results, 'make-ci-reaches-ci.ci'), runs: rowOf(results, 'ci-runs-make-ci.ci') };
 };
 
 test('an aligned Makefile passes both gate-set rules', () => {
@@ -1550,8 +1592,8 @@ test('no Makefile skips both gate-set rules rather than failing', () => {
 
 test('the Makefile reader follows prerequisites and keeps recipes per target', () => {
   const c = consumer({ files: { Makefile: ALIGNED_MAKEFILE } });
-  const make = readMakefile('', c.io);
-  assert.deepEqual([...make.reachable('ci')].sort(), [
+  const make = readMakefile('', c.io) as Makefile;
+  assert.deepEqual([...make.reachable('ci')].toSorted(), [
     'check',
     'check-format',
     'check-lint',
@@ -1560,19 +1602,19 @@ test('the Makefile reader follows prerequisites and keeps recipes per target', (
     'coverage',
     'test-scripts',
   ]);
-  assert.equal(make.rules.get('check').recipe, '');
-  assert.match(make.rules.get('coverage').recipe, /pnpm test:coverage/);
+  assert.equal(make.rules.get('check')?.recipe, '');
+  assert.match(make.rules.get('coverage')?.recipe as string, /pnpm test:coverage/);
 });
 
 // --- the lanes read only the App Review names the lane workflow passes -------
 
-const laneResult = (ruby) => {
+const laneResult = (ruby: string) => {
   const c = consumer({
     files: { 'fastlane/Fastfile': ruby },
     dirs: ['fastlane'],
     callers: { 'r.yml': 'uses: blinkbitcoin/shared-workflows/.github/workflows/publish-store.yml@v0\n' },
   });
-  return check(readContract(), c).find((r) => r.req.id === 'lane-environment.app-review');
+  return rowOf(check(readContract(), c), 'lane-environment.app-review');
 };
 
 test('lanes reading only passed App Review names pass', () => {
@@ -1594,13 +1636,13 @@ test('a lane reading an App Review name the workflow does not pass fails, naming
 
 const BIN = fileURLToPath(new URL('../../src/bin/check-contract.mts', import.meta.url));
 const GUIDE = 'https://github.com/blinkbitcoin/shared-workflows/blob/v0/docs/consumer-guide.md';
-const temporaryDirectories = [];
+const temporaryDirectories: string[] = [];
 after(() => {
   for (const dir of temporaryDirectories) rmSync(dir, { recursive: true, force: true });
 });
 
 /** A real directory holding `files` (path to text), for the code that reads a disk. */
-function tree(files = {}) {
+function tree(files: Record<string, string> = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'app-tooling-contract-'));
   temporaryDirectories.push(root);
   for (const [name, text] of Object.entries(files)) {
@@ -1614,7 +1656,7 @@ function tree(files = {}) {
 function sink() {
   return {
     text: '',
-    write(chunk) {
+    write(chunk: string) {
       this.text += chunk;
       return true;
     },
@@ -1622,7 +1664,10 @@ function sink() {
 }
 
 /** Runs `main` against a real directory; the environment is empty unless given. */
-function runMain(argv, { env = {}, io, cwd = '/', contractFile, callerPermissionsFile } = {}) {
+function runMain(
+  argv: string[],
+  { env = {}, io, cwd = '/', contractFile, callerPermissionsFile }: Partial<ContractEnvironment> = {},
+) {
   const stdout = sink();
   const stderr = sink();
   const code = main(argv, { stdout, stderr, env, cwd, contractFile, callerPermissionsFile, ...(io ? { io } : {}) });
@@ -1654,7 +1699,7 @@ test('the default io counts only a directory with entries as a non-empty directo
 
 test('the default io lists a directory, and a missing one as empty', () => {
   const root = tree({ 'dir/a.txt': '', 'dir/b.txt': '' });
-  assert.deepEqual(defaultIo.list(path.join(root, 'dir')).sort(), ['a.txt', 'b.txt']);
+  assert.deepEqual(defaultIo.list(path.join(root, 'dir')).toSorted(), ['a.txt', 'b.txt']);
   assert.deepEqual(defaultIo.list(path.join(root, 'absent')), []);
 });
 
@@ -1709,7 +1754,7 @@ test('a package.json that does not parse is an error naming the file, not a repo
   const root = tree({ 'package.json': '{ not json' });
   assert.throws(
     () => readConsumer(root),
-    (error) => {
+    (error: Error) => {
       assert.match(error.message, /^::error::.*package\.json is not valid JSON: /);
       assert.ok(error.message.includes(path.join(root, 'package.json')));
       return true;
@@ -1736,7 +1781,7 @@ test('the caller reader takes .yml and .yaml files only', () => {
     '.github/workflows/README.md': 'three',
   });
   assert.deepEqual(
-    readCallers(root).sort((x, y) => x.name.localeCompare(y.name)),
+    readCallers(root).toSorted((x, y) => x.name.localeCompare(y.name)),
     [
       { name: 'a.yml', text: 'one' },
       { name: 'b.yaml', text: 'two' },
@@ -1749,7 +1794,7 @@ test('a repository with no workflows directory has no callers', () => {
 });
 
 test('a caller file that cannot be read counts as an empty caller', () => {
-  const io = { list: () => ['ci.yml'], read: () => null };
+  const io = { ...defaultIo, list: () => ['ci.yml'], read: () => null };
   assert.deepEqual(readCallers('', io), [{ name: 'ci.yml', text: '' }]);
 });
 
@@ -1853,7 +1898,7 @@ test('a no-copy requirement names every copy the consumer still holds', () => {
 
 test('an ESLint configuration blocks the contract check, and the fix names what replaces it and where the rules go', () => {
   const c = consumer({ files: { 'eslint.config.ts': '' }, callers: { 'ci.yml': CALLER } });
-  const result = check(readContract(), c).find((r) => r.req.id === 'no-copy.eslint-configuration');
+  const result = rowOf(check(readContract(), c), 'no-copy.eslint-configuration');
   assert.equal(result.level, 'fail');
   assert.equal(
     result.reason,
@@ -1865,16 +1910,14 @@ test('an ESLint configuration blocks the contract check, and the fix names what 
   // The row names exactly the files sync-tooling deletes, legacy .eslintrc ones included.
   assert.deepEqual(result.req.target, ESLINT_CONFIGURATIONS);
   assert.equal(
-    check(readContract(), consumer({ callers: { 'ci.yml': CALLER } })).find(
-      (r) => r.req.id === 'no-copy.eslint-configuration',
-    ).level,
+    rowOf(check(readContract(), consumer({ callers: { 'ci.yml': CALLER } })), 'no-copy.eslint-configuration').level,
     'ok',
   );
 });
 
 test('a Prettier configuration blocks the contract check, and the fix names what replaces it and where the options go', () => {
   const c = consumer({ files: { '.prettierrc.js': '' }, callers: { 'ci.yml': CALLER } });
-  const result = check(readContract(), c).find((r) => r.req.id === 'no-copy.prettier-configuration');
+  const result = rowOf(check(readContract(), c), 'no-copy.prettier-configuration');
   assert.equal(result.level, 'fail');
   assert.equal(
     result.reason,
@@ -1885,9 +1928,7 @@ test('a Prettier configuration blocks the contract check, and the fix names what
   // The row names exactly the files sync-tooling deletes, every name Prettier reads.
   assert.deepEqual(result.req.target, PRETTIER_CONFIGURATIONS);
   assert.equal(
-    check(readContract(), consumer({ callers: { 'ci.yml': CALLER } })).find(
-      (r) => r.req.id === 'no-copy.prettier-configuration',
-    ).level,
+    rowOf(check(readContract(), consumer({ callers: { 'ci.yml': CALLER } })), 'no-copy.prettier-configuration').level,
     'ok',
   );
 });
@@ -1897,7 +1938,7 @@ test('a copy blocks the contract check wherever check.yml is called, named by wh
     files: { 'scripts/release/resolve-version.sh': '' },
     callers: { 'ci.yml': CALLER },
   });
-  const result = check(readContract(), c).find((r) => r.req.id === 'no-copy.resolve-version');
+  const result = rowOf(check(readContract(), c), 'no-copy.resolve-version');
   assert.equal(result.level, 'fail');
   assert.match(
     formatResult(result),
@@ -1910,11 +1951,11 @@ test('every no-copy requirement lists paths, names what it copies and starts its
   assert.ok(copies.length > 0);
   for (const r of copies) {
     assert.ok(Array.isArray(r.target) && r.target.length > 0, `${r.id}: target must be a list of paths`);
-    assert.match(r.label, /^no copy of /, `${r.id}: the report names what the files copy`);
+    assert.match(r.label as string, /^no copy of /, `${r.id}: the report names what the files copy`);
     assert.equal(r.guide, 'no-copies-of-this-family', `${r.id}: points at the guide section that explains the rule`);
     assert.match(r.fix, /^Delete /, `${r.id}: the fix starts with what to delete`);
     assert.match(
-      r.neededBy.split(';')[0],
+      r.neededBy.split(';')[0] as string,
       /\S/,
       `${r.id}: neededBy opens by naming the shared copy the message tells the consumer to use`,
     );
@@ -1922,7 +1963,7 @@ test('every no-copy requirement lists paths, names what it copies and starts its
 });
 
 test('a package-dep requirement passes on a dependency or a devDependency, and names the package it misses', () => {
-  const fingerprint = req('package-dep.fingerprint');
+  const fingerprint = req('package-dep.fingerprint') as RequirementOf<'package-dep'>;
   assert.deepEqual(checkRequirement(fingerprint, consumer({ pkg: { dependencies: { [fingerprint.target]: '1' } } })), {
     status: 'ok',
     detail: undefined,
@@ -1944,7 +1985,7 @@ test('both gate-set rules skip a Makefile that has no target of the name they ho
   };
   for (const kind of ['make-ci-reaches-ci', 'ci-runs-make-ci']) {
     assert.deepEqual(
-      checkRequirement({ kind, target: 'ci' }, c),
+      checkRequirement(partRequirement({ kind, target: 'ci' }), c),
       { status: 'skip', reason: 'the Makefile has no ci target' },
       kind,
     );
@@ -1952,16 +1993,16 @@ test('both gate-set rules skip a Makefile that has no target of the name they ho
 });
 
 test('a requirement of a kind this version does not know fails rather than being skipped, naming the kind', () => {
-  assert.throws(() => checkRequirement({ kind: 'from-the-future', target: 'x' }, consumer()), {
+  assert.throws(() => checkRequirement(partRequirement({ kind: 'from-the-future', target: 'x' }), consumer()), {
     message: unknownKindLine('"x" (kind "from-the-future")'),
   });
   assert.throws(
     () =>
       check(
-        {
+        partContract({
           profiles: { checks: { workflows: ['check.yml'], withoutCaller: true } },
           requirements: [{ id: 'from-the-future.x', kind: 'from-the-future', profile: 'checks', target: 'x' }],
-        },
+        }),
         consumer(),
       ),
     {
@@ -1973,15 +2014,15 @@ test('a requirement of a kind this version does not know fails rather than being
 test('an unindented line that is not a rule ends the recipe before it', () => {
   const makefile =
     'lint:\n\tpnpm lint\n# a comment keeps the rule open\n\tpnpm lint:more\nPNPM := pnpm\n\tpnpm orphan\n\ncheck: lint\n';
-  const make = readMakefile('', consumer({ files: { Makefile: makefile } }).io);
-  assert.equal(make.rules.get('lint').recipe, '\tpnpm lint\n\tpnpm lint:more\n');
+  const make = readMakefile('', consumer({ files: { Makefile: makefile } }).io) as Makefile;
+  assert.equal(make.rules.get('lint')?.recipe, '\tpnpm lint\n\tpnpm lint:more\n');
   assert.equal(make.rules.has('PNPM'), false);
   assert.deepEqual(make.rules.get('check'), { deps: ['lint'], recipe: '' });
   assert.deepEqual([...make.reachable('absent')], ['absent']);
 });
 
 test('fastlane lanes are read from subdirectories, two levels deep and no deeper', () => {
-  const lanes = (files) =>
+  const lanes = (files: Record<string, string>) =>
     checkRequirement(
       req('lane.build-verify'),
       consumer({
@@ -2001,14 +2042,19 @@ test('fastlane lanes are read from subdirectories, two levels deep and no deeper
 });
 
 test('a lane file that cannot be read counts as empty', () => {
-  const io = { list: (dir) => (dir === 'fastlane' ? ['Fastfile'] : []), read: () => null, isNonEmptyDir: () => false };
+  const io = {
+    ...defaultIo,
+    list: (dir: string) => (dir === 'fastlane' ? ['Fastfile'] : []),
+    read: () => null,
+    isNonEmptyDir: () => false,
+  };
   const c = { ...consumer(), io };
   assert.equal(checkRequirement(req('lane.build-verify'), c).status, 'missing');
 });
 
 test('each reusable workflow a repository calls switches on its own profile', () => {
   const contract = readContract();
-  const profileOf = (workflow) => [...activeProfiles(contract, new Set([workflow]))];
+  const profileOf = (workflow: string) => [...activeProfiles(contract, new Set([workflow]))];
   assert.deepEqual(profileOf('build-web.yml'), ['web']);
   assert.deepEqual(profileOf('publish-badges.yml'), ['badges']);
   assert.deepEqual(profileOf('check-code-scanning.yml'), ['code-scanning']);
@@ -2042,7 +2088,7 @@ test('every profile in the contract is switched on by at least one reusable work
 
 test('calling check.yml and check-security.yml together checks both profiles', () => {
   const active = activeProfiles(readContract(), new Set(['check.yml', 'check-security.yml']));
-  assert.deepEqual([...active].sort(), ['checks', 'security']);
+  assert.deepEqual([...active].toSorted(), ['checks', 'security']);
 });
 
 test('a make ci prerequisite that is a file, not a rule, reaches nothing and breaks nothing', () => {
@@ -2058,13 +2104,16 @@ test('the Makefile reader follows include and -include to the fragments that exi
     Makefile: 'include make/gates.mk make/gone.mk\n-include local.mk\nci: check\n',
     'make/gates.mk': 'check:\n\tpnpm lint\n',
   };
-  const make = readMakefile('', consumer({ files }).io);
+  const make = readMakefile('', consumer({ files }).io) as Makefile;
   assert.deepEqual([...make.reachable('ci')], ['ci', 'check']);
-  assert.equal(make.rules.get('check').recipe, '\tpnpm lint\n');
+  assert.equal(make.rules.get('check')?.recipe, '\tpnpm lint\n');
 });
 
 test('the Makefile reader visits a prerequisite shared by two targets once, and survives a cycle', () => {
-  const make = readMakefile('', consumer({ files: { Makefile: 'ci: a b\na: shared\nb: shared\nshared: ci\n' } }).io);
+  const make = readMakefile(
+    '',
+    consumer({ files: { Makefile: 'ci: a b\na: shared\nb: shared\nshared: ci\n' } }).io,
+  ) as Makefile;
   assert.deepEqual([...make.reachable('ci')], ['ci', 'a', 'shared', 'b']);
 });
 
@@ -2156,7 +2205,7 @@ test('the root defaults to the working directory the program was given', () => {
 // publish-badges.yml renders with the package's gen-badges now, so calling
 // it asks nothing of the consumer's package.json; the copy it replaced blocks.
 test('calling publish-badges.yml needs no gen:badges script, and a copy of the renderer blocks', () => {
-  const badges = (files) =>
+  const badges = (files: Record<string, string>) =>
     check(readContract(), readConsumer(tree(files)), { profiles: ['badges'] }).filter(
       (r) => r.req.profile === 'badges',
     );
@@ -2173,7 +2222,10 @@ test('calling publish-badges.yml needs no gen:badges script, and a copy of the r
     copied.map((r) => [r.req.id, r.level]),
     [['no-copy.gen-badges', 'fail']],
   );
-  assert.match(copied[0].reason, /scripts\/badges\/badge\.mjs, scripts\/badges\/status-badge\.test\.mjs are copies/);
+  assert.match(
+    copied[0]?.reason as string,
+    /scripts\/badges\/badge\.mjs, scripts\/badges\/status-badge\.test\.mjs are copies/,
+  );
 });
 
 test('main reads the caller-permissions table it is given, and stops naming a table that is not there', () => {
@@ -2203,8 +2255,9 @@ test('a degraded-only consumer exits 0 and counts what degraded', () => {
   const { code, stdout, stderr } = runMain(['--root', tree(), '--profile', 'security']);
   assert.equal(code, 0);
   assert.equal(stderr, '');
-  const settings = check(readContract(), readConsumer(tree()), { profiles: ['security'] }).find(
-    (r) => r.req.id === 'file.security-settings',
+  const settings = rowOf(
+    check(readContract(), readConsumer(tree()), { profiles: ['security'] }),
+    'file.security-settings',
   );
   assert.equal(settings.level, 'warn');
   assert.equal(
@@ -2246,8 +2299,8 @@ test('--skeleton prints nothing extra when nothing fails', () => {
 
 test('skipped requirements are printed only when WORKFLOWS_CONTRACT_VERBOSE is set', () => {
   const root = tree({ '.github/workflows/ci.yml': CHECKS_CALLER });
-  assert.doesNotMatch(runMain(['--root', root]).stdout, /^skip  /m);
-  assert.match(runMain(['--root', root], { env: { WORKFLOWS_CONTRACT_VERBOSE: '1' } }).stdout, /^skip  /m);
+  assert.doesNotMatch(runMain(['--root', root]).stdout, /^skip {2}/m);
+  assert.match(runMain(['--root', root], { env: { WORKFLOWS_CONTRACT_VERBOSE: '1' } }).stdout, /^skip {2}/m);
 });
 
 test('--json prints every result by id and no text summary, keeping the exit code', () => {
@@ -2282,8 +2335,8 @@ test('the job summary is appended to GITHUB_STEP_SUMMARY when it is set', () => 
 });
 
 test('no job summary is written without GITHUB_STEP_SUMMARY', () => {
-  const appended = [];
-  const io = { ...defaultIo, append: (file, text) => appended.push([file, text]) };
+  const appended: string[][] = [];
+  const io = { ...defaultIo, append: (file: string, text: string) => appended.push([file, text]) };
   runMain(['--root', tree(), '--profile', 'security'], { io });
   assert.deepEqual(appended, []);
 });
@@ -2321,7 +2374,7 @@ test("run as a program, it prints the report and exits with the report's code", 
     env: CHILD_ENV,
   });
   assert.equal(failing.status, 1);
-  assert.match(failing.stdout, /^FAIL  /m);
+  assert.match(failing.stdout, /^FAIL {2}/m);
   assert.match(failing.stderr, /^::error::consumer contract: /);
   const passing = spawnSync(process.execPath, [BIN, '--root', tree(), '--profile', 'security'], {
     encoding: 'utf8',
@@ -2378,12 +2431,12 @@ permissions: {}
 `;
 
 const calls = () => callerCalls([{ name: 'cd.yml', text: RELEASE }]);
-const call = (job) => calls().find((c) => c.job === job);
+const call = (job: string) => calls().find((c) => c.job === job) as CallerCall;
 
 test('the interfaces ship in the package, keyed by workflow file', () => {
   const { workflows } = readInterfaces();
-  assert.equal(workflows['publish-store.yml'].inputs.version.required, true);
-  assert.equal(workflows['check.yml'].outputs.includes('docs-only'), true);
+  assert.equal(workflows['publish-store.yml']?.inputs.version?.required, true);
+  assert.equal(workflows['check.yml']?.outputs.includes('docs-only'), true);
 });
 
 test('each job that calls a shared workflow is found, with its inputs, secrets and the outputs read from it', () => {
@@ -2396,15 +2449,15 @@ test('each job that calls a shared workflow is found, with its inputs, secrets a
   assert.equal(prepare.workflow, 'build-prepare.yml');
   assert.deepEqual([...prepare.with.keys()], ['stage', 'reserve-tag', 'environment-variables', 'nested']);
   assert.equal(prepare.with.get('reserve-tag'), 'true');
-  assert.deepEqual([...prepare.secrets], ['ANTHROPIC_API_KEY']);
-  assert.deepEqual([...prepare.reads].sort(), ['version', 'version-code']);
+  assert.deepEqual([...(prepare.secrets as Set<string>)], ['ANTHROPIC_API_KEY']);
+  assert.deepEqual([...prepare.reads].toSorted(), ['version', 'version-code']);
   assert.equal(prepare.unreadable, false);
 });
 
 test('secrets: inherit reads as null, and an empty with: or secrets: as nothing passed', () => {
   assert.equal(call('store').secrets, null);
   assert.deepEqual([...call('store').with], []);
-  assert.deepEqual([...call('empty-secrets').secrets], []);
+  assert.deepEqual([...(call('empty-secrets').secrets as Set<string>)], []);
   assert.deepEqual([...call('store').reads], []);
 });
 
@@ -2426,7 +2479,7 @@ test('a caller with no jobs, and a job indented under another shape, yield no ca
 test('a job line that is not a plain key, such as a merge key, is passed over', () => {
   const text =
     'jobs:\n  release:\n    <<: *defaults\n    uses: blinkbitcoin/shared-workflows/.github/workflows/pr-title.yml@a\n    with:\n      x: 1\n';
-  const [only, ...rest] = callerCalls([{ name: 'x.yml', text }]);
+  const [only, ...rest] = callerCalls([{ name: 'x.yml', text }]) as [CallerCall];
   assert.deepEqual(rest, []);
   assert.equal(only.workflow, 'pr-title.yml');
   assert.equal(only.unreadable, false);
@@ -2453,7 +2506,7 @@ test('a scalar is typed the way YAML types it, and an expression or empty value 
     ['.5', 'number'],
     ['v1.2.3', 'string'],
     ['internal', 'string'],
-  ]) {
+  ] as const) {
     assert.equal(scalarType(raw), type, raw);
   }
 });
@@ -2467,11 +2520,11 @@ const FACE = {
   secrets: { TOKEN: { required: false }, KEY: { required: true } },
   outputs: ['sha'],
 };
-const aCall = (overrides = {}) => ({
+const aCall = (overrides: Partial<CallerCall> = {}) => ({
   workflow: 'x.yml',
   with: new Map([['version', '${{ needs.p.outputs.version }}']]),
   secrets: new Set(['KEY']),
-  reads: new Set(),
+  reads: new Set<string>(),
   ...overrides,
 });
 
@@ -2537,7 +2590,7 @@ test('a block scalar under with: is kept as text, folded or literal, and the cal
       folded: >-
         not kept
 `;
-  const [a, b] = callerCalls([{ name: 'x.yml', text }]);
+  const [a, b] = callerCalls([{ name: 'x.yml', text }]) as [CallerCall, CallerCall];
   assert.deepEqual([...a.with.keys()], ['folded', 'literal', 'plain']);
   assert.equal(a.with.get('folded'), '>-');
   assert.deepEqual(Object.fromEntries(a.blocks), { folded: '{"A": "1", "B": "2"}', literal: '{"A": "1",\n"B": "2"}' });
@@ -2575,10 +2628,10 @@ test('environment-variables is refused the way build-env.sh would refuse it, bef
       /^environment-variables key OPENAI_API_KEY looks like a credential; pass it as a secret instead/,
     ],
     ['{"WORKFLOWS_FINGERPRINT_IOS":"x"}', /^environment-variables key WORKFLOWS_FINGERPRINT_IOS is reserved/],
-  ]) {
+  ] as const) {
     const problems = environmentVariablesProblems(text);
     assert.equal(problems.length, 1, text);
-    assert.match(problems[0], problem, text);
+    assert.match(problems[0] as string, problem, text);
   }
 });
 
@@ -2590,7 +2643,7 @@ test('a quoted toJSON is named as the double-encoding it is', () => {
 
 test('a call reports what is wrong with its environment-variables, and skips one it cannot read', () => {
   const face = { inputs: { 'environment-variables': { type: 'string', required: false } }, secrets: {}, outputs: [] };
-  const withEnv = (raw, block) =>
+  const withEnv = (raw: string, block?: string) =>
     callProblems(
       {
         workflow: 'x.yml',
@@ -2602,28 +2655,31 @@ test('a call reports what is wrong with its environment-variables, and skips one
       face,
     );
   assert.deepEqual(withEnv('>-', '{"A":"1"}'), []);
-  assert.match(withEnv('>-', '{"A_TOKEN":"1"}')[0], /looks like a credential/);
-  assert.match(withEnv(`'{"A":}'`)[0], /is not valid JSON/);
+  assert.match(withEnv('>-', '{"A_TOKEN":"1"}')[0] as string, /looks like a credential/);
+  assert.match(withEnv(`'{"A":}'`)[0] as string, /is not valid JSON/);
   assert.deepEqual(withEnv('${{ vars.BUILD_ENV }}'), []);
   const bare = {
     workflow: 'x.yml',
     with: new Map([['environment-variables', `'{"A":"1"}'`]]),
-    secrets: new Set(),
-    reads: new Set(),
+    secrets: new Set<string>(),
+    reads: new Set<string>(),
   };
   assert.deepEqual(callProblems(bare, face), [], 'a call built without blocks still reads a quoted literal');
   const lower = {
     workflow: 'publish-store.yml',
     with: new Map([['environment-variables', `'{"track":"beta"}'`]]),
-    secrets: new Set(),
-    reads: new Set(),
+    secrets: new Set<string>(),
+    reads: new Set<string>(),
   };
   assert.deepEqual(
     callProblems(lower, face),
     [],
     "publish-store.yml's keys reach a fastlane lane and may be lower-case",
   );
-  assert.match(callProblems({ ...lower, workflow: 'build-prepare.yml' }, face)[0], /not an upper-case env name: track/);
+  assert.match(
+    callProblems({ ...lower, workflow: 'build-prepare.yml' }, face)[0] as string,
+    /not an upper-case env name: track/,
+  );
 });
 
 const interfaces = { workflows: { 'build-prepare.yml': { inputs: {}, secrets: {}, outputs: [] } } };
@@ -2642,7 +2698,7 @@ test('fitting calls are one pass naming how many, and an unreadable call is skip
 `;
   const results = checkCalls(consumer({ callers: { 'cd.yml': text } }), interfaces);
   assert.deepEqual(
-    results.map(({ level, req, reason, detail }) => [level, req.label, reason ?? detail]),
+    results.map(({ level, req: rule, reason, detail }) => [level, rule.label, reason ?? detail]),
     [
       ['skip', 'cd.yml: b -> build-prepare.yml', 'its with: or secrets: is an inline mapping this cannot read'],
       ['ok', 'calls to shared workflows', "1 within their workflows' interfaces"],
@@ -2657,7 +2713,7 @@ test('each problem is a blocking finding that reads, sums up and serializes like
     with:
       nope: 1
 `;
-  const [finding, ...rest] = checkCalls(consumer({ callers: { 'cd.yml': text } }), interfaces);
+  const [finding, ...rest] = checkCalls(consumer({ callers: { 'cd.yml': text } }), interfaces) as [Finding];
   assert.deepEqual(rest, []);
   assert.equal(finding.level, 'fail');
   assert.equal(finding.req.id, 'calls.interface');
@@ -2683,19 +2739,20 @@ test('the program fails on a call that does not fit, and --json carries the call
   );
   const json = JSON.parse(runMain(['--root', root, '--profile', 'badges', '--json']).stdout);
   assert.ok(
-    json.some((r) => r.id === 'calls.interface' && r.level === 'fail'),
+    json.some((r: { id: string; level: string }) => r.id === 'calls.interface' && r.level === 'fail'),
     JSON.stringify(json),
   );
 });
 
 // --- the native stack: Expo or bare React Native ------------------------------
 
-const ids = (results, level) => results.filter((r) => r.level === level).map((r) => r.req.id);
-const caller = (workflow, withBlock = '') =>
+const ids = (results: Finding[], level: Finding['level']) =>
+  results.filter((r) => r.level === level).map((r) => r.req.id);
+const caller = (workflow: string, withBlock = '') =>
   `jobs:\n  job:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/${workflow}@v0\n${withBlock ? `    with:\n${withBlock}` : ''}`;
 
 test('the contract tags exactly the Expo rows expo, and the committed-project rows bare', () => {
-  const tagged = (stack) =>
+  const tagged = (stack: string) =>
     readContract()
       .requirements.filter((r) => r.stack === stack)
       .map((r) => r.id);
@@ -2765,7 +2822,7 @@ test('a consumer read from disk carries its stack, detected from package.json an
   });
   assert.equal(readConsumer(tree({ 'package.json': '{}' })).stack.stack, 'bare');
   assert.equal(readConsumer(tree()).stack.stack, 'bare');
-  const tracked = { ...defaultIo, tracked: (_root, dir) => dir === 'ios' };
+  const tracked = { ...defaultIo, tracked: (_root: string, dir: string) => dir === 'ios' };
   assert.equal(readConsumer(tree({ 'package.json': expo }), tracked).stack.stack, 'bare');
 });
 
@@ -2783,18 +2840,16 @@ test("the callers' input, then --native-stack, decide over the repository, and t
 
 test('an Expo-only row is skipped on the bare stack, saying which stack and why', () => {
   const callers = { 'ci.yml': caller('check.yml') };
-  const health = check(readContract(), consumer({ callers, stack: BARE_STACK })).find(
-    (r) => r.req.id === 'package-script.check-expo-health',
+  const health = rowOf(
+    check(readContract(), consumer({ callers, stack: BARE_STACK })),
+    'package-script.check-expo-health',
   );
   assert.deepEqual(
     [health.level, health.reason],
     ['skip', 'only the expo stack needs it, and this repository is bare (expo is not a dependency in package.json)'],
   );
   // The same caller on the Expo stack is held to it.
-  assert.equal(
-    check(readContract(), consumer({ callers })).find((r) => r.req.id === 'package-script.check-expo-health').level,
-    'warn',
-  );
+  assert.equal(rowOf(check(readContract(), consumer({ callers })), 'package-script.check-expo-health').level, 'warn');
 });
 
 test('the e2e and release Expo rows apply on the Expo stack only', () => {
@@ -2811,9 +2866,9 @@ test('a bare app must track the ios/ and android/ its callers build, and only th
   const e2e = { 'ci.yml': caller('test-e2e.yml') };
   // test-e2e.yml builds Android by default and iOS only when asked.
   const androidOnly = check(readContract(), consumer({ callers: e2e, stack: BARE_STACK }));
-  const android = androidOnly.find((r) => r.req.id === 'tracked-dir.android-e2e');
+  const android = rowOf(androidOnly, 'tracked-dir.android-e2e');
   assert.deepEqual([android.level, android.reason], ['fail', 'git tracks nothing under android/']);
-  assert.equal(androidOnly.find((r) => r.req.id === 'tracked-dir.ios-e2e').reason, 'test-e2e.yml:ios is off');
+  assert.equal(rowOf(androidOnly, 'tracked-dir.ios-e2e').reason, 'test-e2e.yml:ios is off');
   const both = { 'ci.yml': caller('test-e2e.yml', '      ios: true\n') };
   assert.deepEqual(
     ids(
@@ -2827,41 +2882,38 @@ test('a bare app must track the ios/ and android/ its callers build, and only th
 test('a release row naming a workflow applies only when that workflow is called', () => {
   const callers = { 'cd.yml': caller('build-android.yml') };
   const results = check(readContract(), consumer({ callers, stack: BARE_STACK, tracked: ['android'] }));
-  const ios = results.find((r) => r.req.id === 'tracked-dir.ios-build');
+  const ios = rowOf(results, 'tracked-dir.ios-build');
   assert.deepEqual(
     [ios.level, ios.reason],
     ['skip', 'build-ios.yml or publish-internal.yml is not called from this repository'],
   );
-  assert.equal(results.find((r) => r.req.id === 'tracked-dir.android-build').level, 'ok');
+  assert.equal(rowOf(results, 'tracked-dir.android-build').level, 'ok');
   const untracked = check(
     readContract(),
     consumer({ callers: { 'cd.yml': caller('build-ios.yml') }, stack: BARE_STACK }),
   );
-  assert.equal(untracked.find((r) => r.req.id === 'tracked-dir.ios-build').level, 'fail');
+  assert.equal(rowOf(untracked, 'tracked-dir.ios-build').level, 'fail');
   // On the Expo stack the native projects are generated, so neither is asked for.
-  assert.equal(
-    check(readContract(), consumer({ callers })).find((r) => r.req.id === 'tracked-dir.android-build').level,
-    'skip',
-  );
+  assert.equal(rowOf(check(readContract(), consumer({ callers })), 'tracked-dir.android-build').level, 'skip');
 });
 
 test('a release row naming a leaf and its pipeline applies to a caller of either', () => {
   const callers = { 'cd.yml': caller('publish-internal.yml') };
   const results = check(readContract(), consumer({ callers, stack: BARE_STACK, tracked: ['android'] }));
-  assert.equal(results.find((r) => r.req.id === 'tracked-dir.android-build').level, 'ok');
-  const ios = results.find((r) => r.req.id === 'tracked-dir.ios-build');
+  assert.equal(rowOf(results, 'tracked-dir.android-build').level, 'ok');
+  const ios = rowOf(results, 'tracked-dir.ios-build');
   assert.deepEqual([ios.level, ios.reason], ['fail', 'git tracks nothing under ios/']);
   // A caller of the beta pipeline builds nothing, so neither project is asked for.
   const beta = check(
     readContract(),
     consumer({ callers: { 'cd.yml': caller('publish-beta.yml') }, stack: BARE_STACK }),
   );
-  assert.equal(beta.find((r) => r.req.id === 'tracked-dir.ios-build').level, 'skip');
+  assert.equal(rowOf(beta, 'tracked-dir.ios-build').level, 'skip');
 });
 
 test('a prerelease that ships needs a dependencyAge exception, on every pull request, as the weekly age check asks', () => {
-  const row = (pkg, files = {}) =>
-    check(readContract(), consumer({ pkg, files })).find((r) => r.req.id === 'runtime-prereleases.package-json');
+  const row = (pkg: PackageJson, files: Record<string, string> = {}) =>
+    rowOf(check(readContract(), consumer({ pkg, files })), 'runtime-prereleases.package-json');
   const stable = row({ dependencies: { react: '19.2.0' }, devDependencies: { typescript: '7.1.0-beta' } });
   assert.deepEqual([stable.level, stable.detail], ['ok', undefined], 'a development prerelease needs no reason');
   const pkg = { dependencies: { screenguard: '^2.0.0-beta5' }, optionalDependencies: { maps: '3.0.0-rc.1' } };
@@ -2873,7 +2925,9 @@ test('a prerelease that ships needs a dependencyAge exception, on every pull req
       'no dependencyAge exception in app-tooling.json allows screenguard ^2.0.0-beta5 (dependencies), maps 3.0.0-rc.1 (optionalDependencies)',
     ],
   );
-  const exceptions = (list) => ({ 'app-tooling.json': JSON.stringify({ dependencyAge: { exceptions: list } }) });
+  const exceptions = (list: object[]) => ({
+    'app-tooling.json': JSON.stringify({ dependencyAge: { exceptions: list } }),
+  });
   const lapsed = row(
     pkg,
     exceptions([
@@ -2923,9 +2977,14 @@ const PROPERTY_SIGNING = [
 ].join('\n');
 
 test('a bare app that builds Android must read the four upload-key properties the lane signs with', () => {
-  const signing = (files, callers = { 'cd.yml': caller('build-android.yml') }, stack = BARE_STACK) =>
-    check(readContract(), consumer({ callers, stack, files, tracked: ['android'] })).find(
-      (r) => r.req.id === 'file-mentions.android-release-signing',
+  const signing = (
+    files: Record<string, string>,
+    callers: Record<string, string> = { 'cd.yml': caller('build-android.yml') },
+    stack = BARE_STACK,
+  ) =>
+    rowOf(
+      check(readContract(), consumer({ callers, stack, files, tracked: ['android'] })),
+      'file-mentions.android-release-signing',
     );
   const fine = signing({ 'android/app/build.gradle': PROPERTY_SIGNING });
   assert.deepEqual([fine.level, fine.detail], ['ok', 'android/app/build.gradle']);
@@ -2964,7 +3023,7 @@ test('a bare app that builds Android must read the four upload-key properties th
     }),
   );
   assert.match(
-    unreadable.find((r) => r.req.id === 'file-mentions.android-release-signing').reason,
+    rowOf(unreadable, 'file-mentions.android-release-signing').reason,
     /^android\/app\/build\.gradle never mentions ANDROID_UPLOAD_STORE_FILE, /,
   );
   // The pipeline that calls the build is held to it too; a caller of neither, and an Expo app, are not.
@@ -3092,7 +3151,7 @@ test('literalInput reads one input by name and leaves every other alone', () => 
 });
 
 test("a consumer read from disk carries the callers' fastlane directory, and refuses two", () => {
-  const ios = (directory) => caller('build-ios.yml', `      fastlane-directory: ${directory}\n`);
+  const ios = (directory: string) => caller('build-ios.yml', `      fastlane-directory: ${directory}\n`);
   assert.equal(readConsumer(tree({ 'package.json': '{}' })).fastlaneDirectory, 'fastlane');
   assert.equal(
     readConsumer(tree({ '.github/workflows/cd.yml': ios('mobile/fastlane') })).fastlaneDirectory,
@@ -3107,7 +3166,7 @@ test("a consumer read from disk carries the callers' fastlane directory, and ref
 
 const LANES =
   'platform :ios do\n  lane :build do\n  end\n  lane :verify do\n  end\nend\nplatform :android do\n  lane :build do\n  end\n  lane :verify do\n  end\nend\n';
-const mobile = (files = {}) =>
+const mobile = (files: Record<string, string> = {}) =>
   consumer({
     files,
     dirs: Object.keys(files).length > 0 ? ['mobile/fastlane'] : [],
@@ -3140,7 +3199,7 @@ test("the lanes are read under the callers' fastlane directory, and named by it"
 });
 
 test("the App Review names are read from the lanes under the callers' fastlane directory", () => {
-  const lanes = (files) => checkRequirement(req('lane-environment.app-review'), mobile(files));
+  const lanes = (files: Record<string, string>) => checkRequirement(req('lane-environment.app-review'), mobile(files));
   assert.deepEqual(lanes({ 'fastlane/Fastfile': "ENV['APP_REVIEW_NICKNAME']\n" }), {
     status: 'skip',
     reason: 'no mobile/fastlane/',
@@ -3187,7 +3246,7 @@ test('callers passing two different working directories is an error naming each 
 });
 
 test("a consumer read from disk is read under the callers' working directory, its callers at the root", () => {
-  const appCaller = (directory) => caller('check.yml', `      working-directory: ${directory}\n`);
+  const appCaller = (directory: string) => caller('check.yml', `      working-directory: ${directory}\n`);
   const repository = tree({
     'package.json': JSON.stringify({ scripts: { root: 'x' } }),
     '.github/workflows/ci.yml': appCaller('app/'),
@@ -3206,7 +3265,7 @@ test("a consumer read from disk is read under the callers' working directory, it
   assert.equal(read.repository, repository);
   assert.equal(read.workingDirectory, 'app');
   assert.equal(read.root, path.join(repository, 'app'));
-  assert.deepEqual(read.callers.map((c) => c.name).sort(), ['cd.yml', 'ci.yml']);
+  assert.deepEqual(read.callers.map((c) => c.name).toSorted(), ['cd.yml', 'ci.yml']);
   assert.deepEqual(read.scripts, { 'check:lint': 'biome check' });
   assert.deepEqual(read.deps, { knip: '5.0.0' });
   assert.equal(read.miseTools.file, '.mise.toml');
@@ -3253,8 +3312,8 @@ test('a consumer whose callers pass two working directories is refused, and the 
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], {
     stdout: { write: (text) => out.push(text) },
     stderr: { write: (text) => err.push(text) },
@@ -3269,7 +3328,9 @@ test('main answers --help with its usage on stdout and exit 0, before anything e
 test('dev-dependency-pins holds the shared packages to the exact versions this commit pins, for the stack', () => {
   const { pins } = readDevDependencies();
   const row = req('dev-dependency-pins.package-json');
-  const exact = (names) => ({ devDependencies: Object.fromEntries(names.map((name) => [name, pins[name]])) });
+  const exact = (names: string[]) => ({
+    devDependencies: Object.fromEntries(names.map((name) => [name, pins[name] as string])),
+  });
   const shared = [
     '@biomejs/biome',
     '@commitlint/cli',
@@ -3313,13 +3374,14 @@ test('dev-dependency-pins reads the profiles check() found: a caller of build-we
     'lefthook',
     'oxlint',
   ];
-  const pkg = { devDependencies: Object.fromEntries(names.map((name) => [name, pins[name]])) };
+  const pkg = { devDependencies: Object.fromEntries(names.map((name) => [name, pins[name] as string])) };
   const callers = {
     'ci.yml':
       'jobs:\n  a:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@v0\n  b:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/build-web.yml@v0\n',
   };
-  const result = check(readContract(), consumer({ pkg, callers, stack: BARE_STACK })).find(
-    (r) => r.req.id === 'dev-dependency-pins.package-json',
+  const result = rowOf(
+    check(readContract(), consumer({ pkg, callers, stack: BARE_STACK })),
+    'dev-dependency-pins.package-json',
   );
   assert.equal(result.level, 'fail');
   assert.match(result.reason, /^@playwright\/test is missing/);
@@ -3332,7 +3394,7 @@ test('pnpm-workspace.yaml, commitlint config, and lefthook config are required u
   };
   const missing = check(contract, consumer({ callers: baseCallers, stack: BARE_STACK }));
   for (const id of ['file.pnpm-workspace', 'file.commitlint-config', 'file.lefthook-config']) {
-    const row = missing.find((r) => r.req.id === id);
+    const row = rowOf(missing, id);
     assert.equal(row?.level, 'fail', `${id} should fail when missing`);
   }
   const present = check(

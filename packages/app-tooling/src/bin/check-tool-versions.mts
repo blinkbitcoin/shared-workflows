@@ -12,7 +12,7 @@
 // that a file says 24, and would be unusable in a repo that provisions through
 // Nix. Running `node --version` proves what a developer and CI will actually
 // run, under any provisioner.
-import { type SpawnSyncReturns, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,7 +43,11 @@ export type ToolResult =
   | { name: string; status: 'ok' | 'mismatch'; want: string; found: string | undefined };
 
 /** What running a tool gave: `status: null` when the command never started. */
-export type ToolRun = { status: null } | Pick<SpawnSyncReturns<string>, 'status' | 'stdout' | 'stderr'>;
+export interface ToolRun {
+  status: number | null;
+  stdout?: string;
+  stderr?: string;
+}
 
 /** Runs one tool with its version arguments. */
 export type ToolRunner = (name: string, args: string[]) => ToolRun;

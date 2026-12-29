@@ -18,12 +18,12 @@ import {
 
 const BIN = fileURLToPath(new URL('../../src/lib/native-stack.mts', import.meta.url));
 
-const temporary = [];
+const temporary: string[] = [];
 after(() => {
   for (const dir of temporary) rmSync(dir, { recursive: true, force: true });
 });
 /** A directory holding `files`, optionally a git repository with them committed. */
-function tree(files = {}, { git = false } = {}) {
+function tree(files: Record<string, string> = {}, { git = false } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'native-stack-'));
   temporary.push(root);
   for (const [name, text] of Object.entries(files)) {
@@ -47,8 +47,8 @@ const EXPO = JSON.stringify({ dependencies: { expo: '~58.1.2' } });
 
 /** A stream stand-in that keeps what was written. */
 function sink() {
-  const chunks = [];
-  return { write: (text) => chunks.push(text), text: () => chunks.join('') };
+  const chunks: string[] = [];
+  return { write: (text: string) => chunks.push(text), text: () => chunks.join('') };
 }
 
 test('the two stacks, in the order the documentation lists them', () => {
@@ -99,8 +99,8 @@ test('git answers whether ios/ is tracked, and a directory that is not a reposit
 });
 
 test('git missing or failing reads as nothing tracked', () => {
-  const calls = [];
-  const run = (command, args) => {
+  const calls: string[][] = [];
+  const run = (command: string, args: string[]) => {
     calls.push([command, ...args]);
     return { status: null, stdout: '' };
   };
@@ -109,8 +109,10 @@ test('git missing or failing reads as nothing tracked', () => {
 });
 
 test('dependencies merge both tables, and no package.json is none', () => {
-  const files = { '/app/package.json': JSON.stringify({ dependencies: { a: '1' }, devDependencies: { expo: '2' } }) };
-  const read = (file) => files[file] ?? null;
+  const files: Record<string, string> = {
+    '/app/package.json': JSON.stringify({ dependencies: { a: '1' }, devDependencies: { expo: '2' } }),
+  };
+  const read = (file: string) => files[file] ?? null;
   assert.deepEqual(readDependencies('/app', read), { a: '1', expo: '2' });
   assert.deepEqual(readDependencies('/elsewhere', read), {});
   assert.deepEqual(
@@ -165,8 +167,17 @@ test('the program prints the stack on stdout and the reason on stderr', () => {
 
 test('the program checks the working directory when given no root', () => {
   const stdout = sink();
-  const seen = [];
-  main([], { stdout, stderr: sink(), cwd: '/work', read: (file) => (seen.push(file), null), tracked: () => false });
+  const seen: string[] = [];
+  main([], {
+    stdout,
+    stderr: sink(),
+    cwd: '/work',
+    read: (file) => {
+      seen.push(file);
+      return null;
+    },
+    tracked: () => false,
+  });
   assert.deepEqual(seen, ['/work/package.json']);
   assert.equal(stdout.text(), 'bare\n');
 });
@@ -193,8 +204,11 @@ test('the defaults are the real process', () => {
   // Only the parts that do not write: an unknown argument fails before any
   // output but the error line, which goes to the real stderr.
   const saved = process.stderr.write;
-  const lines = [];
-  process.stderr.write = (text) => (lines.push(text), true);
+  const lines: (string | Uint8Array)[] = [];
+  process.stderr.write = (text) => {
+    lines.push(text);
+    return true;
+  };
   try {
     assert.equal(main(['--nope']), 1);
   } finally {

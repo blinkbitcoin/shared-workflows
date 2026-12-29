@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { isShell, localePrefixes, main, parseArgs, scan } from '../../src/bin/check-shell-locale.mts';
 
 const SCRIPT = fileURLToPath(new URL('../../src/bin/check-shell-locale.mts', import.meta.url));
-const roots = [];
+const roots: string[] = [];
 after(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
@@ -65,22 +65,22 @@ test('the guard reads shell files and nothing else', () => {
   assert.ok(!isShell('app.config.ts', ''));
 });
 
-const files = {
+const files: Record<string, string | null> = {
   'a.sh': 'sort | LC_ALL=C uniq\n',
   'b.sh': 'env LC_ALL=C sort\n',
   'notes.md': 'LC_ALL=C grep\n',
   'gone.sh': null,
 };
-const fake = { list: () => Object.keys(files), read: (file) => files[path.basename(file)] };
+const fake = { list: () => Object.keys(files), read: (file: string) => files[path.basename(file)] as string | null };
 
 test('the scan counts the shell files it read and names each offender by file and line', () => {
   assert.deepEqual(scan('/repo', fake), { scanned: 2, offenders: ['a.sh:1: sort | LC_ALL=C uniq'] });
 });
 
 const capture = () => {
-  const out = [];
-  const err = [];
-  return { out, err, io: { log: (l) => out.push(l), error: (l) => err.push(l) } };
+  const out: string[] = [];
+  const err: string[] = [];
+  return { out, err, io: { log: (l: string) => out.push(l), error: (l: string) => err.push(l) } };
 };
 
 test('main fails on an offender, naming it and the fix', () => {
@@ -88,7 +88,7 @@ test('main fails on an offender, naming it and the fix', () => {
   assert.equal(main([], { ...io, cwd: '/repo', ...fake }), 1);
   assert.deepEqual(out, []);
   assert.equal(err[0], 'a.sh:1: sort | LC_ALL=C uniq');
-  assert.match(err[1], /1 locale variable\(s\) set as a command prefix.*env LC_ALL=C cmd/);
+  assert.match(err[1] as string, /1 locale variable\(s\) set as a command prefix.*env LC_ALL=C cmd/);
 });
 
 test('main passes a clean tree and says how many files it read', () => {
@@ -147,7 +147,7 @@ test('main reports a root git cannot list', () => {
 test('as a command it scans the tracked files of --root', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'shell-locale-'));
   roots.push(root);
-  const git = (...args) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
   git('init', '--quiet');
   mkdirSync(path.join(root, 'scripts'));
   writeFileSync(path.join(root, 'scripts/ok.sh'), 'env LC_ALL=C sort\n');
@@ -173,8 +173,8 @@ test('--root with no directory after it checks the working directory', () => {
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], { log: (line) => out.push(line), error: (line) => err.push(line) });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +check-shell-locale(?: |$)/m);

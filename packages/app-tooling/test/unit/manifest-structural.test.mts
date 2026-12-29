@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import type { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -67,7 +68,8 @@ test('an expo.install.exclude change is structural', () => {
 });
 
 test('reordering keys is not a change', () => {
-  assert.equal(isStructuralManifestChange(base, { scripts: { test: 'jest' }, ...base, name: 'app' }), false);
+  const first = { scripts: { test: 'jest' } };
+  assert.equal(isStructuralManifestChange(base, { ...first, ...base, name: 'app' }), false);
   assert.equal(isStructuralManifestChange(base, { ...base, scripts: { test: 'jest', a: undefined } }), false);
 });
 
@@ -78,8 +80,8 @@ test('an added or deleted manifest is always structural', () => {
 });
 
 test('structuralManifests keeps only the files whose change is structural', () => {
-  const before = { 'a/package.json': base, 'b/package.json': base };
-  const after = {
+  const before: Record<string, object> = { 'a/package.json': base, 'b/package.json': base };
+  const after: Record<string, object> = {
     'a/package.json': { ...base, dependencies: { expo: '54.2.0' } },
     'b/package.json': { ...base, scripts: {} },
   };
@@ -94,12 +96,21 @@ test('structuralManifests keeps only the files whose change is structural', () =
 });
 
 test('readAtRef parses the file git shows at the ref, in the directory it is given', () => {
-  const calls = [];
-  const exec = (command, args, options) => {
+  const calls: unknown[][] = [];
+  const exec = (command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv }) => {
     calls.push([command, ...args, options.cwd, options.env]);
     return '{"name":"app"}';
   };
-  assert.deepEqual(readAtRef('origin/main', 'package.json', { cwd: '/repo', env: { A: '1' }, exec }), { name: 'app' });
+  assert.deepEqual(
+    readAtRef('origin/main', 'package.json', {
+      cwd: '/repo',
+      env: { A: '1' },
+      exec: exec as unknown as typeof execFileSync,
+    }),
+    {
+      name: 'app',
+    },
+  );
   assert.deepEqual(calls, [['git', 'show', 'origin/main:package.json', '/repo', { A: '1' }]]);
 });
 

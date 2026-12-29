@@ -1,4 +1,4 @@
-// lib/env-validate.mjs: the one validator for the caller-supplied JSON
+// lib/env-validate.mts: the one validator for the caller-supplied JSON
 // objects whose keys become environment variables (build-env through
 // scripts/lib/build-env.sh, env-json through scripts/release/env-json.sh).
 //
@@ -42,17 +42,17 @@ function cleanEnvironment() {
 }
 
 // Runs the command-line entry with ENV added to the clean environment.
-function runValidator(env) {
+function runValidator(env: Record<string, string>) {
   return spawnSync(process.execPath, [SCRIPT], { env: { ...cleanEnvironment(), ...env }, encoding: 'utf8' });
 }
 
 // The message validateEnvJson throws for RAW, or undefined when it accepts it.
-function refusal(raw, label = 'build-env', opts = {}) {
+function refusal(raw: string, label = 'build-env', opts: { allowLowerCase?: boolean } = {}) {
   try {
     validateEnvJson(raw, label, opts);
     return undefined;
   } catch (e) {
-    return e.message;
+    return (e as Error).message;
   }
 }
 
@@ -106,7 +106,7 @@ test('a refusal on the command line exits 1 with one annotation on stderr and no
 
 test('with no label, or an empty one, the command line calls the input env', () => {
   for (const label of [undefined, '']) {
-    const env = { WORKFLOWS_ENV_VALIDATE_JSON: 'not json' };
+    const env: Record<string, string> = { WORKFLOWS_ENV_VALIDATE_JSON: 'not json' };
     if (label !== undefined) env.WORKFLOWS_ENV_VALIDATE_LABEL = label;
     const result = runValidator(env);
     assert.equal(result.status, 1);
@@ -124,7 +124,10 @@ test('lower-case keys pass the command line only when the switch is exactly 1', 
   assert.equal(result.stdout, 'track\0beta\0');
 
   for (const value of [undefined, 'true', '0']) {
-    const env = { WORKFLOWS_ENV_VALIDATE_JSON: '{"track":"beta"}', WORKFLOWS_ENV_VALIDATE_LABEL: 'env-json' };
+    const env: Record<string, string> = {
+      WORKFLOWS_ENV_VALIDATE_JSON: '{"track":"beta"}',
+      WORKFLOWS_ENV_VALIDATE_LABEL: 'env-json',
+    };
     if (value !== undefined) env.WORKFLOWS_ENV_VALIDATE_ALLOW_LOWERCASE = value;
     result = runValidator(env);
     assert.equal(result.status, 1, `switch ${value} must not allow lower-case keys`);
@@ -188,8 +191,11 @@ test('an empty object is valid and yields no pairs', () => {
 
 test('text that is not JSON is refused with the parser message and the label', () => {
   const message = refusal('{"A":', 'build-env');
-  assert.match(message, /^::error::build-env is not valid JSON: /);
-  assert.ok(message.length > '::error::build-env is not valid JSON: '.length, 'the parser message is missing');
+  assert.match(message as string, /^::error::build-env is not valid JSON: /);
+  assert.ok(
+    (message as string).length > '::error::build-env is not valid JSON: '.length,
+    'the parser message is missing',
+  );
 });
 
 test('JSON that is not a flat object is refused', () => {
@@ -270,14 +276,18 @@ test('every name on the NEVER list is refused though no suffix rule catches it',
   assert.equal(NEVER.size, 4);
   for (const key of NEVER) {
     assert.equal(SECRETISH.test(key), false, `${key} is caught by the suffix rule, so the list is not what refuses it`);
-    assert.match(refusal(JSON.stringify({ [key]: 'x' })), new RegExp(`key ${key} looks like a credential`), key);
+    assert.match(
+      refusal(JSON.stringify({ [key]: 'x' })) as string,
+      new RegExp(`key ${key} looks like a credential`),
+      key,
+    );
   }
 });
 
 test('with the lower-case switch a lower-case credential name is still refused', () => {
   for (const key of ['sentry_auth_token', 'play_service_account_json']) {
     assert.match(
-      refusal(JSON.stringify({ [key]: 'x' }), 'env-json', { allowLowerCase: true }),
+      refusal(JSON.stringify({ [key]: 'x' }), 'env-json', { allowLowerCase: true }) as string,
       /looks like a credential/,
       key,
     );
@@ -285,7 +295,7 @@ test('with the lower-case switch a lower-case credential name is still refused',
 });
 
 test('a name that is both a credential and reserved is refused as a credential', () => {
-  assert.match(refusal('{"GITHUB_TOKEN":"x"}'), /key GITHUB_TOKEN looks like a credential/);
+  assert.match(refusal('{"GITHUB_TOKEN":"x"}') as string, /key GITHUB_TOKEN looks like a credential/);
 });
 
 // --- validateEnvJson: reserved names -------------------------------------------
@@ -319,7 +329,11 @@ test('a name that only starts like a reserved one is not reserved', () => {
 
 test('with the lower-case switch a lower-case reserved name is still refused', () => {
   for (const key of ['workflows_fingerprint_ios', 'path', 'github_sha']) {
-    assert.match(refusal(JSON.stringify({ [key]: 'x' }), 'env-json', { allowLowerCase: true }), /is reserved/, key);
+    assert.match(
+      refusal(JSON.stringify({ [key]: 'x' }), 'env-json', { allowLowerCase: true }) as string,
+      /is reserved/,
+      key,
+    );
   }
 });
 

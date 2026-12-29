@@ -28,10 +28,13 @@
 import { appendFileSync, existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { dependencyAgeExceptions, readSection } from '../lib/config.mts';
 import { validateEnvJson } from '../lib/env-validate.mts';
 import { expandIncludes } from '../lib/makefile.mts';
-import { isTracked, resolveNativeStack } from '../lib/native-stack.mts';
+import { isTracked, type NativeStack, resolveNativeStack, type Stack } from '../lib/native-stack.mts';
 import { pinProblems } from '../lib/pin.mts';
+import type { IosPlatform } from '../lib/platforms.mts';
+import { runtimePrereleases } from '../lib/runtime-prereleases.mts';
 import {
   describeDevDependencyDrift,
   devDependencyDrift,
@@ -39,17 +42,265 @@ import {
   wantedDevDependencies,
 } from '../lib/sync-dependencies.mts';
 import { answerHelp } from '../lib/usage.mts';
-import { dependencyAgeExceptions, readSection } from '../lib/config.mts';
-import { runtimePrereleases } from '../lib/runtime-prereleases.mts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+// ---------------------------------------------------------------------------
+// The shapes
+// ---------------------------------------------------------------------------
+
+/** Every profile there is (contract.schema.json's `profileName`). */
+export type ProfileName = 'checks' | 'unit' | 'e2e' | 'web' | 'badges' | 'code-scanning' | 'security' | 'release';
+
+/** One profile of contract.json: the reusable workflows that switch it on, and how it applies. */
+export interface ContractProfile {
+  workflows: string[];
+  withoutCaller?: true;
+  makeCi?: true;
+  title?: string;
+}
+
+/** What every requirement has, whatever its kind. */
+interface RequirementFields {
+  id: string;
+  label?: string;
+  profile: ProfileName;
+  stack?: Stack;
+  workflow?: string[];
+  neededBy: string;
+  /** The workflow input that switches the row, as `workflow.yml:input`, or null for one that is always on. */
+  toggle: string | null;
+  toggleValue?: 'script-name';
+  defaultOn: boolean;
+  severity: 'required' | 'degrades' | 'optional';
+  fix: string;
+  guide: string;
+}
+
+/** What each kind checks for, and the fields only that kind has. */
+interface KindFields {
+  'package-script': { target: string };
+  'package-dep': { target: string };
+  'dev-dependency-pins': { target: string };
+  file: { target: string[] };
+  'dir-nonempty': { target: string };
+  'pinned-tool': { target: string[] };
+  'ignores-workflows': { target: string };
+  'ignores-workflows-or-narrow': { target: string };
+  'caller-path': { target: string[] };
+  'hosted-runner': { target: string };
+  'caller-permissions': { target: null };
+  'no-copy': { target: string[] };
+  'one-pin': { target: null };
+  'tracked-dir': { target: string };
+  'file-mentions': { target: string[]; files: string[] };
+  lane: { target: string[] };
+  'runtime-prereleases': { target: string };
+  'make-ci-reaches-ci': { target: string };
+  'ci-runs-make-ci': { target: string };
+  'lane-environment': { target: string[]; prefix: string };
+}
+
+/** How a requirement is checked: one entry of `CHECKERS` per kind. */
+export type RequirementKind = keyof KindFields;
+
+/** A requirement of one kind, or of any of a union of kinds. */
+export type RequirementOf<Kind extends RequirementKind> = {
+  [K in Kind]: RequirementFields & { kind: K } & KindFields[K];
+}[Kind];
+
+/** One requirement of contract.json, told apart by its `kind`. */
+export type Requirement = RequirementOf<RequirementKind>;
+
+/** contract.json, as contract.schema.json describes it. */
+export interface Contract {
+  '$schema-notes'?: Record<string, string>;
+  profiles: Record<ProfileName, ContractProfile>;
+  requirements: Requirement[];
+}
+
+/** The filesystem and git, as the checks reach a consumer. */
+export interface ConsumerIo {
+  /** The text of a file, or null when it cannot be read. */
+  read(file: string): string | null;
+  exists(file: string): boolean;
+  isNonEmptyDir(dir: string): boolean;
+  /** The names in a directory, none when it cannot be read. */
+  list(dir: string): string[];
+  /** Whether git tracks anything under `dir`. */
+  tracked(root: string, dir: string): boolean;
+  /** Adds to a file: the job summary, when the run has one. */
+  append?(file: string, text: string): void;
+}
+
+/** What is read of a consumer's package.json; every other field is there, unread. */
+export interface PackageJson {
+  name?: string;
+  packageManager?: string;
+  scripts?: Record<string, string>;
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
+  [field: string]: unknown;
+}
+
+/** One of the consumer's own workflow files. */
+export interface Caller {
+  name: string;
+  text: string;
+}
+
+/** A workflow of the consumer's by its text alone: which file it is does not matter. */
+export type CallerText = Pick<Caller, 'text'> & Partial<Caller>;
+
+/** The inputs the callers pass, keyed `<workflow>.yml:<input>`. */
+export type CallerInputs = Map<string, string>;
+
+/** The mise config a consumer has, or a null `file`, and the tools it pins. */
+export interface MiseTools {
+  file: string | null;
+  tools: Set<string>;
+}
+
+/** The scripts CI runs: `on` surely, `maybe` also those behind a toggle only the run can read. */
+export interface CiScripts {
+  on: Set<string>;
+  maybe: Set<string>;
+}
+
+/** Everything the checks need from a consumer checkout, as `readConsumer` returns it. */
+export interface Consumer {
+  fastlaneDirectory: string;
+  repository: string;
+  workingDirectory: string;
+  root: string;
+  io: ConsumerIo;
+  pkg: PackageJson | null;
+  scripts: Record<string, string>;
+  deps: Record<string, string>;
+  miseTools: MiseTools;
+  callers: Caller[];
+  uses: Set<string>;
+  inputs: CallerInputs;
+  stack: NativeStack;
+  now: number;
+  /** The active profiles and the scripts CI runs: `check` records both (`CheckedConsumer`). */
+  profiles?: Set<string>;
+  ciScripts?: CiScripts;
+  /** Read from this package unless given. */
+  iosPlatform?: Pick<IosPlatform, 'runner' | 'xcode'>;
+  callerPermissions?: CallerPermissions;
+  callerPermissionsFile?: string;
+}
+
+/** A consumer `check` has run on: it now holds the active profiles and the scripts CI runs. */
+export type CheckedConsumer = Consumer & Required<Pick<Consumer, 'profiles' | 'ciScripts'>>;
+
+/** The interface one reusable workflow declares. */
+export interface WorkflowInterface {
+  inputs: Record<string, { type: string; required: boolean }>;
+  secrets: Record<string, { required: boolean }>;
+  outputs: string[];
+}
+
+/** interfaces.json: every reusable workflow's interface, by its file name. */
+export interface Interfaces {
+  workflows: Record<string, WorkflowInterface>;
+}
+
+/** A `permissions:` value that could be read: a level for every scope, or a level each. */
+export interface ReadableGrant {
+  all: string | null;
+  scopes: Map<string, string>;
+  unreadable?: undefined;
+}
+
+/** A `permissions:` value, or the text of one written in a form that is not read. */
+export type Grant = ReadableGrant | { unreadable: string };
+
+/** One job of a consumer's workflow that calls a reusable workflow (`callerCalls`). */
+export interface CallerCall {
+  file: string;
+  job: string;
+  workflow: string;
+  /** Each input the job passes, by its raw YAML value. */
+  with: Map<string, string>;
+  /** The text of each input written as a block scalar. */
+  blocks: Map<string, string>;
+  /** The secrets the job passes, or null for `secrets: inherit`. */
+  secrets: Set<string> | null;
+  permissions: Grant | null;
+  workflowPermissions: Grant | null;
+  /** The outputs of this job the rest of its file reads. */
+  reads: Set<string>;
+  /** Whether its `with:` or `secrets:` is written in a form that is not read. */
+  unreadable: boolean;
+}
+
+/** What a workflow needs granted only when the caller passes one input. */
+export interface ConditionalNeed {
+  input: string;
+  is: 'true' | 'set';
+  default: string | number | boolean | null;
+  grants: Record<string, string>;
+  why: string;
+}
+
+/** What one reusable workflow needs the job that calls it to grant. */
+export interface WorkflowNeeds {
+  always?: Record<string, string>;
+  when?: ConditionalNeed[];
+}
+
+/** caller-permissions.json: each reusable workflow's needs, by its file name. */
+export interface CallerPermissions {
+  workflows: Record<string, WorkflowNeeds>;
+}
+
+/** What one requirement's check found. */
+export type CheckResult =
+  | { status: 'ok'; detail?: string | undefined; reason?: undefined }
+  | { status: 'missing' | 'skip'; reason: string; detail?: undefined };
+
+/** The call rule, shaped like a requirement but held to no profile, toggle or target. */
+export interface CallRule {
+  id: string;
+  kind: 'call-interface';
+  label: string;
+  neededBy: string;
+  fix: string;
+  guide: string;
+  severity: 'required';
+  target?: undefined;
+  toggle?: undefined;
+  toggleValue?: undefined;
+  defaultOn?: undefined;
+}
+
+interface OkFinding<Rule> {
+  req: Rule;
+  level: 'ok';
+  detail?: string | undefined;
+  reason?: undefined;
+}
+
+interface ReasonedFinding<Rule, Level> {
+  req: Rule;
+  level: Level;
+  reason: string;
+  detail?: undefined;
+}
+
+/** One line of the report: a requirement or the call rule, how it stands, and why. */
+export type Finding<Rule = Requirement | CallRule> =
+  OkFinding<Rule> | ReasonedFinding<Rule, 'skip'> | ReasonedFinding<Rule, 'warn'> | ReasonedFinding<Rule, 'fail'>;
 
 /**
  * The contract, as `{ profiles, requirements }`, refused when a requirement is
  * of a kind this version has no check for (`validateContract`).
  */
-export function readContract(file = path.join(HERE, '..', '..', 'contract.json')) {
-  return validateContract(JSON.parse(readFileSync(file, 'utf8')));
+export function readContract(file = path.join(HERE, '..', '..', 'contract.json')): Contract {
+  return validateContract(JSON.parse(readFileSync(file, 'utf8')) as Contract);
 }
 
 // ---------------------------------------------------------------------------
@@ -60,7 +311,11 @@ export function readContract(file = path.join(HERE, '..', '..', 'contract.json')
  * Everything the checks need from a consumer checkout, read once. Injected as a
  * whole in the tests, so no case needs a temp directory unless it wants one.
  */
-export function readConsumer(repository, io = defaultIo, { nativeStack = '' } = {}) {
+export function readConsumer(
+  repository: string,
+  io: ConsumerIo = defaultIo,
+  { nativeStack = '' }: { nativeStack?: string } = {},
+): Consumer {
   // The callers are the repository's own: GitHub reads .github/workflows/ at
   // the root whatever directory the app lives in. Everything else is the app's,
   // read under the working-directory the callers pass.
@@ -69,17 +324,19 @@ export function readConsumer(repository, io = defaultIo, { nativeStack = '' } = 
   const workingDirectory = workingDirectoryInput(inputs);
   const root = workingDirectory ? path.join(repository, workingDirectory) : repository;
   const pkgText = io.read(path.join(root, 'package.json'));
-  let pkg = null;
+  let pkg: PackageJson | null = null;
   if (pkgText !== null) {
     try {
-      pkg = JSON.parse(pkgText);
+      pkg = JSON.parse(pkgText) as PackageJson | null;
     } catch (error) {
       // A package.json that does not parse is worth saying out loud rather than
       // reporting as "no scripts": every script finding below would be a lie.
-      throw new Error(`::error::${path.join(root, 'package.json')} is not valid JSON: ${error.message}`);
+      throw new Error(`::error::${path.join(root, 'package.json')} is not valid JSON: ${(error as Error).message}`, {
+        cause: error,
+      });
     }
   }
-  const deps = { ...(pkg?.dependencies ?? {}), ...(pkg?.devDependencies ?? {}) };
+  const deps = { ...pkg?.dependencies, ...pkg?.devDependencies };
   const input = nativeStack.trim() || stackInput(inputs);
   return {
     // Where the Fastfile, the lanes and the store metadata live: the callers'
@@ -99,7 +356,7 @@ export function readConsumer(repository, io = defaultIo, { nativeStack = '' } = 
     callers,
     uses: callersUse(callers),
     inputs,
-    // The rule every consumer of lib/native-stack.mjs applies; git is asked
+    // The rule every consumer of lib/native-stack.mts applies; git is asked
     // only when no input decides.
     stack: resolveNativeStack({ input, dependencies: deps, iosTracked: input === '' && io.tracked(root, 'ios') }),
     // The day an exception's `until` is read against.
@@ -113,10 +370,10 @@ export function readConsumer(repository, io = defaultIo, { nativeStack = '' } = 
  * so it is left out. Two different literals are an error naming each value
  * and the workflows that pass it, then `why`.
  */
-export function literalInput(inputs, input, why) {
-  const values = new Map();
+export function literalInput(inputs: CallerInputs, input: string, why: string): string {
+  const values = new Map<string, string[]>();
   for (const [key, value] of inputs) {
-    const [workflow, name] = key.split(':');
+    const [workflow, name] = key.split(':') as [string, string];
     if (name !== input || value === '' || value.includes('${{')) continue;
     values.set(value, [...(values.get(value) ?? []), workflow]);
   }
@@ -124,7 +381,7 @@ export function literalInput(inputs, input, why) {
     const each = [...values].map(([value, workflows]) => `${value} (${workflows.join(', ')})`).join(', ');
     throw new Error(`::error::the callers pass different ${input} inputs: ${each}. ${why}`);
   }
-  return values.size === 1 ? [...values.keys()][0] : '';
+  return values.size === 1 ? ([...values.keys()][0] as string) : '';
 }
 
 /**
@@ -133,7 +390,7 @@ export function literalInput(inputs, input, why) {
  * error: a repository is one stack, and a caller that says otherwise to one
  * workflow would build what the others do not check.
  */
-export function stackInput(inputs) {
+export function stackInput(inputs: CallerInputs): string {
   return literalInput(
     inputs,
     'native-stack',
@@ -148,7 +405,7 @@ export function stackInput(inputs) {
  * different literals are an error: the lanes the build runs and the ones
  * publish-store.yml runs would be two different Fastfiles.
  */
-export function fastlaneInput(inputs) {
+export function fastlaneInput(inputs: CallerInputs): string {
   const value = literalInput(
     trimSlashes(inputs, 'fastlane-directory'),
     'fastlane-directory',
@@ -164,7 +421,7 @@ export function fastlaneInput(inputs) {
  * error: the gates one workflow runs and the build another makes would be two
  * different apps.
  */
-export function workingDirectoryInput(inputs) {
+export function workingDirectoryInput(inputs: CallerInputs): string {
   return literalInput(
     trimSlashes(inputs, 'working-directory'),
     'working-directory',
@@ -173,7 +430,7 @@ export function workingDirectoryInput(inputs) {
 }
 
 /** The inputs, with one input's trailing slashes dropped wherever it is passed. */
-function trimSlashes(inputs, input) {
+function trimSlashes(inputs: CallerInputs, input: string): CallerInputs {
   return new Map(
     [...inputs].map(([key, value]) => [key, key.endsWith(`:${input}`) ? value.replace(/\/+$/, '') : value]),
   );
@@ -184,44 +441,44 @@ function trimSlashes(inputs, input) {
  * each method to its contract against a temporary directory.
  */
 export const defaultIo = {
-  read(file) {
+  read(file: string) {
     try {
       return readFileSync(file, 'utf8');
     } catch {
       return null;
     }
   },
-  exists(file) {
+  exists(file: string) {
     return existsSync(file);
   },
-  isNonEmptyDir(dir) {
+  isNonEmptyDir(dir: string) {
     try {
       return statSync(dir).isDirectory() && readdirSync(dir).length > 0;
     } catch {
       return false;
     }
   },
-  list(dir) {
+  list(dir: string) {
     try {
       return readdirSync(dir);
     } catch {
       return [];
     }
   },
-  tracked(root, dir) {
+  tracked(root: string, dir: string) {
     return isTracked(root, dir);
   },
   // Synchronous on purpose. This used to be a dynamic import() in the CLI
   // branch, and `process.exit()` two lines later killed the pending promise -
   // the job summary was written on a passing run and lost on exactly the
   // failing runs it exists for.
-  append(file, text) {
+  append(file: string, text: string) {
     appendFileSync(file, text);
   },
-};
+} satisfies ConsumerIo;
 
 /** Tool names in a mise config's `[tools]` table. Empty set when there is none. */
-export function readMiseTools(root, io = defaultIo) {
+export function readMiseTools(root: string, io: ConsumerIo = defaultIo): MiseTools {
   for (const name of ['.mise.toml', 'mise.toml', '.config/mise/config.toml']) {
     const text = io.read(path.join(root, name));
     if (text === null) continue;
@@ -234,8 +491,8 @@ export function readMiseTools(root, io = defaultIo) {
  * The `[tools]` table only. A hand-rolled reader rather than a TOML dependency:
  * this runs before any install, from a package that must stay dependency-free.
  */
-export function parseMiseTools(text) {
-  const tools = new Set();
+export function parseMiseTools(text: string): Set<string> {
+  const tools = new Set<string>();
   let inTools = false;
   for (const raw of text.split('\n')) {
     const line = raw.trim();
@@ -246,13 +503,13 @@ export function parseMiseTools(text) {
     }
     if (!inTools) continue;
     const match = /^["']?([A-Za-z0-9_.:@/-]+)["']?\s*=/.exec(line);
-    if (match) tools.add(match[1]);
+    if (match) tools.add(match[1] as string);
   }
   return tools;
 }
 
 /** The consumer's own workflow files, as `{ name, text }`. */
-export function readCallers(root, io = defaultIo) {
+export function readCallers(root: string, io: ConsumerIo = defaultIo): Caller[] {
   const dir = path.join(root, '.github', 'workflows');
   return io
     .list(dir)
@@ -265,11 +522,11 @@ export function readCallers(root, io = defaultIo) {
  * This is what makes the report honest: a repo with no e2e caller must not be
  * told it is missing `.maestro/`.
  */
-export function callersUse(callers) {
-  const used = new Set();
+export function callersUse(callers: CallerText[]): Set<string> {
+  const used = new Set<string>();
   const pattern = /shared-workflows\/\.github\/workflows\/([A-Za-z0-9._-]+\.yml)@/g;
   for (const { text } of callers) {
-    for (const match of text.matchAll(pattern)) used.add(match[1]);
+    for (const match of text.matchAll(pattern)) used.add(match[1] as string);
   }
   return used;
 }
@@ -288,24 +545,24 @@ export function callersUse(callers) {
  * Falling back to the default instead would fail a caller for a gate it may
  * well have switched off - the false failure this parser must never cause.
  */
-export function callerInputs(callers) {
-  const inputs = new Map();
+export function callerInputs(callers: CallerText[]): CallerInputs {
+  const inputs: CallerInputs = new Map();
   for (const { text } of callers) {
-    let workflow = null;
-    let withIndent = null;
+    let workflow: string | null = null;
+    let withIndent: number | null = null;
     for (const raw of text.split('\n')) {
       if (raw.trim() === '' || raw.trim().startsWith('#')) continue;
       const indent = raw.length - raw.trimStart().length;
       const uses = /^\s*uses:\s*\S*shared-workflows\/\.github\/workflows\/([A-Za-z0-9._-]+\.yml)@/.exec(raw);
       if (uses) {
-        workflow = uses[1];
+        workflow = uses[1] as string;
         withIndent = null;
         continue;
       }
       if (workflow === null) continue;
       const withLine = /^\s*with:(.*)$/.exec(raw);
       if (withLine) {
-        const inline = withLine[1].replace(/(^|\s+)#.*$/, '').trim();
+        const inline = (withLine[1] as string).replace(/(^|\s+)#.*$/, '').trim();
         if (inline === '') {
           withIndent = indent;
           continue;
@@ -327,7 +584,7 @@ export function callerInputs(callers) {
         continue;
       }
       const pair = /^\s*([A-Za-z0-9._-]+):\s*(.*)$/.exec(raw);
-      if (pair) inputs.set(`${workflow}:${pair[1]}`, stripQuotes(pair[2].trim()));
+      if (pair) inputs.set(`${workflow}:${pair[1]}`, stripQuotes((pair[2] as string).trim()));
     }
   }
   return inputs;
@@ -341,13 +598,13 @@ export const UNREADABLE_WITH = '${{ with: is written in a form this parser does 
  * unquoted, or null for anything else: no braces, a nested mapping or
  * sequence, an unterminated quote, an item that is not `key: value`.
  */
-export function flowMapping(text) {
+export function flowMapping(text: string): [string, string][] | null {
   const body = /^\{(.*)\}$/.exec(text);
   if (!body) return null;
-  const items = [];
+  const items: string[] = [];
   let item = '';
-  let quote = null;
-  for (const ch of body[1]) {
+  let quote: string | null = null;
+  for (const ch of body[1] as string) {
     if (quote) {
       if (ch === quote) quote = null;
     } else if (ch === '"' || ch === "'") quote = ch;
@@ -361,19 +618,19 @@ export function flowMapping(text) {
   }
   if (quote) return null;
   items.push(item);
-  const pairs = [];
+  const pairs: [string, string][] = [];
   for (const raw of items) {
     if (raw.trim() === '') continue;
     const pair = /^\s*([A-Za-z0-9._-]+)\s*:\s*(.*?)\s*$/.exec(raw);
     if (!pair) return null;
-    pairs.push([pair[1], stripQuotes(pair[2])]);
+    pairs.push([pair[1] as string, stripQuotes(pair[2] as string)]);
   }
   return pairs;
 }
 
-function stripQuotes(value) {
+function stripQuotes(value: string): string {
   const match = /^(['"])(.*)\1$/.exec(value);
-  return match ? match[2] : value;
+  return match ? (match[2] as string) : value;
 }
 
 // ---------------------------------------------------------------------------
@@ -381,14 +638,14 @@ function stripQuotes(value) {
 // ---------------------------------------------------------------------------
 
 /** The reusable workflows' interfaces, as `{ workflows: { 'x.yml': { inputs, secrets, outputs } } }`. */
-export function readInterfaces(file = path.join(HERE, '..', '..', 'interfaces.json')) {
-  return JSON.parse(readFileSync(file, 'utf8'));
+export function readInterfaces(file = path.join(HERE, '..', '..', 'interfaces.json')): Interfaces {
+  return JSON.parse(readFileSync(file, 'utf8')) as Interfaces;
 }
 
 const SHARED_USES = /^\s*uses:\s*\S*shared-workflows\/\.github\/workflows\/([A-Za-z0-9._-]+\.yml)@/;
 const KEY_LINE = /^\s*([A-Za-z0-9._-]+):\s*(.*)$/;
-const indentOf = (raw) => raw.length - raw.trimStart().length;
-const isBlank = (raw) => raw.trim() === '' || raw.trim().startsWith('#');
+const indentOf = (raw: string) => raw.length - raw.trimStart().length;
+const isBlank = (raw: string) => raw.trim() === '' || raw.trim().startsWith('#');
 
 /**
  * The keys of the mapping that starts after line `at`, as `Map(name -> raw value)`:
@@ -397,11 +654,16 @@ const isBlank = (raw) => raw.trim() === '' || raw.trim().startsWith('#');
  * scalar, a nested mapping) and are not keys of this one. A key whose value is
  * a block scalar also gets its text in `blocks`, when one is passed.
  */
-function childKeys(lines, at, parent, blocks = null) {
-  const keys = new Map();
-  let child = null;
+function childKeys(
+  lines: string[],
+  at: number,
+  parent: number,
+  blocks: Map<string, string> | null = null,
+): Map<string, string> {
+  const keys = new Map<string, string>();
+  let child: number | null = null;
   for (let i = at + 1; i < lines.length; i++) {
-    const raw = lines[i];
+    const raw = lines[i] as string;
     if (isBlank(raw)) continue;
     const indent = indentOf(raw);
     if (indent <= parent) break;
@@ -409,9 +671,10 @@ function childKeys(lines, at, parent, blocks = null) {
     if (indent !== child) continue;
     const pair = KEY_LINE.exec(raw);
     if (!pair) continue;
-    const value = pair[2].trim();
-    keys.set(pair[1], value);
-    if (blocks && /^[|>][-+0-9]*$/.test(value)) blocks.set(pair[1], blockText(lines, i, indent, value[0]));
+    const [, name, rest] = pair as unknown as [string, string, string];
+    const value = rest.trim();
+    keys.set(name, value);
+    if (blocks && /^[|>][-+0-9]*$/.test(value)) blocks.set(name, blockText(lines, i, indent, value.charAt(0)));
   }
   return keys;
 }
@@ -422,10 +685,10 @@ function childKeys(lines, at, parent, blocks = null) {
  * A literal block (`|`) keeps its line breaks; a folded one (`>`) joins its
  * lines with spaces, which is all a one-paragraph JSON object needs.
  */
-function blockText(lines, at, parent, style) {
-  const body = [];
+function blockText(lines: string[], at: number, parent: number, style: string): string {
+  const body: string[] = [];
   for (let i = at + 1; i < lines.length; i++) {
-    const raw = lines[i];
+    const raw = lines[i] as string;
     if (raw.trim() !== '' && indentOf(raw) <= parent) break;
     body.push(raw.trim());
   }
@@ -442,22 +705,25 @@ function blockText(lines, at, parent, style) {
  * no scope. Anything else (an expression, a nested value) is
  * `{ unreadable: value }`, never guessed at.
  */
-export function readGrant(value, keys) {
+export function readGrant(value: string, keys: () => Map<string, string>): Grant {
   if (value === 'read-all' || value === 'write-all') return { all: value.slice(0, -'-all'.length), scopes: new Map() };
   const pairs =
     value === ''
-      ? [...keys()].map(([scope, level]) => [scope, stripQuotes(level.replace(/(^|\s+)#.*$/, '').trim())])
+      ? [...keys()].map(([scope, level]): [string, string] => [
+          scope,
+          stripQuotes(level.replace(/(^|\s+)#.*$/, '').trim()),
+        ])
       : flowMapping(value);
   if (pairs === null) return { unreadable: value };
   return { all: null, scopes: new Map(pairs) };
 }
 
 /** The workflow's own top-level `permissions:`, as a grant, or null when it has none. */
-function topLevelPermissions(lines) {
-  const at = lines.findIndex((raw) => /^permissions:/.test(raw));
+function topLevelPermissions(lines: string[]): Grant | null {
+  const at = lines.findIndex((raw) => raw.startsWith('permissions:'));
   if (at === -1) return null;
   return readGrant(
-    lines[at]
+    (lines[at] as string)
       .slice('permissions:'.length)
       .replace(/(^|\s+)#.*$/, '')
       .trim(),
@@ -480,27 +746,35 @@ function topLevelPermissions(lines) {
  * call is marked `unreadable` so it is skipped rather than failed for inputs it
  * seems not to pass.
  */
-export function callerCalls(callers) {
-  const calls = [];
+export function callerCalls(callers: Caller[]): CallerCall[] {
+  const calls: CallerCall[] = [];
   for (const { name, text } of callers) {
     const lines = text.split('\n');
-    const reads = new Map();
-    for (const [, job, output] of text.matchAll(/\bneeds\.([\w-]+)\.outputs\.([\w-]+)/g)) {
-      if (!reads.has(job)) reads.set(job, new Set());
-      reads.get(job).add(output);
+    const reads = new Map<string, Set<string>>();
+    for (const match of text.matchAll(/\bneeds\.([\w-]+)\.outputs\.([\w-]+)/g)) {
+      const [, job, output] = match as unknown as [string, string, string];
+      const outputs = reads.get(job) ?? new Set();
+      reads.set(job, outputs.add(output));
     }
     const jobsAt = lines.findIndex((raw) => /^jobs:\s*$/.test(raw));
     if (jobsAt === -1) continue;
     const workflowPermissions = topLevelPermissions(lines);
-    let jobIndent = null;
-    let current = null;
-    let propIndent = null;
+    let jobIndent: number | null = null;
+    // The job being read: its workflow is null until its `uses:` line names one.
+    let current: (Omit<CallerCall, 'workflow' | 'workflowPermissions' | 'reads'> & { workflow: string | null }) | null =
+      null;
+    let propIndent: number | null = null;
     const finish = () => {
       if (current?.workflow)
-        calls.push({ ...current, workflowPermissions, reads: reads.get(current.job) ?? new Set() });
+        calls.push({
+          ...current,
+          workflow: current.workflow,
+          workflowPermissions,
+          reads: reads.get(current.job) ?? new Set(),
+        });
     };
     for (let i = jobsAt + 1; i < lines.length; i++) {
-      const raw = lines[i];
+      const raw = lines[i] as string;
       if (isBlank(raw)) continue;
       const indent = indentOf(raw);
       if (indent === 0) break;
@@ -511,7 +785,7 @@ export function callerCalls(callers) {
         current = job
           ? {
               file: name,
-              job: job[1],
+              job: job[1] as string,
               workflow: null,
               with: new Map(),
               blocks: new Map(),
@@ -528,12 +802,12 @@ export function callerCalls(callers) {
       if (indent !== propIndent) continue;
       const uses = SHARED_USES.exec(raw);
       if (uses) {
-        current.workflow = uses[1];
+        current.workflow = uses[1] as string;
         continue;
       }
       const pair = KEY_LINE.exec(raw);
       if (!pair) continue;
-      const value = pair[2].replace(/(^|\s+)#.*$/, '').trim();
+      const value = (pair[2] as string).replace(/(^|\s+)#.*$/, '').trim();
       if (pair[1] === 'permissions') {
         current.permissions = readGrant(value, () => childKeys(lines, i, indent));
         continue;
@@ -556,7 +830,7 @@ export function callerCalls(callers) {
  * `boolean`, `number`, `string`, or `unknown` - an expression decided at run
  * time, or an empty value - which no type check applies to.
  */
-export function scalarType(raw) {
+export function scalarType(raw: string): 'boolean' | 'number' | 'string' | 'unknown' {
   const value = /^['"]/.test(raw) ? raw : raw.replace(/(^|\s+)#.*$/, '').trim();
   if (value.includes('${{')) return 'unknown';
   if (value === '' || value === '~' || value === 'null') return 'unknown';
@@ -577,11 +851,14 @@ export function scalarType(raw) {
  * read it, rendered here before any run: every `${{ toJSON(...) }}` stands for
  * a JSON string and every other `${{ ... }}` for a bare word, so a value that
  * only parses for some variable values fails now rather than on a release. The
- * rules are lib/env-validate.mjs's, the ones build-env.sh applies;
+ * rules are lib/env-validate.mts's, the ones build-env.sh applies;
  * `allowLowerCase` is env-json.sh's one difference, for the keys
  * publish-store.yml hands a fastlane lane.
  */
-export function environmentVariablesProblems(text, { allowLowerCase = false } = {}) {
+export function environmentVariablesProblems(
+  text: string,
+  { allowLowerCase = false }: { allowLowerCase?: boolean } = {},
+): string[] {
   if (/["']\s*\$\{\{\s*toJSON\(/.test(text)) {
     return [
       'environment-variables quotes a ${{ toJSON(...) }}, which is a JSON string already: drop the quotes around it',
@@ -592,7 +869,7 @@ export function environmentVariablesProblems(text, { allowLowerCase = false } = 
     validateEnvJson(rendered, 'environment-variables', { allowLowerCase });
     return [];
   } catch (e) {
-    return [e.message.replace(/^::error::/, '')];
+    return [(e as Error).message.replace(/^::error::/, '')];
   }
 }
 
@@ -601,12 +878,12 @@ export function environmentVariablesProblems(text, { allowLowerCase = false } = 
  * scalar's, or a quoted literal's. Null for anything else, an expression above
  * all, which only the run can resolve.
  */
-export function environmentVariablesText(raw, block) {
+export function environmentVariablesText(raw: string, block?: string): string | null {
   if (block !== undefined) return block;
   if (/^'.*'$/.test(raw)) return raw.slice(1, -1).replaceAll("''", "'");
   if (/^".*"$/.test(raw)) {
     try {
-      return JSON.parse(raw);
+      return JSON.parse(raw) as string;
     } catch {
       return null;
     }
@@ -617,9 +894,12 @@ export function environmentVariablesText(raw, block) {
 /** The workflows whose environment-variables may hold lower-case keys (scripts/release/env-json.sh). */
 export const LOWER_CASE_ENVIRONMENT = ['publish-store.yml'];
 
-export function callProblems(call, face) {
+export function callProblems(
+  call: Pick<CallerCall, 'workflow' | 'with' | 'secrets' | 'reads'> & Partial<Pick<CallerCall, 'blocks'>>,
+  face: WorkflowInterface | undefined,
+): string[] {
   if (!face) return [`shared-workflows publishes no reusable ${call.workflow} at this version`];
-  const problems = [];
+  const problems: string[] = [];
   for (const [name, raw] of call.with) {
     const input = face.inputs[name];
     if (!input) {
@@ -659,7 +939,7 @@ const CALL_FIX =
   "pass only the inputs and secrets the called workflow declares, every one it requires, each literal of the declared type, and read only the outputs it declares; the guide lists every workflow's interface";
 
 /** The call rule as a requirement, so a finding reads, sums up and serializes like every other. */
-const callRule = (label) => ({
+const callRule = (label: string): CallRule => ({
   id: 'calls.interface',
   kind: 'call-interface',
   label,
@@ -670,10 +950,10 @@ const callRule = (label) => ({
 });
 
 /** One failure per problem in any call, or one pass naming how many calls fit. */
-export function checkCalls(consumer, interfaces) {
+export function checkCalls(consumer: Pick<Consumer, 'callers'>, interfaces: Interfaces): Finding<CallRule>[] {
   const calls = callerCalls(consumer.callers);
   if (calls.length === 0) return [];
-  const results = [];
+  const results: Finding<CallRule>[] = [];
   let checked = 0;
   for (const call of calls) {
     const label = `${call.file}: ${call.job} -> ${call.workflow}`;
@@ -717,7 +997,10 @@ export function checkCalls(consumer, interfaces) {
  * `check()` turns an unknown-toggle finding into a warning whatever the
  * requirement's severity says.
  */
-export function toggleOn(req, inputs) {
+export function toggleOn(
+  req: Pick<Requirement, 'toggle' | 'toggleValue' | 'defaultOn'>,
+  inputs: CallerInputs,
+): boolean | 'unknown' {
   if (!req.toggle) return true;
   const workflow = req.toggle.slice(0, req.toggle.indexOf(':'));
   const value = inputs.get(req.toggle) ?? inputs.get(`${workflow}:*`);
@@ -737,15 +1020,15 @@ export function toggleOn(req, inputs) {
  * set to another script makes that script the target; unset, empty or an
  * expression, the requirement is as the contract writes it.
  */
-export function resolved(req, inputs) {
+export function resolved<Rule extends Requirement>(req: Rule, inputs: CallerInputs): Rule {
   if (req.toggleValue !== 'script-name') return req;
-  const value = inputs.get(req.toggle);
+  const value = inputs.get(req.toggle as string);
   if (value === undefined || value === '' || value.includes('${{')) return req;
   return { ...req, target: value };
 }
 
 /** How a toggle that is off reads: a script-name input is empty, a boolean one false. */
-const offReason = (req) => `${req.toggle} is ${req.toggleValue === 'script-name' ? 'empty' : 'off'}`;
+const offReason = (req: Requirement) => `${req.toggle} is ${req.toggleValue === 'script-name' ? 'empty' : 'off'}`;
 
 /**
  * The profiles to check: an explicit override, else every profile whose
@@ -753,7 +1036,11 @@ const offReason = (req) => `${req.toggle} is ${req.toggleValue === 'script-name'
  * maps a workflow to its profile). A repository that calls none of them is
  * checked against the profiles marked `withoutCaller`.
  */
-export function activeProfiles(contract, uses, override) {
+export function activeProfiles(
+  contract: Pick<Contract, 'profiles'>,
+  uses: Set<string>,
+  override?: string[] | null,
+): Set<string> {
   if (override && override.length > 0) return new Set(override);
   const profiles = Object.entries(contract.profiles);
   const active = new Set(
@@ -774,17 +1061,20 @@ export function activeProfiles(contract, uses, override) {
  * kept as an alias of presets/biome, so an app on it keeps passing while it
  * moves.
  */
-export const WORKFLOWS_PRESETS = {
+export const WORKFLOWS_PRESETS: Record<string, string[]> = {
   'biome.json': ['presets/biome', 'expo/biome'],
   'jest.config.ts': ['expo/jest'],
   'oxlint.config.mts': ['presets/oxlint'],
 };
 
 /** Whether `file` exists under the consumer's app directory. */
-const has = (consumer, file) => consumer.io.exists(path.join(consumer.root, file));
+const has = (consumer: Consumer, file: string) => consumer.io.exists(path.join(consumer.root, file));
 
 /** One `.workflows` exclusion check, for both kinds that hold a configuration to it. */
-function ignoresWorkflows(req, consumer) {
+function ignoresWorkflows(
+  req: RequirementOf<'ignores-workflows' | 'ignores-workflows-or-narrow'>,
+  consumer: Consumer,
+): CheckResult {
   const text = consumer.io.read(path.join(consumer.root, req.target));
   // A config this repository does not have is not a finding: the consumer
   // does not use that tool, so nothing of ours can walk into its glob.
@@ -814,8 +1104,8 @@ function ignoresWorkflows(req, consumer) {
  * GitHub-hosted label whose image has the Xcode every iOS job selects, and
  * `xcode`, that Xcode's version.
  */
-export function readIosPlatform(file = path.join(HERE, '..', '..', 'versions.json')) {
-  return JSON.parse(readFileSync(file, 'utf8')).platforms.ios;
+export function readIosPlatform(file = path.join(HERE, '..', '..', 'versions.json')): IosPlatform {
+  return (JSON.parse(readFileSync(file, 'utf8')) as { platforms: { ios: IosPlatform } }).platforms.ios;
 }
 
 /**
@@ -833,12 +1123,15 @@ export const HOSTED_MACOS = /^(?:macos-(?:latest|[0-9]+)(?:-(?:large|xlarge|inte
  * fallback of `${{ vars.X || 'macos-26' }}` is read as well as a bare
  * `macos-26`. A trailing comment and YAML's own quotes are dropped first.
  */
-export function runnerLabels(raw) {
+export function runnerLabels(raw: string): string[] {
   const quoted = /^(['"])(.*)\1(?:\s+#.*)?$/.exec(raw);
   let text = raw.replace(/(^|\s+)#.*$/, '').trim();
-  if (quoted) text = quoted[1] === "'" ? quoted[2].replaceAll("''", "'") : quoted[2];
+  if (quoted) {
+    const [, quote, content] = quoted as unknown as [string, string, string];
+    text = quote === "'" ? content.replaceAll("''", "'") : content;
+  }
   if (!text.includes('${{')) return [text];
-  return [...text.matchAll(/'((?:[^']|'')*)'/g)].map((m) => m[1].replaceAll("''", "'"));
+  return [...text.matchAll(/'((?:[^']|'')*)'/g)].map((m) => (m[1] as string).replaceAll("''", "'"));
 }
 
 /**
@@ -846,7 +1139,7 @@ export function runnerLabels(raw) {
  * other than `runner`'s family (`xcode-27`, `xcode-27-xlarge`): an image
  * without the Xcode this commit pins.
  */
-export function staleHostedLabels(raw, runner) {
+export function staleHostedLabels(raw: string, runner: string): string[] {
   const family = runner.toLowerCase();
   return runnerLabels(raw).filter((label) => {
     const name = label.toLowerCase();
@@ -862,8 +1155,10 @@ export function staleHostedLabels(raw, runner) {
  * Generated from the workflows and shipped beside contract.json; a missing or
  * malformed table is a broken install, and says so naming the file.
  */
-export function readCallerPermissions(file = path.join(HERE, '..', '..', 'caller-permissions.json')) {
-  let text;
+export function readCallerPermissions(
+  file = path.join(HERE, '..', '..', 'caller-permissions.json'),
+): CallerPermissions {
+  let text: string;
   try {
     text = readFileSync(file, 'utf8');
   } catch {
@@ -871,11 +1166,11 @@ export function readCallerPermissions(file = path.join(HERE, '..', '..', 'caller
       `::error::${file} is missing: check-contract reads from it what each reusable workflow needs its caller to grant. Reinstall @blinkbitcoin/app-tooling at the pinned commit`,
     );
   }
-  let table;
+  let table: CallerPermissions | null;
   try {
-    table = JSON.parse(text);
+    table = JSON.parse(text) as CallerPermissions | null;
   } catch (error) {
-    throw new Error(`::error::${file} is not valid JSON: ${error.message}`);
+    throw new Error(`::error::${file} is not valid JSON: ${(error as Error).message}`, { cause: error });
   }
   if (typeof table?.workflows !== 'object' || table.workflows === null) {
     throw new Error(`::error::${file} has no "workflows" object, so it says nothing about what a caller must grant`);
@@ -889,7 +1184,7 @@ export function readCallerPermissions(file = path.join(HERE, '..', '..', 'caller
  * setting). The repository's own setting decides in fact, and may be wider;
  * this family's rule is to declare permissions, so that nothing rests on it.
  */
-export const DEFAULT_GRANT = Object.freeze({
+export const DEFAULT_GRANT: Readonly<ReadableGrant> = Object.freeze({
   all: null,
   scopes: new Map([
     ['contents', 'read'],
@@ -898,11 +1193,11 @@ export const DEFAULT_GRANT = Object.freeze({
   ]),
 });
 
-const LEVEL_RANK = { none: 0, read: 1, write: 2 };
-const rankOf = (level) => LEVEL_RANK[level] ?? 0;
+const LEVEL_RANK: Record<string, number> = { none: 0, read: 1, write: 2 };
+const rankOf = (level: string) => LEVEL_RANK[level] ?? 0;
 
 /** The level a grant gives one scope: what it names, else what read-all or write-all gives, else none. */
-export function grantedLevel(grant, scope) {
+export function grantedLevel(grant: ReadableGrant, scope: string): string {
   return grant.scopes.get(scope) ?? grant.all ?? 'none';
 }
 
@@ -911,7 +1206,10 @@ export function grantedLevel(grant, scope) {
  * `permissions:`, which replaces the workflow's rather than adding to it; else
  * the workflow's top-level one; else the repository's default.
  */
-export function effectiveGrant(call) {
+export function effectiveGrant(call: Pick<CallerCall, 'permissions' | 'workflowPermissions'>): {
+  grant: Grant;
+  source: string;
+} {
   if (call.permissions) return { grant: call.permissions, source: "the job's permissions:" };
   if (call.workflowPermissions)
     return { grant: call.workflowPermissions, source: "the workflow's top-level permissions:" };
@@ -928,7 +1226,10 @@ export function effectiveGrant(call) {
  * expression, or writes its `with:` inline where this does not read it. An
  * input the job leaves out takes the workflow's default.
  */
-export function whenApplies(need, call) {
+export function whenApplies(
+  need: Pick<ConditionalNeed, 'input' | 'is' | 'default'>,
+  call: Pick<CallerCall, 'with' | 'unreadable'>,
+): boolean | 'maybe' {
   const raw = call.with.get(need.input);
   if (raw === undefined && call.unreadable) return 'maybe';
   const value = raw === undefined ? need.default : stripQuotes(raw.replace(/(^|\s+)#.*$/, '').trim());
@@ -937,25 +1238,36 @@ export function whenApplies(need, call) {
   return typeof value === 'string' && value !== '';
 }
 
+/** One scope a call needs at a level, the condition it needs it under, and whether that holds. */
+interface WantedScope {
+  scope: string;
+  level: string;
+  need?: ConditionalNeed;
+  applies: boolean | 'maybe';
+}
+
 /**
  * Every scope a call's grant falls short of, one sentence each. Per scope the
  * highest level the call surely needs (`always`, and each `when` that applies)
  * is held against the grant first; only when that is met is the highest level
  * it may need (a `when` decided at run time) held against it, as "may need".
  */
-export function grantProblems(call, needs) {
+export function grantProblems(call: CallerCall, needs: WorkflowNeeds): string[] {
   const { grant, source } = effectiveGrant(call);
-  const wanted = [
+  const wanted: WantedScope[] = [
     ...Object.entries(needs.always ?? {}).map(([scope, level]) => ({ scope, level, applies: true })),
     ...(needs.when ?? []).flatMap((need) =>
       Object.entries(need.grants).map(([scope, level]) => ({ scope, level, need, applies: whenApplies(need, call) })),
     ),
   ].filter((entry) => entry.applies !== false);
-  const problems = [];
-  for (const scope of [...new Set(wanted.map((entry) => entry.scope))]) {
-    const granted = grantedLevel(grant, scope);
-    const strongest = (entries) =>
-      entries.reduce((best, entry) => (best === null || rankOf(entry.level) > rankOf(best.level) ? entry : best), null);
+  const problems: string[] = [];
+  for (const scope of new Set(wanted.map((entry) => entry.scope))) {
+    const granted = grantedLevel(grant as ReadableGrant, scope);
+    const strongest = (entries: WantedScope[]) =>
+      entries.reduce<WantedScope | null>(
+        (best, entry) => (best === null || rankOf(entry.level) > rankOf(best.level) ? entry : best),
+        null,
+      );
     const sure = strongest(wanted.filter((entry) => entry.scope === scope && entry.applies === true));
     const possible = strongest(wanted.filter((entry) => entry.scope === scope && entry.applies === 'maybe'));
     const short = [sure, possible].find((entry) => entry !== null && rankOf(entry.level) > rankOf(granted));
@@ -979,13 +1291,16 @@ export function grantProblems(call, needs) {
   return problems;
 }
 
+/** One check per kind, each given a requirement of its own kind. */
+type Checkers = { [K in RequirementKind]: (req: RequirementOf<K>, consumer: Consumer) => CheckResult };
+
 /**
  * The check for each requirement kind, as `kind -> (req, consumer) => { status,
  * reason }`, where `status` is ok | missing | skip. A new kind is one entry
  * here and its description in contract.json's `$schema-notes`; a row of any
  * other kind fails the run when the contract is read (`validateContract`).
  */
-export const CHECKERS = Object.freeze({
+export const CHECKERS: Readonly<Checkers> = Object.freeze<Checkers>({
   'package-script': (req, consumer) =>
     consumer.scripts[req.target] ? ok() : missing(`no "${req.target}" script in package.json`),
 
@@ -994,7 +1309,7 @@ export const CHECKERS = Object.freeze({
   // The shared npm packages at the versions this commit pins, for the
   // profiles this caller runs (check() records them; checks and unit, the
   // profiles a repository with no caller is held to, otherwise) and its stack.
-  'dev-dependency-pins': (req, consumer) => {
+  'dev-dependency-pins': (_req, consumer) => {
     const app = { stack: consumer.stack.stack, profiles: consumer.profiles ?? new Set(['checks', 'unit']) };
     const drift = devDependencyDrift(consumer.pkg ?? {}, wantedDevDependencies(readDevDependencies(), app));
     return drift.length === 0 ? ok() : missing(drift.map(describeDevDependencyDrift).join('; '));
@@ -1022,7 +1337,7 @@ export const CHECKERS = Object.freeze({
   'ignores-workflows-or-narrow': ignoresWorkflows,
 
   'caller-path': (req, consumer) => {
-    const unresolved = [];
+    const unresolved: string[] = [];
     for (const key of req.target) {
       const value = consumer.inputs.get(key);
       if (!value || value.includes('${{')) continue;
@@ -1038,7 +1353,7 @@ export const CHECKERS = Object.freeze({
     // Xcode. A self-hosted label, or an expression with no hosted literal in
     // it, is the owner's to answer for, and passes.
     const { runner, xcode } = consumer.iosPlatform ?? readIosPlatform();
-    const stale = [];
+    const stale: string[] = [];
     for (const call of callerCalls(consumer.callers)) {
       const raw = call.with.get(req.target);
       if (raw === undefined) continue;
@@ -1059,7 +1374,7 @@ export const CHECKERS = Object.freeze({
     const calls = callerCalls(consumer.callers);
     if (calls.length === 0) return ok();
     const table = consumer.callerPermissions ?? readCallerPermissions(consumer.callerPermissionsFile);
-    const problems = [];
+    const problems: string[] = [];
     const unread = [];
     for (const call of calls) {
       const needs = table.workflows[call.workflow];
@@ -1081,7 +1396,7 @@ export const CHECKERS = Object.freeze({
     // The message names the shared one to use instead: neededBy up to its
     // first semicolon, which names what this family ships and where.
     const found = req.target.filter((file) => has(consumer, file));
-    const shared = req.neededBy.split(';')[0];
+    const [shared] = req.neededBy.split(';');
     return found.length === 0
       ? ok()
       : missing(
@@ -1127,7 +1442,7 @@ export const CHECKERS = Object.freeze({
     if (text === null) return skip(`no ${consumer.fastlaneDirectory}/`);
     // Named once each: the scan is not per platform, so a lane two platforms
     // need is either there for both or absent for both.
-    const names = [...new Set(req.target.map((lane) => lane.split(':')[1]))];
+    const names = [...new Set(req.target.map((lane) => lane.split(':')[1] as string))];
     const absent = names.filter((lane) => !text.includes(`lane :${lane}`));
     return absent.length === 0
       ? ok()
@@ -1135,13 +1450,13 @@ export const CHECKERS = Object.freeze({
   },
 
   // The rule check-dependency-age applies weekly, offline here so it fails on
-  // the pull request that adds a prerelease (lib/runtime-prereleases.mjs).
-  'runtime-prereleases': (req, consumer) => {
-    let rules;
+  // the pull request that adds a prerelease (lib/runtime-prereleases.mts).
+  'runtime-prereleases': (_req, consumer) => {
+    let rules: ReturnType<typeof dependencyAgeExceptions>;
     try {
       rules = dependencyAgeExceptions(readSection(consumer.root, 'dependencyAge', consumer.io.read));
     } catch (error) {
-      return missing(error.message);
+      return missing((error as Error).message);
     }
     const shipped = runtimePrereleases(consumer.pkg, rules, consumer.now);
     const unnamed = shipped.filter((entry) => !entry.allowed);
@@ -1163,7 +1478,7 @@ export const CHECKERS = Object.freeze({
     if (!make.rules.has(req.target)) return skip(`the Makefile has no ${req.target} target`);
     const targets = make.reachable(req.target);
     const recipes = [...targets].map((t) => make.rules.get(t)?.recipe ?? '').join('\n');
-    const unreached = [...consumer.ciScripts.on].filter((name) => {
+    const unreached = [...(consumer as CheckedConsumer).ciScripts.on].filter((name) => {
       const dashed = name.replaceAll(':', '-');
       return !(recipes.includes(name) || recipes.includes(dashed) || targets.has(dashed));
     });
@@ -1183,13 +1498,13 @@ export const CHECKERS = Object.freeze({
     const make = readMakefile(consumer.root, consumer.io);
     if (make === null) return skip('no Makefile');
     if (!make.rules.has(req.target)) return skip(`the Makefile has no ${req.target} target`);
-    const inCi = consumer.ciScripts.maybe;
+    const inCi = (consumer as CheckedConsumer).ciScripts.maybe;
     const dashed = new Set([...inCi].map((n) => n.replaceAll(':', '-')));
-    const orphans = [];
+    const orphans: string[] = [];
     for (const target of make.reachable(req.target)) {
       const recipe = make.rules.get(target)?.recipe ?? '';
       if (recipe === '' || dashed.has(target)) continue;
-      const scripts = [...recipe.matchAll(/pnpm (?:run )?([A-Za-z0-9:_-]+)/g)].map((m) => m[1]);
+      const scripts = [...recipe.matchAll(/pnpm (?:run )?([A-Za-z0-9:_-]+)/g)].map((m) => m[1] as string);
       if (scripts.length === 0) orphans.push(target);
       for (const s of scripts) if (!inCi.has(s)) orphans.push(`${target} (pnpm ${s})`);
     }
@@ -1206,10 +1521,10 @@ export const CHECKERS = Object.freeze({
     const prefix = req.prefix;
     const read = new Set(
       [...text.matchAll(/ENV(?:\.fetch\(|\[)\s*['"]([A-Z0-9_]+)['"]/g)]
-        .map((m) => m[1])
+        .map((m) => m[1] as string)
         .filter((n) => n.startsWith(prefix)),
     );
-    const unknown = [...read].filter((n) => !req.target.includes(n)).sort();
+    const unknown = [...read].filter((n) => !req.target.includes(n)).toSorted();
     return unknown.length === 0
       ? ok(`${read.size} ${prefix}* names`)
       : missing(`the lanes read ${unknown.join(', ')}, which publish-store.yml does not pass`);
@@ -1217,10 +1532,10 @@ export const CHECKERS = Object.freeze({
 });
 
 /** Whether this version has a check for `kind`. Own keys only, so `toString` is not a kind. */
-const knownKind = (kind) => Object.hasOwn(CHECKERS, kind);
+const knownKind = (kind: string) => Object.hasOwn(CHECKERS, kind);
 
 /** The one error line for requirements of a kind this version has no check for. */
-function unknownKindError(requirements) {
+function unknownKindError(requirements: Requirement[]): Error {
   const each = requirements
     .map((r) => `${r.id ?? JSON.stringify(r.target)} (kind ${JSON.stringify(r.kind)})`)
     .join(', ');
@@ -1235,7 +1550,7 @@ function unknownKindError(requirements) {
  * otherwise switch that rule off for every consumer with nothing going red; so
  * the run fails before any rule runs, naming each such requirement.
  */
-export function validateContract(contract) {
+export function validateContract(contract: Contract): Contract {
   const unknown = contract.requirements.filter((r) => !knownKind(r.kind));
   if (unknown.length > 0) throw unknownKindError(unknown);
   return contract;
@@ -1245,9 +1560,17 @@ export function validateContract(contract) {
  * `{ status, reason }` for one requirement, from its kind's check. A kind with
  * no check throws the same error `validateContract` does: it is never skipped.
  */
-export function checkRequirement(req, consumer) {
+export function checkRequirement(req: Requirement, consumer: Consumer): CheckResult {
   if (!knownKind(req.kind)) throw unknownKindError([req]);
-  return CHECKERS[req.kind](req, consumer);
+  // The kind picks the one check that takes this requirement, which the compiler cannot follow.
+  const checker = CHECKERS[req.kind] as (req: Requirement, consumer: Consumer) => CheckResult;
+  return checker(req, consumer);
+}
+
+/** A Makefile's rules, and the targets a `make TARGET` reaches. */
+export interface Makefile {
+  rules: Map<string, { deps: string[]; recipe: string }>;
+  reachable(target: string): Set<string>;
 }
 
 /**
@@ -1258,19 +1581,20 @@ export function checkRequirement(req, consumer) {
  * `-include` lines are followed to the files that exist, so a gate defined in a
  * shared `.mk` fragment is part of what `make ci` reaches.
  */
-export function readMakefile(root, io = defaultIo) {
-  const text = expandIncludes(path.join(root, 'Makefile'), (file) => io.read(file), root);
+export function readMakefile(root: string, io: ConsumerIo = defaultIo): Makefile | null {
+  const text = expandIncludes(path.join(root, 'Makefile'), (file: string) => io.read(file), root);
   if (text === null) return null;
-  const rules = new Map();
-  let current = null;
+  const rules: Makefile['rules'] = new Map();
+  let current: { deps: string[]; recipe: string } | null = null;
   for (const line of text.split('\n')) {
     // `target: dep dep ## description`. A recipe line is indented, so a line
     // with leading whitespace is never a rule, and `:=` is an assignment.
     const rule = /^([A-Za-z0-9_-]+):([^=]*)$/.exec(line);
     if (rule) {
-      const rhs = rule[2].split('##')[0].trim();
+      const [, target, rest] = rule as unknown as [string, string, string];
+      const rhs = (rest.split('##')[0] as string).trim();
       current = { deps: rhs ? rhs.split(/\s+/) : [], recipe: '' };
-      rules.set(rule[1], current);
+      rules.set(target, current);
       continue;
     }
     if (current && /^\s/.test(line) && line.trim() !== '') {
@@ -1279,9 +1603,9 @@ export function readMakefile(root, io = defaultIo) {
       current = null;
     }
   }
-  const reachable = (start) => {
-    const seen = new Set();
-    const walk = (t) => {
+  const reachable = (start: string) => {
+    const seen = new Set<string>();
+    const walk = (t: string) => {
       if (seen.has(t)) return;
       seen.add(t);
       for (const d of rules.get(t)?.deps ?? []) walk(d);
@@ -1299,10 +1623,16 @@ export function readMakefile(root, io = defaultIo) {
  * the ones wired to an expression, so neither direction of the gate-set check
  * fails on a value it cannot read.
  */
-export function ciScripts(contract, uses, inputs, profiles, stack = null) {
+export function ciScripts(
+  contract: Contract,
+  uses: Set<string>,
+  inputs: CallerInputs,
+  profiles?: string[] | null,
+  stack: string | null = null,
+): CiScripts {
   const active = activeProfiles(contract, uses, profiles);
-  const on = new Set();
-  const maybe = new Set();
+  const on = new Set<string>();
+  const maybe = new Set<string>();
   for (const req of contract.requirements) {
     if (req.kind !== 'package-script') continue;
     if (!contract.profiles[req.profile].makeCi || !active.has(req.profile)) continue;
@@ -1319,7 +1649,7 @@ export function ciScripts(contract, uses, inputs, profiles, stack = null) {
  * A contract path under `fastlane/`, moved under the callers'
  * fastlane-directory; any other path as it is.
  */
-function fastlanePath(file, consumer) {
+function fastlanePath(file: string, consumer: Consumer): string {
   return file.startsWith('fastlane/') ? `${consumer.fastlaneDirectory}${file.slice('fastlane'.length)}` : file;
 }
 
@@ -1334,7 +1664,7 @@ const IMPORTS_PACKAGE_LANES = /@blinkbitcoin\/app-tooling\/fastlane\/Fastfile/;
  * package's Fastfile and lanes when its Fastfile imports them. `null` still
  * means "no fastlane directory at all".
  */
-function laneRuby(dir, io) {
+function laneRuby(dir: string, io: ConsumerIo): string | null {
   const own = collectRuby(dir, io);
   if (own === null || !IMPORTS_PACKAGE_LANES.test(own)) return own;
   const lanes = path.join(PACKAGE_FASTLANE, 'lanes');
@@ -1350,7 +1680,7 @@ function laneRuby(dir, io) {
   return `${own}${packaged.map((file) => `${readFileSync(file, 'utf8')}\n`).join('')}`;
 }
 
-function collectRuby(dir, io, depth = 0) {
+function collectRuby(dir: string, io: ConsumerIo, depth = 0): string | null {
   const entries = io.list(dir);
   if (entries.length === 0 && depth === 0) return null;
   let text = '';
@@ -1364,25 +1694,24 @@ function collectRuby(dir, io, depth = 0) {
   return text;
 }
 
-const ok = (detail) => ({ status: 'ok', detail });
-const missing = (reason) => ({ status: 'missing', reason });
-const skip = (reason) => ({ status: 'skip', reason });
+const ok = (detail?: string): CheckResult => ({ status: 'ok', detail });
+const missing = (reason: string): CheckResult => ({ status: 'missing', reason });
+const skip = (reason: string): CheckResult => ({ status: 'skip', reason });
 
 /**
- * Every requirement, resolved against one consumer.
- * The options are typed here because TypeScript 7.1 leaves an option without a
- * default out of the declaration it writes for a JavaScript function.
- *
- * @param {any} contract
- * @param {any} consumer
- * @param {{ profiles?: any }} [options]
+ * Every requirement, resolved against one consumer, which then holds the active
+ * profiles and the scripts CI runs (`CheckedConsumer`).
  */
-export function check(contract, consumer, { profiles } = {}) {
+export function check(
+  contract: Contract,
+  consumer: Consumer,
+  { profiles }: { profiles?: string[] | null } = {},
+): Finding<Requirement>[] {
   const active = activeProfiles(contract, consumer.uses, profiles);
   consumer.profiles = active;
   const { stack, reason } = consumer.stack;
   consumer.ciScripts = ciScripts(contract, consumer.uses, consumer.inputs, profiles, stack);
-  return contract.requirements.map((row) => {
+  return contract.requirements.map((row): Finding<Requirement> => {
     const req = resolved(row, consumer.inputs);
     if (!active.has(req.profile)) {
       return { req, level: 'skip', reason: `${req.profile} workflows are not called from this repository` };
@@ -1421,7 +1750,7 @@ export function check(contract, consumer, { profiles } = {}) {
 // Reporting
 // ---------------------------------------------------------------------------
 
-export function formatResult(result) {
+export function formatResult(result: Finding): string {
   const { req, level, reason, detail } = result;
   const name = nameOf(req);
   if (level === 'ok') return `ok    ${name}${detail ? ` (${detail})` : ''}`;
@@ -1435,7 +1764,7 @@ export function formatResult(result) {
  * `make ci` for the gate-set rules, a list of names for the lane rule - carries
  * a `label` of its own.
  */
-function nameOf(req) {
+function nameOf(req: Requirement | CallRule) {
   if (req.label) return req.label;
   return Array.isArray(req.target) ? req.target[0] : req.target;
 }
@@ -1444,9 +1773,9 @@ function nameOf(req) {
 export const GUIDE = 'https://github.com/blinkbitcoin/shared-workflows/blob/v0/docs/consumer-guide.md';
 
 /** The stack line every report starts with, so a skipped row's reason is never a surprise. */
-export const stackLine = ({ stack, reason }) => `native stack: ${stack} (${reason})`;
+export const stackLine = ({ stack, reason }: NativeStack) => `native stack: ${stack} (${reason})`;
 
-export function summaryTable(results, stack = null) {
+export function summaryTable(results: Finding[], stack: NativeStack | null = null): string {
   const notable = results.filter((r) => r.level === 'fail' || r.level === 'warn');
   const lines = ['## Consumer contract', ''];
   if (stack) lines.push(`Native stack: **${stack.stack}** (${stack.reason}).`, '');
@@ -1477,12 +1806,12 @@ export function summaryTable(results, stack = null) {
  * after the stack they were judged against: a wrong stack is the one mistake
  * that makes every other line of it wrong.
  */
-export function skeleton(results, stack = null) {
+export function skeleton(results: Finding[], stack: NativeStack | null = null): string {
   const failed = results.filter((r) => r.level === 'fail');
   const scripts = failed.filter((r) => r.req.kind === 'package-script');
   const deps = failed.filter((r) => r.req.kind === 'package-dep');
   const toggles = failed.filter((r) => r.req.toggle && r.req.defaultOn);
-  const lines = [];
+  const lines: string[] = [];
   if (stack) {
     const other = stack.stack === 'expo' ? 'bare' : 'expo';
     lines.push(
@@ -1499,17 +1828,18 @@ export function skeleton(results, stack = null) {
     lines.push(`Add these as devDependencies: ${deps.map((r) => r.req.target).join(', ')}`, '');
   }
   if (toggles.length > 0) {
-    const byWorkflow = new Map();
+    const byWorkflow = new Map<string, string[]>();
     for (const { req } of toggles) {
-      const [workflow, input] = req.toggle.split(':');
-      if (!byWorkflow.has(workflow)) byWorkflow.set(workflow, []);
-      byWorkflow.get(workflow).push(`${input}: ${req.toggleValue === 'script-name' ? "''" : 'false'}`);
+      const [workflow, input] = (req.toggle as string).split(':') as [string, string];
+      const list = byWorkflow.get(workflow) ?? [];
+      list.push(`${input}: ${req.toggleValue === 'script-name' ? "''" : 'false'}`);
+      byWorkflow.set(workflow, list);
     }
     lines.push('Or turn the gates off in your caller until you have them:', '');
     for (const [workflow, list] of byWorkflow) {
       lines.push(`  # the job calling ${workflow}`);
       lines.push('    with:');
-      for (const input of [...new Set(list)]) lines.push(`      ${input}`);
+      for (const input of new Set(list)) lines.push(`      ${input}`);
     }
     lines.push('');
   }
@@ -1520,13 +1850,23 @@ export function skeleton(results, stack = null) {
 // CLI
 // ---------------------------------------------------------------------------
 
-export function parseArgs(argv, cwd = process.cwd()) {
-  const options = { root: cwd, profiles: null, json: false, skeleton: false, nativeStack: '' };
+/** The command line of `check-contract`. */
+export interface ContractOptions {
+  root: string;
+  /** The profiles --profile names, or null for the ones the callers switch on. */
+  profiles: string[] | null;
+  json: boolean;
+  skeleton: boolean;
+  nativeStack: string;
+}
+
+export function parseArgs(argv: string[], cwd = process.cwd()): ContractOptions {
+  const options: ContractOptions = { root: cwd, profiles: null, json: false, skeleton: false, nativeStack: '' };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--root') options.root = argv[++i];
+    if (arg === '--root') options.root = argv[++i] as string;
     else if (arg === '--profile')
-      options.profiles = argv[++i]
+      options.profiles = (argv[++i] as string)
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
@@ -1538,6 +1878,22 @@ export function parseArgs(argv, cwd = process.cwd()) {
   return options;
 }
 
+/** Where the program's output goes: a stream, or anything with its `write`. */
+export interface Writable {
+  write(text: string): unknown;
+}
+
+/** What the program touches outside itself. */
+export interface ContractEnvironment {
+  io: ConsumerIo;
+  stdout: Writable;
+  stderr: Writable;
+  env: NodeJS.ProcessEnv;
+  cwd: string;
+  contractFile?: string | undefined;
+  callerPermissionsFile?: string | undefined;
+}
+
 /**
  * The whole program, returning its exit code. Everything it touches outside
  * itself arrives through the second argument, so the tests run every path of
@@ -1546,14 +1902,9 @@ export function parseArgs(argv, cwd = process.cwd()) {
  * package's own contract.json unless given, and `callerPermissionsFile` the
  * table of what each workflow needs its caller to grant, this package's own
  * caller-permissions.json unless given.
- * The options are typed here because TypeScript 7.1 leaves an option without a
- * default out of the declaration it writes for a JavaScript function.
- *
- * @param {any} argv
- * @param {{ io?: typeof defaultIo, stdout?: typeof process.stdout, stderr?: typeof process.stderr, env?: NodeJS.ProcessEnv, cwd?: string, contractFile?: any, callerPermissionsFile?: any }} [options]
  */
 export function main(
-  argv,
+  argv: string[],
   {
     io = defaultIo,
     stdout = process.stdout,
@@ -1562,9 +1913,9 @@ export function main(
     cwd = process.cwd(),
     contractFile,
     callerPermissionsFile,
-  } = {},
-) {
-  if (answerHelp(argv, import.meta.url, (text) => stdout.write(`${text}\n`))) return 0;
+  }: Partial<ContractEnvironment> = {},
+): number {
+  if (answerHelp(argv, import.meta.url, (text: string) => stdout.write(`${text}\n`))) return 0;
   // Every throw below is already a finished ::error:: line - an unreadable
   // package.json, an unknown argument, a contract row of an unknown kind.
   // Printing the message and nothing else is the whole point of this file: a
@@ -1572,12 +1923,15 @@ export function main(
   try {
     return run(argv, { io, stdout, stderr, env, cwd, contractFile, callerPermissionsFile });
   } catch (error) {
-    stderr.write(`${error.message}\n`);
+    stderr.write(`${(error as Error).message}\n`);
     return 1;
   }
 }
 
-function run(argv, { io, stdout, stderr, env, cwd, contractFile, callerPermissionsFile }) {
+function run(
+  argv: string[],
+  { io, stdout, stderr, env, cwd, contractFile, callerPermissionsFile }: ContractEnvironment,
+): number {
   const options = parseArgs(argv, cwd);
   const contract = readContract(contractFile);
   // A profile name with a typo matches no requirement, so every check would be
@@ -1591,7 +1945,7 @@ function run(argv, { io, stdout, stderr, env, cwd, contractFile, callerPermissio
   }
   const consumer = readConsumer(path.resolve(options.root), io, { nativeStack: options.nativeStack });
   consumer.callerPermissionsFile = callerPermissionsFile;
-  const results = [
+  const results: Finding[] = [
     ...check(contract, consumer, { profiles: options.profiles }),
     ...checkCalls(consumer, readInterfaces()),
   ];
@@ -1652,7 +2006,7 @@ function run(argv, { io, stdout, stderr, env, cwd, contractFile, callerPermissio
  * one that fails, and this one runs behind a `bash .workflows/...` path that a
  * consumer is free to make a link.
  */
-export function isProgram(moduleUrl, scriptPath) {
+export function isProgram(moduleUrl: string, scriptPath: string | undefined): boolean {
   if (!scriptPath) return false;
   try {
     return fileURLToPath(moduleUrl) === realpathSync(path.resolve(scriptPath));

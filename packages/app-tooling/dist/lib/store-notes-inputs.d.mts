@@ -12,12 +12,17 @@ export declare const RELEASE_BODY = "## [1.1.0](https://github.com/acme/app/comp
  * The environment the generator runs with in the suite: the caller's, less
  * every setting that would choose a provider, a model or the locales for it.
  */
-export declare function generatorEnvironment(env: any, overrides?: {}): {};
+export declare function generatorEnvironment(env: NodeJS.ProcessEnv, overrides?: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
 /** What is wrong with the app's store-notes.prompt.md text, or '' when nothing is. */
-export declare function promptProblem(text: any): "" | "store-notes.prompt.md is empty: it adds nothing to the generator's prompt. Write what this app's notes need, or delete the file";
+export declare function promptProblem(text: string): string;
+/** What is read of a directory entry. */
+export interface DirectoryEntry {
+    name: string;
+    isDirectory(): boolean;
+}
 /**
  * The directories under `dir` (the app's fastlane/metadata/ios) that look like
  * a listing locale to a person but that the generator does not take as one, so
  * that locale would ship without notes. `[]` when the directory is missing.
  */
-export declare function skippedLocaleDirectories(dir: any, list?: (at: any) => import("node:fs").Dirent<string>[]): string[];
+export declare function skippedLocaleDirectories(dir: string, list?: (at: string) => DirectoryEntry[]): string[];

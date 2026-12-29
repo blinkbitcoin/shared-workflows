@@ -4,8 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
-import { BadgeError, STATUS_RESULTS } from '../../src/lib/badge.mts';
 import { main as statusMain, writeStatusBadge } from '../../src/bin/gen-status-badge.mts';
+import { BadgeError, STATUS_RESULTS } from '../../src/lib/badge.mts';
 
 const tmp = mkdtempSync(path.join(tmpdir(), 'gen-status-badge-'));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -44,9 +44,9 @@ describe('writeStatusBadge', () => {
 
 /** Captures what a `main` writes, instead of letting it reach the test output. */
 const capture = () => {
-  const out = [];
-  const err = [];
-  return { out, err, io: { log: (line) => out.push(line), error: (line) => err.push(line) } };
+  const out: string[] = [];
+  const err: string[] = [];
+  return { out, err, io: { log: (line: string) => out.push(line), error: (line: string) => err.push(line) } };
 };
 
 const HERE = path.join(import.meta.dirname, '..', '..');
@@ -55,7 +55,7 @@ const HERE = path.join(import.meta.dirname, '..', '..');
  * Runs a badge script as a command, in `cwd`. The environment is inherited so
  * the coverage run (NODE_V8_COVERAGE) sees the child too.
  */
-const runScript = (script, args, { cwd, env = {} }) =>
+const runScript = (script: string, args: string[], { cwd, env = {} }: { cwd: string; env?: NodeJS.ProcessEnv }) =>
   spawnSync(process.execPath, [path.join(HERE, 'src', 'bin', script), ...args], {
     cwd,
     encoding: 'utf8',
@@ -74,7 +74,7 @@ describe('gen-status-badge main', () => {
   test('a bad result exits 1 with the reason and the usage line', () => {
     const { err, io } = capture();
     assert.equal(statusMain(['unit', 'Unit', 'green', '--out', outDir()], io), 1);
-    assert.match(err[0], /unknown job result "green"/);
+    assert.match(err[0] as string, /unknown job result "green"/);
     assert.equal(err[1], 'usage: gen-status-badge <name> <label> <success|failure|cancelled|skipped> [--out DIR]');
   });
 
@@ -100,9 +100,12 @@ describe('gen-status-badge main', () => {
 });
 
 test('statusMain answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
-  const code = await statusMain(['--help'], { log: (line) => out.push(line), error: (line) => err.push(line) });
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await statusMain(['--help'], {
+    log: (line: string) => out.push(line),
+    error: (line: string) => err.push(line),
+  });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +gen-status-badge(?: |$)/m);
   assert.deepEqual(err, []);

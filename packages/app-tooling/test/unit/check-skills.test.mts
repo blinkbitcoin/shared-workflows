@@ -3,14 +3,14 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
+import { type TestContext, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { findSkillSuites, main, parseArgs } from '../../src/bin/check-skills.mts';
 
 const BIN = fileURLToPath(new URL('../../src/bin/check-skills.mts', import.meta.url));
 
 /** A throwaway repository; `skills` maps a skill name to its run.sh body, or null for a skill without tests. */
-const repository = (t, skills = {}) => {
+const repository = (t: TestContext, skills: Record<string, string | null> = {}) => {
   const root = mkdtempSync(path.join(tmpdir(), 'check-skills-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const [name, body] of Object.entries(skills)) {
@@ -26,10 +26,10 @@ const repository = (t, skills = {}) => {
 };
 
 /** Captures what `main` writes, and records each suite it runs instead of running it. */
-const capture = (root, statuses = {}, argv = ['--root', root]) => {
-  const out = [];
-  const err = [];
-  const ran = [];
+const capture = (root: string, statuses: Record<string, number> = {}, argv = ['--root', root]) => {
+  const out: string[] = [];
+  const err: string[] = [];
+  const ran: [string, string][] = [];
   const code = main(argv, {
     cwd: '/elsewhere',
     run: (suite, where) => {
@@ -106,7 +106,7 @@ test('main stops at the first failing suite and exits with its status', (t) => {
 
 test('main reads the working directory without --root, and refuses a bad argument', (t) => {
   const root = repository(t, { alpha: '' });
-  const out = [];
+  const out: string[] = [];
   assert.equal(main([], { cwd: root, run: () => 0, log: (line) => out.push(line), error: () => {} }), 0);
   assert.equal(out[0], '== .claude/skills/alpha/tests/run.sh');
   const bad = capture(root, {}, ['--nope']);
@@ -142,8 +142,8 @@ test('as a command a suite killed by a signal is a failure, not a pass', (t) => 
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], {
     log: (line) => out.push(line),
     error: (line) => err.push(line),

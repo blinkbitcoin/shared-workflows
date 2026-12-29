@@ -15,7 +15,7 @@ const PORTS = [8080, 8081, 8082, 8083, 8089, 4000];
 const pattern = portPattern(PORTS);
 
 test('offenders names file, line and text, and skips binary, unreadable and vanished files', () => {
-  const files = {
+  const files: Record<string, string> = {
     'a.sh': 'ok\nport: 8081 # here\n',
     'b.md': 'nothing',
     'c.bin': 'port: 8081',
@@ -29,7 +29,7 @@ test('offenders names file, line and text, and skips binary, unreadable and vani
     },
     read: (absolute) => {
       if (absolute.endsWith('e.txt')) throw new Error('unreadable');
-      return files[path.basename(absolute)];
+      return files[path.basename(absolute)] as string;
     },
   });
   assert.deepEqual(found, ['a.sh:2: port: 8081 # here']);
@@ -44,8 +44,15 @@ test('trackedFiles lists what git tracks, whatever the name', () => {
   assert.deepEqual(trackedFiles(dir), ['with space.txt']);
 });
 
-function run(argv, { files = {}, found = [], listed = ['a.sh', 'docs/decisions/x.md'], env } = {}) {
-  const out = { log: [], error: [], scanned: [] };
+function run(
+  argv: string[],
+  {
+    found = [],
+    listed = ['a.sh', 'docs/decisions/x.md'],
+    env,
+  }: { found?: string[]; listed?: string[]; env?: Record<string, string> } = {},
+) {
+  const out = { log: [] as string[], error: [] as string[], scanned: [] as unknown[] };
   const code = main(argv, {
     cwd: '/app',
     env,
@@ -79,7 +86,7 @@ test('the retired ports and an app-specific table are part of what it looks for,
       },
     }),
   );
-  const out = { log: [], scanned: [] };
+  const out = { log: [] as string[], scanned: [] as [string, string[], string][] };
   const code = main(['--root', dir], {
     cwd: work,
     list: () => ['a.sh', 'docs/decisions/x.md', '.mise.toml'],
@@ -92,7 +99,7 @@ test('the retired ports and an app-specific table are part of what it looks for,
   });
   assert.equal(code, 0);
   assert.deepEqual(out.log, ['ports ok (9000, 9005, 4000; 2 allowed)']);
-  assert.deepEqual(out.scanned[0].slice(0, 2), [dir, ['a.sh']]);
+  assert.deepEqual(out.scanned[0]?.slice(0, 2), [dir, ['a.sh']]);
   assert.ok(readFileSync(path.join(dir, 'app-tooling.json'), 'utf8').includes('retired'));
 });
 
@@ -101,7 +108,7 @@ test('a finding fails the run, listing each line and how to fix it', () => {
   assert.equal(result.code, 1);
   assert.equal(result.error[0], 'a.sh:2: port: 8081');
   assert.match(
-    result.error[1],
+    result.error[1] as string,
     /^check-ports: 1 hardcoded port\(s\)\. Derive them from APP_PORT_BASE with `ports`, or name the file in "ports\.allow"/,
   );
 });
@@ -109,9 +116,9 @@ test('a finding fails the run, listing each line and how to fix it', () => {
 test('a bad configuration exits 2, naming what is wrong', () => {
   const dir = path.join(work, 'bad');
   mkdirSync(dir);
-  const check = (config) => {
+  const check = (config: unknown) => {
     writeFileSync(path.join(dir, 'app-tooling.json'), JSON.stringify(config));
-    const errors = [];
+    const errors: string[] = [];
     const code = main(['--root', dir], {
       cwd: work,
       list: () => [],
@@ -131,7 +138,7 @@ test('a bad configuration exits 2, naming what is wrong', () => {
   ]) {
     const { code, errors } = check(config);
     assert.equal(code, 2, JSON.stringify(config));
-    assert.match(errors[0], reason, JSON.stringify(config));
+    assert.match(errors[0] as string, reason as RegExp, JSON.stringify(config));
   }
 });
 
@@ -174,9 +181,12 @@ test('as a program it fails on a tracked file that hardcodes a port, and passes 
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
-  const code = await main(['--help'], { log: (line) => out.push(line), error: (line) => err.push(line) });
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await main(['--help'], {
+    log: (line: string) => out.push(line),
+    error: (line: string) => err.push(line),
+  });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +check-ports(?: |$)/m);
   assert.deepEqual(err, []);

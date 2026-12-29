@@ -12,14 +12,18 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isProgram } from '../lib/is-program.mjs';
 import { mergeConfig } from '../lib/codeql-config.mjs';
+import { isProgram } from '../lib/is-program.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 const DEFAULTS = fileURLToPath(new URL('../../codeql-config.yml', import.meta.url));
 const USAGE = 'pass --out FILE, and optionally --root DIR and --config FILE';
 /** The arguments, as `{ root, config, out }`. */
 export function parseArgs(argv, cwd) {
-    const options = { root: cwd, config: '.github/codeql/codeql-config.yml', out: null };
+    const options = {
+        root: cwd,
+        config: '.github/codeql/codeql-config.yml',
+        out: null,
+    };
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
         const value = argv[++i];
@@ -37,7 +41,7 @@ export function parseArgs(argv, cwd) {
     return options;
 }
 /** Command-line entry; returns the exit code. */
-export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, cwd = process.cwd() } = {}) {
+export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, cwd = process.cwd(), } = {}) {
     if (answerHelp(argv, import.meta.url, log))
         return 0;
     let options;

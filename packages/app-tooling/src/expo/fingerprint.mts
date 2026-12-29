@@ -18,7 +18,7 @@
  * require there would be swallowed by the library, which catches, logs only
  * under DEBUG, and silently falls back to its defaults.
  */
-export const SOURCE_SKIPS = ['ExpoConfigVersions', 'PackageJsonAndroidAndIosScriptsIfNotContainRun'];
+export const SOURCE_SKIPS: string[] = ['ExpoConfigVersions', 'PackageJsonAndroidAndIosScriptsIfNotContainRun'];
 
 /**
  * Paths that cannot change the native runtime, so they must not change the
@@ -29,13 +29,27 @@ export const SOURCE_SKIPS = ['ExpoConfigVersions', 'PackageJsonAndroidAndIosScri
  * top-level siblings, not children of `scripts/` - they DO reach the native
  * projects and are deliberately left fingerprinted.
  */
-export const IGNORE_PATHS = ['docs/**', '**/*.md', '.maestro/**', 'e2e/**', 'coverage/**', 'dist/**', 'scripts/**'];
+export const IGNORE_PATHS: string[] = [
+  'docs/**',
+  '**/*.md',
+  '.maestro/**',
+  'e2e/**',
+  'coverage/**',
+  'dist/**',
+  'scripts/**',
+];
 
-/**
- * @param {object} [options]
- * @param {string[]} [options.ignorePaths] appended to the generic list
- */
-export function createFingerprintConfig({ ignorePaths = [] } = {}) {
+export interface FingerprintPresetOptions {
+  /** Appended to the generic list. */
+  ignorePaths?: string[];
+}
+
+export interface FingerprintConfig {
+  sourceSkips: string[];
+  ignorePaths: string[];
+}
+
+export function createFingerprintConfig({ ignorePaths = [] }: FingerprintPresetOptions = {}): FingerprintConfig {
   return {
     sourceSkips: [...SOURCE_SKIPS],
     ignorePaths: [...IGNORE_PATHS, ...ignorePaths],

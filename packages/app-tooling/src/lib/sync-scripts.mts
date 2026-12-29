@@ -9,7 +9,7 @@
  * the app keeps TypeScript 6 as `typescript` for the tools that import its
  * JavaScript API (Expo, Jest), and both packages install a `tsc` command.
  */
-export const SHARED_SCRIPTS = {
+export const SHARED_SCRIPTS: Record<string, string> = {
   'check:types': 'node node_modules/@typescript/native/bin/tsc --noEmit',
   'check:lint': 'biome lint . && oxlint --deny-warnings .',
   'check:format': 'biome format .',
@@ -40,19 +40,19 @@ export const SHARED_SCRIPTS = {
  * formatting and the import order, and oxlint's `--fix` "fixes as many issues
  * as possible; only unfixed issues are reported" (`oxlint --help`, 1.95.0).
  */
-export const SHARED_FIX_SCRIPTS = {
+export const SHARED_FIX_SCRIPTS: Record<string, string> = {
   'fix:lint': 'biome check --write . && oxlint --fix --deny-warnings .',
 };
 
 /** The shared command for the script `name`, from either table, or undefined. */
-export function sharedCommand(name) {
+export function sharedCommand(name: string): string | undefined {
   if (Object.hasOwn(SHARED_SCRIPTS, name)) return SHARED_SCRIPTS[name];
   if (Object.hasOwn(SHARED_FIX_SCRIPTS, name)) return SHARED_FIX_SCRIPTS[name];
   return undefined;
 }
 
 /** A command that runs `tool`: its name as a word, alone or at the end of a path. */
-const calls = (tool) => new RegExp(`(?:^|[\\s/])${tool}(?=\\s|$)`);
+const calls = (tool: string) => new RegExp(`(?:^|[\\s/])${tool}(?=\\s|$)`);
 /** What separates the commands of a script, captured so the rest keep theirs. */
 const SEPARATOR = /(\s*(?:&&|\|\||;)\s*)/;
 
@@ -61,16 +61,23 @@ const SEPARATOR = /(\s*(?:&&|\|\||;)\s*)/;
  * rest joined by the separator (`&&`, `||` or `;`) each had before it; '' when
  * nothing else is left.
  */
-export function withoutCalls(command, tool) {
+export function withoutCalls(command: string, tool: string): string {
   const runs = calls(tool);
   const parts = command.split(SEPARATOR);
-  const kept = [];
+  const kept: string[] = [];
   for (let index = 0; index < parts.length; index += 2) {
-    if (runs.test(parts[index])) continue;
-    if (kept.length > 0) kept.push(parts[index - 1]);
-    kept.push(parts[index]);
+    if (runs.test(parts[index] as string)) continue;
+    if (kept.length > 0) kept.push(parts[index - 1] as string);
+    kept.push(parts[index] as string);
   }
   return kept.join('').trim();
+}
+
+/** A script that runs a removed tool; `want` is null when the script goes. */
+export interface ScriptChange {
+  name: string;
+  have: string;
+  want: string | null;
 }
 
 /**
@@ -81,7 +88,7 @@ export function withoutCalls(command, tool) {
  * runs a removed tool would fail once the tool is gone, and knip reports its
  * binary unlisted.
  */
-export function scriptsRunning(scripts = {}, tool) {
+export function scriptsRunning(scripts: Record<string, string> | undefined = {}, tool: string): ScriptChange[] {
   const runs = calls(tool);
   return Object.entries(scripts)
     .filter(([, command]) => command.split(SEPARATOR).some((part) => runs.test(part)))
@@ -89,7 +96,10 @@ export function scriptsRunning(scripts = {}, tool) {
 }
 
 /** `scripts` with each of `changed` (scriptsRunning) set to what it wants, or removed when that is null. */
-export function withScripts(scripts, changed) {
+export function withScripts(
+  scripts: Record<string, string> | undefined,
+  changed: readonly Pick<ScriptChange, 'name' | 'want'>[],
+): Record<string, string> {
   const out = { ...scripts };
   for (const { name, want } of changed) {
     if (want === null) delete out[name];

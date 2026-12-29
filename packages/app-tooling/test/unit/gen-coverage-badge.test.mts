@@ -4,8 +4,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, test } from 'node:test';
-import * as badge from '../../src/lib/badge.mts';
-import { BadgeError, COLORS } from '../../src/lib/badge.mts';
 import {
   argValue,
   BADGE_DIR,
@@ -13,6 +11,8 @@ import {
   SUMMARY_PATH,
   writeCoverageBadge,
 } from '../../src/bin/gen-coverage-badge.mts';
+import * as badge from '../../src/lib/badge.mts';
+import { BadgeError, COLORS } from '../../src/lib/badge.mts';
 
 const tmp = mkdtempSync(path.join(tmpdir(), 'gen-coverage-badge-'));
 after(() => rmSync(tmp, { recursive: true, force: true }));
@@ -21,7 +21,7 @@ after(() => rmSync(tmp, { recursive: true, force: true }));
 let n = 0;
 const outDir = () => path.join(tmp, `out-${++n}`);
 
-const summaryWith = (covered, total) => ({
+const summaryWith = (covered: number, total: number) => ({
   total: { lines: { covered, total, skipped: 0, pct: (covered / total) * 100 } },
 });
 
@@ -68,9 +68,9 @@ describe('writeCoverageBadge', () => {
 
 /** Captures what a `main` writes, instead of letting it reach the test output. */
 const capture = () => {
-  const out = [];
-  const err = [];
-  return { out, err, io: { log: (line) => out.push(line), error: (line) => err.push(line) } };
+  const out: string[] = [];
+  const err: string[] = [];
+  return { out, err, io: { log: (line: string) => out.push(line), error: (line: string) => err.push(line) } };
 };
 
 const HERE = path.join(import.meta.dirname, '..', '..');
@@ -79,7 +79,7 @@ const HERE = path.join(import.meta.dirname, '..', '..');
  * Runs a badge script as a command, in `cwd`. The environment is inherited so
  * the coverage run (NODE_V8_COVERAGE) sees the child too.
  */
-const runScript = (script, args, { cwd, env = {} }) =>
+const runScript = (script: string, args: string[], { cwd, env = {} }: { cwd: string; env?: NodeJS.ProcessEnv }) =>
   spawnSync(process.execPath, [path.join(HERE, 'src', 'bin', script), ...args], {
     cwd,
     encoding: 'utf8',
@@ -110,7 +110,7 @@ describe('gen-coverage-badge main', () => {
     const code = coverageMain(['--out', outDir(), '--summary', path.join(tmp, 'gone.json')], io);
     assert.equal(code, 1);
     assert.deepEqual(out, []);
-    assert.match(err[0], /gone\.json is missing or unreadable/);
+    assert.match(err[0] as string, /gone\.json is missing or unreadable/);
   });
 
   test('an unknown --status exits 1', () => {
@@ -141,9 +141,12 @@ describe('gen-coverage-badge main', () => {
 });
 
 test('coverageMain answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
-  const code = await coverageMain(['--help'], { log: (line) => out.push(line), error: (line) => err.push(line) });
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await coverageMain(['--help'], {
+    log: (line: string) => out.push(line),
+    error: (line: string) => err.push(line),
+  });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +gen-coverage-badge(?: |$)/m);
   assert.deepEqual(err, []);

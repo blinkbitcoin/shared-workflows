@@ -88,7 +88,7 @@ test, and end by printing the wall clock, each target's share of it, the 20
 slowest tests and the 20 slowest suites. Each run lands in `.timing/<run>/`
 (gitignored, named by its start time): `targets.jsonl`, a line per timed recipe
 line from `scripts/self/time-step.mjs`; bats' `report.xml` and node's
-`test-package.xml` and `test-scripts.xml`, JUnit with each test's time; and the
+`test-app-tooling.xml` and `test-scripts.xml`, JUnit with each test's time; and the
 report's own `timing.json`, every suite included. `.timing/latest` points at the
 last run reported. A gate that fails stops make before its report, and that is
 when you want it: `make report-timing` prints the newest run, and
@@ -130,11 +130,11 @@ each of its exit paths:
 | --- | --- |
 | `scripts/ci/check-ci.sh` | `test/check-ci.bats` |
 | `scripts/e2e/env-publish.sh` | `test/e2e-env-publish.bats` (`scripts/release/env-publish.sh` has `test/release-env-publish.bats`) |
-| `packages/app-tooling/src/lib/env-validate.mjs` | `packages/app-tooling/env-validate.test.mjs` (`make test-package`, 100% gate) |
-| `packages/app-tooling/src/bin/check-tool-versions.mts` | `packages/app-tooling/check-tool-versions.test.mjs` |
-| `packages/app-tooling/src/lib/pin.mjs` | `packages/app-tooling/pin.test.mjs` |
-| `packages/app-tooling/src/presets/oxlint.mts` (an Expo preset) | `packages/app-tooling/oxlint.test.mjs` |
-| `packages/app-tooling/src/expo/jest/mocks/expo-updates.cjs` | `packages/app-tooling/expo-updates.test.mjs` |
+| `packages/app-tooling/src/lib/env-validate.mts` | `packages/app-tooling/test/unit/env-validate.test.mts` (`make test-app-tooling`, 100% gate) |
+| `packages/app-tooling/src/bin/check-tool-versions.mts` | `packages/app-tooling/test/unit/check-tool-versions.test.mts` |
+| `packages/app-tooling/src/lib/pin.mts` | `packages/app-tooling/test/unit/pin.test.mts` |
+| `packages/app-tooling/src/presets/oxlint.mts` (an Expo preset) | `packages/app-tooling/test/unit/oxlint.test.mts` |
+| `packages/app-tooling/expo/jest/mocks/expo-updates.cjs` | `packages/app-tooling/test/unit/expo-updates.test.mts` |
 | `packages/app-tooling/checks/generated.sh` (a copy) | the original's `test/generated.bats`, plus `test/package-copies.bats` |
 
 A case in a shared suite such as `plumbing.bats` or `fallback-gates.bats` is
@@ -166,12 +166,13 @@ An allowlist used to excuse eight scripts as "cannot run from a bats suite":
 the native builds, the Maestro runners and Metro. Every one of them could.
 `test/script-coverage.bats` now fails if an allowlist comes back.
 
-`make test-package` holds every JavaScript package under `packages/` at 100% lines,
-branches and functions, and the TypeScript ones have the same gate in
-`make test-story-contract` and `make test-shard-runner`: change their `src/`, run
-`pnpm build` and commit `dist/` with it, or the suite fails.
+The packages are TypeScript, each held at 100% lines, branches and functions by
+its own target: `make test-app-tooling`, `make test-story-contract` and
+`make test-shard-runner`. Apps install them from a commit, where nothing is
+built, so `dist/` is committed: change `src/`, run `pnpm build` in the package
+and commit `dist/` with it, or its suite fails.
 
-Each JavaScript program's command-line entry is a `main(argv, { ... })` that
+Each app-tooling program's command-line entry is a `main(argv, { ... })` that
 takes its streams, environment and filesystem as arguments and returns the exit
 code, so every flag, message and exit path is a `node:test` case in-process; one
 case per program also runs the file as a real child process, which node's
@@ -221,7 +222,7 @@ has the diagram.
 That puts a rule that spans repositories in one of two places:
 
 - **A requirement in `contract.json`**, checked by
-  `packages/app-tooling/src/bin/check-contract.mjs`. That covers package scripts,
+  `packages/app-tooling/src/bin/check-contract.mts`. That covers package scripts,
   files, lanes, the rule that `make ci` and CI run the same gates in both
   directions, and the rule that the lanes read only the `APP_REVIEW_*` names
   `publish-store.yml` passes. Its tests use in-memory fixture consumers,
@@ -853,7 +854,7 @@ over is the `actions/cache` content the act cache holds.
   while the committed table is stale.
 - **A change to an Expo preset** (`packages/app-tooling/expo/`) keeps its test green: the test
   evaluates the template's file as it was and the file it becomes
-  (`packages/app-tooling/fixtures/template/<tool>/`), and the change has to
+  (`packages/app-tooling/test/fixtures/template/<tool>/`), and the change has to
   keep producing the template's configuration, or say in the PR what the
   template has to change with it. The consumer guide shows each `future.*`
   file, and `package.test.mjs` fails until both move together.
@@ -877,7 +878,7 @@ on that `main` (`always-update` in `release-please-config.json`), so merging one
 never leaves the others conflicting. Each rebuild dismisses an approval: approve
 a release PR right before merging it. When a package releases, its publish job
 in `self-release.yml` runs the package's tests first: `Publish app-tooling` runs
-`make test-package` and `make test-fastlane`, `Publish story-contract` runs
+`make test-app-tooling` and `make test-fastlane`, `Publish story-contract` runs
 `make test-story-contract`, and `Publish shard-runner` runs `make test-shard-runner`.
 The release PR's CI is the gate, and this is the one that still holds when a
 merge skipped it.

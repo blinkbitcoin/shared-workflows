@@ -16,25 +16,42 @@ import { createHash } from 'node:crypto';
 /** A port variable that is not a port; a program exits 2 on one. */
 export class PortError extends Error {}
 
+export interface Service {
+  offset: number;
+  env: string;
+  what: string;
+}
+
+export interface PortTable {
+  base?: number;
+  services?: Record<string, Service>;
+  apiPath?: string;
+}
+
+export type Ports = { base: number; metro: number; mockApi: number; webPreview: number } & Record<string, number>;
+
+/** The environment variables the ports are read from. */
+type Environment = Record<string, string | undefined>;
+
 export const BASE_VAR = 'APP_PORT_BASE';
 export const BASE_DEFAULT = 8080;
 
 /** key -> { offset from the base, its own override variable, what listens there } */
-export const SERVICES = {
+export const SERVICES: Record<string, Service> = {
   metro: { offset: 1, env: 'METRO_PORT', what: 'Metro / the Expo dev server' },
   mockApi: { offset: 2, env: 'MOCK_API_PORT', what: 'the mock API' },
   webPreview: { offset: 3, env: 'WEB_PREVIEW_PORT', what: 'the static web preview' },
 };
 
 /** The mock API endpoint on that port: what `EXPO_PUBLIC_API_URL` points at in dev. */
-export const mockApiUrl = (port, apiPath = '/graphql') => `http://localhost:${port}${apiPath}`;
+export const mockApiUrl = (port: number, apiPath = '/graphql'): string => `http://localhost:${port}${apiPath}`;
 
 /**
  * A port from one variable: unset or empty means the fallback; anything else
  * must be a real port number, so a typo fails here rather than as a server
  * that silently never comes up.
  */
-export const portFrom = (name, value, fallback) => {
+export const portFrom = (name: string, value: string | undefined, fallback: number): number => {
   if (value === undefined || value === '') return fallback;
   if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 65535) {
     throw new PortError(`${name} must be a port number (1-65535), got ${JSON.stringify(value)}`);
@@ -43,7 +60,8 @@ export const portFrom = (name, value, fallback) => {
 };
 
 /** The base port from the environment (validated), else the default. */
-export const baseFrom = (env, fallback = BASE_DEFAULT) => portFrom(BASE_VAR, env[BASE_VAR], fallback);
+export const baseFrom = (env: Environment, fallback = BASE_DEFAULT): number =>
+  portFrom(BASE_VAR, env[BASE_VAR], fallback);
 
 /**
  * Where a per-worktree base can land: WORKTREE_BASE_SLOTS blocks of
@@ -59,19 +77,19 @@ export const WORKTREE_BASE_SLOTS = 2900;
  * same base, and two folders different ones unless their hashes share a block (one
  * chance in WORKTREE_BASE_SLOTS for a pair).
  */
-export const worktreeBase = (root) => {
+export const worktreeBase = (root: string): number => {
   const slot = createHash('sha256').update(root).digest().readUInt32BE(0) % WORKTREE_BASE_SLOTS;
   return WORKTREE_BASE_FIRST + slot * WORKTREE_BASE_STEP;
 };
 
 /** A CI run keeps the plain default: the shared E2E workflow reverses those ports. */
-const onCi = (env) => !['', '0', 'false', undefined].includes(env.CI);
+const onCi = (env: Environment) => !['', '0', 'false', undefined].includes(env.CI);
 
 /**
  * The base when APP_PORT_BASE is unset: the app's own `ports.base` if it names one;
  * else, off CI and given the checkout's root, that checkout's worktreeBase; else 8080.
  */
-export const defaultBase = (env, table = {}, root = undefined) => {
+export const defaultBase = (env: Environment, table: PortTable = {}, root: string | undefined = undefined): number => {
   if (table.base !== undefined) return table.base;
   if (root !== undefined && !onCi(env)) return worktreeBase(root);
   return BASE_DEFAULT;
@@ -80,18 +98,16 @@ export const defaultBase = (env, table = {}, root = undefined) => {
 /**
  * Every service's port: its own override variable if set, else base + offset.
  *
- * @param {Record<string, string | undefined>} env
- * @param {{ base?: number, services?: typeof SERVICES }} [table]
- * @param {string} [root] the checkout's folder, for its per-worktree default base
+ * @param root the checkout's folder, for its per-worktree default base
  */
-export const resolvePorts = (env, table = {}, root = undefined) => {
+export const resolvePorts = (env: Environment, table: PortTable = {}, root: string | undefined = undefined): Ports => {
   const services = table.services ?? SERVICES;
   const base = baseFrom(env, defaultBase(env, table, root));
-  const ports = { base };
+  const ports: Record<string, number> = { base };
   for (const [key, { offset, env: name }] of Object.entries(services)) {
     ports[key] = portFrom(name, env[name], base + offset);
   }
-  return ports;
+  return ports as Ports;
 };
 
 /**
@@ -102,7 +118,7 @@ export const resolvePorts = (env, table = {}, root = undefined) => {
  * default a bare `expo start` picks up. `RCT_METRO_PORT` is what `expo run:ios`
  * and `expo run:android` bake into the native debug app as its dev-server port.
  */
-export const envLines = (env, table = {}, root = undefined) => {
+export const envLines = (env: Environment, table: PortTable = {}, root: string | undefined = undefined): string[] => {
   const services = table.services ?? SERVICES;
   const ports = resolvePorts(env, table, root);
   return [
@@ -114,7 +130,7 @@ export const envLines = (env, table = {}, root = undefined) => {
 };
 
 /** The human table `ports` prints with no argument. */
-export const tableLines = (env, table = {}, root = undefined) => {
+export const tableLines = (env: Environment, table: PortTable = {}, root: string | undefined = undefined): string[] => {
   const services = table.services ?? SERVICES;
   const ports = resolvePorts(env, table, root);
   const fallback = defaultBase(env, table, root);

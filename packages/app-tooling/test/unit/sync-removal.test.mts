@@ -1,4 +1,4 @@
-// lib/sync-removal.mjs: what sync-tooling removes of a tool another one
+// lib/sync-removal.mts: what sync-tooling removes of a tool another one
 // replaces, read through the tool's description. Covered: the configuration
 // and ignore files found, in the description's order; the configuration key
 // found and dropped; the tool's packages from either field, every other
@@ -14,13 +14,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { defaultIo } from '../../src/bin/check-contract.mts';
-import { removalPlan, sourceFiles, withoutTool } from '../../src/lib/sync-removal.mts';
+import { type RemovedTool, removalPlan, sourceFiles, withoutTool } from '../../src/lib/sync-removal.mts';
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'sync-removal-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 let count = 0;
 /** An app directory holding `files` (relative path to text). */
-function app(files = {}) {
+function app(files: Record<string, string> = {}) {
   const root = path.join(scratch, String(count++));
   mkdirSync(root, { recursive: true });
   for (const [file, text] of Object.entries(files)) {
@@ -31,7 +31,7 @@ function app(files = {}) {
 }
 
 /** A tool as sync-tooling describes one: `lint`, its `lint-*` packages, and `lint-shared`, which other code may import. */
-const TOOL = {
+const TOOL: RemovedTool = {
   command: 'lint',
   configurations: ['lint.config.js', '.lintrc'],
   ignoreFiles: ['.lintignore'],
@@ -97,7 +97,7 @@ test('a package other code may import stays while a file other than the configur
       defaultIo,
     );
     assert.deepEqual(
-      plan.kept.map(({ name, files }) => ({ name, files: files.sort() })),
+      plan.kept.map(({ name, files }) => ({ name, files: files.toSorted() })),
       [{ name: 'lint-shared', files: ['b.ts', 'scripts/a.mjs'] }],
       text,
     );
@@ -125,7 +125,7 @@ test('the tree is not read without a package other code may import, and a listed
   assert.deepEqual(plan.packages, [{ name: 'lint-shared', field: 'dependencies' }]);
 });
 
-test('the scripts that run the tool are carried, as lib/sync-scripts.mjs reads them', () => {
+test('the scripts that run the tool are carried, as lib/sync-scripts.mts reads them', () => {
   const plan = removalPlan(TOOL, { scripts: { a: 'lint .', b: 'lint . && tsc', c: 'tsc' } }, app(), defaultIo);
   assert.deepEqual(plan.scripts, [
     { name: 'a', have: 'lint .', want: null },
@@ -147,6 +147,6 @@ test('the source walk reads source files only, outside installed, native, output
     '.workflows/a.js': '',
     '.claude/worktrees/x/a.js': '',
   });
-  assert.deepEqual(sourceFiles(root).sort(), ['App.tsx', 'src/a/b.cjs']);
+  assert.deepEqual(sourceFiles(root).toSorted(), ['App.tsx', 'src/a/b.cjs']);
   assert.deepEqual(sourceFiles(path.join(root, 'missing')), []);
 });

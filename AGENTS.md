@@ -91,20 +91,22 @@ plugins/            the Claude Code plugins apps install: store-release (four st
                     with its offline suite under skills/<name>/tests) and story-contract (user
                     story authoring); .claude-plugin/ at the root is the marketplace that
                     offers them
-packages/           app-tooling (tooling any repo installs; presets/ holds the presets every
+packages/           app-tooling (tooling any repo installs, in TypeScript with its own lockfile and
+                    `make test-app-tooling`: the programs and modules are src/, compiled to the
+                    committed dist/ an app runs, tests under test/; presets/ holds the presets every
                     app extends and expo/ those only an Expo app does (and the 0.12 paths
-                    of presets/, kept as aliases), lib/platforms.mjs the platform versions;
+                    of presets/, kept as aliases), src/lib/platforms.mts the platform versions;
                     sync/ what sync-tooling brings into an app: files/ the configuration and
                     CI callers it creates, app.mk the make targets every app includes,
                     dev-dependencies/ the npm versions it pins there,
-                    security/ the scanner copies and lib/security-*.mjs their modules,
-                    lib/native-stack.mjs the Expo-or-bare rule every part applies,
-                    e2e/ the Maestro suite runner copies, bin/serve-dist.mjs the web preview,
-                    bin/trace-run.mjs where a GitHub Actions run spent its time,
-                    bin/check-dependency-age.mjs the age limit on pinned versions,
-                    runner/ the runner script copies bin/setup-macos-runner.mjs and
-                    bin/setup-linux-runner.mjs ship,
-                    fixtures/template/ the template's files, before and after);
+                    security/ the scanner copies and src/lib/security-*.mts their modules,
+                    src/lib/native-stack.mts the Expo-or-bare rule every part applies,
+                    e2e/ the Maestro suite runner copies, src/bin/serve-dist.mts the web preview,
+                    src/bin/trace-run.mts where a GitHub Actions run spent its time,
+                    src/bin/check-dependency-age.mts the age limit on pinned versions,
+                    runner/ the runner script copies src/bin/setup-macos-runner.mts and
+                    src/bin/setup-linux-runner.mts ship,
+                    test/fixtures/template/ the template's files, before and after);
                     story-contract (`@blinkbitcoin/story-contract`: executable user stories
                     compiled to Maestro flows and to Jest tests on a virtual phone (src/jest), or
                     played in a browser on the app's web build (src/web-app), with its own lockfile
@@ -133,9 +135,9 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
 | `make setup-hooks` | Install the git hooks (lefthook, from `.mise.toml`) — clone-wide, see the worktree rule |
 | `make check` | Everything self-ci runs: `check-ci`, the six test suites, the version checks, `check-spell` and `check-secrets`; timed into `.timing/<run>/`, and ends by printing where the time went |
 | `make check-ci` | The CI code: shellcheck over every script under `scripts/` (bash strict), actionlint over the workflows and composite actions, and zizmor's security audit of both (offline, medium and up; policy in `.github/zizmor.yml`, passed with `--config`) |
-| `make test` | Every test suite: `test-unit`, `test-package`, `test-story-contract`, `test-shard-runner`, `test-scripts` and `test-fastlane` |
+| `make test` | Every test suite: `test-unit`, `test-app-tooling`, `test-story-contract`, `test-shard-runner`, `test-scripts` and `test-fastlane` |
 | `make test-unit` | The bats suite over the scripts, the workflows' shape and the docs' facts; `TEST_UNIT_GROUP=<group>` runs one of the three groups CI runs side by side (`scripts/self/test-group.sh`) |
-| `make test-package` | `node:test` over every JavaScript package under `packages/` (`app-tooling`), 100% lines, branches and functions; the TypeScript ones have the two targets below |
+| `make test-app-tooling` | Lint, typecheck and test `packages/app-tooling` (TypeScript, with its own lockfile), 100% coverage over `src/` and `expo/`; fails when the committed `dist/` is not the build of `src/` |
 | `make test-story-contract` | Lint, typecheck and test `packages/story-contract` (TypeScript, with its own lockfile), 100% coverage over `src/` and `runtime/`: `node:test`, and Jest for the virtual phone in `src/jest`; fails when the committed `dist/` is not the build of `src/` |
 | `make test-shard-runner` | Lint, typecheck and test `packages/shard-runner` (TypeScript, with its own lockfile), 100% coverage over `src/`; fails when the committed `dist/` is not the build of `src/` |
 | `make test-scripts` | `node:test` for the Node scripts under `scripts/`, one test file each, 100% coverage |
@@ -203,8 +205,8 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   below), every workflow
   rule gets a `test/workflow-shape.bats` or `test/consumer-contract.bats`
   assertion, and every package under `packages/` is gated at 100% lines,
-  branches and functions, by `make test-package` or its own target
-  (`make test-story-contract`, `make test-shard-runner`). A threshold is never lowered and no file
+  branches and functions, by its own target (`make test-app-tooling`,
+  `make test-story-contract`, `make test-shard-runner`). A threshold is never lowered and no file
   is excluded from coverage to make a PR pass; if something truly cannot be
   tested, the PR says what and why.
 - **Shell lives in `scripts/`, never inline in a workflow.** A `run:` block of
@@ -276,7 +278,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   - **The file:**
     - `scripts/ci/x.sh` has `test/x.bats` (`test/ci-x.bats` when another script is also called `x`).
     - A Node script `scripts/lib/x.mjs` has `test/x.test.mjs`, under `make test-scripts`' 100% gate.
-    - A package's program, module or preset, `packages/<package>/bin/x.mjs`, `lib/x.mjs`, `presets/x.mjs` or `expo/x.mjs`, has `packages/<package>/x.test.mjs`; so does a Jest runtime file, `packages/<package>/expo/jest/**/x.cjs`.
+    - An app-tooling program, module or preset, `packages/app-tooling/src/bin/x.mts`, `src/lib/x.mts`, `src/presets/x.mts` or `src/expo/x.mts`, has `packages/app-tooling/test/unit/x.test.mts`; so does a Jest runtime file, `packages/app-tooling/expo/jest/**/x.cjs`. The committed `dist/` is `src/` compiled (`pnpm build`), and `test/unit/dist.test.mts` holds it.
     - A package's byte-identical copy of a script is tested by its original's own test plus `test/package-copies.bats`.
   - **What counts:**
     - A case in a shared suite (`plumbing.bats`, `fallback-gates.bats`) is welcome on top, but it is never the script's own test.
@@ -421,7 +423,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   component released: `publish-app-tooling`, `publish-story-contract` and
   `publish-shard-runner`. Each runs the package's tests again, so a merge that
   skipped or bypassed the release PR's CI still cannot publish untested code:
-  `make test-package` and `make test-fastlane` for `app-tooling`,
+  `make test-app-tooling` and `make test-fastlane` for `app-tooling`,
   `make test-story-contract` for `story-contract`, `make test-shard-runner` for
   `shard-runner`. `publish-app-tooling` also checks that the caller permissions
   table the package ships (`caller-permissions.json`) is what the workflows
@@ -452,7 +454,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
     rel->>tags: release-created, tag vX.Y.Z and its release
     rel->>rel: store-notes job runs pr-store-notes.yml against the template, dry run, from that commit
     rel->>tags: major-tag job moves v0 and the minor tag to that commit, only after that dry run passed
-    rel->>rel: publish-app-tooling job runs make test-package and make test-fastlane, when paths-released names the package
+    rel->>rel: publish-app-tooling job runs make test-app-tooling and make test-fastlane, when paths-released names the package
     rel->>rel: publish-app-tooling job checks the caller permissions table is current (render-caller-permissions.mjs --check)
     rel->>tags: publish-app-tooling job packs the npm package, attests the tarball, publishes that tarball, only after those tests and that check passed
     rel->>rel: publish-story-contract job runs make test-story-contract, when paths-released names the package
@@ -591,10 +593,10 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 | The integration harness: the sealed network, the run lock, the fakes' start, the package proxy's recording network, the fixture consumer's pin and the check of what no fake served or declared, against a fake Docker; the resolver sink over real sockets; the package proxy's record and replay, over real sockets and TLS; the fake GitHub against real bare repositories and the real git, over TLS; the snapshot of the working tree against a real repository, its state byte-identical after; the action mirror against a fake git; and the fixture consumer's pin, through the real fix-tooling-pin with pnpm faked | `test/integration-run.bats`, `test/integration-resolver-sink.test.mjs`, `test/package-proxy.test.mjs`, `test/fake-github.test.mjs`, `test/integration-snapshot.bats`, `test/integration-mirror-actions.bats`, `test/integration-consumer.bats` | `make test-unit`, `make test-scripts` |
 | The workflow scenarios, executed for real under act on a sealed network | `test/integration/scenarios/<name>/` via `scripts/integration/run.sh` | `make test-integration`, and nightly (`.github/workflows/self-integration.yml`, replaying the recording store) |
 | The consumer contract: guide ↔ fixtures ↔ `contract.json` ↔ the workflows | `test/consumer-contract.bats`, `test/contract-program.bats` | `make test-unit` |
-| The app-tooling programs and modules at 100% lines, branches and functions: the contract checker's rules (including a consumer's make-ci gate set against CI and the lane secret names), `contract.json` against `contract.schema.json` and its profiles against the workflow files, the tool-version check, the store notes generator and its LLM adapters, and each program's flags, messages and exit codes | `packages/app-tooling/*.test.mjs` | `make test-package` |
+| The app-tooling programs and modules at 100% lines, branches and functions: the contract checker's rules (including a consumer's make-ci gate set against CI and the lane secret names), `contract.json` against `contract.schema.json` and its profiles against the workflow files, the tool-version check, the store notes generator and its LLM adapters, and each program's flags, messages and exit codes; then the packed package installed, its programs run and its modules loaded and type-checked as an app has them | `packages/app-tooling/test/{unit,e2e}/*.test.mts` | `make test-app-tooling` |
 | `@blinkbitcoin/story-contract` (TypeScript, its own lockfile): Biome and oxlint, `tsc`, and its unit and end-to-end suites at 100% lines, branches and functions over `src/` and `runtime/`, and its virtual phone (`src/jest`) in Jest as both phones and the page of an app's web build (`src/web-app`) in Jest on jsdom, also at 100% | `packages/story-contract/test/{unit,e2e}/**/*.test.mts`, `packages/story-contract/test/{jest,web-app}/**/*.test.{ts,tsx}` | `make test-story-contract` |
 | `@blinkbitcoin/shard-runner` (TypeScript, its own lockfile): Biome and oxlint, `tsc`, its unit suite at 100% lines, branches and functions over `src/`, and the packed package installed, run and type-checked as an app has it | `packages/shard-runner/test/{unit,e2e}/*.test.mts` | `make test-shard-runner` |
-| Each preset (`presets/`, `expo/`) against the template: the template's file as it is and the file it becomes, evaluated under the same stand-ins and compared (lefthook through the real `lefthook dump`); the guide's examples are those files | `packages/app-tooling/*.test.mjs` | `make test-package` |
+| Each preset (`presets/`, `expo/`) against the template: the template's file as it is and the file it becomes, evaluated under the same stand-ins and compared (lefthook through the real `lefthook dump`); the guide's examples are those files | `packages/app-tooling/test/unit/*.test.mts` | `make test-app-tooling` |
 | Failures at the contract boundary carry a fix, not just a cause | `test/contract-errors.bats` | `make test-unit` |
 | Hooks, the hook environment and the docs command table | `test/hooks.bats`, `test/git-env.bats`, `test/docs-contract.bats` | `make test-unit` |
 | That every zizmor command here names its policy with `--config` | `test/zizmor-config.bats` | `make test-unit` |
@@ -603,7 +605,7 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 | That every script has its own test file that runs it, with no exceptions | `test/script-coverage.bats` | `make test-unit` |
 | `pr-store-notes.yml` executed for real against the template, in a dry run, and its `section` output checked | `.github/workflows/self-store-notes.yml`, `scripts/self/check-store-notes-section.sh` | every PR (`self-ci.yml`), and before `v0` moves (`self-release.yml`) |
 | The family end to end, against a real consumer | `.github/workflows/self-smoke.yml` | weekly, and on `workflow_dispatch` |
-| The age limit on every pinned development dependency and tool, against the npm registry and GitHub releases | `.github/workflows/self-dependency-age.yml` (`make check-dependency-age`); the program's own suite is `packages/app-tooling/check-dependency-age.test.mjs` | weekly, and on `workflow_dispatch` |
+| The age limit on every pinned development dependency and tool, against the npm registry and GitHub releases | `.github/workflows/self-dependency-age.yml` (`make check-dependency-age`); the program's own suite is `packages/app-tooling/test/unit/check-dependency-age.test.mts` | weekly, and on `workflow_dispatch` |
 
 **Nothing here checks out a consumer, except to run a workflow against it.**
 The suite reads this repository and its fixtures (`test/fixtures/consumer-min`

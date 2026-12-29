@@ -45,19 +45,44 @@
 // The files are the repository's tracked ones plus untracked files git does
 // not ignore, so a new module fails before it is committed.
 import { execFileSync } from 'node:child_process';
-import path from 'node:path';
 import { readFileSync } from 'node:fs';
-import { ConfigError, CONFIG_FILE, readSection, stringList, stringMap } from '../lib/config.mts';
+import path from 'node:path';
+import { CONFIG_FILE, ConfigError, readSection, stringList, stringMap } from '../lib/config.mts';
 import { isProgram } from '../lib/is-program.mts';
 import { answerHelp } from '../lib/usage.mts';
 
 const TEST = /\.test\.[^/]+$/;
 
+/** One `--source`: the glob of source files and the suffixes a test of one may end in. */
+export interface SourceRule {
+  glob: string;
+  match: RegExp;
+  suffixes: string[];
+}
+
+/** One `--mirror`: the tests of the files under `from` live under `to`. */
+export interface Mirror {
+  from: string;
+  to: string;
+}
+
+/** What the check holds a repository to. */
+export interface Rules {
+  sources: SourceRule[];
+  excludes: string[];
+  mirrors: Mirror[];
+}
+
+/** The rules and the repository they apply to. */
+export interface Options extends Rules {
+  root: string;
+}
+
 /** A glob as a regular expression over a whole relative path: `**`, `*`, `?` and `{a,b}`. */
-export function globToRegExp(glob) {
+export function globToRegExp(glob: string): RegExp {
   let source = '';
   for (let i = 0; i < glob.length; i++) {
-    const char = glob[i];
+    const char = glob[i] as string;
     if (glob.startsWith('**/', i)) {
       source += '(?:.*/)?';
       i += 2;
@@ -75,10 +100,10 @@ export function globToRegExp(glob) {
 }
 
 /** Whether `glob` could stand for more than one file: a wildcard, or a directory. */
-const isClass = (glob) => /[*?{]/.test(glob) || glob.endsWith('/');
+const isClass = (glob: string) => /[*?{]/.test(glob) || glob.endsWith('/');
 
 /** An exclude that names one file, refused: that is an allowlist entry, which this check does not have. */
-function refuseSingleFile(glob, label) {
+function refuseSingleFile(glob: string, label: string) {
   if (!isClass(glob)) {
     throw new Error(
       `${label} ${glob} names one file, which is an allowlist entry: give it a test, or exclude the class of files it belongs to with a glob`,
@@ -87,7 +112,7 @@ function refuseSingleFile(glob, label) {
 }
 
 /** Whether the relative path `file` falls under the --exclude `glob`. */
-function excludedBy(glob, file) {
+function excludedBy(glob: string, file: string) {
   if (glob.endsWith('/')) return file.startsWith(glob);
   return globToRegExp(glob).test(file);
 }
@@ -97,11 +122,11 @@ function excludedBy(glob, file) {
  * mirrors: [{ from, to }] }`. A list no flag filled is empty, and the
  * configuration file then decides it.
  */
-export function parseArgs(argv, cwd) {
+export function parseArgs(argv: string[], cwd: string): Options {
   let root = cwd;
-  const sources = [];
-  const excludes = [];
-  const mirrors = [];
+  const sources: SourceRule[] = [];
+  const excludes: string[] = [];
+  const mirrors: Mirror[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const value = argv[++i];
@@ -110,13 +135,13 @@ export function parseArgs(argv, cwd) {
     }
     if (arg === '--root' && value) root = path.resolve(cwd, value);
     else if (arg === '--source' && /^[^=]+=\.[^,=]+(?:,\.[^,=]+)*$/.test(value ?? '')) {
-      const [glob, suffixes] = value.split('=');
+      const [glob, suffixes] = (value as string).split('=') as [string, string];
       sources.push({ glob, match: globToRegExp(glob), suffixes: suffixes.split(',') });
     } else if (arg === '--exclude' && value) {
       refuseSingleFile(value, '--exclude');
       excludes.push(value);
     } else if (arg === '--mirror' && /^[^=]+\/=[^=]+\/$/.test(value ?? '')) {
-      const [from, to] = value.split('=');
+      const [from, to] = (value as string).split('=') as [string, string];
       mirrors.push({ from, to });
     } else {
       throw new Error(
@@ -127,40 +152,42 @@ export function parseArgs(argv, cwd) {
   return { root, sources, excludes, mirrors };
 }
 
+/** Refuses the configuration file. */
+const fail: (reason: string) => never = (reason) => {
+  throw new ConfigError(`${CONFIG_FILE}: ${reason}`);
+};
+
 /**
  * The rules of a `testSiblings` section, in the shape parseArgs returns, or a
  * ConfigError naming what is wrong. The same rules hold as for the flags: a
  * suffix starts with a dot, a mirror is two directories, and an exclude naming
  * one file is refused.
  */
-export function configRules(section) {
-  const fail = (reason) => {
-    throw new ConfigError(`${CONFIG_FILE}: ${reason}`);
-  };
-  const sources = [];
+export function configRules(section: Record<string, unknown>): Rules {
+  const sources: SourceRule[] = [];
   if (section.sources !== undefined) {
     const map = section.sources;
     if (map === null || typeof map !== 'object' || Array.isArray(map))
       fail('"testSiblings.sources" must be an object of glob to test suffixes');
-    for (const [glob, suffixes] of Object.entries(map)) {
-      stringList(suffixes, `testSiblings.sources.${glob}`);
+    for (const [glob, list] of Object.entries(map)) {
+      const suffixes: string[] = stringList(list, `testSiblings.sources.${glob}`);
       if (suffixes.length === 0 || !suffixes.every((suffix) => /^\.[^,=]+$/.test(suffix))) {
         fail(`"testSiblings.sources.${glob}" must list test suffixes that start with a dot, such as ".test.mjs"`);
       }
       sources.push({ glob, match: globToRegExp(glob), suffixes });
     }
   }
-  const excludes = section.exclude === undefined ? [] : stringList(section.exclude, 'testSiblings.exclude');
+  const excludes: string[] = section.exclude === undefined ? [] : stringList(section.exclude, 'testSiblings.exclude');
   for (const glob of excludes) {
     try {
       refuseSingleFile(glob, '"testSiblings.exclude" entry');
     } catch (e) {
-      fail(e.message);
+      fail((e as Error).message);
     }
   }
-  const mirrors = Object.entries(
-    section.mirror === undefined ? {} : stringMap(section.mirror, 'testSiblings.mirror'),
-  ).map(([from, to]) => {
+  const mirrorMap: Record<string, string> =
+    section.mirror === undefined ? {} : stringMap(section.mirror, 'testSiblings.mirror');
+  const mirrors = Object.entries(mirrorMap).map(([from, to]) => {
     if (!from.endsWith('/') || !to.endsWith('/'))
       fail(`"testSiblings.mirror" maps a directory to a directory, each ending in a slash: "${from}": "${to}"`);
     return { from, to };
@@ -169,20 +196,24 @@ export function configRules(section) {
 }
 
 /** Each field from the flags when any flag set it, and from the configuration file otherwise. */
-export function resolveRules(flags, fromFile) {
-  const pick = (key) => (flags[key].length > 0 || fromFile === null ? flags[key] : fromFile[key]);
+export function resolveRules(flags: Options, fromFile: Rules | null): Options {
+  const pick = <Key extends keyof Rules>(key: Key): Rules[Key] =>
+    flags[key].length > 0 || fromFile === null ? flags[key] : fromFile[key];
   return { root: flags.root, sources: pick('sources'), excludes: pick('excludes'), mirrors: pick('mirrors') };
 }
 
 /** The --source rule a file is a source under, or null when it is out of scope. */
-export function sourceRule(file, { sources, excludes }) {
+export function sourceRule(
+  file: string,
+  { sources, excludes }: Pick<Rules, 'sources' | 'excludes'>,
+): SourceRule | null {
   if (TEST.test(file)) return null;
   if (excludes.some((glob) => excludedBy(glob, file))) return null;
   return sources.find(({ match }) => match.test(file)) ?? null;
 }
 
 /** The paths a source file's own test may take. */
-export function siblingsOf(file, rule, mirrors) {
+export function siblingsOf(file: string, rule: Pick<SourceRule, 'suffixes'>, mirrors: Mirror[]): string[] {
   const mirror = mirrors.find(({ from }) => file.startsWith(from));
   const tested = mirror ? mirror.to + file.slice(mirror.from.length) : file;
   const { dir, name } = path.posix.parse(tested);
@@ -190,9 +221,9 @@ export function siblingsOf(file, rule, mirrors) {
 }
 
 /** Every problem in `files` under `options`, one line each; empty when the tree holds the rule. */
-export function problems(files, options) {
+export function problems(files: string[], options: Rules): { sources: number; found: string[] } {
   const present = new Set(files);
-  const found = [];
+  const found: string[] = [];
   let sources = 0;
   for (const file of files) {
     const rule = sourceRule(file, options);
@@ -222,7 +253,7 @@ export function problems(files, options) {
   return { sources, found };
 }
 
-const readOrNull = (file) => {
+const readOrNull = (file: string): string | null => {
   try {
     return readFileSync(file, 'utf8');
   } catch {
@@ -230,7 +261,7 @@ const readOrNull = (file) => {
   }
 };
 
-const gitFiles = (root) =>
+const gitFiles = (root: string): string[] =>
   execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
     cwd: root,
     encoding: 'utf8',
@@ -240,24 +271,39 @@ const gitFiles = (root) =>
     .filter(Boolean);
 
 /** Command-line entry; returns the exit code. */
+/** What `main` reads and writes, each replaceable in a test. */
+export interface TestSiblingsIo {
+  log?: (line: string) => void;
+  error?: (line: string) => void;
+  cwd?: string;
+  listFiles?: (root: string) => string[];
+  read?: (file: string) => string | null;
+}
+
 export function main(
-  argv = process.argv.slice(2),
-  { log = console.log, error = console.error, cwd = process.cwd(), listFiles = gitFiles, read = readOrNull } = {},
-) {
+  argv: string[] = process.argv.slice(2),
+  {
+    log = console.log,
+    error = console.error,
+    cwd = process.cwd(),
+    listFiles = gitFiles,
+    read = readOrNull,
+  }: TestSiblingsIo = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
-  let flags;
+  let flags: Options;
   try {
     flags = parseArgs(argv, cwd);
   } catch (e) {
-    error(`test siblings: ${e.message}`);
+    error(`test siblings: ${(e as Error).message}`);
     return 1;
   }
-  let options;
+  let options: Options;
   try {
     const section = readSection(flags.root, 'testSiblings', read);
     options = resolveRules(flags, section === null ? null : configRules(section));
   } catch (e) {
-    error(`test siblings: ${e.message}`);
+    error(`test siblings: ${(e as Error).message}`);
     return 2;
   }
   if (options.sources.length === 0) {
@@ -266,11 +312,11 @@ export function main(
     );
     return 1;
   }
-  let files;
+  let files: string[];
   try {
-    files = [...new Set(listFiles(options.root))].sort();
+    files = [...new Set(listFiles(options.root))].toSorted();
   } catch (e) {
-    error(`test siblings: could not list the files of ${options.root}: ${e.message}`);
+    error(`test siblings: could not list the files of ${options.root}: ${(e as Error).message}`);
     return 1;
   }
   const { sources, found } = problems(files, options);

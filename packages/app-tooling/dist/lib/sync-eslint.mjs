@@ -1,16 +1,4 @@
-// oxlint and Biome replace ESLint in this family (docs/decisions/0001): the
-// oxlint preset carries Expo's ESLint rules over, and Biome keeps the rest. An
-// app that still holds an ESLint configuration and ESLint's packages lints
-// with nothing that reads them, and knip reports the packages unused. This
-// module describes ESLint for sync-tooling to remove (lib/sync-removal.mjs):
-// the configuration files, the packages only ESLint uses, and the app's
-// scripts that still run eslint, which would fail once it is gone (and knip
-// reports its binary unlisted).
-//
-// eslint-plugin-expo stays: the oxlint preset loads it as a JavaScript plugin.
-// `globals` and the TypeScript ESLint packages stay while a file other than the
-// ESLint configuration imports them.
-import { removalPlan, sourceFiles, withoutTool } from './sync-removal.mjs';
+import { removalPlan, sourceFiles, withoutTool, } from './sync-removal.mjs';
 /**
  * The names ESLint reads a configuration from: the flat ones, then the legacy
  * .eslintrc ones, which React Native's own template still writes.
@@ -52,7 +40,7 @@ export function isEslintOnly(name) {
         /^@[^/]+\/eslint-(?:config|plugin)(?:-|$)/.test(name));
 }
 /**
- * ESLint, as lib/sync-removal.mjs reads a tool. The ESLint-only packages other
+ * ESLint, as lib/sync-removal.mts reads a tool. The ESLint-only packages other
  * code may also import: `globals` (a browser or worker script's environment),
  * and the TypeScript ESLint packages (a codegen or AST script's parser).
  */

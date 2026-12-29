@@ -61,16 +61,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isProgram } from '../lib/is-program.mjs';
 import { nativeStack } from '../lib/native-stack.mjs';
-import { yamlList } from './check-code-scanning.mjs';
 import { answerHelp } from '../lib/usage.mjs';
+import { yamlList } from './check-code-scanning.mjs';
 const DEFAULT_DIRECTORIES = ['.workflows', '.claude/worktrees'];
 // What check-security's code scan always excludes, whatever the app's own file says.
 const PACKAGED_SEMGREPIGNORE = fileURLToPath(new URL('../../security/semgrepignore', import.meta.url));
 // What every CodeQL run excludes before the app's own paths-ignore is added.
 const PACKAGED_CODEQL_CONFIG = fileURLToPath(new URL('../../codeql-config.yml', import.meta.url));
 const JEST_OPTIONS = ['testPathIgnorePatterns', 'modulePathIgnorePatterns', 'coveragePathIgnorePatterns'];
-const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** The arguments, as `{ root, directories, worktrees }`. */
+const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** The arguments, as `{ root, directories, worktrees, stack }`. */
 export function parseArgs(argv, cwd) {
     let root = cwd;
     const directories = [];
@@ -94,18 +94,20 @@ export function parseArgs(argv, cwd) {
 }
 /** Whether a list entry names `directory`: `dir`, `/dir`, `dir/`, `dir/**`, `**\/dir`. */
 export function namesDirectory(entry, directory) {
-    return new RegExp(`^/?(?:\\*\\*/)?${escape(directory)}(?:/|/\\*\\*)?$`).test(entry.trim());
+    return new RegExp(`^/?(?:\\*\\*/)?${escapePattern(directory)}(?:/|/\\*\\*)?$`).test(entry.trim());
 }
 /** The first of `names` that exists under `root`, or null. */
 const firstOf = (root, names, exists) => names.find((name) => exists(path.join(root, name))) ?? null;
 /** Strips `//` and `/* *\/` comments outside strings, for JSON with comments. */
 export function stripComments(text) {
-    return text.replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (match, string) => string ?? '');
+    return text.replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_match, string) => string ?? '');
 }
 /** The quoted strings inside the TOML array `key = [...]` of `text`. */
 function tomlArray(text, key) {
-    const match = new RegExp(`^\\s*${escape(key)}\\s*=\\s*\\[([\\s\\S]*?)\\]`, 'm').exec(text);
-    return match ? [...match[1].matchAll(/"((?:\\.|[^"\\])*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2]) : [];
+    const match = new RegExp(`^\\s*${escapePattern(key)}\\s*=\\s*\\[([\\s\\S]*?)\\]`, 'm').exec(text);
+    return match
+        ? [...match[1].matchAll(/"((?:\\.|[^"\\])*)"|'([^']*)'/g)].map((m) => (m[1] ?? m[2]))
+        : [];
 }
 /**
  * A Biome configuration with what its `extends` files hold merged in. Biome
@@ -140,15 +142,13 @@ export function biomeExtends(config, file, { read, resolve }, seen = new Set([fi
 }
 /** Node's resolution of `specifier` from `file`, package exports included. */
 const resolveFrom = (specifier, file) => createRequire(file).resolve(specifier);
-// -- the text checks: (parsed configuration, directory) -> missing | null ----
 export const TEXT_CHECKS = [
     {
         tool: 'Biome',
         files: ['biome.json', 'biome.jsonc'],
         parse: (text) => JSON.parse(stripComments(text)),
         expand: biomeExtends,
-        skips: (config, dir) => (config.files?.includes ?? []).some((entry) => /^!{1,2}/.test(entry) && namesDirectory(entry.replace(/^!{1,2}/, ''), dir)) ||
-            (config.files?.ignore ?? []).some((entry) => namesDirectory(entry, dir)),
+        skips: (config, dir) => (config.files?.includes ?? []).some((entry) => /^!{1,2}/.test(entry) && namesDirectory(entry.replace(/^!{1,2}/, ''), dir)) || (config.files?.ignore ?? []).some((entry) => namesDirectory(entry, dir)),
         fix: (dir) => `add "!!${dir}" to files.includes`,
     },
     {
@@ -193,7 +193,10 @@ export const TEXT_CHECKS = [
         tool: 'CodeQL',
         files: ['.github/codeql/codeql-config.yml', '.github/codeql/codeql-config.yaml'],
         parse: (text) => yamlList(text, 'paths-ignore'),
-        expand: (ignored) => [...yamlList(readFileSync(PACKAGED_CODEQL_CONFIG, 'utf8'), 'paths-ignore'), ...ignored],
+        expand: (ignored) => [
+            ...yamlList(readFileSync(PACKAGED_CODEQL_CONFIG, 'utf8'), 'paths-ignore'),
+            ...ignored,
+        ],
         skips: (ignored, dir) => ignored.some((entry) => namesDirectory(entry, dir)),
         fix: (dir) => `add "- ${dir}" to paths-ignore`,
     },
@@ -253,22 +256,24 @@ export function evaluate(code, args, root) {
     });
     return JSON.parse(stdout);
 }
+/** Whether one of a Jest project's patterns matches `file`, for a project rooted at `rootDir`. */
+const matches = (patterns, rootDir, file) => patterns.some((p) => new RegExp(p.replaceAll('<rootDir>', rootDir)).test(file));
 /** Where Jest would still walk into `dir`, one line each, for a loaded configuration. */
 export function jestProblems(config, root, dir, worktrees) {
     const projects = (config.projects ?? [config]).filter((project) => typeof project === 'object');
-    const matches = (patterns, rootDir, file) => patterns.some((p) => new RegExp(p.replaceAll('<rootDir>', rootDir)).test(file));
     // A root that is itself a worktree of another clone, when dir holds them.
     const roots = dir === worktrees ? [root, path.join('/repo', dir, 'feature')] : [root];
     const problems = [];
     for (const [index, project] of projects.entries()) {
         const name = project.displayName?.name ?? project.displayName ?? `project ${index + 1}`;
-        const rooted = (project.testMatch ?? []).length > 0 && project.testMatch.every((glob) => /^<rootDir>\/[^*?{[./][^/*?{[]*\//.test(glob));
+        const testMatch = project.testMatch ?? [];
+        const rooted = testMatch.length > 0 && testMatch.every((glob) => /^<rootDir>\/[^*?{[./][^/*?{[]*\//.test(glob));
         for (const option of JEST_OPTIONS) {
             const patterns = project[option] ?? [];
             for (const rootDir of roots) {
                 const inside = path.join(rootDir, dir, 'probe', 'src', 'a.test.ts');
                 if (!(option === 'testPathIgnorePatterns' && rooted) && !matches(patterns, rootDir, inside)) {
-                    problems.push(`Jest (${name}) ${option} does not skip ${dir}${rootDir === root ? '' : ` from a root under ${dir}`}: add '<rootDir>/${escape(dir).replaceAll('\\', '\\\\')}/'`);
+                    problems.push(`Jest (${name}) ${option} does not skip ${dir}${rootDir === root ? '' : ` from a root under ${dir}`}: add '<rootDir>/${escapePattern(dir).replaceAll('\\', '\\\\')}/'`);
                 }
                 if (matches(patterns, rootDir, path.join(rootDir, 'src', 'a.test.ts'))) {
                     problems.push(`Jest (${name}) ${option} hides this checkout${rootDir === root ? '' : ` when its root is under ${dir}`}: anchor the ${dir} pattern to <rootDir>`);

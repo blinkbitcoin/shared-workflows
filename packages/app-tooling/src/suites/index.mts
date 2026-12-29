@@ -15,7 +15,14 @@ import path from 'node:path';
 
 const EXTENSION = path.extname(import.meta.filename);
 
-export const SUITES = {
+/** One app suite: its file beside this one, and what it applies to. */
+export interface SuiteDefinition {
+  file: string;
+  stacks: string[];
+  needs: string[];
+}
+
+export const SUITES: Record<'fingerprint' | 'store-notes', SuiteDefinition> = {
   fingerprint: {
     file: `fingerprint.suite${EXTENSION}`,
     stacks: ['expo'],

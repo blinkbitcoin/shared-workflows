@@ -14,7 +14,7 @@ import { stripComments } from '../bin/check-ignored-directories.mjs';
 export const TSCONFIG = 'tsconfig.json';
 /** JSON with comments and trailing commas, as TypeScript reads a tsconfig, parsed. */
 export function parseTsconfig(text) {
-    const withoutCommas = stripComments(text).replace(/("(?:\\.|[^"\\])*")|,(\s*[}\]])/g, (match, string, closing) => string ?? closing);
+    const withoutCommas = stripComments(text).replace(/("(?:\\.|[^"\\])*")|,(\s*[}\]])/g, (_match, string, closing) => string ?? closing);
     return JSON.parse(withoutCommas);
 }
 /** Whether a `paths` target resolves from the configuration's directory. */

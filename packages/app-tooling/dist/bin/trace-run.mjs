@@ -25,7 +25,7 @@
 import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { isProgram } from '../lib/is-program.mjs';
-import { analyse, attachPhases, compareReports, parseArgs, parseJsonStream, renderComparison, renderReport, toJson, TraceError, tracePhases, USAGE, UsageError, } from '../lib/trace-run.mjs';
+import { analyse, attachPhases, compareReports, parseArgs, parseJsonStream, renderComparison, renderReport, TraceError, toJson, tracePhases, USAGE, UsageError, } from '../lib/trace-run.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 /** Runs `gh` with `args` and returns spawnSync's result; a job log can be large, hence the buffer. */
 export function runGh(args, command = 'gh') {
@@ -54,7 +54,7 @@ export function ghJson(gh, args) {
 /**
  * The gh flag that lets `gh api` print a body holding terminal escape
  * sequences: a job log has colour codes, and a recent gh refuses to print one
- * without it. The log is only parsed, never printed, and lib/trace-run.mjs
+ * without it. The log is only parsed, never printed, and lib/trace-run.mts
  * strips the sequences from what it keeps.
  */
 export const ESCAPES_FLAG = '--allow-escape-sequences';
@@ -79,7 +79,11 @@ export function loadRun(ref, { gh, now, logs = false, warn }) {
     const base = `repos/${ref.repository}/actions`;
     const [run] = ghJson(gh, ['api', `${base}/runs/${ref.runId}`]);
     const attempt = ref.attempt ?? run.run_attempt;
-    const pages = ghJson(gh, ['api', '--paginate', `${base}/runs/${ref.runId}/attempts/${attempt}/jobs?per_page=100`]);
+    const pages = ghJson(gh, [
+        'api',
+        '--paginate',
+        `${base}/runs/${ref.runId}/attempts/${attempt}/jobs?per_page=100`,
+    ]);
     const report = analyse({ ...run, repository: ref.repository, attempt }, pages.flatMap((page) => page.jobs), now);
     if (logs) {
         for (const job of report.jobs) {
@@ -104,7 +108,7 @@ export function loadRun(ref, { gh, now, logs = false, warn }) {
  * and both output streams arrive through the second argument, so the tests run
  * every path in-process against recorded answers; the defaults are the real ones.
  */
-export function main(argv, { gh = runGh, now = Date.now, writeFile = writeFileSync, stdout = process.stdout, stderr = process.stderr } = {}) {
+export function main(argv, { gh = runGh, now = Date.now, writeFile = writeFileSync, stdout = process.stdout, stderr = process.stderr, } = {}) {
     if (answerHelp(argv, import.meta.url, (text) => stdout.write(`${text}\n`)))
         return 0;
     let options;

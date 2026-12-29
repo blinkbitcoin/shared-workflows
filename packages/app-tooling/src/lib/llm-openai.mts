@@ -3,7 +3,12 @@
 // Qwen, GitHub Models, a local Ollama - which is what makes the LLM jobs
 // portable across providers. The store notes section of shared-workflows'
 // docs/consumer-guide.md has the settings.
-import { mergeRequest, thinks } from './llm-request.mts';
+import { type CompleteOptions, type Effort, mergeRequest, thinks } from './llm-request.mts';
+
+/** What the adapter reads of a chat completions answer. */
+interface ChatAnswer {
+  choices?: { message?: { content?: unknown } }[];
+}
 
 export const DEFAULT_MODEL = 'gpt-5';
 const DEFAULT_BASE = 'https://api.openai.com/v1';
@@ -11,7 +16,12 @@ const DEFAULT_MAX_TOKENS = 2048;
 
 // OpenAI's schema tops out at `high`; this family's `max` asks for the most
 // the endpoint will give. `none` sends no `reasoning_effort` at all.
-const REASONING_EFFORT = { low: 'low', medium: 'medium', high: 'high', max: 'high' };
+const REASONING_EFFORT: Record<Exclude<Effort, 'none'>, string> = {
+  low: 'low',
+  medium: 'medium',
+  high: 'high',
+  max: 'high',
+};
 
 /**
  * The assistant's text for one system+user turn. Throws on any API failure.
@@ -30,7 +40,7 @@ export async function complete({
   effort,
   extraParams = {},
   fetchImpl = globalThis.fetch,
-}) {
+}: CompleteOptions): Promise<string> {
   const base = process.env.OPENAI_BASE_URL || DEFAULT_BASE;
   const official = new URL(base).hostname === 'api.openai.com';
   const response = await fetchImpl(`${base}/chat/completions`, {
@@ -56,7 +66,7 @@ export async function complete({
     ),
   });
   if (!response.ok) throw new Error(`openai: HTTP ${response.status}`);
-  const payload = await response.json();
+  const payload = (await response.json()) as ChatAnswer | null;
   const text = payload?.choices?.[0]?.message?.content;
   if (typeof text !== 'string') throw new Error('openai: no message content in response');
   return text;

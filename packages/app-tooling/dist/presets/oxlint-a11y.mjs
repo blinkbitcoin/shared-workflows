@@ -11,26 +11,17 @@
 // React Native's (and @rn-vui's) as the defaults. The oxlint preset loads it
 // from this package's own path and turns the rule on; an app passes its own
 // lists through the preset's `a11y` option (presets/oxlint.mts).
-/**
- * @typedef {object} Options
- * @property {string[]} controls Components that are always controls, pressable or toggled, whatever their props.
- * @property {string[]} interactionProps Props that make any other component (bar a text component) a control.
- * @property {string[]} inputs Text inputs: named by a name prop or one of `inputNameProps`.
- * @property {string[]} images Non-text elements: named by a name prop, or marked decorative.
- * @property {string} imageModules A component imported from a module that matches this (an SVG file) is an image too. Empty: none.
- * @property {string[]} textComponents Components that render their children as visible text.
- * @property {string[]} namedComponents Components that give themselves a name, checked where they are written:
- *   one inside a control is its text, and one with an interaction prop needs no name from its caller.
- * @property {string[]} nameProps Props that are an accessible name on any element.
- * @property {string[]} altComponents Components whose `alt` prop is their accessible name: React Native's `Image` (0.71 and later).
- * @property {string[]} textProps Props a control renders as its visible text (a button's title).
- * @property {string[]} inputNameProps Props that name an input besides `nameProps`: its placeholder, its visible label.
- * @property {string[]} labelFunctions Functions whose result, spread into an element's props, carries a name.
- * @property {string} ignore Files the rule skips, matched against the file name. Empty: none.
- */
-/** @type {Options} */
 export const DEFAULT_OPTIONS = {
-    controls: ['Pressable', 'TouchableOpacity', 'TouchableHighlight', 'TouchableWithoutFeedback', 'TouchableNativeFeedback', 'Switch', 'Button', 'CheckBox'],
+    controls: [
+        'Pressable',
+        'TouchableOpacity',
+        'TouchableHighlight',
+        'TouchableWithoutFeedback',
+        'TouchableNativeFeedback',
+        'Switch',
+        'Button',
+        'CheckBox',
+    ],
     interactionProps: ['onPress', 'onLongPress'],
     // React Native's, and @rn-vui's: each passes the name props to a TextInput and renders `label` beside it.
     inputs: ['TextInput', 'Input', 'ListItem.Input', 'SearchBar'],
@@ -51,7 +42,10 @@ export const MESSAGES = {
     image: 'This element has no accessible name: give it an accessibilityLabel, or mark it decorative (accessible={false}).',
 };
 /** `Text`, `ListItem.Title`: the name an element is written with. */
-export const elementName = (name) => (name.type === 'JSXMemberExpression' ? `${elementName(name.object)}.${name.property.name}` : name.name);
+export const elementName = (name) => {
+    const node = name;
+    return node.type === 'JSXMemberExpression' ? `${elementName(node.object)}.${node.property.name}` : node.name;
+};
 const nameOf = (element) => elementName(element.openingElement.name);
 const attributes = (element) => element.openingElement.attributes;
 const attribute = (element, names) => attributes(element).find((node) => node.type === 'JSXAttribute' && names.includes(node.name.name));
@@ -95,7 +89,9 @@ const hidesDescendants = (element) => isPropOneOf(element, 'importantForAccessib
     isPropOneOf(element, 'accessibilityElementsHidden', [true]) ||
     isPropOneOf(element, 'aria-hidden', [true]);
 /** Kept from screen readers: the element itself. */
-const isDecorative = (element) => isPropOneOf(element, 'accessible', [false]) || isPropOneOf(element, 'importantForAccessibility', ['no']) || hidesDescendants(element);
+const isDecorative = (element) => isPropOneOf(element, 'accessible', [false]) ||
+    isPropOneOf(element, 'importantForAccessibility', ['no']) ||
+    hidesDescendants(element);
 /**
  * A spread that names the element, or keeps it from screen readers: a label
  * function's result, props passed through (`{...props}`, `{...rest}`) whose
@@ -130,7 +126,9 @@ const spreadCovers = (argument, options) => {
 };
 const spreadsName = (element, options) => attributes(element).some((node) => node.type === 'JSXSpreadAttribute' && spreadCovers(node.argument, options));
 /** A name prop, a spread that names it, or `alt` on a component that reads it (React Native's `Image`). */
-const hasOwnName = (element, options) => hasValue(element, options.nameProps) || spreadsName(element, options) || (options.altComponents.includes(nameOf(element)) && hasValue(element, ['alt']));
+const hasOwnName = (element, options) => hasValue(element, options.nameProps) ||
+    spreadsName(element, options) ||
+    (options.altComponents.includes(nameOf(element)) && hasValue(element, ['alt']));
 /** A text component's content: any text, or any value. `{amount}` in a Text is text. */
 const textContentIn = (children) => children.some((child) => {
     if (child.type === 'JSXText')
@@ -188,7 +186,8 @@ const childrenHaveText = (children, options, seen = new Set()) => children.some(
         return elementHasText(child, options, seen);
     return false;
 });
-const drawsNothing = (node) => (node.type === 'Literal' && (node.value === null || node.value === false)) || (node.type === 'Identifier' && node.name === 'undefined');
+const drawsNothing = (node) => (node.type === 'Literal' && (node.value === null || node.value === false)) ||
+    (node.type === 'Identifier' && node.name === 'undefined');
 const expressionHasText = (expression, options, seen) => {
     switch (expression.type) {
         case 'Literal':
@@ -253,7 +252,10 @@ const elementHasText = (element, options, seen) => {
  */
 export const OPTIONS_SCHEMA = {
     type: 'object',
-    properties: Object.fromEntries(Object.entries(DEFAULT_OPTIONS).map(([key, value]) => [key, typeof value === 'string' ? { type: 'string' } : { type: 'array', items: { type: 'string' } }])),
+    properties: Object.fromEntries(Object.entries(DEFAULT_OPTIONS).map(([key, value]) => [
+        key,
+        typeof value === 'string' ? { type: 'string' } : { type: 'array', items: { type: 'string' } },
+    ])),
     additionalProperties: false,
 };
 const accessibleName = {
@@ -264,13 +266,13 @@ const accessibleName = {
         schema: [OPTIONS_SCHEMA],
     },
     create(context) {
-        /** @type {Options} */
         const options = { ...DEFAULT_OPTIONS, ...context.options[0] };
         if (options.ignore && new RegExp(options.ignore).test(context.filename))
             return {};
         const imageModules = options.imageModules ? new RegExp(options.imageModules) : undefined;
         const importedImages = new Set();
-        const isControl = (element) => options.controls.includes(nameOf(element)) || (!options.textComponents.includes(nameOf(element)) && attribute(element, options.interactionProps) !== undefined);
+        const isControl = (element) => options.controls.includes(nameOf(element)) ||
+            (!options.textComponents.includes(nameOf(element)) && attribute(element, options.interactionProps) !== undefined);
         const isNamed = (element) => options.namedComponents.includes(nameOf(element));
         /**
          * An image inside a control, or inside an element that is named or hidden,
@@ -320,7 +322,8 @@ const accessibleName = {
         };
     },
 };
-export default {
+const plugin = {
     meta: { name: 'a11y' },
     rules: { 'accessible-name': accessibleName },
 };
+export default plugin;

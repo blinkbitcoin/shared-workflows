@@ -10,13 +10,14 @@ import {
   main,
   printableRuns,
   privateNames,
+  type ReadFile,
   readOptional,
   SECRET_SHAPES,
 } from '../../src/lib/security-bundle.mts';
 
 const here = path.join(import.meta.dirname, '..', '..');
 const OPTIONS = { names: ['APP_VARIANT'], hosts: [], cleartextHosts: ['localhost'] };
-const rules = (findings) => findings.map((f) => f.ruleId);
+const rules = (findings: { ruleId?: string }[]) => findings.map((f) => f.ruleId);
 
 test('printableRuns finds the strings in a binary, as strings(1) would', () => {
   const buffer = Buffer.concat([
@@ -51,8 +52,8 @@ test('a clean bundle has no findings', () => {
 
 test('a private variable name in the bundle is high', () => {
   const [finding] = findingsFor('b', ['process.env.APP_VARIANT'], OPTIONS);
-  assert.equal(finding.ruleId, 'bundle/private-variable-name');
-  assert.equal(finding.severity, 'high');
+  assert.equal(finding?.ruleId, 'bundle/private-variable-name');
+  assert.equal(finding?.severity, 'high');
   // A longer name that merely contains it is a different variable.
   assert.deepEqual(findingsFor('b', ['APP_VARIANTS'], OPTIONS), []);
 });
@@ -70,19 +71,19 @@ test('every secret shape is critical, and each is matched by a real-looking valu
     'anthropic-key': `sk-ant-${'d'.repeat(30)}`,
     'openai-key': `sk-proj-${'e'.repeat(40)}`,
   };
-  assert.deepEqual(Object.keys(samples).sort(), SECRET_SHAPES.map(([name]) => name).sort());
+  assert.deepEqual(Object.keys(samples).toSorted(), SECRET_SHAPES.map(([name]) => name).toSorted());
   for (const [name, sample] of Object.entries(samples)) {
     const findings = findingsFor('b', [sample], OPTIONS).filter((f) => f.ruleId === `bundle/${name}`);
     assert.equal(findings.length, 1, name);
-    assert.equal(findings[0].severity, 'critical');
+    assert.equal(findings[0]?.severity, 'critical');
   }
 });
 
 test('a cleartext URL is medium unless its host is listed, and is reported once', () => {
   const findings = findingsFor('b', ['http://evil.example.com/a', 'http://EVIL.example.com./b'], OPTIONS);
   assert.deepEqual(rules(findings), ['MASTG-TEST-0233']);
-  assert.equal(findings[0].severity, 'medium');
-  assert.match(findings[0].message, /http:\/\/evil\.example\.com /);
+  assert.equal(findings[0]?.severity, 'medium');
+  assert.match(findings[0]?.message as string, /http:\/\/evil\.example\.com /);
 });
 
 test('with bundle.hosts empty any https host is fine; once listed, others are low', () => {
@@ -90,26 +91,26 @@ test('with bundle.hosts empty any https host is fine; once listed, others are lo
   assert.deepEqual(findingsFor('b', strings, OPTIONS), []);
   const findings = findingsFor('b', strings, { ...OPTIONS, hosts: ['api.example.com'] });
   assert.deepEqual(rules(findings), ['bundle/unlisted-host']);
-  assert.equal(findings[0].severity, 'low');
-  assert.match(findings[0].message, /^tracker\.example\.net is not in bundle\.hosts/);
+  assert.equal(findings[0]?.severity, 'low');
+  assert.match(findings[0]?.message as string, /^tracker\.example\.net is not in bundle\.hosts/);
 });
 
 test('main reads the bundles and .env.example and prints one SARIF document', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'bundle-'));
   try {
     const file = path.join(dir, '_expo', 'entry.hbc');
-    const files = {
+    const files: Record<string, string | Buffer> = {
       '.env.example': '# OTA_ENABLED=false\n',
       [file]: Buffer.from('\0uses OTA_ENABLED here\0http://plain.example.com\0'),
     };
-    const out = [];
+    const out: string[] = [];
     const code = main([file], {
-      log: (l) => out.push(l),
+      log: (l: string) => out.push(l),
       env: { SECURITY_SETTINGS_FILE: path.join(dir, 'none.json') },
-      read: (name, encoding) => (encoding ? String(files[name]) : files[name]),
+      read: ((name: string, encoding?: 'utf8') => (encoding ? String(files[name]) : files[name])) as ReadFile,
     });
     assert.equal(code, 0);
-    const doc = JSON.parse(out[0]);
+    const doc = JSON.parse(out[0] as string);
     assert.equal(doc.runs[0].tool.driver.name, 'bundle');
     assert.deepEqual(rules(doc.runs[0].results), ['bundle/private-variable-name', 'MASTG-TEST-0233']);
     assert.equal(doc.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri, '_expo/entry.hbc');
@@ -119,9 +120,9 @@ test('main reads the bundles and .env.example and prints one SARIF document', ()
 });
 
 test('main with no bundle says how to call it and exits 2', () => {
-  const errors = [];
-  assert.equal(main([], { error: (l) => errors.push(l) }), 2);
-  assert.match(errors[0], /usage: security-bundle.mjs/);
+  const errors: string[] = [];
+  assert.equal(main([], { error: (l: string) => errors.push(l) }), 2);
+  assert.match(errors[0] as string, /usage: security-bundle.mjs/);
 });
 
 test('readOptional is a file, or nothing when there is none, and any other failure throws', () => {

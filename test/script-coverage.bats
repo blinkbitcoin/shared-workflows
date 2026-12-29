@@ -60,11 +60,10 @@ import os, re, subprocess
 
 root = os.environ['REPO_ROOT']
 ls = lambda *p: subprocess.run(['git', '-C', root, 'ls-files', *p], capture_output=True, text=True).stdout.split()
-tests = ls('test/*.bats', 'test/*.test.mjs', 'packages/*/*.test.mjs')
+tests = ls('test/*.bats', 'test/*.test.mjs', 'packages/*/*.test.mjs', 'packages/app-tooling/test/unit/*.test.mts')
 scripts = [s for s in ls('scripts/**/*.sh', 'scripts/**/*.mjs', 'packages/*/bin/*.mjs', 'packages/*/lib/*.mjs',
-    'packages/*/src/bin/*.mjs', 'packages/*/src/bin/*.mts', 'packages/*/src/lib/*.mjs', 'packages/*/src/lib/*.mts',
-    'packages/*/src/presets/*.mjs', 'packages/*/src/presets/*.mts', 'packages/*/src/expo/*.mjs', 'packages/*/src/expo/*.mts',
-    'packages/*/src/expo/jest/**/*.cjs') if not s.endswith('.d.mts') and '/dist/' not in s]
+    *(f'packages/app-tooling/src/{area}/*.mts' for area in ('bin', 'lib', 'presets', 'expo')),
+    'packages/app-tooling/expo/jest/**/*.cjs')]
 
 RUNNERS = r'(?m)(?:^|[\s;&|(])(?:bash|sh|source|\.|exec|node|run|execFileSync|spawnSync)(?=[\s(])'
 
@@ -72,7 +71,7 @@ for test in tests:
     text = open(os.path.join(root, test)).read()
     # Modules a node:test file imports, as paths from the repository root.
     imported = set()
-    if test.endswith('.mjs'):
+    if test.endswith(('.mjs', '.mts')):
         for rel in re.findall(r'(?:from\s+|import\(\s*)[\"\'](\.{1,2}/[^\"\'?]+)(?:\?[^\"\']*)?[\"\']', text):
             imported.add(os.path.normpath(os.path.join(os.path.dirname(test), rel)))
     # Variables a test assigns a script path to, and whether it ever runs them.
@@ -105,21 +104,23 @@ for test in tests:
 # for a script one directory deeper, after its whole path under scripts/
 # (scripts/native/bare/prebuild.sh -> test/native-bare-prebuild.bats, beside
 # scripts/native/expo/prebuild.sh -> test/native-expo-prebuild.bats). A Node
-# script's own test is a node:test file; a package's program, module or
-# preset has its test at the package root, because bin/, lib/, presets/ and expo/
-# (under src/ in a package that is built into dist/) are what the package
-# publishes (packages/app-tooling/src/presets/oxlint.mts ->
-# packages/app-tooling/oxlint.test.mjs, and a Jest runtime file one directory
-# deeper, packages/app-tooling/src/expo/jest/mocks/expo-updates.cjs ->
-# packages/app-tooling/expo-updates.test.mjs). A built package's dist/ is its
-# src/ compiled, held to it by the freshness check, so it has no tests of its own.
+# script's own test is a node:test file; a JavaScript package's program or
+# module has its test at the package root. app-tooling's programs, modules and
+# presets, under src/, have theirs in test/unit/
+# (packages/app-tooling/src/presets/oxlint.mts ->
+# packages/app-tooling/test/unit/oxlint.test.mts), and so does a Jest runtime
+# file, wherever it is under expo/jest/ (mocks/expo-updates.cjs ->
+# test/unit/expo-updates.test.mts). Its dist/ is src/ compiled, which
+# test/unit/dist.test.mts holds, so it has no tests of its own.
 own_tests() {
   local script="$1" file name area path
   file="${script##*/}"
   name="${file%.*}"
   case "$script" in
-    packages/*/bin/*.mjs | packages/*/lib/*.mjs | packages/*/src/bin/*.m[jt]s | packages/*/src/lib/*.m[jt]s | \
-      packages/*/src/presets/*.m[jt]s | packages/*/src/expo/*.m[jt]s | packages/*/src/expo/jest/*.cjs)
+    packages/app-tooling/src/*.mts | packages/app-tooling/expo/jest/*.cjs)
+      printf '%s\n' "packages/app-tooling/test/unit/$name.test.mts"
+      ;;
+    packages/*/bin/*.mjs | packages/*/lib/*.mjs)
       area="${script#packages/}"
       printf '%s\n' "packages/${area%%/*}/$name.test.mjs"
       ;;
@@ -178,7 +179,8 @@ $(sed 's/^/  /' <<< "$missing")
 
 Give each one its own test file, named after it: scripts/ci/x.sh -> test/x.bats
 (test/ci-x.bats when another script is also called x), scripts/lib/x.mjs ->
-test/x.test.mjs, packages/<package>/src/lib/x.mts, presets/x.mts or expo/x.mts -> packages/<package>/x.test.mjs.
+test/x.test.mjs, packages/app-tooling/src/lib/x.mts (bin/,
+presets/ and expo/ too) -> packages/app-tooling/test/unit/x.test.mts.
 It has to run the script, not just read it; a case in a shared suite does not
 count. There are no exceptions: a script that needs Xcode, a simulator, Gradle
 or a device runs against fakes of them on PATH (see test/app-launch.bats)."
@@ -191,9 +193,9 @@ or a device runs against fakes of them on PATH (see test/app-launch.bats)."
   out="$(own_tests scripts/lib/x.mjs | tr '\n' ' ')"
   [ "$out" = "test/x.test.mjs test/lib-x.test.mjs " ] || fail "Node script: $out"
   out="$(own_tests packages/app-tooling/src/bin/check-tool-versions.mts)"
-  [ "$out" = "packages/app-tooling/check-tool-versions.test.mjs" ] || fail "app-tooling program: $out"
-  out="$(own_tests packages/app-tooling/src/lib/pin.mjs)"
-  [ "$out" = "packages/app-tooling/pin.test.mjs" ] || fail "package module: $out"
+  [ "$out" = "packages/app-tooling/test/unit/check-tool-versions.test.mts" ] || fail "app-tooling program: $out"
+  out="$(own_tests packages/app-tooling/src/lib/pin.mts)"
+  [ "$out" = "packages/app-tooling/test/unit/pin.test.mts" ] || fail "package module: $out"
   out="$(own_tests packages/other/bin/x.mjs)"
   [ "$out" = "packages/other/x.test.mjs" ] || fail "another package's program: $out"
   out="$(own_tests scripts/native/bare/prebuild.sh | tr '\n' ' ')"
@@ -201,11 +203,11 @@ or a device runs against fakes of them on PATH (see test/app-launch.bats)."
   out="$(own_tests scripts/self/lib/x.mjs | tr '\n' ' ')"
   [ "$out" = "test/x.test.mjs test/self-x.test.mjs test/self-lib-x.test.mjs " ] || fail "a Node script one directory deeper: $out"
   out="$(own_tests packages/app-tooling/src/presets/oxlint.mts)"
-  [ "$out" = "packages/app-tooling/oxlint.test.mjs" ] || fail "an Expo preset: $out"
-  out="$(own_tests packages/app-tooling/src/expo/jest/console.cjs)"
-  [ "$out" = "packages/app-tooling/console.test.mjs" ] || fail "a Jest runtime file: $out"
-  out="$(own_tests packages/app-tooling/src/expo/jest/mocks/expo-updates.cjs)"
-  [ "$out" = "packages/app-tooling/expo-updates.test.mjs" ] || fail "a Jest stand-in one directory deeper: $out"
+  [ "$out" = "packages/app-tooling/test/unit/oxlint.test.mts" ] || fail "an Expo preset: $out"
+  out="$(own_tests packages/app-tooling/expo/jest/console.cjs)"
+  [ "$out" = "packages/app-tooling/test/unit/console.test.mts" ] || fail "a Jest runtime file: $out"
+  out="$(own_tests packages/app-tooling/expo/jest/mocks/expo-updates.cjs)"
+  [ "$out" = "packages/app-tooling/test/unit/expo-updates.test.mts" ] || fail "a Jest stand-in one directory deeper: $out"
 }
 
 @test "a script run only by a shared suite, or by no test, is named" {
@@ -221,16 +223,16 @@ scripts/ci/d.sh	test/ci-d.bats"
 
 @test "a node:test file runs what it imports" {
   local out
-  out="$(executed_by | grep -F 'packages/app-tooling/src/bin/check-tool-versions.mts	packages/app-tooling/check-tool-versions.test.mjs' || true)"
+  out="$(executed_by | grep -F 'packages/app-tooling/src/bin/check-tool-versions.mts	packages/app-tooling/test/unit/check-tool-versions.test.mts' || true)"
   [ -n "$out" ] || fail "an imported program was not counted as run by its test"
 }
 
 @test "a node:test file runs what it imports dynamically, query string or not" {
   local executed
   executed="$(executed_by)"
-  grep -qxF 'packages/app-tooling/src/presets/oxlint.mts	packages/app-tooling/oxlint.test.mjs' <<< "$executed" \
+  grep -qxF 'packages/app-tooling/src/presets/oxlint.mts	packages/app-tooling/test/unit/oxlint.test.mts' <<< "$executed" \
     || fail "a module imported with import('./expo/x.mjs') was not counted as run by its test"
-  grep -qxF 'packages/app-tooling/src/expo/jest/mocks/expo-updates.cjs	packages/app-tooling/expo-updates.test.mjs' <<< "$executed" \
+  grep -qxF 'packages/app-tooling/expo/jest/mocks/expo-updates.cjs	packages/app-tooling/test/unit/expo-updates.test.mts' <<< "$executed" \
     || fail "a CommonJS Jest stand-in imported by its test was not counted as run"
 }
 

@@ -12,26 +12,123 @@
 // from this package's own path and turns the rule on; an app passes its own
 // lists through the preset's `a11y` option (presets/oxlint.mts).
 
-/**
- * @typedef {object} Options
- * @property {string[]} controls Components that are always controls, pressable or toggled, whatever their props.
- * @property {string[]} interactionProps Props that make any other component (bar a text component) a control.
- * @property {string[]} inputs Text inputs: named by a name prop or one of `inputNameProps`.
- * @property {string[]} images Non-text elements: named by a name prop, or marked decorative.
- * @property {string} imageModules A component imported from a module that matches this (an SVG file) is an image too. Empty: none.
- * @property {string[]} textComponents Components that render their children as visible text.
- * @property {string[]} namedComponents Components that give themselves a name, checked where they are written:
- *   one inside a control is its text, and one with an interaction prop needs no name from its caller.
- * @property {string[]} nameProps Props that are an accessible name on any element.
- * @property {string[]} altComponents Components whose `alt` prop is their accessible name: React Native's `Image` (0.71 and later).
- * @property {string[]} textProps Props a control renders as its visible text (a button's title).
- * @property {string[]} inputNameProps Props that name an input besides `nameProps`: its placeholder, its visible label.
- * @property {string[]} labelFunctions Functions whose result, spread into an element's props, carries a name.
- * @property {string} ignore Files the rule skips, matched against the file name. Empty: none.
- */
+/** The options of a11y/accessible-name. Each list replaces the default when passed to the rule itself; the oxlint preset's `a11y` option adds to the defaults instead. */
+export interface A11yOptions {
+  /** Components that are always controls, pressable or toggled, whatever their props. */
+  controls: string[];
+  /** Props that make any other component (bar a text component) a control. */
+  interactionProps: string[];
+  /** Text inputs: named by a name prop or one of `inputNameProps`. */
+  inputs: string[];
+  /** Non-text elements: named by a name prop, or marked decorative. */
+  images: string[];
+  /** A regular expression: a component imported from a module that matches it (an SVG file) is an image too. Empty: none. */
+  imageModules: string;
+  /** Components that render their children as visible text. */
+  textComponents: string[];
+  /**
+   * Components that give themselves a name, checked where they are written:
+   * one inside a control is its text, and one with an interaction prop needs no
+   * name from its caller.
+   */
+  namedComponents: string[];
+  /** Props that are an accessible name on any element. */
+  nameProps: string[];
+  /** Components whose `alt` prop is their accessible name: React Native's `Image` (0.71 and later). */
+  altComponents: string[];
+  /** Props a control renders as its visible text (a button's title). */
+  textProps: string[];
+  /** Props that name an input besides `nameProps`: its placeholder, its visible label. */
+  inputNameProps: string[];
+  /** Functions whose result, spread into an element's props, carries a name. */
+  labelFunctions: string[];
+  /** A regular expression: files the rule skips, matched against the file name. Empty: none. */
+  ignore: string;
+}
 
-/** @type {Options} */
-export const DEFAULT_OPTIONS = {
+// What the rule reads of the syntax tree oxlint hands it: the node types it
+// tells apart, each with the fields it looks at.
+
+/** What every node carries. */
+interface Located {
+  parent?: AstNode | null;
+  start: number;
+  end: number;
+}
+
+type ElementNameNode =
+  | (Located & { type: 'JSXIdentifier'; name: string })
+  | (Located & { type: 'JSXNamespacedName'; name: string })
+  | (Located & { type: 'JSXMemberExpression'; object: ElementNameNode; property: { name: string } });
+
+type Literal = Located & { type: 'Literal'; value: unknown };
+type Identifier = Located & { type: 'Identifier'; name: string };
+type TemplateLiteral = Located & {
+  type: 'TemplateLiteral';
+  expressions: AstNode[];
+  quasis: { value: { cooked: string } }[];
+};
+type CallExpression = Located & { type: 'CallExpression'; callee: AstNode };
+type TaggedTemplate = Located & { type: 'TaggedTemplateExpression' };
+type MemberExpression = Located & {
+  type: 'MemberExpression';
+  computed: boolean;
+  property: { name?: string; value?: unknown };
+};
+type ObjectExpression = Located & { type: 'ObjectExpression'; properties: (Property | SpreadElement)[] };
+type Property = Located & { type: 'Property'; key: { name?: string; value?: string }; value: AstNode };
+type SpreadElement = Located & { type: 'SpreadElement'; argument: AstNode };
+type ConditionalExpression = Located & { type: 'ConditionalExpression'; consequent: AstNode; alternate: AstNode };
+type LogicalExpression = Located & { type: 'LogicalExpression'; operator: string; right: AstNode };
+type Block = Located & { type: 'BlockStatement' | 'Program'; body: AstNode[] };
+type VariableDeclaration = Located & {
+  type: 'VariableDeclaration';
+  declarations: { id: AstNode; init: AstNode | null }[];
+};
+type JsxText = Located & { type: 'JSXText'; value: string };
+type ExpressionContainer = Located & { type: 'JSXExpressionContainer'; expression: AstNode };
+type EmptyExpression = Located & { type: 'JSXEmptyExpression' };
+type JsxFragment = Located & { type: 'JSXFragment'; children: AstNode[] };
+type JsxAttribute = Located & { type: 'JSXAttribute'; name: { name: string }; value: AstNode | null };
+type SpreadAttribute = Located & { type: 'JSXSpreadAttribute'; argument: AstNode };
+type JsxElement = Located & {
+  type: 'JSXElement';
+  openingElement: { name: ElementNameNode; attributes: (JsxAttribute | SpreadAttribute)[] };
+  children: AstNode[];
+};
+
+type AstNode =
+  | Literal
+  | Identifier
+  | TemplateLiteral
+  | CallExpression
+  | TaggedTemplate
+  | MemberExpression
+  | ObjectExpression
+  | Property
+  | SpreadElement
+  | ConditionalExpression
+  | LogicalExpression
+  | Block
+  | VariableDeclaration
+  | JsxText
+  | ExpressionContainer
+  | EmptyExpression
+  | JsxFragment
+  | JsxAttribute
+  | SpreadAttribute
+  | JsxElement;
+
+type ImportDeclaration = { source: { value: string }; specifiers: { local: { name: string } }[] };
+
+/** What the rule reads of oxlint's rule context. */
+interface RuleContext {
+  options: (Partial<A11yOptions> | undefined)[];
+  filename: string;
+  report(problem: { node: unknown; messageId: keyof typeof MESSAGES }): void;
+}
+
+export const DEFAULT_OPTIONS: A11yOptions = {
   controls: [
     'Pressable',
     'TouchableOpacity',
@@ -57,7 +154,7 @@ export const DEFAULT_OPTIONS = {
   ignore: String.raw`\.(spec|test|stories)\.[cm]?[jt]sx?$`,
 };
 
-export const MESSAGES = {
+export const MESSAGES: Record<'control' | 'input' | 'image', string> = {
   control: 'This control has no accessible name: give it visible text or a translated accessibilityLabel.',
   input: 'This input has no accessible name: give it an accessibilityLabel or a placeholder.',
   image:
@@ -65,18 +162,22 @@ export const MESSAGES = {
 };
 
 /** `Text`, `ListItem.Title`: the name an element is written with. */
-export const elementName = (name) =>
-  name.type === 'JSXMemberExpression' ? `${elementName(name.object)}.${name.property.name}` : name.name;
+export const elementName = (name: { type: string; name?: string; object?: unknown; property?: unknown }): string => {
+  const node = name as ElementNameNode;
+  return node.type === 'JSXMemberExpression' ? `${elementName(node.object)}.${node.property.name}` : node.name;
+};
 
-const nameOf = (element) => elementName(element.openingElement.name);
+const nameOf = (element: JsxElement) => elementName(element.openingElement.name);
 
-const attributes = (element) => element.openingElement.attributes;
+const attributes = (element: JsxElement) => element.openingElement.attributes;
 
-const attribute = (element, names) =>
-  attributes(element).find((node) => node.type === 'JSXAttribute' && names.includes(node.name.name));
+const attribute = (element: JsxElement, names: string[]) =>
+  attributes(element).find(
+    (node): node is JsxAttribute => node.type === 'JSXAttribute' && names.includes(node.name.name),
+  );
 
 /** What a prop is set to: a literal's value, an expression's node, `true` for a bare prop. */
-const propValue = (prop) => {
+const propValue = (prop: JsxAttribute): unknown => {
   const value = prop.value;
   if (value === null) return true;
   if (value.type === 'Literal') return value.value;
@@ -94,7 +195,7 @@ const propValue = (prop) => {
  * undefined or false. An expression (a translation, a value) counts: its text
  * is only known at run time.
  */
-const hasValue = (element, names) => {
+const hasValue = (element: JsxElement, names: string[]) => {
   const prop = attribute(element, names);
   if (!prop) return false;
   const value = propValue(prop);
@@ -102,19 +203,19 @@ const hasValue = (element, names) => {
   return value !== undefined && value !== null && value !== false;
 };
 
-const isPropOneOf = (element, name, expected) => {
+const isPropOneOf = (element: JsxElement, name: string, expected: unknown[]) => {
   const prop = attribute(element, [name]);
   return !!prop && expected.includes(propValue(prop));
 };
 
 /** Kept from screen readers: the element and all it holds. */
-const hidesDescendants = (element) =>
+const hidesDescendants = (element: JsxElement) =>
   isPropOneOf(element, 'importantForAccessibility', ['no-hide-descendants']) ||
   isPropOneOf(element, 'accessibilityElementsHidden', [true]) ||
   isPropOneOf(element, 'aria-hidden', [true]);
 
 /** Kept from screen readers: the element itself. */
-const isDecorative = (element) =>
+const isDecorative = (element: JsxElement) =>
   isPropOneOf(element, 'accessible', [false]) ||
   isPropOneOf(element, 'importantForAccessibility', ['no']) ||
   hidesDescendants(element);
@@ -125,7 +226,7 @@ const isDecorative = (element) =>
  * name is the caller's to give, or an object written in place that sets a name
  * prop or `accessible: false`, in every branch of a condition.
  */
-const spreadCovers = (argument, options) => {
+const spreadCovers = (argument: AstNode, options: A11yOptions): boolean => {
   switch (argument.type) {
     case 'CallExpression':
       return argument.callee.type === 'Identifier' && options.labelFunctions.includes(argument.callee.name);
@@ -137,7 +238,7 @@ const spreadCovers = (argument, options) => {
         if (property.type === 'SpreadElement') return spreadCovers(property.argument, options);
         const name = property.key.name ?? property.key.value;
         if (name === 'accessible') return property.value.type === 'Literal' && property.value.value === false;
-        return options.nameProps.includes(name);
+        return options.nameProps.includes(name as string);
       });
     case 'ConditionalExpression':
       return spreadCovers(argument.consequent, options) && spreadCovers(argument.alternate, options);
@@ -150,17 +251,17 @@ const spreadCovers = (argument, options) => {
   }
 };
 
-const spreadsName = (element, options) =>
+const spreadsName = (element: JsxElement, options: A11yOptions) =>
   attributes(element).some((node) => node.type === 'JSXSpreadAttribute' && spreadCovers(node.argument, options));
 
 /** A name prop, a spread that names it, or `alt` on a component that reads it (React Native's `Image`). */
-const hasOwnName = (element, options) =>
+const hasOwnName = (element: JsxElement, options: A11yOptions) =>
   hasValue(element, options.nameProps) ||
   spreadsName(element, options) ||
   (options.altComponents.includes(nameOf(element)) && hasValue(element, ['alt']));
 
 /** A text component's content: any text, or any value. `{amount}` in a Text is text. */
-const textContentIn = (children) =>
+const textContentIn = (children: AstNode[]) =>
   children.some((child) => {
     if (child.type === 'JSXText') return child.value.trim() !== '';
     if (child.type !== 'JSXExpressionContainer') return true;
@@ -174,7 +275,7 @@ const textContentIn = (children) =>
  * What a variable holds, when a block round it declares it with a value:
  * `{content}` after `const content = <Text>…</Text>` in the same component.
  */
-const localValue = (identifier) => {
+const localValue = (identifier: Identifier): AstNode | undefined => {
   for (let node = identifier.parent; node; node = node.parent) {
     if (node.type !== 'BlockStatement' && node.type !== 'Program') continue;
     for (const statement of node.body) {
@@ -201,7 +302,7 @@ const localValue = (identifier) => {
  * that hold each other (`var a = b; var b = a`) end with no text rather than
  * going round for ever.
  */
-const childrenHaveText = (children, options, seen = new Set()) =>
+const childrenHaveText = (children: AstNode[], options: A11yOptions, seen: Set<AstNode> = new Set()): boolean =>
   children.some((child) => {
     if (child.type === 'JSXText') return child.value.trim() !== '';
     if (child.type === 'JSXExpressionContainer') return expressionHasText(child.expression, options, seen);
@@ -210,11 +311,11 @@ const childrenHaveText = (children, options, seen = new Set()) =>
     return false;
   });
 
-const drawsNothing = (node) =>
+const drawsNothing = (node: AstNode) =>
   (node.type === 'Literal' && (node.value === null || node.value === false)) ||
   (node.type === 'Identifier' && node.name === 'undefined');
 
-const expressionHasText = (expression, options, seen) => {
+const expressionHasText = (expression: AstNode, options: A11yOptions, seen: Set<AstNode>): boolean => {
   switch (expression.type) {
     case 'Literal':
       return typeof expression.value === 'string' && expression.value.trim() !== '';
@@ -253,14 +354,14 @@ const expressionHasText = (expression, options, seen) => {
  * values, or an element in it with text. An element without (the image
  * itself) adds none.
  */
-const textBeside = (children, options) =>
+const textBeside = (children: AstNode[], options: A11yOptions) =>
   children.some((child) => {
     if (child.type === 'JSXElement') return elementHasText(child, options);
     if (child.type === 'JSXFragment') return childrenHaveText(child.children, options);
     return textContentIn([child]);
   });
 
-const elementHasText = (element, options, seen) => {
+const elementHasText = (element: JsxElement, options: A11yOptions, seen?: Set<AstNode>): boolean => {
   if (hidesDescendants(element)) return false;
   if (options.textComponents.includes(nameOf(element))) return textContentIn(element.children);
   return (
@@ -277,14 +378,18 @@ const elementHasText = (element, options, seen) => {
  * against it, so a string where a list belongs, or a misspelt option, stops
  * the run instead of matching substrings or being ignored.
  */
-export const OPTIONS_SCHEMA = {
+export const OPTIONS_SCHEMA: {
+  type: 'object';
+  properties: Record<keyof A11yOptions, object>;
+  additionalProperties: false;
+} = {
   type: 'object',
   properties: Object.fromEntries(
     Object.entries(DEFAULT_OPTIONS).map(([key, value]) => [
       key,
       typeof value === 'string' ? { type: 'string' } : { type: 'array', items: { type: 'string' } },
     ]),
-  ),
+  ) as Record<keyof A11yOptions, object>,
   additionalProperties: false,
 };
 
@@ -295,17 +400,16 @@ const accessibleName = {
     messages: MESSAGES,
     schema: [OPTIONS_SCHEMA],
   },
-  create(context) {
-    /** @type {Options} */
-    const options = { ...DEFAULT_OPTIONS, ...context.options[0] };
+  create(context: RuleContext) {
+    const options: A11yOptions = { ...DEFAULT_OPTIONS, ...context.options[0] };
     if (options.ignore && new RegExp(options.ignore).test(context.filename)) return {};
     const imageModules = options.imageModules ? new RegExp(options.imageModules) : undefined;
-    const importedImages = new Set();
+    const importedImages = new Set<string>();
 
-    const isControl = (element) =>
+    const isControl = (element: JsxElement) =>
       options.controls.includes(nameOf(element)) ||
       (!options.textComponents.includes(nameOf(element)) && attribute(element, options.interactionProps) !== undefined);
-    const isNamed = (element) => options.namedComponents.includes(nameOf(element));
+    const isNamed = (element: JsxElement) => options.namedComponents.includes(nameOf(element));
 
     /**
      * An image inside a control, or inside an element that is named or hidden,
@@ -314,7 +418,7 @@ const accessibleName = {
      * with text: React Native makes either one accessibility element, which
      * reads its text, and never focuses the image on its own.
      */
-    const coveredByAncestor = (element) => {
+    const coveredByAncestor = (element: JsxElement) => {
       for (let node = element.parent; node; node = node.parent) {
         if (node.type !== 'JSXElement') continue;
         if (isControl(node) || hasOwnName(node, options) || hidesDescendants(node)) return true;
@@ -324,14 +428,15 @@ const accessibleName = {
       return false;
     };
 
-    const report = (element, messageId) => context.report({ node: element.openingElement, messageId });
+    const report = (element: JsxElement, messageId: keyof typeof MESSAGES) =>
+      context.report({ node: element.openingElement, messageId });
 
     return {
-      ImportDeclaration(node) {
+      ImportDeclaration(node: ImportDeclaration) {
         if (!imageModules?.test(node.source.value)) return;
         for (const specifier of node.specifiers) importedImages.add(specifier.local.name);
       },
-      JSXElement(element) {
+      JSXElement(element: JsxElement) {
         if (isNamed(element) || isDecorative(element) || hasOwnName(element, options)) return;
         const name = nameOf(element);
         if (options.inputs.includes(name)) {
@@ -347,7 +452,9 @@ const accessibleName = {
   },
 };
 
-export default {
+const plugin: { meta: { name: string }; rules: Record<string, unknown> } = {
   meta: { name: 'a11y' },
   rules: { 'accessible-name': accessibleName },
 };
+
+export default plugin;

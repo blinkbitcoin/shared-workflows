@@ -34,7 +34,13 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { ConfigError, prebuildConfig, readSection } from '../lib/config.mts';
+import {
+  ConfigError,
+  type PrebuildAssertion,
+  type PrebuildConfig,
+  prebuildConfig,
+  readSection,
+} from '../lib/config.mts';
 import { globFiles } from '../lib/glob-files.mts';
 import { isProgram } from '../lib/is-program.mts';
 import { answerHelp } from '../lib/usage.mts';
@@ -55,22 +61,26 @@ export const DEFAULT_EXCLUDE = [
 ];
 
 /** Whether the repository-relative `relative` is one of `exclude` or lies under it. */
-export const isExcluded = (relative, exclude) =>
+export const isExcluded = (relative: string, exclude: string[]): boolean =>
   exclude.some((entry) => relative === entry || relative.startsWith(`${entry}/`));
 
 /** One failing assertion as a line: its own message when it has one, else what was found. */
-export const describeFailure = (assertion, found) => assertion.message ?? found;
+export const describeFailure = (assertion: Pick<PrebuildAssertion, 'message'>, found: string): string =>
+  assertion.message ?? found;
 
 /**
  * The failures among a scenario's assertions, against the generated project in
  * `directory`: a line each, empty when everything holds.
  */
 export function failures(
-  directory,
-  assertions,
-  { read = (file) => readFileSync(file, 'utf8'), glob = globFiles } = {},
-) {
-  const found = [];
+  directory: string,
+  assertions: PrebuildAssertion[],
+  {
+    read = (file) => readFileSync(file, 'utf8'),
+    glob = globFiles,
+  }: { read?: (file: string) => string; glob?: (root: string, pattern: string) => string[] } = {},
+): string[] {
+  const found: string[] = [];
   for (const assertion of assertions) {
     if (assertion.kind === 'exists') {
       if (glob(directory, assertion.value).length === 0) {
@@ -78,20 +88,21 @@ export function failures(
       }
       continue;
     }
-    const files = glob(directory, assertion.file);
+    // every kind but `exists` names its files
+    const files = glob(directory, assertion.file as string);
     if (files.length === 0) {
       found.push(describeFailure(assertion, `${assertion.file}: no file matches`));
       continue;
     }
     const texts = files.map((file) => read(path.join(directory, file)));
-    const holds = (text) =>
+    const holds = (text: string) =>
       assertion.kind === 'pattern' ? new RegExp(assertion.value, 's').test(text) : text.includes(assertion.value);
     if (assertion.kind === 'absent') {
       if (texts.some(holds))
         found.push(
           describeFailure(
             assertion,
-            `${files.find((_, i) => holds(texts[i]))} holds ${JSON.stringify(assertion.value)}`,
+            `${files.find((_, i) => holds(texts[i] as string))} holds ${JSON.stringify(assertion.value)}`,
           ),
         );
     } else if (!texts.some(holds)) {
@@ -107,7 +118,16 @@ export function failures(
 }
 
 /** Copies the app into `sandbox` without what `exclude` names, and links its node_modules. */
-export function copyApp(root, sandbox, exclude, { copy = cpSync, link = symlinkSync, has = existsSync } = {}) {
+export function copyApp(
+  root: string,
+  sandbox: string,
+  exclude: string[],
+  {
+    copy = cpSync,
+    link = symlinkSync,
+    has = existsSync,
+  }: { copy?: typeof cpSync; link?: typeof symlinkSync; has?: (file: string) => boolean } = {},
+): void {
   copy(root, sandbox, {
     recursive: true,
     filter: (source) => !isExcluded(path.relative(root, source).split(path.sep).join('/'), exclude),
@@ -135,20 +155,35 @@ export function main(
     run = (command, args, options) => spawnSync(command, args, { stdio: ['ignore', 'inherit', 'inherit'], ...options }),
     check = failures,
     remove = (directory) => rmSync(directory, { recursive: true, force: true }),
+  }: {
+    cwd?: string;
+    env?: NodeJS.ProcessEnv;
+    log?: (line: string) => void;
+    error?: (line: string) => void;
+    read?: (file: string) => string | null;
+    makeSandbox?: (name: string) => string;
+    copy?: (root: string, sandbox: string, exclude: string[]) => void;
+    run?: (
+      command: string,
+      args: string[],
+      options: { cwd: string; env: NodeJS.ProcessEnv },
+    ) => { status: number | null; error?: Error };
+    check?: (directory: string, assertions: PrebuildAssertion[]) => string[];
+    remove?: (directory: string) => void;
   } = {},
-) {
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
   let root = cwd;
   let keep = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--keep') keep = true;
-    else if (argv[i] === '--root' && argv[i + 1]) root = path.resolve(cwd, argv[++i]);
+    else if (argv[i] === '--root' && argv[i + 1]) root = path.resolve(cwd, argv[++i] as string);
     else {
       error(USAGE);
       return 2;
     }
   }
-  let config;
+  let config: PrebuildConfig;
   try {
     config = prebuildConfig(readSection(root, 'prebuild', read));
   } catch (e) {
@@ -163,7 +198,11 @@ export function main(
     try {
       copy(root, sandbox, exclude);
       const [program, ...args] = config.command;
-      const result = run(program, args, { cwd: sandbox, env: { ...env, EXPO_NO_GIT_STATUS: '1', ...scenario.env } });
+      // prebuildConfig refuses an empty command
+      const result = run(program as string, args, {
+        cwd: sandbox,
+        env: { ...env, EXPO_NO_GIT_STATUS: '1', ...scenario.env },
+      });
       if (result.error || result.status !== 0) {
         error(
           `check-prebuild (${scenario.label}): the prebuild failed${result.error ? `: ${result.error.message}` : ` with exit status ${result.status}`}`,

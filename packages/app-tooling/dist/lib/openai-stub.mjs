@@ -5,8 +5,8 @@
 //
 // The same handler answers the isolated integration run as both providers
 // (scripts/integration/llm-stub.mjs): a request to a path ending in
-// `/messages` gets the smallest Anthropic Messages answer llm-anthropic.mjs
-// reads, every other path the chat completions answer llm-openai.mjs reads.
+// `/messages` gets the smallest Anthropic Messages answer llm-anthropic.mts
+// reads, every other path the chat completions answer llm-openai.mts reads.
 import { createServer } from 'node:http';
 /** The answer body for CONTENT, in the shape the provider at URL's path answers in. */
 function answerBody(url, content) {

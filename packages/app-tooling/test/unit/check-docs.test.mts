@@ -21,7 +21,7 @@ import {
 } from '../../src/bin/check-docs.mts';
 
 const BIN = fileURLToPath(new URL('../../src/bin/check-docs.mts', import.meta.url));
-let work;
+let work: string;
 
 const MAKEFILE = `.PHONY: help dev gen-i18n internal
 
@@ -87,7 +87,8 @@ const gitEnv = () => {
     GIT_CEILING_DIRECTORIES: work,
   };
 };
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', env: gitEnv() }).trim();
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', args, { cwd, encoding: 'utf8', env: gitEnv() }).trim();
 
 before(() => {
   work = mkdtempSync(path.join(tmpdir(), 'check-docs-'));
@@ -96,15 +97,23 @@ after(() => {
   rmSync(work, { recursive: true, force: true });
 });
 
-function write(root, files) {
+function write(root: string, files: Record<string, string>) {
   for (const [rel, text] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
     writeFileSync(path.join(root, rel), text);
   }
 }
 
+/** A fixture repository; `base` and `origin` once it has a commit and a remote. */
+interface Fixture {
+  dir: string;
+  repo: string;
+  base?: string;
+  origin?: string;
+}
+
 /** A plain directory holding the Makefile and AGENTS.md: no git at all. */
-function tree({ makefile = MAKEFILE, agents = AGENTS } = {}) {
+function tree({ makefile = MAKEFILE, agents = AGENTS }: { makefile?: string; agents?: string | null } = {}) {
   const dir = mkdtempSync(path.join(work, 'case-'));
   const repo = path.join(dir, 'repo');
   mkdirSync(repo);
@@ -115,7 +124,7 @@ function tree({ makefile = MAKEFILE, agents = AGENTS } = {}) {
 
 /** The same tree as a repository with one commit on main, pushed to a bare origin unless `remote` is false. */
 function repository({ remote = true } = {}) {
-  const fx = tree();
+  const fx: Fixture = tree();
   git(fx.repo, 'init', '-q', '-b', 'main');
   git(fx.repo, 'add', '-A');
   git(fx.repo, 'commit', '-q', '-m', 'base');
@@ -129,14 +138,14 @@ function repository({ remote = true } = {}) {
   return fx;
 }
 
-function commit(fx, files, message = 'change') {
+function commit(fx: Fixture, files: Record<string, string>, message = 'change') {
   write(fx.repo, files);
   git(fx.repo, 'add', '-A');
   git(fx.repo, 'commit', '-q', '-m', message);
 }
 
 /** A feature branch off main carrying `files`, as a pull request would. */
-function feature(files, options) {
+function feature(files: Record<string, string>, options?: { remote?: boolean }) {
   const fx = repository(options);
   git(fx.repo, 'checkout', '-q', '-b', 'feature');
   commit(fx, files);
@@ -147,9 +156,18 @@ function feature(files, options) {
  * main over the fixture. `env` is CI's; `fail` names a program to fail with
  * status 7; `failFetch` refuses every fetch, `failDeepen` only a deepening one.
  */
-function run(fx, { env = {}, fail, failFetch = false, failDeepen = false, argv = ARGV } = {}) {
-  const calls = { git: [], programs: [] };
-  const out = { stdout: [], stderr: [] };
+function run(
+  fx: Fixture,
+  {
+    env = {},
+    fail,
+    failFetch = false,
+    failDeepen = false,
+    argv = ARGV,
+  }: { env?: Record<string, string>; fail?: string; failFetch?: boolean; failDeepen?: boolean; argv?: string[] } = {},
+) {
+  const calls: { git: string[]; programs: string[] } = { git: [], programs: [] };
+  const out: { stdout: string[]; stderr: string[] } = { stdout: [], stderr: [] };
   const status = main(['--root', fx.repo, ...argv], {
     cwd: fx.dir,
     env: { ...gitEnv(), ...env },
@@ -171,7 +189,7 @@ function run(fx, { env = {}, fail, failFetch = false, failDeepen = false, argv =
 }
 
 /** The paths the advisory listed, or null when it did not fire. */
-function advised(stderr) {
+function advised(stderr: string) {
   const lines = stderr.split('\n');
   const at = lines.indexOf(ADVISORY);
   if (at === -1) return null;
@@ -180,10 +198,10 @@ function advised(stderr) {
     if (!line.startsWith('  ')) break;
     listed.push(line.slice(2));
   }
-  return listed.sort();
+  return listed.toSorted();
 }
 
-function assertPassed(result) {
+function assertPassed(result: ReturnType<typeof run>) {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, 'docs check ok');
 }
@@ -573,7 +591,7 @@ describe('3-5. the app-tooling programs', () => {
     ['check-make-target-names', 1],
     ['check-docs-tables', 2],
     ['check-diagrams', 3],
-  ]) {
+  ] as [string, number][]) {
     test(`a failing ${failing} fails the check with its status and stops there`, () => {
       const result = run(tree(), { fail: failing });
       assert.equal(result.status, 7);
@@ -656,7 +674,7 @@ describe('app-tooling.json', () => {
       '{"docs":{"allowTargetNames":{"gen graphql":"x"}}}',
       /"docs\.allowTargetNames" names "gen graphql", which is not a make target/,
     ],
-  ]) {
+  ] as [string, string, RegExp][]) {
     test(`a file with ${what} exits 2 with the reason, before any check runs`, () => {
       const fx = tree();
       write(fx.repo, { 'app-tooling.json': file });
@@ -708,9 +726,9 @@ test('parseArgs reads every option, and refuses anything else', () => {
   for (const bad of [['--allow-target-name', 'a='], ['--allow-target-name'], ['--architecture'], ['--nope', 'x']]) {
     assert.throws(() => parseArgs(bad, '/w'), /unexpected .*: pass --root DIR, --architecture PREFIX/, bad.join(' '));
   }
-  const out = [];
+  const out: string[] = [];
   assert.equal(main(['--nope'], { error: (line) => out.push(line) }), 1);
-  assert.match(out[0], /^docs check: unexpected --nope: /);
+  assert.match(out[0] as string, /^docs check: unexpected --nope: /);
 });
 
 test('as a command it runs from --root, outside any repository', () => {
@@ -721,8 +739,8 @@ test('as a command it runs from --root, outside any repository', () => {
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], { log: (line) => out.push(line), error: (line) => err.push(line) });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +check-docs(?: |$)/m);

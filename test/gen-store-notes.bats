@@ -6,7 +6,7 @@
 # what reaches the lanes is asserted end to end; the ones about the exact
 # arguments and environment it is handed, or about what happens when it
 # produces nothing, put a fake `node` on PATH that records its call.
-# packages/app-tooling/store-notes.test.mjs covers the generator itself.
+# packages/app-tooling/test/unit/store-notes.test.mts covers the generator itself.
 load test_helper
 
 setup() {
@@ -94,7 +94,7 @@ SH
 }
 
 @test "a release body's Store notes section is shipped as written, for every locale asked for" {
-  cp "$REPO_ROOT/packages/app-tooling/fixtures/store-notes/release-body.md" "$BATS_TEST_TMPDIR/body.md"
+  cp "$REPO_ROOT/packages/app-tooling/test/fixtures/store-notes/release-body.md" "$BATS_TEST_TMPDIR/body.md"
   RELEASE_BODY_FILE="$BATS_TEST_TMPDIR/body.md" STORE_NOTES_LOCALES='en-US,de-DE' notes
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$output" "running gen-store-notes --from-body --body-section" || fail "the body path did not run: $output"

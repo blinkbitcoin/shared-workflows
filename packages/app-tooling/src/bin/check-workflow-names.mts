@@ -20,8 +20,27 @@ import path from 'node:path';
 import { isProgram } from '../lib/is-program.mts';
 import { answerHelp } from '../lib/usage.mts';
 
+/** A `--group`: the filename prefix, and what its workflows display as, when they must. */
+export interface Group {
+  prefix: string;
+  display: string | null;
+}
+
+/** A file in the workflow directory, with its text. */
+export interface Workflow {
+  file: string;
+  text: string;
+}
+
+/** The arguments, parsed. */
+export interface Options {
+  root: string;
+  groups: Group[];
+  minFiles: number;
+}
+
 /** The top-level `name:` of a workflow file, unquoted, or null when it has none. */
-export function displayName(text) {
+export function displayName(text: string): string | null {
   const line = text.split('\n').find((l) => l.startsWith('name:'));
   return line
     ? line
@@ -32,16 +51,16 @@ export function displayName(text) {
 }
 
 /** Each `--group PREFIX[=DISPLAY]`, `--root DIR` and `--min-files N`, as `{ root, groups, minFiles }`. */
-export function parseArgs(argv, cwd) {
+export function parseArgs(argv: string[], cwd: string): Options {
   let root = cwd;
   let minFiles = 1;
-  const groups = [];
+  const groups: Group[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const value = argv[++i];
     const group = /^([a-z0-9]+)(?:=(\S.*))?$/.exec(value ?? '');
     if (arg === '--root' && value) root = path.resolve(cwd, value);
-    else if (arg === '--group' && group) groups.push({ prefix: group[1], display: group[2] ?? null });
+    else if (arg === '--group' && group) groups.push({ prefix: group[1] as string, display: group[2] ?? null });
     else if (arg === '--min-files' && /^[1-9][0-9]*$/.test(value ?? '')) minFiles = Number(value);
     else
       throw new Error(
@@ -53,8 +72,8 @@ export function parseArgs(argv, cwd) {
 }
 
 /** Why each workflow does not fit a group, one sentence per file. */
-export function problems(workflows, groups) {
-  const found = [];
+export function problems(workflows: Workflow[], groups: Group[]): string[] {
+  const found: string[] = [];
   for (const { file, text } of workflows) {
     const group = groups.find(
       ({ prefix }) => file === `${prefix}.yml` || new RegExp(`^${prefix}-[a-z0-9-]+\\.yml$`).test(file),
@@ -81,31 +100,39 @@ export function problems(workflows, groups) {
 }
 
 /** Every file in a workflow directory, with its text. */
-function readWorkflows(dir) {
+function readWorkflows(dir: string): Workflow[] {
   return readdirSync(dir)
-    .sort()
+    .toSorted()
     .map((file) => ({ file, text: readFileSync(path.join(dir, file), 'utf8') }));
+}
+
+/** What `main` reads and writes, each replaceable in a test. */
+export interface WorkflowNamesIo {
+  log?: (line: string) => void;
+  error?: (line: string) => void;
+  cwd?: string;
+  read?: (dir: string) => Workflow[];
 }
 
 /** Command-line entry; returns the exit code. */
 export function main(
-  argv = process.argv.slice(2),
-  { log = console.log, error = console.error, cwd = process.cwd(), read = readWorkflows } = {},
-) {
+  argv: string[] = process.argv.slice(2),
+  { log = console.log, error = console.error, cwd = process.cwd(), read = readWorkflows }: WorkflowNamesIo = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
-  let options;
+  let options: Options;
   try {
     options = parseArgs(argv, cwd);
   } catch (e) {
-    error(`workflow names: ${e.message}`);
+    error(`workflow names: ${(e as Error).message}`);
     return 1;
   }
   const dir = path.join(options.root, '.github', 'workflows');
-  let workflows;
+  let workflows: Workflow[];
   try {
     workflows = read(dir);
   } catch (e) {
-    error(`workflow names: could not read ${dir}: ${e.message}`);
+    error(`workflow names: could not read ${dir}: ${(e as Error).message}`);
     return 1;
   }
   // A directory that reads empty would pass every rule below.

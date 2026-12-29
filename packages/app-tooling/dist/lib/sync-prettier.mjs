@@ -1,16 +1,4 @@
-// Biome formats in this family: the shared check:format is `biome format .`,
-// and fix:lint's `biome check --write .` writes the formatting. React Native's
-// own template ships Prettier, and an app that keeps Prettier's configuration
-// has an editor that finds it and formats with Prettier, against Biome, while
-// knip reports the packages unused. This module describes Prettier for
-// sync-tooling to remove (lib/sync-removal.mjs): the configuration and ignore
-// files, the prettier key in package.json, the packages only Prettier uses, and
-// the app's scripts that still run prettier, which would fail once it is gone.
-//
-// eslint-config-prettier and eslint-plugin-prettier are ESLint packages, which
-// lib/sync-eslint.mjs drops. `prettier` itself stays while a file other than
-// the Prettier configuration imports it (a script that formats what it writes).
-import { removalPlan, sourceFiles, withoutTool } from './sync-removal.mjs';
+import { removalPlan, sourceFiles, withoutTool, } from './sync-removal.mjs';
 /**
  * The names Prettier reads a configuration from (prettier.io/docs/configuration):
  * .prettierrc, as JSON or YAML, and its other forms, then prettier.config.*.
@@ -49,7 +37,7 @@ export function isPrettierOnly(name) {
         name.startsWith('@prettier/') ||
         /^@[^/]+\/prettier-(?:config|plugin)(?:-|$)/.test(name));
 }
-/** Prettier, as lib/sync-removal.mjs reads a tool. Only `prettier` itself is a package other code imports. */
+/** Prettier, as lib/sync-removal.mts reads a tool. Only `prettier` itself is a package other code imports. */
 export const PRETTIER = {
     command: 'prettier',
     configurations: PRETTIER_CONFIGURATIONS,

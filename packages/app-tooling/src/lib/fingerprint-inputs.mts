@@ -23,7 +23,7 @@ export const HASH_PATTERN = /^[0-9a-f]{40}$/;
  * trimmed line, and a comment line is a pattern that matches nothing, so it is
  * left out here.
  */
-export function ignoreFileLines(text) {
+export function ignoreFileLines(text: string): string[] {
   return text
     .split('\n')
     .map((line) => line.trim())
@@ -35,23 +35,21 @@ export function ignoreFileLines(text) {
  * fingerprint.config.js and the text of its .fingerprintignore ('' when it has
  * none). An empty list is a pass.
  */
-export function fingerprintInputProblems(config, ignoreFileText = '') {
+export function fingerprintInputProblems(config: unknown, ignoreFileText = ''): string[] {
   if (config === null || typeof config !== 'object') {
     return [
       'fingerprint.config.js exports no configuration object; export createFingerprintConfig() from @blinkbitcoin/app-tooling/expo/fingerprint',
     ];
   }
-  const problems = [];
-  const skips = Array.isArray(config.sourceSkips) ? [...config.sourceSkips].sort() : config.sourceSkips;
-  if (JSON.stringify(skips) !== JSON.stringify([...SOURCE_SKIPS].sort())) {
+  const problems: string[] = [];
+  const { sourceSkips, ignorePaths } = config as { sourceSkips?: unknown; ignorePaths?: unknown };
+  const skips = Array.isArray(sourceSkips) ? [...sourceSkips].toSorted() : sourceSkips;
+  if (JSON.stringify(skips) !== JSON.stringify([...SOURCE_SKIPS].toSorted())) {
     problems.push(
-      `fingerprint.config.js's sourceSkips is ${JSON.stringify(config.sourceSkips)}, not ${JSON.stringify(SOURCE_SKIPS)}: a configuration sourceSkips replaces the library's defaults, so both have to be listed`,
+      `fingerprint.config.js's sourceSkips is ${JSON.stringify(sourceSkips)}, not ${JSON.stringify(SOURCE_SKIPS)}: a configuration sourceSkips replaces the library's defaults, so both have to be listed`,
     );
   }
-  const ignored = new Set([
-    ...(Array.isArray(config.ignorePaths) ? config.ignorePaths : []),
-    ...ignoreFileLines(ignoreFileText),
-  ]);
+  const ignored = new Set([...(Array.isArray(ignorePaths) ? ignorePaths : []), ...ignoreFileLines(ignoreFileText)]);
   const missing = IGNORE_PATHS.filter((glob) => !ignored.has(glob));
   if (missing.length > 0) {
     problems.push(
@@ -67,7 +65,7 @@ export function fingerprintInputProblems(config, ignoreFileText = '') {
  * through node_modules/.bin/fingerprint: its shim exports NODE_PATH, and can
  * make a package resolve inside that one invocation and nowhere else.
  */
-export function hashProgram(platform) {
+export function hashProgram(platform: string): string {
   return (
     "require('@expo/fingerprint')" +
     `.createFingerprintAsync(process.cwd(), { platforms: [${JSON.stringify(platform)}] })` +

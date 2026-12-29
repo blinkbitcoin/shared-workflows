@@ -37,7 +37,22 @@ export const REMOTE_SETUP = path.join(
 );
 
 /** Command-line entry; returns the exit code. */
-export function main(argv = process.argv.slice(2), { run = spawnSync, env = process.env, log = console.log } = {}) {
+export function main(
+  argv = process.argv.slice(2),
+  {
+    run = spawnSync,
+    env = process.env,
+    log = console.log,
+  }: {
+    run?: (
+      command: string,
+      args: string[],
+      options: { stdio: 'inherit'; env: NodeJS.ProcessEnv },
+    ) => { status: number | null; signal?: NodeJS.Signals | null; error?: Error };
+    env?: NodeJS.ProcessEnv;
+    log?: (line: string) => void;
+  } = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
   const result = run('bash', [REMOTE_SETUP, ...argv], {
     stdio: 'inherit',

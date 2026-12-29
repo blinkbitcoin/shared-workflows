@@ -24,7 +24,7 @@ export function helpLines(text, { colour = false } = {}) {
     for (const { target, description } of documentedTargets(text))
         described.set(target, description);
     const width = Math.max(0, ...[...described.keys()].map((target) => target.length));
-    return [...described.keys()].sort().map((target) => {
+    return [...described.keys()].toSorted().map((target) => {
         const name = target.padEnd(width);
         return `${colour ? `\u001b[36m${name}\u001b[0m` : name}  ${described.get(target)}`;
     });

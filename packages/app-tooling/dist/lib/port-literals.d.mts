@@ -21,13 +21,13 @@
  * consumer (a key that holds a port is called `port`) without allowlisting files
  * that have nothing to do with ports.
  */
-export declare function portPattern(literals: any): RegExp;
+export declare function portPattern(literals: (number | string)[]): RegExp;
 /**
  * A NUL in the first chunk is the cheap, extension-agnostic "this is not text"
  * test that git itself uses: a tracked asset read as UTF-8 yields replacement
  * characters, and a byte run that happens to decode to ":8081" would fail a
  * check with an unreadable message.
  */
-export declare function isBinary(absolute: any): boolean;
+export declare function isBinary(absolute: string): boolean;
 /** Whether `file` is `prefix` or lies under it (a prefix ending in `/` is a directory). */
-export declare const isAllowed: (file: any, allow: any) => any;
+export declare const isAllowed: (file: string, allow: string[]) => boolean;

@@ -1,8 +1,8 @@
 // Pure badge logic: thresholds, the GitHub-result map and the SVG renderer.
 // The programs in bin/ (gen-badges, gen-coverage-badge, gen-status-badge) and
-// lib/security-badge.mjs wrap it with file reads/writes, environment reads and
+// lib/security-badge.mts wrap it with file reads/writes, environment reads and
 // exit codes, so the arithmetic and the markup are unit tested without touching
-// the filesystem (`badge.test.mjs`).
+// the filesystem (`badge.test.mts`).
 //
 // Why the SVG is rendered here instead of depending on `badge-maker`: the
 // format is small, fully specified by the output we need (a shields.io "flat"
@@ -64,7 +64,9 @@ export function securityBadgeFor(raw, label = 'Security') {
     if (!known) {
         throw new BadgeError(`security badge: unknown verdict in ${raw} — expected one of ${Object.keys(SECURITY_VERDICTS).join(', ')}`);
     }
-    let { message, color } = known;
+    // Only `informational` has no message of its own, and it is given one below.
+    let message = known.message;
+    let color = known.color;
     if (value.verdict === 'informational') {
         if (!FINDING_SEVERITIES.includes(value.highest)) {
             throw new BadgeError(`security badge: informational needs a finding severity, got ${raw}`);
@@ -145,18 +147,101 @@ export function coverageFrom(summary) {
 const DEFAULT_WIDTH = 11;
 // One row per character class, so it reads as the table it is.
 const CHAR_WIDTHS = {
-    ' ': 3.93, '!': 4.58, '"': 5.6, '#': 9.2, $: 6.9, '%': 11.4, '&': 8, "'": 3.2,
-    '(': 4.6, ')': 4.6, '*': 6.9, '+': 9.2, ',': 3.9, '-': 4.6, '.': 3.9, '/': 4.6,
-    0: 6.9, 1: 6.9, 2: 6.9, 3: 6.9, 4: 6.9, 5: 6.9, 6: 6.9, 7: 6.9, 8: 6.9, 9: 6.9,
-    ':': 4.6, ';': 4.6, '<': 9.2, '=': 9.2, '>': 9.2, '?': 5.9, '@': 12.4,
-    A: 7.6, B: 7.5, C: 7.5, D: 8.2, E: 6.9, F: 6.4, G: 8.4, H: 8.2, I: 3.9, J: 4.6,
-    K: 7.5, L: 6, M: 9.4, N: 8, O: 8.7, P: 6.7, Q: 8.7, R: 7.7, S: 7.2, T: 6.8,
-    U: 8, V: 7.6, W: 11.3, X: 7.5, Y: 6.8, Z: 7,
-    '[': 4.6, '\\': 4.6, ']': 4.6, '^': 9.2, _: 6.9, '`': 6.9,
-    a: 6.5, b: 6.9, c: 5.6, d: 6.9, e: 6.6, f: 4, g: 6.9, h: 6.7, i: 3, j: 3.6,
-    k: 6.2, l: 3, m: 10.2, n: 6.7, o: 6.6, p: 6.9, q: 6.9, r: 4.6, s: 5.6, t: 4.3,
-    u: 6.7, v: 6.2, w: 8.9, x: 6.1, y: 6.2, z: 5.6,
-    '{': 6.9, '|': 4.6, '}': 6.9, '~': 9.2,
+    ' ': 3.93,
+    '!': 4.58,
+    '"': 5.6,
+    '#': 9.2,
+    $: 6.9,
+    '%': 11.4,
+    '&': 8,
+    "'": 3.2,
+    '(': 4.6,
+    ')': 4.6,
+    '*': 6.9,
+    '+': 9.2,
+    ',': 3.9,
+    '-': 4.6,
+    '.': 3.9,
+    '/': 4.6,
+    0: 6.9,
+    1: 6.9,
+    2: 6.9,
+    3: 6.9,
+    4: 6.9,
+    5: 6.9,
+    6: 6.9,
+    7: 6.9,
+    8: 6.9,
+    9: 6.9,
+    ':': 4.6,
+    ';': 4.6,
+    '<': 9.2,
+    '=': 9.2,
+    '>': 9.2,
+    '?': 5.9,
+    '@': 12.4,
+    A: 7.6,
+    B: 7.5,
+    C: 7.5,
+    D: 8.2,
+    E: 6.9,
+    F: 6.4,
+    G: 8.4,
+    H: 8.2,
+    I: 3.9,
+    J: 4.6,
+    K: 7.5,
+    L: 6,
+    M: 9.4,
+    N: 8,
+    O: 8.7,
+    P: 6.7,
+    Q: 8.7,
+    R: 7.7,
+    S: 7.2,
+    T: 6.8,
+    U: 8,
+    V: 7.6,
+    W: 11.3,
+    X: 7.5,
+    Y: 6.8,
+    Z: 7,
+    '[': 4.6,
+    '\\': 4.6,
+    ']': 4.6,
+    '^': 9.2,
+    _: 6.9,
+    '`': 6.9,
+    a: 6.5,
+    b: 6.9,
+    c: 5.6,
+    d: 6.9,
+    e: 6.6,
+    f: 4,
+    g: 6.9,
+    h: 6.7,
+    i: 3,
+    j: 3.6,
+    k: 6.2,
+    l: 3,
+    m: 10.2,
+    n: 6.7,
+    o: 6.6,
+    p: 6.9,
+    q: 6.9,
+    r: 4.6,
+    s: 5.6,
+    t: 4.3,
+    u: 6.7,
+    v: 6.2,
+    w: 8.9,
+    x: 6.1,
+    y: 6.2,
+    z: 5.6,
+    '{': 6.9,
+    '|': 4.6,
+    '}': 6.9,
+    '~': 9.2,
 };
 /** Rendered width of `text` in 11px Verdana, rounded up to whole pixels. */
 export function textWidth(text) {
@@ -168,6 +253,9 @@ export function textWidth(text) {
 export function escapeXml(value) {
     return String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]);
 }
+/** One glyph run and its shadow, `len` tenths of a pixel wide. */
+const textRun = (x, len, body) => `<text aria-hidden="true" x="${x}" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="${len}">${body}</text>` +
+    `<text x="${x}" y="140" transform="scale(.1)" textLength="${len}">${body}</text>`;
 /**
  * One shields.io-shaped "flat" badge. `color` is a name from COLORS; an unknown
  * one is a BadgeError rather than a badge with no fill at all.
@@ -188,8 +276,6 @@ export function renderBadgeSvg({ label, message, color }) {
     const labelX = labelBox * 5;
     const messageX = (labelBox + messageBox / 2) * 10;
     const alt = `${escapeXml(label)}: ${escapeXml(message)}`;
-    const text = (x, len, body) => `<text aria-hidden="true" x="${x}" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="${len}">${body}</text>` +
-        `<text x="${x}" y="140" transform="scale(.1)" textLength="${len}">${body}</text>`;
     // viewBox as well as width/height: shields.io omits it, but without one a
     // consumer who gives the <img> a CSS width gets a stretched viewport around
     // fixed-size content instead of a scaled badge.
@@ -203,8 +289,8 @@ export function renderBadgeSvg({ label, message, color }) {
 <rect width="${width}" height="20" fill="url(#s)"/>
 </g>
 <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="110">
-${text(labelX, labelText * 10, escapeXml(label))}
-${text(messageX, messageText * 10, escapeXml(message))}
+${textRun(labelX, labelText * 10, escapeXml(label))}
+${textRun(messageX, messageText * 10, escapeXml(message))}
 </g>
 </svg>
 `;

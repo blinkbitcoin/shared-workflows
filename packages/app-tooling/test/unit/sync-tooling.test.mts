@@ -6,11 +6,11 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { defaultIo, readCallers, readConsumer, readContract } from '../../src/bin/check-contract.mts';
-import { main, parseArgs, plan, pnpmFailed, syncFindings } from '../../src/bin/sync-tooling.mts';
+import { type Args, main, parseArgs, plan, pnpmFailed, syncFindings } from '../../src/bin/sync-tooling.mts';
 import { pinProblems } from '../../src/lib/pin.mts';
-import { withoutE2e } from '../../src/lib/sync-files.mts';
 import { PLATFORMS } from '../../src/lib/platforms.mts';
 import { readDevDependencies } from '../../src/lib/sync-dependencies.mts';
+import { withoutE2e } from '../../src/lib/sync-files.mts';
 import { SHARED_FIX_SCRIPTS, SHARED_SCRIPTS } from '../../src/lib/sync-scripts.mts';
 
 const BIN = fileURLToPath(new URL('../../src/bin/sync-tooling.mts', import.meta.url));
@@ -50,7 +50,7 @@ const EXPO_PINS = [
 
 let count = 0;
 /** An app directory holding `pkg` (a string is written as it is) and its workflow files. */
-function app(pkg, workflows = {}) {
+function app(pkg: object | string | null, workflows: Record<string, string> = {}) {
   const dir = path.join(scratch, `app-${count++}`);
   mkdirSync(path.join(dir, '.github', 'workflows'), { recursive: true });
   if (pkg !== null)
@@ -64,7 +64,7 @@ const OWN = { '@blinkbitcoin/app-tooling': 'file:../app-tooling' };
 const EXPO = { name: 'app', dependencies: { expo: '~58.0.0', react: '19.2.0', ...OWN } };
 const BARE = { name: 'app', dependencies: { 'react-native': '0.85.3', ...OWN } };
 /** node_modules as `pnpm install` leaves it: every pinned package at its version, or as `versions` says. */
-function install(dir, versions = {}) {
+function install(dir: string, versions: Record<string, string> = {}) {
   for (const [name, version] of Object.entries({ ...devDependencies.pins, ...versions })) {
     mkdirSync(path.join(dir, 'node_modules', name), { recursive: true });
     const text = version === 'broken' ? '{' : JSON.stringify({ name, version });
@@ -72,23 +72,49 @@ function install(dir, versions = {}) {
   }
 }
 /** The line a run ends with, after the next steps it lists, without the count. */
-const status = (log) => log.at(-1).replace(/: \d+ steps left$/, '');
+const status = (log: string[]) => (log.at(-1) as string).replace(/: \d+ steps left$/, '');
 /** Whether the run lists `text` as one of its numbered next steps. */
-const stepped = (log, text) => log.some((line) => /^ {2}\d+\. /.test(line) && line.includes(text));
-const read = (dir) => JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
-const call = (workflow, inputs = '') =>
+const stepped = (log: string[], text: string) => log.some((line) => /^ {2}\d+\. /.test(line) && line.includes(text));
+/** An app's package.json, as these cases read it back. */
+interface AppPackage {
+  name: string;
+  packageManager?: string;
+  scripts: Record<string, string>;
+  dependencies: Record<string, string>;
+  devDependencies: Record<string, string>;
+  eslintConfig?: unknown;
+  prettier?: unknown;
+  workspaces?: string[];
+}
+const read = (dir: string): AppPackage => JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
+/** syncFindings, for an app that has something to read. */
+function findingsOf(...given: Parameters<typeof syncFindings>) {
+  const found = syncFindings(...given);
+  assert.ok(found);
+  return found;
+}
+const call = (workflow: string, inputs = '') =>
   `jobs:\n  a:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/${workflow}@v0\n${inputs}`;
 
 /** main over `dir`, git never asked (nothing is tracked), recording what it ran and said. */
-function run(argv, dir, { fails = null, answers = {} } = {}) {
-  const out = { log: [], error: [], exec: [], envs: [] };
+function run(
+  argv: string[],
+  dir: string,
+  { fails = null, answers = {} }: { fails?: string | null; answers?: Record<string, string | Error> } = {},
+) {
+  const out: { log: string[]; error: string[]; exec: unknown[][]; envs: NodeJS.ProcessEnv[] } = {
+    log: [],
+    error: [],
+    exec: [],
+    envs: [],
+  };
   const code = main(argv, {
     cwd: dir,
     io: { ...defaultIo, tracked: () => false },
     log: (line) => out.log.push(line),
     error: (line) => out.error.push(line),
     exec: (cmd, args, opts) => {
-      out.envs.push(opts.env);
+      out.envs.push(opts.env as NodeJS.ProcessEnv);
       out.exec.push([cmd, ...args, opts.cwd === dir ? '<app>' : opts.cwd]);
       if (fails && args.includes(fails)) throw new Error(`Command failed: ${cmd} ${args.join(' ')}`);
       // What a command prints, by its name and first argument; an Error is thrown.
@@ -105,7 +131,7 @@ test('a fresh Expo app gets the shared scripts and pins, then pnpm install and e
   const { code, log, error, exec } = run([], dir);
   assert.deepEqual({ code, error }, { code: 0, error: [] });
   const pkg = read(dir);
-  assert.deepEqual(Object.keys(pkg.scripts).sort(), [...SHARED, 'check:expo-health', 'prepare'].sort());
+  assert.deepEqual(Object.keys(pkg.scripts).toSorted(), [...SHARED, 'check:expo-health', 'prepare'].toSorted());
   for (const name of Object.keys(pkg.scripts))
     assert.equal(pkg.scripts[name], SHARED_SCRIPTS[name] ?? 'lefthook install', name);
   assert.deepEqual(Object.keys(pkg.devDependencies), EXPO_PINS, 'added in name order');
@@ -146,7 +172,7 @@ test('a bare app gets neither the Expo packages, the Expo health check, nor expo
   const { code, exec } = run([], dir);
   assert.equal(code, 0);
   const pkg = read(dir);
-  assert.deepEqual(Object.keys(pkg.scripts).sort(), [...SHARED, 'prepare'].sort());
+  assert.deepEqual(Object.keys(pkg.scripts).toSorted(), [...SHARED, 'prepare'].toSorted());
   assert.deepEqual(Object.keys(pkg.devDependencies), [
     '@biomejs/biome',
     '@commitlint/cli',
@@ -162,7 +188,7 @@ test('a bare app gets neither the Expo packages, the Expo health check, nor expo
 test('--native-stack overrides the rule, the same way the workflows input does', () => {
   const dir = app(EXPO);
   const { log } = run(['--native-stack', 'bare'], dir);
-  assert.match(log[0], /^bare app /);
+  assert.match(log[0] as string, /^bare app /);
   assert.equal(read(dir).scripts['check:expo-health'], undefined);
 });
 
@@ -225,7 +251,8 @@ test('a failed install is one line naming the command, package.json stays writte
 test('with package.json right, it still installs a pinned package node_modules lacks, holds at another version, or cannot read', () => {
   const dir = app(BARE);
   run([], dir);
-  for (const versions of [{ oxlint: '1.0.0' }, { oxlint: 'broken' }, {}]) {
+  const cases: Record<string, string>[] = [{ oxlint: '1.0.0' }, { oxlint: 'broken' }, {}];
+  for (const versions of cases) {
     rmSync(path.join(dir, 'node_modules'), { recursive: true, force: true });
     if (Object.keys(versions).length > 0) install(dir, versions);
     const { code, exec, log } = run([], dir);
@@ -247,7 +274,7 @@ test('--no-install writes package.json, runs nothing, and says what expo install
   assert.deepEqual(exec, []);
   assert.equal(read(dir).devDependencies.oxlint, devDependencies.pins.oxlint);
   const steps = log.slice(log.indexOf('next steps:') + 1);
-  assert.match(steps[0], /^ {2}1\. mise install: /);
+  assert.match(steps[0] as string, /^ {2}1\. mise install: /);
   assert.equal(
     steps[1],
     '  2. pnpm install, then pnpm exec expo install @types/react expo-build-properties jest-expo typescript',
@@ -298,7 +325,7 @@ test('fails without a package.json, or with one that does not parse, and on a ba
   ]);
   const broken = run([], app('{'));
   assert.equal(broken.code, 1);
-  assert.match(broken.error[0], /^\/.*package\.json is not valid JSON: /);
+  assert.match(broken.error[0] as string, /^\/.*package\.json is not valid JSON: /);
   const bad = run(['--nope'], scratch);
   assert.deepEqual([bad.code, bad.error], [2, ['unexpected --nope: see sync-tooling --help']]);
 });
@@ -426,7 +453,7 @@ test('an Expo configuration without the platform versions is a step for a human:
 });
 
 /** An Expo app whose app.config.ts does not apply the platform versions yet, its SDK bundling `bundled` (null: no expo in node_modules). */
-function unmigrated(bundled = { 'expo-build-properties': '~58.0.22' }) {
+function unmigrated(bundled: Record<string, string> | null = { 'expo-build-properties': '~58.0.22' }) {
   const dir = app(EXPO);
   writeFileSync(path.join(dir, 'app.config.ts'), 'export default ({ config }) => config;\n');
   if (bundled !== null) {
@@ -441,7 +468,7 @@ test('an Expo app yet to apply the platform versions gets expo-build-properties 
   const dir = unmigrated();
   const { code, error, exec, log } = run([], dir, { answers: { 'pnpm add': '+ expo-build-properties 58.0.24\n' } });
   assert.equal(code, 0, 'the sync is applied: the manual steps left are no failure');
-  assert.match(log.at(-1), /^sync-tooling: done: \d+ steps left$/);
+  assert.match(log.at(-1) as string, /^sync-tooling: done: \d+ steps left$/);
   assert.deepEqual(exec, [
     ['pnpm', 'install', '<app>'],
     ['pnpm', 'exec', 'expo', 'install', '@types/react', 'jest-expo', 'typescript', '<app>'],
@@ -465,9 +492,9 @@ test('an Expo app yet to apply the platform versions gets expo-build-properties 
     path.join(migrated, 'app.config.ts'),
     "import { withPlatformVersions } from '@blinkbitcoin/app-tooling/expo/platform-versions';\nexport default ({ config }) => withPlatformVersions(config);\n",
   );
-  const after = run([], migrated);
-  assert.deepEqual([after.code, after.error], [0, []]);
-  assert.deepEqual(after.exec.at(-1), [
+  const synced = run([], migrated);
+  assert.deepEqual([synced.code, synced.error], [0, []]);
+  assert.deepEqual(synced.exec.at(-1), [
     'pnpm',
     'exec',
     'expo',
@@ -634,7 +661,7 @@ test('an ESLint configuration is deleted and the packages only ESLint uses dropp
   const checked = run(['--check'], dir);
   assert.equal(checked.code, 1);
   for (const line of expected) assert.ok(checked.error.includes(line), line);
-  for (const line of expected) assert.ok(syncFindings(dir, { io }).problems.includes(line), `the doctor: ${line}`);
+  for (const line of expected) assert.ok(findingsOf(dir, { io }).problems.includes(line), `the doctor: ${line}`);
   assert.ok(existsSync(path.join(dir, 'eslint.config.mjs')), '--check deletes nothing');
 
   const { code, log } = run([], dir);
@@ -654,7 +681,7 @@ test('an ESLint configuration is deleted and the packages only ESLint uses dropp
     devDependencies.pins['eslint-plugin-expo'],
     'the oxlint preset loads eslint-plugin-expo',
   );
-  for (const line of expected) assert.ok(!syncFindings(dir, { io }).problems.includes(line), `fixed: ${line}`);
+  for (const line of expected) assert.ok(!findingsOf(dir, { io }).problems.includes(line), `fixed: ${line}`);
 });
 
 test('a script that still runs ESLint takes the shared command, or loses its eslint; --check and the doctor name each first', () => {
@@ -668,7 +695,8 @@ test('a script that still runs ESLint takes the shared command, or loses its esl
     start: 'expo start',
   };
   const dir = app({ ...BARE, scripts });
-  const runs = (name) => `the "${name}" script runs ESLint ("${scripts[name]}"), which oxlint and Biome replace`;
+  const runs = (name: keyof typeof scripts) =>
+    `the "${name}" script runs ESLint ("${scripts[name]}"), which oxlint and Biome replace`;
   const expected = [
     `${runs('check:lint')}: sync-tooling sets it to the shared "${SHARED_SCRIPTS['check:lint']}"`,
     `${runs('check:format')}: sync-tooling sets it to the shared "${SHARED_SCRIPTS['check:format']}"`,
@@ -679,7 +707,7 @@ test('a script that still runs ESLint takes the shared command, or loses its esl
   const checked = run(['--check'], dir);
   assert.equal(checked.code, 1);
   for (const line of expected) assert.ok(checked.error.includes(line), line);
-  const findings = syncFindings(dir, { io });
+  const findings = findingsOf(dir, { io });
   for (const line of expected) assert.ok(findings.problems.includes(line), `the doctor: ${line}`);
   assert.ok(
     !findings.notes.some((note) => note.includes('"check:lint"')),
@@ -716,8 +744,8 @@ test('a script that still runs ESLint takes the shared command, or loses its esl
     ),
   );
   assert.ok(log.includes('deleted the "lint:report" script ("eslint . -f json -o eslint.json"): it ran only ESLint'));
-  const after = syncFindings(dir, { io });
-  for (const line of expected) assert.ok(!after.problems.includes(line), `fixed: ${line}`);
+  const synced = findingsOf(dir, { io });
+  for (const line of expected) assert.ok(!synced.problems.includes(line), `fixed: ${line}`);
 });
 
 test('an ESLint configuration alone is deleted, and globals stays while another file imports it', () => {
@@ -764,7 +792,7 @@ test('a Prettier configuration is deleted and the packages only Prettier uses dr
   const checked = run(['--check'], dir);
   assert.equal(checked.code, 1);
   for (const line of expected) assert.ok(checked.error.includes(line), line);
-  for (const line of expected) assert.ok(syncFindings(dir, { io }).problems.includes(line), `the doctor: ${line}`);
+  for (const line of expected) assert.ok(findingsOf(dir, { io }).problems.includes(line), `the doctor: ${line}`);
   assert.ok(existsSync(path.join(dir, '.prettierrc.js')), '--check deletes nothing');
 
   const { code, log } = run([], dir);
@@ -780,7 +808,7 @@ test('a Prettier configuration is deleted and the packages only Prettier uses dr
     assert.equal(pkg.devDependencies[name], undefined, name);
     assert.ok(log.includes(`dropped ${name} from devDependencies: Biome replaces Prettier`), name);
   }
-  for (const line of expected) assert.ok(!syncFindings(dir, { io }).problems.includes(line), `fixed: ${line}`);
+  for (const line of expected) assert.ok(!findingsOf(dir, { io }).problems.includes(line), `fixed: ${line}`);
 });
 
 test('a script that still runs Prettier takes the shared command, or loses its prettier; one that runs ESLint too loses both; --check and the doctor name each first', () => {
@@ -793,7 +821,8 @@ test('a script that still runs Prettier takes the shared command, or loses its p
     start: 'expo start',
   };
   const dir = app({ ...BARE, scripts });
-  const runs = (name, have = scripts[name]) => `the "${name}" script runs Prettier ("${have}"), which Biome replaces`;
+  const runs = (name: keyof typeof scripts, have: string = scripts[name]) =>
+    `the "${name}" script runs Prettier ("${have}"), which Biome replaces`;
   const expected = [
     `${runs('check:format')}: sync-tooling sets it to the shared "${SHARED_SCRIPTS['check:format']}"`,
     `${runs('format')}: sync-tooling deletes it, as it runs nothing else`,
@@ -805,7 +834,7 @@ test('a script that still runs Prettier takes the shared command, or loses its p
   const checked = run(['--check'], dir);
   assert.equal(checked.code, 1);
   for (const line of expected) assert.ok(checked.error.includes(line), line);
-  const findings = syncFindings(dir, { io });
+  const findings = findingsOf(dir, { io });
   for (const line of expected) assert.ok(findings.problems.includes(line), `the doctor: ${line}`);
   assert.ok(
     !findings.notes.some((note) => note.includes('"check:format"')),
@@ -838,8 +867,8 @@ test('a script that still runs Prettier takes the shared command, or loses its p
     ),
   );
   assert.ok(log.includes('deleted the "lint" script ("prettier --check ."): it ran only Prettier'));
-  const after = syncFindings(dir, { io });
-  for (const line of expected) assert.ok(!after.problems.includes(line), `fixed: ${line}`);
+  const synced = findingsOf(dir, { io });
+  for (const line of expected) assert.ok(!synced.problems.includes(line), `fixed: ${line}`);
 });
 
 test('a Prettier configuration alone is deleted, and prettier stays while another file imports it', () => {
@@ -857,7 +886,7 @@ test('syncFindings is what --check reports, for the doctor: problems, notes, or 
   const io = { ...defaultIo, tracked: () => false };
   assert.equal(syncFindings(app(null), { io }), null);
   const dir = app({ ...BARE, scripts: { 'check:lint': 'biome lint src' } });
-  const before = syncFindings(dir, { io });
+  const before = findingsOf(dir, { io });
   assert.ok(before.problems.includes(`oxlint is missing; the shared version is ${devDependencies.pins.oxlint}`));
   assert.deepEqual(before.notes, [
     `the "check:lint" script is the app's own ("biome lint src"); the shared one is "${SHARED_SCRIPTS['check:lint']}"`,
@@ -865,10 +894,10 @@ test('syncFindings is what --check reports, for the doctor: problems, notes, or 
   const checked = run(['--check'], dir);
   assert.deepEqual(checked.error.slice(0, -1), before.problems, '--check prints the same lines');
   run([], dir);
-  assert.deepEqual(syncFindings(dir, { io }).problems, []);
-  const broken = syncFindings(app('{'), { io });
+  assert.deepEqual(findingsOf(dir, { io }).problems, []);
+  const broken = findingsOf(app('{'), { io });
   assert.equal(broken.problems.length, 1);
-  assert.match(broken.problems[0], /package\.json is not valid JSON/);
+  assert.match(broken.problems[0] as string, /package\.json is not valid JSON/);
 });
 
 test("an app's own files are left alone, the rest created, and .gitignore and .mise.toml brought in line", () => {
@@ -879,7 +908,7 @@ test("an app's own files are left alone, the rest created, and .gitignore and .m
   writeFileSync(path.join(dir, '.mise.toml'), '[tools]\nnode = "24"\ntypos = "1.0.0"\n');
   const { code, log } = run(['--no-install'], dir);
   assert.equal(code, 0);
-  const text = (name) => readFileSync(path.join(dir, name), 'utf8');
+  const text = (name: string) => readFileSync(path.join(dir, name), 'utf8');
   assert.equal(text('tsconfig.json'), own, 'an existing file is the app');
   assert.ok(!log.includes('created tsconfig.json'));
   assert.ok(log.includes('created oxlint.config.mts') && log.includes('created lefthook.yml'));
@@ -917,7 +946,7 @@ test('--check names a missing starter, an ignore line and the .mise.toml block',
 
 // --- the CI callers and the Makefile -------------------------------------------
 
-const text = (dir, name) => readFileSync(path.join(dir, name), 'utf8');
+const text = (dir: string, name: string) => readFileSync(path.join(dir, name), 'utf8');
 
 test('a fresh app gets the callers, which bring their profiles in the same run: the security settings with ci-security.yml', () => {
   const dir = app(BARE);
@@ -959,13 +988,13 @@ test('it ends with the next steps the app as it now is asks for, and doctor and 
   const { code, log } = run(['--no-install'], dir);
   assert.equal(code, 0);
   const steps = log.slice(log.indexOf('next steps:') + 1);
-  assert.match(steps[0], /^ {2}1\. mise install: /, '.mise.toml was written');
+  assert.match(steps[0] as string, /^ {2}1\. mise install: /, '.mise.toml was written');
   const variables = steps.find((step) => step.includes('the repository variables and secrets each caller reads'));
   assert.ok(
-    variables.includes('\n     ci-security.yml (no secret)\n       variable SECURITY_ENABLED: optional'),
+    variables?.includes('\n     ci-security.yml (no secret)\n       variable SECURITY_ENABLED: optional'),
     variables,
   );
-  assert.ok(!variables.includes('E2E_IOS'), 'E2E_IOS went with the E2E job');
+  assert.ok(!variables?.includes('E2E_IOS'), 'E2E_IOS went with the E2E job');
   assert.ok(steps.some((step) => step.includes('GitHub setting: exempt the gh-pages branch')));
   assert.ok(steps.some((step) => step.includes('E2E is off: no caller runs it while .maestro/ holds no Maestro flow')));
   assert.ok(
@@ -974,12 +1003,12 @@ test('it ends with the next steps the app as it now is asks for, and doctor and 
         step.includes('to release, the files sync-tooling does not create') && step.includes('fastlane/Fastfile ('),
     ),
   );
-  assert.match(steps.at(-2), /^ {2}\d+\. confirm: pnpm exec doctor, then pnpm exec check-contract/);
+  assert.match(steps.at(-2) as string, /^ {2}\d+\. confirm: pnpm exec doctor, then pnpm exec check-contract/);
   // Run again, nothing is written: no mise step, the rest unchanged.
   const again = run(['--no-install'], dir);
-  const after = again.log.slice(again.log.indexOf('next steps:') + 1);
-  assert.equal(after.length, steps.length - 1);
-  assert.ok(!after.some((step) => step.includes('mise install')));
+  const rest = again.log.slice(again.log.indexOf('next steps:') + 1);
+  assert.equal(rest.length, steps.length - 1);
+  assert.ok(!rest.some((step) => step.includes('mise install')));
 });
 
 test("the callers it creates follow the ref the app's own callers pin, and skip a workflow the app already calls", () => {
@@ -1000,14 +1029,14 @@ test('a fresh app gets a Makefile with the include and the gates CI runs for it;
   for (const [pkg, expo] of [
     [EXPO, true],
     [BARE, false],
-  ]) {
+  ] as const) {
     const dir = app(pkg);
     const { log } = run(['--no-install'], dir);
     assert.ok(log.includes('created Makefile'));
     const makefile = text(dir, 'Makefile');
     assert.ok(makefile.split('\n').includes('include node_modules/@blinkbitcoin/app-tooling/sync/app.mk'));
     const check = makefile.split('\n').find((line) => line.startsWith('check: '));
-    assert.equal(check.includes(' check-expo-health '), expo, check);
+    assert.equal(check?.includes(' check-expo-health '), expo, check);
     assert.match(makefile, /^ci: check test-coverage test-scripts ## /m);
   }
 });
@@ -1098,12 +1127,12 @@ test("a looping script is no loop while the Makefile is the app's own", () => {
 // --- moving to pnpm ------------------------------------------------------------
 
 const PNPM = { 'pnpm --version': '12.3.4\n' };
-const exists = (dir, name) => {
+const exists = (dir: string, name: string) => {
   try {
     readFileSync(path.join(dir, name));
     return true;
   } catch (e) {
-    return e.code === 'EISDIR';
+    return (e as NodeJS.ErrnoException).code === 'EISDIR';
   }
 };
 
@@ -1145,6 +1174,11 @@ test('--check names the move and changes nothing', () => {
   assert.ok(error.includes('the app is on yarn (yarn.lock): sync-tooling moves it to pnpm'));
   assert.deepEqual(exec, []);
   assert.ok(exists(dir, 'yarn.lock'));
+  assert.equal(
+    findingsOf(dir, { io: { ...defaultIo, tracked: () => false } }).packageManager,
+    'yarn',
+    'for the doctor',
+  );
   const named = app({ ...BARE, packageManager: 'yarn@4.5.0' });
   assert.ok(run(['--check'], named).error.includes('the app is on yarn: sync-tooling moves it to pnpm'));
 });
@@ -1159,7 +1193,7 @@ test('a bun app is resolved afresh by the install, and a stale lockfile beside p
     ),
   );
   assert.ok(moved.log.some((line) => line.startsWith("note: bun's lockfile has no importer")));
-  assert.ok(!moved.exec.some((call) => call[1] === 'import'));
+  assert.ok(!moved.exec.some((command) => command[1] === 'import'));
   const stale = app(BARE);
   writeFileSync(path.join(stale, 'pnpm-lock.yaml'), '');
   writeFileSync(path.join(stale, 'package-lock.json'), '{}');
@@ -1208,7 +1242,7 @@ test('a move that cannot run pnpm, or whose import fails, stops with the old loc
 const RELEASE = 'e'.repeat(40);
 const LISTING = `${RELEASE}\trefs/tags/v0\n${RELEASE}\trefs/tags/v0.31.0\n${'f'.repeat(40)}\trefs/heads/main\n`;
 const GIT = { 'git ls-remote': LISTING };
-const SPEC = (commit) => `github:blinkbitcoin/shared-workflows#${commit}&path:/packages/app-tooling`;
+const SPEC = (commit: string) => `github:blinkbitcoin/shared-workflows#${commit}&path:/packages/app-tooling`;
 const NONE = { name: 'app', dependencies: { 'react-native': '0.85.3' } };
 
 test('without the package it is added at the commit v0 names, installed, and the installed copy takes over', () => {
@@ -1244,22 +1278,22 @@ test('--ref picks another commit; with --no-install this run goes on, and the ca
 });
 
 test("a commit with no release tag leaves the new callers at the starters' release pin with a note, and so does a git that cannot list", () => {
-  const main_ = 'f'.repeat(40);
+  const mainCommit = 'f'.repeat(40);
   const starterPin = '3ec826bdaf20eaed38774915bd9924ca447c9538 # v0.34.0';
-  const dir = app({ ...NONE, devDependencies: { '@blinkbitcoin/app-tooling': SPEC(main_) } });
+  const dir = app({ ...NONE, devDependencies: { '@blinkbitcoin/app-tooling': SPEC(mainCommit) } });
   const untagged = run(['--no-install'], dir, { answers: GIT });
   assert.ok(
     untagged.log.includes(
-      `note: no release tag is at ${main_}, so the new CI callers keep the starters' pin, ${starterPin}; pin them to a release with its # vX.Y.Z`,
+      `note: no release tag is at ${mainCommit}, so the new CI callers keep the starters' pin, ${starterPin}; pin them to a release with its # vX.Y.Z`,
     ),
   );
   assert.match(text(dir, '.github/workflows/ci.yml'), new RegExp(`check\\.yml@${starterPin}$`, 'm'));
   assert.doesNotMatch(text(dir, '.github/workflows/ci.yml'), /@v0\b/, 'no call is left at a tag the contract refuses');
-  const offline = app({ ...NONE, devDependencies: { '@blinkbitcoin/app-tooling': SPEC(main_) } });
+  const offline = app({ ...NONE, devDependencies: { '@blinkbitcoin/app-tooling': SPEC(mainCommit) } });
   const failed = run(['--no-install'], offline, { answers: { 'git ls-remote': new Error('Could not resolve host') } });
   assert.ok(
     failed.log.includes(
-      `note: git ls-remote failed, so the new CI callers keep the starters' pin, ${starterPin}; pin them to ${main_} with its # vX.Y.Z`,
+      `note: git ls-remote failed, so the new CI callers keep the starters' pin, ${starterPin}; pin them to ${mainCommit} with its # vX.Y.Z`,
     ),
   );
   assert.match(text(offline, '.github/workflows/ci.yml'), new RegExp(`check\\.yml@${starterPin}$`, 'm'));
@@ -1298,8 +1332,8 @@ test('the bootstrap fails, saying why, on a git that cannot list, a ref that is 
     [missing.code, missing.error],
     [1, ['sync-tooling: v9 is no tag, branch or commit of blinkbitcoin/shared-workflows']],
   );
-  const install_ = run([], app(NONE), { answers: GIT, fails: 'install' });
-  assert.deepEqual([install_.code, install_.error], [1, [pnpmFailed('install')]]);
+  const noInstall = run([], app(NONE), { answers: GIT, fails: 'install' });
+  assert.deepEqual([noInstall.code, noInstall.error], [1, [pnpmFailed('install')]]);
   const handOff = run([], app(NONE), { answers: GIT, fails: 'sync-tooling' });
   assert.deepEqual(
     [handOff.code, handOff.error],
@@ -1349,7 +1383,7 @@ test('a copy installed from before sync-tooling is re-pinned at --ref; when that
     name: 'app',
     dependencies: { 'react-native': '0.85.3', '@blinkbitcoin/app-tooling': SPEC('a'.repeat(40)) },
   });
-  const old = (bin) => {
+  const old = (bin: Record<string, string>) => {
     mkdirSync(path.join(dir, 'node_modules', '@blinkbitcoin', 'app-tooling'), { recursive: true });
     writeFileSync(
       path.join(dir, 'node_modules', '@blinkbitcoin', 'app-tooling', 'package.json'),
@@ -1369,13 +1403,13 @@ test('a copy installed from before sync-tooling is re-pinned at --ref; when that
     'sync-tooling: the installed @blinkbitcoin/app-tooling 0.11.0 predates sync-tooling, so pnpm exec finds no sync-tooling; v0 is such a copy: run sync-tooling with --ref and the commit of shared-workflows v0.31.0 or later, the first release that has it',
   ]);
   assert.ok(!stopped.exec.some((command) => command.includes('sync-tooling')), 'no hand-off to a copy without it');
-  const found = syncFindings(dir, { io: { ...defaultIo, tracked: () => false } });
+  const found = findingsOf(dir, { io: { ...defaultIo, tracked: () => false } });
   assert.equal(found.predates, '0.11.0');
   old({ 'sync-tooling': 'bin/sync-tooling.mjs' });
-  assert.equal(syncFindings(dir, { io: { ...defaultIo, tracked: () => false } }).predates, null, 'a copy with it');
+  assert.equal(findingsOf(dir, { io: { ...defaultIo, tracked: () => false } }).predates, null, 'a copy with it');
   writeFileSync(path.join(dir, 'node_modules', '@blinkbitcoin', 'app-tooling', 'package.json'), '{');
   assert.equal(
-    syncFindings(dir, { io: { ...defaultIo, tracked: () => false } }).predates,
+    findingsOf(dir, { io: { ...defaultIo, tracked: () => false } }).predates,
     null,
     'an unreadable copy is no answer',
   );
@@ -1398,14 +1432,14 @@ test('every pnpm process runs with corepack strict mode off, so an app that decl
   const { exec, envs } = run([], dir, { answers: { 'pnpm --version': '10.0.0' } });
   assert.ok(exec.length >= 2, 'the version probe and the install both ran');
   for (const env of envs) assert.equal(env.COREPACK_ENABLE_STRICT, '0', 'every spawned environment carries it');
-  assert.equal(envs[0].PATH, process.env.PATH, 'the rest of the environment is kept');
+  assert.equal(envs[0]?.PATH, process.env.PATH, 'the rest of the environment is kept');
 });
 
 // --- the pin the workflows already call ------------------------------------------
 
 const OLD = 'a'.repeat(40);
 /** A caller of `workflow` at `ref`, its uses: on line 3. */
-const callAt = (workflow, ref) =>
+const callAt = (workflow: string, ref: string) =>
   `jobs:\n  a:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/${workflow}@${ref}\n`;
 const TOOLING = '@blinkbitcoin/app-tooling';
 
@@ -1497,7 +1531,7 @@ test('--ref overrides the workflows, and names each call left at another commit,
     app(NONE, { 'ci.yml': callAt('check.yml', `${OLD} # v0.29.0`) }),
     { answers: GIT },
   );
-  assert.ok(branch.log[0].includes(`move those uses: lines to @${'f'.repeat(40)} too`), branch.log[0]);
+  assert.ok(branch.log[0]?.includes(`move those uses: lines to @${'f'.repeat(40)} too`), branch.log[0]);
   // Workflows on a tag at the same commit, or on that commit, need no move.
   for (const ref of ['v0', `${RELEASE} # v0.31.0`]) {
     const same = run(['--ref', 'v0.31.0', '--no-install'], app(NONE, { 'ci.yml': callAt('check.yml', ref) }), {
@@ -1529,7 +1563,7 @@ test('--ref re-pins an app that has the package, then installs and hands over; a
 });
 
 /** node_modules holding a copy of the package from before sync-tooling. */
-function oldCopy(dir) {
+function oldCopy(dir: string) {
   mkdirSync(path.join(dir, 'node_modules', '@blinkbitcoin', 'app-tooling'), { recursive: true });
   writeFileSync(
     path.join(dir, 'node_modules', '@blinkbitcoin', 'app-tooling', 'package.json'),
@@ -1555,7 +1589,7 @@ test('a copy from before sync-tooling at the commit the workflows call stops the
 // --- --from: a local clone instead of GitHub --------------------------------------
 
 /** A shared-workflows clone holding the package under `name`, or with no package.json when `name` is null. */
-function clone(name = '@blinkbitcoin/app-tooling') {
+function clone(name: string | true | null = '@blinkbitcoin/app-tooling') {
   const dir = path.join(scratch, `clone-${count++}`);
   mkdirSync(path.join(dir, 'packages', 'app-tooling'), { recursive: true });
   if (name !== null)
@@ -1565,7 +1599,10 @@ function clone(name = '@blinkbitcoin/app-tooling') {
     );
   return dir;
 }
-const LINK = (dir) => `link:${dir}/packages/app-tooling`;
+const LINK = (dir: string) => `link:${dir}/packages/app-tooling`;
+
+/** parseArgs, with every field of either answer readable. */
+const parsed = (argv: string[], cwd: string): Partial<Omit<Args, 'error'>> & { error?: string } => parseArgs(argv, cwd);
 
 test('--from takes a path, resolved against the working directory, and refuses --ref beside it', () => {
   assert.deepEqual(parseArgs(['--from', '../clone'], '/work/app'), {
@@ -1576,13 +1613,13 @@ test('--from takes a path, resolved against the working directory, and refuses -
     checkOnly: false,
     install: true,
   });
-  assert.equal(parseArgs([], '/work/app').from, null);
+  assert.equal(parsed([], '/work/app').from, null);
   assert.match(
-    parseArgs(['--from', '/x', '--ref', 'v0'], '/').error,
+    parsed(['--from', '/x', '--ref', 'v0'], '/').error as string,
     /^--from takes the package from a local clone and --ref from GitHub: give one of them$/,
   );
-  assert.match(parseArgs(['--ref', 'v0', '--from', '/x'], '/').error, /give one of them/);
-  assert.match(parseArgs(['--from'], '/').error, /^--from takes a value/);
+  assert.match(parsed(['--ref', 'v0', '--from', '/x'], '/').error as string, /give one of them/);
+  assert.match(parsed(['--from'], '/').error as string, /^--from takes a value/);
 });
 
 test('--from with --ref, a directory with no package, or one that names another package is a bad argument, exit 2, and nothing is written', () => {
@@ -1592,15 +1629,15 @@ test('--from with --ref, a directory with no package, or one that names another 
   const missing = run(['--from', clone(null)], dir);
   assert.equal(missing.code, 2);
   assert.match(
-    missing.error[0],
+    missing.error[0] as string,
     /^sync-tooling: --from .*clone-\d+: no .*packages\/app-tooling\/package\.json: give the root of a shared-workflows clone or worktree$/,
   );
   const other = run(['--from', clone('left-pad')], dir);
   assert.equal(other.code, 2);
-  assert.match(other.error[0], /package\.json is not @blinkbitcoin\/app-tooling \(it names left-pad\)/);
+  assert.match(other.error[0] as string, /package\.json is not @blinkbitcoin\/app-tooling \(it names left-pad\)/);
   const unreadable = run(['--from', clone(true)], dir);
   assert.equal(unreadable.code, 2);
-  assert.match(unreadable.error[0], /it names nothing readable/);
+  assert.match(unreadable.error[0] as string, /it names nothing readable/);
   assert.equal(read(dir).devDependencies, undefined, 'package.json untouched');
 });
 
@@ -1615,7 +1652,7 @@ test('--from links the package to the clone as an absolute path, asks git and Gi
   ]);
   // The hand-off carries --from: the linked copy would otherwise take a link for a pin to replace.
   assert.equal(read(dir).devDependencies['@blinkbitcoin/app-tooling'], LINK(from));
-  assert.ok(log[0].startsWith(`added @blinkbitcoin/app-tooling as ${LINK(from)}, no request to GitHub`), log[0]);
+  assert.ok(log[0]?.startsWith(`added @blinkbitcoin/app-tooling as ${LINK(from)}, no request to GitHub`), log[0]);
 });
 
 test('a second run with --from is idempotent: the link stays, nothing is bootstrapped, and the next steps say to unlink before merging', () => {
@@ -1637,7 +1674,7 @@ test('--from moves an app pinned to a commit, or linked to another clone, onto t
   const pinned = app({ ...NONE, dependencies: { ...NONE.dependencies, '@blinkbitcoin/app-tooling': SPEC(RELEASE) } });
   const first = run(['--native-stack', 'bare', '--no-install', '--from', from], pinned);
   assert.equal(read(pinned).dependencies['@blinkbitcoin/app-tooling'], LINK(from), 'in the field it was');
-  assert.ok(first.log[0].startsWith(`linked @blinkbitcoin/app-tooling as ${LINK(from)}`), first.log[0]);
+  assert.ok(first.log[0]?.startsWith(`linked @blinkbitcoin/app-tooling as ${LINK(from)}`), first.log[0]);
   const elsewhere = app({ ...NONE, devDependencies: { '@blinkbitcoin/app-tooling': LINK('/other/clone') } });
   run(['--native-stack', 'bare', '--no-install', '--from', from], elsewhere);
   assert.equal(read(elsewhere).devDependencies['@blinkbitcoin/app-tooling'], LINK(from));
@@ -1674,11 +1711,11 @@ test('--from a clone whose copy predates sync-tooling stops naming the clone and
 test('doctor findings carry the links, and a copy with none says so', () => {
   const io = { ...defaultIo, tracked: () => false };
   const linked = app({ ...NONE, devDependencies: { '@blinkbitcoin/app-tooling': LINK('/some/clone') } });
-  assert.deepEqual(syncFindings(linked, { io }).linked, [
+  assert.deepEqual(findingsOf(linked, { io }).linked, [
     { name: '@blinkbitcoin/app-tooling', field: 'devDependencies', spec: LINK('/some/clone') },
   ]);
-  assert.deepEqual(syncFindings(app(BARE), { io }).linked, []);
-  assert.deepEqual(syncFindings(app('{'), { io }).linked, []);
+  assert.deepEqual(findingsOf(app(BARE), { io }).linked, []);
+  assert.deepEqual(findingsOf(app('{'), { io }).linked, []);
 });
 
 test('sync-tooling creates .editorconfig, .gitattributes, and .git-blame-ignore-revs when missing, and never overwrites an existing .editorconfig', () => {

@@ -6,20 +6,23 @@ import { test } from 'node:test';
 import {
   DEFAULTS,
   EFFORTS,
+  type JobName,
   LLM,
   load,
   main,
   OPTIONS,
+  type OptionSpec,
   outputRows,
   parseBoolean,
   parseTyped,
   resolve,
+  type SecuritySettings,
   snake,
 } from '../../src/lib/security-settings.mts';
 
 const here = path.join(import.meta.dirname, '..', '..');
 
-// Every SECURITY_* variable settings.mjs reads, so tests that rely on the
+// Every SECURITY_* variable settings.mts reads, so tests that rely on the
 // default `env = process.env` parameter aren't hostage to whatever a
 // developer or runner happens to have exported.
 const SECURITY_ENV_KEYS = [
@@ -34,8 +37,8 @@ const SECURITY_ENV_KEYS = [
 ];
 
 /** Runs `fn` with every SECURITY_* variable removed from process.env, then restores them. */
-const withoutSecurityEnv = (fn) => {
-  const saved = {};
+const withoutSecurityEnv = (fn: () => void) => {
+  const saved: NodeJS.ProcessEnv = {};
   for (const key of SECURITY_ENV_KEYS) {
     if (key in process.env) {
       saved[key] = process.env[key];
@@ -98,15 +101,15 @@ test('failOn is a comma list from the environment and an array from the file', (
 });
 
 test('every job in DEFAULTS has an environment twin', () => {
-  for (const name of Object.keys(DEFAULTS.jobs)) {
+  for (const name of Object.keys(DEFAULTS.jobs) as JobName[]) {
     const env = { [`SECURITY_${name.toUpperCase()}`]: 'false' };
     assert.equal(resolve({}, env).jobs[name], false, name);
   }
 });
 
 const capture = () => {
-  const out = [];
-  return { out, log: (line) => out.push(String(line)), error: (line) => out.push(String(line)) };
+  const out: string[] = [];
+  return { out, log: (line: string) => out.push(String(line)), error: (line: string) => out.push(String(line)) };
 };
 
 test('get prints one setting, a list comma-joined', () => {
@@ -119,7 +122,7 @@ test('get prints one setting, a list comma-joined', () => {
 test('--json prints every setting', () => {
   const io = capture();
   assert.equal(main(['--json'], { ...io, env: {} }), 0);
-  assert.equal(JSON.parse(io.out[0]).severity, 'high');
+  assert.equal(JSON.parse(io.out[0] as string).severity, 'high');
 });
 
 test('--outputs prints the step outputs, the fixed three then one per job', () => {
@@ -139,7 +142,7 @@ test('--outputs prints the step outputs, the fixed three then one per job', () =
 });
 
 test('outputRows joins an empty fail-on list to an empty value', () => {
-  assert.deepEqual(outputRows({ enabled: false, severity: 'low', failOn: [], jobs: {} }), [
+  assert.deepEqual(outputRows({ enabled: false, severity: 'low', failOn: [], jobs: {} as SecuritySettings['jobs'] }), [
     ['enabled', false],
     ['severity', 'low'],
     ['fail-on', ''],
@@ -261,7 +264,7 @@ test('main with policy file and environment variable override', () => {
   const io = capture();
   // When we call main with SECURITY_ENABLED=true in env, it should enable the system
   assert.equal(main(['--json'], { ...io, env: { SECURITY_ENABLED: 'true' } }), 0);
-  const parsed = JSON.parse(io.out[0]);
+  const parsed = JSON.parse(io.out[0] as string);
   assert.equal(parsed.enabled, true);
 });
 
@@ -284,7 +287,8 @@ test('as a command it reads security-settings.json from the working directory', 
   // environment can't change what the child reports for jobs.dependencies.
   const childEnv = { ...process.env };
   for (const key of SECURITY_ENV_KEYS) delete childEnv[key];
-  const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env: childEnv });
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env: childEnv });
   const got = run('get', 'jobs.dependencies');
   assert.equal(got.status, 0);
   assert.equal(got.stdout.trim(), 'true');
@@ -299,8 +303,8 @@ test('as a command it reads security-settings.json from the working directory', 
 // sources silently drifting apart from each other.
 test('security-settings.json and DEFAULTS agree, key for key', () => {
   const policy = JSON.parse(readFileSync(path.join(here, 'security-settings.json'), 'utf8'));
-  const policyNames = Object.keys(policy.jobs).sort();
-  const defaultNames = Object.keys(DEFAULTS.jobs).sort();
+  const policyNames = Object.keys(policy.jobs).toSorted();
+  const defaultNames = Object.keys(DEFAULTS.jobs).toSorted();
   assert.deepEqual(
     policyNames,
     defaultNames,
@@ -309,7 +313,7 @@ test('security-settings.json and DEFAULTS agree, key for key', () => {
   for (const name of defaultNames) {
     assert.equal(
       policy.jobs[name].enabled,
-      DEFAULTS.jobs[name],
+      DEFAULTS.jobs[name as JobName],
       `jobs.${name}.enabled in security-settings.json disagrees with DEFAULTS.jobs.${name}`,
     );
   }
@@ -346,7 +350,7 @@ test('every option and the llm block resolve to their defaults', () => {
 
 test('the deterministic jobs are on by default and the two LLM jobs are off', () => {
   const { jobs } = resolve({}, {});
-  for (const name of ['sbom', 'bundle', 'mobile', 'binaries']) assert.equal(jobs[name], true);
+  for (const name of ['sbom', 'bundle', 'mobile', 'binaries'] as const) assert.equal(jobs[name], true);
   assert.equal(jobs.review, false);
   assert.equal(jobs['review-codebase'], false);
 });
@@ -387,7 +391,7 @@ test('parseTyped reads every type from a string and from JSON', () => {
 });
 
 test('an option of the wrong type fails the run, naming where it came from', () => {
-  const cases = [
+  const cases: [spec: OptionSpec, value: unknown, message: RegExp][] = [
     [{ type: 'int' }, 'lots', /x: expected a whole number/],
     [{ type: 'int' }, '-1', /whole number/],
     [{ type: 'int' }, '1.5', /whole number/],
@@ -434,9 +438,9 @@ test('a key starting with $ is a comment, not a setting', () => {
 });
 
 test('get prints an option list comma-joined and an empty setting as an empty line', () => {
-  const lines = [];
-  assert.equal(main(['get', 'options.bundle.platforms'], { log: (l) => lines.push(l), env: {} }), 0);
-  assert.equal(main(['get', 'llm.provider'], { log: (l) => lines.push(l), env: {} }), 0);
+  const lines: string[] = [];
+  assert.equal(main(['get', 'options.bundle.platforms'], { log: (l: string) => lines.push(l), env: {} }), 0);
+  assert.equal(main(['get', 'llm.provider'], { log: (l: string) => lines.push(l), env: {} }), 0);
   assert.deepEqual(lines, ['ios,android', '']);
 });
 

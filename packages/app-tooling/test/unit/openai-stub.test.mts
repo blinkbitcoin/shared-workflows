@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
-import { startOpenAiStub, stubHandler, systemPrompt } from '../../src/lib/openai-stub.mts';
+import { type StubRequest, startOpenAiStub, stubHandler, systemPrompt } from '../../src/lib/openai-stub.mts';
 
 test('the stub records each request and answers it with the reply for its body', async () => {
   const stub = await startOpenAiStub((body) => ({
@@ -9,7 +10,7 @@ test('the stub records each request and answers it with the reply for its body',
   }));
   try {
     assert.match(stub.baseUrl, /^http:\/\/127\.0\.0\.1:\d+\/v1$/);
-    const ask = (model) =>
+    const ask = (model: string) =>
       fetch(`${stub.baseUrl}/chat/completions`, { method: 'POST', body: JSON.stringify({ model }) }).then(
         async (r) => ({
           status: r.status,
@@ -76,11 +77,11 @@ test('a body that is not JSON gets 400 and is not passed to the reply', async ()
 
 test('stubHandler answers through any server, recording into the list it is given', async () => {
   const { createServer } = await import('node:http');
-  const requests = [];
+  const requests: StubRequest[] = [];
   const server = createServer(stubHandler(() => ({ status: 201, content: 'x' }), requests));
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
-    const answer = await fetch(`http://127.0.0.1:${server.address().port}/v1/chat/completions`, {
+    const answer = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/chat/completions`, {
       method: 'POST',
       body: '{}',
     });

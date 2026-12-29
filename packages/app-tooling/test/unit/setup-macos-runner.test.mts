@@ -17,8 +17,8 @@ test('REMOTE_SETUP is the package copy of the laptop side of the runner setup', 
 });
 
 test('main runs it with the arguments, the terminal, its own name and the macOS platform, and returns its code', () => {
-  const calls = [];
-  const run = (command, args, options) => {
+  const calls: unknown[] = [];
+  const run = (command: string, args: string[], options: unknown) => {
     calls.push({ command, args, options });
     return { status: 3 };
   };
@@ -37,9 +37,9 @@ test('main runs it with the arguments, the terminal, its own name and the macOS 
 });
 
 test('main passes --mode and --runners on as they are', () => {
-  const calls = [];
+  const calls: string[][] = [];
   main(['mac', 'https://github.com/example-owner', '--mode', 'tart', '--runners', '2'], {
-    run: (command, args) => {
+    run: (_command: string, args: string[]) => {
       calls.push(args);
       return { status: 0 };
     },
@@ -56,7 +56,7 @@ test('a run killed by a signal is a failure, not a pass', () => {
 
 test('bash that cannot be started is thrown, not read as an exit code', () => {
   const error = new Error('spawn bash ENOENT');
-  assert.throws(() => main([], { run: () => ({ error }) }), /ENOENT/);
+  assert.throws(() => main([], { run: () => ({ status: null, error }) }), /ENOENT/);
 });
 
 test('as a command with no HOST it fails with the usage under its own name', () => {
@@ -102,7 +102,13 @@ test('as a command it ships runner/, lib/ and setup/ from the package, each of t
   writeFileSync(path.join(bin, 'scp'), `#!/bin/sh\ncp "$2" "${shipped}"\n`);
   chmodSync(path.join(bin, 'ssh'), 0o755);
   chmodSync(path.join(bin, 'scp'), 0o755);
-  const { GITHUB_STEP_SUMMARY, RUNNER_HOME, REMOTE_RUNNER_HOME, RUNNER_XCODE_XIP, ...rest } = process.env;
+  const {
+    GITHUB_STEP_SUMMARY: _GITHUB_STEP_SUMMARY,
+    RUNNER_HOME: _RUNNER_HOME,
+    REMOTE_RUNNER_HOME: _REMOTE_RUNNER_HOME,
+    RUNNER_XCODE_XIP: _RUNNER_XCODE_XIP,
+    ...rest
+  } = process.env;
   const env = { ...rest, PATH: `${bin}:${process.env.PATH}` };
   const result = spawnSync(process.execPath, [BIN, 'mac', 'https://github.com/example-owner', '--mode', 'tart'], {
     encoding: 'utf8',
@@ -136,8 +142,11 @@ test('as a command it ships runner/, lib/ and setup/ from the package, each of t
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', () => {
-  const out = [];
-  const code = main(['--help'], { log: (line) => out.push(line), run: () => assert.fail('--help ran something') });
+  const out: string[] = [];
+  const code = main(['--help'], {
+    log: (line: string) => out.push(line),
+    run: () => assert.fail('--help ran something'),
+  });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +setup-macos-runner(?: |$)/m);
   assert.match(out.join(''), /bump the package in the app and run it again/);

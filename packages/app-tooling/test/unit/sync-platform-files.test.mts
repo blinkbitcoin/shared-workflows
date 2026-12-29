@@ -1,4 +1,4 @@
-// lib/sync-platform-files.mjs: the platform versions in an app's own files. Covered:
+// lib/sync-platform-files.mts: the platform versions in an app's own files. Covered:
 // each rewrite (Gradle, Podfile, Xcode project) raising what is lower and
 // leaving what is at or above the shared version; the plan for an Expo app (no
 // configuration, one through the preset, one not, app.json alone) and for a
@@ -14,10 +14,10 @@ import { defaultIo } from '../../src/bin/check-contract.mts';
 import {
   EXPO_CONFIGURATION_FILES,
   gradleRaised,
+  PLATFORM_VERSIONS_PRESET,
   pbxprojRaised,
   platformFilesPlan,
   podfileRaised,
-  PLATFORM_VERSIONS_PRESET,
 } from '../../src/lib/sync-platform-files.mts';
 
 const VERSIONS = {
@@ -33,7 +33,7 @@ const VERSIONS = {
 const scratch = mkdtempSync(path.join(tmpdir(), 'platform-files-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 let count = 0;
-function app(files) {
+function app(files: Record<string, string>) {
   const root = path.join(scratch, String(count++));
   for (const [file, text] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
@@ -100,7 +100,7 @@ test('an Expo app applies the platform versions in its configuration, or is told
   ]);
   const json = platformFilesPlan('expo', app({ 'app.json': '{}' }), defaultIo, VERSIONS);
   assert.match(
-    json.manual[0],
+    json.manual[0] as string,
     /^app\.json does not apply the platform versions: .* \(an app\.config\.ts that reads app\.json and wraps it\);/,
   );
   assert.equal(EXPO_CONFIGURATION_FILES[0], 'app.config.ts');
@@ -123,10 +123,10 @@ test('a bare app has its native files raised, and the scene lifecycle named when
       ['ios/App.xcodeproj/project.pbxproj', 'IPHONEOS_DEPLOYMENT_TARGET to 27.0'],
     ],
   );
-  assert.equal(edits[2].text, 'IPHONEOS_DEPLOYMENT_TARGET = 27.0;\nINFOPLIST_FILE = App/Info.plist;\n');
+  assert.equal(edits[2]?.text, 'IPHONEOS_DEPLOYMENT_TARGET = 27.0;\nINFOPLIST_FILE = App/Info.plist;\n');
   assert.equal(manual.length, 1);
   assert.match(
-    manual[0],
+    manual[0] as string,
     /^ios\/App\/Info\.plist has no UIApplicationSceneManifest: an app built with the iOS 27\.2 SDK does not launch/,
   );
 });
@@ -197,7 +197,7 @@ test("a bare app's Info.plist is the one its Xcode project names, never build ou
 // the same file, is still read; $(PRODUCT_BUNDLE_PACKAGE_TYPE), which current
 // Xcode templates write for apps and tests alike, decides nothing.
 test("a test target's Info.plist is not an app's, by its build settings or its package type", () => {
-  const block = (settings) =>
+  const block = (settings: string[]) =>
     `\t\tbuildSettings = {\n${settings.map((line) => `\t\t\t\t${line}\n`).join('')}\t\t\t};\n`;
   const pbxproj = [
     block(['INFOPLIST_FILE = App/Info.plist;', 'PRODUCT_NAME = App;']),
@@ -209,7 +209,7 @@ test("a test target's Info.plist is not an app's, by its build settings or its p
     block(['INFOPLIST_FILE = AppUITests/Info.plist;', 'TEST_TARGET_NAME = App;']),
     block(['INFOPLIST_FILE = Bundle/Info.plist;']),
   ].join('');
-  const plist = (type) => `<dict><key>CFBundlePackageType</key><string>${type}</string></dict>`;
+  const plist = (type: string) => `<dict><key>CFBundlePackageType</key><string>${type}</string></dict>`;
   const root = app({
     'ios/App.xcodeproj/project.pbxproj': pbxproj,
     'ios/App/Info.plist': plist('$(PRODUCT_BUNDLE_PACKAGE_TYPE)'),

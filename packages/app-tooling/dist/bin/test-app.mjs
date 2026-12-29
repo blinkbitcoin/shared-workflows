@@ -14,11 +14,11 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ConfigError, CONFIG_FILE, readSection, stringMap } from '../lib/config.mjs';
+import { CONFIG_FILE, ConfigError, readSection, stringMap } from '../lib/config.mjs';
 import { isProgram } from '../lib/is-program.mjs';
+import { answerHelp } from '../lib/usage.mjs';
 import { SUITES } from '../suites/index.mjs';
 import { defaultIo, readConsumer } from './check-contract.mjs';
-import { answerHelp } from '../lib/usage.mjs';
 export const SUITES_DIR = fileURLToPath(new URL('../suites/', import.meta.url));
 const USAGE = 'pass --root DIR, --suite NAME (repeatable) and --list';
 export function parseArgs(argv, cwd) {
@@ -46,8 +46,8 @@ export function parseArgs(argv, cwd) {
  * `only` narrows the list to the suites it names; `skip` maps a suite to the
  * reason app-tooling.json gives for turning it off.
  */
-export function plan({ suites, stack, exists, skip = {}, only = [] }) {
-    const names = Object.keys(suites).sort();
+export function plan({ suites, stack, exists, skip = {}, only = [], }) {
+    const names = Object.keys(suites).toSorted();
     const unknown = only.filter((name) => !names.includes(name));
     if (unknown.length > 0)
         throw new Error(`no suite named ${unknown.join(', ')}; the suites are ${names.join(', ')}`);
@@ -85,7 +85,7 @@ export function runSuites(files, appRoot, spawn = spawnSync) {
     return result.status ?? 1;
 }
 /** Command-line entry; returns the exit code. */
-export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, cwd = process.cwd(), io = defaultIo, suites = SUITES, run = runSuites } = {}) {
+export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, cwd = process.cwd(), io = defaultIo, suites = SUITES, run = runSuites, } = {}) {
     if (answerHelp(argv, import.meta.url, log))
         return 0;
     let options;

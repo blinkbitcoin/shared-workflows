@@ -20,18 +20,18 @@ import { documentedTargets, expandIncludes } from '../lib/makefile.mts';
 import { answerHelp } from '../lib/usage.mts';
 
 /** The help lines for a Makefile's text: sorted, one per target, padded to the longest name. */
-export function helpLines(text, { colour = false } = {}) {
-  const described = new Map();
+export function helpLines(text: string, { colour = false }: { colour?: boolean } = {}): string[] {
+  const described = new Map<string, string>();
   for (const { target, description } of documentedTargets(text)) described.set(target, description);
   const width = Math.max(0, ...[...described.keys()].map((target) => target.length));
-  return [...described.keys()].sort().map((target) => {
+  return [...described.keys()].toSorted().map((target) => {
     const name = target.padEnd(width);
     return `${colour ? `\u001b[36m${name}\u001b[0m` : name}  ${described.get(target)}`;
   });
 }
 
 /** `--root DIR`, as `{ root }`. */
-export function parseArgs(argv, cwd) {
+export function parseArgs(argv: string[], cwd: string): { root: string } {
   let root = cwd;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -42,7 +42,7 @@ export function parseArgs(argv, cwd) {
   return { root };
 }
 
-const readOrNull = (file) => {
+const readOrNull = (file: string) => {
   try {
     return readFileSync(file, 'utf8');
   } catch {
@@ -60,14 +60,21 @@ export function main(
     read = readOrNull,
     env = process.env,
     isTTY = process.stdout.isTTY === true,
+  }: {
+    log?: (line: string) => void;
+    error?: (line: string) => void;
+    cwd?: string;
+    read?: (file: string) => string | null;
+    env?: Record<string, string | undefined>;
+    isTTY?: boolean;
   } = {},
-) {
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
-  let options;
+  let options: { root: string };
   try {
     options = parseArgs(argv, cwd);
   } catch (e) {
-    error(`make help: ${e.message}`);
+    error(`make help: ${(e as Error).message}`);
     return 1;
   }
   const { root } = options;

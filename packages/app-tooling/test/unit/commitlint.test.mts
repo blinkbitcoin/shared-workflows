@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import base from '../../src/presets/commitlint.mts';
 import future from '../fixtures/template/commitlint/future.mjs';
 import today from '../fixtures/template/commitlint/today.mjs';
-import base from '../../src/presets/commitlint.mts';
 
 // commitlint's resolveExtends merges each `extends` before the file naming it,
 // depth first: plain objects deep-merged, arrays replaced, the later file
@@ -19,7 +19,7 @@ test("the template's future commitlint.config.mjs ends in the same conventional 
 
 test('its extends names this package, and resolves to this base', () => {
   assert.equal(
-    fileURLToPath(import.meta.resolve(future.extends[0])),
+    fileURLToPath(import.meta.resolve(future.extends[0] as string)),
     fileURLToPath(new URL('../../dist/presets/commitlint.mjs', import.meta.url)),
   );
 });

@@ -5,8 +5,29 @@
 // failure -- no key, HTTP error, unparsable JSON, a missing locale, a leaked
 // commit hash -- is a warning on stderr and a fall back to the deterministic
 // prose. A release must never fail because a model was unavailable.
-import { adapterFor, KEY_ENV } from './llm.mts';
-import { thinks, unfence } from './llm-request.mts';
+import { adapterFor, KEY_ENV, type Provider } from './llm.mts';
+import { type Effort, type ExtraParams, type FetchLike, thinks, unfence } from './llm-request.mts';
+
+/** One change of a release, under the group the notes list it in. */
+export interface NoteItem {
+  group: string;
+  text: string;
+}
+
+/** What rewriteNotes is asked for. */
+export interface RewriteOptions {
+  items: NoteItem[];
+  prompt?: string | undefined;
+  locales: string[];
+  provider: string;
+  model?: string | undefined;
+  effort?: Effort | undefined;
+  extraParams?: ExtraParams | undefined;
+  fetchImpl?: FetchLike | undefined;
+}
+
+/** A model's answer, checked: the notes by locale, or why they cannot be shipped. */
+export type Validation = { notes: Record<string, string>; error?: undefined } | { error: string; notes?: undefined };
 
 /** The tightest limit the text must fit before per-store cuts are applied. */
 export const TESTFLIGHT_LIMIT = 4000;
@@ -19,8 +40,8 @@ const PLACEHOLDER = /\{\{(\w+)\}\}/g;
  * throws: a typo in the template would otherwise reach the model as literal
  * braces and pass every check.
  */
-export function renderPrompt(template, values) {
-  return String(template).replace(PLACEHOLDER, (_, key) => {
+export function renderPrompt(template: string, values: Record<string, string | number>): string {
+  return String(template).replace(PLACEHOLDER, (_, key: string) => {
     if (!Object.hasOwn(values, key)) throw new Error(`unknown placeholder {{${key}}} in prompt`);
     return String(values[key]);
   });
@@ -37,13 +58,13 @@ const THINKING_TOKENS = 16000;
  * that thinks gets its allowance on top; without it the thinking can spend the
  * whole budget and leave no text.
  */
-export function maxTokensFor(locales, effort) {
+export function maxTokensFor(locales: string[], effort?: Effort): number {
   const text = Math.min(8192, 1024 + locales.length * 1500);
   return thinks(effort) ? text + THINKING_TOKENS : text;
 }
 
 /** The user turn: the deterministic items, grouped, plus the locales wanted. */
-function buildUserPrompt(items, locales) {
+function buildUserPrompt(items: NoteItem[], locales: string[]) {
   const lines = items.map((item) => `- [${item.group}] ${item.text}`);
   return [
     'Changes in this release:',
@@ -57,8 +78,8 @@ function buildUserPrompt(items, locales) {
 const LINKISH_TLDS = 'com|io|dev|app|net|org|co|ai|sh|me|gg';
 
 /** Reasons `text` cannot be shipped to a store, in the order they are checked. */
-function violations(text) {
-  const found = [];
+function violations(text: string) {
+  const found: string[] = [];
   if (!text.trim()) found.push('empty');
   if (text.includes('#')) found.push('contains "#"');
   if (text.includes('[')) found.push('contains markdown link syntax');
@@ -80,8 +101,8 @@ function violations(text) {
 }
 
 /** `{locale: text}` when every requested locale validates, otherwise null. */
-export function validate(raw, locales) {
-  let parsed;
+export function validate(raw: string, locales: string[]): Validation {
+  let parsed: unknown;
   try {
     parsed = JSON.parse(unfence(raw));
   } catch {
@@ -90,9 +111,9 @@ export function validate(raw, locales) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { error: 'response is not a JSON object' };
   }
-  const notes = {};
+  const notes: Record<string, string> = {};
   for (const locale of locales) {
-    const value = parsed[locale];
+    const value = (parsed as Record<string, unknown>)[locale];
     if (typeof value !== 'string') return { error: `missing locale ${locale}` };
     const problems = violations(value);
     if (problems.length) return { error: `${locale}: ${problems.join(', ')}` };
@@ -105,16 +126,26 @@ export function validate(raw, locales) {
  * Rewritten notes per locale, or null when the rewrite cannot be trusted.
  * `provider` is `anthropic`, `openai`, or anything else (meaning: don't).
  * `effort` and `extraParams` are passed to the adapter as they are
- * (llm.mjs parses both from the environment).
+ * (llm.mts parses both from the environment).
  * `prompt` is the whole system prompt as a template: the package's
  * store-notes.prompt.md, then the app's store-notes.prompt.md when it has one.
  */
-export async function rewriteNotes({ items, prompt, locales, provider, model, effort, extraParams, fetchImpl }) {
+export async function rewriteNotes({
+  items,
+  prompt,
+  locales,
+  provider,
+  model,
+  effort,
+  extraParams,
+  fetchImpl,
+}: RewriteOptions): Promise<Record<string, string> | null> {
   const adapter = adapterFor(provider);
   if (!adapter) return null;
 
-  if (!process.env[KEY_ENV[provider]]) {
-    console.warn(`store notes: ${KEY_ENV[provider]} is not set, keeping the generated notes`);
+  const keyName = KEY_ENV[provider as Provider];
+  if (!process.env[keyName]) {
+    console.warn(`store notes: ${keyName} is not set, keeping the generated notes`);
     return null;
   }
 
@@ -126,7 +157,7 @@ export async function rewriteNotes({ items, prompt, locales, provider, model, ef
     locales: locales.join(', '),
     limit: TESTFLIGHT_LIMIT,
   });
-  let raw;
+  let raw: string;
   try {
     raw = await adapter.complete({
       maxTokens: maxTokensFor(locales, effort),
@@ -138,12 +169,12 @@ export async function rewriteNotes({ items, prompt, locales, provider, model, ef
       fetchImpl,
     });
   } catch (error) {
-    console.warn(`store notes: ${provider} rewrite failed (${error.message}), keeping the generated notes`);
+    console.warn(`store notes: ${provider} rewrite failed (${(error as Error).message}), keeping the generated notes`);
     return null;
   }
 
   const result = validate(raw, locales);
-  if (result.error) {
+  if (result.error !== undefined) {
     console.warn(`store notes: ${provider} rewrite rejected (${result.error}), keeping the generated notes`);
     return null;
   }

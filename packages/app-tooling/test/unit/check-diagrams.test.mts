@@ -10,6 +10,7 @@ import {
   changedDocs,
   checkBlock,
   cleanOutput,
+  type DiagramsIo,
   extractMermaidBlocks,
   filesWithMermaid,
   findBrowser,
@@ -19,10 +20,12 @@ import {
   mmdcRunner,
   PROBE_DIAGRAM,
   probeToolchain,
+  type Renderer,
+  type Spawn,
   writePuppeteerConfig,
 } from '../../src/bin/check-diagrams.mts';
 
-const doc = (...lines) => lines.join('\n');
+const doc = (...lines: string[]) => lines.join('\n');
 
 test('extracts a mermaid block with the line of its opening fence', () => {
   const markdown = doc('# Title', '', '```mermaid', 'graph TD;', '  A-->B;', '```', 'after');
@@ -74,19 +77,19 @@ test('an unclosed fence yields no block rather than a truncated one', () => {
 });
 
 test('filesWithMermaid keeps only documents carrying a block', () => {
-  const contents = {
+  const contents: Record<string, string> = {
     'a.md': '```mermaid\ngraph TD;\n```',
     'b.md': 'no diagrams here',
     'c.md': '```ts\nconst a = 1;\n```',
   };
   assert.deepEqual(
-    filesWithMermaid(Object.keys(contents), (f) => contents[f]),
+    filesWithMermaid(Object.keys(contents), (f) => contents[f] as string),
     ['a.md'],
   );
 });
 
 test('the probe renders a diagram this module owns, never one from the docs', () => {
-  const seen = [];
+  const seen: string[] = [];
   probeToolchain((code) => {
     seen.push(code);
     return { status: 0, stderr: '' };
@@ -131,7 +134,7 @@ test('a broken diagram whose text mentions the network is a parse failure, not a
     stderr,
   }));
   assert.equal(result.ok, undefined);
-  assert.match(result.error, /^docs\/architecture\.md:3: mermaid block does not parse —/);
+  assert.match(result.error as string, /^docs\/architecture\.md:3: mermaid block does not parse —/);
 });
 
 test('no word in a diagram can make checkBlock report anything but a parse failure', () => {
@@ -193,7 +196,7 @@ test('cleanOutput keeps at most the requested number of lines', () => {
 });
 
 test('checkBlock hands the CLI the block source unchanged', () => {
-  const seen = [];
+  const seen: string[] = [];
   checkBlock('a.md', { line: 1, code: 'graph TD;\n  A-->B;' }, (code) => {
     seen.push(code);
     return { status: 0, stderr: '' };
@@ -248,8 +251,8 @@ test('the puppeteer config names the browser found and always disarms the sandbo
 });
 
 test('changedDocs keeps the changed markdown outside the excluded subtrees', () => {
-  const calls = [];
-  const exec = (command, args) => {
+  const calls: string[][] = [];
+  const exec = (command: string, args: string[]) => {
     calls.push([command, ...args]);
     return 'README.md\nsrc/app.ts\ndocs/superpowers/plan.md\ndocs/ci.md\n';
   };
@@ -269,8 +272,8 @@ test('changedDocs is undefined when git cannot diff against origin/main', () => 
 test('mmdcRunner renders each block through npx with its own input file', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'check-diagrams-runner-'));
   try {
-    const calls = [];
-    const spawn = (command, args) => {
+    const calls: [string, string[]][] = [];
+    const spawn = (command: string, args: string[]) => {
       calls.push([command, args]);
       return { status: 0, stderr: 'warn\n', stdout: 'out' };
     };
@@ -294,7 +297,7 @@ test('mmdcRunner renders each block through npx with its own input file', () => 
 test('mmdcRunner treats missing output streams as empty', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'check-diagrams-runner-'));
   try {
-    const run = mmdcRunner(dir, () => ({ status: 1, stderr: null, stdout: null }), undefined);
+    const run = mmdcRunner(dir, () => ({ status: 1, stderr: null as never, stdout: null as never }), undefined);
     assert.deepEqual(run('x'), { status: 1, stderr: '' });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -304,7 +307,7 @@ test('mmdcRunner treats missing output streams as empty', () => {
 test('mmdcRunner reports an npx that never started as a failure', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'check-diagrams-runner-'));
   try {
-    const run = mmdcRunner(dir, () => ({ error: new Error('spawnSync npx ENOENT') }));
+    const run = mmdcRunner(dir, (() => ({ error: new Error('spawnSync npx ENOENT') })) as unknown as Spawn);
     assert.deepEqual(run('x'), { status: 1, stderr: 'could not run npx: spawnSync npx ENOENT' });
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -319,17 +322,24 @@ const BROKEN = '```mermaid\ngrph TD;\n```';
  * the default renders everything. Returns the exit code, what it wrote, and
  * the directory the runner was handed.
  */
-function runMain(argv, { docs = {}, render = () => ({ status: 0, stderr: '' }), ...io } = {}) {
-  const out = [];
-  const err = [];
-  let runnerDir;
+function runMain(
+  argv: string[],
+  {
+    docs = {},
+    render = () => ({ status: 0, stderr: '' }),
+    ...io
+  }: DiagramsIo & { docs?: Record<string, string>; render?: Renderer } = {},
+) {
+  const out: string[] = [];
+  const err: string[] = [];
+  let runnerDir: string | undefined;
   const code = main(argv, {
     log: (line) => out.push(line),
     error: (line) => err.push(line),
     env: {},
     read: (file) => {
       if (!(file in docs)) throw new Error(`ENOENT: ${file}`);
-      return docs[file];
+      return docs[file] as string;
     },
     listDocs: () => Object.keys(docs),
     changed: () => undefined,
@@ -343,7 +353,7 @@ function runMain(argv, { docs = {}, render = () => ({ status: 0, stderr: '' }), 
 }
 
 test('main checks only the files it is given', () => {
-  const rendered = [];
+  const rendered: string[] = [];
   const result = runMain(['a.md'], {
     docs: { 'a.md': DIAGRAM, 'b.md': BROKEN },
     render: (code) => {
@@ -355,11 +365,11 @@ test('main checks only the files it is given', () => {
   assert.deepEqual(result.out, ['diagrams ok (1 mermaid block(s) in 1 file(s))']);
   assert.deepEqual(rendered, [PROBE_DIAGRAM, 'graph TD;']);
   // The scratch directory is gone afterwards.
-  assert.equal(existsSync(result.runnerDir), false);
+  assert.equal(existsSync(result.runnerDir as string), false);
 });
 
 test('main refuses a flag it does not know rather than passing', () => {
-  // Not --help: every program answers that with its usage (help.mjs).
+  // Not --help: every program answers that with its usage (lib/usage.mts).
   for (const flag of ['--verbose', '-a', '--al']) {
     const result = runMain([flag], { docs: { 'a.md': DIAGRAM } });
     assert.equal(result.code, 1, flag);
@@ -425,7 +435,7 @@ test('main reports every block that does not parse and exits 1', () => {
 });
 
 test('main skips with a warning when the toolchain cannot render locally', () => {
-  const rendered = [];
+  const rendered: string[] = [];
   const result = runMain(['a.md'], {
     docs: { 'a.md': DIAGRAM },
     render: (code) => {
@@ -473,8 +483,8 @@ test('as a command it passes a doc set without diagrams without starting the CLI
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], {
     log: (line) => out.push(line),
     error: (line) => err.push(line),

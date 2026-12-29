@@ -14,13 +14,6 @@ function required(name, value) {
     }
     return value;
 }
-/**
- * @param {object} [options]
- * @param {Record<string, string | undefined>} [options.env] where the ports and base path are read from
- * @param {string} [options.testDir]
- * @param {string} [options.mockApiCommand] starts the mock API at EXPO_PUBLIC_API_URL
- * @param {string} [options.previewCommand] serves the export at WEB_PREVIEW_PORT (this package's serve-dist)
- */
 export function createPlaywrightConfig({ env = process.env, testDir = 'e2e/web', mockApiCommand = 'pnpm mock-api', previewCommand = 'pnpm exec serve-dist', } = {}) {
     const webPreviewPort = required('WEB_PREVIEW_PORT', env.WEB_PREVIEW_PORT);
     // A deploy export is built for `/<repository>/` (EXPO_PUBLIC_BASE_URL, set by

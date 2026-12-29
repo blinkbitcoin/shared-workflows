@@ -25,6 +25,32 @@ export const MAX_LINE = 120;
 export const DOC_GLOBS = ['README.md', 'AGENTS.md', 'CONTRIBUTING.md', 'SECURITY.md', 'docs/**/*.md'];
 export const DOC_EXCLUDES = ['docs/superpowers/'];
 
+/** A fenced block of a markdown file; `char` and `length` are its opening delimiter's. */
+export interface FencedBlock {
+  char: string;
+  length: number;
+  indent: number;
+  info: string;
+  start: number;
+  end: number;
+  closed: boolean;
+  body: string[];
+}
+
+/** A table cell line that is too wide. */
+export interface Finding {
+  line: number;
+  column: number;
+  width: number;
+  text: string;
+}
+
+/** The arguments, parsed. */
+export interface Options {
+  max: number;
+  files: string[];
+}
+
 /**
  * Every fenced block in `lines`, as
  * `{ info, indent, start, end, closed, body }`. `start`/`end` are 0-based
@@ -41,27 +67,30 @@ export const DOC_EXCLUDES = ['docs/superpowers/'];
  * four-backtick block containing a three-backtick line from desyncing the
  * scanner for the rest of the file.
  */
-export function fencedBlocks(lines) {
-  const blocks = [];
-  let open = null;
-  for (let i = 0; i < lines.length; i++) {
-    const match = /^(\s*)(`{3,}|~{3,})(.*)$/.exec(lines[i]);
+export function fencedBlocks(lines: string[]): FencedBlock[] {
+  const blocks: FencedBlock[] = [];
+  let open: Omit<FencedBlock, 'end' | 'closed'> | null = null;
+  for (const [i, line] of lines.entries()) {
+    const match = /^(\s*)(`{3,}|~{3,})(.*)$/.exec(line);
+    // All three groups take part in every match.
+    const [, indent, fence, rest] = (match ?? []) as string[];
     if (open) {
-      const closes = match && match[2][0] === open.char && match[2].length >= open.length && match[3].trim() === '';
+      const closes =
+        fence !== undefined && fence[0] === open.char && fence.length >= open.length && rest?.trim() === '';
       if (closes) {
         blocks.push({ ...open, end: i, closed: true });
         open = null;
       } else {
-        open.body.push(lines[i].slice(open.indent));
+        open.body.push(line.slice(open.indent));
       }
       continue;
     }
     if (match) {
       open = {
-        char: match[2][0],
-        length: match[2].length,
-        indent: match[1].length,
-        info: match[3].trim().split(/\s+/)[0].toLowerCase(),
+        char: (fence as string).charAt(0),
+        length: (fence as string).length,
+        indent: (indent as string).length,
+        info: ((rest as string).trim().split(/\s+/)[0] as string).toLowerCase(),
         start: i,
         body: [],
       };
@@ -72,8 +101,8 @@ export function fencedBlocks(lines) {
 }
 
 /** 0-based indices of every line inside a fenced block, delimiters included. */
-function fencedLines(lines) {
-  const inside = new Set();
+function fencedLines(lines: string[]) {
+  const inside = new Set<number>();
   for (const block of fencedBlocks(lines)) {
     for (let i = block.start; i <= Math.min(block.end, lines.length - 1); i++) inside.add(i);
   }
@@ -82,8 +111,8 @@ function fencedLines(lines) {
 
 // Visible width of a cell line: markdown and HTML decoration takes no space on
 // the rendered page.
-function stripTags(text) {
-  let previous;
+function stripTags(text: string) {
+  let previous: string;
   let current = text;
   do {
     previous = current;
@@ -92,7 +121,7 @@ function stripTags(text) {
   return current;
 }
 
-function visible(text) {
+function visible(text: string) {
   return stripTags(text)
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1') // links become their text
     .replace(/[`*_]/g, '') // code spans, emphasis
@@ -100,11 +129,11 @@ function visible(text) {
     .trim();
 }
 
-const isTableRow = (line) => /^\s*\|.*\|\s*$/.test(line);
-const isSeparator = (line) => /^\s*\|(\s*:?-+:?\s*\|)+\s*$/.test(line);
+const isTableRow = (line: string) => /^\s*\|.*\|\s*$/.test(line);
+const isSeparator = (line: string) => /^\s*\|(\s*:?-+:?\s*\|)+\s*$/.test(line);
 
 /** A row's cells, ignoring the outer pipes and any escaped `\|`. */
-function cells(line) {
+function cells(line: string) {
   return line
     .trim()
     .replace(/^\|/, '')
@@ -119,12 +148,11 @@ function cells(line) {
  * code blocks and separator rows are skipped; a cell is measured per `<br>`
  * segment, because that is what a rendered line is.
  */
-export function overlongTableLines(markdown, max = MAX_LINE) {
-  const findings = [];
+export function overlongTableLines(markdown: string, max: number = MAX_LINE): Finding[] {
+  const findings: Finding[] = [];
   const lines = markdown.split('\n');
   const inFence = fencedLines(lines);
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+  for (const [i, line] of lines.entries()) {
     if (inFence.has(i) || !isTableRow(line) || isSeparator(line)) continue;
     cells(line).forEach((cell, column) => {
       for (const segment of cell.split(/<br\s*\/?>/i)) {
@@ -139,7 +167,7 @@ export function overlongTableLines(markdown, max = MAX_LINE) {
 }
 
 /** One report line per finding, for the terminal and the CI log. */
-export function formatFindings(file, findings, max = MAX_LINE) {
+export function formatFindings(file: string, findings: Finding[], max: number = MAX_LINE): string[] {
   return findings.map(
     (f) =>
       `${file}:${f.line}: table cell (column ${f.column}) has a ${f.width}-character line, limit ${max} — break it with <br>: "${f.text.slice(0, 60)}…"`,
@@ -152,36 +180,36 @@ export function formatFindings(file, findings, max = MAX_LINE) {
  * tree (`dir/**\/*.md`). Node's globSync would do this, but not on every node
  * this package supports.
  */
-function expand(glob) {
+function expand(glob: string): string[] {
   const tree = /^(.*)\/\*\*\/\*(\.[A-Za-z0-9]+)$/.exec(glob);
   const flat = /^(.*)\/\*(\.[A-Za-z0-9]+)$/.exec(glob) ?? /^()\*(\.[A-Za-z0-9]+)$/.exec(glob);
   if (!tree && !flat) return existsSync(glob) && statSync(glob).isFile() ? [glob] : [];
-  const [, dir, extension] = tree ?? flat;
+  const [, dir, extension] = (tree ?? flat) as RegExpExecArray;
   const base = dir || '.';
   if (!existsSync(base)) return [];
   return readdirSync(base, { recursive: Boolean(tree) })
     .map(String)
-    .filter((name) => name.endsWith(extension) && statSync(path.join(base, name)).isFile())
+    .filter((name) => name.endsWith(extension as string) && statSync(path.join(base, name)).isFile())
     .map((name) => (dir ? `${dir}/${name.split(path.sep).join('/')}` : name));
 }
 
 /** The doc set, with the excluded subtrees dropped. */
-export function docFiles(globs = DOC_GLOBS, excludes = DOC_EXCLUDES) {
+export function docFiles(globs: string[] = DOC_GLOBS, excludes: string[] = DOC_EXCLUDES): string[] {
   return [...new Set(globs.flatMap(expand))]
     .filter((file) => !excludes.some((prefix) => file.startsWith(prefix)))
-    .sort();
+    .toSorted();
 }
 
 /**
  * `[--max N] [file...]` as `{ max, files }`: the width limit (MAX_LINE unless
  * given) and the files to check (the whole doc set when none are named).
  */
-export function parseArgs(argv) {
-  const files = [];
+export function parseArgs(argv: string[]): Options {
+  const files: string[] = [];
   let max = MAX_LINE;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] !== '--max') {
-      files.push(argv[i]);
+      files.push(argv[i] as string);
       continue;
     }
     max = Number(argv[++i]);
@@ -190,17 +218,30 @@ export function parseArgs(argv) {
   return { max, files };
 }
 
+/** What `main` reads and writes, each replaceable in a test. */
+export interface DocsTablesIo {
+  log?: (line: string) => void;
+  error?: (line: string) => void;
+  read?: (file: string) => string;
+  listDocs?: () => string[];
+}
+
 /** Command-line entry; returns the exit code. */
 export function main(
-  argv = process.argv.slice(2),
-  { log = console.log, error = console.error, read = (file) => readFileSync(file, 'utf8'), listDocs = docFiles } = {},
-) {
+  argv: string[] = process.argv.slice(2),
+  {
+    log = console.log,
+    error = console.error,
+    read = (file) => readFileSync(file, 'utf8'),
+    listDocs = docFiles,
+  }: DocsTablesIo = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
-  let options;
+  let options: Options;
   try {
     options = parseArgs(argv);
   } catch (e) {
-    error(`docs tables: ${e.message}`);
+    error(`docs tables: ${(e as Error).message}`);
     return 1;
   }
   const { max } = options;

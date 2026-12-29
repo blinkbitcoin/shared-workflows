@@ -8,7 +8,19 @@
 // rather than importing that helper, which a `.ts` configuration Playwright
 // loads through `require()` cannot do in a package without `"type": "module"`.
 
-function required(name, value) {
+import type { PlaywrightTestConfig } from '@playwright/test';
+
+export interface PlaywrightPresetOptions {
+  /** Where the ports and base path are read from; process.env by default. */
+  env?: Record<string, string | undefined>;
+  testDir?: string;
+  /** Starts the mock API at EXPO_PUBLIC_API_URL. */
+  mockApiCommand?: string;
+  /** Serves the export at WEB_PREVIEW_PORT (this package's serve-dist). */
+  previewCommand?: string;
+}
+
+function required(name: string, value: string | undefined) {
   if (!value) {
     throw new Error(
       `${name} is not set. Run the web suite through 'make test-e2e-web' or ` +
@@ -18,19 +30,12 @@ function required(name, value) {
   return value;
 }
 
-/**
- * @param {object} [options]
- * @param {Record<string, string | undefined>} [options.env] where the ports and base path are read from
- * @param {string} [options.testDir]
- * @param {string} [options.mockApiCommand] starts the mock API at EXPO_PUBLIC_API_URL
- * @param {string} [options.previewCommand] serves the export at WEB_PREVIEW_PORT (this package's serve-dist)
- */
 export function createPlaywrightConfig({
   env = process.env,
   testDir = 'e2e/web',
   mockApiCommand = 'pnpm mock-api',
   previewCommand = 'pnpm exec serve-dist',
-} = {}) {
+}: PlaywrightPresetOptions = {}): PlaywrightTestConfig {
   const webPreviewPort = required('WEB_PREVIEW_PORT', env.WEB_PREVIEW_PORT);
   // A deploy export is built for `/<repository>/` (EXPO_PUBLIC_BASE_URL, set by
   // `build-web.yml` on a deploy and handed to this suite too); a pull request's

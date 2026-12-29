@@ -1,19 +1,24 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as anthropic from '../../src/lib/llm-anthropic.mts';
+import type { FetchLike } from '../../src/lib/llm-request.mts';
+
+/** The last request `respond`'s fetch saw, its body parsed. */
+type Sent = { url: string; init: Parameters<FetchLike>[1]; body: Record<string, unknown> };
 
 /** A fetch that answers with `payload` and keeps the last request it saw. */
-const respond =
-  (payload, ok = true, status = 200) =>
-  async (url, init) => {
+function respond(payload: unknown, ok = true, status = 200): FetchLike {
+  return async (url, init) => {
     respond.last = { url, init, body: JSON.parse(init.body) };
     return { ok, status, json: async () => payload };
   };
+}
+respond.last = {} as Sent;
 
 /** Runs `fn` with `globalThis.fetch` replaced, and restores it afterwards. */
-async function withFetch(impl, fn) {
+async function withFetch<T>(impl: FetchLike, fn: () => T) {
   const original = globalThis.fetch;
-  globalThis.fetch = impl;
+  globalThis.fetch = impl as typeof fetch;
   try {
     return await fn();
   } finally {
@@ -21,8 +26,11 @@ async function withFetch(impl, fn) {
   }
 }
 
+/** One request a stub fetch received. */
+type Call = { url: string; init: Parameters<FetchLike>[1] };
+
 /** A fetch that answers once with `payload`, recording the call it received. */
-function stubFetch(payload, calls, ok = true) {
+function stubFetch(payload: unknown, calls: Call[], ok = true): FetchLike {
   return async (url, init) => {
     calls.push({ url, init });
     return { ok, status: ok ? 200 : 500, json: async () => payload };
@@ -30,7 +38,7 @@ function stubFetch(payload, calls, ok = true) {
 }
 
 /** Runs `fn` with the given environment variables set (undefined or empty deletes one), then restores them. */
-async function withEnv(vars, fn) {
+async function withEnv<T>(vars: Record<string, string | undefined>, fn: () => T) {
   const saved = Object.fromEntries(Object.keys(vars).map((key) => [key, process.env[key]]));
   for (const [key, value] of Object.entries(vars)) {
     if (value === undefined || value === '') delete process.env[key];
@@ -60,13 +68,13 @@ const ANSWER = {
 };
 
 test('the anthropic adapter posts the documented Messages API request', async () => {
-  const calls = [];
+  const calls: Call[] = [];
   const text = await withEnv({ ANTHROPIC_API_KEY: 'sk-ant-test' }, () =>
     withFetch(stubFetch(ANSWER, calls), () => anthropic.complete({ system: 'be brief', user: 'the changes' })),
   );
 
   assert.equal(calls.length, 1);
-  const [{ url, init }] = calls;
+  const [{ url, init }] = calls as [Call];
   assert.equal(url, 'https://api.anthropic.com/v1/messages');
   assert.equal(init.method, 'POST');
   assert.equal(init.headers['x-api-key'], 'sk-ant-test');
@@ -144,14 +152,14 @@ test('anthropic: a refusal, an HTTP error and a missing text block all throw', a
 });
 
 test('the anthropic adapter sends an empty key rather than "undefined" and honours a model', async () => {
-  const calls = [];
+  const calls: Call[] = [];
   await withEnv({ ANTHROPIC_API_KEY: '' }, () =>
     withFetch(stubFetch({ content: [{ type: 'text', text: 'ok' }] }, calls), () =>
       anthropic.complete({ system: 's', user: 'u', model: 'claude-haiku-5' }),
     ),
   );
-  assert.equal(calls[0].init.headers['x-api-key'], '');
-  assert.equal(JSON.parse(calls[0].init.body).model, 'claude-haiku-5');
+  assert.equal((calls[0] as Call).init.headers['x-api-key'], '');
+  assert.equal(JSON.parse((calls[0] as Call).init.body).model, 'claude-haiku-5');
 });
 
 test('the anthropic adapter throws on an HTTP failure', async () => {

@@ -2,16 +2,16 @@
 export declare const SKILLS_DIR = ".claude/skills";
 export declare const SUITE = "tests/run.sh";
 /** Each skill's suite under `root`, relative to it, in name order. */
-export declare function findSkillSuites(root: any): string[];
-export declare function parseArgs(argv: any, cwd: any): {
-    root: any;
+export declare function findSkillSuites(root: string): string[];
+export declare function parseArgs(argv: string[], cwd: string): {
+    root: string;
 };
-declare const bash: (suite: any, root: any) => number;
+/** What `main` reads and writes, each replaceable in a test; `run` returns a suite's exit status. */
+export interface SkillsIo {
+    log?: (line: string) => void;
+    error?: (line: string) => void;
+    cwd?: string;
+    run?: (suite: string, root: string) => number;
+}
 /** Command-line entry; returns the exit code. */
-export declare function main(argv?: string[], { log, error, cwd, run }?: {
-    cwd?: string | undefined;
-    error?: ((...data: any[]) => void) | undefined;
-    log?: ((...data: any[]) => void) | undefined;
-    run?: typeof bash | undefined;
-}): number;
-export {};
+export declare function main(argv?: string[], { log, error, cwd, run }?: SkillsIo): number;

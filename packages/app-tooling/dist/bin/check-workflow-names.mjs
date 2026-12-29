@@ -77,7 +77,7 @@ export function problems(workflows, groups) {
 /** Every file in a workflow directory, with its text. */
 function readWorkflows(dir) {
     return readdirSync(dir)
-        .sort()
+        .toSorted()
         .map((file) => ({ file, text: readFileSync(path.join(dir, file), 'utf8') }));
 }
 /** Command-line entry; returns the exit code. */

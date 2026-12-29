@@ -13,11 +13,12 @@ import {
   isExcluded,
   main,
 } from '../../src/bin/check-prebuild.mts';
+import type { PrebuildAssertion } from '../../src/lib/config.mts';
 
 const BIN = fileURLToPath(new URL('../../src/bin/check-prebuild.mts', import.meta.url));
 const work = mkdtempSync(path.join(tmpdir(), 'check-prebuild-'));
 after(() => rmSync(work, { recursive: true, force: true }));
-const put = (root, file, text = '') => {
+const put = (root: string, file: string, text = '') => {
   mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
   writeFileSync(path.join(root, file), text);
 };
@@ -41,7 +42,7 @@ test('each assertion kind holds or fails against the generated files, and every 
   put(dir, 'ios/App/Info.plist', '<key>AppBuildStamp</key>\n<key>EXUpdatesEnabled</key>\n  <false/>');
   put(dir, 'ios/Other/Info.plist', 'nothing');
   put(dir, 'ios/App/Splash.colorset/Contents.json');
-  const ok = [
+  const ok: PrebuildAssertion[] = [
     { kind: 'contains', value: 'AppBuildStamp', file: 'ios/*/Info.plist', message: null },
     { kind: 'absent', value: 'Certificate', file: 'ios/*/Info.plist', message: null },
     { kind: 'pattern', value: '<key>EXUpdatesEnabled</key>\\s*<false/>', file: 'ios/*/Info.plist', message: null },
@@ -108,8 +109,29 @@ const CONFIG = JSON.stringify({
   },
 });
 
-function run(argv, { config = CONFIG, runResult = { status: 0 }, wrong = [] } = {}) {
-  const out = { log: [], error: [], ran: [], copied: [], removed: [], checked: [] };
+type RunResult = { status: number | null; error?: Error };
+type RunOptions = { cwd: string; env: NodeJS.ProcessEnv };
+
+function run(
+  argv: string[],
+  {
+    config = CONFIG,
+    runResult = { status: 0 },
+    wrong = [],
+  }: {
+    config?: string | null;
+    runResult?: RunResult | ((call: number) => RunResult);
+    wrong?: string[] | ((sandbox: string) => string[]);
+  } = {},
+) {
+  const out = {
+    log: [] as string[],
+    error: [] as string[],
+    ran: [] as [string, string[], RunOptions][],
+    copied: [] as [string, string, string[]][],
+    removed: [] as string[],
+    checked: [] as [string, number][],
+  };
   let n = 0;
   const code = main(argv, {
     cwd: '/app',
@@ -140,15 +162,15 @@ test('each scenario gets its own copy, runs the prebuild with its environment, i
     result.copied.map(([, sandbox]) => sandbox),
     ['/tmp/sandbox-default', '/tmp/sandbox-ota'],
   );
-  assert.deepEqual(result.copied[0][2], DEFAULT_EXCLUDE);
-  const [command, args, options] = result.ran[0];
+  assert.deepEqual(result.copied[0]?.[2], DEFAULT_EXCLUDE);
+  const [command, args, options] = result.ran[0] as (typeof result.ran)[number];
   assert.equal(command, './node_modules/.bin/expo');
   assert.deepEqual(args, ['prebuild', '--platform', 'all', '--clean', '--no-install']);
   assert.deepEqual(options, {
     cwd: '/tmp/sandbox-default',
     env: { PATH: '/bin', EXPO_NO_GIT_STATUS: '1', APP_VARIANT: 'production' },
   });
-  assert.equal(result.ran[1][2].env.OTA_ENABLED, 'true');
+  assert.equal(result.ran[1]?.[2]?.env.OTA_ENABLED, 'true');
   assert.deepEqual(result.removed, ['/tmp/sandbox-default', '/tmp/sandbox-ota']);
   // A scenario's own variable wins over the one the runner sets for every prebuild.
   const own = run([], {
@@ -156,7 +178,7 @@ test('each scenario gets its own copy, runs the prebuild with its environment, i
       prebuild: { scenarios: { a: { env: { EXPO_NO_GIT_STATUS: '0' }, assert: [{ exists: 'x' }] } } },
     }),
   });
-  assert.equal(own.ran[0][2].env.EXPO_NO_GIT_STATUS, '0');
+  assert.equal(own.ran[0]?.[2]?.env.EXPO_NO_GIT_STATUS, '0');
 });
 
 test('a failing assertion names the scenario and fails the run, and the other scenarios still run', () => {
@@ -188,7 +210,7 @@ test("--keep leaves the sandbox and says where, and --root reads another directo
     kept.log.filter((line) => line.startsWith('kept ')),
     ['kept /tmp/sandbox-default', 'kept /tmp/sandbox-ota'],
   );
-  const elsewhere = [];
+  const elsewhere: string[] = [];
   main(['--root', '/other'], {
     cwd: '/app',
     read: (file) => {
@@ -209,7 +231,7 @@ test("--keep leaves the sandbox and says where, and --root reads another directo
 test('a missing or wrong configuration exits 2 naming the reason, and a bad argument exits 2 with the usage', () => {
   const none = run([], { config: null });
   assert.equal(none.code, 2);
-  assert.match(none.error[0], /^check-prebuild: app-tooling\.json: no "prebuild" section/);
+  assert.match(none.error[0] as string, /^check-prebuild: app-tooling\.json: no "prebuild" section/);
   const wrong = run([], { config: '{"prebuild":{"scenarios":{}}}' });
   assert.equal(wrong.code, 2);
   for (const argv of [['--nope'], ['--root'], ['x']]) {
@@ -233,9 +255,9 @@ test('a missing or wrong configuration exits 2 naming the reason, and a bad argu
 test('with the defaults it reads the configuration from disk, and a root with none is a configuration error', () => {
   const empty = path.join(work, 'empty');
   mkdirSync(empty);
-  const errors = [];
+  const errors: string[] = [];
   assert.equal(main(['--root', empty], { log() {}, error: (line) => errors.push(line) }), 2);
-  assert.match(errors[0], /no "prebuild" section/);
+  assert.match(errors[0] as string, /no "prebuild" section/);
 });
 
 test('as a program it copies the app, runs the configured command in the copy, and checks what it wrote', () => {
@@ -248,7 +270,7 @@ test('as a program it copies the app, runs the configured command in the copy, a
     'gen.mjs',
     "import { mkdirSync, writeFileSync } from 'node:fs'; mkdirSync('ios/App', { recursive: true }); writeFileSync('ios/App/Info.plist', `stamp ${process.env.APP_VARIANT} ${process.env.EXPO_NO_GIT_STATUS}`);",
   );
-  const config = (contains) => ({
+  const config = (contains: string) => ({
     prebuild: {
       command: ['node', 'gen.mjs'],
       scenarios: {
@@ -275,9 +297,12 @@ test('as a program it copies the app, runs the configured command in the copy, a
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
-  const code = await main(['--help'], { log: (line) => out.push(line), error: (line) => err.push(line) });
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await main(['--help'], {
+    log: (line: string) => out.push(line),
+    error: (line: string) => err.push(line),
+  });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +check-prebuild(?: |$)/m);
   assert.deepEqual(err, []);

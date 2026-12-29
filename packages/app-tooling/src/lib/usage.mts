@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 export const HELP_FLAGS = ['--help', '-h'];
 
 /** Whether any argument asks for the usage. */
-export function wantsHelp(argv) {
+export function wantsHelp(argv: string[]): boolean {
   return argv.some((arg) => HELP_FLAGS.includes(arg));
 }
 
@@ -25,9 +25,9 @@ export function wantsHelp(argv) {
  * The leading `//` comment of a program's source, after its `#!` line, with the
  * comment markers taken off and trailing blank lines dropped.
  */
-export function usage(source) {
+export function usage(source: string): string {
   const lines = source.split('\n');
-  if (lines[0].startsWith('#!')) lines.shift();
+  if ((lines[0] as string).startsWith('#!')) lines.shift();
   const header = [];
   for (const line of lines) {
     if (!line.startsWith('//')) break;
@@ -42,7 +42,7 @@ export function usage(source) {
  * and returns true; otherwise prints nothing and returns false. The caller
  * returns 0 on true.
  */
-export function answerHelp(argv, moduleUrl, print) {
+export function answerHelp(argv: string[], moduleUrl: string, print: (text: string) => void): boolean {
   if (!wantsHelp(argv)) return false;
   print(usage(readFileSync(fileURLToPath(moduleUrl), 'utf8')));
   return true;

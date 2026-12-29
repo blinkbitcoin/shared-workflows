@@ -8,12 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { collectRules, main, parseArgs, parseMakefile, recipeProblem } from '../../src/bin/check-make-recipes.mts';
 
 const BIN = fileURLToPath(new URL('../../src/bin/check-make-recipes.mts', import.meta.url));
-const recipe = (...lines) => ({ recipe: lines.map((text, i) => ({ line: i + 2, text })) });
+const recipe = (...lines: string[]) => ({ recipe: lines.map((text, i) => ({ line: i + 2, text })) });
 
 /** A `read` over an in-memory tree rooted at /repo. */
-const tree = (files) => (file) => files[file] ?? null;
-function run(files, argv = []) {
-  const out = { log: [], error: [] };
+const tree = (files: Record<string, string>) => (file: string) => files[file] ?? null;
+function run(files: Record<string, string>, argv: string[] = []) {
+  const out: { log: string[]; error: string[] } = { log: [], error: [] };
   const code = main(argv, {
     cwd: '/repo',
     read: tree(files),
@@ -80,7 +80,7 @@ test('two recipe lines, a continuation, shell logic and a bare command each fail
     'bash `which x`.sh',
     'bash $(shell ls).sh',
   ]) {
-    assert.match(recipeProblem(recipe(line)), /^holds shell logic: /, line);
+    assert.match(recipeProblem(recipe(line)) as string, /^holds shell logic: /, line);
   }
   assert.equal(recipeProblem(recipe('gitleaks git .')), 'does not call a script or program: gitleaks git .');
   assert.equal(recipeProblem(recipe('bash script.py')), 'does not call a script or program: bash script.py');
@@ -153,7 +153,7 @@ test('main fails on a missing include, a missing Makefile and a bad argument', (
   assert.equal(run({}, ['--nope']).code, 1);
 });
 
-const dirs = [];
+const dirs: string[] = [];
 after(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
@@ -172,14 +172,14 @@ test('runs as a program against a real directory', () => {
 test('the default reader treats a directory with no Makefile as missing', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'make-recipes-empty-'));
   dirs.push(root);
-  const error = [];
+  const error: string[] = [];
   assert.equal(main([], { cwd: root, error: (line) => error.push(line) }), 1);
   assert.deepEqual(error, [`make recipes: no Makefile in ${root}`]);
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], { log: (line) => out.push(line), error: (line) => err.push(line) });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +check-make-recipes(?: |$)/m);

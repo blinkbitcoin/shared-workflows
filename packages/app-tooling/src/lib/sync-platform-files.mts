@@ -17,7 +17,7 @@
 // plist spells out a package type other than APPL). One it cannot read
 // (another build setting in the path, or no file there) is named as unchecked.
 import path from 'node:path';
-import { PLATFORMS, versionAtLeast } from './platforms.mts';
+import { PLATFORMS, type Platforms, versionAtLeast } from './platforms.mts';
 
 /** Build settings only a test bundle has: a unit test's host and loader, a UI test's target. */
 const TEST_BUNDLE = /\b(?:TEST_HOST|BUNDLE_LOADER|TEST_TARGET_NAME) = /;
@@ -35,33 +35,59 @@ export const EXPO_CONFIGURATION_FILES = [
 /** The preset an Expo app's configuration applies them through. */
 export const PLATFORM_VERSIONS_PRESET = '@blinkbitcoin/app-tooling/expo/platform-versions';
 
-const raise = (have, want) => (versionAtLeast(have, want) ? have : want);
+/** A file to rewrite, relative to the app's root; `change` says what it raises. */
+export interface PlatformEdit {
+  path: string;
+  text: string;
+  change: string;
+}
+
+/** What the platform versions need in an app, as platformFilesPlan gives it. */
+export interface PlatformPlan {
+  edits: PlatformEdit[];
+  manual: string[];
+}
+
+/** How the plan reads an app's files. */
+export interface PlatformIo {
+  exists: (file: string) => boolean;
+  read: (file: string) => string | null;
+  list: (dir: string) => string[];
+}
+
+const raise = (have: string, want: string) => (versionAtLeast(have, want) ? have : want);
 
 /** android/build.gradle with the compile and target SDK and the build-tools raised to the shared versions. */
-export function gradleRaised(text, platforms = PLATFORMS) {
+export function gradleRaised(text: string, platforms: Platforms = PLATFORMS): string {
   return text
-    .replace(/(\bcompileSdkVersion\s*=\s*)(\d+)/g, (all, key, have) => key + raise(have, platforms.android.compileSdk))
-    .replace(/(\btargetSdkVersion\s*=\s*)(\d+)/g, (all, key, have) => key + raise(have, platforms.android.targetSdk))
+    .replace(
+      /(\bcompileSdkVersion\s*=\s*)(\d+)/g,
+      (_all, key: string, have: string) => key + raise(have, platforms.android.compileSdk),
+    )
+    .replace(
+      /(\btargetSdkVersion\s*=\s*)(\d+)/g,
+      (_all, key: string, have: string) => key + raise(have, platforms.android.targetSdk),
+    )
     .replace(
       /(\bbuildToolsVersion\s*=\s*["'])([\d.]+)(["'])/g,
-      (all, key, have, quote) => key + raise(have, platforms.android.buildTools) + quote,
+      (_all, key: string, have: string, quote: string) => key + raise(have, platforms.android.buildTools) + quote,
     );
 }
 
 /** The Podfile with `platform :ios` at the shared minimum iOS or above; React Native's own floor is replaced. */
-export function podfileRaised(text, platforms = PLATFORMS) {
+export function podfileRaised(text: string, platforms: Platforms = PLATFORMS): string {
   const want = platforms.ios.deploymentTarget;
-  return text.replace(/^([ \t]*platform[ \t]+:ios[ \t]*,[ \t]*)(.+?)[ \t]*$/m, (all, key, have) => {
+  return text.replace(/^([ \t]*platform[ \t]+:ios[ \t]*,[ \t]*)(.+?)[ \t]*$/m, (all, key: string, have: string) => {
     const version = /^['"]([\d.]+)['"]$/.exec(have)?.[1];
     return version !== undefined && versionAtLeast(version, want) ? all : `${key}'${want}'`;
   });
 }
 
 /** The Xcode project with every IPHONEOS_DEPLOYMENT_TARGET at the shared minimum iOS or above. */
-export function pbxprojRaised(text, platforms = PLATFORMS) {
+export function pbxprojRaised(text: string, platforms: Platforms = PLATFORMS): string {
   return text.replace(
     /(IPHONEOS_DEPLOYMENT_TARGET = )([\d.]+);/g,
-    (all, key, have) => `${key}${raise(have, platforms.ios.deploymentTarget)};`,
+    (_all, key: string, have: string) => `${key}${raise(have, platforms.ios.deploymentTarget)};`,
   );
 }
 
@@ -71,8 +97,13 @@ export function pbxprojRaised(text, platforms = PLATFORMS) {
  * the root, change what it raises); `manual` each step for a human, one line
  * each.
  */
-export function platformFilesPlan(stack, root, io, platforms = PLATFORMS) {
-  const at = (...parts) => path.join(root, ...parts);
+export function platformFilesPlan(
+  stack: string,
+  root: string,
+  io: PlatformIo,
+  platforms: Platforms = PLATFORMS,
+): PlatformPlan {
+  const at = (...parts: string[]) => path.join(root, ...parts);
   if (stack === 'expo') {
     const config = EXPO_CONFIGURATION_FILES.find((name) => io.exists(at(name)));
     if (config === undefined || String(io.read(at(config))).includes(PLATFORM_VERSIONS_PRESET))
@@ -84,8 +115,8 @@ export function platformFilesPlan(stack, root, io, platforms = PLATFORMS) {
       ],
     };
   }
-  const edits = [];
-  const rewrite = (file, raised, change) => {
+  const edits: PlatformEdit[] = [];
+  const rewrite = (file: string, raised: (text: string, platforms: Platforms) => string, change: string) => {
     const text = io.read(at(file));
     if (text === null) return;
     const want = raised(text, platforms);
@@ -99,8 +130,8 @@ export function platformFilesPlan(stack, root, io, platforms = PLATFORMS) {
     );
   }
   rewrite('ios/Podfile', podfileRaised, `platform :ios to ${platforms.ios.deploymentTarget}`);
-  const manual = [];
-  const plists = new Set();
+  const manual: string[] = [];
+  const plists = new Set<string>();
   for (const entry of io.list(at('ios')).filter((name) => name.endsWith('.xcodeproj'))) {
     const project = `ios/${entry}/project.pbxproj`;
     rewrite(project, pbxprojRaised, `IPHONEOS_DEPLOYMENT_TARGET to ${platforms.ios.deploymentTarget}`);
@@ -109,10 +140,12 @@ export function platformFilesPlan(stack, root, io, platforms = PLATFORMS) {
     // make it one.
     for (const settings of String(io.read(at(project)))
       .split('buildSettings = {')
-      .map((chunk) => chunk.split(/\n\s*\};/)[0])
+      .map((chunk) => chunk.split(/\n\s*\};/)[0] as string)
       .filter((chunk) => !TEST_BUNDLE.test(chunk))) {
       for (const [, name] of settings.matchAll(/INFOPLIST_FILE = "?([^";\n]+)"?;/g)) {
-        plists.add(`ios/${name.replace(/^\$(?:\(SRCROOT\)|\{SRCROOT\}|\(PROJECT_DIR\)|\{PROJECT_DIR\})\//, '')}`);
+        plists.add(
+          `ios/${(name as string).replace(/^\$(?:\(SRCROOT\)|\{SRCROOT\}|\(PROJECT_DIR\)|\{PROJECT_DIR\})\//, '')}`,
+        );
       }
     }
   }

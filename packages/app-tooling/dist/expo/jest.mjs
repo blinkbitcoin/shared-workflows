@@ -157,7 +157,8 @@ export function scriptTransform(appRoot) {
     catch {
         return {};
     }
-    const entry = requireFrom(appRoot)(presetFile).transform?.[SCRIPT_TRANSFORM];
+    const preset = requireFrom(appRoot)(presetFile);
+    const entry = preset.transform?.[SCRIPT_TRANSFORM];
     if (!Array.isArray(entry))
         return {};
     const [transformer, options = {}] = entry;
@@ -216,20 +217,7 @@ export const FAKE_TIMERS = { doNotFake: ['queueMicrotask'] };
  * except the packages that have to be transformed.
  */
 export const transformIgnorePattern = (packages) => `node_modules/(?!\\.pnpm/)(?!${packages.join('|')})`;
-/**
- * The effective Jest configuration.
- *
- * @param {object} [options]
- * @param {string[]} [options.setupFiles] the app project's `setupFiles` (environment variables)
- * @param {string[]} [options.setupFilesAfterEnv] the app project's own setup files; the console guard is appended
- * @param {Record<string, string>} [options.moduleNameMapper] the app's aliases, matched after msw 3's `fetch` mapping (the same key replaces it) and before the Expo stand-ins
- * @param {string[]} [options.coveragePathIgnorePatterns] appended to the generic list, in both projects
- * @param {string[]} [options.testPathIgnorePatterns] appended to the app project's generic list
- * @param {string[]} [options.transformPackages] more packages the app project has to transform
- * @param {string[]} [options.collectCoverageFrom] replaces the generic list
- * @param {boolean} [options.consoleGuard] false leaves the silent-tests guard out (an adopting repository with noisy suites)
- * @param {string} [options.appRoot] where jest-expo and msw are read from; the working directory, where Jest and jest-expo run, by default
- */
+/** The effective Jest configuration. */
 export function createJestConfig({ setupFiles = [], setupFilesAfterEnv = [], moduleNameMapper = {}, coveragePathIgnorePatterns = [], testPathIgnorePatterns = [], transformPackages = [], collectCoverageFrom = COLLECT_COVERAGE_FROM, consoleGuard = true, appRoot = process.cwd(), } = {}) {
     const coverageIgnores = [...COVERAGE_PATH_IGNORE_PATTERNS, ...coveragePathIgnorePatterns];
     // Last on purpose: its `afterEach` then runs after RNTL's auto-cleanup and
@@ -262,9 +250,7 @@ export function createJestConfig({ setupFiles = [], setupFilesAfterEnv = [], mod
                     '\\.mjs$': 'babel-jest',
                     ...scriptTransform(appRoot),
                 },
-                transformIgnorePatterns: [
-                    transformIgnorePattern([...TRANSFORM_PACKAGES, ...transformPackages]),
-                ],
+                transformIgnorePatterns: [transformIgnorePattern([...TRANSFORM_PACKAGES, ...transformPackages])],
                 testPathIgnorePatterns: [...TEST_PATH_IGNORE_PATTERNS, ...testPathIgnorePatterns],
                 modulePathIgnorePatterns: [...IGNORED_DIRECTORIES],
                 coveragePathIgnorePatterns: coverageIgnores,

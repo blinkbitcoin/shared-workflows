@@ -90,7 +90,7 @@ jobs:
       # The release PR's CI already ran these, but a merge that skipped or
       # bypassed it would otherwise publish code no test has seen. The same
       # toolchain and targets as self-unit.yml's Package and Ruby jobs: the
-      # node:test suites at 100% coverage (package.test.mjs also holds every
+      # node:test suites at 100% coverage (package.test.mts also holds every
       # export to the `files` list), then the fastlane lanes the package ships.
       #
       # The mise cache stays on here, by choice, though mise-action's README
@@ -105,7 +105,7 @@ jobs:
         uses: jdx/mise-action@v5
 
       - name: Test the package
-        run: make test-package
+        run: make test-app-tooling
 
       - name: Test the fastlane lanes the package ships
         run: make test-fastlane

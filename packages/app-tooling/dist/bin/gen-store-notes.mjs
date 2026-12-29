@@ -42,7 +42,6 @@ import { isProgram } from '../lib/is-program.mjs';
 import { parseEffort, parseExtraParams } from '../lib/llm.mjs';
 import { rewriteNotes } from '../lib/store-notes-rewrite.mjs';
 import { answerHelp } from '../lib/usage.mjs';
-/** Store caps, in characters -- which is how both stores count. */
 export const STORE_LIMITS = { testflight: 4000, play: 500, appstore: 4000 };
 /** Must stay byte-identical to STORE_NOTES_SUFFIX in the consumer's fastlane/lanes/shared.rb. */
 export const TRUNCATION_SUFFIX = ' [+more on GitHub]';
@@ -128,7 +127,7 @@ export function cleanText(raw) {
     text = text.replace(/[\s(,;:-]+$/, '').trim();
     if (!text)
         return '';
-    const sentence = text[0].toUpperCase() + text.slice(1);
+    const sentence = text.charAt(0).toUpperCase() + text.slice(1);
     return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
 }
 /**
@@ -170,7 +169,7 @@ export function limitText(text, limit) {
     const window = value.slice(0, limit - TRUNCATION_SUFFIX.length);
     let boundary = -1;
     for (let i = window.length - 1; i >= 0; i -= 1) {
-        if (/\s/.test(window[i])) {
+        if (/\s/.test(window.charAt(i))) {
             boundary = i;
             break;
         }
@@ -212,7 +211,8 @@ export function parseCommits(subjects) {
         const match = CONVENTIONAL_SUBJECT.exec(line);
         if (!match)
             continue;
-        const [, rawType, , , described] = match;
+        const rawType = match[1];
+        const described = match[4];
         const type = rawType.toLowerCase();
         const userVisible = USER_VISIBLE_MARKER.test(described);
         // `revert: feat(x): thing` carries the reverted commit's own header, which
@@ -330,7 +330,7 @@ export function discoverLocales(dir = path.resolve(IOS_METADATA_DIR)) {
     const locales = readdirSync(dir, { withFileTypes: true })
         .filter((entry) => entry.isDirectory() && /^[a-z]{2}(-[A-Za-z]{2,4})?$/.test(entry.name))
         .map((entry) => entry.name)
-        .sort();
+        .toSorted();
     return locales.length ? locales : ['en-US'];
 }
 /** `{locale: {testflight, play, appstore}}` from one text per locale. */
@@ -399,9 +399,10 @@ export function parseArgs(argv) {
         const arg = argv[i];
         const next = () => {
             i += 1;
-            if (argv[i] === undefined)
+            const value = argv[i];
+            if (value === undefined)
                 throw new Error(`${arg} needs a value`);
-            return argv[i];
+            return value;
         };
         if (SOURCE_FLAGS.includes(arg))
             sources.push(arg);
@@ -409,7 +410,7 @@ export function parseArgs(argv) {
             options.fromBody = next();
         else if (arg === '--from-commits') {
             options.fromCommits = true;
-            if (argv[i + 1] && !argv[i + 1].startsWith('--'))
+            if (argv[i + 1] && !argv[i + 1]?.startsWith('--'))
                 options.range = next();
         }
         else if (arg === '--tag')
@@ -483,12 +484,17 @@ export function fetchBody({ tag, pr }, { cwd = process.cwd(), exec = execFileSyn
     try {
         body = exec('gh', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     }
-    catch (failure) {
+    catch (caught) {
+        const failure = caught;
         if (failure.code === 'ENOENT') {
-            throw new Error('gh is not installed: --tag and --pr read the body with the GitHub CLI (https://cli.github.com)');
+            throw new Error('gh is not installed: --tag and --pr read the body with the GitHub CLI (https://cli.github.com)', {
+                cause: caught,
+            });
         }
-        const reason = String(failure.stderr || failure.message).trim().split('\n')[0];
-        throw new Error(`gh ${kind} view ${id} failed: ${reason}`);
+        const reason = String(failure.stderr || failure.message)
+            .trim()
+            .split('\n')[0];
+        throw new Error(`gh ${kind} view ${id} failed: ${reason}`, { cause: caught });
     }
     if (!String(body).trim())
         throw new Error(`the body of ${what} is empty`);

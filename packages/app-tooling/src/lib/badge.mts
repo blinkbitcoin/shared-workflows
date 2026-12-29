@@ -1,8 +1,8 @@
 // Pure badge logic: thresholds, the GitHub-result map and the SVG renderer.
 // The programs in bin/ (gen-badges, gen-coverage-badge, gen-status-badge) and
-// lib/security-badge.mjs wrap it with file reads/writes, environment reads and
+// lib/security-badge.mts wrap it with file reads/writes, environment reads and
 // exit codes, so the arithmetic and the markup are unit tested without touching
-// the filesystem (`badge.test.mjs`).
+// the filesystem (`badge.test.mts`).
 //
 // Why the SVG is rendered here instead of depending on `badge-maker`: the
 // format is small, fully specified by the output we need (a shields.io "flat"
@@ -32,12 +32,50 @@ export const COLORS = {
   blue: '#007ec6',
 };
 
+/** The name of one of `COLORS`. */
+export type BadgeColor = keyof typeof COLORS;
+
+/** What one badge says; `color` is a name from COLORS, checked when it is rendered. */
+export interface Badge {
+  label: string;
+  message: string;
+  color: string;
+}
+
+/** The text and colour one result stands for. */
+export interface BadgeStyle {
+  message: string;
+  color: BadgeColor;
+}
+
+/** A coverage number that has no measurement behind it. */
+export type Placeholder = keyof typeof PLACEHOLDERS;
+
+/** The coverage badge's text, colour and the line that explains them. */
+export interface Coverage {
+  message: string;
+  color: string;
+  detail: string;
+}
+
+/** What `coverage-summary.json` holds that the badge reads. */
+export interface CoverageSummary {
+  total?: { lines?: { covered?: number; total?: number } };
+}
+
+/** check-security.yml's verdict line, as far as the badge reads it. */
+interface VerdictLine {
+  verdict?: string;
+  highest?: string;
+  canBlock?: boolean;
+}
+
 /** Coverage placeholders CI renders when there is no measured number. */
-export const PLACEHOLDERS = { failing: 'red', pending: 'yellow' };
+export const PLACEHOLDERS = { failing: 'red', pending: 'yellow' } as const;
 
 // GitHub job results -> badge text/colour. Anything else (a typo, a future
 // result value) is an error rather than a silently green badge.
-export const STATUS_RESULTS = {
+export const STATUS_RESULTS: Record<'success' | 'failure' | 'cancelled' | 'skipped', BadgeStyle> = {
   success: { message: 'passing', color: 'brightgreen' },
   failure: { message: 'failing', color: 'red' },
   cancelled: { message: 'cancelled', color: 'lightgrey' },
@@ -48,7 +86,10 @@ export const STATUS_RESULTS = {
 // text/colour, plus `disabled`, which a caller sends when it has switched the
 // gate off. `informational` takes its message from the highest
 // severity instead. Anything else throws, like STATUS_RESULTS.
-export const SECURITY_VERDICTS = {
+export const SECURITY_VERDICTS: Record<
+  'pass' | 'informational' | 'skipped' | 'fail' | 'disabled',
+  { message: string | null; color: BadgeColor }
+> = {
   pass: { message: 'passing', color: 'brightgreen' },
   informational: { message: null, color: 'yellow' },
   skipped: { message: 'skipped', color: 'lightgrey' },
@@ -59,22 +100,24 @@ export const SECURITY_VERDICTS = {
 const FINDING_SEVERITIES = ['low', 'medium', 'high', 'critical'];
 
 /** check-security.yml's verdict output (one line of JSON) -> the badge. */
-export function securityBadgeFor(raw, label = 'Security') {
-  let value;
+export function securityBadgeFor(raw: string, label = 'Security'): Badge {
+  let value: VerdictLine;
   try {
-    value = JSON.parse(raw);
+    value = JSON.parse(raw) as VerdictLine;
   } catch {
     throw new BadgeError(`security badge: the verdict is not JSON: ${raw}`);
   }
-  const known = SECURITY_VERDICTS[value?.verdict];
+  const known = SECURITY_VERDICTS[value?.verdict as keyof typeof SECURITY_VERDICTS];
   if (!known) {
     throw new BadgeError(
       `security badge: unknown verdict in ${raw} — expected one of ${Object.keys(SECURITY_VERDICTS).join(', ')}`,
     );
   }
-  let { message, color } = known;
+  // Only `informational` has no message of its own, and it is given one below.
+  let message = known.message as string;
+  let color: BadgeColor = known.color;
   if (value.verdict === 'informational') {
-    if (!FINDING_SEVERITIES.includes(value.highest)) {
+    if (!FINDING_SEVERITIES.includes(value.highest as string)) {
       throw new BadgeError(`security badge: informational needs a finding severity, got ${raw}`);
     }
     message = `${value.highest} findings`;
@@ -88,7 +131,7 @@ export function securityBadgeFor(raw, label = 'Security') {
   return { label, message, color };
 }
 
-export function colorFor(pct) {
+export function colorFor(pct: number): BadgeColor {
   if (pct >= 100) return 'brightgreen';
   if (pct >= 90) return 'green';
   if (pct >= 80) return 'yellowgreen';
@@ -96,7 +139,7 @@ export function colorFor(pct) {
   return 'red';
 }
 
-export function formatPercent(pct) {
+export function formatPercent(pct: number): string {
   const fixed = pct.toFixed(1);
   return `${fixed.endsWith('.0') ? fixed.slice(0, -2) : fixed}%`;
 }
@@ -105,14 +148,14 @@ export function formatPercent(pct) {
  * argv -> the requested placeholder status, or null when `--status` is absent.
  * Throws BadgeError on an unrecognised value; the CLI prints it and exits 1.
  */
-export function parseStatus(argv) {
+export function parseStatus(argv: readonly string[]): Placeholder | null {
   const i = argv.indexOf('--status');
   if (i === -1) return null;
   const status = argv[i + 1];
-  if (!(status in PLACEHOLDERS)) {
+  if (!((status as string) in PLACEHOLDERS)) {
     throw new BadgeError(`gen-coverage-badge: --status must be one of ${Object.keys(PLACEHOLDERS).join(', ')}`);
   }
-  return status;
+  return status as Placeholder;
 }
 
 /**
@@ -120,7 +163,7 @@ export function parseStatus(argv) {
  * detail }`. Line coverage, because that is what the README badge has always
  * claimed to show and what `jest.config.ts` enforces first.
  */
-export function coverageFrom(summary) {
+export function coverageFrom(summary: CoverageSummary | null | undefined): Coverage {
   const lines = summary?.total?.lines;
   if (!lines || typeof lines.covered !== 'number' || typeof lines.total !== 'number') {
     throw new BadgeError(
@@ -153,7 +196,7 @@ export function coverageFrom(summary) {
 // without the font.
 const DEFAULT_WIDTH = 11;
 // One row per character class, so it reads as the table it is.
-const CHAR_WIDTHS = {
+const CHAR_WIDTHS: Record<string, number> = {
   ' ': 3.93,
   '!': 4.58,
   '"': 5.6,
@@ -252,25 +295,30 @@ const CHAR_WIDTHS = {
 };
 
 /** Rendered width of `text` in 11px Verdana, rounded up to whole pixels. */
-export function textWidth(text) {
+export function textWidth(text: unknown): number {
   let total = 0;
   for (const ch of String(text)) total += CHAR_WIDTHS[ch] ?? DEFAULT_WIDTH;
   return Math.ceil(total);
 }
 
-export function escapeXml(value) {
+export function escapeXml(value: unknown): string {
   return String(value).replace(
     /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c],
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c] as string,
   );
 }
+
+/** One glyph run and its shadow, `len` tenths of a pixel wide. */
+const textRun = (x: number, len: number, body: string): string =>
+  `<text aria-hidden="true" x="${x}" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="${len}">${body}</text>` +
+  `<text x="${x}" y="140" transform="scale(.1)" textLength="${len}">${body}</text>`;
 
 /**
  * One shields.io-shaped "flat" badge. `color` is a name from COLORS; an unknown
  * one is a BadgeError rather than a badge with no fill at all.
  */
-export function renderBadgeSvg({ label, message, color }) {
-  const fill = COLORS[color];
+export function renderBadgeSvg({ label, message, color }: Badge): string {
+  const fill = COLORS[color as BadgeColor];
   if (!fill) {
     throw new BadgeError(`badge: unknown colour "${color}" — expected one of ${Object.keys(COLORS).join(', ')}`);
   }
@@ -285,9 +333,6 @@ export function renderBadgeSvg({ label, message, color }) {
   const labelX = labelBox * 5;
   const messageX = (labelBox + messageBox / 2) * 10;
   const alt = `${escapeXml(label)}: ${escapeXml(message)}`;
-  const text = (x, len, body) =>
-    `<text aria-hidden="true" x="${x}" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="${len}">${body}</text>` +
-    `<text x="${x}" y="140" transform="scale(.1)" textLength="${len}">${body}</text>`;
   // viewBox as well as width/height: shields.io omits it, but without one a
   // consumer who gives the <img> a CSS width gets a stretched viewport around
   // fixed-size content instead of a scaled badge.
@@ -301,14 +346,14 @@ export function renderBadgeSvg({ label, message, color }) {
 <rect width="${width}" height="20" fill="url(#s)"/>
 </g>
 <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="110">
-${text(labelX, labelText * 10, escapeXml(label))}
-${text(messageX, messageText * 10, escapeXml(message))}
+${textRun(labelX, labelText * 10, escapeXml(label))}
+${textRun(messageX, messageText * 10, escapeXml(message))}
 </g>
 </svg>
 `;
 }
 
 /** The shields.io endpoint JSON for the same badge, written next to the SVG. */
-export function renderBadgeJson({ label, message, color }) {
+export function renderBadgeJson({ label, message, color }: Badge): string {
   return `${JSON.stringify({ schemaVersion: 1, label, message, color }, null, 2)}\n`;
 }

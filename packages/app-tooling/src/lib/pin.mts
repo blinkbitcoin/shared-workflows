@@ -12,6 +12,52 @@
 
 export const SHARED = 'blinkbitcoin/shared-workflows';
 
+/** One `uses:` line that calls a shared workflow. */
+export interface Pin {
+  line: number;
+  workflow: string;
+  ref: string;
+  comment: string;
+}
+
+/** A workflow file of the consumer. */
+export interface Caller {
+  name: string;
+  text: string;
+}
+
+/** A Pin with the file it is in. */
+export interface CallerPin extends Pin {
+  file: string;
+}
+
+/** The one ref every call uses, or why there is none. */
+export interface WorkflowsPin {
+  pin: string | null;
+  problems: string[];
+}
+
+/** The dependency tables of a consumer's package.json. */
+export interface Manifest {
+  dependencies?: Record<string, unknown>;
+  devDependencies?: Record<string, unknown>;
+}
+
+export type DependencyField = keyof Manifest;
+
+/** One of this family's packages as a consumer's package.json takes it. */
+export interface FamilyDependency {
+  name: string;
+  field: DependencyField;
+  spec: string;
+}
+
+/** A FamilyDependency whose spec points at shared-workflows, with what it pins. */
+export interface SharedDependency extends FamilyDependency {
+  commit: string | null;
+  dir: string | null;
+}
+
 // GitHub Actions takes the value bare, "double-quoted" or 'single-quoted'; the
 // quote, when there is one, closes right after the ref, before any comment.
 const USES_LINE =
@@ -22,12 +68,12 @@ const USES_LINE =
  * `{ line, workflow, ref, comment }`, `comment` being '' when there is none.
  * The value may be bare or in single or double quotes.
  */
-export function pinsIn(text) {
-  const pins = [];
+export function pinsIn(text: string): Pin[] {
+  const pins: Pin[] = [];
   for (const [index, line] of text.split('\n').entries()) {
     const match = USES_LINE.exec(line);
     if (match) {
-      const [, , workflow, ref, comment = ''] = match;
+      const [, , workflow, ref, comment = ''] = match as string[] as [string, string, string, string, string?];
       pins.push({ line: index + 1, workflow, ref, comment });
     }
   }
@@ -38,12 +84,12 @@ export function pinsIn(text) {
  * Every call the callers (`[{ name, text }]`) make to shared-workflows, as
  * pinsIn gives them, each with the `file` it is in.
  */
-export function callerPins(callers) {
+export function callerPins(callers: Caller[]): CallerPin[] {
   return callers.flatMap(({ name, text }) => pinsIn(text).map((pin) => ({ ...pin, file: name })));
 }
 
 /** Whether `ref` is a full commit SHA rather than a tag or branch. */
-export function isCommit(ref) {
+export function isCommit(ref: string): boolean {
   return /^[0-9a-f]{40}$/.test(ref);
 }
 
@@ -56,13 +102,13 @@ export function isCommit(ref) {
  * on their commit (decision app-0024). `pin` is null when `problems` is not
  * empty.
  */
-export function workflowsPin(callers) {
+export function workflowsPin(callers: Caller[]): WorkflowsPin {
   const pins = callerPins(callers);
   if (pins.length === 0) return { pin: null, problems: ['no workflow calls shared-workflows'] };
   // Each ref that is not a full SHA is named once, with every call on it: an
   // app wholly on @v0 gets one line, not one per call.
-  const notCommits = new Map();
-  const unlabelled = [];
+  const notCommits = new Map<string, string[]>();
+  const unlabelled: string[] = [];
   for (const pin of pins) {
     const at = `${pin.file}:${pin.line}`;
     if (!isCommit(pin.ref)) notCommits.set(pin.ref, [...(notCommits.get(pin.ref) ?? []), at]);
@@ -77,7 +123,7 @@ export function workflowsPin(callers) {
   if (refs.length > 1) {
     problems.push(`the calls pin ${refs.length} refs (${refs.join(', ')}): CI would test one and CD run another`);
   }
-  return { pin: problems.length === 0 ? refs[0] : null, problems };
+  return { pin: problems.length === 0 ? (refs[0] as string) : null, problems };
 }
 
 const SPEC = /^github:blinkbitcoin\/shared-workflows#([^&]+)&path:(\/packages\/[\w.-]+)$/;
@@ -90,9 +136,9 @@ const SPEC = /^github:blinkbitcoin\/shared-workflows#([^&]+)&path:(\/packages\/[
  * `~/src/github.com/blinkbitcoin/shared-workflows` names it), so it is
  * linkedDeps' and never one of these.
  */
-export function sharedDeps(pkg) {
-  const found = [];
-  for (const field of ['dependencies', 'devDependencies']) {
+export function sharedDeps(pkg: Manifest | null | undefined): SharedDependency[] {
+  const found: SharedDependency[] = [];
+  for (const field of ['dependencies', 'devDependencies'] as const) {
     for (const [name, spec] of Object.entries(pkg?.[field] ?? {})) {
       if (typeof spec !== 'string' || !spec.includes(SHARED) || spec.startsWith('link:')) continue;
       const match = SPEC.exec(spec);
@@ -103,7 +149,7 @@ export function sharedDeps(pkg) {
 }
 
 /** The dependency spec that takes the package in `dir` from shared-workflows at `commit`. */
-export function specFor(commit, dir) {
+export function specFor(commit: string, dir: string): string {
   return `github:${SHARED}#${commit}&path:${dir}`;
 }
 
@@ -112,14 +158,14 @@ export function specFor(commit, dir) {
  * (`sync-tooling --from`). The path is absolute, so the spec means the same
  * wherever pnpm runs and whatever --root the app was given.
  */
-export function linkSpec(dir) {
+export function linkSpec(dir: string): string {
   return `link:${dir}`;
 }
 
 /** This family's packages among `pkg`'s dependencies that are linked to a local directory, as `{ name, field, spec }`. */
-export function linkedDeps(pkg) {
-  const found = [];
-  for (const field of ['dependencies', 'devDependencies']) {
+export function linkedDeps(pkg: Manifest | null | undefined): FamilyDependency[] {
+  const found: FamilyDependency[] = [];
+  for (const field of ['dependencies', 'devDependencies'] as const) {
     for (const [name, spec] of Object.entries(pkg?.[field] ?? {})) {
       if (name.startsWith('@blinkbitcoin/') && typeof spec === 'string' && spec.startsWith('link:'))
         found.push({ name, field, spec });
@@ -129,7 +175,7 @@ export function linkedDeps(pkg) {
 }
 
 /** The tarball pnpm resolves that spec to, as its lockfile writes it. */
-export function tarballFor(commit, dir) {
+export function tarballFor(commit: string, dir: string): string {
   return `https://codeload.github.com/${SHARED}/tar.gz/${commit}#path:${dir}`;
 }
 
@@ -140,7 +186,7 @@ export function tarballFor(commit, dir) {
  * (measured; its fetch timeout does not lengthen it), and keeps the entry on
  * every later install until `pnpm update` resolves the package again.
  */
-export function gitFor(commit, dir) {
+export function gitFor(commit: string, dir: string): string {
   return `git+https://github.com/${SHARED}.git#${commit}&path:${dir}`;
 }
 
@@ -152,9 +198,9 @@ export function gitFor(commit, dir) {
  * folds the innermost groups into a NUL placeholder until only placeholders
  * remain; an empty group, whitespace or anything outside a group is refused.
  */
-function isPeerSuffix(suffix) {
+function isPeerSuffix(suffix: string): boolean {
   let rest = suffix;
-  for (let previous; previous !== rest; ) {
+  for (let previous: string | undefined; previous !== rest; ) {
     previous = rest;
     rest = rest.replace(/\([^()\s]+\)/g, '\0');
   }
@@ -168,15 +214,15 @@ function isPeerSuffix(suffix) {
  * or the peers themselves, nested, when pnpm does not hash them). Anything else
  * after the tarball, such as a longer path, is another package.
  */
-export function locksAt(lockfile, commit, dir) {
+export function locksAt(lockfile: string, commit: string, dir: string): boolean {
   return locksVersion(lockfile, tarballFor(commit, dir));
 }
 
 /** Whether an importer's `version:` line in `lockfile` is `version`, alone or with a peer suffix. */
-function locksVersion(lockfile, version) {
+function locksVersion(lockfile: string, version: string): boolean {
   const escaped = version.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
   const lines = lockfile.matchAll(new RegExp(`version: ${escaped}(\\S*)\n`, 'g'));
-  return [...lines].some(([, suffix]) => isPeerSuffix(suffix));
+  return [...lines].some((line) => isPeerSuffix(line[1] as string));
 }
 
 /**
@@ -184,7 +230,15 @@ function locksVersion(lockfile, version) {
  * then each of this family's packages in package.json and in the lockfile.
  * `lockfile` is the text of pnpm-lock.yaml, or null when there is none.
  */
-export function pinProblems({ callers, pkg, lockfile }) {
+export function pinProblems({
+  callers,
+  pkg,
+  lockfile,
+}: {
+  callers: Caller[];
+  pkg: Manifest | null | undefined;
+  lockfile: string | null;
+}): string[] {
   // A link points at one laptop's clone: it installs nowhere else, so it is a
   // problem whatever the workflows pin.
   const linked = linkedDeps(pkg).map(
@@ -222,10 +276,10 @@ export function pinProblems({ callers, pkg, lockfile }) {
  * tag or branch of the listing. A full SHA is taken as it is. An annotated
  * tag's peeled line (`^{}`) is its commit.
  */
-export function refFromRemote(listing, ref) {
-  const refs = new Map();
+export function refFromRemote(listing: string, ref: string): { commit: string; version: string | null } | null {
+  const refs = new Map<string, string>();
   for (const line of listing.split('\n')) {
-    const [sha, name] = line.split('\t');
+    const [sha, name] = line.split('\t') as [string, string?];
     if (!name) continue;
     if (name.endsWith('^{}')) refs.set(name.slice(0, -3), sha);
     else if (!refs.has(name)) refs.set(name, sha);
@@ -235,6 +289,6 @@ export function refFromRemote(listing, ref) {
   const versions = [...refs]
     .filter(([name, sha]) => sha === commit && /^refs\/tags\/v\d+\.\d+\.\d+$/.test(name))
     .map(([name]) => name.slice('refs/tags/'.length))
-    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+    .toSorted((a, b) => b.localeCompare(a, 'en', { numeric: true }));
   return { commit, version: versions[0] ?? null };
 }

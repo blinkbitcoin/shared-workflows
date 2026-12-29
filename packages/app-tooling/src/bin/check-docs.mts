@@ -44,22 +44,53 @@
 // rather than passing silently, so "no warning" is never mistaken for "nothing
 // to warn about"; a repository with no remote, where the base can never
 // resolve, stays quiet.
-import { spawnSync } from 'node:child_process';
+import { type StdioOptions, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ConfigError, CONFIG_FILE, readSection, stringList, stringMap } from '../lib/config.mts';
+import { CONFIG_FILE, ConfigError, readSection, stringList, stringMap } from '../lib/config.mts';
 import { isProgram } from '../lib/is-program.mts';
+import { documentedTargets, expandIncludes } from '../lib/makefile.mts';
 import { readAtRef, readWorkingCopy, structuralManifests } from '../lib/manifest-structural.mts';
 import { includedSharedTargets } from '../lib/sync-files.mts';
-import { documentedTargets, expandIncludes } from '../lib/makefile.mts';
 import { answerHelp } from '../lib/usage.mts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
+/** The arguments, with the `docs` section filled in where no flag was given. */
+export interface Options {
+  root: string;
+  architecture: string[];
+  docs: string;
+  agents: string;
+  defaultBranch: string;
+  allowTargetNames: string[];
+}
+
+/** What a git run answered; a git that cannot start has a null status. */
+export interface GitResult {
+  status: number | null;
+  stdout: string;
+}
+
+/** Where a program or git runs. */
+export interface RunOptions {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  stdio?: StdioOptions;
+}
+
+/** What the advisory reads: the environment, git, and a file at a commit and now. */
+export interface FreshnessIo {
+  env: NodeJS.ProcessEnv;
+  git: (args: string[]) => GitResult;
+  readAt: (ref: string, file: string) => object | null | undefined;
+  readNow: (file: string) => object | null | undefined;
+}
+
 /** The arguments, as `{ root, architecture, docs, agents, defaultBranch, allowTargetNames }`. */
-export function parseArgs(argv, cwd) {
-  const options = {
+export function parseArgs(argv: string[], cwd: string): Options {
+  const options: Options = {
     root: cwd,
     architecture: [],
     docs: 'docs/',
@@ -76,7 +107,7 @@ export function parseArgs(argv, cwd) {
     else if (arg === '--agents' && value) options.agents = value;
     else if (arg === '--default-branch' && value) options.defaultBranch = value;
     else if (arg === '--allow-target-name' && /^[a-zA-Z0-9_.-]+=\s*\S/.test(value ?? ''))
-      options.allowTargetNames.push(value);
+      options.allowTargetNames.push(value as string);
     else {
       throw new Error(
         `unexpected ${[arg, value].filter(Boolean).join(' ')}: pass --root DIR, --architecture PREFIX, --docs PREFIX, --agents FILE, --default-branch NAME and --allow-target-name TARGET=REASON`,
@@ -90,10 +121,11 @@ export function parseArgs(argv, cwd) {
  * The options with the `docs` section of the configuration file under each
  * field no flag set, or a ConfigError naming what is wrong with the section.
  */
-export function withConfig(options, section) {
+export function withConfig(options: Options, section: Record<string, unknown> | null): Options {
   if (section === null) return options;
-  const architecture = section.architecture === undefined ? [] : stringList(section.architecture, 'docs.architecture');
-  const allowed =
+  const architecture: string[] =
+    section.architecture === undefined ? [] : stringList(section.architecture, 'docs.architecture');
+  const allowed: Record<string, string> =
     section.allowTargetNames === undefined ? {} : stringMap(section.allowTargetNames, 'docs.allowTargetNames');
   for (const target of Object.keys(allowed)) {
     if (!/^[a-zA-Z0-9_.-]+$/.test(target))
@@ -113,13 +145,13 @@ export function withConfig(options, section) {
  * git in `cwd`, as `{ status, stdout }`. A git that cannot start has a null
  * status, which every caller reads as a failure before it reads the output.
  */
-export function runGit(args, { cwd, env }) {
+export function runGit(args: string[], { cwd, env }: RunOptions): GitResult {
   const result = spawnSync('git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   return { status: result.status, stdout: result.stdout };
 }
 
 /** One of this package's programs, run in `cwd` with its output passed through; returns its exit status. */
-export function runProgram(name, args, { cwd, env, stdio = 'inherit' }) {
+export function runProgram(name: string, args: string[], { cwd, env, stdio = 'inherit' }: RunOptions): number | null {
   return spawnSync(process.execPath, [path.join(HERE, `${name}${path.extname(import.meta.filename)}`), ...args], {
     cwd,
     env,
@@ -131,12 +163,15 @@ export function runProgram(name, args, { cwd, env, stdio = 'inherit' }) {
  * The advisory: what it says, one line each (empty when there is nothing to
  * say). `git(args)` runs git in the repository.
  */
-export function freshness({ architecture, docs, defaultBranch }, { env, git, readAt, readNow }) {
-  const notice = (message) => [env.CI ? `::notice::${message}` : `notice: ${message}`];
+export function freshness(
+  { architecture, docs, defaultBranch }: Pick<Options, 'architecture' | 'docs' | 'defaultBranch'>,
+  { env, git, readAt, readNow }: FreshnessIo,
+): string[] {
+  const notice = (message: string) => [env.CI ? `::notice::${message}` : `notice: ${message}`];
   // CI checks out at depth 1, and two depth-1 tips share no ancestor, so the
   // range would be unreadable without a deepen. `--deepen` is an error on a
   // complete clone, hence the plain fetch after it.
-  const deepen = (...refspec) => {
+  const deepen = (...refspec: string[]) => {
     if (git(['fetch', '-q', '--no-tags', '--deepen=50', 'origin', ...refspec]).status === 0) return;
     git(['fetch', '-q', '--no-tags', 'origin', ...refspec]);
   };
@@ -172,7 +207,7 @@ export function freshness({ architecture, docs, defaultBranch }, { env, git, rea
   const manifests = changed.filter((file) => /(^|\/)package\.json$/.test(file));
   const relevant = [
     ...changed.filter((file) => architecture.some((prefix) => file.startsWith(prefix))),
-    ...structuralManifests(manifests, (file) => readAt(from, file), readNow),
+    ...structuralManifests(manifests, (file: string) => readAt(from, file), readNow),
   ];
   if (env.PR_AUTHOR === 'dependabot[bot]') return [];
   if (relevant.length === 0 || changed.some((file) => file.startsWith(docs))) return [];
@@ -186,7 +221,12 @@ export function freshness({ architecture, docs, defaultBranch }, { env, git, rea
  * Where the command table in `agents` and the Makefile disagree, one line each;
  * a target in `shared` needs no row.
  */
-export function tableProblems(makefile, agents, agentsName, shared = new Set()) {
+export function tableProblems(
+  makefile: string,
+  agents: string,
+  agentsName: string,
+  shared: Set<string> = new Set(),
+): string[] {
   const documented = new Set(
     documentedTargets(makefile)
       .map(({ target }) => target)
@@ -196,17 +236,17 @@ export function tableProblems(makefile, agents, agentsName, shared = new Set()) 
   const listed = new Set([...agents.matchAll(/`make ([a-z0-9-]+)`/g)].map((match) => match[1]));
   return [
     ...[...documented]
-      .sort()
+      .toSorted()
       .filter((target) => !listed.has(target))
       .map((target) => `${agentsName} is missing a command-table row for make target: ${target}`),
     ...[...listed]
-      .sort()
+      .toSorted()
       .filter((target) => !rules.has(target))
       .map((target) => `${agentsName} references missing make target: ${target}`),
   ];
 }
 
-const readOrNull = (file) => {
+const readOrNull = (file: string): string | null => {
   try {
     return readFileSync(file, 'utf8');
   } catch {
@@ -214,9 +254,20 @@ const readOrNull = (file) => {
   }
 };
 
+/** What `main` reads, writes and runs, each replaceable in a test. */
+export interface DocsIo {
+  log?: (line: string) => void;
+  error?: (line: string) => void;
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  read?: (file: string) => string | null;
+  git?: (args: string[], options: RunOptions) => GitResult;
+  program?: (name: string, args: string[], options: RunOptions) => number | null;
+}
+
 /** Command-line entry; returns the exit code. */
 export function main(
-  argv = process.argv.slice(2),
+  argv: string[] = process.argv.slice(2),
   {
     log = console.log,
     error = console.error,
@@ -225,20 +276,20 @@ export function main(
     read = readOrNull,
     git = runGit,
     program = runProgram,
-  } = {},
-) {
+  }: DocsIo = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
-  let options;
+  let options: Options;
   try {
     options = parseArgs(argv, cwd);
   } catch (e) {
-    error(`docs check: ${e.message}`);
+    error(`docs check: ${(e as Error).message}`);
     return 1;
   }
   try {
     options = withConfig(options, readSection(options.root, 'docs', read));
   } catch (e) {
-    error(`docs check: ${e.message}`);
+    error(`docs check: ${(e as Error).message}`);
     return 2;
   }
   const { root, agents: agentsName } = options;
@@ -269,7 +320,7 @@ export function main(
     return 1;
   }
 
-  const calls = [
+  const calls: [string, string[]][] = [
     ['check-make-target-names', options.allowTargetNames.flatMap((allow) => ['--allow', allow])],
     ['check-docs-tables', []],
     ['check-diagrams', env.EVENT_NAME ? ['--all'] : []],

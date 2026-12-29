@@ -6,8 +6,27 @@ import { fileURLToPath } from 'node:url';
 
 /** The package's own directory. */
 const ROOT = new URL('../../', import.meta.url);
-const read = (path) => readFileSync(new URL(path, ROOT), 'utf8');
-const pkg = JSON.parse(read('./package.json'));
+const read = (file: string) => readFileSync(new URL(file, ROOT), 'utf8');
+
+/** An export of package.json: a file, or one per condition. */
+type ExportTarget = string | { types: string; default: string };
+
+/** package.json, as far as these tests read it. */
+interface Manifest {
+  name: string;
+  version: string;
+  license: string;
+  files: string[];
+  exports: Record<string, ExportTarget>;
+  bin: Record<string, string>;
+  engines: Record<string, string>;
+  dependencies?: Record<string, string>;
+  devDependencies: Record<string, string>;
+  peerDependencies: Record<string, string>;
+  peerDependenciesMeta: Record<string, { optional?: boolean }>;
+}
+
+const pkg: Manifest = JSON.parse(read('./package.json'));
 
 /** Every file an export points at, `types` included. */
 const targets = Object.values(pkg.exports).flatMap((target) =>
@@ -19,7 +38,7 @@ test('every export points at a file that exists', () => {
 });
 
 test('every exported file is in the published file list', () => {
-  const published = (target) =>
+  const published = (target: string) =>
     target === './package.json' ||
     pkg.files.some((entry) => target === `./${entry}` || target.startsWith(`./${entry}/`));
   for (const target of targets) assert.ok(published(target), target);
@@ -35,11 +54,11 @@ test('every file a program or module reads from the package directory is publish
       .filter((name) => /\.m?ts$|\.mjs$/.test(name) && !name.endsWith('.d.mts'))
       .map((name) => `${dir}/${name}`),
   );
-  const reads = new Set();
+  const reads = new Set<string>();
   for (const source of sources) {
     const text = read(`./${source}`);
-    for (const m of text.matchAll(/new URL\(['`]\.\.\/\.\.\/([^'`]+)['`]/g)) reads.add(m[1]);
-    for (const m of text.matchAll(/'\.\.', '\.\.', '([^']+)'/g)) reads.add(m[1]);
+    for (const m of text.matchAll(/new URL\(['`]\.\.\/\.\.\/([^'`]+)['`]/g)) reads.add(m[1] as string);
+    for (const m of text.matchAll(/'\.\.', '\.\.', '([^']+)'/g)) reads.add(m[1] as string);
   }
   assert.ok(reads.has('sync/dev-dependencies/package.json') && reads.has('contract.json'), [...reads].join(', '));
   for (const file of reads) {
@@ -62,7 +81,7 @@ test('every relative import in dist/ names a file dist/ has', () => {
   for (const module of modules) {
     const text = read(`./${module}`);
     const imports = [...text.matchAll(/(?:from\s+|import\(\s*|require\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g)].map(
-      ([, specifier]) => specifier,
+      ([, specifier]) => specifier as string,
     );
     for (const specifier of imports) {
       const target = path.join(path.dirname(module), specifier);
@@ -96,8 +115,8 @@ test("the package ships its README, CHANGELOG and LICENSE, the LICENSE the repos
 // dist/<directory>/; the configuration files (lefthook, Biome, TypeScript) stay
 // in the package's own presets/ and expo/.
 const PRESET_DIRECTORIES = ['./expo/', './presets/'];
-const isPreset = (path) =>
-  PRESET_DIRECTORIES.some((directory) => path.replace(/^\.\/dist\//, './').startsWith(directory));
+const isPreset = (file: string) =>
+  PRESET_DIRECTORIES.some((directory) => file.replace(/^\.\/dist\//, './').startsWith(directory));
 
 test('each preset module carries its type declarations', () => {
   for (const directory of PRESET_DIRECTORIES) {
@@ -141,10 +160,10 @@ function declaredModules() {
   assert.ok(rows.length > 0, 'the section has no table of imports');
   return new Map(
     rows.map(([, subpath, cell]) => {
-      const names = [...cell.replace(/\[[^\]]*\]\([^)]*\)/g, '').matchAll(/`([A-Za-z_$][\w$]*)`/g)].map(
-        ([, name]) => name,
+      const names = [...(cell as string).replace(/\[[^\]]*\]\([^)]*\)/g, '').matchAll(/`([A-Za-z_$][\w$]*)`/g)].map(
+        ([, name]) => name as string,
       );
-      return [`./${subpath}`, names.sort()];
+      return [`./${subpath}`, names.toSorted()];
     }),
   );
 }
@@ -152,7 +171,7 @@ function declaredModules() {
 /** The code each export resolves to at run time, for the modules outside the presets. */
 const modules = Object.entries(pkg.exports)
   .filter(([name]) => !isPreset(name) && !name.endsWith('.json'))
-  .map(([name, target]) => [name, typeof target === 'string' ? target : target.default]);
+  .map(([name, target]): [string, string] => [name, typeof target === 'string' ? target : target.default]);
 
 test('every program in the bin map is executable, so linking the package changes no file mode', () => {
   for (const file of Object.values(pkg.bin)) {
@@ -168,9 +187,9 @@ test('no program is an import: each one is run, from the bin map', () => {
 
 test('the modules an app imports are the ones the README declares, each exporting exactly its declared names', async () => {
   const declared = declaredModules();
-  assert.deepEqual(modules.map(([name]) => name).sort(), [...declared.keys()].sort());
+  assert.deepEqual(modules.map(([name]) => name).toSorted(), [...declared.keys()].toSorted());
   for (const [name, file] of modules) {
-    const actual = Object.keys(await import(new URL(file, ROOT).href)).sort();
+    const actual = Object.keys(await import(new URL(file, ROOT).href)).toSorted();
     assert.deepEqual(
       actual,
       declared.get(name),
@@ -183,8 +202,10 @@ test('a typed module declares the same names it exports', async () => {
   for (const [name, target] of Object.entries(pkg.exports)) {
     if (typeof target === 'string' || isPreset(name)) continue;
     const declarations = read(target.types);
-    const typed = [...declarations.matchAll(/^export (?:class|const|function) (\w+)/gm)].map(([, word]) => word).sort();
-    const actual = Object.keys(await import(new URL(target.default, ROOT).href)).sort();
+    const typed = [...declarations.matchAll(/^export (?:declare )?(?:class|const|function) (\w+)/gm)]
+      .map(([, word]) => word)
+      .toSorted();
+    const actual = Object.keys(await import(new URL(target.default, ROOT).href)).toSorted();
     assert.deepEqual(typed, actual, name);
   }
 });
@@ -195,8 +216,16 @@ test('the engines floor is the one the presets need', () => {
 
 test('it bundles nothing: every tool a preset names is an optional peer dependency', () => {
   assert.equal(pkg.dependencies, undefined);
-  assert.deepEqual(Object.keys(pkg.peerDependenciesMeta).sort(), Object.keys(pkg.peerDependencies).sort());
+  assert.deepEqual(Object.keys(pkg.peerDependenciesMeta).toSorted(), Object.keys(pkg.peerDependencies).toSorted());
   for (const [name, meta] of Object.entries(pkg.peerDependenciesMeta)) assert.deepEqual(meta, { optional: true }, name);
+});
+
+// The package is linted and compiled with the versions the apps run and .mise.toml installs.
+test('its development tools are the versions versions.json pins', () => {
+  const pins = [...read('./versions.json').matchAll(/"tool": "npm:([^"]+)",\s*"version": "([^"]+)"/g)];
+  const shared = pins.filter(([, name]) => (name as string) in pkg.devDependencies);
+  assert.deepEqual(shared.map(([, name]) => name).toSorted(), ['@biomejs/biome', 'oxlint', 'typescript']);
+  for (const [, name, version] of shared) assert.equal(pkg.devDependencies[name as string], version, name);
 });
 
 test('release-please releases it as a package component, from the version in its package.json', () => {

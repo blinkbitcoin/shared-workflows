@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 // `jest` first: the stand-in builds its functions with `jest.fn` as it loads.
+// Imported for the globals it defines.
+// oxlint-disable-next-line import/no-unassigned-import
 import '../fixtures/stubs/jest-globals.mjs';
 import updates from '../../expo/jest/mocks/expo-updates.cjs';
 
 test('update metadata reads as inert defaults', () => {
-  assert.equal(updates.__esModule, true);
+  assert.equal(Reflect.get(updates, '__esModule'), true);
   assert.equal(updates.isEnabled, false);
   assert.equal(updates.updateId, null);
   assert.equal(updates.channel, null);

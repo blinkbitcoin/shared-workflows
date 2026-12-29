@@ -160,14 +160,14 @@ export function locksAt(lockfile, commit, dir) {
 function locksVersion(lockfile, version) {
     const escaped = version.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
     const lines = lockfile.matchAll(new RegExp(`version: ${escaped}(\\S*)\n`, 'g'));
-    return [...lines].some(([, suffix]) => isPeerSuffix(suffix));
+    return [...lines].some((line) => isPeerSuffix(line[1]));
 }
 /**
  * Every way the consumer disagrees with one pin: the workflow calls themselves,
  * then each of this family's packages in package.json and in the lockfile.
  * `lockfile` is the text of pnpm-lock.yaml, or null when there is none.
  */
-export function pinProblems({ callers, pkg, lockfile }) {
+export function pinProblems({ callers, pkg, lockfile, }) {
     // A link points at one laptop's clone: it installs nowhere else, so it is a
     // problem whatever the workflows pin.
     const linked = linkedDeps(pkg).map((dep) => `package.json takes ${dep.name} as ${dep.spec}, a local clone that exists on one machine only: run \`pnpm exec sync-tooling\` without --from to pin a shared-workflows commit`);
@@ -216,6 +216,6 @@ export function refFromRemote(listing, ref) {
     const versions = [...refs]
         .filter(([name, sha]) => sha === commit && /^refs\/tags\/v\d+\.\d+\.\d+$/.test(name))
         .map(([name]) => name.slice('refs/tags/'.length))
-        .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+        .toSorted((a, b) => b.localeCompare(a, 'en', { numeric: true }));
     return { commit, version: versions[0] ?? null };
 }

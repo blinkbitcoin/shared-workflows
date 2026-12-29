@@ -9,7 +9,12 @@ const DEFAULT_BASE = 'https://api.openai.com/v1';
 const DEFAULT_MAX_TOKENS = 2048;
 // OpenAI's schema tops out at `high`; this family's `max` asks for the most
 // the endpoint will give. `none` sends no `reasoning_effort` at all.
-const REASONING_EFFORT = { low: 'low', medium: 'medium', high: 'high', max: 'high' };
+const REASONING_EFFORT = {
+    low: 'low',
+    medium: 'medium',
+    high: 'high',
+    max: 'high',
+};
 /**
  * The assistant's text for one system+user turn. Throws on any API failure.
  *
@@ -41,7 +46,7 @@ export async function complete({ system, user, model, maxTokens = DEFAULT_MAX_TO
     });
     if (!response.ok)
         throw new Error(`openai: HTTP ${response.status}`);
-    const payload = await response.json();
+    const payload = (await response.json());
     const text = payload?.choices?.[0]?.message?.content;
     if (typeof text !== 'string')
         throw new Error('openai: no message content in response');

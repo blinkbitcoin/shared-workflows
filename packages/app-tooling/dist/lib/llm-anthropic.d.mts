@@ -1,3 +1,4 @@
+import { type CompleteOptions } from './llm-request.mts';
 export declare const DEFAULT_MODEL = "claude-sonnet-5";
 /**
  * The assistant's text for one system+user turn. Throws on any API failure,
@@ -8,14 +9,6 @@ export declare const DEFAULT_MODEL = "claude-sonnet-5";
  * left out: on some current models an absent `thinking` means none at all,
  * and effort only buys depth when the model is allowed to think.
  * `extraParams` is merged into the body last, for a switch this adapter does
- * not know by name; a null value removes that field (see llm-request.mjs).
+ * not know by name; a null value removes that field (see llm-request.mts).
  */
-export declare function complete({ system, user, model, maxTokens, effort, extraParams, fetchImpl, }: {
-    effort: any;
-    extraParams?: {} | undefined;
-    fetchImpl?: typeof fetch | undefined;
-    maxTokens?: number | undefined;
-    model: any;
-    system: any;
-    user: any;
-}): Promise<string>;
+export declare function complete({ system, user, model, maxTokens, effort, extraParams, fetchImpl, }: CompleteOptions): Promise<string>;

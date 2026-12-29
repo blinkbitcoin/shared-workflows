@@ -12,7 +12,7 @@ after(() => rmSync(tmp, { recursive: true, force: true }));
 
 // The environment a child sees: the caller's, less anything that would steer
 // the settings resolver or make a missing tool a failure, plus the case's own.
-const env = (extra = {}) => {
+const env = (extra: NodeJS.ProcessEnv = {}) => {
   const base = { ...process.env };
   for (const key of Object.keys(base)) if (key.startsWith('SECURITY_') || key === 'CI') delete base[key];
   delete base.GITHUB_WORKSPACE;
@@ -21,7 +21,7 @@ const env = (extra = {}) => {
 
 let n = 0;
 /** A throwaway repository to scan, with the files a case hands it. */
-const repository = (files = {}) => {
+const repository = (files: Record<string, string> = {}) => {
   const dir = path.join(tmp, `repository-${++n}`);
   mkdirSync(dir, { recursive: true });
   for (const [name, text] of Object.entries(files)) writeFileSync(path.join(dir, name), text);
@@ -31,7 +31,7 @@ const repository = (files = {}) => {
 const POLICY_OK = ['minimumReleaseAge: 1440', 'strictDepBuilds: true', 'trustPolicy: no-downgrade', ''].join('\n');
 
 /** Runs the program the way a consumer does, in `cwd`, and captures it. */
-const program = (args, cwd, extra) =>
+const program = (args: string[], cwd: string, extra?: NodeJS.ProcessEnv) =>
   spawnSync(process.execPath, [path.join(here, 'src', 'bin', 'check-security.mts'), ...args], {
     cwd,
     encoding: 'utf8',
@@ -44,8 +44,8 @@ test('SCAN is the package copy of the runner loop', () => {
 });
 
 test('main runs the loop in the given directory with the arguments, and returns its code', () => {
-  const calls = [];
-  const run = (command, args, options) => {
+  const calls: { command: string; args: string[]; options: object }[] = [];
+  const run = (command: string, args: string[], options: object) => {
     calls.push({ command, args, options });
     return { status: 3 };
   };
@@ -61,7 +61,7 @@ test('a loop killed by a signal is a failure, not a pass', () => {
 
 test('bash that cannot be started is thrown, not read as an exit code', () => {
   const error = new Error('spawn bash ENOENT');
-  assert.throws(() => main([], { run: () => ({ error }) }), /ENOENT/);
+  assert.throws(() => main([], { run: () => ({ status: null, error }) }), /ENOENT/);
 });
 
 test('with scanning switched off it says so and passes', () => {
@@ -90,10 +90,10 @@ test('an unknown job is a usage error', () => {
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], {
-    log: (line) => out.push(line),
+    log: (line: string) => out.push(line),
     run: () => assert.fail('--help ran something'),
   });
   assert.equal(code, 0);

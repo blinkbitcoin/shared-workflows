@@ -16,6 +16,8 @@ import path from 'node:path';
 import {
   BADGE_DIR,
   BadgeError,
+  type Coverage,
+  type CoverageSummary,
   coverageFrom,
   PLACEHOLDERS,
   parseStatus,
@@ -29,9 +31,9 @@ import { answerHelp } from '../lib/usage.mts';
 export { BADGE_DIR, SUMMARY_PATH };
 
 /** `--name value` out of argv, or `fallback`. */
-export function argValue(argv, name, fallback) {
+export function argValue(argv: readonly string[], name: string, fallback: string): string {
   const i = argv.indexOf(name);
-  return i === -1 || argv[i + 1] === undefined ? fallback : argv[i + 1];
+  return i === -1 || argv[i + 1] === undefined ? fallback : (argv[i + 1] as string);
 }
 
 /**
@@ -39,17 +41,27 @@ export function argValue(argv, name, fallback) {
  * `{ message, color, detail }`. `status` non-null renders a placeholder and
  * reads no summary at all.
  */
-export function writeCoverageBadge({ outDir = BADGE_DIR, summaryFile = SUMMARY_PATH, status = null } = {}) {
-  let result;
+export function writeCoverageBadge({
+  outDir = BADGE_DIR,
+  summaryFile = SUMMARY_PATH,
+  status = null,
+}: {
+  outDir?: string;
+  summaryFile?: string;
+  status?: string | null;
+} = {}): Coverage {
+  let result: Coverage;
   if (status) {
-    result = { message: status, color: PLACEHOLDERS[status], detail: 'placeholder' };
+    // A status that is not one of the placeholders has no colour, and rendering it is a BadgeError.
+    const color = (PLACEHOLDERS as Record<string, string>)[status] as string;
+    result = { message: status, color, detail: 'placeholder' };
   } else {
-    let summary;
+    let summary: CoverageSummary;
     try {
-      summary = JSON.parse(readFileSync(summaryFile, 'utf8'));
+      summary = JSON.parse(readFileSync(summaryFile, 'utf8')) as CoverageSummary;
     } catch (e) {
       throw new BadgeError(
-        `gen-coverage-badge: ${summaryFile} is missing or unreadable (${e.message}) — run \`make test-coverage\` first`,
+        `gen-coverage-badge: ${summaryFile} is missing or unreadable (${(e as Error).message}) — run \`make test-coverage\` first`,
       );
     }
     result = coverageFrom(summary);
@@ -62,7 +74,10 @@ export function writeCoverageBadge({ outDir = BADGE_DIR, summaryFile = SUMMARY_P
 }
 
 /** Command-line entry; returns the exit code. */
-export function main(argv = process.argv.slice(2), { log = console.log, error = console.error } = {}) {
+export function main(
+  argv = process.argv.slice(2),
+  { log = console.log, error = console.error }: { log?: (line: string) => void; error?: (line: string) => void } = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
   try {
     const status = parseStatus(argv);

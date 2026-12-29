@@ -3,9 +3,10 @@ import { test } from 'node:test';
 import {
   CONFIG_FILE,
   ConfigError,
+  type ConfigSection,
   dependencyAgeExceptions,
-  portTable,
   PREBUILD_ASSERTIONS,
+  portTable,
   prebuildConfig,
   readSection,
   SECTIONS,
@@ -14,8 +15,8 @@ import {
   testScriptsConfig,
 } from '../../src/lib/config.mts';
 
-const tree = (files) => (file) => files[file] ?? null;
-const at = (text) => tree({ '/r/app-tooling.json': text });
+const tree = (files: Record<string, string>) => (file: string) => files[file] ?? null;
+const at = (text: string) => tree({ '/r/app-tooling.json': text });
 
 test('the family has one file, with a section per program', () => {
   assert.equal(CONFIG_FILE, 'app-tooling.json');
@@ -38,7 +39,7 @@ test('dependencyAge exceptions: none when absent, each with a name and a reason,
     { name: 'expo-*', reason: 'the Expo SDK picks it' },
   ];
   assert.deepEqual(dependencyAgeExceptions({ exceptions: rules }), rules);
-  const wrong = [
+  const wrong: [ConfigSection, RegExp][] = [
     [{ exceptions: { ruby: 'x' } }, /"dependencyAge\.exceptions" must be a list of exceptions/],
     [{ exceptions: ['ruby'] }, /"dependencyAge\.exceptions\[0\]" must be an object with a name and a reason/],
     [
@@ -84,7 +85,7 @@ test('a file that is there and wrong is a ConfigError naming the file and the re
       '{"docs":{"architecture":[],"allow":{}}}',
       /^app-tooling\.json: unknown key "docs\.allow"; "docs" takes architecture, allowTargetNames$/,
     ],
-  ]) {
+  ] as [string, RegExp][]) {
     assert.throws(
       () => readSection('/r', 'docs', at(text)),
       (e) => e instanceof ConfigError && reason.test(e.message),
@@ -142,7 +143,7 @@ test('a port table is validated, and absent means the family default', () => {
       { services: { a: { offset: 1, env: 'A_PORT', what: 'x' }, b: { offset: 2, env: 'A_PORT', what: 'y' } } },
       /the same env variable/,
     ],
-  ]) {
+  ] as [ConfigSection, RegExp][]) {
     assert.throws(
       () => portTable(section),
       (e) => e instanceof ConfigError && reason.test(e.message),
@@ -151,7 +152,9 @@ test('a port table is validated, and absent means the family default', () => {
   }
 });
 
-const scenario = (assertions, extra = {}) => ({ scenarios: { default: { assert: assertions, ...extra } } });
+const scenario = (assertions: unknown, extra: ConfigSection = {}) => ({
+  scenarios: { default: { assert: assertions, ...extra } },
+});
 
 test('a prebuild section is filled in: the default command, the label from the name, each assertion by kind', () => {
   const config = prebuildConfig({
@@ -190,8 +193,8 @@ test('a prebuild section is filled in: the default command, the label from the n
       { kind: 'exists', value: 'ios/**/Splash.colorset', file: null, message: null },
     ],
   });
-  assert.equal(config.scenarios[1].label, 'ota');
-  assert.deepEqual(config.scenarios[1].env, {});
+  assert.equal(config.scenarios[1]?.label, 'ota');
+  assert.deepEqual(config.scenarios[1]?.env, {});
   assert.deepEqual(prebuildConfig({ ...scenario([{ exists: 'x' }]), command: ['node', 'p.mjs'] }).command, [
     'node',
     'p.mjs',
@@ -234,7 +237,7 @@ test('a prebuild section that is wrong is a ConfigError naming the key and what 
     [scenario([{ contains: 'x' }]), /\.file" must name the files to look in/],
     [scenario([{ file: '', contains: 'x' }]), /\.file" must name the files to look in/],
     [scenario([{ file: 'a', contains: 'x', message: 1 }]), /\.message" must be a string/],
-  ]) {
+  ] as [ConfigSection | null, RegExp][]) {
     assert.throws(
       () => prebuildConfig(section),
       (e) => e instanceof ConfigError && reason.test(e.message),
@@ -259,7 +262,7 @@ test('the testScripts section defaults to scripts/ and is checked when given', (
     [{ tests: [] }, /"testScripts\.tests" must name at least one path pattern/],
     [{ sources: 'scripts' }, /"testScripts\.sources" must be a list of non-empty strings/],
     [{ tests: [''] }, /"testScripts\.tests" must be a list of non-empty strings/],
-  ]) {
+  ] as [ConfigSection, RegExp][]) {
     assert.throws(
       () => testScriptsConfig(section),
       (e) => e instanceof ConfigError && reason.test(e.message),

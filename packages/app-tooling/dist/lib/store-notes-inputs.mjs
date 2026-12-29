@@ -1,4 +1,4 @@
-// What the store-notes suite (suites/store-notes.suite.mjs) holds an app to, as
+// What the store-notes suite (suites/store-notes.suite.mts) holds an app to, as
 // data and pure functions, so they are tested on their own here and the suite
 // is left with the running. The app's half of the store notes is its prompt
 // addendum and its store listing's locales; the generator and the release
@@ -56,5 +56,5 @@ export function skippedLocaleDirectories(dir, list = (at) => readdirSync(at, { w
     return entries
         .filter((entry) => entry.isDirectory() && !NOT_LOCALES.includes(entry.name) && !taken.has(entry.name))
         .map((entry) => entry.name)
-        .sort();
+        .toSorted();
 }

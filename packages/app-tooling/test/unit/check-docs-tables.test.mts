@@ -17,8 +17,8 @@ import {
   parseArgs,
 } from '../../src/bin/check-docs-tables.mts';
 
-const row = (cell) => `| a | ${cell} |`;
-const table = (cell) => ['| h | h |', '| --- | --- |', row(cell)].join('\n');
+const row = (cell: string) => `| a | ${cell} |`;
+const table = (cell: string) => ['| h | h |', '| --- | --- |', row(cell)].join('\n');
 
 test('a cell within the limit is not a finding', () => {
   assert.deepEqual(overlongTableLines(table('x'.repeat(MAX_LINE))), []);
@@ -28,7 +28,7 @@ test('a cell one character over the limit is a finding, with line and column', (
   const findings = overlongTableLines(table('x'.repeat(MAX_LINE + 1)));
   assert.equal(findings.length, 1);
   assert.deepEqual(
-    { line: findings[0].line, column: findings[0].column, width: findings[0].width },
+    { line: findings[0]?.line, column: findings[0]?.column, width: findings[0]?.width },
     { line: 3, column: 2, width: MAX_LINE + 1 },
   );
 });
@@ -57,7 +57,7 @@ test('markdown decoration does not count towards the visible width', () => {
 test('an escaped pipe stays inside its cell rather than starting a new one', () => {
   const findings = overlongTableLines(table(`a \\| b ${'x'.repeat(MAX_LINE)}`));
   assert.equal(findings.length, 1);
-  assert.equal(findings[0].column, 2);
+  assert.equal(findings[0]?.column, 2);
 });
 
 test('the separator row is never measured', () => {
@@ -86,9 +86,9 @@ test('the limit is configurable, which is how the 72/120 measurement was taken',
 
 test('a finding formats to a file:line with the column, the width and the fix', () => {
   const [line] = formatFindings('docs/x.md', overlongTableLines(table('x'.repeat(MAX_LINE + 1))));
-  assert.match(line, /^docs\/x\.md:3: table cell \(column 2\)/);
-  assert.match(line, new RegExp(`${MAX_LINE + 1}-character line, limit ${MAX_LINE}`));
-  assert.match(line, /break it with <br>/);
+  assert.match(line as string, /^docs\/x\.md:3: table cell \(column 2\)/);
+  assert.match(line as string, new RegExp(`${MAX_LINE + 1}-character line, limit ${MAX_LINE}`));
+  assert.match(line as string, /break it with <br>/);
 });
 
 test('the doc set covers the published docs and excludes the agent plans', () => {
@@ -117,7 +117,7 @@ test('a three-backtick line inside a four-backtick fence does not desync the sca
   ].join('\n');
   const findings = overlongTableLines(markdown);
   assert.equal(findings.length, 1);
-  assert.match(findings[0].text, /^z+$/);
+  assert.match(findings[0]?.text as string, /^z+$/);
 });
 
 test('an unclosed fence swallows the rest of the file rather than half of it', () => {
@@ -128,24 +128,24 @@ test('an unclosed fence swallows the rest of the file rather than half of it', (
 test('fencedBlocks reports the info string, the delimiters and whether it closed', () => {
   const [block] = fencedBlocks(['```ts title=x', 'const a = 1;', '```']);
   assert.deepEqual(
-    { info: block.info, start: block.start, end: block.end, closed: block.closed },
+    { info: block?.info, start: block?.start, end: block?.end, closed: block?.closed },
     { info: 'ts', start: 0, end: 2, closed: true },
   );
-  assert.deepEqual(block.body, ['const a = 1;']);
+  assert.deepEqual(block?.body, ['const a = 1;']);
 });
 
 test('fencedBlocks reports an unclosed fence as running to the end of the file', () => {
   const [block] = fencedBlocks(['```ts', 'const a = 1;']);
-  assert.deepEqual({ end: block.end, closed: block.closed }, { end: 2, closed: false });
+  assert.deepEqual({ end: block?.end, closed: block?.closed }, { end: 2, closed: false });
 });
 
 const SCRIPT = fileURLToPath(new URL('../../src/bin/check-docs-tables.mts', import.meta.url));
 
 /** Captures what `main` writes, instead of letting it reach the test output. */
 const capture = () => {
-  const out = [];
-  const err = [];
-  return { out, err, io: { log: (line) => out.push(line), error: (line) => err.push(line) } };
+  const out: string[] = [];
+  const err: string[] = [];
+  return { out, err, io: { log: (line: string) => out.push(line), error: (line: string) => err.push(line) } };
 };
 
 test('docFiles globs the doc set, sorted, without the excluded subtrees', () => {
@@ -175,11 +175,11 @@ test('main passes the named files that stay within the limit', () => {
 
 test('main reports every over-wide line and exits 1', () => {
   const { out, err, io } = capture();
-  const read = (file) => (file === 'wide.md' ? table('x'.repeat(MAX_LINE + 1)) : table('x'));
+  const read = (file: string) => (file === 'wide.md' ? table('x'.repeat(MAX_LINE + 1)) : table('x'));
   assert.equal(main(['ok.md', 'wide.md'], { ...io, read }), 1);
   assert.deepEqual(out, []);
   assert.equal(err.length, 2);
-  assert.match(err[0], /^wide\.md:3: table cell \(column 2\)/);
+  assert.match(err[0] as string, /^wide\.md:3: table cell \(column 2\)/);
   assert.equal(err[1], `docs tables: 1 over-wide table line(s), limit ${MAX_LINE}`);
 });
 
@@ -196,7 +196,7 @@ test('as a command it checks the doc set of the working directory', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'docs-tables-cli-'));
   try {
     writeFileSync(path.join(dir, 'README.md'), table('x'));
-    const run = (args) =>
+    const run = (args: string[]) =>
       spawnSync(process.execPath, [SCRIPT, ...args], {
         cwd: dir,
         encoding: 'utf8',
@@ -221,7 +221,7 @@ test('--max sets the limit for the whole run, and a bad value is refused', () =>
   const { out, err, io } = capture();
   assert.equal(main(['--max', '72', 'a.md'], { ...io, read: () => table('x'.repeat(80)) }), 1);
   assert.deepEqual(out, []);
-  assert.match(err[0], /80-character line, limit 72/);
+  assert.match(err[0] as string, /80-character line, limit 72/);
   assert.equal(err[1], 'docs tables: 1 over-wide table line(s), limit 72');
   const bad = capture();
   assert.equal(main(['--max', 'wide'], { ...bad.io, read: () => '' }), 1);
@@ -243,8 +243,8 @@ test('docFiles takes a plain file, a directory of the cwd and a missing director
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], { log: (line) => out.push(line), error: (line) => err.push(line) });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +check-docs-tables(?: |$)/m);

@@ -15,10 +15,13 @@
 //   optional  the app has the platform, but no caller builds it in CI, so a
 //             missing tool warns and never fails.
 //
-// The stack is lib/native-stack.mjs's rule, as check-contract reads it.
+// The stack is lib/native-stack.mts's rule, as check-contract reads it.
 import path from 'node:path';
 export const PLATFORM_NAMES = { ios: 'iOS', android: 'Android' };
-const BUILDS = { ios: ['build-ios.yml', 'publish-internal.yml'], android: ['build-android.yml', 'publish-internal.yml'] };
+const BUILDS = {
+    ios: ['build-ios.yml', 'publish-internal.yml'],
+    android: ['build-android.yml', 'publish-internal.yml'],
+};
 const E2E = 'test-e2e.yml';
 const E2E_DEFAULT = { ios: false, android: true };
 const LEVELS = ['skip', 'optional', 'required'];

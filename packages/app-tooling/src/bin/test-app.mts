@@ -14,19 +14,48 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ConfigError, CONFIG_FILE, readSection, stringMap } from '../lib/config.mts';
+import { CONFIG_FILE, ConfigError, readSection, stringMap } from '../lib/config.mts';
 import { isProgram } from '../lib/is-program.mts';
-import { SUITES } from '../suites/index.mts';
-import { defaultIo, readConsumer } from './check-contract.mts';
 import { answerHelp } from '../lib/usage.mts';
+import { SUITES, type SuiteDefinition } from '../suites/index.mts';
+import { type ConsumerIo, defaultIo, readConsumer } from './check-contract.mts';
 
 export const SUITES_DIR = fileURLToPath(new URL('../suites/', import.meta.url));
 
 const USAGE = 'pass --root DIR, --suite NAME (repeatable) and --list';
 
-export function parseArgs(argv, cwd) {
+/** The command line, parsed. */
+export interface TestAppArgs {
+  root: string;
+  only: string[];
+  list: boolean;
+}
+
+/** A suite as it will be treated: run from its file, or skipped for a reason. */
+export type SuiteStep =
+  | { name: string; run: true; file: string; reason?: undefined }
+  | { name: string; run: false; reason: string; file?: undefined };
+
+/** `spawnSync` as runSuites calls it. */
+export type Spawn = (
+  command: string,
+  args: string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv; stdio: 'inherit' },
+) => { status: number | null };
+
+/** What main reads and writes, each replaceable in a test. */
+export interface TestAppIo {
+  log: (text: string) => unknown;
+  error: (text: string) => unknown;
+  cwd: string;
+  io: ConsumerIo;
+  suites: Record<string, SuiteDefinition>;
+  run: (files: string[], appRoot: string) => number;
+}
+
+export function parseArgs(argv: string[], cwd: string): TestAppArgs {
   let root = cwd;
-  const only = [];
+  const only: string[] = [];
   let list = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -47,8 +76,20 @@ export function parseArgs(argv, cwd) {
  * `only` narrows the list to the suites it names; `skip` maps a suite to the
  * reason app-tooling.json gives for turning it off.
  */
-export function plan({ suites, stack, exists, skip = {}, only = [] }) {
-  const names = Object.keys(suites).sort();
+export function plan({
+  suites,
+  stack,
+  exists,
+  skip = {},
+  only = [],
+}: {
+  suites: Record<string, SuiteDefinition>;
+  stack: string;
+  exists: (file: string) => boolean;
+  skip?: Record<string, string>;
+  only?: string[];
+}): SuiteStep[] {
+  const names = Object.keys(suites).toSorted();
   const unknown = only.filter((name) => !names.includes(name));
   if (unknown.length > 0) throw new Error(`no suite named ${unknown.join(', ')}; the suites are ${names.join(', ')}`);
   const unknownSkips = Object.keys(skip).filter((name) => !names.includes(name));
@@ -59,8 +100,8 @@ export function plan({ suites, stack, exists, skip = {}, only = [] }) {
   }
   return names
     .filter((name) => only.length === 0 || only.includes(name))
-    .map((name) => {
-      const suite = suites[name];
+    .map((name): SuiteStep => {
+      const suite = suites[name] as SuiteDefinition;
       if (skip[name]) return { name, run: false, reason: `turned off in ${CONFIG_FILE}: ${skip[name]}` };
       if (!suite.stacks.includes(stack))
         return { name, run: false, reason: `a ${stack} app (it is for ${suite.stacks.join(', ')})` };
@@ -76,7 +117,7 @@ export function plan({ suites, stack, exists, skip = {}, only = [] }) {
  * as on a laptop. NODE_TEST_CONTEXT is dropped: this may itself be running under node --test,
  * and a child that inherits it reports to that runner instead of printing.
  */
-export function runSuites(files, appRoot, spawn = spawnSync) {
+export function runSuites(files: string[], appRoot: string, spawn: Spawn = spawnSync): number {
   const { NODE_TEST_CONTEXT: _parent, ...env } = process.env;
   const result = spawn(process.execPath, ['--test', '--test-reporter=spec', ...files], {
     cwd: appRoot,
@@ -96,18 +137,18 @@ export function main(
     io = defaultIo,
     suites = SUITES,
     run = runSuites,
-  } = {},
-) {
+  }: Partial<TestAppIo> = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
-  let options;
+  let options: TestAppArgs;
   try {
     options = parseArgs(argv, cwd);
   } catch (e) {
-    error(`app suites: ${e.message}`);
+    error(`app suites: ${(e as Error).message}`);
     return 1;
   }
-  let consumer;
-  let steps;
+  let consumer: ReturnType<typeof readConsumer>;
+  let steps: SuiteStep[];
   try {
     const section = readSection(options.root, 'appSuites', io.read);
     const skip = stringMap(section?.skip ?? {}, 'appSuites.skip');
@@ -120,12 +161,12 @@ export function main(
       only: options.only,
     });
   } catch (e) {
-    error(`app suites: ${e.message}`);
+    error(`app suites: ${(e as Error).message}`);
     return e instanceof ConfigError ? 2 : 1;
   }
   for (const step of steps) log(step.run ? `run ${step.name}` : `skip ${step.name}: ${step.reason}`);
   if (options.list) return 0;
-  const files = steps.filter((step) => step.run).map((step) => step.file);
+  const files = steps.filter((step) => step.run).map((step) => step.file as string);
   if (files.length === 0) {
     log('app suites: none applies to this app');
     return 0;

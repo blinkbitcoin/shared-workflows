@@ -41,7 +41,10 @@ export function parseMakefile(text) {
         }
         const include = /^-?include\s+(.+)$/.exec(raw);
         if (include) {
-            includes.push(...include[1].trim().split(/\s+/).filter((file) => !file.includes('$(')));
+            includes.push(...include[1]
+                .trim()
+                .split(/\s+/)
+                .filter((file) => !file.includes('$(')));
             current = null;
             continue;
         }
@@ -49,9 +52,10 @@ export function parseMakefile(text) {
         if (rule && !rule[1].startsWith('.')) {
             current = { target: rule[1].split(/\s+/)[0], line, recipe: [] };
             // `target: prerequisites ; command` is a recipe on the rule's own line.
-            const inline = rule[2].indexOf(';');
+            const rest = rule[2];
+            const inline = rest.indexOf(';');
             if (inline !== -1)
-                current.recipe.push({ line, text: rule[2].slice(inline + 1) });
+                current.recipe.push({ line, text: rest.slice(inline + 1) });
             rules.push(current);
             continue;
         }
@@ -86,8 +90,9 @@ export function parseArgs(argv, cwd) {
         if (arg === '--root' && value)
             root = path.resolve(cwd, value);
         else if (arg === '--allow' && /^[a-zA-Z0-9_.-]+=\s*\S/.test(value ?? '')) {
-            const at = value.indexOf('=');
-            allowed.set(value.slice(0, at), value.slice(at + 1).trim());
+            const allowance = value;
+            const at = allowance.indexOf('=');
+            allowed.set(allowance.slice(0, at), allowance.slice(at + 1).trim());
         }
         else
             throw new Error(`unexpected ${[arg, value].filter(Boolean).join(' ')}: pass --root DIR and --allow TARGET=REASON`);

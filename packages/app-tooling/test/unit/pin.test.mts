@@ -20,14 +20,14 @@ const SHA = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
 const call = (sha = SHA, comment = ' # v1.2.3') =>
   `jobs:\n  code:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@${sha}${comment}\n`;
-const callers = (...texts) => texts.map((text, i) => ({ name: `ci-${i}.yml`, text }));
-const pkgAt = (sha, dir = '/packages/app-tooling') => ({
+const callers = (...texts: string[]) => texts.map((text, i) => ({ name: `ci-${i}.yml`, text }));
+const pkgAt = (sha: string, dir = '/packages/app-tooling') => ({
   devDependencies: { '@blinkbitcoin/app-tooling': specFor(sha, dir), typescript: '^6.0.0' },
 });
-const lockAt = (sha, dir = '/packages/app-tooling') => `    version: ${tarballFor(sha, dir)}\n`;
+const lockAt = (sha: string, dir = '/packages/app-tooling') => `    version: ${tarballFor(sha, dir)}\n`;
 // What pnpm writes for a package with peer dependencies: the tarball, then a peer hash.
 const PEER = '(5dfd4c12eb1b14f8f0fa10ac317d7ad0)';
-const peerLockAt = (sha, dir = '/packages/app-tooling') => `    version: ${tarballFor(sha, dir)}${PEER}\n`;
+const peerLockAt = (sha: string, dir = '/packages/app-tooling') => `    version: ${tarballFor(sha, dir)}${PEER}\n`;
 
 test('pinsIn reads each shared call with its line, workflow, ref and comment', () => {
   const text = `name: CI\n${call()}    other:\n    uses: actions/checkout@v7\n    uses: blinkbitcoin/shared-workflows/.github/workflows/test-unit.yml@${OTHER}\n`;
@@ -83,7 +83,7 @@ test('workflowsPin rejects a SHA with no version beside it', () => {
 test('workflowsPin rejects calls on two commits', () => {
   const { pin, problems } = workflowsPin(callers(call(SHA), call(OTHER)));
   assert.equal(pin, null);
-  assert.match(problems[0], /the calls pin 2 refs \(a{40}, b{40}\)/);
+  assert.match(problems[0] as string, /the calls pin 2 refs \(a{40}, b{40}\)/);
 });
 
 test('sharedDeps finds this family in either dependency field, and nothing else', () => {
@@ -153,7 +153,8 @@ test('pinProblems still names a peer-suffixed lockfile entry at another path', (
 // What pnpm 12 writes when codeload.github.com does not answer its HEAD in time
 // (measured: five to ten seconds, whatever its fetch timeout): the same commit,
 // resolved through git, kept on every later `pnpm install`.
-const gitLockAt = (sha, dir = '/packages/app-tooling', suffix = PEER) => `    version: ${gitFor(sha, dir)}${suffix}\n`;
+const gitLockAt = (sha: string, dir = '/packages/app-tooling', suffix = PEER) =>
+  `    version: ${gitFor(sha, dir)}${suffix}\n`;
 
 test('gitFor is the git form pnpm writes for the package in dir at commit', () => {
   assert.equal(
@@ -215,7 +216,7 @@ const NESTED =
 
 test('locksAt takes nested peer suffixes, pinning the commit exactly', () => {
   const tarball = tarballFor(SHA, '/packages/app-tooling');
-  const at = (suffix) => locksAt(`    version: ${tarball}${suffix}\n`, SHA, '/packages/app-tooling');
+  const at = (suffix: string) => locksAt(`    version: ${tarball}${suffix}\n`, SHA, '/packages/app-tooling');
   assert.equal(at(NESTED), true);
   assert.equal(at('(a@1(b@2(c@3)))'), true);
   assert.equal(at(`${NESTED}${PEER}`), true);
@@ -347,7 +348,7 @@ test('a link into a clone whose path names blinkbitcoin/shared-workflows is a li
 });
 
 test('pinsIn and pinProblems read a uses: value in double or single quotes as they read a bare one', () => {
-  const quoted = (q, comment = ' # v1.2.3') =>
+  const quoted = (q: string, comment = ' # v1.2.3') =>
     `jobs:\n  code:\n    uses: ${q}blinkbitcoin/shared-workflows/.github/workflows/check.yml@${SHA}${q}${comment}\n`;
   for (const q of ['"', "'"]) {
     assert.deepEqual(pinsIn(quoted(q)), [{ line: 3, workflow: 'check.yml', ref: SHA, comment: 'v1.2.3' }], q);

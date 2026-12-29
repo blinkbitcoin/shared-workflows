@@ -15,7 +15,7 @@ const DEFAULT_MAX_TOKENS = 2048;
  * left out: on some current models an absent `thinking` means none at all,
  * and effort only buys depth when the model is allowed to think.
  * `extraParams` is merged into the body last, for a switch this adapter does
- * not know by name; a null value removes that field (see llm-request.mjs).
+ * not know by name; a null value removes that field (see llm-request.mts).
  */
 export async function complete({ system, user, model, maxTokens = DEFAULT_MAX_TOKENS, effort, extraParams = {}, fetchImpl = globalThis.fetch, }) {
     const response = await fetchImpl(ENDPOINT, {
@@ -35,7 +35,7 @@ export async function complete({ system, user, model, maxTokens = DEFAULT_MAX_TO
     });
     if (!response.ok)
         throw new Error(`anthropic: HTTP ${response.status}`);
-    const payload = await response.json();
+    const payload = (await response.json());
     if (payload?.stop_reason === 'refusal')
         throw new Error('anthropic: the model declined the request');
     const text = payload?.content?.find?.((block) => block?.type === 'text')?.text;

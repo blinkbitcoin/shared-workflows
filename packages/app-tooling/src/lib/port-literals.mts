@@ -27,7 +27,7 @@ import { closeSync, openSync, readSync } from 'node:fs';
  * consumer (a key that holds a port is called `port`) without allowlisting files
  * that have nothing to do with ports.
  */
-export function portPattern(literals) {
+export function portPattern(literals: (number | string)[]): RegExp {
   return new RegExp(
     `(?::|%3[Aa]|\\bon\\b[^0-9\\n]{0,6}|-p |(?:\\bport|Port|PORT)\\b[^0-9\\n]{0,6})(?:${literals.join('|')})(?![0-9])`,
   );
@@ -39,7 +39,7 @@ export function portPattern(literals) {
  * characters, and a byte run that happens to decode to ":8081" would fail a
  * check with an unreadable message.
  */
-export function isBinary(absolute) {
+export function isBinary(absolute: string): boolean {
   const fd = openSync(absolute, 'r');
   try {
     const buffer = Buffer.alloc(8000);
@@ -51,4 +51,5 @@ export function isBinary(absolute) {
 }
 
 /** Whether `file` is `prefix` or lies under it (a prefix ending in `/` is a directory). */
-export const isAllowed = (file, allow) => allow.some((prefix) => file === prefix || file.startsWith(prefix));
+export const isAllowed = (file: string, allow: string[]): boolean =>
+  allow.some((prefix) => file === prefix || file.startsWith(prefix));

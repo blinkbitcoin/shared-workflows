@@ -112,14 +112,7 @@ export function parseArgs(argv, cwd) {
     }
     return { root, minFiles };
 }
-/**
- * Command-line entry; returns the exit code.
- * The options are typed here because TypeScript 7.1 leaves an option without a
- * default out of the declaration it writes for a JavaScript function.
- *
- * @param {string[]} [argv]
- * @param {{ log?: (...data: any[]) => void, error?: (...data: any[]) => void, cwd?: string, list?: any, read?: any }} [options]
- */
+/** Command-line entry; returns the exit code. */
 export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, cwd = process.cwd(), list, read } = {}) {
     if (answerHelp(argv, import.meta.url, log))
         return 0;

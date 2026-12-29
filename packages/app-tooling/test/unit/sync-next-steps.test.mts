@@ -2,16 +2,33 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { callersUse, GUIDE, readContract, readInterfaces } from '../../src/bin/check-contract.mts';
+import {
+  type Consumer,
+  callersUse,
+  type Finding,
+  GUIDE,
+  type Requirement,
+  type RequirementOf,
+  readContract,
+  readInterfaces,
+  type WorkflowInterface,
+} from '../../src/bin/check-contract.mts';
 import { flowsDirectory, nextSteps, RELEASE_FILES, SETTINGS } from '../../src/lib/sync-next-steps.mts';
 
 const contract = readContract();
 const interfaces = readInterfaces();
-const call = (workflow, rest = '') =>
+const call = (workflow: string, rest = '') =>
   `jobs:\n  a:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/${workflow}@v0\n${rest}`;
 
 /** A consumer with these callers, holding `files` (paths under /app) and a non-empty directory for each of `dirs`. */
-function consumer(callers, { files = [], dirs = [], fastlaneDirectory = 'fastlane' } = {}) {
+function consumer(
+  callers: Record<string, string>,
+  {
+    files = [],
+    dirs = [],
+    fastlaneDirectory = 'fastlane',
+  }: { files?: string[]; dirs?: string[]; fastlaneDirectory?: string } = {},
+): Consumer {
   const list = Object.entries(callers).map(([name, text]) => ({ name, text }));
   return {
     root: '/app',
@@ -19,14 +36,16 @@ function consumer(callers, { files = [], dirs = [], fastlaneDirectory = 'fastlan
     callers: list,
     uses: callersUse(list),
     io: {
-      exists: (file) => files.includes(path.relative('/app', file)),
-      isNonEmptyDir: (dir) => dirs.includes(path.relative('/app', dir)),
+      exists: (file: string) => files.includes(path.relative('/app', file)),
+      isNonEmptyDir: (dir: string) => dirs.includes(path.relative('/app', dir)),
     },
-  };
+  } as unknown as Consumer;
 }
 const ALL_RELEASE = ['fastlane/Fastfile', 'Gemfile', ...RELEASE_FILES.map((file) => file.path)];
-const steps = (given, { results = [], wroteMise = false } = {}) =>
-  nextSteps({ consumer: given, results, contract, interfaces, wroteMise });
+const steps = (
+  given: Consumer,
+  { results = [], wroteMise = false }: { results?: Finding<Requirement>[]; wroteMise?: boolean } = {},
+) => nextSteps({ consumer: given, results, contract, interfaces, wroteMise });
 
 test('an app with nothing left to do is told only to confirm with doctor and check-contract', () => {
   const given = consumer(
@@ -40,7 +59,7 @@ test('an app with nothing left to do is told only to confirm with doctor and che
 
 test('mise install comes first when the run wrote .mise.toml', () => {
   const given = consumer({ 'ci.yml': call('test-e2e.yml') }, { files: ALL_RELEASE, dirs: ['.maestro'] });
-  assert.match(steps(given, { wroteMise: true })[0], /^mise install: /);
+  assert.match(steps(given, { wroteMise: true })[0] as string, /^mise install: /);
 });
 
 test('the variables and secrets each caller reads, one per line under its file, ci.yml first, required or optional by interfaces.json, never GITHUB_TOKEN', () => {
@@ -60,7 +79,10 @@ test('the variables and secrets each caller reads, one per line under its file, 
   const faces = {
     workflows: {
       ...interfaces.workflows,
-      'publish-internal.yml': { ...face, secrets: { ...face.secrets, MUST: { required: true } } },
+      'publish-internal.yml': {
+        ...face,
+        secrets: { ...face?.secrets, MUST: { required: true } },
+      } as WorkflowInterface,
     },
   };
   const out = nextSteps({
@@ -71,7 +93,7 @@ test('the variables and secrets each caller reads, one per line under its file, 
     wroteMise: false,
   });
   const step = out.find((each) => each.startsWith('the repository variables and secrets each caller reads'));
-  assert.deepEqual(step.split('\n').slice(1), [
+  assert.deepEqual(step?.split('\n').slice(1), [
     '     ci.yml (no secret)',
     '       variable E2E_IOS: optional',
     '     b.yml',
@@ -112,8 +134,8 @@ test('the optional secrets a call does not pass are named; a required one, an un
       ...interfaces.workflows,
       'check-security.yml': {
         ...interfaces.workflows['check-security.yml'],
-        secrets: { ...interfaces.workflows['check-security.yml'].secrets, MUST: { required: true } },
-      },
+        secrets: { ...interfaces.workflows['check-security.yml']?.secrets, MUST: { required: true } },
+      } as WorkflowInterface,
     },
   };
   const out = nextSteps({
@@ -145,10 +167,10 @@ test('each repository setting appears once a caller calls a workflow that needs 
 });
 
 test("an empty flows directory is the contract row's fix when a caller runs E2E, and 'E2E is off' when none does", () => {
-  const row = contract.requirements.find((req) => req.kind === 'dir-nonempty');
+  const row = contract.requirements.find((req) => req.kind === 'dir-nonempty') as RequirementOf<'dir-nonempty'>;
   const failing = steps(consumer({ 'ci.yml': call('test-e2e.yml') }, { files: ALL_RELEASE }), {
     results: [
-      { req: row, level: 'fail' },
+      { req: row, level: 'fail', reason: 'no flow' },
       { req: row, level: 'ok' },
     ],
   });
@@ -170,7 +192,7 @@ test("the release files the app lacks, grouped by the guide section that shows t
     { 'ci.yml': call('test-e2e.yml') },
     { files: ['Gemfile', '.github/workflows/cd-beta.yml'], dirs: ['.maestro'], fastlaneDirectory: 'mobile/fastlane' },
   );
-  const release = steps(given).find((step) => step.startsWith('to release'));
+  const release = steps(given).find((step) => step.startsWith('to release')) as string;
   assert.ok(release.includes(`mobile/fastlane/Fastfile (${GUIDE}#the-five-fastfile-contract-variables)`), release);
   assert.ok(
     release.includes(
@@ -186,7 +208,7 @@ test('every consumer guide section a step links to is a heading of the guide', (
   const guide = readFileSync(new URL('../../../../docs/consumer-guide.md', import.meta.url), 'utf8');
   const anchors = new Set(
     [...guide.matchAll(/^#+ (.+)$/gm)].map(([, heading]) =>
-      heading
+      (heading as string)
         .toLowerCase()
         .replace(/[^a-z0-9 -]/g, '')
         .replaceAll(' ', '-'),
@@ -208,7 +230,7 @@ test('a package linked to a local clone is the first step: unlink it before the 
   };
   const [first] = steps(given);
   assert.match(
-    first,
+    first as string,
     /^@blinkbitcoin\/app-tooling is linked to \/clone\/packages\/app-tooling, for trying it before a release: before this is merged, run sync-tooling without --from/,
   );
 });

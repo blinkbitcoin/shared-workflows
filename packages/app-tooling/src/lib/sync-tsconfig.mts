@@ -14,29 +14,39 @@ import { stripComments } from '../bin/check-ignored-directories.mts';
 
 export const TSCONFIG = 'tsconfig.json';
 
+/** What is read of an app's tsconfig.json. */
+export interface Tsconfig {
+  compilerOptions?: {
+    baseUrl?: string;
+    paths?: Record<string, string | string[]>;
+    [option: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
 /** JSON with comments and trailing commas, as TypeScript reads a tsconfig, parsed. */
-export function parseTsconfig(text) {
+export function parseTsconfig(text: string): Tsconfig {
   const withoutCommas = stripComments(text).replace(
     /("(?:\\.|[^"\\])*")|,(\s*[}\]])/g,
-    (match, string, closing) => string ?? closing,
+    (_match: string, string: string | undefined, closing: string) => string ?? closing,
   );
-  return JSON.parse(withoutCommas);
+  return JSON.parse(withoutCommas) as Tsconfig;
 }
 
 /** Whether a `paths` target resolves from the configuration's directory. */
-const relative = (target) => target.startsWith('./') || target.startsWith('../') || target.startsWith('/');
+const relative = (target: string) => target.startsWith('./') || target.startsWith('../') || target.startsWith('/');
 
 /** Each step TypeScript 7 needs in the tsconfig.json at `root`, one line each; none when there is no file. */
-export function tsconfigManual(root, io) {
+export function tsconfigManual(root: string, io: { read: (file: string) => string | null }): string[] {
   const text = io.read(path.join(root, TSCONFIG));
   if (text === null) return [];
-  let options;
+  let options: NonNullable<Tsconfig['compilerOptions']>;
   try {
     options = parseTsconfig(text).compilerOptions ?? {};
   } catch (e) {
-    return [`${TSCONFIG} is not JSON with comments (${e.message}): fix it so TypeScript can read it`];
+    return [`${TSCONFIG} is not JSON with comments (${(e as Error).message}): fix it so TypeScript can read it`];
   }
-  const manual = [];
+  const manual: string[] = [];
   if (options.baseUrl !== undefined) {
     manual.push(
       `${TSCONFIG} sets baseUrl, which TypeScript 7 removed: delete it and start each paths target with ./ (resolved from ${TSCONFIG}'s directory)`,

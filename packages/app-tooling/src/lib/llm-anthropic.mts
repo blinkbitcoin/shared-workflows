@@ -1,7 +1,13 @@
 // Anthropic Messages API over plain fetch. No SDK on purpose: this package
 // has no dependencies, and the request is one POST.
 // https://docs.anthropic.com/en/api/messages
-import { mergeRequest, thinks } from './llm-request.mts';
+import { type CompleteOptions, mergeRequest, thinks } from './llm-request.mts';
+
+/** What the adapter reads of a Messages API answer. */
+interface MessagesAnswer {
+  stop_reason?: string;
+  content?: { type?: string; text?: unknown }[];
+}
 
 export const DEFAULT_MODEL = 'claude-sonnet-5';
 const ENDPOINT = 'https://api.anthropic.com/v1/messages';
@@ -17,7 +23,7 @@ const DEFAULT_MAX_TOKENS = 2048;
  * left out: on some current models an absent `thinking` means none at all,
  * and effort only buys depth when the model is allowed to think.
  * `extraParams` is merged into the body last, for a switch this adapter does
- * not know by name; a null value removes that field (see llm-request.mjs).
+ * not know by name; a null value removes that field (see llm-request.mts).
  */
 export async function complete({
   system,
@@ -27,7 +33,7 @@ export async function complete({
   effort,
   extraParams = {},
   fetchImpl = globalThis.fetch,
-}) {
+}: CompleteOptions): Promise<string> {
   const response = await fetchImpl(ENDPOINT, {
     method: 'POST',
     headers: {
@@ -49,7 +55,7 @@ export async function complete({
     ),
   });
   if (!response.ok) throw new Error(`anthropic: HTTP ${response.status}`);
-  const payload = await response.json();
+  const payload = (await response.json()) as MessagesAnswer | null;
   if (payload?.stop_reason === 'refusal') throw new Error('anthropic: the model declined the request');
   const text = payload?.content?.find?.((block) => block?.type === 'text')?.text;
   if (typeof text !== 'string') throw new Error('anthropic: no text block in response');

@@ -1,5 +1,5 @@
 // The request and response rules both adapters share. They live apart from
-// llm.mjs because llm.mjs imports the adapters, and the adapters need these.
+// llm.mts because llm.mts imports the adapters, and the adapters need these.
 /**
  * Whether an effort asks the model to think. `none` is for a model with no
  * reasoning switch at all (most Llama, Mistral and Gemma models, gpt-4.1):

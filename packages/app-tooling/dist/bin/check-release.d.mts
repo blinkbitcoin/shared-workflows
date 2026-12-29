@@ -1,20 +1,18 @@
 #!/usr/bin/env node
-import { existsSync } from 'node:fs';
-import { main as checkSkills } from './check-skills.mts';
 /** The arguments, as `{ directory }`. */
-export declare function parseArgs(argv: any): {
+export declare function parseArgs(argv: string[]): {
     directory: string;
 };
 /** The Ruby files under `directory` to syntax-check, relative to `root`, in order. */
-export declare function rubyFiles(root: any, directory: any): string[];
-declare const spawn: (command: any, args: any, env: any) => number;
+export declare function rubyFiles(root: string, directory: string): string[];
 /** Command-line entry; returns the exit code. */
-export declare function main(argv?: string[], { log, error, cwd, run, skills, exists }?: {
-    cwd?: string | undefined;
-    error?: ((...data: any[]) => void) | undefined;
-    exists?: typeof existsSync | undefined;
-    log?: ((...data: any[]) => void) | undefined;
-    run?: typeof spawn | undefined;
-    skills?: typeof checkSkills | undefined;
+export declare function main(argv?: string[], { log, error, cwd, run, skills, exists, }?: {
+    log?: (line: string) => void;
+    error?: (line: string) => void;
+    cwd?: string;
+    run?: (command: string, args: string[], env: Record<string, string>) => number;
+    skills?: (argv: string[], options: {
+        cwd: string;
+    }) => number;
+    exists?: (file: string) => boolean;
 }): number;
-export {};

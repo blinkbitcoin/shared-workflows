@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { type SpawnSyncReturns } from 'node:child_process';
 /** How one tool is asked its version and held to the pin (versions.json `tools.<name>`). */
 export interface ToolSpec {
     version: string;
@@ -29,9 +28,11 @@ export type ToolResult = {
     found: string | undefined;
 };
 /** What running a tool gave: `status: null` when the command never started. */
-export type ToolRun = {
-    status: null;
-} | Pick<SpawnSyncReturns<string>, 'status' | 'stdout' | 'stderr'>;
+export interface ToolRun {
+    status: number | null;
+    stdout?: string;
+    stderr?: string;
+}
 /** Runs one tool with its version arguments. */
 export type ToolRunner = (name: string, args: string[]) => ToolRun;
 /** Where the program writes; process.stdout and process.stderr by default. */

@@ -4,7 +4,7 @@
 // app usually needs; each step is there because something in the app asks
 // for it, and goes once that thing is done.
 import path from 'node:path';
-import { callerCalls, GUIDE } from '../bin/check-contract.mjs';
+import { callerCalls, GUIDE, } from '../bin/check-contract.mjs';
 import { linkedDeps } from './pin.mjs';
 /** The directory the contract's flows row wants a Maestro flow in. */
 export const flowsDirectory = (contract) => contract.requirements.find((req) => req.kind === 'dir-nonempty' && req.profile === 'e2e').target;
@@ -45,11 +45,13 @@ export const RELEASE_FILES = [
 ];
 const link = (anchor) => `${GUIDE}#${anchor}`;
 /** Each entry of a map of name to the files naming it, in name order, as `show` words it. */
-const byName = (map, show) => [...map]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([name, files]) => show(name, files));
+const byName = (map, show) => [...map].toSorted(([a], [b]) => a.localeCompare(b)).map(([name, files]) => show(name, files));
 /** Each `<kind>.NAME` a caller's text reads, in name order. */
-const reads = (text, kind) => [...new Set([...text.matchAll(new RegExp(`\\b${kind}\\.([A-Za-z_][A-Za-z0-9_]*)`, 'g'))].map(([, name]) => name))].filter((name) => name !== 'GITHUB_TOKEN').sort();
+const reads = (text, kind) => [
+    ...new Set([...text.matchAll(new RegExp(`\\b${kind}\\.([A-Za-z_][A-Za-z0-9_]*)`, 'g'))].map(([, name]) => name)),
+]
+    .filter((name) => name !== 'GITHUB_TOKEN')
+    .toSorted();
 /**
  * Whether a caller cannot pass while `<kind>.NAME` is unset, by interfaces.json:
  * one of its calls hands it, with no `||` fallback, to an input or a secret the
@@ -62,19 +64,19 @@ function requiredBy(calls, interfaces, kind, name) {
         if (!face || call.unreadable)
             return false;
         if (kind === 'secrets')
-            return call.secrets !== null && call.secrets.has(name) && face.secrets[name]?.required === true;
+            return call.secrets?.has(name) === true && face.secrets[name]?.required === true;
         return [...call.with].some(([input, value]) => face.inputs[input]?.required === true && pattern.test(String(value)) && !String(value).includes('||'));
     });
 }
+// A sort key, not a comparator that tests each side: engines differ in which side they pass first.
+const rank = (file) => `${file.name === 'ci.yml' ? 0 : 1}${file.name}`;
 /**
  * The repository variables and secrets each caller reads, one per line under
  * a heading per file, ci.yml first, each marked required or optional for that
  * caller to pass; null when no caller reads any.
  */
 function perCaller(callers, interfaces) {
-    // A sort key, not a comparator that tests each side: engines differ in which side they pass first.
-    const rank = (file) => `${file.name === 'ci.yml' ? 0 : 1}${file.name}`;
-    const files = [...callers].sort((a, b) => rank(a).localeCompare(rank(b)));
+    const files = [...callers].toSorted((a, b) => rank(a).localeCompare(rank(b)));
     const blocks = [];
     for (const { name, text } of files) {
         const calls = callerCalls([{ name, text }]);
@@ -112,7 +114,10 @@ function unpassedSecrets(callers, interfaces) {
 function missingReleaseFiles(consumer, contract) {
     const rows = contract.requirements
         .filter((req) => req.kind === 'file' && (req.profile === 'release' || req.toggle === 'check.yml:release'))
-        .map((req) => ({ path: req.target[0].replace(/^fastlane\//, `${consumer.fastlaneDirectory}/`), guide: req.guide }));
+        .map((req) => ({
+        path: req.target[0].replace(/^fastlane\//, `${consumer.fastlaneDirectory}/`),
+        guide: req.guide,
+    }));
     return [...rows, ...RELEASE_FILES].filter((file) => !consumer.io.exists(path.join(consumer.root, file.path)));
 }
 /**
@@ -123,7 +128,7 @@ function missingReleaseFiles(consumer, contract) {
  * empty, the release files the app lacks, then doctor and check-contract to
  * confirm. `results` is check-contract's verdict on the app as the run left it.
  */
-export function nextSteps({ consumer, results, contract, interfaces, wroteMise }) {
+export function nextSteps({ consumer, results, contract, interfaces, wroteMise, }) {
     const steps = [];
     for (const dep of linkedDeps(consumer.pkg)) {
         steps.push(`${dep.name} is linked to ${dep.spec.slice('link:'.length)}, for trying it before a release: before this is merged, run sync-tooling without --from, which replaces the link with a pin to a shared-workflows commit (doctor and check-contract fail on the link)`);
@@ -135,7 +140,10 @@ export function nextSteps({ consumer, results, contract, interfaces, wroteMise }
         steps.push(variables);
     const optional = unpassedSecrets(consumer.callers, interfaces);
     if (optional.size > 0) {
-        steps.push([`optional secrets the called workflows take and the callers do not pass, each described in its workflow's section of ${GUIDE}:`, ...byName(optional, (name, files) => `     ${name} (${[...files].join(', ')})`)].join('\n'));
+        steps.push([
+            `optional secrets the called workflows take and the callers do not pass, each described in its workflow's section of ${GUIDE}:`,
+            ...byName(optional, (name, files) => `     ${name} (${[...files].join(', ')})`),
+        ].join('\n'));
     }
     for (const setting of SETTINGS.filter((each) => each.workflows.some((workflow) => consumer.uses.has(workflow)))) {
         steps.push(`GitHub setting: ${setting.text} (${link(setting.guide)})`);
@@ -144,7 +152,8 @@ export function nextSteps({ consumer, results, contract, interfaces, wroteMise }
     const emptyFlows = results.filter(({ req, level }) => req.kind === 'dir-nonempty' && level === 'fail');
     for (const { req } of emptyFlows)
         steps.push(`${req.target}/ is empty: ${req.fix} (${link(req.guide)})`);
-    if (!contract.profiles.e2e.workflows.some((workflow) => consumer.uses.has(workflow)) && !consumer.io.isNonEmptyDir(path.join(consumer.root, flows))) {
+    if (!contract.profiles.e2e.workflows.some((workflow) => consumer.uses.has(workflow)) &&
+        !consumer.io.isNonEmptyDir(path.join(consumer.root, flows))) {
         steps.push(`E2E is off: no caller runs it while ${flows}/ holds no Maestro flow. Write a flow there (react-native-mobile-template's ${flows}/ shows how), then add the e2e job of the guide's ci.yml (${link('consumer-ciyml')})`);
     }
     const release = missingReleaseFiles(consumer, contract);

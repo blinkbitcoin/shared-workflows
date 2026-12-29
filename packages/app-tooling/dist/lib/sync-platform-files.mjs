@@ -23,16 +23,22 @@ const TEST_BUNDLE = /\b(?:TEST_HOST|BUNDLE_LOADER|TEST_TARGET_NAME) = /;
 /** A package type spelled out as something other than an app (BNDL, XPC!); a $(...) setting decides nothing. */
 const NOT_AN_APP = /<key>CFBundlePackageType<\/key>\s*<string>(?!APPL<|\$)[^<]*<\/string>/;
 /** The Expo configuration files, in the order Expo reads them. */
-export const EXPO_CONFIGURATION_FILES = ['app.config.ts', 'app.config.js', 'app.config.cjs', 'app.config.mjs', 'app.json'];
+export const EXPO_CONFIGURATION_FILES = [
+    'app.config.ts',
+    'app.config.js',
+    'app.config.cjs',
+    'app.config.mjs',
+    'app.json',
+];
 /** The preset an Expo app's configuration applies them through. */
 export const PLATFORM_VERSIONS_PRESET = '@blinkbitcoin/app-tooling/expo/platform-versions';
 const raise = (have, want) => (versionAtLeast(have, want) ? have : want);
 /** android/build.gradle with the compile and target SDK and the build-tools raised to the shared versions. */
 export function gradleRaised(text, platforms = PLATFORMS) {
     return text
-        .replace(/(\bcompileSdkVersion\s*=\s*)(\d+)/g, (all, key, have) => key + raise(have, platforms.android.compileSdk))
-        .replace(/(\btargetSdkVersion\s*=\s*)(\d+)/g, (all, key, have) => key + raise(have, platforms.android.targetSdk))
-        .replace(/(\bbuildToolsVersion\s*=\s*["'])([\d.]+)(["'])/g, (all, key, have, quote) => key + raise(have, platforms.android.buildTools) + quote);
+        .replace(/(\bcompileSdkVersion\s*=\s*)(\d+)/g, (_all, key, have) => key + raise(have, platforms.android.compileSdk))
+        .replace(/(\btargetSdkVersion\s*=\s*)(\d+)/g, (_all, key, have) => key + raise(have, platforms.android.targetSdk))
+        .replace(/(\bbuildToolsVersion\s*=\s*["'])([\d.]+)(["'])/g, (_all, key, have, quote) => key + raise(have, platforms.android.buildTools) + quote);
 }
 /** The Podfile with `platform :ios` at the shared minimum iOS or above; React Native's own floor is replaced. */
 export function podfileRaised(text, platforms = PLATFORMS) {
@@ -44,7 +50,7 @@ export function podfileRaised(text, platforms = PLATFORMS) {
 }
 /** The Xcode project with every IPHONEOS_DEPLOYMENT_TARGET at the shared minimum iOS or above. */
 export function pbxprojRaised(text, platforms = PLATFORMS) {
-    return text.replace(/(IPHONEOS_DEPLOYMENT_TARGET = )([\d.]+);/g, (all, key, have) => `${key}${raise(have, platforms.ios.deploymentTarget)};`);
+    return text.replace(/(IPHONEOS_DEPLOYMENT_TARGET = )([\d.]+);/g, (_all, key, have) => `${key}${raise(have, platforms.ios.deploymentTarget)};`);
 }
 /**
  * What the platform versions need in the app at `root`, as `{ edits, manual }`:

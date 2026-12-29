@@ -54,7 +54,7 @@ exports is there for its own tests, and may change in any release.
 | `@blinkbitcoin/app-tooling/llm` | `adapterFor`, `KEY_ENV`, `EFFORTS`, `parseEffort`, `parseExtraParams` ([`gen-store-notes`](#gen-store-notes)) |
 | `@blinkbitcoin/app-tooling/llm-request` | `thinks`, `mergeRequest`, `unfence` |
 
-`package.test.mjs` holds each module's exports to this table, so a name becomes
+`package.test.mts` holds each module's exports to this table, so a name becomes
 public only by adding it here.
 
 ## Verifying a release
@@ -225,7 +225,7 @@ every run:
 | `fingerprint` | expo | `fingerprint.config.js` | `@expo/fingerprint` resolves from the app; the configuration loads (the library<br>swallows one that throws) and keeps `createFingerprintConfig()`'s source skips and ignore paths;<br>and a release's `APP_VERSION` / `APP_BUILD_NUMBER` move neither the iOS nor the Android hash |
 | `store-notes` | expo, bare | `store-notes.prompt.md` | The prompt says something; every locale directory under<br>`fastlane/metadata/ios` is one the generator takes; without a model every locale gets notes for a release;<br>with one (a local stand-in) the prompt reaches it and every locale takes its answer |
 
-A suite is a test, so no coverage number vouches for it. `suites.test.mjs`
+A suite is a test, so no coverage number vouches for it. `suites.test.mts`
 runs each one against the fixture apps under `fixtures/apps/<suite>/`: one in
 the template's shape that it must pass, and one broken in each way it guards
 against, which it must fail, naming the problem. A suite with nothing it
@@ -657,28 +657,36 @@ template runs today.
 
 ### Tests
 
-`make test-package` at the repository root, 100% lines, branches and
-functions, like every other module here. The code is under `src/`, TypeScript
-or JavaScript, and `build.mjs` compiles it with tsc into `dist/` at the same
-depth, which is committed and what the `bin` and `exports` maps name (an app
-installs this package from git, where pnpm runs no build); module paths this
-README names, such as `lib/native-stack.mjs`, are under `src/`. The tests run
-`src/`, and `make check-package-builds` holds `dist/` to it. Each preset's test
-sits at the package root beside the others (`src/presets/oxlint.mts` has
-`oxlint.test.mjs`) and
+`make test-app-tooling` at the repository root: Biome and oxlint, `tsc`, and
+the suites at 100% lines, branches and functions, like every other module here.
+The code is TypeScript under `src/`, and `pnpm build` compiles it with `tsc`
+into `dist/`, which is committed and is what the `bin` and `exports` maps name:
+an app installs this package from git, where nothing is built.
+`test/unit/dist.test.mts` fails when `dist/` is not the build of `src/`, so
+commit both. The module paths this README names, such as
+`lib/native-stack.mjs`, are under `dist/`, each compiled from the `.mts` file of
+the same name under `src/`. `test/e2e/installed.test.mts` packs the package,
+installs it in an empty app, starts every program and loads and type-checks
+every module by the names an app uses. An app starts a program by its name
+(`pnpm exec ports`) and loads a module by its export, never by the path of the
+file in this package, which can change in any release.
+
+The Jest runtime files (`expo/jest/**/*.cjs`) stay JavaScript: Jest loads them
+as CommonJS, and each has its types beside it. Each preset's test
+(`src/presets/oxlint.mts` has `test/unit/oxlint.test.mts`)
 evaluates the template's configuration file as it is today
-(`fixtures/template/<tool>/today.*`, a byte-for-byte copy) and the file it
+(`test/fixtures/template/<tool>/today.*`, a byte-for-byte copy) and the file it
 becomes (`future.*`), and compares what the two produce. oxlint replaces
 ESLint rather than reshaping a file, so its test holds the preset to the
 rules the template's ESLint configuration enabled
-(`fixtures/template/oxlint/eslint-rules.txt`) instead of to a `today.*`. The peers are not
-installed here, so `fixtures/stubs/` stands in for them, the same stand-ins
+(`test/fixtures/template/oxlint/eslint-rules.txt`) instead of to a `today.*`. The peers are not
+installed here, so `test/fixtures/stubs/` stands in for them, the same stand-ins
 for both files; lefthook is the real one, through `lefthook dump`, and so is
-oxlint for the preset's own rule: `oxlint-a11y.test.mjs` runs
+oxlint for the preset's own rule: `oxlint-a11y.test.mts` runs
 `a11y/accessible-name` through oxlint's `RuleTester`, in process, under the
 oxlint `.mise.toml` pins (the version apps install), and runs the oxlint CLI
 on the preset's configuration in a directory with no `node_modules`. The
-consumer guide shows each `future.*` file, and `package.test.mjs` holds the
+consumer guide shows each `future.*` file, and `package.test.mts` holds the
 two byte-identical.
 
 ## One commit of shared-workflows
@@ -1165,7 +1173,7 @@ pnpm exec doctor                                                              # 
   | xcodebuild, pod | the app builds iOS, on a Mac | as above for iOS; on Linux, where Xcode cannot run |
   | `bundle check` | there is a Gemfile | no Gemfile |
 
-  The stack is [`src/lib/native-stack.mjs`](src/lib/native-stack.mjs)'s rule. A
+  The stack is [`src/lib/native-stack.mts`](src/lib/native-stack.mts)'s rule. A
   platform is required when a caller in `.github/workflows` builds it in CI:
   `build-ios.yml`, `build-android.yml`, `publish-internal.yml`, or
   `test-e2e.yml` with that suite on (Android by default, iOS when its `ios`

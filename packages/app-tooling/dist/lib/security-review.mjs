@@ -4,7 +4,7 @@
 // endpoint through OPENAI_BASE_URL, or Anthropic). It is advisory by design:
 // the verdict blocks on it only when a repository adds "review" to failOn.
 //
-//     node lib/security-review.mjs > .security/review.sarif
+//     node lib/security-review.mts > .security/review.sarif
 //
 // Which diff:
 //   SECURITY_REVIEW_BASE          a commit to diff against (CI passes a pull
@@ -20,11 +20,11 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { isProgram } from './is-program.mjs';
 import { adapterFor, KEY_ENV, parseExtraParams } from './llm.mjs';
 import { unfence } from './llm-request.mjs';
 import { fromFindings, noted, skipped } from './security-sarif.mjs';
 import { load } from './security-settings.mjs';
-import { isProgram } from './is-program.mjs';
 // The package's own prompt, which every repository gets, and the repository's
 // addendum (what its app is, what it has already decided), added after it.
 export const DEFAULT_PROMPT_FILE = fileURLToPath(new URL('../../security-review.prompt.md', import.meta.url));
@@ -39,8 +39,6 @@ export const EXCLUDED = [
     ':(exclude)src/i18n/locales/*/messages.ts',
     ':(exclude)CHANGELOG.md',
 ];
-// maxBuffer well past the review cap: the default megabyte would throw on a
-// large release range before fitDiff ever got to trim it.
 const git = (args) => execFileSync('git', args, {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -118,7 +116,8 @@ export const validateReview = (raw, files) => {
         if (!SEVERITIES.includes(entry.severity))
             return { error: `${where} has an unknown severity` };
         for (const key of ['title', 'detail']) {
-            if (typeof entry[key] !== 'string' || !entry[key].trim() || entry[key].length > 2000) {
+            const value = entry[key];
+            if (typeof value !== 'string' || !value.trim() || value.length > 2000) {
                 return { error: `${where} has no usable ${key}` };
             }
         }
@@ -144,21 +143,17 @@ export const buildUserPrompt = (kept, base) => [
     '',
     kept.map((entry) => entry.text).join(''),
 ].join('\n');
-/**
- * The whole review; always returns a SARIF document.
- * The options are typed here because TypeScript 7.1 leaves an option without a
- * default out of the declaration it writes for a JavaScript function.
- *
- * @param {{ env?: NodeJS.ProcessEnv, run?: typeof git, fetchImpl?: any, read?: typeof readFileSync, exists?: typeof existsSync }} [options]
- */
+/** The whole review; always returns a SARIF document. */
 export async function review({ env = process.env, run = git, fetchImpl, read = readFileSync, exists = existsSync, } = {}) {
     const settings = load('security-settings.json', env);
     const { provider, model, effort } = settings.llm;
     const adapter = adapterFor(provider);
     if (!adapter)
         return skipped('review', 'no LLM provider configured (llm.provider or SECURITY_LLM_PROVIDER)');
-    if (!env[KEY_ENV[provider]])
-        return skipped('review', `${KEY_ENV[provider]} is not set`);
+    // A provider with an adapter is one of the two names, never the empty one.
+    const keyName = KEY_ENV[provider];
+    if (!env[keyName])
+        return skipped('review', `${keyName} is not set`);
     const extraParams = parseExtraParams(env.SECURITY_LLM_EXTRA_PARAMS, 'SECURITY_LLM_EXTRA_PARAMS');
     const { base, reason } = resolveBase(env, run);
     if (!base)
@@ -220,7 +215,7 @@ export async function main({ log = console.log, error = console.error, ...option
         return 0;
     }
     catch (cause) {
-        // Only a configuration error reaches here (security-settings.mjs or the extra
+        // Only a configuration error reaches here (security-settings.mts or the extra
         // parameters): that is the run's failure, never a skip.
         error(`review: ${cause.message}`);
         return 1;

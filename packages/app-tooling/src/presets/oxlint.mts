@@ -12,7 +12,7 @@
 // holds the two lists to the template's own `eslint --print-config` output.
 //
 // On top of that set, one rule of this package's own, not ESLint's:
-// a11y/accessible-name (presets/oxlint-a11y.mjs), which Biome has no rule for.
+// a11y/accessible-name (presets/oxlint-a11y.mts), which Biome has no rule for.
 // The app passes its own components through the `a11y` option, or turns the
 // rule off with `a11y: false`.
 //
@@ -64,7 +64,7 @@ export interface OxlintPresetOptions {
 
 /** The configuration the preset returns, for the app's oxlint defineConfig. */
 export interface OxlintPresetConfig {
-  plugins: string[];
+  plugins: ('import' | 'react' | 'typescript')[];
   jsPlugins: string[];
   categories: Record<string, 'off' | 'warn' | 'error'>;
   ignorePatterns: string[];
@@ -241,9 +241,14 @@ function validateA11y(
       if (typeof value !== 'string')
         throw new TypeError(`createOxlintConfig: a11y.${key} must be a regular expression, as a string`);
       try {
-        new RegExp(value);
+        RegExp(value);
       } catch (error) {
-        throw new TypeError(`createOxlintConfig: a11y.${key} is not a regular expression: ${(error as Error).message}`);
+        throw new TypeError(
+          `createOxlintConfig: a11y.${key} is not a regular expression: ${(error as Error).message}`,
+          {
+            cause: error,
+          },
+        );
       }
     } else if (!Array.isArray(value) || !value.every((name) => typeof name === 'string')) {
       throw new TypeError(`createOxlintConfig: a11y.${key} must be an array of names`);

@@ -14,11 +14,14 @@ import {
   readVersions,
   runTool,
   satisfies,
+  type ToolResult,
+  type ToolRunner,
+  type VersionTable,
 } from '../../src/bin/check-tool-versions.mts';
 
 // The real output of every tool the baseline pins, captured from the binaries
 // mise installs. If a tool changes its banner, this is where it shows up.
-const REAL_OUTPUT = {
+const REAL_OUTPUT: Record<string, string> = {
   actionlint: '1.7.12\ninstalled by downloading from release page\n',
   shellcheck: 'ShellCheck - shell script analysis tool\nversion: 0.12.0\nlicense: GNU GPL v3\n',
   typos: 'typos-cli 1.52.2\n',
@@ -33,7 +36,7 @@ const REAL_OUTPUT = {
 
 // A table of its own for the tests that need only *a* pin, so a bump of the
 // real one never touches them; the live table is held to REAL_OUTPUT above.
-const SAMPLE = {
+const SAMPLE: VersionTable = {
   tools: {
     typos: { version: '1.50.1', args: ['--version'], match: 'exact' },
     node: { version: '24', args: ['--version'], match: 'major' },
@@ -42,7 +45,7 @@ const SAMPLE = {
 
 test('every pinned tool is recognised from its real --version output', () => {
   const table = readVersions();
-  const run = (name) => ({ status: 0, stdout: REAL_OUTPUT[name], stderr: '' });
+  const run = (name: string) => ({ status: 0, stdout: REAL_OUTPUT[name], stderr: '' });
   const results = checkTools(table, Object.keys(table.tools), run);
   assert.deepEqual(
     results.filter((r) => r.status !== 'ok'),
@@ -51,7 +54,7 @@ test('every pinned tool is recognised from its real --version output', () => {
 });
 
 test('the table covers exactly the tools whose output this test pins', () => {
-  assert.deepEqual(Object.keys(readVersions().tools).sort(), Object.keys(REAL_OUTPUT).sort());
+  assert.deepEqual(Object.keys(readVersions().tools).toSorted(), Object.keys(REAL_OUTPUT).toSorted());
 });
 
 test('a version leading with a URL is still read correctly', () => {
@@ -85,25 +88,25 @@ test('an undefined version never satisfies a pin', () => {
 test('a skewed tool is reported as a mismatch, naming both versions', () => {
   const run = () => ({ status: 0, stdout: 'typos-cli 1.49.0\n', stderr: '' });
   const [result] = checkTools(SAMPLE, ['typos'], run);
-  assert.equal(result.status, 'mismatch');
-  assert.match(formatResult(result), /MISMATCH typos is 1\.49\.0, baseline pins 1\.50\.1/);
+  assert.equal(result?.status, 'mismatch');
+  assert.match(formatResult(result as ToolResult), /MISMATCH typos is 1\.49\.0, baseline pins 1\.50\.1/);
 });
 
 test('a tool that is not installed is missing, not a mismatch', () => {
   const run = () => ({ status: null });
   const [result] = checkTools(readVersions(), ['typos'], run);
-  assert.equal(result.status, 'missing');
-  assert.match(formatResult(result), /not on PATH/);
+  assert.equal(result?.status, 'missing');
+  assert.match(formatResult(result as ToolResult), /not on PATH/);
 });
 
 test('a tool absent from the table is reported rather than silently passing', () => {
   const run = () => ({ status: 0, stdout: '1.0.0' });
   const [result] = checkTools(readVersions(), ['nonesuch'], run);
-  assert.equal(result.status, 'unknown');
+  assert.equal(result?.status, 'unknown');
 });
 
 test('a subset can be checked, for repos that do not use every tool', () => {
-  const run = (name) => ({ status: 0, stdout: REAL_OUTPUT[name], stderr: '' });
+  const run = (name: string) => ({ status: 0, stdout: REAL_OUTPUT[name], stderr: '' });
   const results = checkTools(readVersions(), ['node', 'shellcheck'], run);
   assert.deepEqual(
     results.map((r) => r.name),
@@ -117,14 +120,14 @@ test('no output at all yields undefined rather than a bogus version', () => {
 });
 
 test('a tool with no args of its own is asked --version', () => {
-  const calls = [];
-  const run = (name, args) => {
+  const calls: [string, string[]][] = [];
+  const run = (name: string, args: string[]) => {
     calls.push([name, args]);
     return { status: 0, stdout: '1.0.0\n' };
   };
   const [result] = checkTools({ tools: { plain: { version: '1.0.0', match: 'exact' } } }, ['plain'], run);
   assert.deepEqual(calls, [['plain', ['--version']]]);
-  assert.equal(result.status, 'ok');
+  assert.equal(result?.status, 'ok');
 });
 
 test('a version printed on stderr alone is still read', () => {
@@ -134,7 +137,10 @@ test('a version printed on stderr alone is still read', () => {
 });
 
 test('each result is formatted as one aligned line', () => {
-  assert.equal(formatResult({ name: 'node', status: 'ok', found: '24.20.0' }), '  ok       node 24.20.0');
+  assert.equal(
+    formatResult({ name: 'node', status: 'ok', want: '24.20.0', found: '24.20.0' }),
+    '  ok       node 24.20.0',
+  );
   assert.equal(formatResult({ name: 'nonesuch', status: 'unknown' }), '  unknown  nonesuch is not in versions.json');
   assert.equal(
     formatResult({ name: 'typos', status: 'missing', want: '1.50.1' }),
@@ -145,7 +151,7 @@ test('each result is formatted as one aligned line', () => {
     '  MISMATCH typos is 1.49.0, baseline pins 1.50.1',
   );
   assert.equal(
-    formatResult({ name: 'typos', status: 'mismatch', want: '1.50.1' }),
+    formatResult({ name: 'typos', status: 'mismatch', want: '1.50.1', found: undefined }),
     '  MISMATCH typos is unreadable, baseline pins 1.50.1',
   );
 });
@@ -153,7 +159,7 @@ test('each result is formatted as one aligned line', () => {
 // --- the program ----------------------------------------------------------------
 
 const BIN = fileURLToPath(new URL('../../src/bin/check-tool-versions.mts', import.meta.url));
-const temporaryDirectories = [];
+const temporaryDirectories: string[] = [];
 after(() => {
   for (const dir of temporaryDirectories) rmSync(dir, { recursive: true, force: true });
 });
@@ -167,25 +173,25 @@ function temporaryDirectory() {
 function sink() {
   return {
     text: '',
-    write(chunk) {
+    write(chunk: string) {
       this.text += chunk;
       return true;
     },
   };
 }
 
-function runMain(argv, options = {}) {
+function runMain(argv: string[], options: { table?: VersionTable; run?: ToolRunner } = {}) {
   const stdout = sink();
   const stderr = sink();
   const code = main(argv, { stdout, stderr, ...options });
   return { code, stdout: stdout.text, stderr: stderr.text };
 }
 
-const realRun = (name) => ({ status: 0, stdout: REAL_OUTPUT[name], stderr: '' });
+const realRun = (name: string) => ({ status: 0, stdout: REAL_OUTPUT[name], stderr: '' });
 
 test('the runner returns what the tool printed and its exit code', () => {
   const result = runTool(process.execPath, ['--version']);
-  assert.equal(result.status, 0);
+  assert.equal(result?.status, 0);
   assert.equal(result.stdout, `${process.version}\n`);
 });
 
@@ -215,7 +221,7 @@ test('named tools are the only ones checked', () => {
 });
 
 test('a disagreeing, missing or unknown tool fails the program, naming each', () => {
-  const run = (name) => (name === 'typos' ? { status: 0, stdout: 'typos-cli 1.49.0\n' } : { status: null });
+  const run = (name: string) => (name === 'typos' ? { status: 0, stdout: 'typos-cli 1.49.0\n' } : { status: null });
   const { code, stdout, stderr } = runMain(['typos', 'node', 'nonesuch'], { table: SAMPLE, run });
   assert.equal(code, 1);
   assert.equal(
@@ -239,17 +245,17 @@ test('the file counts as a program only when node was started on it, through any
 test('run as a program, it reports and exits 1 for a tool the table does not know', () => {
   // A tool that is not pinned needs nothing installed, so this holds on any machine.
   const result = spawnSync(process.execPath, [BIN, 'not-a-tool'], { encoding: 'utf8' });
-  assert.equal(result.status, 1);
+  assert.equal(result?.status, 1);
   assert.equal(result.stdout, '  unknown  not-a-tool is not in versions.json\n');
   assert.equal(result.stderr, '::error::tool versions disagree with the baseline: not-a-tool\n');
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], {
-    stdout: { write: (text) => out.push(text) },
-    stderr: { write: (text) => err.push(text) },
+    stdout: { write: (text: string) => out.push(text) },
+    stderr: { write: (text: string) => err.push(text) },
     run: () => assert.fail('--help ran something'),
   });
   assert.equal(code, 0);

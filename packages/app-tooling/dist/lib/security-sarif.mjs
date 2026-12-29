@@ -11,8 +11,8 @@
 // A scanner that already speaks SARIF writes its own; this is for the ones
 // that do not. Bash runners use the CLI:
 //
-//     node lib/security-sarif.mjs skip osv-scanner "not installed"
-//     printf 'FAIL\tid\tfile:12\tmessage\n' | node lib/security-sarif.mjs lines checks
+//     node lib/security-sarif.mts skip osv-scanner "not installed"
+//     printf 'FAIL\tid\tfile:12\tmessage\n' | node lib/security-sarif.mts lines checks
 //
 // A line's first field is ok or skip (not a finding), FAIL (high), warn
 // (medium), or a severity outright: critical, high, medium or low.
@@ -97,7 +97,7 @@ export const parseLine = (line) => {
         throw new Error(`unknown verb ${JSON.stringify(verb)} in: ${line}`);
     const match = /^(.*):(\d+)$/.exec(where);
     return {
-        ruleId,
+        ruleId: ruleId,
         file: match ? match[1] : where,
         line: match ? Number(match[2]) : 1,
         severity,
@@ -105,7 +105,7 @@ export const parseLine = (line) => {
     };
 };
 /** Command-line entry; returns the exit code. */
-export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, stdin = 0 } = {}) {
+export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, stdin = 0, } = {}) {
     const [command, tool, ...rest] = argv;
     if (command === 'skip' && tool && rest.length) {
         log(JSON.stringify(skipped(tool, rest.join(' ')), null, 2));
@@ -122,7 +122,10 @@ export function main(argv = process.argv.slice(2), { log = console.log, error = 
         }
     }
     if (command === 'lines' && tool) {
-        const findings = readFileSync(stdin, 'utf8').split('\n').map(parseLine).filter(Boolean);
+        const findings = readFileSync(stdin, 'utf8')
+            .split('\n')
+            .map(parseLine)
+            .filter((finding) => finding !== null);
         log(JSON.stringify(fromFindings(tool, findings), null, 2));
         return 0;
     }

@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
  * Whether the module at `moduleUrl` is the program node was started with, given
  * the script path it was started with (`process.argv[1]`).
  */
-export function isProgram(moduleUrl, scriptPath) {
+export function isProgram(moduleUrl: string, scriptPath: string | undefined): boolean {
   if (!scriptPath) return false;
   try {
     return fileURLToPath(moduleUrl) === realpathSync(path.resolve(scriptPath));

@@ -5,19 +5,27 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { main, parseArgs, readCallers } from '../../src/bin/fix-tooling-pin.mts';
+import { type FixToolingPinEffects, main, parseArgs, readCallers } from '../../src/bin/fix-tooling-pin.mts';
 import { gitFor, specFor, tarballFor } from '../../src/lib/pin.mts';
 
 const BIN = fileURLToPath(new URL('../../src/bin/fix-tooling-pin.mts', import.meta.url));
 const SHA = 'c'.repeat(40);
 const OLD = 'd'.repeat(40);
-const dirs = [];
+const dirs: string[] = [];
 after(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
 /** A consumer checkout: workflow files, a package.json and a lockfile. */
-function consumer({ workflows = { 'ci.yml': callAt(SHA) }, pkg = pkgAt(OLD), lockfile = lockAt(OLD) } = {}) {
+function consumer({
+  workflows = { 'ci.yml': callAt(SHA) },
+  pkg = pkgAt(OLD),
+  lockfile = lockAt(OLD),
+}: {
+  workflows?: Record<string, string>;
+  pkg?: object | null;
+  lockfile?: string | null;
+} = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'fix-tooling-pin-'));
   dirs.push(root);
   mkdirSync(path.join(root, '.github', 'workflows'), { recursive: true });
@@ -27,17 +35,17 @@ function consumer({ workflows = { 'ci.yml': callAt(SHA) }, pkg = pkgAt(OLD), loc
   if (lockfile !== null) writeFileSync(path.join(root, 'pnpm-lock.yaml'), lockfile);
   return root;
 }
-function callAt(sha) {
+function callAt(sha: string) {
   return `jobs:\n  code:\n    uses: blinkbitcoin/shared-workflows/.github/workflows/check.yml@${sha} # v1.0.0\n`;
 }
-function pkgAt(sha) {
+function pkgAt(sha: string) {
   return {
     name: 'app',
     dependencies: { '@blinkbitcoin/expo-runtime': specFor(sha, '/packages/expo-runtime') },
     devDependencies: { '@blinkbitcoin/app-tooling': specFor(sha, '/packages/app-tooling'), typescript: '^6.0.0' },
   };
 }
-function lockAt(sha) {
+function lockAt(sha: string) {
   return ['/packages/expo-runtime', '/packages/app-tooling']
     .map((dir) => `    version: ${tarballFor(sha, dir)}\n`)
     .join('');
@@ -47,21 +55,19 @@ function lockAt(sha) {
  * `lockfile`; a command whose arguments include `fails` throws, as
  * execFileSync does on a non-zero exit.
  */
-function io(root, lockfile, { fails = null } = {}) {
-  const out = { log: [], error: [], exec: [] };
-  return {
-    out,
-    options: {
-      cwd: root,
-      log: (line) => out.log.push(line),
-      error: (line) => out.error.push(line),
-      exec: (cmd, args, opts) => {
-        out.exec.push([cmd, args, opts.cwd]);
-        if (fails && args.includes(fails)) throw new Error(`Command failed: ${cmd} ${args.join(' ')}`);
-        if (lockfile !== undefined) writeFileSync(path.join(root, 'pnpm-lock.yaml'), lockfile);
-      },
+function io(root: string, lockfile?: string, { fails = null }: { fails?: string | null } = {}) {
+  const out: { log: string[]; error: string[]; exec: [string, string[], string][] } = { log: [], error: [], exec: [] };
+  const options: FixToolingPinEffects = {
+    cwd: root,
+    log: (line) => out.log.push(line),
+    error: (line) => out.error.push(line),
+    exec: (cmd, args, opts) => {
+      out.exec.push([cmd, args, opts.cwd]);
+      if (fails && args.includes(fails)) throw new Error(`Command failed: ${cmd} ${args.join(' ')}`);
+      if (lockfile !== undefined) writeFileSync(path.join(root, 'pnpm-lock.yaml'), lockfile);
     },
   };
+  return { out, options };
 }
 
 test('moves every package of this family to the workflows pin, relocks, and says so', () => {
@@ -101,7 +107,7 @@ test('fails with a fix, not a stack trace, when pnpm install fails', () => {
   const { out, options } = io(root, lockAt(SHA), { fails: 'install' });
   assert.equal(main([], options), 1);
   assert.equal(out.error.length, 1);
-  assert.match(out.error[0], /^pnpm install failed at the new pin: .*run fix-tooling-pin again/);
+  assert.match(out.error[0] as string, /^pnpm install failed at the new pin: .*run fix-tooling-pin again/);
   assert.deepEqual(
     out.exec.map(([, args]) => args),
     [['install']],
@@ -120,7 +126,7 @@ test('fails when the install leaves the lockfile behind', () => {
   const root = consumer();
   const { out, options } = io(root, lockAt(OLD));
   assert.equal(main([], options), 1);
-  assert.match(out.error[0], /pnpm-lock\.yaml does not resolve @blinkbitcoin\/expo-runtime/);
+  assert.match(out.error[0] as string, /pnpm-lock\.yaml does not resolve @blinkbitcoin\/expo-runtime/);
 });
 
 // pnpm 12 resolves the spec through git, with no error, when codeload does not
@@ -144,7 +150,7 @@ test('refuses to guess when the workflows pin no single commit, and changes noth
   const root = consumer({ workflows: { 'a.yml': callAt(SHA), 'b.yml': callAt(OLD) } });
   const { out, options } = io(root);
   assert.equal(main([], options), 1);
-  assert.match(out.error[0], /the calls pin 2 refs/);
+  assert.match(out.error[0] as string, /the calls pin 2 refs/);
   assert.deepEqual(out.exec, []);
 });
 
@@ -174,7 +180,7 @@ test('fails when package.json takes nothing from this family in the pinned form'
   });
   const { out, options } = io(root);
   assert.equal(main([], options), 1);
-  assert.match(out.error[0], /takes no package from shared-workflows/);
+  assert.match(out.error[0] as string, /takes no package from shared-workflows/);
   assert.deepEqual(out.exec, []);
 });
 
@@ -207,8 +213,8 @@ test('runs as a program', () => {
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], {
     log: (line) => out.push(line),
     error: (line) => err.push(line),

@@ -2,7 +2,7 @@
 // it: the arguments `trace-run` takes, the jobs and steps turned into
 // durations, the critical path, the `trace:` phase lines of the job logs, and
 // the text and JSON the program prints. Everything here is pure; the program in
-// bin/trace-run.mjs fetches through `gh` and hands the answers in.
+// bin/trace-run.mts fetches through `gh` and hands the answers in.
 /** An argument the program cannot use: it prints the usage and exits 2. */
 export class UsageError extends Error {
 }
@@ -34,14 +34,17 @@ export function parseRunUrl(text) {
  */
 export function runRef(words, repository) {
     if (words.length === 1) {
-        const ref = parseRunUrl(words[0]);
+        const [word] = words;
+        const ref = parseRunUrl(word);
         if (ref)
             return ref;
-        if (repository && RUN_ID.test(words[0]))
-            return { repository, runId: words[0] };
+        if (repository && RUN_ID.test(word))
+            return { repository, runId: word };
     }
-    else if (words.length === 2 && REPOSITORY.test(words[0]) && RUN_ID.test(words[1])) {
-        return { repository: words[0], runId: words[1] };
+    else if (words.length === 2) {
+        const [name, runId] = words;
+        if (REPOSITORY.test(name) && RUN_ID.test(runId))
+            return { repository: name, runId };
     }
     throw new UsageError(`not a run: ${words.join(' ')} (give a run URL, or owner/repository and a run id)`);
 }
@@ -236,8 +239,10 @@ const LOG_LINE = /^\uFEFF?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z) (.*)$/;
 const TRACE_LINE = /^trace: (.+) ([0-9]+(\.[0-9])?)s$/;
 // Colour codes (ESC [ ... letter) first, then any other control character, so
 // nothing a log carries reaches the reader's terminal.
-const ESCAPE_SEQUENCE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
-const CONTROL = /[\u0000-\u001f\u007f]/g;
+const ESCAPE = String.fromCharCode(27);
+const ESCAPE_SEQUENCE = new RegExp(`${ESCAPE}\\[[0-9;?]*[ -/]*[@-~]`, 'g');
+// U+0000 to U+001F and U+007F: the control characters without the C1 block.
+const CONTROL = /(?![\u0080-\u009f])\p{Cc}/gu;
 /**
  * The `trace: <phase> <seconds>s` lines of a job log, each with the time it was
  * written. A log line is an ISO timestamp, a space, then the text; the line is
@@ -267,8 +272,10 @@ export function attachPhases(job, phases) {
 }
 /** Every step that started, slowest first, with its job; the first `top` of them. */
 export function slowestSteps(report, top) {
-    const steps = report.jobs.flatMap((job) => job.steps.filter((step) => step.s !== null).map((step) => ({ job: job.name, step: step.name, s: step.s, conclusion: step.conclusion })));
-    return steps.sort((a, b) => b.s - a.s).slice(0, top);
+    const steps = report.jobs.flatMap((job) => job.steps
+        .filter((step) => step.s !== null)
+        .map((step) => ({ job: job.name, step: step.name, s: step.s, conclusion: step.conclusion })));
+    return steps.toSorted((a, b) => b.s - a.s).slice(0, top);
 }
 /** A duration for a reader: 0.9s, 42s, 4m 12s, 1h 02m; `-` when there is none. */
 export function formatDuration(s) {
@@ -295,12 +302,12 @@ export function table(headers, rows, align) {
     const line = (cells) => `  ${cells.map((cell, column) => (align[column] === 'r' ? cell.padStart(widths[column]) : cell.padEnd(widths[column]))).join('  ')}`.trimEnd();
     return [line(headers), ...rows.map(line)];
 }
-const at = (report, ms) => (ms === null ? '-' : `+${formatDuration(seconds(report.start, ms))}`);
+const at = (report, ms) => ms === null ? '-' : `+${formatDuration(seconds(report.start, ms))}`;
 const LAST = Number.MAX_SAFE_INTEGER;
 function sortedJobs(jobs, sort) {
     // A job that has not started has neither: it goes last either way.
     const key = sort === 'run' ? (job) => -(job.run_s ?? -1) : (job) => job.end ?? LAST;
-    return [...jobs].sort((a, b) => key(a) - key(b));
+    return [...jobs].toSorted((a, b) => key(a) - key(b));
 }
 /** The text report: the run, its jobs, the slowest steps, the critical path and, with `logs`, the phases. */
 export function renderReport(report, { top = TOP_DEFAULT, sort = 'end', logs = false } = {}) {
@@ -327,7 +334,12 @@ export function renderReport(report, { top = TOP_DEFAULT, sort = 'end', logs = f
         '',
         'Critical path: each job follows the job that finished last before it started',
         '(read from the timestamps; the workflow file and its needs: are not read)',
-        ...table(['Job', 'Queue', 'Run', 'Ends at'], report.critical_path.map((job) => [job.name, formatDuration(job.queue_s), formatDuration(job.run_s), at(report, job.end)]), 'lrrr'),
+        ...table(['Job', 'Queue', 'Run', 'Ends at'], report.critical_path.map((job) => [
+            job.name,
+            formatDuration(job.queue_s),
+            formatDuration(job.run_s),
+            at(report, job.end),
+        ]), 'lrrr'),
     ];
     if (logs)
         lines.push('', 'Phases, from the trace: lines in the job logs', ...renderPhases(report));
@@ -338,7 +350,9 @@ function renderPhases(report) {
     for (const job of report.jobs) {
         const owners = [{ title: `${job.name} (before its first step)`, phases: job.phases }].concat(job.steps.map((step) => ({ title: `${job.name} / ${step.name}`, phases: step.phases })));
         for (const { title, phases } of owners.filter((owner) => owner.phases.length > 0)) {
-            lines.push(`  ${title}`, ...table(['Phase', 'Time'], phases.map((phase) => [phase.name, formatDuration(phase.s)]), 'lr').slice(1).map((line) => `  ${line}`));
+            lines.push(`  ${title}`, ...table(['Phase', 'Time'], phases.map((phase) => [phase.name, formatDuration(phase.s)]), 'lr')
+                .slice(1)
+                .map((line) => `  ${line}`));
         }
     }
     return lines.length > 0 ? lines : ['  none: no job log has a trace: line'];
@@ -366,24 +380,21 @@ export function compareReports(report, other) {
         return { name, this_s, other_s, change_s: this_s === null || other_s === null ? null : this_s - other_s };
     });
     const rank = (row) => row.change_s ?? -Number.MAX_VALUE;
-    return rows.sort((a, b) => rank(b) - rank(a));
+    return rows.toSorted((a, b) => rank(b) - rank(a));
 }
 /** The comparison as text, its first `top` rows. */
 export function renderComparison(rows, report, other, top = TOP_DEFAULT) {
     return [
         '',
         `Compared with run #${other.run.id} (${other.run.url}), largest increase first (top ${top})`,
-        ...table(['Job / step', `#${report.run.id}`, `#${other.run.id}`, 'Change'], rows.slice(0, top).map((row) => [row.name, formatDuration(row.this_s), formatDuration(row.other_s), formatChange(row.change_s)]), 'lrrr'),
+        ...table(['Job / step', `#${report.run.id}`, `#${other.run.id}`, 'Change'], rows
+            .slice(0, top)
+            .map((row) => [row.name, formatDuration(row.this_s), formatDuration(row.other_s), formatChange(row.change_s)]), 'lrrr'),
     ];
 }
 const iso = (ms) => (ms === null ? null : new Date(ms).toISOString());
 /**
  * The whole tree as one JSON-ready object, for `--json`.
- * The options are typed here because TypeScript 7.1 leaves an option without a
- * default out of the declaration it writes for a JavaScript function.
- *
- * @param {any} report
- * @param {{ top?: number, comparison?: any }} [options]
  */
 export function toJson(report, { top = TOP_DEFAULT, comparison } = {}) {
     const tree = {
@@ -397,7 +408,12 @@ export function toJson(report, { top = TOP_DEFAULT, comparison } = {}) {
             started_at: iso(job.started),
             completed_at: iso(job.completed),
             phases: job.phases,
-            steps: job.steps.map((step) => ({ name: step.name, s: step.s, conclusion: step.conclusion, phases: step.phases })),
+            steps: job.steps.map((step) => ({
+                name: step.name,
+                s: step.s,
+                conclusion: step.conclusion,
+                phases: step.phases,
+            })),
         })),
         critical_path: report.critical_path.map((job) => ({ name: job.name, queue_s: job.queue_s, run_s: job.run_s })),
         slowest: slowestSteps(report, top),

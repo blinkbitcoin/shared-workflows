@@ -28,7 +28,7 @@ import { isProgram } from '../lib/is-program.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 export const REMOTE_SETUP = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'runner', 'remote-setup.sh');
 /** Command-line entry; returns the exit code. */
-export function main(argv = process.argv.slice(2), { run = spawnSync, env = process.env, log = console.log } = {}) {
+export function main(argv = process.argv.slice(2), { run = spawnSync, env = process.env, log = console.log, } = {}) {
     if (answerHelp(argv, import.meta.url, log))
         return 0;
     const result = run('bash', [REMOTE_SETUP, ...argv], {

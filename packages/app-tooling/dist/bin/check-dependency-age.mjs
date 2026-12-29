@@ -95,7 +95,7 @@ import { parseArgs } from 'node:util';
 import { dependencyAgeExceptions, readSection } from '../lib/config.mjs';
 import { flakePins, flakeVerdict } from '../lib/flake-age.mjs';
 import { isProgram } from '../lib/is-program.mjs';
-import { allows, lapsed, nameMatches, prereleaseIn, prereleaseRule } from '../lib/runtime-prereleases.mjs';
+import { allows, lapsed, nameMatches, prereleaseIn, prereleaseRule, } from '../lib/runtime-prereleases.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 const DAY = 86_400_000;
 const SEMVER = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -115,12 +115,15 @@ const OPTIONS = {
     'patch-cooldown-days': { type: 'string', default: '1' },
     registry: { type: 'string', default: 'https://registry.npmjs.org' },
 };
-/** A semantic version as `{ text, core: [major, minor, patch], pre: [identifiers] }`, or null. */
 export function parseVersion(text) {
     const match = SEMVER.exec(text);
     if (!match)
         return null;
-    return { text, core: [Number(match[1]), Number(match[2]), Number(match[3])], pre: match[4] ? match[4].split('.') : [] };
+    return {
+        text,
+        core: [Number(match[1]), Number(match[2]), Number(match[3])],
+        pre: match[4] ? match[4].split('.') : [],
+    };
 }
 function compareIdentifiers(a, b) {
     const aNumeric = /^\d+$/.test(a);
@@ -170,15 +173,15 @@ export function countsAsNewer(candidate, prerelease, pinned) {
  * The verdict on one pin: its age in whole days, the newest release that
  * counts as newer (or null), and whether the pin is stale.
  */
-export function assess({ pinned, pinnedDate, releases, now, limitDays, cooldownDays, patchCooldownDays }) {
-    const age = Math.floor((now - pinnedDate) / DAY);
+export function assess({ pinned, pinnedDate, releases, now, limitDays, cooldownDays, patchCooldownDays, }) {
+    const age = Math.floor((now - pinnedDate.getTime()) / DAY);
     let newest = null;
     for (const release of releases) {
         if (!countsAsNewer(release.version, release.prerelease, pinned))
             continue;
         // A patch (the same major and minor, not a prerelease) has a cooldown of its own.
         const patch = !release.prerelease && release.version.core[0] === pinned.core[0] && release.version.core[1] === pinned.core[1];
-        if ((now - release.date) / DAY < (patch ? patchCooldownDays : cooldownDays))
+        if ((now - release.date.getTime()) / DAY < (patch ? patchCooldownDays : cooldownDays))
             continue;
         if (newest === null || compareVersions(release.version, newest.version) > 0)
             newest = release;
@@ -213,7 +216,14 @@ export function packagePins(manifest, file, { allDev = false, devOnly = false } 
     for (const [field, kind] of fields) {
         for (const [name, spec] of Object.entries(manifest[field] ?? {})) {
             const shipped = !allDev && kind === 'runtime';
-            pins.push({ source: 'npm', file, kind: shipped ? kind : 'dev', spec, prerelease: shipped ? prereleaseIn(spec) : null, ...parsePin(name, spec) });
+            pins.push({
+                source: 'npm',
+                file,
+                kind: shipped ? kind : 'dev',
+                spec,
+                prerelease: shipped ? prereleaseIn(spec) : null,
+                ...parsePin(name, spec),
+            });
         }
     }
     return pins;
@@ -227,7 +237,10 @@ export function parseLine(text) {
     const match = /^(\d+)(?:\.(\d+))?$/.exec(String(text));
     if (!match)
         return null;
-    const parts = match.slice(1).filter((part) => part !== undefined).map(Number);
+    const parts = match
+        .slice(1)
+        .filter((part) => part !== undefined)
+        .map(Number);
     return { text: String(text), core: [...parts, Infinity, Infinity].slice(0, 3), pre: [], line: parts };
 }
 /**
@@ -318,7 +331,7 @@ function readJson(file) {
         return JSON.parse(readFileSync(file, 'utf8'));
     }
     catch (error) {
-        throw new Error(`cannot read ${file}: ${error.message}`);
+        throw new Error(`cannot read ${file}: ${error.message}`, { cause: error });
     }
 }
 /** Every pin the options name, in the order the files were given, then versions.json, then flake.lock. */
@@ -344,7 +357,7 @@ async function getJson(fetchImpl, url, headers, what) {
         response = await fetchImpl(url, { headers });
     }
     catch (error) {
-        throw new Error(`network error reading ${what} (${url}): ${error.message}`);
+        throw new Error(`network error reading ${what} (${url}): ${error.message}`, { cause: error });
     }
     if (!response.ok)
         throw new Error(`reading ${what}: ${url} answered ${response.status}`);
@@ -352,14 +365,14 @@ async function getJson(fetchImpl, url, headers, what) {
         return await response.json();
     }
     catch (error) {
-        throw new Error(`reading ${what}: ${url} did not answer JSON (${error.message})`);
+        throw new Error(`reading ${what}: ${url} did not answer JSON (${error.message})`, { cause: error });
     }
 }
 /** The pin's publish date and every release of its package, from the npm registry's `time` field. */
 export async function npmReleases(pin, registry, fetchImpl) {
     const url = `${registry}/${pin.registryName.replace('/', '%2f')}`;
     const what = `the npm registry entry of ${pin.registryName}`;
-    const document = await getJson(fetchImpl, url, { accept: 'application/json' }, what);
+    const document = (await getJson(fetchImpl, url, { accept: 'application/json' }, what));
     const time = document.time ?? {};
     const published = time[pin.version.text];
     if (!published)
@@ -373,15 +386,11 @@ export async function npmReleases(pin, registry, fetchImpl) {
     }
     return { pinnedDate: new Date(published), releases };
 }
-/**
- * The pin's release date and the repository's latest 100 releases, drafts and
- * tags without the tool's prefix left out, and so are releases whose name lacks
- * the pin's `nameIncludes`. A pin older than those 100 is read by its own tag.
- */
 export async function githubReleases(pin, token, fetchImpl) {
     const headers = githubHeaders(token);
     const base = `${GITHUB_API}/repos/${pin.repository}/releases`;
-    const list = await getJson(fetchImpl, `${base}?per_page=100`, headers, `the releases of ${pin.repository}`);
+    const what = `the releases of ${pin.repository}`;
+    const list = (await getJson(fetchImpl, `${base}?per_page=100`, headers, what));
     const releases = [];
     for (const release of list) {
         if (release.draft || !release.published_at || !release.tag_name.startsWith(pin.tagPrefix))
@@ -390,7 +399,12 @@ export async function githubReleases(pin, token, fetchImpl) {
         const version = parseVersion(release.tag_name.slice(pin.tagPrefix.length).replaceAll('_', '.'));
         if (!version)
             continue;
-        releases.push({ version, date: new Date(release.published_at), prerelease: release.prerelease || version.pre.length > 0, name: release.name ?? '' });
+        releases.push({
+            version,
+            date: new Date(release.published_at),
+            prerelease: release.prerelease || version.pre.length > 0,
+            name: release.name ?? '',
+        });
     }
     // A line is as old as its first release: the lowest stable one in it.
     const first = pin.version.line ? [...pin.version.line, 0, 0].slice(0, 3) : null;
@@ -402,7 +416,8 @@ export async function githubReleases(pin, token, fetchImpl) {
     if (own)
         return { pinnedDate: own.date, releases: counting };
     const tag = `${pin.tagPrefix}${(first ? first.join('.') : pin.version.text).replaceAll('.', pin.tagSeparator)}`;
-    const release = await getJson(fetchImpl, `${base}/tags/${tag}`, headers, `the release ${tag} of ${pin.repository}`);
+    const tagged = `the release ${tag} of ${pin.repository}`;
+    const release = (await getJson(fetchImpl, `${base}/tags/${tag}`, headers, tagged));
     if (!release.published_at)
         throw new Error(`registry error: the release ${tag} of ${pin.repository} has no publish date`);
     return { pinnedDate: new Date(release.published_at), releases: counting };
@@ -413,11 +428,13 @@ export { nameMatches };
  * alias, the package it names) and whose version, when given, is the pin's.
  */
 export function ruleFor(pin, rules) {
-    return rules.find((rule) => (nameMatches(rule.name, pin.name) || (pin.registryName !== undefined && nameMatches(rule.name, pin.registryName))) &&
+    return rules.find((rule) => (nameMatches(rule.name, pin.name) ||
+        (pin.registryName !== undefined && nameMatches(rule.name, pin.registryName))) &&
         (rule.version === undefined || rule.version === pin.version.text));
 }
 /** A runtime prerelease's verdict: `allowed` by a rule that has not lapsed, else `prerelease`. */
 function shippedVerdict(pin, rules, now) {
+    // Only a package.json pin names a prerelease, and it has its spec.
     const rule = prereleaseRule(pin.name, pin.spec, pin.prerelease, rules);
     return { pin, status: allows(rule, now) ? 'allowed' : 'prerelease', rule };
 }
@@ -436,8 +453,21 @@ export async function checkPin(pin, options, { fetch: fetchImpl, token, now }) {
         verdict = await flakeVerdict(pin, { get, now, limitDays, cooldownDays });
     }
     else {
-        const { pinnedDate, releases } = pin.source === 'npm' ? await npmReleases(pin, options.registry, fetchImpl) : await githubReleases(pin, token, fetchImpl);
-        verdict = { pinnedDate, ...assess({ pinned: pin.version, pinnedDate, releases, now, limitDays, cooldownDays, patchCooldownDays: options.patchCooldownDays }) };
+        const { pinnedDate, releases } = pin.source === 'npm'
+            ? await npmReleases(pin, options.registry, fetchImpl)
+            : await githubReleases(pin, token, fetchImpl);
+        verdict = {
+            pinnedDate,
+            ...assess({
+                pinned: pin.version,
+                pinnedDate,
+                releases,
+                now,
+                limitDays,
+                cooldownDays,
+                patchCooldownDays: options.patchCooldownDays,
+            }),
+        };
     }
     const rule = ruleFor(pin, options.rules);
     const holds = allows(rule, now);
@@ -460,14 +490,16 @@ export function formatResult(result) {
     if (status === 'skipped')
         return `  skipped  ${label(pin)}: ${pin.skip}`;
     if (status === 'prerelease') {
-        return (`  PRERELEASE ${label(pin)} ${pin.prerelease.range} is a prerelease among the runtime dependencies: ` +
+        return (`  PRERELEASE ${label(pin)} ${pin.prerelease?.range} is a prerelease among the runtime dependencies: ` +
             'pin a stable release, or name it in the dependencyAge section of app-tooling.json with the reason it ships');
     }
     if (status === 'allowed')
-        return `  allowed  ${label(pin)} ${pin.prerelease.range}, a prerelease that ships: ${result.rule.reason}`;
-    const line = `${label(pin)} ${result.pinnedText ?? pin.version.text} (${day(result.pinnedDate)}) is ${result.age} days old; ` +
-        `newer: ${result.newest.version.text} (${day(result.newest.date)}); limit ${result.limitDays} days for a ${pin.kind} dependency`;
-    return status === 'held' ? `  held     ${line}; held: ${result.rule.reason}` : `  STALE    ${line}`;
+        return `  allowed  ${label(pin)} ${pin.prerelease?.range}, a prerelease that ships: ${result.rule?.reason}`;
+    // Every other status carries a verdict with a newer release.
+    const { pinnedDate, newest } = result;
+    const line = `${label(pin)} ${result.pinnedText ?? pin.version.text} (${day(pinnedDate)}) is ${result.age} days old; ` +
+        `newer: ${newest.version.text} (${day(newest.date)}); limit ${result.limitDays} days for a ${pin.kind} dependency`;
+    return status === 'held' ? `  held     ${line}; held: ${result.rule?.reason}` : `  STALE    ${line}`;
 }
 /**
  * A note for each rule that is not doing its job: past its `until` day, holding
@@ -488,20 +520,16 @@ export function ruleNotes(rules, results, now) {
     }
     return notes;
 }
-/**
- * The whole program, returning its exit code. The clock, fetch, the
- * environment and both output streams arrive through the second argument, so
- * the tests run every path in-process and never reach the network.
- */
 export async function main(argv, { cwd = process.cwd(), env = process.env, fetch: fetchImpl = globalThis.fetch, now = Date.now(), stdout = process.stdout, stderr = process.stderr, } = {}) {
     if (answerHelp(argv, import.meta.url, (text) => stdout.write(`${text}\n`)))
         return 0;
     let options;
     let pins;
     try {
-        options = parseOptions(argv, cwd);
-        pins = collectPins(options);
-        options.rules = dependencyAgeExceptions(readSection(options.configRoot, 'dependencyAge', readText));
+        const parsed = parseOptions(argv, cwd);
+        pins = collectPins(parsed);
+        const rules = dependencyAgeExceptions(readSection(parsed.configRoot, 'dependencyAge', readText));
+        options = { ...parsed, rules };
     }
     catch (error) {
         stderr.write(`check-dependency-age: ${error.message} (check-dependency-age --help shows the usage)\n`);

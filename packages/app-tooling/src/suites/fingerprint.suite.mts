@@ -24,7 +24,7 @@ const root = process.env.APP_ROOT;
 if (!root) throw new Error('APP_ROOT is not set: run the app suites through test-app');
 const requireFromApp = createRequire(path.join(root, 'package.json'));
 
-const hash = (platform, versions) =>
+const hash = (platform: (typeof PLATFORMS)[number], versions: NodeJS.ProcessEnv) =>
   execFileSync(process.execPath, ['-e', hashProgram(platform)], {
     cwd: root,
     encoding: 'utf8',
@@ -36,18 +36,18 @@ test('@expo/fingerprint resolves from the app root', () => {
     requireFromApp.resolve('@expo/fingerprint');
   } catch (e) {
     assert.fail(
-      `@expo/fingerprint does not resolve from ${root}: add it as a devDependency and install (${e.message})`,
+      `@expo/fingerprint does not resolve from ${root}: add it as a devDependency and install (${(e as Error).message})`,
     );
   }
 });
 
 test('fingerprint.config.js loads and keeps the shared source skips and ignore paths', () => {
-  let config;
+  let config: unknown;
   try {
     config = requireFromApp('./fingerprint.config.js');
   } catch (e) {
     assert.fail(
-      `fingerprint.config.js does not load, and @expo/fingerprint would silently use its defaults: ${e.message}`,
+      `fingerprint.config.js does not load, and @expo/fingerprint would silently use its defaults: ${(e as Error).message}`,
     );
   }
   const ignoreFile = path.join(root, '.fingerprintignore');

@@ -1,9 +1,15 @@
 #!/usr/bin/env node
-import { spawnSync } from 'node:child_process';
 export declare const REMOTE_SETUP: string;
 /** Command-line entry; returns the exit code. */
-export declare function main(argv?: string[], { run, env, log }?: {
-    env?: NodeJS.ProcessEnv | undefined;
-    log?: ((...data: any[]) => void) | undefined;
-    run?: typeof spawnSync | undefined;
+export declare function main(argv?: string[], { run, env, log, }?: {
+    run?: (command: string, args: string[], options: {
+        stdio: 'inherit';
+        env: NodeJS.ProcessEnv;
+    }) => {
+        status: number | null;
+        signal?: NodeJS.Signals | null;
+        error?: Error;
+    };
+    env?: NodeJS.ProcessEnv;
+    log?: (line: string) => void;
 }): number;

@@ -29,7 +29,7 @@ function withoutDependencyKeys(manifest) {
 function stableJson(value) {
     return JSON.stringify(value, (_key, v) => v && typeof v === 'object' && !Array.isArray(v)
         ? Object.fromEntries(Object.keys(v)
-            .sort()
+            .toSorted()
             .map((k) => [k, v[k]]))
         : v);
 }
@@ -49,12 +49,6 @@ export function structuralManifests(files, readAt, readNow) {
 }
 /**
  * The manifest `file` as git has it at `ref`, run in `cwd`; undefined when it did not exist there.
- * The options are typed here because TypeScript 7.1 leaves an option without a
- * default out of the declaration it writes for a JavaScript function.
- *
- * @param {any} ref
- * @param {any} file
- * @param {{ cwd?: any, env?: any, exec?: typeof execFileSync }} [options]
  */
 export function readAtRef(ref, file, { cwd, env, exec = execFileSync } = {}) {
     try {

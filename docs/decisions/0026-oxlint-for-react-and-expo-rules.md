@@ -61,14 +61,14 @@ The consumer guide's oxlint section holds the detail.
 
 ## Files
 
-- `packages/app-tooling/presets/oxlint.mjs`: the preset, with `ESLINT_RULES_NOT_CARRIED`.
-- `packages/app-tooling/oxlint.test.mjs` and
-  `packages/app-tooling/fixtures/template/oxlint/`: the preset held to the
+- `packages/app-tooling/src/presets/oxlint.mts`: the preset, with `ESLINT_RULES_NOT_CARRIED`.
+- `packages/app-tooling/test/unit/oxlint.test.mts` and
+  `packages/app-tooling/test/fixtures/template/oxlint/`: the preset held to the
   rules ESLint enabled (`eslint-rules.txt`) and to the template's future file.
 - `packages/app-tooling/presets/lefthook.yml`: the commit hook runs
   `oxlint --deny-warnings` over every staged JS/TS file, whatever its
   directory; the app's oxlint configuration decides what is in scope.
-- `packages/app-tooling/bin/check-ignored-directories.mjs` and
+- `packages/app-tooling/src/bin/check-ignored-directories.mts` and
   `packages/app-tooling/contract.json` (`ignores-workflows.oxlint-configuration`):
   the `.workflows/` and `.claude/worktrees/` ignores, held for oxlint.
 - `docs/consumer-guide.md`, "oxlint": what an app changes, and the evaluation.

@@ -12,18 +12,56 @@
 //   gate sets, between the same markers, from the contract.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { applies } from './sync-dependencies.mts';
+import { type App, applies } from './sync-dependencies.mts';
 
 const APP_FILES = new URL('../../sync/files/', import.meta.url);
 const VERSIONS = new URL('../../versions.json', import.meta.url);
 const SHARED_MAKEFILE = new URL('../../sync/app.mk', import.meta.url);
+
+/** A file an app may get, as FILES lists it; `from` is its starter per stack. */
+export interface AppFile {
+  path: string;
+  from: Partial<Record<string, string>>;
+  profile?: string;
+  requires?: string;
+}
+
+/** A file an app of one stack gets, with the starter it is made from. */
+export interface WantedFile {
+  path: string;
+  from: string;
+}
+
+/** versions.json, as far as the mise block reads it. */
+export interface Versions {
+  tools: Record<string, { version: string }>;
+  minimums: { mise: string };
+}
+
+/** .mise.toml as it should be, as miseSynced gives it. */
+export interface MiseSynced {
+  text: string;
+  moved: string[];
+}
+
+/** The package scripts CI runs, by contract profile. */
+export interface Gates {
+  checks: string[];
+  unit: string[];
+}
+
+/** The Makefile as it should be, as makefileSynced gives it. */
+export interface MakefileSynced {
+  text: string | null;
+  foreign: boolean;
+}
 
 /**
  * Each file an app may get: its path in the app, the starter for each stack it
  * applies to (under sync/files/), the contract profile that needs it (checks
  * when unset), and the dependency the app must have for it, when one.
  */
-export const FILES = [
+export const FILES: AppFile[] = [
   { path: 'oxlint.config.mts', from: { expo: 'expo/oxlint.config.mts', bare: 'bare/oxlint.config.mts' } },
   { path: 'biome.json', from: { expo: 'common/biome.json', bare: 'common/biome.json' } },
   { path: 'tsconfig.json', from: { expo: 'expo/tsconfig.json', bare: 'bare/tsconfig.json' } },
@@ -73,22 +111,23 @@ export const FILES = [
   { path: '.github/workflows/cd-web.yml', from: { expo: 'expo/workflows/cd-web.yml' }, requires: 'react-native-web' },
 ];
 
-const isCaller = (file) => file.path.startsWith('.github/workflows/');
-const fits = (file, stack, deps) => Boolean(file.from[stack]) && (!file.requires || deps[file.requires] !== undefined);
+const isCaller = (file: AppFile) => file.path.startsWith('.github/workflows/');
+const fits = (file: AppFile, stack: string, deps: Record<string, string>) =>
+  Boolean(file.from[stack]) && (!file.requires || deps[file.requires] !== undefined);
 
 /** The starter text of a sync/files/ entry. */
-export const starter = (from) => readFileSync(new URL(from, APP_FILES), 'utf8');
+export const starter = (from: string): string => readFileSync(new URL(from, APP_FILES), 'utf8');
 
 /**
  * The configuration files an app of this stack and these profiles gets, as
  * `[{ path, from }]`; `deps` is its dependencies, for a file that requires one.
  */
-export function wantedFiles(app, deps = {}) {
+export function wantedFiles(app: App, deps: Record<string, string> = {}): WantedFile[] {
   return FILES.filter(
     (file) => !isCaller(file) && fits(file, app.stack, deps) && applies({ profile: file.profile }, app),
   ).map((file) => ({
     path: file.path,
-    from: file.from[app.stack],
+    from: file.from[app.stack] as string,
   }));
 }
 
@@ -96,10 +135,10 @@ export function wantedFiles(app, deps = {}) {
  * The CI callers an app of this stack gets, as `[{ path, from }]`. They decide
  * the profiles rather than follow them, so only the stack and `deps` choose.
  */
-export function wantedCallers(stack, deps = {}) {
+export function wantedCallers(stack: string, deps: Record<string, string> = {}): WantedFile[] {
   return FILES.filter((file) => isCaller(file) && fits(file, stack, deps)).map((file) => ({
     path: file.path,
-    from: file.from[stack],
+    from: file.from[stack] as string,
   }));
 }
 
@@ -116,10 +155,10 @@ const CALL =
  * its quotes), with its `# vX.Y.Z` when they carry one; null when no caller
  * calls shared-workflows.
  */
-export function existingRef(callers) {
+export function existingRef(callers: readonly { text: string }[]): string | null {
   for (const { text } of callers) {
     const m = CALL.exec(text);
-    if (m) return m[5] ? `${m[4]} # ${m[5]}` : m[4];
+    if (m) return m[5] ? `${m[4]} # ${m[5]}` : (m[4] as string);
   }
   return null;
 }
@@ -130,13 +169,13 @@ export function existingRef(callers) {
  * (or dropped, for a bare ref) after the closing quote; left at the starters'
  * own pin, the guide's release commit with its `# vX.Y.Z`, when there is none.
  */
-export function atRef(text, ref) {
+export function atRef(text: string, ref: string | null): string {
   if (ref === null) return text;
   const [pin, version] = ref.split(' # ');
   const comment = version === undefined ? '' : ` # ${version}`;
   return text.replace(
     new RegExp(CALL.source, 'g'),
-    (_all, uses, quote, call) => `${uses}${quote}${call}@${pin}${quote}${comment}`,
+    (_all, uses: string, quote: string, call: string) => `${uses}${quote}${call}@${pin}${quote}${comment}`,
   );
 }
 
@@ -153,17 +192,17 @@ const JOB = /^ {2}[A-Za-z0-9_-]+:\s*$/;
  * after it is taken out throws, so a change to the starter cannot leave a
  * caller that GitHub refuses.
  */
-export function withoutE2e(text) {
+export function withoutE2e(text: string): string {
   const lines = text.split('\n');
   const start = lines.indexOf('  e2e:');
   if (start === -1) return text;
   let end = start + 1;
-  while (end < lines.length - 1 && !JOB.test(lines[end])) end++;
+  while (end < lines.length - 1 && !JOB.test(lines[end] as string)) end++;
   const out = [...lines.slice(0, start), ...lines.slice(end)]
     .join('\n')
     .replace(
       /needs: \[([^\]]*)\]/g,
-      (_all, list) =>
+      (_all, list: string) =>
         `needs: [${list
           .split(',')
           .map((name) => name.trim())
@@ -185,20 +224,20 @@ export function withoutE2e(text) {
 export const IGNORED = ['.workflows', '.claude/worktrees'];
 
 /** The directory a .gitignore line ignores, without its anchoring slash or trailing slash. */
-const ignoredBy = (line) => line.trim().replace(/^\//, '').replace(/\/$/, '');
+const ignoredBy = (line: string) => line.trim().replace(/^\//, '').replace(/\/$/, '');
 
 /**
  * The entries of IGNORED that `text` (null when there is no .gitignore) does not
  * ignore. A line for the directory or one of its parents counts, anchored or
  * not, with or without its trailing slash.
  */
-export function gitignoreMissing(text) {
+export function gitignoreMissing(text: string | null): string[] {
   const lines = (text ?? '').split('\n').map(ignoredBy);
   return IGNORED.filter((dir) => !lines.some((line) => line && (dir === line || dir.startsWith(`${line}/`))));
 }
 
 /** `text` with a line for each missing entry appended under one comment. */
-export function gitignoreWith(text, missing) {
+export function gitignoreWith(text: string | null, missing: readonly string[]): string {
   const before = text === null || text === '' ? '' : text.endsWith('\n') ? `${text}\n` : `${text}\n\n`;
   return `${before}# The shared checks' checkouts (sync-tooling)\n${missing.map((dir) => `/${dir}/`).join('\n')}\n`;
 }
@@ -211,18 +250,20 @@ const START = '# app-tooling:start';
 const END = '# app-tooling:end';
 
 /** The block of [tools] lines sync-tooling owns, at the versions versions.json pins. */
-export function miseBlock(versions = JSON.parse(readFileSync(VERSIONS, 'utf8'))) {
+export function miseBlock(versions: Versions = JSON.parse(readFileSync(VERSIONS, 'utf8')) as Versions): string {
   return [
     `${START} - the shared hooks' tools at the versions shared-workflows pins`,
     '# (versions.json). sync-tooling rewrites these lines on every run.',
-    ...MISE_TOOLS.map((tool) => `${tool} = "${versions.tools[tool].version}"`),
+    ...MISE_TOOLS.map((tool) => `${tool} = "${(versions.tools[tool] as { version: string }).version}"`),
     END,
   ].join('\n');
 }
 
 /** The major version versions.json pins for node and pnpm, for a .mise.toml made from nothing. */
-function runtimeLines(versions) {
-  return ['node', 'pnpm'].map((tool) => `${tool} = "${versions.tools[tool].version}"`).join('\n');
+function runtimeLines(versions: Versions) {
+  return ['node', 'pnpm']
+    .map((tool) => `${tool} = "${(versions.tools[tool] as { version: string }).version}"`)
+    .join('\n');
 }
 
 /**
@@ -231,16 +272,23 @@ function runtimeLines(versions) {
  * each tool of the block the app had declared on a line of its own, which the
  * block now holds instead (two lines for one key is a TOML error).
  */
-export function miseSynced(text, versions = JSON.parse(readFileSync(VERSIONS, 'utf8'))) {
+export function miseSynced(
+  text: string | null,
+  versions: Versions = JSON.parse(readFileSync(VERSIONS, 'utf8')) as Versions,
+): MiseSynced {
   const synced = miseToolsSynced(text, versions);
   return { ...synced, text: withMinVersion(synced.text, versions.minimums.mise) };
 }
 
 const MIN_VERSION = /^\s*min_version\s*=\s*"(\d+(?:\.\d+)*)"\s*(#.*)?$/;
 
+/** A dotted version's parts, as numbers. */
+const numbers = (version: string) => version.split('.').map(Number);
+
 /** Whether dotted version `a` is older than `b`, compared number by number. */
-function older(a, b) {
-  const [x, y] = [a, b].map((version) => version.split('.').map(Number));
+function older(a: string, b: string) {
+  const x = numbers(a);
+  const y = numbers(b);
   const at = x.concat(y).findIndex((_, i) => (x[i] ?? 0) !== (y[i] ?? 0));
   return at !== -1 && (x[at] ?? 0) < (y[at] ?? 0);
 }
@@ -250,19 +298,19 @@ function older(a, b) {
  * first table, so `mise install` with an older mise says to upgrade it. An app's
  * own line stays when it asks for as much or more, or is not a plain string.
  */
-function withMinVersion(text, floor) {
+function withMinVersion(text: string, floor: string) {
   const lines = text.split('\n');
   // There is always a table: the [tools] one the block lives in.
   const table = lines.findIndex((line) => /^\s*\[/.test(line));
   const own = lines.slice(0, table).findIndex((line) => /^\s*min_version\s*=/.test(line));
-  if (own === -1) return `min_version = "${floor}"\n${/^\s*$/.test(lines[0]) ? '' : '\n'}${text}`;
-  const found = MIN_VERSION.exec(lines[own]);
-  if (!found || !older(found[1], floor)) return text;
+  if (own === -1) return `min_version = "${floor}"\n${/^\s*$/.test(lines[0] as string) ? '' : '\n'}${text}`;
+  const found = MIN_VERSION.exec(lines[own] as string);
+  if (!found || !older(found[1] as string, floor)) return text;
   lines[own] = `min_version = "${floor}"`;
   return lines.join('\n');
 }
 
-function miseToolsSynced(text, versions) {
+function miseToolsSynced(text: string | null, versions: Versions): MiseSynced {
   const block = miseBlock(versions);
   if (text === null) return { text: `[tools]\n${runtimeLines(versions)}\n${block}\n`, moved: [] };
   const start = text.indexOf(START);
@@ -271,7 +319,7 @@ function miseToolsSynced(text, versions) {
     return { text: `${text.slice(0, start)}${block}${text.slice(end + END.length)}`, moved: [] };
   }
   const lines = text.split('\n');
-  let header = lines.findIndex((line) => /^\s*\[tools\]\s*(#.*)?$/.test(line));
+  const header = lines.findIndex((line) => /^\s*\[tools\]\s*(#.*)?$/.test(line));
   if (header === -1) {
     const base = text.endsWith('\n') || text === '' ? text : `${text}\n`;
     return { text: `${base}${base === '' ? '' : '\n'}[tools]\n${block}\n`, moved: [] };
@@ -282,19 +330,19 @@ function miseToolsSynced(text, versions) {
   let next = lines.findIndex((line, index) => index > header && /^\s*\[/.test(line));
   if (next === -1) next = lines.length;
   const owned = new RegExp(`^\\s*"?(${MISE_TOOLS.join('|')})"?\\s*=`);
-  const moved = [];
-  const section = [];
+  const moved: string[] = [];
+  const section: string[] = [];
   for (const line of lines.slice(header + 1, next)) {
     const m = owned.exec(line);
     if (!m) {
       section.push(line);
       continue;
     }
-    moved.push(m[1]);
-    while (section.length > 0 && /^\s*#/.test(section.at(-1))) section.pop();
+    moved.push(m[1] as string);
+    while (section.length > 0 && /^\s*#/.test(section.at(-1) as string)) section.pop();
   }
   let last = section.length;
-  while (last > 0 && section[last - 1].trim() === '') last--;
+  while (last > 0 && (section[last - 1] as string).trim() === '') last--;
   const rebuilt = [
     ...lines.slice(0, header + 1),
     ...section.slice(0, last),
@@ -311,8 +359,8 @@ function miseToolsSynced(text, versions) {
 export const MAKE_INCLUDE = 'include node_modules/@blinkbitcoin/app-tooling/sync/app.mk';
 
 /** The targets sync/app.mk defines. */
-export function sharedTargets(text = readFileSync(SHARED_MAKEFILE, 'utf8')) {
-  return new Set([...text.matchAll(/^([A-Za-z0-9_-]+):(?!=)/gm)].map((m) => m[1]));
+export function sharedTargets(text: string = readFileSync(SHARED_MAKEFILE, 'utf8')): Set<string> {
+  return new Set([...text.matchAll(/^([A-Za-z0-9_-]+):(?!=)/gm)].map((m) => m[1] as string));
 }
 
 /**
@@ -320,10 +368,15 @@ export function sharedTargets(text = readFileSync(SHARED_MAKEFILE, 'utf8')) {
  * where T's recipe there is `pnpm <that script>`. A Makefile written before the
  * include often had a script call its target, which then ran the commands.
  */
-export function loopingScripts(scripts, text = readFileSync(SHARED_MAKEFILE, 'utf8')) {
-  const runs = new Map([...text.matchAll(/^([A-Za-z0-9_-]+):.*\n\tpnpm (\S+)\n(?!\t)/gm)].map((m) => [m[1], m[2]]));
+export function loopingScripts(
+  scripts: Record<string, string>,
+  text: string = readFileSync(SHARED_MAKEFILE, 'utf8'),
+): string[] {
+  const runs = new Map(
+    [...text.matchAll(/^([A-Za-z0-9_-]+):.*\n\tpnpm (\S+)\n(?!\t)/gm)].map((m) => [m[1] as string, m[2] as string]),
+  );
   return Object.entries(scripts)
-    .filter(([name, command]) => runs.get(/^make ([A-Za-z0-9_-]+)$/.exec(command.trim())?.[1]) === name)
+    .filter(([name, command]) => runs.get(/^make ([A-Za-z0-9_-]+)$/.exec(command.trim())?.[1] as string) === name)
     .map(([name]) => name);
 }
 
@@ -333,7 +386,7 @@ export function loopingScripts(scripts, text = readFileSync(SHARED_MAKEFILE, 'ut
  * it or the package is not installed. `read` returns a file's text or null.
  * Their names and descriptions are the package's, so an app's checks spare them.
  */
-export function includedSharedTargets(root, read) {
+export function includedSharedTargets(root: string, read: (file: string) => string | null): Set<string> {
   const makefile = read(path.join(root, 'Makefile')) ?? '';
   if (!makefile.split('\n').some((line) => line.trim() === MAKE_INCLUDE)) return new Set();
   return sharedTargets(read(path.join(root, MAKE_INCLUDE.slice('include '.length))) ?? '');
@@ -341,7 +394,7 @@ export function includedSharedTargets(root, read) {
 
 /** The fast gates, in the order check-code runs them. */
 const CODE = ['check-types', 'check-lint', 'check-format', 'check-unused', 'check-spell'];
-const dashed = (name) => name.replaceAll(':', '-');
+const dashed = (name: string) => name.replaceAll(':', '-');
 
 /**
  * The Makefile block: `check-code`, `check` and `ci` over the gates CI runs for
@@ -350,7 +403,7 @@ const dashed = (name) => name.replaceAll(':', '-');
  * it. A gate sync/app.mk has no target for (a script a caller renamed) gets one
  * here, running its script.
  */
-export function makeBlock({ checks, unit }, shared = sharedTargets()) {
+export function makeBlock({ checks, unit }: Gates, shared: ReadonlySet<string> = sharedTargets()): string {
   const code = CODE.filter((target) => checks.some((name) => dashed(name) === target));
   const check = ['check-code', ...checks.map(dashed).filter((target) => !code.includes(target))];
   const own = [...checks, ...unit].filter((name) => !shared.has(dashed(name)));
@@ -372,7 +425,7 @@ export function makeBlock({ checks, unit }, shared = sharedTargets()) {
  * the shared targets, which sync-tooling then leaves to the app. A new Makefile
  * is the starter with the block; one with the include gets the block after it.
  */
-export function makefileSynced(text, block) {
+export function makefileSynced(text: string | null, block: string): MakefileSynced {
   if (text === null) return { text: `${starter('common/Makefile')}\n${block}\n`, foreign: false };
   const lines = text.split('\n');
   const include = lines.findIndex((line) => line.trim() === MAKE_INCLUDE);
@@ -392,4 +445,4 @@ export function makefileSynced(text, block) {
 export const PREPARE = 'lefthook install';
 
 /** Whether a prepare script installs the hooks. */
-export const installsHooks = (prepare) => prepare !== undefined && prepare.includes(PREPARE);
+export const installsHooks = (prepare: string | undefined): boolean => prepare?.includes(PREPARE) === true;

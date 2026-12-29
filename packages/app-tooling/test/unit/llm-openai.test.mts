@@ -2,19 +2,24 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EFFORTS } from '../../src/lib/llm.mts';
 import * as openai from '../../src/lib/llm-openai.mts';
+import type { FetchLike } from '../../src/lib/llm-request.mts';
+
+/** The last request `respond`'s fetch saw, its body parsed. */
+type Sent = { url: string; init: Parameters<FetchLike>[1]; body: Record<string, unknown> };
 
 /** A fetch that answers with `payload` and keeps the last request it saw. */
-const respond =
-  (payload, ok = true, status = 200) =>
-  async (url, init) => {
+function respond(payload: unknown, ok = true, status = 200): FetchLike {
+  return async (url, init) => {
     respond.last = { url, init, body: JSON.parse(init.body) };
     return { ok, status, json: async () => payload };
   };
+}
+respond.last = {} as Sent;
 
 /** Runs `fn` with `globalThis.fetch` replaced, and restores it afterwards. */
-async function withFetch(impl, fn) {
+async function withFetch<T>(impl: FetchLike, fn: () => T) {
   const original = globalThis.fetch;
-  globalThis.fetch = impl;
+  globalThis.fetch = impl as typeof fetch;
   try {
     return await fn();
   } finally {
@@ -22,8 +27,11 @@ async function withFetch(impl, fn) {
   }
 }
 
+/** One request a stub fetch received. */
+type Call = { url: string; init: Parameters<FetchLike>[1] };
+
 /** A fetch that answers once with `payload`, recording the call it received. */
-function stubFetch(payload, calls, ok = true) {
+function stubFetch(payload: unknown, calls: Call[], ok = true): FetchLike {
   return async (url, init) => {
     calls.push({ url, init });
     return { ok, status: ok ? 200 : 500, json: async () => payload };
@@ -31,7 +39,7 @@ function stubFetch(payload, calls, ok = true) {
 }
 
 /** Runs `fn` with the given environment variables set (undefined or empty deletes one), then restores them. */
-async function withEnv(vars, fn) {
+async function withEnv<T>(vars: Record<string, string | undefined>, fn: () => T) {
   const saved = Object.fromEntries(Object.keys(vars).map((key) => [key, process.env[key]]));
   for (const [key, value] of Object.entries(vars)) {
     if (value === undefined || value === '') delete process.env[key];
@@ -52,14 +60,14 @@ const CHAT = { choices: [{ message: { content: '{"a":1}' } }] };
 const ANSWER = { choices: [{ message: { content: '{"en-US": "Faster."}' } }] };
 
 test('the openai adapter posts a json-object chat completion', async () => {
-  const calls = [];
+  const calls: Call[] = [];
   const text = await withEnv({ OPENAI_API_KEY: 'sk-test', OPENAI_BASE_URL: '' }, () =>
     withFetch(stubFetch(ANSWER, calls), () =>
       openai.complete({ system: 'be brief', user: 'the changes', model: 'gpt-5-mini' }),
     ),
   );
 
-  const [{ url, init }] = calls;
+  const [{ url, init }] = calls as [Call];
   assert.equal(url, 'https://api.openai.com/v1/chat/completions');
   assert.equal(init.headers.authorization, 'Bearer sk-test');
   const sent = JSON.parse(init.body);
@@ -70,11 +78,11 @@ test('the openai adapter posts a json-object chat completion', async () => {
 });
 
 test('OPENAI_BASE_URL redirects the adapter at a compatible gateway', async () => {
-  const calls = [];
+  const calls: Call[] = [];
   await withEnv({ OPENAI_API_KEY: 'sk-test', OPENAI_BASE_URL: 'https://gateway.internal/v1' }, () =>
     withFetch(stubFetch(ANSWER, calls), () => openai.complete({ system: 's', user: 'u' })),
   );
-  assert.equal(calls[0].url, 'https://gateway.internal/v1/chat/completions');
+  assert.equal((calls[0] as Call).url, 'https://gateway.internal/v1/chat/completions');
 });
 
 test('openai: the official endpoint gets max_completion_tokens, a compatible one max_tokens', async () => {
@@ -118,7 +126,7 @@ test('openai: null extra parameters drop a default, and a replacement is sent', 
   assert.equal('response_format' in body, false);
   assert.equal('max_tokens' in body, false);
   assert.equal(body.max_completion_tokens, 4000);
-  assert.equal(body.messages.length, 2);
+  assert.equal((body.messages as unknown[]).length, 2);
 });
 
 test('openai: extra parameters are merged, and failures throw', async () => {
@@ -137,15 +145,15 @@ test('openai: extra parameters are merged, and failures throw', async () => {
 });
 
 test('the openai adapter sends an empty bearer and the default model and endpoint', async () => {
-  const calls = [];
+  const calls: Call[] = [];
   await withEnv({ OPENAI_API_KEY: '', OPENAI_BASE_URL: '' }, () =>
     withFetch(stubFetch({ choices: [{ message: { content: 'ok' } }] }, calls), () =>
       openai.complete({ system: 's', user: 'u', maxTokens: 10 }),
     ),
   );
-  assert.equal(calls[0].url, 'https://api.openai.com/v1/chat/completions');
-  assert.equal(calls[0].init.headers.authorization, 'Bearer ');
-  const sent = JSON.parse(calls[0].init.body);
+  assert.equal((calls[0] as Call).url, 'https://api.openai.com/v1/chat/completions');
+  assert.equal((calls[0] as Call).init.headers.authorization, 'Bearer ');
+  const sent = JSON.parse((calls[0] as Call).init.body);
   assert.equal(sent.model, 'gpt-5');
   assert.equal(sent.max_completion_tokens, 10);
 });

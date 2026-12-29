@@ -24,11 +24,11 @@
 // pack, which takes minutes. Exits 1 while any finding is unsuppressed, so it
 // works as a pre-push gate. It is a local check: CI runs CodeQL on GitHub.
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants, mkdirSync, openSync, closeSync, readFileSync } from 'node:fs';
+import { accessSync, closeSync, constants, mkdirSync, openSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isProgram } from '../lib/is-program.mjs';
 import { mergeConfig, yamlList } from '../lib/codeql-config.mjs';
+import { isProgram } from '../lib/is-program.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 export { yamlList };
 export const DEFAULT_CONFIG = fileURLToPath(new URL('../../codeql-config.yml', import.meta.url));
@@ -54,14 +54,15 @@ export function plan(text, config, language) {
     if (entries.length !== 1) {
         throw new Error(`${config} names ${entries.length} entries under 'queries:'; this check maps exactly one suite. Extend it rather than letting the local run analyse less than CI does.`);
     }
-    if (!entries[0].startsWith('uses:')) {
-        throw new Error(`unsupported 'queries:' entry '${entries[0]}' in ${config} - expected 'uses: <suite>'`);
+    const [first] = entries;
+    if (!first.startsWith('uses:')) {
+        throw new Error(`unsupported 'queries:' entry '${first}' in ${config} - expected 'uses: <suite>'`);
     }
     // `uses: security-and-quality` is the action's shorthand for the pack's
     // javascript-security-and-quality.qls; the CLI wants that path spelled out.
     // A path or a local .ql file would be handed to the CLI verbatim by the
     // action and mangled here.
-    const suite = entries[0].slice('uses:'.length).trim();
+    const suite = first.slice('uses:'.length).trim();
     if (suite === '' || /\/|\.qls?$/.test(suite)) {
         throw new Error(`unsupported 'uses:' form '${suite}' in ${config} - this check maps a bare suite name (e.g. security-and-quality)`);
     }
@@ -76,7 +77,9 @@ export function plan(text, config, language) {
     }
     const warnings = queries.some((query) => query.endsWith('AlertSuppression.ql'))
         ? []
-        : [`::warning::${config} loads no AlertSuppression.ql pack, so inline // codeql[rule-id] markers count for nothing - here or in CI`];
+        : [
+            `::warning::${config} loads no AlertSuppression.ql pack, so inline // codeql[rule-id] markers count for nothing - here or in CI`,
+        ];
     // The same paths-ignore list, as index filters, one per entry exactly as
     // written: a directory excludes its whole subtree on its own, and the
     // extractor rejects a trailing `/**` ("Illegal use of '**' in exclude path").
@@ -177,7 +180,7 @@ export function findCli(env, cwd) {
     return null;
 }
 /** Command-line entry; returns the exit code. */
-export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, cwd = process.cwd(), env = process.env } = {}) {
+export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, cwd = process.cwd(), env = process.env, } = {}) {
     if (answerHelp(argv, import.meta.url, log))
         return 0;
     let options;
@@ -234,7 +237,16 @@ export function main(argv = process.argv.slice(2), { log = console.log, error = 
         return 1;
     }
     log(`== analyze: ${steps.queries.join(' ')} (the pack is downloaded once)`);
-    const analysed = logged(command, [...lead, 'database', 'analyze', `${OUT}/db`, ...steps.queries, '--download', '--format=sarif-latest', `--output=${OUT}/results.sarif`], { cwd: root, env, logFile: path.join(out, 'analyze.log') });
+    const analysed = logged(command, [
+        ...lead,
+        'database',
+        'analyze',
+        `${OUT}/db`,
+        ...steps.queries,
+        '--download',
+        '--format=sarif-latest',
+        `--output=${OUT}/results.sarif`,
+    ], { cwd: root, env, logFile: path.join(out, 'analyze.log') });
     if (analysed !== 0) {
         tail('analyze.log');
         error(`::error::analyze failed (full log: ${OUT}/analyze.log)`);

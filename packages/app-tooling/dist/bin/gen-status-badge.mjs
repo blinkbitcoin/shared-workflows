@@ -13,10 +13,10 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { BadgeError, renderBadgeJson, renderBadgeSvg, STATUS_RESULTS } from '../lib/badge.mjs';
 import { isProgram } from '../lib/is-program.mjs';
-import { argValue, BADGE_DIR } from './gen-coverage-badge.mjs';
 import { answerHelp } from '../lib/usage.mjs';
+import { argValue, BADGE_DIR } from './gen-coverage-badge.mjs';
 /** Write `<name>.svg` + `<name>.json` into `outDir`; returns the badge. */
-export function writeStatusBadge({ outDir = BADGE_DIR, name, label, result }) {
+export function writeStatusBadge({ outDir = BADGE_DIR, name, label, result, }) {
     if (!/^[a-z0-9-]+$/.test(String(name))) {
         throw new BadgeError(`gen-status-badge: name must be a file-safe slug, got "${name}"`);
     }
@@ -51,8 +51,7 @@ export function main(argv = process.argv.slice(2), { log = console.log, error = 
         if (!(e instanceof BadgeError))
             throw e;
         error(e.message);
-        error('usage: gen-status-badge <name> <label> <' +
-            `${Object.keys(STATUS_RESULTS).join('|')}> [--out DIR]`);
+        error(`usage: gen-status-badge <name> <label> <${Object.keys(STATUS_RESULTS).join('|')}> [--out DIR]`);
         return 1;
     }
 }

@@ -18,8 +18,11 @@ export const DEPENDENCY_KEYS = [
   'version',
 ];
 
-function withoutDependencyKeys(manifest) {
-  const copy = { ...manifest };
+/** A package.json as parsed. */
+export type Manifest = Record<string, unknown>;
+
+function withoutDependencyKeys(manifest: object) {
+  const copy: Manifest = { ...manifest };
   for (const key of DEPENDENCY_KEYS) delete copy[key];
   return copy;
 }
@@ -28,13 +31,13 @@ function withoutDependencyKeys(manifest) {
 // as a structural change. Objects are serialised with sorted keys; arrays keep
 // their order, which in `expo.install.exclude` and friends is also not meaning
 // but is cheap to keep stable and never produces a false negative.
-function stableJson(value) {
+function stableJson(value: unknown) {
   return JSON.stringify(value, (_key, v) =>
     v && typeof v === 'object' && !Array.isArray(v)
       ? Object.fromEntries(
           Object.keys(v)
-            .sort()
-            .map((k) => [k, v[k]]),
+            .toSorted()
+            .map((k) => [k, (v as Manifest)[k]]),
         )
       : v,
   );
@@ -45,26 +48,31 @@ function stableJson(value) {
  * version. A missing side (the manifest was added or deleted) is always
  * structural.
  */
-export function isStructuralManifestChange(before, after) {
+export function isStructuralManifestChange(
+  before: object | null | undefined,
+  after: object | null | undefined,
+): boolean {
   if (!before || !after) return true;
   return stableJson(withoutDependencyKeys(before)) !== stableJson(withoutDependencyKeys(after));
 }
 
 /** The manifests among `files` whose change from `readAt(file)` to `readNow(file)` is structural. */
-export function structuralManifests(files, readAt, readNow) {
+export function structuralManifests(
+  files: string[],
+  readAt: (file: string) => object | null | undefined,
+  readNow: (file: string) => object | null | undefined,
+): string[] {
   return files.filter((file) => isStructuralManifestChange(readAt(file), readNow(file)));
 }
 
 /**
  * The manifest `file` as git has it at `ref`, run in `cwd`; undefined when it did not exist there.
- * The options are typed here because TypeScript 7.1 leaves an option without a
- * default out of the declaration it writes for a JavaScript function.
- *
- * @param {any} ref
- * @param {any} file
- * @param {{ cwd?: any, env?: any, exec?: typeof execFileSync }} [options]
  */
-export function readAtRef(ref, file, { cwd, env, exec = execFileSync } = {}) {
+export function readAtRef(
+  ref: string,
+  file: string,
+  { cwd, env, exec = execFileSync }: { cwd?: string; env?: NodeJS.ProcessEnv; exec?: typeof execFileSync } = {},
+): Manifest | undefined {
   try {
     return JSON.parse(
       exec('git', ['show', `${ref}:${file}`], {
@@ -73,16 +81,16 @@ export function readAtRef(ref, file, { cwd, env, exec = execFileSync } = {}) {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'], // absent at that ref: no git noise
       }),
-    );
+    ) as Manifest;
   } catch {
     return undefined;
   }
 }
 
 /** The manifest at the path `file`; undefined when it is deleted or no longer valid JSON. */
-export function readWorkingCopy(file) {
+export function readWorkingCopy(file: string): Manifest | undefined {
   try {
-    return JSON.parse(readFileSync(file, 'utf8'));
+    return JSON.parse(readFileSync(file, 'utf8')) as Manifest;
   } catch {
     return undefined;
   }

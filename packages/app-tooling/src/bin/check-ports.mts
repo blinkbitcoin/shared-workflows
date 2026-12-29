@@ -24,22 +24,35 @@ import { answerHelp } from '../lib/usage.mts';
 
 const USAGE = 'usage: check-ports [--root DIR]';
 
+const readOrNull = (file: string) => {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+};
+
+const isPort = (port: unknown): port is number => Number.isInteger(port) && Number(port) > 0 && Number(port) < 65536;
+
 /** The tracked files under `root`, relative, NUL-separated by git so any name survives. */
-export function trackedFiles(root) {
+export function trackedFiles(root: string): string[] {
   return execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
 }
 
 /** `file:line: text` for every line of `files` that uses one of the ports as a port. */
 export function offenders(
-  root,
-  files,
-  pattern,
-  { isText = (absolute) => !isBinary(absolute), read = (absolute) => readFileSync(absolute, 'utf8') } = {},
-) {
-  const found = [];
+  root: string,
+  files: string[],
+  pattern: RegExp,
+  {
+    isText = (absolute) => !isBinary(absolute),
+    read = (absolute) => readFileSync(absolute, 'utf8'),
+  }: { isText?: (absolute: string) => boolean; read?: (absolute: string) => string } = {},
+): string[] {
+  const found: string[] = [];
   for (const file of files) {
     const absolute = path.join(root, file);
-    let content;
+    let content: string;
     try {
       if (!isText(absolute)) continue;
       content = read(absolute);
@@ -63,30 +76,30 @@ export function main(
     list = trackedFiles,
     scan = offenders,
     env = {},
+  }: {
+    cwd?: string;
+    log?: (line: string) => void;
+    error?: (line: string) => void;
+    list?: (root: string) => string[];
+    scan?: (root: string, files: string[], pattern: RegExp) => string[];
+    env?: Record<string, string | undefined>;
   } = {},
-) {
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
   let root = cwd;
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--root' && argv[i + 1]) root = path.resolve(cwd, argv[++i]);
+    if (argv[i] === '--root' && argv[i + 1]) root = path.resolve(cwd, argv[++i] as string);
     else {
       error(USAGE);
       return 2;
     }
   }
   try {
-    const read = (file) => {
-      try {
-        return readFileSync(file, 'utf8');
-      } catch {
-        return null;
-      }
-    };
-    const section = readSection(root, 'ports', read);
+    const section = readSection(root, 'ports', readOrNull);
     const table = portTable(section);
     const allow = Object.keys(section?.allow === undefined ? {} : stringMap(section.allow, 'ports.allow'));
-    const retired = section?.retired ?? [];
-    if (!Array.isArray(retired) || !retired.every((port) => Number.isInteger(port) && port > 0 && port < 65536)) {
+    const retired: unknown = section?.retired ?? [];
+    if (!Array.isArray(retired) || !retired.every(isPort)) {
       throw new ConfigError('app-tooling.json: "ports.retired" must be a list of port numbers');
     }
     const ports = resolvePorts(env, table);

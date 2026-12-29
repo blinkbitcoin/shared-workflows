@@ -33,7 +33,7 @@ test('an ignore file adds its patterns, not its comments or blank lines', () => 
 
 test('the shared configuration has no problems, in either order', () => {
   assert.deepEqual(fingerprintInputProblems(shared), []);
-  assert.deepEqual(fingerprintInputProblems({ ...shared, sourceSkips: [...SOURCE_SKIPS].reverse() }), []);
+  assert.deepEqual(fingerprintInputProblems({ ...shared, sourceSkips: [...SOURCE_SKIPS].toReversed() }), []);
 });
 
 test("an app's own extra ignore paths are fine", () => {
@@ -81,7 +81,7 @@ test('every shared ignore path that is missing is named, whatever the ignorePath
     ],
   );
   assert.match(
-    fingerprintInputProblems({ sourceSkips: SOURCE_SKIPS, ignorePaths: 'docs/**' })[0],
+    fingerprintInputProblems({ sourceSkips: SOURCE_SKIPS, ignorePaths: 'docs/**' })[0] as string,
     /^the fingerprint does not ignore docs\/\*\*, \*\*\/\*\.md,/,
   );
 });

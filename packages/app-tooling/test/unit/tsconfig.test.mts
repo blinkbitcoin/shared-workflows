@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-const json = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
+const json = (path: string) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
 const base = json('../../presets/tsconfig.base.json');
 const today = json('../fixtures/template/tsconfig/today.json');
 const future = json('../fixtures/template/tsconfig/future.json');

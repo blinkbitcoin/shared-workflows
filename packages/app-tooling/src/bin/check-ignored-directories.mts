@@ -60,24 +60,32 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isProgram } from '../lib/is-program.mts';
-import { nativeStack } from '../lib/native-stack.mts';
-import { yamlList } from './check-code-scanning.mts';
+import { nativeStack, type Stack } from '../lib/native-stack.mts';
 import { answerHelp } from '../lib/usage.mts';
+import { yamlList } from './check-code-scanning.mts';
 
 const DEFAULT_DIRECTORIES = ['.workflows', '.claude/worktrees'];
 // What check-security's code scan always excludes, whatever the app's own file says.
 const PACKAGED_SEMGREPIGNORE = fileURLToPath(new URL('../../security/semgrepignore', import.meta.url));
 // What every CodeQL run excludes before the app's own paths-ignore is added.
 const PACKAGED_CODEQL_CONFIG = fileURLToPath(new URL('../../codeql-config.yml', import.meta.url));
-const JEST_OPTIONS = ['testPathIgnorePatterns', 'modulePathIgnorePatterns', 'coveragePathIgnorePatterns'];
-const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const JEST_OPTIONS = ['testPathIgnorePatterns', 'modulePathIgnorePatterns', 'coveragePathIgnorePatterns'] as const;
+const escapePattern = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** The arguments, as `{ root, directories, worktrees }`. */
-export function parseArgs(argv, cwd) {
+/** The command line of `check-ignored-directories`; `stack` is '' when --native-stack is not passed. */
+export interface Options {
+  root: string;
+  directories: string[];
+  worktrees: string;
+  stack: Stack | '';
+}
+
+/** The arguments, as `{ root, directories, worktrees, stack }`. */
+export function parseArgs(argv: string[], cwd: string): Options {
   let root = cwd;
-  const directories = [];
+  const directories: string[] = [];
   let worktrees = '.claude/worktrees';
-  let stack = '';
+  let stack: Options['stack'] = '';
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const value = argv[++i]?.replace(/\/+$/, '');
@@ -94,22 +102,38 @@ export function parseArgs(argv, cwd) {
 }
 
 /** Whether a list entry names `directory`: `dir`, `/dir`, `dir/`, `dir/**`, `**\/dir`. */
-export function namesDirectory(entry, directory) {
-  return new RegExp(`^/?(?:\\*\\*/)?${escape(directory)}(?:/|/\\*\\*)?$`).test(entry.trim());
+export function namesDirectory(entry: string, directory: string): boolean {
+  return new RegExp(`^/?(?:\\*\\*/)?${escapePattern(directory)}(?:/|/\\*\\*)?$`).test(entry.trim());
 }
 
 /** The first of `names` that exists under `root`, or null. */
-const firstOf = (root, names, exists) => names.find((name) => exists(path.join(root, name))) ?? null;
+const firstOf = (root: string, names: string[], exists: (file: string) => boolean) =>
+  names.find((name) => exists(path.join(root, name))) ?? null;
 
 /** Strips `//` and `/* *\/` comments outside strings, for JSON with comments. */
-export function stripComments(text) {
-  return text.replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (match, string) => string ?? '');
+export function stripComments(text: string): string {
+  return text.replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_match, string?: string) => string ?? '');
 }
 
 /** The quoted strings inside the TOML array `key = [...]` of `text`. */
-function tomlArray(text, key) {
-  const match = new RegExp(`^\\s*${escape(key)}\\s*=\\s*\\[([\\s\\S]*?)\\]`, 'm').exec(text);
-  return match ? [...match[1].matchAll(/"((?:\\.|[^"\\])*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2]) : [];
+function tomlArray(text: string, key: string): string[] {
+  const match = new RegExp(`^\\s*${escapePattern(key)}\\s*=\\s*\\[([\\s\\S]*?)\\]`, 'm').exec(text);
+  return match
+    ? [...(match[1] as string).matchAll(/"((?:\\.|[^"\\])*)"|'([^']*)'/g)].map((m) => (m[1] ?? m[2]) as string)
+    : [];
+}
+
+/** What is read of a Biome configuration. */
+export interface BiomeConfig {
+  extends?: string | string[];
+  files?: { includes?: string[]; ignore?: string[] };
+}
+
+/** How the files a configuration extends are reached. */
+export interface ExtendsIo {
+  read: (file: string) => string;
+  /** The file a package specifier names, resolved from the file that extends it. */
+  resolve: (specifier: string, file: string) => string;
 }
 
 /**
@@ -120,15 +144,20 @@ function tomlArray(text, key) {
  * package export, resolved from the configuration the way Node resolves it.
  * `//` (the monorepo root) has no file of its own here and is left out.
  */
-export function biomeExtends(config, file, { read, resolve }, seen = new Set([file])) {
-  const includes = [];
-  const ignore = [];
+export function biomeExtends(
+  config: BiomeConfig,
+  file: string,
+  { read, resolve }: ExtendsIo,
+  seen = new Set([file]),
+): BiomeConfig & { files: { includes: string[]; ignore: string[] } } {
+  const includes: string[] = [];
+  const ignore: string[] = [];
   for (const specifier of [config.extends ?? []].flat()) {
     if (specifier === '//') continue;
     const base = specifier.startsWith('.') ? path.resolve(path.dirname(file), specifier) : resolve(specifier, file);
     if (seen.has(base)) continue;
     seen.add(base);
-    const merged = biomeExtends(JSON.parse(stripComments(read(base))), base, { read, resolve }, seen);
+    const merged = biomeExtends(JSON.parse(stripComments(read(base))) as BiomeConfig, base, { read, resolve }, seen);
     includes.push(...merged.files.includes);
     ignore.push(...merged.files.ignore);
   }
@@ -143,17 +172,41 @@ export function biomeExtends(config, file, { read, resolve }, seen = new Set([fi
 }
 
 /** Node's resolution of `specifier` from `file`, package exports included. */
-const resolveFrom = (specifier, file) => createRequire(file).resolve(specifier);
+const resolveFrom = (specifier: string, file: string) => createRequire(file).resolve(specifier);
 
 // -- the text checks: (parsed configuration, directory) -> missing | null ----
 
-export const TEXT_CHECKS = [
+/** What is read of a tsconfig.json. */
+interface TypeScriptConfig {
+  exclude?: string[];
+  include?: unknown;
+}
+
+/** What is read of a knip configuration. */
+interface KnipConfig {
+  ignore?: string | string[];
+  entry?: string | string[];
+  project?: string | string[];
+}
+
+/** One tool whose configuration is read as text. What `parse` returns is what its own `expand` and `skips` take. */
+export interface TextCheck {
+  tool: string;
+  files: string[];
+  parse(text: string): unknown;
+  /** The configuration with what it takes from elsewhere merged in. */
+  expand?(config: unknown, file: string, io: ExtendsIo): unknown;
+  skips(config: unknown, dir: string): boolean;
+  fix(dir: string): string;
+}
+
+export const TEXT_CHECKS: TextCheck[] = [
   {
     tool: 'Biome',
     files: ['biome.json', 'biome.jsonc'],
     parse: (text) => JSON.parse(stripComments(text)),
     expand: biomeExtends,
-    skips: (config, dir) =>
+    skips: (config: BiomeConfig, dir) =>
       (config.files?.includes ?? []).some(
         (entry) => /^!{1,2}/.test(entry) && namesDirectory(entry.replace(/^!{1,2}/, ''), dir),
       ) || (config.files?.ignore ?? []).some((entry) => namesDirectory(entry, dir)),
@@ -163,16 +216,16 @@ export const TEXT_CHECKS = [
     tool: 'tsc',
     files: ['tsconfig.json'],
     parse: (text) => JSON.parse(stripComments(text)),
-    skips: (config, dir) =>
+    skips: (config: TypeScriptConfig, dir) =>
       (config.exclude ?? []).some((entry) => namesDirectory(entry, dir)) ||
-      (Array.isArray(config.include) && config.include.every((entry) => !/^[*.]/.test(entry))),
+      (Array.isArray(config.include) && config.include.every((entry: string) => !/^[*.]/.test(entry))),
     fix: (dir) => `add "${dir}" to exclude`,
   },
   {
     tool: 'knip',
     files: ['knip.json', 'knip.jsonc', '.knip.json', '.knip.jsonc'],
     parse: (text) => JSON.parse(stripComments(text)),
-    skips: (config, dir) =>
+    skips: (config: KnipConfig, dir) =>
       [config.ignore ?? []].flat().some((entry) => namesDirectory(entry, dir)) ||
       [...[config.entry ?? []].flat(), ...[config.project ?? []].flat()].every((glob) => !/(^|\/)\.[^/.]/.test(glob)),
     fix: (dir) => `add "${dir}/**" to ignore, or keep every entry and project glob out of dot directories`,
@@ -181,30 +234,33 @@ export const TEXT_CHECKS = [
     tool: 'typos',
     files: ['typos.toml', '_typos.toml', '.typos.toml'],
     parse: (text) => tomlArray(text, 'extend-exclude'),
-    skips: (excluded, dir) => excluded.some((entry) => namesDirectory(entry, dir)),
+    skips: (excluded: string[], dir) => excluded.some((entry) => namesDirectory(entry, dir)),
     fix: (dir) => `add "${dir}/" to [files] extend-exclude`,
   },
   {
     tool: 'git',
     files: ['.gitignore'],
     parse: (text) => text.split('\n'),
-    skips: (lines, dir) => lines.some((line) => namesDirectory(line, dir)),
+    skips: (lines: string[], dir) => lines.some((line) => namesDirectory(line, dir)),
     fix: (dir) => `add /${dir}/`,
   },
   {
     tool: 'Semgrep',
     files: ['.semgrepignore'],
     parse: (text) => text.split('\n'),
-    expand: (lines) => [...readFileSync(PACKAGED_SEMGREPIGNORE, 'utf8').split('\n'), ...lines],
-    skips: (lines, dir) => lines.some((line) => namesDirectory(line, dir)),
+    expand: (lines: string[]) => [...readFileSync(PACKAGED_SEMGREPIGNORE, 'utf8').split('\n'), ...lines],
+    skips: (lines: string[], dir) => lines.some((line) => namesDirectory(line, dir)),
     fix: (dir) => `add ${dir}/`,
   },
   {
     tool: 'CodeQL',
     files: ['.github/codeql/codeql-config.yml', '.github/codeql/codeql-config.yaml'],
     parse: (text) => yamlList(text, 'paths-ignore'),
-    expand: (ignored) => [...yamlList(readFileSync(PACKAGED_CODEQL_CONFIG, 'utf8'), 'paths-ignore'), ...ignored],
-    skips: (ignored, dir) => ignored.some((entry) => namesDirectory(entry, dir)),
+    expand: (ignored: string[]) => [
+      ...yamlList(readFileSync(PACKAGED_CODEQL_CONFIG, 'utf8'), 'paths-ignore'),
+      ...ignored,
+    ],
+    skips: (ignored: string[], dir) => ignored.some((entry) => namesDirectory(entry, dir)),
     fix: (dir) => `add "- ${dir}" to paths-ignore`,
   },
 ];
@@ -250,7 +306,7 @@ console.log(JSON.stringify(config.ignorePatterns ?? []));`;
  * or one of its parent directories. A negated pattern (`!...`) matches
  * nothing here; the Expo preset holds none.
  */
-export function oxlintIgnores(patterns, file) {
+export function oxlintIgnores(patterns: string[], file: string): boolean {
   const parts = file.split('/');
   return parts.some((_, index) =>
     patterns.some((pattern) => path.matchesGlob(parts.slice(0, index + 1).join('/'), pattern)),
@@ -262,36 +318,52 @@ export function oxlintIgnores(patterns, file) {
  * Coverage collection is off in the child: what it loads is the repository's
  * configuration, not this package.
  */
-export function evaluate(code, args, root) {
+export function evaluate(code: string, args: string[], root: string): unknown {
   const stdout = execFileSync(process.execPath, ['--input-type=module', '--eval', code, ...args], {
     cwd: root,
     env: { ...process.env, NODE_V8_COVERAGE: '' },
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  return JSON.parse(stdout);
+  return JSON.parse(stdout) as unknown;
 }
 
+/** What is read of one Jest project. */
+export interface JestProject {
+  displayName?: string | { name: string };
+  testMatch?: string[];
+  testPathIgnorePatterns?: string[];
+  modulePathIgnorePatterns?: string[];
+  coveragePathIgnorePatterns?: string[];
+}
+
+/** A Jest configuration: its projects (one given as a path is not read), or itself the only one. */
+export interface JestConfig extends JestProject {
+  projects?: (string | JestProject)[];
+}
+
+/** Whether one of a Jest project's patterns matches `file`, for a project rooted at `rootDir`. */
+const matches = (patterns: string[], rootDir: string, file: string) =>
+  patterns.some((p) => new RegExp(p.replaceAll('<rootDir>', rootDir)).test(file));
+
 /** Where Jest would still walk into `dir`, one line each, for a loaded configuration. */
-export function jestProblems(config, root, dir, worktrees) {
+export function jestProblems(config: JestConfig, root: string, dir: string, worktrees: string): string[] {
   const projects = (config.projects ?? [config]).filter((project) => typeof project === 'object');
-  const matches = (patterns, rootDir, file) =>
-    patterns.some((p) => new RegExp(p.replaceAll('<rootDir>', rootDir)).test(file));
   // A root that is itself a worktree of another clone, when dir holds them.
   const roots = dir === worktrees ? [root, path.join('/repo', dir, 'feature')] : [root];
-  const problems = [];
+  const problems: string[] = [];
   for (const [index, project] of projects.entries()) {
-    const name = project.displayName?.name ?? project.displayName ?? `project ${index + 1}`;
-    const rooted =
-      (project.testMatch ?? []).length > 0 &&
-      project.testMatch.every((glob) => /^<rootDir>\/[^*?{[./][^/*?{[]*\//.test(glob));
+    const name =
+      (project.displayName as { name?: string } | undefined)?.name ?? project.displayName ?? `project ${index + 1}`;
+    const testMatch = project.testMatch ?? [];
+    const rooted = testMatch.length > 0 && testMatch.every((glob) => /^<rootDir>\/[^*?{[./][^/*?{[]*\//.test(glob));
     for (const option of JEST_OPTIONS) {
       const patterns = project[option] ?? [];
       for (const rootDir of roots) {
         const inside = path.join(rootDir, dir, 'probe', 'src', 'a.test.ts');
         if (!(option === 'testPathIgnorePatterns' && rooted) && !matches(patterns, rootDir, inside)) {
           problems.push(
-            `Jest (${name}) ${option} does not skip ${dir}${rootDir === root ? '' : ` from a root under ${dir}`}: add '<rootDir>/${escape(dir).replaceAll('\\', '\\\\')}/'`,
+            `Jest (${name}) ${option} does not skip ${dir}${rootDir === root ? '' : ` from a root under ${dir}`}: add '<rootDir>/${escapePattern(dir).replaceAll('\\', '\\\\')}/'`,
           );
         }
         if (matches(patterns, rootDir, path.join(rootDir, 'src', 'a.test.ts'))) {
@@ -305,11 +377,14 @@ export function jestProblems(config, root, dir, worktrees) {
   return [...new Set(problems)];
 }
 
+/** Metro's `resolver.blockList`, each pattern as its source and flags. */
+export type BlockList = [source: string, flags: string][];
+
 /** Where Metro's blockList misses `dir` or blocks too much, one line each. */
-export function metroProblems(blockList, root, dir, stack = 'expo') {
+export function metroProblems(blockList: BlockList, root: string, dir: string, stack: Stack = 'expo'): string[] {
   const patterns = blockList.map(([source, flags]) => new RegExp(source, flags));
-  const blocked = (file) => patterns.some((pattern) => pattern.test(file));
-  const problems = [];
+  const blocked = (file: string) => patterns.some((pattern) => pattern.test(file));
+  const problems: string[] = [];
   if (!blocked(path.join(root, dir, 'probe', 'src', 'a.ts')))
     problems.push(`Metro's resolver.blockList does not block ${dir}`);
   // Expo's crawler also tests the project-relative directory, to prune it; a
@@ -329,7 +404,7 @@ export function metroProblems(blockList, root, dir, stack = 'expo') {
 }
 
 /** The zizmor calls among `git grep` lines (`file:line:text`) that do not pass --config. */
-export function zizmorProblems(lines) {
+export function zizmorProblems(lines: string[]): string[] {
   return lines.filter((line) => !/--config[\s=]/.test(line.split(':').slice(2).join(':')));
 }
 
@@ -338,7 +413,7 @@ export function zizmorProblems(lines) {
  * option, as `file:line:text`. git grep rather than reading each file: it skips
  * binaries, and it exits 1 for "no match", which is not a failure.
  */
-export function zizmorCalls(root, env = process.env) {
+export function zizmorCalls(root: string, env: NodeJS.ProcessEnv = process.env): string[] {
   try {
     return execFileSync('git', ['grep', '-n', '-I', '-E', '(^|[[:space:]"\'`(])zizmor[[:space:]]+-', '--', ':!*.md'], {
       cwd: root,
@@ -349,9 +424,22 @@ export function zizmorCalls(root, env = process.env) {
       .split('\n')
       .filter(Boolean);
   } catch (e) {
-    if (e.status === 1) return [];
+    if ((e as { status?: number }).status === 1) return [];
     throw e;
   }
+}
+
+/** What `main` touches outside itself. */
+export interface IgnoredDirectoriesIo extends ExtendsIo {
+  log: (line: string) => unknown;
+  error: (line: string) => unknown;
+  cwd: string;
+  exists: (file: string) => boolean;
+  /** The lines of the tracked files that call zizmor. */
+  grep: (root: string) => string[];
+  /** Runs code in a child process and returns what it printed, parsed. */
+  run: (code: string, args: string[], root: string) => unknown;
+  stackOf: (root: string, input: Options['stack']) => Stack;
 }
 
 /** Command-line entry; returns the exit code. */
@@ -367,24 +455,24 @@ export function main(
     run = evaluate,
     resolve = resolveFrom,
     stackOf = (root, input) => nativeStack(root, input).stack,
-  } = {},
-) {
+  }: Partial<IgnoredDirectoriesIo> = {},
+): number {
   if (answerHelp(argv, import.meta.url, log)) return 0;
-  let options;
+  let options: Options;
   try {
     options = parseArgs(argv, cwd);
   } catch (e) {
-    error(`ignored directories: ${e.message}`);
+    error(`ignored directories: ${(e as Error).message}`);
     return 1;
   }
   const { root, directories, worktrees, stack } = options;
-  const problems = [];
-  const checked = [];
-  const load = (tool, file, how) => {
+  const problems: string[] = [];
+  const checked: string[] = [];
+  const load = <Loaded,>(tool: string, file: string, how: () => Loaded): Loaded | null => {
     try {
       return how();
     } catch (e) {
-      problems.push(`${tool} (${file}) could not be read: ${e.message.split('\n')[0]}`);
+      problems.push(`${tool} (${file}) could not be read: ${(e as Error).message.split('\n')[0]}`);
       return null;
     }
   };
@@ -411,7 +499,7 @@ export function main(
   );
   if (jestFile !== null) {
     checked.push('Jest');
-    const config = load('Jest', jestFile, () => run(JEST_CHILD, [path.join(root, jestFile)], root));
+    const config = load('Jest', jestFile, () => run(JEST_CHILD, [path.join(root, jestFile)], root) as JestConfig);
     if (config !== null) for (const dir of directories) problems.push(...jestProblems(config, root, dir, worktrees));
   }
 
@@ -422,7 +510,7 @@ export function main(
   );
   if (metroFile !== null) {
     checked.push('Metro');
-    const blockList = load('Metro', metroFile, () => run(METRO_CHILD, [path.join(root, metroFile)], root));
+    const blockList = load('Metro', metroFile, () => run(METRO_CHILD, [path.join(root, metroFile)], root) as BlockList);
     if (blockList !== null) {
       const appStack = stackOf(root, stack);
       for (const dir of directories) problems.push(...metroProblems(blockList, root, dir, appStack));
@@ -436,7 +524,7 @@ export function main(
   );
   if (oxlintFile !== null) {
     checked.push('oxlint');
-    const patterns = load('oxlint', oxlintFile, () => run(OXLINT_CHILD, [root, oxlintFile], root));
+    const patterns = load('oxlint', oxlintFile, () => run(OXLINT_CHILD, [root, oxlintFile], root) as string[]);
     if (patterns !== null) {
       if (['probe.mjs', 'src/probe.tsx'].some((file) => oxlintIgnores(patterns, file))) {
         problems.push(`oxlint (${oxlintFile}) ignores this checkout's own files`);

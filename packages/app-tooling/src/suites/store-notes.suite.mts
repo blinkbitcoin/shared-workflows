@@ -9,8 +9,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { discoverLocales } from '../bin/gen-store-notes.mts';
-import { startOpenAiStub, systemPrompt } from '../lib/openai-stub.mts';
+import { discoverLocales, type LocaleNotes } from '../bin/gen-store-notes.mts';
+import { type StubRequest, startOpenAiStub, systemPrompt } from '../lib/openai-stub.mts';
 import {
   generatorEnvironment,
   promptProblem,
@@ -31,8 +31,8 @@ writeFileSync(body, RELEASE_BODY);
 process.on('exit', () => rmSync(scratch, { recursive: true, force: true }));
 
 /** The generator on RELEASE_BODY from the app root: its notes by locale, and what it said. */
-function generate(overrides = {}) {
-  return new Promise((resolve) => {
+function generate(overrides: NodeJS.ProcessEnv = {}) {
+  return new Promise<{ code: number | null; stderr: string; notes: Record<string, LocaleNotes> }>((resolve) => {
     const child = spawn(process.execPath, [GENERATOR, '--from-body', body, '--out', '-'], {
       cwd: root,
       env: generatorEnvironment(process.env, overrides),
@@ -65,10 +65,10 @@ test('every locale directory of the store listing is one the generator writes no
 test('without a model, every locale gets notes for a release', async () => {
   const { code, stderr, notes } = await generate();
   assert.equal(code, 0, stderr);
-  assert.deepEqual(Object.keys(notes).sort(), [...locales].sort());
+  assert.deepEqual(Object.keys(notes).toSorted(), [...locales].toSorted());
   for (const locale of locales) {
-    for (const store of ['testflight', 'play', 'appstore'])
-      assert.notEqual(notes[locale][store].trim(), '', `${locale} ${store}`);
+    for (const store of ['testflight', 'play', 'appstore'] as const)
+      assert.notEqual(notes[locale]?.[store].trim(), '', `${locale} ${store}`);
   }
 });
 
@@ -88,10 +88,10 @@ test("with a model, the app's prompt reaches it and every locale takes its answe
     assert.doesNotMatch(stderr, /rewrite failed/);
     assert.equal(stub.requests.length, 1);
     assert.ok(
-      systemPrompt(stub.requests[0].body).includes(prompt.trim()),
+      systemPrompt((stub.requests[0] as StubRequest).body).includes(prompt.trim()),
       "the model's system prompt does not carry store-notes.prompt.md",
     );
-    for (const locale of locales) assert.equal(notes[locale].testflight, `Notes for ${locale}.`);
+    for (const locale of locales) assert.equal(notes[locale]?.testflight, `Notes for ${locale}.`);
   } finally {
     await stub.close();
   }

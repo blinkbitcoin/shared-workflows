@@ -10,7 +10,7 @@
 # workspace, the path through a symlinked .workflows, the native-stack input
 # passed through as --native-stack and left out when empty, and both refusals
 # - no node, and no checker beside the script.
-# The checker's own rules are packages/app-tooling/check-contract.test.mjs
+# The checker's own rules are packages/app-tooling/test/unit/check-contract.test.mts
 # and contract-program.bats.
 
 load test_helper

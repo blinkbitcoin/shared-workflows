@@ -48,9 +48,17 @@ export function flakePins(lock, file) {
             pins.push({ ...pin, skip: `a ${type} input has no release dates to read; only github inputs are checked` });
             continue;
         }
-        const { owner, repo, rev, lastModified } = node.locked;
-        const ref = node.original?.ref;
-        pins.push({ ...pin, repository: `${owner}/${repo}`, ref, rev, lockedDate: new Date(lastModified * 1000), version: { text: ref ?? rev.slice(0, 7) } });
+        const { locked, original } = node;
+        const { owner, repo, rev, lastModified } = locked;
+        const ref = original?.ref;
+        pins.push({
+            ...pin,
+            repository: `${owner}/${repo}`,
+            ref,
+            rev,
+            lockedDate: new Date(lastModified * 1000),
+            version: { text: ref ?? rev.slice(0, 7) },
+        });
     }
     return pins;
 }
@@ -69,10 +77,11 @@ export async function flakeVerdict(pin, { get, now, limitDays, cooldownDays }) {
     const api = `${GITHUB_API}/repos/${pin.repository}`;
     let defaultBranch;
     const branchOf = async () => {
-        defaultBranch ??= (await get(api, `the repository ${pin.repository}`)).default_branch;
+        defaultBranch ??= (await get(api, `the repository ${pin.repository}`))
+            .default_branch;
         return defaultBranch;
     };
-    const outOfCooldown = (date) => (now - date) / DAY >= cooldownDays;
+    const outOfCooldown = (date) => (now - date.getTime()) / DAY >= cooldownDays;
     const line = releaseLine(pin.ref);
     if (line) {
         const branchPoint = async (branch) => {
@@ -80,35 +89,45 @@ export async function flakeVerdict(pin, { get, now, limitDays, cooldownDays }) {
             const comparison = await get(`${api}/compare/${await branchOf()}...${branch}?per_page=1`, what);
             return dateAt(comparison, ['merge_base_commit', 'commit', 'committer', 'date'], what);
         };
-        const refs = await get(`${api}/git/matching-refs/heads/${line.prefix}`, `the ${line.prefix}* branches of ${pin.repository}`);
+        const refs = (await get(`${api}/git/matching-refs/heads/${line.prefix}`, `the ${line.prefix}* branches of ${pin.repository}`));
         const newer = refs
             .map((entry) => entry.ref.replace(/^refs\/heads\//, ''))
             .map((branch) => ({ branch, line: releaseLine(branch) }))
-            .filter((candidate) => candidate.line?.prefix === line.prefix && candidate.line.suffix === line.suffix && higher(candidate.line, line))
-            .sort((a, b) => b.line.major - a.line.major || b.line.minor - a.line.minor);
+            .filter((candidate) => candidate.line?.prefix === line.prefix &&
+            candidate.line.suffix === line.suffix &&
+            higher(candidate.line, line))
+            .toSorted((a, b) => b.line.major - a.line.major || b.line.minor - a.line.minor);
         for (const candidate of newer) {
             const date = await branchPoint(candidate.branch);
             if (!outOfCooldown(date))
                 continue;
-            const pinnedDate = await branchPoint(pin.ref);
-            const age = Math.floor((now - pinnedDate) / DAY);
+            // releaseLine matched it, so there is a ref.
+            const pinnedRef = pin.ref;
+            const pinnedDate = await branchPoint(pinnedRef);
+            const age = Math.floor((now - pinnedDate.getTime()) / DAY);
             if (age > limitDays)
-                return { pinnedDate, pinnedText: pin.ref, age, newest: { version: { text: candidate.branch }, date }, stale: true };
+                return {
+                    pinnedDate,
+                    pinnedText: pinnedRef,
+                    age,
+                    newest: { version: { text: candidate.branch }, date },
+                    stale: true,
+                };
             break;
         }
     }
     const ref = pin.ref ?? (await branchOf());
     const until = new Date(now - cooldownDays * DAY).toISOString();
     const what = `the commits of ${ref} in ${pin.repository}`;
-    const [commit] = await get(`${api}/commits?sha=${encodeURIComponent(ref)}&until=${until}&per_page=1`, what);
-    const age = Math.floor((now - pin.lockedDate) / DAY);
+    const [commit] = (await get(`${api}/commits?sha=${encodeURIComponent(ref)}&until=${until}&per_page=1`, what));
+    const age = Math.floor((now - pin.lockedDate.getTime()) / DAY);
     const date = commit === undefined ? null : dateAt(commit, ['commit', 'committer', 'date'], what);
     const moved = commit !== undefined && commit.sha !== pin.rev && date > pin.lockedDate;
     return {
         pinnedDate: pin.lockedDate,
         pinnedText: `${ref}@${pin.rev.slice(0, 7)}`,
         age,
-        newest: moved ? { version: { text: `${ref}@${commit.sha.slice(0, 7)}` }, date } : null,
+        newest: moved ? { version: { text: `${ref}@${commit.sha.slice(0, 7)}` }, date: date } : null,
         stale: moved && age > limitDays,
     };
 }

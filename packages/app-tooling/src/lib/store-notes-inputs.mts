@@ -1,4 +1,4 @@
-// What the store-notes suite (suites/store-notes.suite.mjs) holds an app to, as
+// What the store-notes suite (suites/store-notes.suite.mts) holds an app to, as
 // data and pure functions, so they are tested on their own here and the suite
 // is left with the running. The app's half of the store notes is its prompt
 // addendum and its store listing's locales; the generator and the release
@@ -31,7 +31,7 @@ export const RELEASE_BODY = `## [1.1.0](https://github.com/acme/app/compare/v1.0
  * The environment the generator runs with in the suite: the caller's, less
  * every setting that would choose a provider, a model or the locales for it.
  */
-export function generatorEnvironment(env, overrides = {}) {
+export function generatorEnvironment(env: NodeJS.ProcessEnv, overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const kept = Object.fromEntries(
     Object.entries(env).filter(([name]) => !/^(STORE_NOTES_|OPENAI_|ANTHROPIC_)/.test(name)),
   );
@@ -39,11 +39,17 @@ export function generatorEnvironment(env, overrides = {}) {
 }
 
 /** What is wrong with the app's store-notes.prompt.md text, or '' when nothing is. */
-export function promptProblem(text) {
+export function promptProblem(text: string): string {
   if (text.trim() === '') {
     return "store-notes.prompt.md is empty: it adds nothing to the generator's prompt. Write what this app's notes need, or delete the file";
   }
   return '';
+}
+
+/** What is read of a directory entry. */
+export interface DirectoryEntry {
+  name: string;
+  isDirectory(): boolean;
 }
 
 /**
@@ -51,8 +57,11 @@ export function promptProblem(text) {
  * a listing locale to a person but that the generator does not take as one, so
  * that locale would ship without notes. `[]` when the directory is missing.
  */
-export function skippedLocaleDirectories(dir, list = (at) => readdirSync(at, { withFileTypes: true })) {
-  let entries;
+export function skippedLocaleDirectories(
+  dir: string,
+  list: (at: string) => DirectoryEntry[] = (at) => readdirSync(at, { withFileTypes: true }),
+): string[] {
+  let entries: DirectoryEntry[];
   try {
     entries = list(dir);
   } catch {
@@ -62,5 +71,5 @@ export function skippedLocaleDirectories(dir, list = (at) => readdirSync(at, { w
   return entries
     .filter((entry) => entry.isDirectory() && !NOT_LOCALES.includes(entry.name) && !taken.has(entry.name))
     .map((entry) => entry.name)
-    .sort();
+    .toSorted();
 }

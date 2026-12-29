@@ -1,13 +1,15 @@
 #!/usr/bin/env node
-/** The arguments, as `{ root, config, out }`. */
-export declare function parseArgs(argv: any, cwd: any): {
-    root: any;
+/** What the command line asks for. */
+export interface ResolveOptions {
+    root: string;
     config: string;
-    out: null;
-};
+    out: string;
+}
+/** The arguments, as `{ root, config, out }`. */
+export declare function parseArgs(argv: readonly string[], cwd: string): ResolveOptions;
 /** Command-line entry; returns the exit code. */
-export declare function main(argv?: string[], { log, error, cwd }?: {
-    cwd?: string | undefined;
-    error?: ((...data: any[]) => void) | undefined;
-    log?: ((...data: any[]) => void) | undefined;
-}): 0 | 1;
+export declare function main(argv?: string[], { log, error, cwd, }?: {
+    log?: (line: string) => void;
+    error?: (line: string) => void;
+    cwd?: string;
+}): number;

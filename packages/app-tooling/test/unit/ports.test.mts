@@ -10,13 +10,14 @@ import {
   BASE_DEFAULT,
   BASE_VAR,
   baseFrom,
+  defaultBase,
   envLines,
   mockApiUrl,
   PortError,
   portFrom,
-  defaultBase,
   resolvePorts,
   SERVICES,
+  type Service,
   tableLines,
   WORKTREE_BASE_FIRST,
   WORKTREE_BASE_SLOTS,
@@ -89,7 +90,7 @@ test("an app's own table replaces the family's, and the Expo values appear only 
   const services = { api: { offset: 5, env: 'API_PORT', what: 'the api' } };
   assert.deepEqual(envLines({}, { base: 9000, services }), ['export APP_PORT_BASE=9000', 'export API_PORT=9005']);
   assert.deepEqual(resolvePorts({ API_PORT: '1234' }, { base: 9000, services }), { base: 9000, api: 1234 });
-  assert.deepEqual(envLines({}, { services: { metro: SERVICES.metro } }), [
+  assert.deepEqual(envLines({}, { services: { metro: SERVICES.metro as Service } }), [
     'export APP_PORT_BASE=8080',
     'export METRO_PORT=8081',
     'export RCT_METRO_PORT=8081',
@@ -107,16 +108,22 @@ test('the table lists each service with its port, offset, variable and what list
   assert.equal(tableLines({}, { base: 9000 })[0], 'APP_PORT_BASE=9000 (default 9000)');
 });
 
-function run(argv, { env = {}, files = {} } = {}) {
-  const out = { log: [], error: [] };
+/** The lines main printed; a case that reads the first one expects it to be there. */
+type Lines = [string, ...string[]];
+
+function run(
+  argv: string[],
+  { env = {}, files = {} }: { env?: Record<string, string>; files?: Record<string, string> } = {},
+) {
+  const out = { log: [] as string[], error: [] as string[] };
   const code = main(argv, {
     env,
     cwd: '/app',
-    read: (file) => files[file] ?? null,
-    log: (line) => out.log.push(line),
-    error: (line) => out.error.push(line),
+    read: (file: string) => files[file] ?? null,
+    log: (line: string) => out.log.push(line),
+    error: (line: string) => out.error.push(line),
   });
-  return { code, ...out };
+  return { code, ...(out as { log: Lines; error: Lines }) };
 }
 
 test('--sh prints the export lines and no argument the table', () => {
@@ -233,8 +240,8 @@ test('as a program it prints the exports, and fails on a bad variable', () => {
 });
 
 test('main answers --help with its usage on stdout and exit 0, before anything else', async () => {
-  const out = [];
-  const err = [];
+  const out: string[] = [];
+  const err: string[] = [];
   const code = await main(['--help'], { log: (line) => out.push(line), error: (line) => err.push(line) });
   assert.equal(code, 0);
   assert.match(out.join(''), /^ +ports(?: |$)/m);

@@ -12,7 +12,7 @@
 // holds the two lists to the template's own `eslint --print-config` output.
 //
 // On top of that set, one rule of this package's own, not ESLint's:
-// a11y/accessible-name (presets/oxlint-a11y.mjs), which Biome has no rule for.
+// a11y/accessible-name (presets/oxlint-a11y.mts), which Biome has no rule for.
 // The app passes its own components through the `a11y` option, or turns the
 // rule off with `a11y: false`.
 //
@@ -169,10 +169,12 @@ function validateA11y(a11y, rules, overrides) {
             if (typeof value !== 'string')
                 throw new TypeError(`createOxlintConfig: a11y.${key} must be a regular expression, as a string`);
             try {
-                new RegExp(value);
+                RegExp(value);
             }
             catch (error) {
-                throw new TypeError(`createOxlintConfig: a11y.${key} is not a regular expression: ${error.message}`);
+                throw new TypeError(`createOxlintConfig: a11y.${key} is not a regular expression: ${error.message}`, {
+                    cause: error,
+                });
             }
         }
         else if (!Array.isArray(value) || !value.every((name) => typeof name === 'string')) {
@@ -190,7 +192,9 @@ function a11yRule(a11y) {
         return 'error';
     const options = Object.fromEntries(Object.entries(a11y).map(([key, value]) => [
         key,
-        A11Y_PATTERNS.includes(key) ? value : [...new Set([...A11Y_DEFAULT_OPTIONS[key], ...value])],
+        A11Y_PATTERNS.includes(key)
+            ? value
+            : [...new Set([...A11Y_DEFAULT_OPTIONS[key], ...value])],
     ]));
     return ['error', options];
 }
@@ -198,11 +202,13 @@ function a11yRule(a11y) {
  * The effective oxlint configuration: the preset's, with the app's options
  * (OxlintPresetOptions, each described there) applied over it.
  */
-export function createOxlintConfig({ ignores = [], stack = 'expo', rules = {}, overrides = [], a11y = {} } = {}) {
+export function createOxlintConfig({ ignores = [], stack = 'expo', rules = {}, overrides = [], a11y = {}, } = {}) {
     validateAppRules(rules, overrides);
     validateA11y(a11y, rules, overrides);
     const expo = stack === 'expo';
-    const presetRules = expo ? RULES : Object.fromEntries(Object.entries(RULES).filter(([name]) => !name.startsWith('expo/')));
+    const presetRules = expo
+        ? RULES
+        : Object.fromEntries(Object.entries(RULES).filter(([name]) => !name.startsWith('expo/')));
     const a11yRules = a11y === false ? {} : { [A11Y_RULE]: a11yRule(a11y) };
     return {
         plugins: ['import', 'react', 'typescript'],
@@ -210,6 +216,9 @@ export function createOxlintConfig({ ignores = [], stack = 'expo', rules = {}, o
         categories: { correctness: 'off' },
         ignorePatterns: [...IGNORES, ...ignores],
         rules: { ...presetRules, ...a11yRules, ...rules },
-        overrides: [{ files: TYPESCRIPT_FILES, rules: TYPESCRIPT_RULES }, ...overrides.map((override) => ({ files: [...override.files], rules: { ...override.rules } }))],
+        overrides: [
+            { files: TYPESCRIPT_FILES, rules: TYPESCRIPT_RULES },
+            ...overrides.map((override) => ({ files: [...override.files], rules: { ...override.rules } })),
+        ],
     };
 }

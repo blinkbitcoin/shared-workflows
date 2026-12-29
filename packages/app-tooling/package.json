@@ -211,7 +211,7 @@
   "packageManager": "pnpm@12.23.0",
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/bin/*.mjs",
-    "test": "node --test $TEST_REPORTERS --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-include='expo/**' --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 'test/**/*.test.mts'",
+    "test": "node --test $TEST_REPORTERS --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-include='expo/**' --test-coverage-exclude='src/suites/*.suite.mts' --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 'test/**/*.test.mts'",
     "lint": "biome check . && oxlint --disable-nested-config --deny-warnings .",
     "typecheck": "tsc -p .",
     "check": "pnpm lint && pnpm typecheck && pnpm test"

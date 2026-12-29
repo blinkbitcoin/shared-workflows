@@ -45,9 +45,9 @@
 // The files are the repository's tracked ones plus untracked files git does
 // not ignore, so a new module fails before it is committed.
 import { execFileSync } from 'node:child_process';
-import path from 'node:path';
 import { readFileSync } from 'node:fs';
-import { ConfigError, CONFIG_FILE, readSection, stringList, stringMap } from '../lib/config.mjs';
+import path from 'node:path';
+import { CONFIG_FILE, ConfigError, readSection, stringList, stringMap } from '../lib/config.mjs';
 import { isProgram } from '../lib/is-program.mjs';
 import { answerHelp } from '../lib/usage.mjs';
 const TEST = /\.test\.[^/]+$/;
@@ -129,6 +129,10 @@ export function parseArgs(argv, cwd) {
     }
     return { root, sources, excludes, mirrors };
 }
+/** Refuses the configuration file. */
+const fail = (reason) => {
+    throw new ConfigError(`${CONFIG_FILE}: ${reason}`);
+};
 /**
  * The rules of a `testSiblings` section, in the shape parseArgs returns, or a
  * ConfigError naming what is wrong. The same rules hold as for the flags: a
@@ -136,16 +140,13 @@ export function parseArgs(argv, cwd) {
  * one file is refused.
  */
 export function configRules(section) {
-    const fail = (reason) => {
-        throw new ConfigError(`${CONFIG_FILE}: ${reason}`);
-    };
     const sources = [];
     if (section.sources !== undefined) {
         const map = section.sources;
         if (map === null || typeof map !== 'object' || Array.isArray(map))
             fail('"testSiblings.sources" must be an object of glob to test suffixes');
-        for (const [glob, suffixes] of Object.entries(map)) {
-            stringList(suffixes, `testSiblings.sources.${glob}`);
+        for (const [glob, list] of Object.entries(map)) {
+            const suffixes = stringList(list, `testSiblings.sources.${glob}`);
             if (suffixes.length === 0 || !suffixes.every((suffix) => /^\.[^,=]+$/.test(suffix))) {
                 fail(`"testSiblings.sources.${glob}" must list test suffixes that start with a dot, such as ".test.mjs"`);
             }
@@ -161,7 +162,8 @@ export function configRules(section) {
             fail(e.message);
         }
     }
-    const mirrors = Object.entries(section.mirror === undefined ? {} : stringMap(section.mirror, 'testSiblings.mirror')).map(([from, to]) => {
+    const mirrorMap = section.mirror === undefined ? {} : stringMap(section.mirror, 'testSiblings.mirror');
+    const mirrors = Object.entries(mirrorMap).map(([from, to]) => {
         if (!from.endsWith('/') || !to.endsWith('/'))
             fail(`"testSiblings.mirror" maps a directory to a directory, each ending in a slash: "${from}": "${to}"`);
         return { from, to };
@@ -170,7 +172,7 @@ export function configRules(section) {
 }
 /** Each field from the flags when any flag set it, and from the configuration file otherwise. */
 export function resolveRules(flags, fromFile) {
-    const pick = (key) => (flags[key].length > 0 || fromFile === null ? flags[key] : fromFile[key]);
+    const pick = (key) => flags[key].length > 0 || fromFile === null ? flags[key] : fromFile[key];
     return { root: flags.root, sources: pick('sources'), excludes: pick('excludes'), mirrors: pick('mirrors') };
 }
 /** The --source rule a file is a source under, or null when it is out of scope. */
@@ -235,8 +237,7 @@ const gitFiles = (root) => execFileSync('git', ['ls-files', '-z', '--cached', '-
 })
     .split('\0')
     .filter(Boolean);
-/** Command-line entry; returns the exit code. */
-export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, cwd = process.cwd(), listFiles = gitFiles, read = readOrNull } = {}) {
+export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, cwd = process.cwd(), listFiles = gitFiles, read = readOrNull, } = {}) {
     if (answerHelp(argv, import.meta.url, log))
         return 0;
     let flags;
@@ -262,7 +263,7 @@ export function main(argv = process.argv.slice(2), { log = console.log, error = 
     }
     let files;
     try {
-        files = [...new Set(listFiles(options.root))].sort();
+        files = [...new Set(listFiles(options.root))].toSorted();
     }
     catch (e) {
         error(`test siblings: could not list the files of ${options.root}: ${e.message}`);

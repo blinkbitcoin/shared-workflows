@@ -9,16 +9,16 @@
 //     MASTG-TEST-0321 on iOS) unless its host is in bundle.cleartextHosts
 //   - with bundle.hosts set, any other https host is a note to look at
 //
-//     node lib/security-bundle.mjs <bundle>... > .security/bundle.sarif
+//     node lib/security-bundle.mts <bundle>... > .security/bundle.sarif
 //
 // Hermes bytecode keeps its string table as plain bytes, so the printable runs
 // of the file are the strings the app carries - the same thing `strings` would
 // print, read here so the check does not depend on binutils being installed.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { isProgram } from './is-program.mjs';
 import { fromFindings } from './security-sarif.mjs';
 import { load } from './security-settings.mjs';
-import { isProgram } from './is-program.mjs';
 /** Printable ASCII runs of at least `min` bytes, as `strings` would find them. */
 export const printableRuns = (buffer, min = 4) => {
     const runs = [];
@@ -29,7 +29,8 @@ export const printableRuns = (buffer, min = 4) => {
         start = -1;
     };
     for (let i = 0; i < buffer.length; i += 1) {
-        const printable = buffer[i] >= 0x20 && buffer[i] < 0x7f;
+        const byte = buffer[i];
+        const printable = byte >= 0x20 && byte < 0x7f;
         if (printable && start < 0)
             start = i;
         if (!printable)
@@ -42,7 +43,7 @@ export const printableRuns = (buffer, min = 4) => {
 /** Build-time and release variable names .env.example mentions: never allowed in the bundle. */
 export const privateNames = (envExample) => [...new Set(envExample.match(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g) ?? [])]
     .filter((name) => !name.startsWith('EXPO_PUBLIC_'))
-    .sort();
+    .toSorted();
 // Credential shapes with a vendor prefix, so a match is a credential rather
 // than a coincidence. A generic "long random string" rule would fire on every
 // hash and identifier a bundle carries.
@@ -65,8 +66,8 @@ export const bundleUri = (file) => {
     const at = file.indexOf('_expo/');
     return at >= 0 ? file.slice(at) : path.basename(file);
 };
-/** Every finding for one bundle's strings, as security-sarif.mjs findings. */
-export const findingsFor = (file, strings, { names, hosts, cleartextHosts }) => {
+/** Every finding for one bundle's strings, as security-sarif.mts findings. */
+export const findingsFor = (file, strings, { names, hosts, cleartextHosts, }) => {
     const findings = [];
     const text = strings.join('\n');
     for (const name of names) {
@@ -134,7 +135,7 @@ export const readOptional = (read, file) => {
     }
 };
 /** Command-line entry; returns the exit code. */
-export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, env = process.env, read = readFileSync } = {}) {
+export function main(argv = process.argv.slice(2), { log = console.log, error = console.error, env = process.env, read = readFileSync, } = {}) {
     if (argv.length === 0) {
         error('usage: security-bundle.mjs <bundle>...');
         return 2;

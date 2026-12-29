@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
-import { e2eRuns, expoPlatforms, PLATFORM_NAMES, platformScope } from '../../src/lib/doctor-scope.mts';
+import {
+  e2eRuns,
+  expoPlatforms,
+  PLATFORM_NAMES,
+  type PlatformScope,
+  platformScope,
+} from '../../src/lib/doctor-scope.mts';
 
 /** A consumer as check-contract's readConsumer gives it, with only what the scope reads. */
 const consumer = ({
@@ -10,6 +16,12 @@ const consumer = ({
   uses = [],
   inputs = {},
   pkg = {},
+}: {
+  deps?: Record<string, string>;
+  stack?: string;
+  uses?: string[];
+  inputs?: Record<string, string>;
+  pkg?: object | null;
 } = {}) => ({
   root: '/app',
   pkg,
@@ -20,22 +32,23 @@ const consumer = ({
 });
 
 /** Files under /app, as `exists` and `read` see them. */
-const files = (contents = {}) => ({
-  exists: (file) =>
+const files = (contents: Record<string, string> = {}) => ({
+  exists: (file: string) =>
     Object.keys(contents).some(
       (name) => file === path.join('/app', name) || file.startsWith(`${path.join('/app', name)}/`),
     ),
-  read: (file) => contents[path.relative('/app', file)] ?? null,
+  read: (file: string) => contents[path.relative('/app', file)] ?? null,
 });
 
-const levels = (scope) => Object.fromEntries(Object.entries(scope).map(([name, { level }]) => [name, level]));
+const levels = (scope: PlatformScope) =>
+  Object.fromEntries(Object.entries(scope).map(([name, { level }]) => [name, level]));
 
 test('the platform names are the ones a person reads', () => {
   assert.deepEqual(PLATFORM_NAMES, { ios: 'iOS', android: 'Android' });
 });
 
 test("expoPlatforms reads app.json's expo.platforms, and is null for anything else", () => {
-  const read = (text) => () => text;
+  const read = (text: string | null) => () => text;
   assert.deepEqual(expoPlatforms('/app', read('{"expo":{"platforms":["android","web"]}}')), ['android', 'web']);
   assert.equal(expoPlatforms('/app', read(null)), null);
   assert.equal(expoPlatforms('/app', read('{ nope')), null);
@@ -45,7 +58,7 @@ test("expoPlatforms reads app.json's expo.platforms, and is null for anything el
 });
 
 test("e2eRuns follows test-e2e.yml's defaults, a literal input, and counts an expression or an unreadable with: as on", () => {
-  const inputs = (entries) => new Map(Object.entries(entries));
+  const inputs = (entries: Record<string, string>) => new Map(Object.entries(entries));
   assert.equal(e2eRuns(inputs({}), 'android'), true);
   assert.equal(e2eRuns(inputs({}), 'ios'), false);
   assert.equal(e2eRuns(inputs({ 'test-e2e.yml:ios': '' }), 'ios'), false);

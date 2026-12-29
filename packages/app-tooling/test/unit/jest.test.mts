@@ -3,8 +3,6 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
-import future from '../fixtures/template/jest/future.ts';
-import today from '../fixtures/template/jest/today.ts';
 import {
   COLLECT_COVERAGE_FROM,
   CONSOLE_SETUP,
@@ -14,6 +12,7 @@ import {
   FAKE_TIMERS,
   IGNORED_DIRECTORIES,
   IMPORT_META_URL_PLUGIN,
+  type JestPresetOptions,
   MSW_FETCH_INTERCEPTOR,
   mswFetchMapper,
   SCRIPT_TRANSFORM,
@@ -29,16 +28,46 @@ import {
 // the built copy under dist/, so the paths it points at are the built copy's.
 const built = await import('@blinkbitcoin/app-tooling/expo/jest');
 
+/** One of the two projects, with what the tests read of it; the preset writes each where they do. */
+interface Project {
+  displayName: string;
+  setupFiles: string[];
+  setupFilesAfterEnv: string[];
+  moduleNameMapper: Record<string, string>;
+  fakeTimers: { doNotFake: string[] };
+  transform: Record<string, unknown>;
+  transformIgnorePatterns: [string, ...string[]];
+  testPathIgnorePatterns: string[];
+  modulePathIgnorePatterns: string[];
+  coveragePathIgnorePatterns: string[];
+}
+
+/** A configuration as the tests read it: the app project, then the plugins project. */
+interface Built {
+  projects: [Project, Project];
+  collectCoverageFrom: string[];
+  coverageReporters: string[];
+  coverageThreshold: { global: Record<string, number> };
+}
+
+const jestConfig = (options?: JestPresetOptions) => createJestConfig(options) as unknown as Built;
+
+// Loaded by URL: the template's own files, whose types are the app's to check.
+const template = async (name: string): Promise<Built> =>
+  (await import(new URL(`../fixtures/template/jest/${name}`, import.meta.url).href)).default;
+const today = await template('today.ts');
+const future = await template('future.ts');
+
 // fixtures/template/jest/today.ts is the template's jest.config.ts as it is
 // before the switch, byte for byte; future.ts is the file it becomes. The
 // template's switch moves the console guard and the three Expo stand-ins into
 // this package, so the configuration differs from today's in exactly the
 // paths that point at them, and nowhere else. This spells each of those out.
-function movedIntoThePackage(config) {
+function movedIntoThePackage(config: Built) {
   const expected = structuredClone(config);
   const [app, plugins] = expected.projects;
   for (const [pattern, stub] of Object.entries(built.EXPO_MOCKS)) {
-    assert.match(app.moduleNameMapper[pattern], /^<rootDir>\/src\/test\/mocks\//);
+    assert.match(app.moduleNameMapper[pattern] as string, /^<rootDir>\/src\/test\/mocks\//);
     app.moduleNameMapper[pattern] = stub;
   }
   // src/test/setup.ts stops installing the guard; the preset appends it.
@@ -49,8 +78,8 @@ function movedIntoThePackage(config) {
   for (const project of expected.projects) {
     project.coveragePathIgnorePatterns = project.coveragePathIgnorePatterns
       // The stand-ins now live under node_modules, which is ignored already.
-      .filter((pattern) => pattern !== '<rootDir>/src/test/mocks/')
-      .map((pattern) =>
+      .filter((pattern: string) => pattern !== '<rootDir>/src/test/mocks/')
+      .map((pattern: string) =>
         pattern === '<rootDir>/src/test/(env|setup|setup\\.plugins)\\.ts$'
           ? '<rootDir>/src/test/(env|setup)\\.ts$'
           : pattern,
@@ -64,7 +93,7 @@ function movedIntoThePackage(config) {
 // from what is installed where the configuration is built (here: neither
 // jest-expo nor msw), jest-expo's transform with the plugin and msw 3's
 // `fetch` mapping.
-function withMsw3Support(config) {
+function withMsw3Support(config: Built) {
   const expected = structuredClone(config);
   const [app] = expected.projects;
   const [pattern] = app.transformIgnorePatterns;
@@ -93,7 +122,7 @@ test('the files the configuration points into this package exist', () => {
 });
 
 test('with no options the configuration is the generic one', () => {
-  const config = createJestConfig();
+  const config = jestConfig();
   const [app, plugins] = config.projects;
   assert.deepEqual(app.setupFiles, []);
   assert.deepEqual(app.setupFilesAfterEnv, [CONSOLE_SETUP]);
@@ -108,20 +137,20 @@ test('with no options the configuration is the generic one', () => {
 });
 
 test("the app's aliases are matched before the Expo stand-ins", () => {
-  const { moduleNameMapper } = createJestConfig({ moduleNameMapper: { '^@/(.*)$': '<rootDir>/src/$1' } }).projects[0];
+  const { moduleNameMapper } = jestConfig({ moduleNameMapper: { '^@/(.*)$': '<rootDir>/src/$1' } }).projects[0];
   assert.deepEqual(Object.keys(moduleNameMapper), ['^@/(.*)$', ...Object.keys(EXPO_MOCKS)]);
 });
 
 test('the console guard runs after the app setup, and can be left out', () => {
-  const on = createJestConfig({ setupFilesAfterEnv: ['<rootDir>/setup.ts'] });
+  const on = jestConfig({ setupFilesAfterEnv: ['<rootDir>/setup.ts'] });
   assert.deepEqual(on.projects[0].setupFilesAfterEnv, ['<rootDir>/setup.ts', CONSOLE_SETUP]);
-  const off = createJestConfig({ setupFilesAfterEnv: ['<rootDir>/setup.ts'], consoleGuard: false });
+  const off = jestConfig({ setupFilesAfterEnv: ['<rootDir>/setup.ts'], consoleGuard: false });
   assert.deepEqual(off.projects[0].setupFilesAfterEnv, ['<rootDir>/setup.ts']);
   assert.deepEqual(off.projects[1].setupFilesAfterEnv, []);
 });
 
 test("an app's extra packages, test ignores and coverage list extend or replace the generic ones", () => {
-  const config = createJestConfig({
+  const config = jestConfig({
     transformPackages: ['my-esm-package'],
     testPathIgnorePatterns: ['/fixtures/'],
     coveragePathIgnorePatterns: ['<rootDir>/generated/'],
@@ -143,14 +172,14 @@ test('the transform ignore pattern skips pnpm store directories and lets the nam
 });
 
 test('the worktree ignore is anchored to the root, so a worktree still runs its own tests', () => {
-  const pattern = (rootDir) => new RegExp(WORKTREES.replace('<rootDir>', rootDir));
+  const pattern = (rootDir: string) => new RegExp(WORKTREES.replace('<rootDir>', rootDir));
   assert.ok(pattern('/repo').test('/repo/.claude/worktrees/topic/src/a.test.ts'), 'another checkout is ignored');
   const worktree = '/repo/.claude/worktrees/topic';
   assert.ok(!pattern(worktree).test(`${worktree}/src/a.test.ts`), "a worktree's own tests are not");
 });
 
 test('the .workflows ignore is anchored to the root, so a checkout under a .workflows directory still runs its own tests', () => {
-  const pattern = (rootDir) => new RegExp(WORKFLOWS.replace('<rootDir>', rootDir));
+  const pattern = (rootDir: string) => new RegExp(WORKFLOWS.replace('<rootDir>', rootDir));
   assert.ok(
     pattern('/repo').test('/repo/.workflows/packages/app-tooling/jest.test.mjs'),
     "shared-workflows' checkout is ignored",
@@ -160,7 +189,7 @@ test('the .workflows ignore is anchored to the root, so a checkout under a .work
 });
 
 test('both projects keep the worktrees and .workflows out of the module map, the tests and coverage', () => {
-  const config = createJestConfig();
+  const config = jestConfig();
   assert.deepEqual(IGNORED_DIRECTORIES, [WORKTREES, WORKFLOWS]);
   for (const project of config.projects) {
     assert.deepEqual(project.modulePathIgnorePatterns, IGNORED_DIRECTORIES, project.displayName);
@@ -180,13 +209,13 @@ test('both projects keep the worktrees and .workflows out of the module map, the
 
 // Apps as installed: each a directory under the system temporary directory
 // with the node_modules a case needs, removed when the file's tests end.
-const apps = [];
+const apps: string[] = [];
 after(() => {
   for (const root of apps) rmSync(root, { recursive: true, force: true });
 });
 
 /** A directory holding `files` (path to content), its real path. */
-function installed(files) {
+function installed(files: Record<string, unknown>) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'jest-preset-')));
   apps.push(root);
   for (const [path, content] of Object.entries(files)) {
@@ -197,7 +226,7 @@ function installed(files) {
 }
 
 /** jest-expo, its preset exporting `preset` (source, so it can also throw). */
-const jestExpo = (preset) => ({
+const jestExpo = (preset: string) => ({
   'node_modules/jest-expo/package.json': { name: 'jest-expo', version: '57.0.5' },
   'node_modules/jest-expo/jest-preset.js': `module.exports = ${preset};`,
 });
@@ -216,12 +245,12 @@ const JEST_EXPO = jestExpo(
 );
 
 /** msw, installed at `at` (a node_modules directory), with nothing of its own beyond package.json. */
-const msw = (at, version) => ({
+const msw = (at: string, version: string) => ({
   [`${at}/msw/package.json`]: { name: 'msw', version, exports: { './package.json': './package.json' } },
 });
 
 /** msw 3's `@mswjs/interceptors` (0.45) at `at`: ES modules, `./fetch` by environment. */
-const interceptors3 = (at) => ({
+const interceptors3 = (at: string) => ({
   [`${at}/@mswjs/interceptors/package.json`]: {
     name: '@mswjs/interceptors',
     version: '0.45.6',
@@ -238,7 +267,7 @@ const interceptors3 = (at) => ({
 });
 
 /** msw 2's `@mswjs/interceptors` (0.41) at `at`: both module systems, other file names. */
-const interceptors2 = (at) => ({
+const interceptors2 = (at: string) => ({
   [`${at}/@mswjs/interceptors/package.json`]: {
     name: '@mswjs/interceptors',
     version: '0.41.9',
@@ -255,7 +284,7 @@ const interceptors2 = (at) => ({
   [`${at}/@mswjs/interceptors/lib/browser/interceptors/fetch/index.mjs`]: '',
 });
 
-const browserFetch = (interceptors) => join(interceptors, 'lib', 'browser', 'interceptors', 'fetch', 'web.js');
+const browserFetch = (interceptors: string) => join(interceptors, 'lib', 'browser', 'interceptors', 'fetch', 'web.js');
 
 test('@msw/* is transformed: msw 3 requires its ES-module-only @msw/url', () => {
   assert.ok(TRANSFORM_PACKAGES.includes('@msw/.*'));
@@ -314,7 +343,7 @@ test("under msw 3, its fetch interceptor maps to the browser build, found from m
     ),
   });
   // The mapped file is a real one, and the pattern matches what msw imports, and only that.
-  assert.ok(existsSync(mswFetchMapper(hoisted)[MSW_FETCH_INTERCEPTOR]));
+  assert.ok(existsSync(mswFetchMapper(hoisted)[MSW_FETCH_INTERCEPTOR] as string));
   const pattern = new RegExp(MSW_FETCH_INTERCEPTOR);
   assert.ok(pattern.test('@mswjs/interceptors/fetch'));
   assert.ok(!pattern.test('@mswjs/interceptors/fetch/web'));
@@ -332,7 +361,7 @@ test('there is no mapping under msw 2, without msw, or without its interceptors'
 
 test('fake timers leave queueMicrotask real: msw 3 schedules each request with it', () => {
   assert.deepEqual(FAKE_TIMERS, { doNotFake: ['queueMicrotask'] });
-  const [app, plugins] = createJestConfig().projects;
+  const [app, plugins] = jestConfig().projects;
   assert.deepEqual(app.fakeTimers, FAKE_TIMERS);
   // A copy: an app changing its configuration leaves the preset's alone.
   assert.notEqual(app.fakeTimers.doNotFake, FAKE_TIMERS.doNotFake);
@@ -341,7 +370,7 @@ test('fake timers leave queueMicrotask real: msw 3 schedules each request with i
 
 test('the app project reads jest-expo and msw from appRoot: the plugin on the script transform, the fetch mapping first', () => {
   const root = installed({ ...JEST_EXPO, ...msw('node_modules', '3.0.1'), ...interceptors3('node_modules') });
-  const [app, plugins] = createJestConfig({
+  const [app, plugins] = jestConfig({
     appRoot: root,
     moduleNameMapper: { '^@/(.*)$': '<rootDir>/src/$1' },
   }).projects;
@@ -358,7 +387,7 @@ test('the app project reads jest-expo and msw from appRoot: the plugin on the sc
 
 test("an app's own mapping of the fetch interceptor replaces msw 3's", () => {
   const root = installed({ ...msw('node_modules', '3.0.1'), ...interceptors3('node_modules') });
-  const { moduleNameMapper } = createJestConfig({
+  const { moduleNameMapper } = jestConfig({
     appRoot: root,
     moduleNameMapper: { [MSW_FETCH_INTERCEPTOR]: '<rootDir>/fetch.js' },
   }).projects[0];
@@ -367,7 +396,7 @@ test("an app's own mapping of the fetch interceptor replaces msw 3's", () => {
 
 test('without jest-expo or msw where it runs, the app project keeps the plain transforms and mappings', () => {
   const root = installed({});
-  const [app] = createJestConfig({ appRoot: root }).projects;
+  const [app] = jestConfig({ appRoot: root }).projects;
   assert.deepStrictEqual(app.transform, { '\\.mjs$': 'babel-jest' });
   assert.deepStrictEqual(app.moduleNameMapper, EXPO_MOCKS);
 });
@@ -377,6 +406,6 @@ test('appRoot is the working directory by default', (t) => {
   const before = process.cwd();
   process.chdir(root);
   t.after(() => process.chdir(before));
-  assert.deepStrictEqual(createJestConfig().projects[0], createJestConfig({ appRoot: root }).projects[0]);
-  assert.ok(MSW_FETCH_INTERCEPTOR in createJestConfig().projects[0].moduleNameMapper);
+  assert.deepStrictEqual(jestConfig().projects[0], jestConfig({ appRoot: root }).projects[0]);
+  assert.ok(MSW_FETCH_INTERCEPTOR in jestConfig().projects[0].moduleNameMapper);
 });
