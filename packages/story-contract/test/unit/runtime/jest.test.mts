@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -146,15 +147,18 @@ describe('storyJestConfig', () => {
     assert.deepEqual(config.setupFilesAfterEnv?.length, 1);
   });
 
-  it('gives a library that uses cross-fetch the fetch of a phone, when there is one', async () => {
-    assert.deepEqual(android().moduleNameMapper, APP.moduleNameMapper);
-    const build = path.join(rootDir, 'node_modules/cross-fetch/dist');
-    await mkdir(build, { recursive: true });
-    await writeFile(path.join(build, 'react-native-ponyfill.js'), '');
-    assert.deepEqual(android().moduleNameMapper, {
-      ...APP.moduleNameMapper,
-      '^cross-fetch$': '<rootDir>/node_modules/cross-fetch/dist/react-native-ponyfill.js',
-    });
+  // Wherever it is installed: beside the app's own packages, or under the one library that uses it.
+  it('gives a library that uses cross-fetch the fetch of a phone', () => {
+    const { '^cross-fetch$': theirs, ...rest } = android().moduleNameMapper as {
+      '^cross-fetch$': string;
+    };
+    assert.deepEqual(rest, APP.moduleNameMapper);
+    assert.equal(path.basename(theirs), 'jest-cross-fetch.cjs');
+    const library: Record<string, unknown> = createRequire(import.meta.url)(theirs);
+    assert.equal(library, globalThis.fetch);
+    for (const name of ['fetch', 'Headers', 'Request', 'Response'] as const)
+      assert.equal(library[name], globalThis[name]);
+    assert.equal(library.default, globalThis.fetch);
   });
 
   it('fails, naming them, for an app without the packages the stories run on, or with old ones', async () => {

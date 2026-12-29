@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { Platform } from 'react-native';
 import { factoryReset, phone } from './phone';
 import { host } from './system';
-/** A phone as it leaves the shop, and an app the system ends, as one with a wallet open. */
+/** A phone as it leaves the shop, and an app the system ends. */
 export { factoryReset, killApp } from './phone';
 /** A phone out of the box, of the kind this run is for. */
 export const outOfTheBox = () => {
@@ -27,7 +27,7 @@ export const serve = async (listener, prepare = () => { }) => {
     prepare(server);
     servers.add(server);
     server.on('connection', (socket) => connections.add(socket));
-    await new Promise((resolve) => server.listen(0, '0.0.0.0', resolve));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     return server.address().port;
 };
 /** Every server and what is still connected to one, live updates included. */

@@ -8,7 +8,9 @@
  */
 import { dirname, join } from 'node:path';
 import { installed } from '../phone/installed';
-import { factoryReset, killApp, phone, setOnline, } from '../phone/phone';
+import { shutNodeNetwork } from '../phone/node-network';
+import { appGoes, comeToFront, notedAsOwn } from '../phone/outside';
+import { endApp, factoryReset, moveTo, phone, setOnline, } from '../phone/phone';
 import { SCREEN } from '../phone/screen';
 import { host as computer } from '../phone/system';
 import { runFlowFile } from './maestro-flow';
@@ -203,9 +205,8 @@ export class Driver {
     // ---- the app's life on the phone
     /** Starts the app, after clearing its data when asked: Maestro's launchApp. */
     async launch({ clearState, stopApp }) {
-        if (clearState)
-            this.clearAppData();
-        if (this.library && stopApp === false) {
+        // An app whose data is cleared is stopped for it, whatever was asked.
+        if (this.library && stopApp === false && !clearState) {
             // Already running: brought back to the front.
             await this.appState('active');
             return;
@@ -215,6 +216,8 @@ export class Driver {
         if (this.library)
             await this.settled();
         await this.stop();
+        if (clearState)
+            this.clearAppData();
         phone().launchLink = null;
         // Started when the next action needs it. A fixture's flow usually starts the app again
         // with its own link straight away, and a start nobody looks at only costs time.
@@ -227,12 +230,11 @@ export class Driver {
         if (!this.library)
             return;
         const { screen } = this.library;
-        await screen.unmount();
         this.library = null;
         this.user = null;
         this.focused = null;
         this.centred = null;
-        killApp();
+        await endApp(() => screen.unmount());
     }
     /** The story is over: an app launched last is still started, so that one that cannot start fails. */
     async end() {
@@ -246,6 +248,7 @@ export class Driver {
         const asks = phone().build === 'release' ? this.app.debugOnly(url) : null;
         if (asks)
             throw new Error(`${url.split('?')[0]} is answered by a debug build of the app only (${asks}), and this story runs on a release build, which would take no notice of it`);
+        notedAsOwn(url);
         if (this.startPending)
             await this.start();
         if (!this.library) {
@@ -259,8 +262,8 @@ export class Driver {
         for (const listener of [...phone().running.linkListeners])
             listener({ url });
         // It opens in the app, which comes to the front for it, told of the link first.
-        if (this.atHome)
-            await this.appState('active');
+        this.atHome = false;
+        comeToFront();
         await this.settle();
         this.actedAt = Date.now();
     }
@@ -345,7 +348,7 @@ export class Driver {
         setOnline(online);
     }
     setLocation(latitude, longitude) {
-        phone().location = { latitude, longitude };
+        moveTo({ latitude, longitude });
     }
     /**
      * A story's wait. Maestro ends every command by waiting for the screen to stop changing, so
@@ -681,6 +684,11 @@ export class Driver {
         phone().nfc = keep.nfc;
         phone().faults = keep.faults;
         phone().throughProxy = this.app.throughProxy ?? false;
+        phone().otherApps = new Set([...keep.otherApps, ...(this.app.otherApps ?? [])]);
+        phone().ownSchemes = new Set([...keep.ownSchemes, ...(this.app.ownSchemes ?? [])]);
+        // What went wrong so far is the story's to report, however often it starts the app anew.
+        const { refused, failed, uncaught, reported } = keep;
+        Object.assign(phone(), { refused, failed, uncaught, reported });
     }
     async start() {
         await this.stop();
@@ -689,6 +697,7 @@ export class Driver {
         // as `false`. Nothing here compiles it in, so each module reads it as it loads.
         globalThis.__DEV__ = phone().build === 'debug';
         jest.resetModules();
+        shutNodeNetwork();
         const library = jest.requireActual('@testing-library/react-native/pure');
         const React = jest.requireActual('react');
         const App = this.app.load();
@@ -702,9 +711,10 @@ export class Driver {
         if (this.startPending)
             await this.start();
         this.atHome = state === 'background';
-        phone().running.appState = state;
-        for (const listener of [...phone().running.appStateListeners])
-            listener(state);
+        if (state === 'active')
+            comeToFront();
+        else
+            appGoes(state);
         await this.settle();
     }
     need(value) {

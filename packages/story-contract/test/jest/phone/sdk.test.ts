@@ -3,9 +3,9 @@
  * box (no finger enrolled, no NFC, nobody who picks a photo) and on one a test has given them.
  */
 import { Platform } from 'react-native';
-import { killApp, phone } from '../../../src/jest/phone/phone';
+import { killApp, moveTo, phone } from '../../../src/jest/phone/phone';
 import { addNativeModules } from '../../../src/jest/phone/sdk';
-import { outcome, outOfTheBox, startWith } from '../../../src/jest/phone/testing';
+import { moment, outcome, outOfTheBox, startWith } from '../../../src/jest/phone/testing';
 
 const android = Platform.OS === 'android';
 beforeEach(outOfTheBox);
@@ -233,6 +233,14 @@ describe('the password manager', () => {
       expect(await start().signUpWithPassword(bob)).toEqual({ type: 'password', ...bob });
       expect(await start().signIn()).toEqual({ type: 'password', ...bob });
     });
+
+    it('is handed nothing by an app that was killed', async () => {
+      phone().passwordManager.present = true;
+      const library = start();
+      killApp();
+      expect(await outcome(library.signUpWithPassword(ann))).toBe('nothing');
+      expect(phone().passwordManager.saved).toEqual([]);
+    });
   } else {
     it('takes no password from an app on an iPhone at all', async () => {
       phone().passwordManager.present = true;
@@ -243,9 +251,12 @@ describe('the password manager', () => {
 
 describe('the boot splash', () => {
   it('is gone once the app runs', async () => {
-    const { hide, isVisible } = startWith('react-native-bootsplash');
-    await hide({ fade: true });
-    expect(await isVisible()).toBe(false);
+    const library = startWith('react-native-bootsplash');
+    await library.hide({ fade: true });
+    // Answered at once, not promised: a promise reads as "still up".
+    expect(library.isVisible()).toBe(false);
+    expect(library.default.isVisible()).toBe(false);
+    expect(() => library.default.useHideAnimation).toThrow('is not simulated');
   });
 });
 
@@ -261,6 +272,12 @@ describe('the photos', () => {
 
   it('are left without a pick, out of the box', async () => {
     expect(await pick()).toEqual({ didCancel: true });
+  });
+
+  it('are told to a function the app gives as well', async () => {
+    const told = jest.fn();
+    await startWith('react-native-image-picker').launchImageLibrary({}, told);
+    expect(told.mock.calls).toEqual([[{ didCancel: true }]]);
   });
 
   it('give the one a person picks, and the codes that are in it', async () => {
@@ -298,21 +315,73 @@ describe('the photos', () => {
 
 describe('the location', () => {
   const start = () => startWith('@react-native-community/geolocation').default;
+  const at = (latitude: number, longitude: number) => ({
+    coords: expect.objectContaining({ latitude, longitude }),
+    timestamp: expect.any(Number),
+  });
+  const [FINE, COARSE] = android
+    ? ['android.permission.ACCESS_FINE_LOCATION', 'android.permission.ACCESS_COARSE_LOCATION']
+    : ['ios.permission.LOCATION_WHEN_IN_USE', 'ios.permission.LOCATION_ALWAYS'];
+  const DENIED = { code: 1, PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 };
 
-  it('is where a story put the phone, asked once or watched', () => {
+  it('is where a story put the phone, told later and not during the call', async () => {
     phone().location = { latitude: 1, longitude: 2 };
-    const here = { coords: { latitude: 1, longitude: 2 } };
-    const [once, watched, granted] = [jest.fn(), jest.fn(), jest.fn()];
+    const once = jest.fn();
     const library = start();
     library.setRNConfiguration({ skipPermissionRequests: true });
-    library.requestAuthorization(granted);
-    library.requestAuthorization();
     library.getCurrentPosition(once);
-    library.clearWatch(library.watchPosition(watched));
+    expect(once).not.toHaveBeenCalled();
+    await moment();
+    expect(once.mock.calls).toEqual([[at(1, 2)]]);
+    const { coords } = once.mock.calls[0][0];
+    // As much as each phone says of it (RNCGeolocation.mm, BaseLocationManager.java).
+    const said = ['accuracy', 'altitude', 'heading', 'latitude', 'longitude', 'speed'];
+    expect(Object.keys(coords).toSorted()).toEqual(
+      android ? said : ['accuracy', 'altitude', 'altitudeAccuracy', ...said.slice(2)],
+    );
+  });
+
+  it('is told again to who watches it each time the phone moves, till they stop', async () => {
+    const [first, second] = [jest.fn(), jest.fn()];
+    const library = start();
+    moveTo({ latitude: 1, longitude: 2 });
+    const watch = library.watchPosition(first);
+    expect(library.watchPosition(second)).not.toBe(watch);
+    await moment();
+    moveTo({ latitude: 3, longitude: 4 });
+    await moment();
+    expect(first.mock.calls).toEqual([[at(1, 2)], [at(3, 4)]]);
+    moveTo({ latitude: 5, longitude: 6 });
+    library.clearWatch(watch);
+    await moment();
+    expect(first).toHaveBeenCalledTimes(2);
+    expect(second).toHaveBeenLastCalledWith(at(5, 6));
     library.stopObserving();
-    expect(granted).toHaveBeenCalledTimes(1);
-    expect(once).toHaveBeenCalledWith(here);
-    expect(watched).toHaveBeenCalledWith(here);
+    moveTo({ latitude: 7, longitude: 8 });
+    await moment();
+    expect(second).toHaveBeenCalledTimes(3);
+  });
+
+  it('is kept from an app the person refused it, which is told so', async () => {
+    phone().permissions.set(FINE, 'blocked');
+    const [found, refused] = [jest.fn(), jest.fn()];
+    const library = start();
+    library.getCurrentPosition(found, refused);
+    library.watchPosition(found, refused);
+    library.requestAuthorization(found, refused);
+    // One that does not listen for it hears nothing.
+    library.getCurrentPosition(found);
+    await moment();
+    expect(found).not.toHaveBeenCalled();
+    expect(refused).toHaveBeenCalledTimes(3);
+    expect(refused).toHaveBeenLastCalledWith(expect.objectContaining(DENIED));
+    // The other of the phone's two permissions for it will do.
+    phone().permissions.set(COARSE, 'granted');
+    library.getCurrentPosition(found, refused);
+    library.requestAuthorization(found, refused);
+    library.requestAuthorization();
+    await moment();
+    expect(found).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -355,9 +424,13 @@ describe('Firebase', () => {
   it('keeps each error the app reports, with where in the app it came from', () => {
     const { getCrashlytics, recordError, log } = startWith('@react-native-firebase/crashlytics');
     const error = new Error('broken');
-    error.stack = ['Error: broken', '  at here (/repo/app/a.ts:1)', '  at lib (/x/b.js:2)'].join(
-      '\n',
-    );
+    error.stack = [
+      'Error: broken',
+      '  at lib (/repo/node_modules/lib/b.js:2)',
+      '  at here (/repo/src/a.ts:1)',
+      '  at node:internal/process/task_queues:95:5',
+      '  at new Promise (<anonymous>)',
+    ].join('\n');
     recordError(getCrashlytics(), error);
     const bare = new TypeError('no trace');
     bare.stack = undefined;
@@ -365,7 +438,7 @@ describe('Firebase', () => {
     recordError(getCrashlytics(), 'only words');
     log(getCrashlytics(), 'a note is no error');
     expect(phone().reported).toEqual([
-      'Error: broken at here (/repo/app/a.ts:1)',
+      'Error: broken at here (/repo/src/a.ts:1)',
       'TypeError: no trace',
       'only words',
     ]);
@@ -374,10 +447,13 @@ describe('Firebase', () => {
 
 describe('cryptography', () => {
   it('is real: a hash is the hash of what it is given', () => {
-    const crypto = startWith('react-native-quick-crypto').default;
-    expect(crypto.createHash('sha256').update('abc').digest('hex')).toBe(
-      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
-    );
+    const library = startWith('react-native-quick-crypto');
+    for (const { createHash } of [library, library.default])
+      expect(createHash('sha256').update('abc').digest('hex')).toBe(
+        'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+      );
+    expect(library.default.Buffer.from('a').toString('hex')).toBe('61');
+    expect(library.subtle.digest).toBeDefined();
   });
 });
 

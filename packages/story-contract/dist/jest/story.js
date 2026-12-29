@@ -3,7 +3,7 @@
  * module gives. An app makes its own with `storiesOf`, and every generated test imports it.
  */
 import { Driver } from './driver/driver';
-import { phone } from './phone/phone';
+import { factoryReset, phone } from './phone/phone';
 /** Names the story's step in a failure, as Maestro names the command that failed. */
 const stepped = (app) => {
     let step = 0;
@@ -52,7 +52,13 @@ export const storiesOf = ({ app, released = app, }) => {
                     expect(phone().refused).toEqual([]);
                 }
                 finally {
-                    await driver.stop();
+                    // The next story starts on a phone of its own, whatever this one left on it.
+                    try {
+                        await driver.stop();
+                    }
+                    finally {
+                        factoryReset();
+                    }
                 }
             });
         };

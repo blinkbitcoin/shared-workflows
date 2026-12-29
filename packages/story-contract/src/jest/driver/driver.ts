@@ -8,9 +8,12 @@
  */
 import { dirname, join } from 'node:path';
 import { installed } from '../phone/installed';
+import { shutNodeNetwork } from '../phone/node-network';
+import { appGoes, comeToFront, notedAsOwn } from '../phone/outside';
 import {
+  endApp,
   factoryReset,
-  killApp,
+  moveTo,
   type PlayedServer,
   phone,
   type SystemDialog,
@@ -89,6 +92,10 @@ export type AppUnderTest = {
   standIns: Readonly<Record<string, string>>;
   /** Outside servers the test plays itself: the start of an address, to what answers there. */
   servers: Readonly<Record<string, PlayedServer>>;
+  /** Address schemes of other apps on the phone the app opens, beside a phone's own: `whatsapp`. */
+  otherApps?: readonly string[];
+  /** Schemes the app itself takes. One the story opens a link with is known without it. */
+  ownSchemes?: readonly string[];
   /** What the app's Firebase console sets in Remote Config, which a fetch brings to the phone. */
   remoteConfig: Readonly<Record<string, string>>;
   /**
@@ -328,8 +335,8 @@ export class Driver {
 
   /** Starts the app, after clearing its data when asked: Maestro's launchApp. */
   async launch({ clearState, stopApp }: { clearState: boolean; stopApp?: boolean }): Promise<void> {
-    if (clearState) this.clearAppData();
-    if (this.library && stopApp === false) {
+    // An app whose data is cleared is stopped for it, whatever was asked.
+    if (this.library && stopApp === false && !clearState) {
       // Already running: brought back to the front.
       await this.appState('active');
       return;
@@ -338,6 +345,7 @@ export class Driver {
     // set off (saving what was picked) has been answered before the app is stopped.
     if (this.library) await this.settled();
     await this.stop();
+    if (clearState) this.clearAppData();
     phone().launchLink = null;
     // Started when the next action needs it. A fixture's flow usually starts the app again
     // with its own link straight away, and a start nobody looks at only costs time.
@@ -350,12 +358,11 @@ export class Driver {
     this.atHome = false;
     if (!this.library) return;
     const { screen } = this.library;
-    await screen.unmount();
     this.library = null;
     this.user = null;
     this.focused = null;
     this.centred = null;
-    killApp();
+    await endApp(() => screen.unmount());
   }
 
   /** The story is over: an app launched last is still started, so that one that cannot start fails. */
@@ -372,6 +379,7 @@ export class Driver {
       throw new Error(
         `${url.split('?')[0]} is answered by a debug build of the app only (${asks}), and this story runs on a release build, which would take no notice of it`,
       );
+    notedAsOwn(url);
     if (this.startPending) await this.start();
     if (!this.library) {
       phone().launchLink = url;
@@ -383,7 +391,8 @@ export class Driver {
     await this.settled();
     for (const listener of [...phone().running.linkListeners]) listener({ url });
     // It opens in the app, which comes to the front for it, told of the link first.
-    if (this.atHome) await this.appState('active');
+    this.atHome = false;
+    comeToFront();
     await this.settle();
     this.actedAt = Date.now();
   }
@@ -470,7 +479,7 @@ export class Driver {
   }
 
   setLocation(latitude: number, longitude: number): void {
-    phone().location = { latitude, longitude };
+    moveTo({ latitude, longitude });
   }
 
   /**
@@ -825,6 +834,11 @@ export class Driver {
     phone().nfc = keep.nfc;
     phone().faults = keep.faults;
     phone().throughProxy = this.app.throughProxy ?? false;
+    phone().otherApps = new Set([...keep.otherApps, ...(this.app.otherApps ?? [])]);
+    phone().ownSchemes = new Set([...keep.ownSchemes, ...(this.app.ownSchemes ?? [])]);
+    // What went wrong so far is the story's to report, however often it starts the app anew.
+    const { refused, failed, uncaught, reported } = keep;
+    Object.assign(phone(), { refused, failed, uncaught, reported });
   }
 
   private async start(): Promise<void> {
@@ -834,6 +848,7 @@ export class Driver {
     // as `false`. Nothing here compiles it in, so each module reads it as it loads.
     (globalThis as { __DEV__?: boolean }).__DEV__ = phone().build === 'debug';
     jest.resetModules();
+    shutNodeNetwork();
     const library: Library = jest.requireActual('@testing-library/react-native/pure');
     const React = jest.requireActual('react');
     const App = this.app.load();
@@ -847,8 +862,8 @@ export class Driver {
   private async appState(state: 'active' | 'background'): Promise<void> {
     if (this.startPending) await this.start();
     this.atHome = state === 'background';
-    phone().running.appState = state;
-    for (const listener of [...phone().running.appStateListeners]) listener(state);
+    if (state === 'active') comeToFront();
+    else appGoes(state);
     await this.settle();
   }
 

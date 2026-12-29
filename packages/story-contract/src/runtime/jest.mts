@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Config } from 'jest';
@@ -91,7 +90,8 @@ const SETUP = fileURLToPath(
   import.meta.url.replace(/runtime\/jest\.m([tj]s)$/, 'jest/phone/setup.$1'),
 );
 const BUILT = `${escapeRegex(path.join(PACKAGE, 'dist'))}/.*\\.m?js$`;
-const CROSS_FETCH = 'node_modules/cross-fetch/dist/react-native-ponyfill.js';
+/** Under any package of the app's: Jest looks for no `react-native` entry in a package.json. */
+const CROSS_FETCH = { '^cross-fetch$': path.join(RUNTIME, 'jest-cross-fetch.cjs') };
 /** What React Native's own preset leaves uncompiled, for an app that says nothing itself. */
 const UNCOMPILED = 'node_modules/(?!((jest-)?react-native|@react-native(-community)?)/)';
 
@@ -133,10 +133,6 @@ const uncompiled = (base: Config, also: readonly string[]): string[] => {
 const onPlatform = (base: Config, options: StoryJestOptions, platform: Platform): Config => {
   const { rootDir, stories, setupFiles = [], alsoTransform = [], babelConfig } = options;
   const story = path.join(rootDir, stories, 'a.story.spec.tsx');
-  // The fetch a phone loads. Jest would take the Node build, round the phone's own network.
-  const crossFetch: Record<string, string> = existsSync(path.join(rootDir, CROSS_FETCH))
-    ? { '^cross-fetch$': `<rootDir>/${CROSS_FETCH}` }
-    : {};
   return {
     ...perProject(base),
     displayName: platform,
@@ -150,7 +146,7 @@ const onPlatform = (base: Config, options: StoryJestOptions, platform: Platform)
     setupFilesAfterEnv: [...(base.setupFilesAfterEnv ?? []), SETUP, ...setupFiles],
     // The phone's stand-ins are for the app's libraries, wherever this package is installed.
     modulePaths: [...(base.modulePaths ?? []), '<rootDir>/node_modules'],
-    moduleNameMapper: { ...base.moduleNameMapper, ...crossFetch },
+    moduleNameMapper: { ...base.moduleNameMapper, ...CROSS_FETCH },
     transform: transforms(base, babelConfig),
     transformIgnorePatterns: uncompiled(base, alsoTransform),
   };

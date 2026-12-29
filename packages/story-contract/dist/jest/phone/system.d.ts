@@ -6,19 +6,19 @@ export declare const linking: {
     }) => void) => {
         remove: () => undefined;
     };
-    openURL: (url: string) => Promise<undefined>;
-    canOpenURL: () => Promise<boolean>;
-    openSettings: () => Promise<undefined>;
-    sendIntent: (action: string) => Promise<undefined>;
+    openURL: (url: string) => Promise<void>;
+    canOpenURL: (url: string) => Promise<boolean>;
+    openSettings: () => Promise<void>;
+    sendIntent: (action: string) => Promise<void>;
 };
 export declare const appState: {
-    readonly currentState: "active" | "background";
+    readonly currentState: "active" | "background" | "inactive";
     isAvailable: boolean;
-    addEventListener: (_type: string, listener: (state: string) => void) => {
+    addEventListener: (type: string, listener: (state?: string) => void) => {
         remove: () => undefined;
     };
 };
-declare const answer: (permission: string) => Promise<string>;
+declare const answerFor: (permission: string) => Promise<string>;
 /**
  * Looked up and not asked for, a permission refused for good reads as blocked on an iPhone and
  * as no more than denied on Android, which only says "never ask again" to a request.
@@ -38,8 +38,8 @@ export declare const permissions: {
         IOS: {};
     };
     check: typeof lookedUp;
-    request: typeof answer;
-    openSettings: () => Promise<undefined>;
+    request: typeof answerFor;
+    openSettings: () => Promise<void>;
 };
 /**
  * What a story breaks between the app and the backend from now on (phone().faults). When
@@ -61,11 +61,6 @@ export declare const host: () => {
     fetch: typeof fetch;
     setTimeout: typeof setTimeout;
 };
-/**
- * React Native's Alert: a dialog the phone draws over the app, until one of its buttons is
- * tapped. With no buttons given it has one, "OK". Only Android has a dialog that Back or a
- * tap outside can close, and only when it was asked to be.
- */
 export declare const alert: {
     alert: (title?: string, message?: string, buttons?: {
         text?: string;

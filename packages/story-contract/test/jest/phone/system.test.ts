@@ -3,14 +3,15 @@
  * permissions, dialogs and sheets, the network, timers, and a promise nobody handles.
  */
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runInThisContext } from 'node:vm';
-import { Alert, AppState, Linking, Platform, Share } from 'react-native';
+import { Alert, Linking, Platform, Share } from 'react-native';
 import type { Rule } from '../../../src/domain/network-rules.mts';
 import {
+  diskPath,
   factoryReset,
   killApp,
   type PlayedServer,
@@ -34,6 +35,8 @@ import {
 } from '../../../src/jest/phone/testing';
 
 const android = Platform.OS === 'android';
+/** What the app calls the computer the phone runs on: an Android emulator has a name of its own. */
+const COMPUTER = android ? '10.0.2.2' : '127.0.0.1';
 const onTop = () => phone().running.dialogs.at(-1);
 /** What Back, or a sheet's close button, does: the window goes, and whoever opened it is told. */
 const close = () => phone().running.dialogs.pop()?.onDismiss?.();
@@ -54,89 +57,101 @@ describe('links', () => {
     listening.remove();
     expect(phone().running.linkListeners.size).toBe(0);
   });
-
-  it('leave for another app, which the phone keeps note of', async () => {
-    expect(await Linking.canOpenURL('tel:1')).toBe(true);
-    await Linking.openURL('https://example.com');
-    await Linking.openSettings();
-    await Linking.sendIntent('android.settings.NFC_SETTINGS');
-    await startWith('react-native-permissions').openSettings();
-    expect(phone().opened).toEqual([
-      'https://example.com',
-      'settings:',
-      'intent:android.settings.NFC_SETTINGS',
-      'settings:',
-    ]);
-  });
-});
-
-it('the app hears that it comes to the front or leaves it, until it stops listening', () => {
-  const heard = jest.fn();
-  const listening = AppState.addEventListener('change', heard);
-  expect(AppState.currentState).toBe('active');
-  phone().running.appState = 'background';
-  for (const listener of phone().running.appStateListeners) listener('background');
-  expect(AppState.currentState).toBe('background');
-  expect(heard).toHaveBeenCalledWith('background');
-  listening.remove();
-  expect(phone().running.appStateListeners.size).toBe(0);
 });
 
 describe('permissions', () => {
+  /** The camera's, by the name this phone has for it and by the other's. */
+  const cameras = ({ ANDROID, IOS }: Record<'ANDROID' | 'IOS', { CAMERA: string }>) =>
+    android
+      ? { camera: ANDROID.CAMERA, theirs: IOS.CAMERA }
+      : { camera: IOS.CAMERA, theirs: ANDROID.CAMERA };
+
   it('are granted until a person says otherwise, asked for or only looked up', async () => {
     const { check, request, PERMISSIONS, RESULTS } = startWith('react-native-permissions');
-    const camera = PERMISSIONS.IOS.CAMERA;
+    const { camera } = cameras(PERMISSIONS);
     expect(await check(camera)).toBe(RESULTS.GRANTED);
     phone().permissions.set(camera, RESULTS.BLOCKED);
     expect(await request(camera)).toBe(RESULTS.BLOCKED);
-    expect(await check(PERMISSIONS.ANDROID.CAMERA)).toBe(RESULTS.GRANTED);
+  });
+
+  it('of the other kind of phone are not to be had on this one', async () => {
+    const { check, request, PERMISSIONS, RESULTS } = startWith('react-native-permissions');
+    const { theirs } = cameras(PERMISSIONS);
+    phone().permissions.set(theirs, RESULTS.GRANTED);
+    expect(await check(theirs)).toBe(RESULTS.UNAVAILABLE);
+    expect(await request(theirs)).toBe(RESULTS.UNAVAILABLE);
   });
 
   it('refused for good, are looked up as such on an iPhone and only as refused on Android', async () => {
     const { check, PERMISSIONS, RESULTS } = startWith('react-native-permissions');
-    const camera = PERMISSIONS.IOS.CAMERA;
+    const { camera } = cameras(PERMISSIONS);
     phone().permissions.set(camera, RESULTS.BLOCKED);
-    phone().platform = 'ios';
-    expect(await check(camera)).toBe(RESULTS.BLOCKED);
-    phone().platform = 'android';
-    expect(await check(camera)).toBe(RESULTS.DENIED);
+    expect(await check(camera)).toBe(android ? RESULTS.DENIED : RESULTS.BLOCKED);
   });
 
-  it('read the same through React Native’s own Android dialogs', async () => {
-    const { default: dialogs } = startWith(
-      'react-native/Libraries/PermissionsAndroid/PermissionsAndroid',
-    );
-    const { PERMISSIONS, RESULTS } = dialogs;
-    const { CAMERA, READ_CONTACTS, POST_NOTIFICATIONS } = PERMISSIONS;
-    phone().permissions.set(CAMERA, 'denied');
-    phone().permissions.set(READ_CONTACTS, 'blocked');
-    expect(await dialogs.requestMultiple([CAMERA, READ_CONTACTS, POST_NOTIFICATIONS])).toEqual({
-      [CAMERA]: RESULTS.DENIED,
-      [READ_CONTACTS]: RESULTS.NEVER_ASK_AGAIN,
-      [POST_NOTIFICATIONS]: RESULTS.GRANTED,
-    });
-    expect(await dialogs.check(CAMERA)).toBe(false);
-    expect(await dialogs.check(POST_NOTIFICATIONS)).toBe(true);
+  describe('through React Native’s own Android dialogs', () => {
+    const start = () =>
+      startWith('react-native/Libraries/PermissionsAndroid/PermissionsAndroid').default;
+
+    if (android)
+      it('read the same', async () => {
+        const dialogs = start();
+        const { PERMISSIONS, RESULTS } = dialogs;
+        const { CAMERA, READ_CONTACTS, POST_NOTIFICATIONS } = PERMISSIONS;
+        phone().permissions.set(CAMERA, 'denied');
+        phone().permissions.set(READ_CONTACTS, 'blocked');
+        expect(await dialogs.requestMultiple([CAMERA, READ_CONTACTS, POST_NOTIFICATIONS])).toEqual({
+          [CAMERA]: RESULTS.DENIED,
+          [READ_CONTACTS]: RESULTS.NEVER_ASK_AGAIN,
+          [POST_NOTIFICATIONS]: RESULTS.GRANTED,
+        });
+        expect(await dialogs.check(CAMERA)).toBe(false);
+        expect(await dialogs.check(POST_NOTIFICATIONS)).toBe(true);
+      });
+    else
+      it('are never given on an iPhone, which has no such dialogs', async () => {
+        const dialogs = start();
+        const { CAMERA } = dialogs.PERMISSIONS;
+        phone().permissions.set(CAMERA, 'granted');
+        expect(await dialogs.check(CAMERA)).toBe(false);
+        expect(await dialogs.request(CAMERA)).toBe('denied');
+        expect(await dialogs.requestMultiple([CAMERA])).toEqual({});
+      });
   });
 });
 
 describe('an alert', () => {
   it('reads as the app wrote it, and hands a tap to the button', () => {
     const chosen = jest.fn();
-    Alert.alert('Sure?', 'It is final', [{ text: 'Yes', onPress: chosen }, {}]);
+    Alert.alert('Sure?', 'It is final', [{ text: 'Yes', onPress: chosen }]);
     expect(onTop()).toMatchObject({ title: 'Sure?', message: 'It is final' });
-    expect(onTop()?.buttons.map(({ text }) => text)).toEqual(['Yes', '']);
+    expect(onTop()?.buttons.map(({ text }) => text)).toEqual(['Yes']);
     onTop()?.buttons[0]?.onPress?.();
     expect(chosen).toHaveBeenCalledTimes(1);
   });
 
   it('has an OK button when the app gave none', () => {
-    Alert.alert('Done', undefined, []);
+    Alert.alert('Done');
     Alert.alert(undefined as unknown as string);
     expect(phone().running.dialogs).toMatchObject([
       { title: 'Done', message: '', buttons: [{ text: 'OK' }] },
       { title: '', message: '', buttons: [{ text: 'OK' }] },
     ]);
+  });
+
+  it(`${android ? 'has room for three buttons, the last of which is OK without a word of its own, on Android' : 'has every button the app gave, on an iPhone'}`, () => {
+    const texts = () => onTop()?.buttons.map(({ text }) => text);
+    Alert.alert(
+      'Which?',
+      '',
+      ['One', 'Two', 'Three', 'Four'].map((text) => ({ text })),
+    );
+    expect(texts()).toEqual(android ? ['One', 'Two', 'Three'] : ['One', 'Two', 'Three', 'Four']);
+    Alert.alert('Which?', '', [{ text: 'No' }, {}]);
+    expect(texts()).toEqual(['No', android ? 'OK' : '']);
+    // An empty list is no list to an iPhone, and a dialog with nothing to tap on Android.
+    Alert.alert('Wait', '', []);
+    expect(texts()).toEqual(android ? [] : ['OK']);
   });
 
   it(`${android ? 'closes by Back only when asked to be, on Android' : 'never closes without a choice, on an iPhone'}`, () => {
@@ -273,7 +288,7 @@ describe('the network', () => {
     const port = await backend();
     expect(await (await fetch(`http://localhost:${port}/a`)).json()).toEqual({ data: 1 });
     // The name an Android emulator has for the computer.
-    await fetch(new URL(`http://10.0.2.2:${port}/b`));
+    await fetch(new URL(`http://${COMPUTER}:${port}/b`));
     await fetch(new Request(`http://127.0.0.1:${port}/c`, { method: 'POST', body: 'text' }));
     expect(seen).toEqual([
       { method: 'GET', url: '/a', body: '' },
@@ -281,6 +296,17 @@ describe('the network', () => {
       { method: 'POST', url: '/c', body: 'text' },
     ]);
   });
+
+  if (!android)
+    it('has no name an Android emulator has for the computer, on an iPhone', async () => {
+      const port = await backend();
+      await refused(fetch(`http://10.0.2.2:${port}/`));
+      expect(phone().refused).toEqual([`10.0.2.2:${port}`]);
+      // Where a test says what stands in for it, that is where it goes.
+      phone().standIns = { [`http://10.0.2.2:${port}`]: `http://127.0.0.1:${port}` };
+      expect((await fetch(`http://10.0.2.2:${port}/a`)).status).toBe(200);
+      expect(seen).toMatchObject([{ url: '/a' }]);
+    });
 
   it('refuses any other host, and keeps its name for the test to report', async () => {
     await refused(fetch('https://example.com/page'));
@@ -311,6 +337,212 @@ describe('the network', () => {
     await fetch('https://api.example/graphql?a=1');
     expect(seen).toMatchObject([{ url: '/graphql?a=1' }]);
     expect(phone().refused).toEqual([]);
+  });
+
+  describe('sent on to another address', () => {
+    /** A server that sends each path in `to` on, and otherwise says what it was asked. */
+    const sending = (to: Record<string, string>, status = 302) => {
+      seen.length = 0;
+      return serve(async (request, response) => {
+        let sent = '';
+        for await (const chunk of request) sent += chunk;
+        seen.push({ method: request.method, url: request.url, body: sent });
+        const location = to[request.url ?? ''];
+        if (location === undefined) response.setHeader('x-asked', JSON.stringify(request.headers));
+        else response.writeHead(status, location === '' ? {} : { location });
+        response.end('here');
+      });
+    };
+
+    it('follows, and tells the app where the answer came from', async () => {
+      const port = await sending({ '/a': 'b?c=1', '/b?c=1': '/d' });
+      const response = await fetch(`http://localhost:${port}/a`);
+      expect([response.status, await response.text(), response.url]).toEqual([
+        200,
+        'here',
+        `http://localhost:${port}/d`,
+      ]);
+    });
+
+    it('goes to no other host than the app may ask itself', async () => {
+      const port = await sending({ '/a': 'https://tracker.example/b' });
+      await refused(fetch(`http://localhost:${port}/a`));
+      expect(phone().refused).toEqual(['tracker.example']);
+      // One the app may ask, that sends it on to one it may not.
+      phone().refused = [];
+      phone().reachable = ['0.0.0.0'];
+      await refused(fetch(`http://0.0.0.0:${port}/a`));
+      expect(phone().refused).toEqual(['tracker.example']);
+    });
+
+    it('goes where the test plays the server, or something stands in for it', async () => {
+      const port = await sending({
+        '/a': 'https://played.example/b',
+        '/c': 'https://api.example/d',
+      });
+      phone().servers = { 'https://played.example/': () => ({ status: 200, body: 'played' }) };
+      phone().standIns = { 'https://api.example': `http://127.0.0.1:${port}` };
+      expect(await (await fetch(`http://localhost:${port}/a`)).json()).toBe('played');
+      const response = await fetch(`http://localhost:${port}/c`);
+      expect(await response.text()).toBe('here');
+      expect(response.url).toBe('https://api.example/d');
+    });
+
+    it.each([
+      [301, 'POST', 'GET', ''],
+      [302, 'POST', 'GET', ''],
+      [303, 'PUT', 'GET', ''],
+      [302, 'PUT', 'PUT', 'text'],
+      [307, 'POST', 'POST', 'text'],
+      [308, 'POST', 'POST', 'text'],
+    ])('by a %i, a %s goes on as a %s', async (status, method, then, body) => {
+      const port = await sending({ '/a': '/b' }, status);
+      await fetch(`http://localhost:${port}/a`, { method, body: 'text' });
+      expect(seen[1]).toEqual({ method: then, url: '/b', body });
+    });
+
+    it('takes what says who the app is to no other server', async () => {
+      const there = await sending({});
+      const here = await sending({ '/a': '/b', '/c': `http://localhost:${there}/d` });
+      const headers = { authorization: 'secret', cookie: 'secret', 'x-kept': 'yes' };
+      const asked = async (path: string) => {
+        const response = await fetch(`http://localhost:${here}${path}`, { headers });
+        return JSON.parse(response.headers.get('x-asked') as string);
+      };
+      expect(await asked('/a')).toMatchObject(headers);
+      const elsewhere = await asked('/c');
+      expect(elsewhere).toMatchObject({ 'x-kept': 'yes' });
+      expect([elsewhere.authorization, elsewhere.cookie]).toEqual([undefined, undefined]);
+    });
+
+    it('gives up going round in circles, and stays with an answer that names no address', async () => {
+      const port = await sending({ '/a': '/a', '/b': '', '/c': 'http://[' });
+      await refused(fetch(`http://localhost:${port}/a`));
+      expect(seen).toHaveLength(21);
+      for (const path of ['b', 'c'])
+        expect((await fetch(`http://localhost:${port}/${path}`)).status).toBe(302);
+    });
+  });
+
+  describe('for a request the app made an object of', () => {
+    const request = (url: string, signal?: AbortSignal) =>
+      new Request(url, {
+        method: 'POST',
+        body: JSON.stringify({ operationName: 'home', query: '{ cardHolder }' }),
+        headers: { 'x-kept': 'yes' },
+        signal,
+      });
+
+    it('sends it as it is, with what the app says beside it', async () => {
+      let headers = {};
+      const port = await serve((asked, response) => {
+        headers = asked.headers;
+        response.end();
+      });
+      await fetch(request(`http://localhost:${port}/`));
+      expect(headers).toMatchObject({ 'x-kept': 'yes' });
+      await fetch(request(`http://localhost:${port}/`), { headers: { 'x-new': 'yes' } });
+      expect(headers).toMatchObject({ 'x-new': 'yes' });
+      expect(headers).not.toHaveProperty('x-kept');
+    });
+
+    it('breaks it by a story’s fault, and answers for a field the backend lacks', async () => {
+      const url = `http://localhost:${await backend()}/graphql`;
+      phone().absent = ['cardHolder'];
+      expect(await (await fetch(request(url))).json()).toMatchObject({ data: null });
+      breakNetwork(['down'], [{ operations: ['home'], effect: 'refuse' }]);
+      await refused(fetch(request(url)));
+      expect(seen).toEqual([]);
+    });
+
+    it('names its operation when a server refuses it, and ends by its own signal', async () => {
+      const port = await backend(400);
+      await fetch(request(`http://localhost:${port}/graphql`));
+      expect(phone().failed).toEqual([expect.stringMatching(/\/graphql \(home\)$/)]);
+      const { url, arrived } = await silent();
+      const given = new AbortController();
+      const call = fetch(request(url, given.signal));
+      await arrived;
+      given.abort(new Error('the app gave up'));
+      await expect(call).rejects.toThrow('the app gave up');
+    });
+  });
+
+  // React Native's fetch answers once all of the answer is there (its XMLHttpRequest's load).
+  describe('for an answer that comes in parts', () => {
+    const parts = async () => {
+      let finish = () => {};
+      let cut = () => {};
+      let begin: () => void;
+      const begun = new Promise<void>((resolve) => {
+        begin = resolve;
+      });
+      const left = jest.fn();
+      const port = await serve((_request, response) => {
+        response.on('close', () => response.writableEnded || left());
+        response.write('one ');
+        finish = () => void response.end('two');
+        cut = () => response.destroy();
+        begin();
+      });
+      return { port, begun, left, finish: () => finish(), cut: () => cut() };
+    };
+
+    it('waits for the last of them, and the request is on its way till then', async () => {
+      const { port, begun, finish } = await parts();
+      const call = fetch(`http://localhost:${port}/`);
+      await begun;
+      expect(await outcome(call)).toBe('nothing');
+      expect(phone().running.requests.size).toBe(1);
+      finish();
+      expect(await (await call).text()).toBe('one two');
+      expect(phone().running.requests.size).toBe(0);
+    });
+
+    it('fails when the rest never comes', async () => {
+      const { port, begun, cut } = await parts();
+      const call = fetch(`http://localhost:${port}/`);
+      await begun;
+      cut();
+      await refused(call);
+    });
+
+    it('gives the app the parts of an outside host’s as they come, till the app is killed', async () => {
+      const { port, begun, left } = await parts();
+      phone().reachable = ['0.0.0.0'];
+      const response = await fetch(`http://0.0.0.0:${port}/`);
+      await begun;
+      const reader = response.body?.getReader();
+      expect(Buffer.from((await reader?.read())?.value ?? []).toString()).toBe('one ');
+      killApp();
+      await expect(reader?.read()).rejects.toThrow();
+      await moment();
+      expect(left).toHaveBeenCalled();
+    });
+
+    it('has none for an answer without a body', async () => {
+      const port = await serve((_request, response) => void response.writeHead(204).end());
+      const response = await fetch(`http://localhost:${port}/`);
+      expect([response.status, response.body]).toEqual([204, null]);
+    });
+  });
+
+  describe('for an address that is no host’s', () => {
+    it('reads what the address itself holds, offline too', async () => {
+      phone().online = false;
+      expect(await (await fetch('data:text/plain;base64,aGVsbG8=')).text()).toBe('hello');
+      const held = URL.createObjectURL(new Blob(['held']));
+      expect(await (await fetch(held)).text()).toBe('held');
+      expect(phone().refused).toEqual([]);
+    });
+
+    it('reads the app’s own file, and nothing else on the computer', async () => {
+      writeFileSync(diskPath('/data/documents/a b.txt'), 'hello');
+      expect(await (await fetch('file:///data/documents/a%20b.txt')).text()).toBe('hello');
+      await refused(fetch(`file://${__filename}`));
+      expect(phone().refused).toEqual([]);
+      await expect(fetch('no address')).rejects.toThrow('no address');
+    });
   });
 
   it('fails every request with the phone offline, as React Native’s fetch does', async () => {
@@ -374,14 +606,14 @@ describe('the network', () => {
     process.env.STORY_NETWORK_LOG = join(folder, 'log');
     const port = await backend();
     try {
-      await post(`http://10.0.2.2:${port}/graphql?secret=1`, { operationName: 'home' });
+      await post(`http://${COMPUTER}:${port}/graphql?secret=1`, { operationName: 'home' });
       await refused(fetch('https://example.com/a'));
       phone().online = false;
       await refused(fetch(`http://localhost:${port}/a`));
       const lines = readFileSync(process.env.STORY_NETWORK_LOG, 'utf8').trim().split('\n');
       const by = `debug ${Platform.OS}`;
       expect(lines).toEqual([
-        `${by} http://10.0.2.2:${port}/graphql (home) -> http://127.0.0.1:${port}`,
+        `${by} http://${COMPUTER}:${port}/graphql (home) -> http://127.0.0.1:${port}`,
         `${by} https://example.com/a -> no answer: not sent`,
         `${by} http://localhost:${port}/a -> no answer: the phone is offline`,
       ]);
@@ -392,10 +624,10 @@ describe('the network', () => {
   });
 
   it('is put in place once, however often it is asked for', () => {
-    const inPlace = [fetch, WebSocket, setTimeout];
+    const inPlace = [fetch, WebSocket, setTimeout, setImmediate];
     installNetwork();
     installTimers();
-    expect([fetch, WebSocket, setTimeout]).toEqual(inPlace);
+    expect([fetch, WebSocket, setTimeout, setImmediate]).toEqual(inPlace);
   });
 
   describe('with a story’s fault on', () => {
@@ -517,6 +749,13 @@ describe('the network', () => {
       expect(phone().refused).toEqual([]);
     });
 
+    it('says what went wrong in it, which is the test’s to put right', async () => {
+      plays(() => {
+        throw new Error('no such route');
+      });
+      await expect(fetch(`${SERVER}a`)).rejects.toThrow('no such route');
+    });
+
     it('treats what the server does not play as any outside address', async () => {
       plays(() => null);
       await refused(fetch(`${SERVER}a`));
@@ -560,7 +799,7 @@ describe('the network', () => {
       ]);
 
     it('connects to the backend, until the app is killed', async () => {
-      const socket = new WebSocket(`ws://10.0.2.2:${await live()}/graphqlws`);
+      const socket = new WebSocket(`ws://${COMPUTER}:${await live()}/graphqlws`);
       await event(socket, 'open');
       expect(phone().running.sockets.has(socket)).toBe(true);
       const closed = event(socket, 'close');
@@ -602,6 +841,20 @@ describe('the network', () => {
   });
 });
 
+describe('an app that has ended', () => {
+  it('reaches nothing while it is cleared away, and hears of nothing', async () => {
+    phone().running.ended = true;
+    const port = await serve((_request, response) => void response.end());
+    expect(await outcome(fetch(`http://localhost:${port}/`))).toBe('nothing');
+    const heard = jest.fn();
+    const socket = new WebSocket('wss://example.com/');
+    socket.addEventListener('error', heard);
+    await moment();
+    expect(phone().refused).toEqual([]);
+    expect(phone().running.sockets.size).toBe(0);
+  });
+});
+
 describe('the app’s timers', () => {
   it('run once or again and again, with what they were given', async () => {
     const [once, again] = [jest.fn(), jest.fn()];
@@ -614,13 +867,23 @@ describe('the app’s timers', () => {
     expect(again).toHaveBeenLastCalledWith('c');
   });
 
-  it('end with the app, those that run once and those that repeat', async () => {
+  it('end with the app, those that run once, those that repeat and those that run next', async () => {
     const run = jest.fn();
     setTimeout(run, 5);
     setInterval(run, 5);
+    setImmediate(run);
     killApp();
     await moment(30);
     expect(run).not.toHaveBeenCalled();
+  });
+
+  it('run next with what they were given, unless they were cleared', async () => {
+    const run = jest.fn();
+    setImmediate(run, 'a', 'b');
+    clearImmediate(setImmediate(run, 'never'));
+    await moment();
+    expect(run.mock.calls).toEqual([['a', 'b']]);
+    expect(phone().running.timers.size).toBe(0);
   });
 
   it('are what the app is about to do, until they ran or were cleared', async () => {

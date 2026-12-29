@@ -3,6 +3,8 @@
  * module is loaded anew for each case with a list of its own in place of Jest's `it`, and a
  * driver that only notes what it is asked: no app is started.
  */
+import { existsSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { Platform } from 'react-native';
 import type { AppUnderTest } from '../../src/jest/driver/driver';
 
@@ -16,6 +18,8 @@ const load = (apps: { app: AppUnderTest; released?: AppUnderTest } = { app: APP 
   const registered: Registered[] = [];
   const started: AppUnderTest[] = [];
   const done: string[] = [];
+  /** The phone each story ran on, as it was at the story's end. */
+  const ranOn: { platform: string; build: string }[] = [];
   class NotingDriver {
     readonly depth = 3;
     constructor(app: AppUnderTest) {
@@ -38,6 +42,8 @@ const load = (apps: { app: AppUnderTest; released?: AppUnderTest } = { app: APP 
     }
     async stop() {
       done.push('stop');
+      const { platform, build } = phoneModule.phone();
+      ranOn.push({ platform, build });
     }
   }
   let module = null as unknown as typeof import('../../src/jest/story');
@@ -63,7 +69,14 @@ const load = (apps: { app: AppUnderTest; released?: AppUnderTest } = { app: APP 
     }
     return registered;
   };
-  return { phone: phoneModule.phone, register, started, done };
+  return {
+    phone: phoneModule.phone,
+    diskPath: phoneModule.diskPath,
+    register,
+    started,
+    done,
+    ranOn,
+  };
 };
 const noSteps = async () => {};
 const failureOf = (run: () => Promise<void>): Promise<unknown> =>
@@ -74,7 +87,7 @@ const failureOf = (run: () => Promise<void>): Promise<unknown> =>
 
 describe('a story', () => {
   it('is one test of its name, on a debug build of the phone this run is', async () => {
-    const { register, phone, done } = load();
+    const { register, ranOn, done } = load();
     const [story, ...rest] = register((of) =>
       of('sending works', async (app) => {
         await app.tap({ text: 'Send' });
@@ -83,7 +96,7 @@ describe('a story', () => {
     expect(rest).toEqual([]);
     expect(story).toMatchObject({ name: 'sending works', skipped: false });
     await story.run();
-    expect(phone()).toMatchObject({ platform: phoneIs, build: 'debug' });
+    expect(ranOn).toEqual([{ platform: phoneIs, build: 'debug' }]);
     expect(done).toEqual(['tap Send', 'end', 'stop']);
   });
 
@@ -92,6 +105,25 @@ describe('a story', () => {
     const [story] = register((of) => of('restarts', noSteps));
     expect(String(await failureOf(story.run))).toContain('it cannot start');
     expect(done).toEqual(['end', 'stop']);
+  });
+
+  it.each(['passes', 'fails'])('that %s leaves nothing on the phone for the next', async (how) => {
+    const { register, phone, diskPath } = load();
+    let folder = '';
+    const [story] = register((of) =>
+      of(how, async (app) => {
+        folder = dirname(diskPath('/file'));
+        phone().camera.sees = () => 'a code';
+        phone().permissions.set('camera', 'blocked');
+        phone().keychain.set('pin', { username: 'a', password: 'b' });
+        if (how === 'fails') await app.tap({ text: 'nothing' });
+      }),
+    );
+    expect((await failureOf(story.run)) === null).toBe(how === 'passes');
+    expect(phone().camera.sees()).toBeNull();
+    expect([phone().permissions.size, phone().keychain.size]).toEqual([0, 0]);
+    expect(folder).not.toBe('');
+    expect(existsSync(folder)).toBe(false);
   });
 
   it('gets what a step answers, and what the driver holds that is no step', async () => {
@@ -171,12 +203,12 @@ describe('a story', () => {
 
 describe('a story that cannot run everywhere', () => {
   it('runs on Android alone, and is skipped on an iPhone with why', async () => {
-    const { register, phone, done } = load();
+    const { register, ranOn, done } = load();
     const [story] = register((of) => of.onAndroid('back key', 'an iPhone has none', noSteps));
     if (phoneIs === 'android') {
       expect(story).toMatchObject({ name: 'back key', skipped: false });
       await story.run();
-      expect(phone().build).toBe('debug');
+      expect(ranOn).toMatchObject([{ build: 'debug' }]);
       expect(done).toEqual(['end', 'stop']);
     } else {
       expect(story).toMatchObject({
@@ -204,30 +236,30 @@ describe('a story that cannot run everywhere', () => {
   });
 
   it('runs on a release build when it is about one', async () => {
-    const { register, phone } = load();
+    const { register, ranOn } = load();
     const [story] = register((of) => of.onReleaseBuild('no test links', noSteps));
     expect(story).toMatchObject({ name: 'no test links', skipped: false });
     await story.run();
-    expect(phone().build).toBe('release');
+    expect(ranOn).toMatchObject([{ build: 'release' }]);
   });
 
   it('runs on a release build on Android alone when it is about both', async () => {
-    const { register, phone } = load();
+    const { register, ranOn } = load();
     const [story] = register((of) => of.onReleaseBuild.onAndroid('both', 'as above', noSteps));
     expect(story.skipped).toBe(phoneIs === 'ios');
     if (phoneIs === 'android') {
       await story.run();
-      expect(phone().build).toBe('release');
+      expect(ranOn).toMatchObject([{ build: 'release' }]);
     }
   });
 
   it('runs on a release build on an iPhone alone when it is about both', async () => {
-    const { register, phone } = load();
+    const { register, ranOn } = load();
     const [story] = register((of) => of.onReleaseBuild.onIphone('both', 'as above', noSteps));
     expect(story.skipped).toBe(phoneIs === 'android');
     if (phoneIs === 'ios') {
       await story.run();
-      expect(phone().build).toBe('release');
+      expect(ranOn).toMatchObject([{ build: 'release' }]);
     }
   });
 
