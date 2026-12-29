@@ -36,7 +36,7 @@ change.
 | Stories                                     | Added, changed and removed stories per area, with their ids. Skim the changed ones.                                                |
 | Scenarios by area and namespace             | The same, per scenario and per namespace it runs in.                                                                               |
 | Needs review                                | Reviewed entries whose scenario changed. Each holds its scenario's variants at `needs-review`, with no flow, until it is reviewed. |
-| Reviewed entries for no scenario            | Overrides and overlay entries for a scenario that was renamed or removed: move them to the new name, or delete them.               |
+| Reviewed entries for no scenario            | Overrides, overlay entries and entries of the Jest lists for a scenario that was renamed or removed: move them, or delete them.    |
 | New or changed scenarios no rule classifies | Scenarios with no namespace yet: classify them (step 3).                                                                           |
 
 ## 3. Review

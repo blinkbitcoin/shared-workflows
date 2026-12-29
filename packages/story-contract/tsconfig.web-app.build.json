@@ -1,0 +1,12 @@
+{
+  // The build of what runs in the page: ES modules, which the app's Metro bundles.
+  "extends": "./tsconfig.web-app.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": "src",
+    "outDir": "dist",
+    "declaration": true,
+    "rewriteRelativeImportExtensions": true
+  },
+  "include": ["src/web-app"]
+}

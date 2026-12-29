@@ -23,6 +23,9 @@
    warning before and after that they never count as green. Each red is then a step-library
    bug to fix, a story that conflicts with the app, or an app bug, the last two reported for
    people to decide.
+   - **In a browser** (done, with the app's web build: [web-app.md](web-app.md)): `run --web` plays
+     the same plans on a web build of the app, many at once, for quick answers before the
+     run on a device. See [web.md](web.md).
 5. **Coverage** (done): Metro started with `STORY_COVERAGE=1` instruments the files in
    scope with istanbul; the app sends its counters to `fixtures --coverage`; `run --coverage`
    has each flow say which story it is and where its setup ends, so a test's shortcuts (a
@@ -74,7 +77,10 @@
      one Background, 308 as Rules), none rejected; 47 hold an unclassified scenario. With the
      drafts in, 1,453 of 1,500 variants would stop being invalid: 12 ready, 1,426 pending,
      15 blocked.
-7. **Review gate** (planned): in a pull-request workflow, stale or new classifications and
+7. **Stories in Jest** (done): each plan is also emitted as a Jest test, which runs the app's
+   real JavaScript on a virtual phone, as Android and as iPhone, against the same backend and
+   fixtures. See [jest.md](jest.md).
+8. **Review gate** (planned): in a pull-request workflow, stale or new classifications and
    overrides become a required review step on the pull request that brings in a refresh.
    Until then they only hold their scenarios at `needs-review` and are listed in
    `status.md` and `refresh.md`; nothing fails on them.

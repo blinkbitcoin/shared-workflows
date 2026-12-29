@@ -20,6 +20,7 @@ import { pathToFileURL } from 'node:url';
 import { nodeFileSystem } from '../adapters/node-file-system.mjs';
 import { nodeProcessRunner } from '../adapters/node-process-runner.mjs';
 import { streamLogger } from '../adapters/stream-logger.mjs';
+import { playwrightShop } from '../adapters/web/playwright-shop.mjs';
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM'];
 const untilStopped = () => new Promise((resolve) => {
     const stop = () => {
@@ -43,4 +44,6 @@ export const nodeRuntime = () => ({
     untilStopped,
     now: () => new Date().toISOString(),
     wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    openBrowser: (config) => playwrightShop(config),
+    fetch: globalThis.fetch,
 });
