@@ -22,7 +22,7 @@ import {
 import { SCREEN } from '../phone/screen';
 import { host as computer } from '../phone/system';
 import { runFlowFile } from './maestro-flow';
-import { NotAsAsked } from './not-as-asked';
+import { NotAsAsked } from './not-as-asked.ts';
 
 /**
  * What a step points at: what an element must read as, or the id it carries. The plans are
