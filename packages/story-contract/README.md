@@ -66,6 +66,12 @@ imported tree against its own index, and is what the app's `make ci` runs. See
 | `pnpm lint`      | Biome (format, lint, imports), then oxlint (complexity and size) |
 | `pnpm typecheck` | `tsc` with `erasableSyntaxOnly`, so Node can strip every file    |
 | `pnpm check`     | all of the above; the app's `make ci` runs it                    |
+| `pnpm build`     | `dist/`, compiled from `src/`; commit it with the change         |
+
+`dist/` is committed, so that an app can install the package from a commit of this repository:
+nothing builds it there, and Node runs no TypeScript under `node_modules`. `pnpm test` builds
+the package again and fails when `dist/` is anything else, and `.gitattributes` marks it as
+generated, so GitHub folds it in a pull request.
 
 Parser goldens live in `test/fixtures/golden` and the compiled-flow goldens in
 `test/fixtures/golden-flows`; `UPDATE_GOLDEN=1 pnpm test` rewrites both for review. The
