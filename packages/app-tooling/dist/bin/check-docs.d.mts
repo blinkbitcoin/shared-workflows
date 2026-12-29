@@ -48,7 +48,7 @@ export declare function freshness({ architecture, docs, defaultBranch }: {
  * Where the command table in `agents` and the Makefile disagree, one line each;
  * a target in `shared` needs no row.
  */
-export declare function tableProblems(makefile: any, agents: any, agentsName: any, shared?: Set<any>): string[];
+export declare function tableProblems(makefile: any, agents: any, agentsName: any, shared?: Set<unknown>): string[];
 declare const readOrNull: (file: any) => string | null;
 /** Command-line entry; returns the exit code. */
 export declare function main(argv?: string[], { log, error, cwd, env, read, git, program, }?: {

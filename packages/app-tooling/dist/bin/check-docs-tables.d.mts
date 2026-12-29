@@ -19,7 +19,7 @@ export declare const DOC_EXCLUDES: string[];
  * scanner for the rest of the file.
  */
 export declare function fencedBlocks(lines: any): {
-    char: string;
+    char: string | undefined;
     length: number;
     indent: number;
     info: string;

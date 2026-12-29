@@ -108,7 +108,7 @@ export function runGit(args, { cwd, env }) {
 }
 /** One of this package's programs, run in `cwd` with its output passed through; returns its exit status. */
 export function runProgram(name, args, { cwd, env, stdio = 'inherit' }) {
-    return spawnSync(process.execPath, [path.join(HERE, `${name}.mjs`), ...args], { cwd, env, stdio }).status;
+    return spawnSync(process.execPath, [path.join(HERE, `${name}${path.extname(import.meta.filename)}`), ...args], { cwd, env, stdio }).status;
 }
 /**
  * The advisory: what it says, one line each (empty when there is nothing to

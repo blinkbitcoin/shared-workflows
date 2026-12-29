@@ -20,7 +20,7 @@ export declare function pnpmScripts(scripts?: {}): {
     rewritten: {};
     changed: {
         name: string;
-        have: any;
+        have: unknown;
         want: any;
     }[];
     stillOtherManager: {
@@ -52,7 +52,7 @@ export declare function migrationPlan(pkg: any, exists: any): {
         rewritten: {};
         changed: {
             name: string;
-            have: any;
+            have: unknown;
             want: any;
         }[];
         stillOtherManager: {

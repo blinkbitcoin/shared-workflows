@@ -29,12 +29,12 @@ export declare function configRules(section: any): {
     sources: {
         glob: string;
         match: RegExp;
-        suffixes: any;
+        suffixes: unknown;
     }[];
     excludes: any[];
     mirrors: {
         from: string;
-        to: any;
+        to: unknown;
     }[];
 };
 /** Each field from the flags when any flag set it, and from the configuration file otherwise. */

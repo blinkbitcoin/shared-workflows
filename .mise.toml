@@ -2,7 +2,7 @@
 # Generated from packages/app-tooling/versions.json by scripts/self/render-versions.mjs - do not edit.
 # Change a version in versions.json, then run: node scripts/self/render-versions.mjs --write
 [tools]
-shellcheck = "0.11.0"
+shellcheck = "0.12.0"
 actionlint = "1.7.12"
 bats = "1.14.0"
 yq = "4.54.3"
@@ -24,7 +24,7 @@ typos = "1.52.2"
 zizmor = "1.33.1"
 # Secret scanner: full history in CI, staged changes in the pre-commit hook.
 gitleaks = "8.30.1"
-lefthook = "2.3.2"
+lefthook = "2.3.3"
 # Runs the integration harness (make test-integration, make test-smoke-local). Needs Docker.
 act = "0.2.99"
 # The Semgrep CLI: test/semgrep-rules.bats runs `semgrep --test` over the rules
@@ -45,13 +45,13 @@ ruby = "3.3"
 # app (sync-files.test.mjs), so they are already in the shape the app's own `biome check`
 # wants. The `@biomejs/biome` pin in sync/dev-dependencies/package.json is the version
 # apps run; the two pins move together, and sync-files.test.mjs fails when they differ.
-"npm:@biomejs/biome" = "2.6.10"
+"npm:@biomejs/biome" = "2.6.11"
 # `make test-package` runs the oxlint preset's own rule, a11y/accessible-name
 # (presets/oxlint-a11y.mjs), through oxlint's RuleTester, in process, so the rule is
 # tested by the parser apps run it under. The `oxlint` pin in
 # sync/dev-dependencies/package.json is the version apps run; the two pins move
 # together, and oxlint-a11y.test.mjs fails when they differ.
-"npm:oxlint" = "1.96.0"
+"npm:oxlint" = "1.98.0"
 # Builds the Tart runner image (scripts/runner/tart/runner.pkr.hcl): the tart mode
 # installs it on the Mac through mise, and test/runner-tart-image-build.bats
 # validates the template with it.

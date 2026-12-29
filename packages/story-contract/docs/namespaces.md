@@ -24,7 +24,7 @@ Each namespace a scenario is in gives it a **variant**: the scenario as it runs 
   or as `namespaces.fixture: { name, param }` names it, run once after the launch
   ([fixtures.md](fixtures.md); status.json shows it).
 
-A **scenario's** status is its worst variant's, from worst to best: `needs-review`, `red`,
+A **scenario's** status is its worst variant's, from worst to best: `invalid`, `needs-review`, `red`,
 `pending`, `blocked`, `device-only-skipped`, `device-only`, `ready`, `green`. A scenario is
 ready only when every variant is ready, and green only when every variant is green.
 
@@ -138,7 +138,8 @@ It holds nothing for review when a rule now puts the scenario in the same namesp
 story gained a Background whose Given names them): the review it had still holds, and the
 rule says so (`rule: <name>, as the overlay said`). Only an overlay entry: a stale override
 is the scenario's plan, which a person reviews again.
-An entry for a scenario that no longer exists (renamed or removed upstream) is listed the
+An entry for a scenario that no longer exists (renamed or removed upstream), or one of the
+Jest lists for a story that no longer does ([jest.md](jest.md#what-compile-writes)), is listed the
 same way, under "Reviewed entries for no scenario", and warned about. Review one by checking
 the story again and updating the hash (or the namespaces, or the override's actions);
 `propose --mode classify` drafts a fresh entry for a stale classification, and `accept`

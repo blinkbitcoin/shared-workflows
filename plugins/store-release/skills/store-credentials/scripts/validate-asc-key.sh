@@ -98,14 +98,14 @@ else
 fi
 
 if [ ${#FAILURES[@]} -eq 0 ]; then
-  if head -1 "$PEM_FILE" | grep -q '^-----BEGIN RSA PRIVATE KEY-----'; then
+  if head -1 "$PEM_FILE" | grep '^-----BEGIN RSA PRIVATE KEY-----' > /dev/null; then
     fail "key is a PKCS#1 RSA private key (-----BEGIN RSA PRIVATE KEY-----); App Store Connect issues a PKCS#8 EC key (-----BEGIN PRIVATE KEY-----) - re-download the .p8 from Users and Access -> Integrations"
-  elif ! head -1 "$PEM_FILE" | grep -q '^-----BEGIN PRIVATE KEY-----'; then
+  elif ! head -1 "$PEM_FILE" | grep '^-----BEGIN PRIVATE KEY-----' > /dev/null; then
     fail "input does not look like a PEM private key (expected a -----BEGIN PRIVATE KEY----- header)"
   else
     note "PKCS#8 header present"
     if PKEY_TEXT="$(openssl pkey -in "$PEM_FILE" -noout -text 2>"$WORKDIR/pkey.err")"; then
-      if printf '%s\n' "$PKEY_TEXT" | grep -q 'ASN1 OID: prime256v1'; then
+      if grep -q 'ASN1 OID: prime256v1' <<< "$PKEY_TEXT"; then
         note "EC key on prime256v1 (P-256)"
       else
         fail "key is not an EC key on the prime256v1 (P-256) curve"

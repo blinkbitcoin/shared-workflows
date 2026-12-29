@@ -36,7 +36,9 @@ forward, which its Dependabot proposes.
   fork's head with a privileged token.
 - **Permissions start at `contents: read`.** A job that needs more declares the
   extra scope and re-declares `contents: read`, because a job-level
-  `permissions:` block replaces the top-level one instead of extending it.
+  `permissions:` block replaces the top-level one instead of extending it. The
+  one exception is `build-prepare.yml`, which has no `permissions:` block and
+  takes the caller's grant.
 - **Where the signing keys are, third-party actions are pinned by commit
   SHA.** `build-ios.yml`, `build-android.yml`, `publish-store.yml` and the
   `setup` and `native-key` composite actions they call pin every third-party

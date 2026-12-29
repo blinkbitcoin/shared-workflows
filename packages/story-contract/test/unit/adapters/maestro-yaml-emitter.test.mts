@@ -257,7 +257,10 @@ describe('MaestroYamlEmitter', () => {
       storyScript: null,
     });
     const [, flow] = byId.emit([plan({ actions: [tap(text('send-button'))] })]);
-    assert.match(toText(flow?.bytes ?? new Uint8Array()), /- tapOn:\n {4}id: send-button\n$/);
+    assert.match(
+      toText(flow?.bytes ?? new Uint8Array()),
+      /- tapOn:\n {4}id: \(\?-i\)send-button\n$/,
+    );
   });
 
   it('puts a namespaced flow under its namespace, tags it, and finds the script from there', () => {

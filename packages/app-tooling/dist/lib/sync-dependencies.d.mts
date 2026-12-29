@@ -22,7 +22,7 @@ export declare const applies: (condition: any, { stack, profiles }: {
 /** The pinned packages an app takes, as `[{ name, version }]`. */
 export declare function wantedDevDependencies(devDependencies: any, app: any): {
     name: string;
-    version: any;
+    version: unknown;
 }[];
 /** The packages tied to the Expo SDK an app takes: none for a bare app. */
 export declare function wantedExpoPackages(devDependencies: any, app: any): string[];

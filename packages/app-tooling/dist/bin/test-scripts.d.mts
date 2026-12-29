@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { globFiles } from '../lib/glob-files.mjs';
-import { main as siblings } from './check-test-siblings.mjs';
+import { globFiles } from '../lib/glob-files.mts';
+import { main as siblings } from './check-test-siblings.mts';
 /** The script modules: what `sources` names, less the test files. */
-export declare function scriptModules(root: any, config: any, glob?: typeof globFiles): any[];
+export declare function scriptModules(root: any, config: any, glob?: typeof globFiles): unknown[];
 /** The repository-relative paths an lcov report covers, one `SF:` line each. */
-export declare function coveredFiles(lcov: any, root: any): Set<any>;
+export declare function coveredFiles(lcov: any, root: any): Set<unknown>;
 /** The `node --test` arguments: the gates, the coverage over the sources, both reporters, the tests. */
 export declare function nodeArguments(config: any, lcovFile: any): any[];
 /** Command-line entry; returns the exit code. */

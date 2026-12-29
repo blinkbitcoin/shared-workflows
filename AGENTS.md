@@ -87,16 +87,13 @@ scripts/lib/        sourced bash helpers (common, versions, *-env, expo-config, 
                     e2e-app, e2e-ios, e2e-maestro, e2e-metro and e2e-ports
 test/               the bats suite + fixtures/ (consumer-min, the Expo caller the guide is held to;
                     consumer-bare, a bare React Native app; both kept byte-identical to the guide)
-plugins/            store-release, the Claude Code plugin apps install (four store skills, each
-                    with its offline suite under skills/<name>/tests); .claude-plugin/ at the
-                    root is the marketplace that offers it
-packages/           app-tooling (tooling any repo installs; its code is in src/ (bin/, lib/,
-                    presets/, expo/), TypeScript or JavaScript, which build.mjs compiles
-                    with tsc into dist/ at the same depth, committed (`make build-packages`;
-                    bin and exports point there, the tests at src/); presets/ holds the
-                    presets every app extends and expo/ those only an Expo app does (and
-                    the 0.12 paths of presets/, kept as aliases), lib/platforms.mts the
-                    platform versions;
+plugins/            the Claude Code plugins apps install: store-release (four store skills, each
+                    with its offline suite under skills/<name>/tests) and story-contract (user
+                    story authoring); .claude-plugin/ at the root is the marketplace that
+                    offers them
+packages/           app-tooling (tooling any repo installs; presets/ holds the presets every
+                    app extends and expo/ those only an Expo app does (and the 0.12 paths
+                    of presets/, kept as aliases), lib/platforms.mjs the platform versions;
                     sync/ what sync-tooling brings into an app: files/ the configuration and
                     CI callers it creates, app.mk the make targets every app includes,
                     dev-dependencies/ the npm versions it pins there,
@@ -109,10 +106,13 @@ packages/           app-tooling (tooling any repo installs; its code is in src/ 
                     bin/setup-linux-runner.mjs ship,
                     fixtures/template/ the template's files, before and after);
                     story-contract (`@blinkbitcoin/story-contract`: executable user stories
-                    compiled to Maestro flows, with its own lockfile and `make test-story-contract`;
+                    compiled to Maestro flows and to Jest tests on a virtual phone (src/jest), or
+                    played in a browser on the app's web build (src/web-app), with its own lockfile
+                    and `make test-story-contract`;
                     plugins/story-contract is its Claude Code plugin); shard-runner
                     (`@blinkbitcoin/shard-runner`: E2E flows split into shards and run on a
-                    provider, Namespace.so or local emulators; each module's test at the package root)
+                    provider, Namespace.so or local emulators; TypeScript, with its own lockfile and
+                    `make test-shard-runner`)
 deploy/ota/         the self-hosted OTA update server (Docker Compose), only needed with OTA on
 docs/               consumer-guide, adopting-an-existing-repo, release-runbook, ota, security,
                     decisions/ (the architecture decision records), cache-keys, forensics,
@@ -131,17 +131,15 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
 | Target | |
 |---|---|
 | `make setup-hooks` | Install the git hooks (lefthook, from `.mise.toml`) — clone-wide, see the worktree rule |
-| `make check` | Everything self-ci runs: `check-ci`, `check-package-builds`, the six test suites, the version checks, `check-spell` and `check-secrets`; timed into `.timing/<run>/`, and ends by printing where the time went |
+| `make check` | Everything self-ci runs: `check-ci`, the six test suites, the version checks, `check-spell` and `check-secrets`; timed into `.timing/<run>/`, and ends by printing where the time went |
 | `make check-ci` | The CI code: shellcheck over every script under `scripts/` (bash strict), actionlint over the workflows and composite actions, and zizmor's security audit of both (offline, medium and up; policy in `.github/zizmor.yml`, passed with `--config`) |
-| `make test` | Every test suite: `test-unit`, `test-package`, `test-story-contract`, `test-scripts`, `test-fastlane` and `test-installed-packages` |
+| `make test` | Every test suite: `test-unit`, `test-package`, `test-story-contract`, `test-shard-runner`, `test-scripts` and `test-fastlane` |
 | `make test-unit` | The bats suite over the scripts, the workflows' shape and the docs' facts; `TEST_UNIT_GROUP=<group>` runs one of the three groups CI runs side by side (`scripts/self/test-group.sh`) |
-| `make test-package` | `node:test` over every package under `packages/`, 100% lines, branches and functions |
-| `make test-story-contract` | Lint, typecheck and test `packages/story-contract` (TypeScript, with its own lockfile), 100% coverage over `src/` and `runtime/` |
+| `make test-package` | `node:test` over every JavaScript package under `packages/` (`app-tooling`), 100% lines, branches and functions; the TypeScript ones have the two targets below |
+| `make test-story-contract` | Lint, typecheck and test `packages/story-contract` (TypeScript, with its own lockfile), 100% coverage over `src/` and `runtime/`: `node:test`, and Jest for the virtual phone in `src/jest`; fails when the committed `dist/` is not the build of `src/` |
+| `make test-shard-runner` | Lint, typecheck and test `packages/shard-runner` (TypeScript, with its own lockfile), 100% coverage over `src/`; fails when the committed `dist/` is not the build of `src/` |
 | `make test-scripts` | `node:test` for the Node scripts under `scripts/`, one test file each, 100% coverage |
 | `make test-fastlane` | Unit tests of the Ruby lanes the package ships (`packages/app-tooling/fastlane`), under Bundler, gems in `.gems/` |
-| `make build-packages` | Build every package's `dist/` from its `src/`: its dependencies from its own lockfile, then its `build` script (`scripts/self/build-packages.sh`); `dist/` is committed, because an app installs a package from git, where pnpm runs no build |
-| `make check-package-builds` | Fail when a package's committed `dist/` is not what its `src/` builds: rebuild into the tree, then any difference under a `dist/` fails with the fix, `make build-packages` |
-| `make test-installed-packages` | Install every package as an app does, from a commit of the working tree (`git+file`) and from its tarball, into a scratch app, then run each program with `--help`, load each export and typecheck an app file whose one deliberate error must be caught (`scripts/self/test-installed-packages.sh`); nothing from GitHub, the registry only for a dependency pnpm's store lacks |
 | `make check-version-pins` | Fail when `scripts/lib/versions.sh` or the `[tools]` block of `.mise.toml` is not what `packages/app-tooling/versions.json` generates, or a workflow default disagrees with it |
 | `make check-tool-versions` | Fail when an installed tool is not the version `packages/app-tooling/versions.json` pins |
 | `make check-spell` | typos over the whole repo |
@@ -204,8 +202,9 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   script gets its own test file with a case for each exit path (the rule
   below), every workflow
   rule gets a `test/workflow-shape.bats` or `test/consumer-contract.bats`
-  assertion, and every package under `packages/` is gated by
-  `make test-package` at 100% lines, branches and functions. A threshold is never lowered and no file
+  assertion, and every package under `packages/` is gated at 100% lines,
+  branches and functions, by `make test-package` or its own target
+  (`make test-story-contract`, `make test-shard-runner`). A threshold is never lowered and no file
   is excluded from coverage to make a PR pass; if something truly cannot be
   tested, the PR says what and why.
 - **Shell lives in `scripts/`, never inline in a workflow.** A `run:` block of
@@ -249,6 +248,9 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   `| sed -n 1,3p`: sed reads to the end, so nothing upstream is left writing.
   `test/no-pipe-into-head.bats` fails naming any pipe into `head` in a shell
   script under `scripts/`, `plugins/` or `packages/`.
+  `grep -q` behind a pipe is the same trap, since it stops at the first match:
+  give it a here-string (`grep -q word <<< "$text"`), or let it read to the end
+  (`command | grep word > /dev/null`). shellcheck (SC2337) fails on it.
 - **An EXIT trap is `at_exit COMMAND`, and the script then ends with `exit`.**
   macOS's `/bin/bash` 3.2 runs an EXIT trap after an unset variable (`set -u`)
   or a `${name:?}` has stopped the script with `$?` set to 0, and the script
@@ -390,7 +392,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   (CONTRIBUTING.md, "Running the release pipeline locally").
 - **Conventional commits with a closed scope enum**
   (`commitlint.config.mjs`): `actions app-tooling checks ci dependencies docs e2e lib native ota
-  release self test tooling web workflows`. Squash merges take the PR title as
+  release self shard-runner story-contract test tooling web workflows`. Squash merges take the PR title as
   the commit message, so `pr-title.yml` lints the title too.
 - **Releases are release-please's job.** `self-release.yml` cuts the version
   and re-points the moving `v0`/`v0.<minor>` tags through
@@ -408,22 +410,26 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   run is the `github.token` case only: a PR opened by the App or with
   `RELEASE_PLEASE_TOKEN` gets a real `pull_request` run beside the dispatched
   one.
-  There are two release PRs, one per component - the workflows and
-  `app-tooling` (`separate-pull-requests`) - and each bumps
+  There are four release PRs, one per component - the workflows,
+  `app-tooling`, `story-contract` and `shard-runner`
+  (`separate-pull-requests`) - and each bumps
   `.release-please-manifest.json`. `always-update` in
   `release-please-config.json` rebuilds every open one on each push to
-  `main`, so merging one never leaves the other conflicting. Each rebuild is a
+  `main`, so merging one never leaves the others conflicting. Each rebuild is a
   force push, which dismisses an approval: approve a release PR right
-  before merging it. The `publish-app-tooling` job runs the package's suites
-  (`make test-package`, `make test-fastlane`) again, so a merge that skipped or
-  bypassed the release PR's CI still cannot publish untested code, and checks
-  that the caller permissions table the package ships
-  (`caller-permissions.json`) is what the workflows generate
-  (`node scripts/self/render-caller-permissions.mjs --check`); it then packs
-  the package once (`scripts/self/pack-app-tooling.sh`), attests that tarball
-  with `actions/attest-build-provenance`, and publishes that same tarball to
-  GitHub Packages. `npm publish --provenance` is not an option: it signs only
-  for registry.npmjs.org.
+  before merging it. Each package has its own publish job, run when its
+  component released: `publish-app-tooling`, `publish-story-contract` and
+  `publish-shard-runner`. Each runs the package's tests again, so a merge that
+  skipped or bypassed the release PR's CI still cannot publish untested code:
+  `make test-package` and `make test-fastlane` for `app-tooling`,
+  `make test-story-contract` for `story-contract`, `make test-shard-runner` for
+  `shard-runner`. `publish-app-tooling` also checks that the caller permissions
+  table the package ships (`caller-permissions.json`) is what the workflows
+  generate (`node scripts/self/render-caller-permissions.mjs --check`). Each
+  job then packs its package once (`scripts/self/pack-app-tooling.sh`), attests
+  that tarball with `actions/attest-build-provenance`, and publishes that same
+  tarball to GitHub Packages. `npm publish --provenance` is not an option: it
+  signs only for registry.npmjs.org.
 
   The chain, end to end:
 
@@ -449,7 +455,11 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
     rel->>rel: publish-app-tooling job runs make test-package and make test-fastlane, when paths-released names the package
     rel->>rel: publish-app-tooling job checks the caller permissions table is current (render-caller-permissions.mjs --check)
     rel->>tags: publish-app-tooling job packs the npm package, attests the tarball, publishes that tarball, only after those tests and that check passed
-    rel->>pr: the other component's open release PR is rebuilt on the new main, manifest included
+    rel->>rel: publish-story-contract job runs make test-story-contract, when paths-released names the package
+    rel->>tags: publish-story-contract job packs, attests and publishes that tarball, only after that test passed
+    rel->>rel: publish-shard-runner job runs make test-shard-runner, when paths-released names the package
+    rel->>tags: publish-shard-runner job packs, attests and publishes that tarball, only after that test passed
+    rel->>pr: each other component's open release PR is rebuilt on the new main, manifest included
   ```
 
 - **No vague abbreviations, anywhere a human reads.** Write the word:
@@ -582,7 +592,8 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 | The workflow scenarios, executed for real under act on a sealed network | `test/integration/scenarios/<name>/` via `scripts/integration/run.sh` | `make test-integration`, and nightly (`.github/workflows/self-integration.yml`, replaying the recording store) |
 | The consumer contract: guide ↔ fixtures ↔ `contract.json` ↔ the workflows | `test/consumer-contract.bats`, `test/contract-program.bats` | `make test-unit` |
 | The app-tooling programs and modules at 100% lines, branches and functions: the contract checker's rules (including a consumer's make-ci gate set against CI and the lane secret names), `contract.json` against `contract.schema.json` and its profiles against the workflow files, the tool-version check, the store notes generator and its LLM adapters, and each program's flags, messages and exit codes | `packages/app-tooling/*.test.mjs` | `make test-package` |
-| `@blinkbitcoin/story-contract` (TypeScript, its own lockfile): Biome and oxlint, `tsc`, and its unit and end-to-end suites at 100% lines, branches and functions over `src/` and `runtime/`; `@blinkbitcoin/shard-runner` is a plain Node package under `make test-package` | `packages/story-contract/test/{unit,e2e}/**/*.test.mts`, `packages/shard-runner/*.test.mjs` | `make test-story-contract`, `make test-package` |
+| `@blinkbitcoin/story-contract` (TypeScript, its own lockfile): Biome and oxlint, `tsc`, and its unit and end-to-end suites at 100% lines, branches and functions over `src/` and `runtime/`, and its virtual phone (`src/jest`) in Jest as both phones and the page of an app's web build (`src/web-app`) in Jest on jsdom, also at 100% | `packages/story-contract/test/{unit,e2e}/**/*.test.mts`, `packages/story-contract/test/{jest,web-app}/**/*.test.{ts,tsx}` | `make test-story-contract` |
+| `@blinkbitcoin/shard-runner` (TypeScript, its own lockfile): Biome and oxlint, `tsc`, its unit suite at 100% lines, branches and functions over `src/`, and the packed package installed, run and type-checked as an app has it | `packages/shard-runner/test/{unit,e2e}/*.test.mts` | `make test-shard-runner` |
 | Each preset (`presets/`, `expo/`) against the template: the template's file as it is and the file it becomes, evaluated under the same stand-ins and compared (lefthook through the real `lefthook dump`); the guide's examples are those files | `packages/app-tooling/*.test.mjs` | `make test-package` |
 | Failures at the contract boundary carry a fix, not just a cause | `test/contract-errors.bats` | `make test-unit` |
 | Hooks, the hook environment and the docs command table | `test/hooks.bats`, `test/git-env.bats`, `test/docs-contract.bats` | `make test-unit` |

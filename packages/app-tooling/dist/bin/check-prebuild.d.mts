@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { cpSync, existsSync, symlinkSync } from 'node:fs';
-import { globFiles } from '../lib/glob-files.mjs';
+import { globFiles } from '../lib/glob-files.mts';
 /** What a copy of the app leaves out: dependencies and generated projects (linked or rebuilt), other checkouts, build output. */
 export declare const DEFAULT_EXCLUDE: string[];
 /** Whether the repository-relative `relative` is one of `exclude` or lies under it. */

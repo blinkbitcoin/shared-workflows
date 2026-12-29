@@ -33,10 +33,8 @@ export declare function parseArgs(argv: any, cwd: any): {
  * @param {{ log?: (...data: any[]) => void, error?: (...data: any[]) => void, cwd?: string, list?: any, read?: any }} [options]
  */
 export declare function main(argv?: string[], { log, error, cwd, list, read }?: {
-    log?: (...data: any[]) => void;
-    error?: (...data: any[]) => void;
-    cwd?: string;
-    list?: any;
-    read?: any;
+    cwd?: string | undefined;
+    error?: ((...data: any[]) => void) | undefined;
+    log?: ((...data: any[]) => void) | undefined;
 }): 0 | 1;
 export {};

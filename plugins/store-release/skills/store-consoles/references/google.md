@@ -29,7 +29,7 @@ exactly these fields, in this order: `Console:`, `Click-path:`, `Enter:`,
 ### `google-play-app-signing` — Play App Signing
 **Console:** Google Play Console — https://play.google.com/console
 **Click-path:** Play Console → app → Test and release → Setup → App integrity → App signing → Use Google-generated key → upload the certificate produced by `cred-upload-keystore` → Confirm
-**Enter:** the upload certificate exported by `cred-upload-keystore`
+**Enter:** the upload certificate, exported from the keystore `cred-upload-keystore` wrote: `keytool -exportcert -rfc -keystore certs/upload.keystore -alias upload -storepass:file certs/upload.keystore.storepass -file certs/upload-certificate.pem`
 **Take away:** confirmation Play holds the app signing key; no new secret or variable
 **Confirm:** permanent — this cannot be undone for this app once confirmed
 **Browser mode:** upload the certificate, read back which file was uploaded, then an explicit yes before Confirm

@@ -5,4 +5,4 @@ export declare function segmentPattern(segment: any): RegExp;
  * directories alike. A pattern that names nothing, or a root that is not there,
  * gives an empty list.
  */
-export declare function globFiles(root: any, pattern: any): any[];
+export declare function globFiles(root: any, pattern: any): unknown[];

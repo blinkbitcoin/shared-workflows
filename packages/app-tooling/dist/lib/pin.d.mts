@@ -6,8 +6,8 @@ export declare const SHARED = "blinkbitcoin/shared-workflows";
  */
 export declare function pinsIn(text: any): {
     line: any;
-    workflow: string;
-    ref: string;
+    workflow: string | undefined;
+    ref: string | undefined;
     comment: string;
 }[];
 /**
@@ -27,7 +27,7 @@ export declare function isCommit(ref: any): boolean;
  * empty.
  */
 export declare function workflowsPin(callers: any): {
-    pin: any;
+    pin: unknown;
     problems: string[];
 };
 /**

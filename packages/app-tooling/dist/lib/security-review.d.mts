@@ -51,11 +51,10 @@ export declare const buildUserPrompt: (kept: any, base: any) => string;
  * @param {{ env?: NodeJS.ProcessEnv, run?: typeof git, fetchImpl?: any, read?: typeof readFileSync, exists?: typeof existsSync }} [options]
  */
 export declare function review({ env, run, fetchImpl, read, exists, }?: {
-    env?: NodeJS.ProcessEnv;
-    run?: typeof git;
-    fetchImpl?: any;
-    read?: typeof readFileSync;
-    exists?: typeof existsSync;
+    env?: NodeJS.ProcessEnv | undefined;
+    exists?: typeof existsSync | undefined;
+    read?: typeof readFileSync | undefined;
+    run?: typeof git | undefined;
 }): Promise<{
     $schema: string;
     version: string;

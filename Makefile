@@ -82,40 +82,21 @@ test-unit: ## bats over the scripts, the workflows' shape and the docs' facts, o
 check-version-pins: ## Fail when versions.sh or .mise.toml is not what versions.json generates, or a workflow default disagrees
 	$(TIMED) node scripts/self/render-versions.mjs --check
 	$(TIMED) bash scripts/self/check-version-pins.sh
-# A package with a build (a `build` script in its package.json) compiles its
-# src/ into dist/, and dist/ is committed: an app installs the package from git
-# at a commit, where pnpm runs no build, so the built code has to be in the
-# tree. build-packages writes it; check-package-builds rebuilds into the tree
-# and fails on any difference under a dist/, the way check-version-pins holds
-# the generated version files (fix: make build-packages, and commit dist/).
-build-packages: ## Build every package's dist/ from its src/: its dependencies from its own lockfile, then its build script
-	$(TIMED) bash scripts/self/build-packages.sh
-check-package-builds: ## Fail when a package's committed dist/ is not what its src/ builds (fix: make build-packages)
-	$(TIMED) bash scripts/self/build-packages.sh --check
-# Each package installed the two ways an app gets it, from a commit of the
-# working tree (git+file, as an app's package.json names it) and from its
-# tarball, into a scratch app: every program answers --help, every export
-# loads, and an app file's deliberate type error is caught. Nothing comes from
-# GitHub; --registry lets pnpm fetch a dependency its store lacks (story-contract
-# has some) from the registry. See scripts/self/test-installed-packages.sh.
-test-installed-packages: ## Install every package as an app does, from a local commit and from its tarball, then run its programs, load its exports and typecheck an app file
-	$(TIMED) bash scripts/self/test-installed-packages.sh --registry
 check-tool-versions: ## Fail when an installed tool is not the version the baseline pins
-	$(TIMED) node packages/app-tooling/dist/bin/check-tool-versions.mjs
-# Every package under packages/, at 100% lines, branches and functions. The
+	$(TIMED) node packages/app-tooling/bin/check-tool-versions.mjs
+# Every JavaScript package under packages/, at 100% lines, branches and
+# functions; the TypeScript ones have a target each, below. The
 # exclusions are the tests themselves (node's default, which naming any
 # exclusion replaces) and each package's fixtures/: the configuration files a
 # preset test evaluates as the consumer has them and the stand-ins for the
-# consumer's tools, not code of the package; and each package's dist/, the
-# build of its src/, which the tests cover there (a test reaches dist/ only
-# through the package's own name, as an app does). Never lower a threshold or
-# widen an exclusion to make a change fit.
-test-package: ## node:test for every package under packages/, with the 100% coverage gate
+# consumer's tools, not code of the package. Never lower a threshold or widen
+# an exclusion to make a change fit.
+test-package: ## node:test for every JavaScript package under packages/, with the 100% coverage gate
 	$(TIMED) node --test --experimental-test-coverage \
 		--test-reporter=spec --test-reporter-destination=stdout \
 		--test-reporter=junit --test-reporter-destination=$(TIMING_DIR)/test-package.xml \
 		--test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 \
-		--test-coverage-exclude='**/*.test.mjs' --test-coverage-exclude='**/*.suite.mjs' --test-coverage-exclude='packages/*/fixtures/**' --test-coverage-exclude='packages/*/dist/**' \
+		--test-coverage-exclude='**/*.test.mjs' --test-coverage-exclude='**/*.suite.mjs' --test-coverage-exclude='packages/*/fixtures/**' \
 		"packages/*/**/*.test.mjs"
 # The Node scripts under scripts/ each have their own node:test file under
 # test/, and the gate is 100% of lines, branches and functions over them.
@@ -130,6 +111,10 @@ test-scripts: ## node:test for the Node scripts under scripts/, with the 100% co
 test-story-contract: ## Lint, typecheck and test packages/story-contract (100% coverage)
 	$(TIMED) pnpm --dir packages/story-contract install --frozen-lockfile
 	$(TIMED) pnpm --dir packages/story-contract check
+# @blinkbitcoin/shard-runner: lint, types, and 100% coverage over src/.
+test-shard-runner: ## Lint, typecheck and test packages/shard-runner (100% coverage)
+	$(TIMED) pnpm --dir packages/shard-runner install --frozen-lockfile
+	$(TIMED) pnpm --dir packages/shard-runner check
 # The Ruby lanes under packages/app-tooling/fastlane: their unit tests, the
 # recorded lane arguments replayed against the real fastlane actions, and the
 # package Fastfile loaded by real fastlane. See scripts/self/test-fastlane.sh.
@@ -142,9 +127,9 @@ check-secrets: ## Scan the whole git history for committed secrets (gitleaks)
 # The report is advice, never a gate: the leading `-` lets make carry on past a
 # report that fails, so timing adds no way for `make check` (the pre-push hook)
 # to fail.
-test: test-unit test-package test-story-contract test-scripts test-fastlane test-installed-packages ## Every test suite: bats, the packages, the Node scripts, the Ruby lanes and the packages as an app installs them
+test: test-unit test-package test-story-contract test-shard-runner test-scripts test-fastlane ## Every test suite: bats, the packages, the Node scripts and the Ruby lanes
 	-$(MISE) node scripts/self/timing-report.mjs $(TIMING_DIR)
-check: check-ci check-package-builds test-unit test-package test-story-contract test-scripts test-fastlane test-installed-packages check-version-pins check-tool-versions check-spell check-secrets ## Everything self-ci runs
+check: check-ci test-unit test-package test-story-contract test-shard-runner test-scripts test-fastlane check-version-pins check-tool-versions check-spell check-secrets ## Everything self-ci runs
 	-$(MISE) node scripts/self/timing-report.mjs $(TIMING_DIR)
 report-timing: ## Show where the last check or test run spent its time
 	$(MISE) node scripts/self/timing-report.mjs
@@ -183,7 +168,7 @@ test-launch-arguments: ## Prove on a real iOS simulator, with the pinned Maestro
 # The check is make's own, so an empty RUN names the variable, not just the usage.
 report-run-timing: ## Show where a GitHub Actions run spent its time (RUN=<run URL>, ARGS=<more trace-run options>)
 	$(if $(RUN),,$(error RUN is empty: make report-run-timing RUN=<run URL> [ARGS='--logs --compare <run URL>']))
-	$(MISE) node packages/app-tooling/dist/bin/trace-run.mjs $(RUN) $(ARGS)
+	$(MISE) node packages/app-tooling/bin/trace-run.mjs $(RUN) $(ARGS)
 # Not part of `check`: it reads the npm registry and GitHub releases, so it
 # needs the network, and its verdict moves with each release upstream rather
 # than with a change here. self-dependency-age.yml runs it weekly. It checks
@@ -191,7 +176,7 @@ report-run-timing: ## Show where a GitHub Actions run spent its time (RUN=<run U
 # own devDependencies (--dev-only: its `dependencies` are not read), and the
 # tools versions.json pins (GITHUB_TOKEN, when set, lifts the GitHub rate limit).
 check-dependency-age: ## Fail when a pinned development dependency or tool is past its age limit (90 days) while a newer release exists - needs the network
-	$(MISE) node packages/app-tooling/dist/bin/check-dependency-age.mjs --dev-only \
+	$(MISE) node packages/app-tooling/bin/check-dependency-age.mjs --dev-only \
 		--package-json packages/app-tooling/sync/dev-dependencies/package.json \
 		--package-json packages/app-tooling/package.json \
 		--versions-json packages/app-tooling/versions.json
@@ -201,4 +186,4 @@ setup-hooks: ## Install the git hooks (lefthook) - affects the whole clone, not 
 	$(MISE) lefthook install
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
-.PHONY: build-packages check-package-builds test-installed-packages check-ci check-secrets report-timing test test-unit test-package test-story-contract test-scripts test-fastlane check-version-pins check-tool-versions check-spell check test-smoke-local test-smoke-local-android test-launch-arguments test-integration prune-integration-caches report-run-timing check-dependency-age setup-hooks help
+.PHONY: check-ci check-secrets report-timing test test-unit test-package test-story-contract test-shard-runner test-scripts test-fastlane check-version-pins check-tool-versions check-spell check test-smoke-local test-smoke-local-android test-launch-arguments test-integration prune-integration-caches report-run-timing check-dependency-age setup-hooks help

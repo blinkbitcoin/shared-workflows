@@ -20,19 +20,4 @@ export declare function platformScope(consumer: any, { platform, exists, read }:
     exists: any;
     platform?: NodeJS.Platform | undefined;
     read: any;
-}): {
-    ios: {
-        level: string;
-        reason: string;
-    };
-    android: {
-        level: string;
-        reason: string;
-    };
-    app: {
-        level: string;
-        reason: string;
-    };
-} | {
-    app: any;
-};
+}): {};

@@ -6,7 +6,7 @@ table and the rules CI enforces. This file covers the workflow around a change.
 ## Setup
 
 ```sh
-mise trust && mise install   # node, pnpm, ruby, shellcheck, actionlint, zizmor, gitleaks, bats, yq, jq, typos, lefthook, act, semgrep, typescript
+mise trust && mise install   # node, pnpm, ruby, shellcheck, actionlint, zizmor, gitleaks, bats, yq, jq, typos, lefthook, act, semgrep, typescript, biome, oxlint, packer
 make setup-hooks                   # install the git hooks (once per clone, see below)
 make check                   # verify the toolchain by running every gate
 ```
@@ -17,10 +17,13 @@ and running it from a topic worktree makes these hooks live in every worktree
 of that clone — including the main one. `mise exec -- lefthook uninstall`
 reverses it.
 
-There is no `package.json` and nothing to `npm install`: every tool comes from
-`.mise.toml`, and the hooks call them through `mise exec --` so a hook and CI
-run the same pinned binary. The one exception is commitlint, which npx fetches
-on demand with the same invocation `scripts/checks/commits.sh` uses in CI.
+There is no root `package.json` and nothing to `npm install` by hand: every tool
+comes from `.mise.toml`, and the hooks call them through `mise exec --` so a hook
+and CI run the same pinned binary. The exceptions are commitlint, which npx
+fetches on demand with the same invocation `scripts/checks/commits.sh` uses in
+CI, and `packages/story-contract` and `packages/shard-runner`, whose own
+dependencies `make test-story-contract` and `make test-shard-runner` (parts of
+`make check`) install with pnpm.
 
 ## Branching
 
@@ -56,7 +59,7 @@ Conventional Commits with a closed scope list, enforced by `commitlint` in the
 <type>(<scope>): <subject>
 ```
 
-Scopes: `actions app-tooling checks ci dependencies docs e2e lib native ota release self test
+Scopes: `actions app-tooling checks ci dependencies docs e2e lib native ota release self shard-runner story-contract test
 tooling web workflows` (`commitlint.config.mjs` is the source of truth).
 
 Pull requests are **squash-merged**, so GitHub uses the **PR title** as the
@@ -68,7 +71,7 @@ their pin. Mark breaking changes with `!` (`feat(workflows)!: ...`) or a
 ## Before you push
 
 ```sh
-make check   # check-ci (shellcheck, actionlint, zizmor), test (bats, the packages, the Node scripts, the Ruby lanes), check-version-pins, check-tool-versions, check-spell (typos), check-secrets (gitleaks)
+make check   # check-ci (shellcheck, actionlint, zizmor), test (bats, the packages, story-contract, shard-runner, the Node scripts, the Ruby lanes), check-version-pins, check-tool-versions, check-spell (typos), check-secrets (gitleaks)
 ```
 
 The `pre-push` hook runs exactly that, and `pre-commit` runs a faster subset on
@@ -163,8 +166,12 @@ An allowlist used to excuse eight scripts as "cannot run from a bats suite":
 the native builds, the Maestro runners and Metro. Every one of them could.
 `test/script-coverage.bats` now fails if an allowlist comes back.
 
-`make test-package` holds every Node package under `packages/` at 100% lines,
-branches and functions. Each program's command-line entry is a `main(argv, { ... })` that
+`make test-package` holds every JavaScript package under `packages/` at 100% lines,
+branches and functions, and the TypeScript ones have the same gate in
+`make test-story-contract` and `make test-shard-runner`: change their `src/`, run
+`pnpm build` and commit `dist/` with it, or the suite fails.
+
+Each JavaScript program's command-line entry is a `main(argv, { ... })` that
 takes its streams, environment and filesystem as arguments and returns the exit
 code, so every flag, message and exit path is a `node:test` case in-process; one
 case per program also runs the file as a real child process, which node's
@@ -432,7 +439,7 @@ a cell whose act ended before its limit writes `.filled` into it. A cold one,
 on the first run or after `--refresh-cache` or `--record`, gets the slow
 set's 1200 seconds, since a job stopped at its limit never reaches the post
 steps that save the cache. A run stopped at its limit leaves an earlier
-`.filled` in place, so a scenario too slow on a warm cache stays held to 300. Judge the times
+`.filled` in place, so a scenario too slow on a warm cache stays held to 450. Judge the times
 on a warm replay.
 
 **Each scenario keeps an act cache of its own** across runs, in
@@ -447,8 +454,9 @@ one process at a time holds locked; every checkout on the machine reaches the
 same caches, so the run lock is the machine's (below). A run's cleanup leaves the caches;
 `ARGS=--refresh-cache` empties those of the scenarios it runs, and
 `ARGS=--record` does the same, so what it records is everything a cold run
-asks for. The slow set builds Android once: `publish-internal` calls `build-android.yml`
-itself and asserts its artifacts, so there is no scenario of its own for it.
+asks for. The slow set builds Android twice: `publish-internal` calls `build-android.yml`
+itself and asserts its artifacts, so there is no scenario of its own for it, and
+`test-e2e-android` builds the debug APK through `test-e2e.yml`.
 
 What act runs is this working tree as it is on disk, uncommitted and
 untracked files included, ignored ones left out:
@@ -784,7 +792,7 @@ crash cannot both clear it: only the one that makes
 `<lock>.takeover-<dead pid>` (beside the lock)
 removes the lock, and only while it
 still names that pid, so the other stops as already running. A run killed
-in that instant leaves the takeover directory, and the next run says to
+in that instant leaves the takeover file, and the next run says to
 remove it. Each cell removes its own containers and network as it ends, so a
 cell waiting for a free slot finds its memory free, and the run removes any a
 cell left when it ends, passes, fails or is stopped with Ctrl-C or SIGTERM, and
@@ -860,20 +868,23 @@ say so in the PR body — that bump's pull request is the only thing standing
 between a mistake here and every consumer's CI.
 
 Releases are automated: release-please keeps a release PR open on `main`, and
-squash-merging it cuts the version and re-points the moving `v0`/`v0.<minor>` tags.
-Never move a tag or edit a version by hand. There is one release PR per
-component (the workflows and `@blinkbitcoin/app-tooling`), and every push to
-`main` rebuilds each open one on that `main` (`always-update` in
-`release-please-config.json`), so merging one never leaves the other
-conflicting. Each rebuild dismisses an approval: approve a release PR right
-before merging it. When `@blinkbitcoin/app-tooling` releases, the
-`Publish app-tooling` job in `self-release.yml` runs `make test-package` and
-`make test-fastlane` first: the release PR's CI is the gate, and this is the one
-that still holds when a merge skipped it.
+squash-merging it cuts that component's version; the workflows' release also
+re-points the moving `v0`/`v0.<minor>` tags. Never move a tag or edit a version
+by hand. There is one release PR per component (the workflows,
+`@blinkbitcoin/app-tooling`, `@blinkbitcoin/story-contract` and
+`@blinkbitcoin/shard-runner`), and every push to `main` rebuilds each open one
+on that `main` (`always-update` in `release-please-config.json`), so merging one
+never leaves the others conflicting. Each rebuild dismisses an approval: approve
+a release PR right before merging it. When a package releases, its publish job
+in `self-release.yml` runs the package's tests first: `Publish app-tooling` runs
+`make test-package` and `make test-fastlane`, `Publish story-contract` runs
+`make test-story-contract`, and `Publish shard-runner` runs `make test-shard-runner`.
+The release PR's CI is the gate, and this is the one that still holds when a
+merge skipped it.
 
-It then packs the package once (`scripts/self/pack-app-tooling.sh`), attests
-that tarball with `actions/attest-build-provenance`, and publishes the same
-tarball to GitHub Packages, so what installs is byte for byte what was
+The job then packs the package once (`scripts/self/pack-app-tooling.sh`),
+attests that tarball with `actions/attest-build-provenance`, and publishes the
+same tarball to GitHub Packages, so what installs is byte for byte what was
 attested. `npm publish --provenance` would be simpler, but it signs only for
-registry.npmjs.org. How a consumer verifies it is in the package's README
+registry.npmjs.org. How a consumer verifies app-tooling is in its README
 ([Verifying a release](packages/app-tooling/README.md#verifying-a-release)).

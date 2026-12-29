@@ -35,16 +35,16 @@ export declare function readConsumer(repository: any, io?: {
     deps: any;
     miseTools: {
         file: string;
-        tools: Set<any>;
+        tools: Set<unknown>;
     } | {
         file: null;
-        tools: Set<any>;
+        tools: Set<unknown>;
     };
     callers: {
         name: string;
         text: string;
     }[];
-    uses: Set<any>;
+    uses: Set<unknown>;
     inputs: Map<any, any>;
     stack: {
         stack: string;
@@ -104,16 +104,16 @@ export declare function readMiseTools(root: any, io?: {
     append(file: any, text: any): void;
 }): {
     file: string;
-    tools: Set<any>;
+    tools: Set<unknown>;
 } | {
     file: null;
-    tools: Set<any>;
+    tools: Set<unknown>;
 };
 /**
  * The `[tools]` table only. A hand-rolled reader rather than a TOML dependency:
  * this runs before any install, from a package that must stay dependency-free.
  */
-export declare function parseMiseTools(text: any): Set<any>;
+export declare function parseMiseTools(text: any): Set<unknown>;
 /** The consumer's own workflow files, as `{ name, text }`. */
 export declare function readCallers(root: any, io?: {
     read(file: any): string | null;
@@ -131,7 +131,7 @@ export declare function readCallers(root: any, io?: {
  * This is what makes the report honest: a repo with no e2e caller must not be
  * told it is missing `.maestro/`.
  */
-export declare function callersUse(callers: any): Set<any>;
+export declare function callersUse(callers: any): Set<unknown>;
 /**
  * Inputs the caller passes, keyed `<workflow>.yml:<input>`.
  *
@@ -279,7 +279,7 @@ export declare function resolved(req: any, inputs: any): any;
  * maps a workflow to its profile). A repository that calls none of them is
  * checked against the profiles marked `withoutCaller`.
  */
-export declare function activeProfiles(contract: any, uses: any, override: any): Set<any>;
+export declare function activeProfiles(contract: any, uses: any, override: any): Set<unknown>;
 /**
  * The presets that exclude the `.workflows` checkout, by the config that
  * extends or calls them: each path an app may name, the current one first.
@@ -536,7 +536,7 @@ export declare function readMakefile(root: any, io?: {
     append(file: any, text: any): void;
 }): {
     rules: Map<any, any>;
-    reachable: (start: any) => Set<any>;
+    reachable: (start: any) => Set<unknown>;
 } | null;
 /**
  * The package scripts CI runs for this caller, from the contract itself: every
@@ -546,8 +546,8 @@ export declare function readMakefile(root: any, io?: {
  * fails on a value it cannot read.
  */
 export declare function ciScripts(contract: any, uses: any, inputs: any, profiles: any, stack?: null): {
-    on: Set<any>;
-    maybe: Set<any>;
+    on: Set<unknown>;
+    maybe: Set<unknown>;
 };
 /**
  * Every requirement, resolved against one consumer.
@@ -558,9 +558,7 @@ export declare function ciScripts(contract: any, uses: any, inputs: any, profile
  * @param {any} consumer
  * @param {{ profiles?: any }} [options]
  */
-export declare function check(contract: any, consumer: any, { profiles }?: {
-    profiles?: any;
-}): any;
+export declare function check(contract: any, consumer: any, { profiles }?: {}): any;
 export declare function formatResult(result: any): string;
 /** The consumer guide at the pin consumers call, for a link to one of its sections. */
 export declare const GUIDE = "https://github.com/blinkbitcoin/shared-workflows/blob/v0/docs/consumer-guide.md";
@@ -598,13 +596,22 @@ export declare function parseArgs(argv: any, cwd?: string): {
  * @param {{ io?: typeof defaultIo, stdout?: typeof process.stdout, stderr?: typeof process.stderr, env?: NodeJS.ProcessEnv, cwd?: string, contractFile?: any, callerPermissionsFile?: any }} [options]
  */
 export declare function main(argv: any, { io, stdout, stderr, env, cwd, contractFile, callerPermissionsFile, }?: {
-    io?: typeof defaultIo;
-    stdout?: typeof process.stdout;
-    stderr?: typeof process.stderr;
-    env?: NodeJS.ProcessEnv;
-    cwd?: string;
-    contractFile?: any;
-    callerPermissionsFile?: any;
+    cwd?: string | undefined;
+    env?: NodeJS.ProcessEnv | undefined;
+    io?: {
+        read(file: any): string | null;
+        exists(file: any): boolean;
+        isNonEmptyDir(dir: any): boolean;
+        list(dir: any): string[];
+        tracked(root: any, dir: any): boolean;
+        append(file: any, text: any): void;
+    } | undefined;
+    stderr?: (NodeJS.WriteStream & {
+        fd: 2;
+    }) | undefined;
+    stdout?: (NodeJS.WriteStream & {
+        fd: 1;
+    }) | undefined;
 }): 0 | 1;
 /**
  * Whether the module at `moduleUrl` was run as a program, given the script path

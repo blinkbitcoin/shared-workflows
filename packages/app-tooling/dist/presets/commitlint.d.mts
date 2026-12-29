@@ -1,5 +1,8 @@
-declare const config: {
-  extends: string[];
-  rules: Record<string, [number, ...unknown[]]>;
+declare const _default: {
+    extends: string[];
+    rules: {
+        'body-max-line-length': number[];
+        'footer-max-line-length': number[];
+    };
 };
-export default config;
+export default _default;

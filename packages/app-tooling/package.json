@@ -1,6 +1,6 @@
 {
   "name": "@blinkbitcoin/app-tooling",
-  "version": "0.15.1",
+  "version": "0.16.1",
   "description": "The shared app tooling: the pinned tool table, the checks that enforce it, the contract checker, the CI badge renderer and the store notes generator, and under expo/ the Jest, oxlint, Biome, Metro, Playwright, lefthook, fingerprint, TypeScript and commitlint presets an Expo app extends.",
   "license": "MIT",
   "type": "module",
@@ -44,82 +44,6 @@
     "CHANGELOG.md",
     "LICENSE"
   ],
-  "exports": {
-    "./versions.json": "./versions.json",
-    "./contract.json": "./contract.json",
-    "./contract.schema.json": "./contract.schema.json",
-    "./interfaces.json": "./interfaces.json",
-    "./caller-permissions.json": "./caller-permissions.json",
-    "./llm": "./dist/lib/llm.mjs",
-    "./llm-request": "./dist/lib/llm-request.mjs",
-    "./ports": {
-      "types": "./dist/lib/ports.d.mts",
-      "default": "./dist/lib/ports.mjs"
-    },
-    "./check-ports": "./dist/lib/check-ports-main.mjs",
-    "./doctor.requirements.json": "./doctor.requirements.json",
-    "./security-settings.json": "./security-settings.json",
-    "./expo/jest": {
-      "types": "./dist/expo/jest.d.mts",
-      "default": "./dist/expo/jest.mjs"
-    },
-    "./expo/jest/console": {
-      "types": "./dist/expo/jest/console.d.cts",
-      "default": "./dist/expo/jest/console.cjs"
-    },
-    "./expo/jest/setup-console": "./dist/expo/jest/setup-console.cjs",
-    "./expo/jest/mocks/expo-secure-store": {
-      "types": "./dist/expo/jest/mocks/expo-secure-store.d.cts",
-      "default": "./dist/expo/jest/mocks/expo-secure-store.cjs"
-    },
-    "./expo/jest/mocks/expo-sqlite-kv-store": {
-      "types": "./dist/expo/jest/mocks/expo-sqlite-kv-store.d.cts",
-      "default": "./dist/expo/jest/mocks/expo-sqlite-kv-store.cjs"
-    },
-    "./expo/jest/mocks/expo-updates": {
-      "types": "./dist/expo/jest/mocks/expo-updates.d.cts",
-      "default": "./dist/expo/jest/mocks/expo-updates.cjs"
-    },
-    "./expo/metro": {
-      "types": "./dist/expo/metro.d.mts",
-      "default": "./dist/expo/metro.mjs"
-    },
-    "./expo/platform-versions": {
-      "types": "./dist/expo/platform-versions.d.mts",
-      "default": "./dist/expo/platform-versions.mjs"
-    },
-    "./expo/playwright": {
-      "types": "./dist/expo/playwright.d.mts",
-      "default": "./dist/expo/playwright.mjs"
-    },
-    "./expo/fingerprint": {
-      "types": "./dist/expo/fingerprint.d.mts",
-      "default": "./dist/expo/fingerprint.mjs"
-    },
-    "./presets/biome": "./presets/biome.json",
-    "./presets/commitlint": {
-      "types": "./dist/presets/commitlint.d.mts",
-      "default": "./dist/presets/commitlint.mjs"
-    },
-    "./presets/lefthook.yml": "./presets/lefthook.yml",
-    "./presets/oxlint": {
-      "types": "./dist/presets/oxlint.d.mts",
-      "default": "./dist/presets/oxlint.mjs"
-    },
-    "./presets/oxlint-a11y": {
-      "types": "./dist/presets/oxlint-a11y.d.mts",
-      "default": "./dist/presets/oxlint-a11y.mjs"
-    },
-    "./presets/tsconfig.base.json": "./presets/tsconfig.base.json",
-    "./expo/biome": "./presets/biome.json",
-    "./expo/commitlint": {
-      "types": "./dist/presets/commitlint.d.mts",
-      "default": "./dist/presets/commitlint.mjs"
-    },
-    "./expo/lefthook.yml": "./expo/lefthook.yml",
-    "./expo/tsconfig.base.json": "./presets/tsconfig.base.json",
-    "./package.json": "./package.json"
-  },
   "bin": {
     "check-tool-versions": "./dist/bin/check-tool-versions.mjs",
     "check-contract": "./dist/bin/check-contract.mjs",
@@ -160,6 +84,82 @@
     "check-dependency-age": "./dist/bin/check-dependency-age.mjs",
     "setup-macos-runner": "./dist/bin/setup-macos-runner.mjs",
     "setup-linux-runner": "./dist/bin/setup-linux-runner.mjs"
+  },
+  "exports": {
+    "./versions.json": "./versions.json",
+    "./contract.json": "./contract.json",
+    "./contract.schema.json": "./contract.schema.json",
+    "./interfaces.json": "./interfaces.json",
+    "./caller-permissions.json": "./caller-permissions.json",
+    "./llm": "./dist/lib/llm.mjs",
+    "./llm-request": "./dist/lib/llm-request.mjs",
+    "./ports": {
+      "types": "./dist/lib/ports.d.mts",
+      "default": "./dist/lib/ports.mjs"
+    },
+    "./check-ports": "./dist/lib/check-ports-main.mjs",
+    "./doctor.requirements.json": "./doctor.requirements.json",
+    "./security-settings.json": "./security-settings.json",
+    "./expo/jest": {
+      "types": "./dist/expo/jest.d.mts",
+      "default": "./dist/expo/jest.mjs"
+    },
+    "./expo/jest/console": {
+      "types": "./expo/jest/console.d.cts",
+      "default": "./expo/jest/console.cjs"
+    },
+    "./expo/jest/setup-console": "./expo/jest/setup-console.cjs",
+    "./expo/jest/mocks/expo-secure-store": {
+      "types": "./expo/jest/mocks/expo-secure-store.d.cts",
+      "default": "./expo/jest/mocks/expo-secure-store.cjs"
+    },
+    "./expo/jest/mocks/expo-sqlite-kv-store": {
+      "types": "./expo/jest/mocks/expo-sqlite-kv-store.d.cts",
+      "default": "./expo/jest/mocks/expo-sqlite-kv-store.cjs"
+    },
+    "./expo/jest/mocks/expo-updates": {
+      "types": "./expo/jest/mocks/expo-updates.d.cts",
+      "default": "./expo/jest/mocks/expo-updates.cjs"
+    },
+    "./expo/metro": {
+      "types": "./dist/expo/metro.d.mts",
+      "default": "./dist/expo/metro.mjs"
+    },
+    "./expo/platform-versions": {
+      "types": "./dist/expo/platform-versions.d.mts",
+      "default": "./dist/expo/platform-versions.mjs"
+    },
+    "./expo/playwright": {
+      "types": "./dist/expo/playwright.d.mts",
+      "default": "./dist/expo/playwright.mjs"
+    },
+    "./expo/fingerprint": {
+      "types": "./dist/expo/fingerprint.d.mts",
+      "default": "./dist/expo/fingerprint.mjs"
+    },
+    "./presets/biome": "./presets/biome.json",
+    "./presets/commitlint": {
+      "types": "./dist/presets/commitlint.d.mts",
+      "default": "./dist/presets/commitlint.mjs"
+    },
+    "./presets/lefthook.yml": "./presets/lefthook.yml",
+    "./presets/oxlint": {
+      "types": "./dist/presets/oxlint.d.mts",
+      "default": "./dist/presets/oxlint.mjs"
+    },
+    "./presets/oxlint-a11y": {
+      "types": "./dist/presets/oxlint-a11y.d.mts",
+      "default": "./dist/presets/oxlint-a11y.mjs"
+    },
+    "./presets/tsconfig.base.json": "./presets/tsconfig.base.json",
+    "./expo/biome": "./presets/biome.json",
+    "./expo/commitlint": {
+      "types": "./dist/presets/commitlint.d.mts",
+      "default": "./dist/presets/commitlint.mjs"
+    },
+    "./expo/lefthook.yml": "./expo/lefthook.yml",
+    "./expo/tsconfig.base.json": "./presets/tsconfig.base.json",
+    "./package.json": "./package.json"
   },
   "peerDependencies": {
     "@biomejs/biome": ">=2.5.0",
@@ -208,11 +208,18 @@
   "engines": {
     "node": ">=22.12"
   },
-  "devDependencies": {
-    "@types/node": "^26.0.0",
-    "typescript": "7.1.2"
-  },
+  "packageManager": "pnpm@12.23.0",
   "scripts": {
-    "build": "node build.mjs ."
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/bin/*.mjs",
+    "test": "node --test $TEST_REPORTERS --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-include='expo/**' --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 'test/**/*.test.mts'",
+    "lint": "biome check . && oxlint --disable-nested-config --deny-warnings .",
+    "typecheck": "tsc -p .",
+    "check": "pnpm lint && pnpm typecheck && pnpm test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/node": "26.6.11",
+    "oxlint": "1.98.0",
+    "typescript": "7.1.2"
   }
 }

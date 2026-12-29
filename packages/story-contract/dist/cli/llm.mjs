@@ -12,7 +12,7 @@ import { fail } from '../domain/errors.mjs';
  * the providers in the consumer's order with the API last, the one chosen, and that one
  * behind the ceiling and the answer cache.
  */
-/** The library's own directory, for the DSL reference and its TypeScript. */
+/** The library's own directory, for the DSL and its reference. */
 export const LIBRARY_ROOT = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
 export const DEFAULTS = { top: 20, maxCostUsd: 2, maxRequests: 10 };
 export const llmEnabled = (args, runtime) => args.llm || runtime.env.STORY_CONTRACT_LLM === '1';

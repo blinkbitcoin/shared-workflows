@@ -14,7 +14,7 @@ export declare function parseArgs(argv: any, cwd: any): {
     error: string;
 };
 /** Command-line entry; returns the exit code. */
-export declare function main(argv?: any[], { cwd, log, error, exec }?: {
+export declare function main(argv?: never[], { cwd, log, error, exec }?: {
     cwd?: string | undefined;
     error?: ((...data: any[]) => void) | undefined;
     exec?: typeof execFileSync | undefined;

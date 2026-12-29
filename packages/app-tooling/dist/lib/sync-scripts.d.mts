@@ -58,7 +58,7 @@ export declare function withoutCalls(command: any, tool: any): string;
  */
 export declare function scriptsRunning(scripts: {} | undefined, tool: any): {
     name: string;
-    have: any;
+    have: unknown;
     want: any;
 }[];
 /** `scripts` with each of `changed` (scriptsRunning) set to what it wants, or removed when that is null. */

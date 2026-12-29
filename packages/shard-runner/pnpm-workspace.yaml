@@ -1,0 +1,5 @@
+# pnpm settings for this package alone: it is installed on its own, with its own lockfile.
+
+# Never be the first to install a release: a version must be a day old (in
+# minutes) before pnpm resolves it, as in packages/story-contract.
+minimumReleaseAge: 1440

@@ -535,16 +535,14 @@ the_run() { find "$WORKFLOWS_INTEGRATION_RUNS" -mindepth 1 -maxdepth 1 -type d; 
 
 # slow_clock - a date whose +%s moves 700 seconds at each reading.
 slow_clock() {
-  printf '1000\n' > "$FAKE_STATE/clock"
+  : > "$FAKE_STATE/clock"
   stub_cmd date - <<'BODY'
 if [ "${1:-}" = +%s ]; then
-  # The cells run side by side: one reader at a time, or two read the same
-  # time and one writes it back over a later one, and the clock runs backwards.
-  until mkdir "$FAKE_STATE/clock.lock" 2> /dev/null; do sleep 0.01; done
-  now="$(cat "$FAKE_STATE/clock")"
-  printf '%s\n' "$((now + 700))" > "$FAKE_STATE/clock"
-  rmdir "$FAKE_STATE/clock.lock"
-  printf '%s\n' "$now"
+  # The cells run side by side, so each reading adds a tick and counts them
+  # all: an append is never lost, and the count never falls.
+  printf . >> "$FAKE_STATE/clock"
+  read -r ticks < "$FAKE_STATE/clock" || true
+  printf '%s\n' "$((300 + 700 * ${#ticks}))"
   exit 0
 fi
 exec /bin/date "$@"
@@ -1388,13 +1386,13 @@ line_of() { stub_calls docker | grep -nF -- "$1" | sed -n '1s/:.*//p'; }
   local dead=$!
   wait "$dead"
   printf '%s\n' "$dead" > "$LOCK"
-  mkdir "$LOCK.takeover-$dead"
+  : > "$LOCK.takeover-$dead"
   run bash "$SCRIPT" hello
   [ "$status" -eq 2 ] || fail "status $status: $output"
   contains "$output" "clearing the stale lock of pid $dead - wait for it" || fail "the other run's takeover is not named: $output"
   contains "$output" "remove $LOCK.takeover-$dead" || fail "the fix for a takeover a crash left is not named: $output"
   [ "$(cat "$LOCK")" = "$dead" ] || fail "the lock was changed: $(cat "$LOCK")"
-  [ -d "$LOCK.takeover-$dead" ] || fail "the other run's takeover was removed"
+  [ -f "$LOCK.takeover-$dead" ] || fail "the other run's takeover was removed"
   [ -z "$(docker_calls 'network create')" ] || fail "a network was created"
 }
 

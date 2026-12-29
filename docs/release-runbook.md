@@ -173,10 +173,10 @@ The PR body carries a `## Store notes` section: the prose the stores will
 get, drafted by the `Store notes` job of `cd-release.yml` from the
 changelog the PR carries (and rewritten by the optional LLM pass when one is
 configured). **Review it with the version bump** — see
-[Store notes](#store-notes). To change it, edit `store-notes.prompt.md` and
-the next push to `main` regenerates it; a hand edit to the section in the PR
-lasts only until that next push, because release-please rewrites the whole
-body. After merging, the section is in the release body, and editing it there
+[Store notes](#store-notes). With an LLM provider configured, edit
+`store-notes.prompt.md` to change it, and the next push to `main` regenerates
+it; a hand edit to the section in the PR lasts only until that next push,
+because release-please rewrites the whole body. After merging, the section is in the release body, and editing it there
 before step 3's Prepare reads it is still an override.
 
 ### 3. Beta promotes itself
@@ -767,7 +767,7 @@ check still runs; export `FASTLANE_SKIP_UPDATE_CHECK=1` there to skip it.
 | `ANDROID_SIGNING_ENABLED` | repo variable; `build-android` in `cd-internal` | `true` signs with the upload keystore.<br>Unset falls back to the debug keystore, which needs no Play account |
 | `STORE_UPLOADS_ENABLED` | repo variable; every store job in all three release workflows | `true` turns on TestFlight and Play uploads.<br>Unset means off, and the store credentials below<br>are only needed once it is on — see<br>[Before you have store accounts](#before-you-have-store-accounts) |
 | `HUAWEI_UPLOADS_ENABLED` | repo variable; every Huawei job in all three release<br>workflows and the three Huawei lanes via `environment-variables` | `true` turns on the Huawei AppGallery upload,<br>on top of `STORE_UPLOADS_ENABLED`. Unset means off<br>and no Huawei job runs — see [Huawei AppGallery](#huawei-appgallery) |
-| `SECURITY_ENABLED` | repo variable; the `security` job in `ci-security.yml` and `cd-production.yml` | `false` turns the security scanners off for the repository.<br>Unset means on; which scanners run is `security-settings.json`'s decision ([security.md](security.md)) |
+| `SECURITY_ENABLED` | repo variable the callers map: the `security` job's `if:` in `ci-security.yml`, `security-enabled` in `cd-production.yml` | `false` turns the security scanners off for the repository.<br>Unset means on; which scanners run is `security-settings.json`'s decision ([security.md](security.md)) |
 | `SECURITY_LLM_PROVIDER`, `SECURITY_LLM_MODEL`,<br>`SECURITY_LLM_EFFORT`, `SECURITY_LLM_EXTRA_PARAMS` | repo variables; `ci-security.yml`'s `security` job via `environment-variables` | The provider, model and effort of the two LLM scanners, which are off in `security-settings.json` until you turn them on.<br>`OPENAI_BASE_URL` is shared with the store notes |
 | `HUAWEI_APP_ID` | every Huawei job in all three release workflows,<br>via `environment-variables` | The numeric app id under the AppGallery Connect<br>app record's information page. An identifier, not a<br>credential, so it is a variable and appears in the log |
 | `HUAWEI_SUBMIT_DELAY_SECONDS` | the three Huawei lanes via `environment-variables` | Optional. Whole seconds to wait between the upload<br>and the submit; default `60`. Raise it if AppGallery<br>refuses the submit because the bundle is still compiling |
@@ -1100,12 +1100,13 @@ step 4 is only for the lanes an app adds of its own.
 
 **bundletool.** The `android build` lane derives the universal APK from the
 signed `.aab` with bundletool, and no runner image or laptop ships it. CI
-installs a pinned jar; locally you have to provide it and point `BUNDLETOOL_JAR`
-at it:
+installs a pinned jar. Locally, install it on `PATH`, which the lane tries
+first, or point `BUNDLETOOL_JAR` at a downloaded jar:
 
 ```bash
-brew install bundletool          # or download the jar from the releases page
-BUNDLETOOL_JAR="$(brew --prefix)/libexec/bundletool.jar" bundle exec fastlane android build
+brew install bundletool
+bundle exec fastlane android build
+# or: BUNDLETOOL_JAR=<path to bundletool-all.jar> bundle exec fastlane android build
 ```
 
 Without it the lane fails at the APK step, after a successful bundle — the

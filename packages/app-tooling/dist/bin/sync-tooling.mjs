@@ -112,9 +112,8 @@ const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
 export const pnpmFailed = (command) => `sync-tooling: pnpm ${command} failed. If its output above says ERR_PNPM_IGNORED_BUILDS, a dependency's build script is neither allowed nor denied: add "<name>: true" (or false, to skip it) for each package it names under allowBuilds in ${WORKSPACE}, then run sync-tooling again; otherwise fix what it says, then run sync-tooling again`;
 /**
  * The version of the copy of this package installed in the app when it has no
- * sync-tooling (pinned before sync-tooling shipped, as v0 is until the release
- * after shared-workflows v0.30.0), else null: not installed, unreadable, or
- * with sync-tooling.
+ * sync-tooling (pinned before shared-workflows v0.31.0, the first release that
+ * has it), else null: not installed, unreadable, or with sync-tooling.
  */
 export function predatesSyncTooling(root, io) {
     const text = io.read(path.join(root, 'node_modules', PACKAGE, 'package.json'));
@@ -129,12 +128,12 @@ export function predatesSyncTooling(root, io) {
     }
 }
 /** Why `pnpm exec sync-tooling` is not found in an app whose copy is `version`, and how to move on. */
-export const predates = (version, ref) => `the installed ${PACKAGE} ${version} predates sync-tooling, so pnpm exec finds no sync-tooling; ${ref} is pinned to such a copy until it moves to the next release after shared-workflows v0.30.0 and app-tooling 0.12.0: run sync-tooling with --ref and a shared-workflows commit that has it`;
+export const predates = (version, ref) => `the installed ${PACKAGE} ${version} predates sync-tooling, so pnpm exec finds no sync-tooling; ${ref} is such a copy: run sync-tooling with --ref and the commit of shared-workflows v0.31.0 or later, the first release that has it`;
 /**
  * Why `pnpm exec sync-tooling` is not found when this package follows the
  * workflows to a commit whose copy is `version`: the workflows move first.
  */
-const predatesAtWorkflows = (version, source) => `the installed ${PACKAGE} ${version} predates sync-tooling, so pnpm exec finds no sync-tooling; ${PACKAGE} is pinned at ${source.ref}, the commit the workflows call (${source.pins.map(where).join(', ')}): move those uses: lines to a shared-workflows release that has sync-tooling (the next after v0.30.0), then run sync-tooling again`;
+const predatesAtWorkflows = (version, source) => `the installed ${PACKAGE} ${version} predates sync-tooling, so pnpm exec finds no sync-tooling; ${PACKAGE} is pinned at ${source.ref}, the commit the workflows call (${source.pins.map(where).join(', ')}): move those uses: lines to a shared-workflows release that has sync-tooling (v0.31.0 or later), then run sync-tooling again`;
 /** pnpm-workspace.yaml with the shared build scripts allowed, written when it lacks one; the names added. */
 function allowBuilds(root, io, names, { write, log }) {
     const workspace = workspaceWithBuilds(io.read(path.join(root, WORKSPACE)), names);

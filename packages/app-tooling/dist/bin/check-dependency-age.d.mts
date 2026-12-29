@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { nameMatches } from '../lib/runtime-prereleases.mjs';
+import { nameMatches } from '../lib/runtime-prereleases.mts';
 /** A semantic version as `{ text, core: [major, minor, patch], pre: [identifiers] }`, or null. */
 export declare function parseVersion(text: any): {
     text: any;
@@ -64,7 +64,7 @@ export declare function packagePins(manifest: any, file: any, { allDev, devOnly 
     source: string;
     file: any;
     kind: string;
-    spec: any;
+    spec: unknown;
     prerelease: {
         version: any;
         range: any;
@@ -81,7 +81,7 @@ export declare function packagePins(manifest: any, file: any, { allDev, devOnly 
     source: string;
     file: any;
     kind: string;
-    spec: any;
+    spec: unknown;
     prerelease: {
         version: any;
         range: any;

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { EFFORTS } from './llm.mjs';
+import { EFFORTS } from './llm.mts';
 export { EFFORTS };
 export declare const SEVERITIES: string[];
 export declare const PROVIDERS: string[];

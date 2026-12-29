@@ -97,6 +97,9 @@ JSON
   with_shared_pins "$TMP/package.json"
   printf '[tools]\nnode = "24"\npnpm = "12"\n' > "$TMP/.mise.toml"
   : > "$TMP/pnpm-lock.yaml"
+  : > "$TMP/pnpm-workspace.yaml"
+  : > "$TMP/commitlint.config.mjs"
+  : > "$TMP/lefthook.yml"
 
   run node "$PROGRAM" --root "$TMP"
   # check:expo-health, check:audit and check:ci are all absent, and all have fallbacks.

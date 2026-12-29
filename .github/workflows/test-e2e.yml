@@ -568,6 +568,12 @@ jobs:
       - name: Prebuild (android)
         if: ${{ steps.restore.outputs.cache-hit != 'true' }}
         run: bash "$WORKFLOWS_DIR/scripts/native/prebuild.sh" android
+      # AGP defaults native CMake subprojects (e.g. react-native-nitro-modules)
+      # to CMake 3.22.1, which ubuntu-26.04 no longer preinstalls. On self-hosted
+      # runners setup/android.sh already installed it so this is a fast no-op.
+      - name: Install Android CMake
+        if: ${{ steps.restore.outputs.cache-hit != 'true' }}
+        run: bash "$WORKFLOWS_DIR/scripts/ci/android-sdk-install.sh" "cmake;3.22.1"
       - name: Build APK
         id: build
         if: ${{ steps.restore.outputs.cache-hit != 'true' }}

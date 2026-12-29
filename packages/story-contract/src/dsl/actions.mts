@@ -30,6 +30,12 @@ export const dynamicTextMatches = (pattern: string): Selector => {
 };
 /** An accessibility label (`accessibilityLabel` in React Native). */
 export const a11y = (value: string): Selector => ({ kind: 'a11yLabel', value });
+/**
+ * The element's own id (`testID` in React Native), exactly as the app writes it: for elements
+ * that read the same, such as two keys of a keypad, which no text or label tells apart. Prefer
+ * `text` or `a11y`, which name what the user sees; an id is not checked against the app.
+ */
+export const testId = (value: string): Selector => ({ kind: 'testId', value });
 /** An id in a design export; no strategy resolves it yet (docs/roadmap.md). */
 export const designId = (value: string): Selector => ({ kind: 'designId', value });
 

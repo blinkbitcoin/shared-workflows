@@ -35,7 +35,9 @@ export interface Platforms {
 }
 
 /** versions.json `platforms`, as shipped in this package. */
-export const PLATFORMS: Platforms = JSON.parse(readFileSync(new URL('../../versions.json', import.meta.url), 'utf8')).platforms;
+export const PLATFORMS: Platforms = JSON.parse(
+  readFileSync(new URL('../../versions.json', import.meta.url), 'utf8'),
+).platforms;
 
 /** Whether the dotted version `have` is `want` or newer, part by part as numbers. */
 export function versionAtLeast(have: string | number, want: string | number): boolean {

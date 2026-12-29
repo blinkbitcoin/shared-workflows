@@ -325,7 +325,8 @@ describe('tsc type checker', () => {
     ]);
     const [call] = runner.calls;
     assert.equal(call?.options?.cwd, '/s/proposed');
-    assert.equal(call?.command, '/lib/tsc');
+    assert.equal(call?.command, process.execPath);
+    assert.equal(call?.args[0], '/lib/tsc');
     assert.equal(fs.removedTempDirs.length, 1);
     assert.deepEqual(parseDiagnostics('../b.mts(1,1): error TS1: x', '/s/p'), [
       { file: '/s/b.mts', line: 1, message: 'TS1: x' },

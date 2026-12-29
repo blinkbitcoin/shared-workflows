@@ -16,7 +16,7 @@
     {
       "name": "story-contract",
       "source": "./plugins/story-contract",
-      "description": "Executable user stories with @blinkbitcoin/story-contract: canonical step authoring, standardSteps(), scenarioPreconditions(), and deterministic Maestro compilation.",
+      "description": "Executable user stories with @blinkbitcoin/story-contract: canonical step authoring, standardSteps(), scenarioPreconditions(), and deterministic compilation to Maestro flows, Jest story tests and web runs.",
       "category": "testing",
       "tags": ["e2e", "maestro", "gherkin", "story-contract", "testing"]
     }

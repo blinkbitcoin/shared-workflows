@@ -23,11 +23,7 @@ export declare function stringList(value: any, where: any): any[];
 /** `value` as an object of non-empty strings, or a ConfigError naming `where`. */
 export declare function stringMap(value: any, where: any): any;
 /** `value` as a port table (base, services, apiPath), or a ConfigError naming the first thing wrong. */
-export declare function portTable(section: any): {
-    base: any;
-    apiPath: any;
-    services: any;
-};
+export declare function portTable(section: any): {};
 /**
  * The `dependencyAge` section's exceptions, checked: a list of `{ name,
  * reason, version, until }`. `name` is a package or tool name, `*` matching

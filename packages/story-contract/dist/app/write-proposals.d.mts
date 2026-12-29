@@ -6,7 +6,7 @@ export declare const REJECTED = "rejected";
 export type ProposalDirs = {
     readonly steps: string;
     readonly overrides: string;
-    /** Absolute paths the generated test imports: the testing helpers, the app's strings and map. */
+    /** What the generated test imports the testing helpers by. */
     readonly testing: string;
     readonly strings: string | null;
     readonly appMap: string | null;

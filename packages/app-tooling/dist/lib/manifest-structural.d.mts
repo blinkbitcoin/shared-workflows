@@ -19,9 +19,7 @@ export declare function structuralManifests(files: any, readAt: any, readNow: an
  * @param {{ cwd?: any, env?: any, exec?: typeof execFileSync }} [options]
  */
 export declare function readAtRef(ref: any, file: any, { cwd, env, exec }?: {
-    cwd?: any;
-    env?: any;
-    exec?: typeof execFileSync;
+    exec?: typeof execFileSync | undefined;
 }): any;
 /** The manifest at the path `file`; undefined when it is deleted or no longer valid JSON. */
 export declare function readWorkingCopy(file: any): any;

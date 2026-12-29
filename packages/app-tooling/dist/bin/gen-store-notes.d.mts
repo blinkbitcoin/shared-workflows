@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from 'node:child_process';
-import { rewriteNotes } from '../lib/store-notes-rewrite.mjs';
+import { rewriteNotes } from '../lib/store-notes-rewrite.mts';
 /** Store caps, in characters -- which is how both stores count. */
 export declare const STORE_LIMITS: {
     testflight: number;

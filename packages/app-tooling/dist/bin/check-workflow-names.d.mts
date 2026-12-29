@@ -5,8 +5,8 @@ export declare function displayName(text: any): any;
 export declare function parseArgs(argv: any, cwd: any): {
     root: any;
     groups: {
-        prefix: string;
-        display: string;
+        prefix: string | undefined;
+        display: string | null;
     }[];
     minFiles: number;
 };

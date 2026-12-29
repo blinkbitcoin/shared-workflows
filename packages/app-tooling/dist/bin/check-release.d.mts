@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { existsSync } from 'node:fs';
-import { main as checkSkills } from './check-skills.mjs';
+import { main as checkSkills } from './check-skills.mts';
 /** The arguments, as `{ directory }`. */
 export declare function parseArgs(argv: any): {
     directory: string;

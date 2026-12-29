@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { BADGE_DIR, SUMMARY_PATH } from '../lib/badge.mjs';
+import { BADGE_DIR, SUMMARY_PATH } from '../lib/badge.mts';
 export { BADGE_DIR, SUMMARY_PATH };
 /** `--name value` out of argv, or `fallback`. */
 export declare function argValue(argv: any, name: any, fallback: any): any;

@@ -191,7 +191,7 @@ for src in "${FILES[@]}"; do
   base="$(basename "$src")"
 
   is_known_ios_size=0
-  printf ' %s ' "$IOS_SCREENSHOT_SIZES" | grep -q " $size " && is_known_ios_size=1
+  printf ' %s ' "$IOS_SCREENSHOT_SIZES" | grep " $size " > /dev/null && is_known_ios_size=1
 
   dest=""
   if [ "$PLATFORM" = "ios" ]; then

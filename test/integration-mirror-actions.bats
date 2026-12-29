@@ -29,7 +29,7 @@
 # the usage error. The shared cache's lock: a second run mirroring the same
 # repository at once waiting, saying so, for the first's lock and then fetching
 # nothing; a stale lock (its pid gone) cleared; a lock still held after the
-# wait, one another run is still clearing (its takeover directory), or a lock
+# wait, one another run is still clearing (its takeover file), or a lock
 # directory an older run left, failing and naming it and its fix, left in
 # place; a wait that is not a number failing; the lock released when a run
 # fails; and a new mirror created under a temporary name and renamed whole.

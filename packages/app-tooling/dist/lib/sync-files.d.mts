@@ -59,7 +59,7 @@ export declare function wantedCallers(stack: any, deps?: {}): {
  * its quotes), with its `# vX.Y.Z` when they carry one; null when no caller
  * calls shared-workflows.
  */
-export declare function existingRef(callers: any): string | null;
+export declare function existingRef(callers: any): string | null | undefined;
 /**
  * A caller starter at the app's ref (`<ref>` or `<sha> # vX.Y.Z`): every call
  * moved to it, each keeping its quotes, its `# vX.Y.Z` replaced by the ref's
@@ -99,12 +99,12 @@ export declare function miseBlock(versions?: any): string;
  */
 export declare function miseSynced(text: any, versions?: any): {
     text: any;
-    moved: string[];
+    moved: (string | undefined)[];
 };
 /** The line that brings in the shared targets. */
 export declare const MAKE_INCLUDE = "include node_modules/@blinkbitcoin/app-tooling/sync/app.mk";
 /** The targets sync/app.mk defines. */
-export declare function sharedTargets(text?: string): Set<string>;
+export declare function sharedTargets(text?: string): Set<string | undefined>;
 /**
  * The scripts of `scripts` that loop through sync/app.mk: each runs `make T`,
  * where T's recipe there is `pnpm <that script>`. A Makefile written before the
@@ -117,7 +117,7 @@ export declare function loopingScripts(scripts: any, text?: string): string[];
  * it or the package is not installed. `read` returns a file's text or null.
  * Their names and descriptions are the package's, so an app's checks spare them.
  */
-export declare function includedSharedTargets(root: any, read: any): Set<any>;
+export declare function includedSharedTargets(root: any, read: any): Set<unknown>;
 /**
  * The Makefile block: `check-code`, `check` and `ci` over the gates CI runs for
  * this app, given as `{ checks, unit }`, the package scripts of each profile in
@@ -128,7 +128,7 @@ export declare function includedSharedTargets(root: any, read: any): Set<any>;
 export declare function makeBlock({ checks, unit }: {
     checks: any;
     unit: any;
-}, shared?: Set<string>): string;
+}, shared?: Set<string | undefined>): string;
 /**
  * The Makefile as it should be, as `{ text, foreign }`: `text` is null when it
  * already is; `foreign` is true when the app's own Makefile does not include

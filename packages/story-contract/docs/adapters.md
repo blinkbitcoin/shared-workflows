@@ -1,7 +1,7 @@
 # Authoring an adapter
 
 An adapter implements one port from `src/ports/`. It may use Node built-ins and packages;
-nothing else in `src/` may (see [architecture](architecture.md)).
+`domain`, `ports`, `app` and `dsl` may not (see [architecture](architecture.md)).
 
 1. Put it in `src/adapters/<name>.mts` and export a factory returning the port, such as
    `export const fooSource = (options: FooOptions): StorySource => ({ … })`.

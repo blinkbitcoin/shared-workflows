@@ -1,4 +1,4 @@
-import { sourceFiles } from './sync-removal.mjs';
+import { sourceFiles } from './sync-removal.mts';
 /**
  * The names ESLint reads a configuration from: the flat ones, then the legacy
  * .eslintrc ones, which React Native's own template still writes.
@@ -23,7 +23,7 @@ export declare const ESLINT: {
 };
 /** What to remove of ESLint (removalPlan): its files, packages, the ones that stay, its scripts and the eslintConfig key. */
 export declare function eslintPlan(pkg: any, root: any, io: any, list?: typeof sourceFiles): {
-    files: string[];
+    files: any[];
     packages: {
         name: string;
         field: string;
@@ -34,7 +34,7 @@ export declare function eslintPlan(pkg: any, root: any, io: any, list?: typeof s
     }[];
     scripts: {
         name: string;
-        have: any;
+        have: unknown;
         want: any;
     }[];
     configKey: boolean;

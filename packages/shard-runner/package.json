@@ -1,6 +1,6 @@
 {
   "name": "@blinkbitcoin/shard-runner",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Pluggable on-demand E2E runner toolbox: shard user-story flows by namespace, area, group, or family and execute across Namespace.so, local parallel emulators, or custom providers.",
   "license": "MIT",
   "type": "module",
@@ -13,39 +13,52 @@
     "registry": "https://npm.pkg.github.com"
   },
   "files": [
-    "bin",
-    "lib",
+    "dist",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
   ],
   "bin": {
-    "shard-runner": "./bin/shard-runner.mjs"
+    "shard-runner": "./dist/cli/main.mjs"
   },
   "exports": {
     ".": {
-      "types": "./lib/index.d.mts",
-      "default": "./lib/index.mjs"
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
     },
     "./sharding": {
-      "types": "./lib/sharding.d.mts",
-      "default": "./lib/sharding.mjs"
+      "types": "./dist/sharding.d.mts",
+      "default": "./dist/sharding.mjs"
     },
     "./orchestrator": {
-      "types": "./lib/orchestrator.d.mts",
-      "default": "./lib/orchestrator.mjs"
+      "types": "./dist/orchestrator.d.mts",
+      "default": "./dist/orchestrator.mjs"
     },
     "./providers/namespace": {
-      "types": "./lib/providers/namespace.d.mts",
-      "default": "./lib/providers/namespace.mjs"
+      "types": "./dist/providers/namespace.d.mts",
+      "default": "./dist/providers/namespace.mjs"
     },
     "./providers/local": {
-      "types": "./lib/providers/local.d.mts",
-      "default": "./lib/providers/local.mjs"
+      "types": "./dist/providers/local.d.mts",
+      "default": "./dist/providers/local.mjs"
     },
     "./package.json": "./package.json"
   },
   "engines": {
     "node": ">=26"
+  },
+  "packageManager": "pnpm@12.23.0",
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/cli/main.mjs",
+    "test": "node --test --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 'test/**/*.test.mts'",
+    "lint": "biome check . && oxlint --deny-warnings .",
+    "typecheck": "tsc -p .",
+    "check": "pnpm lint && pnpm typecheck && pnpm test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/node": "26.6.11",
+    "oxlint": "1.98.0",
+    "typescript": "7.1.2"
   }
 }

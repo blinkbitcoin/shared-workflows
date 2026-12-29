@@ -24,8 +24,9 @@
 // imported, so the app's oxlint.config.mts wraps the result in oxlint's own
 // defineConfig.
 
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_OPTIONS as A11Y_DEFAULT_OPTIONS, type A11yOptions } from './oxlint-a11y.mjs';
+import { DEFAULT_OPTIONS as A11Y_DEFAULT_OPTIONS, type A11yOptions } from './oxlint-a11y.mts';
 
 export { A11Y_DEFAULT_OPTIONS };
 
@@ -169,7 +170,8 @@ export const ESLINT_RULES_NOT_CARRIED: Record<string, string> = {
   'import/no-unresolved': 'oxlint has no such rule; `tsc` reports an import it cannot resolve',
   'import/export': 'experimental in oxlint (nursery); `tsc` reports a duplicate export',
   'react/jsx-uses-react': "only marks React as used for ESLint's no-unused-vars; the JSX transform needs no import",
-  'react/jsx-uses-vars': "only marks JSX names as used for ESLint's no-unused-vars; Biome's noUnusedVariables reads JSX itself",
+  'react/jsx-uses-vars':
+    "only marks JSX names as used for ESLint's no-unused-vars; Biome's noUnusedVariables reads JSX itself",
   'react/no-deprecated': 'type-aware in oxlint (needs oxlint-tsgolint), which the lint gate does not run',
   'react/require-render-return': 'experimental in oxlint (nursery), and only about class components',
   'react-hooks/config': "validates the React Compiler's own options; no app of the family configures the compiler",
@@ -177,26 +179,35 @@ export const ESLINT_RULES_NOT_CARRIED: Record<string, string> = {
 };
 
 /** The a11y plugin, by its path in the installed package: oxlint loads a path as it is. */
-export const A11Y_PLUGIN: string = fileURLToPath(new URL('./oxlint-a11y.mjs', import.meta.url));
+export const A11Y_PLUGIN: string = fileURLToPath(
+  new URL(`./oxlint-a11y${path.extname(import.meta.url)}`, import.meta.url),
+);
 
 /** The rule the a11y plugin carries, as the preset turns it on. */
 export const A11Y_RULE = 'a11y/accessible-name' as const;
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Throws a TypeError naming what is wrong with the app's `rules` and `overrides`. */
 function validateAppRules(rules: unknown, overrides: unknown): asserts overrides is Override[] {
   if (!isObject(rules)) throw new TypeError('createOxlintConfig: `rules` must be an object of rule name to setting');
-  if (!Array.isArray(overrides)) throw new TypeError('createOxlintConfig: `overrides` must be an array of { files, rules }');
+  if (!Array.isArray(overrides))
+    throw new TypeError('createOxlintConfig: `overrides` must be an array of { files, rules }');
   overrides.forEach((override, index) => {
-    if (!isObject(override)) throw new TypeError(`createOxlintConfig: overrides[${index}] must be an object with \`files\` and \`rules\``);
-    if (!Array.isArray(override.files)) throw new TypeError(`createOxlintConfig: overrides[${index}].files must be an array of glob patterns`);
-    if (!isObject(override.rules)) throw new TypeError(`createOxlintConfig: overrides[${index}].rules must be an object of rule name to setting`);
+    if (!isObject(override))
+      throw new TypeError(`createOxlintConfig: overrides[${index}] must be an object with \`files\` and \`rules\``);
+    if (!Array.isArray(override.files))
+      throw new TypeError(`createOxlintConfig: overrides[${index}].files must be an array of glob patterns`);
+    if (!isObject(override.rules))
+      throw new TypeError(`createOxlintConfig: overrides[${index}].rules must be an object of rule name to setting`);
   });
 }
 
 type A11yKey = keyof A11yOptions;
-const A11Y_PATTERNS = (Object.keys(A11Y_DEFAULT_OPTIONS) as A11yKey[]).filter((key) => typeof A11Y_DEFAULT_OPTIONS[key] === 'string');
+const A11Y_PATTERNS = (Object.keys(A11Y_DEFAULT_OPTIONS) as A11yKey[]).filter(
+  (key) => typeof A11Y_DEFAULT_OPTIONS[key] === 'string',
+);
 
 /**
  * Throws a TypeError naming what is wrong with the app's `a11y`. With
@@ -204,7 +215,11 @@ const A11Y_PATTERNS = (Object.keys(A11Y_DEFAULT_OPTIONS) as A11yKey[]).filter((k
  * still names its rule (an override kept from adopting it file by file) stops
  * oxlint on every file with "Plugin 'a11y' not found": that entry is named.
  */
-function validateA11y(a11y: unknown, rules: Record<string, RuleSetting>, overrides: Override[]): asserts a11y is false | Partial<A11yOptions> {
+function validateA11y(
+  a11y: unknown,
+  rules: Record<string, RuleSetting>,
+  overrides: Override[],
+): asserts a11y is false | Partial<A11yOptions> {
   if (a11y === false) {
     const leftovers = [rules, ...overrides.map((override) => override.rules)];
     const index = leftovers.findIndex((entry) => Object.hasOwn(entry, A11Y_RULE));
@@ -214,13 +229,17 @@ function validateA11y(a11y: unknown, rules: Record<string, RuleSetting>, overrid
       `createOxlintConfig: ${where}['${A11Y_RULE}'] names a rule that a11y: false leaves out (oxlint stops with "Plugin 'a11y' not found"): remove the entry`,
     );
   }
-  if (!isObject(a11y)) throw new TypeError('createOxlintConfig: `a11y` must be false or an object of a11y/accessible-name options');
+  if (!isObject(a11y))
+    throw new TypeError('createOxlintConfig: `a11y` must be false or an object of a11y/accessible-name options');
   for (const [key, value] of Object.entries(a11y)) {
     if (!Object.hasOwn(A11Y_DEFAULT_OPTIONS, key)) {
-      throw new TypeError(`createOxlintConfig: a11y.${key} is not an a11y/accessible-name option (${Object.keys(A11Y_DEFAULT_OPTIONS).join(', ')})`);
+      throw new TypeError(
+        `createOxlintConfig: a11y.${key} is not an a11y/accessible-name option (${Object.keys(A11Y_DEFAULT_OPTIONS).join(', ')})`,
+      );
     }
     if (A11Y_PATTERNS.includes(key as A11yKey)) {
-      if (typeof value !== 'string') throw new TypeError(`createOxlintConfig: a11y.${key} must be a regular expression, as a string`);
+      if (typeof value !== 'string')
+        throw new TypeError(`createOxlintConfig: a11y.${key} must be a regular expression, as a string`);
       try {
         new RegExp(value);
       } catch (error) {
@@ -242,7 +261,9 @@ function a11yRule(a11y: Partial<A11yOptions>): RuleSetting {
   const options = Object.fromEntries(
     (Object.entries(a11y) as [A11yKey, string | string[]][]).map(([key, value]) => [
       key,
-      A11Y_PATTERNS.includes(key) ? value : [...new Set([...(A11Y_DEFAULT_OPTIONS[key] as string[]), ...(value as string[])])],
+      A11Y_PATTERNS.includes(key)
+        ? value
+        : [...new Set([...(A11Y_DEFAULT_OPTIONS[key] as string[]), ...(value as string[])])],
     ]),
   );
   return ['error', options];
@@ -252,11 +273,19 @@ function a11yRule(a11y: Partial<A11yOptions>): RuleSetting {
  * The effective oxlint configuration: the preset's, with the app's options
  * (OxlintPresetOptions, each described there) applied over it.
  */
-export function createOxlintConfig({ ignores = [], stack = 'expo', rules = {}, overrides = [], a11y = {} }: OxlintPresetOptions = {}): OxlintPresetConfig {
+export function createOxlintConfig({
+  ignores = [],
+  stack = 'expo',
+  rules = {},
+  overrides = [],
+  a11y = {},
+}: OxlintPresetOptions = {}): OxlintPresetConfig {
   validateAppRules(rules, overrides);
   validateA11y(a11y, rules, overrides);
   const expo = stack === 'expo';
-  const presetRules = expo ? RULES : Object.fromEntries(Object.entries(RULES).filter(([name]) => !name.startsWith('expo/')));
+  const presetRules = expo
+    ? RULES
+    : Object.fromEntries(Object.entries(RULES).filter(([name]) => !name.startsWith('expo/')));
   const a11yRules: Record<string, RuleSetting> = a11y === false ? {} : { [A11Y_RULE]: a11yRule(a11y) };
   return {
     plugins: ['import', 'react', 'typescript'],
@@ -264,6 +293,9 @@ export function createOxlintConfig({ ignores = [], stack = 'expo', rules = {}, o
     categories: { correctness: 'off' },
     ignorePatterns: [...IGNORES, ...ignores],
     rules: { ...presetRules, ...a11yRules, ...rules },
-    overrides: [{ files: TYPESCRIPT_FILES, rules: TYPESCRIPT_RULES }, ...overrides.map((override) => ({ files: [...override.files], rules: { ...override.rules } }))],
+    overrides: [
+      { files: TYPESCRIPT_FILES, rules: TYPESCRIPT_RULES },
+      ...overrides.map((override) => ({ files: [...override.files], rules: { ...override.rules } })),
+    ],
   };
 }

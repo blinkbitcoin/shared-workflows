@@ -23,6 +23,7 @@
 // installed, whatever the app's node_modules hold. Nothing of oxlint's is
 // imported, so the app's oxlint.config.mts wraps the result in oxlint's own
 // defineConfig.
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_OPTIONS as A11Y_DEFAULT_OPTIONS } from './oxlint-a11y.mjs';
 export { A11Y_DEFAULT_OPTIONS };
@@ -123,7 +124,7 @@ export const ESLINT_RULES_NOT_CARRIED = {
     'react-hooks/gating': "validates the React Compiler's gating option; no app of the family configures the compiler",
 };
 /** The a11y plugin, by its path in the installed package: oxlint loads a path as it is. */
-export const A11Y_PLUGIN = fileURLToPath(new URL('./oxlint-a11y.mjs', import.meta.url));
+export const A11Y_PLUGIN = fileURLToPath(new URL(`./oxlint-a11y${path.extname(import.meta.url)}`, import.meta.url));
 /** The rule the a11y plugin carries, as the preset turns it on. */
 export const A11Y_RULE = 'a11y/accessible-name';
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);

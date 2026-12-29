@@ -73,10 +73,10 @@ Steps declined because the app map cannot reach the screen they name are not sen
 the map's to grow.
 
 - **Shared, first, the same for every request** (where a provider caches it): the rules; the
-  DSL as the library documents and types it (`docs/steps.md`, `src/dsl/actions.mts`,
-  `src/dsl/steps.mts`, `src/domain/step-definition.mts` (the builder's context),
-  `src/domain/ir.mts`, `src/domain/requirements.mts`, read from the
-  library itself, so it never drifts); the consumer's step modules, as examples; the helper
+  DSL as the library documents and types it (`docs/steps.md`, `dist/dsl/actions.d.mts`,
+  `dist/dsl/steps.d.mts`, `dist/domain/step-definition.d.mts` (the builder's context),
+  `dist/domain/ir.d.mts`, `dist/domain/requirements.d.mts`, read from the
+  installed package itself, so it never drifts); the consumer's step modules, as examples; the helper
   modules they import (app strings); the app's strings from the `StringCatalog` (those up to
   120 characters: labels, not articles), so quoted text is exact; and the app map as
   `AppMap.describe` renders it, one line per navigator and per screen (route, navigator,
@@ -99,8 +99,9 @@ Nothing a model writes is trusted. A proposed step must pass, in order:
    since the next checks load it; every example is a pending line of its batch, and its
    actions parse as IR actions.
 2. **Type check:** the module as written (its imports generated from the names it uses: the
-   DSL's and the helper modules', never written by the model), checked by the library's
-   TypeScript with the consumer's strict options. A definition a type error points at is
+   DSL's, by its package name, and the helper modules', never written by the model), checked
+   by the app's own TypeScript (`propose` fails, saying what to add, in an app without
+   `typescript`) with the consumer's strict options. A definition a type error points at is
    dropped and the rest checked again.
 3. **Step tester:** the live library plus the definition, with the app's strings and map: each
    example line must resolve to exactly the proposed actions, and no live definition may

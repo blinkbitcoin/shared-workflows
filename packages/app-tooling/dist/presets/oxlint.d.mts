@@ -1,4 +1,4 @@
-import { DEFAULT_OPTIONS as A11Y_DEFAULT_OPTIONS, type A11yOptions } from './oxlint-a11y.mjs';
+import { DEFAULT_OPTIONS as A11Y_DEFAULT_OPTIONS, type A11yOptions } from './oxlint-a11y.mts';
 export { A11Y_DEFAULT_OPTIONS };
 /** A rule's level, alone or with its options. */
 export type RuleSetting = 'off' | 'warn' | 'error' | ['off' | 'warn' | 'error', ...unknown[]];

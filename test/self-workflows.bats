@@ -92,6 +92,32 @@ RELEASE="$REPO_ROOT/.github/workflows/self-release.yml"
   [ "$lanes" -lt "$publish" ] || fail "make test-fastlane runs at step $lanes, after npm publish at step $publish"
 }
 
+# The TypeScript packages each have a suite of their own, which is also what
+# holds the committed dist/ they publish to its source.
+@test "self-release.yml tests story-contract and shard-runner before it publishes them" {
+  require_cmd yq
+  local package steps suite publish
+  for package in story-contract shard-runner; do
+    steps=".jobs.\"publish-$package\".steps | to_entries[]"
+    suite="$(yq -r "$steps | select(.value.run == \"make test-$package\") | .key" "$RELEASE")"
+    publish="$(yq -r "$steps | select((.value.run // \"\") | test(\"^npm publish\")) | .key" "$RELEASE")"
+    [ -n "$suite" ] || fail "publish-$package does not run make test-$package"
+    [ -n "$publish" ] || fail "publish-$package no longer runs npm publish; update this test"
+    [ "$suite" -lt "$publish" ] || fail "make test-$package runs at step $suite, after npm publish at step $publish"
+  done
+}
+
+@test "self-unit.yml runs every suite make test runs" {
+  require_cmd yq
+  local suites suite runs
+  suites="$(sed -n 's/^test:\([^#]*\)##.*/\1/p' "$REPO_ROOT/Makefile")"
+  contains "$suites" "test-shard-runner" || fail "make test names no suites, or not shard-runner's: $suites"
+  runs="$(yq -r '.jobs[].steps[].run // ""' "$REPO_ROOT/.github/workflows/self-unit.yml")"
+  for suite in $suites; do
+    grep -qxF "make $suite" <<< "$runs" || fail "no job of self-unit.yml runs make $suite"
+  done
+}
+
 # The caller permissions table ships in the package, and the comparison with the
 # workflows lives in make test-scripts, which the publish job does not run.
 @test "publish-app-tooling checks the caller permissions table before it publishes" {

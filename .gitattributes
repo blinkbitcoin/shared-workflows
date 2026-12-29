@@ -1,4 +1,5 @@
-# The built code under each package's dist/ is generated from its src/ (make
-# build-packages), committed so an app can install the package from git: GitHub
-# folds it in a diff and leaves it out of the language statistics.
-packages/*/dist/** linguist-generated=true
+# The compiled packages, committed because apps install them from a commit of this repository.
+# GitHub folds generated files in a pull request; each package's test/unit/dist.test.mts holds
+# them current.
+packages/shard-runner/dist/** linguist-generated=true
+packages/story-contract/dist/** linguist-generated=true

@@ -5,7 +5,7 @@
  * onto REQUESTS as `{ url, body }`; a body that is not JSON gets 400 and is
  * neither recorded nor passed to `reply`.
  */
-export declare function stubHandler(reply: any, requests?: any[]): (request: any, response: any) => void;
+export declare function stubHandler(reply: any, requests?: never[]): (request: any, response: any) => void;
 /**
  * Starts the stub on a free port on the loopback interface, answering with
  * `reply` (see stubHandler). Resolves to the requests seen so far, the base
@@ -14,7 +14,7 @@ export declare function stubHandler(reply: any, requests?: any[]): (request: any
 export declare function startOpenAiStub(reply: any): Promise<{
     requests: any[];
     baseUrl: string;
-    close: () => Promise<any>;
+    close: () => Promise<unknown>;
 }>;
 /** The system message of a chat completions request body, or '' when it has none. */
 export declare function systemPrompt(body: any): any;

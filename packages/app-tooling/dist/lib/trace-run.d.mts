@@ -12,7 +12,7 @@ export declare const SORTS: string[];
 /** A run's URL as `{ repository, runId, attempt }`, the attempt only when the URL names one; null otherwise. */
 export declare function parseRunUrl(text: any): {
     repository: string;
-    runId: string;
+    runId: string | undefined;
 } | null;
 /**
  * The run the words name: a run URL, `owner/repository run-id`, or - when
@@ -80,7 +80,7 @@ export declare function analyse(run: any, rawJobs: any, now: any): {
  */
 export declare function tracePhases(log: any): {
     at: number;
-    name: string;
+    name: string | undefined;
     s: number;
 }[];
 /**
@@ -125,8 +125,7 @@ export declare function renderComparison(rows: any, report: any, other: any, top
  * @param {{ top?: number, comparison?: any }} [options]
  */
 export declare function toJson(report: any, { top, comparison }?: {
-    top?: number;
-    comparison?: any;
+    top?: number | undefined;
 }): {
     run: any;
     jobs: any;

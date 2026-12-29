@@ -1,4 +1,4 @@
-import { sourceFiles } from './sync-removal.mjs';
+import { sourceFiles } from './sync-removal.mts';
 /**
  * The names Prettier reads a configuration from (prettier.io/docs/configuration):
  * .prettierrc, as JSON or YAML, and its other forms, then prettier.config.*.
@@ -20,7 +20,7 @@ export declare const PRETTIER: {
 };
 /** What to remove of Prettier (removalPlan): its files, packages, the ones that stay, its scripts and the prettier key. */
 export declare function prettierPlan(pkg: any, root: any, io: any, list?: typeof sourceFiles): {
-    files: string[];
+    files: any[];
     packages: {
         name: string;
         field: string;
@@ -31,7 +31,7 @@ export declare function prettierPlan(pkg: any, root: any, io: any, list?: typeof
     }[];
     scripts: {
         name: string;
-        have: any;
+        have: unknown;
         want: any;
     }[];
     configKey: boolean;

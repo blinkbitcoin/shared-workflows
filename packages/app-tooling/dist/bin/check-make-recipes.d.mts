@@ -6,7 +6,7 @@
  */
 export declare function parseMakefile(text: any): {
     rules: {
-        target: string;
+        target: string | undefined;
         line: any;
         recipe: never[];
     }[];
@@ -28,12 +28,12 @@ declare const readOrNull: (file: any) => string | null;
  * in, as make itself resolves it. A missing include is reported, not skipped: a
  * fragment that is not there is a fragment nobody checked.
  */
-export declare function collectRules(file: any, read: any, root?: string, seen?: Set<any>): {
+export declare function collectRules(file: any, read: any, root?: string, seen?: Set<unknown>): {
     rules: never[];
     missing: any[];
 } | {
     rules: {
-        target: string;
+        target: string | undefined;
         line: any;
         recipe: never[];
         file: any;

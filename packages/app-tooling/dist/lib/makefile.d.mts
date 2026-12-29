@@ -6,7 +6,7 @@ export declare function includedPaths(line: any): string[] | null;
  * directory make runs in, as make resolves them; each file is read once, so an
  * include cycle ends.
  */
-export declare function expandIncludes(file: any, read: any, root?: string, seen?: Set<any>): any;
+export declare function expandIncludes(file: any, read: any, root?: string, seen?: Set<unknown>): any;
 /** The `##`-documented targets of a Makefile's text, as `[{ target, description }]`, in file order. */
 export declare function documentedTargets(text: any): {
     target: any;

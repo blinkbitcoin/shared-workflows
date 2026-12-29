@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 /** Printable ASCII runs of at least `min` bytes, as `strings` would find them. */
 export declare const printableRuns: (buffer: any, min?: number) => any[];
 /** Build-time and release variable names .env.example mentions: never allowed in the bundle. */
-export declare const privateNames: (envExample: any) => any[];
+export declare const privateNames: (envExample: any) => unknown[];
 export declare const SECRET_SHAPES: (string | RegExp)[][];
 /** A stable name for an exported bundle's location. */
 export declare const bundleUri: (file: any) => any;

@@ -1,1 +1,1 @@
-export { main } from '../bin/check-ports.mjs';
+export { main } from '../bin/check-ports.mts';

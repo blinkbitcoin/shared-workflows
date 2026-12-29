@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { yamlList } from '../lib/codeql-config.mjs';
+import { yamlList } from '../lib/codeql-config.mts';
 export { yamlList };
 export declare const DEFAULT_CONFIG: string;
 /**

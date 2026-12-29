@@ -10,9 +10,8 @@ import { writeFileSync } from 'node:fs';
 export declare const pnpmFailed: (command: any) => string;
 /**
  * The version of the copy of this package installed in the app when it has no
- * sync-tooling (pinned before sync-tooling shipped, as v0 is until the release
- * after shared-workflows v0.30.0), else null: not installed, unreadable, or
- * with sync-tooling.
+ * sync-tooling (pinned before shared-workflows v0.31.0, the first release that
+ * has it), else null: not installed, unreadable, or with sync-tooling.
  */
 export declare function predatesSyncTooling(root: any, io: any): string | null;
 /** Why `pnpm exec sync-tooling` is not found in an app whose copy is `version`, and how to move on. */
@@ -83,9 +82,7 @@ export declare function notAClone(dir: any, io: any): string | null;
  * of its workflows from a file of its own, and at the ref its callers pin.
  */
 export declare function plan(given: any, contract: any, devDependencies: any): {
-    missingScripts: {
-        prepare: string;
-    };
+    missingScripts: {};
     scriptsWithoutSharedCommand: any[];
     differing: {
         name: string;
@@ -108,7 +105,7 @@ export declare function plan(given: any, contract: any, devDependencies: any): {
     gitignore: string[];
     mise: {
         text: any;
-        moved: string[];
+        moved: (string | undefined)[];
     } | null;
     hooksNotInstalled: boolean;
     makefile: {
@@ -130,7 +127,7 @@ export declare function plan(given: any, contract: any, devDependencies: any): {
             rewritten: {};
             changed: {
                 name: string;
-                have: any;
+                have: unknown;
                 want: any;
             }[];
             stillOtherManager: {
@@ -151,7 +148,7 @@ export declare function plan(given: any, contract: any, devDependencies: any): {
     tsconfig: string[];
     runners: any;
     eslint: {
-        files: string[];
+        files: any[];
         packages: {
             name: string;
             field: string;
@@ -162,13 +159,13 @@ export declare function plan(given: any, contract: any, devDependencies: any): {
         }[];
         scripts: {
             name: string;
-            have: any;
+            have: unknown;
             want: any;
         }[];
         configKey: boolean;
     };
     prettier: {
-        files: string[];
+        files: any[];
         packages: {
             name: string;
             field: string;
@@ -179,7 +176,7 @@ export declare function plan(given: any, contract: any, devDependencies: any): {
         }[];
         scripts: {
             name: string;
-            have: any;
+            have: unknown;
             want: any;
         }[];
         configKey: boolean;

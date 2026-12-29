@@ -21,18 +21,24 @@ export const ACTION_FIELDS = {
     runFixture: ['name', 'params'],
     setDevSwitch: ['name', 'on'],
 };
-const SELECTOR_KINDS = new Set([
-    'text',
-    'dynamicText',
-    'textStartsWith',
-    'textMatches',
-    'dynamicTextMatches',
-    'a11yLabel',
-    'designId',
-]);
+/** Every kind of selector, each once: a kind added to `Selector` does not compile until it is here. */
+const KINDS = {
+    text: true,
+    dynamicText: true,
+    textStartsWith: true,
+    textMatches: true,
+    dynamicTextMatches: true,
+    a11yLabel: true,
+    testId: true,
+    designId: true,
+};
+/** The kinds of selector, as an override or an app map spells them. */
+export const SELECTOR_KINDS = Object.keys(KINDS);
+/** What a selector is, for the message of whatever reads one and finds something else. */
+export const SELECTOR_SHAPE = `{ kind: ${SELECTOR_KINDS.join(' | ')}, value: "…" }`;
 export const isSelector = (value) => typeof value === 'object' &&
     value !== null &&
-    SELECTOR_KINDS.has(value.kind) &&
+    Object.hasOwn(KINDS, value.kind) &&
     typeof value.value === 'string';
 /** Every selector an action names, in field order. */
 export const selectorsOf = (action) => [

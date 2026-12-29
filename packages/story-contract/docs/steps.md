@@ -1,12 +1,20 @@
 # Writing steps
 
 A consumer's step library is a directory of modules (the config's `contract.steps`), each
-default-exporting a list of step definitions written with the DSL in `src/dsl/index.mts`.
+default-exporting a list of step definitions written with the DSL in `@blinkbitcoin/story-contract/dsl`.
 Test files in the directory (`*.test.mts`, `*.spec.*`) and subdirectories (such as the
 LLM proposer's `proposed/`) are not loaded as steps.
 
 ```ts
-import { device, expectVisible, Given, step, tap, text, Then } from '…/src/dsl/index.mts';
+import {
+  device,
+  expectVisible,
+  Given,
+  step,
+  tap,
+  text,
+  Then,
+} from '@blinkbitcoin/story-contract/dsl';
 
 export default [
   step('I tap {string}', (label) => [tap(text(label))]),
@@ -28,7 +36,7 @@ export default [
   actions, or **null to decline** the step, such as a navigation step naming a screen the
   app map cannot reach; a declined step leaves its scenario pending and is listed in
   `pending-steps.md`.
-- **Actions:** `launch`, `tap`, `type`, `expectVisible`, `expectNotVisible`,
+- **Actions:** `launch`, `tap`, `type`, `expectVisible`, `expectNotVisible`, `expectBelow`,
   `expectEnabled`/`expectDisabled`, `scroll`, `swipe` (from an element, such as a slider's
   handle, or across the screen), `setSwitch` (turns a switch on or off unless it already is, then checks it;
   `after`, what the app asks for after the tap before the switch shows its new state, such as
@@ -37,15 +45,30 @@ export default [
   which reads the same and is never checked, cannot stand in for it), `expectSwitch`, `setNetwork` (airplane mode off or
   on; a flow that uses it is put back online when it ends), `back`, `openLink`, `background`,
   `hideKeyboard`, `wait`, `runFixture`, `setDevSwitch`. **Selectors:** `text`, `a11y` (an accessibility label),
+  `dynamicText` and `dynamicTextMatches` (runtime text, not checked against the app's strings),
   `textStartsWith` (a literal prefix, for a label with an amount or a name after it),
-  `textMatches` (a regular expression the whole text must match) and `designId`
-  (reserved; no strategy resolves it yet). The Maestro emitter writes every one as Maestro's
+  `textMatches` (a regular expression the whole text must match), `testId` (the element's own
+  id, below) and `designId` (reserved; no strategy resolves it yet). The Maestro emitter
+  writes every text selector as Maestro's
   regex `text`: exact text and labels escaped, a prefix as `<escaped prefix>.*`, a pattern as
   it is. Maestro matches text whatever its case, so a tap, a scroll or a check on a text or
   label prefers it in the story's case (`(?-i)`): a section heading "Security and Privacy"
   over its row "Security and privacy" is then not tapped for the row. When the screen has
   the text only in another case, the flow still matches it, and `run` warns
   (`<variant>: <text> is on screen only in another case`, also in `run.json`'s `warnings`).
+- **Element ids:** `testId('pin-key-1')` (`{ kind: testId, value: pin-key-1 }` in an override
+  or an app map) finds an element by the id the app gives it: `testID` in React Native, which
+  Android shows as the resource id and iOS as the accessibility identifier. It is for
+  elements that read the same and so cannot be told apart by text or label, such as two keys
+  of a keypad that show the same digit: write it in a step library or an override, where a
+  story's own words cannot name the element. Prefer `text` and `a11y` everywhere else: they
+  name what the user sees and are checked against the app's strings, while an id is the app's
+  own name for an element, is checked against nothing before the flow runs, and breaks when
+  the app renames it. Every action that names an element takes one. The Maestro emitter
+  writes it as Maestro's `id`, which Maestro reads as a regular expression matched in any
+  case, so the id is escaped and held to its own case (`id: (?-i)pin-key-1`): it matches that
+  id alone, with no fallback to another case and no warning. A switch found by its id is the
+  switch itself, so `setSwitch` and `expectSwitch` look for nothing to its left.
 - **Options:** `requires` (below), `fixtures` (fixtures run before the step's own actions:
   `fixtures: [fixture('account', { kind: 'custodial' })]`) and `priority`.
   With a `fixtureCatalog` (cli.md), a step whose actions ask for a fixture or a parameter the
@@ -107,6 +130,29 @@ pending with that reason, and no flow can pass it early. A landmark shows the sc
 it cannot show that data the screen loads afterwards has come, which only the app can
 signal. The step tester (`stepTester`) checks a step on its own as if its screen had drawn.
 
+For a React Navigation app, `@blinkbitcoin/story-contract/react-navigation` generates the map:
+`runAppMap`, called from a script of the app's own, reads `app/navigation/root-navigator.tsx`
+and `user-stories/adapter/app-map.overrides.json` and writes
+`user-stories/adapter/app-map.json` (with `--check`, fails when that is stale). The module
+`contract.appMap` names default-exports it.
+
+## Standard steps and preconditions
+
+`@blinkbitcoin/story-contract/steps` has ready definitions that name no app: `standardSteps()`,
+or its parts `standardInteractionSteps()`, `standardNavigationSteps()`,
+`standardLifecycleSteps()` and `standardAssertionSteps()`. A module of the library exports
+them (`export default [...standardSteps()];`). A definition of your own that matches the same
+step is ambiguous unless its `priority` is higher.
+
+`scenarioPreconditions(table, build)`, from the DSL, makes a `Given` of each plain-English
+phrase in a table of phrase to key, so a story never spells the key:
+
+```ts
+export default scenarioPreconditions({ 'the service is down': 'server-down' }, (key) => [
+  runFixture(key),
+]);
+```
+
 ## Matching is deterministic
 
 A step two definitions match is an error naming both (expression and module), unless their
@@ -126,7 +172,8 @@ followed by punctuation (`textStartsWith('Language: ')`, as a Settings row write
 before its value), and a pattern that is one of the app's texts with `.*` before or after it
 (`textMatches('.*Level ONE')`, text that ends with a filled-in `Level {level}`). A miss leaves the scenario pending with the reason "text
 not in app", listed under "Text not in the app" in `pending-steps.md`, rather than failing on
-an emulator. Typed text (`type(…)`) is data and is not checked.
+an emulator. Typed text (`type(…)`), `dynamicText(…)` and `dynamicTextMatches(…)` are data and
+are not checked.
 
 ## Requirements
 
@@ -155,18 +202,30 @@ requires: [physical-device:camera] # optional
 actions:
   - { kind: tap, target: { kind: text, value: Scan } }
   - { kind: expectVisible, target: { kind: a11yLabel, value: Camera } }
+  - { kind: tap, target: { kind: testId, value: pin-key-1 } } # by the element's own id
 ```
 
 An override wins over the step library. Once the scenario changes upstream its hash no longer
-matches, and compiling fails naming the file until someone reviews the override and updates
-the hash. An override no scenario has (a renamed one) fails too.
+matches: the scenario is held at `needs-review`, with no flow, until someone reviews the
+override and updates the hash. An override no scenario has (a renamed one) is listed for
+review. Neither fails a compile ([namespaces.md](namespaces.md#stale-and-orphaned-reviewed-entries)).
+
+An action is `{ kind, … }` with the fields `src/domain/ir.mts` gives its kind, and what it
+acts on (`target`, and `anchor`, `until` or `from` where the action has one) is a selector,
+`{ kind, value }`: its kind one of `text`, `dynamicText`, `textStartsWith`, `textMatches`,
+`dynamicTextMatches`, `a11yLabel`, `testId` and `designId`, its value text. A value YAML
+reads as a number goes in quotes (`value: "1"`). `null` stands for no element where an action
+allows it: typing into the focused field (`type`), a scroll down once (`scroll`), a swipe
+across the screen (`swipe`). An override with a selector that is none of these fails naming
+the file, the action and the field, and so does the app map; the actions a `setSwitch` lists
+under `after` are held to the same rules.
 
 ## Testing a library
 
-`src/testing/index.mts` resolves step lines against a library exactly as `compile` does:
+`@blinkbitcoin/story-contract/testing` resolves step lines against a library exactly as `compile` does:
 
 ```ts
-import { i18nStringCatalog, jsonAppMap, stepTester } from '…/src/testing/index.mts';
+import { i18nStringCatalog, jsonAppMap, stepTester } from '@blinkbitcoin/story-contract/testing';
 
 const steps = stepTester(library, i18nStringCatalog(appStrings), jsonAppMap(appMap));
 assert.deepEqual(await steps.actions('When I tap "Send"'), [tap(text('Send'))]);

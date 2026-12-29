@@ -16,7 +16,7 @@ import { type SpawnSyncReturns, spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { answerHelp } from '../lib/usage.mjs';
+import { answerHelp } from '../lib/usage.mts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 

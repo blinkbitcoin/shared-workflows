@@ -137,7 +137,7 @@ tart_image_present() {
   local image="$1" names
   [ -n "$image" ] && [ -x "$tart_bin_dir/tart" ] || return 1
   names="$(tart_vm_names all)" || return 1
-  printf '%s\n' "$names" | grep -qxF "$image"
+  grep -qxF "$image" <<< "$names"
 }
 
 # tart_size_vms - set tart_vm_cpus and tart_vm_memory_gb, the CPUs and GB of
@@ -507,7 +507,7 @@ adapter_status() {
     state="$RUNNER_STATE_DIR/slot$slot"
     vm=""
     [ ! -f "$state" ] || vm="$(sed -n 's/.* vm=\(.*\)$/\1/p' "$state")"
-    if [ -n "$vm" ] && printf '%s\n' "$names" | grep -qxF "$vm"; then
+    if [ -n "$vm" ] && grep -qxF "$vm" <<< "$names"; then
       state="running $vm"
     elif [ -f "$state.waiting" ]; then
       state="waiting: $(cat "$state.waiting")"
@@ -523,7 +523,7 @@ adapter_status() {
       "$RUNNER_VM_MEMORY_GB" "$loaded" "$state" "$last" "$registration"
   done
   image="$RUNNER_IMAGE"
-  printf '%s\n' "$names" | grep -qxF "$image" || image="$image (missing)"
+  grep -qxF "$image" <<< "$names" || image="$image (missing)"
   printf '  image   %s\n' "$image"
   printf '  cache   pnpm store %s GB of %s, CocoaPods %s GB of %s\n' \
     "$(tart_used_gb "$RUNNER_CACHE_DIR/pnpm-store" || echo '?')" "$RUNNER_PNPM_STORE_CAP_GB" \

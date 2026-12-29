@@ -15,6 +15,4 @@ export declare const VALID_NAME_ANY_CASE: RegExp;
  * @returns {Array<[string, string]>} key/value pairs, values stringified.
  * @throws {Error} with a message already formatted as a ::error:: annotation.
  */
-export declare function validateEnvJson(raw: string, label: string, opts?: {
-    allowLowerCase?: boolean;
-}): Array<[string, string]>;
+export declare function validateEnvJson(raw: any, label: any, opts?: {}): string[][];

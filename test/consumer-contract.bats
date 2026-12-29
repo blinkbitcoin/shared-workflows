@@ -108,6 +108,24 @@ guide_yaml_block() {
   done
 }
 
+# A caller pinned to a release from before its workflow existed cannot run: the
+# weekly dependency check was once shipped to new apps that way.
+@test "every workflow an example, a fixture or a starter file calls exists at the commit it is pinned to" {
+  calls="$(grep -rhoE 'blinkbitcoin/shared-workflows/\.github/workflows/[A-Za-z0-9_.-]+@[0-9a-f]{40}' \
+    "$REPO_ROOT/README.md" "$REPO_ROOT/docs/consumer-guide.md" "$REPO_ROOT/docs/ota.md" \
+    "$REPO_ROOT/test/fixtures" "$REPO_ROOT/packages/app-tooling/sync/files" | sort -u)" || fail "found no pinned call"
+  [ "$(grep -c . <<< "$calls")" -ge 15 ] || fail "found only: $calls"
+  missing=()
+  while IFS= read -r call; do
+    pin="${call##*@}"
+    file="${call#blinkbitcoin/shared-workflows/}"
+    git -C "$REPO_ROOT" cat-file -e "$pin^{commit}" 2> /dev/null ||
+      fail "this clone lacks the pinned commit $pin: fetch the whole history (git fetch --unshallow)"
+    git -C "$REPO_ROOT" cat-file -e "$pin:${file%@*}" 2> /dev/null || missing+=("$call")
+  done <<< "$calls"
+  [ "${#missing[@]}" -eq 0 ] || fail "not at the commit it is pinned to: ${missing[*]}"
+}
+
 # The bare consumer's callers are the guide's "Expo or bare" examples, held the
 # same way: what a bare app copies is what the fixture is.
 @test "the guide's bare caller examples match the bare fixture's workflow files byte for byte" {
@@ -274,7 +292,7 @@ weekly_off_the_hour() {
   [ "$(yq -r '.on.schedule | length' "$file")" = 1 ] || fail "$file has more than one schedule"
   [ "$(yq -r '.permissions | to_entries | map(.key + "=" + .value) | join(",")' "$file")" = "contents=read" ] \
     || fail "$file grants more than contents: read"
-  [ "$(yq -r '.jobs[].uses' "$file")" = "blinkbitcoin/shared-workflows/.github/workflows/check-dependency-age.yml@b8a28fe92945c24de872699f64562a1bb7c09f75" ] \
+  [ "$(yq -r '.jobs[].uses' "$file")" = "blinkbitcoin/shared-workflows/.github/workflows/check-dependency-age.yml@3ec826bdaf20eaed38774915bd9924ca447c9538" ] \
     || fail "$file does not call check-dependency-age.yml at the pin in one job"
 }
 

@@ -487,7 +487,7 @@ if [ "$action" = remove ]; then
   assignments=()
   # A removal token only when a runner is registered: none is needed to
   # delete runners that never were.
-  if [ "${recorded_mode:-host}" = host ] && printf '%s\n' "$runner_lines" | grep -q $'\037yes\037'; then
+  if [ "${recorded_mode:-host}" = host ] && grep -q $'\037yes\037' <<< "$runner_lines"; then
     require_gh_login
     removal_token="$(mint_token remove-token)" ||
       die "could not mint a removal token for $url; it needs $(token_permission)"
@@ -602,7 +602,7 @@ if [ "$mode" = host ]; then
   fi
   need_registration=0 need_removal=0
   for ((index = 1; index <= count; index++)); do
-    printf '%s\n' "$runner_lines" | grep -q "^$index"$'\037'"yes"$'\037' || need_registration=1
+    grep -q "^$index"$'\037'"yes"$'\037' <<< "$runner_lines" || need_registration=1
   done
   while IFS=$'\037' read -r index registered _; do
     [ -n "$index" ] || continue

@@ -15,7 +15,7 @@ import { generatorEnvironment, promptProblem, RELEASE_BODY, skippedLocaleDirecto
 const root = process.env.APP_ROOT;
 if (!root)
     throw new Error('APP_ROOT is not set: run the app suites through test-app');
-const GENERATOR = fileURLToPath(new URL('../bin/gen-store-notes.mjs', import.meta.url));
+const GENERATOR = fileURLToPath(new URL(`../bin/gen-store-notes${path.extname(import.meta.url)}`, import.meta.url));
 const METADATA = path.join(root, 'fastlane', 'metadata', 'ios');
 const prompt = readFileSync(path.join(root, 'store-notes.prompt.md'), 'utf8');
 const locales = discoverLocales(METADATA);

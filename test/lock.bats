@@ -7,17 +7,19 @@
 # Covered: a free lock taken with this process's pid and its directory made,
 # then released; a lock held by a running process waited for, said once, and
 # failing with 1 naming its holder after the wait (at once with no wait); a
+# wait that starts just before the clock's next second lasting in full; a
 # holder that releases during the wait leaving the lock to the waiter; a stale
 # lock (its pid gone), and an empty one, cleared, said, and taken; two
 # processes taking one stale lock at once, exactly one winning; a lock another
 # process replaced between the two reads left alone, failing with 1 naming
-# the new holder; a takeover directory a killed process left failing with 2
+# the new holder; one another process is clearing left to it even where mkdir
+# says yes to both; a takeover file a killed process left failing with 2
 # after the wait, naming it, the lock as it was; a lock released between the
 # link and the read taken at once; lock_release leaving another process's
 # lock; lock_release_all from an EXIT trap releasing every lock held when the
 # process fails; and each way the lock cannot be taken (3): a directory in its
 # place, its directory not writable or not creatable, no hard links, a stale
-# lock that cannot be removed, a wait that is no number. A takeover directory
+# lock that cannot be removed, a wait that is no number. A takeover file
 # that cannot be removed is warned about and the lock is still taken.
 
 bats_require_minimum_version 1.5.0
@@ -102,6 +104,28 @@ in_background() {
   [ "$(cat "$LOCK")" = "$$" ] || fail "the holder's lock was changed: $(cat "$LOCK")"
 }
 
+@test "a wait that starts just before the clock's next second still lasts as long as asked for" {
+  mkdir -p "${LOCK%/*}"
+  printf '%s\n' "$$" > "$LOCK"
+  # A clock of the test's own: an unset SECONDS is an ordinary variable, and
+  # each look at the holder is a second later, the first one included.
+  cat > "$STATE/clock.sh" << EOF
+source "$REPO_ROOT/scripts/lib/common.sh"
+source "$REPO_ROOT/scripts/lib/lock.sh"
+unset SECONDS
+SECONDS=0
+looks=0
+kill() { looks=\$((looks + 1)); SECONDS=\$((SECONDS + 1)); builtin kill "\$@"; }
+sleep() { :; }
+status=0
+lock_acquire "$LOCK" 1 test-lock || status=\$?
+echo "status=\$status looks=\$looks"
+EOF
+  run --separate-stderr bash "$STATE/clock.sh"
+  [ "$output" = "status=1 looks=2" ] || fail "the wait ended early: $output $stderr"
+  contains "$stderr" "test-lock: waiting for the lock $LOCK, held by pid $$" || fail "the wait is not said: $stderr"
+}
+
 @test "with no wait, a held lock fails at once, without saying it waits" {
   mkdir -p "${LOCK%/*}"
   printf '%s\n' "$$" > "$LOCK"
@@ -178,6 +202,22 @@ exec /bin/cat \"\$@\""
   [ -z "$(find "${LOCK%/*}" -name 'thing.lock.*')" ] || fail "a pid file or a takeover was left: $(ls -a "${LOCK%/*}")"
 }
 
+# uutils' mkdir, Ubuntu 26.04's, can tell two processes that each made one
+# directory. This one always says so, so a takeover claimed with it is no claim.
+@test "a stale lock another process is clearing is left to it where mkdir says yes to both" {
+  local dead
+  dead="$(dead_pid)"
+  mkdir -p "${LOCK%/*}"
+  printf '%s\n' "$dead" > "$LOCK"
+  : > "$LOCK.takeover-$dead"
+  stub_cmd mkdir 'case "$*" in *.takeover-*) exit 0 ;; esac; exec /bin/mkdir "$@"'
+  run --separate-stderr bash "$TAKER" "$LOCK" 0
+  [ "$status" -eq 2 ] || fail "status $status: $output $stderr"
+  not_contains "$stderr" "clearing the stale lock" || fail "both cleared the lock: $stderr"
+  [ "$(cat "$LOCK")" = "$dead" ] || fail "the lock was changed: $(cat "$LOCK")"
+  [ -f "$LOCK.takeover-$dead" ] || fail "the other process's takeover was removed"
+}
+
 @test "a stale lock replaced by a live one between the two reads is left alone: 1, naming the new holder" {
   local dead
   dead="$(dead_pid)"
@@ -196,17 +236,17 @@ exec /bin/cat \"\$@\""
   [ ! -e "$LOCK.takeover-$dead" ] || fail "the takeover was left"
 }
 
-@test "a takeover directory a killed process left fails with 2 after the wait, naming it, the lock as it was" {
+@test "a takeover file a killed process left fails with 2 after the wait, naming it, the lock as it was" {
   local dead
   dead="$(dead_pid)"
   mkdir -p "${LOCK%/*}"
   printf '%s\n' "$dead" > "$LOCK"
-  mkdir "$LOCK.takeover-$dead"
+  : > "$LOCK.takeover-$dead"
   run --separate-stderr bash "$TAKER" "$LOCK" 1
   [ "$status" -eq 2 ] || fail "status $status: $output $stderr"
   contains "$output" "holder=$dead takeover=$LOCK.takeover-$dead " || fail "the takeover is not given: $output"
   [ "$(cat "$LOCK")" = "$dead" ] || fail "the lock was changed: $(cat "$LOCK")"
-  [ -d "$LOCK.takeover-$dead" ] || fail "the takeover was removed"
+  [ -f "$LOCK.takeover-$dead" ] || fail "the takeover was removed"
 }
 
 @test "a lock released between the link and the read is taken at once" {
@@ -292,12 +332,12 @@ exec /bin/rm \"\$@\""
   [ ! -e "$LOCK.takeover-$dead" ] || fail "the takeover was left"
 }
 
-@test "a takeover directory that cannot be removed is warned about, and the lock is still taken" {
+@test "a takeover file that cannot be removed is warned about, and the lock is still taken" {
   local dead
   dead="$(dead_pid)"
   mkdir -p "${LOCK%/*}"
   printf '%s\n' "$dead" > "$LOCK"
-  stub_cmd rmdir "exit 1"
+  stub_cmd rm "case \"\$*\" in *.takeover-*) exit 1 ;; esac; exec /bin/rm \"\$@\""
   run --separate-stderr bash "$TAKER" "$LOCK" 0
   [ "$status" -eq 0 ] || fail "status $status: $output $stderr"
   contains "$stderr" "::warning::could not remove $LOCK.takeover-$dead - remove it by hand" || fail "the takeover is not named: $stderr"

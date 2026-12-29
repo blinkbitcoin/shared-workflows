@@ -77,22 +77,7 @@ export declare function repositoryScope(root: any, { platform, repositoryIo }?: 
         tracked(root: any, dir: any): boolean;
         append(file: any, text: any): void;
     } | undefined;
-}): {
-    ios: {
-        level: string;
-        reason: string;
-    };
-    android: {
-        level: string;
-        reason: string;
-    };
-    app: {
-        level: string;
-        reason: string;
-    };
-} | {
-    app: any;
-};
+}): {};
 /** Command-line entry; returns the exit code. */
 export declare function main(argv?: string[], { cwd, write, error, ...io }?: {
     cwd?: string | undefined;

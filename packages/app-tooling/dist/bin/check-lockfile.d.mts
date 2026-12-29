@@ -7,7 +7,7 @@
  */
 export declare function foreignResolutions(lockfile: any, pin: any): string[];
 /** Command-line entry; returns the exit code. */
-export declare function main(argv?: any[], { cwd, log, error }?: {
+export declare function main(argv?: never[], { cwd, log, error }?: {
     cwd?: string | undefined;
     error?: ((...data: any[]) => void) | undefined;
     log?: ((...data: any[]) => void) | undefined;

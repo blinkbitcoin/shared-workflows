@@ -12,6 +12,7 @@ import { type Requirement } from './requirements.mts';
  *   actions:
  *     - { kind: launch, clearState: true }
  *     - { kind: tap, target: { kind: text, value: Send } }
+ *     - { kind: tap, target: { kind: testId, value: pin-key-1 } }  # by the element's own id
  */
 export type Override = {
     /** The file name, `<story id>--<scenario slug>.yaml`. */

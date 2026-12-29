@@ -1,29 +1,3 @@
-export type RemovedTool = {
-    /**
-     * the program a script runs it by
-     */
-    command: string;
-    /**
-     * the names it reads a configuration from
-     */
-    configurations: string[];
-    /**
-     * its ignore files, which nothing reads once it is gone
-     */
-    ignoreFiles: string[];
-    /**
-     * its configuration key in package.json
-     */
-    configKey: string;
-    /**
-     * whether a package is only the tool's
-     */
-    isOnly: (name: string) => boolean;
-    /**
-     * whether other code may import such a package
-     */
-    mayBeImported: (name: string) => boolean;
-};
 /** The app's source files under `root`, relative to it, outside node_modules, native and output directories and dot directories. */
 export declare function sourceFiles(root: any, dir?: string): any;
 /**
@@ -36,8 +10,8 @@ export declare function sourceFiles(root: any, dir?: string): any;
  * key. `list(root)` names the app's source files.
  * @param {RemovedTool} tool
  */
-export declare function removalPlan(tool: RemovedTool, pkg: any, root: any, io: any, list?: typeof sourceFiles): {
-    files: string[];
+export declare function removalPlan(tool: any, pkg: any, root: any, io: any, list?: typeof sourceFiles): {
+    files: any[];
     packages: {
         name: string;
         field: string;
@@ -48,7 +22,7 @@ export declare function removalPlan(tool: RemovedTool, pkg: any, root: any, io: 
     }[];
     scripts: {
         name: string;
-        have: any;
+        have: unknown;
         want: any;
     }[];
     configKey: boolean;
@@ -58,4 +32,4 @@ export declare function removalPlan(tool: RemovedTool, pkg: any, root: any, io: 
  * configuration key when the plan found one.
  * @param {RemovedTool} tool
  */
-export declare function withoutTool(tool: RemovedTool, pkg: any, plan: any): any;
+export declare function withoutTool(tool: any, pkg: any, plan: any): any;
