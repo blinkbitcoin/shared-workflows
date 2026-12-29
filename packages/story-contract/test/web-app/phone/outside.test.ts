@@ -6,6 +6,8 @@ const SOCKET = PAGE.replace('http', 'ws');
 
 /** What went out to the network, as the browser was asked for it. */
 const asked: string[] = [];
+/** What went with the last of them. */
+let sent: RequestInit | undefined;
 let answer: () => Promise<Response> = async () => new Response('ok');
 
 class PageRequest {
@@ -24,8 +26,9 @@ beforeAll(() => {
   Object.assign(globalThis, {
     XMLHttpRequest: PageRequest,
     WebSocket: Socket,
-    fetch: (input: string | Request) => {
-      asked.push(input instanceof Request ? input.url : input);
+    fetch: (address: string, init?: RequestInit) => {
+      sent = init;
+      asked.push(address);
       return answer();
     },
   });
@@ -80,12 +83,38 @@ describe('the hosts the app knows, from a page', () => {
     await assert.rejects(fetch('https://a.example'), { name: 'AbortError' });
   });
 
+  it('answers a request that was made first as it answers an address', async () => {
+    const headers = { 'x-from': 'app' };
+    // Bytes that are no text arrive as they are.
+    const bytes = new Uint8Array([98, 0, 255]);
+    const put = new Request('https://api.example/a', { method: 'PUT', body: bytes, headers });
+    await fetch(put);
+    assert.deepEqual(
+      [asked, sent?.method, sent?.body],
+      [[`${PAGE}/a`], 'PUT', new Uint8Array([98, 0, 255]).buffer],
+    );
+    assert.equal(new Headers(sent?.headers).get('x-from'), 'app');
+    assert.equal(sent?.signal, put.signal);
+    await fetch(new Request('https://api.example/b'));
+    assert.deepEqual([asked[1], sent?.method, sent?.body], [`${PAGE}/b`, 'GET', undefined]);
+    await fetch(new Request('https://api.example/c', { method: 'POST' }), { method: 'DELETE' });
+    assert.equal(sent?.method, 'DELETE');
+    answer = async () => {
+      throw new TypeError('Failed to fetch');
+    };
+    const refused = fetch(new Request('https://a.example'));
+    await assert.rejects(refused, { message: 'Network request failed' });
+  });
+
   it('asks a server the app plays in the page first, and nobody else when it answers', async () => {
     playServer((url, body) =>
-      url === 'https://modes.example' ? Response.json({ mode: body }) : null,
+      url.startsWith('https://modes.example') ? Response.json({ mode: body }) : null,
     );
     const told = await fetch('https://modes.example', { method: 'POST', body: 'anon' });
     expect(await told.json()).toEqual({ mode: 'anon' });
+    const made = new Request('https://modes.example/a', { method: 'POST', body: 'made' });
+    expect(await (await fetch(made)).json()).toEqual({ mode: 'made' });
+    expect(await (await fetch(new Request('https://modes.example/a'))).json()).toEqual({});
     assert.deepEqual(asked, []);
     await fetch('https://api.example/a');
     assert.deepEqual(asked, [`${PAGE}/a`]);

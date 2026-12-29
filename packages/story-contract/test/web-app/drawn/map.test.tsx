@@ -2,6 +2,7 @@ import * as React from 'react';
 import { act } from 'react';
 import type MapView from '../../../src/web-app/drawn/map.tsx';
 import type { Marker as MapMarker } from '../../../src/web-app/drawn/map.tsx';
+import { storyPhone } from '../../../src/web-app/phone/phone.ts';
 import { draw, drawn, soon } from '../page.ts';
 
 /** jsdom lays nothing out: a map is as large as it is told here, when it is told. */
@@ -36,10 +37,11 @@ afterEach(() => {
 
 const REGION = { latitude: 13.5, longitude: -89.4, latitudeDelta: 0.02, longitudeDelta: 0.02 };
 type Region = typeof REGION;
+type Point = { latitude: number; longitude: number };
 type Handle = {
   animateToRegion: (region: Region) => void;
-  animateCamera: () => void;
-  getMapBoundaries: () => Promise<object>;
+  animateCamera: (camera: { center?: Point; zoom?: number }) => void;
+  getMapBoundaries: () => Promise<{ northEast: Point; southWest: Point }>;
 };
 const at = (id: string) => {
   const { left, top } = drawn(id).style;
@@ -76,6 +78,7 @@ it('puts a pin where a map of its region would, and moves it with the region', a
     </AMap>,
   );
   map.current?.animateToRegion(REGION);
+  map.current?.animateCamera({});
   expect([document.querySelector('[data-testid="middle"]'), regions]).toEqual([null, []]);
 
   await layOut();
@@ -99,13 +102,21 @@ it('puts a pin where a map of its region would, and moves it with the region', a
   await layOut();
   expect(at('east')).toEqual([240, 400]);
 
-  map.current?.animateCamera();
-  expect(await map.current?.getMapBoundaries()).toEqual({});
+  await act(async () => map.current?.animateCamera({ center: REGION }));
+  expect(at('middle')).toEqual([200, 400]);
+  const shown = await map.current?.getMapBoundaries();
+  expect(shown?.northEast.longitude).toBeCloseTo(-89.39);
+  expect(shown?.southWest.longitude).toBeCloseTo(-89.41);
+  expect((shown?.northEast.latitude ?? 0) > (shown?.southWest.latitude ?? 0)).toBe(true);
+  // At this zoom the world is 2^15 * 256 wide, and the map 400 of that.
+  await act(async () => map.current?.animateCamera({ zoom: 15 }));
+  expect(regions.at(-1)?.longitudeDelta).toBeCloseTo((360 * 400) / (256 * 2 ** 15), 9);
+  expect(at('middle')).toEqual([200, 400]);
   for (const call of ['redraw', 'showCallout', 'hideCallout']) pin.current?.[call]?.();
   await remove();
 });
 
-it('shows nothing before it has a size, or without a region', async () => {
+it('shows nothing before it has a size', async () => {
   size = { width: 0, height: 0 };
   const unsized = await draw(
     <AMap initialRegion={REGION}>
@@ -115,10 +126,57 @@ it('shows nothing before it has a size, or without a region', async () => {
   await layOut();
   expect(document.querySelector('[data-testid="pin"]')).toBeNull();
   await unsized.remove();
-  size = { width: 10, height: 10 };
-  const nowhere = await draw(<AMap>{null}</AMap>);
+});
+
+it('goes where the app says, for as long as it says so', async () => {
+  const told = jest.fn();
+  const map = (region: Region) => (
+    <AMap region={region} onRegionChangeComplete={told}>
+      <Marker testID="pin" coordinate={REGION} />
+    </AMap>
+  );
+  const { again, remove } = await draw(map(REGION));
   await layOut();
-  await nowhere.remove();
+  expect(at('pin')).toEqual([200, 400]);
+  await again(map({ ...REGION, longitude: -89.395 }));
+  expect(at('pin')).toEqual([100, 400]);
+  expect(told).toHaveBeenCalledTimes(2);
+  // An app that gives the map what the map has just told it asks for nothing new.
+  await again(map(told.mock.calls[1]?.[0]));
+  expect(told).toHaveBeenCalledTimes(2);
+  await remove();
+});
+
+it('is ready without a region: by a camera, or with the whole world on show', async () => {
+  const ready = jest.fn();
+  const pin = <Marker testID="pin" coordinate={REGION} />;
+  const byCamera = await draw(
+    <AMap initialCamera={{ center: REGION, zoom: 14 }} onMapReady={ready}>
+      {pin}
+    </AMap>,
+  );
+  await layOut();
+  expect(at('pin')).toEqual([200, 400]);
+  await byCamera.remove();
+  const anywhere = await draw(<AMap onMapReady={ready}>{pin}</AMap>);
+  await layOut();
+  expect(ready).toHaveBeenCalledTimes(2);
+  expect(drawn('pin')).toBeDefined();
+  await anywhere.remove();
+});
+
+it('marks where the phone is, not where the map began', async () => {
+  storyPhone.setLocation?.({ latitude: 13.5, longitude: -89.395 });
+  const { remove } = await draw(
+    <AMap initialRegion={REGION} showsUserLocation testID="map">
+      {null}
+    </AMap>,
+  );
+  await layOut();
+  const mark = drawn('map').querySelector<HTMLElement>('[data-placeholder="here"]');
+  // Half of its own 18 to the left of the middle of the place.
+  expect(Number.parseFloat(mark?.style.left ?? '')).toBeCloseTo(291);
+  await remove();
 });
 
 it('needs nobody to listen, and a pin needs a map', async () => {

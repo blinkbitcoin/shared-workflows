@@ -4,10 +4,11 @@ export declare const getLocales: () => {
     languageCode: string;
     isRTL: boolean;
 }[];
-export declare const findBestLanguageTag: () => {
+/** The first of the phone's languages the app has, in the app's own spelling; undefined for none. */
+export declare const findBestLanguageTag: (tags: readonly string[]) => {
     languageTag: string;
     isRTL: boolean;
-};
+} | undefined;
 export declare const findBestAvailableLanguage: typeof findBestLanguageTag;
 export declare const getNumberFormatSettings: () => {
     decimalSeparator: string;

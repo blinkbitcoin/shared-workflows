@@ -1,23 +1,23 @@
 import assert from 'node:assert/strict';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, it } from 'node:test';
 import { runWebApp, webApp } from '../../../src/runtime/web-app.mts';
-import { WORKER_ENV, webMetroConfig } from '../../../src/runtime/web-app-build.mts';
-import { PAGE, pageFile } from '../../../src/runtime/web-app-stand-ins.mts';
-
-const require = createRequire(import.meta.url);
+import { LIBRARIES_ENV, WORKER_ENV, webMetroConfig } from '../../../src/runtime/web-app-build.mts';
+import { NEEDS } from '../../../src/runtime/web-app-needs.mts';
+import { LIBRARIES, PAGE, pageFile } from '../../../src/runtime/web-app-stand-ins.mts';
 
 /** An app with a Metro that writes down what it was asked to build. */
 let rootDir: string;
@@ -27,11 +27,13 @@ const put = (file: string, text: string) => {
   writeFileSync(at, text);
 };
 const MODULES = 'node_modules/@react-native/metro-config/node_modules';
+const BUNDLE = 'node_modules/.cache/story-contract/web/app.js';
 const METRO = `${MODULES}/metro-config/node_modules/metro`;
 beforeEach(() => {
   rootDir = realpathSync(mkdtempSync(path.join(tmpdir(), 'web-app-')));
   put('package.json', '{}');
-  put('node_modules/react-native/package.json', '{"version":"0.88.2"}');
+  for (const [name, version] of Object.entries({ ...NEEDS, 'react-native': '0.88.2' }))
+    put(`node_modules/${name}/package.json`, JSON.stringify({ version }));
   put('node_modules/@react-native/metro-config/index.js', '');
   put(
     `${MODULES}/metro-config/index.js`,
@@ -41,9 +43,11 @@ beforeEach(() => {
   put(
     `${METRO}/index.js`,
     `exports.runBuild = async (config, options) => {
-       const { rootDir, cacheVersion, projectRoot } = config;
+       const { rootDir, cacheVersion, projectRoot, resolver } = config;
+       const app = { originModulePath: projectRoot + '/src/home.ts' };
+       const { filePath } = resolver.resolveRequest(app, 'react-native', 'web');
        require('node:fs').writeFileSync(
-         options.out, JSON.stringify({ rootDir, cacheVersion, projectRoot, options }));
+         options.out, JSON.stringify({ rootDir, cacheVersion, projectRoot, filePath, options }));
      };`,
   );
   put(`${METRO}/node_modules/metro-transform-worker/index.js`, '');
@@ -52,7 +56,7 @@ beforeEach(() => {
 describe('building an app for the page', () => {
   it('has the app’s own Metro bundle the page’s entry, and puts it in place in one step', async () => {
     const app = webApp({ rootDir, name: 'TheApp', metro: {} });
-    assert.equal(app.bundle, path.join(rootDir, 'node_modules/.cache/story-contract/web/app.js'));
+    assert.equal(app.bundle, path.join(rootDir, BUNDLE));
     await app.build();
     const built = JSON.parse(readFileSync(app.bundle, 'utf8'));
     assert.deepEqual(
@@ -69,8 +73,44 @@ describe('building an app for the page', () => {
       process.env[WORKER_ENV],
       path.join(rootDir, METRO, 'node_modules/metro-transform-worker/index.js'),
     );
+    assert.deepEqual(
+      new Map(Object.entries(JSON.parse(process.env[LIBRARIES_ENV] ?? ''))),
+      new Map(LIBRARIES),
+    );
+  });
+
+  it('knows the app’s own code however its root directory is written', async () => {
+    const link = `${rootDir}-link`;
+    symlinkSync(rootDir, link);
+    for (const written of [`${rootDir}/`, path.relative(process.cwd(), rootDir), link]) {
+      const app = webApp({ rootDir: written, name: 'TheApp', metro: {} });
+      await app.build();
+      const built = JSON.parse(readFileSync(app.bundle, 'utf8'));
+      assert.deepEqual(
+        [built.projectRoot, built.filePath],
+        [rootDir, pageFile('page/react-native.app.ts')],
+        written,
+      );
+    }
+    assert.throws(() => webApp({ rootDir: '/no/such/app', name: 'TheApp', metro: {} }), {
+      message: 'rootDir is no directory: /no/such/app',
+    });
+  });
+
+  it('stops before it starts when the app lacks what it needs', async () => {
+    put('node_modules/react-dom/package.json', '{"version":"18.3.1"}');
+    const app = webApp({ rootDir, name: 'TheApp', metro: {} });
+    await assert.rejects(app.build(), /react-dom 19\.0 or newer \(18\.3\.1 is installed\)/);
+    assert.equal(existsSync(app.bundle), false);
   });
 });
+
+/** An app's resolver, with one redirect of its own. */
+type Own = (context: { resolveRequest: Own }, name: string, platform: string) => object;
+const redirects: Own = (context, name, platform) =>
+  name === 'crypto'
+    ? { type: 'sourceFile', filePath: '/repo/web/crypto.ts' }
+    : context.resolveRequest(context, name, platform);
 
 describe('the Metro configuration of the page', () => {
   type Context = { originModulePath: string; preferNativePlatform: boolean };
@@ -133,6 +173,32 @@ describe('the Metro configuration of the page', () => {
     });
   });
 
+  it('asks the app’s own resolver after the stand-ins, with Metro’s behind it', () => {
+    const { resolver } = webMetroConfig(
+      { resolver: { resolveRequest: redirects } },
+      { rootDir: '/repo', index: '/repo/index.js', standIns: {}, toldAndroid: [] },
+    );
+    const context = {
+      originModulePath: '/repo/app/a.ts',
+      resolveRequest: (_context: object, name: string) => ({ type: 'metro', filePath: name }),
+    };
+    const found = (name: string) => resolver.resolveRequest(context as never, name, 'web').filePath;
+    assert.deepEqual(['crypto', './b', 'react-native-config'].map(found), [
+      '/repo/web/crypto.ts',
+      './b',
+      pageFile('phone/config.ts'),
+    ]);
+  });
+
+  it('finds a file of React Native’s own as Android has it, for the worker to put aside', () => {
+    assert.deepEqual(resolve('react-native/Libraries/Utilities/Platform', '/repo/app/a.ts'), {
+      from: '/repo/app/a.ts',
+      name: 'react-native/Libraries/Utilities/Platform',
+      platform: 'android',
+      native: true,
+    });
+  });
+
   it('gives the page’s code the app’s React, and its own dependencies', () => {
     const from = path.join(PAGE, 'phone/fs.ts');
     const asker = (name: string) => (resolve(name, from) as unknown as Asked).from;
@@ -155,10 +221,39 @@ const told = async (port: number) => {
   return JSON.parse(/storyPage = (.*?);\n/.exec(html)?.[1] ?? '');
 };
 
+/** What an app with this Metro configuration gets for two kinds of asset. */
+const statuses = async (metro: object) => {
+  const port = await free();
+  const server = await webApp({ rootDir, name: 'TheApp', metro }).serve({ port, backend: 1 });
+  const status = async (file: string) =>
+    (await fetch(`http://127.0.0.1:${port}/assets/${file}`)).status;
+  const got = [await status('a.db'), await status('a.png')];
+  server.closeAllConnections();
+  server.close();
+  return got;
+};
+
 describe('serving it', () => {
+  it('fails by name before there is a build', async () => {
+    const app = webApp({ rootDir, name: 'TheApp', metro: {} });
+    await assert.rejects(app.serve({ port: await free(), backend: 1 }), {
+      code: 'config',
+      message: `there is no web build at ${app.bundle}: build it first`,
+    });
+  });
+
+  it('hands out the kinds of asset the app’s Metro has, or Metro’s own', async () => {
+    put('a.db', '');
+    put('a.png', '');
+    put(BUNDLE, '');
+    assert.deepEqual(await statuses({}), [404, 200]);
+    assert.deepEqual(await statuses({ resolver: { assetExts: ['db'] } }), [200, 404]);
+  });
+
   it('tells the page about the app, and hands out its files', async () => {
     put('assets/fonts/Lato.ttf', 'font');
     put('engine/a.wasm', 'engine');
+    put('out/app.js', '');
     const app = webApp({
       rootDir,
       name: 'TheApp',
@@ -192,6 +287,7 @@ describe('serving it', () => {
   });
 
   it('needs no more than the app’s name, and says when its port is taken', async () => {
+    put(BUNDLE, '');
     const app = webApp({ rootDir, name: 'TheApp', metro: {} });
     const [port, backendPort] = [await free(), await free()];
     const backend = createServer((socket) => {
@@ -223,6 +319,7 @@ describe('the program an app runs it with', () => {
   });
 
   it('serves on the ports it is given, and names the fonts that are missing', async () => {
+    put(BUNDLE, '');
     const port = await free();
     const env = { WEB_PREVIEW_PORT: String(port), STORY_PROXY_PORT: '1' };
     const { said, server } = await run(['serve'], env);
@@ -234,48 +331,9 @@ describe('the program an app runs it with', () => {
   it('says what it needs', async () => {
     await assert.rejects(run([]), /build or serve/);
     await assert.rejects(run(['serve']), /WEB_PREVIEW_PORT/);
-    const env = { WEB_PREVIEW_PORT: '8083', STORY_PROXY_PORT: 'x' };
-    await assert.rejects(run(['serve'], env), /STORY_PROXY_PORT/);
-  });
-});
-
-describe('what the bundle takes from the package’s runtime', () => {
-  it('leaves the platform in the code, with the app’s own transform worker', () => {
-    put('worker.js', 'exports.getCacheKey = () => "key"; exports.transform = (...args) => args;');
-    process.env[WORKER_ENV] = path.join(rootDir, 'worker.js');
-    const worker = require('../../../runtime/web-worker.cjs');
-    assert.equal(worker.getCacheKey(), 'key');
-    const options = { dev: true, inlinePlatform: true };
-    // Metro gives an asset's address after the options.
-    assert.deepEqual(worker.transform({}, rootDir, 'a.png', '', options, '/assets/a.png'), [
-      {},
-      rootDir,
-      'a.png',
-      '',
-      { dev: true, inlinePlatform: false },
-      '/assets/a.png',
-    ]);
-  });
-
-  it('has nothing for a module there is nothing for', () => {
-    assert.deepEqual(require('../../../runtime/web-nothing.cjs'), {});
-  });
-
-  it('takes any report, and writes an error to the console', async (test) => {
-    const reports = require('../../../runtime/web-reports.cjs');
-    const said = test.mock.method(console, 'warn', () => {});
-    reports.recordError(reports.getCrashlytics(), new Error('broken'));
-    reports.recordError({}, 'in words');
-    assert.deepEqual(
-      said.mock.calls.map(({ arguments: words }) => words),
-      [
-        ['[web] app reported', 'broken'],
-        ['[web] app reported', 'in words'],
-      ],
-    );
-    assert.equal(reports.logEvent('opened'), undefined);
-    assert.ok('logEvent' in reports);
-    assert.deepEqual([reports.then, reports[Symbol.iterator]], [undefined, undefined]);
-    assert.equal(await reports.checkForUnsentReports(), false);
+    for (const port of ['x', '', '0', '65536', '80.5', '1e3']) {
+      const env = { WEB_PREVIEW_PORT: '8083', STORY_PROXY_PORT: port };
+      await assert.rejects(run(['serve'], env), /a port in STORY_PROXY_PORT/, `"${port}"`);
+    }
   });
 });

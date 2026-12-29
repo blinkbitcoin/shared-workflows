@@ -62,6 +62,8 @@ const STAND_INS = {
     '@react-native-community/blur': 'drawn/blur.tsx',
     '@blinkbitcoin/story-contract/web-app/phone': 'phone/index.ts',
 };
+/** The library each of this package's stand-ins is for, by its file. */
+export const LIBRARIES = new Map(Object.entries(STAND_INS).map(([name, file]) => [pageFile(file), name]));
 /** Node's own modules a library asks for where it finds itself in Node, which a page is not. */
 const NODE = ['fs', 'path', 'net', 'tls', 'module', 'worker_threads'];
 const FILES = new Map([
@@ -89,22 +91,23 @@ const inside = (name, from) => {
     return file === undefined ? null : pageFile(file);
 };
 export const isAssetRegistry = (name) => name.startsWith('react-native/') && /AssetRegistry|asset-registry/i.test(name);
-/** What a deep import of React Native stands for in a browser. */
-const deep = (name) => {
-    if (!name.startsWith('react-native/') || name === 'react-native/package.json')
-        return null;
-    if (isAssetRegistry(name))
-        return null;
-    return /codegenNativeComponent|requireNativeComponent/.test(name)
-        ? pageFile('phone/native-component.tsx')
-        : NOTHING;
-};
+/** What React Native calls the makers of a native view, wherever they are asked for. */
+const NATIVE_VIEW = /^react-native\/.*(codegenNativeComponent|requireNativeComponent)/;
+const nativeView = (name) => NATIVE_VIEW.test(name) ? pageFile('phone/native-component.tsx') : null;
+/**
+ * Whether a module is a file of React Native's own, asked for by its path: made for a phone's
+ * engine, so the page gets what fails by its name when it is read (runtime/web-worker.cjs).
+ */
+export const isReactNativesOwn = (name) => name.startsWith('react-native/') &&
+    name !== 'react-native/package.json' &&
+    !isAssetRegistry(name);
 /** The file that stands in for a module, or null to look for it as usual. */
 export const standInsFor = (options) => {
     const { rootDir, index, setup = NOTHING, standIns, toldAndroid } = options;
     const files = new Map([...FILES, ...Object.entries(standIns)]);
-    /** What the page's start asks for by these names: src/web-app/page/entry.tsx. */
+    /** Names of this package's own: src/web-app/page/entry.tsx and runtime/web-worker.cjs. */
     const app = new Map([
+        ['story-contract:strict', pageFile('page/strict.ts')],
         ['story-contract:app', index],
         ['story-contract:setup', setup],
     ]);
@@ -127,7 +130,7 @@ export const standInsFor = (options) => {
             return reactNative(from);
         const file = files.get(name);
         if (file === undefined)
-            return app.get(name) ?? inside(name, from) ?? deep(name);
+            return app.get(name) ?? inside(name, from) ?? nativeView(name);
         const asksForItself = from === file || from.startsWith(PAGE);
         return asksForItself ? itself(name) : file;
     };

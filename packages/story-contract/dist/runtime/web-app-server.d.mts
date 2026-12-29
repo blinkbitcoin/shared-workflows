@@ -11,9 +11,12 @@ export type ServedApp = {
     readonly files: Readonly<Record<string, string>>;
     /** The port of the story proxy, or of the backend itself. */
     readonly backend: number;
+    /** The kinds of file the bundle's assets are, by their extension: Metro's `assetExts`. */
+    readonly assetTypes: readonly string[];
     /** Fields the backend under test does not have (../domain/absent-fields.mts). */
     readonly absent: readonly string[];
-    /** What the app answers in the backend's place to a GraphQL request; null for none. */
+    /** What the app answers in the backend's place to a GraphQL request, or a promise of it; null
+     * or undefined for none. */
     readonly answer: (body: string) => unknown;
 };
 /** Where a font is, or null when none of the folders has it. */

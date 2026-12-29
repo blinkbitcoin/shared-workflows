@@ -10,8 +10,6 @@ type Phone = {
     location: Position;
     state: 'active' | 'background';
 };
-export declare const phone: Phone;
-export declare const storyPhone: Record<string, Listener>;
 /** Part of localStorage, as a map. */
 export declare const store: (area: string) => {
     get: (key: string) => string | null;
@@ -19,6 +17,10 @@ export declare const store: (area: string) => {
     delete: (key: string) => void;
     keys: () => string[];
 };
+export declare const phone: Phone;
+export declare const storyPhone: Record<string, Listener>;
+/** What React and the bundler look for on any object, whether it is there or not. */
+export declare const PROBED: ReadonlySet<string>;
 /** A library's stand-in that fails by name on anything nobody wrote. */
 export declare const strict: <Members extends object>(library: string, members: Members) => Members;
 /** Listeners of one event. */

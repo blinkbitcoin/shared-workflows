@@ -1,5 +1,6 @@
-// The phone behind the stand-ins. What the app stores is in localStorage, so it outlives a
-// reload as it outlives a restart; a new browser context is a phone out of its box.
+// The phone behind the stand-ins. What the app stores is in localStorage, as is what the phone
+// itself keeps (what was copied, where it is), so it outlives a reload as it outlives a restart
+// of the app; a new browser context is a phone out of its box.
 //
 // `globalThis.storyPhone` is what a story does to the phone itself (its Back key, a link
 // opened from outside), as story-contract's run in a browser asks for it (docs/web.md there).
@@ -15,13 +16,38 @@ type Phone = {
   state: 'active' | 'background';
 };
 
+/** Part of localStorage, as a map. */
+export const store = (area: string) => ({
+  get: (key: string) => localStorage.getItem(`${area}:${key}`),
+  set: (key: string, value: string) => localStorage.setItem(`${area}:${key}`, value),
+  delete: (key: string) => localStorage.removeItem(`${area}:${key}`),
+  keys: () =>
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith(`${area}:`))
+      .map((key) => key.slice(area.length + 1)),
+});
+
+const own = store('phone');
+/** An emulator's own, far from every place the stories know: a story near them says so. */
+const OUT_OF_THE_BOX: Position = { latitude: 37.4219983, longitude: -122.084 };
+
 const holder = globalThis as { webPhone?: Phone; storyPhone?: Record<string, Listener> };
 
 holder.webPhone ??= {
   opened: [],
-  clipboard: '',
-  // An emulator's own, far from every place the stories know: a story near them says so.
-  location: { latitude: 37.4219983, longitude: -122.084 },
+  get clipboard() {
+    return own.get('clipboard') ?? '';
+  },
+  set clipboard(text) {
+    own.set('clipboard', text);
+  },
+  get location() {
+    const place = own.get('location');
+    return place === null ? OUT_OF_THE_BOX : (JSON.parse(place) as Position);
+  },
+  set location(place) {
+    own.set('location', JSON.stringify(place));
+  },
   state: 'active',
 };
 export const phone: Phone = holder.webPhone;
@@ -34,19 +60,10 @@ storyPhone.setLocation = (value) => {
   phone.location = value as Position;
 };
 
-/** Part of localStorage, as a map. */
-export const store = (area: string) => ({
-  get: (key: string) => localStorage.getItem(`${area}:${key}`),
-  set: (key: string, value: string) => localStorage.setItem(`${area}:${key}`, value),
-  delete: (key: string) => localStorage.removeItem(`${area}:${key}`),
-  keys: () =>
-    Object.keys(localStorage)
-      .filter((key) => key.startsWith(`${area}:`))
-      .map((key) => key.slice(area.length + 1)),
-});
-
 /** What React and the bundler look for on any object, whether it is there or not. */
-const PROBED = new Set(['then', '$$typeof', 'default', 'toJSON', 'prototype', 'displayName']);
+export const PROBED: ReadonlySet<string> = new Set([
+  ...['then', '$$typeof', 'default', 'toJSON', 'prototype', 'displayName', '__esModule'],
+]);
 
 /** A library's stand-in that fails by name on anything nobody wrote. */
 export const strict = <Members extends object>(library: string, members: Members): Members =>

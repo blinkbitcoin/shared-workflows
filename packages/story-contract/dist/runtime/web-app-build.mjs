@@ -2,7 +2,8 @@ import { mkdir, rename } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isAssetRegistry, PAGE, pageFile, standInsFor, } from './web-app-stand-ins.mjs';
+import { checkNeeds } from './web-app-needs.mjs';
+import { isAssetRegistry, isReactNativesOwn, LIBRARIES, PAGE, pageFile, standInsFor, } from './web-app-stand-ins.mjs';
 /*
  * The bundle of an app for a browser: the app's own Metro configuration turned to platform
  * "web", with the stand-ins of web-app-stand-ins.mts. Metro is the app's own.
@@ -11,12 +12,15 @@ const PACKAGE = fileURLToPath(new URL('../../', import.meta.url));
 const WORKER = path.join(PACKAGE, 'runtime/web-worker.cjs');
 /** Where Metro's worker processes find the app's own transform worker: web-worker.cjs. */
 export const WORKER_ENV = 'STORY_WEB_WORKER';
+/** And which file stands in for which library, as JSON. */
+export const LIBRARIES_ENV = 'STORY_WEB_LIBRARIES';
 const ASSETS = 'react-native-web/asset-registry';
 /** What this package's page code takes from its own dependencies; the rest is the app's. */
 const OURS = /^(buffer|@noble\/hashes)\//;
 export const webMetroConfig = (app, options) => {
     const { rootDir } = options;
     const standInFor = standInsFor(options);
+    const appResolve = app.resolver?.resolveRequest;
     /** This package's page code uses the app's React and libraries, wherever it is installed. */
     const askedFrom = (name, from) => from.startsWith(PAGE) && !name.startsWith('.') && !OURS.test(name)
         ? path.join(rootDir, 'index.js')
@@ -45,13 +49,15 @@ export const webMetroConfig = (app, options) => {
                 const filePath = standInFor(name, from);
                 if (filePath !== null)
                     return { type: 'sourceFile', filePath };
+                // The app's own resolver comes next, with Metro's as the one it falls back on.
+                const next = appResolve ?? context.resolveRequest;
+                const asked = { ...context, originModulePath: askedFrom(name, from) };
+                // There to be found, and its code put aside by the worker: only a phone's has them all.
+                if (isReactNativesOwn(name))
+                    return next(asked, name, 'android');
                 // Metro puts `.native.js` above plain `.js` for every platform; a browser is not native.
-                const web = {
-                    ...context,
-                    preferNativePlatform: false,
-                    originModulePath: askedFrom(name, from),
-                };
-                return web.resolveRequest(web, isAssetRegistry(name) ? ASSETS : name, platform);
+                const web = { ...asked, preferNativePlatform: false };
+                return next(web, isAssetRegistry(name) ? ASSETS : name, platform);
             },
         },
     };
@@ -71,8 +77,10 @@ const metroOf = (rootDir) => {
 /** Builds the app into the file given. */
 export const buildWebApp = async (app, options, bundle) => {
     const { rootDir } = options;
+    checkNeeds(rootDir);
     const { tools, metro, worker } = metroOf(rootDir);
     process.env[WORKER_ENV] = worker;
+    process.env[LIBRARIES_ENV] = JSON.stringify(Object.fromEntries(LIBRARIES));
     const own = webMetroConfig(app, options);
     const unfinished = `${bundle}.new.js`;
     await mkdir(path.dirname(bundle), { recursive: true });

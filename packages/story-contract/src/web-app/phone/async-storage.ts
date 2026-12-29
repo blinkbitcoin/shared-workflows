@@ -1,7 +1,7 @@
+// @react-native-async-storage/async-storage, as version 3 has it.
 import { store } from './phone.ts';
 
-const s = store('app');
-const storage = {
+const database = (s: ReturnType<typeof store>) => ({
   getItem: async (k: string) => s.get(k),
   setItem: async (k: string, v: string) => s.set(k, v),
   removeItem: async (k: string) => s.delete(k),
@@ -12,6 +12,8 @@ const storage = {
   removeMany: async (ks: string[]) => ks.forEach(s.delete),
   getAllKeys: async () => s.keys(),
   clear: async () => s.keys().forEach(s.delete),
-};
-export default storage;
-export const createAsyncStorage = () => storage;
+});
+/** The one every app has, and those it names itself, each apart from the others. */
+export default database(store('app'));
+export const createAsyncStorage = (name: string) =>
+  database(store(`database ${encodeURIComponent(name)}`));

@@ -2,7 +2,7 @@ import type { Server } from 'node:http';
 import type { PageSettings } from '../domain/web-app.mts';
 import { type AppMetroConfig } from './web-app-build.mts';
 export type WebAppOptions = {
-    /** The app's root directory, absolute. Every other path starts there. */
+    /** The app's root directory. Every other path starts there. */
     readonly rootDir: string;
     /** The name the app registers its root component under (`AppRegistry.registerComponent`). */
     readonly name: string;
@@ -30,7 +30,10 @@ export type WebAppOptions = {
     readonly page?: Partial<Omit<PageSettings, 'name' | 'reactNative'>>;
     /** Fields the app asks for that the backend under test does not have. */
     readonly absent?: readonly string[];
-    /** An answer to a GraphQL request the backend under test has no data for; null for none. */
+    /**
+     * An answer to a GraphQL request the backend under test has no data for, or a promise of it;
+     * null or undefined for none.
+     */
     readonly answer?: (body: string) => unknown;
     /** Where the bundle goes; `node_modules/.cache/story-contract/web/app.js` by default. */
     readonly bundle?: string;
@@ -49,7 +52,7 @@ export type WebApp = {
     /** The server, once it listens. */
     readonly serve: (ports: WebAppPorts) => Promise<Server>;
 };
-export declare const webApp: (options: WebAppOptions) => WebApp;
+export declare const webApp: (given: WebAppOptions) => WebApp;
 type Environment = Readonly<Record<string, string | undefined>>;
 /**
  * The program an app runs its web build with: `build`, or `serve` on WEB_PREVIEW_PORT with the

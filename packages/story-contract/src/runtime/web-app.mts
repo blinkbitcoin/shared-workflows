@@ -1,3 +1,4 @@
+import { existsSync, realpathSync } from 'node:fs';
 import type { Server } from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -16,7 +17,7 @@ import type { StandInOptions } from './web-app-stand-ins.mts';
  */
 
 export type WebAppOptions = {
-  /** The app's root directory, absolute. Every other path starts there. */
+  /** The app's root directory. Every other path starts there. */
   readonly rootDir: string;
   /** The name the app registers its root component under (`AppRegistry.registerComponent`). */
   readonly name: string;
@@ -44,7 +45,10 @@ export type WebAppOptions = {
   readonly page?: Partial<Omit<PageSettings, 'name' | 'reactNative'>>;
   /** Fields the app asks for that the backend under test does not have. */
   readonly absent?: readonly string[];
-  /** An answer to a GraphQL request the backend under test has no data for; null for none. */
+  /**
+   * An answer to a GraphQL request the backend under test has no data for, or a promise of it;
+   * null or undefined for none.
+   */
   readonly answer?: (body: string) => unknown;
   /** Where the bundle goes; `node_modules/.cache/story-contract/web/app.js` by default. */
   readonly bundle?: string;
@@ -67,10 +71,23 @@ export type WebApp = {
 };
 
 const BUNDLE = 'node_modules/.cache/story-contract/web/app.js';
+/** The kinds of file Metro takes for assets, for an app whose configuration names none. */
+const ASSET_TYPES = (
+  'bmp gif jpg jpeg png psd svg webp xml m4v mov mp4 mpeg mpg webm ' +
+  'aac aiff caf m4a mp3 wav html pdf yaml yml otf ttf zip'
+).split(' ');
 const NO_FONTS = { folders: [], families: {}, text: [] };
 const PAGE = { version: '1.0.0', build: '1', hosts: {}, env: {}, remoteConfig: {} };
 
 type Paths = Readonly<Record<string, string>>;
+
+/** The root directory as Metro names the files in it: whole, with no link in it nor slash behind. */
+const rootOf = (written: string): string => {
+  const whole = path.resolve(written);
+  return existsSync(whole)
+    ? realpathSync(whole)
+    : fail('config', `rootDir is no directory: ${whole}`);
+};
 
 const settingsAt = (port: number, { rootDir, name, page }: WebAppOptions): PageSettings => {
   const app = createRequire(path.join(rootDir, 'package.json'));
@@ -78,7 +95,8 @@ const settingsAt = (port: number, { rootDir, name, page }: WebAppOptions): PageS
   return { ...PAGE, metroPort: port, ...page, name, reactNative: version };
 };
 
-export const webApp = (options: WebAppOptions): WebApp => {
+export const webApp = (given: WebAppOptions): WebApp => {
+  const options = { ...given, rootDir: rootOf(given.rootDir) };
   const { rootDir, fonts = NO_FONTS } = options;
   const at = (file: string) => path.resolve(rootDir, file);
   const allAt = (files: Paths = {}): Paths =>
@@ -97,7 +115,8 @@ export const webApp = (options: WebAppOptions): WebApp => {
     bundle,
     missingFonts: fontFiles(fonts).filter((name) => fontFile(fontFolders, name) === null),
     build: () => buildWebApp(options.metro, standIns, bundle),
-    serve: ({ port, backend }) => {
+    serve: async ({ port, backend }) => {
+      if (!existsSync(bundle)) fail('config', `there is no web build at ${bundle}: build it first`);
       const server = webServer({
         rootDir,
         html: pageHtml(settingsAt(port, options), fonts),
@@ -105,6 +124,7 @@ export const webApp = (options: WebAppOptions): WebApp => {
         fontFolders,
         files: allAt(options.files),
         backend,
+        assetTypes: options.metro.resolver?.assetExts ?? ASSET_TYPES,
         absent: options.absent ?? [],
         answer: options.answer ?? (() => null),
       });
@@ -119,8 +139,9 @@ export const webApp = (options: WebAppOptions): WebApp => {
 type Environment = Readonly<Record<string, string | undefined>>;
 
 const portFrom = (env: Environment, name: string): number => {
-  const port = Number(env[name] ?? Number.NaN);
-  return Number.isInteger(port) ? port : fail('config', `serve needs a port in ${name}`);
+  const written = env[name] ?? '';
+  const port = /^\d+$/.test(written) ? Number(written) : 0;
+  return port > 0 && port < 65536 ? port : fail('config', `serve needs a port in ${name}`);
 };
 
 /**

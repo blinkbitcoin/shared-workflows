@@ -85,13 +85,18 @@ export const dismissTopWindow = () => {
     }
     return true;
 };
+/** At most three, as many as Android has room for; the last is OK when it has no text. */
+const buttonsOf = (given = [{}]) => {
+    const [last, ...others] = given.slice(0, 3).reverse();
+    const named = others.reverse().flatMap(({ text, onPress }) => (text ? [{ text, onPress }] : []));
+    return last ? [...named, { text: last.text || 'OK', onPress: last.onPress }] : named;
+};
 /** React Native's Alert.alert, as Android draws it: Back closes it only when the app says so. */
 export const showAlert = (title, message, buttons, { cancelable = false, onDismiss } = {}) => {
-    const asked = buttons?.length ? buttons : [{ text: 'OK' }];
     showWindow({
         title,
         message,
-        buttons: asked.map(({ text = 'OK', onPress }) => ({ text, onPress })),
+        buttons: buttonsOf(buttons),
         onDismiss: cancelable ? () => onDismiss?.() : null,
     });
 };

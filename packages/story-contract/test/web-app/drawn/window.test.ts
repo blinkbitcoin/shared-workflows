@@ -35,9 +35,24 @@ describe('an alert', () => {
     showAlert('Hello');
     expect(dismissTopWindow()).toBe(true);
     expect(texts()).toEqual(['HelloOK']);
-    showAlert(undefined, 'above', []);
-    expect(texts()).toEqual(['HelloOK', 'aboveOK']);
-    for (const button of buttons()) button.click();
+    buttons()[0]?.click();
+  });
+
+  it('has no more than Android’s three buttons, and none when the app gives none', () => {
+    showAlert(
+      'Which?',
+      '',
+      ['one', 'two', 'three', 'four'].map((text) => ({ text })),
+    );
+    expect(buttons().map((button) => button.textContent)).toEqual(['one', 'two', 'three']);
+    buttons()[0]?.click();
+    // A button without a text is not drawn, but for the last, which Android calls OK.
+    showAlert('Which?', '', [{}, { text: '' }]);
+    expect(buttons().map((button) => button.textContent)).toEqual(['OK']);
+    buttons()[0]?.click();
+    showAlert('Stay', '', [], { cancelable: true });
+    expect(buttons()).toEqual([]);
+    dismissTopWindow();
   });
 
   it('is closed by Back or a touch beside it when the app says it may be', () => {

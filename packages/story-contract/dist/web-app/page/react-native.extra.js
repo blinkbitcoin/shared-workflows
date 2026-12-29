@@ -8,19 +8,20 @@ import { keyboard } from '../drawn/keyboard.js';
 import { dismissTopWindow, showAlert, showShareSheet } from '../drawn/window.js';
 import { withoutScreenReader } from '../phone/accessibility.js';
 import { codegenNativeCommands, codegenNativeComponent, requireNativeComponent, } from '../phone/native-component.js';
-import { nativeModules, TurboModuleRegistry } from '../phone/native-modules.js';
+import { NativeModules, TurboModuleRegistry } from '../phone/native-modules.js';
 import { listeners, phone, storyPhone, strict } from '../phone/phone.js';
 import { settings } from '../phone/settings.js';
 import { versionOf } from './platform-android.js';
-import { takes } from './typed.js';
-export { codegenNativeCommands, codegenNativeComponent, requireNativeComponent, TurboModuleRegistry, };
-export const NativeModules = nativeModules;
+import { keyboardOf, takes } from './typed.js';
+export { codegenNativeCommands, codegenNativeComponent, NativeModules, requireNativeComponent, TurboModuleRegistry, };
 export const AccessibilityInfo = withoutScreenReader(WebAccessibilityInfo);
-export const Keyboard = keyboard;
-export const Alert = { alert: showAlert, prompt: showAlert };
+export const Keyboard = strict('Keyboard', keyboard);
+/** Android asks for no text in an alert: React Native does nothing there. */
+const prompt = (..._asked) => { };
+export const Alert = strict('Alert', { alert: showAlert, prompt });
 const links = listeners();
 storyPhone.openLink = (url) => links.tell({ url: String(url) });
-export const Linking = {
+export const Linking = strict('Linking', {
     // The link a stopped app was started with, which the run puts in the page's address.
     getInitialURL: async () => new URLSearchParams(location.search).get('link'),
     addEventListener: (_event, listener) => links.add(listener),
@@ -28,7 +29,7 @@ export const Linking = {
     canOpenURL: async () => true,
     openSettings: async () => void phone.opened.push('settings:'),
     sendIntent: async (action) => void phone.opened.push(`intent:${action}`),
-};
+});
 const states = listeners();
 const goTo = (state) => () => {
     if (phone.state === state)
@@ -38,16 +39,16 @@ const goTo = (state) => () => {
 };
 storyPhone.background = goTo('background');
 storyPhone.foreground = goTo('active');
-export const AppState = {
+export const AppState = strict('AppState', {
     get currentState() {
         return phone.state;
     },
     isAvailable: true,
     addEventListener: (event, listener) => event === 'change' ? states.add(listener) : { remove: () => { } },
-};
+});
 const backListeners = [];
 /** Android's Back: the last listener added is asked first, and one that answers true ends it. */
-export const BackHandler = {
+export const BackHandler = strict('BackHandler', {
     addEventListener: (_event, listener) => {
         backListeners.push(listener);
         return {
@@ -59,7 +60,7 @@ export const BackHandler = {
         };
     },
     exitApp: goTo('background'),
-};
+});
 storyPhone.back = () => {
     // As on a phone: a window of the phone's takes the key, then an open keyboard, then a window
     // of the app's (a Modal closes on Escape), then the app.
@@ -78,7 +79,7 @@ storyPhone.back = () => {
             return;
     goTo('background')();
 };
-export const Share = {
+export const Share = strict('Share', {
     sharedAction: 'sharedAction',
     dismissedAction: 'dismissedAction',
     // Android answers as soon as the sheet is up, not when something in it is chosen.
@@ -87,41 +88,38 @@ export const Share = {
         void showShareSheet(content.message ?? content.url ?? content.title ?? '');
         return { action: 'sharedAction', activityType: null };
     },
-};
-export const InteractionManager = {
-    runAfterInteractions: (task) => {
-        const handle = setTimeout(() => typeof task === 'function' && task(), 0);
-        return {
-            // biome-ignore lint/suspicious/noThenProperty: React Native's handle can be awaited
-            then: (done) => Promise.resolve().then(done), // oxlint-disable-line unicorn/no-thenable
-            done: () => { },
-            cancel: () => clearTimeout(handle),
-        };
-    },
-    createInteractionHandle: () => 1,
-    clearInteractionHandle: () => { },
-};
-export const DevSettings = { reload: () => location.reload(), addMenuItem: () => { } };
-export const PermissionsAndroid = {
+});
+/** React Native 0.88 took it out, and an app that still reads it stops on a phone. */
+export const InteractionManager = strict('InteractionManager (gone since React Native 0.88)', {});
+export const DevSettings = strict('DevSettings', {
+    reload: () => location.reload(),
+    addMenuItem: () => { },
+});
+export const PermissionsAndroid = strict('PermissionsAndroid', {
     PERMISSIONS: new Proxy({}, { get: (_t, name) => `android.permission.${String(name)}` }),
     RESULTS: { GRANTED: 'granted', DENIED: 'denied', NEVER_ASK_AGAIN: 'never_ask_again' },
     check: async () => true,
     request: async () => 'granted',
-};
-export const ToastAndroid = {
+    requestMultiple: async (names) => Object.fromEntries(names.map((name) => [name, 'granted'])),
+});
+export const ToastAndroid = strict('ToastAndroid', {
     SHORT: 0,
     LONG: 1,
     // biome-ignore lint/suspicious/noConsole: the console is where a run in a browser reports
     show: (text) => console.info(`[web] toast: ${text}`), // oxlint-disable-line no-console
-};
+});
 export const ActionSheetIOS = strict('ActionSheetIOS', {});
-export const Settings = {
+export const Settings = strict('Settings', {
     get: () => undefined,
     set: () => { },
     watchKeys: () => 0,
     clearWatch: () => { },
-};
-export const Systrace = { beginEvent: () => { }, endEvent: () => { }, isEnabled: () => false };
+});
+export const Systrace = strict('Systrace', {
+    beginEvent: () => { },
+    endEvent: () => { },
+    isEnabled: () => false,
+});
 export const RootTagContext = React.createContext(0);
 export const unstable_batchedUpdates = (run, arg) => run(arg);
 export const ReactNativeVersion = { version: versionOf(settings.reactNative) };
@@ -183,13 +181,15 @@ const SIDES = [
     'paddingEnd',
 ];
 const ENDS = ['padding', 'paddingVertical', 'paddingTop', 'paddingBottom', 'height'];
-export const TextInput = React.forwardRef(function TextInput({ style, ...props }, ref) {
+const Field = React.forwardRef(function TextInput({ style, ...props }, ref) {
     const own = StyleSheet.flatten(style);
     const lacks = (names) => !names.some((name) => name in own);
     const sides = lacks(SIDES) ? { paddingHorizontal: 4 } : null;
     const ends = lacks(ENDS) ? { paddingTop: 10, paddingBottom: 11 } : null;
     const field = React.useRef(null);
-    const { keyboardType } = props;
+    const { inputMode, showSoftInputOnFocus } = props;
+    const keyboardType = keyboardOf(inputMode, props.keyboardType);
+    const opens = inputMode === undefined ? showSoftInputOnFocus : inputMode !== 'none';
     React.useEffect(() => {
         const refuse = (event) => {
             if (!takes(keyboardType, event.data))
@@ -206,5 +206,12 @@ export const TextInput = React.forwardRef(function TextInput({ style, ...props }
         else if (ref)
             ref.current = element;
     }, [ref]);
-    return _jsx(WebTextInput, { ref: both, ...props, style: [sides, ends, style] });
+    return (_jsx(WebTextInput, { ref: both, ...props, showSoftInputOnFocus: opens, style: [sides, ends, style] }));
+});
+/** Which field has the focus: the browser's version leaves out one of its two names for it. */
+export const TextInput = Object.assign(Field, {
+    State: {
+        ...WebTextInput.State,
+        currentlyFocusedInput: () => WebTextInput.State.currentlyFocusedField(),
+    },
 });

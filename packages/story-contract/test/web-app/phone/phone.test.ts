@@ -6,6 +6,17 @@ it('is where a story puts it', () => {
   assert.deepEqual(phone.location, { latitude: 1, longitude: 2 });
 });
 
+it('is where it was, with what was copied, after the app starts again', () => {
+  phone.clipboard = 'copied';
+  storyPhone.setLocation?.({ latitude: 1, longitude: 2 });
+  Reflect.deleteProperty(globalThis, 'webPhone');
+  jest.isolateModules(() => {
+    const again = require('../../../src/web-app/phone/phone.ts').phone as typeof phone;
+    assert.deepEqual([again.clipboard, again.location], ['copied', { latitude: 1, longitude: 2 }]);
+    assert.deepEqual(again.opened, []);
+  });
+});
+
 it('keeps each area of the storage apart', () => {
   localStorage.clear();
   const [one, other] = [store('one'), store('other')];

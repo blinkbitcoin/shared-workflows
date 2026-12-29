@@ -1,7 +1,14 @@
 export declare const PAGE: string;
 /** A file of the page's, by the name it has in the sources. */
 export declare const pageFile: (name: string, built?: boolean) => string;
+/** The library each of this package's stand-ins is for, by its file. */
+export declare const LIBRARIES: ReadonlyMap<string, string>;
 export declare const isAssetRegistry: (name: string) => boolean;
+/**
+ * Whether a module is a file of React Native's own, asked for by its path: made for a phone's
+ * engine, so the page gets what fails by its name when it is read (runtime/web-worker.cjs).
+ */
+export declare const isReactNativesOwn: (name: string) => boolean;
 export type StandInOptions = {
     /** The app's root directory, absolute. */
     readonly rootDir: string;

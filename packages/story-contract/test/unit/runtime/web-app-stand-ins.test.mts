@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { PAGE, pageFile, standInsFor } from '../../../src/runtime/web-app-stand-ins.mts';
+import {
+  isReactNativesOwn,
+  LIBRARIES,
+  PAGE,
+  pageFile,
+  standInsFor,
+} from '../../../src/runtime/web-app-stand-ins.mts';
 
 const root = '/repo';
 const APP = `${root}/app/screens/home.tsx`;
@@ -49,7 +55,8 @@ describe('what stands in for a module', () => {
       'phone/native-component.tsx',
     ],
     ['react-native/Libraries/Image/AssetRegistry', LIBRARY, null],
-    ['react-native/Libraries/Core/InitializeCore', LIBRARY, 'web-nothing.cjs'],
+    ['react-native/Libraries/Core/InitializeCore', LIBRARY, null],
+    ['story-contract:strict', pageFile('phone/fs.ts'), 'page/strict.ts'],
     ['react-native/package.json', LIBRARY, null],
     // The stack of screens, its header and its links.
     ['../views/NativeStackView.js', LIBRARY, 'drawn/native-stack.tsx'],
@@ -85,6 +92,24 @@ describe('what stands in for a module', () => {
     const bare = standInsFor({ rootDir: root, index: APP, standIns: {}, toldAndroid: [] });
     assert.match(bare('story-contract:setup', APP) ?? '', /web-nothing\.cjs$/);
   });
+});
+
+it('knows a file of React Native’s own from what has a stand-in', () => {
+  const own = ['Libraries/Utilities/Platform', 'Libraries/Core/InitializeCore', 'setup-env'];
+  for (const name of own) assert.equal(isReactNativesOwn(`react-native/${name}`), true, name);
+  for (const name of [
+    'react-native',
+    'react-native-svg/lib',
+    'react-native/package.json',
+    'react-native/asset-registry',
+  ])
+    assert.equal(isReactNativesOwn(name), false, name);
+});
+
+it('has the library each stand-in is for, by its file', () => {
+  assert.equal(LIBRARIES.get(pageFile('phone/fs.ts')), 'react-native-fs');
+  assert.equal(LIBRARIES.get(pageFile('drawn/map.tsx')), 'react-native-maps');
+  assert.equal(LIBRARIES.get(pageFile('phone/phone.ts')), undefined);
 });
 
 it('finds the page’s files as they are in a release', () => {

@@ -17,17 +17,26 @@ const nearby = (url) => {
 };
 const servers = [];
 export const playServer = (server) => void servers.push(server);
+/** A request that was made first, in the parts that make one to another address. */
+const partsOf = async (made) => {
+    const { method, headers, credentials, signal } = made;
+    const sent = await made.clone().arrayBuffer();
+    const body = sent.byteLength > 0 ? sent : undefined;
+    return { method, headers, credentials, signal, body };
+};
 const webFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = async (input, init) => {
-    if (input instanceof Request)
-        return webFetch(input, init);
-    const url = String(input);
+    const made = input instanceof Request;
+    const url = made ? input.url : String(input);
+    const asked = made ? { ...(await partsOf(input)), ...init } : init;
+    // A server the app plays reads text, which such a request has only as bytes.
+    const body = init?.body ?? (made ? (await input.clone().text()) || undefined : undefined);
     for (const server of servers) {
-        const answer = server(url, init?.body);
+        const answer = server(url, body);
         if (answer !== null)
             return answer;
     }
-    return webFetch(nearby(url), init).catch((error) => {
+    return webFetch(nearby(url), asked).catch((error) => {
         // In React Native's words, which the app shows; a browser says "Failed to fetch".
         throw error.name === 'AbortError' ? error : new TypeError('Network request failed');
     });

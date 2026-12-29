@@ -4,12 +4,14 @@ import files from '../../../src/web-app/phone/fs.ts';
 const FOLDER = '/data/documents/notes';
 const FILE = `${FOLDER}/a.txt`;
 
-beforeEach(() => localStorage.clear());
+beforeEach(async () => {
+  localStorage.clear();
+  await files.mkdir(FOLDER);
+});
 
 describe('the app’s files', () => {
   it('are there after they were written, as text or as the bytes it stands for', async () => {
     assert.equal(await files.exists(FILE), false);
-    await files.mkdir();
     await files.writeFile(FILE, 'hello');
     assert.equal(await files.exists(FILE), true);
     assert.equal(await files.readFile(FILE, 'base64'), 'aGVsbG8=');
@@ -44,8 +46,48 @@ describe('the app’s files', () => {
     assert.equal(await files.exists(FILE), false);
   });
 
+  it('go to another folder with what is in it', async () => {
+    await files.mkdir(`${FOLDER}/old`);
+    await files.writeFile(`${FOLDER}/old/a.txt`, 'hello');
+    await files.moveFile(FOLDER, '/data/caches/kept');
+    assert.equal(await files.exists(FOLDER), false);
+    assert.equal(await files.readFile('/data/caches/kept/old/a.txt'), 'hello');
+  });
+
+  it('are in folders, which are there when they are made and list what is right in them', async () => {
+    assert.equal(await files.exists('/data/documents'), true);
+    await files.mkdir('/data/documents/logs/deep/');
+    await files.mkdir('/data/documents/logs/deep');
+    assert.equal(await files.exists('/data/documents/logs'), true);
+    await files.writeFile('/data/documents/top.txt', 'a');
+    await files.writeFile('/data/documents/logs/deep/b.txt', 'b');
+    const list = async (folder: string) =>
+      (await files.readDir(folder)).map((entry) => [entry.name, entry.path, entry.isDirectory()]);
+    assert.deepEqual(await list('/data/documents/'), [
+      ['logs', '/data/documents/logs', true],
+      ['notes', FOLDER, true],
+      ['top.txt', '/data/documents/top.txt', false],
+    ]);
+    assert.deepEqual(await list(FOLDER), []);
+  });
+
+  it('are not made in a folder that is not there, nor taken for one', async () => {
+    const lost = '/data/documents/none/a.txt';
+    await assert.rejects(files.writeFile(lost, 'a'), { code: 'ENOENT' });
+    await assert.rejects(files.appendFile(lost, 'a'), { code: 'ENOENT' });
+    await files.writeFile(FILE, 'a');
+    await assert.rejects(files.moveFile(FILE, lost), { code: 'ENOENT' });
+    assert.equal(await files.readFile(FILE), 'a');
+    await assert.rejects(files.readDir('/data/documents/none'), { code: 'ENOENT' });
+    await assert.rejects(files.readDir(FILE), { code: 'ENOTDIR' });
+    await assert.rejects(files.mkdir(`${FILE}/b`), { code: 'ENOTDIR' });
+    await assert.rejects(files.readFile(FOLDER), { code: 'EISDIR' });
+    await assert.rejects(files.writeFile(FOLDER, 'a'), { code: 'EISDIR' });
+  });
+
   it('cannot be read, deleted or looked up when they are not there', async () => {
     for (const call of [files.readFile, files.unlink, files.stat])
       await assert.rejects(call(FILE), { code: 'ENOENT' });
+    await assert.rejects(files.moveFile(FILE, '/data/caches/a.txt'), { code: 'ENOENT' });
   });
 });

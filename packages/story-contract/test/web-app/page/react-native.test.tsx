@@ -113,17 +113,20 @@ it('shares with the phone’s sheet, and goes on at once', async () => {
   expect(phone.opened[0]).toBe('share:{"message":"hello"}');
 });
 
-it('runs a task after what is moving, unless it is called off', async () => {
-  const heard: string[] = [];
-  const { InteractionManager } = native;
-  const task = InteractionManager.runAfterInteractions(() => heard.push('ran'));
-  InteractionManager.runAfterInteractions(() => heard.push('never')).cancel();
-  InteractionManager.runAfterInteractions({}).done();
-  InteractionManager.clearInteractionHandle();
-  expect(InteractionManager.createInteractionHandle()).toBe(1);
-  await task.then(() => heard.push('awaited'));
-  await soon();
-  expect(heard).toEqual(['awaited', 'ran']);
+it('fails by name on what React Native took out, or this has no stand-in for', () => {
+  const parts = native as unknown as Record<string, Record<string, unknown>>;
+  // React Native 0.88 fails on the name itself.
+  expect(() => parts.InteractionManager?.runAfterInteractions).toThrow('InteractionManager');
+  for (const name of [
+    ...['Alert', 'AppState', 'BackHandler', 'DevSettings', 'Keyboard', 'Linking'],
+    ...['PermissionsAndroid', 'Settings', 'Share', 'Systrace', 'ToastAndroid'],
+  ])
+    expect(() => parts[name]?.noSuchPart).toThrow(`${name}.noSuchPart has no stand-in`);
+});
+
+it('asks for text on no Android phone', () => {
+  native.Alert.prompt('Name?', 'Yours', () => {});
+  expect(windows()).toEqual([]);
 });
 
 it('allows everything, stores no settings and traces nothing', async () => {
@@ -134,6 +137,10 @@ it('allows everything, stores no settings and traces nothing', async () => {
     true,
     'granted',
   ]);
+  expect(await PermissionsAndroid.requestMultiple(['a', 'b'])).toEqual({
+    a: 'granted',
+    b: 'granted',
+  });
   Settings.set();
   Settings.clearWatch();
   expect([Settings.get(), Settings.watchKeys()]).toEqual([undefined, 0]);
@@ -164,6 +171,55 @@ describe('a text field', () => {
     expect([type('field', '1'), type('field', 'a')]).toEqual([true, false]);
     await again(<TextInput testID="field" />);
     expect(type('field', 'a')).toBe(true);
+    await remove();
+  });
+
+  it('goes by the newer name for its keys before the older one', async () => {
+    const { remove } = await draw(
+      <>
+        <TextInput testID="number" inputMode="numeric" />
+        <TextInput testID="amount" inputMode="decimal" />
+        <TextInput testID="phone" inputMode="tel" />
+        <TextInput testID="words" inputMode="text" keyboardType="number-pad" />
+      </>,
+    );
+    const takes = (id: string) => [type(id, '1'), type(id, ','), type(id, 'x')];
+    expect(['number', 'amount', 'phone', 'words'].map(takes)).toEqual([
+      [true, false, false],
+      [true, true, false],
+      [true, true, false],
+      [true, true, true],
+    ]);
+    await remove();
+  });
+
+  it('brings no keyboard up when it has keys of its own', async () => {
+    const { remove } = await draw(
+      <>
+        <TextInput testID="own" inputMode="none" />
+        <TextInput testID="hidden" showSoftInputOnFocus={false} />
+        <TextInput testID="plain" inputMode="text" showSoftInputOnFocus={false} />
+      </>,
+    );
+    const opens = (id: string) => {
+      act(() => drawn(id).focus());
+      return native.Keyboard.isVisible();
+    };
+    expect(['own', 'hidden', 'plain'].map(opens)).toEqual([false, false, true]);
+    await remove();
+    await soon();
+  });
+
+  it('says which field has the focus, and takes it away', async () => {
+    const { remove } = await draw(<TextInput testID="field" />);
+    const { State } = native.TextInput as unknown as {
+      State: { currentlyFocusedInput: () => unknown; blurTextInput: (field: unknown) => void };
+    };
+    expect(State.currentlyFocusedInput()).toBeNull();
+    act(() => drawn('field').focus());
+    expect(State.currentlyFocusedInput()).toBe(drawn('field'));
+    act(() => State.blurTextInput(drawn('field')));
+    expect(State.currentlyFocusedInput()).toBeNull();
     await remove();
   });
 

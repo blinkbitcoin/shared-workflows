@@ -3,6 +3,7 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 // pins, clusters and labels land where a map of this region would put them.
 import * as React from 'react';
 import { View } from 'react-native-web';
+import { phone } from '../phone/phone.js';
 const y = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
 const lat = (v) => (Math.atan(Math.exp(v)) * 360) / Math.PI - 90;
 const Here = React.createContext(null);
@@ -18,20 +19,53 @@ const fitted = (r, w, h) => {
         latitudeDelta: lat(mid + (perPoint * h) / 2) - lat(mid - (perPoint * h) / 2),
     };
 };
-const MapView = React.forwardRef(function MapView({ children, style, onLayout, initialRegion, onRegionChange, onRegionChangeComplete, showsUserLocation, onMapReady, testID, }, ref) {
+const placeOf = ({ latitude, longitude }) => ({ latitude, longitude });
+/** How wide Google draws the whole world at zoom 0, which each zoom doubles. */
+const WORLD = 256;
+const WHOLE_WORLD = { center: { latitude: 0, longitude: 0 }, zoom: 1 };
+/** The region a camera shows on a map this wide: `fitted` makes it as high as the map. */
+const seenBy = ({ center, zoom }, width) => ({
+    ...placeOf(center),
+    latitudeDelta: 0,
+    longitudeDelta: (360 * width) / (WORLD * 2 ** zoom),
+});
+/** Whether two regions are one, but for what is lost in working them out. */
+const isSame = (a, b) => ['latitude', 'longitude', 'latitudeDelta', 'longitudeDelta'].every((key) => Math.abs(a[key] - b[key]) < 1e-9);
+const MapView = React.forwardRef(function MapView({ children, style, onLayout, initialRegion, region, initialCamera, camera, onRegionChange, onRegionChangeComplete, showsUserLocation, onMapReady, testID, }, ref) {
     const [shown, setShown] = React.useState(null);
     const now = React.useRef(null);
-    const go = (region, width, height) => {
-        const next = { region: fitted(region, width, height), width, height };
+    const go = (to, width, height) => {
+        const next = { region: fitted(to, width, height), width, height };
         now.current = next;
         setShown(next);
         onRegionChange?.(next.region, {});
         onRegionChangeComplete?.(next.region, {});
     };
+    const first = (width) => region ?? initialRegion ?? seenBy({ ...WHOLE_WORLD, ...initialCamera, ...camera }, width);
+    React.useEffect(() => {
+        const at = now.current;
+        if (region && at && !isSame(region, at.region))
+            go(region, at.width, at.height);
+        // Another place is a move; a new object that says the same is not.
+        // oxlint-disable-next-line react-hooks/exhaustive-deps
+    }, [region?.latitude, region?.longitude, region?.latitudeDelta, region?.longitudeDelta]);
     React.useImperativeHandle(ref, () => ({
         animateToRegion: (r) => now.current && go(r, now.current.width, now.current.height),
-        animateCamera: () => { },
-        getMapBoundaries: async () => ({}),
+        animateCamera: ({ center, zoom }) => {
+            const at = now.current;
+            if (at === null)
+                return;
+            const to = zoom === undefined ? at.region : seenBy({ center: at.region, zoom }, at.width);
+            go({ ...to, ...(center && placeOf(center)) }, at.width, at.height);
+        },
+        getMapBoundaries: async () => {
+            const { latitude, longitude, latitudeDelta, longitudeDelta } = now.current.region;
+            const corner = (way) => ({
+                latitude: latitude + (way * latitudeDelta) / 2,
+                longitude: longitude + (way * longitudeDelta) / 2,
+            });
+            return { northEast: corner(1), southWest: corner(-1) };
+        },
     }));
     const project = (c) => {
         const { region: r, width: w, height: h } = shown;
@@ -42,12 +76,12 @@ const MapView = React.forwardRef(function MapView({ children, style, onLayout, i
             y: ((top - y(c.latitude)) / (top - bottom)) * h,
         };
     };
-    const me = shown && initialRegion ? project(initialRegion) : null;
+    const me = shown && project(phone.location);
     return (_jsxs(View, { testID: testID, style: [style, { backgroundColor: '#e8e6e1', overflow: 'hidden' }], onLayout: (e) => {
             onLayout?.(e);
             const { width, height } = e.nativeEvent.layout;
-            if (width && height && initialRegion) {
-                go(now.current?.region ?? initialRegion, width, height);
+            if (width && height) {
+                go(now.current?.region ?? first(width), width, height);
                 onMapReady?.();
             }
         }, children: [_jsx(View, { style: {
@@ -55,7 +89,7 @@ const MapView = React.forwardRef(function MapView({ children, style, onLayout, i
                     inset: 0,
                     backgroundImage: 'linear-gradient(#dcd9d2 1px,transparent 1px),linear-gradient(90deg,#dcd9d2 1px,transparent 1px)',
                     backgroundSize: '48px 48px',
-                }, dataSet: { placeholder: 'map-tiles' } }), shown && (_jsxs(Here.Provider, { value: project, children: [children, showsUserLocation && me && (_jsx(View, { style: {
+                }, dataSet: { placeholder: 'map-tiles' } }), shown && (_jsxs(Here.Provider, { value: project, children: [children, showsUserLocation && me && (_jsx(View, { dataSet: { placeholder: 'here' }, style: {
                             position: 'absolute',
                             left: me.x - 9,
                             top: me.y - 9,

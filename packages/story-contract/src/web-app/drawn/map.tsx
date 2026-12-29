@@ -2,13 +2,11 @@
 // pins, clusters and labels land where a map of this region would put them.
 import * as React from 'react';
 import { View } from 'react-native-web';
+import { phone } from '../phone/phone.ts';
 
-type Region = {
-  latitude: number;
-  longitude: number;
-  latitudeDelta: number;
-  longitudeDelta: number;
-};
+type Place = { latitude: number; longitude: number };
+type Region = Place & { latitudeDelta: number; longitudeDelta: number };
+type Camera = { center?: Place; zoom?: number };
 const y = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
 const lat = (v: number) => (Math.atan(Math.exp(v)) * 360) / Math.PI - 90;
 type LayoutEvent = { nativeEvent: { layout: { width: number; height: number } } };
@@ -16,14 +14,17 @@ type MapProps = {
   children?: React.ReactNode;
   style?: unknown;
   testID?: string;
+  /** Where the map begins, or where it is for as long as the app says so. */
   initialRegion?: Region;
+  region?: Region;
+  initialCamera?: Camera;
+  camera?: Camera;
   showsUserLocation?: boolean;
   onLayout?: (event: LayoutEvent) => void;
   onRegionChange?: (region: Region, details: object) => void;
   onRegionChangeComplete?: (region: Region, details: object) => void;
   onMapReady?: () => void;
 };
-type Place = { latitude: number; longitude: number };
 type MarkerProps = {
   children?: React.ReactNode;
   coordinate: Place;
@@ -48,12 +49,34 @@ const fitted = (r: Region, w: number, h: number): Region => {
   };
 };
 
+const placeOf = ({ latitude, longitude }: Place): Place => ({ latitude, longitude });
+
+/** How wide Google draws the whole world at zoom 0, which each zoom doubles. */
+const WORLD = 256;
+const WHOLE_WORLD = { center: { latitude: 0, longitude: 0 }, zoom: 1 };
+
+/** The region a camera shows on a map this wide: `fitted` makes it as high as the map. */
+const seenBy = ({ center, zoom }: Required<Camera>, width: number): Region => ({
+  ...placeOf(center),
+  latitudeDelta: 0,
+  longitudeDelta: (360 * width) / (WORLD * 2 ** zoom),
+});
+
+/** Whether two regions are one, but for what is lost in working them out. */
+const isSame = (a: Region, b: Region): boolean =>
+  (['latitude', 'longitude', 'latitudeDelta', 'longitudeDelta'] as const).every(
+    (key) => Math.abs(a[key] - b[key]) < 1e-9,
+  );
+
 const MapView = React.forwardRef(function MapView(
   {
     children,
     style,
     onLayout,
     initialRegion,
+    region,
+    initialCamera,
+    camera,
     onRegionChange,
     onRegionChangeComplete,
     showsUserLocation,
@@ -64,17 +87,37 @@ const MapView = React.forwardRef(function MapView(
 ) {
   const [shown, setShown] = React.useState<Shown | null>(null);
   const now = React.useRef<Shown | null>(null);
-  const go = (region: Region, width: number, height: number) => {
-    const next = { region: fitted(region, width, height), width, height };
+  const go = (to: Region, width: number, height: number) => {
+    const next = { region: fitted(to, width, height), width, height };
     now.current = next;
     setShown(next);
     onRegionChange?.(next.region, {});
     onRegionChangeComplete?.(next.region, {});
   };
+  const first = (width: number): Region =>
+    region ?? initialRegion ?? seenBy({ ...WHOLE_WORLD, ...initialCamera, ...camera }, width);
+  React.useEffect(() => {
+    const at = now.current;
+    if (region && at && !isSame(region, at.region)) go(region, at.width, at.height);
+    // Another place is a move; a new object that says the same is not.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [region?.latitude, region?.longitude, region?.latitudeDelta, region?.longitudeDelta]);
   React.useImperativeHandle(ref, () => ({
     animateToRegion: (r: Region) => now.current && go(r, now.current.width, now.current.height),
-    animateCamera: () => {},
-    getMapBoundaries: async () => ({}),
+    animateCamera: ({ center, zoom }: Camera) => {
+      const at = now.current;
+      if (at === null) return;
+      const to = zoom === undefined ? at.region : seenBy({ center: at.region, zoom }, at.width);
+      go({ ...to, ...(center && placeOf(center)) }, at.width, at.height);
+    },
+    getMapBoundaries: async () => {
+      const { latitude, longitude, latitudeDelta, longitudeDelta } = (now.current as Shown).region;
+      const corner = (way: 1 | -1) => ({
+        latitude: latitude + (way * latitudeDelta) / 2,
+        longitude: longitude + (way * longitudeDelta) / 2,
+      });
+      return { northEast: corner(1), southWest: corner(-1) };
+    },
   }));
   const project = (c: Place) => {
     const { region: r, width: w, height: h } = shown as Shown;
@@ -85,7 +128,7 @@ const MapView = React.forwardRef(function MapView(
       y: ((top - y(c.latitude)) / (top - bottom)) * h,
     };
   };
-  const me = shown && initialRegion ? project(initialRegion) : null;
+  const me = shown && project(phone.location);
   return (
     <View
       testID={testID}
@@ -93,8 +136,8 @@ const MapView = React.forwardRef(function MapView(
       onLayout={(e: LayoutEvent) => {
         onLayout?.(e);
         const { width, height } = e.nativeEvent.layout;
-        if (width && height && initialRegion) {
-          go(now.current?.region ?? initialRegion, width, height);
+        if (width && height) {
+          go(now.current?.region ?? first(width), width, height);
           onMapReady?.();
         }
       }}
@@ -114,6 +157,7 @@ const MapView = React.forwardRef(function MapView(
           {children}
           {showsUserLocation && me && (
             <View
+              dataSet={{ placeholder: 'here' }}
               style={{
                 position: 'absolute',
                 left: me.x - 9,

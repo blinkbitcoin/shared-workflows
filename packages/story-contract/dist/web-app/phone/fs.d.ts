@@ -7,13 +7,14 @@ declare const _default: {
     CachesDirectoryPath: string;
     TemporaryDirectoryPath: string;
     exists: (path: string) => Promise<boolean>;
-    mkdir: () => Promise<void>;
+    mkdir: (path: string) => Promise<void>;
     unlink: (path: string) => Promise<void>;
     moveFile: (from: string, to: string) => Promise<void>;
     readFile: (path: string, encoding?: Encoding) => Promise<string>;
     read: (path: string, length?: number, position?: number, encoding?: Encoding) => Promise<string>;
     writeFile: (path: string, text: string, encoding?: Encoding) => Promise<void>;
     appendFile: (path: string, text: string, encoding?: Encoding) => Promise<void>;
+    /** What is right in the folder, by name; what is deeper is in the folders it lists. */
     readDir: (path: string) => Promise<{
         path: string;
         name: string;

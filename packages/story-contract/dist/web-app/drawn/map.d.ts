@@ -1,9 +1,15 @@
 import * as React from 'react';
-type Region = {
+type Place = {
     latitude: number;
     longitude: number;
+};
+type Region = Place & {
     latitudeDelta: number;
     longitudeDelta: number;
+};
+type Camera = {
+    center?: Place;
+    zoom?: number;
 };
 type LayoutEvent = {
     nativeEvent: {
@@ -17,16 +23,16 @@ type MapProps = {
     children?: React.ReactNode;
     style?: unknown;
     testID?: string;
+    /** Where the map begins, or where it is for as long as the app says so. */
     initialRegion?: Region;
+    region?: Region;
+    initialCamera?: Camera;
+    camera?: Camera;
     showsUserLocation?: boolean;
     onLayout?: (event: LayoutEvent) => void;
     onRegionChange?: (region: Region, details: object) => void;
     onRegionChangeComplete?: (region: Region, details: object) => void;
     onMapReady?: () => void;
-};
-type Place = {
-    latitude: number;
-    longitude: number;
 };
 type MarkerProps = {
     children?: React.ReactNode;

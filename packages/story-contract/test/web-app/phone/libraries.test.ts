@@ -32,7 +32,14 @@ it('grants every permission, by the names Android and an iPhone have for them', 
 
 it('is in the United States, and speaks English', () => {
   expect(localize.getLocales()[0]?.languageTag).toBe('en-US');
-  expect(localize.findBestLanguageTag().languageTag).toBe('en-US');
+  const best = (tags: string[]) => localize.findBestLanguageTag(tags)?.languageTag;
+  expect([best(['es', 'EN']), best(['en', 'en-US']), best(['en-GB', 'es']), best([])]).toEqual([
+    'EN',
+    'en-US',
+    undefined,
+    undefined,
+  ]);
+  expect(localize.findBestAvailableLanguage(['en'])?.isRTL).toBe(false);
   expect(localize.getNumberFormatSettings().decimalSeparator).toBe('.');
   expect([localize.getCountry(), localize.getCurrencies()]).toEqual(['US', ['USD']]);
   expect(localize.getTimeZone()).toMatch(/./);

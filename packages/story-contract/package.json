@@ -121,9 +121,9 @@
     "jest": ">=30",
     "playwright-core": ">=1.60.0",
     "react": ">=19",
-    "react-dom": ">=19",
+    "react-dom": "*",
     "react-native": ">=0.88",
-    "react-native-web": ">=0.22"
+    "react-native-web": "*"
   },
   "peerDependenciesMeta": {
     "@testing-library/react-native": {

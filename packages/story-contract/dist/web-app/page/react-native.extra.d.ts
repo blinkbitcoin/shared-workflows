@@ -1,14 +1,15 @@
 import * as React from 'react';
 import { showAlert } from '../drawn/window.ts';
 import { codegenNativeCommands, codegenNativeComponent, requireNativeComponent } from '../phone/native-component.tsx';
-import { TurboModuleRegistry } from '../phone/native-modules.ts';
-export { codegenNativeCommands, codegenNativeComponent, requireNativeComponent, TurboModuleRegistry, };
-export declare const NativeModules: Record<string, object>;
+import { NativeModules, TurboModuleRegistry } from '../phone/native-modules.ts';
+export { codegenNativeCommands, codegenNativeComponent, NativeModules, requireNativeComponent, TurboModuleRegistry, };
 export declare const AccessibilityInfo: any;
 export declare const Keyboard: any;
+/** Android asks for no text in an alert: React Native does nothing there. */
+declare const prompt: (..._asked: unknown[]) => void;
 export declare const Alert: {
     alert: typeof showAlert;
-    prompt: typeof showAlert;
+    prompt: typeof prompt;
 };
 export declare const Linking: {
     getInitialURL: () => Promise<string | null>;
@@ -49,17 +50,8 @@ export declare const Share: {
         activityType: null;
     }>;
 };
-export declare const InteractionManager: {
-    runAfterInteractions: (task?: (() => void) | {
-        gen?: () => void;
-    }) => {
-        then: (done: () => void) => Promise<void>;
-        done: () => void;
-        cancel: () => void;
-    };
-    createInteractionHandle: () => number;
-    clearInteractionHandle: () => void;
-};
+/** React Native 0.88 took it out, and an app that still reads it stops on a phone. */
+export declare const InteractionManager: {};
 export declare const DevSettings: {
     reload: () => void;
     addMenuItem: () => void;
@@ -73,6 +65,9 @@ export declare const PermissionsAndroid: {
     };
     check: () => Promise<boolean>;
     request: () => Promise<string>;
+    requestMultiple: (names: string[]) => Promise<{
+        [k: string]: string;
+    }>;
 };
 export declare const ToastAndroid: {
     SHORT: number;
@@ -83,13 +78,13 @@ export declare const ActionSheetIOS: {};
 export declare const Settings: {
     get: () => undefined;
     set: () => void;
-    watchKeys: () => number;
+    watchKeys: () => 0;
     clearWatch: () => void;
 };
 export declare const Systrace: {
     beginEvent: () => void;
     endEvent: () => void;
-    isEnabled: () => boolean;
+    isEnabled: () => false;
 };
 export declare const RootTagContext: React.Context<number>;
 export declare const unstable_batchedUpdates: (run: (arg: unknown) => void, arg: unknown) => void;
@@ -128,5 +123,10 @@ export declare const RefreshControl: ({ onRefresh, enabled, ...props }: RefreshP
 type FieldProps = {
     style?: unknown;
     keyboardType?: string;
+    inputMode?: string;
+    showSoftInputOnFocus?: boolean;
 };
-export declare const TextInput: React.ForwardRefExoticComponent<FieldProps & React.RefAttributes<HTMLElement>>;
+/** Which field has the focus: the browser's version leaves out one of its two names for it. */
+export declare const TextInput: React.ForwardRefExoticComponent<FieldProps & React.RefAttributes<HTMLElement>> & {
+    State: any;
+};

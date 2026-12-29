@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { type AddressInfo, connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -23,8 +23,12 @@ const served = (backend: number, own: Partial<ServedApp> = {}) =>
     html: '<div id="root"></div>',
     bundle,
     fontFolders: [path.join(rootDir, 'none'), path.join(rootDir, 'fonts')],
-    files: { '/engine.wasm': put('node_modules/engine/engine.wasm') },
+    files: {
+      '/engine.wasm': put('node_modules/engine/engine.wasm'),
+      '/lost.wasm': path.join(rootDir, 'lost.wasm'),
+    },
     backend,
+    assetTypes: ['png', 'txt'],
     absent: ['welcomeProfile'],
     answer: (body) => (body.includes('prices') ? PRICES : null),
     ...own,
@@ -49,7 +53,9 @@ before(async () => {
   put('fonts/Lato.ttf');
   put('images/logo.png', 'small');
   put('images/logo@2x.png', 'large');
+  put('images/50%.png');
   put('notes.txt');
+  put('.settings');
   backend = await listening(
     createServer(async (request, response) => {
       const { method, url, headers } = request;
@@ -83,6 +89,8 @@ const typeOf = async (url: string) => {
   return response.status === 200 ? response.headers.get('content-type') : response.status;
 };
 
+const kept = async (url: string) => (await fetch(origin + url)).headers.get('cache-control') ?? '';
+
 describe('the page and its files', () => {
   it('are the page, and the bundle it was given', async () => {
     assert.match(await (await fetch(origin)).text(), /<div id="root">/);
@@ -98,6 +106,12 @@ describe('the page and its files', () => {
       'application/octet-stream',
     );
     assert.equal(await (await fetch(`${origin}/assets/images/logo.png`)).text(), 'large');
+    assert.equal(await typeOf('/assets/images/50%25.png'), 'image/png');
+    assert.equal(
+      await typeOf(`/assets/?unstable_path=${encodeURIComponent('images/50%.png')}`),
+      'image/png',
+    );
+    assert.equal(await typeOf('/lost.wasm'), 404);
     assert.equal(await typeOf('/fonts/none.ttf'), 404);
     assert.equal(await typeOf('/assets/images/none.png'), 404);
   });
@@ -107,6 +121,17 @@ describe('the page and its files', () => {
     assert.equal(await typeOf('/app.js'), 'text/javascript');
   });
 
+  it('are not kept from the build before: only what never changes is', async () => {
+    assert.equal(await kept('/app.js'), 'no-cache');
+    assert.match(await kept('/fonts/Lato.ttf'), /max-age/);
+  });
+
+  it('are none but the kinds the bundle has, and never those of the folder it runs in', async () => {
+    assert.equal(await typeOf('/assets/.settings'), 404);
+    assert.equal(await typeOf('/assets/node_modules/engine/engine.wasm'), 404);
+    assert.equal(await typeOf('/fonts/package.json'), 404);
+  });
+
   it('stay inside the app', async () => {
     assert.equal(
       await typeOf(
@@ -114,6 +139,78 @@ describe('the page and its files', () => {
       ),
       404,
     );
+  });
+});
+
+/** What the server answers to bytes a browser would not send, once it hangs up or `ms` later. */
+const raw = (port: number, text: string, ms = 1000) =>
+  new Promise<string>((done) => {
+    let got = '';
+    const socket = connect(port, '127.0.0.1', () => socket.write(text));
+    const over = () => done(got.split('\r\n')[0] ?? '');
+    socket.on('data', (data) => {
+      got += data;
+      socket.destroy();
+    });
+    socket.on('error', over).on('close', over);
+    setTimeout(() => socket.destroy(), ms).unref();
+  });
+const alive = async () => assert.equal(await typeOf('/'), 'text/html');
+
+describe('a request that goes wrong is that request’s failure, and the server stays up', () => {
+  for (const address of ['/assets/50%.png', '/fonts/%zz.ttf', '/assets/a%00.png'])
+    it(`one for ${address}`, async () => {
+      assert.equal(await typeOf(address), 400);
+      await alive();
+    });
+
+  it('one that leaves in the middle of what it sends', async () => {
+    const half = 'POST /graphql HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\n\r\n{"que';
+    assert.equal(await raw(portOf(page), half, 50), '');
+    await alive();
+    assert.deepEqual(asked, []);
+  });
+
+  it('one for a file that cannot be read', async () => {
+    chmodSync(put('images/locked.png'), 0o000);
+    await assert.rejects(typeOf('/assets/images/locked.png'));
+    await alive();
+  });
+
+  it('one the app’s own answer breaks on, which says so', async () => {
+    const broken = await listening(
+      served(portOf(backend), {
+        answer: () => {
+          throw new Error('no such price');
+        },
+      }),
+    );
+    const at = `http://127.0.0.1:${portOf(broken)}/graphql`;
+    const twice = [await fetch(at, { method: 'POST' }), await fetch(at, { method: 'POST' })];
+    for (const response of twice) {
+      assert.equal(response.status, 500);
+      assert.match(await response.text(), /no such price/);
+    }
+    broken.closeAllConnections();
+    broken.close();
+  });
+});
+
+const pageFor = (host: string, more = '') => `GET / HTTP/1.1\r\nHost: ${host}\r\n${more}\r\n`;
+
+describe('who is answered', () => {
+  it('is a page on this computer, by either of its names', async () => {
+    for (const host of ['localhost', 'localhost:8083', '127.0.0.1:8083'])
+      assert.equal(await raw(portOf(page), pageFor(host)), 'HTTP/1.1 200 OK');
+  });
+
+  it('is no page elsewhere that was led here by its name', async () => {
+    for (const host of ['a.example', 'localhost.a.example:8083'])
+      assert.equal(await raw(portOf(page), pageFor(host)), 'HTTP/1.1 403 Forbidden');
+    assert.equal(await raw(portOf(page), 'GET / HTTP/1.0\r\n\r\n'), 'HTTP/1.1 403 Forbidden');
+    const upgrade = 'Upgrade: websocket\r\nConnection: Upgrade\r\n';
+    assert.equal(await raw(portOf(page), pageFor('a.example', upgrade)), '');
+    assert.deepEqual(asked, []);
   });
 });
 
@@ -133,6 +230,44 @@ describe('what the app asks its backend', () => {
   it('goes on to the backend outside GraphQL too, such as a login', async () => {
     await (await fetch(`${origin}/auth/login`, { method: 'POST', body: 'welcomeProfile' })).text();
     assert.deepEqual([asked[0]?.url, asked[0]?.body], ['/auth/login', 'welcomeProfile']);
+  });
+
+  it('goes on to the backend with a slash too many, as it would from a phone', async () => {
+    const response = await fetch(`${origin}//graphql`, { method: 'POST', body: '{}' });
+    assert.equal(await response.text(), '{"data":1}');
+    assert.equal(asked[0]?.url, '//graphql');
+  });
+
+  it('fails at once when the backend’s answer is cut off in the middle', async () => {
+    const cutting = await listening(
+      createServer((_request, response) => {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.write('{"data":', () => response.destroy());
+      }),
+    );
+    const between = await listening(served(portOf(cutting)));
+    const signal = AbortSignal.timeout(5000);
+    const reading = fetch(`http://127.0.0.1:${portOf(between)}/graphql`, {
+      method: 'POST',
+      body: '{}',
+      signal,
+    }).then((response) => response.text());
+    await assert.rejects(reading);
+    assert.equal(signal.aborted, false);
+    for (const server of [between, cutting]) server.close();
+  });
+
+  it('takes the app’s own answer when it comes later, and undefined for none', async () => {
+    const answers = [async () => PRICES, async () => null, () => undefined];
+    const got: unknown[] = [];
+    for (const answer of answers) {
+      const own = await listening(served(portOf(backend), { answer }));
+      const at = `http://127.0.0.1:${portOf(own)}/graphql`;
+      got.push(await (await fetch(at, { method: 'POST', body: '{}' })).json());
+      own.closeAllConnections();
+      own.close();
+    }
+    assert.deepEqual(got, [PRICES, { data: 1 }, { data: 1 }]);
   });
 
   it('is answered here when the backend under test cannot', async () => {
@@ -177,7 +312,7 @@ describe('what the app asks its backend', () => {
     const client = connect(portOf(between), '127.0.0.1');
     const leave = () => client.resetAndDestroy();
     client.write(
-      'GET /graphqlws HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n',
+      'GET /graphqlws HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n',
     );
     await left;
     quiet.close();
