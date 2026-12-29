@@ -5,7 +5,7 @@ import {
   type Server,
   type ServerResponse,
 } from 'node:http';
-import { type AddressInfo, connect } from 'node:net';
+import { type AddressInfo, connect, type Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
@@ -22,6 +22,9 @@ import {
  * It passes everything through as it is, except what the rules of the moment refuse or hold
  * (domain/network-rules.mts), which is how a story breaks the network without code in the app. The Jest
  * runner's virtual phone applies the same rules itself and does not come through here.
+ *
+ * It runs beside the service that starts it (`story-contract fixtures`) and never keeps that
+ * process alive: neither its port nor a connection still open holds up a stop.
  */
 export type StoryProxy = {
   /** The port it listens on, once it does; rejects when it cannot (the port is taken). */
@@ -85,6 +88,7 @@ const passOn = (
   });
   // No backend there: the app gets what it would without the proxy, a dropped connection.
   sent.on('error', () => asked.socket.destroy());
+  sent.once('socket', (socket) => socket.unref());
   moved(state, 1);
   sent.once('close', () => moved(state, -1));
   sent.end(body);
@@ -124,6 +128,7 @@ const carry = (
     socket.pipe(backend);
     backend.pipe(socket);
   });
+  backend.unref();
   live.add(socket);
   const end = () => {
     live.delete(socket);
@@ -136,7 +141,9 @@ const carry = (
 const listening = (server: Server, port: number): Promise<number> =>
   new Promise((resolve, reject) => {
     server.once('error', reject);
+    server.on('connection', (socket: Socket) => socket.unref());
     server.listen(port, '127.0.0.1', () => resolve((server.address() as AddressInfo).port));
+    server.unref();
   });
 
 const atRest = (): State => ({

@@ -22,6 +22,7 @@ const passOn = (state, { host, port }, { asked, answer, body }) => {
     });
     // No backend there: the app gets what it would without the proxy, a dropped connection.
     sent.on('error', () => asked.socket.destroy());
+    sent.once('socket', (socket) => socket.unref());
     moved(state, 1);
     sent.once('close', () => moved(state, -1));
     sent.end(body);
@@ -58,6 +59,7 @@ const carry = ({ live }, upstream, { asked, socket, head }) => {
         socket.pipe(backend);
         backend.pipe(socket);
     });
+    backend.unref();
     live.add(socket);
     const end = () => {
         live.delete(socket);
@@ -69,7 +71,9 @@ const carry = ({ live }, upstream, { asked, socket, head }) => {
 };
 const listening = (server, port) => new Promise((resolve, reject) => {
     server.once('error', reject);
+    server.on('connection', (socket) => socket.unref());
     server.listen(port, '127.0.0.1', () => resolve(server.address().port));
+    server.unref();
 });
 const atRest = () => ({
     rules: [],

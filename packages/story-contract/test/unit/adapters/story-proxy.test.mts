@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { type AddressInfo, connect, type Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
@@ -195,6 +197,35 @@ describe('startProxy', () => {
     const again = performance.now();
     await proxy.quiet(100, 5_000);
     assert.ok(performance.now() - again < 100, 'already quiet');
+  });
+
+  it('lets the process end that started it, with connections still open', async () => {
+    const proxyAt = JSON.stringify(import.meta.resolve('../../../src/adapters/story-proxy.mts'));
+    const at = (upstream.address() as AddressInfo).port;
+    const service = spawn(
+      process.execPath,
+      [
+        '--input-type=module',
+        '--eval',
+        `import { startProxy } from ${proxyAt};
+         const proxy = startProxy(0, { host: '127.0.0.1', port: ${at} });
+         console.log(await proxy.ready);
+         process.stdin.resume();`,
+      ],
+      { stdio: ['pipe', 'pipe', 'inherit'] },
+    );
+    const ended = once(service, 'exit');
+    const [line] = (await once(service.stdout, 'data')) as [Buffer];
+    const { seen } = upgrade(Number(line));
+    await until('the upgraded connection', () => seen.text.includes('101'));
+    const unanswered = assert.rejects(ask(Number(line), 'x', '/never'));
+    await sleep(50);
+    // What keeps the service running ends; its proxy must not.
+    service.stdin.end();
+    const late = setTimeout(() => service.kill('SIGKILL'), 3_000);
+    assert.deepEqual(await ended, [0, null]);
+    clearTimeout(late);
+    await unanswered;
   });
 
   it('gives up waiting for quiet at its limit, with a request that never ends', async () => {
