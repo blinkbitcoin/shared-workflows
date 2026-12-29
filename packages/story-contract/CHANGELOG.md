@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/blinkbitcoin/shared-workflows/compare/story-contract-v0.3.0...story-contract-v0.3.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **story-contract:** let propose run from the installed package, and correct the docs ([#323](https://github.com/blinkbitcoin/shared-workflows/issues/323)) ([f2a7a91](https://github.com/blinkbitcoin/shared-workflows/commit/f2a7a9108bfafa8a372ff0dd596b4d2ab3aa13fd))
+
 ## [0.3.0](https://github.com/blinkbitcoin/shared-workflows/compare/story-contract-v0.2.0...story-contract-v0.3.0) (2026-12-29)
 
 
