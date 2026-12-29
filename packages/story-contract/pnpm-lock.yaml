@@ -270,6 +270,9 @@ importers:
       oxlint:
         specifier: 1.95.0
         version: 1.95.0
+      playwright-core:
+        specifier: 1.65.2
+        version: 1.65.2
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -2766,6 +2769,11 @@ packages:
     resolution: {integrity: sha512-HRDzbaKjC+AOWVXxAU/x54COGeIv9eb+6CkDSQoNTt4XyWoIJvuPsXizxu/Fr23EiekbtZwmh1IcIG/l/a10GQ==}
     engines: {node: '>=8'}
 
+  playwright-core@1.65.2:
+    resolution: {integrity: sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA==}
+    engines: {node: '>=20'}
+    hasBin: true
+
   pretty-format@29.7.0:
     resolution: {integrity: sha512-Pdlw/oPxN+aXdmM9R00JVC9WVFoCLTKJvDVLgmJ+qAffBMxsV85l/Lu7sNx4zSzPyoL2euImuEwHhOXdEgNFZQ==}
     engines: {node: ^14.15.0 || ^16.10.0 || >=18.0.0}
@@ -4287,7 +4295,7 @@ snapshots:
 
   '@react-native/babel-plugin-codegen@0.89.1(@babel/core@7.29.0(supports-color@7.2.0))(supports-color@7.2.0)':
     dependencies:
-      '@babel/traverse': 7.29.18(supports-color@7.2.0)
+      '@babel/traverse': 7.29.20(supports-color@7.2.0)
       '@react-native/codegen': 0.89.1(@babel/core@7.29.0(supports-color@7.2.0))
     transitivePeerDependencies:
       - '@babel/core'
@@ -5882,7 +5890,7 @@ snapshots:
   metro-source-map@0.88.2(supports-color@7.2.0):
     dependencies:
       '@babel/core': 7.29.0(supports-color@7.2.0)
-      '@babel/traverse': 7.29.18(supports-color@7.2.0)
+      '@babel/traverse': 7.29.20(supports-color@7.2.0)
       '@babel/types': 7.29.18
       '@types/babel__core': 7.20.5
       flow-enums-runtime: 0.0.6
@@ -5927,9 +5935,9 @@ snapshots:
   metro-transform-plugins@0.88.2(supports-color@7.2.0):
     dependencies:
       '@babel/core': 7.29.0(supports-color@7.2.0)
-      '@babel/generator': 7.29.17
+      '@babel/generator': 7.29.21
       '@babel/template': 7.29.17
-      '@babel/traverse': 7.29.18(supports-color@7.2.0)
+      '@babel/traverse': 7.29.20(supports-color@7.2.0)
       '@babel/types': 7.29.18
       '@types/babel__core': 7.20.5
       '@types/babel__traverse': 7.28.0
@@ -5962,7 +5970,7 @@ snapshots:
   metro-transform-worker@0.88.2(supports-color@7.2.0):
     dependencies:
       '@babel/core': 7.29.0(supports-color@7.2.0)
-      '@babel/generator': 7.29.17
+      '@babel/generator': 7.29.21
       '@babel/parser': 7.29.18
       '@babel/types': 7.29.18
       '@jridgewell/sourcemap-codec': 1.6.0
@@ -6025,12 +6033,12 @@ snapshots:
 
   metro@0.88.2(supports-color@7.2.0):
     dependencies:
-      '@babel/code-frame': 7.29.17
+      '@babel/code-frame': 7.29.20
       '@babel/core': 7.29.0(supports-color@7.2.0)
-      '@babel/generator': 7.29.17
+      '@babel/generator': 7.29.21
       '@babel/parser': 7.29.18
       '@babel/template': 7.29.17
-      '@babel/traverse': 7.29.18(supports-color@7.2.0)
+      '@babel/traverse': 7.29.20(supports-color@7.2.0)
       '@babel/types': 7.29.18
       '@types/babel__core': 7.20.5
       '@types/babel__traverse': 7.28.0
@@ -6237,6 +6245,8 @@ snapshots:
   pkg-dir@4.2.0:
     dependencies:
       find-up: 4.1.0
+
+  playwright-core@1.65.2: {}
 
   pretty-format@29.7.0:
     dependencies:

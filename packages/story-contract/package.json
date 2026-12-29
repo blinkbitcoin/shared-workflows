@@ -109,6 +109,7 @@
   "peerDependencies": {
     "@testing-library/react-native": ">=14",
     "jest": ">=30",
+    "playwright-core": ">=1.60.0",
     "react": ">=19",
     "react-native": ">=0.88"
   },
@@ -117,6 +118,9 @@
       "optional": true
     },
     "jest": {
+      "optional": true
+    },
+    "playwright-core": {
       "optional": true
     },
     "react": {
@@ -143,6 +147,7 @@
     "cross-fetch": "4.1.0",
     "jest": "30.5.2",
     "oxlint": "1.95.0",
+    "playwright-core": "1.65.2",
     "react": "19.3.1",
     "react-native": "0.88.2",
     "react-native-fingerprint-scanner": "6.0.0",

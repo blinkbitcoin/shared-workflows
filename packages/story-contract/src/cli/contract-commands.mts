@@ -19,6 +19,7 @@ import { flowEmitter, reporters, resolveDeps, verifyDeps } from './compose.mts';
 import { configOf } from './config.mts';
 import { reportRuntime, reportStatusFiles } from './contract-report.mts';
 import { executeRun } from './run-flows.mts';
+import { executeWebRun } from './run-web.mts';
 import type { Runtime } from './runtime.mts';
 
 export type Prepared = {
@@ -95,6 +96,8 @@ const assertRunOptions = (args: CliArgs): void => {
   if (args.dryRun && !args.runtime) fail('usage', '--dry-run is for run --runtime');
   if (args.llm && !args.runtime)
     fail('usage', 'the committed flows never ask the LLM: --llm needs --runtime');
+  if (!args.web && (args.shots || args.workers !== null))
+    fail('usage', '--shots and --workers are for run --web');
 };
 
 /**
@@ -112,6 +115,7 @@ export const runCommand =
       filter: args,
       ...(llm === undefined ? {} : { llm }),
     });
+    if (args.web) return executeWebRun(args, runtime, prepared);
     if (!args.dryRun) return executeRun(args, runtime, prepared);
     const result = await runRuntime(
       { fs: runtime.fs, emitter: flowEmitter(prepared.contract) },

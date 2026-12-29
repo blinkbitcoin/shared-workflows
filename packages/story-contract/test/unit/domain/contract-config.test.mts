@@ -26,6 +26,7 @@ describe('parseContractConfig', () => {
       jest: null,
       run: { command: 'maestro', env: {}, passEnv: [] },
       noShotRules: [],
+      web: null,
       llmProviders: ['claude', 'codex', 'agy', 'gemini', 'kimi', 'grok'],
       llmCache: '.cache/llm',
       format: null,
@@ -63,7 +64,13 @@ describe('parseContractConfig', () => {
       available: new Set(['credentials:breez']),
       noShotRules: noShots,
       namespaces: null,
+      web: null,
     });
+  });
+
+  it('reads the web section', () => {
+    const { web } = parseContractConfig({ flows: 'f', web: { url: 'http://localhost:1' } });
+    assert.equal(web?.url, 'http://localhost:1');
   });
 
   it('fails loudly on anything malformed', () => {

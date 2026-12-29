@@ -93,6 +93,7 @@ describe('loadConfig', () => {
       jest: null,
       run: { command: 'maestro', env: {}, passEnv: [] },
       noShotRules: [],
+      web: null,
       llmProviders: ['claude', 'codex', 'agy', 'gemini', 'kimi', 'grok'],
       llmCache: '/repo/user-stories/.cache/llm',
       format: null,
