@@ -57,6 +57,8 @@ its reason.
      absentOnBackend: [], // GraphQL fields the backend under test does not have
      remoteConfig: {}, // what the Firebase console sets
      debugOnly: () => null, // what a link asks for that only a debug build does
+     otherApps: ['whatsapp'], // optional: other apps on the phone, by the scheme they open
+     ownSchemes: [], // optional: the app's own, beside those a story opens a link with
    };
    export const story = storiesOf({ app });
    ```
@@ -119,7 +121,10 @@ needs a backend or credentials the setup does not have is a skipped test that sa
 One state (storage, keychain, permissions, links, network, files, dialogs) that every native
 library's stand-in reads and writes, and that outlives a restart of the app: each start loads
 every module anew, as a new JavaScript runtime does. A member of a stand-in that is not
-simulated throws by name, so a story never passes on a guess.
+simulated throws by name, a default export too, so a story never passes on a guess. (Analytics
+and crash reporting take every call, and a library that only draws is a view for every name
+with a capital.) Each story has a phone of its own: when it ends, whatever it left on the
+phone is gone, the app's files on the computer too.
 
 - **Libraries.** `src/jest/phone/libraries.ts` lists the native libraries it stands in for; one
   the app does not have installed is left out. The app's own go in its setup file: `jest.mock`
@@ -129,11 +134,30 @@ simulated throws by name, so a story never passes on a guess.
 - **A release build** is the same JavaScript with `__DEV__` off, which is what gates developer
   screens and test links in a store bundle. Opening a link only a debug build understands
   (`debugOnly`) fails the step there, saying what it was for.
-- **Over the app.** An alert, a share sheet, a permission question and the in-app browser are
-  the system's: while one is up it is all a story sees, and a tap on its button answers it.
+- **The app's process** ends as a phone ends it: at once, with its timers, requests and sockets,
+  before React takes its screens down. What the app would save or send as a screen goes is
+  neither saved nor sent. A clean launch (`clearState`) keeps what the story has to report: a
+  refused host, a failed request, an error.
+- **Over the app.** An alert, a share sheet, a fingerprint prompt and the in-app browser are
+  the system's: while one is up it is all a story sees, and a tap on its button answers it. No
+  permission is asked about in a window: each is granted, or is what the test put in
+  `phone().permissions`, which the location and the camera go by too.
+- **Another app.** An address the app opens (`Linking.openURL`), the settings and an Android
+  intent leave the app: a window that reads the address is over it and the app is in the
+  background, until Back, a link, or a launch that does not stop the app. A phone opens web
+  pages, calls, messages, mail, maps and its store; any other scheme is refused, as on a phone
+  without that app, unless the test puts it there (`otherApps`, or `phone().otherApps`). A link
+  with a scheme of the app's own (`ownSchemes`, and any a story opened a link with) comes back
+  to the app.
 - **The network is sealed.** The app reaches this computer, and the hosts it is given. A request
-  to any other host fails the story, naming the host. `STORY_NETWORK_LOG=<file>` keeps every
-  address asked for and where the request went.
+  to any other host fails the story, naming the host, and so does an answer that sends the
+  request on to one. `localhost` is this computer on both phones, `10.0.2.2` on Android alone.
+  `STORY_NETWORK_LOG=<file>` keeps every address asked for and where the request went.
+- **Node's network modules** (`http`, `https`, `http2`, `net`, `tls`, `dgram`, `dns`) are on no
+  phone. Once the app has started, whatever loads one gets it with nothing in it that connects:
+  a call throws by name and fails the story. The test and its setup files load before the app
+  and keep the real ones; a stand-in made as the app starts, whose library needs one, loads that
+  library at the top of the setup file, or takes the module with `jest.requireActual`.
 - **A backend without a field the app asks for** may refuse the whole request. With the field in
   `absentOnBackend` the phone answers that request as a GraphQL server does that lacks the field.
 
@@ -180,6 +204,18 @@ A failure names the step, the action and what the last tap pressed.
 - A tap takes no time, so a press a phone loses when the app redraws the element under the
   finger is not lost here.
 - `Keyboard.dismiss()` and `TextInput.clear()` are not simulated.
+- The app runs in Node, and what Node has and a phone does not is there for it: `Buffer`,
+  `crypto.getRandomValues`, `process`, and modules that reach no network, such as `node:fs`. An
+  app that forgot a polyfill, or a library that reads the computer's own files, passes here.
+- Another app is its address and nothing more: an iPhone asks before a call and here does not,
+  and a web link the phone would hand to the app itself (a universal link) opens the browser.
+  On an iPhone Back is the way back from there.
+- An iPhone app is `inactive` on its way to the background and not under a system prompt (Face
+  ID, the NFC sheet, a call); an Android app stays `active`, with its window's focus, under the
+  share sheet, the photo picker and a dialog.
+- An answer of a host in `reachable` is read as it comes in, where React Native's `fetch` waits
+  for all of it.
+- There is no `XMLHttpRequest`: a library that can only ask with that fails.
 - A pass as an iPhone says how the app behaves as one, not that Maestro finds its way there.
 
 ## Its own tests

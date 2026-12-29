@@ -1,32 +1,46 @@
 // The phone's stores: app storage, the keychain, the older secure key store, the clipboard.
 import { type KeychainEntry, phone, strict, whileAlive } from './phone';
 
-const entries = (): Map<string, string> => phone().storage;
-
-const appStorage = strict(
-  'async-storage',
-  whileAlive({
-    getItem: async (key: string) => entries().get(key) ?? null,
-    setItem: async (key: string, value: string) => void entries().set(key, value),
-    removeItem: async (key: string) => void entries().delete(key),
-    getMany: async (keys: string[]) =>
-      Object.fromEntries(keys.map((key) => [key, entries().get(key) ?? null])),
-    setMany: async (values: Record<string, string>) => {
-      for (const [key, value] of Object.entries(values)) entries().set(key, value);
-    },
-    removeMany: async (keys: string[]) => {
-      for (const key of keys) entries().delete(key);
-    },
-    getAllKeys: async () => [...entries().keys()],
-    clear: async () => entries().clear(),
-  }),
-);
-
-export const asyncStorage = {
-  __esModule: true,
-  default: appStorage,
-  createAsyncStorage: () => appStorage,
+/** The phone's side of the library takes text and nothing else, for one entry or for many. */
+const write = (store: Map<string, string>, values: Record<string, unknown>): void => {
+  for (const [key, value] of Object.entries(values))
+    if (typeof value !== 'string')
+      throw new TypeError(`${key}: a string is needed, not ${typeof value}`);
+  for (const [key, value] of Object.entries(values)) store.set(key, value as string);
 };
+
+const storageOn = (entries: () => Map<string, string>) =>
+  strict(
+    'async-storage',
+    whileAlive({
+      getItem: async (key: string) => entries().get(key) ?? null,
+      setItem: async (key: string, value: string) => write(entries(), { [key]: value }),
+      removeItem: async (key: string) => void entries().delete(key),
+      getMany: async (keys: string[]) =>
+        Object.fromEntries(keys.map((key) => [key, entries().get(key) ?? null])),
+      setMany: async (values: Record<string, string>) => write(entries(), values),
+      removeMany: async (keys: string[]) => {
+        for (const key of keys) entries().delete(key);
+      },
+      getAllKeys: async () => [...entries().keys()],
+      clear: async () => entries().clear(),
+    }),
+  );
+
+/** A database by its name, made the first time it is opened. */
+const database = (name: string): Map<string, string> => {
+  const { databases } = phone();
+  const store = databases.get(name) ?? new Map<string, string>();
+  databases.set(name, store);
+  return store;
+};
+
+export const asyncStorage = strict('async-storage', {
+  __esModule: true,
+  // The one store the library had before an app could name its databases.
+  default: storageOn(() => phone().storage),
+  createAsyncStorage: (name: string) => storageOn(() => database(name)),
+});
 
 const ACCESSIBLE = {
   WHEN_UNLOCKED: 'AccessibleWhenUnlocked',
@@ -38,37 +52,47 @@ const ACCESSIBLE = {
   ALWAYS_THIS_DEVICE_ONLY: 'AccessibleAlwaysThisDeviceOnly',
 };
 
-type KeychainOptions = { service?: string; accessible?: string } | string | undefined;
-const serviceOf = (options: KeychainOptions): string =>
-  (typeof options === 'string' ? options : options?.service) ?? 'default';
-const found = (service: string, entry: KeychainEntry | undefined) =>
-  entry
-    ? { service, storage: 'keychain', username: entry.username, password: entry.password }
-    : false;
-
 type CloudOptions = { cloudSync?: boolean };
+type KeychainOptions = (CloudOptions & { service?: string; accessible?: string }) | string;
+type ServerOptions = (CloudOptions & { server: string }) | string;
+
 /**
- * Where a server's password is kept. On an iPhone one saved for the iCloud Keychain
- * (cloudSync) is another item than one that stays on the phone, and a read finds only the
- * kind it asks for: the app's own code says so and asks accordingly (use-credential-backup.ts),
- * unproven here against a device. Android has no such split.
+ * Whether an item is one of the iCloud Keychain. On an iPhone one saved for it (cloudSync) is
+ * another item than one that stays on the phone, and every call finds only the kind it asks
+ * for (kSecAttrSynchronizable, in each query of RNKeychainManager.mm). Android has no such split.
  */
-const serverKey = (server: string, options?: CloudOptions): string =>
-  phone().platform === 'ios' && options?.cloudSync ? `icloud:${server}` : `server:${server}`;
+const inCloud = (options?: CloudOptions | string): boolean =>
+  phone().platform === 'ios' && typeof options === 'object' && options.cloudSync === true;
+
+const serviceOf = (options?: KeychainOptions): string =>
+  (typeof options === 'string' ? options : options?.service) ?? 'default';
+const serviceKey = (options?: KeychainOptions): string =>
+  `${inCloud(options) ? 'icloud-service:' : ''}${serviceOf(options)}`;
+
+const serverOf = (options: ServerOptions): string =>
+  typeof options === 'string' ? options : options.server;
+/** Where a server's password is kept, apart from a service of the same name. */
+const serverKey = (named: ServerOptions, options: CloudOptions | string = named): string =>
+  `${inCloud(options) ? 'icloud' : 'server'}:${serverOf(named)}`;
+
+const found = (where: Record<string, string>, entry: KeychainEntry | undefined) =>
+  entry
+    ? { ...where, storage: 'keychain', username: entry.username, password: entry.password }
+    : false;
 
 const keychainMembers = whileAlive({
   ACCESSIBLE,
   setGenericPassword: async (username: string, password: string, options?: KeychainOptions) => {
-    const service = serviceOf(options);
-    const accessible = typeof options === 'object' ? options?.accessible : undefined;
-    phone().keychain.set(service, { username, password, accessible });
-    return { service, storage: 'keychain' };
+    const accessible = typeof options === 'object' ? options.accessible : undefined;
+    phone().keychain.set(serviceKey(options), { username, password, accessible });
+    return { service: serviceOf(options), storage: 'keychain' };
   },
   getGenericPassword: async (options?: KeychainOptions) =>
-    found(serviceOf(options), phone().keychain.get(serviceOf(options))),
-  hasGenericPassword: async (options?: KeychainOptions) => phone().keychain.has(serviceOf(options)),
+    found({ service: serviceOf(options) }, phone().keychain.get(serviceKey(options))),
+  hasGenericPassword: async (options?: KeychainOptions) =>
+    phone().keychain.has(serviceKey(options)),
   resetGenericPassword: async (options?: KeychainOptions) => {
-    phone().keychain.delete(serviceOf(options));
+    phone().keychain.delete(serviceKey(options));
     return true;
   },
   setInternetCredentials: async (
@@ -80,24 +104,30 @@ const keychainMembers = whileAlive({
     phone().keychain.set(serverKey(server, options), { username, password });
     return { service: server, storage: 'keychain' };
   },
+  // What it answers names a server on an iPhone and a service on Android, whatever the
+  // library's types say (RNKeychainManager.mm, KeychainModule.kt).
   getInternetCredentials: async (server: string, options?: CloudOptions) =>
-    found(server, phone().keychain.get(serverKey(server, options))),
-  hasInternetCredentials: async (server: string) => phone().keychain.has(`server:${server}`),
-  resetInternetCredentials: async (server: string | { server: string }) => {
-    phone().keychain.delete(`server:${typeof server === 'string' ? server : server.server}`);
+    found(
+      phone().platform === 'ios' ? { server } : { service: server },
+      phone().keychain.get(serverKey(server, options)),
+    ),
+  hasInternetCredentials: async (server: ServerOptions) => phone().keychain.has(serverKey(server)),
+  resetInternetCredentials: async (server: ServerOptions) => {
+    phone().keychain.delete(serverKey(server));
+    return true;
   },
 });
 
 export const keychain = strict('react-native-keychain', {
   __esModule: true,
   ...keychainMembers,
-  default: keychainMembers,
+  default: strict('react-native-keychain', keychainMembers),
 });
 
-// Both native modules reject a missing key with code "404" (see __mocks__/react-native-secure-key-store.ts).
+// Both of the library's native modules reject a missing key with code "404".
 const missingKey = () => Object.assign(new Error('key does not present'), { code: '404' });
 
-export const secureKeyStore = {
+export const secureKeyStore = strict('react-native-secure-key-store', {
   __esModule: true,
   ACCESSIBLE,
   default: strict(
@@ -119,7 +149,7 @@ export const secureKeyStore = {
       setResetOnAppUninstallTo: () => true,
     }),
   ),
-};
+});
 
 const clipboardMembers = strict(
   'clipboard',
@@ -132,4 +162,4 @@ const clipboardMembers = strict(
   }),
 );
 
-export const clipboard = { __esModule: true, default: clipboardMembers };
+export const clipboard = strict('clipboard', { __esModule: true, default: clipboardMembers });

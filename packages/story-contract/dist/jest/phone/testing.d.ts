@@ -1,5 +1,5 @@
 import { type RequestListener, type Server } from 'node:http';
-/** A phone as it leaves the shop, and an app the system ends, as one with a wallet open. */
+/** A phone as it leaves the shop, and an app the system ends. */
 export { factoryReset, killApp } from './phone';
 /** A phone out of the box, of the kind this run is for. */
 export declare const outOfTheBox: () => void;

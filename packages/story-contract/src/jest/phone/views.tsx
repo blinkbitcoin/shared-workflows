@@ -3,7 +3,7 @@
 import type React from 'react';
 import { useEffect, useRef } from 'react';
 import { View } from 'react-native';
-import { phone } from './phone';
+import { permitted, phone, strict } from './phone';
 
 type Props = React.PropsWithChildren<Record<string, unknown>>;
 
@@ -13,29 +13,62 @@ export const plainView = (name: string) => {
   return Plain;
 };
 
+type Named = ReturnType<typeof plainView> & Record<string, unknown>;
+
 /**
  * A view made of named parts, as a library offers `Sheet.Header` beside `Sheet`: every part
  * is a view too. A part's name starts with a capital, which nothing React reads of a view does.
+ * A capital is also how a library names what makes things (`Skia.Path.Make()`). React draws a
+ * view without saying whose it is, and an app calls such a maker as a method: that fails.
  */
 const viewWithParts = (name: string): unknown =>
-  new Proxy(plainView(name) as unknown as Record<string, unknown>, {
+  new Proxy(plainView(name) as Named, {
     get: (target, part, receiver) => {
       if (typeof part !== 'string' || part in target || !/^[A-Z]/.test(part))
         return Reflect.get(target, part, receiver);
-      target[part] = viewWithParts(`${name}.${part}`);
+      Object.assign(target, { [part]: viewWithParts(`${name}.${part}`) });
       return target[part];
+    },
+    apply: (target, owner, [props]) => {
+      if (owner !== undefined) throw new Error(`virtual phone: ${name}() is not simulated`);
+      return target(props);
     },
   });
 
-/** A module whose every export is a plain view, such as an icon set. */
-export const everyExportAView = (library: string) =>
-  new Proxy({ __esModule: true } as Record<string, unknown>, {
-    get: (target, name) => {
-      if (typeof name !== 'string' || name === 'then') return undefined;
-      target[name] ??= viewWithParts(`${library}.${name}`);
+/**
+ * A module whose every export is a plain view, such as an icon set. A view's name starts with a
+ * capital; a function or a hook of the library is only there when it is given here, and so is
+ * the library's default export: the name of the view that is it (`main`).
+ */
+export const everyExportAView = (
+  library: string,
+  { main, ...members }: { main?: string } & Record<string, unknown> = {},
+) => {
+  const made: Record<string, unknown> = { __esModule: true, ...members };
+  const known = strict(library, made);
+  return new Proxy(made, {
+    get: (target, asked, receiver) => {
+      const name = asked === 'default' && main ? main : asked;
+      if (typeof name !== 'string' || name in target || !/^[A-Z]/.test(name))
+        return Reflect.get(known, name, receiver);
+      target[name] = viewWithParts(`${library}.${name}`);
       return target[name];
     },
   });
+};
+
+/** react-native-skia's point: one number stands for both of its places. */
+export const vec = (x = 0, y = x) => ({ x, y });
+
+/** The gradient is the library's default export and its named one, and an app imports either. */
+export const gradient = () => {
+  const LinearGradient = plainView('LinearGradient');
+  return strict('react-native-linear-gradient', {
+    __esModule: true,
+    default: LinearGradient,
+    LinearGradient,
+  });
+};
 
 type CameraProps = Props & {
   scanBarcode?: boolean;
@@ -50,9 +83,10 @@ const FIRST_LOOK_MS = 10;
  * The camera: a view that gives the app the code held before it (phone().camera), time and
  * again for as long as it is there, as react-native-camera-kit does. Between two readings it
  * waits as long as the app asks (scanThrottleDelay); an app that does not say waits two
- * seconds on an iPhone (CameraView.swift) and not at all on Android, where every look counts
- * (Camera.android.tsx passes -1, and QRCodeAnalyzer.kt then lets each one through).
+ * seconds on either phone (CameraView.swift, and setScanThrottleDelay in CKCamera.kt). An app
+ * the person refused the camera sees nothing through it.
  */
+const PAUSE_MS = 2000;
 const Camera = (props: CameraProps) => {
   const latest = useRef(props);
   useEffect(() => {
@@ -63,8 +97,8 @@ const Camera = (props: CameraProps) => {
     const look = () => {
       const { scanBarcode, onReadCode, scanThrottleDelay = -1 } = latest.current;
       if (!scanBarcode || !onReadCode) return;
-      const byDefault = phone().platform === 'ios' ? 2000 : 0;
-      const pause = scanThrottleDelay < 0 ? byDefault : scanThrottleDelay;
+      if (!permitted(`${phone().platform}.permission.CAMERA`)) return;
+      const pause = scanThrottleDelay < 0 ? PAUSE_MS : scanThrottleDelay;
       const code = phone().camera.sees();
       if (code === null || Date.now() - lastRead < pause) return;
       lastRead = Date.now();
@@ -80,14 +114,17 @@ const Camera = (props: CameraProps) => {
   const { children, ...rest } = props;
   return <View {...rest}>{children}</View>;
 };
-export const cameraKit = {
+export const cameraKit = strict('react-native-camera-kit', {
   __esModule: true,
+  /** The library's native module, none of which is simulated. */
+  default: strict('CameraKit', {}),
   Camera,
   CameraType: { Back: 'back', Front: 'front' },
-};
+  Orientation: { PORTRAIT: 0, LANDSCAPE_LEFT: 1, PORTRAIT_UPSIDE_DOWN: 2, LANDSCAPE_RIGHT: 3 },
+});
 
 /** The price chart: its frame without the drawing, and no finger on it. */
-export const chart = {
+export const chart = strict('victory-native', {
   __esModule: true,
   CartesianChart: ({
     children,
@@ -99,7 +136,7 @@ export const chart = {
     state: { x: { position: 0 }, y: { y: { value: { value: 0 }, position: 0 } } },
     isActive: false,
   }),
-};
+});
 
 /**
  * The map: a frame holding its markers, which a story finds by their labels. Moving the
@@ -109,19 +146,22 @@ export const maps = () => {
   const { forwardRef, useImperativeHandle } = jest.requireActual('react');
   const moving = (name: string, methods: Record<string, () => void>) => {
     const Moving = forwardRef(({ children, ...props }: Props, ref: React.Ref<unknown>) => {
-      useImperativeHandle(ref, () => methods);
+      useImperativeHandle(ref, () => strict(name, methods));
       return <View {...props}>{children}</View>;
     });
     Moving.displayName = name;
     return Moving;
   };
-  return {
+  return strict('react-native-maps', {
     __esModule: true,
+    // Whose map it is: Google's, or the phone's own.
+    PROVIDER_GOOGLE: 'google',
+    PROVIDER_DEFAULT: undefined,
     default: moving('MapView', { animateToRegion: () => {}, animateCamera: () => {} }),
     Marker: moving('Marker', { redraw: () => {}, showCallout: () => {}, hideCallout: () => {} }),
     Circle: plainView('Circle'),
     Callout: plainView('Callout'),
-  };
+  });
 };
 
 type Frame = { x: number; y: number; width: number; height: number };

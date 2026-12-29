@@ -4,8 +4,31 @@ export declare const plainView: (name: string) => {
     ({ children, ...props }: Props): React.JSX.Element;
     displayName: string;
 };
-/** A module whose every export is a plain view, such as an icon set. */
-export declare const everyExportAView: (library: string) => Record<string, unknown>;
+/**
+ * A module whose every export is a plain view, such as an icon set. A view's name starts with a
+ * capital; a function or a hook of the library is only there when it is given here, and so is
+ * the library's default export: the name of the view that is it (`main`).
+ */
+export declare const everyExportAView: (library: string, { main, ...members }?: {
+    main?: string;
+} & Record<string, unknown>) => Record<string, unknown>;
+/** react-native-skia's point: one number stands for both of its places. */
+export declare const vec: (x?: number, y?: number) => {
+    x: number;
+    y: number;
+};
+/** The gradient is the library's default export and its named one, and an app imports either. */
+export declare const gradient: () => {
+    __esModule: boolean;
+    default: {
+        ({ children, ...props }: Props): React.JSX.Element;
+        displayName: string;
+    };
+    LinearGradient: {
+        ({ children, ...props }: Props): React.JSX.Element;
+        displayName: string;
+    };
+};
 type CameraProps = Props & {
     scanBarcode?: boolean;
     scanThrottleDelay?: number;
@@ -16,20 +39,21 @@ type CameraProps = Props & {
         };
     }) => void;
 };
-/**
- * The camera: a view that gives the app the code held before it (phone().camera), time and
- * again for as long as it is there, as react-native-camera-kit does. Between two readings it
- * waits as long as the app asks (scanThrottleDelay); an app that does not say waits two
- * seconds on an iPhone (CameraView.swift) and not at all on Android, where every look counts
- * (Camera.android.tsx passes -1, and QRCodeAnalyzer.kt then lets each one through).
- */
 declare const Camera: (props: CameraProps) => React.JSX.Element;
 export declare const cameraKit: {
     __esModule: boolean;
+    /** The library's native module, none of which is simulated. */
+    default: {};
     Camera: typeof Camera;
     CameraType: {
         Back: string;
         Front: string;
+    };
+    Orientation: {
+        PORTRAIT: number;
+        LANDSCAPE_LEFT: number;
+        PORTRAIT_UPSIDE_DOWN: number;
+        LANDSCAPE_RIGHT: number;
     };
 };
 /** The price chart: its frame without the drawing, and no finger on it. */
@@ -66,6 +90,8 @@ export declare const chart: {
  */
 export declare const maps: () => {
     __esModule: boolean;
+    PROVIDER_GOOGLE: string;
+    PROVIDER_DEFAULT: undefined;
     default: any;
     Marker: any;
     Circle: {

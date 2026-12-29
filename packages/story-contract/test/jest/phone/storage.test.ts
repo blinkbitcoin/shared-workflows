@@ -6,6 +6,8 @@ import { Platform } from 'react-native';
 import { killApp, phone } from '../../../src/jest/phone/phone';
 import { outcome, outOfTheBox, startWith } from '../../../src/jest/phone/testing';
 
+/** An iPhone has a keychain of its own for what goes to the cloud. */
+const apart = Platform.OS === 'ios';
 const ASYNC_STORAGE = '@react-native-async-storage/async-storage';
 const asyncStorage = () => startWith(ASYNC_STORAGE).default;
 
@@ -31,10 +33,34 @@ describe('AsyncStorage', () => {
     expect(await storage.getAllKeys()).toEqual([]);
   });
 
-  it('is the same storage whoever opens it', async () => {
-    const library = startWith(ASYNC_STORAGE);
-    await library.createAsyncStorage('any').setItem('key', 'value');
-    expect(await library.default.getItem('key')).toBe('value');
+  it('has a store of its own for each database the app names, beside the one it always had', async () => {
+    const open = () => {
+      const { createAsyncStorage, default: always } = startWith(ASYNC_STORAGE);
+      return { always, one: createAsyncStorage('one'), two: createAsyncStorage('two') };
+    };
+    const before = open();
+    await before.always.setItem('key', 'always');
+    await before.one.setItem('key', 'one');
+    expect(await before.two.getItem('key')).toBeNull();
+    await before.two.clear();
+    killApp();
+    const { always, one, two } = open();
+    expect(await Promise.all([always, one, two].map((each) => each.getItem('key')))).toEqual([
+      'always',
+      'one',
+      null,
+    ]);
+    outOfTheBox();
+    expect(await open().one.getItem('key')).toBeNull();
+  });
+
+  it('takes text alone, as the phone’s side of it does', async () => {
+    const storage = asyncStorage();
+    await expect(storage.setItem('key', 7)).rejects.toThrow('key: a string is needed, not number');
+    await expect(storage.setMany({ good: 'text', key: null })).rejects.toThrow(
+      'key: a string is needed, not object',
+    );
+    expect(await storage.getAllKeys()).toEqual([]);
   });
 
   it('is there again after the app was started anew', async () => {
@@ -54,6 +80,7 @@ describe('AsyncStorage', () => {
 
   it('fails by name on what is not simulated', () => {
     expect(() => asyncStorage().multiMerge).toThrow('async-storage.multiMerge is not simulated');
+    expect(() => startWith(ASYNC_STORAGE).useAsyncStorage).toThrow('is not simulated');
   });
 });
 
@@ -98,7 +125,8 @@ describe('the keychain', () => {
     const library = keychain();
     await library.setInternetCredentials('shop.example', 'ann', 'one');
     expect(await library.getInternetCredentials('shop.example')).toEqual({
-      service: 'shop.example',
+      // An iPhone names it a server (RNKeychainManager.mm), Android a service (KeychainModule.kt).
+      [apart ? 'server' : 'service']: 'shop.example',
       storage: 'keychain',
       username: 'ann',
       password: 'one',
@@ -111,12 +139,12 @@ describe('the keychain', () => {
     const library = keychain();
     for (const named of ['shop.example', { server: 'shop.example' }]) {
       await library.setInternetCredentials('shop.example', 'ann', 'one');
-      await library.resetInternetCredentials(named);
+      expect(await library.hasInternetCredentials(named)).toBe(true);
+      expect(await library.resetInternetCredentials(named)).toBe(true);
       expect(await library.hasInternetCredentials('shop.example')).toBe(false);
     }
   });
 
-  const apart = Platform.OS === 'ios';
   it(`${apart ? 'keeps a cloud item apart from a local one' : 'has one item for both, cloud or not'} on ${Platform.OS}`, async () => {
     const library = keychain();
     await library.setInternetCredentials('shop.example', 'ann', 'one', { cloudSync: true });
@@ -126,6 +154,26 @@ describe('the keychain', () => {
         username: 'ann',
       },
     );
+    const inCloud = { server: 'shop.example', cloudSync: true };
+    expect(await library.hasInternetCredentials(inCloud)).toBe(true);
+    // Forgetting the local one leaves the cloud's, where there are two.
+    await library.resetInternetCredentials('shop.example');
+    expect(await library.hasInternetCredentials(inCloud)).toBe(apart);
+    await library.resetInternetCredentials(inCloud);
+    expect(await library.hasInternetCredentials(inCloud)).toBe(false);
+  });
+
+  it(`${apart ? 'keeps a service’s cloud item apart too' : 'has one item for a service, cloud or not'} on ${Platform.OS}`, async () => {
+    const library = keychain();
+    const inCloud = { service: 'login', cloudSync: true };
+    await library.setGenericPassword('ann', 'cloud', inCloud);
+    expect(await library.hasGenericPassword('login')).toBe(!apart);
+    expect(await library.getGenericPassword(inCloud)).toMatchObject({
+      service: 'login',
+      password: 'cloud',
+    });
+    await library.resetGenericPassword('login');
+    expect(await library.hasGenericPassword(inCloud)).toBe(apart);
   });
 
   it('is reached by name and by its default export alike', async () => {
@@ -136,6 +184,7 @@ describe('the keychain', () => {
 
   it('fails by name on what is not simulated', () => {
     expect(() => keychain().requestSharedWebCredentials).toThrow('is not simulated');
+    expect(() => keychain().default.requestSharedWebCredentials).toThrow('is not simulated');
   });
 });
 

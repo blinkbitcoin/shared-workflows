@@ -45,6 +45,10 @@ export type AppUnderTest = {
     standIns: Readonly<Record<string, string>>;
     /** Outside servers the test plays itself: the start of an address, to what answers there. */
     servers: Readonly<Record<string, PlayedServer>>;
+    /** Address schemes of other apps on the phone the app opens, beside a phone's own: `whatsapp`. */
+    otherApps?: readonly string[];
+    /** Schemes the app itself takes. One the story opens a link with is known without it. */
+    ownSchemes?: readonly string[];
     /** What the app's Firebase console sets in Remote Config, which a fetch brings to the phone. */
     remoteConfig: Readonly<Record<string, string>>;
     /**

@@ -76,7 +76,9 @@ describe('a start of the app', () => {
       expect(phone().running.appState).toBe('background');
       await app.launch({ clearState: false, stopApp: false });
       await app.expectVisible({ text: 'Count 1' });
-      await app.expectVisible({ text: 'started with null, background, active' });
+      await app.expectVisible({
+        text: `started with null, ${onAndroid() ? '' : 'inactive, '}background, active`,
+      });
     }));
 
   it('after a clean install keeps what is not the app’s, and an iPhone its keychain', () =>
@@ -97,8 +99,23 @@ describe('a start of the app', () => {
         } as const;
         Object.assign(before, hardware);
         before.faults = { names: ['slow'], rules: [] };
+        before.databases.set('kept', new Map([['kept', 'no']]));
+        before.otherApps.add('chat');
+        before.ownSchemes.add('shop');
+        const heard = {
+          refused: ['tracker.example'],
+          failed: ['500 127.0.0.1/graphql'],
+          uncaught: ['Error: forgotten'],
+          reported: ['Error: broken'],
+        };
+        Object.assign(before, heard);
         await app.launch({ clearState: true });
         const after = phone();
+        // What went wrong before it is the story's still.
+        expect(after).toMatchObject(heard);
+        expect(after.databases.size).toBe(0);
+        expect([...after.otherApps]).toEqual(['chat', 'mail']);
+        expect([...after.ownSchemes]).toEqual(['shop', 'store']);
         expect(after).not.toBe(before);
         expect(after.storage.size).toBe(0);
         expect(after.keychain.size).toBe(platform === 'ios' ? 1 : 0);
@@ -123,8 +140,62 @@ describe('a start of the app', () => {
         servers: { 'https://c': () => null },
         remoteConfig: { key: 'value' },
         throughProxy: true,
+        otherApps: ['mail'],
+        ownSchemes: ['store'],
       },
     ));
+
+  it('after a clean install finds nothing left running of the app before it', async () => {
+    const beats: number[] = [];
+    let starts = 0;
+    await onScreen(
+      ({ React, native: { Text } }) => {
+        React.useEffect(() => {
+          starts += 1;
+          const mine = starts;
+          setInterval(() => beats.push(mine), 5);
+        }, []);
+        return <Text>Up</Text>;
+      },
+      async (app) => {
+        await app.expectVisible({ text: 'Up' });
+        await app.launch({ clearState: true, stopApp: false });
+        await app.expectVisible({ text: 'Up' });
+        expect(starts).toBe(2);
+        beats.length = 0;
+        await app.wait(50);
+        expect(new Set(beats)).toEqual(new Set([2]));
+      },
+    );
+  });
+
+  // A phone ends the process: React takes nothing down first, so nobody saves on the way out.
+  it('ends by being killed: what the app would do as its screens go is not done', async () => {
+    const goodbye = jest.fn();
+    await onScreen(
+      ({ React, native: { Linking, Text } }) => {
+        const storage = jest.requireMock('@react-native-async-storage/async-storage').default;
+        React.useEffect(
+          () => () => {
+            goodbye();
+            void storage.setItem('goodbye', 'saved');
+            void Linking.openURL('https://example.com/goodbye');
+            void fetch('https://tracker.example/goodbye').catch(goodbye);
+            new WebSocket('wss://tracker.example/goodbye').addEventListener('error', goodbye);
+          },
+          [storage, Linking],
+        );
+        return <Text>Up</Text>;
+      },
+      (app) => app.expectVisible({ text: 'Up' }),
+    );
+    await new Promise((resolve) => host().setTimeout(resolve, 50));
+    expect(goodbye).toHaveBeenCalledTimes(1);
+    expect(phone().storage.size).toBe(0);
+    expect(phone().opened).toEqual([]);
+    expect(phone().refused).toEqual([]);
+    expect(phone().running.ended).toBe(false);
+  });
 
   it('goes through no story proxy unless the app under test says so', async () => {
     const app = driverFor(Diary);
@@ -189,6 +260,10 @@ describe('a link', () => {
     const app = driverFor(Diary);
     await app.openLink('shop://one');
     await app.expectVisible({ text: 'started with shop://one' });
+    // The app takes such links, one it opens itself too.
+    expect([...phone().ownSchemes]).toEqual(['shop']);
+    await app.openLink('https://shop.example/two');
+    expect([...phone().ownSchemes]).toEqual(['shop']);
     await app.stop();
   });
 
@@ -214,6 +289,61 @@ describe('a link', () => {
       { debugOnly },
     );
   });
+});
+
+it('has no way to the network but the phone’s, once the app starts', async () => {
+  let why = '';
+  await onScreen(
+    ({ native: { Text } }) => {
+      const ask = () => {
+        try {
+          jest.requireMock('node:http').get('http://127.0.0.1:9/');
+        } catch (error) {
+          why = String(error);
+        }
+      };
+      return <Text onPress={ask}>Ask</Text>;
+    },
+    (app) => app.tap({ text: 'Ask' }),
+  );
+  expect(why).toContain('node:http.get is not on a phone');
+  expect(phone().refused).toEqual(['node:http.get']);
+});
+
+describe('another app the app opens', () => {
+  const Leaver: Screen = ({ native: { AppState, Linking, Text } }) => {
+    const leave = () => void Linking.openURL('https://example.com/help');
+    return (
+      <>
+        <Text onPress={leave}>Help</Text>
+        <Text>{`Now ${AppState.currentState}`}</Text>
+      </>
+    );
+  };
+
+  it('is all a person sees, until Back', () =>
+    onScreen(Leaver, async (app) => {
+      await app.tap({ text: 'Help' });
+      await app.expectVisible({ text: 'https://example.com/help' });
+      await app.expectNotVisible({ text: 'Help' });
+      expect(phone().running.appState).toBe('background');
+      await app.back();
+      await app.expectVisible({ text: 'Help' });
+      expect(phone().running.appState).toBe('active');
+    }));
+
+  it('is behind the app once that is opened again, by itself or by a link', () =>
+    onScreen(Leaver, async (app) => {
+      await app.tap({ text: 'Help' });
+      await app.background();
+      await app.launch({ clearState: false, stopApp: false });
+      await app.expectVisible({ text: 'Help' });
+      expect(phone().running.appState).toBe('active');
+      await app.tap({ text: 'Help' });
+      await app.openLink('shop://one');
+      await app.expectVisible({ text: 'Help' });
+      expect(phone().running.appState).toBe('active');
+    }));
 });
 
 describe('the Home key', () => {

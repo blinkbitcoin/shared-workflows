@@ -101,6 +101,39 @@ describe('a fetch', () => {
   });
 });
 
+describe('a fetch soon after the last', () => {
+  it('brings nothing new until the time the app set between two has passed', async () => {
+    phone().remoteConfig.console = { key: 'one' };
+    const { config, fetchAndActivate, getValue } = start();
+    await fetchAndActivate(config);
+    const at = config.fetchTimeMillis;
+    phone().remoteConfig.console = { key: 'two' };
+    // It asks nobody, so it does not matter that nobody can be reached.
+    phone().online = false;
+    expect(await fetchAndActivate(config)).toBe(false);
+    expect(config.lastFetchStatus).toBe('success');
+    expect(getValue(config, 'key').asString()).toBe('one');
+    expect(config.fetchTimeMillis).toBe(at);
+    phone().online = true;
+    config.settings = { minimumFetchIntervalMillis: 0 } as typeof config.settings;
+    expect(await fetchAndActivate(config)).toBe(true);
+    expect(getValue(config, 'key').asString()).toBe('two');
+  });
+
+  it('is one by the next start too, and after a day it is not soon', async () => {
+    phone().remoteConfig.console = { key: 'one' };
+    const first = start();
+    await first.fetchAndActivate(first.config);
+    phone().remoteConfig.console = { key: 'two' };
+    killApp();
+    const { config, fetchAndActivate, getValue } = start();
+    expect(await fetchAndActivate(config)).toBe(false);
+    expect(getValue(config, 'key').asString()).toBe('one');
+    phone().remoteConfig.fetchedAt = Date.now() - 86_400_000;
+    expect(await fetchAndActivate(config)).toBe(true);
+  });
+});
+
 describe('the settings', () => {
   it('start as the library’s own and change one at a time', () => {
     const { config } = start();

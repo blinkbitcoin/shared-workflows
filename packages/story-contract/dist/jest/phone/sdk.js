@@ -2,18 +2,14 @@
 // emulator out of the box does (no fingerprint enrolled, no NFC, the user picks no photo)
 // until a test gives the phone more.
 import { nfcModule } from './nfc';
-import { phone, strict, whereabouts } from './phone';
+import { appGoes, overTheApp, takenAway } from './outside';
+import { permitted, phone, strict, whereabouts, whileAlive } from './phone';
+const splash = { hide: async () => { }, isVisible: () => false };
 export const bootsplash = strict('react-native-bootsplash', {
     __esModule: true,
-    hide: async () => { },
-    isVisible: async () => false,
+    ...splash,
+    default: strict('react-native-bootsplash', splash),
 });
-/** The app comes to the front or leaves it, as the system tells its listeners. */
-const appGoes = (state) => {
-    phone().running.appState = state;
-    for (const listener of [...phone().running.appStateListeners])
-        listener(state);
-};
 /** What Safari's view calls its way out, by the style the app asked for. */
 const WAY_OUT = { done: 'Done', close: 'Close', cancel: 'Cancel' };
 /**
@@ -41,9 +37,7 @@ const browser = (() => {
         if (!was)
             return;
         // A person's Back or tap has taken the window away already; the app's own close has not.
-        const { dialogs } = phone().running;
-        if (dialogs.includes(was.window))
-            dialogs.splice(dialogs.indexOf(was.window), 1);
+        takenAway(was.window);
         was.answer(result);
         if (phone().platform === 'android')
             appGoes('active');
@@ -79,14 +73,18 @@ const browser = (() => {
                 onDismiss: () => closed(byPerson),
             };
             open = { window, answer: resolve, run: phone().running };
-            phone().running.dialogs.push(window);
+            overTheApp(window);
             if (android)
                 appGoes('background');
         }),
         close: () => closed({ type: 'dismiss' }),
     });
 })();
-export const inAppBrowser = { __esModule: true, default: browser, InAppBrowser: browser };
+export const inAppBrowser = strict('react-native-inappbrowser-reborn', {
+    __esModule: true,
+    default: browser,
+    InAppBrowser: browser,
+});
 /**
  * The fingerprint or face reader, as react-native-fingerprint-scanner tells the app of it, its
  * errors made by the library's own code (createError.js). The prompt is the phone's own window
@@ -110,7 +108,7 @@ export const fingerprint = (() => {
             return { title: purpose, message: '' };
         return { title: appleName(), message: appleName() === 'Face ID' ? '' : purpose };
     };
-    return {
+    return strict('react-native-fingerprint-scanner', {
         __esModule: true,
         default: strict('react-native-fingerprint-scanner', {
             isSensorAvailable: async () => {
@@ -134,19 +132,18 @@ export const fingerprint = (() => {
                         onDismiss: () => fail('UserFallback'),
                     };
                     open = { window, fail };
-                    phone().running.dialogs.push(window);
+                    overTheApp(window);
                 });
             },
             // Android takes an open prompt away; the library has nothing to release on an iPhone.
             release: () => {
                 if (!open || !android())
                     return;
-                const { dialogs } = phone().running;
-                dialogs.splice(dialogs.indexOf(open.window), 1);
+                takenAway(open.window);
                 open.fail('SystemCancel');
             },
         }),
-    };
+    });
 })();
 const rejection = (code, message) => Object.assign(new Error(message), { code });
 // Android's Credential Manager, which hands a password to the user's password manager
@@ -157,43 +154,90 @@ const rejection = (code, message) => Object.assign(new Error(message), { code })
 // library's own (reject("ERROR", the exception's message)); unproven here against a device.
 export const credentialsManager = strict('react-native-credentials-manager', {
     __esModule: true,
-    signUpWithPassword: async ({ username, password }) => {
-        if (phone().platform === 'ios')
-            throw new Error('Manual password storage is not supported on iOS. Use AutoFill passwords through signIn method instead.');
-        const manager = phone().passwordManager;
-        if (!manager.present)
-            throw rejection('NO_CREATE_OPTION', 'No create options available.');
-        manager.saved.push({ username, password });
-        return { type: 'password', username, password };
-    },
-    signIn: async () => {
-        const newest = phone().passwordManager.saved.at(-1);
-        if (!newest)
-            throw rejection('ERROR', 'No credentials available');
-        return { type: 'password', ...newest };
-    },
-});
-// An emulator always has a position to give: the one it was sent, or the one it starts with.
-const position = (success) => success({ coords: whereabouts() });
-export const geolocation = {
-    __esModule: true,
-    default: strict('geolocation', {
-        setRNConfiguration: () => { },
-        requestAuthorization: (granted) => granted?.(),
-        getCurrentPosition: position,
-        watchPosition: (success) => {
-            position(success);
-            return 1;
+    ...whileAlive({
+        signUpWithPassword: async ({ username, password }) => {
+            if (phone().platform === 'ios')
+                throw new Error('Manual password storage is not supported on iOS. Use AutoFill passwords through signIn method instead.');
+            const manager = phone().passwordManager;
+            if (!manager.present)
+                throw rejection('NO_CREATE_OPTION', 'No create options available.');
+            manager.saved.push({ username, password });
+            return { type: 'password', username, password };
         },
-        clearWatch: () => { },
-        stopObserving: () => { },
+        signIn: async () => {
+            const newest = phone().passwordManager.saved.at(-1);
+            if (!newest)
+                throw rejection('ERROR', 'No credentials available');
+            return { type: 'password', ...newest };
+        },
     }),
+});
+/** The permissions either of which lets the app know where the phone is. */
+const LOCATION = {
+    android: ['android.permission.ACCESS_FINE_LOCATION', 'android.permission.ACCESS_COARSE_LOCATION'],
+    ios: ['ios.permission.LOCATION_WHEN_IN_USE', 'ios.permission.LOCATION_ALWAYS'],
 };
+/** What each phone tells of a position (BaseLocationManager.java, RNCGeolocation.mm). */
+const position = () => ({
+    coords: {
+        ...whereabouts(),
+        altitude: 0,
+        accuracy: 5,
+        heading: 0,
+        speed: 0,
+        ...(phone().platform === 'ios' ? { altitudeAccuracy: 5 } : {}),
+    },
+    timestamp: Date.now(),
+});
+/**
+ * Where the phone is: an emulator always has a position to give, the one it was sent or the one
+ * it starts with. The phone answers later, never during the call, and an app the person refused
+ * it is told so, or hears nothing when it does not listen for that.
+ */
+const locating = () => {
+    const refusal = () => ({
+        code: 1,
+        message: phone().platform === 'android'
+            ? 'Location permission was not granted.'
+            : 'User denied access to location services.',
+        PERMISSION_DENIED: 1,
+        POSITION_UNAVAILABLE: 2,
+        TIMEOUT: 3,
+    });
+    const later = (allowed, refused) => void setTimeout(() => {
+        if (permitted(...LOCATION[phone().platform]))
+            allowed();
+        else
+            refused?.(refusal());
+    }, 0);
+    let next = 1000;
+    return strict('geolocation', {
+        setRNConfiguration: () => { },
+        requestAuthorization: (granted, refused) => later(() => granted?.(), refused),
+        getCurrentPosition: (found, refused) => later(() => found(position()), refused),
+        watchPosition: (found, refused) => {
+            const { watches } = phone().running;
+            const watch = next;
+            next += 1;
+            const told = () => later(() => watches.has(watch) && found(position()), refused);
+            watches.set(watch, told);
+            told();
+            return watch;
+        },
+        clearWatch: (watch) => void phone().running.watches.delete(watch),
+        stopObserving: () => phone().running.watches.clear(),
+    });
+};
+export const geolocation = strict('geolocation', { __esModule: true, default: locating() });
 /** Where the photo a person picks is, for as long as they pick one (phone().photo). */
 const PHOTO = 'file:///virtual-phone/photo.jpg';
 export const imagePicker = strict('react-native-image-picker', {
     __esModule: true,
-    launchImageLibrary: async () => phone().photo ? { assets: [{ uri: PHOTO }] } : { didCancel: true },
+    launchImageLibrary: async (_options, told) => {
+        const picked = phone().photo ? { assets: [{ uri: PHOTO }] } : { didCancel: true };
+        told?.(picked);
+        return picked;
+    },
 });
 /**
  * The reader of codes in a photo: the native module rn-qr-generator speaks to, answering as
@@ -212,7 +256,10 @@ const photoCodes = () => strict('RNQrGenerator', {
             found({ values: codes.slice(0, 1), type: 'QRCode' });
     },
 });
-export const firebaseApp = { __esModule: true, getApp: () => ({ name: '[DEFAULT]' }) };
+export const firebaseApp = strict('@react-native-firebase/app', {
+    __esModule: true,
+    getApp: () => strict('FirebaseApp', { name: '[DEFAULT]' }),
+});
 // App Check proves to the backend that a real build is asking. The local backend asks for none.
 // A debug build shows Firebase its debug token and is given an App Check token on any device.
 // A release build has the phone itself vouch for it, which an emulator cannot (`attested`):
@@ -249,13 +296,20 @@ export const sink = (getter) => new Proxy({ __esModule: true }, {
  */
 export const quickCrypto = () => {
     const node = jest.requireActual('node:crypto');
-    return { __esModule: true, ...node, default: node, Buffer };
+    const members = { ...node, Buffer };
+    return strict('react-native-quick-crypto', {
+        __esModule: true,
+        ...members,
+        default: strict('react-native-quick-crypto', members),
+    });
 };
+/** A line of an error's trace that is no library's, nor Node's own. */
+const ownLine = (line) => /^\s*at /.test(line) && !/node_modules|node:|<anonymous>/.test(line);
 /** Where in the app an error came from: its first lines that are the app's own. */
 const origin = (error) => {
     if (!(error instanceof Error))
         return String(error);
-    const frames = (error.stack ?? '').split('\n').filter((line) => /\/app\//.test(line));
+    const frames = (error.stack ?? '').split('\n').filter(ownLine);
     return [`${error.name}: ${error.message}`, ...frames.slice(0, 3).map((line) => line.trim())].join(' ');
 };
 /** Crash reporting takes what the app sends; the phone keeps the errors, for a failure's message. */

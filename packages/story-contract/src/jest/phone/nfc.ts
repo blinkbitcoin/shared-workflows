@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { overTheApp, takenAway } from './outside';
 import { type Phone, phone, type SystemDialog, strict } from './phone';
 
 type Card = NonNullable<Phone['nfc']['card']>;
@@ -29,7 +30,7 @@ const written = (card: Card) => {
  *
  * While an iPhone reads, its own sheet is over the app until the app ends the read or the person
  * taps its button, the only way out it has; Android shows nothing. Not simulated: an iPhone gives up by itself after a minute,
- * and tells the app of a sheet that closed, which this app does not listen for.
+ * and tells the app of a sheet that closed (`onSessionClosed`).
  */
 export const nfcModule = () => {
   const android = () => phone().platform === 'android';
@@ -42,9 +43,7 @@ export const nfcModule = () => {
   const end = (): void => {
     const ended = reading;
     reading = null;
-    const { dialogs } = phone().running;
-    if (ended?.sheet && dialogs.includes(ended.sheet))
-      dialogs.splice(dialogs.indexOf(ended.sheet), 1);
+    if (ended?.sheet) takenAway(ended.sheet);
     ended?.waiting?.(android() ? 'cancelled' : 'NFCError:200');
   };
 
@@ -93,7 +92,7 @@ export const nfcModule = () => {
         sheet: android() ? null : sheet(options.alertMessage),
       };
       reading = asked;
-      if (asked.sheet) phone().running.dialogs.push(asked.sheet);
+      if (asked.sheet) overTheApp(asked.sheet);
       const { card } = phone().nfc;
       if (!card) return;
       asked.card = card;

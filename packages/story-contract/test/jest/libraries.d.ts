@@ -4,3 +4,5 @@ declare module 'react-native-camera-kit';
 declare module 'react-native-maps';
 declare module 'victory-native';
 declare module '*.svg';
+declare module 'react-native-skia';
+declare module 'react-native-webview';

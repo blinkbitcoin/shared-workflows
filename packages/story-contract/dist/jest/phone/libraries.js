@@ -1,19 +1,21 @@
 import { installed } from './installed';
+import { strict } from './phone';
 const storage = () => jest.requireActual('./storage');
 const system = () => jest.requireActual('./system');
 const sdk = () => jest.requireActual('./sdk');
 const views = () => jest.requireActual('./views');
-const asDefault = (value) => ({ __esModule: true, default: value });
-const presetView = (name) => asDefault(views().laidOut(`@react-native/jest-preset/jest/mocks/${name}`));
+/** A module of React Native's own, which is its default export and says so of anything else. */
+const asDefault = (name, value) => strict(`react-native ${name}`, { __esModule: true, default: value });
+const presetView = (name) => asDefault(name, views().laidOut(`@react-native/jest-preset/jest/mocks/${name}`));
 /** React Native's own parts, which every app has. */
 const REACT_NATIVE = {
-    'react-native/Libraries/Linking/Linking': () => asDefault(system().linking),
-    'react-native/Libraries/AppState/AppState': () => asDefault(system().appState),
-    'react-native/Libraries/Alert/Alert': () => asDefault(system().alert),
-    'react-native/Libraries/Share/Share': () => asDefault(system().share),
-    'react-native/Libraries/PermissionsAndroid/PermissionsAndroid': () => asDefault(system().permissionsAndroid),
+    'react-native/Libraries/Linking/Linking': () => asDefault('Linking', system().linking),
+    'react-native/Libraries/AppState/AppState': () => asDefault('AppState', system().appState),
+    'react-native/Libraries/Alert/Alert': () => asDefault('Alert', system().alert),
+    'react-native/Libraries/Share/Share': () => asDefault('Share', system().share),
+    'react-native/Libraries/PermissionsAndroid/PermissionsAndroid': () => asDefault('PermissionsAndroid', system().permissionsAndroid),
     // The size of the screen, which React Native asks the phone for once, as the app starts.
-    'react-native/src/private/specs_DEPRECATED/modules/NativeDeviceInfo': () => asDefault(jest.requireActual('./screen').deviceInfo),
+    'react-native/src/private/specs_DEPRECATED/modules/NativeDeviceInfo': () => asDefault('NativeDeviceInfo', jest.requireActual('./screen').deviceInfo),
     // An animation the phone runs in native code moves the view and never tells the element
     // tree, which would keep what faded in transparent for ever. Here every animation runs in
     // JavaScript, React Native's own other driver: the same values over the same time, where a
@@ -35,11 +37,11 @@ const REACT_NATIVE = {
     'react-native/Libraries/Components/View/View': () => presetView('View'),
     'react-native/Libraries/Text/Text': () => presetView('Text'),
     'react-native/Libraries/Components/ScrollView/ScrollView': () => presetView('ScrollView'),
-    'react-native/Libraries/Components/TextInput/TextInput': () => asDefault(views().textField()),
-    'react-native/Libraries/Modal/Modal': () => asDefault(views().modal()),
+    'react-native/Libraries/Components/TextInput/TextInput': () => asDefault('TextInput', views().textField()),
+    'react-native/Libraries/Modal/Modal': () => asDefault('Modal', views().modal()),
     // A stack of screens is a native view that shows its last screen and tells each screen when
     // it has come into view or left it.
-    'react-native/Libraries/ReactNative/requireNativeComponent': () => asDefault(jest.requireActual('./screens').requireNativeComponent()),
+    'react-native/Libraries/ReactNative/requireNativeComponent': () => asDefault('requireNativeComponent', jest.requireActual('./screens').requireNativeComponent()),
 };
 /** Storage, keychain, links, permissions and files: what the phone keeps. */
 const STATEFUL = {
@@ -49,15 +51,7 @@ const STATEFUL = {
     '@react-native-clipboard/clipboard': () => storage().clipboard,
     'react-native-permissions': () => system().permissions,
     'react-native-share': () => system().shareLibrary,
-    'react-native-fs': () => {
-        const files = jest.requireActual('./files').fileSystem;
-        return {
-            ...asDefault(files),
-            DocumentDirectoryPath: files.DocumentDirectoryPath,
-            CachesDirectoryPath: files.CachesDirectoryPath,
-            TemporaryDirectoryPath: files.TemporaryDirectoryPath,
-        };
-    },
+    'react-native-fs': () => jest.requireActual('./files').fileSystemModule,
 };
 /** Phone features and vendor libraries. */
 const FEATURES = {
@@ -79,16 +73,12 @@ const FEATURES = {
 const DRAWING = {
     // An animated style moves every view it is on, as on a phone.
     'react-native-reanimated': () => views().animations(),
-    // The gradient is the library's default export and its named one, and an app imports either.
-    'react-native-linear-gradient': () => {
-        const LinearGradient = views().plainView('LinearGradient');
-        return { ...asDefault(LinearGradient), LinearGradient };
-    },
+    'react-native-linear-gradient': () => views().gradient(),
     'react-native-safe-area-context': () => jest.requireActual('react-native-safe-area-context/jest/mock').default,
     '@react-native-community/blur': () => views().everyExportAView('blur'),
     'react-native-fast-confetti': () => views().everyExportAView('confetti'),
-    'react-native-skia': () => views().everyExportAView('skia'),
-    'react-native-webview': () => views().everyExportAView('webview'),
+    'react-native-skia': () => views().everyExportAView('skia', { vec: views().vec }),
+    'react-native-webview': () => views().everyExportAView('webview', { main: 'WebView' }),
     'react-native-maps': () => views().maps(),
     'victory-native': () => views().chart,
 };

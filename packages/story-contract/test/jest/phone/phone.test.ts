@@ -8,9 +8,12 @@ import { join } from 'node:path';
 import { Platform } from 'react-native';
 import {
   diskPath,
+  endApp,
   factoryReset,
   killApp,
+  moveTo,
   never,
+  permitted,
   phone,
   processOf,
   strict,
@@ -65,6 +68,15 @@ describe('a phone', () => {
     phone().location = { latitude: 13.49, longitude: -89.43 };
     expect(whereabouts()).toEqual({ latitude: 13.49, longitude: -89.43 });
   });
+
+  it('tells who watches where it is when it moves', () => {
+    const [first, second] = [jest.fn(), jest.fn()];
+    phone().running.watches.set(1, first);
+    phone().running.watches.set(2, second);
+    moveTo({ latitude: 1, longitude: 2 });
+    expect(whereabouts()).toEqual({ latitude: 1, longitude: 2 });
+    expect([first.mock.calls.length, second.mock.calls.length]).toEqual([1, 1]);
+  });
 });
 
 describe('an app that is killed', () => {
@@ -106,6 +118,46 @@ describe('an app that is killed', () => {
   it('gets no answer to a call', async () => {
     expect(await outcome(never())).toBe('nothing');
   });
+
+  it('is killed by a reset of the phone too', async () => {
+    const run = jest.fn();
+    const close = jest.fn();
+    setInterval(run, 1);
+    phone().running.connections.add({ close });
+    phone().running.answers.add({ close });
+    factoryReset();
+    await outcome(never());
+    expect(run).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(2);
+  });
+
+  it('has ended before it is cleared away, and what that starts ends too', async () => {
+    const app = processOf();
+    const run = jest.fn();
+    const failing = endApp(() => {
+      expect(app.alive()).toBe(false);
+      expect(phone().running.ended).toBe(true);
+      setTimeout(run, 1);
+      throw new Error('in the way');
+    });
+    await expect(failing).rejects.toThrow('in the way');
+    expect(phone().running.ended).toBe(false);
+    await outcome(never());
+    expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe('what a permission lets the app do', () => {
+  it.each([
+    ['nobody was asked', {}, true],
+    ['one is granted', { fine: 'granted' }, true],
+    ['one is granted in part', { fine: 'denied', coarse: 'limited' }, true],
+    ['one is refused', { fine: 'blocked' }, false],
+    ['both are refused', { fine: 'denied', coarse: 'blocked' }, false],
+  ])('when %s: %j is %s', (_what, answers, may) => {
+    phone().permissions = new Map(Object.entries(answers));
+    expect(permitted('fine', 'coarse')).toBe(may);
+  });
 });
 
 describe('a library that is not simulated in full', () => {
@@ -122,9 +174,12 @@ describe('a library that is not simulated in full', () => {
     );
   });
 
-  it('can still be awaited, imported and looked at by React', () => {
+  it('can still be awaited and looked at by React', () => {
     const asked = library as Record<PropertyKey, unknown>;
-    for (const name of ['then', '$$typeof', 'default', Symbol.iterator])
-      expect(asked[name]).toBeUndefined();
+    for (const name of ['then', '$$typeof', Symbol.iterator]) expect(asked[name]).toBeUndefined();
+  });
+
+  it('says so of a default export too: an import of one would be undefined', () => {
+    expect(() => (library as Record<string, unknown>).default).toThrow('a-library.default');
   });
 });

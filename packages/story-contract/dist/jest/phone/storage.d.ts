@@ -2,7 +2,7 @@ export declare const asyncStorage: {
     __esModule: boolean;
     default: {
         getItem: (key: string) => Promise<string | null>;
-        setItem: (key: string, value: string) => Promise<undefined>;
+        setItem: (key: string, value: string) => Promise<void>;
         removeItem: (key: string) => Promise<undefined>;
         getMany: (keys: string[]) => Promise<{
             [k: string]: string | null;
@@ -12,9 +12,9 @@ export declare const asyncStorage: {
         getAllKeys: () => Promise<string[]>;
         clear: () => Promise<void>;
     };
-    createAsyncStorage: () => {
+    createAsyncStorage: (name: string) => {
         getItem: (key: string) => Promise<string | null>;
-        setItem: (key: string, value: string) => Promise<undefined>;
+        setItem: (key: string, value: string) => Promise<void>;
         removeItem: (key: string) => Promise<undefined>;
         getMany: (keys: string[]) => Promise<{
             [k: string]: string | null;
@@ -25,13 +25,16 @@ export declare const asyncStorage: {
         clear: () => Promise<void>;
     };
 };
-type KeychainOptions = {
-    service?: string;
-    accessible?: string;
-} | string | undefined;
 type CloudOptions = {
     cloudSync?: boolean;
 };
+type KeychainOptions = (CloudOptions & {
+    service?: string;
+    accessible?: string;
+}) | string;
+type ServerOptions = (CloudOptions & {
+    server: string;
+}) | string;
 export declare const keychain: {
     ACCESSIBLE: {
         WHEN_UNLOCKED: string;
@@ -47,7 +50,6 @@ export declare const keychain: {
         storage: string;
     }>;
     getGenericPassword: (options?: KeychainOptions) => Promise<false | {
-        service: string;
         storage: string;
         username: string;
         password: string;
@@ -59,15 +61,12 @@ export declare const keychain: {
         storage: string;
     }>;
     getInternetCredentials: (server: string, options?: CloudOptions) => Promise<false | {
-        service: string;
         storage: string;
         username: string;
         password: string;
     }>;
-    hasInternetCredentials: (server: string) => Promise<boolean>;
-    resetInternetCredentials: (server: string | {
-        server: string;
-    }) => Promise<void>;
+    hasInternetCredentials: (server: ServerOptions) => Promise<boolean>;
+    resetInternetCredentials: (server: ServerOptions) => Promise<boolean>;
     __esModule: boolean;
     default: {
         ACCESSIBLE: {
@@ -84,7 +83,6 @@ export declare const keychain: {
             storage: string;
         }>;
         getGenericPassword: (options?: KeychainOptions) => Promise<false | {
-            service: string;
             storage: string;
             username: string;
             password: string;
@@ -96,15 +94,12 @@ export declare const keychain: {
             storage: string;
         }>;
         getInternetCredentials: (server: string, options?: CloudOptions) => Promise<false | {
-            service: string;
             storage: string;
             username: string;
             password: string;
         }>;
-        hasInternetCredentials: (server: string) => Promise<boolean>;
-        resetInternetCredentials: (server: string | {
-            server: string;
-        }) => Promise<void>;
+        hasInternetCredentials: (server: ServerOptions) => Promise<boolean>;
+        resetInternetCredentials: (server: ServerOptions) => Promise<boolean>;
     };
 };
 export declare const secureKeyStore: {

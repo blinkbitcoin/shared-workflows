@@ -69,6 +69,13 @@ const instance = () => {
     fetchAndActivate: async (): Promise<boolean> => {
       if (!process.alive()) return never();
       loaded = true;
+      // Within the time the app set between two fetches nobody is asked: what the last one
+      // brought is what there is.
+      const { fetchedAt } = kept();
+      if (fetchedAt !== null && Date.now() - fetchedAt < settings.minimumFetchIntervalMillis) {
+        lastFetchStatus = 'success';
+        return false;
+      }
       if (!phone().online) {
         lastFetchStatus = 'failure';
         throw failure();

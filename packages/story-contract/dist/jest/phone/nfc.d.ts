@@ -7,7 +7,7 @@ type Answer = (error: unknown, result?: unknown) => void;
  *
  * While an iPhone reads, its own sheet is over the app until the app ends the read or the person
  * taps its button, the only way out it has; Android shows nothing. Not simulated: an iPhone gives up by itself after a minute,
- * and tells the app of a sheet that closed, which this app does not listen for.
+ * and tells the app of a sheet that closed (`onSessionClosed`).
  */
 export declare const nfcModule: () => {
     onDiscoverTag: undefined;
