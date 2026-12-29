@@ -1,7 +1,8 @@
 import type { Selector } from '../domain/ir.mts';
 /**
  * What a test tool looks for: visible text, an accessibility label, a regular expression the
- * whole text must match (`pattern`), or an element id.
+ * whole text must match (`pattern`), or an element id, which is matched exactly: in its own
+ * case, and never as a pattern.
  */
 export type Target = {
     readonly by: 'text' | 'label' | 'pattern' | 'id';

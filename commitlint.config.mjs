@@ -23,6 +23,8 @@ export default {
         'ota', // scripts/ota/**      + publish-ota.yml
         'release', // scripts/release/**  + publish-github-release.yml, publish-store.yml
         'self', // scripts/self/**     + self-*.yml (this repo's own CI)
+        'shard-runner', // packages/shard-runner/** the published npm package that splits an E2E suite
+        'story-contract', // packages/story-contract/** the published npm package that runs user stories
         'test', // test/**             the bats suite and its fixtures
         'tooling', // this repository's own tooling: Makefile, .mise.toml, hooks, lint config
         'web', // scripts/web/**      + build-web.yml

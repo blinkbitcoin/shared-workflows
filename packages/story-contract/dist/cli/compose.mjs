@@ -3,6 +3,7 @@ import { defaultSelectorStrategy } from '../adapters/default-selector-strategy.m
 import { featureFileWriter } from '../adapters/feature-file-writer.mjs';
 import { gherkinParser } from '../adapters/gherkin-parser.mjs';
 import { githubMarkdownSource } from '../adapters/github-markdown-source.mjs';
+import { jestStoryEmitter } from '../adapters/jest-story-emitter.mjs';
 import { jsonReporter } from '../adapters/json-reporter.mjs';
 import { libraryStepResolver } from '../adapters/library-step-resolver.mjs';
 import { maestroYamlEmitter } from '../adapters/maestro-yaml-emitter.mjs';
@@ -14,6 +15,7 @@ import { namespaceClassifier } from '../app/namespace-setup.mjs';
 import { overrideOrphans, overrideResolver } from '../app/override-resolver.mjs';
 import { backgroundProblem } from '../domain/background.mjs';
 import { namespaceProblem } from '../domain/classify.mjs';
+import { jestOrphans } from '../domain/jest-config.mjs';
 import { variantOf } from '../domain/namespaces.mjs';
 import { loadAppMap, loadFixtureCatalog, loadStepLibrary, loadStringCatalog, } from './step-library.mjs';
 /** The one place adapters are chosen and wired to the ports. */
@@ -28,6 +30,13 @@ export const verifyDeps = (runtime) => ({
     fs: runtime.fs,
     features: gherkinParser(),
 });
+const idsOf = (stories) => new Set(stories.map(({ entry }) => entry.id));
+const libraryOf = async (runtime, contract, appMap) => libraryStepResolver({
+    definitions: await loadStepLibrary(runtime, contract.steps),
+    catalog: await loadStringCatalog(runtime, contract.strings),
+    appMap,
+    fixtures: await loadFixtureCatalog(runtime, contract.fixtureCatalog),
+});
 /**
  * The resolver chain for a contract: reviewed overrides, then the step library with the
  * app's strings and map, then the LLM resolver when one is given, which only runtime mode
@@ -40,12 +49,7 @@ export const resolveDeps = async (runtime, contract, { stories, llm }) => {
         directory: contract.overrides,
     }).load();
     const appMap = await loadAppMap(runtime, contract.appMap);
-    const library = libraryStepResolver({
-        definitions: await loadStepLibrary(runtime, contract.steps),
-        catalog: await loadStringCatalog(runtime, contract.strings),
-        appMap,
-        fixtures: await loadFixtureCatalog(runtime, contract.fixtureCatalog),
-    });
+    const library = await libraryOf(runtime, contract, appMap);
     const classifier = await namespaceClassifier({ fs: runtime.fs, config: contract.namespaces, appMap }, stories);
     return {
         deps: {
@@ -62,22 +66,38 @@ export const resolveDeps = async (runtime, contract, { stories, llm }) => {
             invalid: (scenario, classification) => backgroundProblem(scenario, contract.background, contract.namespaces) ??
                 namespaceProblem(classification, contract.namespaces),
         },
-        orphans: [...overrideOrphans(overrides, stories), ...classifier.orphans],
+        orphans: [
+            ...overrideOrphans(overrides, stories),
+            ...classifier.orphans,
+            ...jestOrphans(contract.jest, idsOf(stories)),
+        ],
     };
 };
-/** A path as a flow under the flows directory names it: relative, with POSIX separators. */
-const fromFlows = (contract, file) => path.relative(contract.flows, file).split(path.sep).join('/');
-/** The emitter of a contract's flows; the fixture script's and flows' paths relative to them. */
+/** A path as a file in the directory names it: relative, with POSIX separators. */
+const from = (directory, file) => path.relative(directory, file).split(path.sep).join('/');
+const flowsFrom = (directory, { fixtureFlows }) => Object.fromEntries(Object.entries(fixtureFlows).map(([name, flow]) => [name, from(directory, flow)]));
+/** The emitter of a contract's flows, which `run --runtime` uses alone. */
 export const flowEmitter = (contract) => maestroYamlEmitter({
     selectors: defaultSelectorStrategy(),
-    fixtureScript: fromFlows(contract, contract.fixtureScript),
-    fixtureFlows: Object.fromEntries(Object.entries(contract.fixtureFlows).map(([name, flow]) => [
-        name,
-        fromFlows(contract, flow),
-    ])),
+    fixtureScript: from(contract.flows, contract.fixtureScript),
+    fixtureFlows: flowsFrom(contract.flows, contract),
     namespaces: contract.namespaces === null ? null : { tag: contract.namespaces.tag },
-    storyScript: contract.coverage === null ? null : fromFlows(contract, contract.coverage.storyScript),
+    storyScript: contract.coverage === null ? null : from(contract.flows, contract.coverage.storyScript),
 });
+const jestEmitter = (contract, { stories, story, lists }) => jestStoryEmitter({
+    story: from(stories, story).replace(/\.tsx?$/, ''),
+    fixtureFlows: flowsFrom(stories, contract),
+    platform: contract.platform,
+    available: contract.available,
+    lists,
+});
+/** What a contract compiles to, each output in a directory of its own. */
+export const outputsOf = (contract) => [
+    { directory: contract.flows, emitter: flowEmitter(contract) },
+    ...(contract.jest === null
+        ? []
+        : [{ directory: contract.jest.stories, emitter: jestEmitter(contract, contract.jest) }]),
+];
 /** pending-steps.md lists the patterns seen twice or more; status.json has every one. */
 export const reporters = () => [
     jsonReporter(),

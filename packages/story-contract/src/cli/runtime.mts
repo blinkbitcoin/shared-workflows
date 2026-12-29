@@ -3,6 +3,9 @@ import { pathToFileURL } from 'node:url';
 import { nodeFileSystem } from '../adapters/node-file-system.mts';
 import { nodeProcessRunner } from '../adapters/node-process-runner.mts';
 import { streamLogger } from '../adapters/stream-logger.mts';
+import { playwrightShop } from '../adapters/web/playwright-shop.mts';
+import type { PhoneShop } from '../adapters/web/web-flow-runner.mts';
+import type { WebConfig } from '../domain/web-config.mts';
 import type { FileSystem } from '../ports/file-system.mts';
 import type { Logger } from '../ports/logger.mts';
 import type { ProcessRunner } from '../ports/process-runner.mts';
@@ -25,6 +28,9 @@ export type Runtime = {
   now(): string;
   /** Settles after the given milliseconds. */
   wait(ms: number): Promise<void>;
+  /** Starts the browser `run --web` plays the stories in. */
+  openBrowser(config: WebConfig): Promise<PhoneShop>;
+  readonly fetch: typeof fetch;
 };
 
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM'] as const;
@@ -52,4 +58,6 @@ export const nodeRuntime = (): Runtime => ({
   untilStopped,
   now: () => new Date().toISOString(),
   wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  openBrowser: (config) => playwrightShop(config),
+  fetch: globalThis.fetch,
 });

@@ -1,0 +1,13 @@
+{
+  // The build of what runs inside an app's Jest: ES modules, which the app's own Babel turns
+  // into what its Jest loads (runtime/jest.mts), as it does for React Native's libraries.
+  "extends": "./tsconfig.jest.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": "src",
+    "outDir": "dist",
+    "declaration": true,
+    "rewriteRelativeImportExtensions": true
+  },
+  "include": ["src/jest"]
+}
