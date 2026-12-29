@@ -2,8 +2,8 @@
 // the network, and what the JavaScript engine does with a promise nobody handles.
 import { appendFileSync } from 'node:fs';
 import { runInThisContext } from 'node:vm';
+import { answerForAbsent } from '../../domain/absent-fields.mjs';
 import { cutsConnections, operationOf, QUIET_LIMIT_MS, QUIET_MS, ruleOn, } from '../../domain/network-rules.mjs';
-import { answerForAbsent } from './absent-fields';
 import { never, phone, strict } from './phone';
 export const linking = strict('Linking', {
     getInitialURL: async () => phone().launchLink,
@@ -305,7 +305,7 @@ export const installNetwork = () => {
             const request = typeof target === 'string' || target instanceof URL
                 ? url.href
                 : new Request(url.href, target);
-            // What the backend under test does not have is asked of nobody (absent-fields.ts).
+            // What the backend under test does not have is asked of nobody (domain/absent-fields.mts).
             const absent = answerForAbsent(init?.body, phone().absent);
             if (absent !== null) {
                 // The answer stands in for the backend's, so it needs a backend that can be reached.

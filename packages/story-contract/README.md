@@ -59,7 +59,7 @@ imported tree against its own index, and is what the app's `make ci` runs. See
 
 | Script           | What it runs                                                     |
 | ---------------- | ---------------------------------------------------------------- |
-| `pnpm test:jest` | the virtual phone and its driver, in Jest, under 100% coverage   |
+| `pnpm test:jest` | the virtual phone, its driver and the web page, in Jest, at 100% |
 | `pnpm test`      | unit and end-to-end tests, failing under 100% coverage of `src/` |
 | `pnpm test:unit` | `test/unit` only                                                 |
 | `pnpm test:e2e`  | `test/e2e`: the real CLI over fixture stories, with a fake `git` |
@@ -87,6 +87,7 @@ app strings in `test/fixtures/contract`.
 - [E2E coverage](docs/coverage.md): what the stories reach, by story, and the gap report
 - [Stories in Jest](docs/jest.md): the virtual phone, its setup in an app, network faults
 - [Stories in a browser](docs/web.md): `run --web`, on a web build of the app
+- [The app's web build](docs/web-app.md): its settings, and what stands in for the phone
 - [Modes](docs/modes.md): compile-time and runtime execution
 - [The LLM proposer](docs/llm.md): providers and their detection, checks, cost control
 - [Authoring an adapter](docs/adapters.md)

@@ -1,0 +1,14 @@
+{
+  // Type checking of what runs in the page of an app's web build (src/web-app) and its tests: a
+  // bundler resolves it, and it is written for a browser. react-native-web has no types.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["esnext", "dom", "dom.iterable"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "types": ["node", "jest"]
+  },
+  "include": ["src/web-app", "test/web-app"],
+  "exclude": []
+}

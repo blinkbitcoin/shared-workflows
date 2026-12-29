@@ -54,6 +54,12 @@
           "suspicious": { "noTemplateCurlyInString": "off" }
         }
       }
+    },
+    {
+      "includes": ["src/web-app/**", "test/web-app/**"],
+      "linter": {
+        "rules": { "complexity": { "noExcessiveCognitiveComplexity": "off" } }
+      }
     }
   ]
 }

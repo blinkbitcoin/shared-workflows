@@ -8,8 +8,9 @@ import { fileURLToPath } from 'node:url';
  * The layer rules, checked on every import in src/: domain depends on nothing, ports on the
  * domain, the app on both, adapters implement ports, and the CLI wires it all together.
  * The DSL and the testing helpers are the consumer's API, on the domain (and, for testing,
- * the resolver); the runtime is what runs inside the consumer's bundler, and jest what runs inside its Jest.
- * Only adapters, the CLI, the runtime and jest may touch I/O: Node's built-ins, packages and the
+ * the resolver); the runtime is what runs inside the consumer's bundler, jest what runs inside its Jest,
+ * and web-app what runs in the page of its web build.
+ * Only adapters, the CLI, the runtime, jest and web-app may touch I/O: Node's built-ins, packages and the
  * process globals.
  */
 
@@ -23,6 +24,7 @@ type Layer =
   | 'testing'
   | 'runtime'
   | 'jest'
+  | 'web-app'
   | 'react-navigation';
 
 type Rule = {
@@ -58,6 +60,8 @@ const RULES: Readonly<Record<Layer, Rule>> = {
   runtime: { imports: ['domain', 'runtime'], builtins: /^node:/, packages: true, globals: true },
   // What runs inside the consumer's Jest: the virtual phone and its driver, React Native code.
   jest: { imports: ['domain', 'jest'], builtins: /^node:/, packages: true, globals: true },
+  // What runs in the page of an app's web build: a browser, so none of Node's built-ins.
+  'web-app': { imports: ['domain', 'web-app'], builtins: NONE, packages: true, globals: true },
   // React Navigation AST scanner that builds an app-map.json from a bare RN app's navigators.
   'react-navigation': {
     imports: ['dsl', 'testing', 'react-navigation'],
