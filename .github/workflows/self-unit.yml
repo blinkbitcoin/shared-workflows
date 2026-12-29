@@ -84,6 +84,7 @@ jobs:
       # on the target in the Makefile for why they ratchet and never drop.
       - run: make test-package
       - run: make test-story-contract
+      - run: make test-shard-runner
       - run: make test-scripts
       - name: Timing report
         if: always()
