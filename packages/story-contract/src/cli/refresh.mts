@@ -1,6 +1,5 @@
 import path from 'node:path';
 import { renderRefresh } from '../adapters/markdown-refresh.mts';
-import { compileFlows } from '../app/compile-flows.mts';
 import { type ImportDone, importStories } from '../app/import-stories.mts';
 import { readStories, type StoryScenarios } from '../app/read-stories.mts';
 import { freshOutcomes, refreshReport, storySnapshots } from '../app/refresh.mts';
@@ -15,10 +14,11 @@ import type { SourceRecord } from '../domain/source.mts';
 import { toBytes, toText } from '../domain/text.mts';
 import { isEmptyDiff } from '../domain/tree.mts';
 import type { CliArgs } from './args.mts';
-import { flowEmitter, importDeps, reporters, resolveDeps, verifyDeps } from './compose.mts';
+import { compileOutputs } from './compile-outputs.mts';
+import { importDeps, reporters, resolveDeps, verifyDeps } from './compose.mts';
 import { configOf, type LoadedConfig } from './config.mts';
 import { type Prepared, prepare } from './contract-commands.mts';
-import { reportCompile, reportStatusFiles } from './contract-report.mts';
+import { reportStatusFiles } from './contract-report.mts';
 import { llmEnabled } from './llm.mts';
 import { classifyCommand } from './llm-classify.mts';
 import { proposeSteps } from './llm-commands.mts';
@@ -83,18 +83,7 @@ const importLatest = async (args: CliArgs, runtime: Runtime, loaded: LoadedConfi
 /** Compile every flow and write the reports, as `compile` and `report` do. */
 const compileAndReport = async (runtime: Runtime, prepared: Prepared) => {
   const { contract, outcomes, orphans } = prepared;
-  const compiled = await compileFlows(
-    { fs: runtime.fs, emitter: flowEmitter(contract) },
-    outcomes,
-    {
-      directory: contract.flows,
-      scope: ALL_FLOWS,
-      check: false,
-      strict: false,
-      orphans,
-    },
-  );
-  reportCompile(compiled, contract.flows, runtime.logger);
+  await compileOutputs(runtime, prepared, { scope: ALL_FLOWS, check: false, strict: false });
   const reported = await reportStatus({ fs: runtime.fs, reporters: reporters() }, outcomes, {
     directory: contract.reports,
     check: false,

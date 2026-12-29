@@ -24,8 +24,10 @@ export const loadDefault = async (runtime: Runtime, file: string): Promise<unkno
   }
 };
 
-const absoluteCoverage = (at: (relative: string) => string, coverage: CoverageConfig) => {
-  const optional = (relative: string | null) => (relative === null ? null : at(relative));
+type At = (relative: string) => string;
+const orNull = (at: At, relative: string | null) => (relative === null ? null : at(relative));
+
+const absoluteCoverage = (at: At, coverage: CoverageConfig) => {
   return {
     ...coverage,
     root: at(coverage.root),
@@ -33,30 +35,32 @@ const absoluteCoverage = (at: (relative: string) => string, coverage: CoverageCo
     raw: at(coverage.raw),
     out: at(coverage.out),
     decisions: at(coverage.decisions),
-    jest: optional(coverage.jest),
-    knip: optional(coverage.knip),
+    jest: orNull(at, coverage.jest),
+    knip: orNull(at, coverage.knip),
   };
 };
 
 const absolute = (base: string, contract: ContractConfig): ContractConfig => {
   const at = (relative: string): string => path.resolve(base, relative);
+  const { jest } = contract;
   return {
     ...contract,
     steps: at(contract.steps),
-    strings: contract.strings === null ? null : at(contract.strings),
-    appMap: contract.appMap === null ? null : at(contract.appMap),
+    strings: orNull(at, contract.strings),
+    appMap: orNull(at, contract.appMap),
     overrides: at(contract.overrides),
     reports: at(contract.reports),
     flows: at(contract.flows),
     fixtureScript: at(contract.fixtureScript),
-    fixtures: contract.fixtures === null ? null : at(contract.fixtures),
-    fixtureCatalog: contract.fixtureCatalog === null ? null : at(contract.fixtureCatalog),
-    declinedPatterns: contract.declinedPatterns === null ? null : at(contract.declinedPatterns),
+    fixtures: orNull(at, contract.fixtures),
+    fixtureCatalog: orNull(at, contract.fixtureCatalog),
+    declinedPatterns: orNull(at, contract.declinedPatterns),
     fixtureFlows: Object.fromEntries(
       Object.entries(contract.fixtureFlows).map(([name, flow]) => [name, at(flow)]),
     ),
     llmCache: at(contract.llmCache),
     coverage: contract.coverage === null ? null : absoluteCoverage(at, contract.coverage),
+    jest: jest && { ...jest, stories: at(jest.stories), story: at(jest.story) },
     namespaces:
       contract.namespaces === null
         ? null

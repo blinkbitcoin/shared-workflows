@@ -38,14 +38,28 @@ export default [
   on; a flow that uses it is put back online when it ends), `back`, `openLink`, `background`,
   `hideKeyboard`, `wait`, `runFixture`, `setDevSwitch`. **Selectors:** `text`, `a11y` (an accessibility label),
   `textStartsWith` (a literal prefix, for a label with an amount or a name after it),
-  `textMatches` (a regular expression the whole text must match) and `designId`
-  (reserved; no strategy resolves it yet). The Maestro emitter writes every one as Maestro's
+  `textMatches` (a regular expression the whole text must match), `testId` (the element's own
+  id, below) and `designId` (reserved; no strategy resolves it yet). The Maestro emitter
+  writes every text selector as Maestro's
   regex `text`: exact text and labels escaped, a prefix as `<escaped prefix>.*`, a pattern as
   it is. Maestro matches text whatever its case, so a tap, a scroll or a check on a text or
   label prefers it in the story's case (`(?-i)`): a section heading "Security and Privacy"
   over its row "Security and privacy" is then not tapped for the row. When the screen has
   the text only in another case, the flow still matches it, and `run` warns
   (`<variant>: <text> is on screen only in another case`, also in `run.json`'s `warnings`).
+- **Element ids:** `testId('pin-key-1')` (`{ kind: testId, value: pin-key-1 }` in an override
+  or an app map) finds an element by the id the app gives it: `testID` in React Native, which
+  Android shows as the resource id and iOS as the accessibility identifier. It is for
+  elements that read the same and so cannot be told apart by text or label, such as two keys
+  of a keypad that show the same digit: write it in a step library or an override, where a
+  story's own words cannot name the element. Prefer `text` and `a11y` everywhere else: they
+  name what the user sees and are checked against the app's strings, while an id is the app's
+  own name for an element, is checked against nothing before the flow runs, and breaks when
+  the app renames it. Every action that names an element takes one. The Maestro emitter
+  writes it as Maestro's `id`, which Maestro reads as a regular expression matched in any
+  case, so the id is escaped and held to its own case (`id: (?-i)pin-key-1`): it matches that
+  id alone, with no fallback to another case and no warning. A switch found by its id is the
+  switch itself, so `setSwitch` and `expectSwitch` look for nothing to its left.
 - **Options:** `requires` (below), `fixtures` (fixtures run before the step's own actions:
   `fixtures: [fixture('account', { kind: 'custodial' })]`) and `priority`.
   With a `fixtureCatalog` (cli.md), a step whose actions ask for a fixture or a parameter the
@@ -155,11 +169,22 @@ requires: [physical-device:camera] # optional
 actions:
   - { kind: tap, target: { kind: text, value: Scan } }
   - { kind: expectVisible, target: { kind: a11yLabel, value: Camera } }
+  - { kind: tap, target: { kind: testId, value: pin-key-1 } } # by the element's own id
 ```
 
 An override wins over the step library. Once the scenario changes upstream its hash no longer
 matches, and compiling fails naming the file until someone reviews the override and updates
 the hash. An override no scenario has (a renamed one) fails too.
+
+An action is `{ kind, … }` with the fields `src/domain/ir.mts` gives its kind, and what it
+acts on (`target`, and `anchor`, `until` or `from` where the action has one) is a selector,
+`{ kind, value }`: its kind one of `text`, `dynamicText`, `textStartsWith`, `textMatches`,
+`dynamicTextMatches`, `a11yLabel`, `testId` and `designId`, its value text. A value YAML
+reads as a number goes in quotes (`value: "1"`). `null` stands for no element where an action
+allows it: typing into the focused field (`type`), a scroll down once (`scroll`), a swipe
+across the screen (`swipe`). An override with a selector that is none of these fails naming
+the file, the action and the field, and so does the app map; the actions a `setSwitch` lists
+under `after` are held to the same rules.
 
 ## Testing a library
 
