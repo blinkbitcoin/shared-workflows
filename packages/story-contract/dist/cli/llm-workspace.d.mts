@@ -9,8 +9,12 @@ import type { AppMap } from '../ports/app-map.mts';
 import type { LlmProposer } from '../ports/llm-proposer.mts';
 import type { StringCatalog } from '../ports/string-catalog.mts';
 import type { Runtime } from './runtime.mts';
-/** The library's own documentation and types of the DSL, sent as the reference. */
+/** The built DSL, whose names a proposal may use: an installed package has no `src/`. */
+export declare const DSL_FILE: string;
+/** The library's own documentation and types of the DSL, sent as the reference, as shipped. */
 export declare const REFERENCE: string[];
+/** The directory of a package beside the library: its dependency, or the consumer's own (a peer). */
+export declare const packageDirectory: (name: string, resolve?: (id: string) => string) => string;
 export type Library = {
     readonly definitions: readonly StepDefinition[];
     readonly catalog: StringCatalog;

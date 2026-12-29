@@ -6,7 +6,7 @@ import type { ProcessRunner } from '../ports/process-runner.mts';
 import type { TypeChecker, TypeDiagnostic } from '../ports/type-checker.mts';
 
 /*
- * The library's own TypeScript, run on just the files given, with the strict options a
+ * The consumer's own TypeScript, run on just the files given, with the strict options a
  * consumer's step library is checked with (module resolution as a bundler, .mts imports,
  * erasable syntax only, no unused names), from a tsconfig in a scratch directory.
  */
@@ -14,7 +14,7 @@ import type { TypeChecker, TypeDiagnostic } from '../ports/type-checker.mts';
 export type TscOptions = {
   readonly runner: ProcessRunner;
   readonly fs: FileSystem;
-  /** The tsc executable. */
+  /** TypeScript's `bin/tsc`, a Node script. */
   readonly tsc: string;
   /** Where @types/node is, for `node:` imports in a generated test. */
   readonly typeRoots: string;
@@ -63,8 +63,8 @@ export const tscTypeChecker = (options: TscOptions): TypeChecker => ({
       };
       const tsconfig = `${scratch}/tsconfig.json`;
       await options.fs.write(tsconfig, toBytes(renderJson(config)));
-      const args = ['-p', tsconfig, '--pretty', 'false'];
-      const result = await options.runner.run(options.tsc, args, { cwd });
+      const args = [options.tsc, '-p', tsconfig, '--pretty', 'false'];
+      const result = await options.runner.run(process.execPath, args, { cwd });
       return parseDiagnostics(`${result.stdout}\n${result.stderr}`, cwd);
     } finally {
       await options.fs.removeTempDir(scratch);

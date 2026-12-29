@@ -31,10 +31,7 @@ pnpm exec check-contract --skeleton
 
 Or let [`sync-tooling`](consumer-guide.md#sync-tooling) add the package, with
 the scripts, configuration and callers it brings, in one command: the README's
-[Start here](../README.md#start-here). It first ships in the release after
-shared-workflows v0.30.0, so `v0` does not have it yet. To try it before that
-release, from a local clone and with no GitHub access, see
-[Trying an unreleased app-tooling locally](consumer-guide.md#trying-an-unreleased-app-tooling-locally).
+[Start here](../README.md#start-here).
 
 `check-contract --skeleton` prints what *your* repository is missing, with a
 fix per finding, and the `package.json` fragment and caller toggles that would clear it. The table below
@@ -275,7 +272,8 @@ The rows above marked for one stack are skipped on the other. A bare app is
 held to the `ios/` and `android/` it commits instead of an Expo config, skips
 the `expo-health` gate, and is scanned by `check-security.yml` from those
 projects and `react-native bundle`. `test-e2e.yml` and the release workflows
-build either stack: see the next section.
+build either stack: see
+[A bare React Native app](#a-bare-react-native-app).
 
 ## An app's own ESLint rules
 
@@ -446,6 +444,6 @@ as the comment at the top of that workflow says; see
 
 [`consumer-guide.md`](consumer-guide.md) is the full contract: every input,
 output and secret, the caller examples to copy, and the
-[gotchas encoded](consumer-guide.md#gotchas-encoded) — forty-odd hard-won CI
+[gotchas encoded](consumer-guide.md#gotchas-encoded) — some fifty hard-won CI
 lessons and exactly where each one lives, which is the part worth reading even
 if you never adopt any of this.

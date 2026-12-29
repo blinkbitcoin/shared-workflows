@@ -19,7 +19,7 @@ export const writeStepModule = async (fs, dirs, module) => {
     const here = proposedDir(dirs.steps);
     const test = assembleTest({
         batch: module.batch,
-        testing: relativeSpecifier(here, dirs.testing),
+        testing: dirs.testing,
         strings: dirs.strings === null ? null : relativeSpecifier(here, dirs.strings),
         appMap: dirs.appMap === null ? null : relativeSpecifier(here, dirs.appMap),
         module: `./${baseName(file)}`,

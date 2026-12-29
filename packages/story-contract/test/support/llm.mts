@@ -1,7 +1,15 @@
+import path from 'node:path';
+import { LIBRARY_ROOT } from '../../src/cli/llm.mts';
+import { REFERENCE } from '../../src/cli/llm-workspace.mts';
 import type { Billing, LlmAnswer, LlmRequest } from '../../src/domain/llm.mts';
 import { PROPOSAL_SCHEMA } from '../../src/domain/proposal.mts';
 import type { LlmProposer } from '../../src/ports/llm-proposer.mts';
 import type { Availability } from '../../src/ports/story-source.mts';
+
+/** The library's shipped reference files, which propose reads, for a fake file system. */
+export const SHIPPED = Object.fromEntries(
+  REFERENCE.map((name) => [path.join(LIBRARY_ROOT, name), name]),
+);
 
 export type FakeProposer = LlmProposer & { readonly requests: LlmRequest[] };
 

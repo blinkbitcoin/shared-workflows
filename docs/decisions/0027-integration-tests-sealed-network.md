@@ -280,3 +280,10 @@ needed the branch pushed and a GitHub token. `make test-smoke-local` and
 `make test-smoke-local-android` keep their names and now run the
 `build-prepare` and `publish-internal` scenarios of this harness. The text
 above is the history it was decided in and stays as written.
+
+## Note, 2026-12-29: how the authority is made
+
+The authority and server certificate commands under Decision are replaced by
+`scripts/integration/test-ca.sh`. It makes both on the host, with only the
+commands LibreSSL and OpenSSL 3 share, valid 30 days, and keeps them in the
+user's cache from one run to the next.

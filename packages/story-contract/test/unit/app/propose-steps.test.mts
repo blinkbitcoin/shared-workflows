@@ -82,7 +82,7 @@ const setUp = (
     dirs: {
       steps: STEPS,
       overrides: OVERRIDES,
-      testing: '/lib/src/testing/index.mts',
+      testing: '@blinkbitcoin/story-contract/testing',
       strings: '/app/en.ts',
       appMap: null,
     },
@@ -148,7 +148,7 @@ describe('propose', () => {
     const module = read(fs, `${STEPS}/proposed/${name}.mts`);
     assert.match(module, /^\/\/ Proposed by story-contract propose \(fake, claude-opus-5-5\)/);
     const test = read(fs, `${STEPS}/proposed/${name}.test.mts`);
-    assert.match(test, /from '\.\.\/\.\.\/\.\.\/\.\.\/lib\/src\/testing\/index\.mts'/);
+    assert.match(test, /from '@blinkbitcoin\/story-contract\/testing'/);
     assert.match(test, /import strings from '\.\.\/\.\.\/\.\.\/\.\.\/app\/en\.ts'/);
     assert.equal(
       read(fs, `${OVERRIDES}/proposed/send-001--pay.yaml`),

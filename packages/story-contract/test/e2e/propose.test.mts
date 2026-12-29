@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -11,10 +21,12 @@ import { FIXTURE_STORIES, FIXTURES } from '../support/fakes.mts';
  * The real CLI, run as a process, proposing with a fake Claude Code on PATH (no network):
  * detection, a dry run, a run whose proposals are type-checked by the real tsc and run
  * through the step tester, the answer cache, the generated test, then accept and compile.
+ * Once from the source, and once from the package as an app installs it: packed, so without
+ * `src/`, its dependencies and the app's TypeScript beside it in `node_modules`.
  */
 
-const MAIN = fileURLToPath(new URL('../../src/cli/main.mts', import.meta.url));
-const DSL = fileURLToPath(new URL('../../src/dsl/index.mts', import.meta.url));
+const LIBRARY = fileURLToPath(new URL('../../', import.meta.url));
+const NAME = '@blinkbitcoin/story-contract';
 const FAKE_GIT = fileURLToPath(new URL('./fake-git/', import.meta.url));
 const FAKE_LLM = fileURLToPath(new URL('./fake-llm/', import.meta.url));
 const CONTRACT = path.join(FIXTURES, 'contract');
@@ -32,8 +44,38 @@ const configModule = () => `export default {
 };
 `;
 
-describe('story-contract propose and accept, end to end', () => {
+type Installed = 'source' | 'packed';
+
+/** The app's `node_modules`: everything the library has beside it, and the library. */
+const install = async (root: string, how: Installed): Promise<string> => {
+  const modules = path.join(root, 'node_modules');
+  await mkdir(path.join(modules, path.dirname(NAME)), { recursive: true });
+  const beside = await readdir(path.join(LIBRARY, 'node_modules'));
+  await Promise.all(
+    beside.map((name) =>
+      symlink(path.join(LIBRARY, 'node_modules', name), path.join(modules, name)),
+    ),
+  );
+  const target = path.join(modules, NAME);
+  if (how === 'source') {
+    await symlink(LIBRARY, target);
+    return path.join(target, 'src/cli/main.mts');
+  }
+  const packed = execFileSync(
+    'npm',
+    ['pack', '--json', '--ignore-scripts', '--pack-destination', root],
+    { cwd: LIBRARY, encoding: 'utf8' },
+  );
+  const [{ filename }] = JSON.parse(packed) as [{ filename: string }];
+  execFileSync('tar', ['-xzf', path.join(root, filename), '-C', root]);
+  await cp(path.join(root, 'package'), target, { recursive: true });
+  assert.ok(!(await readdir(target)).includes('src'), 'the package ships no src/');
+  return path.join(target, 'dist/cli/main.mjs');
+};
+
+const suite = (how: Installed) => () => {
   let root = '';
+  let main = '';
   let out = '';
   let log = '';
 
@@ -47,7 +89,7 @@ describe('story-contract propose and accept, end to end', () => {
       ANTHROPIC_API_KEY: 'must-not-reach-claude',
     };
     const config = path.join(out, 'story-contract.config.mts');
-    const result = spawnSync(process.execPath, [MAIN, ...argv, '--config', config], {
+    const result = spawnSync(process.execPath, [main, ...argv, '--config', config], {
       env,
       encoding: 'utf8',
     });
@@ -63,6 +105,7 @@ describe('story-contract propose and accept, end to end', () => {
 
   before(async () => {
     root = await realpath(await mkdtemp(path.join(tmpdir(), 'story-contract-e2e-')));
+    main = await install(root, how);
     out = path.join(root, 'user-stories');
     log = path.join(root, 'claude.log');
     await cp(FIXTURE_STORIES, path.join(root, 'stories'), { recursive: true });
@@ -72,7 +115,7 @@ describe('story-contract propose and accept, end to end', () => {
       const text = await readFile(path.join(CONTRACT, 'steps', name), 'utf8');
       await writeFile(
         path.join(steps, name),
-        text.replace('../../../../src/dsl/index.mts', path.relative(steps, DSL)),
+        text.replace('../../../../src/dsl/index.mts', `${NAME}/dsl`),
       );
     }
     await writeFile(path.join(out, 'story-contract.config.mts'), configModule());
@@ -123,6 +166,8 @@ describe('story-contract propose and accept, end to end', () => {
       'utf8',
     );
     assert.match(rejected, /type error: TS2304: Cannot find name 'nothing'/);
+    const written = await readFile(path.join(proposed, module), 'utf8');
+    assert.match(written, /from '@blinkbitcoin\/story-contract\/dsl';/);
     const test = spawnSync(
       process.execPath,
       ['--test', path.join(proposed, module.replace('.mts', '.test.mts'))],
@@ -149,4 +194,7 @@ describe('story-contract propose and accept, end to end', () => {
     );
     assert.equal(moved.status, 0, moved.stdout);
   });
-});
+};
+
+describe('story-contract propose and accept, end to end', suite('source'));
+describe('story-contract propose and accept, installed as a package', suite('packed'));

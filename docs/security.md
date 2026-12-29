@@ -15,8 +15,11 @@ with reasoned mobsfscan suppressions. The package README's "Security scanning"
 section is the short version; this page is the reference. What a repository has
 accepted, and what it cannot scan, is that repository's own `docs/security.md`.
 
-`SECURITY_ENABLED=false` as a repository variable turns every scanner off, in CI
-and locally.
+`SECURITY_ENABLED=false` turns every scanner off, locally and in CI. In CI the
+caller has to map the repository variable: `ci-security.yml` gates its job on
+it, and `cd-production.yml` passes
+`security-enabled: ${{ vars.SECURITY_ENABLED != 'false' }}` to
+`publish-production.yml`.
 
 ## What runs, and where
 
@@ -180,7 +183,7 @@ Three layers, resolved in one order: an environment variable wins over
 
 | To do this | Do it like this |
 | --- | --- |
-| Turn everything off for a repository | `SECURITY_ENABLED=false`, or `"enabled": false` in `security-settings.json` |
+| Turn everything off for a repository | `SECURITY_ENABLED=false` (in CI, a repository variable the callers map, see above), or `"enabled": false` in `security-settings.json` |
 | Turn one scanner off | `SECURITY_CODE=false`, or `"jobs": { "code": { "enabled": false } }` |
 | Change what fails a run | `"severity": "critical"`, or `SECURITY_SEVERITY=critical` |
 | Give an engine class teeth | `"failOn": ["deterministic", "review"]` |

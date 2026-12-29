@@ -24,7 +24,7 @@ Each namespace a scenario is in gives it a **variant**: the scenario as it runs 
   or as `namespaces.fixture: { name, param }` names it, run once after the launch
   ([fixtures.md](fixtures.md); status.json shows it).
 
-A **scenario's** status is its worst variant's, from worst to best: `needs-review`, `red`,
+A **scenario's** status is its worst variant's, from worst to best: `invalid`, `needs-review`, `red`,
 `pending`, `blocked`, `device-only-skipped`, `device-only`, `ready`, `green`. A scenario is
 ready only when every variant is ready, and green only when every variant is green.
 

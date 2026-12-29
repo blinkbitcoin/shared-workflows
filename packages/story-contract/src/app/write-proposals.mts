@@ -17,7 +17,7 @@ export const REJECTED = 'rejected';
 export type ProposalDirs = {
   readonly steps: string;
   readonly overrides: string;
-  /** Absolute paths the generated test imports: the testing helpers, the app's strings and map. */
+  /** What the generated test imports the testing helpers by. */
   readonly testing: string;
   readonly strings: string | null;
   readonly appMap: string | null;
@@ -45,7 +45,7 @@ export const writeStepModule = async (
   const here = proposedDir(dirs.steps);
   const test = assembleTest({
     batch: module.batch,
-    testing: relativeSpecifier(here, dirs.testing),
+    testing: dirs.testing,
     strings: dirs.strings === null ? null : relativeSpecifier(here, dirs.strings),
     appMap: dirs.appMap === null ? null : relativeSpecifier(here, dirs.appMap),
     module: `./${baseName(file)}`,

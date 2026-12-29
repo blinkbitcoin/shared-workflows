@@ -63,7 +63,7 @@ story-contract fixtures --config <config> [--port <port>]   # 0 picks a free por
 
 ```ts
 contract: {
-  fixtureScript: '../tools/story-contract/maestro/run-fixture.js',
+  fixtureScript: '../node_modules/@blinkbitcoin/story-contract/maestro/run-fixture.js',
   fixtures: 'adapter/fixtures/index.mts',
   fixtureFlows: { account: 'adapter/fixtures/account.yaml' },
   namespaces: { …, fixture: { name: 'account', param: 'kind' } },

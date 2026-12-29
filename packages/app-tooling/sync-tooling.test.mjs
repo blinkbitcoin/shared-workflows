@@ -893,7 +893,7 @@ test('--ref picks another commit; with --no-install this run goes on, and the ca
 
 test("a commit with no release tag leaves the new callers at the starters' release pin with a note, and so does a git that cannot list", () => {
   const main_ = 'f'.repeat(40);
-  const starterPin = 'b8a28fe92945c24de872699f64562a1bb7c09f75 # v0.30.0';
+  const starterPin = '3ec826bdaf20eaed38774915bd9924ca447c9538 # v0.34.0';
   const dir = app({ ...NONE, devDependencies: { '@blinkbitcoin/app-tooling': SPEC(main_) } });
   const untagged = run(['--no-install'], dir, { answers: GIT });
   assert.ok(untagged.log.includes(`note: no release tag is at ${main_}, so the new CI callers keep the starters' pin, ${starterPin}; pin them to a release with its # vX.Y.Z`));
@@ -971,7 +971,7 @@ test('a copy installed from before sync-tooling is re-pinned at --ref; when that
   assert.equal(stopped.log[0], `pinned @blinkbitcoin/app-tooling at ${RELEASE} (v0.31.0)`);
   assert.equal(read(dir).dependencies['@blinkbitcoin/app-tooling'], SPEC(RELEASE), 'moved where it was, in dependencies');
   assert.deepEqual(stopped.error, [
-    'sync-tooling: the installed @blinkbitcoin/app-tooling 0.11.0 predates sync-tooling, so pnpm exec finds no sync-tooling; v0 is pinned to such a copy until it moves to the next release after shared-workflows v0.30.0 and app-tooling 0.12.0: run sync-tooling with --ref and a shared-workflows commit that has it',
+    'sync-tooling: the installed @blinkbitcoin/app-tooling 0.11.0 predates sync-tooling, so pnpm exec finds no sync-tooling; v0 is such a copy: run sync-tooling with --ref and the commit of shared-workflows v0.31.0 or later, the first release that has it',
   ]);
   assert.ok(!stopped.exec.some((command) => command.includes('sync-tooling')), 'no hand-off to a copy without it');
   const found = syncFindings(dir, { io: { ...defaultIo, tracked: () => false } });
@@ -1099,7 +1099,7 @@ test('a copy from before sync-tooling at the commit the workflows call stops the
   assert.equal(read(dir).devDependencies[TOOLING], SPEC(OLD), 'left at the workflows\' commit');
   assert.deepEqual(exec, [['pnpm', 'install', '<app>']]);
   assert.deepEqual(error, [
-    `sync-tooling: the installed ${TOOLING} 0.11.0 predates sync-tooling, so pnpm exec finds no sync-tooling; ${TOOLING} is pinned at ${OLD}, the commit the workflows call (ci.yml:3 @${OLD}): move those uses: lines to a shared-workflows release that has sync-tooling (the next after v0.30.0), then run sync-tooling again`,
+    `sync-tooling: the installed ${TOOLING} 0.11.0 predates sync-tooling, so pnpm exec finds no sync-tooling; ${TOOLING} is pinned at ${OLD}, the commit the workflows call (ci.yml:3 @${OLD}): move those uses: lines to a shared-workflows release that has sync-tooling (v0.31.0 or later), then run sync-tooling again`,
   ]);
 });
 

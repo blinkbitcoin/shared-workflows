@@ -110,6 +110,7 @@
     "@cucumber/gherkin": "43.1.0",
     "@cucumber/messages": "35.0.0",
     "@noble/hashes": "2.5.1",
+    "@types/node": "^26.0.0",
     "babel-plugin-istanbul": "8.0.0",
     "buffer": "6.0.3",
     "istanbul-lib-coverage": "3.2.2",
@@ -124,7 +125,8 @@
     "react": "*",
     "react-dom": "*",
     "react-native": "*",
-    "react-native-web": "*"
+    "react-native-web": "*",
+    "typescript": "*"
   },
   "peerDependenciesMeta": {
     "@testing-library/react-native": {
@@ -147,6 +149,9 @@
     },
     "react-native-web": {
       "optional": true
+    },
+    "typescript": {
+      "optional": true
     }
   },
   "devDependencies": {
@@ -159,7 +164,6 @@
     "@types/istanbul-lib-report": "^3.0.3",
     "@types/istanbul-reports": "^3.0.4",
     "@types/jest": "30.0.0",
-    "@types/node": "^26.0.0",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "babel-jest": "30.5.2",

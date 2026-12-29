@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { describe, it } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { parseCliArgs } from '../../../src/cli/args.mts';
 import { LIBRARY_ROOT, providers } from '../../../src/cli/llm.mts';
+import { DSL_FILE, packageDirectory, REFERENCE } from '../../../src/cli/llm-workspace.mts';
 import { runCli } from '../../../src/cli/run.mts';
 import { toText } from '../../../src/domain/text.mts';
 import * as dsl from '../../../src/dsl/index.mts';
@@ -13,12 +15,12 @@ import navigation from '../../fixtures/contract/steps/navigation.mts';
 import strings from '../../fixtures/contract/strings.mts';
 import { writeImportedStories } from '../../support/contract.mts';
 import { type Call, failed, memoryFileSystem, ok, scriptedRunner } from '../../support/fakes.mts';
+import { SHIPPED } from '../../support/llm.mts';
 import { type FakeRuntime, fakeRuntime } from '../../support/runtime.mts';
 
 const DIR = '/repo/user-stories';
 const CONFIG = `${DIR}/c.mts`;
 const STEPS = `${DIR}/adapter/steps`;
-const DSL = fileURLToPath(new URL('../../../src/dsl/index.mts', import.meta.url));
 
 /** The first pending line a batch prompt lists, as a fake Claude Code would read it. */
 const firstLine = (prompt: string): string =>
@@ -47,7 +49,11 @@ const claude = (proposed: string[], signedIn = true) =>
 const llmRuntime = async (
   options: { env?: Record<string, string>; signedIn?: boolean; format?: string[] } = {},
 ) => {
-  const fs = memoryFileSystem({ [`${STEPS}/navigation.mts`]: '', [`${STEPS}/assertions.mts`]: '' });
+  const fs = memoryFileSystem({
+    ...SHIPPED,
+    [`${STEPS}/navigation.mts`]: '',
+    [`${STEPS}/assertions.mts`]: '',
+  });
   const entries = await writeImportedStories(fs, DIR);
   const proposed: string[] = [];
   const base = fakeRuntime({
@@ -73,7 +79,7 @@ const llmRuntime = async (
   });
   /** A proposed or accepted module loads as the step the fake proposed. */
   const generated = async (file: string) => {
-    if (file === DSL) return dsl;
+    if (file === DSL_FILE) return dsl;
     return file.includes('llm-')
       ? { default: [step(proposed.at(-1) ?? '', () => [])] }
       : base.loadModule(file);
@@ -144,7 +150,7 @@ describe('LLM commands', () => {
     assert.ok(runtime.fs.files.has(accepted) && !runtime.fs.files.has(module));
     assert.match(
       toText(runtime.fs.files.get(accepted) ?? new Uint8Array()),
-      /from '\.\.\/\.\.\/\.\.\/.*\/src\/dsl\/index\.mts'/,
+      /from '@blinkbitcoin\/story-contract\/dsl'/,
     );
     assert.ok(lines(runtime).includes(`info: accepted: ${accepted}`));
     assert.ok(
@@ -203,6 +209,33 @@ describe('LLM commands', () => {
     const none = fakeRuntime({ modules: { [CONFIG]: { source: { repo: 'o/r', path: 'docs' } } } });
     assert.equal(await cli(none, 'accept', 'x.mts'), 1);
     assert.match(lines(none).at(-1) ?? '', /has no contract section, which accept needs/);
+  });
+
+  it('reads its reference from files the package ships, and fails naming one that is missing', async () => {
+    const { files } = JSON.parse(
+      await readFile(path.join(LIBRARY_ROOT, 'package.json'), 'utf8'),
+    ) as { files: string[] };
+    const wanted = [...REFERENCE, path.relative(LIBRARY_ROOT, DSL_FILE)];
+    for (const name of wanted) {
+      assert.ok(files.includes(name.split('/')[0] as string), `${name} is not in the package`);
+      assert.notEqual(await readFile(path.join(LIBRARY_ROOT, name), 'utf8'), '');
+    }
+    const { runtime } = await llmRuntime();
+    const missing = path.join(LIBRARY_ROOT, REFERENCE[1] as string);
+    runtime.fs.files.delete(missing);
+    assert.equal(await cli(runtime, 'propose', '--llm', '--dry-run'), 1);
+    assert.ok((lines(runtime).at(-1) ?? '').includes(`propose reads ${missing}, which is missing`));
+  });
+
+  it('finds a package beside the library, and says what to add when there is none', () => {
+    assert.ok(packageDirectory('typescript').endsWith(`${path.sep}typescript`));
+    assert.throws(
+      () =>
+        packageDirectory('typescript', () => {
+          throw new Error('not found');
+        }),
+      /needs typescript: add it to the app's devDependencies/,
+    );
   });
 
   it('sends the helper modules the library imports, and warns loudly when the API pays', async () => {

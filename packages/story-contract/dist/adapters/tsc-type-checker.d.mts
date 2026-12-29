@@ -4,7 +4,7 @@ import type { TypeChecker, TypeDiagnostic } from '../ports/type-checker.mts';
 export type TscOptions = {
     readonly runner: ProcessRunner;
     readonly fs: FileSystem;
-    /** The tsc executable. */
+    /** TypeScript's `bin/tsc`, a Node script. */
     readonly tsc: string;
     /** Where @types/node is, for `node:` imports in a generated test. */
     readonly typeRoots: string;

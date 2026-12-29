@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { DSL_FILE } from '../../../src/cli/llm-workspace.mts';
 import { runCli } from '../../../src/cli/run.mts';
 import { toBytes } from '../../../src/domain/text.mts';
 import * as dsl from '../../../src/dsl/index.mts';
@@ -18,12 +18,12 @@ import {
   ok,
   scriptedRunner,
 } from '../../support/fakes.mts';
+import { SHIPPED } from '../../support/llm.mts';
 import { type FakeRuntime, fakeRuntime } from '../../support/runtime.mts';
 
 const DIR = '/repo/user-stories';
 const STEPS = `${DIR}/adapter/steps`;
 const CONFIG = 'user-stories/c.mts';
-const DSL = fileURLToPath(new URL('../../../src/dsl/index.mts', import.meta.url));
 
 const NAMESPACES = {
   tag: 'account',
@@ -40,7 +40,11 @@ const runtimeWith = async ({
   readonly namespaces?: unknown;
   readonly offline?: boolean;
 } = {}): Promise<FakeRuntime> => {
-  const fs = memoryFileSystem({ [`${STEPS}/navigation.mts`]: '', [`${STEPS}/assertions.mts`]: '' });
+  const fs = memoryFileSystem({
+    ...SHIPPED,
+    [`${STEPS}/navigation.mts`]: '',
+    [`${STEPS}/assertions.mts`]: '',
+  });
   const git = fixtureGit(fs, await fixtureFiles());
   const runner = scriptedRunner((call: Call) => {
     if (call.command === 'git')
@@ -70,7 +74,7 @@ const runtimeWith = async ({
     },
   });
   /** The proposer's workspace loads the DSL module itself. */
-  const load = async (file: string) => (file === DSL ? dsl : base.loadModule(file));
+  const load = async (file: string) => (file === DSL_FILE ? dsl : base.loadModule(file));
   return { ...base, loadModule: load, loadFresh: load };
 };
 
