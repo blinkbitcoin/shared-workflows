@@ -10,15 +10,16 @@
 #
 # A lock whose holder is no longer running is stale (a run was killed). Two
 # processes can find the same stale lock at once, so only the one that makes
-# LOCK.takeover-<holder> (mkdir: one process alone can make it) clears it, and
-# only while the lock still holds that pid: one that read the lock before
+# LOCK.takeover-<holder> clears it (a file the shell opens only if it is new,
+# never a directory: uutils' mkdir, which Ubuntu 26.04 ships, can tell two
+# processes that each made the same one), and only while the lock still holds that pid: one that read the lock before
 # another replaced it finds the new holder there and leaves the lock alone.
 # Whichever process then links its own pid into place holds the lock. A
-# takeover directory still there after the wait is one a process killed while
+# takeover file still there after the wait is one a process killed while
 # clearing left behind; the caller names it, with its fix.
 #
 #   lock_acquire LOCK WAIT_SECONDS LABEL
-#     Take LOCK, waiting up to WAIT_SECONDS (0: try once, fail at once) while a
+#     Take LOCK, waiting WAIT_SECONDS (0: try once, fail at once) while a
 #     running process holds it or another is clearing it. LABEL prefixes the
 #     lines it writes on stderr: one when it starts waiting, one when it clears
 #     a stale lock. Returns, setting lock_holder, lock_takeover and lock_error
@@ -26,7 +27,7 @@
 #       0  taken; release it with lock_release, or with lock_release_all from
 #          the caller's EXIT trap
 #       1  still held after the wait, by the running pid lock_holder
-#       2  still being cleared after the wait: the takeover directory
+#       2  still being cleared after the wait: the takeover file
 #          lock_takeover, of the stale pid lock_holder, is in the way
 #       3  cannot be taken at all: lock_error says why (its directory cannot
 #          be made or written, or LOCK is a directory)
@@ -83,7 +84,11 @@ lock_acquire() {
     lock_error="could not create ${lock%/*} for the lock $lock"
     return 3
   fi
+  # SECONDS counts whole seconds of the clock: a wait that starts just before
+  # one ends is a second older at once. One more keeps the wait at least as
+  # long as asked for.
   deadline=$((SECONDS + seconds))
+  [ "$seconds" -eq 0 ] || deadline=$((deadline + 1))
   while :; do
     status=0
     lock_link "$lock" || status=$?
@@ -98,30 +103,30 @@ lock_acquire() {
     if [ -n "$holder" ] && kill -0 "$holder" 2> /dev/null; then
       lock_holder="$holder"
       lock_takeover=""
-      [ "$SECONDS" -lt "$deadline" ] || return 1
-      if [ -z "$said" ]; then
+      if [ -z "$said" ] && [ "$seconds" -gt 0 ]; then
         log "$label: waiting for the lock $lock, held by pid $holder"
         said=1
       fi
+      [ "$SECONDS" -lt "$deadline" ] || return 1
       sleep 0.2
       continue
     fi
     # Released between the link and the read: take it now.
     [ -e "$lock" ] || continue
     takeover="$lock.takeover-${holder:-unknown}"
-    if mkdir "$takeover" 2> /dev/null; then
+    if (set -C && : > "$takeover") 2> /dev/null; then
       current="$(cat "$lock" 2> /dev/null)" || current=""
       if [ -e "$lock" ] && [ "$current" = "$holder" ]; then
         log "$label: clearing the stale lock $lock of pid ${holder:-unknown}, which is no longer running"
         if ! rm -f "$lock" 2> /dev/null; then
-          rmdir "$takeover" 2> /dev/null || true
+          rm -f "$takeover" 2> /dev/null || true
           lock_error="could not remove the stale lock $lock of pid ${holder:-unknown} - remove it by hand"
           return 3
         fi
       fi
       taken=0
       lock_link "$lock" && taken=1
-      rmdir "$takeover" 2> /dev/null || warn "could not remove $takeover - remove it by hand"
+      rm -f "$takeover" 2> /dev/null || warn "could not remove $takeover - remove it by hand"
       if [ "$taken" = 1 ]; then
         lock_held="$lock_held$lock"$'\n'
         return 0

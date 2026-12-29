@@ -149,8 +149,16 @@ runner_lock_take_over() {
   return 1
 }
 
-# runner_take_lock DIR MAX_WAIT_SECONDS: hold the lock DIR, a directory that
-# mkdir either makes or fails on, holding this shell's process id. Waits up
+# runner_make_lock DIR: make the lock DIR, holding this shell's process id; 1
+# when another process has it. The process id decides, in a file the shell opens
+# only if it is new: uutils' mkdir, which Ubuntu 26.04 ships, can tell two
+# processes that each made the same directory.
+runner_make_lock() {
+  mkdir "$1" 2>/dev/null && (set -C && echo "$$" >"$1/pid") 2>/dev/null
+}
+
+# runner_take_lock DIR MAX_WAIT_SECONDS: hold the lock DIR, a directory
+# holding this shell's process id (runner_make_lock). Waits up
 # to MAX_WAIT_SECONDS for its holder to let it go, and takes over a stale one
 # (runner_lock_take_over): of two waiters taking it over at once, only one
 # removes it. Returns 1 when the wait ran out, 2 when there is no place for
@@ -158,13 +166,12 @@ runner_lock_take_over() {
 runner_take_lock() {
   local lock="$1" wait="$2" waited=0
   mkdir -p "$(dirname "$lock")" 2>/dev/null || return 2
-  while ! mkdir "$lock" 2>/dev/null; do
+  while ! runner_make_lock "$lock"; do
     runner_lock_take_over "$lock" && continue
     [ "$waited" -lt "$wait" ] || return 1
     sleep 1
     waited=$((waited + 1))
   done
-  echo "$$" >"$lock/pid"
 }
 
 # runner_release_lock DIR: let the lock DIR go, only when it still holds this

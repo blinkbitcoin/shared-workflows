@@ -784,7 +784,7 @@ crash cannot both clear it: only the one that makes
 `<lock>.takeover-<dead pid>` (beside the lock)
 removes the lock, and only while it
 still names that pid, so the other stops as already running. A run killed
-in that instant leaves the takeover directory, and the next run says to
+in that instant leaves the takeover file, and the next run says to
 remove it. Each cell removes its own containers and network as it ends, so a
 cell waiting for a free slot finds its memory free, and the run removes any a
 cell left when it ends, passes, fails or is stopped with Ctrl-C or SIGTERM, and
