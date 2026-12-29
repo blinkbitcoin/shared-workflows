@@ -1,5 +1,6 @@
 import { createServer, request, } from 'node:http';
 import { connect } from 'node:net';
+import { pipeline } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { cutsConnections, operationOf, QUIET_LIMIT_MS, QUIET_MS, ruleOn, } from '../domain/network-rules.mjs';
 const moved = (state, by) => {
@@ -18,10 +19,16 @@ const passOn = (state, { host, port }, { asked, answer, body }) => {
     const { method, url, headers } = asked;
     const sent = request({ host, port, method, path: url, headers }, (got) => {
         answer.writeHead(got.statusCode, got.headers);
-        got.pipe(answer);
+        // One that dies on either side ends the other: a phone sees the answer break off.
+        pipeline(got, answer, () => { });
     });
     // No backend there: the app gets what it would without the proxy, a dropped connection.
     sent.on('error', () => asked.socket.destroy());
+    // The app gave up before it had all of the answer: nobody is there for the rest.
+    answer.once('close', () => {
+        if (!answer.writableFinished)
+            sent.destroy();
+    });
     sent.once('socket', (socket) => socket.unref());
     moved(state, 1);
     sent.once('close', () => moved(state, -1));

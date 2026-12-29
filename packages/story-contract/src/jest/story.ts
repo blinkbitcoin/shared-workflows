@@ -3,7 +3,7 @@
  * module gives. An app makes its own with `storiesOf`, and every generated test imports it.
  */
 import { type AppUnderTest, Driver } from './driver/driver';
-import { type Phone, phone } from './phone/phone';
+import { factoryReset, type Phone, phone } from './phone/phone';
 
 type Steps = (app: Driver) => Promise<void>;
 type Build = Phone['build'];
@@ -80,10 +80,16 @@ export const storiesOf = ({
         const driver = new Driver(build === 'release' ? released : app);
         try {
           await steps(stepped(driver));
+          await driver.end();
           // An outside host the app tried to reach, and no one said it may, fails the story.
           expect(phone().refused).toEqual([]);
         } finally {
-          await driver.stop();
+          // The next story starts on a phone of its own, whatever this one left on it.
+          try {
+            await driver.stop();
+          } finally {
+            factoryReset();
+          }
         }
       });
     };

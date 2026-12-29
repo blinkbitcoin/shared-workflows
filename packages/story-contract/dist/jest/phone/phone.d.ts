@@ -49,6 +49,8 @@ export type Phone = {
     attested: boolean;
     /** App storage (AsyncStorage): survives a restart, gone on a clean install. */
     storage: Map<string, string>;
+    /** The databases of AsyncStorage the app made itself, each a store of its own, by name. */
+    databases: Map<string, Map<string, string>>;
     /** The keychain, by service or server name. */
     keychain: Map<string, KeychainEntry>;
     /**
@@ -119,6 +121,13 @@ export type Phone = {
     launchLink: string | null;
     /** Links and pages the app handed to the phone: other apps, the browser, the settings. */
     opened: string[];
+    /**
+     * Address schemes (`whatsapp`) of the other apps installed on this phone, beside those every
+     * phone opens out of the box (outside.ts). Not the app's: clearing its data leaves them.
+     */
+    otherApps: Set<string>;
+    /** Schemes the app itself takes: a link the app opens with one comes back to it. */
+    ownSchemes: Set<string>;
     /** Hosts outside the local backend the app tried to reach, and was refused. */
     refused: string[];
     /** Requests a server answered with an error status, for a failure's message. */
@@ -166,13 +175,29 @@ export type Phone = {
         connections: Set<{
             close: () => void;
         }>;
-        appState: 'active' | 'background';
+        /** Answers of outside hosts, which the app reads as they come in: cut off with it. */
+        answers: Set<{
+            close: () => void;
+        }>;
+        /** An iPhone passes through `inactive` on its way to the background. */
+        appState: 'active' | 'inactive' | 'background';
         /** System dialogs over the app, the last one on top. They go when the app does. */
         dialogs: SystemDialog[];
+        /** What the app left for, when it did: the other app's window over it (outside.ts). */
+        outside: SystemDialog | null;
         linkListeners: Set<Listener<{
             url: string;
         }>>;
         appStateListeners: Set<Listener<string>>;
+        /** Who listens for the app's window losing the person's attention or getting it: Android only. */
+        windowListeners: {
+            blur: Set<() => void>;
+            focus: Set<() => void>;
+        };
+        /** Who is told when the phone moves, by the number the app gives the watch up with. */
+        watches: Map<number, () => void>;
+        /** The process has ended and React is only being cleared away: nothing it does gets out. */
+        ended: boolean;
         /**
          * The keyboard: the one text field it types into (its component, or null for none), and
          * how many times it has gone to another field or to none.
@@ -206,12 +231,31 @@ export type PlayedServer = (request: ServerRequest) => {
 export declare const phone: () => Phone;
 /** Where the phone is: where a story put it, or else where an emulator starts out. */
 export declare const whereabouts: () => Location;
-/** A phone out of the box: nothing installed, nothing stored. */
+/** The phone is somewhere else, and whoever watches where it is, is told. */
+export declare const moveTo: (location: Location) => void;
+/**
+ * Whether the app may use what these permissions are for: one of them is granted, or the
+ * person was asked for none of them (phone().permissions).
+ */
+export declare const permitted: (...names: string[]) => boolean;
+/** A phone out of the box: nothing installed, nothing running, nothing stored. */
 export declare const factoryReset: () => void;
+/** The folders a phone gives an app to keep files in: there from the start, and empty. */
+export declare const APP_FOLDERS: {
+    readonly documents: '/data/documents';
+    readonly caches: '/data/caches';
+    readonly temporary: '/data/temp';
+};
 /** Where a path the app names is kept on the computer: inside this phone's own folder. */
 export declare const diskPath: (appPath: string) => string;
 /** The app's process is gone: its listeners with it, its storage not. */
 export declare const killApp: () => void;
+/**
+ * The app's process is gone, and then what React still holds of it here is cleared away. A
+ * phone does no such clearing: what the app does as its parts are taken down (saves, sends,
+ * opens a page) is done by nobody there, so here it comes to nothing.
+ */
+export declare const endApp: (clearAway: () => unknown) => Promise<void>;
 /** The phone loses its connection, and with it what was connected, or gets it back. */
 export declare const setOnline: (online: boolean) => void;
 /**

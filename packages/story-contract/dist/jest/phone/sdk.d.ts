@@ -1,7 +1,11 @@
 export declare const bootsplash: {
-    __esModule: boolean;
     hide: () => Promise<void>;
-    isVisible: () => Promise<boolean>;
+    isVisible: () => boolean;
+    __esModule: boolean;
+    default: {
+        hide: () => Promise<void>;
+        isVisible: () => boolean;
+    };
 };
 type BrowserAnswer = {
     type: 'cancel' | 'dismiss';
@@ -56,26 +60,28 @@ export declare const credentialsManager: {
     }>;
 };
 type Position = {
-    coords: {
-        latitude: number;
-        longitude: number;
-    };
+    coords: Record<string, number>;
+    timestamp: number;
 };
-declare const position: (success: (at: Position) => void) => void;
+type Found = (at: Position) => void;
+type NotFound = (error: {
+    code: number;
+    message: string;
+}) => void;
 export declare const geolocation: {
     __esModule: boolean;
     default: {
         setRNConfiguration: () => void;
-        requestAuthorization: (granted?: () => void) => void | undefined;
-        getCurrentPosition: typeof position;
-        watchPosition: (success: (at: Position) => void) => 1;
-        clearWatch: () => void;
+        requestAuthorization: (granted?: () => void, refused?: NotFound) => void;
+        getCurrentPosition: (found: Found, refused?: NotFound) => void;
+        watchPosition: (found: Found, refused?: NotFound) => number;
+        clearWatch: (watch: number) => undefined;
         stopObserving: () => void;
     };
 };
 export declare const imagePicker: {
     __esModule: boolean;
-    launchImageLibrary: () => Promise<{
+    launchImageLibrary: (_options?: object, told?: (picked: object) => void) => Promise<{
         assets: {
             uri: string;
         }[];

@@ -384,7 +384,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   (CONTRIBUTING.md, "Running the release pipeline locally").
 - **Conventional commits with a closed scope enum**
   (`commitlint.config.mjs`): `actions app-tooling checks ci dependencies docs e2e lib native ota
-  release self test tooling web workflows`. Squash merges take the PR title as
+  release self shard-runner story-contract test tooling web workflows`. Squash merges take the PR title as
   the commit message, so `pr-title.yml` lints the title too.
 - **Releases are release-please's job.** `self-release.yml` cuts the version
   and re-points the moving `v0`/`v0.<minor>` tags through

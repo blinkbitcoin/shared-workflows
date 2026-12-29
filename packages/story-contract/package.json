@@ -104,6 +104,7 @@
     "@anthropic-ai/sdk": "1.19.0",
     "@babel/core": "7.29.0",
     "@babel/parser": "7.29.18",
+    "@babel/preset-typescript": "7.29.17",
     "@babel/types": "7.29.18",
     "@cucumber/cucumber-expressions": "20.2.0",
     "@cucumber/gherkin": "43.1.0",
@@ -117,12 +118,12 @@
     "yaml": "2.9.1"
   },
   "peerDependencies": {
-    "@testing-library/react-native": ">=14",
-    "jest": ">=30",
+    "@testing-library/react-native": "*",
+    "jest": "*",
     "playwright-core": "*",
-    "react": ">=19",
+    "react": "*",
     "react-dom": "*",
-    "react-native": ">=0.88",
+    "react-native": "*",
     "react-native-web": "*"
   },
   "peerDependenciesMeta": {
@@ -149,7 +150,6 @@
     }
   },
   "devDependencies": {
-    "@babel/preset-typescript": "^7.28.5",
     "@biomejs/biome": "2.6.9",
     "@react-native/babel-preset": "0.88.2",
     "@react-native/jest-preset": "0.88.2",

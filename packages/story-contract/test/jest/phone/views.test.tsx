@@ -8,12 +8,20 @@ import { act, render, screen } from '@testing-library/react-native';
 import { createRef, useLayoutEffect, useState } from 'react';
 import { Modal, Platform, ScrollView, Text, TextInput, View } from 'react-native';
 import { Camera, CameraType } from 'react-native-camera-kit';
-import MapView, { Callout, Circle, Marker } from 'react-native-maps';
+import MapView, {
+  Callout,
+  Circle,
+  Marker,
+  PROVIDER_DEFAULT,
+  PROVIDER_GOOGLE,
+} from 'react-native-maps';
 import Animated, {
   getAnimatedStyle,
   useAnimatedStyle,
   useSharedValue,
 } from 'react-native-reanimated';
+import { vec } from 'react-native-skia';
+import WebView, { WebView as NamedWebView } from 'react-native-webview';
 import { CartesianChart, Line, useChartPressState } from 'victory-native';
 import { factoryReset, phone } from '../../../src/jest/phone/phone';
 import { SCREEN } from '../../../src/jest/phone/screen';
@@ -321,6 +329,30 @@ describe('a library that only draws', () => {
     expect((library.Sheet as Record<symbol, unknown>)[Symbol.iterator]).toBeUndefined();
   });
 
+  it('answers only as a view: a function or a hook of it fails by name', () => {
+    const library = everyExportAView('sheets') as Record<string, never>;
+    expect(() => library.useSheet).toThrow('sheets.useSheet is not simulated');
+    expect(() => library.default).toThrow('sheets.default is not simulated');
+    const { Maker } = library as unknown as { Maker: { Path: { Make: () => unknown } } };
+    expect(() => Maker.Path.Make()).toThrow('sheets.Maker.Path.Make() is not simulated');
+  });
+
+  it('has the functions it is given, and the default export it is said to have', () => {
+    const library = everyExportAView('sheets', { main: 'Sheet', twice: (n: number) => 2 * n }) as {
+      default: unknown;
+      Sheet: unknown;
+      twice: (n: number) => number;
+    };
+    expect(library.default).toBe(library.Sheet);
+    expect(library.twice(2)).toBe(4);
+    expect(WebView).toBe(NamedWebView);
+    expect([vec(1, 2), vec(3), vec()]).toEqual([
+      { x: 1, y: 2 },
+      { x: 3, y: 3 },
+      { x: 0, y: 0 },
+    ]);
+  });
+
   it('draws the price chart as a frame, with no point on it and no finger', async () => {
     const Chart = CartesianChart as unknown as React.ComponentType<{
       children: (given: { points: { y: unknown[] } }) => React.ReactNode;
@@ -360,6 +392,10 @@ describe('a library that only draws', () => {
     );
     map.current?.animateToRegion({ ...place, latitudeDelta: 1, longitudeDelta: 1 });
     map.current?.animateCamera({ zoom: 3 });
+    expect(() => (map.current as unknown as Record<string, unknown>).getCamera).toThrow(
+      'MapView.getCamera is not simulated',
+    );
+    expect([PROVIDER_GOOGLE, PROVIDER_DEFAULT]).toEqual(['google', undefined]);
     marker.current?.redraw();
     marker.current?.showCallout();
     marker.current?.hideCallout();
@@ -399,11 +435,30 @@ describe('the camera', () => {
     expect(read).toEqual([{ codeStringValue: 'a code', codeFormat: 'qr' }]);
   });
 
-  it('reads it again and again, as often as each phone does or the app asks', async () => {
+  it('reads it again and again, as often as the app asks', async () => {
     phone().camera.sees = () => 'a code';
-    const { read } = await scanner(Platform.OS === 'ios' ? { scanThrottleDelay: 100 } : {});
+    const { read } = await scanner({ scanThrottleDelay: 100 });
     await pass(350);
     expect(read.length).toBeGreaterThan(1);
+  });
+
+  it('waits two seconds between two on either phone, for an app that does not say', async () => {
+    phone().camera.sees = () => 'a code';
+    const { read } = await scanner();
+    await pass(350);
+    expect(read).toHaveLength(1);
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 2000);
+    await pass(150);
+    clock.mockRestore();
+    expect(read).toHaveLength(2);
+  });
+
+  it('sees nothing for an app the person refused it', async () => {
+    phone().camera.sees = () => 'a code';
+    phone().permissions.set(`${Platform.OS}.permission.CAMERA`, 'blocked');
+    const { read } = await scanner({ scanThrottleDelay: 20 });
+    await pass(150);
+    expect(read).toEqual([]);
   });
 
   it('looks anew each time', async () => {

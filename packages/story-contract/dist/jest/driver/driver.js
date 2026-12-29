@@ -8,10 +8,13 @@
  */
 import { dirname, join } from 'node:path';
 import { installed } from '../phone/installed';
-import { factoryReset, killApp, phone, setOnline, } from '../phone/phone';
+import { shutNodeNetwork } from '../phone/node-network';
+import { appGoes, comeToFront, notedAsOwn } from '../phone/outside';
+import { endApp, factoryReset, moveTo, phone, setOnline, } from '../phone/phone';
 import { SCREEN } from '../phone/screen';
 import { host as computer } from '../phone/system';
 import { runFlowFile } from './maestro-flow';
+import { NotAsAsked } from './not-as-asked';
 /** A run may shorten every wait, to sort a large run's failures sooner (STORY_WAIT_CAP_MS). */
 const CAP_MS = Number(process.env.STORY_WAIT_CAP_MS) || Number.POSITIVE_INFINITY;
 /** How long a tap looks for its element, as Maestro's own limit. */
@@ -29,6 +32,11 @@ const POLL_MS = 50;
 const AFTER_TOUCH_MS = 750;
 /** The longest a tap waits for a screen that keeps changing, as Maestro's own limit. */
 const SETTLE_MS = 3000;
+/**
+ * And the longest a check that something is absent waits for one: the Maestro output's
+ * SETTLE_MS, before the look. What is not drawn yet is absent too.
+ */
+const ABSENT_SETTLE_MS = 5000;
 /** The size a control reports when a gesture needs it measured: as wide as the screen. */
 const CONTROL = { x: 0, y: 0, width: SCREEN.width, height: 56 };
 const DRAG = 'PanGestureHandler';
@@ -61,7 +69,9 @@ const wordingOf = (target) => (phone().platform === 'ios' ? target.iphone : unde
 const describe = (target) => {
     if ('text' in target)
         return `"${wordingOf(target)}"`;
-    return 'id' in target ? `id /${target.id}/` : `/${target.pattern}/`;
+    if ('id' in target)
+        return `id "${target.id}"`;
+    return 'idPattern' in target ? `id /${target.idPattern}/` : `/${target.pattern}/`;
 };
 /** 2 for a match in the exact case, 1 in any case, 0 for none: Maestro's order of preference. */
 const matcher = (target) => {
@@ -77,8 +87,11 @@ const matcher = (target) => {
                     ? 1
                     : 0;
     }
-    const named = 'id' in target ? target.id : hostNamed(target.pattern);
-    const source = 'id' in target || named === target.pattern ? named : `${named}|${target.pattern}`;
+    if ('id' in target)
+        return (value) => (value === target.id ? 2 : 0);
+    const given = 'idPattern' in target ? target.idPattern : target.pattern;
+    const named = 'idPattern' in target ? given : hostNamed(given);
+    const source = named === given ? given : `${named}|${given}`;
     const exact = new RegExp(`^(?:${source})$`, 's');
     const anyCase = new RegExp(`^(?:${source})$`, 'is');
     return (value) => typeof value !== 'string' ? 0 : exact.test(value) ? 2 : anyCase.test(value) ? 1 : 0;
@@ -171,6 +184,8 @@ export class Driver {
     /** How many times the phone's keyboard had moved when the last tap landed. */
     keyboardMoves = 0;
     startPending = false;
+    /** The Home key was pressed: the phone's home screen is up, and the app runs behind it. */
+    atHome = false;
     /** When the last thing done to the app was done. */
     actedAt = 0;
     /** The element the story last scrolled to, which is then in the middle of the screen. */
@@ -190,9 +205,8 @@ export class Driver {
     // ---- the app's life on the phone
     /** Starts the app, after clearing its data when asked: Maestro's launchApp. */
     async launch({ clearState, stopApp }) {
-        if (clearState)
-            this.clearAppData();
-        if (this.library && stopApp === false) {
+        // An app whose data is cleared is stopped for it, whatever was asked.
+        if (this.library && stopApp === false && !clearState) {
             // Already running: brought back to the front.
             await this.appState('active');
             return;
@@ -202,6 +216,8 @@ export class Driver {
         if (this.library)
             await this.settled();
         await this.stop();
+        if (clearState)
+            this.clearAppData();
         phone().launchLink = null;
         // Started when the next action needs it. A fixture's flow usually starts the app again
         // with its own link straight away, and a start nobody looks at only costs time.
@@ -210,15 +226,20 @@ export class Driver {
     /** The app's process ends; what it stored stays. */
     async stop() {
         this.startPending = false;
+        this.atHome = false;
         if (!this.library)
             return;
         const { screen } = this.library;
-        await screen.unmount();
         this.library = null;
         this.user = null;
         this.focused = null;
         this.centred = null;
-        killApp();
+        await endApp(() => screen.unmount());
+    }
+    /** The story is over: an app launched last is still started, so that one that cannot start fails. */
+    async end() {
+        if (this.startPending)
+            await this.start();
     }
     /** A link opened on the phone: delivered to the running app, or what a stopped app starts with. */
     async openLink(url) {
@@ -227,6 +248,7 @@ export class Driver {
         const asks = phone().build === 'release' ? this.app.debugOnly(url) : null;
         if (asks)
             throw new Error(`${url.split('?')[0]} is answered by a debug build of the app only (${asks}), and this story runs on a release build, which would take no notice of it`);
+        notedAsOwn(url);
         if (this.startPending)
             await this.start();
         if (!this.library) {
@@ -239,7 +261,11 @@ export class Driver {
         await this.settled();
         for (const listener of [...phone().running.linkListeners])
             listener({ url });
+        // It opens in the app, which comes to the front for it, told of the link first.
+        this.atHome = false;
+        comeToFront();
         await this.settle();
+        this.actedAt = Date.now();
     }
     /** The Home key: the app goes to the background and stays there until it is opened again. */
     async background() {
@@ -257,6 +283,9 @@ export class Driver {
     async back({ iphone } = {}) {
         if (typeof iphone === 'object' && this.platform === 'ios')
             return this.tap({ text: iphone.tap });
+        // On the phone's home screen there is nothing to go back from, and the app hears of nothing.
+        if (this.atHome)
+            return;
         // The key goes to whatever is on top when it is pressed, and nothing says what that should
         // be: it is pressed once what was done last has played out, a sheet the app was about to
         // open included.
@@ -319,7 +348,7 @@ export class Driver {
         setOnline(online);
     }
     setLocation(latitude, longitude) {
-        phone().location = { latitude, longitude };
+        moveTo({ latitude, longitude });
     }
     /**
      * A story's wait. Maestro ends every command by waiting for the screen to stop changing, so
@@ -327,6 +356,8 @@ export class Driver {
      * brought up is there, and has come to rest, before the time asked for begins.
      */
     async wait(ms) {
+        if (this.startPending)
+            await this.start();
         if (this.library)
             await this.settled();
         await this.delay(ms);
@@ -371,8 +402,8 @@ export class Driver {
         await this.runFixture('dev-switch', { name, on: String(on) });
     }
     // ---- what a person does
-    async tap(target) {
-        await this.waitFor(target, LOOKUP_MS);
+    async tap(target, timeoutMs = LOOKUP_MS) {
+        await this.waitFor(target, timeoutMs);
         // As Maestro does before it taps: wait until the screen has stopped changing. A row that is
         // drawn again while a finger is on it loses the press.
         const atRest = await this.settled();
@@ -397,17 +428,22 @@ export class Driver {
         }
         this.focused = host;
         this.lastTap = `${describe(target)} on ${this.takerOf(host)}${atRest ? '' : ', the screen still changing'}`;
-        // The system's own switch turns over under a finger and reports the change; no press of it
-        // reaches the app.
-        const { onChange } = host.props;
-        if (this.switchState(host) !== null && typeof onChange === 'function') {
-            if (this.enabled(host))
-                await this.flip(host, !this.switchState(host));
-        }
-        else
+        const state = this.switchState(host);
+        if (state === null)
             await this.press(host);
+        else
+            await this.flip(host, !state);
         if (!this.onScreen().includes(host))
             this.lastTap += ', gone after the press';
+    }
+    /**
+     * A tap on a point of an element. Nothing is laid out, so what is at that point is known only
+     * where the element is one thing all over: a text field.
+     */
+    async tapField(target, timeoutMs = LOOKUP_MS) {
+        if ((await this.waitFor(target, timeoutMs)).type !== 'TextInput')
+            throw new Error(`where in ${describe(target)} the finger lands is not simulated: it is no text field`);
+        await this.tap(target, timeoutMs);
     }
     /** What takes a press on an element: the nearest thing around it that listens for one. */
     takerOf(host) {
@@ -435,8 +471,6 @@ export class Driver {
      * blind, and its inputText, eraseText and Enter pass with no field to take them.
      */
     async typeFocused(text) {
-        if (this.missed)
-            return;
         const field = this.focusedField() ?? (await this.focusedByAKey());
         if (!field)
             return;
@@ -464,17 +498,17 @@ export class Driver {
         }));
     }
     /** Scrolls until the target is on screen, drawing more of a long list on the way. */
-    async scroll(until, direction = 'down') {
+    async scroll(until, direction = 'down', timeoutMs = 60000) {
         if (this.startPending)
             await this.start();
         if (until === null) {
             await this.scrollBy(direction);
             return;
         }
-        const deadline = Date.now() + capped(60000);
+        const deadline = Date.now() + capped(timeoutMs);
         while (!this.find(until)) {
             if (Date.now() > deadline)
-                throw new Error(`not on screen after scrolling: ${describe(until)}\n${this.screenText()}`);
+                throw new NotAsAsked(`not on screen after scrolling: ${describe(until)}\n${this.screenText()}`);
             await this.scrollBy(direction);
             await this.pause();
         }
@@ -491,6 +525,9 @@ export class Driver {
     async swipe(from, direction) {
         if (this.startPending)
             await this.start();
+        // On the phone's home screen it moves nothing of the app's; an element there is not found.
+        if (from === null && this.atHome)
+            return;
         // A swipe with no element named goes to whatever is on top when the finger comes down, and
         // nothing says what that should be: as with the Back key, it comes once what was done last
         // has played out. Maestro ends the command before it by waiting for the screen to stop
@@ -547,13 +584,15 @@ export class Driver {
     async expectVisible(target, timeoutMs = SHOW_MS) {
         await this.waitFor(target, timeoutMs);
     }
+    /** Looks once what was done last has played out, as the Maestro output does before its look. */
     async expectNotVisible(target, timeoutMs = LOOKUP_MS) {
         if (this.startPending)
             await this.start();
+        await this.playedOut(ABSENT_SETTLE_MS);
         const until = Date.now() + capped(timeoutMs);
         while (this.find(target)) {
             if (Date.now() > until)
-                throw new Error(`still visible: ${describe(target)}\n${this.screenText()}`);
+                throw new NotAsAsked(`still visible: ${describe(target)}\n${this.screenText()}`);
             await this.pause();
         }
     }
@@ -611,6 +650,8 @@ export class Driver {
     screenText() {
         if (!this.library)
             return '(the app is not running)';
+        if (this.atHome)
+            return '(the app is in the background)';
         const lines = this.onScreen().flatMap((host) => this.readings(host).filter((reading) => typeof reading === 'string' && reading !== ''));
         const failed = [...new Set(phone().failed)].slice(-6);
         const uncaught = [...new Set(phone().uncaught)].slice(-6);
@@ -643,6 +684,11 @@ export class Driver {
         phone().nfc = keep.nfc;
         phone().faults = keep.faults;
         phone().throughProxy = this.app.throughProxy ?? false;
+        phone().otherApps = new Set([...keep.otherApps, ...(this.app.otherApps ?? [])]);
+        phone().ownSchemes = new Set([...keep.ownSchemes, ...(this.app.ownSchemes ?? [])]);
+        // What went wrong so far is the story's to report, however often it starts the app anew.
+        const { refused, failed, uncaught, reported } = keep;
+        Object.assign(phone(), { refused, failed, uncaught, reported });
     }
     async start() {
         await this.stop();
@@ -651,6 +697,7 @@ export class Driver {
         // as `false`. Nothing here compiles it in, so each module reads it as it loads.
         globalThis.__DEV__ = phone().build === 'debug';
         jest.resetModules();
+        shutNodeNetwork();
         const library = jest.requireActual('@testing-library/react-native/pure');
         const React = jest.requireActual('react');
         const App = this.app.load();
@@ -658,13 +705,16 @@ export class Driver {
         this.user = library.userEvent.setup();
         await library.render(React.createElement(App));
         await this.settle();
+        this.actedAt = Date.now();
     }
     async appState(state) {
         if (this.startPending)
             await this.start();
-        phone().running.appState = state;
-        for (const listener of [...phone().running.appStateListeners])
-            listener(state);
+        this.atHome = state === 'background';
+        if (state === 'active')
+            comeToFront();
+        else
+            appGoes(state);
         await this.settle();
     }
     need(value) {
@@ -683,12 +733,12 @@ export class Driver {
      * A phone gives the app that time before the next key; here a story is never slower than
      * the app, so a key would land before a sheet the app opens a moment after a tap.
      */
-    async playedOut() {
+    async playedOut(settleMs = SETTLE_MS) {
         const until = this.actedAt + AFTER_TOUCH_MS;
         const timed = () => [...phone().running.due.values()].some((due) => due >= this.actedAt && due <= until);
         while (Date.now() < until && timed())
             await this.pause();
-        await this.settled();
+        await this.settled(settleMs);
     }
     /** Lets what the last action started reach the screen. */
     async settle() {
@@ -706,9 +756,8 @@ export class Driver {
      * it reads, and where each element is, since one that slides or fades is still changing.
      */
     /** Waits for the screen to come to rest; false when it was still changing when the wait ran out. */
-    async settled() {
-        const began = Date.now();
-        const until = began + capped(SETTLE_MS);
+    async settled(settleMs = SETTLE_MS) {
+        const until = Date.now() + capped(settleMs);
         let last = null;
         let wasIdle = false;
         for (;;) {
@@ -827,28 +876,40 @@ export class Driver {
         ]);
     }
     /**
-     * What a finger on an element lands on. One that lets touches through (`pointerEvents` none)
-     * never takes it: it goes to the sheet drawn over the same spot, which is a later child of
-     * the same parent, or of a parent further out, laid over the whole of it. With no such sheet
-     * it is the element's own, and reaches what is around it.
+     * What a finger on an element lands on: the element, or the layer drawn over the same spot. A
+     * layer is another child of the same parent, or of a parent further out in the same window,
+     * laid over the whole of it. One that lets touches through (`pointerEvents` none) never takes
+     * the finger itself: with no layer over it, that reaches what is around it.
      */
     landsOn(host) {
-        let through = null;
-        for (let at = host; at && !through; at = at.parent)
+        let from = host;
+        for (let at = host; at; at = at.parent)
             if (this.pointerEvents(at) === 'none')
-                through = at;
-        for (let at = through; at?.parent; at = at.parent) {
-            const above = at.parent.children.slice(at.parent.children.indexOf(at) + 1);
-            const sheet = above.findLast((child) => typeof child !== 'string' && this.covers(child));
-            if (sheet)
-                return sheet;
+                from = at;
+        for (let at = from; at.parent && !aWindow(at); at = at.parent) {
+            const layer = this.layerOver(at, at.parent);
+            if (layer)
+                return layer;
         }
         return host;
+    }
+    /** The topmost of the elements beside this one that is drawn after it, and over all of it. */
+    layerOver(host, parent) {
+        const raised = (one) => Number(styleOf(one).zIndex ?? 0);
+        const beside = this.shown(parent).filter((child) => typeof child !== 'string');
+        return beside
+            .slice(beside.indexOf(host) + 1)
+            .filter((one) => raised(one) >= raised(host))
+            .concat(beside.slice(0, beside.indexOf(host)).filter((one) => raised(one) > raised(host)))
+            .findLast((one) => this.covers(one));
     }
     pointerEvents(host) {
         return host.props.pointerEvents ?? styleOf(host).pointerEvents;
     }
-    /** Laid over the whole of its parent, drawn, and taking touches itself. */
+    /**
+     * Laid over the whole of its parent, drawn, and taking touches itself. One that is fully
+     * transparent takes them on Android all the same, and on an iPhone does not.
+     */
     covers(host) {
         const style = styleOf(host);
         const events = this.pointerEvents(host);
@@ -856,7 +917,9 @@ export class Driver {
             return false;
         if (style.position !== 'absolute')
             return false;
-        return ['top', 'left', 'right', 'bottom'].every((edge) => style[edge] === 0);
+        if (this.platform === 'ios' && transparent(host))
+            return false;
+        return ['top', 'left', 'right', 'bottom'].every((edge) => (style[edge] ?? style.inset) === 0);
     }
     /** The control an element is, or is part of: the nearest thing around it that takes a press. */
     controlOf(host) {
@@ -919,10 +982,10 @@ export class Driver {
      * The field the keyboard types into, or null when no field has it. The app may move the
      * keyboard itself (a field that asks for it as it appears, or is handed it in code): where
      * it went since the last tap is where it is. Otherwise it is where that tap put it, or else
-     * where the app put it before.
+     * where the app put it before. After a tap that pressed nothing, none has it.
      */
     focusedField() {
-        if (!this.library)
+        if (!this.library || this.missed)
             return null;
         const all = this.onScreen();
         const { keyboard } = phone().running;
@@ -940,7 +1003,7 @@ export class Driver {
      * An iPhone gives focus to nothing, and the key is lost.
      */
     async focusedByAKey() {
-        if (!this.library || this.platform !== 'android')
+        if (!this.library || this.missed || this.platform !== 'android')
             return null;
         const first = this.onTop().find(focusable);
         if (first?.type !== 'TextInput')
@@ -949,16 +1012,24 @@ export class Driver {
         await this.interact(async () => field?.focus?.());
         return this.focusedField();
     }
+    /**
+     * The field a tap on an element gave the keyboard: the element itself, or a field in it, or
+     * one under it when the element is laid over it and lets the touch through (a label that sits
+     * in the field until it is filled in). A text beside a field gives it nothing.
+     */
     fieldAt(host, all, asked) {
-        if (host && host.type === 'TextInput' && all.includes(host))
-            return host;
-        const fields = all.filter((candidate) => candidate.type === 'TextInput');
         if (!host || !all.includes(host))
-            return asked ?? (fields.length === 1 ? fields[0] : null);
+            return asked;
+        const fields = all.filter((candidate) => candidate.type === 'TextInput');
         const inside = fields.find((candidate) => this.within(candidate, host));
         if (inside)
             return inside;
-        return (all.slice(all.indexOf(host) + 1).find((candidate) => candidate.type === 'TextInput') ?? asked);
+        for (let at = host; at; at = at.parent)
+            if (this.pointerEvents(at) === 'none' && styleOf(at).position === 'absolute') {
+                const { parent } = at;
+                return fields.find((candidate) => this.within(candidate, parent)) ?? asked;
+            }
+        return asked;
     }
     within(host, ancestor) {
         for (let at = host; at; at = at.parent)
@@ -1354,12 +1425,14 @@ export class Driver {
             if (host)
                 return host;
             if (Date.now() > until)
-                throw new Error(`not on screen: ${describe(target)}\n${this.screenText()}`);
+                throw new NotAsAsked(`not on screen: ${describe(target)}\n${this.screenText()}`);
             await this.pause();
         }
     }
     scoreOf(host, target, matches) {
-        const values = 'id' in target ? [host.props.testID, host.props.nativeID] : this.readings(host);
+        const values = 'id' in target || 'idPattern' in target
+            ? [host.props.testID, host.props.nativeID]
+            : this.readings(host);
         return Math.max(0, ...values.map(matches));
     }
     /**
@@ -1438,8 +1511,11 @@ export class Driver {
         if (host.type === 'Text' &&
             (host.parent?.type !== 'Text' || typeof props.onPress === 'function'))
             readings.push(textOf(host));
+        // A field that hides what is typed shows it as dots, to a test as to a person.
+        if (host.type === 'TextInput' && props.secureTextEntry !== true)
+            readings.push(props.value, props.defaultValue);
         if (host.type === 'TextInput')
-            readings.push(props.value, props.defaultValue, props.placeholder);
+            readings.push(props.placeholder);
         return readings;
     }
     /**
@@ -1465,10 +1541,13 @@ export class Driver {
     /**
      * Every element a person could see, in reading order. One that is fully transparent is not
      * seen, nor is anything in it: how a message that slid away stays in the tree. A modal is a
-     * window of its own above the app's, so while one is open the topmost one is the screen.
+     * window of its own above the app's, so while one is open the topmost one is the screen. With
+     * the app in the background there is nothing of it to see.
      */
     onScreen() {
         const { screen } = this.need(this.library);
+        if (this.atHome)
+            return [];
         // A system dialog is a window of its own over the app: while it is up, it is the screen.
         const dialog = phone().running.dialogs.at(-1);
         if (dialog)
@@ -1624,13 +1703,18 @@ export class Driver {
             await this.pause();
         }
     }
+    /**
+     * Puts a finger on a switch. The system's own turns over under it and reports the change, no
+     * press of it reaching the app, unless it is switched off, or the finger lands elsewhere. One
+     * the app draws itself is pressed.
+     */
     async flip(host, on) {
         const { fireEvent } = this.need(this.library);
-        // The system switch reports a change of value; one the app draws itself is pressed.
-        if (typeof host.props.onChange === 'function') {
-            await this.interact(async () => fireEvent(host, 'change', { nativeEvent: { value: on, target: 0 } }));
+        const reached = this.landsOn(host) === host && this.takesTouches(host);
+        if (typeof host.props.onChange !== 'function' || !reached)
+            return this.press(host);
+        if (!this.enabled(host))
             return;
-        }
-        await this.press(host);
+        await this.interact(async () => fireEvent(host, 'change', { nativeEvent: { value: on, target: 0 } }));
     }
 }

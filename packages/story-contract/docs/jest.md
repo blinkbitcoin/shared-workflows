@@ -22,8 +22,18 @@ its reason.
 
 ## Setting it up
 
-1. The app has `jest`, `react`, `react-native` and `@testing-library/react-native` (this
-   package's optional peers), and `babel-jest` with the app's Babel configuration.
+1. The app has these, and `babel-jest` with the app's Babel configuration:
+
+   | Package                         | Version       |
+   | ------------------------------- | ------------- |
+   | `jest`                          | 30 or later   |
+   | `react`                         | 19 or later   |
+   | `react-native`                  | 0.88 or later |
+   | `@testing-library/react-native` | 14 or later   |
+
+   They are this package's optional peers, of any version: an app that runs its stories as
+   Maestro flows alone installs it with whatever it has. `storyJestConfig` (step 4) checks the
+   versions the app really has, and fails naming each that is missing or too old.
 
 2. Say where the tests go, in the `contract` section of the config ([cli](cli.md)); paths are
    relative to the config module, and `stories` is the compiler's alone:
@@ -57,6 +67,8 @@ its reason.
      absentOnBackend: [], // GraphQL fields the backend under test does not have
      remoteConfig: {}, // what the Firebase console sets
      debugOnly: () => null, // what a link asks for that only a debug build does
+     otherApps: ['whatsapp'], // optional: other apps on the phone, by the scheme they open
+     ownSchemes: [], // optional: the app's own, beside those a story opens a link with
    };
    export const story = storiesOf({ app });
    ```
@@ -77,7 +89,9 @@ its reason.
    });
    ```
 
-   and leave the stories directory out of the app's own tests (`testPathIgnorePatterns`).
+   What the app's configuration says of a whole run (`maxWorkers`, `bail`, `reporters`, the
+   coverage) and how it finds its own tests (`testMatch`, `testRegex`) is left out: say the
+   first on the command line. Leave the stories directory out of the app's own tests (`testPathIgnorePatterns`).
 
 5. Compile, start the backend and the fixture service, and run. Every story runs twice, as
    Android and as iPhone, the two projects of the configuration:
@@ -105,10 +119,17 @@ every list is optional:
 | `releaseBuild`       | requirements a release build answers. A story that needs one runs with a release build installed, also when `available` does not list it                                             |
 | `exclusive`          | fixture parameters that claim what one story at a time can hold (`{ fixture, param, unless? }`): those tests are named `.serial.story.spec.tsx`, to run one at a time after the rest |
 | `iphone.words`       | what the app calls a thing on either phone (`{ android, iphone }`)                                                                                                                   |
-| `iphone.labels`      | by story id, texts an iPhone gives as the label of the element they are in (`{ why, words }`)                                                                                        |
+| `iphone.labels`      | by story id, texts an iPhone gives as the label of the element they are in (`{ why, words }`); each is a text of one of its scenarios                                                |
 | `iphone.swipesBack`  | by story id, why its step back is the swipe from the edge of an iPhone                                                                                                               |
 | `iphone.tapsBack`    | by story id, why its step back is a button there, and what the button says (`{ why, button }`)                                                                                       |
 | `iphone.androidOnly` | by story id, why it is about what only Android has: skipped as an iPhone                                                                                                             |
+
+`hardware` goes to the scenarios of a story that need a physical phone. Those run whatever else
+they need, a backend the setup lacks included: the app's fixture is what plays it, so leave the
+story out when it does not. A label must be a text of at least one scenario of its story.
+
+An entry for a story that is gone is listed with the other reviewed entries for no scenario, and
+warned about ([namespaces](namespaces.md#stale-and-orphaned-reviewed-entries)).
 
 A plan that requires `platform:ios` or `platform:android` runs as that phone only. A plan that
 needs a backend or credentials the setup does not have is a skipped test that says which, as
@@ -119,7 +140,10 @@ needs a backend or credentials the setup does not have is a skipped test that sa
 One state (storage, keychain, permissions, links, network, files, dialogs) that every native
 library's stand-in reads and writes, and that outlives a restart of the app: each start loads
 every module anew, as a new JavaScript runtime does. A member of a stand-in that is not
-simulated throws by name, so a story never passes on a guess.
+simulated throws by name, a default export too, so a story never passes on a guess. (Analytics
+and crash reporting take every call, and a library that only draws is a view for every name
+with a capital.) Each story has a phone of its own: when it ends, whatever it left on the
+phone is gone, the app's files on the computer too.
 
 - **Libraries.** `src/jest/phone/libraries.ts` lists the native libraries it stands in for; one
   the app does not have installed is left out. The app's own go in its setup file: `jest.mock`
@@ -129,11 +153,30 @@ simulated throws by name, so a story never passes on a guess.
 - **A release build** is the same JavaScript with `__DEV__` off, which is what gates developer
   screens and test links in a store bundle. Opening a link only a debug build understands
   (`debugOnly`) fails the step there, saying what it was for.
-- **Over the app.** An alert, a share sheet, a permission question and the in-app browser are
-  the system's: while one is up it is all a story sees, and a tap on its button answers it.
+- **The app's process** ends as a phone ends it: at once, with its timers, requests and sockets,
+  before React takes its screens down. What the app would save or send as a screen goes is
+  neither saved nor sent. A clean launch (`clearState`) keeps what the story has to report: a
+  refused host, a failed request, an error.
+- **Over the app.** An alert, a share sheet, a fingerprint prompt and the in-app browser are
+  the system's: while one is up it is all a story sees, and a tap on its button answers it. No
+  permission is asked about in a window: each is granted, or is what the test put in
+  `phone().permissions`, which the location and the camera go by too.
+- **Another app.** An address the app opens (`Linking.openURL`), the settings and an Android
+  intent leave the app: a window that reads the address is over it and the app is in the
+  background, until Back, a link, or a launch that does not stop the app. A phone opens web
+  pages, calls, messages, mail, maps and its store; any other scheme is refused, as on a phone
+  without that app, unless the test puts it there (`otherApps`, or `phone().otherApps`). A link
+  with a scheme of the app's own (`ownSchemes`, and any a story opened a link with) comes back
+  to the app.
 - **The network is sealed.** The app reaches this computer, and the hosts it is given. A request
-  to any other host fails the story, naming the host. `STORY_NETWORK_LOG=<file>` keeps every
-  address asked for and where the request went.
+  to any other host fails the story, naming the host, and so does an answer that sends the
+  request on to one. `localhost` is this computer on both phones, `10.0.2.2` on Android alone.
+  `STORY_NETWORK_LOG=<file>` keeps every address asked for and where the request went.
+- **Node's network modules** (`http`, `https`, `http2`, `net`, `tls`, `dgram`, `dns`) are on no
+  phone. Once the app has started, whatever loads one gets it with nothing in it that connects:
+  a call throws by name and fails the story. The test and its setup files load before the app
+  and keep the real ones; a stand-in made as the app starts, whose library needs one, loads that
+  library at the top of the setup file, or takes the module with `jest.requireActual`.
 - **A backend without a field the app asks for** may refuse the whole request. With the field in
   `absentOnBackend` the phone answers that request as a GraphQL server does that lacks the field.
 
@@ -162,13 +205,29 @@ too, which is how the two places are held to agree.
 - **At rest before a touch.** A tap, the Back key and a swipe wait until no request is unanswered
   and the screen reads the same twice running, as Maestro waits for the screen to stop changing.
 - **The window on top takes the touch.** A `Modal`, a system dialog or a sheet is a window over
-  the app; on a stack, the screen on top is the screen.
+  the app; on a stack, the screen on top is the screen. In a window, a layer drawn over the
+  whole of what an element is in takes the touch meant for the element, unless it lets touches
+  through (`pointerEvents`).
+- **What is absent is looked for late.** A check that something is not on the screen first waits
+  until what was done last has played out, as the Maestro flow does: an error the app shows a
+  moment after a tap is seen.
+- **After the Home key** nothing of the app is on the screen until it is opened again, by a
+  launch or a link.
+- **An id** in a story is an element's own, to the letter. In a fixture flow it is Maestro's: a
+  pattern, in any case.
 - **What counts as on the screen.** Android's test view includes what is hidden from screen
   readers; an iPhone leaves out what is hidden from VoiceOver and what is beside a modal view. A
   fully transparent element is on neither.
 - **Which of several matches.** The innermost, then on Android one that is clickable, then the
   first in reading order.
-- **Typing** goes to the field that holds the keyboard, and nowhere when none does.
+- **Typing** goes to the field that holds the keyboard, and nowhere when none does. A field has
+  it when a tap landed on it (or on a label laid over it that lets the touch through) or when
+  the app gave it; on Android the first key goes to the first element that can take focus. A tap
+  on a text beside a field gives it nothing.
+- **A field that hides what is typed** (`secureTextEntry`) reads as its placeholder alone.
+- **A fixture flow** fails by name on a command, or a field of one, that is not simulated
+  (`index`, `enabled`, `below`); a tap at a `point` is known in a text field alone. A command
+  with `optional: true` may go without what it looks for, and without nothing else.
 - **Animations run in JavaScript**, so where they end reaches the element tree.
 
 A failure names the step, the action and what the last tap pressed.
@@ -177,9 +236,23 @@ A failure names the step, the action and what the last tap pressed.
 
 - Nothing is laid out: how far a scroll goes, and what a strip along an edge covers, are
   estimates.
+- On an iPhone, Maestro cannot see a text inside an accessible, labelled element; the driver
+  does, so such a text needs an `iphone.labels` entry.
 - A tap takes no time, so a press a phone loses when the app redraws the element under the
   finger is not lost here.
 - `Keyboard.dismiss()` and `TextInput.clear()` are not simulated.
+- The app runs in Node, and what Node has and a phone does not is there for it: `Buffer`,
+  `crypto.getRandomValues`, `process`, and modules that reach no network, such as `node:fs`. An
+  app that forgot a polyfill, or a library that reads the computer's own files, passes here.
+- Another app is its address and nothing more: an iPhone asks before a call and here does not,
+  and a web link the phone would hand to the app itself (a universal link) opens the browser.
+  On an iPhone Back is the way back from there.
+- An iPhone app is `inactive` on its way to the background and not under a system prompt (Face
+  ID, the NFC sheet, a call); an Android app stays `active`, with its window's focus, under the
+  share sheet, the photo picker and a dialog.
+- An answer of a host in `reachable` is read as it comes in, where React Native's `fetch` waits
+  for all of it.
+- There is no `XMLHttpRequest`: a library that can only ask with that fails.
 - A pass as an iPhone says how the app behaves as one, not that Maestro finds its way there.
 
 ## Its own tests

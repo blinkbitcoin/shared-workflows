@@ -1,5 +1,6 @@
 import { type ConfigFields, configRecord, configText } from './config.mts';
 import { fail } from './errors.mts';
+import type { Orphan } from './review.mts';
 
 /**
  * The `contract.jest` section: every plan is also written as a Jest test that runs on the
@@ -136,4 +137,22 @@ export const parseJestConfig = (value: unknown): JestConfig | null => {
       iphone: iphoneLists(fields.iphone),
     },
   };
+};
+
+/** The entries by story for a story that is gone: like any other, they never fail a compile. */
+export const jestOrphans = (jest: JestConfig | null, stories: ReadonlySet<string>): Orphan[] => {
+  if (jest === null) return [];
+  const { hardware, iphone } = jest.lists;
+  const lists: readonly (readonly [name: string, list: Readonly<Record<string, unknown>>])[] = [
+    ['hardware', hardware],
+    ['iphone.labels', iphone.labels],
+    ['iphone.swipesBack', iphone.swipesBack],
+    ['iphone.tapsBack', iphone.tapsBack],
+    ['iphone.androidOnly', iphone.androidOnly],
+  ];
+  return lists.flatMap(([name, list]) =>
+    Object.keys(list)
+      .filter((story) => !stories.has(story))
+      .map((story) => ({ entry: `contract.jest.${name}'s ${story}` })),
+  );
 };

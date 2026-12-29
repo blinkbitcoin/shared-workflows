@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Action, Selector } from '../../../src/domain/ir.mts';
 import type { JestLists } from '../../../src/domain/jest-config.mts';
-import { body, emit, text } from '../../support/jest-stories.mts';
+import { body, emit, emitAll, text } from '../../support/jest-stories.mts';
 
 const found = (selector: Selector): string => body({ kind: 'tap', target: selector });
 
@@ -131,6 +131,8 @@ describe('jestSteps: what an element is found by', () => {
   });
 });
 
+const tap = (value: string) => ({ actions: [{ kind: 'tap' as const, target: text(value) }] });
+
 describe('jestSteps: a story an iPhone tells its own way', () => {
   const iphone: JestLists['iphone'] = {
     words: [{ android: 'Google Drive', iphone: 'Apple iCloud' }],
@@ -190,6 +192,22 @@ describe('jestSteps: a story an iPhone tells its own way', () => {
       () => steps('send-001', { kind: 'tap', target: text('Bitcoin') }),
       /contract\.jest\.iphone\.labels: "Dollar" is not a text of send-001/,
     );
+  });
+
+  it('needs a label in one scenario of the story, and says why in that one alone', () => {
+    const [without, needs] = emitAll([tap('Bitcoin'), tap('Dollar')], { iphone });
+    assert.doesNotMatch(without ?? '', /iPhone|iphone/);
+    assert.match(needs ?? '', /On an iPhone: the greyed row.*\n.*iphone: "Dollar, not available"/);
+  });
+
+  it('leaves the labels of a story alone of which no scenario runs', () => {
+    const requirements = [{ kind: 'backend:x', reason: 'why' }];
+    assert.match(emit({ requirements }, { iphone }).text, /story\.blocked/);
+  });
+
+  it('says why where a story has a reason and no label', () => {
+    const only = { ...iphone, labels: { 'send-001': { why: 'it reads anew', words: {} } } };
+    assert.match(emit({}, { iphone: only }).text, /\/\/ On an iPhone: it reads anew\.\n/);
   });
 
   it('goes back by a swipe when that is what the story is about', () => {

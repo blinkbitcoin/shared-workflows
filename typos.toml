@@ -26,6 +26,8 @@ WRONLY = "WRONLY"
 caf = "caf"
 # Python's certificate authority bundle package, which the integration runner image installs.
 certifi = "certifi"
+# The address scheme of Apple's App Store, itms-apps://.
+itms = "itms"
 
 [default.extend-identifiers]
 # typos splits this on the case change (PN + Gs) and flags "PN"; treat the

@@ -1,3 +1,4 @@
+import type { Orphan } from './review.mts';
 /**
  * The `contract.jest` section: every plan is also written as a Jest test that runs on the
  * virtual phone (src/jest). The plans are the ones the Maestro flows come from, compiled for
@@ -61,4 +62,6 @@ export type IphoneLists = {
     readonly androidOnly: Texts;
 };
 export declare const parseJestConfig: (value: unknown) => JestConfig | null;
+/** The entries by story for a story that is gone: like any other, they never fail a compile. */
+export declare const jestOrphans: (jest: JestConfig | null, stories: ReadonlySet<string>) => Orphan[];
 export {};

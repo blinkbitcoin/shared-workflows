@@ -14,7 +14,7 @@ export declare const importDeps: (config: ImportConfig, runtime: Runtime) => Imp
 export declare const verifyDeps: (runtime: Runtime) => VerifyDeps;
 export type ResolveSetup = {
     readonly deps: ResolveDeps;
-    /** Reviewed entries (overrides, overlay entries) for no scenario of `stories`. */
+    /** Reviewed entries (overrides, overlay entries, the Jest lists') for none of `stories`. */
     readonly orphans: readonly Orphan[];
 };
 /**

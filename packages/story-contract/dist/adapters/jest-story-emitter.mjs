@@ -4,7 +4,7 @@ import { flowStem } from '../domain/flows.mjs';
 import { categoryOf, nameOf } from '../domain/requirements.mjs';
 import { resolvedStatus } from '../domain/status.mjs';
 import { toBytes } from '../domain/text.mjs';
-import { jestSteps } from './jest-story-steps.mjs';
+import { jestSteps, unusedLabel } from './jest-story-steps.mjs';
 /** The flows that follow a fixture, for the app's story module to hand to the driver. */
 const FLOWS_FILE = 'fixture-flows.json';
 const TEST = '.story.spec.tsx';
@@ -64,10 +64,8 @@ const title = (plan) => text(`${plan.storyId}: ${plan.scenario}`);
 /** Why a story is written as a skipped test, as the call that says so; or null when it runs. */
 const skipped = (plan, options) => {
     const phone = needsPhone(plan);
-    if (options.lists.hardware[plan.storyId] !== undefined)
-        return phone === null
-            ? fail('config', `contract.jest.hardware: ${plan.storyId} needs nothing of a physical phone`)
-            : null;
+    if (phone !== null && options.lists.hardware[plan.storyId] !== undefined)
+        return null;
     if (phone !== null)
         return `story.needsPhone(${title(plan)}, ${text(phone)});`;
     const lacking = lacks(plan, options);
@@ -76,8 +74,27 @@ const skipped = (plan, options) => {
 const running = (plan, { lists }) => {
     const release = plan.requirements.some((need) => lists.releaseBuild.includes(need.kind));
     const [phone, why] = onOnePhone(plan, lists);
-    const actions = holding(plan.actions, lists.hardware[plan.storyId]);
+    const hardware = needsPhone(plan) === null ? undefined : lists.hardware[plan.storyId];
+    const actions = holding(plan.actions, hardware);
     return `story${release ? '.onReleaseBuild' : ''}${phone}(${title(plan)}${why}, async (app) => {\n${jestSteps({ ...plan, actions }, lists.iphone)}\n});`;
+};
+/**
+ * Fails on what a list says of a story that none of its scenarios has: a story that needs no
+ * phone given one, or a label for a text no test that runs names. Only the stories written now
+ * are looked at (`compile --id`); one that is gone is listed as a reviewed entry for no
+ * scenario instead (`jestOrphans`).
+ */
+const checkLists = (plans, options) => {
+    for (const [story, own] of Map.groupBy(plans, ({ storyId }) => storyId)) {
+        if (options.lists.hardware[story] !== undefined && own.every((plan) => !needsPhone(plan)))
+            fail('config', `contract.jest.hardware: ${story} needs nothing of a physical phone`);
+        const tests = own
+            .filter((plan) => !skipped(plan, options))
+            .map((plan) => running(plan, options));
+        const unused = unusedLabel(tests, options.lists.iphone.labels[story]?.words ?? {});
+        if (tests.length > 0 && unused !== undefined)
+            fail('config', `contract.jest.iphone.labels: "${unused}" is not a text of ${story}`);
+    }
 };
 const fileOf = (plan, options) => {
     const left = skipped(plan, options);
@@ -88,9 +105,13 @@ const fileOf = (plan, options) => {
     };
 };
 export const jestStoryEmitter = (options) => ({
-    emit: (plans) => [
-        { path: FLOWS_FILE, bytes: toBytes(`${JSON.stringify(options.fixtureFlows, null, 2)}\n`) },
-        ...plans.map((plan) => fileOf(plan, options)),
-    ],
+    emit: (plans) => {
+        checkLists(plans, options);
+        const flows = `${JSON.stringify(options.fixtureFlows, null, 2)}\n`;
+        return [
+            { path: FLOWS_FILE, bytes: toBytes(flows) },
+            ...plans.map((plan) => fileOf(plan, options)),
+        ];
+    },
     owns: (file) => file === FLOWS_FILE || path.posix.basename(file).endsWith(TEST),
 });

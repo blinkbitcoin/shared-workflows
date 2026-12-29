@@ -1,8 +1,10 @@
 import { type PlayedServer } from '../phone/phone';
-/** What an element must read as, or the id it carries. A pattern covers the whole of it. */
 /**
- * What a step points at. The plans are compiled for Android; where the app words a thing
- * another way on an iPhone, `iphone` is the wording there ("Google Drive", "Apple iCloud").
+ * What a step points at: what an element must read as, or the id it carries. The plans are
+ * compiled for Android; where the app words a thing another way on an iPhone, `iphone` is the
+ * wording there ("Google Drive", "Apple iCloud"). An `id` is the element's own, to the letter,
+ * as a story names it. A pattern covers the whole of what it is held against, in any case:
+ * `idPattern` is what a Maestro flow means by `id`.
  */
 export type Target = {
     text: string;
@@ -11,6 +13,8 @@ export type Target = {
     pattern: string;
 } | {
     id: string;
+} | {
+    idPattern: string;
 };
 type Direction = 'up' | 'down' | 'left' | 'right';
 export type AppUnderTest = {
@@ -45,6 +49,10 @@ export type AppUnderTest = {
     standIns: Readonly<Record<string, string>>;
     /** Outside servers the test plays itself: the start of an address, to what answers there. */
     servers: Readonly<Record<string, PlayedServer>>;
+    /** Address schemes of other apps on the phone the app opens, beside a phone's own: `whatsapp`. */
+    otherApps?: readonly string[];
+    /** Schemes the app itself takes. One the story opens a link with is known without it. */
+    ownSchemes?: readonly string[];
     /** What the app's Firebase console sets in Remote Config, which a fetch brings to the phone. */
     remoteConfig: Readonly<Record<string, string>>;
     /**
@@ -68,6 +76,8 @@ export declare class Driver {
     /** How many times the phone's keyboard had moved when the last tap landed. */
     private keyboardMoves;
     private startPending;
+    /** The Home key was pressed: the phone's home screen is up, and the app runs behind it. */
+    private atHome;
     /** When the last thing done to the app was done. */
     private actedAt;
     /** The element the story last scrolled to, which is then in the middle of the screen. */
@@ -87,6 +97,8 @@ export declare class Driver {
     }): Promise<void>;
     /** The app's process ends; what it stored stays. */
     stop(): Promise<void>;
+    /** The story is over: an app launched last is still started, so that one that cannot start fails. */
+    end(): Promise<void>;
     /** A link opened on the phone: delivered to the running app, or what a stopped app starts with. */
     openLink(url: string): Promise<void>;
     /** The Home key: the app goes to the background and stays there until it is opened again. */
@@ -124,7 +136,12 @@ export declare class Driver {
     /** A fixture, then its flow on the phone: the same Maestro file the emulator runs. */
     runFixture(name: string, params: Record<string, string>): Promise<void>;
     setDevSwitch(name: string, on: boolean): Promise<void>;
-    tap(target: Target): Promise<void>;
+    tap(target: Target, timeoutMs?: number): Promise<void>;
+    /**
+     * A tap on a point of an element. Nothing is laid out, so what is at that point is known only
+     * where the element is one thing all over: a text field.
+     */
+    tapField(target: Target, timeoutMs?: number): Promise<void>;
     /** What takes a press on an element: the nearest thing around it that listens for one. */
     private takerOf;
     /** Types into the field tapped, or the one in focus. Nothing to type clears it. */
@@ -138,7 +155,7 @@ export declare class Driver {
     /** The keyboard's Enter key, on the field in focus. */
     submit(): Promise<void>;
     /** Scrolls until the target is on screen, drawing more of a long list on the way. */
-    scroll(until: Target | null, direction?: Direction): Promise<void>;
+    scroll(until: Target | null, direction?: Direction, timeoutMs?: number): Promise<void>;
     /**
      * A swipe across the screen goes to what is on top: a window over the app's when there is
      * one. A view there that follows a finger takes it (a sheet pulled down); or else it moves
@@ -150,6 +167,7 @@ export declare class Driver {
     setSwitch(target: Target, on: boolean, after: () => Promise<void>): Promise<void>;
     /** In any case: the Maestro output only warns when the screen has the text in another case. */
     expectVisible(target: Target, timeoutMs?: number): Promise<void>;
+    /** Looks once what was done last has played out, as the Maestro output does before its look. */
     expectNotVisible(target: Target, timeoutMs?: number): Promise<void>;
     /** Whether it is on screen now, once the screen has stopped changing: a Maestro `when`. */
     isVisible(target: Target): Promise<boolean>;
@@ -204,14 +222,19 @@ export declare class Driver {
      */
     private touch;
     /**
-     * What a finger on an element lands on. One that lets touches through (`pointerEvents` none)
-     * never takes it: it goes to the sheet drawn over the same spot, which is a later child of
-     * the same parent, or of a parent further out, laid over the whole of it. With no such sheet
-     * it is the element's own, and reaches what is around it.
+     * What a finger on an element lands on: the element, or the layer drawn over the same spot. A
+     * layer is another child of the same parent, or of a parent further out in the same window,
+     * laid over the whole of it. One that lets touches through (`pointerEvents` none) never takes
+     * the finger itself: with no layer over it, that reaches what is around it.
      */
     private landsOn;
+    /** The topmost of the elements beside this one that is drawn after it, and over all of it. */
+    private layerOver;
     private pointerEvents;
-    /** Laid over the whole of its parent, drawn, and taking touches itself. */
+    /**
+     * Laid over the whole of its parent, drawn, and taking touches itself. One that is fully
+     * transparent takes them on Android all the same, and on an iPhone does not.
+     */
     private covers;
     /** The control an element is, or is part of: the nearest thing around it that takes a press. */
     private controlOf;
@@ -229,7 +252,7 @@ export declare class Driver {
      * The field the keyboard types into, or null when no field has it. The app may move the
      * keyboard itself (a field that asks for it as it appears, or is handed it in code): where
      * it went since the last tap is where it is. Otherwise it is where that tap put it, or else
-     * where the app put it before.
+     * where the app put it before. After a tap that pressed nothing, none has it.
      */
     private focusedField;
     /**
@@ -239,6 +262,11 @@ export declare class Driver {
      * An iPhone gives focus to nothing, and the key is lost.
      */
     private focusedByAKey;
+    /**
+     * The field a tap on an element gave the keyboard: the element itself, or a field in it, or
+     * one under it when the element is laid over it and lets the touch through (a label that sits
+     * in the field until it is filled in). A text beside a field gives it nothing.
+     */
     private fieldAt;
     private within;
     private scrollables;
@@ -356,7 +384,8 @@ export declare class Driver {
     /**
      * Every element a person could see, in reading order. One that is fully transparent is not
      * seen, nor is anything in it: how a message that slid away stays in the tree. A modal is a
-     * window of its own above the app's, so while one is open the topmost one is the screen.
+     * window of its own above the app's, so while one is open the topmost one is the screen. With
+     * the app in the background there is nothing of it to see.
      */
     private onScreen;
     /** The topmost window over the app's own, if one is up (`aWindow`). */
@@ -385,6 +414,11 @@ export declare class Driver {
     private enabled;
     private switchState;
     private waitForSwitch;
+    /**
+     * Puts a finger on a switch. The system's own turns over under it and reports the change, no
+     * press of it reaching the app, unless it is switched off, or the finger lands elsewhere. One
+     * the app draws itself is pressed.
+     */
     private flip;
 }
 export {};

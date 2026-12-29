@@ -94,7 +94,7 @@ const LIBRARIES: Record<string, (library: Library) => void> = {
     expect(phone().reported).toEqual(['reported']);
   },
   'react-native-quick-crypto': (library) =>
-    expect(library.default).toBe(jest.requireActual('node:crypto')),
+    expect(library.default.createHash).toBe(jest.requireActual('node:crypto').createHash),
   'react-native/Libraries/Alert/Alert': same('system', 'alert', byDefault),
   'react-native/Libraries/Share/Share': same('system', 'share', byDefault),
   'react-native-share': same('system', 'shareLibrary'),
@@ -104,10 +104,9 @@ const LIBRARIES: Record<string, (library: Library) => void> = {
     byDefault,
   ),
   'react-native-fs': (library) => {
-    const files = stand('files').fileSystem;
-    expect(library.default).toBe(files);
+    expect(library).toBe(stand('files').fileSystemModule);
     for (const folder of ['Document', 'Caches', 'Temporary'])
-      expect(library[`${folder}DirectoryPath`]).toBe(files[`${folder}DirectoryPath`]);
+      expect(library[`${folder}DirectoryPath`]).toBe(library.default[`${folder}DirectoryPath`]);
   },
 };
 beforeEach(outOfTheBox);
@@ -118,6 +117,41 @@ it('checks every library the phone stands in for, and no other', () => {
 
 it.each(Object.keys(LIBRARIES))('%s is the phone’s', (name) => {
   LIBRARIES[name](jest.requireMock(name));
+});
+
+/**
+ * The libraries that answer a member nobody simulated with nothing, and why that is right. All
+ * others fail by name: an answer nobody wrote is how a story passes on a guess.
+ */
+const ANSWERS_NOTHING = [
+  // As they are, but for the one thing the phone changes in them.
+  'react-native/src/private/animated/NativeAnimatedHelper',
+  'react-native-reanimated',
+  // The library's own stand-in for Jest.
+  'react-native-safe-area-context',
+  // A native module an app does not have is undefined on a phone too.
+  'react-native/Libraries/BatchedBridge/NativeModules',
+  // They take whatever the app sends, and the app reads nothing from them.
+  '@react-native-firebase/analytics',
+  '@react-native-firebase/crashlytics',
+];
+
+it.each(Object.keys(LIBRARIES).filter((name) => !ANSWERS_NOTHING.includes(name)))(
+  '%s fails by name on what is not simulated',
+  (name) => {
+    failsByName(jest.requireMock(name), 'nobodyWroteThis');
+  },
+);
+
+it.each(
+  Object.keys(LIBRARIES).filter((name) => {
+    const { default: main } = Object.getOwnPropertyDescriptors(jest.requireMock(name));
+    // A component is an object too, and React's to look at.
+    const members = typeof main?.value === 'object' && !('$$typeof' in main.value);
+    return members && !ANSWERS_NOTHING.includes(name);
+  }),
+)('%s fails by name on what its default export does not have', (name) => {
+  failsByName(jest.requireMock(name).default, 'nobodyWroteThis');
 });
 
 it('leaves out a library the app has not installed', () => {

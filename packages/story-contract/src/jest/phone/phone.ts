@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Rule } from '../../domain/network-rules.mts';
@@ -62,6 +62,8 @@ export type Phone = {
   attested: boolean;
   /** App storage (AsyncStorage): survives a restart, gone on a clean install. */
   storage: Map<string, string>;
+  /** The databases of AsyncStorage the app made itself, each a store of its own, by name. */
+  databases: Map<string, Map<string, string>>;
   /** The keychain, by service or server name. */
   keychain: Map<string, KeychainEntry>;
   /**
@@ -114,6 +116,13 @@ export type Phone = {
   launchLink: string | null;
   /** Links and pages the app handed to the phone: other apps, the browser, the settings. */
   opened: string[];
+  /**
+   * Address schemes (`whatsapp`) of the other apps installed on this phone, beside those every
+   * phone opens out of the box (outside.ts). Not the app's: clearing its data leaves them.
+   */
+  otherApps: Set<string>;
+  /** Schemes the app itself takes: a link the app opens with one comes back to it. */
+  ownSchemes: Set<string>;
   /** Hosts outside the local backend the app tried to reach, and was refused. */
   refused: string[];
   /** Requests a server answered with an error status, for a failure's message. */
@@ -157,11 +166,22 @@ export type Phone = {
     sockets: Set<{ close: () => void }>;
     /** What else the process has open, such as a library's connections of its own. */
     connections: Set<{ close: () => void }>;
-    appState: 'active' | 'background';
+    /** Answers of outside hosts, which the app reads as they come in: cut off with it. */
+    answers: Set<{ close: () => void }>;
+    /** An iPhone passes through `inactive` on its way to the background. */
+    appState: 'active' | 'inactive' | 'background';
     /** System dialogs over the app, the last one on top. They go when the app does. */
     dialogs: SystemDialog[];
+    /** What the app left for, when it did: the other app's window over it (outside.ts). */
+    outside: SystemDialog | null;
     linkListeners: Set<Listener<{ url: string }>>;
     appStateListeners: Set<Listener<string>>;
+    /** Who listens for the app's window losing the person's attention or getting it: Android only. */
+    windowListeners: { blur: Set<() => void>; focus: Set<() => void> };
+    /** Who is told when the phone moves, by the number the app gives the watch up with. */
+    watches: Map<number, () => void>;
+    /** The process has ended and React is only being cleared away: nothing it does gets out. */
+    ended: boolean;
     /**
      * The keyboard: the one text field it types into (its component, or null for none), and
      * how many times it has gone to another field or to none.
@@ -181,10 +201,15 @@ const freshRunning = (): Phone['running'] => ({
   requests: new Set(),
   sockets: new Set(),
   connections: new Set(),
+  answers: new Set(),
   appState: 'active',
   dialogs: [],
+  outside: null,
   linkListeners: new Set(),
   appStateListeners: new Set(),
+  windowListeners: { blur: new Set(), focus: new Set() },
+  watches: new Map(),
+  ended: false,
   keyboard: { field: null, moves: 0 },
   moving: new Set(),
 });
@@ -203,6 +228,7 @@ const freshPhone = (): Phone => ({
   build: 'debug',
   attested: false,
   storage: new Map(),
+  databases: new Map(),
   keychain: new Map(),
   passwordManager: { present: false, saved: [] },
   secureKeys: new Map(),
@@ -218,6 +244,8 @@ const freshPhone = (): Phone => ({
   location: null,
   launchLink: null,
   opened: [],
+  otherApps: new Set(),
+  ownSchemes: new Set(),
   refused: [],
   failed: [],
   uncaught: [],
@@ -243,17 +271,44 @@ export const phone = (): Phone => {
 /** Where the phone is: where a story put it, or else where an emulator starts out. */
 export const whereabouts = (): Location => phone().location ?? OUT_OF_THE_BOX[phone().platform];
 
-/** A phone out of the box: nothing installed, nothing stored. */
+/** The phone is somewhere else, and whoever watches where it is, is told. */
+export const moveTo = (location: Location): void => {
+  phone().location = location;
+  for (const told of [...phone().running.watches.values()]) told();
+};
+
+/**
+ * Whether the app may use what these permissions are for: one of them is granted, or the
+ * person was asked for none of them (phone().permissions).
+ */
+export const permitted = (...names: string[]): boolean => {
+  const answers = names.flatMap((name) => phone().permissions.get(name) ?? []);
+  return answers.length === 0 || answers.some((each) => each === 'granted' || each === 'limited');
+};
+
+/** A phone out of the box: nothing installed, nothing running, nothing stored. */
 export const factoryReset = (): void => {
-  const old = (globalThis as Global).__virtualPhone?.disk;
-  if (old) rmSync(old, { recursive: true, force: true });
+  killApp();
+  const { disk } = phone();
+  if (disk) rmSync(disk, { recursive: true, force: true });
   (globalThis as Global).__virtualPhone = freshPhone();
 };
+
+/** The folders a phone gives an app to keep files in: there from the start, and empty. */
+export const APP_FOLDERS = {
+  documents: '/data/documents',
+  caches: '/data/caches',
+  temporary: '/data/temp',
+} as const;
 
 /** Where a path the app names is kept on the computer: inside this phone's own folder. */
 export const diskPath = (appPath: string): string => {
   const state = phone();
-  state.disk ??= mkdtempSync(join(tmpdir(), 'virtual-phone-'));
+  if (state.disk === null) {
+    state.disk = mkdtempSync(join(tmpdir(), 'virtual-phone-'));
+    for (const folder of Object.values(APP_FOLDERS))
+      mkdirSync(join(state.disk, folder), { recursive: true });
+  }
   return join(state.disk, appPath);
 };
 
@@ -267,7 +322,22 @@ export const killApp = (): void => {
   };
   for (const handle of dead.timers) real.clear(handle);
   for (const request of dead.requests) request.abort();
-  for (const open of [...dead.sockets, ...dead.connections]) open.close();
+  for (const open of [...dead.sockets, ...dead.connections, ...dead.answers]) open.close();
+};
+
+/**
+ * The app's process is gone, and then what React still holds of it here is cleared away. A
+ * phone does no such clearing: what the app does as its parts are taken down (saves, sends,
+ * opens a page) is done by nobody there, so here it comes to nothing.
+ */
+export const endApp = async (clearAway: () => unknown): Promise<void> => {
+  killApp();
+  phone().running.ended = true;
+  try {
+    await clearAway();
+  } finally {
+    killApp();
+  }
 };
 
 /** The phone loses its connection, and with it what was connected, or gets it back. */
@@ -310,7 +380,8 @@ export const strict = <T extends object>(library: string, members: T): T =>
   new Proxy(members, {
     get: (target, name, receiver) => {
       if (typeof name !== 'string' || name in target) return Reflect.get(target, name, receiver);
-      if (name === 'then' || name === '$$typeof' || name === 'default') return undefined;
+      // Asked of anything that is awaited or drawn. No library has them.
+      if (name === 'then' || name === '$$typeof') return undefined;
       throw new Error(`virtual phone: ${library}.${name} is not simulated`);
     },
   });

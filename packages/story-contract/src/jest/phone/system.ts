@@ -1,6 +1,7 @@
 // What the phone's system does for the app: links, foreground and background, permissions,
 // the network, and what the JavaScript engine does with a promise nobody handles.
 import { appendFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { runInThisContext } from 'node:vm';
 import { answerForAbsent } from '../../domain/absent-fields.mts';
 import {
@@ -11,31 +12,80 @@ import {
   type Rule,
   ruleOn,
 } from '../../domain/network-rules.mts';
-import { never, phone, strict } from './phone';
+import { leaveFor, overTheApp, takerOf } from './outside';
+import { diskPath, never, type Phone, phone, strict } from './phone';
+
+const listened = <T>(listeners: Set<T>, listener: T) => {
+  listeners.add(listener);
+  return { remove: () => void listeners.delete(listener) };
+};
+
+/** The library's own look at an address, before it asks the phone (Linking.js, _validateURL). */
+const needsAddress = (url: unknown): void => {
+  if (typeof url !== 'string') throw new Error(`Invalid URL: should be a string. Was: ${url}`);
+  if (url === '') throw new Error('Invalid URL: cannot be empty');
+};
+
+/** The app's own link, which the phone hands back to the app that opened it. */
+const comesBack = (url: string): void => {
+  phone().opened.push(url);
+  for (const listener of [...phone().running.linkListeners]) listener({ url });
+};
+
+const open = async (url: string): Promise<void> => {
+  const taker = takerOf(url);
+  if (taker === 'another app') leaveFor(url);
+  else if (taker === 'the app') comesBack(url);
+  else
+    throw new Error(
+      phone().platform === 'android'
+        ? `Could not open URL '${url}': No Activity found to handle Intent { act=android.intent.action.VIEW dat=${url} }`
+        : `Unable to open URL: ${url}`,
+    );
+};
 
 export const linking = strict('Linking', {
   getInitialURL: async () => phone().launchLink,
-  addEventListener: (_type: 'url', listener: (event: { url: string }) => void) => {
-    const { linkListeners } = phone().running;
-    linkListeners.add(listener);
-    return { remove: () => void linkListeners.delete(listener) };
+  addEventListener: (_type: 'url', listener: (event: { url: string }) => void) =>
+    listened(phone().running.linkListeners, listener),
+  // Another app, the browser or the dialer takes it (outside.ts); the app only learns that it
+  // went, or that nothing on the phone opens it.
+  openURL: (url: string) => {
+    needsAddress(url);
+    return open(url);
   },
-  // Another app, the browser or the dialer takes it; the app only learns that it went.
-  openURL: async (url: string) => void phone().opened.push(url),
-  canOpenURL: async () => true,
-  openSettings: async () => void phone().opened.push('settings:'),
-  sendIntent: async (action: string) => void phone().opened.push(`intent:${action}`),
+  canOpenURL: (url: string) => {
+    needsAddress(url);
+    return Promise.resolve(takerOf(url) !== null);
+  },
+  openSettings: async () => leaveFor('settings:'),
+  // An iPhone has no intents (Linking.js). Of Android's, the system's own are there to be opened.
+  sendIntent: async (action: string) => {
+    if (phone().platform === 'ios') throw new Error('Unsupported');
+    if (!action.startsWith('android.'))
+      throw new Error(`Could not launch Intent with action ${action}.`);
+    leaveFor(`intent:${action}`);
+  },
 });
+
+/** Told by a phone that runs short of memory, which this one never does. */
+const nobody = new Set<unknown>();
 
 export const appState = strict('AppState', {
   get currentState() {
     return phone().running.appState;
   },
   isAvailable: true,
-  addEventListener: (_type: string, listener: (state: string) => void) => {
-    const { appStateListeners } = phone().running;
-    appStateListeners.add(listener);
-    return { remove: () => void appStateListeners.delete(listener) };
+  addEventListener: (type: string, listener: (state?: string) => void) => {
+    const { appStateListeners, windowListeners } = phone().running;
+    const told: Record<string, Set<never>> = {
+      change: appStateListeners as Set<never>,
+      memoryWarning: nobody as Set<never>,
+      ...(windowListeners as unknown as Record<string, Set<never>>),
+    };
+    const listeners = told[type];
+    if (!listeners) throw new Error(`Trying to subscribe to unknown event: ${type}`);
+    return listened(listeners, listener as never);
   },
 });
 
@@ -50,13 +100,19 @@ const RESULTS = {
 const names = (platform: string) =>
   new Proxy({}, { get: (_target, name) => `${platform}.permission.${String(name)}` });
 
-const answer = async (permission: string) => phone().permissions.get(permission) ?? RESULTS.GRANTED;
+/** A phone has the permissions of its own system; it knows nothing of the other's. */
+const known = (permission: string): boolean =>
+  permission.startsWith('ios.') === (phone().platform === 'ios');
+const answerFor = async (permission: string) =>
+  known(permission)
+    ? (phone().permissions.get(permission) ?? RESULTS.GRANTED)
+    : RESULTS.UNAVAILABLE;
 /**
  * Looked up and not asked for, a permission refused for good reads as blocked on an iPhone and
  * as no more than denied on Android, which only says "never ask again" to a request.
  */
 const lookedUp = async (permission: string) => {
-  const answered = await answer(permission);
+  const answered = await answerFor(permission);
   return answered === RESULTS.BLOCKED && phone().platform === 'android' ? RESULTS.DENIED : answered;
 };
 
@@ -65,8 +121,8 @@ export const permissions = strict('react-native-permissions', {
   RESULTS,
   PERMISSIONS: { ANDROID: names('android'), IOS: names('ios') },
   check: lookedUp,
-  request: answer,
-  openSettings: async () => void phone().opened.push('settings:'),
+  request: answerFor,
+  openSettings: async () => leaveFor('settings:'),
 });
 
 /**
@@ -76,7 +132,9 @@ export const permissions = strict('react-native-permissions', {
  * Sealed: the app reaches the local backend and nothing else. A request to any other host
  * fails as an unreachable host does, and is kept for the test to report.
  */
-const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '10.0.2.2']);
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
+/** An Android emulator's own name for the computer it runs on. To an iPhone it is any address. */
+const EMULATORS_HOST = '10.0.2.2';
 const NO_CONNECTION = 'Network request failed';
 
 type Holder = {
@@ -85,6 +143,8 @@ type Holder = {
   setTimeout: typeof setTimeout;
   setInterval: typeof setInterval;
   clearTimeout: typeof clearTimeout;
+  setImmediate: typeof setImmediate;
+  clearImmediate: typeof clearImmediate;
   __phoneFetch?: typeof fetch;
   __phoneTimers?: { setTimeout: typeof setTimeout; clear: (handle: unknown) => void };
 };
@@ -117,6 +177,7 @@ const routed = (address: string): URL | null => {
   // An address a local server stands in for never leaves the computer.
   const stood = Object.entries(phone().standIns).find(([start]) => address.startsWith(start));
   const url = new URL(stood ? stood[1] + address.slice(stood[0].length) : address);
+  if (url.hostname === EMULATORS_HOST && phone().platform === 'android') url.hostname = '127.0.0.1';
   if (!LOCAL_HOSTS.has(url.hostname)) {
     const allowed = phone().reachable.some((host) =>
       host.startsWith('.') ? url.hostname.endsWith(host) : url.hostname === host,
@@ -125,10 +186,7 @@ const routed = (address: string): URL | null => {
     if (!phone().unreachable.has(url.hostname)) phone().refused.push(url.host);
     return null;
   }
-  if (!phone().online) return null;
-  // An Android emulator reaches the computer it runs on as 10.0.2.2.
-  if (url.hostname === '10.0.2.2') url.hostname = '127.0.0.1';
-  return url;
+  return phone().online ? url : null;
 };
 
 /**
@@ -157,16 +215,14 @@ export const networkQuiet = async (): Promise<void> => {
 };
 
 /** What the faults that are on do to a request for a local server, which is the backend. */
-const faultOn = (url: URL, body: unknown) =>
-  LOCAL_HOSTS.has(url.hostname)
-    ? ruleOn(phone().faults.rules, operationOf(typeof body === 'string' ? body : ''))
-    : null;
+const faultOn = (url: URL, body: string) =>
+  LOCAL_HOSTS.has(url.hostname) ? ruleOn(phone().faults.rules, operationOf(body)) : null;
 
 /** A request no answer comes to: it ends only when the app gives it up. */
-const held = (signal?: AbortSignal | null): Promise<Response> =>
+const held = (signal: AbortSignal): Promise<Response> =>
   new Promise((_resolve, reject) => {
-    if (signal?.aborted) reject(signal.reason);
-    signal?.addEventListener('abort', () => reject(signal.reason));
+    if (signal.aborted) reject(signal.reason);
+    signal.addEventListener('abort', () => reject(signal.reason));
   });
 
 /**
@@ -181,8 +237,19 @@ export const host = () => {
 /**
  * React Native's Alert: a dialog the phone draws over the app, until one of its buttons is
  * tapped. With no buttons given it has one, "OK". Only Android has a dialog that Back or a
- * tap outside can close, and only when it was asked to be.
+ * tap outside can close, and only when it was asked to be. Android's has room for three
+ * buttons and names the last "OK" when the app did not (Alert.js).
  */
+const OK = 'OK';
+const buttonsOf = <Button extends { text?: string }>(given: Button[]) =>
+  phone().platform === 'android'
+    ? given
+        .slice(0, 3)
+        .map((button, at, shown) =>
+          at === shown.length - 1 ? { ...button, text: button.text || OK } : button,
+        )
+    : given;
+
 export const alert = strict('Alert', {
   alert: (
     title?: string,
@@ -190,12 +257,17 @@ export const alert = strict('Alert', {
     buttons?: { text?: string; onPress?: () => void }[],
     options?: { cancelable?: boolean; onDismiss?: () => void },
   ) => {
-    const given = buttons && buttons.length > 0 ? buttons : [{ text: 'OK' }];
-    phone().running.dialogs.push({
+    const android = phone().platform === 'android';
+    // An empty list is a list to Android, which then draws no button.
+    const given = buttons && (android || buttons.length > 0) ? buttons : [{ text: OK }];
+    overTheApp({
       title: title ?? '',
       message: message ?? '',
-      buttons: given.map((button) => ({ text: button.text ?? '', onPress: button.onPress })),
-      cancelable: phone().platform === 'android' && options?.cancelable === true,
+      buttons: buttonsOf<{ text?: string; onPress?: () => void }>(given).map((button) => ({
+        text: button.text ?? '',
+        onPress: button.onPress,
+      })),
+      cancelable: android && options?.cancelable === true,
       onDismiss: options?.onDismiss,
     });
   },
@@ -209,7 +281,7 @@ export const alert = strict('Alert', {
 const openShareSheet = (reads: (string | undefined)[], closed: () => void): void => {
   const close = { text: 'Close', onPress: closed };
   const [message = '', ...details] = reads.filter((text): text is string => Boolean(text));
-  phone().running.dialogs.push({
+  overTheApp({
     title: '',
     message,
     details,
@@ -285,11 +357,10 @@ const sharing = strict('react-native-share', {
     );
   },
 });
-export const shareLibrary = { __esModule: true, default: sharing };
+export const shareLibrary = strict('react-native-share', { __esModule: true, default: sharing });
 
 /** Which GraphQL operation a request body asks for, for a failure's message. */
-const asking = (body: unknown): string => {
-  if (typeof body !== 'string') return '';
+const asking = (body: string): string => {
   try {
     const { operationName } = JSON.parse(body) as { operationName?: string };
     return operationName ? ` (${operationName})` : '';
@@ -298,89 +369,183 @@ const asking = (body: unknown): string => {
   }
 };
 
-/** What an outside server the test plays itself answers, or null when none plays this request. */
-const playedAnswer = async (
-  address: string,
-  sent: Request | null,
-  init: RequestInit | undefined,
-): Promise<Response | null> => {
-  const server = Object.entries(phone().servers).find(([start]) => address.startsWith(start))?.[1];
-  if (!server) return null;
-  const told = server({
-    method: (init?.method ?? sent?.method ?? 'GET').toUpperCase(),
-    url: new URL(address),
-    body: typeof init?.body === 'string' ? init.body : sent ? await sent.clone().text() : '',
-  });
-  if (!told) return null;
-  const response = new Response(JSON.stringify(told.body), {
-    status: told.status,
-    headers: { 'content-type': 'application/json' },
-  });
-  // A response says where it came from, and a caller may read that.
+/** One request as the app made it, whichever way: read once, for each address it is sent to. */
+type Sent = {
+  address: string;
+  method: string;
+  headers: Headers;
+  body: ArrayBuffer | null;
+  /** The body as text, which says what is asked: a GraphQL operation, a field. */
+  text: string;
+  signal: AbortSignal;
+};
+
+const readOnce = async (target: string | URL | Request, init?: RequestInit): Promise<Sent> => {
+  const request = new Request(target, init);
+  const body = request.body === null ? null : await request.arrayBuffer();
+  return {
+    address: request.url,
+    method: request.method,
+    headers: request.headers,
+    body,
+    text: body === null ? '' : Buffer.from(body).toString(),
+    signal: request.signal,
+  };
+};
+
+/** An answer that says where it came from, as the app asked for it: a caller may read that. */
+const from = (address: string, response: Response): Response =>
   Object.defineProperty(response, 'url', { value: address });
-  return response;
+
+const json = (address: string, body: unknown, status = 200): Response =>
+  from(
+    address,
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }),
+  );
+
+/** What an outside server the test plays itself answers, or null when none plays this request. */
+const playedAnswer = ({ address, method, text }: Sent): Response | null => {
+  const server = Object.entries(phone().servers).find(([start]) => address.startsWith(start))?.[1];
+  const told = server?.({ method, url: new URL(address), body: text });
+  return told ? json(address, told.body, told.status) : null;
+};
+
+/** What a call over the network brings, or fails with: a phone's fetch says no more than this. */
+const reached = async <T>({ signal }: Sent, call: Promise<T>): Promise<T> => {
+  try {
+    return await call;
+  } catch (error) {
+    // The app's own abort is the app's to see; anything else is the connection failing.
+    if (signal.aborted) throw error;
+    // oxlint-disable-next-line preserve-caught-error -- as above
+    throw new TypeError(NO_CONNECTION);
+  }
+};
+
+/**
+ * What an address that names no host holds: itself (`data:`, `blob:`), or a file of the app's,
+ * on this phone's own disk. Null is an address the network is asked for.
+ */
+const heldHere = async (sent: Sent): Promise<Response | null> => {
+  const { address } = sent;
+  if (/^(data|blob):/.test(address)) return host().fetch(address);
+  if (!address.startsWith('file:')) return null;
+  const path = diskPath(decodeURIComponent(new URL(address).pathname));
+  const file = await reached(sent, readFile(path));
+  return from(address, new Response(new Uint8Array(file)));
+};
+
+const MOVED = [301, 302, 303, 307, 308];
+/** As many as Android's own client follows (OkHttp's MAX_FOLLOW_UPS), and an iPhone about as many. */
+const MOST_MOVES = 20;
+/** What says who the app is, and goes to no other server than the one it was meant for. */
+const PRIVATE = ['authorization', 'cookie', 'proxy-authorization'];
+const ABOUT_THE_BODY = ['content-type', 'content-length', 'content-encoding', 'content-language'];
+
+/** The request an answer sends on to another address, or null for an answer that is the last. */
+const sentOn = (sent: Sent, answer: Response): Sent | null => {
+  const location = answer.headers.get('location');
+  const address = location === null ? null : URL.parse(location, sent.address);
+  if (!MOVED.includes(answer.status) || address === null) return null;
+  const headers = new Headers(sent.headers);
+  if (address.origin !== new URL(sent.address).origin)
+    for (const name of PRIVATE) headers.delete(name);
+  const asks =
+    (answer.status === 303 && sent.method !== 'HEAD') ||
+    (answer.status < 303 && sent.method === 'POST');
+  if (!asks) return { ...sent, address: address.href, headers };
+  for (const name of ABOUT_THE_BODY) headers.delete(name);
+  return { ...sent, address: address.href, headers, method: 'GET', body: null, text: '' };
+};
+
+/**
+ * One request to one address, and what comes back from there. The phone's own rules come
+ * first, in this order: what the test plays, where the app may go at all, the story's faults,
+ * the fields the backend lacks.
+ */
+const answerTo = async (sent: Sent, run: Phone['running'], ended: AbortController) => {
+  const { address, method, headers, body, text } = sent;
+  const played = phone().online ? playedAnswer(sent) : null;
+  if (played) {
+    noted(address, 'played by the test', asking(text));
+    return played;
+  }
+  const url = route(address, asking(text));
+  if (!url) throw new TypeError(NO_CONNECTION);
+  const fault = faultOn(url, text);
+  if (fault?.effect === 'refuse') throw new TypeError(NO_CONNECTION);
+  if (fault?.effect === 'hold') {
+    // Nobody works on it any more, so it is not on its way.
+    run.requests.delete(ended);
+    return held(sent.signal);
+  }
+  if (fault?.effect === 'answer') {
+    noted(address, 'answered by a network fault', asking(text));
+    return json(address, fault.answer);
+  }
+  const signal = AbortSignal.any([ended.signal, sent.signal]);
+  // What the backend under test does not have is asked of nobody (domain/absent-fields.mts).
+  const absent = answerForAbsent(text, phone().absent);
+  if (absent !== null) {
+    // The answer stands in for the backend's, so it needs a backend that can be reached.
+    // The phone's own faults were applied above; behind the story proxy only the proxy
+    // knows, so it is asked: a connection it refuses fails this request as any other.
+    if (phone().throughProxy)
+      await reached(sent, host().fetch(url.origin, { method: 'HEAD', signal }));
+    return json(address, absent);
+  }
+  // Where an answer sends the request on to is for the phone to decide, not for Node.
+  const answer = await reached(
+    sent,
+    host().fetch(url.href, { method, headers, body, signal, redirect: 'manual' }),
+  );
+  if (answer.status >= 400)
+    phone().failed.push(`${answer.status} ${url.host}${url.pathname}${asking(text)}`);
+  if (sentOn(sent, answer)) return answer;
+  if (!LOCAL_HOSTS.has(url.hostname)) {
+    // Read as it comes in: what a test lets the app ask outside may never end. It ends with the app.
+    run.answers.add({ close: () => ended.abort() });
+    return from(address, answer);
+  }
+  // React Native's fetch answers once the whole of the answer is there.
+  const whole = await reached(sent, answer.arrayBuffer());
+  const { status, statusText, headers: given } = answer;
+  return from(
+    address,
+    new Response(whole.byteLength > 0 ? whole : null, { status, statusText, headers: given }),
+  );
+};
+
+/** Follows a request from address to address, each asked for as if the app had asked itself. */
+const followed = async (first: Sent, run: Phone['running'], ended: AbortController) => {
+  let sent: Sent | null = first;
+  for (let moves = 0; sent && moves <= MOST_MOVES; moves += 1) {
+    const answer: Response = await answerTo(sent, run, ended);
+    sent = sentOn(sent, answer);
+    if (!sent) return answer;
+    await answer.body?.cancel();
+  }
+  throw new TypeError(NO_CONNECTION);
 };
 
 export const installNetwork = (): void => {
   const holder = globalThis as unknown as Holder;
   if (holder.__phoneFetch) return;
-  const real = holder.fetch;
-  holder.__phoneFetch = real;
+  holder.__phoneFetch = holder.fetch;
   holder.fetch = async (target: string | URL | Request, init?: RequestInit) => {
     const run = phone().running;
-    const asked = typeof target === 'string' || target instanceof URL ? String(target) : target.url;
-    const sent = typeof target === 'string' || target instanceof URL ? null : target;
-    const played = phone().online ? await playedAnswer(asked, sent, init) : null;
-    if (played) {
-      noted(asked, 'played by the test', asking(init?.body));
-      if (phone().running !== run) return never<Response>();
-      if (init?.signal?.aborted) throw init.signal.reason;
-      return played;
-    }
-    const url = route(asked, asking(init?.body));
-    if (!url) throw new TypeError(NO_CONNECTION);
-    const fault = faultOn(url, init?.body);
-    if (fault?.effect === 'refuse') throw new TypeError(NO_CONNECTION);
-    if (fault?.effect === 'hold') return held(init?.signal);
-    if (fault?.effect === 'answer') {
-      noted(asked, 'answered by a network fault', asking(init?.body));
-      return new Response(JSON.stringify(fault.answer), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
-    }
+    if (run.ended) return never<Response>();
     const ended = new AbortController();
     run.requests.add(ended);
-    const signals = [ended.signal, ...(init?.signal ? [init.signal] : [])];
     try {
-      const request =
-        typeof target === 'string' || target instanceof URL
-          ? url.href
-          : new Request(url.href, target);
-      // What the backend under test does not have is asked of nobody (domain/absent-fields.mts).
-      const absent = answerForAbsent(init?.body, phone().absent);
-      if (absent !== null) {
-        // The answer stands in for the backend's, so it needs a backend that can be reached.
-        // The phone's own faults were applied above; behind the story proxy only the proxy
-        // knows, so it is asked: a connection it refuses fails this request as any other.
-        if (phone().throughProxy)
-          await real(url.origin, { method: 'HEAD', signal: AbortSignal.any(signals) });
-        return new Response(JSON.stringify(absent), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        });
-      }
-      const response = await real(request, { ...init, signal: AbortSignal.any(signals) });
+      const sent = await readOnce(target, init);
+      const answer = (await heldHere(sent)) ?? (await followed(sent, run, ended));
       if (phone().running !== run) return await never<Response>();
-      if (response.status >= 400)
-        phone().failed.push(`${response.status} ${url.host}${url.pathname}${asking(init?.body)}`);
-      return response;
+      sent.signal.throwIfAborted();
+      return answer;
     } catch (error) {
       if (phone().running !== run) return never<Response>();
-      // The app's own abort is the app's to see; anything else is the connection failing.
-      if (init?.signal?.aborted) throw error;
-      // oxlint-disable-next-line preserve-caught-error -- a phone's fetch says no more than this
-      throw new TypeError(NO_CONNECTION);
+      throw error;
     } finally {
       run.requests.delete(ended);
     }
@@ -392,11 +557,18 @@ export const installNetwork = (): void => {
   const NOWHERE = 'ws://127.0.0.1:9';
   holder.WebSocket = class PhoneSocket extends RealSocket {
     constructor(address: string | URL, protocols?: string | string[]) {
+      const { running } = phone();
+      if (running.ended) {
+        super(NOWHERE, protocols);
+        // Nobody is left to hear that it did not connect.
+        this.addEventListener = () => {};
+        return;
+      }
       const url = route(String(address));
       const cut =
         url !== null && LOCAL_HOSTS.has(url.hostname) && cutsConnections(phone().faults.rules);
       super(url && !cut ? url.href : NOWHERE, protocols);
-      phone().running.sockets.add(this);
+      running.sockets.add(this);
     }
   };
 };
@@ -407,9 +579,13 @@ export const installTimers = (): void => {
   if (holder.__phoneTimers) return;
   const realTimeout = holder.setTimeout;
   const realInterval = holder.setInterval;
+  const realImmediate = holder.setImmediate;
+  const [endTimer, endImmediate] = [clearTimeout, clearImmediate];
+  const immediates = new WeakSet<object>();
   holder.__phoneTimers = {
     setTimeout: realTimeout,
-    clear: (handle) => clearTimeout(handle as never),
+    clear: (handle) =>
+      immediates.has(handle as object) ? endImmediate(handle as never) : endTimer(handle as never),
   };
   const tracked = (real: typeof setTimeout, once: boolean) =>
     ((callback: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
@@ -433,6 +609,22 @@ export const installTimers = (): void => {
     realInterval as unknown as typeof setTimeout,
     false,
   ) as unknown as typeof setInterval;
+  // What is to run next is timed as well: React's own work, for one, which ends with the app.
+  holder.setImmediate = ((callback: (...args: unknown[]) => void, ...args: unknown[]) => {
+    const { timers } = phone().running;
+    const handle = realImmediate(() => {
+      timers.delete(handle);
+      callback(...args);
+    });
+    immediates.add(handle);
+    timers.add(handle);
+    return handle;
+  }) as unknown as typeof setImmediate;
+  const realClearImmediate = holder.clearImmediate;
+  holder.clearImmediate = (handle) => {
+    phone().running.timers.delete(handle);
+    realClearImmediate(handle as never);
+  };
   // A timer the app cleared is no longer due.
   const realClear = holder.clearTimeout;
   holder.clearTimeout = ((handle?: unknown) => {
@@ -469,12 +661,14 @@ export const installRejections = (): (() => void) => {
 };
 
 // Android's own permission dialogs, answered from the same list as react-native-permissions.
+// On an iPhone React Native refuses every one of them itself (PermissionsAndroid.js).
 const ANDROID_RESULTS = {
   GRANTED: 'granted',
   DENIED: 'denied',
   NEVER_ASK_AGAIN: 'never_ask_again',
 } as const;
 const androidAnswer = async (permission: string) => {
+  if (phone().platform === 'ios') return ANDROID_RESULTS.DENIED;
   const answered = phone().permissions.get(permission) ?? RESULTS.GRANTED;
   if (answered === RESULTS.GRANTED) return ANDROID_RESULTS.GRANTED;
   return answered === RESULTS.BLOCKED ? ANDROID_RESULTS.NEVER_ASK_AGAIN : ANDROID_RESULTS.DENIED;
@@ -487,7 +681,9 @@ export const permissionsAndroid = strict('PermissionsAndroid', {
     (await androidAnswer(permission)) === ANDROID_RESULTS.GRANTED,
   request: androidAnswer,
   requestMultiple: async (wanted: string[]) =>
-    Object.fromEntries(
-      await Promise.all(wanted.map(async (name) => [name, await androidAnswer(name)])),
-    ),
+    phone().platform === 'ios'
+      ? {}
+      : Object.fromEntries(
+          await Promise.all(wanted.map(async (name) => [name, await androidAnswer(name)])),
+        ),
 });
