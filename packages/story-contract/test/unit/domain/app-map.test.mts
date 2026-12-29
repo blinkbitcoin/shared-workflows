@@ -20,6 +20,18 @@ describe('parseAppMap', () => {
     assert.deepEqual(parseAppMap(EMPTY_APP_MAP), EMPTY_APP_MAP);
   });
 
+  it('takes an element id for a path’s tap and for a landmark', () => {
+    const pad = { kind: 'testId', value: 'pin-pad' };
+    const map = withScreen({
+      reach: {
+        from: null,
+        actions: [{ kind: 'tap', target: { kind: 'testId', value: 'pin-row' } }],
+      },
+      landmarks: [pad],
+    });
+    assert.deepEqual(parseAppMap(map), map);
+  });
+
   it('fails on a malformed map, naming where', () => {
     const cases: readonly [unknown, string][] = [
       [null, 'app map: the map must be a mapping'],
@@ -52,6 +64,16 @@ describe('parseAppMap', () => {
         'screens[11].reach.actions must be a list',
       ],
       [withScreen({ landmarks: ['Send'] }), 'screens[11].landmarks[0] must be a selector'],
+      [
+        withScreen({ landmarks: [{ kind: 'id', value: 'pin-pad' }] }),
+        'screens[11].landmarks[0] must be a selector, { kind: text | dynamicText | textStartsWith | textMatches | dynamicTextMatches | a11yLabel | testId | designId, value: "…" }',
+      ],
+      [
+        withScreen({
+          reach: { from: null, actions: [{ kind: 'tap', target: { kind: 'testId' } }] },
+        }),
+        'app map: screens[11].reach: action 1 (tap): target must be a selector',
+      ],
       [withScreen({ requires: ['card'] }), '"card" is not a requirement'],
     ];
     for (const [raw, fragment] of cases)

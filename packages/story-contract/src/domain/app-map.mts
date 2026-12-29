@@ -1,5 +1,5 @@
 import { fail, type StoryContractError } from './errors.mts';
-import { type Action, isSelector, type Selector } from './ir.mts';
+import { type Action, isSelector, SELECTOR_SHAPE, type Selector } from './ir.mts';
 import { parseActions } from './override.mts';
 import { type RequirementKind, requirementKind } from './requirements.mts';
 
@@ -125,7 +125,7 @@ const toReach = (value: unknown, where: string): AppScreen['reach'] => {
 };
 
 const toSelector = (value: unknown, where: string): Selector =>
-  isSelector(value) ? value : invalid(`${where} must be a selector ({ kind, value })`);
+  isSelector(value) ? value : invalid(`${where} must be a selector, ${SELECTOR_SHAPE}`);
 
 const toScreen = (value: unknown, index: number): AppScreen => {
   const where = `screens[${index}]`;

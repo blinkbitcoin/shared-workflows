@@ -5,8 +5,8 @@ const pattern = (selector) => ({
     value: selectorPattern(selector),
 });
 /**
- * Text and accessibility labels as they are; a prefix or a pattern as the regular expression
- * the whole text must match. A design id has no strategy yet: the design
+ * Text, accessibility labels and element ids as they are; a prefix or a pattern as the regular
+ * expression the whole text must match. A design id has no strategy yet: the design
  * export (SVG/Figma) that maps it to the screen is a later phase (docs/roadmap.md).
  */
 const TARGETS = {
@@ -16,6 +16,7 @@ const TARGETS = {
     textMatches: pattern,
     dynamicTextMatches: pattern,
     a11yLabel: ({ value }) => ({ by: 'label', value }),
+    testId: ({ value }) => ({ by: 'id', value }),
     designId: ({ value }) => fail('unsupported', `designId selectors are not supported yet ("${value}"): a design-export strategy comes later`),
 };
 export const defaultSelectorStrategy = () => ({

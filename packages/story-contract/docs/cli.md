@@ -6,6 +6,7 @@ story-contract verify --config <path>
 story-contract compile --config <path> [--check] [--strict] [--area <area>] [--id <id>]
 story-contract report --config <path> [--check]
 story-contract run --config <path> --runtime --dry-run [--area <area>] [--id <id>] [--llm …]
+story-contract run --config <path> --web [--shots] [--workers <n>] [--area <area>] [--id <id>]
 story-contract propose --config <path> --llm [--mode steps|classify] [--top <n>]
                        [--order unlock|frequency] [--area <area>] [--dry-run]
                        [--provider <name>] [--max-cost <usd>] [--max-requests <n>]
@@ -36,6 +37,9 @@ section. `refresh`, what to run when new stories arrive, is in
 | `--area <area>`      | `compile`, `run`: only the stories of one area                                                                                           |
 | `--id <id>`          | `compile`, `run`: only one story                                                                                                         |
 | `--runtime`          | `run`: runtime mode, nothing written to the repository                                                                                   |
+| `--web`              | `run`: play the stories in a browser, on the app's web build ([web.md](web.md))                                                          |
+| `--shots`            | `run --web`: keep a picture of every screen a story checks                                                                               |
+| `--workers <n>`      | `run --web`: how many stories play at once (default `contract.web.workers`)                                                              |
 | `--dry-run`          | `run`: resolve and emit into a scratch directory, but do not execute; `propose` (and `refresh --llm`): plan the batches, send nothing    |
 | `--llm`              | `propose`, `run`, `refresh`: use an LLM (also `STORY_CONTRACT_LLM=1`); off by default, refused by `compile`                              |
 | `--provider <name>`  | `auto` (default) or one provider: `claude`, `codex`, `agy`, `gemini`, `kimi`, `grok`, `anthropic-api`                                    |
@@ -92,6 +96,9 @@ device-only ones otherwise, warning before and after the run that they never cou
   `reason`, `retried`, `artifacts`, `warnings`; `flaky`; `deviceSkipped`; `held`, the counts
   not run). Any red exits 1; a warning does not.
 
+`run --web` plays the same ready variants in a browser, on a web build of the app the
+consumer serves, and writes `<reports>/run-web.json`: see [web.md](web.md).
+
 Exit codes: 0 done or skipped, 1 failed (drift, an inconsistent tree, a malformed story, an
 unreachable source, an ambiguous step, a pending variant under `--strict`, a red flow), 2
 misused. A
@@ -135,6 +142,8 @@ export default {
     // pending-steps.md prints them; propose leaves them out (llm.md)
     declinedPatterns: 'adapter/steps/declined.json',
     fixtureFlows: { account: 'adapter/fixtures/account.yaml' }, // optional: run after a fixture
+    // optional: write each plan as a Jest test too, and what those need besides (jest.md)
+    jest: { stories: 'jest/stories', story: 'jest/story.ts' },
     // optional: how `run` runs the flows. env goes to every flow as `-e NAME=value`; passEnv
     // names variables taken from the environment the same way, each required.
     run: { command: 'maestro', env: { APP_ID: 'com.example' }, passEnv: ['STORY_FIXTURES_URL'] },
@@ -214,6 +223,9 @@ Scenarios are read as Cucumber runs them, and nothing of one is left out:
 | `<reports>/pending-steps.md`       | the scenarios closest to ready (one, two and three steps away, grouped by what they miss) and the patterns that would complete the most; then unresolved steps grouped by pattern (quoted text as "X"), most frequent first; text not in the app; screens the app map cannot reach                   |
 | `<reports>/status.json`            | `formatVersion: 2`: the scenario and variant counts, `sameBehaviour`, `classification`, `review`, and one row per variant (`id`, `kind`, `status`, `reasons`: every step that holds a pending one back, `fixture`, `stale`), for tools                                                               |
 | `<reports>/refresh.md`             | written by `refresh` alone, when the import changed something: stories and scenarios added, changed and removed by area and namespace, what needs review, and the new scenarios no rule classifies ([runbook.md](runbook.md))                                                                        |
+
+With `contract.jest`, `compile` and `refresh` also write a Jest test per plan and
+`fixture-flows.json` into its `stories` directory, which is theirs alone ([jest.md](jest.md)).
 
 A flow's slug is its scenario name slugified (`scenario-<n>` for a name with no letters); two
 scenarios of a story with the same slug fail the compile. A flow runs the fixture script with

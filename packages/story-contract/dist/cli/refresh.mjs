@@ -1,6 +1,5 @@
 import path from 'node:path';
 import { renderRefresh } from '../adapters/markdown-refresh.mjs';
-import { compileFlows } from '../app/compile-flows.mjs';
 import { importStories } from '../app/import-stories.mjs';
 import { readStories } from '../app/read-stories.mjs';
 import { freshOutcomes, refreshReport, storySnapshots } from '../app/refresh.mjs';
@@ -12,10 +11,11 @@ import { LAYOUT } from '../domain/layout.mjs';
 import { diffSnapshots } from '../domain/refresh.mjs';
 import { toBytes, toText } from '../domain/text.mjs';
 import { isEmptyDiff } from '../domain/tree.mjs';
-import { flowEmitter, importDeps, reporters, resolveDeps, verifyDeps } from './compose.mjs';
+import { compileOutputs } from './compile-outputs.mjs';
+import { importDeps, reporters, resolveDeps, verifyDeps } from './compose.mjs';
 import { configOf } from './config.mjs';
 import { prepare } from './contract-commands.mjs';
-import { reportCompile, reportStatusFiles } from './contract-report.mjs';
+import { reportStatusFiles } from './contract-report.mjs';
 import { llmEnabled } from './llm.mjs';
 import { classifyCommand } from './llm-classify.mjs';
 import { proposeSteps } from './llm-commands.mjs';
@@ -68,14 +68,7 @@ const importLatest = async (args, runtime, loaded) => {
 /** Compile every flow and write the reports, as `compile` and `report` do. */
 const compileAndReport = async (runtime, prepared) => {
     const { contract, outcomes, orphans } = prepared;
-    const compiled = await compileFlows({ fs: runtime.fs, emitter: flowEmitter(contract) }, outcomes, {
-        directory: contract.flows,
-        scope: ALL_FLOWS,
-        check: false,
-        strict: false,
-        orphans,
-    });
-    reportCompile(compiled, contract.flows, runtime.logger);
+    await compileOutputs(runtime, prepared, { scope: ALL_FLOWS, check: false, strict: false });
     const reported = await reportStatus({ fs: runtime.fs, reporters: reporters() }, outcomes, {
         directory: contract.reports,
         check: false,
