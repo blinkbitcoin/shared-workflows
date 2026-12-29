@@ -1,5 +1,5 @@
 import { fail } from '../../domain/errors.mjs';
-import { belowOf, isBehindMessage, matchesOf, screenTexts, switchesOf, } from '../../domain/web-screen.mjs';
+import { belowOf, isBehindMessage, isThere, matchesOf, screenTexts, switchesOf, } from '../../domain/web-screen.mjs';
 /*
  * What a story does to the app, in a browser, with the meaning the Maestro commands of the
  * same plan have on a phone (`maestro-yaml-emitter`): a tap waits for its target to come into
@@ -12,6 +12,8 @@ export const SHOW_MS = 15_000;
 export const START_MS = 60_000;
 /** How long a check that something is absent gives it to go. */
 export const GONE_MS = 7_000;
+/** How long a look that may find nothing takes, from the last thing done to the app (Maestro's). */
+export const OPTIONAL_MS = 7_000;
 /** How long a tap waits for a message over its target to go. */
 const MESSAGE_MS = 6_000;
 const SETTLE_MS = 5_000;
@@ -36,13 +38,17 @@ const SWIPES = {
     left: { from: { x: 0.9, y: 0.5 }, to: 0.1 },
     right: { from: { x: 0.1, y: 0.5 }, to: 0.9 },
 };
-const named = (target) => target.by === 'id' ? `#${target.value}` : JSON.stringify(target.value);
+const named = (target) => target.by === 'id' || target.by === 'flowId' ? `#${target.value}` : JSON.stringify(target.value);
 const middleOf = ({ box }) => box.y + box.height / 2;
 export class WebDriver {
     phone;
     otherCase = new Set();
     started = false;
     stopped = false;
+    /** Whether the app has drawn anything since it was opened. */
+    drew = false;
+    /** When something was last done to the app, by the phone's clock. */
+    last = 0;
     constructor(phone) {
         this.phone = phone;
     }
@@ -52,9 +58,17 @@ export class WebDriver {
     }
     /** Opens the app, on a phone that never had it when asked to clear. */
     async open(clear) {
-        this.started = false;
-        this.stopped = false;
+        this.starts();
         await this.phone.open({ clear });
+    }
+    /** Launches the app: over again, or, unless it is to stop first, back to the front. */
+    async launch({ clear, stop }) {
+        const toFront = !clear && !stop && !this.stopped;
+        await (toFront ? this.phone.tell('foreground') : this.open(clear));
+    }
+    /** Says something was done to the app, which the time of an optional look counts from. */
+    acted() {
+        this.last = this.phone.elapsed();
     }
     async stop() {
         this.stopped = true;
@@ -64,8 +78,7 @@ export class WebDriver {
     async openLink(link) {
         if (!this.stopped)
             return this.phone.tell('openLink', link);
-        this.started = false;
-        this.stopped = false;
+        this.starts();
         await this.phone.open({ clear: false, link });
     }
     /** Waits until the app is at rest (no answer due, no spinner) and two looks read the same. */
@@ -89,8 +102,10 @@ export class WebDriver {
     /** Waits for the target to show. */
     async show(target, ms = this.started ? SHOW_MS : START_MS) {
         const node = await this.poll(ms, () => this.look(target));
+        if (node === null)
+            return this.red(`${named(target)} is not on screen`);
         this.started = true;
-        return node ?? this.red(`${named(target)} is not on screen`);
+        return node;
     }
     /**
      * Waits for the target to show and the screen to settle. The app may move on by itself in the
@@ -103,13 +118,30 @@ export class WebDriver {
     }
     /** Waits for the target to go, from a screen with something on it: a page that died has none. */
     async absent(target) {
-        const drawn = async () => ((await this.phone.screen()).length > 0 ? true : null);
-        if ((await this.poll(this.started ? GONE_MS : START_MS, drawn)) === null)
-            await this.red(`nothing is on screen, so ${named(target)} cannot be told absent`);
+        await this.drawnBefore(target);
         await this.settle();
-        const gone = async () => ((await this.look(target)) === null ? true : null);
-        if ((await this.poll(GONE_MS, gone)) === null)
+        if (!(await this.goes(target, null, GONE_MS)))
             await this.red(`${named(target)} is still on screen`);
+    }
+    /**
+     * How long a look for the target may still take that may find nothing. An app that has drawn
+     * nothing yet is waited for first, and its launch ends there; a stopped one draws nothing.
+     */
+    async optionalMs(target) {
+        if (!this.stopped)
+            await this.drawnBefore(target);
+        return this.optionalLeft();
+    }
+    /** Whether the target, under the anchor when there is one, goes in the time of such a look. */
+    async leaves(target, anchor) {
+        await this.optionalMs(target);
+        await this.settle();
+        return this.goes(target, anchor, this.optionalLeft());
+    }
+    /** Whether the keyboard opens, or closes, in the time of such a look. */
+    async keyboard(open) {
+        const look = async () => ((await this.phone.keyboardOpen()) === open ? true : null);
+        return (await this.poll(this.optionalLeft(), look)) !== null;
     }
     async tap(target) {
         await this.show(target);
@@ -119,8 +151,15 @@ export class WebDriver {
     }
     /** Types into the field in use, or empties it: once the app has answered the tap before it. */
     async type(text) {
+        if (text === '')
+            return this.erase();
         await this.settle();
-        await (text === '' ? this.phone.erase() : this.phone.type(text));
+        return this.phone.type(text);
+    }
+    /** Erases so many characters from the end of the field in use, or all of them. */
+    async erase(characters) {
+        await this.settle();
+        await this.phone.erase(characters);
     }
     async touch({ at }) {
         if (at !== null)
@@ -180,6 +219,28 @@ export class WebDriver {
     async red(message) {
         const texts = screenTexts(await this.phone.screen()).join(' | ');
         return fail('red', `${message}; on screen: ${texts.slice(0, 600)}`);
+    }
+    starts() {
+        this.started = false;
+        this.stopped = false;
+        this.drew = false;
+    }
+    optionalLeft() {
+        return Math.max(0, OPTIONAL_MS - (this.phone.elapsed() - this.last));
+    }
+    /** Waits until something is on screen: an empty one says nothing of what is not there. */
+    async drawnBefore(target) {
+        const something = async () => ((await this.phone.screen()).length > 0 ? true : null);
+        if ((await this.poll(this.started ? GONE_MS : START_MS, something)) === null)
+            await this.red(`nothing is on screen, so ${named(target)} cannot be told absent`);
+        if (!this.drew)
+            this.acted();
+        this.drew = true;
+    }
+    /** Whether the target goes in time; what only a message covers is still there. */
+    async goes(target, anchor, ms) {
+        const gone = async () => (isThere(await this.phone.screen(), target, anchor) ? null : true);
+        return (await this.poll(ms, gone)) !== null;
     }
     async drawn() {
         return JSON.stringify(await this.phone.screen());

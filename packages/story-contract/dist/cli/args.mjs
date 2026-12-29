@@ -120,6 +120,13 @@ const positive = (value, option) => {
     const number = Number(value);
     return number > 0 ? number : fail('usage', `--${option} takes a positive number, not "${value}"`);
 };
+/** A whole number from 1, or null when the option is not given. */
+const whole = (value, option) => {
+    const number = positive(value, option);
+    return number === null || Number.isInteger(number)
+        ? number
+        : fail('usage', `--${option} takes a whole number, not "${value}"`);
+};
 /** A TCP port; 0 picks a free one. */
 const portOf = (value) => {
     const port = Number(value);
@@ -168,6 +175,6 @@ export const parseCliArgs = (argv) => {
         coverage: values.coverage,
         web: values.web,
         shots: values.shots,
-        workers: positive(values.workers, 'workers'),
+        workers: whole(values.workers, 'workers'),
     };
 };

@@ -35,6 +35,16 @@ const empty = async (runtime: Runtime, directory: string): Promise<void> => {
     await runtime.fs.remove(`${directory}/${file}`);
 };
 
+/** Warns of a name that leaves nothing out: a story since renamed, or a typing error. */
+const warnOfUnused = (args: CliArgs, runtime: Runtime, { web, outcomes }: Drawing): void => {
+  if (args.area !== null || args.id !== null) return;
+  const names = new Set(outcomes.flatMap((outcome) => [outcome.storyId, variantName(outcome)]));
+  for (const name of Object.keys(web.notDrawn))
+    if (!names.has(name)) runtime.logger.warn(`contract.web.notDrawn names no story: ${name}`);
+};
+
+type Drawing = { readonly web: WebConfig; readonly outcomes: readonly ScenarioOutcome[] };
+
 type Playing = {
   readonly contract: ContractConfig;
   readonly web: WebConfig;
@@ -61,6 +71,10 @@ export const executeWebRun = async (
   { contract, outcomes }: Prepared,
 ): Promise<void> => {
   const web = contract.web ?? fail('config', 'run --web needs a contract.web section');
+  const file = `${contract.reports}/${WEB_RUN_FILE}`;
+  // A run that does not get to its end leaves no report, rather than the last one's.
+  await runtime.fs.remove(file);
+  warnOfUnused(args, runtime, { web, outcomes });
   const drawn = outcomes.filter((outcome) => reasonOf(web, outcome) === undefined);
   const notDrawn = outcomes
     .filter((outcome) => !drawn.includes(outcome))
@@ -84,7 +98,6 @@ export const executeWebRun = async (
     reportRun(result, [], runtime.logger);
     const keptFrom = [...refused].toSorted();
     if (keptFrom.length > 0) runtime.logger.info(`the page was kept from: ${keptFrom.join(', ')}`);
-    const file = `${contract.reports}/${WEB_RUN_FILE}`;
     await runtime.fs.write(file, toBytes(runJson(result, [], { notDrawn, refused: keptFrom })));
     const red = result.rows.filter((row) => row.status.kind === 'red').length;
     if (red > 0) fail('red', `${red} flows red (${file})`);

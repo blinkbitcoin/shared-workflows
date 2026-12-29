@@ -15,6 +15,7 @@ export type ElementFields = {
   readonly attributes?: Readonly<Record<string, string>>;
   readonly style?: Readonly<Record<string, string>>;
   readonly value?: string;
+  readonly type?: string;
   readonly checked?: boolean;
   /** Whether what is around the element cuts it off, so it has a place but is not drawn. */
   readonly clipped?: boolean;
@@ -41,6 +42,7 @@ export class FakeElement {
   readonly computed: Record<string, string>;
   readonly checked: boolean | undefined;
   readonly value: string | undefined;
+  readonly type: string | undefined;
   readonly set: string[] = [];
   focused = false;
   parent: FakeElement | null = null;
@@ -56,6 +58,7 @@ export class FakeElement {
     this.computed = { ...STYLE, ...fields.style };
     this.checked = fields.checked;
     this.value = fields.value;
+    this.type = fields.type;
     this.rect = fields.at ?? [0, 0, 100, 20];
     this.lines = linesOf(fields, this.rect);
     this.text = fields.text ?? '';
@@ -68,8 +71,17 @@ export class FakeElement {
     return [this.text, ...this.children.map((child) => child.innerText)].join('');
   }
 
+  get textContent(): string {
+    // biome-ignore lint/performance/useDomNodeTextContent: the two are one here
+    return this.innerText;
+  }
+
   get childNodes(): unknown[] {
     return [{ nodeType: 3, nodeValue: this.text }, ...this.children];
+  }
+
+  get parentElement(): FakeElement | null {
+    return this.parent;
   }
 
   get disabled(): boolean {

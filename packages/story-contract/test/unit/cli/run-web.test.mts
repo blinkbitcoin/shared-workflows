@@ -40,6 +40,10 @@ const setUp = async (contract: Record<string, unknown> = { web }) => {
   return { runtime, runner, opened, phones, screen, cli, messages, report };
 };
 
+const noBrowser = async () => {
+  throw new Error('no browser');
+};
+
 describe('run --web', () => {
   it('plays the ready stories in the browser of the config, and reports them', async () => {
     const { runtime, runner, opened, phones, cli, messages, report } = await setUp();
@@ -94,6 +98,45 @@ describe('run --web', () => {
       assert.ok(messages().includes(`not in a browser: ${READY}: the phone draws it`));
       assert.deepEqual(report().notDrawn, [{ id: READY, reason: 'the phone draws it' }]);
     }
+  });
+
+  it('leaves no report of an earlier run when the browser does not start', async () => {
+    const { runtime } = await setUp();
+    const file = `${DIR}/reports/run-web.json`;
+    runtime.fs.files.set(file, new Uint8Array());
+    const argv = ['run', '--web', '--config', 'user-stories/c.mts'];
+    assert.equal(await runCli(argv, { ...runtime, openBrowser: noBrowser }), 1);
+    assert.equal(runtime.fs.files.has(file), false);
+  });
+
+  it('warns of a name in notDrawn no story has, when it looks at every story', async () => {
+    const warning = 'contract.web.notDrawn names no story: setings-044';
+    const { cli, messages } = await setUp({
+      web: { ...web, notDrawn: { 'setings-044': 'a typing error', 'security-001': 'no sensor' } },
+    });
+    assert.equal(await cli('--web', '--id', 'settings-044'), 0);
+    assert.ok(!messages().includes(warning));
+    assert.equal(await cli('--web', '--area', 'settings'), 0);
+    assert.ok(!messages().includes(warning));
+    assert.equal(await cli('--web'), 0);
+    assert.equal(messages().filter((message) => message.includes('names no story')).length, 1);
+    assert.ok(messages().includes(warning));
+  });
+
+  it('refuses the options of a run on a device', async () => {
+    const { phones, cli, messages } = await setUp();
+    for (const option of [
+      ['--runtime', '--dry-run'],
+      ['--device', 'emulator-5554'],
+      ['--coverage'],
+    ]) {
+      assert.notEqual(await cli('--web', ...option), 0);
+      assert.match(
+        String(messages().at(-1)),
+        /--dry-run, --device and --coverage are not for run --web/,
+      );
+    }
+    assert.equal(phones.length, 0);
   });
 
   it('needs the web section, and its options need it', async () => {

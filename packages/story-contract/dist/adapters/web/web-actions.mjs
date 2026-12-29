@@ -1,5 +1,5 @@
 const ACTIONS = {
-    launch: ({ clearState, stopApp }, { driver }) => stopApp === false && !clearState ? driver.phone.tell('foreground') : driver.open(clearState),
+    launch: ({ clearState, stopApp }, { driver }) => driver.launch({ clear: clearState, stop: stopApp !== false }),
     tap: ({ target }, { driver, to }) => driver.tap(to(target)),
     type: async ({ text, target }, { driver, to }) => {
         if (target !== null)

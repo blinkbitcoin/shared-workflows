@@ -16,7 +16,10 @@ story-contract fixtures --config user-stories/story-contract.config.mts &
 story-contract run --web --config user-stories/story-contract.config.mts --area send
 ```
 
-The browser is Google Chrome as installed on the computer, unless `browser` says otherwise.
+`playwright-core` 1.60 or newer: an older one fails the run by name. The browser is Google
+Chrome as installed on the computer, unless `browser` says otherwise.
+
+`--dry-run`, `--device` and `--coverage` are for a run on a device, and refused with `--web`.
 
 ## Config
 
@@ -29,7 +32,7 @@ contract: {
       safeArea: { top: 47, bottom: 24 }, // default 0 and 0: the status bar, the gesture bar
     },
     browser: 'chrome', // default; as Playwright's `channel` names it
-    workers: 4, // default: how many stories play at once
+    workers: 4, // default: how many stories play at once, a whole number
     // optional: fixtures that take the one there is of something from whoever has it
     exclusive: [{ fixture: 'account', param: 'username', unless: { kind: 'guest' } }],
     // optional: stories, or variants, a browser cannot show, each with why
@@ -42,7 +45,8 @@ contract: {
   A story whose fixture has the parameter, and none of the `unless` values, waits until the
   others are done, and then runs on its own.
 - **`notDrawn`**: a story id covers all its variants; a variant's own name covers that one.
-  Each is listed with its reason on every run.
+  Each is listed with its reason on every run. A name no story has is warned about, on a run of
+  every story.
 
 The fixture service's address is `STORY_FIXTURES_URL`, or `http://127.0.0.1:4010`.
 
@@ -60,30 +64,43 @@ The fixture service's address is `STORY_FIXTURES_URL`, or `http://127.0.0.1:4010
   be still, with no request unanswered and no `progressbar` on screen (5 seconds at most). A
   text gets 15 seconds to show; the first one after the app opens gets 60. Typing waits for a
   still screen too, so what a tap set off is done before the first key.
-- **An empty screen proves nothing.** A check that something is absent fails when nothing at
-  all is on screen, as after a crash.
+- **Maestro's own patience with what may not come.** An optional tap, and a `when` that asks for
+  something `visible` or `notVisible`, look for up to 7 seconds, counted from the last command
+  that did something to the app, as Maestro 2.12.0 does; after a launch, from what the app
+  first draws. So a condition that does not hold can take 7 seconds, and further
+  ones right after it take none.
+- **A page that stops answering** for 30 seconds, as in an endless loop, fails its story by name.
+  The other stories go on.
+- **A page the server refuses** (status 400 or more) is not the app: the launch fails.
+- **An empty screen proves nothing.** A check or a condition that something is absent fails when
+  nothing at all is on screen, as after a crash.
 - **Messages.** A target that only a message (`role="alert"`) covers gets 6 seconds for the
-  message to go, rather than the tap landing on another element that reads the same.
+  message to go, rather than the tap landing on another element that reads the same. What only a
+  message covers is not absent either.
 - **Scrolling to something** stops where Maestro's `centerElement` does: in the upper 70% of
   the screen on the way down, and in the lower 70% on the way up.
 - **Fixture flows.** After a fixture its `fixtureFlows` file runs: the same Maestro YAML a
-  phone runs, read by a small interpreter. A command, condition, selector or field it does not
-  know fails the story by name, and so does an `id` that is a pattern, but for `.*inputmethod.*`:
+  phone runs, read by a small interpreter. A file Maestro does not read (no `appId`, broken YAML,
+  two commands in one item) fails. A command, condition, selector or field it does not
+  know fails the story by name, and so do `env`, `onFlowStart` and `onFlowComplete`, a point in
+  pixels rather than percent, and an `id` that is a pattern, but for `.*inputmethod.*`:
   Android's keyboard, which is open while a field has the focus. `run-fixture.js` is the one script
   it can run.
 - **No launch offline.** The app's page comes over the network, so a story that opens the app
-  after it went offline fails by name.
+  after it went offline fails by name, with its state cleared or not.
 
 A story reads the screen as Maestro does: the whole text, label or hint must match, in its
-own case first. Only what is on screen and not covered counts. When a window
+own case first; a `testId` in its own case alone, and an `id` in a flow file in any. A password
+reads as dots, as on a phone. Only what is on screen and not covered counts. When a window
 (`role="dialog"` with `aria-modal`) is open, only the window counts. A link inside a sentence
 (`role="link"`) counts by itself as well as with its sentence, as on Android.
 
 ## Results
 
-- `<reports>/run-web.json`: the shape of `run.json`, with no flaky list, and two lists more:
+- `<reports>/run-web.json`: the shape of `run.json`, whose `flaky` list is always empty here, and
+  two lists more:
   `notDrawn` (each variant left out, with its reason) and `refused` (each address the page was
-  kept from).
+  kept from). A run that does not get to its end, as when the browser does not start, leaves none.
 - `<reports>/run-web-artifacts/<variant>/`: what a red story left, as `screen.png`,
   `screen.txt` (the texts on screen) and `console.log` (the page's console, and each address
   it was kept from). Every run first deletes the files of the last one; the folders stay, empty.
@@ -91,7 +108,7 @@ own case first. Only what is on screen and not covered counts. When a window
   checks, named by the step.
 
 A red story fails the command, and is not run again. One the browser or the page's server failed
-(it crashed, or refused a connection) is, once, and the run says which.
+(it crashed, refused a connection, or answered with an error) is, once, and the run says which.
 
 ## What the web build must do
 
@@ -120,3 +137,17 @@ keyboard. No story reads it, and what is under it still counts as seen.
 
 The rest follows from how react-native-web draws an app: `testID` becomes `data-testid`, and
 accessibility labels, roles and states become their ARIA attributes.
+
+A switch is found by its `testID` too, which react-native-web puts on the box around it: the box
+must hold that one switch and no text.
+
+## Known gaps
+
+Where a run in a browser differs from one on a phone:
+
+- **Covered by something other than a message.** A phone still lists an element that another view
+  of the same screen covers, so a check that it is absent fails there. Here it counts as absent:
+  the page does not say whether what covers it is a view or the next screen.
+- **How fast.** `duration` of a swipe, and `speed`, `timeout` and `centerElement` of
+  `scrollUntilVisible`, are read and not followed: every swipe takes the same time, and every
+  scroll ends with the element well inside the screen.

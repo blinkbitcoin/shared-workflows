@@ -1,10 +1,23 @@
+import { createRequire } from 'node:module';
 import { fail } from '../../domain/errors.mjs';
 import { PlaywrightPhone } from './playwright-phone.mjs';
+/** The oldest playwright-core a run in a browser works with. */
+const OLDEST = { major: 1, minor: 60 };
 /** The consumer's own Playwright: an optional peer, so only a run in a browser needs it. */
-const load = () => import('playwright-core');
+const load = async () => {
+    const { chromium } = await import('playwright-core');
+    const { version } = createRequire(import.meta.url)('playwright-core/package.json');
+    return { chromium, version };
+};
+const assertVersion = (version) => {
+    const [major = 0, minor = 0] = version.split('.').map(Number);
+    if (major < OLDEST.major || (major === OLDEST.major && minor < OLDEST.minor))
+        fail('config', `run --web needs playwright-core ${OLDEST.major}.${OLDEST.minor} or newer, not ${version}`);
+};
 /** Starts the browser the config names, with no window. */
 export const playwrightShop = async (config, playwright = load) => {
-    const { chromium } = await playwright().catch((error) => fail('config', `run --web needs the playwright-core package: ${error.message}`));
+    const { chromium, version } = await playwright().catch((error) => fail('config', `run --web needs the playwright-core package: ${error.message}`));
+    assertVersion(version);
     const browser = await chromium
         .launch({
         channel: config.browser,

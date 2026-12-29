@@ -19,8 +19,8 @@ export interface WebPhone {
     /** Moves what is under the middle of the screen by this many points; down is positive. */
     scroll(by: number): Promise<void>;
     type(text: string): Promise<void>;
-    /** Empties the focused field. */
-    erase(): Promise<void>;
+    /** Empties the focused field, or takes so many characters from its end. */
+    erase(characters?: number): Promise<void>;
     /** The keyboard's own key that ends the typing. */
     enter(): Promise<void>;
     /** Whether the keyboard is open: a field has the focus. */
@@ -41,6 +41,8 @@ export interface WebPhone {
         readonly width: number;
         readonly height: number;
     };
+    /** How many milliseconds have gone by on the phone's clock, from no moment in particular. */
+    elapsed(): number;
     pause(ms: number): Promise<void>;
     close(): Promise<void>;
 }

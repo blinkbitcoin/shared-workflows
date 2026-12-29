@@ -164,6 +164,14 @@ const positive = (value: string | undefined, option: string): number | null => {
   return number > 0 ? number : fail('usage', `--${option} takes a positive number, not "${value}"`);
 };
 
+/** A whole number from 1, or null when the option is not given. */
+const whole = (value: string | undefined, option: string): number | null => {
+  const number = positive(value, option);
+  return number === null || Number.isInteger(number)
+    ? number
+    : fail('usage', `--${option} takes a whole number, not "${value}"`);
+};
+
 /** A TCP port; 0 picks a free one. */
 const portOf = (value: string): number => {
   const port = Number(value);
@@ -221,6 +229,6 @@ export const parseCliArgs = (argv: readonly string[]): CliArgs => {
     coverage: values.coverage,
     web: values.web,
     shots: values.shots,
-    workers: positive(values.workers, 'workers'),
+    workers: whole(values.workers, 'workers'),
   };
 };

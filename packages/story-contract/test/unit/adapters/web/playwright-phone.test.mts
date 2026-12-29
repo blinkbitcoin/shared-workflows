@@ -19,7 +19,7 @@ const PUT = ['document', 'storyPhone', 'storyContractScreen', 'storyContractClic
 PUT.push('storyContractFocus', 'storyContractLoading');
 
 /** A browser that keeps what it is asked, in words. */
-const fakeBrowser = ({ focusable = true } = {}) => {
+const fakeBrowser = ({ focusable = true, status = 200, stuck = false } = {}) => {
   const done: string[] = [];
   const handlers = new Map<string, Handler>();
   const sealed: { outside?: Outside; route?: Handler; socket?: Handler } = {};
@@ -28,7 +28,10 @@ const fakeBrowser = ({ focusable = true } = {}) => {
   };
   const thePage = {
     on: (event: string, handler: Handler) => handlers.set(event, handler),
-    goto: (url: string) => note(`goto ${url}`),
+    goto: async (url: string) => {
+      await note(`goto ${url}`);
+      return url === 'about:blank' || status === 0 ? null : { status: () => status };
+    },
     evaluate: async (run: PageFunction, argument: unknown) => run(argument),
     waitForFunction: async (run: PageFunction) => {
       run(undefined);
@@ -59,7 +62,7 @@ const fakeBrowser = ({ focusable = true } = {}) => {
     newPage: async () => thePage,
     newCDPSession: async () => ({ send }),
     setOffline: (offline: boolean) => note(offline ? 'offline' : 'online'),
-    close: () => note('closed'),
+    close: () => (stuck ? new Promise(() => {}) : note('closed')),
   };
   const opened: unknown[] = [];
   const browser = {
@@ -74,7 +77,7 @@ const fakeBrowser = ({ focusable = true } = {}) => {
 
 const setUp = async (options?: Parameters<typeof fakeBrowser>[0]) => {
   const fake = fakeBrowser(options);
-  const phone = new PlaywrightPhone(fake.browser, config);
+  const phone = new PlaywrightPhone(fake.browser, config, 50);
   await phone.open({ clear: true });
   fake.done.length = 0;
   return { ...fake, phone };
@@ -108,6 +111,16 @@ describe('PlaywrightPhone: opening', () => {
       'Emulation.setSafeAreaInsetsOverride {"insets":{"top":20,"bottom":10,"left":0,"right":0}}';
     const goto = 'goto http://localhost:8083/app';
     assert.deepEqual(done, [insets, goto, goto, 'closed', insets, goto, 'closed']);
+  });
+
+  it('takes a page the server refuses for no app at all', async () => {
+    const { browser } = fakeBrowser({ status: 502 });
+    const phone = new PlaywrightPhone(browser, config);
+    await assert.rejects(phone.open({ clear: true, link: 'app://login?token=t1' }), {
+      message: 'the app’s page answered 502: http://localhost:8083/app',
+    });
+    // Playwright has no answer to tell of for a page it already had.
+    await new PlaywrightPhone(fakeBrowser({ status: 0 }).browser, config).open({ clear: true });
   });
 
   it('stops the app, and starts it with the link that opened it', async () => {
@@ -257,6 +270,40 @@ describe('PlaywrightPhone: using it', () => {
     await phone.type('more');
   });
 
+  it('erases as many characters as told, from the end', async () => {
+    const { phone, done } = await setUp();
+    page.document = { activeElement: { matches: () => true } };
+    await phone.erase(2);
+    assert.deepEqual(done, ['press End', 'press Backspace', 'press Backspace']);
+  });
+
+  it('tells how much time has gone by', async () => {
+    const { phone } = await setUp();
+    const before = phone.elapsed();
+    await new Promise((resume) => setTimeout(resume, 5));
+    assert.ok(phone.elapsed() - before >= 4);
+  });
+
+  it('gives up on a page that does not answer, and asks it nothing more', async () => {
+    const { phone, done } = await setUp();
+    const silent = { code: 'runner', message: 'the page has not answered for 0.05 seconds' };
+    page.storyContractScreen = () => new Promise(() => {});
+    await assert.rejects(phone.screen(), silent);
+    page.storyContractScreen = () => done.push('asked');
+    await assert.rejects(phone.screen(), silent);
+    await assert.rejects(phone.picture(), silent);
+    assert.deepEqual(done, []);
+    // A new page is asked again.
+    await phone.open({ clear: true });
+    await phone.screen();
+    assert.equal(done.at(-1), 'asked');
+  });
+
+  it('leaves a page that does not close to the browser', async () => {
+    const { phone } = await setUp({ stuck: true });
+    await phone.close();
+  });
+
   it('gives the first field the focus when none has it', async () => {
     const { phone, done } = await setUp({ focusable: false });
     page.document = { activeElement: null };
@@ -276,13 +323,14 @@ describe('PlaywrightPhone: using it', () => {
   it('does not launch the app offline: the page comes over the network', async () => {
     const { phone } = await setUp();
     await phone.setOnline(false);
-    await assert.rejects(phone.open({ clear: false }), {
-      code: 'unsupported',
-      message: 'a browser cannot launch the app offline',
-    });
-    // A new phone is online.
+    // Clearing the app's state does not put a phone back online.
+    for (const clear of [false, true])
+      await assert.rejects(phone.open({ clear }), {
+        code: 'unsupported',
+        message: 'a browser cannot launch the app offline',
+      });
+    await phone.setOnline(true);
     await phone.open({ clear: true });
-    await phone.open({ clear: false });
   });
 
   it('tells the page what a phone does, and fails when the page does not take it', async () => {

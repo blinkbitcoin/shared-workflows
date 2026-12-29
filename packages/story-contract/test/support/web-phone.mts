@@ -60,7 +60,8 @@ export class FakePhone implements WebPhone {
   drag = (from: Point, to: Point) => this.note(`drag ${shortly(from)} to ${shortly(to)}`);
   scroll = (by: number) => this.note(`scroll ${Math.round(by)}`);
   type = (text: string) => this.note(`type ${text}`);
-  erase = () => this.note('erase');
+  erase = (characters?: number) =>
+    this.note(characters === undefined ? 'erase' : `erase ${characters}`);
   enter = () => this.note('enter');
   hideKeyboard = () => this.note('hide keyboard');
   setOnline = (online: boolean) => this.note(online ? 'online' : 'offline');
@@ -71,6 +72,8 @@ export class FakePhone implements WebPhone {
   refused = () => ['https://outside.example'];
   busy = async () => this.now < this.busyUntil;
   close = () => this.note('close');
+
+  elapsed = () => this.now;
 
   async pause(ms: number): Promise<void> {
     this.now += ms;

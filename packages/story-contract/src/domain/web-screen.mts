@@ -28,9 +28,12 @@ export type ScreenNode = {
   readonly behindMessage?: true;
 };
 
-/** What to look for, as a `SelectorStrategy` answers it. */
+/**
+ * What to look for, as a `SelectorStrategy` answers it; or as a Maestro flow names an id
+ * (`flowId`), which matches in any case where an `id` is held to its own.
+ */
 export type WebTarget = {
-  readonly by: 'text' | 'label' | 'pattern' | 'id';
+  readonly by: 'text' | 'label' | 'pattern' | 'id' | 'flowId';
   readonly value: string;
 };
 
@@ -52,7 +55,7 @@ const isMatch = (node: ScreenNode, target: WebTarget, flags: string): boolean =>
   const whole = new RegExp(`^(?:${source})$`, flags);
   const texts = node.texts.map(spaced);
   const lines = texts.map((text) => text.replaceAll('\n', ' '));
-  const read = target.by === 'id' ? [node.id] : [...texts, ...lines];
+  const read = target.by === 'id' || target.by === 'flowId' ? [node.id] : [...texts, ...lines];
   const itself = (text: string) => target.by === 'pattern' && text === target.value;
   return read.some((text) => text !== '' && (whole.test(text) || itself(text)));
 };
@@ -71,19 +74,29 @@ const tappableFirst = (nodes: readonly ScreenNode[]): ScreenNode[] => [
   ...nodes.filter((node) => !node.clickable),
 ];
 
-/** What is in view and reads as the target: in its own case, or failing that in any. */
+/** Whose case never counts, so that a match says nothing of it. */
+const CASE_BLIND: ReadonlySet<WebTarget['by']> = new Set(['pattern', 'flowId']);
+
+/**
+ * What is in view and reads as the target: in its own case, or failing that in any, but for an
+ * id: one in another case is another element's.
+ */
 export const matchesOf = (nodes: readonly ScreenNode[], target: WebTarget): Matches => {
-  const exact = target.by === 'pattern' ? [] : innermost(nodes, target, 's');
-  if (exact.length > 0) return { nodes: tappableFirst(exact), caseDiffers: false };
+  const blind = CASE_BLIND.has(target.by);
+  const exact = blind ? [] : innermost(nodes, target, 's');
+  if (exact.length > 0 || target.by === 'id')
+    return { nodes: tappableFirst(exact), caseDiffers: false };
   const anyCase = tappableFirst(innermost(nodes, target, 'is'));
-  return { nodes: anyCase, caseDiffers: target.by !== 'pattern' && anyCase.length > 0 };
+  return { nodes: anyCase, caseDiffers: !blind && anyCase.length > 0 };
 };
 
+/** The screen as it is once the messages over it have gone. */
+const uncovered = (nodes: readonly ScreenNode[]): ScreenNode[] =>
+  nodes.map((node) => (node.behindMessage ? { ...node, at: node.box } : node));
+
 /** Whether what a tap on the target would go to, were no message shown, is behind one. */
-export const isBehindMessage = (nodes: readonly ScreenNode[], target: WebTarget): boolean => {
-  const uncovered = nodes.map((node) => (node.behindMessage ? { ...node, at: node.box } : node));
-  return matchesOf(uncovered, target).nodes[0]?.behindMessage === true;
-};
+export const isBehindMessage = (nodes: readonly ScreenNode[], target: WebTarget): boolean =>
+  matchesOf(uncovered(nodes), target).nodes[0]?.behindMessage === true;
 
 /** The target nearest below the anchor, or null. */
 export const belowOf = (
@@ -95,6 +108,16 @@ export const belowOf = (
   const below = matchesOf(nodes, target).nodes.filter((node) => node.box.y > top);
   return below.toSorted((a, b) => a.box.y - b.box.y)[0] ?? null;
 };
+
+/** Whether the target is on screen, under the anchor when there is one, a message over it or not. */
+export const isThere = (
+  nodes: readonly ScreenNode[],
+  target: WebTarget,
+  anchor: WebTarget | null,
+): boolean =>
+  anchor === null
+    ? matchesOf(uncovered(nodes), target).nodes.length > 0
+    : belowOf(uncovered(nodes), target, anchor) !== null;
 
 /** The switches the target labels: a row's title reads the same and is never one. */
 export const switchesOf = (nodes: readonly ScreenNode[], target: WebTarget): ScreenNode[] =>

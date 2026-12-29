@@ -9,5 +9,5 @@ export type FlowContext = {
     /** Asks the fixture service, as the fixture script does; the flow runs its own file after. */
     readonly ask: (name: string, params: FixtureParams) => Promise<void>;
 };
-/** Runs the commands of a flow file: its YAML document that is a list. */
+/** Runs the commands of a flow file. */
 export declare const runMaestroFlow: (file: string, context: FlowContext) => Promise<void>;

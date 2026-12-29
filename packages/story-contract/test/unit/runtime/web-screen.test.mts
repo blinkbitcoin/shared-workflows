@@ -18,6 +18,9 @@ const reader = require(FILE) as Reader;
 
 const read = (...children: FakeElement[]) => reader.readScreen(fakePage(...children));
 const textsOf = (...children: FakeElement[]) => read(...children).map(({ texts }) => texts);
+const ids = (nodes: ScreenNode[]) => nodes.map(({ id, checked }) => [id, checked]);
+const LABEL = { 'aria-label': 'Dark mode' };
+const SWITCH = { role: 'switch' };
 const WHITE = { backgroundColor: 'rgb(255, 255, 255)' };
 
 type Place = [x: number, y: number, width: number, height: number];
@@ -50,6 +53,42 @@ describe('readScreen: what an element is', () => {
     assert.deepEqual(textsOf(field, element({}), element({ text: '  ' })), [
       ['Amount', '0 SAT', '100'],
     ]);
+  });
+
+  it('reads no value of a checkbox, and of a password only how long it is', () => {
+    const box = (type: string) => element({ tag: 'INPUT', type, value: 'on', attributes: LABEL });
+    const pin = element({ tag: 'INPUT', type: 'password', value: '1234', attributes: LABEL });
+    assert.deepEqual(textsOf(box('checkbox'), box('radio'), pin), [
+      ['Dark mode'],
+      ['Dark mode'],
+      ['Dark mode', '••••'],
+    ]);
+  });
+
+  it('gives a switch the id of the box it is drawn in, as react-native-web draws one', () => {
+    const drawn = (...more: FakeElement[]) => {
+      const control = element({
+        tag: 'INPUT',
+        type: 'checkbox',
+        checked: true,
+        attributes: SWITCH,
+      });
+      return read(element({ attributes: { 'data-testid': 'dark' }, children: [...more, control] }));
+    };
+    assert.deepEqual(ids(drawn(element({}))), [
+      ['dark', null],
+      ['dark', true],
+    ]);
+    // A row that says something, or holds two, has an id of its own.
+    assert.deepEqual(ids(drawn(element({ text: 'Dark mode' }))).at(-1), ['', true]);
+    assert.deepEqual(ids(drawn(element({ tag: 'INPUT', type: 'text' }))).at(-1), ['', true]);
+    const own = element({
+      tag: 'INPUT',
+      type: 'checkbox',
+      checked: false,
+      attributes: { ...SWITCH, 'data-testid': 'own' },
+    });
+    assert.deepEqual(ids(read(element({ children: [own] }))), [['own', false]]);
   });
 
   it('reads a text once, whole, and a drawing’s own texts not at all', () => {

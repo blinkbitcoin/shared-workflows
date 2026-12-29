@@ -6,12 +6,14 @@ import { parseWebConfig, type WebConfig } from '../../../../src/domain/web-confi
 const config = parseWebConfig({ url: 'http://localhost:1' }) as WebConfig;
 
 type Load = NonNullable<Parameters<typeof playwrightShop>[1]>;
-const launching = (launch: (options: unknown) => Promise<unknown>) =>
-  (async () => ({ chromium: { launch } })) as unknown as Load;
+const launching = (launch: (options: unknown) => Promise<unknown>, version = '1.60.0') =>
+  (async () => ({ chromium: { launch }, version })) as unknown as Load;
 
 const no = async () => {
   throw new Error('not there');
 };
+
+const browser = async () => ({ close: async () => {} });
 
 describe('playwrightShop', () => {
   it('starts the browser the config names, and hands out phones of its size', async () => {
@@ -47,6 +49,16 @@ describe('playwrightShop', () => {
       code: 'runner',
       message: 'the browser "chrome" did not start: not there',
     });
+  });
+
+  it('names a playwright-core older than it can use', async () => {
+    for (const version of ['1.59.9', '0.99.0'])
+      await assert.rejects(playwrightShop(config, launching(browser, version)), {
+        code: 'config',
+        message: `run --web needs playwright-core 1.60 or newer, not ${version}`,
+      });
+    for (const version of ['1.60.0-alpha', '1.100.0', '2.0.0'])
+      await playwrightShop(config, launching(browser, version));
   });
 
   it('takes the consumer’s own playwright-core', async () => {

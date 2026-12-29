@@ -5,6 +5,7 @@ import type { WebTarget } from '../../../../src/domain/web-screen.mts';
 import { FakePhone, nodeOf, textNode } from '../../../support/web-phone.mts';
 
 const text = (value: string): WebTarget => ({ by: 'text', value });
+const id = (value: string): WebTarget => ({ by: 'id', value });
 const at = (y: number) => ({ box: { x: 0, y, width: 100, height: 20 } });
 
 /** A list longer than the screen: scrolling moves its rows, as far as it goes. */
@@ -100,6 +101,27 @@ describe('WebDriver: waiting', () => {
     assert.ok(phone.now - before >= GONE_MS);
   });
 
+  it('takes what only a message covers for still there', async () => {
+    const phone = new FakePhone([
+      textNode('Error', { at: null, behindMessage: true }),
+      textNode('Saved'),
+    ]);
+    const driver = new WebDriver(phone);
+    await assert.rejects(driver.absent(text('Error')), /"Error" is still on screen/);
+    phone.draw = ({ now }) => [
+      now < 10_000 ? textNode('Error', { at: null, behindMessage: true }) : textNode('Home'),
+    ];
+    await driver.absent(text('Error'));
+  });
+
+  it('still waits for the app to start after a look that found nothing', async () => {
+    const phone = new FakePhone([textNode('Splash')]);
+    const driver = new WebDriver(phone);
+    await assert.rejects(driver.show(text('Home'), 0));
+    phone.draw = ({ now }) => [textNode(now < 40_000 ? 'Splash' : 'Home')];
+    await driver.show(text('Home'));
+  });
+
   it('warns once of a text found only in another case', async () => {
     const driver = new WebDriver(new FakePhone([textNode('SEND')]));
     await driver.show(text('Send'));
@@ -149,6 +171,15 @@ describe('WebDriver: touching and checking', () => {
     await driver.expectEnabled(text('Next'), false);
     await assert.rejects(driver.expectEnabled(text('Next'), true), /"Next" is not enabled/);
     await assert.rejects(driver.expectEnabled(text('Back'), false), /"Back" is not disabled/);
+  });
+
+  it('finds a switch by its id, in its own case alone', async () => {
+    const driver = new WebDriver(
+      new FakePhone([nodeOf({ id: 'dark' }), nodeOf({ id: 'dark', checked: true, within: [0] })]),
+    );
+    await driver.expectSwitch(id('dark'), true);
+    await assert.rejects(driver.show(id('Dark')), /#Dark is not on screen/);
+    assert.deepEqual(driver.warnings(), []);
   });
 
   it('checks the state of a switch', async () => {

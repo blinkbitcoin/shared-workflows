@@ -12,7 +12,7 @@ const CHECKS = new Set([
     'expectEnabled',
     'expectSwitch',
 ]);
-const INFRASTRUCTURE = /has been closed|crashed|ERR_CONNECTION|ECONNREFUSED|fetch failed/;
+const INFRASTRUCTURE = /has been closed|crashed|ERR_CONNECTION|ECONNREFUSED|fetch failed|the app’s page answered/;
 /**
  * Whether the browser or the page's server failed, not the story. What this package says itself
  * never counts: it quotes the screen, which may read "crashed", and would be played again.
