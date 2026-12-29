@@ -1,0 +1,3 @@
+# The compiled package, committed because apps install it from a commit of this repository.
+# GitHub folds generated files in a pull request; test/unit/dist.test.mts holds them current.
+packages/story-contract/dist/** linguist-generated=true
