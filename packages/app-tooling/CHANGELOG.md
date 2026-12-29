@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.16.1](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.16.0...app-tooling-v0.16.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **app-tooling:** bump @biomejs/biome from 2.6.10 to 2.6.11 ([#307](https://github.com/blinkbitcoin/shared-workflows/issues/307)) ([9b11182](https://github.com/blinkbitcoin/shared-workflows/commit/9b111820cd7ff607a1e58a35996e219e58b26487))
+* **app-tooling:** bump @playwright/test from 1.65.2 to 1.66.0 ([#310](https://github.com/blinkbitcoin/shared-workflows/issues/310)) ([0670445](https://github.com/blinkbitcoin/shared-workflows/commit/0670445fcf0c2ffaf755db12aa4080f9eb02daeb))
+* **app-tooling:** bump knip ([#311](https://github.com/blinkbitcoin/shared-workflows/issues/311)) ([1e0b697](https://github.com/blinkbitcoin/shared-workflows/commit/1e0b6976cc9f07b9a58b90e19219fd3c3675daea))
+* **app-tooling:** bump lefthook from 2.3.2 to 2.3.3 in /packages/app-tooling/sync/dev-dependencies ([#309](https://github.com/blinkbitcoin/shared-workflows/issues/309)) ([b508d7b](https://github.com/blinkbitcoin/shared-workflows/commit/b508d7b3383be0bbff4dcc05143453f4e3828692))
+* **app-tooling:** bump oxlint from 1.96.0 to 1.98.0 in /packages/app-tooling/sync/dev-dependencies ([#308](https://github.com/blinkbitcoin/shared-workflows/issues/308)) ([e797a8d](https://github.com/blinkbitcoin/shared-workflows/commit/e797a8d553dcf0a89019d363bd7dcf2280d9da6c))
+* **lib:** let one process alone take a lock, and wait as long as asked for ([#321](https://github.com/blinkbitcoin/shared-workflows/issues/321)) ([0c72289](https://github.com/blinkbitcoin/shared-workflows/commit/0c722899c70933d0304275ddf046f073dff4a3f1))
+* **story-contract:** let propose run from the installed package, and correct the docs ([#323](https://github.com/blinkbitcoin/shared-workflows/issues/323)) ([f2a7a91](https://github.com/blinkbitcoin/shared-workflows/commit/f2a7a9108bfafa8a372ff0dd596b4d2ab3aa13fd))
+* **tooling:** move to shellcheck 0.12.0, and let no grep -q sit behind a pipe ([#322](https://github.com/blinkbitcoin/shared-workflows/issues/322)) ([2971d35](https://github.com/blinkbitcoin/shared-workflows/commit/2971d357dac5ef816ba0f48153faf7cb597814a7))
+
 ## [0.16.0](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.15.1...app-tooling-v0.16.0) (2026-12-21)
 
 

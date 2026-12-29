@@ -1,6 +1,6 @@
 {
   ".": "0.34.0",
-  "packages/app-tooling": "0.16.0",
+  "packages/app-tooling": "0.16.1",
   "packages/story-contract": "0.3.1",
   "packages/shard-runner": "0.2.0"
 }
