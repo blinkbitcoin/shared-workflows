@@ -178,12 +178,6 @@
       },
       "when": []
     },
-    "self-integration.yml": {
-      "always": {
-        "contents": "read"
-      },
-      "when": []
-    },
     "self-store-notes.yml": {
       "always": {
         "contents": "read",

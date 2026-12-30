@@ -78,16 +78,3 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-  # The integration scenarios, Android included, on the code of a release PR:
-  # self-release.yml releases nothing without them (check-release-tested.sh).
-  # Most of an hour, so on no other change. Only on the run self-release.yml
-  # starts by name, as a release PR an App opened gets a pull_request run too,
-  # and not for the two packages the scenarios do not use (the same two that
-  # script lets through).
-  integration:
-    name: Integration
-    if: >-
-      ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'release-please--')
-      && !endsWith(github.ref_name, '--components--story-contract')
-      && !endsWith(github.ref_name, '--components--shard-runner') }}
-    uses: ./.github/workflows/self-integration.yml

@@ -186,7 +186,7 @@ A count in a doc — how many scripts, how many tests — is marked so a test ca
 check it:
 
 ```markdown
-<sub><!--count:scripts-->200<!--/count-->+ scripts · <!--count:tests-->3200<!--/count-->+ tests</sub>
+<sub><!--count:scripts-->200<!--/count-->+ scripts · <!--count:tests-->3300<!--/count-->+ tests</sub>
 ```
 
 `test/docs-facts.bats` derives each one from the repository and fails when they
@@ -301,12 +301,13 @@ names, and the consumer pins not reused for 14 days. It leaves the mirrors,
 the template and the test authority alone, and refuses while a run holds its
 lock. A replay that then misses a removed entry says to record again.
 
-`self-integration.yml` runs both sets every night on `ubuntu-latest`, a job
-each, and on dispatch; a scenario the runner cannot run fails there instead of
-being skipped (`INTEGRATION_FAIL_ON_SKIP=1`). A failed night opens an issue,
-which the next green one closes (`self-scheduled-runs.yml`). `self-ci.yml` runs
-it on a release PR's branch too, and `self-release.yml` tags no merged release
-whose code did not pass both sets ("When a release is held back", below). It
+`self-integration.yml` runs both sets on `ubuntu-latest`, a job each, on every
+push to `main`, every night and on dispatch. While one run of `main` is going,
+only the newest push after it waits, so a busy hour tests its last commit and
+not each one; a merged release PR always gets a run of its own. A failed run
+opens an issue, which the next green one closes (`self-failing-runs.yml`), and
+`self-release.yml` tags no merged release whose code did not pass both sets
+("When a release is held back", below). It
 restores the recording store and the action mirrors with
 `actions/cache/restore`, keyed on what changes a recording (the template's
 commit and migrations, `versions.json`, app-tooling's `package.json`, the
@@ -341,8 +342,7 @@ make watch-integration ARGS='--run .integration/<run>'  # a given run, finished 
 
 Each scenario is one line: its **name**; its **state** (`queued` before its
 `act.jsonl` has a line, `running`, then `PASS`, `FAIL`, `ERROR` for a setup
-error, or `timeout`, from the `result` file its cell writes when it ends, or
-`skipped` for one that needs KVM on a host without it); the
+error, or `timeout`, from the `result` file its cell writes when it ends); the
 **time**, elapsed while it runs and the cell's duration once it ends, with
 `/limit` when the cell's `limit` file says how long it may take
 (`142s/450s`); and the **detail**, the job and step it is in while running or,
@@ -462,9 +462,10 @@ one process at a time holds locked; every checkout on the machine reaches the
 same caches, so the run lock is the machine's (below). A run's cleanup leaves the caches;
 `ARGS=--refresh-cache` empties those of the scenarios it runs, and
 `ARGS=--record` does the same, so what it records is everything a cold run
-asks for. The slow set builds Android twice: `publish-internal` calls `build-android.yml`
-itself and asserts its artifacts, so there is no scenario of its own for it, and
-`test-e2e-android` builds the debug APK through `test-e2e.yml`.
+asks for. The slow set is `publish-internal`: it calls `build-android.yml`
+itself and asserts its artifacts, so there is no scenario of its own for it.
+`test-e2e.yml` has none, because it needs an emulator or a simulator:
+`self-smoke.yml` runs it weekly on GitHub's own machines.
 
 What act runs is this working tree as it is on disk, uncommitted and
 untracked files included, ignored ones left out:
@@ -892,21 +893,33 @@ merge skipped it.
 
 #### When a release is held back
 
-The first job of `self-release.yml`, `Tested`, reads every merged release PR
-that has no tag yet and fails unless its code passed both sets of the
-integration scenarios (`scripts/self/check-release-tested.sh`). While it fails,
-nothing is tagged, published or rebuilt, on later pushes too. The usual cause is
-a release PR merged before its `Integration` jobs were done, so wait for them.
-To let a held release through, test the commit it merged and then run the failed
-job again; the job prints both commands with their values:
+Merge a release PR whenever you like, and several in any order. Its
+`Release / Tested on main` status says what happens next:
 
-```sh
-git push origin <merge commit>:refs/heads/scratch/release-<number>
-gh workflow run self-integration.yml --repo blinkbitcoin/shared-workflows --ref scratch/release-<number>
-```
+| Status | The integration scenarios on `main` | Merging the release PR |
+|---|---|---|
+| Success | passed | releases at once |
+| Pending | are still running | releases by itself when they pass |
+| Failure | failed | releases nothing: fix `main` first |
 
-Releases of `story-contract` and `shard-runner` pass without them: no scenario
-uses either package.
+The first job of `self-release.yml`, `Tested`, decides it
+(`scripts/self/check-release-tested.sh`). release-please changes only version
+numbers and changelogs, so a release counts as tested when the commit under it
+passed; a release PR with any other change in it has to pass on its own.
+release-please tags every merged release PR at once, so one that waits holds
+the others back too, and nothing is tagged or rebuilt until it is through.
+
+A release merged while `main` was broken stays held, since its code is broken,
+and it needs a person:
+
+- **The cause was outside this repository** (a registry was down): run the
+  failed jobs of that commit's `Self integration` run again. The release goes
+  out when they pass.
+- **The code was at fault:** drop that version. Revert the release PR's commit
+  in a pull request, together with or after the fix; once it is merged, take the
+  label `autorelease: pending` off the old release PR and run the failed
+  `Tested` job again. release-please then opens a new release PR for the same
+  version, with the fix in it.
 
 The job then packs the package once (`scripts/self/pack-app-tooling.sh`),
 attests that tarball with `actions/attest-build-provenance`, and publishes the

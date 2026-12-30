@@ -1,149 +1,245 @@
 #!/usr/bin/env bats
 load test_helper
 
-# scripts/self/check-release-tested.sh: self-release.yml's first job. A merged
-# release PR release-please has not tagged yet is released only when the code it
-# merged passed every integration set. gh is a fake that answers from files:
-# prs.json, tree-<sha> and checks-<sha> (completed_at, conclusion, name).
+# scripts/self/check-release-tested.sh: whether the code of a release passed
+# the integration scenarios on main. gh is a fake that answers from JSON files
+# through the script's own --jq: merged.json and open.json (gh pr list),
+# commit-<sha> and checks-<sha>. The commits are named by their place on main:
+# base, then the release commits on top of it.
 SCRIPT="$REPO_ROOT/scripts/self/check-release-tested.sh"
 
 setup() {
-  export GH_REPO=owner/tools FAKE="$BATS_TEST_TMPDIR/fake"
+  require_cmd jq
+  export GH_REPO=owner/tools TRIGGER=push FAKE="$BATS_TEST_TMPDIR/fake" GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out"
   mkdir -p "$FAKE"
+  : > "$GITHUB_OUTPUT"
+  printf '[]' > "$FAKE/merged.json"
+  printf '[]' > "$FAKE/open.json"
   stub_cmd gh - <<'EOF'
-all="$*"
+all="$*" expression=. file=""
 case "$all" in
-  "pr list "*) [ -f "$FAKE/prs.json" ] || exit 1; cat "$FAKE/prs.json" ;;
-  *"/git/commits/"*) sha="${all#*git/commits/}"; cat "$FAKE/tree-${sha%% *}" ;;
-  *"/check-runs"*) sha="${all#*commits/}"; cat "$FAKE/checks-${sha%%/*}" ;;
-  *) echo "unexpected: $*" >&2; exit 9 ;;
+  "pr list "*"--state merged"*) file=merged.json ;;
+  "pr list "*"--state open"*) file=open.json ;;
+  *"/statuses/"*) exit 0 ;;
+  *"/check-runs"*) file="${all#*commits/}"; file="checks-${file%%/*}" ;;
+  *"/commits/"*) file="${all#*commits/}"; file="commit-${file%% *}" ;;
+  *) echo "unexpected: $all" >&2; exit 9 ;;
 esac
+while [ "$#" -gt 0 ]; do [ "$1" != --jq ] || expression="$2"; shift; done
+[ -f "$FAKE/$file" ] || exit 1
+jq -r "$expression" "$FAKE/$file"
 EOF
+  commit base old '[{"filename":"scripts/ci/x.sh","patch":"@@\n+x"}]'
+  checks base
 }
 
-# release NUMBER COMPONENT HEAD MERGE - one merged, untagged release PR.
-release() {
-  printf '[{"number":%s,"headRefName":"release-please--branches--main--components--%s","headRefOid":"%s","mergeCommit":{"oid":"%s"}}]' "$@" > "$FAKE/prs.json"
+commit() { printf '{"sha":"%s","parents":[{"sha":"%s"}],"files":%s}' "$@" > "$FAKE/commit-$1"; }
+# release_commit SHA PARENT - what release-please writes for app-tooling.
+release_commit() {
+  commit "$1" "$2" '[{"filename":".release-please-manifest.json","patch":"@@\n-a\n+b"},{"filename":"packages/app-tooling/CHANGELOG.md","patch":"@@\n+x"},{"filename":"packages/app-tooling/package.json","patch":"@@ -1,4 +1,4 @@\n {\n-  \"version\": \"0.16.1\",\n+  \"version\": \"0.17.0\",\n   \"type\": \"module\""}]'
+  checks "$1"
 }
-tree() { printf '%s\n' "$2" > "$FAKE/tree-$1"; }
-checks() { local sha="$1"; shift; printf '%s\n' "$@" > "$FAKE/checks-$sha"; }
-row() { printf '%s\t%s\t%s' "$@"; }
+# checks SHA [ID STATUS CONCLUSION SET]... - the check runs on SHA, listed as given.
+checks() {
+  local sha="$1" rows="" separator=""
+  shift
+  while [ "$#" -gt 0 ]; do
+    rows+="$separator{\"id\":$1,\"status\":\"$2\",\"conclusion\":$([ "$3" = - ] && echo null || echo "\"$3\""),\"name\":\"Scenarios ($4)\"}"
+    separator=,
+    shift 4
+  done
+  printf '{"check_runs":[%s,{"id":99,"status":"completed","conclusion":"failure","name":"Checks / CI"}]}' "$rows" | sed 's/\[,/[/' > "$FAKE/checks-$sha"
+}
+passed() { checks "$1" 1 completed success default 2 completed success slow; }
+# merged [NUMBER COMPONENT MERGE]... / open_pr NUMBER HEAD
+merged() {
+  local rows="" separator=""
+  while [ "$#" -gt 0 ]; do
+    rows+="$separator{\"number\":$1,\"headRefName\":\"release-please--branches--main--components--$2\",\"mergeCommit\":{\"oid\":\"$3\"}}"
+    separator=,
+    shift 3
+  done
+  printf '[%s]' "$rows" > "$FAKE/merged.json"
+}
+open_pr() { printf '[{"number":%s,"headRefOid":"%s"}]' "$@" > "$FAKE/open.json"; }
+output_of() { sed -n "s/^$1=//p" "$GITHUB_OUTPUT"; }
+decision() { run bash "$SCRIPT" merged; }
 
-@test "with no merged release PR waiting for its tag there is nothing to hold back" {
-  printf '[]' > "$FAKE/prs.json"
-  run bash "$SCRIPT"
+@test "a push with no merged release waiting lets release-please update its PRs" {
+  decision
   [ "$status" -eq 0 ] || fail "status $status: $output"
-  contains "$output" "no release is waiting" || fail "$output"
+  [ "$(output_of go)" = true ] || fail "release-please is held for nothing: $(cat "$GITHUB_OUTPUT")"
+  [ "$(output_of commits)" = "{}" ] || fail "$(cat "$GITHUB_OUTPUT")"
   contains "$(stub_calls gh)" "autorelease: pending" || fail "it does not ask for release-please's own label: $(stub_calls gh)"
 }
 
-@test "a release whose PR merged the same code that passed both sets goes ahead" {
-  release 7 shared-workflows head merge
-  tree head T1; tree merge T1
-  checks merge ""
-  checks head "$(row 2026-01-01T01:00:00Z success 'Integration / Scenarios (default)')" "$(row 2026-01-01T01:30:00Z success 'Integration / Scenarios (slow)')"
-  run bash "$SCRIPT"
+@test "a finished test run with no release waiting starts nothing: every open release PR would be rebuilt for it" {
+  TRIGGER=workflow_run decision
   [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ "$(output_of go)" = false ] || fail "$(cat "$GITHUB_OUTPUT")"
+}
+
+@test "a release on tested code goes at once, and hands on the commit to publish" {
+  passed base
+  release_commit m1 base
+  merged 7 app-tooling m1
+  decision
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ "$(output_of go)" = true ] || fail "$output"
+  [ "$(output_of commits)" = '{"app-tooling":"m1"}' ] || fail "$(cat "$GITHUB_OUTPUT")"
+}
+
+@test "two releases merged one after the other need one tested commit between them" {
+  passed base
+  release_commit m1 base
+  release_commit m2 m1
+  merged 8 shared-workflows m2 7 app-tooling m1
+  decision
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ "$(output_of go)" = true ] || fail "$output"
+  [ "$(output_of commits | jq -cS .)" = '{"app-tooling":"m1","shared-workflows":"m2"}' ] || fail "$(cat "$GITHUB_OUTPUT")"
+}
+
+@test "a release whose tests are running, or have not started, waits without failing" {
+  release_commit m1 base
+  merged 7 app-tooling m1
+  checks m1 1 completed success default 2 in_progress - slow
+  decision
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ "$(output_of go)" = false ] || fail "released before its tests ended: $output"
   contains "$output" "#7" || fail "$output"
+  contains "$output" "waits" || fail "$output"
+  checks m1
+  : > "$GITHUB_OUTPUT"
+  decision
+  [ "$(output_of go)" = false ] || fail "released without a single test: $output"
 }
 
-@test "the merge commit's own run counts too, started by hand under the workflow's own job names" {
-  release 7 app-tooling head merge
-  tree head T0; tree merge T1
-  checks merge "$(row 2026-01-01T01:00:00Z success 'Scenarios (default)')" "$(row 2026-01-01T01:30:00Z success 'Scenarios (slow)')"
-  run bash "$SCRIPT"
-  [ "$status" -eq 0 ] || fail "status $status: $output"
-}
-
-@test "a failed set holds the release back, naming the PR, the set and how to try again" {
-  release 7 shared-workflows head merge
-  tree head T1; tree merge T1
-  checks merge ""
-  checks head "$(row 2026-01-01T01:00:00Z success 'Integration / Scenarios (default)')" "$(row 2026-01-01T01:30:00Z failure 'Integration / Scenarios (slow)')"
-  run bash "$SCRIPT"
+@test "a release whose own run failed is refused, naming the PR and the set, and nothing goes" {
+  release_commit m1 base
+  merged 7 app-tooling m1
+  checks m1 1 completed success default 2 completed failure slow
+  decision
   [ "$status" -eq 1 ] || fail "status $status: $output"
+  [ "$(output_of go)" = false ] || fail "$(cat "$GITHUB_OUTPUT")"
   contains "$output" "::error::" || fail "no annotation: $output"
-  contains "$output" "#7" || fail "the PR is not named: $output"
-  contains "$output" "slow: failure" || fail "the set is not named: $output"
-  not_contains "$output" "default: " || fail "the set that passed is blamed: $output"
-  contains "$output" "git push origin merge:refs/heads/scratch/release-7" || fail "no way to test that commit: $output"
-  contains "$output" "gh workflow run self-integration.yml --repo owner/tools --ref scratch/release-7" || fail "no way to start the run: $output"
+  contains "$output" "#7" || fail "$output"
+  contains "$output" "slow" || fail "the set is not named: $output"
+  contains "$output" "When a release is held back" || fail "no way on is named: $output"
 }
 
-@test "a set that never ran, is still running or was skipped holds the release back" {
-  release 7 shared-workflows head merge
-  tree head T1; tree merge T1
-  checks merge ""
-  checks head "$(row 2026-01-01T01:00:00Z success 'Integration / Scenarios (default)')"
-  run bash "$SCRIPT"
+@test "a run cut off at its time limit is a failure, and one that is being repeated is not yet" {
+  release_commit m1 base
+  merged 7 app-tooling m1
+  checks m1 1 completed success default 2 completed cancelled slow
+  decision
   [ "$status" -eq 1 ] || fail "status $status: $output"
-  contains "$output" "slow: no result" || fail "$output"
-  contains "$(stub_calls gh)" 'select(.status == "completed" and .conclusion != "skipped")' || fail "running and skipped checks are read as results: $(stub_calls gh)"
+  checks m1 1 completed success default 2 completed cancelled slow 3 queued - slow
+  decision
+  [ "$status" -eq 0 ] || fail "status $status: $output"
 }
 
 @test "the newest result of a set decides, whatever order GitHub lists them in" {
-  release 7 shared-workflows head merge
-  tree head T1; tree merge T1
-  checks merge ""
-  local d="Integration / Scenarios (default)" s="Integration / Scenarios (slow)"
-  checks head "$(row 2026-01-01T05:00:00Z success "$s")" "$(row 2026-01-01T01:00:00Z failure "$s")" "$(row 2026-01-01T01:00:00Z success "$d")"
-  run bash "$SCRIPT"
-  [ "$status" -eq 0 ] || fail "a later pass does not count: $output"
-  checks head "$(row 2026-01-01T05:00:00Z failure "$s")" "$(row 2026-01-01T01:00:00Z success "$s")" "$(row 2026-01-01T01:00:00Z success "$d")"
-  run bash "$SCRIPT"
+  release_commit m1 base
+  merged 7 app-tooling m1
+  checks m1 1 completed success default 9 completed success slow 2 completed failure slow
+  decision
+  [ "$(output_of go)" = true ] || fail "a repeated run that passed does not count: $output"
+  checks m1 1 completed success default 10 completed failure slow 2 completed success slow
+  decision
   [ "$status" -eq 1 ] || fail "an older pass hides a later failure: $output"
 }
 
-@test "a PR that passed on other code than it merged is held back" {
-  release 7 shared-workflows head merge
-  tree head T0; tree merge T1
-  checks merge ""
-  checks head "$(row 2026-01-01T01:00:00Z success 'Integration / Scenarios (default)')" "$(row 2026-01-01T01:30:00Z success 'Integration / Scenarios (slow)')"
-  run bash "$SCRIPT"
-  [ "$status" -eq 1 ] || fail "status $status: $output"
-  contains "$output" "not the code it merged" || fail "$output"
+@test "a finished result stands while the same code is tested again" {
+  release_commit m1 base
+  merged 7 app-tooling m1
+  checks m1 1 completed success default 2 completed success slow 3 in_progress - slow
+  decision
+  [ "$(output_of go)" = true ] || fail "$output"
 }
 
-@test "story-contract and shard-runner are released without the scenarios, which use neither" {
-  for component in story-contract shard-runner; do
-    release 8 "$component" head merge
-    run bash "$SCRIPT"
-    [ "$status" -eq 0 ] || fail "$component: status $status: $output"
-    contains "$output" "$component" || fail "$output"
+@test "a release commit that changes more than versions and changelogs is not covered by the tests before it" {
+  passed base
+  merged 7 app-tooling m1
+  local files
+  for files in \
+    '[{"filename":"CHANGELOG.md","patch":"@@\n+x"},{"filename":"scripts/ci/x.sh","patch":"@@\n+x"}]' \
+    '[{"filename":"packages/app-tooling/package.json","patch":"@@\n-  \"version\": \"1\",\n+  \"version\": \"2\",\n+  \"left-pad\": \"1.0.0\","}]' \
+    '[{"filename":"packages/app-tooling/package.json"}]' \
+    '[{"filename":"test/fixtures/x/CHANGELOG.md","patch":"@@\n+x"}]' \
+    '[]'; do
+    commit m1 base "$files"
+    checks m1
+    : > "$GITHUB_OUTPUT"
+    decision
+    [ "$(output_of go)" = false ] || fail "released on another commit's tests: $files"
   done
-  not_contains "$(stub_calls gh)" "check-runs" || fail "their checks were read for nothing"
 }
 
-@test "one untested release among several stops them all, and every one is judged" {
-  printf '[{"number":7,"headRefName":"x--components--shared-workflows","headRefOid":"a","mergeCommit":{"oid":"b"}},{"number":9,"headRefName":"x--components--app-tooling","headRefOid":"c","mergeCommit":{"oid":"d"}}]' > "$FAKE/prs.json"
-  for sha in a b c d; do tree "$sha" T1; checks "$sha" ""; done
-  run bash "$SCRIPT"
-  [ "$status" -eq 1 ] || fail "status $status: $output"
-  contains "$output" "#7" || fail "$output"
-  contains "$output" "#9" || fail "$output"
+@test "one waiting release holds the others, since release-please tags all of them at once" {
+  passed base
+  release_commit m1 base
+  commit fix m1 '[{"filename":"scripts/ci/x.sh","patch":"@@\n+x"}]'
+  checks fix
+  release_commit m2 fix
+  merged 7 app-tooling m1 8 shared-workflows m2
+  decision
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ "$(output_of go)" = false ] || fail "$output"
+}
+
+@test "an open release PR shows whether the main it is built on has passed" {
+  release_commit head base
+  open_pr 7 head
+  run bash "$SCRIPT" open
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$(stub_calls gh)" "statuses/head -f state=pending -f context=Release / Tested on main" || fail "$(stub_calls gh)"
+  passed base
+  run bash "$SCRIPT" open
+  contains "$(stub_calls gh)" "statuses/head -f state=success" || fail "$(stub_calls gh)"
+  checks base 1 completed failure default 2 completed success slow
+  run bash "$SCRIPT" open
+  [ "$status" -eq 0 ] || fail "a failed main is the PR's news, not this job's: $output"
+  contains "$(stub_calls gh)" "statuses/head -f state=failure" || fail "$(stub_calls gh)"
+}
+
+@test "an open release PR somebody added code to is marked failed, whatever main did" {
+  passed base
+  commit head base '[{"filename":"scripts/ci/x.sh","patch":"@@\n+x"}]'
+  open_pr 7 head
+  run bash "$SCRIPT" open
+  contains "$(stub_calls gh)" "statuses/head -f state=failure" || fail "$(stub_calls gh)"
+  contains "$(stub_calls gh)" "more than versions and changelogs" || fail "$(stub_calls gh)"
 }
 
 @test "an answer GitHub does not give is a failure, never a pass" {
-  run bash "$SCRIPT"
+  rm "$FAKE/merged.json"
+  decision
   [ "$status" -ne 0 ] || fail "passed without the PR list: $output"
   contains "$output" "could not list" || fail "$output"
-  release 7 shared-workflows head merge
-  run bash "$SCRIPT"
+  merged 7 app-tooling m1
+  decision
   [ "$status" -ne 0 ] || fail "passed without the checks: $output"
-  contains "$output" "could not read the checks" || fail "$output"
-  checks merge ""
-  run bash "$SCRIPT"
-  [ "$status" -ne 0 ] || fail "passed without the code to compare: $output"
-  contains "$output" "could not read the code" || fail "$output"
-  tree merge T1; tree head T1
-  run bash "$SCRIPT"
-  [ "$status" -ne 0 ] || fail "passed without the PR's checks: $output"
-  contains "$output" "could not read the checks of head" || fail "$output"
+  contains "$output" "could not read the checks of m1" || fail "$output"
+  checks m1
+  decision
+  [ "$status" -ne 0 ] || fail "passed without the commit: $output"
+  contains "$output" "could not read commit m1" || fail "$output"
+  release_commit m1 gone
+  decision
+  [ "$status" -ne 0 ] || fail "passed without the checks before it: $output"
+  contains "$output" "could not read the checks of gone" || fail "$output"
+  [ -z "$(output_of go | grep true || true)" ] || fail "a release was let through: $(cat "$GITHUB_OUTPUT")"
+  open_pr 7 nowhere
+  run bash "$SCRIPT" open
+  [ "$status" -ne 0 ] || fail "an open PR was judged without its commit: $output"
 }
 
-@test "GH_REPO is required" {
-  unset GH_REPO
-  run bash "$SCRIPT"
+@test "GH_REPO is required, and so is one of the two modes" {
+  run env -u GH_REPO bash "$SCRIPT" merged
   [ "$status" -ne 0 ] || fail "ran without a repository"
   contains "$output" "GH_REPO" || fail "$output"
+  run bash "$SCRIPT"
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "usage" || fail "$output"
 }

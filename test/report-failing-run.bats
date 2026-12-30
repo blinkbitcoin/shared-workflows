@@ -1,17 +1,17 @@
 #!/usr/bin/env bats
 load test_helper
 
-# scripts/self/report-scheduled-run.sh: one issue per scheduled workflow, open
-# while its scheduled runs fail. gh is a fake answering from issues.json (the
-# open issues) and jobs (the failed jobs' lines).
-SCRIPT="$REPO_ROOT/scripts/self/report-scheduled-run.sh"
+# scripts/self/report-failing-run.sh: one issue per workflow, open while
+# its runs on main fail. gh is a fake answering from issues.json (the open
+# issues) and jobs (the run's jobs, as GitHub lists them).
+SCRIPT="$REPO_ROOT/scripts/self/report-failing-run.sh"
 
 setup() {
   export FAKE="$BATS_TEST_TMPDIR/fake"
   export GH_REPO=owner/tools RUN_ID=42 WORKFLOW_NAME="Self smoke" CONCLUSION=failure RUN_URL=https://github.com/owner/tools/actions/runs/42
   mkdir -p "$FAKE"
   printf '[]' > "$FAKE/issues.json"
-  printf -- '- Checks / Contract: Check the consumer contract\n' > "$FAKE/jobs"
+  printf '{"jobs":[{"name":"Changes","conclusion":"success","steps":[{"name":"Classify","conclusion":"success"}]},{"name":"Checks / Contract","conclusion":"failure","steps":[{"name":"Set up job","conclusion":"success"},{"name":"Check the consumer contract","conclusion":"failure"}]}]}' > "$FAKE/jobs"
   stub_cmd gh - <<'EOF'
 case "$1 $2" in
   "issue list") [ ! -f "$FAKE/list-fails" ] || exit 1; cat "$FAKE/issues.json" ;;
@@ -26,13 +26,14 @@ EOF
 @test "the first failure opens an issue naming the workflow, the failed jobs and the run" {
   run bash "$SCRIPT"
   [ "$status" -eq 0 ] || fail "status $status: $output"
-  contains "$(stub_calls gh)" "issue create --repo owner/tools --title Scheduled run failing: Self smoke" || fail "$(stub_calls gh)"
-  contains "$(cat "$FAKE/body")" "Checks / Contract: Check the consumer contract" || fail "the job is not named: $(cat "$FAKE/body")"
+  contains "$(stub_calls gh)" "issue create --repo owner/tools --title Failing on main: Self smoke" || fail "$(stub_calls gh)"
+  contains "$(cat "$FAKE/body")" "- Checks / Contract: Check the consumer contract" || fail "the job is not named: $(cat "$FAKE/body")"
+  not_contains "$(cat "$FAKE/body")" "Changes" || fail "a job that passed is listed: $(cat "$FAKE/body")"
   contains "$(cat "$FAKE/body")" "$RUN_URL" || fail "no link to the run: $(cat "$FAKE/body")"
 }
 
 @test "a later failure adds to the open issue instead of opening another" {
-  printf '[{"number":5,"title":"Scheduled run failing: Self smoke"},{"number":4,"title":"Scheduled run failing: Self integration"}]' > "$FAKE/issues.json"
+  printf '[{"number":5,"title":"Failing on main: Self smoke"},{"number":4,"title":"Failing on main: Self integration"}]' > "$FAKE/issues.json"
   run bash "$SCRIPT"
   [ "$status" -eq 0 ] || fail "status $status: $output"
   contains "$(stub_calls gh)" "issue comment 5 --repo owner/tools" || fail "$(stub_calls gh)"
@@ -41,7 +42,7 @@ EOF
 }
 
 @test "another workflow's issue is left alone, and only issues the workflow's own token opened are read" {
-  printf '[{"number":4,"title":"Scheduled run failing: Self smoke test"}]' > "$FAKE/issues.json"
+  printf '[{"number":4,"title":"Failing on main: Self smoke test"}]' > "$FAKE/issues.json"
   run bash "$SCRIPT"
   [ "$status" -eq 0 ] || fail "status $status: $output"
   contains "$(stub_calls gh)" "issue create" || fail "the other issue was taken for this one: $(stub_calls gh)"
@@ -53,7 +54,7 @@ EOF
   run bash "$SCRIPT"
   [ "$status" -eq 0 ] || fail "status $status: $output"
   not_contains "$(stub_calls gh)" "issue close" || fail "$(stub_calls gh)"
-  printf '[{"number":5,"title":"Scheduled run failing: Self smoke"}]' > "$FAKE/issues.json"
+  printf '[{"number":5,"title":"Failing on main: Self smoke"}]' > "$FAKE/issues.json"
   run bash "$SCRIPT"
   [ "$status" -eq 0 ] || fail "status $status: $output"
   contains "$(stub_calls gh)" "issue close 5 --repo owner/tools" || fail "$(stub_calls gh)"
@@ -70,6 +71,17 @@ EOF
   done
 }
 
+@test "a run a newer push replaced before it began is no failure" {
+  local jobs
+  for jobs in '{"jobs":[]}' '{"jobs":[{"name":"Scenarios (slow)","conclusion":"cancelled","steps":[]}]}'; do
+    printf '%s' "$jobs" > "$FAKE/jobs"
+    CONCLUSION=cancelled run bash "$SCRIPT"
+    [ "$status" -eq 0 ] || fail "status $status: $output"
+    contains "$output" "replaced by a newer run" || fail "$output"
+    [ ! -f "$FAKE/body" ] || fail "an issue was written for $jobs"
+  done
+}
+
 @test "a skipped run changes nothing" {
   CONCLUSION=skipped run bash "$SCRIPT"
   [ "$status" -eq 0 ] || fail "status $status: $output"
@@ -78,7 +90,7 @@ EOF
 }
 
 @test "a failure with no failed job to name still says so" {
-  : > "$FAKE/jobs"
+  printf '{"jobs":[]}' > "$FAKE/jobs"
   run bash "$SCRIPT"
   [ "$status" -eq 0 ] || fail "status $status: $output"
   contains "$(cat "$FAKE/body")" "No job of the run is marked failed" || fail "$(cat "$FAKE/body")"

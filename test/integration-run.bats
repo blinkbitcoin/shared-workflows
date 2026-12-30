@@ -245,7 +245,6 @@ case "$1" in
         echo fake-container-id
         ;;
       *" -d "*) echo fake-container-id ;;
-      *"test -e /host-dev/kvm"*) [ -n "${FAKE_KVM:-}" ] || exit 1 ;;
       # The Android SDK's readiness check (FAKE_SDK_READY: provisioned) and
       # its provisioning, which exits FAKE_SDK_PROVISION_EXIT.
       *" test -f /opt/android-sdk/licenses/android-sdk-license "*) [ -n "${FAKE_SDK_READY:-}" ] || exit 1 ;;
@@ -1109,27 +1108,15 @@ BODY
   contains "$(docker_calls 'run --rm --name')" "--env GH_TELEMETRY=false --env DO_NOT_TRACK=1" || fail "gh's telemetry is not turned off: $(docker_calls 'run --rm --name')"
 }
 
-@test "a scenario that needs KVM is skipped, never passed, on a host without it, and runs with the device on a host with it" {
+@test "a scenario that needs what the harness does not know exits 2, naming it, and nothing is skipped" {
   scenario emulator
-  printf '{"needs": ["kvm"], "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/emulator/expect.json"
-  run bash "$SCRIPT" emulator hello
-  [ "$status" -eq 0 ] || fail "status $status: $output"
-  contains "$output" "skipped emulator: needs KVM (absent on this host)" || fail "the skip is not named: $output"
-  not_contains "$output" "PASS emulator" || fail "a skipped scenario passed: $output"
-  grep -qE '^emulator +skipped +0$' <<< "$output" || fail "the table does not say skipped: $output"
-  [ "$(cat "$(the_run)/emulator/result")" = "skipped 0 needs KVM (absent on this host)" ] || fail "the skipped scenario has no result file for watch.mjs"
-  contains "$output" "PASS hello" || fail "hello did not run: $output"
-  [ -z "$(cell_network emulator)" ] || fail "a skipped scenario got a cell"
-  contains "$(docker_calls 'test -e /host-dev/kvm')" "--network none" || fail "the probe is not sealed: $(docker_calls 'test -e')"
-  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
-  FAKE_KVM=1 run bash "$SCRIPT" emulator
-  [ "$status" -eq 0 ] || fail "status $status: $output"
-  contains "$output" "PASS emulator" || fail "emulator did not run with KVM: $output"
-  contains "$(docker_calls 'run --rm --name')" "--container-options --dns 10.0.0.2 --device /dev/kvm" || fail "the jobs do not get /dev/kvm: $(docker_calls 'run --rm --name')"
-  printf '{"needs": ["gpu"], "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/emulator/expect.json"
-  run bash "$SCRIPT" emulator
-  [ "$status" -eq 2 ] || fail "an unknown need was accepted: $status $output"
-  contains "$output" "gpu" || fail "the unknown need is not named: $output"
+  local need
+  for need in gpu kvm; do
+    printf '{"needs": ["%s"], "jobs": {}}\n' "$need" > "$WORKFLOWS_INTEGRATION_SCENARIOS/emulator/expect.json"
+    run bash "$SCRIPT" emulator
+    [ "$status" -eq 2 ] || fail "$need: an unknown need was accepted: $status $output"
+    contains "$output" "needs $need" || fail "the unknown need is not named: $output"
+  done
 }
 
 @test "act's event is the caller's one trigger, as a string, a list of one or a map of one key; any other on: exits 2 naming the scenario" {
@@ -2576,29 +2563,6 @@ runner_of() { act_call "$1" | grep -oE 'ubuntu-latest=[^ ]+' | sed 's/^ubuntu-la
   INTEGRATION_ACCEPT_ANDROID_LICENSES=1 FAKE_SDK_PROVISION_EXIT=1 run bash "$SCRIPT" android < /dev/null
   [ "$status" -eq 2 ] || fail "a failed provisioning: status $status: $output"
   contains "$output" "rm -rf $sdk starts it over" || fail "the way to start over is not named: $output"
-}
-
-@test "with INTEGRATION_FAIL_ON_SKIP=1 a scenario the host cannot run fails the run, as CI counts on it having run" {
-  scenario emulator
-  printf '{"needs": ["kvm"], "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/emulator/expect.json"
-  INTEGRATION_FAIL_ON_SKIP=1 run bash "$SCRIPT" hello emulator
-  [ "$status" -eq 1 ] || fail "status $status: $output"
-  contains "$output" "FAIL emulator: skipped, it needs KVM (absent on this host)" || fail "the skip is not named as the failure: $output"
-  contains "$output" "PASS hello" || fail "the other scenario did not run: $output"
-}
-
-@test "a scenario that needs both kvm and android-sdk is skipped without KVM, and otherwise gets the device and the SDK" {
-  scenario emulator
-  printf '{"needs": ["kvm", "android-sdk"], "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/emulator/expect.json"
-  FAKE_SDK_READY=1 run bash "$SCRIPT" emulator
-  [ "$status" -eq 0 ] || fail "status $status: $output"
-  contains "$output" "skipped emulator: needs KVM (absent on this host)" || fail "not skipped: $output"
-  ! docker_calls "/opt/android-sdk" | grep -q . || fail "a skipped scenario's SDK was checked"
-  rm -rf "$WORKFLOWS_INTEGRATION_RUNS"
-  FAKE_KVM=1 FAKE_SDK_READY=1 run bash "$SCRIPT" emulator
-  [ "$status" -eq 0 ] || fail "status $status: $output"
-  contains "$(act_call emulator)" "--container-options --dns 10.0.0.2 --device /dev/kvm -v $XDG_CACHE_HOME/shared-workflows-integration/android-sdk:/opt/android-sdk " ||
-    fail "not both: $(act_call emulator)"
 }
 
 @test "each cell runs the permissions resolver over its caller, and its fake GitHub judges writes by it and the job addresses" {

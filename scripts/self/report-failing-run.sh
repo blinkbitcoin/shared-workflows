@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Tell a person when a scheduled run fails: one issue per workflow, opened by
-# the first failure, added to by each later one and closed by the next pass.
-# self-scheduled-runs.yml runs it after every scheduled run; the weekly run
-# against the templates was once red for ten weeks on the Actions page alone.
+# Tell a person when a run on main that no pull request shows fails: one issue
+# per workflow, opened by the first failure, added to by each later one and
+# closed by the next pass. self-failing-runs.yml runs it after each such run;
+# the weekly run against the templates was once red for ten weeks on the
+# Actions page alone.
 #
-# Usage: report-scheduled-run.sh
+# Usage: report-failing-run.sh
 # Env: WORKFLOW_NAME (the display name), CONCLUSION, RUN_ID and RUN_URL of the
 #      finished run; GH_REPO, GH_TOKEN (issues: write, actions: read)
 set -euo pipefail
@@ -17,7 +18,7 @@ if [ "$CONCLUSION" = skipped ]; then
   exit 0
 fi
 
-title="Scheduled run failing: $WORKFLOW_NAME"
+title="Failing on main: $WORKFLOW_NAME"
 # --author: an issue somebody else gave this title is theirs.
 issues="$(gh issue list --repo "$GH_REPO" --state open --author app/github-actions --limit 200 --json number,title)" ||
   die "could not list the open issues"
@@ -33,21 +34,27 @@ if [ "$CONCLUSION" = success ]; then
 fi
 
 # Any other conclusion is a failure, cancelled too: that is how GitHub ends a
-# run whose job went past its time limit, and nobody cancels a scheduled one.
-jobs="$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
-  --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "- \(.name): \([.steps[] | select(.conclusion != "success" and .conclusion != "skipped") | .name] | join(", "))"')" ||
+# run whose job went past its time limit. Not one that never began: a newer
+# push took its place in the queue, and that push's run is the one to read.
+answer="$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100")" ||
   die "could not read the jobs of run $RUN_ID"
+if [ "$CONCLUSION" = cancelled ] && [ "$(jq -s '[.[].jobs[] | select((.steps // []) != [])] | length' <<< "$answer")" -eq 0 ]; then
+  log "$WORKFLOW_NAME was replaced by a newer run before it began: nothing to report"
+  exit 0
+fi
+jobs="$(jq -r '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")
+  | "- \(.name): \([(.steps // [])[] | select(.conclusion != "success" and .conclusion != "skipped") | .name] | join(", "))"' <<< "$answer")"
 
 body="$(mktemp)"
 at_exit "rm -f '$body'"
 {
-  printf 'The scheduled run ended with "%s": %s\n\n' "$CONCLUSION" "$RUN_URL"
+  printf 'The run ended with "%s": %s\n\n' "$CONCLUSION" "$RUN_URL"
   printf '%s\n' "${jobs:-No job of the run is marked failed: the run page says why it ended.}"
 } > "$body"
 if [ -n "$issue" ]; then
   gh issue comment "$issue" --repo "$GH_REPO" --body-file "$body"
 else
-  printf '\nEach later failure is added below, and the next scheduled pass closes this issue.\n' >> "$body"
+  printf '\nEach later failure is added below, and the next pass closes this issue.\n' >> "$body"
   gh issue create --repo "$GH_REPO" --title "$title" --body-file "$body"
 fi
 exit

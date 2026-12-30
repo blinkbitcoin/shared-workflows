@@ -672,11 +672,12 @@ DEPENDENCY_AGE="$REPO_ROOT/.github/workflows/self-dependency-age.yml"
 # actions/cache restores and recording only when its key has no exact hit.
 INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
 
-@test "self-integration.yml runs nightly at an odd minute, on dispatch and when called, reading contents and nothing more" {
+@test "self-integration.yml runs on each push to main, nightly at an odd minute and on dispatch, reading contents and nothing more" {
   require_cmd yq
   [ "$(yq -r '.name' "$INTEGRATION")" = "Self integration" ] || fail "the display name is not the file stem in words"
-  [ "$(yq -r '.on | keys | sort | join(",")' "$INTEGRATION")" = "schedule,workflow_call,workflow_dispatch" ] \
-    || fail "triggers are $(yq -r '.on | keys | join(",")' "$INTEGRATION"), not schedule, workflow_call and workflow_dispatch"
+  [ "$(yq -r '.on | keys | sort | join(",")' "$INTEGRATION")" = "push,schedule,workflow_dispatch" ] \
+    || fail "triggers are $(yq -r '.on | keys | join(",")' "$INTEGRATION"), not push, schedule and workflow_dispatch"
+  [ "$(yq -r '.on.push.branches | join(",")' "$INTEGRATION")" = main ] || fail "it runs on another branch's pushes"
   [ "$(yq -r '.on.schedule | length' "$INTEGRATION")" = "1" ] || fail "not one schedule"
   local cron
   cron="$(yq -r '.on.schedule[0].cron' "$INTEGRATION")"
@@ -744,7 +745,7 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   ! check_prerequisites | grep -qx test-integration || fail "make check runs test-integration, which needs Docker"
 }
 
-@test "self-integration.yml runs every set there is, a job each, and a skipped scenario fails it" {
+@test "self-integration.yml runs every set there is, a job each" {
   require_cmd yq
   local sets
   sets="$({ echo default; find "$REPO_ROOT/test/integration/scenarios" -name expect.json -exec yq -r '.set // "default"' {} \;; } | sort -u | paste -sd, -)"
@@ -752,24 +753,18 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   [ "$(yq -r '.jobs.scenarios.strategy."fail-fast"' "$INTEGRATION")" = "false" ] || fail "one set's failure cuts the other off"
   # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
   [ "$(yq -r '.jobs.scenarios.env.INTEGRATION_NIGHTLY_SET' "$INTEGRATION")" = '${{ matrix.set }}' ] || fail "the job does not run its own set"
-  [ "$(yq -r '.jobs.scenarios.env.INTEGRATION_FAIL_ON_SKIP' "$INTEGRATION")" = 1 ] || fail "a skipped scenario leaves the run green"
-  [ "$(yq -r '.concurrency."cancel-in-progress"' "$INTEGRATION")" = "\${{ github.ref != 'refs/heads/main' }}" ] || fail "a night on main can be cut short"
 }
 
-# A release is tagged only when its code passed the scenarios: self-ci.yml runs
-# them on the release PR, and check-release-tested.sh reads the checks they
-# leave, by name, before release-please may tag.
-@test "self-ci.yml runs the integration scenarios on a release PR alone, but for the packages check-release-tested.sh lets through" {
+# A release is tagged only when its code passed the scenarios on main:
+# check-release-tested.sh reads the checks they leave there, by name, and
+# self-release.yml runs again when they end.
+@test "a merged release always gets a test run of its own, and no run is cut short" {
   require_cmd yq
-  local condition package
-  [ "$(yq -r '.jobs.integration.uses' "$CI")" = "./.github/workflows/self-integration.yml" ] || fail "self-ci.yml does not call self-integration.yml"
-  condition="$(yq -r '.jobs.integration.if' "$CI")"
-  contains "$condition" "github.event_name == 'workflow_dispatch'" || fail "a pull request's own run starts them: $condition"
-  contains "$condition" "startsWith(github.ref_name, 'release-please--')" || fail "they are not kept to release PRs: $condition"
-  for package in $(sed -n 's/^    \([a-z|  -]*\))$/\1/p' "$REPO_ROOT/scripts/self/check-release-tested.sh" | tr '|' ' '); do
-    contains "$condition" "!endsWith(github.ref_name, '--components--$package')" || fail "$package is let through and still tested: $condition"
-  done
-  [ "$(grep -o "endsWith" <<< "$condition" | wc -l | tr -d ' ')" = 2 ] || fail "the two lists of packages differ: $condition"
+  local group
+  group="$(yq -r '.concurrency.group' "$INTEGRATION")"
+  contains "$group" "startsWith(github.event.head_commit.message, 'chore(main): release') && github.sha || github.ref" || fail "a push after a release's could take its place in the queue: $group"
+  [ "$(yq -r '.concurrency."cancel-in-progress"' "$INTEGRATION")" = false ] || fail "a push cuts off the run before it"
+  [ "$(yq -p json -r '."pull-request-title-pattern" // "default"' "$REPO_ROOT/release-please-config.json")" = default ] || fail "release PRs have a title of their own now, and the group looks for release-please's: chore(main): release"
 }
 
 @test "check-release-tested.sh asks for the sets self-integration.yml runs, by the name its jobs have" {
@@ -782,29 +777,63 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   contains "$(cat "$script")" 'name="Scenarios ($set)"' || fail "the script reads another name"
 }
 
-@test "self-release.yml checks that a merged release was tested before release-please can tag it" {
+@test "self-release.yml lets release-please run only when check-release-tested.sh says so, and starts again when the tests end" {
   require_cmd yq
-  [ "$(yq -r '.jobs.tested.steps[-1].run' "$RELEASE")" = "bash scripts/self/check-release-tested.sh" ] || fail "the tested job does not run the check"
+  [ "$(yq -r '.jobs.tested.steps[-1].run' "$RELEASE")" = "bash scripts/self/check-release-tested.sh merged" ] || fail "the tested job does not run the check"
   [ "$(yq -r '.jobs."release-pr".needs' "$RELEASE")" = tested ] || fail "release-please does not wait for the check"
-  [ "$(yq -r '.jobs."release-pr" | has("if")' "$RELEASE")" = false ] || fail "a condition could run release-please past a failed check"
-  [ "$(yq -r '.jobs.tested | has("if")' "$RELEASE")" = false ] || fail "a condition could skip the check"
-  [ "$(yq -r '.jobs.tested | has("continue-on-error")' "$RELEASE")" = false ] || fail "a failed check does not stop the release"
+  # shellcheck disable=SC2016 # the expressions are GitHub's, not the shell's
+  [ "$(yq -r '.jobs."release-pr".if' "$RELEASE")" = '${{ needs.tested.outputs.go == '"'true'"' }}' ] || fail "release-please runs without the check's word"
+  # shellcheck disable=SC2016 # the expressions are GitHub's, not the shell's
+  [ "$(yq -r '.jobs.tested.outputs.go + .jobs.tested.outputs.commits' "$RELEASE")" = '${{ steps.check.outputs.go }}${{ steps.check.outputs.commits }}' ] || fail "the check's answer does not reach the jobs"
+  [ "$(yq -r '.jobs.tested | has("if") or has("continue-on-error")' "$RELEASE")" = false ] || fail "the check can be skipped or its failure ignored"
   [ "$(yq -r '.jobs.tested.permissions | to_entries | map(.key + "=" + .value) | sort | join(",")' "$RELEASE")" = "checks=read,contents=read,pull-requests=read" ] || fail "the check has other rights than it needs"
+  [ "$(yq -r '.on.workflow_run.workflows | join(",")' "$RELEASE")" = "$(yq -r .name "$INTEGRATION")" ] || fail "the end of the tests does not start it"
+  [ "$(yq -r '.on.workflow_run.branches | join(",")' "$RELEASE")" = main ] || fail "another branch's tests start it"
 }
 
-@test "self-scheduled-runs.yml reports every scheduled workflow here, by its display name, and scheduled runs of main alone" {
+@test "a run with nothing to release cannot push the one that updates the release PRs out of the queue" {
   require_cmd yq
-  local file scheduled="$REPO_ROOT/.github/workflows/self-scheduled-runs.yml" names=""
+  [ "$(yq -r 'has("concurrency")' "$RELEASE")" = false ] || fail "self-release.yml queues whole runs, the empty ones too"
+  [ "$(yq -r '.jobs."release-pr".concurrency.group' "$RELEASE")" = self-release ] || fail "two release-please runs can overlap"
+  [ "$(yq -r '.jobs."release-pr".concurrency."cancel-in-progress"' "$RELEASE")" = false ] || fail "a release can be cut short"
+}
+
+# A release that waited for its tests is no longer main's newest commit, so a
+# publish job that took github.sha would pack other code under its version.
+@test "every job that ships a release checks out the commit the check judged, and nothing when it judged none" {
+  require_cmd yq
+  local pair job component want
+  for pair in major-tag:shared-workflows publish-app-tooling:app-tooling publish-story-contract:story-contract publish-shard-runner:shard-runner; do
+    job="${pair%%:*}" component="${pair#*:}"
+    want="\${{ fromJSON(needs.tested.outputs.commits)['$component'] || 'a-release-the-tested-job-did-not-see' }}"
+    [ "$(yq -r ".jobs.\"$job\".steps[] | select(.uses // \"\" | test(\"^actions/checkout@\")) | .with.ref" "$RELEASE")" = "$want" ] || fail "$job does not check out $component's tested commit"
+    contains "$(yq -r ".jobs.\"$job\".needs | join(\" \")" "$RELEASE") " "tested " || fail "$job cannot read the check's outputs"
+  done
+  [ "$(yq -r '[.jobs | to_entries | .[] | select(.key | test("^(major-tag|publish-)"))] | length' "$RELEASE")" = 4 ] || fail "a job that ships a release is not listed here"
+}
+
+@test "each open release PR is marked after it is rebuilt, and also when nothing was" {
+  require_cmd yq
+  [ "$(yq -r '.jobs."show-tested".steps[-1].run' "$RELEASE")" = "bash scripts/self/check-release-tested.sh open" ] || fail "the job does not mark the PRs"
+  [ "$(yq -r '.jobs."show-tested".needs | join(",")' "$RELEASE")" = "tested,release-pr" ] || fail "it does not wait for the rebuild"
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [ "$(yq -r '.jobs."show-tested".if' "$RELEASE")" = '${{ !cancelled() }}' ] || fail "a skipped or failed release-pr job silences it"
+  [ "$(yq -r '.jobs."show-tested".permissions.statuses' "$RELEASE")" = write ] || fail "it cannot set a status"
+}
+
+@test "self-failing-runs.yml reports every workflow here that runs on main without a pull request, by its display name" {
+  require_cmd yq
+  local file failing="$REPO_ROOT/.github/workflows/self-failing-runs.yml" names=""
   for file in "$REPO_ROOT"/.github/workflows/*.yml; do
     [ "$(yq -r '.on | has("schedule")' "$file" 2> /dev/null)" != true ] || names+="$(yq -r .name "$file")"$'\n'
   done
-  [ "$(yq -r '.on.workflow_run.workflows | sort | .[]' "$scheduled")" = "$(sort <<< "${names%$'\n'}")" ] || fail "not the scheduled workflows: $names"
-  [ "$(yq -r '.on.workflow_run.branches | join(",")' "$scheduled")" = main ] || fail "other branches' runs are reported"
+  [ "$(yq -r '.on.workflow_run.workflows | sort | .[]' "$failing")" = "$(sort <<< "${names%$'\n'}")" ] || fail "not the scheduled workflows: $names"
+  [ "$(yq -r '.on.workflow_run.branches | join(",")' "$failing")" = main ] || fail "other branches' runs are reported"
   # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
-  [ "$(yq -r '.jobs.report.if' "$scheduled")" = "\${{ github.event.workflow_run.event == 'schedule' }}" ] || fail "a run somebody started is reported"
-  [ "$(yq -r '.jobs.report.steps[-1].run' "$scheduled")" = "bash scripts/self/report-scheduled-run.sh" ] || fail "the job does not run the reporter"
-  [ "$(yq -r '.jobs.report.steps[0].with | has("ref")' "$scheduled")" = false ] || fail "it checks out something else than main"
-  [ "$(yq -r '.jobs.report.permissions.issues' "$scheduled")" = write ] || fail "it cannot open an issue"
+  [ "$(yq -r '.jobs.report.if' "$failing")" = "\${{ github.event.workflow_run.event != 'workflow_dispatch' }}" ] || fail "a run somebody started is reported"
+  [ "$(yq -r '.jobs.report.steps[-1].run' "$failing")" = "bash scripts/self/report-failing-run.sh" ] || fail "the job does not run the reporter"
+  [ "$(yq -r '.jobs.report.steps[0].with | has("ref")' "$failing")" = false ] || fail "it checks out something else than main"
+  [ "$(yq -r '.jobs.report.permissions.issues' "$failing")" = write ] || fail "it cannot open an issue"
 }
 
 @test "self-integration.yml uploads the runs, without their repositories, only when the night failed" {

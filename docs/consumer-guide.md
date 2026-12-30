@@ -57,8 +57,9 @@ A release here is six steps and two force-pushed tags:
 ```mermaid
 flowchart TD
   merged["feat or fix merged on main"]
-  tested{"self-release.yml, tested job: did the merged release PR's code pass the integration scenarios?"}
+  tested{"self-release.yml, tested job: did the merged release's code pass the integration scenarios on main?"}
   held["held back: nothing is tagged"]
+  scenarios["self-integration.yml: every scenario, on that push"]
   release["self-release.yml, release-pr job (pr-release.yml)"]
   pr["release PR: chore(main) release X.Y.Z"]
   tag["tag vX.Y.Z and its GitHub release"]
@@ -69,7 +70,9 @@ flowchart TD
   run["the consumer's run on that pull request"]
   merged -->|"push to main"| tested
   tested -->|"yes, or no release was merged"| release
-  tested -->|"no"| held
+  tested -->|"not yet, or they failed"| held
+  merged -->|"push to main"| scenarios
+  scenarios -->|"ended: asked again"| tested
   release -->|"opens, or rebuilds on each push"| pr
   pr -->|"squash merge, push to main"| tested
   release -->|"release-created is true"| tag
@@ -86,9 +89,9 @@ Moving `v0` changes no app: each app moves when it merges the pull request
 that moves its SHA. That pull request is where a release first runs inside an
 app, so read its checks before merging. No release is tagged before its code
 passed every integration scenario (`self-integration.yml`): the Linux and
-Android workflows run for real, against fakes of every outside service. The iOS
-builds run weekly against the template (`self-smoke.yml`), and that run holds no
-release back. After a release here, the
+Android release workflows run for real, against fakes of every outside service. The iOS
+builds and the E2E suites run weekly against the template (`self-smoke.yml`),
+and that run holds no release back. After a release here, the
 family watches the template's bump and its `CD / Internal` run, the first run
 of the whole release pipeline against real services.
 

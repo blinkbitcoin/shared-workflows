@@ -106,10 +106,10 @@
 # would fetch and run without that check, and a scenario name that is not
 # lower-case letters, digits and dashes.
 #
-# A scenario's expect.json may say what it needs ("needs": kvm, android-sdk)
+# A scenario's expect.json may say what it needs ("needs": android-sdk)
 # and the platform its jobs run on ("platform": linux/amd64 or linux/arm64).
-# kvm: the jobs get /dev/kvm, and the scenario is skipped where the host has
-# none. android-sdk: the Android SDK in ~/.cache/shared-workflows-integration/
+# There is no need a host can lack: a scenario that is skipped somewhere is one
+# nobody sees broken. android-sdk: the Android SDK in ~/.cache/shared-workflows-integration/
 # android-sdk, mounted into every job at $ANDROID_HOME (/opt/android-sdk), and
 # linux/amd64 unless the scenario says otherwise, since Google's Linux
 # build-tools and NDK are x86-64 only. The SDK is provisioned once, outside the
@@ -123,7 +123,7 @@
 #
 # Env: SET, INTEGRATION_JOBS, INTEGRATION_MAX_LOAD, INTEGRATION_RUN_LIMIT_SECONDS,
 # INTEGRATION_SCENARIO_TIMEOUT_SECONDS, INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS,
-# INTEGRATION_KEEP_RUNS, INTEGRATION_FAIL_ON_SKIP and INTEGRATION_ACCEPT_ANDROID_LICENSES, each described
+# INTEGRATION_KEEP_RUNS and INTEGRATION_ACCEPT_ANDROID_LICENSES, each described
 # where it is read. When the run ends,
 # prune-runs.sh keeps the newest INTEGRATION_KEEP_RUNS runs (10).
 #
@@ -300,15 +300,15 @@ caller_event() {
 }
 
 # scenario_needs SCENARIO - what its expect.json's "needs" lists, one per
-# line; kvm and android-sdk are the needs there are, anything else a setup error.
+# line; android-sdk is the one need there is, anything else a setup error.
 scenario_needs() {
   local expect="$scenarios_dir/$1/expect.json" needs need
   [ -f "$expect" ] || return 0
   needs="$(yq -p json -o json -r '.needs // [] | .[]' "$expect")" || setup_error "could not read the needs of $expect"
   for need in $needs; do
     case "$need" in
-      kvm | android-sdk) ;;
-      *) setup_error "scenario $1: $expect needs $need, and kvm and android-sdk are the needs a scenario can have" ;;
+      android-sdk) ;;
+      *) setup_error "scenario $1: $expect needs $need, and android-sdk is the one need a scenario can have" ;;
     esac
   done
   printf '%s\n' "$needs"
@@ -678,7 +678,7 @@ cleanup() {
     # A cell that tore itself down (teardown_cell) is left alone.
     removals=()
     for cell in ${cell_networks[@]+"${!cell_networks[@]}"}; do
-      [ ! -f "$run_dir/${runnable[$cell]}/torn-down" ] || continue
+      [ ! -f "$run_dir/${scenarios_wanted[$cell]}/torn-down" ] || continue
       remove_network "${cell_networks[$cell]}" &
       removals+=("$!")
     done
@@ -1457,7 +1457,6 @@ run_cell() {
   printf 'integration: %s started on %s, stopped after %ss%s (its log: %s/cell.log)\n' "$scenario" "$network" "$limit" "$cold" "$out" >&3
   event="$(caller_event "$scenario")" || exit 2
   needs="$(scenario_needs "$scenario")" || exit 2
-  ! has_need "$needs" kvm || devices=" --device /dev/kvm"
   if has_need "$needs" android-sdk; then
     devices+=" -v $android_sdk_cache:$android_sdk_dir"
     sdk_options=(--env "ANDROID_HOME=$android_sdk_dir" --env "ANDROID_SDK_ROOT=$android_sdk_dir")
@@ -1671,30 +1670,6 @@ teardown_cell() {
   touch "$run_dir/$scenario/torn-down"
 }
 
-# A scenario that needs KVM runs only where the Docker host has /dev/kvm, read
-# from a container with no network; elsewhere it is skipped, never passed.
-kvm=""
-skipped=()
-runnable=()
-for scenario in "${scenarios_wanted[@]}"; do
-  needs="$(scenario_needs "$scenario")" || exit 2
-  has_need "$needs" kvm || needs=""
-  if [ -n "$needs" ] && [ -z "$kvm" ]; then
-    kvm=absent
-    if docker run --rm --network none -v /dev:/host-dev:ro "$runner_image" test -e /host-dev/kvm > /dev/null 2>&1; then
-      kvm=present
-    fi
-  fi
-  if [ -n "$needs" ] && [ "$kvm" = absent ]; then
-    printf 'skipped %s: needs KVM (absent on this host)\n' "$scenario"
-    skipped+=("$scenario")
-    # Its result, so scripts/integration/watch.mjs shows it ended, skipped.
-    printf 'skipped 0 needs KVM (absent on this host)\n' > "$run_dir/$scenario/result"
-  else
-    runnable+=("$scenario")
-  fi
-done
-
 # One platform a run (the header says why; the run lock keeps another run's
 # jobs off the volume), and the Android SDK, provisioned
 # outside the seal once, when a scenario that runs needs it. Its .used is the
@@ -1702,7 +1677,7 @@ done
 run_platform=""
 android_sdk_cache="$cache/android-sdk"
 sdk_wanted=""
-for scenario in ${runnable[@]+"${runnable[@]}"}; do
+for scenario in "${scenarios_wanted[@]}"; do
   cell_platform="$(scenario_platform "$scenario")" || exit 2
   if [ -n "$run_platform" ] && [ "$cell_platform" != "$run_platform" ]; then
     setup_error "scenario $scenario runs on $cell_platform and an earlier one on $run_platform: act shares one act-toolcache volume across a run's jobs, so run them in separate runs"
@@ -1720,7 +1695,7 @@ if [ -n "$sdk_wanted" ]; then
   endgroup
 fi
 
-for scenario in ${runnable[@]+"${runnable[@]}"}; do
+for scenario in "${scenarios_wanted[@]}"; do
   cell_networks+=("integration-$run_id-$scenario-$checkout_id")
 done
 
@@ -1754,7 +1729,7 @@ else
     fi
   fi
   if [ -z "$jobs" ]; then
-    jobs="${#runnable[@]}"
+    jobs="${#scenarios_wanted[@]}"
   elif [ "$jobs" -lt 1 ]; then
     jobs=1
   fi
@@ -1763,15 +1738,15 @@ fi
 running_cells() {
   local other count=0
   for ((other = 0; other < index; other++)); do
-    [ -f "$run_dir/${runnable[$other]}/cell-ended" ] && continue
+    [ -f "$run_dir/${scenarios_wanted[$other]}/cell-ended" ] && continue
     kill -0 "${cell_pids[$other]}" 2> /dev/null || continue
     count=$((count + 1))
   done
   printf '%s\n' "$count"
 }
-log "integration: ${#runnable[@]} scenario cells, at most $jobs at a time"
+log "integration: ${#scenarios_wanted[@]} scenario cells, at most $jobs at a time"
 index=0
-for scenario in ${runnable[@]+"${runnable[@]}"}; do
+for scenario in "${scenarios_wanted[@]}"; do
   if [ "$(running_cells)" -ge "$jobs" ]; then
     printf 'integration: %s queued, %s cells running\n' "$scenario" "$jobs" >&2
     while [ "$(running_cells)" -ge "$jobs" ]; do
@@ -1784,11 +1759,11 @@ for scenario in ${runnable[@]+"${runnable[@]}"}; do
   waited=()
   shared=""
   for ((other = 0; other < index; other++)); do
-    common="$(env LC_ALL=C comm -12 "$run_dir/${runnable[$other]}/job-containers" "$run_dir/$scenario/job-containers")" ||
-      setup_error "could not compare the job containers of ${runnable[$other]} and $scenario"
+    common="$(env LC_ALL=C comm -12 "$run_dir/${scenarios_wanted[$other]}/job-containers" "$run_dir/$scenario/job-containers")" ||
+      setup_error "could not compare the job containers of ${scenarios_wanted[$other]} and $scenario"
     [ -n "$common" ] || continue
     waits+=("${cell_pids[$other]}")
-    waited+=("${runnable[$other]}")
+    waited+=("${scenarios_wanted[$other]}")
     shared="${common%%$'\n'*}"
   done
   # The cell's own output goes to its cell.log; its progress lines to the run's stderr.
@@ -1830,8 +1805,7 @@ for scenario in "${scenarios_wanted[@]}"; do
   status=2
   seconds=0
   reason="the cell stopped before it decided"
-  case " ${skipped[*]-} " in *" $scenario "*) status=skipped ;; esac
-  if [ "$status" != skipped ] && [ -f "$out/result" ]; then
+  if [ -f "$out/result" ]; then
     read -r status seconds reason < "$out/result" || true
   fi
   result=FAIL
@@ -1839,17 +1813,6 @@ for scenario in "${scenarios_wanted[@]}"; do
     0)
       results+=("PASS $scenario ${seconds}s")
       result=PASS
-      ;;
-    skipped)
-      result=skipped
-      # INTEGRATION_FAIL_ON_SKIP=1: a skipped scenario fails the run. CI sets
-      # it, where a green run says every scenario ran and a release relies on it.
-      if [ "${INTEGRATION_FAIL_ON_SKIP:-}" = 1 ]; then
-        results+=("FAIL $scenario: skipped, it needs KVM (absent on this host)")
-        [ "$failed" -eq 2 ] || failed=1
-      else
-        results+=("SKIP $scenario: needs KVM (absent on this host)")
-      fi
       ;;
     1 | timeout)
       results+=("FAIL $scenario ${seconds}s: $reason")
@@ -1880,13 +1843,13 @@ printf '%-40s %-6s %s\n' "(the whole run)" "" "$run_seconds"
 # timeoutSeconds (a publish-internal run alone takes longer than 600 s). A
 # recording waits on the real registries, so over the limit it only warns.
 slow_held=""
-for scenario in ${runnable[@]+"${runnable[@]}"}; do
+for scenario in "${scenarios_wanted[@]}"; do
   set_of="$(scenario_set_of "$scenarios_dir/$scenario")" || exit 2
   [ "$set_of" != slow ] || slow_held="${slow_held:+$slow_held, }$scenario"
 done
 if [ -n "$slow_held" ]; then
   log "integration: no whole-run limit, the run holds slow-set scenarios ($slow_held), each bounded by its own timeoutSeconds"
-elif [ "${#runnable[@]}" -gt 0 ] && [ "$run_limit" -gt 0 ] && [ "$run_seconds" -gt "$run_limit" ]; then
+elif [ "$run_limit" -gt 0 ] && [ "$run_seconds" -gt "$run_limit" ]; then
   top="$(printf '%s\n' "${table[@]}" | env LC_ALL=C sort -rn | sed -n '1,3p')"
   slowest=""
   while read -r seconds scenario _; do
