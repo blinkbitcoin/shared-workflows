@@ -6,6 +6,7 @@ load test_helper
 
 CI="$REPO_ROOT/.github/workflows/self-ci.yml"
 RELEASE="$REPO_ROOT/.github/workflows/self-release.yml"
+PUBLISH="$REPO_ROOT/.github/workflows/self-publish.yml"
 
 # A release PR opened with GITHUB_TOKEN gets a pull_request run GitHub never
 # gives a job. workflow_dispatch is the one event that token still fires, so
@@ -59,21 +60,27 @@ RELEASE="$REPO_ROOT/.github/workflows/self-release.yml"
   [ -f "$REPO_ROOT/.github/workflows/$ci" ] || fail "self-release.yml starts $ci, which does not exist"
 }
 
-# The npm package releases on its own cadence: its job keys off paths-released,
-# and a path spelled wrong there would skip the publish rather than fail it.
-@test "self-release.yml publishes app-tooling only when that package released" {
-  cond="$(yq -r '.jobs."publish-app-tooling".if' "$RELEASE")"
-  [ "$cond" = "\${{ contains(fromJSON(needs.release-pr.outputs.paths-released || '[]'), 'packages/app-tooling') }}" ] \
-    || fail "publish-app-tooling is not gated on packages/app-tooling being released: $cond"
-  [ -f "$REPO_ROOT/packages/app-tooling/package.json" ] || fail "packages/app-tooling moved; the gate names a path that is gone"
+# Each component releases on its own cadence, and its job keys off its tag: one
+# spelled wrong there would skip the publish rather than fail it.
+@test "self-publish.yml has a job for each component's tag, and only for that one" {
+  require_cmd yq
+  local component job prefix
+  for component in $(yq -p json -r '.packages[] | .component // ."package-name"' "$REPO_ROOT/release-please-config.json"); do
+    job="publish-$component" prefix="$component-v"
+    [ "$component" != shared-workflows ] || { job=store-notes prefix=v; }
+    [ "$(yq -r ".jobs.\"$job\".if" "$PUBLISH")" = "\${{ startsWith(github.ref_name, '$prefix') }}" ] ||
+      fail "$job does not run for $prefix tags: $(yq -r ".jobs.\"$job\".if" "$PUBLISH")"
+  done
+  [ "$(yq -r '.jobs | keys | length' "$PUBLISH")" = 6 ] || fail "a job of self-publish.yml is not covered here"
+  [ "$(yq -r '.on | keys | join(",")' "$PUBLISH")" = workflow_dispatch ] || fail "it is started by more than release-tested.sh"
 }
 
 # The release PR's CI is the usual gate, but a merge that skipped or bypassed it
 # would publish code no test has seen. So the job runs the package's suites
 # itself, with self-unit.yml's toolchain, and only then publishes.
-@test "self-release.yml tests app-tooling before it publishes it" {
+@test "self-publish.yml tests app-tooling before it publishes it" {
   local job='.jobs."publish-app-tooling".steps'
-  step_index() { yq -r "$job | to_entries[] | select(.value.$1 == \"$2\") | .key" "$RELEASE"; }
+  step_index() { yq -r "$job | to_entries[] | select(.value.$1 == \"$2\") | .key" "$PUBLISH"; }
   local mise toolchain package lanes publish
   # Read from self-unit.yml rather than spelled here, so a Dependabot bump of
   # every self-* pin at once does not fail this test, and a bump of one alone does.
@@ -82,7 +89,7 @@ RELEASE="$REPO_ROOT/.github/workflows/self-release.yml"
   toolchain="$(step_index uses "$mise")"
   package="$(step_index run 'make test-app-tooling')"
   lanes="$(step_index run 'make test-fastlane')"
-  publish="$(yq -r "$job | to_entries[] | select((.value.run // \"\") | test(\"^npm publish\")) | .key" "$RELEASE" | head -1)"
+  publish="$(yq -r "$job | to_entries[] | select((.value.run // \"\") | test(\"^npm publish\")) | .key" "$PUBLISH" | head -1)"
   [ -n "$toolchain" ] || fail "publish-app-tooling does not set up mise the way self-unit.yml does ($mise)"
   [ -n "$package" ] || fail "publish-app-tooling does not run make test-app-tooling"
   [ -n "$lanes" ] || fail "publish-app-tooling does not run make test-fastlane"
@@ -94,13 +101,13 @@ RELEASE="$REPO_ROOT/.github/workflows/self-release.yml"
 
 # The TypeScript packages each have a suite of their own, which is also what
 # holds the committed dist/ they publish to its source.
-@test "self-release.yml tests story-contract and shard-runner before it publishes them" {
+@test "self-publish.yml tests story-contract and shard-runner before it publishes them" {
   require_cmd yq
   local package steps suite publish
   for package in story-contract shard-runner; do
     steps=".jobs.\"publish-$package\".steps | to_entries[]"
-    suite="$(yq -r "$steps | select(.value.run == \"make test-$package\") | .key" "$RELEASE")"
-    publish="$(yq -r "$steps | select((.value.run // \"\") | test(\"^npm publish\")) | .key" "$RELEASE")"
+    suite="$(yq -r "$steps | select(.value.run == \"make test-$package\") | .key" "$PUBLISH")"
+    publish="$(yq -r "$steps | select((.value.run // \"\") | test(\"^npm publish\")) | .key" "$PUBLISH")"
     [ -n "$suite" ] || fail "publish-$package does not run make test-$package"
     [ -n "$publish" ] || fail "publish-$package no longer runs npm publish; update this test"
     [ "$suite" -lt "$publish" ] || fail "make test-$package runs at step $suite, after npm publish at step $publish"
@@ -123,8 +130,8 @@ RELEASE="$REPO_ROOT/.github/workflows/self-release.yml"
 @test "publish-app-tooling checks the caller permissions table before it publishes" {
   require_cmd yq
   local job='.jobs."publish-app-tooling".steps' check publish
-  check="$(yq -r "$job | to_entries[] | select((.value.run // \"\") == \"node scripts/self/render-caller-permissions.mjs --check\") | .key" "$RELEASE")"
-  publish="$(yq -r "$job | to_entries[] | select((.value.run // \"\") | test(\"^npm publish\")) | .key" "$RELEASE" | head -1)"
+  check="$(yq -r "$job | to_entries[] | select((.value.run // \"\") == \"node scripts/self/render-caller-permissions.mjs --check\") | .key" "$PUBLISH")"
+  publish="$(yq -r "$job | to_entries[] | select((.value.run // \"\") | test(\"^npm publish\")) | .key" "$PUBLISH" | head -1)"
   [ -n "$check" ] || fail "publish-app-tooling does not run render-caller-permissions.mjs --check"
   [ -n "$publish" ] || fail "publish-app-tooling no longer runs npm publish; update this test"
   [ "$check" -lt "$publish" ] || fail "the caller permissions check runs at step $check, after npm publish at step $publish"
@@ -254,7 +261,7 @@ BARE_REPOSITORY="\${{ inputs.bare-repository || format('{0}/react-native-mobile-
 # Nothing beyond those four: the job runs the package's code before it publishes.
 @test "publish-app-tooling may attest and publish, still reads contents, and holds nothing more" {
   local grant
-  grant="$(yq -r '.jobs."publish-app-tooling".permissions | to_entries | map(.key + "=" + .value) | sort | join(",")' "$RELEASE")"
+  grant="$(yq -r '.jobs."publish-app-tooling".permissions | to_entries | map(.key + "=" + .value) | sort | join(",")' "$PUBLISH")"
   [ "$grant" = "attestations=write,contents=read,id-token=write,packages=write" ] \
     || fail "publish-app-tooling grants '$grant', not attestations=write,contents=read,id-token=write,packages=write"
 }
@@ -264,7 +271,7 @@ BARE_REPOSITORY="\${{ inputs.bare-repository || format('{0}/react-native-mobile-
 # attested is the file published: pack once, attest that tarball, publish it.
 @test "publish-app-tooling packs, attests that tarball, then publishes that tarball" {
   steps='.jobs."publish-app-tooling".steps'
-  index() { yq -r "[$steps[] | .$1] | to_entries[] | select(.value != null and (.value | test(\"$2\"))) | .key" "$RELEASE" | head -1; }
+  index() { yq -r "[$steps[] | .$1] | to_entries[] | select(.value != null and (.value | test(\"$2\"))) | .key" "$PUBLISH" | head -1; }
   pack="$(index run 'scripts/self/pack-app-tooling\\.sh')"
   attest="$(index uses '^actions/attest-build-provenance@')"
   publish="$(index run '^npm publish')"
@@ -274,15 +281,15 @@ BARE_REPOSITORY="\${{ inputs.bare-repository || format('{0}/react-native-mobile-
   [ "$pack" -lt "$attest" ] || fail "the attest step ($attest) does not come after the pack step ($pack)"
   [ "$attest" -lt "$publish" ] || fail "the publish step ($publish) does not come after the attest step ($attest)"
 
-  pack_id="$(yq -r "$steps[$pack].id" "$RELEASE")"
+  pack_id="$(yq -r "$steps[$pack].id" "$PUBLISH")"
   [ "$pack_id" != "null" ] || fail "the pack step has no id, so nothing can read its tarball output"
   tarball="\${{ steps.$pack_id.outputs.tarball }}"
-  [ "$(yq -r "$steps[$attest].with.\"subject-path\"" "$RELEASE")" = "$tarball" ] \
-    || fail "the attest step does not attest the packed tarball: $(yq -r "$steps[$attest].with" "$RELEASE")"
-  [ "$(yq -r "$steps[$publish].run" "$RELEASE")" = 'npm publish "$TARBALL"' ] \
-    || fail "the publish step does not publish the packed tarball: $(yq -r "$steps[$publish].run" "$RELEASE")"
-  [ "$(yq -r "$steps[$publish].env.TARBALL" "$RELEASE")" = "$tarball" ] \
-    || fail "TARBALL is not the packed tarball: $(yq -r "$steps[$publish].env.TARBALL" "$RELEASE")"
+  [ "$(yq -r "$steps[$attest].with.\"subject-path\"" "$PUBLISH")" = "$tarball" ] \
+    || fail "the attest step does not attest the packed tarball: $(yq -r "$steps[$attest].with" "$PUBLISH")"
+  [ "$(yq -r "$steps[$publish].run" "$PUBLISH")" = 'npm publish "$TARBALL"' ] \
+    || fail "the publish step does not publish the packed tarball: $(yq -r "$steps[$publish].run" "$PUBLISH")"
+  [ "$(yq -r "$steps[$publish].env.TARBALL" "$PUBLISH")" = "$tarball" ] \
+    || fail "TARBALL is not the packed tarball: $(yq -r "$steps[$publish].env.TARBALL" "$PUBLISH")"
 }
 
 # One release PR per package, and both bump adjacent lines of the shared
@@ -353,22 +360,17 @@ SELF_STORE_NOTES="$REPO_ROOT/.github/workflows/self-store-notes.yml"
 # tag-major.sh force-moves `v0`, the latest release that the docs' links and
 # the store-release plugin follow. A release whose dry run failed must leave
 # the tags where they were.
-@test "self-release.yml moves the major tag only after the release commit's dry run passed" {
+@test "self-publish.yml moves the major tag only after the release commit's dry run passed" {
   require_cmd yq
-  [ "$(yq -r '.jobs."store-notes".uses' "$RELEASE")" = "./.github/workflows/self-store-notes.yml" ] \
-    || fail "self-release.yml does not run the dry run"
-  cond="$(yq -r '.jobs."store-notes".if' "$RELEASE")"
-  [[ "$cond" == *"needs.release-pr.outputs.release-created == 'true'"* ]] \
-    || fail "the dry run is not gated on a release: $cond"
-  [ "$(yq -r '.jobs."store-notes".permissions."pull-requests"' "$RELEASE")" = "write" ] \
+  [ "$(yq -r '.jobs."store-notes".uses' "$PUBLISH")" = "./.github/workflows/self-store-notes.yml" ] \
+    || fail "self-publish.yml does not run the dry run"
+  [ "$(yq -r '.jobs."store-notes".permissions."pull-requests"' "$PUBLISH")" = "write" ] \
     || fail "the release dry run does not grant pull-requests: write"
-  needs="$(yq -r '.jobs."major-tag".needs | (select(type == "!!seq") | join(",")) // .' "$RELEASE")"
+  needs="$(yq -r '.jobs."major-tag".needs | (select(type == "!!seq") | join(",")) // .' "$PUBLISH")"
   [[ ",$needs," == *",store-notes,"* ]] || fail "major-tag does not need the dry run: $needs"
-  [[ ",$needs," == *",release-pr,"* ]] || fail "major-tag lost its release-pr need: $needs"
-  [ "$(yq -r '.jobs."major-tag".if' "$RELEASE")" != "null" ] || fail "major-tag lost its if"
   # `always()` or `!cancelled()` would run it past a failed dry run.
-  not_contains "$(yq -r '.jobs."major-tag".if' "$RELEASE")" "always()" || fail "major-tag runs past a failed dry run"
-  not_contains "$(yq -r '.jobs."major-tag".if' "$RELEASE")" "cancelled()" || fail "major-tag runs past a failed dry run"
+  not_contains "$(yq -r '.jobs."major-tag".if' "$PUBLISH")" "always()" || fail "major-tag runs past a failed dry run"
+  not_contains "$(yq -r '.jobs."major-tag".if' "$PUBLISH")" "cancelled()" || fail "major-tag runs past a failed dry run"
 }
 
 # --------------------------------------------------------------------------
@@ -756,7 +758,7 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
 }
 
 # A release is tagged only when its code passed the scenarios on main:
-# check-release-tested.sh reads the checks they leave there, by name, and
+# release-tested.sh reads the checks they leave there, by name, and
 # self-release.yml runs again when they end.
 @test "a merged release always gets a test run of its own, and no run is cut short" {
   require_cmd yq
@@ -767,9 +769,9 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   [ "$(yq -p json -r '."pull-request-title-pattern" // "default"' "$REPO_ROOT/release-please-config.json")" = default ] || fail "release PRs have a title of their own now, and the group looks for release-please's: chore(main): release"
 }
 
-@test "check-release-tested.sh asks for the sets self-integration.yml runs, by the name its jobs have" {
+@test "release-tested.sh asks for the sets self-integration.yml runs, by the name its jobs have" {
   require_cmd yq
-  local script="$REPO_ROOT/scripts/self/check-release-tested.sh"
+  local script="$REPO_ROOT/scripts/self/release-tested.sh"
   [ "$(sed -n 's/^sets=(\(.*\))$/\1/p' "$script")" = "$(yq -r '.jobs.scenarios.strategy.matrix.set | join(" ")' "$INTEGRATION")" ] || fail "the sets differ"
   # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
   [ "$(yq -r '.jobs.scenarios.name' "$INTEGRATION")" = 'Scenarios (${{ matrix.set }})' ] || fail "the job has another name than the one the script reads"
@@ -777,60 +779,67 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   contains "$(cat "$script")" 'name="Scenarios ($set)"' || fail "the script reads another name"
 }
 
-@test "self-release.yml lets release-please run only when check-release-tested.sh says so, and starts again when the tests end" {
+@test "only release-tested.sh tags: release-please keeps the release PRs, after it and when it says so" {
   require_cmd yq
-  [ "$(yq -r '.jobs.tested.steps[-1].run' "$RELEASE")" = "bash scripts/self/check-release-tested.sh merged" ] || fail "the tested job does not run the check"
-  [ "$(yq -r '.jobs."release-pr".needs' "$RELEASE")" = tested ] || fail "release-please does not wait for the check"
+  [ "$(yq -r '.jobs.release.steps[-1].run' "$RELEASE")" = "bash scripts/self/release-tested.sh release" ] || fail "the release job does not run the script"
+  [ "$(yq -r '.jobs."release-pr".with."create-releases"' "$RELEASE")" = false ] || fail "release-please tags what nobody tested"
+  [ "$(yq -r '.jobs.release | has("continue-on-error")' "$RELEASE")" = false ] || fail "the release job's failure is ignored"
+  [ "$(yq -r '.jobs."release-pr".needs' "$RELEASE")" = release ] || fail "release-please does not wait for the release"
   # shellcheck disable=SC2016 # the expressions are GitHub's, not the shell's
-  [ "$(yq -r '.jobs."release-pr".if' "$RELEASE")" = '${{ needs.tested.outputs.go == '"'true'"' }}' ] || fail "release-please runs without the check's word"
+  [ "$(yq -r '.jobs."release-pr".if' "$RELEASE")" = '${{ needs.release.outputs.refresh == '"'true'"' }}' ] || fail "release-please runs without the script's word"
   # shellcheck disable=SC2016 # the expressions are GitHub's, not the shell's
-  [ "$(yq -r '.jobs.tested.outputs.go + .jobs.tested.outputs.commits' "$RELEASE")" = '${{ steps.check.outputs.go }}${{ steps.check.outputs.commits }}' ] || fail "the check's answer does not reach the jobs"
-  [ "$(yq -r '.jobs.tested | has("if") or has("continue-on-error")' "$RELEASE")" = false ] || fail "the check can be skipped or its failure ignored"
-  [ "$(yq -r '.jobs.tested.permissions | to_entries | map(.key + "=" + .value) | sort | join(",")' "$RELEASE")" = "checks=read,contents=read,pull-requests=read" ] || fail "the check has other rights than it needs"
+  [ "$(yq -r '.jobs.release.outputs.refresh' "$RELEASE")" = '${{ steps.release.outputs.refresh }}' ] || fail "the script's word does not reach release-pr"
+  [ "$(yq -r '.jobs.release.permissions | to_entries | map(.key + "=" + .value) | sort | join(",")' "$RELEASE")" = "actions=write,checks=read,contents=write,pull-requests=write" ] || fail "the release job has other rights than it needs"
+}
+
+@test "self-release.yml starts again when the tests on main end, one run at a time, and from main alone" {
+  require_cmd yq
+  [ "$(yq -r '.on | keys | sort | join(",")' "$RELEASE")" = "push,workflow_dispatch,workflow_run" ] || fail "its triggers changed"
   [ "$(yq -r '.on.workflow_run.workflows | join(",")' "$RELEASE")" = "$(yq -r .name "$INTEGRATION")" ] || fail "the end of the tests does not start it"
   [ "$(yq -r '.on.workflow_run.branches | join(",")' "$RELEASE")" = main ] || fail "another branch's tests start it"
-}
-
-@test "a run with nothing to release cannot push the one that updates the release PRs out of the queue" {
-  require_cmd yq
-  [ "$(yq -r 'has("concurrency")' "$RELEASE")" = false ] || fail "self-release.yml queues whole runs, the empty ones too"
-  [ "$(yq -r '.jobs."release-pr".concurrency.group' "$RELEASE")" = self-release ] || fail "two release-please runs can overlap"
-  [ "$(yq -r '.jobs."release-pr".concurrency."cancel-in-progress"' "$RELEASE")" = false ] || fail "a release can be cut short"
-}
-
-# A release that waited for its tests is no longer main's newest commit, so a
-# publish job that took github.sha would pack other code under its version.
-@test "every job that ships a release checks out the commit the check judged, and nothing when it judged none" {
-  require_cmd yq
-  local pair job component want
-  for pair in major-tag:shared-workflows publish-app-tooling:app-tooling publish-story-contract:story-contract publish-shard-runner:shard-runner; do
-    job="${pair%%:*}" component="${pair#*:}"
-    want="\${{ fromJSON(needs.tested.outputs.commits)['$component'] || 'a-release-the-tested-job-did-not-see' }}"
-    [ "$(yq -r ".jobs.\"$job\".steps[] | select(.uses // \"\" | test(\"^actions/checkout@\")) | .with.ref" "$RELEASE")" = "$want" ] || fail "$job does not check out $component's tested commit"
-    contains "$(yq -r ".jobs.\"$job\".needs | join(\" \")" "$RELEASE") " "tested " || fail "$job cannot read the check's outputs"
-  done
-  [ "$(yq -r '[.jobs | to_entries | .[] | select(.key | test("^(major-tag|publish-)"))] | length' "$RELEASE")" = 4 ] || fail "a job that ships a release is not listed here"
+  [ "$(yq -r '.concurrency.group' "$RELEASE")" = self-release ] || fail "two runs can release at once"
+  [ "$(yq -r '.concurrency."cancel-in-progress"' "$RELEASE")" = false ] || fail "a release can be cut short"
+  contains "$(yq -r '.jobs.release.if' "$RELEASE")" "github.ref == 'refs/heads/main'" || fail "it can be started by hand on another branch"
 }
 
 @test "each open release PR is marked after it is rebuilt, and also when nothing was" {
   require_cmd yq
-  [ "$(yq -r '.jobs."show-tested".steps[-1].run' "$RELEASE")" = "bash scripts/self/check-release-tested.sh open" ] || fail "the job does not mark the PRs"
-  [ "$(yq -r '.jobs."show-tested".needs | join(",")' "$RELEASE")" = "tested,release-pr" ] || fail "it does not wait for the rebuild"
-  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
-  [ "$(yq -r '.jobs."show-tested".if' "$RELEASE")" = '${{ !cancelled() }}' ] || fail "a skipped or failed release-pr job silences it"
-  [ "$(yq -r '.jobs."show-tested".permissions.statuses' "$RELEASE")" = write ] || fail "it cannot set a status"
+  [ "$(yq -r '.jobs.mark.steps[-1].run' "$RELEASE")" = "bash scripts/self/release-tested.sh mark" ] || fail "the job does not mark the PRs"
+  [ "$(yq -r '.jobs.mark.needs | join(",")' "$RELEASE")" = "release,release-pr" ] || fail "it does not wait for the rebuild"
+  contains "$(yq -r '.jobs.mark.if' "$RELEASE")" '!cancelled()' || fail "a skipped or failed release-pr job silences it"
+  [ "$(yq -r '.jobs.mark.permissions.statuses' "$RELEASE")" = write ] || fail "it cannot set a status"
 }
 
-@test "self-failing-runs.yml reports every workflow here that runs on main without a pull request, by its display name" {
+# self-publish.yml runs at the tag, so a checkout without a ref is the released
+# commit, and the attestation names it. A ref would undo both.
+@test "every job of self-publish.yml checks out the tag it runs at" {
+  require_cmd yq
+  [ "$(yq -r '[.jobs[].steps[] | select((.uses // "") | test("^actions/checkout@")) | .with.ref // .with.repository | select(. != null)] | length' "$PUBLISH")" = 0 ] || fail "a job checks out something else than the tag"
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [ "$(yq -r '.jobs."major-tag".steps[-1].env.TAG' "$PUBLISH")" = '${{ github.ref_name }}' ] || fail "v0 moves to another tag"
+  [ -f "$PUBLISH" ] && grep -q "workflow run self-publish.yml .*--ref" "$REPO_ROOT/scripts/self/release-tested.sh" || fail "release-tested.sh does not start it at the tag"
+}
+
+@test "the branch that holds a release's commit goes last, and stays while anything failed" {
+  require_cmd yq
+  # shellcheck disable=SC2016 # the script's own text
+  [ "$(yq -r '.jobs.let-go.steps[-1].run' "$PUBLISH")" = 'bash scripts/self/release-tested.sh let-go "$TAG"' ] || fail "nothing deletes the branch"
+  [ "$(yq -r '.jobs.let-go.needs | sort | join(",")' "$PUBLISH")" = "$(yq -r '.jobs | keys | .[] | select(test("^(major-tag|publish-)"))' "$PUBLISH" | sort | paste -sd, -)" ] || fail "it does not wait for every job that ships"
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [ "$(yq -r '.jobs.let-go.if' "$PUBLISH")" = '${{ !failure() && !cancelled() }}' ] || fail "it runs after a failure, or never for the jobs a tag skips"
+}
+
+@test "self-failing-runs.yml reports every scheduled workflow on main and every publishing run, by its display name" {
   require_cmd yq
   local file failing="$REPO_ROOT/.github/workflows/self-failing-runs.yml" names=""
   for file in "$REPO_ROOT"/.github/workflows/*.yml; do
     [ "$(yq -r '.on | has("schedule")' "$file" 2> /dev/null)" != true ] || names+="$(yq -r .name "$file")"$'\n'
   done
-  [ "$(yq -r '.on.workflow_run.workflows | sort | .[]' "$failing")" = "$(sort <<< "${names%$'\n'}")" ] || fail "not the scheduled workflows: $names"
-  [ "$(yq -r '.on.workflow_run.branches | join(",")' "$failing")" = main ] || fail "other branches' runs are reported"
-  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
-  [ "$(yq -r '.jobs.report.if' "$failing")" = "\${{ github.event.workflow_run.event != 'workflow_dispatch' }}" ] || fail "a run somebody started is reported"
+  names+="$(yq -r .name "$PUBLISH")"
+  [ "$(yq -r '.on.workflow_run.workflows | sort | .[]' "$failing")" = "$(sort <<< "$names")" ] || fail "not the scheduled workflows and self-publish.yml: $names"
+  [ "$(yq -r '.on.workflow_run.branches | join(",")' "$failing")" = "main,v*,*-v*" ] || fail "main or a release's tag is not reported"
+  [ "$(yq -r '.jobs.report.if' "$failing")" = "\${{ github.event.workflow_run.name == '$(yq -r .name "$PUBLISH")' || (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event != 'workflow_dispatch') }}" ] || fail "a run somebody started is reported, or a publishing run is not"
+  contains "$(yq -r '.jobs.report.steps[-1].env.WORKFLOW_NAME' "$failing")" "format(' ({0})', github.event.workflow_run.head_branch)" || fail "one release's pass closes another's issue"
   [ "$(yq -r '.jobs.report.steps[-1].run' "$failing")" = "bash scripts/self/report-failing-run.sh" ] || fail "the job does not run the reporter"
   [ "$(yq -r '.jobs.report.steps[0].with | has("ref")' "$failing")" = false ] || fail "it checks out something else than main"
   [ "$(yq -r '.jobs.report.permissions.issues' "$failing")" = write ] || fail "it cannot open an issue"

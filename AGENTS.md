@@ -52,9 +52,9 @@ scripts/hooks/      git hooks a consumer installs from the package (install-if-l
                     test-changed)
 scripts/self/       this repo's own upkeep (check-version-pins, render-versions, render-interfaces,
                     render-caller-permissions,
-                    tag-major, check-release-tested (no tag for a release whose code did not pass the
-                    integration scenarios), report-failing-run (an issue while a run on main
-                    fails that no pull request shows), smoke-android-sdk (the Android SDK the harness provisions), package-copies, pack-app-tooling,
+                    tag-major, release-tested (tags a merged release PR once its code passed the
+                    integration scenarios), report-failing-run (an issue while a run fails
+                    that no pull request shows), smoke-android-sdk (the Android SDK the harness provisions), package-copies, pack-app-tooling,
                     render-contract-table, check-store-notes-section, changed-gates, test-fastlane,
                     test-launch-arguments (the E2E ports on a real simulator),
                     test-group, which splits the bats suite into CI's three groups, and
@@ -384,7 +384,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   broke every consumer's internal release with `make check` green. (The one
   reusable workflow a gate here does execute is `pr-store-notes.yml`: the
   `Store notes` job in `self-ci.yml` runs it against the template in a
-  dry run on every change, and `self-release.yml` runs it again before `v0`
+  dry run on every change, and `self-publish.yml` runs it again before `v0`
   moves - see `self-store-notes.yml`.) The smoke
   runs the Linux jobs for real in the sealed integration harness, against the
   template, on the working tree: no push, no GitHub. A change that reaches
@@ -399,8 +399,10 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   (`commitlint.config.mjs`): `actions app-tooling checks ci dependencies docs e2e lib native ota
   release self shard-runner story-contract test tooling web workflows`. Squash merges take the PR title as
   the commit message, so `pr-title.yml` lints the title too.
-- **Releases are release-please's job.** `self-release.yml` cuts the version
-  and re-points the moving `v0`/`v0.<minor>` tags through
+- **Releases are automatic.** release-please keeps the release PRs,
+  `self-release.yml` tags a merged one once its code passed the integration
+  scenarios (`scripts/self/release-tested.sh`), and `self-publish.yml`, at that
+  tag, publishes it or re-points the moving `v0`/`v0.<minor>` tags through
   `scripts/self/tag-major.sh`; never move a tag or edit a version by hand.
   Each release PR it opens carries two CI runs: a red `pull_request` run that
   GitHub creates for a `GITHUB_TOKEN`-opened PR and never gives a job, and a
@@ -422,8 +424,8 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
   `release-please-config.json` rebuilds every open one on each push to
   `main`, so merging one never leaves the others conflicting. Each rebuild is a
   force push, which dismisses an approval: approve a release PR right
-  before merging it. Each package has its own publish job, run when its
-  component released: `publish-app-tooling`, `publish-story-contract` and
+  before merging it. Each package has its own publish job in
+  `self-publish.yml`, run at its component's tag: `publish-app-tooling`, `publish-story-contract` and
   `publish-shard-runner`. Each runs the package's tests again, so a merge that
   skipped or bypassed the release PR's CI still cannot publish untested code:
   `make test-app-tooling` and `make test-fastlane` for `app-tooling`,
@@ -443,6 +445,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
     autonumber
     participant main as main
     participant rel as self-release.yml
+    participant pub as self-publish.yml
     participant pr as release PR branch
     participant ci as self-ci.yml
     participant tags as tags and packages
@@ -455,20 +458,21 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
     pr->>main: squash merge
     main->>rel: push to main
     main->>main: self-integration.yml runs both sets on the push
-    rel->>rel: tested job (check-release-tested.sh) stops here until the merged code passed both sets
+    rel->>rel: release job (release-tested.sh) tags nothing until the merged code passed both sets
     main->>rel: the end of that run starts self-release.yml again, so a release that waited goes out
-    rel->>tags: release-created, tag vX.Y.Z and its release
-    rel->>rel: store-notes job runs pr-store-notes.yml against the template, dry run, from that commit
-    rel->>tags: major-tag job moves v0 and the minor tag to that commit, only after that dry run passed
-    rel->>rel: publish-app-tooling job runs make test-app-tooling and make test-fastlane, when paths-released names the package
-    rel->>rel: publish-app-tooling job checks the caller permissions table is current (render-caller-permissions.mjs --check)
-    rel->>tags: publish-app-tooling job packs the npm package, attests the tarball, publishes that tarball, only after those tests and that check passed
-    rel->>rel: publish-story-contract job runs make test-story-contract, when paths-released names the package
-    rel->>tags: publish-story-contract job packs, attests and publishes that tarball, only after that test passed
-    rel->>rel: publish-shard-runner job runs make test-shard-runner, when paths-released names the package
-    rel->>tags: publish-shard-runner job packs, attests and publishes that tarball, only after that test passed
+    rel->>tags: release job makes the tag and its release on the merged commit
+    rel->>pub: release job starts self-publish.yml at the tag
     rel->>pr: each other component's open release PR is rebuilt on the new main, manifest included
-    rel->>pr: show-tested job sets the status Release / Tested on main on each open release PR
+    rel->>pr: mark job sets the status Release / Tested on main on each open release PR
+    pub->>pub: vX.Y.Z, store-notes job runs pr-store-notes.yml against the template, dry run, from that commit
+    pub->>tags: vX.Y.Z, major-tag job moves v0 and the minor tag to that commit, only after that dry run passed
+    pub->>pub: app-tooling's tag, publish-app-tooling job runs make test-app-tooling and make test-fastlane
+    pub->>pub: publish-app-tooling job checks the caller permissions table is current (render-caller-permissions.mjs --check)
+    pub->>tags: publish-app-tooling job packs the npm package, attests the tarball, publishes that tarball, only after those tests and that check passed
+    pub->>pub: story-contract's tag, publish-story-contract job runs make test-story-contract
+    pub->>tags: publish-story-contract job packs, attests and publishes that tarball, only after that test passed
+    pub->>pub: shard-runner's tag, publish-shard-runner job runs make test-shard-runner
+    pub->>tags: publish-shard-runner job packs, attests and publishes that tarball, only after that test passed
   ```
 
 - **No vague abbreviations, anywhere a human reads.** Write the word:
@@ -610,7 +614,7 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 | That a test needing a pinned tool fails without it rather than skipping, and `require_cmd` itself | `test/require-cmd.bats` | `make test-unit` |
 | The checkable facts in the docs (counts, job lists, action pins) | `test/docs-facts.bats` | `make test-unit` |
 | That every script has its own test file that runs it, with no exceptions | `test/script-coverage.bats` | `make test-unit` |
-| `pr-store-notes.yml` executed for real against the template, in a dry run, and its `section` output checked | `.github/workflows/self-store-notes.yml`, `scripts/self/check-store-notes-section.sh` | every PR (`self-ci.yml`), and before `v0` moves (`self-release.yml`) |
+| `pr-store-notes.yml` executed for real against the template, in a dry run, and its `section` output checked | `.github/workflows/self-store-notes.yml`, `scripts/self/check-store-notes-section.sh` | every PR (`self-ci.yml`), and before `v0` moves (`self-publish.yml`) |
 | The family end to end, against a real consumer | `.github/workflows/self-smoke.yml` | weekly, and on `workflow_dispatch` |
 | The age limit on every pinned development dependency and tool, against the npm registry and GitHub releases | `.github/workflows/self-dependency-age.yml` (`make check-dependency-age`); the program's own suite is `packages/app-tooling/test/unit/check-dependency-age.test.mts` | weekly, and on `workflow_dispatch` |
 

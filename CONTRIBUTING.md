@@ -885,41 +885,11 @@ by hand. There is one release PR per component (the workflows,
 on that `main` (`always-update` in `release-please-config.json`), so merging one
 never leaves the others conflicting. Each rebuild dismisses an approval: approve
 a release PR right before merging it. When a package releases, its publish job
-in `self-release.yml` runs the package's tests first: `Publish app-tooling` runs
+in `self-publish.yml` runs the package's tests first: `Publish app-tooling` runs
 `make test-app-tooling` and `make test-fastlane`, `Publish story-contract` runs
 `make test-story-contract`, and `Publish shard-runner` runs `make test-shard-runner`.
 The release PR's CI is the gate, and this is the one that still holds when a
 merge skipped it.
-
-#### When a release is held back
-
-Merge a release PR whenever you like, and several in any order. Its
-`Release / Tested on main` status says what happens next:
-
-| Status | The integration scenarios on `main` | Merging the release PR |
-|---|---|---|
-| Success | passed | releases at once |
-| Pending | are still running | releases by itself when they pass |
-| Failure | failed | releases nothing: fix `main` first |
-
-The first job of `self-release.yml`, `Tested`, decides it
-(`scripts/self/check-release-tested.sh`). release-please changes only version
-numbers and changelogs, so a release counts as tested when the commit under it
-passed; a release PR with any other change in it has to pass on its own.
-release-please tags every merged release PR at once, so one that waits holds
-the others back too, and nothing is tagged or rebuilt until it is through.
-
-A release merged while `main` was broken stays held, since its code is broken,
-and it needs a person:
-
-- **The cause was outside this repository** (a registry was down): run the
-  failed jobs of that commit's `Self integration` run again. The release goes
-  out when they pass.
-- **The code was at fault:** drop that version. Revert the release PR's commit
-  in a pull request, together with or after the fix; once it is merged, take the
-  label `autorelease: pending` off the old release PR and run the failed
-  `Tested` job again. release-please then opens a new release PR for the same
-  version, with the fix in it.
 
 The job then packs the package once (`scripts/self/pack-app-tooling.sh`),
 attests that tarball with `actions/attest-build-provenance`, and publishes the
@@ -927,3 +897,39 @@ same tarball to GitHub Packages, so what installs is byte for byte what was
 attested. `npm publish --provenance` would be simpler, but it signs only for
 registry.npmjs.org. How a consumer verifies app-tooling is in its README
 ([Verifying a release](packages/app-tooling/README.md#verifying-a-release)).
+
+#### When a release is held back
+
+Merge a release PR whenever its status `Release / Tested on main` suits you:
+
+| Status | The integration scenarios on `main` | Merging the release PR |
+|---|---|---|
+| Success | passed | releases at once |
+| Pending | are still running | releases by itself when they pass |
+| Failure | failed | releases nothing: fix `main` first |
+
+The first job of `self-release.yml` decides it (`scripts/self/release-tested.sh`)
+and makes the tag, on the commit it judged. release-please changes only version
+numbers and changelogs, so a release counts as tested when the commit under it
+passed; a release PR with any other change in it has to pass on its own. Each
+merged release goes on its own, but the open release PRs are not rebuilt while
+one waits, so a second one may show a conflict until the first is out.
+
+While a release waits, the branch `release-waiting/<tag>` holds its commit.
+Leave it: GitHub refuses the workflow a tag on a commit whose workflow files are
+on no branch, and `self-publish.yml` deletes it at the end.
+
+A release merged while `main` was broken stays held, since its code is broken,
+and it needs a person:
+
+- **The cause was outside this repository** (a registry was down): run the
+  failed jobs of that commit's `Self integration` run again. The release goes
+  out when they pass.
+- **The commit has no `Self integration` run:** start one on the branch that
+  holds it (`gh workflow run self-integration.yml --ref release-waiting/<tag>`)
+  and, once it passed, `Self release` (`gh workflow run self-release.yml`).
+- **The code was at fault:** drop that version. Revert the release PR's commit
+  in a pull request. Once that is merged, take the label `autorelease: pending`
+  off the old release PR, delete `release-waiting/<tag>`, and start
+  `Self release` by hand. release-please then opens a new release PR for the
+  same version, with the fix in it.

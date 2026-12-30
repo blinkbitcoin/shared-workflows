@@ -1313,11 +1313,11 @@ signing_pin_offenders() {
   [ "$(yq -r '.jobs.prepare.with."reserve-tag"' "$f")" = "false" ] || fail "the smoke reserves a real tag on the consumer"
 }
 
-@test "self-release's major-tag job compares release-created to the string 'true'" {
-  f="$REPO_ROOT/.github/workflows/self-release.yml"
-  cond=$(yq -r '.jobs."major-tag".if' "$f")
-  # Job outputs are strings; the literal "false" is truthy in a bare expression.
-  [[ "$cond" == *"release-created == 'true'"* ]] || fail "major-tag if does not compare to the string true: $cond"
+@test "pr-release.yml releases by default, and create-releases: false leaves only the release PRs" {
+  f="$REPO_ROOT/.github/workflows/pr-release.yml"
+  [ "$(yq -r '.on.workflow_call.inputs."create-releases".default' "$f")" = true ] || fail "an app that passes nothing no longer gets its releases"
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [ "$(yq -r '.jobs.release.steps[] | select(.id == "release") | .with."skip-github-release"' "$f")" = '${{ !inputs.create-releases }}' ] || fail "create-releases does not reach release-please"
 }
 
 # ---------------------------------------------------------------------------

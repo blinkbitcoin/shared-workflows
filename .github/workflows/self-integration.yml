@@ -31,7 +31,7 @@ name: Self integration
 # the licences of the Android SDK it provisions.
 #
 # On every push to main as well, because a release is tagged only when its code
-# passed here (scripts/self/check-release-tested.sh): self-release.yml runs
+# passed here (scripts/self/release-tested.sh): self-release.yml runs
 # again when a run ends, and sends out the release that waited for it.
 on:
   push:

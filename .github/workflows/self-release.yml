@@ -1,8 +1,8 @@
 name: Self release
-# A push to main updates the release PRs, or releases the one that was merged. A
-# release goes out only when its code passed the integration scenarios on main;
-# one merged before they ended waits, and the end of their run starts this
-# workflow again.
+# Releases the merged release PRs whose code passed the integration scenarios on
+# main, then has release-please update the open ones. One merged before the
+# scenarios ended waits, and the end of their run starts this workflow again. By
+# hand, it takes up whatever is left. What a release publishes is self-publish.yml.
 on:
   push:
     branches: [main]
@@ -11,50 +11,48 @@ on:
     workflows: [Self integration]
     types: [completed]
     branches: [main]
+  workflow_dispatch:
+# One at a time. Of the runs that wait GitHub keeps the newest, which is enough:
+# each run looks at every merged and every open release PR, whatever started it.
+concurrency:
+  group: self-release
+  cancel-in-progress: false
 # Read-only at the top: each job asks for what it writes, so a job added later
 # starts with nothing rather than inheriting release rights.
 permissions:
   contents: read
 jobs:
-  # Before release-please, which tags every merged release PR as soon as it runs.
-  # Its commits output is what the jobs below check out: a release that waited
-  # is not main's newest commit any more, and that is not what was tagged.
-  tested:
-    name: Tested
+  release:
+    name: Release what passed
+    if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: read
-      pull-requests: read
+      contents: write # the tag, the release and the branch that holds its commit
+      pull-requests: write # the release PR's label
+      actions: write # start self-publish.yml at the tag
       checks: read
     outputs:
-      go: ${{ steps.check.outputs.go }}
-      commits: ${{ steps.check.outputs.commits }}
+      refresh: ${{ steps.release.outputs.refresh }}
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - name: Check that the merged releases passed the integration scenarios
-        id: check
-        run: bash scripts/self/check-release-tested.sh merged
+      - name: Release each merged release PR whose code passed
+        id: release
+        run: bash scripts/self/release-tested.sh release
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
-          TRIGGER: ${{ github.event_name }}
   # The same reusable workflow a consumer calls, from this commit: release-please,
   # as the RELEASE_TAGGER App when its secrets are set (a release PR opened by an
   # App triggers CI like any other), then self-ci.yml started on each release PR
   # by name, because one opened with GITHUB_TOKEN gets a pull_request run that
-  # never gets a job. Nothing is dispatched at the tag: the jobs below chain off
-  # its outputs instead.
+  # never gets a job. create-releases is off: release-please would tag every
+  # merged release PR it finds, tested or not.
   release-pr:
     name: Release PR
-    needs: tested
-    if: ${{ needs.tested.outputs.go == 'true' }}
-    # Here, not on the workflow: GitHub keeps one waiting run a group, and a run
-    # with nothing to release would push out the one that updates the PRs.
-    concurrency:
-      group: self-release
-      cancel-in-progress: false
+    needs: release
+    if: ${{ needs.release.outputs.refresh == 'true' }}
     uses: ./.github/workflows/pr-release.yml
     permissions:
       contents: write
@@ -63,16 +61,17 @@ jobs:
       actions: write
     with:
       ci-workflow: self-ci.yml
+      create-releases: false
     secrets:
       RELEASE_TAGGER_APP_ID: ${{ secrets.RELEASE_TAGGER_APP_ID }}
       RELEASE_TAGGER_APP_PRIVATE_KEY: ${{ secrets.RELEASE_TAGGER_APP_PRIVATE_KEY }}
       RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
   # On each open release PR, whether merging it now releases at once. After the
   # job above, which rebuilds those PRs; a run that skips it still has news.
-  show-tested:
+  mark:
     name: Show on the release PRs
-    needs: [tested, release-pr]
-    if: ${{ !cancelled() }}
+    needs: [release, release-pr]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -84,216 +83,7 @@ jobs:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - name: Mark each open release PR
-        run: bash scripts/self/check-release-tested.sh open
+        run: bash scripts/self/release-tested.sh mark
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
-  # pr-store-notes.yml, run for real against the template from this release
-  # commit before `v0` moves to it, so `v0` never names a release whose dry run
-  # failed. No consumer runs `v0` (each pins a release's commit, and its own
-  # pin bump is what puts a release in front of it); `v0` marks the latest
-  # release for the docs' links and the store-release plugin. No other gate
-  # here executes a reusable workflow. Same called workflow as self-ci.yml.
-  store-notes:
-    name: Store notes
-    needs: release-pr
-    if: ${{ needs.release-pr.outputs.release-created == 'true' }}
-    uses: ./.github/workflows/self-store-notes.yml
-    permissions:
-      contents: read
-      pull-requests: write
-  major-tag:
-    name: Major tag
-    # The dry run is a need, not a parallel job: a failed or skipped
-    # dry run skips this job, and the tags stay on the last release.
-    needs: [tested, release-pr, store-notes]
-    # Job outputs are strings and every non-empty string is truthy in a GitHub
-    # expression, so a bare `outputs.release-created` also fires on the literal
-    # "false" a no-release push produces - which would run tag-major.sh with an
-    # empty TAG and leave main permanently red.
-    if: ${{ needs.release-pr.outputs.release-created == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ fromJSON(needs.tested.outputs.commits)['shared-workflows'] || 'a-release-the-tested-job-did-not-see' }}
-          fetch-depth: 0
-      - name: Move the moving major/minor tags to this release
-        env:
-          TAG: ${{ needs.release-pr.outputs.release-tag }}
-        run: bash scripts/self/tag-major.sh
-
-  publish-app-tooling:
-    name: Publish app-tooling
-    needs: [tested, release-pr]
-    # paths-released names every package this push released; the root package
-    # is `.`, the npm package its directory. The workflow also prints it to the
-    # job summary, so a path spelled wrong here shows up there.
-    if: ${{ contains(fromJSON(needs.release-pr.outputs.paths-released || '[]'), 'packages/app-tooling') }}
-    runs-on: ubuntu-latest
-    # The package's suites take about a minute on a warm runner; the rest is
-    # headroom for mise installing the toolchain cold, as self-unit.yml allows.
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      packages: write # publish @blinkbitcoin/app-tooling to GitHub Packages
-      id-token: write # sign the tarball's build provenance attestation (Sigstore)
-      attestations: write # store that attestation on this repository
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ fromJSON(needs.tested.outputs.commits)['app-tooling'] || 'a-release-the-tested-job-did-not-see' }}
-
-      # The release PR's CI already ran these, but a merge that skipped or
-      # bypassed it would otherwise publish code no test has seen. The same
-      # toolchain and targets as self-unit.yml's Package and Ruby jobs: the
-      # node:test suites at 100% coverage (package.test.mts also holds every
-      # export to the `files` list), then the fastlane lanes the package ships.
-      #
-      # The mise cache stays on here, by choice, though mise-action's README
-      # advises against restoring caches in a job that publishes. Its key is the
-      # same in every job, and any run on main can save it, so a compromised
-      # dependency in an ordinary CI job (an npm install script, an action whose
-      # tag moved) could plant tampered tools that this job then packs, attests
-      # and publishes to every app. Turning it off (`with: { cache: false }`)
-      # closes that path at the cost of installing the tools afresh on each
-      # package release; do that if this job's exposure ever outweighs the time.
-      - name: Set up the toolchain
-        uses: jdx/mise-action@v5
-
-      - name: Test the package
-        run: make test-app-tooling
-
-      - name: Test the fastlane lanes the package ships
-        run: make test-fastlane
-
-      # The generated table of what each caller must grant (caller-permissions.json)
-      # ships in the package, and only make test-scripts compares it with the
-      # workflows, which this job does not run. The same comparison, on its own.
-      - name: Check the caller permissions table is current
-        run: node scripts/self/render-caller-permissions.mjs --check
-
-      # registry-url + scope write the .npmrc that routes @blinkbitcoin to
-      # GitHub Packages, which is where the org's other @blinkbitcoin packages
-      # live - so this needs github.token and no separate npm credential. No
-      # node-version: the node mise installed above, from versions.json, is the
-      # one the package was just tested under, and setup-node takes it from PATH.
-      - name: Set up Node and the @blinkbitcoin registry
-        uses: actions/setup-node@v7
-        with:
-          registry-url: https://npm.pkg.github.com
-          scope: '@blinkbitcoin'
-
-      # `npm publish --provenance` signs only for registry.npmjs.org, so the
-      # provenance is a GitHub artifact attestation instead: pack once, attest
-      # that tarball, publish that tarball. What installs is byte for byte what
-      # was attested (`gh attestation verify`, packages/app-tooling/README.md).
-      - name: Pack @blinkbitcoin/app-tooling
-        id: pack
-        run: bash scripts/self/pack-app-tooling.sh packages/app-tooling "$RUNNER_TEMP/app-tooling"
-
-      - name: Attest the app-tooling tarball
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-path: ${{ steps.pack.outputs.tarball }}
-
-      - name: Publish @blinkbitcoin/app-tooling
-        working-directory: packages/app-tooling
-        run: npm publish "$TARBALL"
-        env:
-          TARBALL: ${{ steps.pack.outputs.tarball }}
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  publish-story-contract:
-    name: Publish story-contract
-    needs: [tested, release-pr]
-    if: ${{ contains(fromJSON(needs.release-pr.outputs.paths-released || '[]'), 'packages/story-contract') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-      attestations: write
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ fromJSON(needs.tested.outputs.commits)['story-contract'] || 'a-release-the-tested-job-did-not-see' }}
-
-      - name: Set up the toolchain
-        uses: jdx/mise-action@v5
-
-      - name: Test @blinkbitcoin/story-contract
-        run: make test-story-contract
-
-      - name: Set up Node and the @blinkbitcoin registry
-        uses: actions/setup-node@v7
-        with:
-          registry-url: https://npm.pkg.github.com
-          scope: '@blinkbitcoin'
-
-      - name: Pack @blinkbitcoin/story-contract
-        id: pack
-        run: bash scripts/self/pack-app-tooling.sh packages/story-contract "$RUNNER_TEMP/story-contract"
-
-      - name: Attest the story-contract tarball
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-path: ${{ steps.pack.outputs.tarball }}
-
-      - name: Publish @blinkbitcoin/story-contract
-        working-directory: packages/story-contract
-        run: npm publish "$TARBALL"
-        env:
-          TARBALL: ${{ steps.pack.outputs.tarball }}
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  publish-shard-runner:
-    name: Publish shard-runner
-    needs: [tested, release-pr]
-    if: ${{ contains(fromJSON(needs.release-pr.outputs.paths-released || '[]'), 'packages/shard-runner') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-      attestations: write
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ fromJSON(needs.tested.outputs.commits)['shard-runner'] || 'a-release-the-tested-job-did-not-see' }}
-
-      - name: Set up the toolchain
-        uses: jdx/mise-action@v5
-
-      - name: Test @blinkbitcoin/shard-runner
-        run: make test-shard-runner
-
-      - name: Set up Node and the @blinkbitcoin registry
-        uses: actions/setup-node@v7
-        with:
-          registry-url: https://npm.pkg.github.com
-          scope: '@blinkbitcoin'
-
-      - name: Pack @blinkbitcoin/shard-runner
-        id: pack
-        run: bash scripts/self/pack-app-tooling.sh packages/shard-runner "$RUNNER_TEMP/shard-runner"
-
-      - name: Attest the shard-runner tarball
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-path: ${{ steps.pack.outputs.tarball }}
-
-      - name: Publish @blinkbitcoin/shard-runner
-        working-directory: packages/shard-runner
-        run: npm publish "$TARBALL"
-        env:
-          TARBALL: ${{ steps.pack.outputs.tarball }}
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

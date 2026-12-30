@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tell a person when a run on main that no pull request shows fails: one issue
+# Tell a person when a run that no pull request shows fails: one issue
 # per workflow, opened by the first failure, added to by each later one and
 # closed by the next pass. self-failing-runs.yml runs it after each such run;
 # the weekly run against the templates was once red for ten weeks on the
@@ -18,15 +18,24 @@ if [ "$CONCLUSION" = skipped ]; then
   exit 0
 fi
 
-title="Failing on main: $WORKFLOW_NAME"
+title="Failing: $WORKFLOW_NAME"
 # --author: an issue somebody else gave this title is theirs.
-issues="$(gh issue list --repo "$GH_REPO" --state open --author app/github-actions --limit 200 --json number,title)" ||
+issues="$(gh issue list --repo "$GH_REPO" --state open --author 'github-actions[bot]' --limit 200 --json number,title)" ||
   die "could not list the open issues"
 issue="$(jq -r --arg title "$title" '[.[] | select(.title == $title)][0].number // empty' <<< "$issues")"
 
 if [ "$CONCLUSION" = success ]; then
   if [ -z "$issue" ]; then
     log "$WORKFLOW_NAME passed, and has no open issue"
+    exit 0
+  fi
+  # A run started before the last failure says nothing about it, however late
+  # it ends: run numbers only grow.
+  reported="$(gh issue view "$issue" --repo "$GH_REPO" --json body,comments \
+    --jq '[(.body, .comments[].body) | scan("/actions/runs/([0-9]+)") | .[0] | tonumber] | max // 0')" ||
+    die "could not read issue #$issue"
+  if [ "$RUN_ID" -lt "$reported" ]; then
+    log "$WORKFLOW_NAME passed in a run older than the failure in #$issue"
     exit 0
   fi
   gh issue close "$issue" --repo "$GH_REPO" --comment "Passes again: $RUN_URL"

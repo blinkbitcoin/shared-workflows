@@ -38,7 +38,7 @@ scripts through `$WORKFLOWS_DIR`; you never reference anything under `scripts/` 
 Pre-1.0: this repo is versioned by
 [release-please](https://github.com/googleapis/release-please) starting at
 `0.1.0`, and the moving major tag is **`v0`** (moved to the tip of each
-`0.x.y` release by `self-release.yml`'s `major-tag` job / `scripts/self/tag-major.sh`).
+`0.x.y` release by `self-publish.yml`'s `major-tag` job / `scripts/self/tag-major.sh`).
 
 **Pin every call to a release's full commit SHA, with its version beside it**
 (decision app-0024, [One commit everywhere](#one-commit-everywhere)), as in
@@ -57,28 +57,27 @@ A release here is six steps and two force-pushed tags:
 ```mermaid
 flowchart TD
   merged["feat or fix merged on main"]
-  tested{"self-release.yml, tested job: did the merged release's code pass the integration scenarios on main?"}
+  tested{"self-release.yml, release job: did the merged release's code pass the integration scenarios on main?"}
   held["held back: nothing is tagged"]
   scenarios["self-integration.yml: every scenario, on that push"]
   release["self-release.yml, release-pr job (pr-release.yml)"]
   pr["release PR: chore(main) release X.Y.Z"]
   tag["tag vX.Y.Z and its GitHub release"]
-  notes["store-notes job: pr-store-notes.yml against the template, dry run"]
+  notes["self-publish.yml at the tag, store-notes job: pr-store-notes.yml against the template, dry run"]
   major["major-tag job, scripts/self/tag-major.sh"]
   moving["v0 and v0.&lt;minor&gt;"]
   dependabot["Dependabot: a pull request moving the consumer's SHA pins"]
   run["the consumer's run on that pull request"]
   merged -->|"push to main"| tested
-  tested -->|"yes, or no release was merged"| release
+  tested -->|"yes: scripts/self/release-tested.sh"| tag
+  tested -->|"nothing waits any more"| release
   tested -->|"not yet, or they failed"| held
   merged -->|"push to main"| scenarios
   scenarios -->|"ended: asked again"| tested
   release -->|"opens, or rebuilds on each push"| pr
   pr -->|"squash merge, push to main"| tested
-  release -->|"release-created is true"| tag
   tag -->|"the release commit"| notes
   notes -->|"passed; a failure leaves the tags where they were"| major
-  tag -->|"release-tag"| major
   major -->|"git push -f to that commit"| moving
   tag -->|"a new release"| dependabot
   dependabot -->|"fix-tooling-pin, then reviewed and merged"| run
@@ -2635,6 +2634,7 @@ happens, so that run is doubled, not replaced.
 | `repository`, `ref`, `working-directory`, `linux-runner`, `macos-runner`, `native-cache-version` | (as above) | Carried for consistency: release-please acts on the caller's repository through the API, and no consumer is checked out |
 | `configuration-file` | `release-please-config.json` | release-please's configuration, manifest mode. Release type, package names and changelog sections belong in it; the workflow passes nothing else, because an inline setting makes the action ignore the file |
 | `manifest-file` | `.release-please-manifest.json` | release-please's manifest |
+| `create-releases` | `true` | Tag and release a merged release PR. `false` only keeps the release PRs up to date, for a caller that releases them itself; the release outputs are then empty |
 | `ci-workflow` | `ci.yml` | The caller's CI workflow file, started on each release PR branch the push created or updated; it needs a `workflow_dispatch` trigger. Empty starts none |
 | `dispatch-on-release` | `''` | Workflows started at the new tag, one per line: `workflow.yml key=value ...`, with `{tag}` in a value replaced by the tag. Blank lines and lines starting with `#` are skipped, so marker comments can sit in the list. A malformed line fails before anything starts |
 
