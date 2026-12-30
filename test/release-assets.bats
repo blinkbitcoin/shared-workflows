@@ -14,6 +14,10 @@ setup() {
   export WORKFLOWS_TEST_BODY="$BATS_TEST_TMPDIR/body.md"
   export WORKFLOWS_TEST_EXISTS="$BATS_TEST_TMPDIR/exists"
   export WORKFLOWS_TEST_SOURCE_EXISTS="$BATS_TEST_TMPDIR/source-exists"
+  # The names already attached to the target release, one per line, and the
+  # build record among them.
+  export WORKFLOWS_TEST_TARGET_ASSETS="$BATS_TEST_TMPDIR/target-assets"
+  export WORKFLOWS_TEST_TARGET_RECORD="$BATS_TEST_TMPDIR/target-record.json"
   export WORKFLOWS_TEST_SOURCE_TAG="v1.2.3-build.42"
   export WORKFLOWS_TEST_SOURCE_ASSETS="$BATS_TEST_TMPDIR/source-assets"
   # Touched by a test to make every `gh release view` fail the way a 403, a 429
@@ -32,6 +36,7 @@ case "$1 $2" in
   "release view")
     case "$*" in
       *"--json url"*) printf 'https://example.test/releases/%s\n' "$3"; exit 0 ;;
+      *"--json assets"*) cat "$WORKFLOWS_TEST_TARGET_ASSETS" 2>/dev/null; exit 0 ;;
       *"--json body"*) cat "$WORKFLOWS_TEST_BODY"; exit 0 ;;
     esac
     # gh's real wording for a missing release, on stderr. The script matches the
@@ -70,7 +75,9 @@ case "$1 $2" in
     exit 0
     ;;
   "release download")
-    # Serves the source pre-release's assets out of $WORKFLOWS_TEST_SOURCE_ASSETS.
+    # Serves the source pre-release's assets out of $WORKFLOWS_TEST_SOURCE_ASSETS,
+    # and the target's record on its own.
+    [ "$3" = "$WORKFLOWS_TEST_SOURCE_TAG" ] || { cat "$WORKFLOWS_TEST_TARGET_RECORD"; exit; }
     [ -f "$WORKFLOWS_TEST_SOURCE_EXISTS" ] || exit 1
     dir=""
     prev=""
@@ -125,12 +132,28 @@ source_release() {
 }
 
 assets() {
-  printf 'info\n' > "$ASSETS/build-info.json"
+  printf '{}\n' > "$ASSETS/build-info.json"
   printf 'ipa\n' > "$ASSETS/app.ipa"
   printf 'noise\n' > "$ASSETS/unrelated.txt"
 }
 
 release() { run bash "$REPO_ROOT/scripts/release/release-assets.sh" "$@"; }
+
+# record PATH - one field of this run's build-info.json, "undefined" when absent.
+record() { node -e 'let v=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));for(const k of process.argv[2].split("."))v=v?.[k];console.log(String(v))' "$ASSETS/build-info.json" "$1"; }
+
+# signed_as HOW - a source pre-release with both platforms' binaries, whose
+# record says its Android build was signed HOW.
+signed_as() {
+  : > "$WORKFLOWS_TEST_EXISTS"
+  source_release
+  printf 'built apk\n' > "$WORKFLOWS_TEST_SOURCE_ASSETS/app.apk"
+  printf 'mapping\n' > "$WORKFLOWS_TEST_SOURCE_ASSETS/mapping.txt"
+  printf '{"stage":"internal","artifacts":{"androidSigning":"%s"}}\n' "$1" > "$WORKFLOWS_TEST_SOURCE_ASSETS/build-info.json"
+  printf '{"stage":"beta","artifacts":{}}\n' > "$ASSETS/build-info.json"
+}
+
+promote() { TAG=v1.2.3 FROM_TAG="$WORKFLOWS_TEST_SOURCE_TAG" DELETE_SOURCE=true release promote; }
 
 @test "create-prerelease creates the release and uploads only the fixed asset set" {
   assets
@@ -243,7 +266,7 @@ release() { run bash "$REPO_ROOT/scripts/release/release-assets.sh" "$@"; }
 @test "promote carries the source pre-release's assets forward and regenerates SHA256SUMS" {
   : > "$WORKFLOWS_TEST_EXISTS"
   source_release
-  printf 'info\n' > "$ASSETS/build-info.json"
+  printf '{}\n' > "$ASSETS/build-info.json"
   TAG=v1.2.3 FROM_TAG="$WORKFLOWS_TEST_SOURCE_TAG" release promote
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   grep -q "^release download $WORKFLOWS_TEST_SOURCE_TAG .*--clobber" "$WORKFLOWS_TEST_LOG" \
@@ -267,14 +290,18 @@ release() { run bash "$REPO_ROOT/scripts/release/release-assets.sh" "$@"; }
 @test "this run's build-info wins over the source pre-release's copy" {
   : > "$WORKFLOWS_TEST_EXISTS"
   source_release
-  printf 'this-run\n' > "$ASSETS/build-info.json"
+  printf '{"stage":"beta","artifacts":{"apkSha256":"ours"}}\n' > "$ASSETS/build-info.json"
   printf 'this-run notes\n' > "$ASSETS/release-notes.md"
-  printf 'source\n' > "$WORKFLOWS_TEST_SOURCE_ASSETS/build-info.json"
+  printf '{"stage":"internal","artifacts":{"apkSha256":"theirs","aabSha256":"built"}}\n' \
+    > "$WORKFLOWS_TEST_SOURCE_ASSETS/build-info.json"
   printf 'source notes\n' > "$WORKFLOWS_TEST_SOURCE_ASSETS/release-notes.md"
   TAG=v1.2.3 FROM_TAG="$WORKFLOWS_TEST_SOURCE_TAG" release promote
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  [ "$(cat "$ASSETS/build-info.json")" = "this-run" ] \
-    || fail "the source build-info.json overwrote this run's: $(cat "$ASSETS/build-info.json")"
+  [ "$(record stage)" = "beta" ] || fail "the source build-info.json overwrote this run's: $(cat "$ASSETS/build-info.json")"
+  # Only what this run did not record itself: the release's record names the
+  # carried binaries, and without this a promoted release's `artifacts` is empty.
+  [ "$(record artifacts.apkSha256)" = "ours" ] || fail "the source's digest replaced this run's"
+  [ "$(record artifacts.aabSha256)" = "built" ] || fail "the carried binary's digest is missing: $(cat "$ASSETS/build-info.json")"
   [ "$(cat "$ASSETS/release-notes.md")" = "this-run notes" ] \
     || fail "the source notes overwrote this run's: $(cat "$ASSETS/release-notes.md")"
   # The binaries this run does not have still come across.
@@ -642,4 +669,166 @@ body_of() { sed -n 's/^release create [^ ]* //p' "$WORKFLOWS_TEST_LOG"; }
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ -z "$(summary_beyond_timings "$summary")" ] || fail "wrote a summary for an unmarked release: $(cat "$summary")"
   traced "$output" "upload 2 assets to v1.2.3" || fail "the upload was not timed: $output"
+}
+
+# A development build is signed with a key anyone has: whoever installs it can
+# be handed a forged update, and can never install the real one over it.
+@test "promote leaves a development-signed Android build out, says so, and keeps the pre-release" {
+  signed_as development
+  summary="$BATS_TEST_TMPDIR/summary.md"
+  : > "$summary"
+  GITHUB_STEP_SUMMARY="$summary" promote
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  upload="$(grep '^release upload v1.2.3' "$WORKFLOWS_TEST_LOG")"
+  for name in app.apk app.aab mapping.txt; do
+    not_contains "$upload" "$name" || fail "$name was attached: $upload"
+    not_contains "$(cat "$ASSETS/SHA256SUMS")" "$name" || fail "SHA256SUMS lists $name"
+  done
+  contains "$upload" "app.ipa" || fail "the ipa was dropped too: $upload"
+  contains "$upload" "build-info.json" || fail "the record was dropped: $upload"
+  [ "$(record artifacts.androidSigning)" = "development" ] || fail "the release's record does not say why"
+  contains "$output" "::warning::" || fail "no annotation: $output"
+  body="$(cat "$WORKFLOWS_TEST_BODY")"
+  contains "$body" "Initial release notes." || fail "the release's own notes are gone: $body"
+  contains "$body" "## Android app not attached" || fail "the release does not say so: $body"
+  contains "$body" "$WORKFLOWS_TEST_SOURCE_TAG" || fail "the note does not name the pre-release that has it: $body"
+  contains "$(cat "$summary")" "development" || fail "the run summary does not say so: $(cat "$summary")"
+  # The only copy of the binaries is on the pre-release now.
+  ! grep -q '^release delete' "$WORKFLOWS_TEST_LOG" || fail "deleted the only copy of the build"
+}
+
+@test "a re-run that leaves the build out again gives the same body" {
+  signed_as development
+  promote
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  first="$(cat "$WORKFLOWS_TEST_BODY")"
+  promote
+  [ "$status" -eq 0 ] || fail "re-run exited $status: $output"
+  [ "$first" = "$(cat "$WORKFLOWS_TEST_BODY")" ] || fail "the note stacked: $(cat "$WORKFLOWS_TEST_BODY")"
+}
+
+@test "promote attaches a release-signed Android build and removes a note that is no longer true" {
+  signed_as development
+  promote
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  rm -f "$ASSETS"/*
+  signed_as release
+  : > "$WORKFLOWS_TEST_LOG"
+  promote
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  upload="$(grep '^release upload v1.2.3' "$WORKFLOWS_TEST_LOG")"
+  for name in app.apk app.aab mapping.txt; do
+    contains "$upload" "$name" || fail "$name was not attached: $upload"
+  done
+  not_contains "$output" "::warning::" || fail "warned about a good build: $output"
+  not_contains "$(cat "$WORKFLOWS_TEST_BODY")" "Android app not attached" || fail "the stale note is still there"
+  grep -q '^release delete' "$WORKFLOWS_TEST_LOG" || fail "the source was kept"
+}
+
+@test "a release-signed promote does not touch the release's notes" {
+  signed_as release
+  promote
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  ! grep -q -- '--notes-file' "$WORKFLOWS_TEST_LOG" || fail "edited the body: $(cat "$WORKFLOWS_TEST_LOG")"
+}
+
+# A pre-release built before the record existed, or by a caller of its own.
+@test "an Android build with no signing record is attached, with a warning" {
+  signed_as release
+  printf '{"stage":"internal","artifacts":{}}\n' > "$WORKFLOWS_TEST_SOURCE_ASSETS/build-info.json"
+  promote
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$(grep '^release upload v1.2.3' "$WORKFLOWS_TEST_LOG")" "app.apk" || fail "the apk was dropped"
+  contains "$output" "does not say how" || fail "nothing said so: $output"
+}
+
+@test "latest leaves a development-signed Android build out too" {
+  : > "$WORKFLOWS_TEST_EXISTS"
+  printf 'apk\n' > "$ASSETS/app.apk"
+  printf '{"artifacts":{"androidSigning":"development"}}\n' > "$ASSETS/build-info.json"
+  TAG=v1.2.3 release latest
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  not_contains "$(grep '^release upload v1.2.3' "$WORKFLOWS_TEST_LOG")" "app.apk" || fail "the apk was attached"
+  contains "$(cat "$WORKFLOWS_TEST_BODY")" "## Android app not attached" || fail "the release does not say so"
+}
+
+@test "a pre-release keeps its development-signed Android build" {
+  printf 'apk\n' > "$ASSETS/app.apk"
+  printf '{"artifacts":{"androidSigning":"development"}}\n' > "$ASSETS/build-info.json"
+  TAG=v1.2.3-build.42 release create-prerelease
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$(grep '^release upload' "$WORKFLOWS_TEST_LOG")" "app.apk" || fail "testers lost the build"
+}
+
+# Nothing is published on a guess: the check runs before the release leaves
+# pre-release.
+@test "a build record that is not JSON stops the promote before anything is published" {
+  signed_as release
+  printf 'truncated {\n' > "$WORKFLOWS_TEST_SOURCE_ASSETS/build-info.json"
+  promote
+  [ "$status" -ne 0 ] || fail "published with an unreadable record: $output"
+  contains "$output" "not readable as JSON" || fail "unexpected message: $output"
+  ! grep -qE '^release (upload|delete)|--prerelease=false' "$WORKFLOWS_TEST_LOG" || fail "published anyway: $(cat "$WORKFLOWS_TEST_LOG")"
+}
+
+@test "latest with an unreadable record of its own stops before anything is published" {
+  : > "$WORKFLOWS_TEST_EXISTS"
+  printf 'apk\n' > "$ASSETS/app.apk"
+  printf 'truncated {\n' > "$ASSETS/build-info.json"
+  TAG=v1.2.3 release latest
+  [ "$status" -ne 0 ] || fail "published with an unreadable record: $output"
+  ! grep -qE '^release upload|--prerelease=false' "$WORKFLOWS_TEST_LOG" || fail "published anyway: $(cat "$WORKFLOWS_TEST_LOG")"
+}
+
+# The upload replaces files of the same name and removes none, so leaving the
+# build out of this run's set is not enough when the release already has it.
+@test "a release that already has the development-signed app is not published" {
+  signed_as development
+  printf 'app.apk\nbuild-info.json\n' > "$WORKFLOWS_TEST_TARGET_ASSETS"
+  promote
+  [ "$status" -ne 0 ] || fail "published with the app attached: $output"
+  contains "$output" "already has an Android app signed with the development key" || fail "unexpected message: $output"
+  ! grep -qE '^release (upload|delete)|--prerelease=false' "$WORKFLOWS_TEST_LOG" || fail "published anyway: $(cat "$WORKFLOWS_TEST_LOG")"
+}
+
+@test "latest reads the record on the release when this run brings no Android app" {
+  : > "$WORKFLOWS_TEST_EXISTS"
+  printf '{"artifacts":{}}\n' > "$ASSETS/build-info.json"
+  printf 'app.apk\nbuild-info.json\n' > "$WORKFLOWS_TEST_TARGET_ASSETS"
+  printf '{"artifacts":{"androidSigning":"development"}}\n' > "$WORKFLOWS_TEST_TARGET_RECORD"
+  TAG=v1.2.3 release latest
+  [ "$status" -ne 0 ] || fail "published with the app attached: $output"
+  ! grep -qE '^release upload|--prerelease=false' "$WORKFLOWS_TEST_LOG" || fail "published anyway: $(cat "$WORKFLOWS_TEST_LOG")"
+  # Signed for release, or not recorded, it goes out as it always did.
+  for record in '{"artifacts":{"androidSigning":"release"}}' '{"artifacts":{}}'; do
+    printf '%s\n' "$record" > "$WORKFLOWS_TEST_TARGET_RECORD"
+    TAG=v1.2.3 release latest
+    [ "$status" -eq 0 ] || fail "$record exited $status: $output"
+  done
+}
+
+@test "a release with an Android app and no build record at all is published as before" {
+  : > "$WORKFLOWS_TEST_EXISTS"
+  printf '{"artifacts":{}}\n' > "$ASSETS/build-info.json"
+  printf 'app.aab\n' > "$WORKFLOWS_TEST_TARGET_ASSETS"
+  TAG=v1.2.3 release latest
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+}
+
+@test "a record on the release that cannot be fetched stops it before anything is published" {
+  : > "$WORKFLOWS_TEST_EXISTS"
+  printf '{"artifacts":{}}\n' > "$ASSETS/build-info.json"
+  printf 'app.aab\nbuild-info.json\n' > "$WORKFLOWS_TEST_TARGET_ASSETS"
+  TAG=v1.2.3 release latest
+  [ "$status" -ne 0 ] || fail "published on a guess: $output"
+  contains "$output" "could not download the build record of v1.2.3" || fail "unexpected message: $output"
+  ! grep -q -- '--prerelease=false' "$WORKFLOWS_TEST_LOG" || fail "published anyway"
+}
+
+@test "replacing a release's Android app with one signed for release is allowed" {
+  signed_as release
+  printf 'app.apk\nbuild-info.json\n' > "$WORKFLOWS_TEST_TARGET_ASSETS"
+  printf '{"artifacts":{"androidSigning":"development"}}\n' > "$WORKFLOWS_TEST_TARGET_RECORD"
+  promote
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
 }

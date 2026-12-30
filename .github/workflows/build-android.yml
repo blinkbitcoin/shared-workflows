@@ -307,6 +307,9 @@ jobs:
       - name: Record artifact hashes
         env:
           BUILD_INFO_FILE: ${{ env.WORKFLOWS_RELEASE_META_DIR }}/build-info.json
+          # What publish-github-release.yml reads to keep a development build
+          # off a release.
+          BUILD_SIGNING: ${{ inputs.android-signing-enabled && 'release' || 'development' }}
         run: bash "$WORKFLOWS_DIR/scripts/release/artifact-hashes.sh"
       # ANDROID_UPLOAD_CERT_SHA256 comes from environment-variables; the lane forwards it to
       # the package's verify-android.sh as --cert-sha256, which is what turns

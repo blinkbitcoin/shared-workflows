@@ -32,6 +32,16 @@
 # notes on the beta release, and handed that same build-info to the OTA
 # fingerprint gate downstream as its baseline.
 #
+# How the build was signed is read from build-info.json's `artifacts`
+# (artifact-hashes.sh records it; a promote takes it from the pre-release's
+# copy). `promote` and `latest` leave an Android build signed with the
+# development key out of the release: anyone can sign an update for it, and it
+# can never be updated to the real app. The release then says so in its own
+# section, and the pre-release is kept, $DELETE_SOURCE or not, because it has
+# the only copy. A pre-release may carry such a build: that is what a store-free
+# rehearsal is. iOS needs no such rule: a build made with signing off packages
+# no .ipa.
+#
 # Env: TAG (required), TITLE, TARGET_SHA, RELEASE_NOTES_FILE, RELEASE_NOTES_TEXT, APPEND_TITLE, FROM_TAG,
 #      DELETE_SOURCE, WORKFLOWS_ASSETS_DIR (default $WORKFLOWS_OUT/assets), GH_TOKEN,
 #      GH_REPO.
@@ -41,6 +51,7 @@ source "$(dirname "$0")/../lib/release-env.sh"
 source "$(dirname "$0")/../lib/body-section.sh"
 require_cmd gh
 
+release_scripts="$(cd "$(dirname "$0")" && pwd)"
 mode="${1:?usage: release-assets.sh create-prerelease|promote|latest|append}"
 require_env TAG
 tag="$TAG"
@@ -53,8 +64,13 @@ body_file="${RUNNER_TEMP:-/tmp}/workflows-release-body.md"
 stripped_file="$body_file.stripped"
 # Where a $FROM_TAG release's assets are staged before being merged in.
 carry_dir="${RUNNER_TEMP:-/tmp}/workflows-carry-assets"
+# The section a release gets when its Android build is left out.
+left_out_file="${RUNNER_TEMP:-/tmp}/workflows-android-left-out.md"
+left_out_title='Android app not attached'
+# The build record $tag already carries.
+target_record="${RUNNER_TEMP:-/tmp}/workflows-target-build-info.json"
 # shellcheck disable=SC2016 # at_exit runs it later, as a trap would
-at_exit 'rm -f "$body_file" "$stripped_file" "${RUNNER_TEMP:-/tmp}/workflows-release-note.md"; rm -rf "$carry_dir"'
+at_exit 'rm -f "$body_file" "$stripped_file" "$left_out_file" "$target_record" "${RUNNER_TEMP:-/tmp}/workflows-release-note.md"; rm -rf "$carry_dir"'
 
 # The fixed asset set, as basename globs. Anything else in the directory is
 # deliberately ignored rather than silently published.
@@ -70,6 +86,8 @@ ASSET_GLOBS=(
   'dsyms.zip'
   'mapping.txt'
 )
+# The ones among them that are the Android build.
+ANDROID_GLOBS=('*.aab' '*.apk' 'mapping.txt')
 
 assets=()
 # collect_assets [DIR] - fill $assets with the fixed set found in DIR
@@ -172,6 +190,110 @@ upload_assets() {
   # connection overwrites rather than duplicates: safe to try again.
   retry_command 3 15 -- gh release upload "$tag" "${assets[@]}" --clobber
   endgroup
+}
+
+# android_signing RECORD - how the Android build that the build-info.json RECORD
+# describes was signed, on stdout: `release`, `development`, or `unrecorded` for
+# a record that does not say or is not there.
+android_signing() {
+  [ -f "$1" ] || { printf 'unrecorded\n'; return 0; }
+  # The record comes first: merge-build-info.mjs runs its own program when it is
+  # the first argument.
+  # shellcheck disable=SC2016 # JavaScript, not shell
+  node --input-type=module -e '
+    const { readJson } = await import(process.argv[2]);
+    try {
+      console.log(readJson(process.argv[1]).artifacts?.androidSigning ?? "unrecorded");
+    } catch (error) {
+      console.error(`::error::${error.message}`);
+      process.exitCode = 1;
+    }' "$1" "$release_scripts/merge-build-info.mjs"
+}
+
+# has_android_build - whether $assets_dir holds an .aab or an .apk.
+has_android_build() {
+  local f
+  for f in "$assets_dir"/*.aab "$assets_dir"/*.apk; do
+    [ ! -f "$f" ] || return 0
+  done
+  return 1
+}
+
+# leave_out_development_build - decide $android_build (none, attached or
+# left-out), and take the Android files out of the asset set when it is
+# left-out. Runs before the release leaves pre-release, so an unreadable record
+# stops it with nothing published.
+android_build=none
+leave_out_development_build() {
+  local signing g android kept=()
+  has_android_build || return 0
+  require_cmd node
+  signing="$(android_signing "$assets_dir/build-info.json")" || die "could not read how the Android build of $tag was signed - refusing to publish it on a guess"
+  android_build=attached
+  case "$signing" in
+    release) return 0 ;;
+    development) ;;
+    *)
+      log "::warning::the build record of $tag does not say how its Android app was signed - attaching it as it is"
+      return 0
+      ;;
+  esac
+  android_build=left-out
+  for g in "${ASSET_GLOBS[@]}"; do
+    for android in "${ANDROID_GLOBS[@]}"; do [ "$g" != "$android" ] || continue 2; done
+    kept+=("$g")
+  done
+  ASSET_GLOBS=("${kept[@]}")
+  # shellcheck disable=SC2016 # the backticks are Markdown
+  {
+    printf 'The Android app of this version was built with signing off, so it carries the development key and is not attached: '
+    printf 'an app installed from it could never be updated to the real one.'
+    [ -z "${FROM_TAG:-}" ] || printf ' The build itself stays on the pre-release `%s`.' "$FROM_TAG"
+    printf '\n\nTurn Android signing on (`android-signing-enabled`) for the next release to carry its Android app.\n'
+  } > "$left_out_file"
+  log "::warning::the Android app of $tag is signed with the development key - left out of the release"
+  gh_summary "### $tag: $left_out_title" "" "$(cat "$left_out_file")"
+}
+
+# refuse_attached_development_build - stop when $tag itself already has an
+# Android app signed with the development key. An upload replaces files of the
+# same name and removes none, so leaving the build out of this run's files would
+# still publish that one. Refused rather than deleted: it may be the only copy.
+# With an Android build of this run's own to attach, that one takes its place.
+refuse_attached_development_build() {
+  local names signing=development
+  [ "$android_build" != attached ] || return 0
+  names="$(gh release view "$tag" --json assets --jq '.assets[].name')" || die "could not list the assets of $tag"
+  grep -qE '\.(aab|apk)$' <<< "$names" || return 0
+  if [ "$android_build" = none ]; then
+    grep -qx 'build-info.json' <<< "$names" || return 0
+    require_cmd node
+    gh release download "$tag" --pattern build-info.json --output - > "$target_record" ||
+      die "could not download the build record of $tag"
+    signing="$(android_signing "$target_record")" || die "could not read how the Android build of $tag was signed - refusing to publish it on a guess"
+  fi
+  [ "$signing" != development ] ||
+    die "$tag already has an Android app signed with the development key; delete its .aab, .apk and mapping.txt, or build with android-signing-enabled, then run this again"
+}
+
+# note_left_out_build - make the release's body say what leave_out_development_build
+# decided: the section when the build was left out, and no such section when one
+# was attached (a tag promoted again once signing is on).
+note_left_out_build() {
+  local begin_marker end_marker
+  [ "$android_build" != none ] || return 0
+  gh release view "$tag" --json body --jq '.body' > "$body_file"
+  if [ "$android_build" = left-out ]; then
+    {
+      strip_section_block "$body_file" "$left_out_title"
+      render_section_block "$left_out_title" "$left_out_file"
+    } > "$stripped_file"
+  else
+    section_markers "$left_out_title"
+    grep -qxF "$begin_marker" "$body_file" || return 0
+    strip_section_block "$body_file" "$left_out_title" > "$stripped_file"
+  fi
+  gh release edit "$tag" --notes-file "$stripped_file"
 }
 
 # Optional gh flags are built as arrays so an unset variable contributes no
@@ -297,21 +419,34 @@ case "$mode" in
             cp "$f" "$assets_dir/"
           fi
         done
+        # The record stays this run's, plus what the pre-release's says about
+        # the binaries that came with it: their digests and how they were
+        # signed. This run's own answers come last, so they win key by key.
+        if [ -f "$carry_dir/build-info.json" ]; then
+          require_cmd node
+          node "$release_scripts/merge-build-info.mjs" "$assets_dir/build-info.json" \
+            "$carry_dir/build-info.json" "$assets_dir/build-info.json"
+        fi
         ls -l "$assets_dir" >&2
         endgroup
       else
         log "source pre-release $FROM_TAG does not exist (already promoted and deleted?) - continuing with whatever is in $assets_dir"
       fi
     fi
+    leave_out_development_build
+    refuse_attached_development_build
     # --latest=false on purpose: promoting a staged build out of pre-release is
     # not the same decision as declaring it the latest release.
     gh release edit "$tag" --prerelease=false --latest=false "${title_args[@]+"${title_args[@]}"}"
     # SHA256SUMS is regenerated here over the merged set (carried-forward assets
     # plus this run's), so it describes the release that actually exists.
     upload_assets required
+    note_left_out_build
     # Only after the upload succeeded: deleting the source first would leave no
     # copy of the binaries anywhere if the upload then failed.
-    if [ -n "${FROM_TAG:-}" ] && [ "${DELETE_SOURCE:-false}" = "true" ]; then
+    if [ "$android_build" = left-out ]; then
+      log "keeping ${FROM_TAG:-every other release} - the Android build left out of $tag is not copied anywhere else"
+    elif [ -n "${FROM_TAG:-}" ] && [ "${DELETE_SOURCE:-false}" = "true" ]; then
       from_state="$(release_state "$FROM_TAG")" ||
         die "could not check whether $FROM_TAG still exists - refusing to guess before a delete"
       if [ "$from_state" = present ]; then
@@ -325,8 +460,11 @@ case "$mode" in
     ;;
   latest)
     release_exists || die "release $tag does not exist - run create-prerelease first"
+    leave_out_development_build
+    refuse_attached_development_build
     gh release edit "$tag" --prerelease=false --latest "${title_args[@]+"${title_args[@]}"}"
     upload_assets required
+    note_left_out_build
     ;;
   append)
     release_exists || die "release $tag does not exist - nothing to append to"

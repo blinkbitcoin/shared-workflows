@@ -1,0 +1,45 @@
+# publish-beta.yml with store uploads and signing off, the store-free rehearsal:
+# the internal build's pre-release v0.10.3-build.1274 (seeded in github.json)
+# records its Android build as signed for development, so the v0.10.3 release
+# leaves the bundle out, says so, and the pre-release that has the only copy is
+# kept although publish-beta.yml asks for it to be deleted. The `verify` job
+# reads that off the release itself, because expect.json can say what is there
+# and not what is missing. publish-beta is the same promotion of a build signed
+# for release.
+on: push
+permissions:
+  contents: write
+  actions: write
+jobs:
+  publish:
+    uses: ./.github/workflows/publish-beta.yml
+    secrets: inherit
+    with:
+      repository: blinkbitcoin/react-native-mobile-template
+      ref: main
+      tag: v0.10.3
+      ios-bundle-id: com.example.rnmt
+      ios-scheme: RNMobileTemplate
+      android-package: com.example.rnmt
+      green-workflow: ''
+      store-uploads-enabled: false
+      ota-enabled: false
+      environment-variables: >-
+        {"APP_VARIANT":"production","EXPO_PUBLIC_API_URL":"https://api.example.com/graphql","EXPO_PUBLIC_APP_NAME":"RN Mobile Template","EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE":"false"}
+  verify:
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: The release has no Android app and says why
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: blinkbitcoin/react-native-mobile-template
+        run: |
+          release="$(gh release view v0.10.3 --json assets,body --jq '[.assets[].name], .body')"
+          printf '%s\n' "$release"
+          if grep -q 'app-release.aab' <<<"$release"; then
+            echo '::error::the release has the development-signed bundle'
+            exit 1
+          fi
+          grep -qx '## Android app not attached' <<<"$release"
+          grep -q 'pre-release `v0.10.3-build.1274`' <<<"$release"

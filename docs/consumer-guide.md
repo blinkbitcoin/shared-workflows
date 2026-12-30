@@ -2564,8 +2564,8 @@ Creates or moves a GitHub release and attaches the fixed asset set.
 | `assets-artifacts` | `''` | Artifact name or glob pattern whose files are attached |
 | `body-note` | `''` | Text placed at the top of the release body as a Markdown note admonition, at creation time. For a fact the notes cannot know — that store uploads were off and this build never reached a store, say. With no notes file of its own it is prepended to gh's generated notes rather than replacing them |
 | `append-title` | `Update` | Heading for the section added in `append` mode |
-| `from-tag` | `''` | `promote` only: pre-release tag (e.g. `v1.2.3-build.42`) whose assets are downloaded and re-uploaded to `release-tag`, so the promoted release ships **the exact binaries that were tested** rather than a rebuild. `SHA256SUMS` is regenerated over the merged set |
-| `delete-source` | `false` | `promote` only: delete the `from-tag` pre-release **and its tag** (`gh release delete --cleanup-tag`) — after the upload succeeded, never before, so a failed upload cannot leave the binaries nowhere. A re-run whose source is already gone continues instead of failing |
+| `from-tag` | `''` | `promote` only: pre-release tag (e.g. `v1.2.3-build.42`) whose assets are downloaded and re-uploaded to `release-tag`, so the promoted release ships **the exact binaries that were tested** rather than a rebuild. `SHA256SUMS` is regenerated over the merged set. An Android build signed for development is [left out](#a-development-build-stays-off-a-release) |
+| `delete-source` | `false` | `promote` only: delete the `from-tag` pre-release **and its tag** (`gh release delete --cleanup-tag`) — after the upload succeeded, never before, so a failed upload cannot leave the binaries nowhere. A re-run whose source is already gone continues instead of failing. Kept anyway when its Android build was [left out](#a-development-build-stays-off-a-release) of the release |
 
 Outputs: `url`. Secrets: `RELEASE_TAGGER_APP_ID`,
 `RELEASE_TAGGER_APP_PRIVATE_KEY` (both optional). When they are set the job
@@ -2579,7 +2579,9 @@ Assets attached in every mode, when present in the downloaded directory:
 `build-info.json`, `store-notes.json`, `store-notes.txt`, `release-notes.md`, `*.ipa`,
 `*.aab`, `*.apk`, `*.dSYM.zip`, `dsyms.zip`, `mapping.txt`, plus a freshly
 computed `SHA256SUMS`. The list is fixed on purpose — a release whose asset set
-varies run to run cannot be verified by a downstream script.
+varies run to run cannot be verified by a downstream script. The one exception
+is `promote` and `latest` with an Android build
+[signed for development](#a-development-build-stays-off-a-release).
 
 ### `publish-ota.yml`
 
@@ -3062,6 +3064,32 @@ anywhere if the upload then failed. Re-running a promote whose source is already
 gone logs that and continues, so a retried job is not blocked by its own first
 attempt.
 
+#### A development build stays off a release
+
+With `android-signing-enabled` off (and store uploads off, which would turn it
+on), `build-android.yml` signs with the debug key, which anyone has. An app
+installed from such a build can be handed a forged update, and can never be
+updated to the real one. `build-android.yml` records it, as
+`artifacts.androidSigning: "development"` in
+[`build-info.json`](#build-infojson), and `promote` and `latest` act on it:
+
+- the `.aab`, the `.apk` and `mapping.txt` are not attached to the release;
+- the release gets an "Android app not attached" section that says why, and the
+  run a warning. The section goes away when the same tag is promoted again with
+  a build signed for release;
+- the `from-tag` pre-release is kept, whatever `delete-source` says, because it
+  has the only copy.
+
+A release that already has a development build of its own is refused, before it
+leaves pre-release: an upload removes nothing, and that may be the only copy.
+Delete the files or sign the build, then run it again.
+
+Otherwise the release still succeeds, so an app with no store accounts can rehearse
+the whole path. The pre-release `create-prerelease` makes keeps its development
+build: that is the one testers install to try a commit. A build with no signing
+record (made before this was recorded, or by a build of your own) is attached
+with a warning. iOS needs no such rule: with signing off no `.ipa` is packaged.
+
 ### `type: number` inputs and repo variables
 
 `build-number-offset` (`build-prepare.yml`) and `rollout`
@@ -3220,7 +3248,7 @@ The lanes themselves read: `APP_VERSION`, `APP_BUILD_NUMBER`,
   "expoSdk": "54.0.0",
   "reactNative": "0.81.0",
   "workflowRunId": "…",
-  "artifacts": { "apkSha256": "…", "aabSha256": "…" }
+  "artifacts": { "apkSha256": "…", "aabSha256": "…", "androidSigning": "release" }
 }
 ```
 
@@ -3246,6 +3274,11 @@ the universal apk against the digest recorded for it. The build-info copy is
 never edited in place: both platform jobs download it, and two jobs must not
 write one file.
 
+The same copy says how the build was signed: `artifacts.androidSigning` or
+`artifacts.iosSigning`, `release` when `<platform>-signing-enabled` was on and
+`development` when it was off. The `verify` lane that runs next holds the
+binaries to the same switch.
+
 **How the digests reach the release.** The copy that travels with the binaries
 is uploaded as **`build-info.android.json`** (with the aab) or
 **`build-info.ios.json`** (with the .ipa), not `build-info.json`.
@@ -3257,7 +3290,10 @@ collision cannot happen, and a `Merge platform build-info` step
 (`scripts/release/merge-build-info.sh`) folds every `build-info.<platform>.json`
 into `build-info.json` after both downloads and before the upload. Only
 `artifacts` is taken from those copies: a platform record is a mid-job snapshot
-and must not be able to put a stale `sha` or `stage` back on the release.
+and must not be able to put a stale `sha` or `stage` back on the release. A
+`promote` takes the `artifacts` of the `from-tag` pre-release's record the same
+way, so the release's record names the binaries it carries, until a later stage
+uploads its own record: production's has an empty `artifacts`.
 
 ### Store notes
 
@@ -5333,6 +5369,7 @@ each one lives so a future edit doesn't quietly regress it.
 | Re-running a failed release job must not duplicate the section it appended to the release body | `scripts/release/release-assets.sh` `append` strips any section with the same heading first; `test/release-assets.bats` asserts two runs give a byte-identical body |
 | A bare `[[ ]]` assertion in a bats body cannot fail the test under macOS's bash 3.2, so a security control can silently stop checking | `test/test_helper.bash` (`fail`/`contains`/`not_contains`) and the `\|\| fail` form in every release test file |
 | A promoted release must ship the bytes that were tested, not a rebuild (a rebuild has a different signature and fingerprint) | `publish-github-release.yml`'s `promote` + `from-tag` downloads the pre-release's assets and re-uploads them; `delete-source` runs only after the upload |
+| A build signed with the public debug key must not reach users from a release | `build-android.yml` records how it signed; `scripts/release/release-assets.sh` leaves a development build off a `promote` or `latest` release and says so on it |
 | `github.sha` on a `release: published` event is the default-branch tip, not the tag's commit | `scripts/release/target-sha.sh` resolves `TAG^{commit}` and feeds it to the green-run gate and `build-info.json`; exposed as `build-prepare`'s `sha` output |
 | A renamed App Review env name breaks the review form silently - deliver and pilot accept a smaller hash without erroring | `test/workflow-shape.bats` derives the names from the package's `fastlane/lanes/shared.rb` and compares both directions |
 | A non-secret value passed as a workflow input is public, so a credential smuggled through one leaks quietly | `scripts/lib/build-env.sh` refuses keys ending in `_KEY`/`_TOKEN`/`_PASSWORD`/`_SECRET`/… and logs key names only; `test/build-env.bats` (the key rules) and `test/lib-build-env.bats` (the library) |

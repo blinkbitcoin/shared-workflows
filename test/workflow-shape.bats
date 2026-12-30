@@ -520,6 +520,21 @@ lane_step_count() {
   contains "$path" 'build-info.ios.json' || fail "the .ipa upload does not carry build-info.ios.json: $path"
 }
 
+# The record publish-github-release.yml keeps a development build off a release
+# by. It must follow the same switch as the lane that signs, or a release could
+# trust a word the build did not keep.
+@test "each build records its signing from the switch its lane signs by" {
+  require_cmd yq
+  for platform in android ios; do
+    f="$REPO_ROOT/.github/workflows/build-$platform.yml"
+    got="$(yq -r '.jobs[].steps[]? | select(.name == "Record artifact hashes") | .env.BUILD_SIGNING' "$f")"
+    [ "$got" = "\${{ inputs.$platform-signing-enabled && 'release' || 'development' }}" ] \
+      || fail "build-$platform records its signing as '$got'"
+    lane="$(yq -r ".jobs[].steps[]? | select(.name == \"Fastlane $platform build\") | .env.LANE_ARGS" "$f")"
+    contains "$lane" "!inputs.$platform-signing-enabled && 'skip_signing:true'" || fail "the $platform lane signs by another switch: $lane"
+  done
+}
+
 # A wrong or missing build-info-artifact is a caller wiring mistake, and download-artifact
 # fails on it by name. It once ran after Setup, prebuild and (on iOS) pod install, so
 # the mistake surfaced only after minutes of runner time, macOS minutes on iOS. The

@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// Write a copy of a build-info record with digests merged into its `artifacts`,
+// Write a copy of a build-info record with facts merged into its `artifacts`,
 // for scripts/release/artifact-hashes.sh. The shell script finds the binaries
-// for its platform and hashes them; this program only records what it is
-// handed, so it knows no platform and no file type.
+// for its platform, hashes them and knows how they were signed; this program
+// only records what it is handed, so it knows no platform and no file type.
 //
-//   artifact-hashes.mjs SOURCE DEST [NAME=SHA256...]
+//   artifact-hashes.mjs SOURCE DEST [NAME=VALUE...]
 //
-// Each NAME=SHA256 becomes artifacts.NAME. An empty SHA256 means that binary was
-// not built, and is recorded as absent rather than as an empty digest.
+// Each NAME=VALUE becomes artifacts.NAME: a digest, or how the build was signed.
+// An empty VALUE means there is nothing to record (that binary was not built),
+// and is left out rather than written as an empty string.
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

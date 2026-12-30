@@ -87,7 +87,7 @@ flowchart TB
   subgraph beta["CD / Beta"]
     direction TB
     bprep["Prepare<br/>waits for internal green"] --> bpromote["TestFlight external<br/>Play open beta"]
-    bpromote --> bmove["moves the pre-release assets<br/>onto vX.Y.Z"]
+    bpromote --> bmove["moves the pre-release assets<br/>onto vX.Y.Z, but not an Android<br/>build signed for development"]
     bmove -->|"OTA_ENABLED"| bota["OTA beta"]
     bmove -->|"HUAWEI_UPLOADS_ENABLED,<br/>the .aab from the tag"| bhw["AppGallery open testing"]
   end
@@ -199,6 +199,12 @@ different binary with a different signature and a different native fingerprint,
 and the OTA gate downstream compares fingerprints — so the release has to carry
 the exact bytes internal testers ran. The pre-release is deleted only once the
 upload has succeeded, so a failed upload can never leave the binaries nowhere.
+
+One thing is not moved: an Android build made with signing off. It carries the
+debug key, so it stays on its pre-release, which is then kept, and the
+`vX.Y.Z` release says "Android app not attached". The consumer guide's
+["A development build stays off a release"](consumer-guide.md#a-development-build-stays-off-a-release)
+has the rule.
 
 Everything in this run is scoped to the tag, not to `main`: `build-prepare`'s
 `release-tag` input makes the tag the checkout ref, resolves `TAG^{commit}` as
@@ -673,7 +679,10 @@ produced is an `.ipa`, so the `ios-ipa` artifact upload is skipped too.
 
 So a merge to `main` builds both platforms, verifies the artifacts and
 publishes a `vX.Y.Z-build.N` pre-release carrying all of them — green, with no
-credentials configured.
+credentials configured. The `vX.Y.Z` release that `cd-beta` makes from it is
+green too, but carries no Android app until `ANDROID_SIGNING_ENABLED` or
+`STORE_UPLOADS_ENABLED` is `true`: nobody should install one signed with a key
+that anyone has.
 
 **A build made this way never reached a store, and says so.** Its release body
 opens with a note naming the variable that switched uploads off. That marker is

@@ -4,6 +4,7 @@
 #
 #   android (the default): artifacts.apkSha256 and artifacts.aabSha256
 #   ios:                   artifacts.ipaSha256
+#   either, with $BUILD_SIGNING: artifacts.androidSigning or artifacts.iosSigning
 #
 #   $WORKFLOWS_OUTPUT_DIR/build-info.json = build-info.json + { artifacts: {...} }
 #   $WORKFLOWS_OUTPUT_DIR/build-info.<platform>.json = the same bytes, under the
@@ -26,8 +27,14 @@
 # A binary that is not there (an unsigned iOS build packages no .ipa) is
 # recorded as absent, never as an empty digest; more than one of a kind is fatal.
 #
+# How the build was signed is recorded beside its digests: `release`, or
+# `development` for a build made with signing off, which on Android carries the
+# debug key anyone has. release-assets.sh reads it to keep such a build off a
+# release. The verify lane that runs next holds the binaries to the same answer.
+#
 # Env: WORKFLOWS_OUTPUT_DIR (where the lane dropped the binaries), BUILD_INFO_FILE
-#      (default $WORKFLOWS_RELEASE_META_DIR/build-info.json).
+#      (default $WORKFLOWS_RELEASE_META_DIR/build-info.json), BUILD_SIGNING
+#      (release or development; unset records nothing about signing).
 # Usage: artifact-hashes.sh [android|ios]
 # Outputs: android: apk-sha256, aab-sha256; ios: ipa-sha256 (each empty when
 #          that binary is absent).
@@ -46,6 +53,11 @@ case "$platform" in
   android) kinds=(apk aab) ;;
   ios) kinds=(ipa) ;;
   *) die "unknown platform: $platform ($usage)" ;;
+esac
+
+case "${BUILD_SIGNING:-}" in
+  '' | release | development) ;;
+  *) die "BUILD_SIGNING must be release or development, not '$BUILD_SIGNING'" ;;
 esac
 
 src="${BUILD_INFO_FILE:-$WORKFLOWS_RELEASE_META_DIR/build-info.json}"
@@ -81,6 +93,7 @@ for i in "${!kinds[@]}"; do
   shas+=("$sha")
   pairs+=("${kinds[$i]}Sha256=$sha")
 done
+pairs+=("${platform}Signing=${BUILD_SIGNING:-}")
 
 node "$(dirname "$0")/artifact-hashes.mjs" "$src" "$dest" "${pairs[@]}"
 

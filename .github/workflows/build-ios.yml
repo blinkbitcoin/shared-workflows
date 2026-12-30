@@ -300,6 +300,9 @@ jobs:
       - name: Record artifact hashes
         env:
           BUILD_INFO_FILE: ${{ env.WORKFLOWS_RELEASE_META_DIR }}/build-info.json
+          # What publish-github-release.yml reads to keep a development build
+          # off a release.
+          BUILD_SIGNING: ${{ inputs.ios-signing-enabled && 'release' || 'development' }}
         run: bash "$WORKFLOWS_DIR/scripts/release/artifact-hashes.sh" ios
       # 4-12s unsigned; a signed .ipa adds an unzip and a codesign check, both
       # local. 10, the bound test-e2e.yml gives its short steps.
