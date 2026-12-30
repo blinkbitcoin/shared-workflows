@@ -3,8 +3,9 @@ import { type ImportConfig, parseImportConfig } from '../domain/config.mts';
 import { type ContractConfig, parseContractConfig } from '../domain/contract-config.mts';
 import type { CoverageConfig } from '../domain/coverage-config.mts';
 import { fail } from '../domain/errors.mts';
-import { type CliArgs, USAGE } from './args.mts';
+import type { CliArgs } from './args.mts';
 import type { Runtime } from './runtime.mts';
+import { USAGE } from './usage.mts';
 
 export type LoadedConfig = {
   readonly config: ImportConfig;

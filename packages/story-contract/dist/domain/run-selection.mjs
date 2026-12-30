@@ -16,8 +16,10 @@ const partOf = (outcomes, { index, total }) => {
     const mine = new Set(planned.filter((_, at) => at % total === index - 1));
     return outcomes.filter((outcome) => (outcome.plan === null ? index === 1 : mine.has(outcome)));
 };
-export const selectRun = (outcomes, { smoke, without, shard }) => {
-    const asked = smoke === null ? outcomes : smokeOf(outcomes, smoke);
+export const selectRun = (outcomes, { smoke, without, shard, affected }) => {
+    const wanted = smoke === null ? outcomes : smokeOf(outcomes, smoke);
+    // What has no plan is not played either way; it stays, to be counted.
+    const asked = wanted.filter((outcome) => outcome.plan === null || (affected?.has(variantName(outcome)) ?? true));
     const leftOut = {};
     const kept = asked.filter((outcome) => {
         const kind = needs(outcome, without);

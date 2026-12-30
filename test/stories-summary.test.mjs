@@ -130,6 +130,45 @@ test('a run whose every story was skipped played none, and fails', () => {
   assert.match(page, /\| Failed \| no story ran, 0 passed, 2 skipped \|/);
 });
 
+test('the affected stories: how many of all, and one failing is a failure', () => {
+  const affected = { of: 975, why: null };
+  const env = { ...JEST, STORIES_JEST: 'affected' };
+  const run = { variants: [story('send-001'), story('send-002')], affected };
+  const { status, page } = summary(env, ...both(run));
+  assert.equal(status, 0);
+  assert.match(page, /\| affected: 2 of 975 \| Passed \| 4 passed, 0 skipped \|/);
+  assert.doesNotMatch(page, /Every story ran/);
+  const red = { variants: [story('send-001', 'red', { reason: 'x' })], affected };
+  assert.equal(summary({ ...env, STORIES_JEST_RESULT: 'failure' }, ...both(red)).status, 1);
+});
+
+test('a change that affects no story passes with none played', () => {
+  const run = { variants: [], affected: { of: 975, why: null } };
+  const { status, page } = summary({ ...JEST, STORIES_JEST: 'affected' }, ...both(run));
+  assert.equal(status, 0);
+  assert.match(page, /\| affected: 0 of 975 \| Passed \| 0 passed, 0 skipped \|/);
+});
+
+test('every story, when the change cannot be told, with why; and none played is no pass', () => {
+  const affected = { of: 1, why: 'pnpm-lock.yaml changed, and no story is recorded to run it' };
+  const env = { ...JEST, STORIES_JEST: 'affected' };
+  const { status, page } = summary(env, ...both({ variants: [story('send-001')], affected }));
+  assert.equal(status, 0);
+  assert.match(page, /\| every one \| Passed \|/);
+  assert.ok(
+    page.includes(
+      'Every story ran, not only those the change can affect: pnpm-lock.yaml changed, and no story is recorded to run it.\n',
+    ),
+    page,
+  );
+  assert.equal(summary(env, ...both({ variants: [], affected })).status, 1);
+});
+
+test('a recorded run is a full one to its reader', () => {
+  const { page } = summary({ ...JEST, STORIES_JEST: 'record' }, ...both({ variants: [story('a-1')] }));
+  assert.match(page, /\| full \| Passed \|/);
+});
+
 test('stories that cannot run yet are counted once, over the machines and not the phones', () => {
   const run = (held) => ({ variants: [story('send-001')], held });
   const { status, page } = summary(

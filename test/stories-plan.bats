@@ -10,7 +10,7 @@ setup() {
   : >"$GITHUB_OUTPUT"
   export STORIES_JEST=off STORIES_BROWSER=off STORIES_EMULATOR=off
   export STORIES_JEST_SHARDS=1 STORIES_BROWSER_SHARDS=1 STORIES_EMULATOR_SHARDS=1
-  export STORIES_NEEDS_SECRETS="" STORIES_SECRETS="" STORIES_FROM_FORK=false
+  export STORIES_NEEDS_SECRETS="" STORIES_SECRETS="" STORIES_FROM_FORK=false STORIES_PULL_REQUEST=false
 }
 
 plan() { run bash "$REPO_ROOT/scripts/e2e/stories-plan.sh"; }
@@ -28,6 +28,33 @@ out() { sed -n "s/^$1=//p" "$GITHUB_OUTPUT"; }
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ "$(out jest-shards)" = '["1/3","2/3","3/3"]' ] || fail "jest: $(out jest-shards)"
   [ "$(out emulator-shards)" = '["1/1"]' ] || fail "emulator: $(out emulator-shards)"
+}
+
+@test "affected picks stories on a pull request, over all the machines" {
+  STORIES_JEST=affected STORIES_JEST_SHARDS=2 STORIES_PULL_REQUEST=true plan
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(out jest-size)" = affected ] || fail "$(cat "$GITHUB_OUTPUT")"
+  [ "$(out jest-shards)" = '["1/2","2/2"]' ] || fail "jest: $(out jest-shards)"
+}
+
+@test "affected runs and records every story where there is no pull request" {
+  STORIES_JEST=affected STORIES_JEST_SHARDS=2 plan
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(out jest-size)" = record ] || fail "$(cat "$GITHUB_OUTPUT")"
+  [ "$(out jest-shards)" = '["1/2","2/2"]' ] || fail "jest: $(out jest-shards)"
+}
+
+@test "the other sizes stay what they are on a pull request, and affected is for Jest alone" {
+  for size in off smoke full; do
+    : >"$GITHUB_OUTPUT"
+    STORIES_JEST=$size STORIES_PULL_REQUEST=true plan
+    [ "$(out jest-size)" = "$size" ] || fail "$size became $(out jest-size)"
+  done
+  STORIES_BROWSER=affected STORIES_PULL_REQUEST=true plan
+  [ "$status" -eq 1 ] || fail "expected 1, got $status: $output"
+  contains "$output" "browser is 'affected', which is not a size" || fail "$output"
+  STORIES_JEST=record plan
+  [ "$status" -eq 1 ] || fail "a caller asked for record, and got $status: $output"
 }
 
 @test "a word that is no size fails, naming the adapter and the three that are" {

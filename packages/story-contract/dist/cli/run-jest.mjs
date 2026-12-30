@@ -1,10 +1,11 @@
 import { jestVerdicts } from '../adapters/jest-results.mjs';
 import { fail } from '../domain/errors.mjs';
-import { flowStem, variantName } from '../domain/flows.mjs';
+import { variantName } from '../domain/flows.mjs';
 import { heldOf } from '../domain/run.mjs';
 import { toBytes, toText } from '../domain/text.mjs';
 import { PHONES } from './args.mjs';
-import { jestEmitter } from './compose.mjs';
+import { FILES_RUN_ENV, filesRunIn, RECORD_FILE, writeRecord } from './files-run.mjs';
+import { emittedTests, isSerialTest } from './story-tests.mjs';
 /*
  * `run --jest`: the generated story tests (contract.jest), in the app's own Jest, as each
  * phone in turn. The committed tests run, refused when they are not what compile writes. The
@@ -15,30 +16,22 @@ export const JEST_RUN_FILE = 'run-jest.json';
 const NOTHING = { status: 'red', reason: 'Jest reported nothing for this story' };
 /** The committed test of each variant the run takes, checked against what compile writes. */
 const committedTests = async (runtime, { contract, outcomes, every }, jest) => {
-    const plans = every.flatMap(({ plan }) => (plan === null ? [] : [plan]));
-    // Every scenario of a story is emitted, also when another machine runs it: what the
-    // contract's lists say is of the story, and is checked against all of it.
-    const emitted = new Map(jestEmitter(contract, jest)
-        .emit(plans)
-        .map((file) => [file.path, toText(file.bytes)]));
-    const testOf = async (plan) => {
-        const serial = `${flowStem(plan)}.serial.story.spec.tsx`;
-        const name = emitted.has(serial) ? serial : `${flowStem(plan)}.story.spec.tsx`;
-        const file = `${jest.stories}/${name}`;
-        const bytes = await runtime.fs.read(file);
-        return bytes !== null && toText(bytes) === emitted.get(name)
-            ? file
-            : fail('drift', `${file} is not what compile writes: run compile first`);
-    };
+    const testOf = emittedTests(contract, jest, every);
     const tests = [];
-    for (const outcome of outcomes)
-        if (outcome.plan !== null)
-            tests.push({ outcome, file: await testOf(outcome.plan) });
+    for (const outcome of outcomes) {
+        if (outcome.plan === null)
+            continue;
+        const { file, text } = testOf(outcome.plan);
+        const bytes = await runtime.fs.read(file);
+        if (bytes === null || toText(bytes) !== text)
+            fail('drift', `${file} is not what compile writes: run compile first`);
+        tests.push({ outcome, file });
+    }
     return tests;
 };
-const isSerial = ({ file }) => file.endsWith('.serial.story.spec.tsx');
+const isSerial = ({ file }) => isSerialTest(file);
 /** One Jest run, and the verdict of each file it reported on. */
-const jestRun = async (runtime, { jest, config }, { phone, tests, how }) => {
+const jestRun = async (runtime, { jest, config, notes }, { phone, tests, how }) => {
     if (tests.length === 0)
         return { code: 0, verdicts: new Map() };
     const [command, ...args] = jest.command;
@@ -57,7 +50,11 @@ const jestRun = async (runtime, { jest, config }, { phone, tests, how }) => {
             report,
             '--runTestsByPath',
             ...tests.map(({ file }) => file),
-        ], { cwd: runtime.cwd, echo: true });
+        ], {
+            cwd: runtime.cwd,
+            echo: true,
+            ...(notes === null ? {} : { env: { [FILES_RUN_ENV]: notes } }),
+        });
         const bytes = await runtime.fs.read(report);
         return bytes === null
             ? fail('runner', `Jest left no report of the ${phone} stories: see what it said above`)
@@ -89,12 +86,13 @@ const onPhone = async (runtime, running, { phone, tests }) => {
     });
     const rows = tests.map(({ outcome, file }) => ({
         outcome,
+        file,
         phone,
         ...(together.verdicts.get(file) ?? alone.verdicts.get(file) ?? NOTHING),
     }));
     return { rows, broken: checkJest(phone, [together, alone], rows) };
 };
-const runJson = (rows, { outcomes, leftOut }) => `${JSON.stringify({
+const runJson = (rows, { outcomes, leftOut, picked }) => `${JSON.stringify({
     formatVersion: 1,
     variants: rows.map(({ outcome, phone, status, reason }) => ({
         id: variantName(outcome),
@@ -106,6 +104,7 @@ const runJson = (rows, { outcomes, leftOut }) => `${JSON.stringify({
     })),
     held: heldOf(outcomes.filter(({ plan }) => plan === null)),
     leftOut,
+    ...(picked === null ? {} : { affected: picked }),
 }, null, 2)}\n`;
 const total = (rows, status) => rows.filter((row) => row.status === status).length;
 /** The Jest section, with the configuration a run needs. */
@@ -120,21 +119,47 @@ const report = (rows, { logger }) => {
         logger.error(`red: ${variantName(outcome)} (${phone}): ${reason}`);
     logger.info(`${total(rows, 'green')} green, ${total(rows, 'red')} red, ${total(rows, 'skipped')} skipped`);
 };
-export const executeJestRun = async (args, runtime, running) => {
-    const setup = setupOf(running, args);
-    const file = `${running.contract.reports}/${JEST_RUN_FILE}`;
-    // A run that does not get to its end leaves no report, rather than the last one's.
-    await runtime.fs.remove(file);
-    const tests = await committedTests(runtime, running, setup.jest);
+/** Every story as each phone the run takes, and what Jest itself failed for. */
+const onPhones = async (runtime, setup, { phones, tests, }) => {
     const rows = [];
     const broken = [];
-    for (const phone of args.phone === null ? PHONES : [args.phone]) {
+    for (const phone of phones) {
         runtime.logger.info(`running ${tests.length} stories in Jest, as ${phone}`);
         const came = await onPhone(runtime, setup, { phone, tests });
         rows.push(...came.rows);
         if (came.broken !== null)
             broken.push(came.broken);
     }
+    return { rows, broken };
+};
+/** With `--record`, also what each story ran; the notes are scratch, and go. */
+const recorded = async ({ record }, runtime, { reports, play, }) => {
+    if (!record)
+        return play(null);
+    const notes = await runtime.fs.makeTempDir('story-contract-files-');
+    try {
+        const came = await play(notes);
+        const rows = came.rows.map((row) => ({ ...row, name: variantName(row.outcome) }));
+        await writeRecord(runtime, reports, { rows, ran: await filesRunIn(runtime, notes) });
+        return came;
+    }
+    finally {
+        await runtime.fs.removeTempDir(notes);
+    }
+};
+export const executeJestRun = async (args, runtime, running) => {
+    const setup = setupOf(running, args);
+    const { reports } = running.contract;
+    const file = `${reports}/${JEST_RUN_FILE}`;
+    // A run that does not get to its end leaves no report, rather than the last one's.
+    await runtime.fs.remove(file);
+    await runtime.fs.remove(`${reports}/${RECORD_FILE}`);
+    const tests = await committedTests(runtime, running, setup.jest);
+    const phones = args.phone === null ? PHONES : [args.phone];
+    const { rows, broken } = await recorded(args, runtime, {
+        reports,
+        play: (notes) => onPhones(runtime, { ...setup, notes }, { phones, tests }),
+    });
     report(rows, runtime);
     await runtime.fs.write(file, toBytes(runJson(rows, running)));
     const red = total(rows, 'red');

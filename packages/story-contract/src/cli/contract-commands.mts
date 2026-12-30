@@ -15,6 +15,7 @@ import type { ScenarioOutcome } from '../domain/report.mts';
 import type { Orphan } from '../domain/review.mts';
 import { checkSmoke, checkWithout, type Selected, selectRun } from '../domain/run-selection.mts';
 import type { StepResolver } from '../ports/step-resolver.mts';
+import { type Picked, pickedBy } from './affected-stories.mts';
 import type { CliArgs } from './args.mts';
 import { compileOutputs } from './compile-outputs.mts';
 import { flowEmitter, reporters, resolveDeps, verifyDeps } from './compose.mts';
@@ -41,7 +42,10 @@ export type Prepared = {
 
 /** What one run takes: `outcomes` are its own, `every` all the filter gave. */
 export type Running = Prepared &
-  Pick<Selected, 'leftOut'> & { readonly every: Prepared['outcomes'] };
+  Pick<Selected, 'leftOut'> & {
+    readonly every: Prepared['outcomes'];
+    readonly picked: Picked;
+  };
 
 /** Builds the LLM slot's resolver once the contract is known; compile never passes one. */
 export type LlmSlot = (contract: ContractConfig) => Promise<StepResolver>;
@@ -100,7 +104,7 @@ const reportCommand = async (args: CliArgs, runtime: Runtime): Promise<void> => 
 };
 
 /** The part of the prepared variants this run takes, and in words what it leaves out. */
-const selected = (args: CliArgs, runtime: Runtime, prepared: Prepared): Running => {
+const selected = async (args: CliArgs, runtime: Runtime, prepared: Prepared): Promise<Running> => {
   const { contract, outcomes: every } = prepared;
   const smoke = args.smoke
     ? (contract.smoke ?? fail('config', 'run --smoke needs contract.smoke, the stories it takes'))
@@ -109,16 +113,18 @@ const selected = (args: CliArgs, runtime: Runtime, prepared: Prepared): Running 
     if (smoke !== null) checkSmoke(every, smoke);
     checkWithout(every, args.without);
   }
+  const { affected, picked } = await pickedBy(args, runtime, prepared);
   const { outcomes, leftOut } = selectRun(every, {
     smoke,
     without: args.without,
     shard: args.shard,
+    affected,
   });
   for (const [kind, count] of Object.entries(leftOut))
     runtime.logger.info(`left out: ${count} that need ${kind}`);
   const reports =
     args.reports === null ? contract.reports : path.resolve(runtime.cwd, args.reports);
-  return { ...prepared, contract: { ...contract, reports }, outcomes, leftOut, every };
+  return { ...prepared, contract: { ...contract, reports }, outcomes, leftOut, every, picked };
 };
 
 /** What plays the stories: the app's Jest, a browser, or a device. */
@@ -138,7 +144,7 @@ export const runCommand =
   async (args: CliArgs, runtime: Runtime): Promise<void> => {
     assertRunOptions(args);
     const llm = args.runtime ? llmSlot(args, runtime) : undefined;
-    const prepared = selected(
+    const prepared = await selected(
       args,
       runtime,
       await prepare(args, runtime, { filter: args, ...(llm === undefined ? {} : { llm }) }),

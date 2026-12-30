@@ -9,13 +9,15 @@ export type RunSelection = {
     /** Requirements whose variants are left out (`credentials:payments`). */
     readonly without: readonly string[];
     readonly shard: Shard | null;
+    /** The variants a change can affect, when the run is of those alone; null: every one. */
+    readonly affected: ReadonlySet<string> | null;
 };
 export type Selected = {
     readonly outcomes: readonly ScenarioOutcome[];
     /** How many variants each requirement left out. */
     readonly leftOut: Readonly<Record<string, number>>;
 };
-export declare const selectRun: (outcomes: readonly ScenarioOutcome[], { smoke, without, shard }: RunSelection) => Selected;
+export declare const selectRun: (outcomes: readonly ScenarioOutcome[], { smoke, without, shard, affected }: RunSelection) => Selected;
 /**
  * Fails on a name in the smoke set that no story has, or whose story cannot run: a set that
  * shrinks unseen proves less.

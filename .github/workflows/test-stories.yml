@@ -29,7 +29,9 @@ on:
       jest:
         description: >-
           The stories in Jest, on a simulated phone: off, smoke (the
-          configuration's contract.smoke) or full. Off starts no machine.
+          configuration's contract.smoke), affected or full. Off starts no
+          machine. Affected runs, on a pull request, the stories the change can
+          affect and the smoke set, and anywhere else all of them.
         type: string
         default: 'off'
       browser:
@@ -135,6 +137,7 @@ jobs:
     runs-on: ${{ inputs.linux-runner }}
     timeout-minutes: 5
     outputs:
+      jest-size: ${{ steps.plan.outputs.jest-size }}
       jest-shards: ${{ steps.plan.outputs.jest-shards }}
       browser-shards: ${{ steps.plan.outputs.browser-shards }}
       emulator-shards: ${{ steps.plan.outputs.emulator-shards }}
@@ -158,6 +161,7 @@ jobs:
           STORIES_EMULATOR_SHARDS: ${{ inputs.emulator-shards }}
           STORIES_NEEDS_SECRETS: ${{ inputs.needs-secrets }}
           STORIES_SECRETS: ${{ secrets.stories-secrets }}
+          STORIES_PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
           STORIES_FROM_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: bash .workflows/scripts/e2e/stories-plan.sh
   # Cheapest first: each adapter starts only when the cheaper one before it
@@ -211,9 +215,17 @@ jobs:
         env:
           HOOK: ${{ inputs.setup-script }}
         run: bash "$WORKFLOWS_DIR/scripts/e2e/run-hook.sh"
+      - name: Restore which files each story runs
+        if: needs.plan.outputs.jest-size == 'affected'
+        uses: actions/cache/restore@v6
+        with:
+          path: stories-files-run
+          key: stories-files-run-${{ inputs.config }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: stories-files-run-${{ inputs.config }}-
       - name: Stories
         env:
-          STORIES_SIZE: ${{ inputs.jest }}
+          STORIES_SIZE: ${{ needs.plan.outputs.jest-size }}
+          STORIES_RECORD: ${{ github.workspace }}/stories-files-run/files-run.json
           STORIES_CONFIG: ${{ inputs.config }}
           STORIES_WITHOUT: ${{ needs.plan.outputs.without }}
           STORIES_SECRETS: ${{ secrets.stories-secrets }}
@@ -365,10 +377,26 @@ jobs:
         with:
           pattern: stories-{jest,browser,emulator}*
           path: stories-results
-      - name: Summary
+      # Before the summary, which fails the job on a red story: what the green
+      # ones run is worth keeping all the same.
+      - name: Put together which files each story runs
+        if: needs.plan.outputs.jest-size == 'record'
         env:
           STORIES_RESULTS: stories-results
-          STORIES_JEST: ${{ inputs.jest }}
+          STORIES_RECORD: stories-files-run/files-run.json
+        run: node .workflows/scripts/e2e/stories-record.mjs
+      # A pull request reads the caches of the default branch, and of its own.
+      - name: Keep which files each story runs
+        if: needs.plan.outputs.jest-size == 'record' && github.ref_name == github.event.repository.default_branch && hashFiles('stories-files-run/files-run.json') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: stories-files-run
+          key: stories-files-run-${{ inputs.config }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Summary
+        if: always()
+        env:
+          STORIES_RESULTS: stories-results
+          STORIES_JEST: ${{ needs.plan.outputs.jest-size || inputs.jest }}
           STORIES_JEST_RESULT: ${{ needs.jest.result }}
           STORIES_JEST_SHARDS: ${{ needs.plan.outputs.jest-shards }}
           STORIES_BROWSER: ${{ inputs.browser }}

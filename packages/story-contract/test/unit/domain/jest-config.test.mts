@@ -16,6 +16,7 @@ describe('parseJestConfig', () => {
       ...PATHS,
       config: null,
       command: ['pnpm', 'exec', 'jest'],
+      ignore: [],
       lists: {
         exclusive: [],
         releaseBuild: [],

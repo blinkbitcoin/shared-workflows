@@ -16,6 +16,8 @@ export type JestConfig = {
   readonly config: string | null;
   /** The app's Jest, as a command and its arguments, run where `story-contract` is. */
   readonly command: readonly string[];
+  /** Files no story in Jest reads (native code, other tests), as globs from the app's root. */
+  readonly ignore: readonly string[];
   readonly lists: JestLists;
 };
 
@@ -141,6 +143,7 @@ export const parseJestConfig = (value: unknown): JestConfig | null => {
     story: configText(fields, 'story'),
     config: fields.config === undefined ? null : configText(fields, 'config'),
     command: commandOf(fields.command, `${where}.command`),
+    ignore: listOf(fields.ignore, `${where}.ignore`, text),
     lists: {
       exclusive: listOf(fields.exclusive, `${where}.exclusive`, claim),
       releaseBuild: listOf(fields.releaseBuild, `${where}.releaseBuild`, text),

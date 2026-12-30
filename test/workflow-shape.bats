@@ -2569,10 +2569,34 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
   for adapter in jest browser emulator; do
     key="STORIES_$(tr '[:lower:]' '[:upper:]' <<<"$adapter")"
     environment="$(yq -r '.jobs.summary.steps[] | select(.name == "Summary") | .env' "$f")"
-    for line in "$key: \${{ inputs.$adapter }}" "${key}_RESULT: \${{ needs.$adapter.result }}" "${key}_SHARDS: \${{ needs.plan.outputs.$adapter-shards }}"; do
+    size="\${{ inputs.$adapter }}"
+    # What Jest was given, or what was asked of it when the plan itself failed.
+    [ "$adapter" != jest ] || size="\${{ needs.plan.outputs.jest-size || inputs.jest }}"
+    for line in "$key: $size" "${key}_RESULT: \${{ needs.$adapter.result }}" "${key}_SHARDS: \${{ needs.plan.outputs.$adapter-shards }}"; do
       grep -qF "$line" <<<"$environment" || fail "the summary is not given $line"
     done
   done
+}
+
+# A pull request picks its stories by the record a run of the default branch kept. A record
+# kept from anywhere else would say what another branch's stories run.
+@test "test-stories.yml: only the default branch keeps the record, and Jest reads the same place" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/test-stories.yml"
+  keep="$(yq -o=json '.jobs.summary.steps[] | select(.uses // "" | test("^actions/cache/save@"))' "$f")"
+  read="$(yq -o=json '.jobs.jest.steps[] | select(.uses // "" | test("^actions/cache/restore@"))' "$f")"
+  [[ "$(jq -r .if <<<"$keep")" == *"jest-size == 'record' && github.ref_name == github.event.repository.default_branch"* ]] \
+    || fail "any branch keeps it: $keep"
+  [ "$(jq -r .with.path <<<"$keep")" = "$(jq -r .with.path <<<"$read")" ] || fail "kept in one place and read from another"
+  [ "$(jq -r .with.key <<<"$keep")" = "$(jq -r .with.key <<<"$read")" ] || fail "kept by one name and read by another"
+  prefix="$(jq -r '.with["restore-keys"]' <<<"$read")"
+  [[ "$(jq -r .with.key <<<"$keep")" == "$prefix"* ]] || fail "the last record's name does not start with $prefix"
+  [ "$(yq -r '.jobs.jest.steps[] | select(.name == "Stories") | .env.STORIES_RECORD' "$f")" = "\${{ github.workspace }}/$(jq -r .with.path <<<"$read")/files-run.json" ] \
+    || fail "the stories are given another file"
+  # A red story fails the summary; the record of the green ones is kept before that.
+  [ "$(yq -r '[.jobs.summary.steps[].name] | join(",")' "$f")" = "Checkout shared-workflows,Download results,Put together which files each story runs,Keep which files each story runs,Summary" ] \
+    || fail "the summary's steps: $(yq -r '[.jobs.summary.steps[].name] | join(",")' "$f")"
+  [ "$(yq -r '.jobs.summary.steps[] | select(.name == "Summary") | .if' "$f")" = "always()" ] || fail "no summary when the record fails"
 }
 
 # The emulator's app is uploaded as an artifact, which anyone can download from a public

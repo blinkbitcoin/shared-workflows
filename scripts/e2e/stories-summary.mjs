@@ -6,7 +6,8 @@
 //
 // In:  STORIES_RESULTS                     directory of the downloaded results, one directory
 //                                          per machine (part.json and run*.json, run-stories.sh)
-//      STORIES_<ADAPTER>                   off, smoke or full
+//      STORIES_<ADAPTER>                   off, smoke or full; Jest also affected, or record
+//                                          (a full run that is recorded)
 //      STORIES_<ADAPTER>_RESULT            the adapter's job result
 //      STORIES_<ADAPTER>_SHARDS            JSON list of its parts (stories-plan.sh)
 //      STORIES_WITHOUT                     requirements left out for want of a secret
@@ -60,6 +61,21 @@ const notYet = (ran) => {
   return Object.entries(total).map(([why, number]) => `${number} cannot run yet (${why})`);
 };
 
+/** How a run of the affected stories picked them; null for any other run. */
+const pick = (ran) => {
+  const [picked] = ran.map(({ run }) => run.affected).filter(Boolean);
+  if (picked === undefined) return null;
+  const taken = new Set(ran.flatMap(({ run }) => run.variants.map(({ id }) => id)));
+  return { of: picked.of, why: picked.why, taken: taken.size };
+};
+
+/** The table's word for how many stories an adapter was given. */
+const sizeOf = (size, picked) => {
+  if (size === 'record') return 'full';
+  if (picked === null) return size;
+  return picked.why === null ? `affected: ${picked.taken} of ${picked.of}` : 'every one';
+};
+
 /** What became of one adapter: its state for the table, its reds, and whether it is at fault. */
 export const judge = ({ name, size, result, machines, before }, parts) => {
   if (size === 'off') return { state: 'Off', detail: 'turned off in the workflow file', ok: true };
@@ -78,6 +94,9 @@ export const judge = ({ name, size, result, machines, before }, parts) => {
   // The device's or the browser's own failure says nothing of the story it was playing.
   const broken = of('red').filter((variant) => variant.infrastructure);
   const red = of('red').filter((variant) => !variant.infrastructure);
+  const picked = pick(ran);
+  // A change that no story runs any part of leaves nothing to play, and that is an answer.
+  const none = picked !== null && picked.why === null;
   const down = [...new Set(mine.flatMap((part) => part.down))];
   const silent = Math.max(0, machines - ran.length);
   const faults = [
@@ -86,7 +105,9 @@ export const judge = ({ name, size, result, machines, before }, parts) => {
     ...(down.length > 0 ? ['a service the stories need did not answer'] : []),
     ...(silent > 0 && down.length === 0 ? [`${count(silent, 'machine')} gave no result`] : []),
     // Green for want of any story to fail is no proof of anything.
-    ...(ran.length > 0 && of('green').length + of('red').length === 0 ? ['no story ran'] : []),
+    ...(ran.length > 0 && !none && of('green').length + of('red').length === 0
+      ? ['no story ran']
+      : []),
   ];
   const ok = result === 'success' && faults.length === 0;
   const skipped = ran.reduce(
@@ -95,6 +116,7 @@ export const judge = ({ name, size, result, machines, before }, parts) => {
   );
   const tally = [`${of('green').length} passed`, `${skipped} skipped`, ...leftOut(ran), ...notYet(ran)].join(', ');
   return {
+    picked,
     state: ok ? 'Passed' : 'Failed',
     detail: [...faults, ...(ok || faults.length > 0 ? [] : [`the job ended as ${result}`]), tally].join(', '),
     ok,
@@ -171,7 +193,7 @@ export const summarize = (adapters, parts, without) => {
     '| --- | --- | --- | --- |',
     ...judged.map(
       ({ adapter, verdict }) =>
-        `| **${adapter.title}**: ${adapter.where} | ${adapter.size} | ${verdict.state} | ${cell(verdict.detail)} |`,
+        `| **${adapter.title}**: ${adapter.where} | ${sizeOf(adapter.size, verdict.picked ?? null)} | ${verdict.state} | ${cell(verdict.detail)} |`,
     ),
     '',
     ...(without === ''
@@ -180,6 +202,9 @@ export const summarize = (adapters, parts, without) => {
           `This pull request comes from a fork, which is given no secrets, so the stories that need ${without} did not run.`,
           '',
         ]),
+    ...judged.flatMap(({ verdict: { picked } }) =>
+      picked?.why ? [`Every story ran, not only those the change can affect: ${picked.why}.`, ''] : [],
+    ),
     ...judged.flatMap(({ adapter, verdict }) => section(adapter, verdict)),
   ];
   return { page: `${lines.join('\n').trimEnd()}\n`, ok: judged.every(({ verdict }) => verdict.ok) };

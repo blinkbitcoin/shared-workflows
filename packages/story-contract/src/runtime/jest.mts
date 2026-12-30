@@ -104,15 +104,22 @@ const perProject = (base: Config): Config =>
 const matches = (pattern: string, rootDir: string, file: string): boolean =>
   new RegExp(pattern.replaceAll('<rootDir>', escapeRegex(rootDir))).test(file);
 
-const transforms = (base: Config, babelConfig: string | undefined): Config['transform'] => {
+/** The app's own code, which notes each file that runs while `run --jest --record` asks. */
+const noting = (rootDir: string) =>
+  process.env.STORY_FILES_RUN
+    ? [[path.join(RUNTIME, 'jest-files-run.cjs'), { root: rootDir }] as const]
+    : [];
+
+const transforms = ({ babelConfig, rootDir }: StoryJestOptions, base: Config) => {
   const babel = {
     ...(babelConfig ? { configFile: babelConfig } : {}),
     plugins: [path.join(RUNTIME, 'jest-import-on-demand.cjs')],
   };
+  const app = { ...babel, plugins: [...babel.plugins, ...noting(rootDir)] };
   const ours: NonNullable<Config['transform']> = {
     // The app's own Babel configuration, as Metro builds it for a phone. Metro itself, not
     // Babel, turns an `import()` into a module loaded on demand: that part is the plugin's.
-    '\\.(ts|tsx)$': ['babel-jest', babel],
+    '\\.(ts|tsx)$': ['babel-jest', app],
     // React Native's Babel preset reads TypeScript by a file's ending, and knows .ts and .tsx.
     '\\.mts$': ['babel-jest', { ...babel, presets: [[PRESET, { allExtensions: true }]] }],
     [BUILT]: ['babel-jest', babel],
@@ -131,7 +138,7 @@ const uncompiled = (base: Config, also: readonly string[]): string[] => {
 };
 
 const onPlatform = (base: Config, options: StoryJestOptions, platform: Platform): Config => {
-  const { rootDir, stories, setupFiles = [], alsoTransform = [], babelConfig } = options;
+  const { rootDir, stories, setupFiles = [], alsoTransform = [] } = options;
   const story = path.join(rootDir, stories, 'a.story.spec.tsx');
   return {
     ...perProject(base),
@@ -147,7 +154,7 @@ const onPlatform = (base: Config, options: StoryJestOptions, platform: Platform)
     // The phone's stand-ins are for the app's libraries, wherever this package is installed.
     modulePaths: [...(base.modulePaths ?? []), '<rootDir>/node_modules'],
     moduleNameMapper: { ...base.moduleNameMapper, ...CROSS_FETCH },
-    transform: transforms(base, babelConfig),
+    transform: transforms(options, base),
     transformIgnorePatterns: uncompiled(base, alsoTransform),
   };
 };

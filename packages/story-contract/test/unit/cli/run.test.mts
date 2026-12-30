@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { USAGE } from '../../../src/cli/args.mts';
 import { runCli } from '../../../src/cli/run.mts';
+import { USAGE } from '../../../src/cli/usage.mts';
 import { FIXTURE_PATH, fixtureFiles, fixtureGit, memoryFileSystem } from '../../support/fakes.mts';
 import { fakeRuntime } from '../../support/runtime.mts';
 

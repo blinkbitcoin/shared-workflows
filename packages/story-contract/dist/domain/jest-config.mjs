@@ -55,6 +55,7 @@ export const parseJestConfig = (value) => {
         story: configText(fields, 'story'),
         config: fields.config === undefined ? null : configText(fields, 'config'),
         command: commandOf(fields.command, `${where}.command`),
+        ignore: listOf(fields.ignore, `${where}.ignore`, text),
         lists: {
             exclusive: listOf(fields.exclusive, `${where}.exclusive`, claim),
             releaseBuild: listOf(fields.releaseBuild, `${where}.releaseBuild`, text),

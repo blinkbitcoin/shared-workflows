@@ -22,6 +22,11 @@ const RULES: readonly Rule[] = [
     ({ web, jest, workers }) => workers !== null && !web && !jest,
     '--workers is for run --web and run --jest',
   ],
+  [
+    ({ jest, record, affected }) => (record || affected !== null) && !jest,
+    '--record and --affected are for run --jest',
+  ],
+  [({ record, affected }) => record && affected !== null, 'one at a time: --record or --affected'],
   [({ jest, phone }) => phone !== null && !jest, '--phone is for run --jest'],
   [
     (args) => args.web && (args.dryRun || onDevice(args)),

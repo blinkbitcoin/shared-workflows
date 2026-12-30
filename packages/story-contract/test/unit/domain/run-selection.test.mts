@@ -31,7 +31,7 @@ const EVERY = [
   story('send-004', [], false),
   story('send-005', ['backend:card', 'credentials:payments']),
 ];
-const ALL: RunSelection = { smoke: null, without: [], shard: null };
+const ALL: RunSelection = { smoke: null, without: [], shard: null, affected: null };
 
 const taken = (selection: Partial<RunSelection>) =>
   selectRun(EVERY, { ...ALL, ...selection }).outcomes.map(({ storyId }) => storyId);
@@ -55,6 +55,12 @@ describe('selectRun', () => {
       ['send-003', 'send-002', 'send-004'],
     );
     assert.deepEqual(result.leftOut, { 'credentials:payments': 2 });
+  });
+
+  it('takes the variants a change can affect, and keeps count of what no run plays', () => {
+    const affected = new Set(['custodial/send-002--pay', 'custodial/send-005--pay']);
+    assert.deepEqual(taken({ affected }), ['send-002', 'send-004', 'send-005']);
+    assert.deepEqual(taken({ affected: new Set() }), ['send-004']);
   });
 
   it('splits the stories into parts that hold each one once', () => {

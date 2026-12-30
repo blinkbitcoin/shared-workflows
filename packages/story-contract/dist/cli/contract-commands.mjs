@@ -5,6 +5,7 @@ import { resolvePlans } from '../app/resolve-plans.mjs';
 import { runRuntime } from '../app/run-runtime.mjs';
 import { fail } from '../domain/errors.mjs';
 import { checkSmoke, checkWithout, selectRun } from '../domain/run-selection.mjs';
+import { pickedBy } from './affected-stories.mjs';
 import { compileOutputs } from './compile-outputs.mjs';
 import { flowEmitter, reporters, resolveDeps, verifyDeps } from './compose.mjs';
 import { configOf } from './config.mjs';
@@ -59,7 +60,7 @@ const reportCommand = async (args, runtime) => {
     reportStatusFiles(result, { directory: contract.reports, check: args.check }, runtime.logger);
 };
 /** The part of the prepared variants this run takes, and in words what it leaves out. */
-const selected = (args, runtime, prepared) => {
+const selected = async (args, runtime, prepared) => {
     const { contract, outcomes: every } = prepared;
     const smoke = args.smoke
         ? (contract.smoke ?? fail('config', 'run --smoke needs contract.smoke, the stories it takes'))
@@ -69,15 +70,17 @@ const selected = (args, runtime, prepared) => {
             checkSmoke(every, smoke);
         checkWithout(every, args.without);
     }
+    const { affected, picked } = await pickedBy(args, runtime, prepared);
     const { outcomes, leftOut } = selectRun(every, {
         smoke,
         without: args.without,
         shard: args.shard,
+        affected,
     });
     for (const [kind, count] of Object.entries(leftOut))
         runtime.logger.info(`left out: ${count} that need ${kind}`);
     const reports = args.reports === null ? contract.reports : path.resolve(runtime.cwd, args.reports);
-    return { ...prepared, contract: { ...contract, reports }, outcomes, leftOut, every };
+    return { ...prepared, contract: { ...contract, reports }, outcomes, leftOut, every, picked };
 };
 /** What plays the stories: the app's Jest, a browser, or a device. */
 const played = ({ jest, web }) => {
@@ -94,7 +97,7 @@ const played = ({ jest, web }) => {
 export const runCommand = (llmSlot) => async (args, runtime) => {
     assertRunOptions(args);
     const llm = args.runtime ? llmSlot(args, runtime) : undefined;
-    const prepared = selected(args, runtime, await prepare(args, runtime, { filter: args, ...(llm === undefined ? {} : { llm }) }));
+    const prepared = await selected(args, runtime, await prepare(args, runtime, { filter: args, ...(llm === undefined ? {} : { llm }) }));
     if (!args.dryRun)
         return played(args)(args, runtime, prepared);
     const result = await runRuntime({ fs: runtime.fs, emitter: flowEmitter(prepared.contract) }, prepared.outcomes);

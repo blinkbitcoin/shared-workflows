@@ -9,7 +9,10 @@
 #                                so a setup that fails is not taken for the last attempt's run
 #
 # In: STORIES_ADAPTER           jest, browser or emulator
-#     STORIES_SIZE              smoke or full
+#     STORIES_SIZE              smoke or full; Jest also affected (the stories the change can
+#                               affect) or record (full, and note which files each story runs)
+#     STORIES_RECORD            affected: the record of the last recorded run; when there is
+#                               none, or its commit cannot be had, every story runs
 #     STORIES_SHARD             its part, as 2/4 (default 1/1)
 #     STORIES_PHONE             jest: android or ios; empty runs both
 #     STORIES_CONFIG            the story-contract configuration, consumer-relative
@@ -81,11 +84,25 @@ esac
 case "$STORIES_SIZE" in
   smoke) args+=(--smoke) ;;
   full) ;;
-  *) die "STORIES_SIZE is '$STORIES_SIZE': smoke or full" ;;
+  record) args+=(--record) ;;
+  affected)
+    require_env STORIES_RECORD:stories-files-run/files-run.json
+    args+=(--affected "$STORIES_RECORD")
+    ;;
+  *) die "STORIES_SIZE is '$STORIES_SIZE': smoke or full, and for Jest affected or record" ;;
 esac
 [ -z "${STORIES_SERVICES_SCRIPT:-}" ] || [ -f "$STORIES_SERVICES_SCRIPT" ] \
   || die "STORIES_SERVICES_SCRIPT points at a missing file: $root/$STORIES_SERVICES_SCRIPT"
 for need in ${STORIES_WITHOUT:-}; do args+=(--without "$need"); done
+
+# The change is what differs from the recorded commit, which a shallow checkout does not have.
+# Without it story-contract runs every story and says why, so a failure here is no more than that.
+if [ "$STORIES_SIZE" = affected ] && [ -f "$STORIES_RECORD" ]; then
+  commit="$(jq -r '.commit | strings | select(test("^[0-9a-f]{40}$"))' "$STORIES_RECORD" || true)"
+  [ -z "$commit" ] || git cat-file -e "$commit^{commit}" 2>/dev/null \
+    || git fetch --quiet --no-tags --depth=1 origin "$commit" \
+    || warn "the commit of the last recorded run, $commit, could not be fetched"
+fi
 
 # The secrets reach the stories and the services script, and nothing else in the job.
 while IFS= read -r line; do

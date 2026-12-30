@@ -4,8 +4,8 @@ import type { ScenarioOutcome } from './outcome.mts';
 
 /*
  * Which variants a run takes, the same way whatever plays them (a device, a browser, Jest):
- * the consumer's smoke set, all but those that need something, and one part of several that
- * split the run between machines.
+ * the consumer's smoke set, those a change can affect, all but those that need something, and
+ * one part of several that split the run between machines.
  */
 
 export type Shard = { readonly index: number; readonly total: number };
@@ -16,6 +16,8 @@ export type RunSelection = {
   /** Requirements whose variants are left out (`credentials:payments`). */
   readonly without: readonly string[];
   readonly shard: Shard | null;
+  /** The variants a change can affect, when the run is of those alone; null: every one. */
+  readonly affected: ReadonlySet<string> | null;
 };
 
 export type Selected = {
@@ -54,9 +56,13 @@ const partOf = (
 
 export const selectRun = (
   outcomes: readonly ScenarioOutcome[],
-  { smoke, without, shard }: RunSelection,
+  { smoke, without, shard, affected }: RunSelection,
 ): Selected => {
-  const asked = smoke === null ? outcomes : smokeOf(outcomes, smoke);
+  const wanted = smoke === null ? outcomes : smokeOf(outcomes, smoke);
+  // What has no plan is not played either way; it stays, to be counted.
+  const asked = wanted.filter(
+    (outcome) => outcome.plan === null || (affected?.has(variantName(outcome)) ?? true),
+  );
   const leftOut: Record<string, number> = {};
   const kept = asked.filter((outcome) => {
     const kind = needs(outcome, without);

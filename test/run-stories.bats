@@ -10,7 +10,7 @@ setup() {
   export GITHUB_WORKSPACE="$BATS_TEST_TMPDIR/app" WORKING_DIRECTORY=.
   export WORKFLOWS_OUT="$BATS_TEST_TMPDIR/out"
   mkdir -p "$GITHUB_WORKSPACE" "$WORKFLOWS_OUT"
-  unset ANDROID_SERIAL GITHUB_ACTIONS STORIES_SHARD STORIES_PHONE STORIES_WITHOUT STORIES_SECRETS STORIES_SERVICES_SCRIPT STORIES_OUT
+  unset ANDROID_SERIAL GITHUB_ACTIONS STORIES_SHARD STORIES_PHONE STORIES_WITHOUT STORIES_SECRETS STORIES_SERVICES_SCRIPT STORIES_OUT STORIES_RECORD
   export STORIES_ADAPTER=jest STORIES_SIZE=full STORIES_CONFIG=stories/c.mts
   RESULTS="$WORKFLOWS_OUT/forensics/stories"
   stub_cmd pnpm 'exit "${STORIES_STATUS:-0}"'
@@ -36,6 +36,63 @@ part() { jq -r "$1" "$RESULTS/part.json"; }
   STORIES_ADAPTER=browser STORIES_SIZE=smoke stories
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   contains "$(stub_calls pnpm)" " --web --shots --smoke" || fail "pnpm: $(stub_calls pnpm)"
+}
+
+# An app cloned as a job's checkout is, one commit deep, and the commit the record is of.
+shallow_app() {
+  local origin="$BATS_TEST_TMPDIR/origin"
+  git init -q -b main "$origin"
+  git -C "$origin" config uploadpack.allowReachableSHA1InWant true
+  for at in 1 2; do
+    git -C "$origin" -c user.name=a -c user.email=a@example.com commit -q --allow-empty -m "$at"
+  done
+  rm -r "$GITHUB_WORKSPACE"
+  git clone -q --depth=1 "file://$origin" "$GITHUB_WORKSPACE"
+  COMMIT="$(git -C "$origin" rev-parse HEAD~1)"
+  export STORIES_RECORD="$BATS_TEST_TMPDIR/files-run.json" STORIES_SIZE=affected
+}
+
+@test "affected: fetches the recorded commit, and hands the record over" {
+  shallow_app
+  printf '{"commit":"%s"}' "$COMMIT" >"$STORIES_RECORD"
+  ! git -C "$GITHUB_WORKSPACE" cat-file -e "$COMMIT" 2>/dev/null || fail "the checkout is not shallow"
+  stories
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  git -C "$GITHUB_WORKSPACE" cat-file -e "$COMMIT" || fail "the commit was not fetched: $output"
+  contains "$(stub_calls pnpm)" " --jest --affected $STORIES_RECORD" || fail "pnpm: $(stub_calls pnpm)"
+  # A second machine step, with the commit there, asks nothing of the remote.
+  git -C "$GITHUB_WORKSPACE" remote remove origin
+  stories
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  not_contains "$output" "could not be fetched" || fail "$output"
+}
+
+@test "affected: a commit that cannot be had, or no record, still runs the stories" {
+  shallow_app
+  printf '{"commit":"%s"}' "$(printf 'd%.0s' {1..40})" >"$STORIES_RECORD"
+  stories
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$output" "could not be fetched" || fail "$output"
+  for record in '{"commit":"--upload-pack=x"}' '{' none; do
+    printf '%s' "$record" >"$STORIES_RECORD"
+    [ "$record" != none ] || rm "$STORIES_RECORD"
+    stories
+    [ "$status" -eq 0 ] || fail "$record exited $status: $output"
+    not_contains "$output" "could not be fetched" || fail "$record was handed to git: $output"
+    contains "$(stub_calls pnpm)" " --affected $STORIES_RECORD" || fail "pnpm: $(stub_calls pnpm)"
+  done
+}
+
+@test "affected: without the record's path it fails, naming it" {
+  STORIES_SIZE=affected stories
+  [ "$status" -ne 0 ] || fail "passed: $output"
+  contains "$output" "STORIES_RECORD" || fail "$output"
+}
+
+@test "a recorded run asks for the record beside the report" {
+  STORIES_SIZE=record stories
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$(stub_calls pnpm)" " --jest --record" || fail "pnpm: $(stub_calls pnpm)"
 }
 
 @test "the emulator is the one that is up, or the one the runner names" {

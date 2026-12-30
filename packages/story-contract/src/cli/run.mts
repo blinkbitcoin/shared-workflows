@@ -1,7 +1,7 @@
 import { importStories } from '../app/import-stories.mts';
 import { verifyStories } from '../app/verify-stories.mts';
 import { type ErrorCode, fail, StoryContractError } from '../domain/errors.mts';
-import { type CliArgs, parseCliArgs, USAGE } from './args.mts';
+import { type CliArgs, parseCliArgs } from './args.mts';
 import { backgroundsCommand } from './backgrounds.mts';
 import { importDeps, verifyDeps } from './compose.mts';
 import { configOf } from './config.mts';
@@ -12,6 +12,7 @@ import { LLM_COMMANDS } from './llm-commands.mts';
 import { refreshCommand } from './refresh.mts';
 import { reportImport, reportVerify } from './report.mts';
 import type { Runtime } from './runtime.mts';
+import { USAGE } from './usage.mts';
 
 export type Command = (args: CliArgs, runtime: Runtime) => Promise<void>;
 

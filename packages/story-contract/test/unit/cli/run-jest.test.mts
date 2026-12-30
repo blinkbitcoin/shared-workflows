@@ -271,6 +271,9 @@ describe('what a run takes', () => {
       [['--shard', '3/2'], /--shard takes a part and how many there are, as 2\/4, not "3\/2"/],
       [['--shard', 'half'], /--shard takes a part/],
       [['--jest', '--phone', 'nokia'], /--phone/],
+      [['--record'], /--record and --affected are for run --jest/],
+      [['--web', '--affected', 'x.json'], /--record and --affected are for run --jest/],
+      [['--jest', '--record', '--affected', 'x.json'], /one at a time: --record or --affected/],
     ] as const) {
       assert.equal(await cli('run', ...options), 2, options.join(' '));
       assert.match(messages().at(-1) ?? '', message);

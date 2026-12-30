@@ -13,6 +13,8 @@ export type JestConfig = {
     readonly config: string | null;
     /** The app's Jest, as a command and its arguments, run where `story-contract` is. */
     readonly command: readonly string[];
+    /** Files no story in Jest reads (native code, other tests), as globs from the app's root. */
+    readonly ignore: readonly string[];
     readonly lists: JestLists;
 };
 /** By story id, or by the text on an Android phone. */

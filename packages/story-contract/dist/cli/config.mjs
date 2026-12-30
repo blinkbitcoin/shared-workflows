@@ -2,7 +2,7 @@ import path from 'node:path';
 import { parseImportConfig } from '../domain/config.mjs';
 import { parseContractConfig } from '../domain/contract-config.mjs';
 import { fail } from '../domain/errors.mjs';
-import { USAGE } from './args.mjs';
+import { USAGE } from './usage.mjs';
 /** A module's default export; a module that does not load is a config error naming it. */
 export const loadDefault = async (runtime, file) => {
     try {
