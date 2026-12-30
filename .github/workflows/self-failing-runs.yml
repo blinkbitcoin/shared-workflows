@@ -1,0 +1,42 @@
+name: Self failing runs
+# After each run of this repository's own workflows on main that no pull request
+# shows: an issue when it failed, closed again by the next one that passes
+# (scripts/self/report-failing-run.sh). Without this only the Actions page shows
+# it. self-publish.yml, which runs at a tag, reports itself.
+#
+# workflow_run, not a last job in each: it also sees a run that never started
+# or was cut off, and the reported workflows keep a read-only token.
+on:
+  # zizmor: ignore[dangerous-triggers] -- runs main's own script on main's own runs; nothing from a pull request is checked out or read
+  workflow_run:
+    workflows: [Self dependency age, Self integration, Self release, Self smoke]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: self-failing-runs-${{ github.event.workflow_run.name }}
+  cancel-in-progress: false
+jobs:
+  report:
+    name: Report
+    # One somebody started by hand has a reader.
+    if: ${{ github.event.workflow_run.event != 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Report the run
+        run: bash scripts/self/report-failing-run.sh
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}

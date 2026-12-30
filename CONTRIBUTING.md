@@ -186,7 +186,7 @@ A count in a doc — how many scripts, how many tests — is marked so a test ca
 check it:
 
 ```markdown
-<sub><!--count:scripts-->200<!--/count-->+ scripts · <!--count:tests-->3200<!--/count-->+ tests</sub>
+<sub><!--count:scripts-->200<!--/count-->+ scripts · <!--count:tests-->3300<!--/count-->+ tests</sub>
 ```
 
 `test/docs-facts.bats` derives each one from the repository and fails when they
@@ -301,8 +301,14 @@ names, and the consumer pins not reused for 14 days. It leaves the mirrors,
 the template and the test authority alone, and refuses while a run holds its
 lock. A replay that then misses a removed entry says to record again.
 
-`self-integration.yml` runs the default set every night on `ubuntu-latest`,
-and on dispatch. It restores the recording store and the action mirrors with
+`self-integration.yml` runs both sets on `ubuntu-latest`, a job each, on every
+push to `main`, every night and on dispatch. While one run of `main` is going,
+only the newest push after it waits, so a busy hour tests its last commit and
+not each one; a merged release PR always gets a run of its own. A failed run
+opens an issue, which the next green one closes (`self-failing-runs.yml`), and
+`self-release.yml` tags no merged release whose code did not pass both sets
+("When a release is held back", below). It
+restores the recording store and the action mirrors with
 `actions/cache/restore`, keyed on what changes a recording (the template's
 commit and migrations, `versions.json`, app-tooling's `package.json`, the
 workflows and composite actions, the scenarios, the images and
@@ -310,21 +316,21 @@ workflows and composite actions, the scenarios, the images and
 those inputs. Without one, or with recorded TUF metadata (sigstore's or
 GitHub's) past its expiry,
 `scripts/integration/nightly.sh` records first and then replays, and a green
-night that recorded saves the store with `actions/cache/save` under its own
+night on `main` that recorded saves the store with `actions/cache/save` under its own
 run's key: `actions/cache` never saves over a key it restored exactly, so a
 fixed key would throw every re-record away and record again each night. The runner's
 4 CPUs and 16 GB give one cell at a time with every act cache cold, about 40
 minutes, so the job sets `INTEGRATION_RUN_LIMIT_SECONDS=0` (the 600 seconds a
 laptop replay is held to) and is held to its 150-minute timeout instead. Each of
 the run's settings there (`INTEGRATION_RUN_LIMIT_SECONDS`,
-`INTEGRATION_NIGHTLY_SET`, `INTEGRATION_SCENARIO_TIMEOUT_SECONDS`,
+`INTEGRATION_SCENARIO_TIMEOUT_SECONDS`,
 `INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS`, `INTEGRATION_STALL_SECONDS`,
 `INTEGRATION_COLD_FACTOR`, `INTEGRATION_JOBS`, `INTEGRATION_MAX_LOAD`) takes the
 repository variable of the same name when one is defined, so a night can be
 tuned without a commit; without one it keeps the workflow's value, or
 `run.sh`'s default. A
 failed night uploads `.integration/`, without the run repositories, as
-`integration-runs`.
+`integration-runs-<set>`.
 
 Watch a run from a second terminal while it goes:
 
@@ -336,8 +342,7 @@ make watch-integration ARGS='--run .integration/<run>'  # a given run, finished 
 
 Each scenario is one line: its **name**; its **state** (`queued` before its
 `act.jsonl` has a line, `running`, then `PASS`, `FAIL`, `ERROR` for a setup
-error, or `timeout`, from the `result` file its cell writes when it ends, or
-`skipped` for one that needs KVM on a host without it); the
+error, or `timeout`, from the `result` file its cell writes when it ends); the
 **time**, elapsed while it runs and the cell's duration once it ends, with
 `/limit` when the cell's `limit` file says how long it may take
 (`142s/450s`); and the **detail**, the job and step it is in while running or,
@@ -457,9 +462,10 @@ one process at a time holds locked; every checkout on the machine reaches the
 same caches, so the run lock is the machine's (below). A run's cleanup leaves the caches;
 `ARGS=--refresh-cache` empties those of the scenarios it runs, and
 `ARGS=--record` does the same, so what it records is everything a cold run
-asks for. The slow set builds Android twice: `publish-internal` calls `build-android.yml`
-itself and asserts its artifacts, so there is no scenario of its own for it, and
-`test-e2e-android` builds the debug APK through `test-e2e.yml`.
+asks for. The slow set is `publish-internal`: it calls `build-android.yml`
+itself and asserts its artifacts, so there is no scenario of its own for it.
+`test-e2e.yml` has none, because it needs an emulator or a simulator:
+`self-smoke.yml` runs it weekly on GitHub's own machines.
 
 What act runs is this working tree as it is on disk, uncommitted and
 untracked files included, ignored ones left out:
@@ -876,10 +882,10 @@ re-points the moving `v0`/`v0.<minor>` tags. Never move a tag or edit a version
 by hand. There is one release PR per component (the workflows,
 `@blinkbitcoin/app-tooling`, `@blinkbitcoin/story-contract` and
 `@blinkbitcoin/shard-runner`), and every push to `main` rebuilds each open one
-on that `main` (`always-update` in `release-please-config.json`), so merging one
-never leaves the others conflicting. Each rebuild dismisses an approval: approve
+on that `main` (`always-update` in `release-please-config.json`), so the others
+stop conflicting once a merged one is out. Each rebuild dismisses an approval: approve
 a release PR right before merging it. When a package releases, its publish job
-in `self-release.yml` runs the package's tests first: `Publish app-tooling` runs
+in `self-publish.yml` runs the package's tests first: `Publish app-tooling` runs
 `make test-app-tooling` and `make test-fastlane`, `Publish story-contract` runs
 `make test-story-contract`, and `Publish shard-runner` runs `make test-shard-runner`.
 The release PR's CI is the gate, and this is the one that still holds when a
@@ -891,3 +897,40 @@ same tarball to GitHub Packages, so what installs is byte for byte what was
 attested. `npm publish --provenance` would be simpler, but it signs only for
 registry.npmjs.org. How a consumer verifies app-tooling is in its README
 ([Verifying a release](packages/app-tooling/README.md#verifying-a-release)).
+
+#### When a release is held back
+
+Merge a release PR whenever its status `Release / Tested on main` suits you:
+
+| Status | The integration scenarios on `main` | Merging the release PR |
+|---|---|---|
+| Success | passed | releases at once |
+| Pending | are still running | releases by itself when they pass |
+| Failure | failed | releases nothing: fix `main` first |
+
+The first job of `self-release.yml` decides it (`scripts/self/release-tested.sh`)
+and makes the tag, on the commit it judged. release-please changes only version
+numbers and changelogs, so a release counts as tested when the commit under it
+passed; a release PR with any other change in it has to pass on its own. Each
+merged release goes on its own, but the open release PRs are not rebuilt while
+one waits, so a second one may show a conflict until the first is out.
+
+While a release waits, the branch `release-waiting/<tag>` holds its commit.
+Leave it: GitHub refuses the workflow a tag on a commit whose workflow files are
+on no branch, and `self-publish.yml` deletes it at the end.
+
+A release merged while `main` was broken stays held, since its code is broken,
+and it needs a person:
+
+- **The cause was outside this repository** (a registry was down): run the
+  failed jobs of that commit's `Self integration` run again. The release goes
+  out when they pass; if it does not, start `Self release` by hand
+  (`gh workflow run self-release.yml`).
+- **The commit has no `Self integration` run:** start one on the branch that
+  holds it (`gh workflow run self-integration.yml --ref release-waiting/<tag>`)
+  and, once it passed, `Self release`.
+- **The code was at fault:** drop that version. Revert the release PR's commit
+  in a pull request. Once that is merged, take the label `autorelease: pending`
+  off the old release PR, delete `release-waiting/<tag>`, and start
+  `Self release` by hand. release-please then opens a new release PR for the
+  same version, with the fix in it.

@@ -60,7 +60,7 @@ public only by adding it here.
 ## Verifying a release
 
 Each version on GitHub Packages carries a build provenance attestation:
-`self-release.yml` packs the package once, attests that tarball with
+`self-publish.yml` packs the package once, at the release's tag, attests that tarball with
 `actions/attest-build-provenance`, and publishes the same tarball, so the
 attestation names the exact bytes a registry install receives. (`npm publish
 --provenance` signs only for registry.npmjs.org, hence the attestation.) Fetch

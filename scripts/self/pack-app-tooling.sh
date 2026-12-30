@@ -3,7 +3,7 @@
 # attests and publishes the same file.
 #
 # `npm publish --provenance` signs only for registry.npmjs.org, and the package
-# goes to GitHub Packages. self-release.yml's publish-app-tooling job therefore
+# goes to GitHub Packages. self-publish.yml's publish-app-tooling job therefore
 # packs here, attests the tarball with actions/attest-build-provenance, and
 # publishes that tarball: what a consumer installs is byte for byte what was
 # attested, which `gh attestation verify` checks.

@@ -38,7 +38,7 @@ scripts through `$WORKFLOWS_DIR`; you never reference anything under `scripts/` 
 Pre-1.0: this repo is versioned by
 [release-please](https://github.com/googleapis/release-please) starting at
 `0.1.0`, and the moving major tag is **`v0`** (moved to the tip of each
-`0.x.y` release by `self-release.yml`'s `major-tag` job / `scripts/self/tag-major.sh`).
+`0.x.y` release by `self-publish.yml`'s `major-tag` job / `scripts/self/tag-major.sh`).
 
 **Pin every call to a release's full commit SHA, with its version beside it**
 (decision app-0024, [One commit everywhere](#one-commit-everywhere)), as in
@@ -52,26 +52,32 @@ run whatever it points at that day while the package stays on its commit.
 Dependabot moves the SHA and its `# vX.Y.Z` comment, and `pnpm exec
 fix-tooling-pin` moves the package with it on the same pull request.
 
-A release here is five steps and two force-pushed tags:
+A release here is six steps and two force-pushed tags:
 
 ```mermaid
 flowchart TD
   merged["feat or fix merged on main"]
+  tested{"self-release.yml, release job: did the merged release's code pass the integration scenarios on main?"}
+  held["held back: nothing is tagged"]
+  scenarios["self-integration.yml: every scenario, on that push"]
   release["self-release.yml, release-pr job (pr-release.yml)"]
   pr["release PR: chore(main) release X.Y.Z"]
   tag["tag vX.Y.Z and its GitHub release"]
-  notes["store-notes job: pr-store-notes.yml against the template, dry run"]
+  notes["self-publish.yml at the tag, store-notes job: pr-store-notes.yml against the template, dry run"]
   major["major-tag job, scripts/self/tag-major.sh"]
   moving["v0 and v0.&lt;minor&gt;"]
   dependabot["Dependabot: a pull request moving the consumer's SHA pins"]
   run["the consumer's run on that pull request"]
-  merged -->|"push to main"| release
+  merged -->|"push to main"| tested
+  tested -->|"yes: scripts/self/release-tested.sh"| tag
+  tested -->|"nothing waits any more"| release
+  tested -->|"not yet, or they failed"| held
+  merged -->|"push to main"| scenarios
+  scenarios -->|"ended: asked again"| tested
   release -->|"opens, or rebuilds on each push"| pr
-  pr -->|"squash merge, push to main"| release
-  release -->|"release-created is true"| tag
+  pr -->|"squash merge, push to main"| tested
   tag -->|"the release commit"| notes
   notes -->|"passed; a failure leaves the tags where they were"| major
-  tag -->|"release-tag"| major
   major -->|"git push -f to that commit"| moving
   tag -->|"a new release"| dependabot
   dependabot -->|"fix-tooling-pin, then reviewed and merged"| run
@@ -80,10 +86,11 @@ flowchart TD
 **A release here reaches an app only through a pin bump the app reviews.**
 Moving `v0` changes no app: each app moves when it merges the pull request
 that moves its SHA. That pull request is where a release first runs inside an
-app, so read its checks before merging: the one reusable workflow `v0` waits
-on is the dry run of `pr-store-notes.yml`. Scheduled runs here execute others,
-nightly against fakes (`self-integration.yml`) and weekly against the template
-(`self-smoke.yml`), and neither holds a release back. After a release here, the
+app, so read its checks before merging. No release is tagged before its code
+passed every integration scenario (`self-integration.yml`): the Linux and
+Android release workflows run for real, against fakes of every outside service. The iOS
+builds and the E2E suites run weekly against the template (`self-smoke.yml`),
+and that run holds no release back. After a release here, the
 family watches the template's bump and its `CD / Internal` run, the first run
 of the whole release pipeline against real services.
 
@@ -2627,6 +2634,7 @@ happens, so that run is doubled, not replaced.
 | `repository`, `ref`, `working-directory`, `linux-runner`, `macos-runner`, `native-cache-version` | (as above) | Carried for consistency: release-please acts on the caller's repository through the API, and no consumer is checked out |
 | `configuration-file` | `release-please-config.json` | release-please's configuration, manifest mode. Release type, package names and changelog sections belong in it; the workflow passes nothing else, because an inline setting makes the action ignore the file |
 | `manifest-file` | `.release-please-manifest.json` | release-please's manifest |
+| `create-releases` | `true` | Tag and release a merged release PR. `false` only keeps the release PRs up to date, for a caller that releases them itself; the release outputs are then empty |
 | `ci-workflow` | `ci.yml` | The caller's CI workflow file, started on each release PR branch the push created or updated; it needs a `workflow_dispatch` trigger. Empty starts none |
 | `dispatch-on-release` | `''` | Workflows started at the new tag, one per line: `workflow.yml key=value ...`, with `{tag}` in a value replaced by the tag. Blank lines and lines starting with `#` are skipped, so marker comments can sit in the list. A malformed line fails before anything starts |
 

@@ -44,6 +44,10 @@ on:
         description: release-please's manifest file in the caller's repository
         type: string
         default: '.release-please-manifest.json'
+      create-releases:
+        description: Tag and release a merged release PR. `false` only keeps the release PRs up to date, for a caller that releases them itself
+        type: boolean
+        default: true
       ci-workflow:
         description: The caller's CI workflow file, started on each release PR's branch the push created or updated (empty starts none)
         type: string
@@ -131,6 +135,7 @@ jobs:
         with:
           config-file: ${{ inputs.configuration-file }}
           manifest-file: ${{ inputs.manifest-file }}
+          skip-github-release: ${{ !inputs.create-releases }}
           # App token when the App is configured, else the explicit token, else
           # GITHUB_TOKEN. GitHub's `||` yields the first non-empty operand.
           token: ${{ steps.app-token.outputs.token || secrets.RELEASE_PLEASE_TOKEN || github.token }}

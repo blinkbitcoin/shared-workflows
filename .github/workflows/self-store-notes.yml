@@ -2,7 +2,7 @@ name: Self store notes
 # pr-store-notes.yml, executed for real against the template, in a dry run.
 # Called from self-ci.yml on every change, which turns these into
 # `Store notes / Dry run / Draft` and `Store notes / Validate`, and
-# from self-release.yml, whose major-tag job waits on it: `v0` never moves to a
+# from self-publish.yml, whose major-tag job waits on it: `v0` never moves to a
 # commit whose dry run failed.
 #
 # Every other reusable workflow runs only inside a consumer (or under act, on

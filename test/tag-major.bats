@@ -88,3 +88,23 @@ setup() {
   [ "$(git rev-parse v0.1)" = "$first_v01" ]
   [ "$(git rev-parse v0)" = "$(git rev-parse HEAD)" ]
 }
+
+@test "an older release's tag moves only what no newer release has, and pushes no more than that" {
+  local origin="$BATS_TEST_TMPDIR/origin.git"
+  git init -q --bare "$origin"
+  cd "$work"
+  git remote add origin "$origin"
+  git tag v0.9.0
+  git commit -q --allow-empty -m "feat: two"
+  git tag v0.10.0
+  TAG=v0.10.0 run bash "$REPO_ROOT/scripts/self/tag-major.sh"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  TAG=v0.9.0 run bash "$REPO_ROOT/scripts/self/tag-major.sh"
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "leaving v0 where it is: v0.10.0 is newer than v0.9.0" || fail "$output"
+  [ "$(git -C "$origin" rev-parse v0)" = "$(git rev-parse v0.10.0)" ] || fail "v0 moved back"
+  [ "$(git -C "$origin" rev-parse v0.9)" = "$(git rev-parse v0.9.0)" ] || fail "v0.9 did not move to its own newest release"
+  git tag v0.10.1
+  TAG=v0.10.0 run bash "$REPO_ROOT/scripts/self/tag-major.sh"
+  [ "$status" -eq 0 ] || fail "with nothing to move: status $status: $output"
+}

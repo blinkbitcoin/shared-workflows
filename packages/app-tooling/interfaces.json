@@ -816,6 +816,10 @@
           "type": "string",
           "required": false
         },
+        "create-releases": {
+          "type": "boolean",
+          "required": false
+        },
         "ci-workflow": {
           "type": "string",
           "required": false

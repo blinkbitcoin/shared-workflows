@@ -14,6 +14,7 @@ WORKFLOWS="$BATS_TEST_DIRNAME/../.github/workflows"
 # Reusable workflows no scenario names, and why. Nothing else belongs here.
 UNCOVERED=(
   build-ios.yml     # macOS-only: the harness runs Linux containers; self-smoke.yml runs it weekly, unsigned
+  test-e2e.yml      # needs an emulator or a simulator; self-smoke.yml runs its Android jobs weekly on GitHub's own machines
 )
 
 # Scenarios that prove the harness itself and call no workflow.

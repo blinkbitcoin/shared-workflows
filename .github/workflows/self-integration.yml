@@ -1,5 +1,5 @@
 name: Self integration
-# The isolated integration scenarios, every night: `make test-integration`, the
+# The isolated integration scenarios, on every push to main and every night: `make test-integration`, the
 # call a laptop makes, runs each reusable workflow under act on a Docker
 # network with no route out, where every outside host is a local fake and
 # every download is replayed from the recording store
@@ -26,27 +26,38 @@ name: Self integration
 # replay is held to on a laptop, and timeout-minutes is the ceiling here.
 # INTEGRATION_MAX_LOAD=0 starts the run whatever the load: the runner runs
 # nothing else, and its own setup steps are what loads it.
-# The night runs the default set only. The slow set exists (publish-internal,
-# which is also the only caller of build-android.yml, and the Android E2E
-# scenario that needs KVM) and is run by hand (`make test-integration SET=slow`,
-# CONTRIBUTING.md), because of what it
-# costs. So the night does not run build-android.yml, publish-internal.yml or
-# the Android path of test-e2e.yml: a break in one of them leaves it green.
-# Adding the slow set here also needs INTEGRATION_ACCEPT_ANDROID_LICENSES=1.
+# Two jobs side by side, one per set. The slow set is publish-internal, the only
+# caller of build-android.yml. INTEGRATION_ACCEPT_ANDROID_LICENSES=1 agrees to
+# the licences of the Android SDK it provisions.
+#
+# On every push to main as well, because a release is tagged only when its code
+# passed here (scripts/self/release-tested.sh): self-release.yml runs
+# again when a run ends, and sends out the release that waited for it.
 on:
+  push:
+    branches: [main]
   schedule:
-    # Nightly, 02:41 UTC. Odd minute to avoid the top-of-hour GitHub Actions
-    # cron stampede.
+    # Nightly, 02:41 UTC, for what changes outside this repository. Odd minute
+    # to avoid the top-of-hour GitHub Actions cron stampede.
     - cron: '41 2 * * *'
   workflow_dispatch:
+# One run a branch at a time, never cut short; of the pushes that come meanwhile
+# only the newest is tested, since GitHub keeps one waiting run a group. A merged
+# release has a group of its own: that commit is what gets tagged, so its run is
+# never the one passed over.
 concurrency:
-  group: self-integration
+  group: >-
+    self-integration-${{ startsWith(github.event.head_commit.message, 'chore(main): release') && github.sha || github.ref }}
   cancel-in-progress: false
 permissions:
   contents: read
 jobs:
   scenarios:
-    name: Scenarios
+    name: Scenarios (${{ matrix.set }})
+    strategy:
+      fail-fast: false
+      matrix:
+        set: [default, slow]
     runs-on: ubuntu-latest
     # A replay is about 40 minutes here (826 s of cells on the Mac, one at a
     # time, about 2.5 times slower cold on 4 CPUs, plus building the images);
@@ -58,7 +69,8 @@ jobs:
     # (scripts/integration/run.sh says what each means and its default).
     env:
       INTEGRATION_RUN_LIMIT_SECONDS: ${{ vars.INTEGRATION_RUN_LIMIT_SECONDS || '0' }}
-      INTEGRATION_NIGHTLY_SET: ${{ vars.INTEGRATION_NIGHTLY_SET || 'default' }}
+      INTEGRATION_NIGHTLY_SET: ${{ matrix.set }}
+      INTEGRATION_ACCEPT_ANDROID_LICENSES: '1'
       INTEGRATION_SCENARIO_TIMEOUT_SECONDS: ${{ vars.INTEGRATION_SCENARIO_TIMEOUT_SECONDS || '' }}
       INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS: ${{ vars.INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS || '' }}
       INTEGRATION_STALL_SECONDS: ${{ vars.INTEGRATION_STALL_SECONDS || '' }}
@@ -84,10 +96,10 @@ jobs:
           path: |
             ~/.cache/shared-workflows-integration/proxy
             ~/.cache/shared-workflows-integration/mirror
-          key: integration-recordings-v2-${{ hashFiles('test/integration/consumer.json', 'test/integration/consumer-migrations/**', 'packages/app-tooling/versions.json', 'packages/app-tooling/package.json', '.github/workflows/*.yml', '.github/actions/**', 'test/integration/scenarios/**', 'test/integration/images/**', 'scripts/integration/**', 'scripts/security/**', 'scripts/ci/maestro-install.sh', 'scripts/ci/bundletool-install.sh', 'scripts/lib/android-sdk.sh', 'scripts/lib/versions.sh') }}-${{ github.run_id }}
+          key: integration-recordings-v3-${{ matrix.set }}-${{ hashFiles('test/integration/consumer.json', 'test/integration/consumer-migrations/**', 'packages/app-tooling/versions.json', 'packages/app-tooling/package.json', '.github/workflows/*.yml', '.github/actions/**', 'test/integration/scenarios/**', 'test/integration/images/**', 'scripts/integration/**', 'scripts/security/**', 'scripts/ci/maestro-install.sh', 'scripts/ci/bundletool-install.sh', 'scripts/lib/android-sdk.sh', 'scripts/lib/versions.sh') }}-${{ github.run_id }}
           restore-keys: |
-            integration-recordings-v2-${{ hashFiles('test/integration/consumer.json', 'test/integration/consumer-migrations/**', 'packages/app-tooling/versions.json', 'packages/app-tooling/package.json', '.github/workflows/*.yml', '.github/actions/**', 'test/integration/scenarios/**', 'test/integration/images/**', 'scripts/integration/**', 'scripts/security/**', 'scripts/ci/maestro-install.sh', 'scripts/ci/bundletool-install.sh', 'scripts/lib/android-sdk.sh', 'scripts/lib/versions.sh') }}-
-            integration-recordings-v2-
+            integration-recordings-v3-${{ matrix.set }}-${{ hashFiles('test/integration/consumer.json', 'test/integration/consumer-migrations/**', 'packages/app-tooling/versions.json', 'packages/app-tooling/package.json', '.github/workflows/*.yml', '.github/actions/**', 'test/integration/scenarios/**', 'test/integration/images/**', 'scripts/integration/**', 'scripts/security/**', 'scripts/ci/maestro-install.sh', 'scripts/ci/bundletool-install.sh', 'scripts/lib/android-sdk.sh', 'scripts/lib/versions.sh') }}-
+            integration-recordings-v3-${{ matrix.set }}-
       - name: Run the scenarios
         id: scenarios
         run: bash scripts/integration/nightly.sh
@@ -95,9 +107,11 @@ jobs:
           CACHE_PRIMARY_KEY: ${{ steps.store.outputs.cache-primary-key }}
           CACHE_MATCHED_KEY: ${{ steps.store.outputs.cache-matched-key }}
       # Only a night that recorded and then replayed green saves: the replay is
-      # what proves the store.
+      # what proves the store. And only on main, whose store every branch can
+      # restore: one saved on another branch serves no other, and counts against
+      # the repository's cache limit.
       - name: Save the recording store
-        if: steps.scenarios.outputs.recorded == 'true'
+        if: steps.scenarios.outputs.recorded == 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: |
@@ -108,7 +122,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: integration-runs
+          name: integration-runs-${{ matrix.set }}
           overwrite: true
           path: |
             .integration/
