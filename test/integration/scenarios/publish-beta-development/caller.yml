@@ -4,8 +4,9 @@
 # leaves the bundle out, says so, and the pre-release that has the only copy is
 # kept although publish-beta.yml asks for it to be deleted. The `verify` job
 # reads that off the release itself, because expect.json can say what is there
-# and not what is missing. publish-beta is the same promotion of a build signed
-# for release.
+# and not what is missing. The store notes job is skipped with the promotions,
+# as it is on GitHub. publish-beta is the same promotion of a build signed for
+# release.
 on: push
 permissions:
   contents: write
@@ -28,6 +29,8 @@ jobs:
         {"APP_VARIANT":"production","EXPO_PUBLIC_API_URL":"https://api.example.com/graphql","EXPO_PUBLIC_APP_NAME":"RN Mobile Template","EXPO_PUBLIC_ALLOW_INSECURE_WEB_STORAGE":"false"}
   verify:
     needs: publish
+    # The skipped promotions would skip this job too.
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     steps:
       - name: The release has no Android app and says why
