@@ -711,6 +711,8 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   [ "$(yq -r '[.jobs.scenarios.steps[] | select((.uses // "") | test("^actions/cache@"))] | length' "$INTEGRATION")" = "0" ] \
     || fail "actions/cache never saves over a key it restored exactly, so a re-record would be thrown away"
   key="$(yq -r "$restore | .with.key" "$INTEGRATION")"
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [[ "$key" == 'integration-recordings-v3-${{ matrix.set }}-'* ]] || fail "the parts of a set do not share its store: $key"
   for input in test/integration/consumer.json 'test/integration/consumer-migrations/**' packages/app-tooling/versions.json \
     packages/app-tooling/package.json '.github/workflows/*.yml' '.github/actions/**' 'test/integration/scenarios/**' \
     'test/integration/images/**' 'scripts/integration/**' \
@@ -720,7 +722,7 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
   [[ "$key" == *'-${{ github.run_id }}' ]] || fail "the key does not end in the run id, so a re-record has no key of its own: $key"
   # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
-  [ "$(yq -r "$restore | .with.\"restore-keys\"" "$INTEGRATION" | head -1)" = "${key%'${{ github.run_id }}'}" ] \
+  [ "$(yq -r "$restore | .with.\"restore-keys\"" "$INTEGRATION" | sed -n 1p)" = "${key%'${{ github.run_id }}'}" ] \
     || fail "the restore does not first take the newest store of the same inputs"
   path="$(yq -r "$restore | .with.path" "$INTEGRATION")"
   contains "$path" "shared-workflows-integration/proxy" || fail "the store is not cached: $path"
@@ -747,14 +749,35 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   ! check_prerequisites | grep -qx test-integration || fail "make check runs test-integration, which needs Docker"
 }
 
-@test "self-integration.yml runs every set there is, a job each" {
-  require_cmd yq
-  local sets
-  sets="$({ echo default; find "$REPO_ROOT/test/integration/scenarios" -name expect.json -exec yq -r '.set // "default"' {} \;; } | sort -u | paste -sd, -)"
-  [ "$(yq -r '.jobs.scenarios.strategy.matrix.set | sort | join(",")' "$INTEGRATION")" = "$sets" ] || fail "the matrix is not the scenarios' sets: $sets"
-  [ "$(yq -r '.jobs.scenarios.strategy."fail-fast"' "$INTEGRATION")" = "false" ] || fail "one set's failure cuts the other off"
+# matrix_jobs night|push - "<set> <part>" of each job the matrix holds then.
+matrix_jobs() {
+  local include column=1
+  [ "$1" = night ] || column=2
+  include="$(yq -r '.jobs.scenarios.strategy.matrix.include' "$INTEGRATION")"
+  include="$(grep -oE "'\[[^']*\]'" <<< "$include" | sed -n "${column}p" | tr -d "'")"
+  jq -r '.[] | .set + (if .part then " " + .part else "" end)' <<< "$include"
+}
+
+@test "self-integration.yml runs every set there is, whole at night and with every one of its parts on a push" {
+  require_cmd yq jq
+  local sets set parts count
   # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
-  [ "$(yq -r '.jobs.scenarios.env.INTEGRATION_NIGHTLY_SET' "$INTEGRATION")" = '${{ matrix.set }}' ] || fail "the job does not run its own set"
+  [[ "$(yq -r '.jobs.scenarios.strategy.matrix.include' "$INTEGRATION")" == '${{ fromJSON(github.event_name == '"'schedule'"' && '* ]] || fail "the first list is not the night's"
+  sets="$({ echo default; find "$REPO_ROOT/test/integration/scenarios" -name expect.json -exec yq -r '.set // "default"' {} \;; } | sort -u)"
+  [ "$(matrix_jobs night | sort)" = "$sets" ] || fail "the night does not run each set whole: $(matrix_jobs night)"
+  [ "$(matrix_jobs push | cut -d' ' -f1 | sort -u)" = "$sets" ] || fail "a push leaves a set out: $(matrix_jobs push)"
+  for set in $sets; do
+    parts="$(matrix_jobs push | sed -n "s/^$set //p")"
+    count="$(matrix_jobs push | grep -cE "^$set( |$)")"
+    if [ -z "$parts" ]; then
+      [ "$count" = 1 ] || fail "the $set set runs $count times"
+    else
+      [ "$parts" = "$(for ((n = 1; n <= count; n++)); do echo "$n/$count"; done)" ] || fail "the $set set's parts leave scenarios out: $parts"
+    fi
+  done
+  [ "$(yq -r '.jobs.scenarios.strategy."fail-fast"' "$INTEGRATION")" = "false" ] || fail "one job's failure cuts the others off"
+  # shellcheck disable=SC2016 # the expressions are GitHub's, not the shell's
+  [ "$(yq -r '.jobs.scenarios.env | [.SET, .INTEGRATION_PART, .INTEGRATION_PROVE] | join("|")' "$INTEGRATION")" = '${{ matrix.set }}|${{ matrix.part }}|${{ github.event_name == '"'schedule'"' }}' ] || fail "the job does not run its own part, or a push proves a store"
 }
 
 # A release is tagged only when its code passed the scenarios on main:
@@ -765,16 +788,17 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   local group
   group="$(yq -r '.concurrency.group' "$INTEGRATION")"
   contains "$group" "startsWith(github.event.head_commit.message, 'chore(main): release') && github.sha || github.ref" || fail "a push after a release's could take its place in the queue: $group"
+  contains "$group" "github.event_name == 'schedule' && 'nightly' ||" || fail "a push waits for the night's run: $group"
   [ "$(yq -r '.concurrency."cancel-in-progress"' "$INTEGRATION")" = false ] || fail "a push cuts off the run before it"
   [ "$(yq -p json -r '."pull-request-title-pattern" // "default"' "$REPO_ROOT/release-please-config.json")" = default ] || fail "release PRs have a title of their own now, and the group looks for release-please's: chore(main): release"
 }
 
-@test "release-tested.sh asks for the sets self-integration.yml runs, by the name its jobs have" {
-  require_cmd yq
+@test "release-tested.sh asks for the jobs a push gets from self-integration.yml, by their name, and not for the night's" {
+  require_cmd yq jq
   local script="$REPO_ROOT/scripts/self/release-tested.sh"
-  [ "$(sed -n 's/^sets=(\(.*\))$/\1/p' "$script")" = "$(yq -r '.jobs.scenarios.strategy.matrix.set | join(" ")' "$INTEGRATION")" ] || fail "the sets differ"
+  [ "$(sed -n 's/^sets=(\(.*\))$/\1/p' "$script")" = "$(matrix_jobs push | sed 's/.* .*/"&"/' | paste -sd' ' -)" ] || fail "the sets differ"
   # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
-  [ "$(yq -r '.jobs.scenarios.name' "$INTEGRATION")" = 'Scenarios (${{ matrix.set }})' ] || fail "the job has another name than the one the script reads"
+  [ "$(yq -r '.jobs.scenarios.name' "$INTEGRATION")" = '${{ github.event_name == '"'schedule' && 'Recordings' || 'Scenarios'"' }} (${{ matrix.set }}${{ matrix.part && format('"' {0}'"', matrix.part) || '"''"' }})' ] || fail "the job has another name than the one the script reads"
   # shellcheck disable=SC2016 # the script's own text
   contains "$(cat "$script")" 'name="Scenarios ($set)"' || fail "the script reads another name"
 }
@@ -851,6 +875,7 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   [ "$(yq -r '.jobs.report.if' "$failing")" = "\${{ github.event.workflow_run.event != 'workflow_dispatch' }}" ] || fail "a run somebody started is reported"
   [ "$(yq -r '.jobs.report.steps[-1].run' "$failing")" = "bash scripts/self/report-failing-run.sh" ] || fail "the job does not run the reporter"
   [ "$(yq -r '.jobs.report.steps[0].with | has("ref")' "$failing")" = false ] || fail "it checks out something else than main"
+  contains "$(yq -r '.jobs.report.steps[-1].env.WORKFLOW_NAME' "$failing")" "event == 'schedule' && ' (nightly)'" || fail "a push that passes closes the night's issue"
   [ "$(yq -r '.jobs.report.permissions.issues' "$failing")" = write ] || fail "it cannot open an issue"
 }
 

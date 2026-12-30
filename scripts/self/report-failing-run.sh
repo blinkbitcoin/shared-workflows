@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tell a person when a run that no pull request shows fails: one issue
-# per workflow, opened by the first failure, added to by each later one and
+# per WORKFLOW_NAME, opened by the first failure, added to by each later one and
 # closed by the next pass. self-failing-runs.yml runs it after each such run,
 # and self-publish.yml at its own end;
 # the weekly run against the templates was once red for ten weeks on the

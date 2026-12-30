@@ -121,7 +121,7 @@
 # job, filled from the first image to use it (and the run lock keeps another
 # run's jobs from filling it first).
 #
-# Env: SET, INTEGRATION_JOBS, INTEGRATION_MAX_LOAD, INTEGRATION_RUN_LIMIT_SECONDS,
+# Env: SET, INTEGRATION_PART, INTEGRATION_JOBS, INTEGRATION_MAX_LOAD, INTEGRATION_RUN_LIMIT_SECONDS,
 # INTEGRATION_SCENARIO_TIMEOUT_SECONDS, INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS,
 # INTEGRATION_KEEP_RUNS and INTEGRATION_ACCEPT_ANDROID_LICENSES, each described
 # where it is read. When the run ends,
@@ -198,6 +198,14 @@ permissions_program="${WORKFLOWS_INTEGRATION_PERMISSIONS_PROGRAM:-$root/scripts/
 # SET picks the scenarios a run with none named takes: default, or slow for
 # those whose expect.json says "set": "slow". A scenario named runs whatever its set.
 scenario_set="${SET:-default}"
+# INTEGRATION_PART=N/M: of that set only the scenarios of part N of M, dealt out
+# in turn by name, for M machines side by side. A scenario named runs whatever the part.
+part="${INTEGRATION_PART:-1/1}"
+if ! [[ "$part" =~ ^([1-9][0-9]?)/([1-9][0-9]?)$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
+  setup_error "INTEGRATION_PART=$part: N/M, part N of the M a set is split over, such as 1/2"
+fi
+part_number="${part%/*}"
+part_count="${part#*/}"
 # A scenario is stopped after its set's ceiling, in seconds, or its
 # expect.json's timeoutSeconds when that is lower; a slow-set scenario's
 # timeoutSeconds, when it has one, is its limit whatever the slow ceiling
@@ -340,12 +348,15 @@ scenario_platform() {
   esac
 }
 if [ "${#scenarios_wanted[@]}" -eq 0 ]; then
+  dealt=0
   for dir in "$scenarios_dir"/*/; do
     [ -f "$dir/caller.yml" ] || continue
     set_of="$(scenario_set_of "$dir")"
-    [ "$set_of" != "$scenario_set" ] || scenarios_wanted+=("$(basename "$dir")")
+    [ "$set_of" = "$scenario_set" ] || continue
+    [ "$((dealt % part_count + 1))" -ne "$part_number" ] || scenarios_wanted+=("$(basename "$dir")")
+    dealt=$((dealt + 1))
   done
-  [ "${#scenarios_wanted[@]}" -gt 0 ] || setup_error "no scenario in the $scenario_set set under $scenarios_dir"
+  [ "${#scenarios_wanted[@]}" -gt 0 ] || setup_error "no scenario in the $scenario_set set, part $part, under $scenarios_dir"
 fi
 for scenario in "${scenarios_wanted[@]}"; do
   # The name becomes a directory under .integration/<run>/ and part of

@@ -63,13 +63,17 @@ release_commit() {
   commit "$1" "$2" '[{"filename":".release-please-manifest.json","patch":"@@\n-a\n+b"},{"filename":"packages/app-tooling/CHANGELOG.md","patch":"@@\n+x"},{"filename":"packages/app-tooling/package.json","patch":"@@ -1,4 +1,4 @@\n {\n-  \"version\": \"0.16.1\",\n+  \"version\": \"0.17.0\",\n   \"type\": \"module\""}]'
   checks "$1"
 }
-# checks SHA [ID STATUS CONCLUSION SET]... - the check runs on SHA, listed as given.
+# checks SHA [ID STATUS CONCLUSION SET]... - the check runs on SHA, listed as
+# given. The set default stands for both its halves.
 checks() {
-  local sha="$1" rows="" separator=""
+  local sha="$1" rows="" separator="" job
   shift
   while [ "$#" -gt 0 ]; do
-    rows+="$separator{\"id\":$1,\"status\":\"$2\",\"conclusion\":$([ "$3" = - ] && echo null || echo "\"$3\""),\"name\":\"Scenarios ($4)\"}"
-    separator=,
+    for job in "${4/%default/default 1/2}" "${4/%default/default 2/2}"; do
+      rows+="$separator{\"id\":$1,\"status\":\"$2\",\"conclusion\":$([ "$3" = - ] && echo null || echo "\"$3\""),\"name\":\"Scenarios ($job)\"}"
+      separator=,
+      [ "$4" = default ] || break
+    done
     shift 4
   done
   printf '{"check_runs":[%s,{"id":99,"status":"completed","conclusion":"failure","name":"Checks / CI"}]}' "$rows" | sed 's/\[,/[/' > "$FAKE/checks-$sha"
@@ -122,6 +126,21 @@ release() { : > "$GITHUB_OUTPUT"; run bash "$SCRIPT" release; }
   [ "$status" -eq 0 ] || fail "status $status: $output"
   [ "$(released | sort)" = "$(printf 'app-tooling-v0.17.0 m1\nv0.36.0 m2')" ] || fail "tagged: $(released)"
   contains "$(stub_calls gh)" "--title v0.36.0" || fail "$(stub_calls gh)"
+}
+
+@test "one half of the default set is not the set: a half that failed holds the release back, a half not there yet keeps it waiting" {
+  release_commit m1 base
+  merged 7 app-tooling m1
+  checks m1 1 completed success "default 1/2" 2 completed success slow
+  release
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ -z "$(released)" ] || fail "tagged on half the set: $(released)"
+  contains "$output" "waits for the integration scenarios" || fail "$output"
+  checks m1 1 completed success "default 1/2" 2 completed success slow 3 completed failure "default 2/2"
+  release
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  [ -z "$(released)" ] || fail "tagged on a failed half: $(released)"
+  contains "$output" "(default 2/2)" || fail "the half is not named: $output"
 }
 
 # GitHub refuses a workflow's token a tag on a commit whose workflow files are

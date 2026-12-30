@@ -457,7 +457,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
     Note over pr: the pull_request run GitHub creates for a GITHUB_TOKEN-opened PR gets no job and is noise
     pr->>main: squash merge
     main->>rel: push to main
-    main->>main: self-integration.yml runs both sets on the push
+    main->>main: self-integration.yml runs both sets on the push, the default one in two halves
     rel->>rel: release job (release-tested.sh) tags nothing until the merged code passed both sets
     main->>rel: the end of that run starts self-release.yml again, so a release that waited goes out
     rel->>tags: release job makes the tag and its release on the merged commit
@@ -602,7 +602,7 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 | Workflow and action shape (inputs, permissions, step names) | `test/workflow-shape.bats`, `test/actions-shape.bats` | `make test-unit` |
 | The Linux release jobs, executed for real (Prepare, Android) | the `build-prepare` and `publish-internal` integration scenarios | `make test-smoke-local`, `make test-smoke-local-android` |
 | The integration harness: the sealed network, the run lock, the fakes' start, the package proxy's recording network, the fixture consumer's pin and the check of what no fake served or declared, against a fake Docker; the resolver sink over real sockets; the package proxy's record and replay, over real sockets and TLS; the fake GitHub against real bare repositories and the real git, over TLS; the snapshot of the working tree against a real repository, its state byte-identical after; the action mirror against a fake git; and the fixture consumer's pin, through the real fix-tooling-pin with pnpm faked | `test/integration-run.bats`, `test/integration-resolver-sink.test.mjs`, `test/package-proxy.test.mjs`, `test/fake-github.test.mjs`, `test/integration-snapshot.bats`, `test/integration-mirror-actions.bats`, `test/integration-consumer.bats` | `make test-unit`, `make test-scripts` |
-| The workflow scenarios, executed for real under act on a sealed network | `test/integration/scenarios/<name>/` via `scripts/integration/run.sh` | `make test-integration`; on every push to `main` and nightly (`.github/workflows/self-integration.yml`, replaying the recording store) |
+| The workflow scenarios, executed for real under act on a sealed network | `test/integration/scenarios/<name>/` via `scripts/integration/run.sh` | `make test-integration`; on every push to `main` and nightly (`.github/workflows/self-integration.yml`, from the recording store, a push downloading what it lacks) |
 | The consumer contract: guide ↔ fixtures ↔ `contract.json` ↔ the workflows | `test/consumer-contract.bats`, `test/contract-program.bats` | `make test-unit` |
 | The app-tooling programs and modules at 100% lines, branches and functions: the contract checker's rules (including a consumer's make-ci gate set against CI and the lane secret names), `contract.json` against `contract.schema.json` and its profiles against the workflow files, the tool-version check, the store notes generator and its LLM adapters, and each program's flags, messages and exit codes; then the packed package installed, its programs run and its modules loaded and type-checked as an app has them | `packages/app-tooling/test/{unit,e2e}/*.test.mts` | `make test-app-tooling` |
 | `@blinkbitcoin/story-contract` (TypeScript, its own lockfile): Biome and oxlint, `tsc`, and its unit and end-to-end suites at 100% lines, branches and functions over `src/` and `runtime/`, and its virtual phone (`src/jest`) in Jest as both phones and the page of an app's web build (`src/web-app`) in Jest on jsdom, also at 100% | `packages/story-contract/test/{unit,e2e}/**/*.test.mts`, `packages/story-contract/test/{jest,web-app}/**/*.test.{ts,tsx}` | `make test-story-contract` |
@@ -634,7 +634,7 @@ so a change that breaks the family end to end shows there and not first in an
 app. `self-integration.yml`, on every push to `main`, nightly and on dispatch, runs the integration
 scenarios against the template at the commit `test/integration/consumer.json`
 pins, with this tree's app-tooling, every outside host faked and every
-download replayed, so a template that moves on cannot turn it red. The store notes dry run, on every PR, tests this
+download replayed or, on a push that needs a new one, recorded, so a template that moves on cannot turn it red. The store notes dry run, on every PR, tests this
 repository's `pr-store-notes.yml` against the template's `main`, not the
 template against a rule: the generator it runs is this repository's own
 `gen-store-notes`, and a red dry run from a broken setup on that `main` (its store
