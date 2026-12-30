@@ -30,11 +30,12 @@ case "$all" in
   *"/statuses/"* | "workflow run "* | "pr edit "*) exit 0 ;;
   *"-X DELETE"*) exit 0 ;;
   *"/git/refs -f "*) echo "$ref $sha" >> "$FAKE/branches"; exit 0 ;;
+  *"self-publish.yml/runs?branch="*) cat "$FAKE/published" 2> /dev/null || echo 0; exit 0 ;;
   *"/matching-refs/"*)
-    jq -Rn '[inputs | split(" ") | {ref: .[0], object: {sha: .[1]}}]' < "$FAKE/branches" > "$FAKE/refs.json"
+    { cat "$FAKE/branches"; sed 's|^|refs/tags/|' "$FAKE/tags"; } |
+      jq -Rn '[inputs | split(" ") | {ref: .[0], object: {sha: .[1]}}]' > "$FAKE/refs.json"
     file=refs.json ;;
   "release create "*)
-    if grep -q "^$3 " "$FAKE/tags"; then echo "a release with the same tag name already exists" >&2; exit 1; fi
     while [ "$#" -gt 0 ]; do
       case "$1" in --target) echo "$tag $2" >> "$FAKE/tags" ;; --notes) printf '%s\n' "$2" > "$FAKE/notes" ;; create) tag="$2" ;; esac
       shift
@@ -43,9 +44,7 @@ case "$all" in
   *"/contents/.release-please-manifest.json?ref="*) cat "$FAKE/manifest"; exit 0 ;;
   *"/check-runs"*) file="${all#*commits/}"; file="checks-${file%%/*}" ;;
   *"/commits/"*)
-    file="${all#*commits/}" file="${file%% *}"
-    if tagged="$(grep "^$file " "$FAKE/tags")"; then echo "${tagged#* }"; exit 0; fi
-    file="commit-$file" ;;
+    file="${all#*commits/}" file="commit-${file%% *}" ;;
   *) echo "unexpected: $all" >&2; exit 9 ;;
 esac
 while [ "$#" -gt 0 ]; do [ "$1" != --jq ] || expression="$2"; shift; done
@@ -260,10 +259,39 @@ release() { : > "$GITHUB_OUTPUT"; run bash "$SCRIPT" release; }
   [ "$status" -eq 0 ] || fail "status $status: $output"
   contains "$(stub_calls gh)" "workflow run self-publish.yml" || fail "it is never published: $(stub_calls gh)"
   contains "$(stub_calls gh)" "pr edit 7" || fail "it stays pending: $(stub_calls gh)"
+  not_contains "$(stub_calls gh)" "release create" || fail "it is made twice"
+  not_contains "$(stub_calls gh)" "release-waiting" || fail "a branch let go already is asked for again: $(stub_calls gh)"
   echo "app-tooling-v0.17.0 other" > "$FAKE/tags"
   release
   [ "$status" -eq 1 ] || fail "status $status: $output"
   contains "$output" "is on other already" || fail "$output"
+}
+
+@test "a run after one that stopped at the label does not publish the version again" {
+  passed base
+  release_commit m1 base
+  merged 7 app-tooling m1
+  echo "app-tooling-v0.17.0 m1" > "$FAKE/tags"
+  echo 1 > "$FAKE/published"
+  release
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  not_contains "$(stub_calls gh)" "workflow run" || fail "published twice: $(stub_calls gh)"
+  contains "$(stub_calls gh)" "pr edit 7" || fail "it stays pending: $(stub_calls gh)"
+}
+
+@test "a release that cannot be made does not stop the ones after it" {
+  passed base
+  release_commit m1 base
+  release_commit m2 m1
+  BODY="rewritten by hand" merged 7 app-tooling m1 8 shared-workflows m2
+  local broken
+  broken="$(cat "$FAKE/MERGED")"
+  merged 7 app-tooling m1 8 shared-workflows m2
+  jq -c --argjson broken "$broken" '.data.repository.pullRequests.nodes[0].body = $broken.data.repository.pullRequests.nodes[0].body' "$FAKE/MERGED" > "$FAKE/mixed"
+  mv "$FAKE/mixed" "$FAKE/MERGED"
+  release
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  [ "$(released)" = "v0.36.0 m2" ] || fail "tagged: $(released)"
 }
 
 @test "each step of a release that GitHub refuses fails, and leaves the PR pending until the last one" {
@@ -301,8 +329,9 @@ release() { : > "$GITHUB_OUTPUT"; run bash "$SCRIPT" release; }
   [ -z "$(released)" ] || fail "tagged: $(released)"
 }
 
-@test "release-please runs unless every open release PR is on main's newest commit, where a rebuild only costs its approval" {
+@test "after a test run release-please runs unless every open release PR is on main's newest commit, and otherwise always" {
   commit main old '[]'
+  export TRIGGER=workflow_run
   release
   [ "$status" -eq 0 ] || fail "status $status: $output"
   [ "$(refresh)" = true ] || fail "with no open release PR the first is never opened"
@@ -314,6 +343,9 @@ release() { : > "$GITHUB_OUTPUT"; run bash "$SCRIPT" release; }
   open_pr 7 head 8 stale
   release
   [ "$(refresh)" = true ] || fail "a stale release PR is not rebuilt"
+  open_pr 7 head
+  TRIGGER=push release
+  [ "$(refresh)" = true ] || fail "a push, or a run by hand, does not open a release PR that is missing"
 }
 
 @test "an open release PR shows whether the main it is built on has passed" {
@@ -349,7 +381,8 @@ release() { : > "$GITHUB_OUTPUT"; run bash "$SCRIPT" release; }
   for pair in \
     "states: MERGED|could not list the release PRs (MERGED)" \
     "contents/|could not read the manifest at m1" \
-    "matching-refs|could not look for the branch release-waiting/app-tooling-v0.17.0" \
+    "matching-refs/tags|could not look for tags/app-tooling-v0.17.0" \
+    "matching-refs/heads|could not look for heads/release-waiting/app-tooling-v0.17.0" \
     "m1/check-runs|could not read the checks of m1" \
     "commits/m1 |could not read commit m1" \
     "base/check-runs|could not read the checks of base"; do
@@ -357,7 +390,13 @@ release() { : > "$GITHUB_OUTPUT"; run bash "$SCRIPT" release; }
     [ "$status" -eq 1 ] || fail "$pair: status $status: $output"
     contains "$output" "${pair#*|}" || fail "$pair: $output"
   done
+  passed base
+  FAKE_FAILS="self-publish.yml/runs" release
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "could not look for a self-publish.yml run" || fail "$output"
+  : > "$FAKE/tags"
   merged
+  export TRIGGER=workflow_run
   for pair in "states: OPEN|could not list the release PRs (OPEN)" "commits/main|could not read main's newest commit" "commits/head|could not read commit head"; do
     commit main old '[]'
     FAKE_FAILS="${pair%%|*}" release

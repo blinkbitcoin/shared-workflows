@@ -71,7 +71,7 @@ PUBLISH="$REPO_ROOT/.github/workflows/self-publish.yml"
     [ "$(yq -r ".jobs.\"$job\".if" "$PUBLISH")" = "\${{ startsWith(github.ref_name, '$prefix') }}" ] ||
       fail "$job does not run for $prefix tags: $(yq -r ".jobs.\"$job\".if" "$PUBLISH")"
   done
-  [ "$(yq -r '.jobs | keys | length' "$PUBLISH")" = 6 ] || fail "a job of self-publish.yml is not covered here"
+  [ "$(yq -r '.jobs | keys | length' "$PUBLISH")" = 7 ] || fail "a job of self-publish.yml is not covered here"
   [ "$(yq -r '.on | keys | join(",")' "$PUBLISH")" = workflow_dispatch ] || fail "it is started by more than release-tested.sh"
 }
 
@@ -797,9 +797,19 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   [ "$(yq -r '.on | keys | sort | join(",")' "$RELEASE")" = "push,workflow_dispatch,workflow_run" ] || fail "its triggers changed"
   [ "$(yq -r '.on.workflow_run.workflows | join(",")' "$RELEASE")" = "$(yq -r .name "$INTEGRATION")" ] || fail "the end of the tests does not start it"
   [ "$(yq -r '.on.workflow_run.branches | join(",")' "$RELEASE")" = main ] || fail "another branch's tests start it"
-  [ "$(yq -r '.concurrency.group' "$RELEASE")" = self-release ] || fail "two runs can release at once"
+  [ "$(yq -r '.concurrency.group' "$RELEASE")" = "self-release-\${{ github.ref }}" ] || fail "two runs can release at once, or one started on another branch replaces main's"
   [ "$(yq -r '.concurrency."cancel-in-progress"' "$RELEASE")" = false ] || fail "a release can be cut short"
   contains "$(yq -r '.jobs.release.if' "$RELEASE")" "github.ref == 'refs/heads/main'" || fail "it can be started by hand on another branch"
+}
+
+@test "self-publish.yml reports itself by its tag, whatever its jobs did" {
+  require_cmd yq
+  [ "$(yq -r '.jobs.report.steps[-1].run' "$PUBLISH")" = "bash scripts/self/report-failing-run.sh" ] || fail "nobody is told when publishing fails"
+  # shellcheck disable=SC2016 # the expressions are GitHub's, not the shell's
+  [ "$(yq -r '.jobs.report.if' "$PUBLISH")" = '${{ always() }}' ] || fail "it does not run after a failure"
+  [ "$(yq -r '.jobs.report.needs | sort | join(",")' "$PUBLISH")" = "$(yq -r '.jobs | keys | .[] | select(. != "report")' "$PUBLISH" | sort | paste -sd, -)" ] || fail "a job's failure is not reported"
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  contains "$(yq -r '.jobs.report.steps[-1].env.WORKFLOW_NAME' "$PUBLISH")" '${{ github.ref_name }}' || fail "one release's pass closes another's issue"
 }
 
 @test "each open release PR is marked after it is rebuilt, and also when nothing was" {
@@ -829,17 +839,16 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   [ "$(yq -r '.jobs.let-go.if' "$PUBLISH")" = '${{ !failure() && !cancelled() }}' ] || fail "it runs after a failure, or never for the jobs a tag skips"
 }
 
-@test "self-failing-runs.yml reports every scheduled workflow on main and every publishing run, by its display name" {
+@test "self-failing-runs.yml reports every workflow that runs on main without a pull request, by its display name" {
   require_cmd yq
   local file failing="$REPO_ROOT/.github/workflows/self-failing-runs.yml" names=""
   for file in "$REPO_ROOT"/.github/workflows/*.yml; do
     [ "$(yq -r '.on | has("schedule")' "$file" 2> /dev/null)" != true ] || names+="$(yq -r .name "$file")"$'\n'
   done
-  names+="$(yq -r .name "$PUBLISH")"
-  [ "$(yq -r '.on.workflow_run.workflows | sort | .[]' "$failing")" = "$(sort <<< "$names")" ] || fail "not the scheduled workflows and self-publish.yml: $names"
-  [ "$(yq -r '.on.workflow_run.branches | join(",")' "$failing")" = "main,v*,*-v*" ] || fail "main or a release's tag is not reported"
-  [ "$(yq -r '.jobs.report.if' "$failing")" = "\${{ github.event.workflow_run.name == '$(yq -r .name "$PUBLISH")' || (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event != 'workflow_dispatch') }}" ] || fail "a run somebody started is reported, or a publishing run is not"
-  contains "$(yq -r '.jobs.report.steps[-1].env.WORKFLOW_NAME' "$failing")" "format(' ({0})', github.event.workflow_run.head_branch)" || fail "one release's pass closes another's issue"
+  names+="$(yq -r .name "$RELEASE")"
+  [ "$(yq -r '.on.workflow_run.workflows | sort | .[]' "$failing")" = "$(sort <<< "$names")" ] || fail "not the scheduled workflows and self-release.yml: $names"
+  [ "$(yq -r '.on.workflow_run.branches | join(",")' "$failing")" = main ] || fail "other branches' runs are reported"
+  [ "$(yq -r '.jobs.report.if' "$failing")" = "\${{ github.event.workflow_run.event != 'workflow_dispatch' }}" ] || fail "a run somebody started is reported"
   [ "$(yq -r '.jobs.report.steps[-1].run' "$failing")" = "bash scripts/self/report-failing-run.sh" ] || fail "the job does not run the reporter"
   [ "$(yq -r '.jobs.report.steps[0].with | has("ref")' "$failing")" = false ] || fail "it checks out something else than main"
   [ "$(yq -r '.jobs.report.permissions.issues' "$failing")" = write ] || fail "it cannot open an issue"

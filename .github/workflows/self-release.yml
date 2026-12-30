@@ -15,7 +15,7 @@ on:
 # One at a time. Of the runs that wait GitHub keeps the newest, which is enough:
 # each run looks at every merged and every open release PR, whatever started it.
 concurrency:
-  group: self-release
+  group: self-release-${{ github.ref }}
   cancel-in-progress: false
 # Read-only at the top: each job asks for what it writes, so a job added later
 # starts with nothing rather than inheriting release rights.
@@ -43,6 +43,7 @@ jobs:
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
+          TRIGGER: ${{ github.event_name }}
   # The same reusable workflow a consumer calls, from this commit: release-please,
   # as the RELEASE_TAGGER App when its secrets are set (a release PR opened by an
   # App triggers CI like any other), then self-ci.yml started on each release PR

@@ -12,7 +12,7 @@ setup() {
   mkdir -p "$FAKE"
   printf '[]' > "$FAKE/issues.json"
   printf '{"body":"ended: https://github.com/owner/tools/actions/runs/40","comments":[{"body":"https://github.com/owner/tools/actions/runs/41"}]}' > "$FAKE/issue.json"
-  printf '{"jobs":[{"name":"Changes","conclusion":"success","steps":[{"name":"Classify","conclusion":"success"}]},{"name":"Checks / Contract","conclusion":"failure","steps":[{"name":"Set up job","conclusion":"success"},{"name":"Check the consumer contract","conclusion":"failure"}]}]}' > "$FAKE/jobs"
+  printf '{"jobs":[{"name":"Report","conclusion":null,"steps":[]},{"name":"Changes","conclusion":"success","steps":[{"name":"Classify","conclusion":"success"}]},{"name":"Checks / Contract","conclusion":"failure","steps":[{"name":"Set up job","conclusion":"success"},{"name":"Check the consumer contract","conclusion":"failure"}]}]}' > "$FAKE/jobs"
   stub_cmd gh - <<'EOF'
 case "$1 $2" in
   # As GitHub answers: the bot's issues only under its own login.
@@ -35,6 +35,7 @@ EOF
   [ "$status" -eq 0 ] || fail "status $status: $output"
   contains "$(stub_calls gh)" "issue create --repo owner/tools --title Failing: Self smoke" || fail "$(stub_calls gh)"
   contains "$(cat "$FAKE/body")" "- Checks / Contract: Check the consumer contract" || fail "the job is not named: $(cat "$FAKE/body")"
+  not_contains "$(cat "$FAKE/body")" "Report" || fail "the job that is reporting is listed: $(cat "$FAKE/body")"
   not_contains "$(cat "$FAKE/body")" "Changes" || fail "a job that passed is listed: $(cat "$FAKE/body")"
   contains "$(cat "$FAKE/body")" "$RUN_URL" || fail "no link to the run: $(cat "$FAKE/body")"
 }

@@ -882,8 +882,8 @@ re-points the moving `v0`/`v0.<minor>` tags. Never move a tag or edit a version
 by hand. There is one release PR per component (the workflows,
 `@blinkbitcoin/app-tooling`, `@blinkbitcoin/story-contract` and
 `@blinkbitcoin/shard-runner`), and every push to `main` rebuilds each open one
-on that `main` (`always-update` in `release-please-config.json`), so merging one
-never leaves the others conflicting. Each rebuild dismisses an approval: approve
+on that `main` (`always-update` in `release-please-config.json`), so the others
+stop conflicting once a merged one is out. Each rebuild dismisses an approval: approve
 a release PR right before merging it. When a package releases, its publish job
 in `self-publish.yml` runs the package's tests first: `Publish app-tooling` runs
 `make test-app-tooling` and `make test-fastlane`, `Publish story-contract` runs
@@ -924,10 +924,11 @@ and it needs a person:
 
 - **The cause was outside this repository** (a registry was down): run the
   failed jobs of that commit's `Self integration` run again. The release goes
-  out when they pass.
+  out when they pass; if it does not, start `Self release` by hand
+  (`gh workflow run self-release.yml`).
 - **The commit has no `Self integration` run:** start one on the branch that
   holds it (`gh workflow run self-integration.yml --ref release-waiting/<tag>`)
-  and, once it passed, `Self release` (`gh workflow run self-release.yml`).
+  and, once it passed, `Self release`.
 - **The code was at fault:** drop that version. Revert the release PR's commit
   in a pull request. Once that is merged, take the label `autorelease: pending`
   off the old release PR, delete `release-waiting/<tag>`, and start

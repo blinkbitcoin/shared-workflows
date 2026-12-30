@@ -3,7 +3,7 @@ name: Self publish
 # the npm package of a package's release, v0 and v0.<minor> for the workflows'.
 # At the tag, so every job checks out the released commit however far main has
 # moved on, and the provenance attestation names that commit. A failed run is
-# repeated from its own page; self-failing-runs.yml opens an issue for it.
+# repeated from its own page; the report job keeps an issue open until it passes.
 on:
   workflow_dispatch:
 concurrency:
@@ -224,3 +224,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: bash scripts/self/release-tested.sh let-go "$TAG"
+
+  # No pull request shows this run. By tag, since another release's pass says
+  # nothing about this one.
+  report:
+    name: Report
+    needs: [store-notes, major-tag, publish-app-tooling, publish-story-contract, publish-shard-runner, let-go]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Open an issue when publishing failed, close it when it passed
+        run: bash scripts/self/report-failing-run.sh
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_NAME: ${{ github.workflow }} ${{ github.ref_name }}
+          CONCLUSION: ${{ contains(needs.*.result, 'failure') && 'failure' || contains(needs.*.result, 'cancelled') && 'cancelled' || 'success' }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

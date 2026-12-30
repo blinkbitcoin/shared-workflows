@@ -22,11 +22,11 @@
 #   passed   the release and its tag are made and self-publish.yml starts there
 #   waiting  nothing yet; self-release.yml runs again when the tests end
 #   failed   nothing, and the script exits 1 once the others are done
-# Run again after a failure halfway, it finishes what is left.
+# A step GitHub refuses counts as failed. Run again, it finishes what is left.
 # Output: refresh - true when release-please has release PRs to open or rebuild.
 #         False while one waits, since release-please then stops by itself, and
-#         when each open one is on main's newest commit already: rebuilding it
-#         would only dismiss its approval.
+#         after a test run (TRIGGER is workflow_run) when each open one is on
+#         main's newest commit: rebuilding it would only dismiss its approval.
 #
 # The holding branch, release-waiting/<tag>: GitHub refuses a workflow's token
 # any ref to a commit whose workflow files are on no branch. That is where a
@@ -35,7 +35,7 @@
 #
 # mark: sets the commit status "Release / Tested on main".
 #
-# Env: GH_REPO, GH_TOKEN
+# Env: GH_REPO, GH_TOKEN, TRIGGER (the event, for release)
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 usage() {
@@ -122,12 +122,10 @@ release_prs() {
     --jq '.data.repository.pullRequests.nodes[] | @json' || die "could not list the release PRs ($1)"
 }
 
-# holding_branch TAG - the branch that holds TAG's commit, as
-# "<ref> <sha>", or nothing.
-holding_branch() {
-  gh api "repos/$GH_REPO/git/matching-refs/heads/release-waiting/$1" \
-    --jq ".[] | select(.ref == \"refs/heads/release-waiting/$1\") | .ref + \" \" + .object.sha" ||
-    die "could not look for the branch release-waiting/$1"
+# ref_commit REF - the commit REF (heads/... or tags/...) is on, or nothing.
+ref_commit() {
+  gh api "repos/$GH_REPO/git/matching-refs/$1" --jq ".[] | select(.ref == \"refs/$1\") | .object.sha" ||
+    die "could not look for $1"
 }
 
 # release_name COMPONENT SHA - "<tag> <release title>" for the version the
@@ -149,25 +147,61 @@ release_name() {
 }
 
 # make_release NUMBER SHA TAG TITLE BODY - the release at SHA, with the notes
-# release-please wrote in the PR's body, then self-publish.yml at its tag. The
-# label comes last: while it is there, a run after a failure takes this up again.
+# release-please wrote in the PR's body.
 make_release() {
-  local notes tagged
+  local notes
   notes="$(jq -rn --arg body "$5" '$body | gsub("\r"; "")
     | capture("\n---\n+(?<notes>[\\s\\S]*?)\n+---\nThis PR was generated").notes // empty')" || notes=""
   [ -n "$notes" ] || die "release PR #$1 no longer has release-please's notes in its description"
-  if ! gh release create "$3" --repo "$GH_REPO" --target "$2" --title "$4" --notes "$notes"; then
-    tagged="$(gh api "repos/$GH_REPO/commits/$3" --jq .sha)" || die "could not make the release $3"
-    [ "$tagged" = "$2" ] || die "the tag $3 is on $tagged already, and release PR #$1 is $2"
-    log "$3 was made before; going on from there"
+  gh release create "$3" --repo "$GH_REPO" --target "$2" --title "$4" --notes "$notes" || die "could not make the release $3"
+}
+
+# release_one PR - judge one merged release PR (a JSON object) and release it.
+# Exit: 0 released, 3 waiting, 1 failed. Run in a subshell on the left of ||,
+# where errexit does not reach, so each step says what happens when it fails.
+# The label comes last: while it says pending, a later run takes the PR up again.
+release_one() {
+  local number sha component name tag tagged held result runs
+  number="$(jq -r .number <<< "$1")" || exit 1
+  sha="$(jq -r .mergeCommit.oid <<< "$1")" || exit 1
+  component="$(jq -r '.headRefName | sub(".*--components--"; "")' <<< "$1")" || exit 1
+  name="$(release_name "$component" "$sha")" || exit 1
+  tag="${name%% *}"
+  tagged="$(ref_commit "tags/$tag")" || exit 1
+  if [ -z "$tagged" ]; then
+    held="$(ref_commit "heads/release-waiting/$tag")" || exit 1
+    if [ -z "$held" ]; then
+      gh api "repos/$GH_REPO/git/refs" -f "ref=refs/heads/release-waiting/$tag" -f "sha=$sha" > /dev/null ||
+        die "could not hold $tag's commit. Push it by hand and run this again: git push origin $sha:refs/heads/release-waiting/$tag"
+    elif [ "$held" != "$sha" ]; then
+      die "the branch release-waiting/$tag holds $held, and release PR #$number is $sha: delete the branch and run this again"
+    fi
+    result="$(code_result "$sha")" || exit 1
+    case "$result" in
+      passed) make_release "$number" "$sha" "$tag" "${name#* }" "$(jq -r .body <<< "$1")" ;;
+      waiting)
+        log "$tag (#$number) waits for the integration scenarios, and is released when they pass"
+        gh_summary "$tag (#$number) waits for the integration scenarios on \`$sha\`. This workflow runs again when they end."
+        exit 3
+        ;;
+      *)
+        die "$tag (#$number) is held back: its code failed the integration scenarios (${result#failed }). CONTRIBUTING.md, \"When a release is held back\", says how to go on."
+        ;;
+    esac
+  elif [ "$tagged" != "$sha" ]; then
+    die "the tag $tag is on $tagged already, and release PR #$number is $sha"
   fi
-  gh workflow run self-publish.yml --repo "$GH_REPO" --ref "$3" || die "could not start self-publish.yml at $3"
-  gh pr edit "$1" --repo "$GH_REPO" --remove-label 'autorelease: pending' --add-label 'autorelease: tagged' > /dev/null ||
-    die "$3 is out, but the label of release PR #$1 still says pending"
+  # Once a tag: a second run would publish the same version again.
+  runs="$(gh api "repos/$GH_REPO/actions/workflows/self-publish.yml/runs?branch=$tag" --jq .total_count)" ||
+    die "could not look for a self-publish.yml run at $tag"
+  [ "$runs" -gt 0 ] || gh workflow run self-publish.yml --repo "$GH_REPO" --ref "$tag" || die "could not start self-publish.yml at $tag"
+  gh pr edit "$number" --repo "$GH_REPO" --remove-label 'autorelease: pending' --add-label 'autorelease: tagged' > /dev/null ||
+    die "$tag is out, but the label of release PR #$number still says pending"
+  gh_summary "Released $tag (#$number)."
 }
 
 if [ "$mode" = let-go ]; then
-  held="$(holding_branch "$2")"
+  held="$(ref_commit "heads/release-waiting/$2")"
   [ -n "$held" ] || exit 0
   gh api -X DELETE "repos/$GH_REPO/git/refs/heads/release-waiting/$2"
   exit 0
@@ -208,34 +242,12 @@ waiting="" failed=""
 [ -n "$prs" ] || log "no merged release is waiting"
 while IFS= read -r pr; do
   [ -n "$pr" ] || continue
-  number="$(jq -r .number <<< "$pr")"
-  sha="$(jq -r .mergeCommit.oid <<< "$pr")"
-  component="$(jq -r '.headRefName | sub(".*--components--"; "")' <<< "$pr")"
-  name="$(release_name "$component" "$sha")"
-  tag="${name%% *}"
-  held="$(holding_branch "$tag")"
-  if [ -z "$held" ]; then
-    gh api "repos/$GH_REPO/git/refs" -f "ref=refs/heads/release-waiting/$tag" -f "sha=$sha" > /dev/null ||
-      die "could not hold $tag's commit. Push it by hand and run this again: git push origin $sha:refs/heads/release-waiting/$tag"
-  elif [ "${held#* }" != "$sha" ]; then
-    die "the branch release-waiting/$tag holds ${held#* }, and release PR #$number is $sha: delete the branch and run this again"
-  fi
-  result="$(code_result "$sha")"
-  case "$result" in
-    passed)
-      make_release "$number" "$sha" "$tag" "${name#* }" "$(jq -r .body <<< "$pr")"
-      gh_summary "Released $tag (#$number)."
-      ;;
-    waiting)
-      waiting=1
-      log "$tag (#$number) waits for the integration scenarios, and is released when they pass"
-      gh_summary "$tag (#$number) waits for the integration scenarios on \`$sha\`. This workflow runs again when they end."
-      ;;
-    *)
-      failed=1
-      printf '::error::%s (#%s) is held back: its code failed the integration scenarios (%s). CONTRIBUTING.md, "When a release is held back", says how to go on.\n' \
-        "$tag" "$number" "${result#failed }" >&2
-      ;;
+  status=0
+  (release_one "$pr") || status=$?
+  case "$status" in
+    0) ;;
+    3) waiting=1 ;;
+    *) failed=1 ;;
   esac
 done <<< "$prs"
 [ -z "$failed" ] || exit 1
@@ -243,7 +255,7 @@ done <<< "$prs"
 refresh=true
 if [ -n "$waiting" ]; then
   refresh=false
-else
+elif [ "${TRIGGER:-}" = workflow_run ]; then
   prs="$(release_prs OPEN headRefOid)"
   if [ -n "$prs" ]; then
     main="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" || die "could not read main's newest commit"

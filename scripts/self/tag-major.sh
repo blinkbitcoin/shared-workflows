@@ -21,7 +21,15 @@ done
 
 sha="$(git rev-parse "$TAG^{commit}")"
 
+moved=()
 for t in "$major" "$minor"; do
+  # An older release's run, repeated after a newer release, moves nothing back.
+  releases="$(git tag --list "$t.*" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V)"
+  if [ "${releases##*$'\n'}" != "$TAG" ]; then
+    log "leaving $t where it is: ${releases##*$'\n'} is newer than $TAG"
+    continue
+  fi
+  moved+=("$t")
   log "moving $t -> $sha ($TAG)"
   git tag -f "$t" "$sha" >/dev/null
 done
@@ -31,4 +39,4 @@ if [ "$local_only" -eq 1 ]; then
   exit 0
 fi
 
-git push -f origin "$major" "$minor"
+[ "${#moved[@]}" -eq 0 ] || git push -f origin "${moved[@]}"

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tell a person when a run that no pull request shows fails: one issue
 # per workflow, opened by the first failure, added to by each later one and
-# closed by the next pass. self-failing-runs.yml runs it after each such run;
+# closed by the next pass. self-failing-runs.yml runs it after each such run,
+# and self-publish.yml at its own end;
 # the weekly run against the templates was once red for ten weeks on the
 # Actions page alone.
 #
@@ -51,7 +52,8 @@ if [ "$CONCLUSION" = cancelled ] && [ "$(jq -s '[.[].jobs[] | select((.steps // 
   log "$WORKFLOW_NAME was replaced by a newer run before it began: nothing to report"
   exit 0
 fi
-jobs="$(jq -r '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")
+# No conclusion: still running, which is the job this script reports from.
+jobs="$(jq -r '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != null)
   | "- \(.name): \([(.steps // [])[] | select(.conclusion != "success" and .conclusion != "skipped") | .name] | join(", "))"' <<< "$answer")"
 
 body="$(mktemp)"
