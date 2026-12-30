@@ -1,7 +1,9 @@
 # check.yml against the fixture consumer on a push to its default branch. The
 # gates that are off by default (generated, app-suites, prebuild, release) and
 # the pull request title lint are skipped; the rest run for real against the
-# package proxy and the fake GitHub.
+# package proxy and the fake GitHub. The audit is off: its answer is today's
+# advisories about the template, which are the template's own CI's to fail on
+# (test/audit.bats covers the script, self-smoke.yml runs it for real).
 on: push
 permissions:
   contents: read
@@ -11,3 +13,4 @@ jobs:
     with:
       repository: blinkbitcoin/react-native-mobile-template
       ref: main
+      audit: false
