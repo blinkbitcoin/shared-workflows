@@ -123,7 +123,7 @@
 #
 # Env: SET, INTEGRATION_JOBS, INTEGRATION_MAX_LOAD, INTEGRATION_RUN_LIMIT_SECONDS,
 # INTEGRATION_SCENARIO_TIMEOUT_SECONDS, INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS,
-# INTEGRATION_KEEP_RUNS and INTEGRATION_ACCEPT_ANDROID_LICENSES, each described
+# INTEGRATION_KEEP_RUNS, INTEGRATION_FAIL_ON_SKIP and INTEGRATION_ACCEPT_ANDROID_LICENSES, each described
 # where it is read. When the run ends,
 # prune-runs.sh keeps the newest INTEGRATION_KEEP_RUNS runs (10).
 #
@@ -1841,8 +1841,15 @@ for scenario in "${scenarios_wanted[@]}"; do
       result=PASS
       ;;
     skipped)
-      results+=("SKIP $scenario: needs KVM (absent on this host)")
       result=skipped
+      # INTEGRATION_FAIL_ON_SKIP=1: a skipped scenario fails the run. CI sets
+      # it, where a green run says every scenario ran and a release relies on it.
+      if [ "${INTEGRATION_FAIL_ON_SKIP:-}" = 1 ]; then
+        results+=("FAIL $scenario: skipped, it needs KVM (absent on this host)")
+        [ "$failed" -eq 2 ] || failed=1
+      else
+        results+=("SKIP $scenario: needs KVM (absent on this host)")
+      fi
       ;;
     1 | timeout)
       results+=("FAIL $scenario ${seconds}s: $reason")

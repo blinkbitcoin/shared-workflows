@@ -2578,6 +2578,15 @@ runner_of() { act_call "$1" | grep -oE 'ubuntu-latest=[^ ]+' | sed 's/^ubuntu-la
   contains "$output" "rm -rf $sdk starts it over" || fail "the way to start over is not named: $output"
 }
 
+@test "with INTEGRATION_FAIL_ON_SKIP=1 a scenario the host cannot run fails the run, as CI counts on it having run" {
+  scenario emulator
+  printf '{"needs": ["kvm"], "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/emulator/expect.json"
+  INTEGRATION_FAIL_ON_SKIP=1 run bash "$SCRIPT" hello emulator
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  contains "$output" "FAIL emulator: skipped, it needs KVM (absent on this host)" || fail "the skip is not named as the failure: $output"
+  contains "$output" "PASS hello" || fail "the other scenario did not run: $output"
+}
+
 @test "a scenario that needs both kvm and android-sdk is skipped without KVM, and otherwise gets the device and the SDK" {
   scenario emulator
   printf '{"needs": ["kvm", "android-sdk"], "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/emulator/expect.json"

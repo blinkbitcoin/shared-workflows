@@ -10,6 +10,25 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  # Before release-please, which tags a merged release PR as soon as it runs,
+  # and that tag's commit is what an app pins. While a merged release waits here
+  # nothing else is released either, and no release PR is updated.
+  tested:
+    name: Tested
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Check that a merged release passed the integration scenarios
+        run: bash scripts/self/check-release-tested.sh
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
   # The same reusable workflow a consumer calls, from this commit: release-please,
   # as the RELEASE_TAGGER App when its secrets are set (a release PR opened by an
   # App triggers CI like any other), then self-ci.yml started on each release PR
@@ -18,6 +37,7 @@ jobs:
   # its outputs instead.
   release-pr:
     name: Release PR
+    needs: tested
     uses: ./.github/workflows/pr-release.yml
     permissions:
       contents: write

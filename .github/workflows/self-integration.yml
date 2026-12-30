@@ -70,6 +70,7 @@ jobs:
       INTEGRATION_RUN_LIMIT_SECONDS: ${{ vars.INTEGRATION_RUN_LIMIT_SECONDS || '0' }}
       INTEGRATION_NIGHTLY_SET: ${{ matrix.set }}
       INTEGRATION_ACCEPT_ANDROID_LICENSES: '1'
+      INTEGRATION_FAIL_ON_SKIP: '1'
       INTEGRATION_SCENARIO_TIMEOUT_SECONDS: ${{ vars.INTEGRATION_SCENARIO_TIMEOUT_SECONDS || '' }}
       INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS: ${{ vars.INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS || '' }}
       INTEGRATION_STALL_SECONDS: ${{ vars.INTEGRATION_STALL_SECONDS || '' }}
@@ -106,9 +107,11 @@ jobs:
           CACHE_PRIMARY_KEY: ${{ steps.store.outputs.cache-primary-key }}
           CACHE_MATCHED_KEY: ${{ steps.store.outputs.cache-matched-key }}
       # Only a night that recorded and then replayed green saves: the replay is
-      # what proves the store.
+      # what proves the store. And only on main, whose store every branch can
+      # restore: one saved on a release PR's branch serves no other, and counts
+      # against the repository's cache limit.
       - name: Save the recording store
-        if: steps.scenarios.outputs.recorded == 'true'
+        if: steps.scenarios.outputs.recorded == 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: |

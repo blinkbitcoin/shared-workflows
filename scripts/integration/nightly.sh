@@ -17,10 +17,8 @@
 # the key). A night that recorded writes recorded=true to $GITHUB_OUTPUT once
 # every replay passed, and the workflow then saves the store under this run's
 # key, which no earlier night holds.
-# INTEGRATION_NIGHTLY_SET - the sets the night runs, one SET a word ("default"
-# today: the slow set, publish-internal and the Android E2E scenario that
-# needs KVM, is run by hand for its cost; self-integration.yml says what the
-# night therefore does not cover).
+# INTEGRATION_NIGHTLY_SET - the sets to run, one SET a word (default: "default").
+# self-integration.yml runs a job per set, default and slow.
 #
 # Exit: what the first failing make exits; 0 when every run passed.
 set -euo pipefail

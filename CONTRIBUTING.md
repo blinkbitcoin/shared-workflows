@@ -301,8 +301,13 @@ names, and the consumer pins not reused for 14 days. It leaves the mirrors,
 the template and the test authority alone, and refuses while a run holds its
 lock. A replay that then misses a removed entry says to record again.
 
-`self-integration.yml` runs the default set every night on `ubuntu-latest`,
-and on dispatch. It restores the recording store and the action mirrors with
+`self-integration.yml` runs both sets every night on `ubuntu-latest`, a job
+each, and on dispatch; a scenario the runner cannot run fails there instead of
+being skipped (`INTEGRATION_FAIL_ON_SKIP=1`). A failed night opens an issue,
+which the next green one closes (`self-scheduled-runs.yml`). `self-ci.yml` runs
+it on a release PR's branch too, and `self-release.yml` tags no merged release
+whose code did not pass both sets ("When a release is held back", below). It
+restores the recording store and the action mirrors with
 `actions/cache/restore`, keyed on what changes a recording (the template's
 commit and migrations, `versions.json`, app-tooling's `package.json`, the
 workflows and composite actions, the scenarios, the images and
@@ -310,21 +315,21 @@ workflows and composite actions, the scenarios, the images and
 those inputs. Without one, or with recorded TUF metadata (sigstore's or
 GitHub's) past its expiry,
 `scripts/integration/nightly.sh` records first and then replays, and a green
-night that recorded saves the store with `actions/cache/save` under its own
+night on `main` that recorded saves the store with `actions/cache/save` under its own
 run's key: `actions/cache` never saves over a key it restored exactly, so a
 fixed key would throw every re-record away and record again each night. The runner's
 4 CPUs and 16 GB give one cell at a time with every act cache cold, about 40
 minutes, so the job sets `INTEGRATION_RUN_LIMIT_SECONDS=0` (the 600 seconds a
 laptop replay is held to) and is held to its 150-minute timeout instead. Each of
 the run's settings there (`INTEGRATION_RUN_LIMIT_SECONDS`,
-`INTEGRATION_NIGHTLY_SET`, `INTEGRATION_SCENARIO_TIMEOUT_SECONDS`,
+`INTEGRATION_SCENARIO_TIMEOUT_SECONDS`,
 `INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS`, `INTEGRATION_STALL_SECONDS`,
 `INTEGRATION_COLD_FACTOR`, `INTEGRATION_JOBS`, `INTEGRATION_MAX_LOAD`) takes the
 repository variable of the same name when one is defined, so a night can be
 tuned without a commit; without one it keeps the workflow's value, or
 `run.sh`'s default. A
 failed night uploads `.integration/`, without the run repositories, as
-`integration-runs`.
+`integration-runs-<set>`.
 
 Watch a run from a second terminal while it goes:
 
@@ -884,6 +889,24 @@ in `self-release.yml` runs the package's tests first: `Publish app-tooling` runs
 `make test-story-contract`, and `Publish shard-runner` runs `make test-shard-runner`.
 The release PR's CI is the gate, and this is the one that still holds when a
 merge skipped it.
+
+#### When a release is held back
+
+The first job of `self-release.yml`, `Tested`, reads every merged release PR
+that has no tag yet and fails unless its code passed both sets of the
+integration scenarios (`scripts/self/check-release-tested.sh`). While it fails,
+nothing is tagged, published or rebuilt, on later pushes too. The usual cause is
+a release PR merged before its `Integration` jobs were done, so wait for them.
+To let a held release through, test the commit it merged and then run the failed
+job again; the job prints both commands with their values:
+
+```sh
+git push origin <merge commit>:refs/heads/scratch/release-<number>
+gh workflow run self-integration.yml --repo blinkbitcoin/shared-workflows --ref scratch/release-<number>
+```
+
+Releases of `story-contract` and `shard-runner` pass without them: no scenario
+uses either package.
 
 The job then packs the package once (`scripts/self/pack-app-tooling.sh`),
 attests that tarball with `actions/attest-build-provenance`, and publishes the

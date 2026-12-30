@@ -52,11 +52,13 @@ run whatever it points at that day while the package stays on its commit.
 Dependabot moves the SHA and its `# vX.Y.Z` comment, and `pnpm exec
 fix-tooling-pin` moves the package with it on the same pull request.
 
-A release here is five steps and two force-pushed tags:
+A release here is six steps and two force-pushed tags:
 
 ```mermaid
 flowchart TD
   merged["feat or fix merged on main"]
+  tested{"self-release.yml, tested job: did the merged release PR's code pass the integration scenarios?"}
+  held["held back: nothing is tagged"]
   release["self-release.yml, release-pr job (pr-release.yml)"]
   pr["release PR: chore(main) release X.Y.Z"]
   tag["tag vX.Y.Z and its GitHub release"]
@@ -65,9 +67,11 @@ flowchart TD
   moving["v0 and v0.&lt;minor&gt;"]
   dependabot["Dependabot: a pull request moving the consumer's SHA pins"]
   run["the consumer's run on that pull request"]
-  merged -->|"push to main"| release
+  merged -->|"push to main"| tested
+  tested -->|"yes, or no release was merged"| release
+  tested -->|"no"| held
   release -->|"opens, or rebuilds on each push"| pr
-  pr -->|"squash merge, push to main"| release
+  pr -->|"squash merge, push to main"| tested
   release -->|"release-created is true"| tag
   tag -->|"the release commit"| notes
   notes -->|"passed; a failure leaves the tags where they were"| major
@@ -80,10 +84,11 @@ flowchart TD
 **A release here reaches an app only through a pin bump the app reviews.**
 Moving `v0` changes no app: each app moves when it merges the pull request
 that moves its SHA. That pull request is where a release first runs inside an
-app, so read its checks before merging: the one reusable workflow `v0` waits
-on is the dry run of `pr-store-notes.yml`. Scheduled runs here execute others,
-nightly against fakes (`self-integration.yml`) and weekly against the template
-(`self-smoke.yml`), and neither holds a release back. After a release here, the
+app, so read its checks before merging. No release is tagged before its code
+passed every integration scenario (`self-integration.yml`): the Linux and
+Android workflows run for real, against fakes of every outside service. The iOS
+builds run weekly against the template (`self-smoke.yml`), and that run holds no
+release back. After a release here, the
 family watches the template's bump and its `CD / Internal` run, the first run
 of the whole release pipeline against real services.
 

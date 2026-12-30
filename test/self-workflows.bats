@@ -672,11 +672,11 @@ DEPENDENCY_AGE="$REPO_ROOT/.github/workflows/self-dependency-age.yml"
 # actions/cache restores and recording only when its key has no exact hit.
 INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
 
-@test "self-integration.yml runs nightly at an odd minute and on dispatch, reading contents and nothing more" {
+@test "self-integration.yml runs nightly at an odd minute, on dispatch and when called, reading contents and nothing more" {
   require_cmd yq
   [ "$(yq -r '.name' "$INTEGRATION")" = "Self integration" ] || fail "the display name is not the file stem in words"
-  [ "$(yq -r '.on | keys | sort | join(",")' "$INTEGRATION")" = "schedule,workflow_dispatch" ] \
-    || fail "triggers are $(yq -r '.on | keys | join(",")' "$INTEGRATION"), not schedule and workflow_dispatch"
+  [ "$(yq -r '.on | keys | sort | join(",")' "$INTEGRATION")" = "schedule,workflow_call,workflow_dispatch" ] \
+    || fail "triggers are $(yq -r '.on | keys | join(",")' "$INTEGRATION"), not schedule, workflow_call and workflow_dispatch"
   [ "$(yq -r '.on.schedule | length' "$INTEGRATION")" = "1" ] || fail "not one schedule"
   local cron
   cron="$(yq -r '.on.schedule[0].cron' "$INTEGRATION")"
@@ -725,18 +725,18 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   [ "$(yq -r "$save | .with.path" "$INTEGRATION")" = "$path" ] || fail "the save does not keep what the restore restores"
   # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
   [ "$(yq -r "$save | .with.key" "$INTEGRATION")" = '${{ steps.store.outputs.cache-primary-key }}' ] || fail "the save is not under this run's key"
-  [ "$(yq -r "$save | .if" "$INTEGRATION")" = "steps.scenarios.outputs.recorded == 'true'" ] || fail "the save is not limited to a night that recorded and passed"
+  [ "$(yq -r "$save | .if" "$INTEGRATION")" = "steps.scenarios.outputs.recorded == 'true' && github.ref == 'refs/heads/main'" ] || fail "the save is not limited to a run on main that recorded and passed"
   [ "$(yq -r '[.jobs[].steps[] | .run // ""] | map(select(. != "")) | join(";")' "$INTEGRATION")" = "bash scripts/ci/free-disk.sh;bash scripts/integration/nightly.sh" ] \
     || fail "the steps run more than free-disk.sh and nightly.sh: $(yq -r '[.jobs[].steps[] | .run // ""] | join(";")' "$INTEGRATION")"
   # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
   [ "$(yq -r '.jobs.scenarios.steps[] | select(.run == "bash scripts/integration/nightly.sh") | [.id, .env.CACHE_PRIMARY_KEY, .env.CACHE_MATCHED_KEY] | join("|")' "$INTEGRATION")" = 'scenarios|${{ steps.store.outputs.cache-primary-key }}|${{ steps.store.outputs.cache-matched-key }}' ] \
     || fail "nightly.sh is not told which store was restored against this run's key"
   # Each tunable is the repository variable of its own name when defined, else
-  # the night's own value: no limit on one cell at a time, the default set,
+  # the night's own value: no limit on one cell at a time,
   # run.sh's defaults for the ceilings and the cells at once, and no load limit
   # on a runner that runs nothing else.
   local name want
-  for pair in INTEGRATION_RUN_LIMIT_SECONDS:"'0'" INTEGRATION_NIGHTLY_SET:"'default'" INTEGRATION_SCENARIO_TIMEOUT_SECONDS:"''" INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS:"''" INTEGRATION_STALL_SECONDS:"''" INTEGRATION_COLD_FACTOR:"''" INTEGRATION_JOBS:"''" INTEGRATION_MAX_LOAD:"'0'"; do
+  for pair in INTEGRATION_RUN_LIMIT_SECONDS:"'0'" INTEGRATION_SCENARIO_TIMEOUT_SECONDS:"''" INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS:"''" INTEGRATION_STALL_SECONDS:"''" INTEGRATION_COLD_FACTOR:"''" INTEGRATION_JOBS:"''" INTEGRATION_MAX_LOAD:"'0'"; do
     name="${pair%%:*}"
     want="\${{ vars.$name || ${pair#*:} }}"
     [ "$(yq -r ".jobs.scenarios.env.$name" "$INTEGRATION")" = "$want" ] || fail "$name is not $want: $(yq -r ".jobs.scenarios.env.$name" "$INTEGRATION")"
@@ -744,14 +744,67 @@ INTEGRATION="$REPO_ROOT/.github/workflows/self-integration.yml"
   ! check_prerequisites | grep -qx test-integration || fail "make check runs test-integration, which needs Docker"
 }
 
-@test "self-integration.yml runs the default set only and says which workflows that leaves out" {
+@test "self-integration.yml runs every set there is, a job each, and a skipped scenario fails it" {
   require_cmd yq
+  local sets
+  sets="$({ echo default; find "$REPO_ROOT/test/integration/scenarios" -name expect.json -exec yq -r '.set // "default"' {} \;; } | sort -u | paste -sd, -)"
+  [ "$(yq -r '.jobs.scenarios.strategy.matrix.set | sort | join(",")' "$INTEGRATION")" = "$sets" ] || fail "the matrix is not the scenarios' sets: $sets"
+  [ "$(yq -r '.jobs.scenarios.strategy."fail-fast"' "$INTEGRATION")" = "false" ] || fail "one set's failure cuts the other off"
   # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
-  [ "$(yq -r '.jobs.scenarios.env.INTEGRATION_NIGHTLY_SET' "$INTEGRATION")" = "\${{ vars.INTEGRATION_NIGHTLY_SET || 'default' }}" ] || fail "the night does not default to the default set"
-  for word in build-android.yml publish-internal.yml test-e2e.yml 'SET=slow'; do
-    contains "$(cat "$INTEGRATION")" "$word" || fail "the header does not name $word"
+  [ "$(yq -r '.jobs.scenarios.env.INTEGRATION_NIGHTLY_SET' "$INTEGRATION")" = '${{ matrix.set }}' ] || fail "the job does not run its own set"
+  [ "$(yq -r '.jobs.scenarios.env.INTEGRATION_FAIL_ON_SKIP' "$INTEGRATION")" = 1 ] || fail "a skipped scenario leaves the run green"
+  [ "$(yq -r '.concurrency."cancel-in-progress"' "$INTEGRATION")" = "\${{ github.ref != 'refs/heads/main' }}" ] || fail "a night on main can be cut short"
+}
+
+# A release is tagged only when its code passed the scenarios: self-ci.yml runs
+# them on the release PR, and check-release-tested.sh reads the checks they
+# leave, by name, before release-please may tag.
+@test "self-ci.yml runs the integration scenarios on a release PR alone, but for the packages check-release-tested.sh lets through" {
+  require_cmd yq
+  local condition package
+  [ "$(yq -r '.jobs.integration.uses' "$CI")" = "./.github/workflows/self-integration.yml" ] || fail "self-ci.yml does not call self-integration.yml"
+  condition="$(yq -r '.jobs.integration.if' "$CI")"
+  contains "$condition" "github.event_name == 'workflow_dispatch'" || fail "a pull request's own run starts them: $condition"
+  contains "$condition" "startsWith(github.ref_name, 'release-please--')" || fail "they are not kept to release PRs: $condition"
+  for package in $(sed -n 's/^    \([a-z|  -]*\))$/\1/p' "$REPO_ROOT/scripts/self/check-release-tested.sh" | tr '|' ' '); do
+    contains "$condition" "!endsWith(github.ref_name, '--components--$package')" || fail "$package is let through and still tested: $condition"
   done
-  ! contains "$(cat "$INTEGRATION")" "is not run yet" || fail "the header still says the slow set does not exist"
+  [ "$(grep -o "endsWith" <<< "$condition" | wc -l | tr -d ' ')" = 2 ] || fail "the two lists of packages differ: $condition"
+}
+
+@test "check-release-tested.sh asks for the sets self-integration.yml runs, by the name its jobs have" {
+  require_cmd yq
+  local script="$REPO_ROOT/scripts/self/check-release-tested.sh"
+  [ "$(sed -n 's/^sets=(\(.*\))$/\1/p' "$script")" = "$(yq -r '.jobs.scenarios.strategy.matrix.set | join(" ")' "$INTEGRATION")" ] || fail "the sets differ"
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [ "$(yq -r '.jobs.scenarios.name' "$INTEGRATION")" = 'Scenarios (${{ matrix.set }})' ] || fail "the job has another name than the one the script reads"
+  # shellcheck disable=SC2016 # the script's own text
+  contains "$(cat "$script")" 'name="Scenarios ($set)"' || fail "the script reads another name"
+}
+
+@test "self-release.yml checks that a merged release was tested before release-please can tag it" {
+  require_cmd yq
+  [ "$(yq -r '.jobs.tested.steps[-1].run' "$RELEASE")" = "bash scripts/self/check-release-tested.sh" ] || fail "the tested job does not run the check"
+  [ "$(yq -r '.jobs."release-pr".needs' "$RELEASE")" = tested ] || fail "release-please does not wait for the check"
+  [ "$(yq -r '.jobs."release-pr" | has("if")' "$RELEASE")" = false ] || fail "a condition could run release-please past a failed check"
+  [ "$(yq -r '.jobs.tested | has("if")' "$RELEASE")" = false ] || fail "a condition could skip the check"
+  [ "$(yq -r '.jobs.tested | has("continue-on-error")' "$RELEASE")" = false ] || fail "a failed check does not stop the release"
+  [ "$(yq -r '.jobs.tested.permissions | to_entries | map(.key + "=" + .value) | sort | join(",")' "$RELEASE")" = "checks=read,contents=read,pull-requests=read" ] || fail "the check has other rights than it needs"
+}
+
+@test "self-scheduled-runs.yml reports every scheduled workflow here, by its display name, and scheduled runs of main alone" {
+  require_cmd yq
+  local file scheduled="$REPO_ROOT/.github/workflows/self-scheduled-runs.yml" names=""
+  for file in "$REPO_ROOT"/.github/workflows/*.yml; do
+    [ "$(yq -r '.on | has("schedule")' "$file" 2> /dev/null)" != true ] || names+="$(yq -r .name "$file")"$'\n'
+  done
+  [ "$(yq -r '.on.workflow_run.workflows | sort | .[]' "$scheduled")" = "$(sort <<< "${names%$'\n'}")" ] || fail "not the scheduled workflows: $names"
+  [ "$(yq -r '.on.workflow_run.branches | join(",")' "$scheduled")" = main ] || fail "other branches' runs are reported"
+  # shellcheck disable=SC2016 # the expression is GitHub's, not the shell's
+  [ "$(yq -r '.jobs.report.if' "$scheduled")" = "\${{ github.event.workflow_run.event == 'schedule' }}" ] || fail "a run somebody started is reported"
+  [ "$(yq -r '.jobs.report.steps[-1].run' "$scheduled")" = "bash scripts/self/report-scheduled-run.sh" ] || fail "the job does not run the reporter"
+  [ "$(yq -r '.jobs.report.steps[0].with | has("ref")' "$scheduled")" = false ] || fail "it checks out something else than main"
+  [ "$(yq -r '.jobs.report.permissions.issues' "$scheduled")" = write ] || fail "it cannot open an issue"
 }
 
 @test "self-integration.yml uploads the runs, without their repositories, only when the night failed" {

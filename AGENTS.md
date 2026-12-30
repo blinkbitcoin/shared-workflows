@@ -52,7 +52,9 @@ scripts/hooks/      git hooks a consumer installs from the package (install-if-l
                     test-changed)
 scripts/self/       this repo's own upkeep (check-version-pins, render-versions, render-interfaces,
                     render-caller-permissions,
-                    tag-major, smoke-android-sdk (the Android SDK the harness provisions), package-copies, pack-app-tooling,
+                    tag-major, check-release-tested (no tag for a release whose code did not pass the
+                    integration scenarios), report-scheduled-run (an issue while a scheduled run
+                    fails), smoke-android-sdk (the Android SDK the harness provisions), package-copies, pack-app-tooling,
                     render-contract-table, check-store-notes-section, changed-gates, test-fastlane,
                     test-launch-arguments (the E2E ports on a real simulator),
                     test-group, which splits the bats suite into CI's three groups, and
@@ -448,10 +450,12 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
     rel->>rel: pr-release.yml picks a token, the App token when both RELEASE_TAGGER secrets exist, else RELEASE_PLEASE_TOKEN, else GITHUB_TOKEN
     rel->>pr: release-please opens each release PR, or rebuilds it on this main (always-update)
     rel->>ci: dispatch-release-pr-ci.sh starts self-ci.yml (ci-workflow) on each PR branch
+    ci->>ci: integration job runs both sets of self-integration.yml on the workflows' and app-tooling's PRs
     ci-->>pr: the green dispatched run is the signal
     Note over pr: the pull_request run GitHub creates for a GITHUB_TOKEN-opened PR gets no job and is noise
     pr->>main: squash merge
     main->>rel: push to main
+    rel->>rel: tested job (check-release-tested.sh) stops here unless the merged code passed both sets
     rel->>tags: release-created, tag vX.Y.Z and its release
     rel->>rel: store-notes job runs pr-store-notes.yml against the template, dry run, from that commit
     rel->>tags: major-tag job moves v0 and the minor tag to that commit, only after that dry run passed
@@ -592,7 +596,7 @@ that holds the rule, and the section of the app's `app-tooling.json` that tunes 
 | Workflow and action shape (inputs, permissions, step names) | `test/workflow-shape.bats`, `test/actions-shape.bats` | `make test-unit` |
 | The Linux release jobs, executed for real (Prepare, Android) | the `build-prepare` and `publish-internal` integration scenarios | `make test-smoke-local`, `make test-smoke-local-android` |
 | The integration harness: the sealed network, the run lock, the fakes' start, the package proxy's recording network, the fixture consumer's pin and the check of what no fake served or declared, against a fake Docker; the resolver sink over real sockets; the package proxy's record and replay, over real sockets and TLS; the fake GitHub against real bare repositories and the real git, over TLS; the snapshot of the working tree against a real repository, its state byte-identical after; the action mirror against a fake git; and the fixture consumer's pin, through the real fix-tooling-pin with pnpm faked | `test/integration-run.bats`, `test/integration-resolver-sink.test.mjs`, `test/package-proxy.test.mjs`, `test/fake-github.test.mjs`, `test/integration-snapshot.bats`, `test/integration-mirror-actions.bats`, `test/integration-consumer.bats` | `make test-unit`, `make test-scripts` |
-| The workflow scenarios, executed for real under act on a sealed network | `test/integration/scenarios/<name>/` via `scripts/integration/run.sh` | `make test-integration`, and nightly (`.github/workflows/self-integration.yml`, replaying the recording store) |
+| The workflow scenarios, executed for real under act on a sealed network | `test/integration/scenarios/<name>/` via `scripts/integration/run.sh` | `make test-integration`; nightly and on a release PR (`.github/workflows/self-integration.yml`, replaying the recording store) |
 | The consumer contract: guide ↔ fixtures ↔ `contract.json` ↔ the workflows | `test/consumer-contract.bats`, `test/contract-program.bats` | `make test-unit` |
 | The app-tooling programs and modules at 100% lines, branches and functions: the contract checker's rules (including a consumer's make-ci gate set against CI and the lane secret names), `contract.json` against `contract.schema.json` and its profiles against the workflow files, the tool-version check, the store notes generator and its LLM adapters, and each program's flags, messages and exit codes; then the packed package installed, its programs run and its modules loaded and type-checked as an app has them | `packages/app-tooling/test/{unit,e2e}/*.test.mts` | `make test-app-tooling` |
 | `@blinkbitcoin/story-contract` (TypeScript, its own lockfile): Biome and oxlint, `tsc`, and its unit and end-to-end suites at 100% lines, branches and functions over `src/` and `runtime/`, and its virtual phone (`src/jest`) in Jest as both phones and the page of an app's web build (`src/web-app`) in Jest on jsdom, also at 100% | `packages/story-contract/test/{unit,e2e}/**/*.test.mts`, `packages/story-contract/test/{jest,web-app}/**/*.test.{ts,tsx}` | `make test-story-contract` |
@@ -621,7 +625,7 @@ naming another repository, or `bare=false`, skips it); the two unsigned iOS
 builds bill about 250 macOS minutes a week (16 to 21 minutes for the
 template's, 5.5 for the bare app's, at the 10x macOS rate),
 so a change that breaks the family end to end shows there and not first in an
-app. `self-integration.yml`, nightly and on dispatch, runs the integration
+app. `self-integration.yml`, nightly, on a release PR and on dispatch, runs the integration
 scenarios against the template at the commit `test/integration/consumer.json`
 pins, with this tree's app-tooling, every outside host faked and every
 download replayed, so a template that moves on cannot turn it red. The store notes dry run, on every PR, tests this
