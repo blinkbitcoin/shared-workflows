@@ -2,10 +2,11 @@ name: Self integration
 # The isolated integration scenarios, on every push to main and every night: `make test-integration`, the
 # call a laptop makes, runs each reusable workflow under act on a Docker
 # network with no route out, where every outside host is a local fake and
-# every download is replayed from the recording store
+# every download comes from the recording store, or, when a push needs one it
+# lacks, through the package proxy that records it
 # (docs/decisions/0027-integration-tests-sealed-network.md, CONTRIBUTING.md,
 # "Running the integration tests"). Not a gate of `make check` or self-ci.yml:
-# it needs Docker and most of an hour, not seconds.
+# it needs Docker and half an hour, not seconds.
 #
 # The store (the package proxy's recordings) and the action mirrors it was
 # recorded against travel in actions/cache. Its key hashes every input that
