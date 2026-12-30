@@ -5,12 +5,12 @@
   },
   "github": {
     "refs": {
-      "tags/v0.10.3-build.1272": "<any>"
+      "tags/v0.10.3-build.1274": "<any>"
     },
     "releases": [
       {
-        "tag": "v0.10.3-build.1272",
-        "name": "v0.10.3 build 1272",
+        "tag": "v0.10.3-build.1274",
+        "name": "v0.10.3 build 1274",
         "prerelease": true,
         "assets": [
           "app-release.aab",

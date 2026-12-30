@@ -241,11 +241,11 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   asserted as the `ota` section; the `publish-ota` scenario publishes both
   platforms through it against a real fingerprint baseline. The real image is
   proven by `deploy/ota`, outside the harness.
-- The fixture template is migrated by local patches,
-  `test/integration/consumer-migrations/*.patch`, which mirror the template's
-  adoption branch (Expo SDK 58 and this tooling), applied with
-  `git apply --index` before the pin, until the template's `main` carries those
-  changes; each patch is then deleted.
+- A change the fixture template needs to take this tooling is a local patch,
+  `test/integration/consumer-migrations/*.patch`, applied with
+  `git apply --index` before the pin, until the template's `main` carries it;
+  the patch is then deleted. There are none since the template's `main` moved to
+  Expo SDK 58 and v0.35.0 (2026-12-30).
 - What runs can reach at once is locked, with one helper,
   `scripts/lib/lock.sh`: the run lock (one run per machine, from any checkout, refused at once:
   runs share the act caches, the job container names, the test authority and
@@ -266,7 +266,9 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
   process fetching one action at once let one read the other's ref empty
   ("ref file is empty") and run without the action. The run instead hands act
   every `owner/repository@ref` of `actions.txt` as a checkout of its commit
-  (`--local-repository`), so the fetch is never made. The mirror still serves
+  (`--local-repository`), so the fetch is never made. act keeps those
+  checkouts in a map its jobs share without a lock (nektos/act#6055), so a
+  scenario's jobs run one at a time (`--concurrent-jobs 1`). The mirror still serves
   the jobs' own clones (`actions/checkout` of the snapshot and the consumer).
 - **act on the host with `--github-instance`:** not needed, and it would
   differ between macOS and Linux hosts.

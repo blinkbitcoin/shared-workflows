@@ -383,7 +383,9 @@ OTA fake (`fake-ota.mjs`, answering as `updates.integration.test` for the app
   seeded from the scenario's `github.json` when it has one, and its
   `caller.yml` run under act, inside the act image, on the cell's network.
   Every job container gets that network, no Docker socket, and the cell's
-  resolver sink as its DNS server.
+  resolver sink as its DNS server. The jobs of one scenario run one at a time
+  (`--concurrent-jobs 1`): act 0.2.99 can crash when two of them read their
+  actions at once (nektos/act#6055).
   One exception to "in parallel": act 0.2.99 names a called workflow's job
   container after the calling job's key, the workflow's name and the job's key
   alone, so two cells that reach the same job through same-named calling jobs

@@ -127,7 +127,7 @@ export const ACT_WORKFLOW = 'act.yml';
 /**
  * The fastlane the lanes run: the fixture consumer's Gemfile.lock pins
  * `fastlane (2.239.0)` (blinkbitcoin/react-native-mobile-template at
- * test/integration/consumer.json's commit 3ca933f, Gemfile.lock:122). Move it
+ * test/integration/consumer.json's commit 9e25aef, Gemfile.lock:122). Move it
  * with that pin: a release newer than it prints fastlane's changelog.
  */
 export const FASTLANE_VERSION = '2.239.0';

@@ -103,14 +103,8 @@ and the contract's `one-pin.one-commit` row both fail on a registry copy
    renames the app (name, slug, identifiers, scheme, owner): the template's
    [template-usage.md](https://github.com/blinkbitcoin/react-native-mobile-template/blob/main/docs/template-usage.md).
 3. The template arrives with its callers and the package at one pinned
-   commit. While that pin predates `sync-tooling` (app-tooling 0.12.0 or
-   older), `pnpm exec sync-tooling` answers "Command not found" and
-   `pnpm exec doctor` fails on what has changed since: run the existing-app
-   command below, which re-pins the package and applies the rest. From the
-   template at `3ca933f` that is about 25 changes and three steps it leaves to
-   you (`withPlatformVersions` in `app.config.ts`, `baseUrl` and `paths` in
-   `tsconfig.json`), each a numbered next step. Once the pin carries
-   `sync-tooling`, `pnpm exec sync-tooling --check` says "in sync".
+   commit, and `pnpm exec sync-tooling --check` says "in sync". To move that
+   pin, run the existing-app command below.
 4. [The first green run](#the-first-green-run), below.
 
 **Existing app.** It needs a `package.json`;

@@ -484,7 +484,7 @@ write_patch() {
   [ "$status" -eq 2 ] || fail "status $status: $output $stderr"
   contains "$stderr" "already carries 0001-second.patch" || fail "the patch is not named: $stderr"
   contains "$stderr" "$(git -C "$UPSTREAM" rev-parse HEAD)" || fail "the sha is not named: $stderr"
-  contains "$stderr" "delete it from test/integration/consumer-migrations/ and its README row" || fail "no fix: $stderr"
+  contains "$stderr" "delete it from test/integration/consumer-migrations/ and its README line" || fail "no fix: $stderr"
   [ -z "$(stub_calls docker)" ] || fail "the pin program ran"
 }
 
@@ -724,7 +724,7 @@ another_image() { export WORKFLOWS_INTEGRATION_RUNNER_IMAGE=integration-runner:o
   sha="$(yq -p json -o json -r '.sha' "$REPO_ROOT/test/integration/consumer.json")"
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "consumer.json pins no full sha: $sha"
   [ "$(sed -n 2p "$fixture" | cut -d, -f1)" = "// $sha" ] ||
-    fail "template-app.config.ts names a commit other than $sha: copy app.config.ts from the template at that commit, with test/integration/consumer-migrations/0001 applied"
+    fail "template-app.config.ts names a commit other than $sha: copy app.config.ts from the template at that commit"
   [ "$(sed -n 1p "$fixture")" = "// A copy of blinkbitcoin/react-native-mobile-template's app.config.ts at" ] ||
     fail "template-app.config.ts does not open by naming the template: $(sed -n 1p "$fixture")"
 }

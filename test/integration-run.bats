@@ -1094,6 +1094,14 @@ BODY
   not_contains "$(stub_calls docker)" "secret-value-7731" || fail "a secret was passed on a command line"
 }
 
+@test "act runs a scenario's jobs one at a time, as two at once can crash it" {
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  local act
+  act="$(docker_calls "run --rm --name $(cell_network hello)-act")"
+  contains "$act" " --concurrent-jobs 1 " || fail "act may run two jobs at once: $act"
+}
+
 @test "every job runs with gh's telemetry off, so it never reaches the sink" {
   scenario hello
   run bash "$SCRIPT" hello

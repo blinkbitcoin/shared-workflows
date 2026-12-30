@@ -1,6 +1,6 @@
 # publish-beta.yml against the fixture consumer, on Linux: Prepare at the
 # v0.10.3 tag (seeded in github.json, with the internal build's pre-release
-# v0.10.3-build.1272 and its assets), both promote jobs running their
+# v0.10.3-build.1274 and its assets), both promote jobs running their
 # promote_beta lanes in a dry run (dry-run: true sets DRY_RUN=1, the store
 # credentials are fake values in secrets.env, and no store is called), the
 # GitHub release promoted with the internal build's assets carried forward, and

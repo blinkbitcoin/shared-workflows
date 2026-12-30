@@ -11,7 +11,7 @@
   "github": {
     "releases": [
       {
-        "tag": "v0.10.3-build.1272",
+        "tag": "v0.10.3-build.1274",
         "prerelease": true,
         "assets": ["build-info.json"]
       }

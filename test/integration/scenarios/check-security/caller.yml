@@ -1,7 +1,9 @@
 # check-security.yml with the default scanners and the LLM review at the AI
 # provider fake (provider openai, OPENAI_BASE_URL at its address). The SARIF
 # upload to code scanning is off: this scenario is about the scanners and the
-# verdict; check-code-scanning's own scenario covers the sarifs.
+# verdict; check-code-scanning's own scenario covers the sarifs. The scanners
+# ask today's advisory databases about the template, so what they find is
+# reported and only the review, whose answer the fake fixes, may block.
 on: push
 permissions:
   contents: read
@@ -17,6 +19,7 @@ jobs:
       sarif-upload-enabled: false
       environment-variables: >-
         {"SECURITY_LLM_PROVIDER":"openai",
-        "OPENAI_BASE_URL":"https://api.openai.com/v1"}
+        "OPENAI_BASE_URL":"https://api.openai.com/v1",
+        "SECURITY_FAIL_ON":"review"}
     secrets:
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

@@ -3,7 +3,7 @@
 `build-prepare.yml` against the fixture consumer
 (`blinkbitcoin/react-native-mobile-template`, passed as the `repository`
 input). It checks that Prepare succeeds, uploads `build-info` and reserves the
-build tag `v0.10.3-build.1272`.
+build tag `v0.10.3-build.1274`.
 
 ## Why this passes `repository`
 
