@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/blinkbitcoin/shared-workflows/compare/shard-runner-v0.2.0...shard-runner-v0.2.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **app-tooling:** move biome, oxlint, knip and playwright to their newest eligible releases ([#338](https://github.com/blinkbitcoin/shared-workflows/issues/338)) ([853b986](https://github.com/blinkbitcoin/shared-workflows/commit/853b98668cd73e23cfacdb2b5ea1da832345547a))
+
 ## [0.2.0](https://github.com/blinkbitcoin/shared-workflows/compare/shard-runner-v0.1.1...shard-runner-v0.2.0) (2026-12-29)
 
 
