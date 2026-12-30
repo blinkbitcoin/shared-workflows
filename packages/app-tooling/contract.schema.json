@@ -15,7 +15,7 @@
     },
     "profiles": {
       "type": "object",
-      "required": ["checks", "unit", "e2e", "web", "badges", "code-scanning", "security", "release"],
+      "required": ["checks", "unit", "e2e", "stories", "web", "badges", "code-scanning", "security", "release"],
       "propertyNames": { "$ref": "#/$defs/profileName" },
       "additionalProperties": { "$ref": "#/$defs/profile" }
     },
@@ -28,7 +28,7 @@
   "$defs": {
     "profileName": {
       "description": "Every profile there is. A requirement naming any other is malformed, and so is a profile left out of contract.json's profiles.",
-      "enum": ["checks", "unit", "e2e", "web", "badges", "code-scanning", "security", "release"]
+      "enum": ["checks", "unit", "e2e", "stories", "web", "badges", "code-scanning", "security", "release"]
     },
     "kind": {
       "description": "How a requirement is checked; one checker in src/bin/check-contract.mts per kind.",

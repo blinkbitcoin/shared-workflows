@@ -758,8 +758,8 @@ open `/dev/kvm` ([Self-hosted runners](#self-hosted-runners)).
 Set the repository variable `WORKFLOWS_LINUX_RUNNER` to the runners' label (as
 `WORKFLOWS_MACOS_RUNNER` does for the Mac). The callers pass it as the
 `linux-runner` input of `test-e2e.yml`, which runs both its Android jobs (the
-APK build and the emulator suite) on it, falling back to `ubuntu-latest` when
-it is unset:
+APK build and the emulator suite) on it, and of `test-stories.yml`, for every
+job of the user stories, falling back to `ubuntu-latest` when it is unset:
 `linux-runner: ${{ vars.WORKFLOWS_LINUX_RUNNER || 'ubuntu-latest' }}`. Add the
 label to the app's `.github/actionlint.yaml`
 ([Self-hosted runners](#self-hosted-runners)). Never point a test-e2e.yml

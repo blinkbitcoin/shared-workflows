@@ -30,37 +30,37 @@ works offline unless `--llm`.
 section. `refresh`, what to run when new stories arrive, is in
 [the runbook](runbook.md). The LLM commands are in [llm.md](llm.md).
 
-| Option               | Meaning                                                                                                                                  |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `--config <path>`    | the consumer's config module, relative to the working directory                                                                          |
-| `--ref <ref>`        | a branch, tag or sha to import instead of the config's `source.ref`                                                                      |
-| `--check`            | re-derive everything and fail on any difference; writes nothing                                                                          |
-| `--skip-unavailable` | warn and exit 0, instead of failing, when git cannot reach the source                                                                    |
-| `--strict`           | `compile`: fail when any scenario is pending                                                                                             |
-| `--area <area>`      | `compile`, `run`, `propose`, `backgrounds`: only the stories of one area                                                                 |
-| `--id <id>`          | `compile`, `run`, `propose`, `backgrounds`: only one story                                                                               |
-| `--runtime`          | `run`: runtime mode, nothing written to the repository                                                                                   |
-| `--device <serial>`  | `run`: the device to run on (default `ANDROID_SERIAL`, else Maestro's pick)                                                              |
-| `--coverage`         | `run`: each flow says which story it is; `fixtures`: collect the app's coverage ([coverage.md](coverage.md))                             |
-| `--web`              | `run`: play the stories in a browser, on the app's web build ([web.md](web.md))                                                          |
-| `--shots`            | `run --web`: keep a picture of every screen a story checks                                                                               |
-| `--workers <n>`      | `run --web`, `--jest`: how many stories play at once (default `contract.web.workers`, or what Jest picks for the computer)               |
-| `--jest`             | `run`: the generated story tests, in the app's Jest                                                                                      |
-| `--phone <phone>`    | `run --jest`: only as one phone, `android` or `ios` (default both, one after the other)                                                  |
-| `--smoke`            | `run`: only the stories of `contract.smoke`                                                                                              |
-| `--without <need>`   | `run`: leave out the stories that need this; may be given more than once                                                                 |
-| `--shard <n>/<total>`| `run`: only part `n` of the stories                                                                                                      |
-| `--reports <dir>`    | `run`: where the report and the artifacts go (default `contract.reports`)                                                                |
-| `--dry-run`          | `run`: resolve and emit into a scratch directory, but do not execute; `propose` (and `refresh --llm`): plan the batches, send nothing    |
-| `--llm`              | `propose`, `run`, `refresh`: use an LLM (also `STORY_CONTRACT_LLM=1`); off by default, refused by `compile`                              |
-| `--provider <name>`  | `auto` (default) or one provider: `claude`, `codex`, `agy`, `gemini`, `kimi`, `grok`, `anthropic-api`                                    |
-| `--mode <mode>`      | `propose`: `steps` (default) or `classify`, the namespaces of the scenarios nothing classifies ([llm.md](llm.md#classifying-namespaces)) |
-| `--top <n>`          | `propose`: the first n pending patterns (default 20), or with `--mode classify` the first n unclassified scenarios (default all)         |
-| `--order <order>`    | `propose`: `unlock` (default: the patterns that would complete the most scenarios first) or `frequency`                                  |
-| `--max-cost <usd>`   | the pay-per-token ceiling of a run (default 2)                                                                                           |
-| `--max-requests <n>` | the requests a run may make, cached answers aside (default 10)                                                                           |
-| `--port <port>`      | `fixtures`: the port to listen on (default 4010; 0 picks a free one)                                                                     |
-| `-h, --help`         | show the usage                                                                                                                           |
+| Option                | Meaning                                                                                                                                  |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `--config <path>`     | the consumer's config module, relative to the working directory                                                                          |
+| `--ref <ref>`         | a branch, tag or sha to import instead of the config's `source.ref`                                                                      |
+| `--check`             | re-derive everything and fail on any difference; writes nothing                                                                          |
+| `--skip-unavailable`  | warn and exit 0, instead of failing, when git cannot reach the source                                                                    |
+| `--strict`            | `compile`: fail when any scenario is pending                                                                                             |
+| `--area <area>`       | `compile`, `run`, `propose`, `backgrounds`: only the stories of one area                                                                 |
+| `--id <id>`           | `compile`, `run`, `propose`, `backgrounds`: only one story                                                                               |
+| `--runtime`           | `run`: runtime mode, nothing written to the repository                                                                                   |
+| `--device <serial>`   | `run`: the device to run on (default `ANDROID_SERIAL`, else Maestro's pick)                                                              |
+| `--coverage`          | `run`: each flow says which story it is; `fixtures`: collect the app's coverage ([coverage.md](coverage.md))                             |
+| `--web`               | `run`: play the stories in a browser, on the app's web build ([web.md](web.md))                                                          |
+| `--shots`             | `run --web`: keep a picture of every screen a story checks                                                                               |
+| `--workers <n>`       | `run --web`, `--jest`: how many stories play at once (default `contract.web.workers`, or what Jest picks for the computer)               |
+| `--jest`              | `run`: the generated story tests, in the app's Jest                                                                                      |
+| `--phone <phone>`     | `run --jest`: only as one phone, `android` or `ios` (default both, one after the other)                                                  |
+| `--smoke`             | `run`: only the stories of `contract.smoke`                                                                                              |
+| `--without <need>`    | `run`: leave out the stories that need this; may be given more than once                                                                 |
+| `--shard <n>/<total>` | `run`: only part `n` of the stories                                                                                                      |
+| `--reports <dir>`     | `run`: where the report and the artifacts go (default `contract.reports`)                                                                |
+| `--dry-run`           | `run`: resolve and emit into a scratch directory, but do not execute; `propose` (and `refresh --llm`): plan the batches, send nothing    |
+| `--llm`               | `propose`, `run`, `refresh`: use an LLM (also `STORY_CONTRACT_LLM=1`); off by default, refused by `compile`                              |
+| `--provider <name>`   | `auto` (default) or one provider: `claude`, `codex`, `agy`, `gemini`, `kimi`, `grok`, `anthropic-api`                                    |
+| `--mode <mode>`       | `propose`: `steps` (default) or `classify`, the namespaces of the scenarios nothing classifies ([llm.md](llm.md#classifying-namespaces)) |
+| `--top <n>`           | `propose`: the first n pending patterns (default 20), or with `--mode classify` the first n unclassified scenarios (default all)         |
+| `--order <order>`     | `propose`: `unlock` (default: the patterns that would complete the most scenarios first) or `frequency`                                  |
+| `--max-cost <usd>`    | the pay-per-token ceiling of a run (default 2)                                                                                           |
+| `--max-requests <n>`  | the requests a run may make, cached answers aside (default 10)                                                                           |
+| `--port <port>`       | `fixtures`: the port to listen on (default 4010; 0 picks a free one)                                                                     |
+| `-h, --help`          | show the usage                                                                                                                           |
 
 Without `--ref`, `--check` re-derives the commit `source.json` pins, so it passes until
 someone edits the output by hand; it also says when the config's ref has moved on.
@@ -329,7 +329,6 @@ GitHub Packages or pinned to a commit of this repository), so the app's install 
   ([consumer guide](../../../docs/consumer-guide.md#test-storiesyml)).
 
 The checks that need no app are for a CI job of the app's own:
-
 
 - **Drift:** `story-contract verify` and `story-contract compile --check` are offline and
   belong in `make ci`.

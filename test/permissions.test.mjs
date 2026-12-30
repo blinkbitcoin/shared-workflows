@@ -200,6 +200,16 @@ describe('matrixLegs', () => {
     assert.throws(() => matrixLegs(strategy, 'w', { shards: 'no list' }), /its matrix shard is not a list/);
   });
 
+  test('a list only the run knows is one leg, whether read from a job before it or passed on as an input', () => {
+    const leg = '<known only in the run>';
+    const strategy = { matrix: { phone: ['a', 'b'], shard: '${{ fromJSON(needs.plan.outputs.shards) }}' } };
+    assert.deepEqual(matrixLegs(strategy, 'w', {}), [{ phone: 'a', shard: leg }, { phone: 'b', shard: leg }]);
+    const called = { on: { workflow_call: { inputs: { shards: { type: 'string' } } } }, jobs: { b: { name: 'B', permissions: { contents: 'write' }, strategy: { matrix: { shard: '${{ fromJSON(inputs.shards) }}' } } } } };
+    const caller = { path: 'c.yml', text: JSON.stringify({ name: 'C', on: 'push', jobs: { a: { uses: './called.yml', permissions: { contents: 'read' }, with: { shards: '${{ needs.plan.outputs.shards }}' } } } }) };
+    const readWorkflow = () => ({ path: 'called.yml', text: JSON.stringify(called) });
+    assert.throws(() => jobPermissions({ caller, readWorkflow, repositoryDefault: 'read' }), /asks for contents: write/);
+  });
+
   test('a matrix, list, include or exclude from an expression that cannot be evaluated is an error naming WHERE', () => {
     for (const matrix of [null, '${{ fromJSON(inputs.m) }}', ['a']]) {
       assert.throws(() => matrixLegs({ matrix }, 'x.yml: job j'), /x\.yml: job j: its matrix itself is not a list/);
