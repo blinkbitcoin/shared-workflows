@@ -132,3 +132,34 @@ covered_workflows() {
     [ "$status" -eq 0 ] || fail "scenario $scenario: $output"
   done
 }
+
+# An advisory published at 00:49 on 2026-12-30 failed check-security on code
+# that had passed twenty minutes before: a night records what the advisory
+# databases answer that night. Whether the template's dependencies are safe is
+# its own CI's question; a scenario asks whether the workflow works.
+@test "no scenario's verdict waits on the advisories known that day" {
+  require_cmd yq
+  require_cmd jq
+  local file name uses audit security fail_on called=""
+  for file in "$REPO_ROOT"/test/integration/scenarios/*/caller.yml; do
+    name="$(basename "$(dirname "$file")")"
+    while IFS=$'\t' read -r uses audit security fail_on; do
+      case "$uses" in
+        ./.github/workflows/check.yml)
+          called+=" check"
+          [ "$audit" = false ] || fail "$name: check.yml's audit fails on tonight's advisories; pass audit: false"
+          ;;
+        ./.github/workflows/check-security.yml)
+          called+=" security"
+          [ "$fail_on" = review ] || fail "$name: the scanners' findings decide the verdict; set SECURITY_FAIL_ON to review, whose answer the AI provider fake fixes"
+          ;;
+        ./.github/workflows/publish-production.yml)
+          [ "$security" = false ] || fail "$name: publish-production.yml runs the security scan; pass security-enabled: false"
+          ;;
+      esac
+    done < <(yq -o json '.jobs' "$file" | jq -r '.[] | [.uses, .with.audit, .with["security-enabled"],
+      (.with["environment-variables"] // "{}" | fromjson | .SECURITY_FAIL_ON)] | map(tostring) | @tsv')
+  done
+  contains "$called" check || fail "no scenario calls check.yml: this test reads nothing"
+  contains "$called" security || fail "no scenario calls check-security.yml: this test reads nothing"
+}
