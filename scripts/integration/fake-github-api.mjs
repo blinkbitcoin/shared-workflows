@@ -210,6 +210,7 @@ export class Forbidden extends Error {
   constructor(who, scope, detail) {
     super(detail ?? `${who} has no ${[scope].flat().join(' or ')}: write`);
     this.who = who;
+    this.missingScope = detail === undefined;
   }
 }
 
@@ -295,8 +296,14 @@ const RANK = { read: 1, write: 2 };
  * judges the GITHUB_TOKEN (fake-github.mjs's jobOf, from the request's
  * address); without it the GITHUB_TOKEN is not judged. APP is the seed's
  * `app`: its `permissions`, absent for every one.
+ *
+ * `movedOn(req, who)` is asked before a write is refused as WHO's: whether the
+ * request turns out to be another job's. Docker can lend the address of a job
+ * that just ended to the next one before run.sh has recorded it, and that
+ * job's first write is then judged as the ended one's. Looked at every POLL ms
+ * for SETTLE ms, which a write that is rightly refused waits out.
  */
-export function createAuthority({ jobOf, app = {} } = {}) {
+export function createAuthority({ jobOf, app = {}, settle = 0, poll = 250, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
   const granted = app.permissions ?? null;
   const installations = new Map();
   return {
@@ -305,6 +312,14 @@ export function createAuthority({ jobOf, app = {} } = {}) {
       if (token === GITHUB_TOKEN) return jobOf ? jobOf(req) : null;
       if (installations.has(token)) return { who: 'the App installation token', permissions: installations.get(token) };
       return null;
+    },
+    async movedOn(req, who) {
+      if (!jobOf || tokenOf(req.headers.authorization) !== GITHUB_TOKEN) return false;
+      for (let waited = 0; waited < settle; waited += poll) {
+        await sleep(poll);
+        if ((await jobOf(req)).who !== who) return true;
+      }
+      return false;
     },
     /**
      * A token for REQUESTED (an access token request's `permissions`): the
@@ -1612,7 +1627,14 @@ export function createApi(state, log, { repository = () => null, git: runGit, au
 
   return async (req, res, body = Buffer.alloc(0)) => {
     try {
-      return await handle(req, res, body);
+      try {
+        return await handle(req, res, body);
+      } catch (error) {
+        // A missing scope is found before the route does anything, so the
+        // request can be handled again; a workflows refusal is not.
+        if (!(error instanceof Forbidden) || !error.missingScope || !(await authority.movedOn(req, error.who))) throw error;
+        return await handle(req, res, body);
+      }
     } catch (error) {
       if (error instanceof Forbidden) {
         const text = JSON.stringify(NOT_ACCESSIBLE);

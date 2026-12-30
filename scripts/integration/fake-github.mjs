@@ -157,6 +157,8 @@ export function actContainerName(job) {
 /** The milliseconds jobOf waits for an address it does not know yet to be recorded, and between looks. */
 export const ADDRESS_WAIT = 15_000;
 export const ADDRESS_POLL = 250;
+/** The milliseconds a refused write's address has to turn out to be another job's (movedOn in fake-github-api.mjs). */
+export const ADDRESS_SETTLE = 5_000;
 
 /**
  * Judge the GITHUB_TOKEN by the job that sent it: a function from a request
@@ -469,7 +471,8 @@ async function github(route, proxyUrl, proxyCa) {
     route.note(401, service === 'info/refs' ? 'challenged' : 'denied');
     return true;
   }
-  const grant = pushing ? await route.authority.judge(req) : null;
+  let grant = pushing ? await route.authority.judge(req) : null;
+  if (grant && !allows(grant.permissions, 'contents') && (await route.authority.movedOn(req, grant.who))) grant = await route.authority.judge(req);
   if (grant && !allows(grant.permissions, 'contents')) {
     req.resume();
     forbid(route, grant, `${grant.who} has no contents: write`, JSON.stringify(NOT_ACCESSIBLE));
@@ -771,7 +774,7 @@ export async function main(argv, { stdout = process.stdout, stderr = process.std
       proxyUrl: values.proxy,
       log: (entry) => append(file, `${JSON.stringify(entry)}\n`),
       state: initialState(collections),
-      authority: createAuthority({ jobOf: judgeJob, app }),
+      authority: createAuthority({ jobOf: judgeJob, app, settle: ADDRESS_SETTLE }),
     });
     server = https.createServer({ cert: readFileSync(values.cert), key: readFileSync(values.key) }, handler);
   } catch (error) {

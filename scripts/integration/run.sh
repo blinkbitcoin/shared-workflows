@@ -1364,9 +1364,10 @@ seed_action_cache() {
 # request came from (jobOf in fake-github.mjs: act names a job's container
 # after the job). Polled from the host, which has the Docker socket: the fake
 # never gets it. A job's first write comes seconds after its container
-# starts, and the fake waits for an address it does not know yet; Docker
-# hands a network's addresses out in turn, so a container that left does not
-# lend its address to the next before a poll has marked it gone.
+# starts, and the fake waits for an address it does not know yet. Docker may
+# lend the address of a container that left to the next one before a poll has
+# marked it gone, so the fake looks again before it refuses a write (movedOn in
+# fake-github-api.mjs).
 record_addresses() {
   local network="$1" file="$2" seen="" now ids id line address name
   # Only while the run lives: $$ is run.sh's own pid in every subshell. The
