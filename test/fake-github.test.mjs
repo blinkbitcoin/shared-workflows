@@ -1149,6 +1149,45 @@ test('jobOf names the job whose container sent the request, from the last line f
   assert.equal((await unwritten({ socket: { remoteAddress: '10.0.0.5' } })).who, 'an address no container was recorded at (10.0.0.5)');
 });
 
+test('movedOn looks again whether a refused write is another job\'s, only for a GITHUB_TOKEN that is judged', async () => {
+  const grants = [];
+  const slept = [];
+  const authority = (jobOf, settle = 3) => createAuthority({ jobOf, settle, poll: 1, sleep: async (ms) => slept.push(ms) });
+  const req = { headers: { authorization: TOKEN } };
+  const judged = authority(async () => ({ who: grants.shift() ?? 'Prepare' }));
+  assert.equal(await judged.movedOn(req, 'Prepare'), false, 'the same job until the time ran out');
+  assert.deepEqual(slept, [1, 1, 1]);
+  grants.push('Prepare', 'Release');
+  assert.equal(await judged.movedOn(req, 'Prepare'), true);
+  assert.equal(slept.length, 5, 'no look after the answer');
+  assert.equal(await judged.movedOn({ headers: { authorization: 'token other' } }, 'Prepare'), false);
+  assert.equal(await authority(undefined).movedOn(req, 'Prepare'), false);
+  assert.equal(slept.length, 5, 'neither of those waits');
+  // The real sleep, without one of its own.
+  assert.equal(await createAuthority({ jobOf: async () => ({ who: 'Release' }), settle: 1, poll: 1 }).movedOn(req, 'Prepare'), true);
+});
+
+// Docker lent the address of the job that ended to the next one, and run.sh had
+// not recorded it yet: the first look names the job that ended.
+test('a write first judged as the job that had its address before is served as its own job\'s, through the API and as a push', async () => {
+  const { repos } = repositories();
+  let looks = 0;
+  const jobOf = async () => (looks++ === 0 ? { who: 'Prepare', permissions: { contents: 'read' } } : { who: 'Release', permissions: { contents: 'write' } });
+  const github = await fake({ reposDir: repos, proxyUrl: 'https://127.0.0.1:9', authority: createAuthority({ jobOf, settle: 5, poll: 1 }) });
+  const into = mkdtempSync(path.join(scratch, 'moved-on-'));
+  await client(github.port, into, 'clone', '-q', `https://github.com:${github.port}/x/y`, 'work');
+  const work = path.join(into, 'work');
+  git(work, 'commit', '-q', '--allow-empty', '-m', 'plain');
+  await client(github.port, work, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  assert.equal(git(path.join(repos, 'x/y.git'), 'rev-parse', 'main'), git(work, 'rev-parse', 'HEAD'));
+  looks = 0;
+  const created = await send(github.port, 'api.github.com', '/repos/x/y/git/refs', { method: 'POST', body: JSON.stringify({ ref: 'refs/tags/moved', sha: git(work, 'rev-parse', 'HEAD') }) });
+  assert.equal(created.status, 201);
+  assert.deepEqual(github.entries.filter((entry) => entry.outcome === 'forbidden'), []);
+  assert.equal(github.entries.at(-1).job, 'Release');
+  await github.close();
+});
+
 test('a push by a token without contents: write is GitHub 403, forbidden; a change under .github/workflows/ without workflows: write is refused and put back', async () => {
   const { repos, commit } = repositories();
   let grant = { who: 'caller/Release', permissions: { contents: 'read' } };

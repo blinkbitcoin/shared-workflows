@@ -11,7 +11,7 @@ setup() {
   : > "$GITHUB_ENV"
   : > "$GITHUB_OUTPUT"
   printf '{"sha":"abc","version":"1.2.3","artifacts":{}}\n' > "$WORKFLOWS_RELEASE_META_DIR/build-info.json"
-  unset BUILD_INFO_FILE
+  unset BUILD_INFO_FILE BUILD_SIGNING
 }
 
 hashes() { run bash "$REPO_ROOT/scripts/release/artifact-hashes.sh"; }
@@ -179,5 +179,40 @@ field() { node -e 'const i=require(process.argv[1]);const p=process.argv[2].spli
   [ "$status" -ne 0 ] || fail "accepted two platforms: $output"
   contains "$output" "too many arguments: android ios (usage: artifact-hashes.sh [android|ios])" \
     || fail "unexpected message: $output"
+  [ ! -f "$WORKFLOWS_OUTPUT_DIR/build-info.json" ] || fail "wrote a record anyway"
+}
+
+# The one fact a later stage cannot read off a digest: whether the build may be
+# published. release-assets.sh leaves a development build out of a release.
+@test "records how the android build was signed, in the copy that travels with it" {
+  printf 'apk bytes\n' > "$WORKFLOWS_OUTPUT_DIR/app.apk"
+  BUILD_SIGNING=development hashes
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(field artifacts.androidSigning)" = "development" ] || fail "not recorded: $(cat "$WORKFLOWS_OUTPUT_DIR/build-info.json")"
+  [ "$(field artifacts.apkSha256)" != "undefined" ] || fail "the digest was dropped"
+  grep -q '"androidSigning": "development"' "$WORKFLOWS_OUTPUT_DIR/build-info.android.json" \
+    || fail "the per-platform copy does not carry it"
+}
+
+@test "records an ios build signed for release under its own name" {
+  printf 'ipa bytes\n' > "$WORKFLOWS_OUTPUT_DIR/app.ipa"
+  BUILD_SIGNING=release run bash "$REPO_ROOT/scripts/release/artifact-hashes.sh" ios
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(field artifacts.iosSigning)" = "release" ] || fail "not recorded: $(cat "$WORKFLOWS_OUTPUT_DIR/build-info.json")"
+  [ "$(field artifacts.androidSigning)" = "undefined" ] || fail "recorded for the wrong platform"
+}
+
+@test "with nothing said about signing, nothing is recorded" {
+  printf 'apk bytes\n' > "$WORKFLOWS_OUTPUT_DIR/app.apk"
+  hashes
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(field artifacts.androidSigning)" = "undefined" ] || fail "invented a signing record"
+}
+
+@test "a signing word nothing downstream knows is fatal" {
+  printf 'apk bytes\n' > "$WORKFLOWS_OUTPUT_DIR/app.apk"
+  BUILD_SIGNING=debug hashes
+  [ "$status" -ne 0 ] || fail "recorded an unknown signing: $output"
+  contains "$output" "BUILD_SIGNING must be release or development" || fail "unexpected message: $output"
   [ ! -f "$WORKFLOWS_OUTPUT_DIR/build-info.json" ] || fail "wrote a record anyway"
 }
