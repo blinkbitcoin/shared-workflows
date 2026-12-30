@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.17.0](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.16.1...app-tooling-v0.17.0) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **app-tooling:** write the package in TypeScript ([#328](https://github.com/blinkbitcoin/shared-workflows/issues/328))
+
+### Features
+
+* **app-tooling:** write the package in TypeScript ([#328](https://github.com/blinkbitcoin/shared-workflows/issues/328)) ([30d6a82](https://github.com/blinkbitcoin/shared-workflows/commit/30d6a82a745507d154b32682d10c8006cfd1f240))
+* **self:** release only code that passed on main, and open an issue when main fails ([#337](https://github.com/blinkbitcoin/shared-workflows/issues/337)) ([2db6420](https://github.com/blinkbitcoin/shared-workflows/commit/2db642095c3cbf8a909b0425d85373bd1a32e2ee))
+
+
+### Bug Fixes
+
+* **app-tooling:** move biome, oxlint, knip and playwright to their newest eligible releases ([#338](https://github.com/blinkbitcoin/shared-workflows/issues/338)) ([853b986](https://github.com/blinkbitcoin/shared-workflows/commit/853b98668cd73e23cfacdb2b5ea1da832345547a))
+
 ## [0.16.1](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.16.0...app-tooling-v0.16.1) (2026-12-29)
 
 
