@@ -60,6 +60,7 @@ describe('run --web', () => {
         status: 'green',
         reason: '',
         retried: false,
+        infrastructure: false,
         artifacts: null,
         warnings: [],
       },

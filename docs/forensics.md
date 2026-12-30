@@ -13,7 +13,7 @@ machine uploads one artifact, `stories-jest-<n>`, `stories-browser-<n>` or
 
 - `part.json` - what the machine was given to run, and whether the services script found an
   outage before or after the stories.
-- story-contract's own report of the run, and what each red story left.
+- story-contract's own report of the run, and what each red story left. The values of `stories-secrets` are blanked out of all of it.
 
 ## What it costs
 

@@ -1,13 +1,13 @@
 import { pickRunnable, runStatus, } from '../domain/run.mjs';
-/** A verdict worth a second run: none at all, or a failure of the device, not the flow. */
-const needsRetry = (verdict) => verdict === undefined || (!verdict.passed && verdict.infrastructure);
+/** Not the flow's own failure, and so worth a second run: no verdict, or the device's fault. */
+const isInfrastructure = (verdict) => verdict === undefined || (!verdict.passed && verdict.infrastructure);
 /**
  * Runs the flows, then once more each one the device or runner failed: a failed assertion is
  * never run again, so a retry cannot hide a flow that fails on its own.
  */
 const runWithRetry = async (runner, flows) => {
     const first = await runner.run(flows);
-    const again = flows.filter((flow) => needsRetry(first.get(flow.name)));
+    const again = flows.filter((flow) => isInfrastructure(first.get(flow.name)));
     const second = again.length === 0 ? new Map() : await runner.run(again);
     const retried = new Set(again.map((flow) => flow.name));
     const verdict = (name) => (retried.has(name) ? second.get(name) : first.get(name));
@@ -32,6 +32,7 @@ export const runFlows = async (deps, outcomes, fileOf) => {
                 variant,
                 status: runStatus(verdict(variant.name)),
                 retried: retried.has(variant.name),
+                infrastructure: isInfrastructure(verdict(variant.name)),
                 artifacts: verdict(variant.name)?.artifacts ?? null,
                 warnings: verdict(variant.name)?.warnings ?? [],
             })),

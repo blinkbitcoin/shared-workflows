@@ -149,6 +149,7 @@ describe('run command', () => {
         status: 'green',
         reason: '',
         retried: false,
+        infrastructure: false,
         artifacts: null,
         warnings: [],
       },
@@ -314,6 +315,25 @@ describe('run command', () => {
       '-e',
       'STORY_FIXTURES_URL=http://127.0.0.1:9',
     ]);
+  });
+
+  it('does without a name that only the stories left out may need', async () => {
+    const { runtime, runner } = await setUp({
+      run: { passEnv: ['PAY_KEY'] },
+      available: ['backend:hosted'],
+      namespaces: {
+        tag: 'account',
+        values: { custodial: 'Hosted.' },
+        overrides: 'namespaces.json',
+        rules: [{ name: 'settings', namespaces: ['custodial'], area: 'settings' }],
+        requires: { custodial: ['backend:hosted'] },
+      },
+    });
+    await cli(runtime, 'compile');
+    assert.equal(await cli(runtime, 'run'), 1);
+    assert.equal(await cli(runtime, 'run', '--without', 'backend:hosted'), 0);
+    assert.ok(messages(runtime).includes('PAY_KEY is not set, and is not passed on to the flows'));
+    assert.equal(maestroCall(runner)?.args.includes('-e') ?? false, false);
   });
 
   it('has the flows say which story they are when the run collects coverage', async () => {

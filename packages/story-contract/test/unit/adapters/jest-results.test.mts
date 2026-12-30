@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { jestVerdicts } from '../../../src/adapters/jest-results.mts';
 
-const file = (assertionResults: readonly object[], message = '') => ({
+const file = (assertionResults: readonly object[], message = '', status = 'passed') => ({
   name: '/app/a.story.spec.tsx',
+  status,
   message,
   assertionResults,
 });
@@ -50,6 +51,17 @@ describe('jestVerdicts', () => {
       reason: 'Cannot find module "x"',
     });
     assert.equal(verdict(file([]))?.reason, 'Jest ran no test in this file');
+  });
+
+  it('says a file that failed around its story is red, whatever the story itself did', () => {
+    assert.deepEqual(verdict(file([test('passed')], 'afterAll: the socket was open\n', 'failed')), {
+      status: 'red',
+      reason: 'afterAll: the socket was open',
+    });
+    assert.deepEqual(verdict(file([test('pending')], '', 'failed')), {
+      status: 'red',
+      reason: 'Jest failed this file, not its story',
+    });
   });
 
   it('refuses a file that is not a report', () => {

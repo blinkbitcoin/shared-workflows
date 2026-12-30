@@ -32,7 +32,8 @@ type Test = {
 
 /** The CLI with a Jest that says the same of every file it is given, or leaves no report. */
 const setUp = async (contract: Record<string, unknown> = { jest }) => {
-  const state: { says: Test | null; forgets: RegExp } = {
+  const state: { says: Test | null; forgets: RegExp; code: number } = {
+    code: 0,
     says: { status: 'passed' },
     forgets: /^$/,
   };
@@ -50,7 +51,7 @@ const setUp = async (contract: Record<string, unknown> = { jest }) => {
           }),
         ),
       );
-    return ok();
+    return { ...ok(), code: state.code };
   });
   const { runtime } = await contractRuntime(contract, runner);
   const cli = (...argv: string[]) => runCli([...argv, '--config', 'user-stories/c.mts'], runtime);
@@ -98,6 +99,7 @@ describe('run --jest', () => {
         status: 'green',
         reason: '',
       })),
+      held: {},
       leftOut: {},
     });
   });
@@ -119,6 +121,31 @@ describe('run --jest', () => {
     );
     assert.equal(messages().at(-1), `1 stories red (${DIR}/reports/run-jest.json)`);
     assert.equal(report().variants[0].status, 'red');
+  });
+
+  it('fails when Jest fails with no story red, and keeps the report', async () => {
+    const { state, cli, messages, report } = await setUp();
+    state.code = 1;
+    assert.equal(await cli('run', '--jest', '--id', 'settings-044'), 1);
+    assert.equal(
+      messages().at(-1),
+      ['android', 'ios']
+        .map(
+          (phone) =>
+            `Jest ended with 1 as ${phone} though no story was red: see what it said above`,
+        )
+        .join('; '),
+    );
+    assert.equal(report().variants[0].status, 'green');
+    state.says = { status: 'failed', failureMessages: ['x'] };
+    assert.equal(await cli('run', '--jest', '--id', 'settings-044'), 1);
+    assert.match(messages().at(-1) ?? '', /2 stories red/);
+  });
+
+  it('counts the stories no run can play yet, by why', async () => {
+    const { cli, report } = await setUp();
+    assert.equal(await cli('run', '--jest', '--phone', 'ios'), 0);
+    assert.ok(report().held.pending > 0, JSON.stringify(report().held));
   });
 
   it('counts a story Jest skipped, with why', async () => {
@@ -209,6 +236,11 @@ describe('what a run takes', () => {
     assert.ok(messages().includes('left out: 1 that need backend:hosted'));
     assert.deepEqual(report().leftOut, { 'backend:hosted': 1 });
     assert.equal(report().variants.length, every - 1);
+    // Misspelt, it would leave out nothing: refused, but not when only some stories are asked for.
+    const wrong = ['run', '--jest', '--phone', 'ios', '--without', 'backend:hostd'];
+    assert.equal(await cli(...wrong), 1);
+    assert.equal(messages().at(-1), '--without: no story needs backend:hostd');
+    assert.equal(await cli(...wrong, '--area', 'settings'), 0);
   });
 
   it('runs every story once over the parts of a split run', async () => {

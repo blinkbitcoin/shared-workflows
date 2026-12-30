@@ -50,6 +50,16 @@ const leftOut = (ran) => {
   return Object.entries(most).map(([need, number]) => `${number} left out (need ${need})`);
 };
 
+/** The stories no run can play yet, by why. Each phone's machines count the same ones. */
+const notYet = (ran) => {
+  const phones = Map.groupBy(ran, (part) => part.phone);
+  const [first = []] = phones.values();
+  const total = {};
+  for (const { run } of first)
+    for (const [why, number] of Object.entries(run.held ?? {})) total[why] = (total[why] ?? 0) + number;
+  return Object.entries(total).map(([why, number]) => `${number} cannot run yet (${why})`);
+};
+
 /** What became of one adapter: its state for the table, its reds, and whether it is at fault. */
 export const judge = ({ name, size, result, machines, before }, parts) => {
   if (size === 'off') return { state: 'Off', detail: 'turned off in the workflow file', ok: true };
@@ -65,27 +75,31 @@ export const judge = ({ name, size, result, machines, before }, parts) => {
     part.run.variants.map((variant) => ({ phone: part.phone || null, ...variant })),
   );
   const of = (status) => variants.filter((variant) => variant.status === status);
-  const red = of('red');
+  // The device's or the browser's own failure says nothing of the story it was playing.
+  const broken = of('red').filter((variant) => variant.infrastructure);
+  const red = of('red').filter((variant) => !variant.infrastructure);
   const down = [...new Set(mine.flatMap((part) => part.down))];
   const silent = Math.max(0, machines - ran.length);
   const faults = [
     ...(red.length > 0 ? [`${count(red.length, 'story')} failed`] : []),
+    ...(broken.length > 0 ? [`${count(broken.length, 'story')} cut short by the machine`] : []),
     ...(down.length > 0 ? ['a service the stories need did not answer'] : []),
     ...(silent > 0 && down.length === 0 ? [`${count(silent, 'machine')} gave no result`] : []),
     // Green for want of any story to fail is no proof of anything.
-    ...(ran.length > 0 && variants.length === 0 ? ['no story ran'] : []),
+    ...(ran.length > 0 && of('green').length + of('red').length === 0 ? ['no story ran'] : []),
   ];
   const ok = result === 'success' && faults.length === 0;
   const skipped = ran.reduce(
     (sum, { run }) => sum + (run.notDrawn?.length ?? 0) + (run.deviceSkipped?.length ?? 0),
     of('skipped').length,
   );
-  const tally = [`${of('green').length} passed`, `${skipped} skipped`, ...leftOut(ran)].join(', ');
+  const tally = [`${of('green').length} passed`, `${skipped} skipped`, ...leftOut(ran), ...notYet(ran)].join(', ');
   return {
     state: ok ? 'Passed' : 'Failed',
     detail: [...faults, ...(ok || faults.length > 0 ? [] : [`the job ended as ${result}`]), tally].join(', '),
     ok,
     red,
+    broken,
     down,
     silent: down.length === 0 ? silent : 0,
   };
@@ -110,8 +124,8 @@ const redStory = (adapter, story) => [
   '',
 ];
 
-const section = ({ name, title }, { red = [], down = [], silent = 0 }) => {
-  if (red.length + down.length + silent === 0) return [];
+const section = ({ name, title }, { red = [], broken = [], down = [], silent = 0 }) => {
+  if (red.length + broken.length + down.length + silent === 0) return [];
   return [
     `### ${title}`,
     '',
@@ -126,6 +140,14 @@ const section = ({ name, title }, { red = [], down = [], silent = 0 }) => {
     ...(silent > 0
       ? [
           `${count(silent, 'machine')} stopped before reporting any story. That is the setup or the machine, not a story: open the failed ${title} job above and read its red step.`,
+          '',
+        ]
+      : []),
+    ...(broken.length > 0
+      ? [
+          `What plays the stories failed during ${count(broken.length, 'story')}, twice each, so this says nothing of them: ${broken.map(({ storyId }) => storyId).join(', ')}. The first failure was:`,
+          '',
+          ...block(broken[0].reason),
           '',
         ]
       : []),

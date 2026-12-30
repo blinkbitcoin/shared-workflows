@@ -4,6 +4,7 @@ import { flowStem, variantName } from '../domain/flows.mts';
 import type { ExecutionPlan } from '../domain/ir.mts';
 import type { JestConfig } from '../domain/jest-config.mts';
 import type { ScenarioOutcome } from '../domain/outcome.mts';
+import { heldOf } from '../domain/run.mts';
 import { toBytes, toText } from '../domain/text.mts';
 import { type CliArgs, PHONES, type StoryPhone } from './args.mts';
 import { jestEmitter } from './compose.mts';
@@ -14,7 +15,7 @@ import type { Runtime } from './runtime.mts';
  * `run --jest`: the generated story tests (contract.jest), in the app's own Jest, as each
  * phone in turn. The committed tests run, refused when they are not what compile writes. The
  * stories that hold what there is one of run after the rest, one at a time. Nothing runs
- * twice: any red fails the command.
+ * twice: any red fails the command, and so does a Jest that fails with no story red.
  */
 
 export const JEST_RUN_FILE = 'run-jest.json';
@@ -26,6 +27,9 @@ type Setup = {
   readonly config: string;
   readonly workers: number | null;
 };
+
+/** What one Jest run came to: its exit code, and what it said of each file. */
+type Ran = { readonly code: number; readonly verdicts: ReadonlyMap<string, JestVerdict> };
 
 const NOTHING: JestVerdict = { status: 'red', reason: 'Jest reported nothing for this story' };
 
@@ -65,13 +69,13 @@ const jestRun = async (
   runtime: Runtime,
   { jest, config }: Setup,
   { phone, tests, how }: { phone: StoryPhone; tests: readonly StoryTest[]; how: readonly string[] },
-): Promise<ReadonlyMap<string, JestVerdict>> => {
-  if (tests.length === 0) return new Map();
+): Promise<Ran> => {
+  if (tests.length === 0) return { code: 0, verdicts: new Map() };
   const [command, ...args] = jest.command as [string, ...string[]];
   const directory = await runtime.fs.makeTempDir('story-contract-jest-');
   const report = `${directory}/report.json`;
   try {
-    await runtime.runner.run(
+    const { code } = await runtime.runner.run(
       command,
       [
         ...args,
@@ -91,10 +95,18 @@ const jestRun = async (
     const bytes = await runtime.fs.read(report);
     return bytes === null
       ? fail('runner', `Jest left no report of the ${phone} stories: see what it said above`)
-      : jestVerdicts(toText(bytes), report);
+      : { code, verdicts: jestVerdicts(toText(bytes), report) };
   } finally {
     await runtime.fs.removeTempDir(directory);
   }
+};
+
+/** What Jest itself failed for, when no story was red: a coverage floor, an unhandled error. */
+const checkJest = (phone: StoryPhone, ran: readonly Ran[], rows: readonly Row[]): string | null => {
+  const code = ran.map((run) => run.code).find((of) => of !== 0);
+  return code === undefined || rows.some(({ status }) => status === 'red')
+    ? null
+    : `Jest ended with ${code} as ${phone} though no story was red: see what it said above`;
 };
 
 /** A phone's stories: side by side, then those that must be alone. */
@@ -102,7 +114,7 @@ const onPhone = async (
   runtime: Runtime,
   running: Setup,
   { phone, tests }: { readonly phone: StoryPhone; readonly tests: readonly StoryTest[] },
-): Promise<Row[]> => {
+): Promise<{ rows: Row[]; broken: string | null }> => {
   const { workers } = running;
   const together = await jestRun(runtime, running, {
     phone,
@@ -114,14 +126,15 @@ const onPhone = async (
     tests: tests.filter(isSerial),
     how: ['--runInBand'],
   });
-  return tests.map(({ outcome, file }) => ({
+  const rows = tests.map(({ outcome, file }) => ({
     outcome,
     phone,
-    ...(together.get(file) ?? alone.get(file) ?? NOTHING),
+    ...(together.verdicts.get(file) ?? alone.verdicts.get(file) ?? NOTHING),
   }));
+  return { rows, broken: checkJest(phone, [together, alone], rows) };
 };
 
-const runJson = (rows: readonly Row[], leftOut: Running['leftOut']): string =>
+const runJson = (rows: readonly Row[], { outcomes, leftOut }: Running): string =>
   `${JSON.stringify(
     {
       formatVersion: 1,
@@ -133,6 +146,7 @@ const runJson = (rows: readonly Row[], leftOut: Running['leftOut']): string =>
         status,
         reason,
       })),
+      held: heldOf(outcomes.filter(({ plan }) => plan === null)),
       leftOut,
     },
     null,
@@ -169,12 +183,16 @@ export const executeJestRun = async (
   await runtime.fs.remove(file);
   const tests = await committedTests(runtime, running, setup.jest);
   const rows: Row[] = [];
+  const broken: string[] = [];
   for (const phone of args.phone === null ? PHONES : [args.phone]) {
     runtime.logger.info(`running ${tests.length} stories in Jest, as ${phone}`);
-    rows.push(...(await onPhone(runtime, setup, { phone, tests })));
+    const came = await onPhone(runtime, setup, { phone, tests });
+    rows.push(...came.rows);
+    if (came.broken !== null) broken.push(came.broken);
   }
   report(rows, runtime);
-  await runtime.fs.write(file, toBytes(runJson(rows, running.leftOut)));
+  await runtime.fs.write(file, toBytes(runJson(rows, running)));
   const red = total(rows, 'red');
   if (red > 0) fail('red', `${red} stories red (${file})`);
+  if (broken.length > 0) fail('runner', broken.join('; '));
 };

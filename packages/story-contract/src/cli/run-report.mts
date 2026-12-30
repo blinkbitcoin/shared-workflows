@@ -45,16 +45,19 @@ export const runJson = (
   `${JSON.stringify(
     {
       formatVersion: 1,
-      variants: result.rows.map(({ variant, status, retried, artifacts, warnings }) => ({
-        id: variant.name,
-        storyId: variant.outcome.storyId,
-        scenario: variant.outcome.scenario,
-        status: status.kind,
-        reason: status.reason,
-        retried,
-        artifacts,
-        warnings,
-      })),
+      variants: result.rows.map(
+        ({ variant, status, retried, infrastructure, artifacts, warnings }) => ({
+          id: variant.name,
+          storyId: variant.outcome.storyId,
+          scenario: variant.outcome.scenario,
+          status: status.kind,
+          reason: status.reason,
+          retried,
+          infrastructure,
+          artifacts,
+          warnings,
+        }),
+      ),
       flaky,
       deviceSkipped: result.pick.deviceSkipped.map((outcome) => outcome.storyId),
       held: result.pick.held,

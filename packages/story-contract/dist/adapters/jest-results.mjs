@@ -9,17 +9,24 @@ const inWords = (message) => stripVTControlCharacters(message)
     .trim();
 /** Why a skipped test is: its title ends in the reason, in brackets (src/jest/story.ts). */
 const whySkipped = (title) => /\[(.*)\]$/s.exec(title)?.[1] ?? title;
-const verdictOf = ({ message, assertionResults }) => {
-    const red = assertionResults.find(({ status }) => status === 'failed');
+/** What is wrong with a file, in words, or null when nothing is. */
+const wrongWith = ({ status, message, assertionResults }) => {
+    const red = assertionResults.find((test) => test.status === 'failed');
     if (red !== undefined)
-        return { status: 'red', reason: inWords((red.failureMessages ?? []).join('\n')) };
-    if (assertionResults.some(({ status }) => status === 'passed'))
-        return { status: 'green', reason: '' };
-    const [first] = assertionResults;
+        return inWords((red.failureMessages ?? []).join('\n'));
     // No test in the file: it did not load, and Jest says why of the file.
-    return first === undefined
-        ? { status: 'red', reason: inWords(message) || 'Jest ran no test in this file' }
-        : { status: 'skipped', reason: whySkipped(first.title) };
+    if (assertionResults.length === 0)
+        return inWords(message) || 'Jest ran no test in this file';
+    // The story passed and what is around it did not: an `afterAll`, or an error thrown late.
+    return status === 'failed' ? inWords(message) || 'Jest failed this file, not its story' : null;
+};
+const verdictOf = (file) => {
+    const wrong = wrongWith(file);
+    if (wrong !== null)
+        return { status: 'red', reason: wrong };
+    if (file.assertionResults.some(({ status }) => status === 'passed'))
+        return { status: 'green', reason: '' };
+    return { status: 'skipped', reason: whySkipped(file.assertionResults[0].title) };
 };
 /** Each test file's verdict, by its absolute path. */
 export const jestVerdicts = (raw, file) => {

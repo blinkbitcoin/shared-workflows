@@ -16,5 +16,10 @@ export type Selected = {
     readonly leftOut: Readonly<Record<string, number>>;
 };
 export declare const selectRun: (outcomes: readonly ScenarioOutcome[], { smoke, without, shard }: RunSelection) => Selected;
-/** Fails on a name in the smoke set that no story has: a set that shrinks unseen proves less. */
+/**
+ * Fails on a name in the smoke set that no story has, or whose story cannot run: a set that
+ * shrinks unseen proves less.
+ */
 export declare const checkSmoke: (outcomes: readonly ScenarioOutcome[], smoke: readonly string[]) => void;
+/** Fails on a requirement no story has: misspelt, it would leave out nothing and say nothing. */
+export declare const checkWithout: (outcomes: readonly ScenarioOutcome[], without: readonly string[]) => void;

@@ -66,7 +66,10 @@ export const selectRun = (
   return { outcomes: shard === null ? kept : partOf(kept, shard), leftOut };
 };
 
-/** Fails on a name in the smoke set that no story has: a set that shrinks unseen proves less. */
+/**
+ * Fails on a name in the smoke set that no story has, or whose story cannot run: a set that
+ * shrinks unseen proves less.
+ */
 export const checkSmoke = (
   outcomes: readonly ScenarioOutcome[],
   smoke: readonly string[],
@@ -74,4 +77,19 @@ export const checkSmoke = (
   const names = new Set(outcomes.flatMap((outcome) => [outcome.storyId, variantName(outcome)]));
   const gone = smoke.filter((name) => !names.has(name));
   if (gone.length > 0) fail('config', `contract.smoke names no story: ${gone.join(', ')}`);
+  const ready = outcomes.filter(({ status }) => status.kind === 'ready');
+  const idle = smoke.filter((name) => !ready.some((outcome) => named(outcome, new Set([name]))));
+  if (idle.length > 0)
+    fail('config', `contract.smoke names a story that cannot run: ${idle.join(', ')}`);
+};
+
+/** Fails on a requirement no story has: misspelt, it would leave out nothing and say nothing. */
+export const checkWithout = (
+  outcomes: readonly ScenarioOutcome[],
+  without: readonly string[],
+): void => {
+  const unknown = without.filter(
+    (kind) => !outcomes.some((outcome) => needs(outcome, [kind]) !== undefined),
+  );
+  if (unknown.length > 0) fail('config', `--without: no story needs ${unknown.join(', ')}`);
 };

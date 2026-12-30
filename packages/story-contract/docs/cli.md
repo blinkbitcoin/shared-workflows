@@ -106,8 +106,9 @@ device-only ones otherwise, warning before and after the run that they never cou
 - **Output:** a summary line, each red variant with its failure, a warning for each text a
   flow matched only in another case than the story's ([steps.md](steps.md)), and
   `<reports>/run.json` (`formatVersion: 1`: each variant's `id`, `status` `green` or `red`,
-  `reason`, `retried`, `artifacts`, `warnings`; `flaky`; `deviceSkipped`; `held`, the counts
-  not run). Any red exits 1; a warning does not.
+  `reason`, `retried`, `infrastructure`, `artifacts`, `warnings`; `flaky`; `deviceSkipped`;
+  `held`, the counts not run). `infrastructure` marks a red that is the device's or the
+  driver's, both times, and says nothing of the story. Any red exits 1; a warning does not.
 
 `run --web` plays the same ready variants in a browser, on a web build of the app the
 consumer serves, and writes `<reports>/run-web.json`: see [web.md](web.md).
@@ -117,11 +118,11 @@ then as an iPhone, and writes `<reports>/run-jest.json`: see [jest.md](jest.md#r
 
 Every run, whatever plays it, also takes:
 
-- `--smoke`: only the stories, or variants, that `contract.smoke` names. A name no story has
-  fails the run, so the set cannot shrink unseen.
+- `--smoke`: only the stories, or variants, that `contract.smoke` names. A name no story has,
+  or whose story cannot run, fails the run, so the set cannot shrink unseen.
 - `--without <requirement>`: leaves out the stories that need it, such as
   `credentials:payments` on a machine without the key, and counts them in the report
-  (`leftOut`). It may be given more than once.
+  (`leftOut`). It may be given more than once. A requirement no story has fails the run.
 - `--shard <n>/<total>`: only part `n` of the stories. The stories are dealt out in turn by
   name, so machines that each run one part run every story once between them.
 - `--reports <directory>`: writes the report and the artifacts there instead of in
@@ -174,7 +175,8 @@ export default {
     // optional: write each plan as a Jest test too, and what those need besides (jest.md)
     jest: { stories: 'jest/stories', story: 'jest/story.ts' },
     // optional: how `run` runs the flows. env goes to every flow as `-e NAME=value`; passEnv
-    // names variables taken from the environment the same way, each required.
+    // names variables taken from the environment the same way, each required, except in a
+    // run `--without` something: an unset one is then left out, with a warning.
     run: { command: 'maestro', env: { APP_ID: 'com.example' }, passEnv: ['STORY_FIXTURES_URL'] },
     // optional: what a story's Background must be. required: a story without one is invalid;
     // setsNamespace: so is one whose Background has no Given a namespaces rule's `given`

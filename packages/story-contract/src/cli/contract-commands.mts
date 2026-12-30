@@ -13,7 +13,7 @@ import { fail } from '../domain/errors.mts';
 import type { FlowScope } from '../domain/flows.mts';
 import type { ScenarioOutcome } from '../domain/report.mts';
 import type { Orphan } from '../domain/review.mts';
-import { checkSmoke, type Selected, selectRun } from '../domain/run-selection.mts';
+import { checkSmoke, checkWithout, type Selected, selectRun } from '../domain/run-selection.mts';
 import type { StepResolver } from '../ports/step-resolver.mts';
 import type { CliArgs } from './args.mts';
 import { compileOutputs } from './compile-outputs.mts';
@@ -105,7 +105,10 @@ const selected = (args: CliArgs, runtime: Runtime, prepared: Prepared): Running 
   const smoke = args.smoke
     ? (contract.smoke ?? fail('config', 'run --smoke needs contract.smoke, the stories it takes'))
     : null;
-  if (smoke !== null && args.area === null && args.id === null) checkSmoke(every, smoke);
+  if (args.area === null && args.id === null) {
+    if (smoke !== null) checkSmoke(every, smoke);
+    checkWithout(every, args.without);
+  }
   const { outcomes, leftOut } = selectRun(every, {
     smoke,
     without: args.without,

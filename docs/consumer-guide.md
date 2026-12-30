@@ -1705,7 +1705,8 @@ They run cheapest first, and each starts only when the one before it passed or i
 `Summary` job writes one page: what each adapter did, every red story with the step that failed
 and the command that runs it on a computer (`pnpm stories:jest --id send-076 --phone android`),
 and whether the fault was a story, a service the stories need or the machine. It fails unless
-everything that is on passed, so it is the one check to require. A workflow of your own with
+everything that is on passed, so it is the one check to require. Stories no run can play yet (a
+step nobody has written, a changed story waiting for review) do not fail it: the page counts them. A workflow of your own with
 `workflow_dispatch` and `keep-going: true` gives a button that runs any of them without
 blocking anything.
 
@@ -1725,7 +1726,7 @@ The app has the scripts that page names, `stories:jest`, `stories:browser` and
 | `config` | `user-stories/story-contract.config.mts` | The story-contract configuration, consumer-relative |
 | `setup-script` | `''` | Consumer-relative script that starts what the stories need (the backend, the fixture service, for the browser the web app) and returns once it answers. `STORIES_ADAPTER` is `jest` or `browser`, and unset on the emulator. A missing file is fatal |
 | `teardown-script` | `''` | Consumer-relative script run after the stories, pass or fail |
-| `services-script` | `''` | Consumer-relative script that checks the outside services the stories need: a line for each that does not answer, and a non-zero exit when there is one. Run before the stories, which do not start then, and again when any was red, so the summary tells an outage from a bug. It fails the run either way |
+| `services-script` | `''` | Consumer-relative script that checks the outside services the stories need: a line for each that does not answer, and a non-zero exit when there is one. Run before the stories, which do not start then, and again when any was red, so the summary tells an outage from a bug. It fails the run either way. `STORIES_WITHOUT` holds the requirements whose stories were left out, whose services need no answer |
 | `needs-secrets` | `''` | Requirements (space separated, such as `credentials:payments`) whose stories need `stories-secrets`. They are left out, and counted in the summary, in two places: a fork's pull request, which is given no secrets, and the emulator, whose app is an artifact anyone can download. Anywhere else an empty `stories-secrets` fails the run |
 | `environment-variables` | `{}` | Flat JSON object of non-secret variables for the setup script, the stories and the emulator's app |
 | `emulator-timeout-minutes` | `300` | How long the stories may take on each emulator |
@@ -1736,7 +1737,10 @@ The app has the scripts that page names, `stories:jest`, `stories:browser` and
 | `mock-api-port` | `8082` | Host port of the backend, reversed into the emulator so the app's localhost URLs work unchanged |
 
 No outputs. Secrets, both optional: `consumer-token`, and `stories-secrets`, `NAME=value` lines
-given to the Jest and browser runs alone and masked in their logs. A Dependabot pull request
+given to the Jest and browser runs alone and masked in their logs. Each value is at least 8
+characters, and is blanked out of the reports before they are uploaded; a picture of a screen that
+shows one is not. A line whose value is empty (`PAY_KEY=${{ secrets.PAY_KEY }}` where that secret
+is not there) counts as a missing secret. Name the requirements that need them in `needs-secrets`. A Dependabot pull request
 reads the repository's Dependabot secrets, so set it there too.
 
 ### `build-web.yml`

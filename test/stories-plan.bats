@@ -10,7 +10,7 @@ setup() {
   : >"$GITHUB_OUTPUT"
   export STORIES_JEST=off STORIES_BROWSER=off STORIES_EMULATOR=off
   export STORIES_JEST_SHARDS=1 STORIES_BROWSER_SHARDS=1 STORIES_EMULATOR_SHARDS=1
-  export STORIES_NEEDS_SECRETS="" STORIES_HAS_SECRETS=false STORIES_FROM_FORK=false
+  export STORIES_NEEDS_SECRETS="" STORIES_SECRETS="" STORIES_FROM_FORK=false
 }
 
 plan() { run bash "$REPO_ROOT/scripts/e2e/stories-plan.sh"; }
@@ -60,8 +60,19 @@ out() { sed -n "s/^$1=//p" "$GITHUB_OUTPUT"; }
   contains "$output" "Dependabot secrets" || fail "$output"
 }
 
+@test "a line whose value is empty is a secret that is not there, and is named" {
+  export STORIES_JEST=full STORIES_NEEDS_SECRETS=credentials:payments STORIES_SECRETS=$'PAY_KEY=\nMAP_KEY=not-shown-here\nBANK_KEY= '
+  plan
+  [ "$status" -eq 1 ] || fail "expected 1, got $status: $output"
+  contains "$output" "cannot run: PAY_KEY in stories-secrets is empty, BANK_KEY in stories-secrets is empty" || fail "$output"
+  not_contains "$output" "not-shown-here" || fail "printed a value: $output"
+  STORIES_FROM_FORK=true plan
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(out without)" = credentials:payments ] || fail "$(cat "$GITHUB_OUTPUT")"
+}
+
 @test "with the secret there, or with only the emulator on, nothing is asked for or left out" {
-  STORIES_JEST=full STORIES_NEEDS_SECRETS=credentials:payments STORIES_HAS_SECRETS=true plan
+  STORIES_JEST=full STORIES_NEEDS_SECRETS=credentials:payments STORIES_SECRETS=PAY_KEY=x plan
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   STORIES_EMULATOR=full STORIES_NEEDS_SECRETS=credentials:payments plan
   [ "$status" -eq 0 ] || fail "exited $status: $output"

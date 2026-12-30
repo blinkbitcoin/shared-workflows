@@ -4,7 +4,7 @@ import { reportStatus } from '../app/report-status.mjs';
 import { resolvePlans } from '../app/resolve-plans.mjs';
 import { runRuntime } from '../app/run-runtime.mjs';
 import { fail } from '../domain/errors.mjs';
-import { checkSmoke, selectRun } from '../domain/run-selection.mjs';
+import { checkSmoke, checkWithout, selectRun } from '../domain/run-selection.mjs';
 import { compileOutputs } from './compile-outputs.mjs';
 import { flowEmitter, reporters, resolveDeps, verifyDeps } from './compose.mjs';
 import { configOf } from './config.mjs';
@@ -64,8 +64,11 @@ const selected = (args, runtime, prepared) => {
     const smoke = args.smoke
         ? (contract.smoke ?? fail('config', 'run --smoke needs contract.smoke, the stories it takes'))
         : null;
-    if (smoke !== null && args.area === null && args.id === null)
-        checkSmoke(every, smoke);
+    if (args.area === null && args.id === null) {
+        if (smoke !== null)
+            checkSmoke(every, smoke);
+        checkWithout(every, args.without);
+    }
     const { outcomes, leftOut } = selectRun(every, {
         smoke,
         without: args.without,

@@ -6,7 +6,9 @@
 #      STORIES_<ADAPTER>_SHARDS                             how many machines each is split over
 #      STORIES_NEEDS_SECRETS                                requirements, space separated, the
 #                                                           stories need the stories-secrets for
-#      STORIES_HAS_SECRETS, STORIES_FROM_FORK               true or false
+#      STORIES_SECRETS                                      the NAME=value lines; a value that is
+#                                                           empty is a secret that is not there
+#      STORIES_FROM_FORK                                    true or false
 # Out: jest-shards, browser-shards, emulator-shards         JSON lists ("1/2", "2/2"); [] when off
 #      without                                              requirements to leave out
 set -euo pipefail
@@ -14,7 +16,7 @@ source "$(dirname "$0")/../lib/common.sh"
 
 require_env STORIES_JEST:off STORIES_BROWSER:off STORIES_EMULATOR:off \
   STORIES_JEST_SHARDS:1 STORIES_BROWSER_SHARDS:1 STORIES_EMULATOR_SHARDS:1 \
-  STORIES_HAS_SECRETS:true STORIES_FROM_FORK:false
+  STORIES_FROM_FORK:false
 require_uint STORIES_JEST_SHARDS STORIES_BROWSER_SHARDS STORIES_EMULATOR_SHARDS
 
 # parts ADAPTER SIZE COUNT - the adapter's parts as a JSON list
@@ -36,13 +38,21 @@ jest="$(parts jest "$STORIES_JEST" "$STORIES_JEST_SHARDS")" || exit 1
 browser="$(parts browser "$STORIES_BROWSER" "$STORIES_BROWSER_SHARDS")" || exit 1
 emulator="$(parts emulator "$STORIES_EMULATOR" "$STORIES_EMULATOR_SHARDS")" || exit 1
 
+# A caller that writes NAME=${{ secrets.NAME }} passes a line also when the secret is not there.
+missing=""
+[ -n "$(tr -d '[:space:]' <<<"${STORIES_SECRETS:-}")" ] || missing="the stories-secrets secret is empty"
+while IFS= read -r line; do
+  [[ "$line" =~ ^([A-Z][A-Z0-9_]*)=[[:space:]]*$ ]] || continue
+  missing="${missing:+$missing, }${BASH_REMATCH[1]} in stories-secrets is empty"
+done <<<"${STORIES_SECRETS:-}"
+
 without=""
 # The emulator never runs these stories, so on its own it needs no secret.
-if [ -n "${STORIES_NEEDS_SECRETS:-}" ] && [ "$STORIES_HAS_SECRETS" != true ] && [ "$jest$browser" != "[][]" ]; then
+if [ -n "${STORIES_NEEDS_SECRETS:-}" ] && [ -n "$missing" ] && [ "$jest$browser" != "[][]" ]; then
   # Only a fork's pull request is never given secrets. Anywhere else a missing one is a
   # broken setup, and leaving its stories out would report green for stories nobody ran.
   [ "$STORIES_FROM_FORK" = true ] \
-    || die_fix "the stories that need $STORIES_NEEDS_SECRETS cannot run: the stories-secrets secret is empty" \
+    || die_fix "the stories that need $STORIES_NEEDS_SECRETS cannot run: $missing" \
       "pass stories-secrets in your caller of test-stories.yml (a Dependabot pull request reads the repository's Dependabot secrets, so it is set there too), or empty needs-secrets" test-storiesyml
   warn "a pull request from a fork has no secrets: leaving out the stories that need $STORIES_NEEDS_SECRETS"
   without="$STORIES_NEEDS_SECRETS"

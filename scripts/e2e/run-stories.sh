@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 # Runs one part of the app's user stories with story-contract, in Jest, in a browser or on
 # the emulator that is up, and leaves what the run summary reads
-# (stories-summary.mjs) in $STORIES_OUT: the run's report and part.json.
+# (stories-summary.mjs) in $STORIES_OUT: the run's report and part.json. No secret is in what
+# it leaves: that is uploaded, and an artifact has no masks as a log has.
+#
+# Usage: run-stories.sh          run them
+#        run-stories.sh begin    only say which part this machine is given, before its setup,
+#                                so a setup that fails is not taken for the last attempt's run
 #
 # In: STORIES_ADAPTER           jest, browser or emulator
 #     STORIES_SIZE              smoke or full
 #     STORIES_SHARD             its part, as 2/4 (default 1/1)
 #     STORIES_PHONE             jest: android or ios; empty runs both
 #     STORIES_CONFIG            the story-contract configuration, consumer-relative
-#     STORIES_WITHOUT           requirements whose stories are left out, space separated
+#     STORIES_WITHOUT           requirements whose stories are left out, space separated; the
+#                               services script sees it too, and need not ask what they use
 #     STORIES_SECRETS           NAME=value lines, given to this run alone
 #     STORIES_SERVICES_SCRIPT   consumer-relative script that names each outside service the
 #                               stories need and that does not answer, one line each, and
@@ -18,16 +24,51 @@
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 source "$(dirname "$0")/../lib/e2e-env.sh"
-require_cmd pnpm jq
-require_env STORIES_ADAPTER:jest STORIES_SIZE:full STORIES_CONFIG:user-stories/story-contract.config.mts
+require_cmd jq
+require_env STORIES_ADAPTER:jest
 
 out="${STORIES_OUT:-$WORKFLOWS_OUT/forensics/stories}"
 shard="${STORIES_SHARD:-1/1}"
-root="$(consumer_root)"
 mkdir -p "$out"
+
+# part DIRECTORY STATE [DOWN] - what this machine did, for the summary
+part() {
+  jq -n --arg adapter "$STORIES_ADAPTER" --arg shard "$shard" --arg phone "${STORIES_PHONE:-}" \
+    --arg state "$2" --arg down "${3:-}" \
+    '{adapter: $adapter, shard: $shard, phone: $phone, state: $state, down: ($down | split("\n") | map(select(. != "")))}' \
+    >"$1/part.json"
+}
+
+case "${1:-}" in
+  begin) part "$out" given; exit 0 ;;
+  "") ;;
+  *) die "usage: run-stories.sh [begin]" ;;
+esac
+require_cmd pnpm perl
+require_env STORIES_SIZE:full STORIES_CONFIG:user-stories/story-contract.config.mts
+
+root="$(consumer_root)"
 cd "$root"
 
-args=(run --config "$STORIES_CONFIG" --shard "$shard" --reports "$out")
+# Everything is written here first, and only what holds no secret reaches $out.
+work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/stories.XXXXXX")"
+hidden=""
+# shellcheck disable=SC2329  # invoked by at_exit below
+publish() {
+  # shellcheck disable=SC2016  # perl reads its own variables
+  [ -z "$hidden" ] || find "$work" -type f -exec env HIDDEN="$hidden" perl -0777 -pi -e '
+    BEGIN { $any = join "|", map quotemeta, sort { length $b <=> length $a } grep length, split /\n/, $ENV{HIDDEN} }
+    s/$any/***/g' {} +
+  if [ -n "$hidden" ] && grep -rqF -f <(printf '%s' "$hidden") "$work"; then
+    warn "the reports are not kept: the secrets could not be taken out of them"
+  else
+    cp -R "$work/." "$out/"
+  fi
+  rm -rf "${work:?}"
+}
+at_exit publish
+
+args=(run --config "$STORIES_CONFIG" --shard "$shard" --reports "$work")
 case "$STORIES_ADAPTER" in
   jest)
     args+=(--jest)
@@ -50,17 +91,16 @@ for need in ${STORIES_WITHOUT:-}; do args+=(--without "$need"); done
 while IFS= read -r line; do
   [ -n "$line" ] || continue
   [[ "$line" =~ ^[A-Z][A-Z0-9_]*= ]] || die "a line of stories-secrets is not NAME=value"
-  [ -z "${GITHUB_ACTIONS:-}" ] || printf '::add-mask::%s\n' "${line#*=}"
+  value="${line#*=}"
+  [ -n "$value" ] || die "${line%%=*} in stories-secrets is empty"
+  # Shorter, it would be blanked out of every number and word that holds it.
+  [ "${#value}" -ge 8 ] || die "${line%%=*} in stories-secrets is shorter than 8 characters: a setting that is no secret goes in environment-variables"
+  # As it is, and as a report or an address writes it.
+  forms="$(VALUE="$value" jq -rn 'env.VALUE | ., (@json | .[1:-1]), @uri')"
+  hidden="$hidden$forms"$'\n'
+  [ -z "${GITHUB_ACTIONS:-}" ] || while IFS= read -r form; do printf '::add-mask::%s\n' "$form"; done <<<"$forms"
   export "${line?}"
 done <<<"${STORIES_SECRETS:-}"
-
-# part STATE [DOWN] - what this machine did, for the summary
-part() {
-  jq -n --arg adapter "$STORIES_ADAPTER" --arg shard "$shard" --arg phone "${STORIES_PHONE:-}" \
-    --arg state "$1" --arg down "${2:-}" \
-    '{adapter: $adapter, shard: $shard, phone: $phone, state: $state, down: ($down | split("\n") | map(select(. != "")))}' \
-    >"$out/part.json"
-}
 
 # down - the services that do not answer, one line each; nothing when all do
 down() {
@@ -72,11 +112,11 @@ down() {
 
 missing="$(down)"
 if [ -n "$missing" ]; then
-  part not-run "$missing"
+  part "$work" not-run "$missing"
   die "no story ran, for what they need does not answer: $missing"
 fi
 
-part started
+part "$work" started
 status=0
 group "Stories ($STORIES_ADAPTER${STORIES_PHONE:+, $STORIES_PHONE}, $shard)"
 pnpm exec story-contract "${args[@]}" || status=$?
@@ -85,5 +125,5 @@ endgroup
 missing=""
 [ "$status" -eq 0 ] || missing="$(down)"
 [ -z "$missing" ] || warn "a service the stories need stopped answering during the run: $missing"
-part finished "$missing"
+part "$work" finished "$missing"
 exit "$status"

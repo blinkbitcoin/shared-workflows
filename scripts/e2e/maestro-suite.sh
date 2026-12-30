@@ -42,7 +42,8 @@ prepare_maestro_suite() {
   local root
   root="$(consumer_root)"
   cd "$root" || exit 1
-  [ -d "$WORKFLOWS_MAESTRO_FLOWS" ] || die "no flows directory at $root/$WORKFLOWS_MAESTRO_FLOWS (WORKFLOWS_MAESTRO_FLOWS)"
+  # A suite command brings its own flows.
+  [ -n "${WORKFLOWS_SUITE_COMMAND:-}" ] || [ -d "$WORKFLOWS_MAESTRO_FLOWS" ] || die "no flows directory at $root/$WORKFLOWS_MAESTRO_FLOWS (WORKFLOWS_MAESTRO_FLOWS)"
   mkdir -p "$WORKFLOWS_OUT/maestro"
 }
 

@@ -157,7 +157,7 @@ jobs:
           STORIES_BROWSER_SHARDS: ${{ inputs.browser-shards }}
           STORIES_EMULATOR_SHARDS: ${{ inputs.emulator-shards }}
           STORIES_NEEDS_SECRETS: ${{ inputs.needs-secrets }}
-          STORIES_HAS_SECRETS: ${{ secrets.stories-secrets != '' }}
+          STORIES_SECRETS: ${{ secrets.stories-secrets }}
           STORIES_FROM_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: bash .workflows/scripts/e2e/stories-plan.sh
   # Cheapest first: each adapter starts only when the cheaper one before it
@@ -176,6 +176,8 @@ jobs:
     env:
       WORKING_DIRECTORY: ${{ inputs.working-directory }}
       STORIES_ADAPTER: jest
+      STORIES_SHARD: ${{ matrix.shard }}
+      STORIES_PHONE: ${{ matrix.phone }}
     steps:
       - name: Checkout consumer
         uses: actions/checkout@v7
@@ -190,13 +192,17 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .workflows
           persist-credentials: false
+      - name: Publish the E2E output directory and run start
+        run: bash .workflows/scripts/e2e/env-publish.sh
+      # Before anything can fail: on a re-run of this job the artifact of the last
+      # attempt stays unless this one uploads its own.
+      - name: Say which part this machine is given
+        run: bash .workflows/scripts/e2e/run-stories.sh begin
       - name: Setup
         uses: ./.workflows/.github/actions/setup
         with:
           working-directory: ${{ inputs.working-directory }}
           skip-tools: 'java ruby'
-      - name: Publish the E2E output directory and run start
-        run: bash "$WORKFLOWS_DIR/scripts/e2e/env-publish.sh"
       - name: Publish environment-variables
         env:
           WORKFLOWS_BUILD_ENV: ${{ inputs.environment-variables }}
@@ -208,8 +214,6 @@ jobs:
       - name: Stories
         env:
           STORIES_SIZE: ${{ inputs.jest }}
-          STORIES_SHARD: ${{ matrix.shard }}
-          STORIES_PHONE: ${{ matrix.phone }}
           STORIES_CONFIG: ${{ inputs.config }}
           STORIES_WITHOUT: ${{ needs.plan.outputs.without }}
           STORIES_SECRETS: ${{ secrets.stories-secrets }}
@@ -242,6 +246,7 @@ jobs:
     env:
       WORKING_DIRECTORY: ${{ inputs.working-directory }}
       STORIES_ADAPTER: browser
+      STORIES_SHARD: ${{ matrix.shard }}
     steps:
       - name: Checkout consumer
         uses: actions/checkout@v7
@@ -256,6 +261,12 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .workflows
           persist-credentials: false
+      - name: Publish the E2E output directory and run start
+        run: bash .workflows/scripts/e2e/env-publish.sh
+      # Before anything can fail: on a re-run of this job the artifact of the last
+      # attempt stays unless this one uploads its own.
+      - name: Say which part this machine is given
+        run: bash .workflows/scripts/e2e/run-stories.sh begin
       - name: Setup
         uses: ./.workflows/.github/actions/setup
         with:
@@ -271,8 +282,6 @@ jobs:
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - name: Install Playwright browsers
         run: bash "$WORKFLOWS_DIR/scripts/web/playwright-install.sh"
-      - name: Publish the E2E output directory and run start
-        run: bash "$WORKFLOWS_DIR/scripts/e2e/env-publish.sh"
       - name: Publish environment-variables
         env:
           WORKFLOWS_BUILD_ENV: ${{ inputs.environment-variables }}
@@ -284,7 +293,6 @@ jobs:
       - name: Stories
         env:
           STORIES_SIZE: ${{ inputs.browser }}
-          STORIES_SHARD: ${{ matrix.shard }}
           STORIES_CONFIG: ${{ inputs.config }}
           STORIES_WITHOUT: ${{ needs.plan.outputs.without }}
           STORIES_SECRETS: ${{ secrets.stories-secrets }}

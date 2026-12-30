@@ -124,6 +124,35 @@ test('a run that played no story at all fails', () => {
   assert.match(page, /\| Failed \| no story ran, 0 passed, 0 skipped \|/);
 });
 
+test('a run whose every story was skipped played none, and fails', () => {
+  const { status, page } = summary(JEST, ...both({ variants: [story('send-001', 'skipped')] }));
+  assert.equal(status, 1);
+  assert.match(page, /\| Failed \| no story ran, 0 passed, 2 skipped \|/);
+});
+
+test('stories that cannot run yet are counted once, over the machines and not the phones', () => {
+  const run = (held) => ({ variants: [story('send-001')], held });
+  const { status, page } = summary(
+    { ...JEST, STORIES_JEST_SHARDS: '["1/2","2/2"]' },
+    ...both(run({ pending: 40, 'needs-review': 12 })),
+    ...both(run({})),
+  );
+  assert.equal(status, 0);
+  assert.match(page, /4 passed, 0 skipped, 40 cannot run yet \(pending\), 12 cannot run yet \(needs-review\)/);
+});
+
+test('a story the emulator broke down under is the machine’s fault, not a red story', () => {
+  const env = { STORIES_EMULATOR: 'full', STORIES_EMULATOR_RESULT: 'failure', STORIES_EMULATOR_SHARDS: '["1/1"]' };
+  const lost = { infrastructure: true, reason: 'device offline' };
+  const variants = [story('send-001', 'red', lost), story('send-002', 'red', lost), story('send-003', 'red', { reason: 'no "Sent"' })];
+  const { status, page } = summary(env, { adapter: 'emulator', run: { variants } });
+  assert.equal(status, 1);
+  assert.match(page, /\| Failed \| 1 story failed, 2 stories cut short by the machine, 0 passed/);
+  assert.match(page, /failed during 2 stories, twice each, so this says nothing of them: send-001, send-002\./);
+  assert.ok(page.includes('```\ndevice offline\n```'), page);
+  assert.deepEqual(page.match(/^#### \S+/gm), ['#### send-003:']);
+});
+
 test('a job that failed with every story green still fails', () => {
   const run = { variants: [story('send-001')] };
   const { status, page } = summary({ ...JEST, STORIES_JEST_RESULT: 'cancelled' }, ...both(run));

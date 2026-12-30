@@ -64,18 +64,22 @@ const scratchFlows = async (prepared: Prepared, runtime: Runtime) => {
 };
 
 /**
- * The config's env, then each name it passes on from the environment, which must be set;
+ * The config's env, then each name it passes on from the environment, which must be set,
+ * unless the run leaves stories out: the name may be of a secret only those need;
  * with --coverage, STORY_COVERAGE=1, which the story marker each flow runs waits for.
  */
 const flowEnv = (args: CliArgs, contract: ContractConfig, runtime: Runtime) => ({
   ...contract.run.env,
   ...(args.coverage ? { STORY_COVERAGE: '1' } : {}),
   ...Object.fromEntries(
-    contract.run.passEnv.map((name) => [
-      name,
-      runtime.env[name] ||
-        fail('config', `${name} must be set to run the flows (contract.run.passEnv)`),
-    ]),
+    contract.run.passEnv.flatMap((name) => {
+      const value = runtime.env[name];
+      if (value) return [[name, value]];
+      if (args.without.length === 0)
+        fail('config', `${name} must be set to run the flows (contract.run.passEnv)`);
+      runtime.logger.warn(`${name} is not set, and is not passed on to the flows`);
+      return [];
+    }),
   ),
 });
 

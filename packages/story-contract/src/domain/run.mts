@@ -45,7 +45,8 @@ const runnable = (outcome: ScenarioOutcome, hasDevice: boolean): boolean =>
   outcome.plan !== null &&
   (outcome.status.kind === 'ready' || (hasDevice && outcome.status.kind === 'device-only'));
 
-const count = (outcomes: readonly ScenarioOutcome[]): Record<string, number> => {
+/** How many variants no run plays yet, by their status. */
+export const heldOf = (outcomes: readonly ScenarioOutcome[]): Record<string, number> => {
   const held: Record<string, number> = {};
   for (const { status } of outcomes) held[status.kind] = (held[status.kind] ?? 0) + 1;
   return held;
@@ -67,7 +68,7 @@ export const pickRunnable = (outcomes: readonly ScenarioOutcome[], hasDevice: bo
       plan: outcome.plan as ExecutionPlan,
     })),
     deviceSkipped,
-    held: count(rest),
+    held: heldOf(rest),
   };
 };
 

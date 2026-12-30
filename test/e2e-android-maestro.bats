@@ -158,6 +158,8 @@ maestro_calls() { grep '^maestro ' "$CALLS"; }
 
 @test "no flows directory fails, naming it" {
   rmdir "$GITHUB_WORKSPACE/.maestro"
+  WORKFLOWS_SUITE_COMMAND=true suite
+  [ "$status" -eq 0 ] || fail "a suite command, which brings its own flows, exited $status: $output"
   suite
   [ "$status" -ne 0 ] || fail "ran without flows: $output"
   contains "$output" "no flows directory at" || fail "output: $output"

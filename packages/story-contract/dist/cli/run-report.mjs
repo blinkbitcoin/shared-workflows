@@ -28,13 +28,14 @@ export const reportRun = (result, flaky, logger) => {
 /** What came of the run, for a program, with what only that kind of run has to say. */
 export const runJson = (result, flaky, more = {}) => `${JSON.stringify({
     formatVersion: 1,
-    variants: result.rows.map(({ variant, status, retried, artifacts, warnings }) => ({
+    variants: result.rows.map(({ variant, status, retried, infrastructure, artifacts, warnings }) => ({
         id: variant.name,
         storyId: variant.outcome.storyId,
         scenario: variant.outcome.scenario,
         status: status.kind,
         reason: status.reason,
         retried,
+        infrastructure,
         artifacts,
         warnings,
     })),

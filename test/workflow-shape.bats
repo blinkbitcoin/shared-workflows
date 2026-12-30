@@ -2584,7 +2584,8 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
   [[ "$(yq -r '.jobs.emulator.with.suite-command' "$f")" == *"STORIES_WITHOUT='\${{ inputs.needs-secrets }}'"* ]] \
     || fail "the emulator does not leave out the stories that need a secret"
   steps="$(yq -r '[.jobs[].steps[]? | select((.env // {}) | tostring | contains("secrets.stories-secrets }}")) | .name] | unique | join(",")' "$f")"
-  [ "$steps" = Stories ] || fail "steps given stories-secrets: $steps"
+  # The plan only asks whether each is there.
+  [ "$steps" = "Plan the run,Stories" ] || fail "steps given stories-secrets: $steps"
 }
 
 @test "test-e2e.yml: without a suite command the Android job is the one job it was" {

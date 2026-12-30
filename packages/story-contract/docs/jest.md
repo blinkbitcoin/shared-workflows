@@ -118,6 +118,8 @@ story-contract run --jest --config story-contract.config.mts --id send-076 --pho
   run before Jest starts.
 - Nothing runs a second time. A red story fails the command, with the step that failed and why;
   a story Jest said nothing of is red too.
+- Jest failing with no story red (a coverage floor, an error outside every test) fails the
+  run too, and a file that failed around its story, in an `afterAll` say, makes it red.
 - `<reports>/run-jest.json` has a row for each story and phone (`green`, `red` or `skipped`,
   with the reason). A run that does not get to its end leaves no report.
 

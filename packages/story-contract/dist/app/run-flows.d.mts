@@ -18,6 +18,8 @@ export type RunRow = {
     readonly status: Status;
     /** Whether the device or the runner failed it first, so it ran a second time. */
     readonly retried: boolean;
+    /** Whether the device or the runner failed it both times: that says nothing of the story. */
+    readonly infrastructure: boolean;
     /** Where what the failed flow left (screenshots, logs) was kept, or null. */
     readonly artifacts: string | null;
     /** What the flow matched but warns about, such as text only in another case. */

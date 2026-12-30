@@ -501,18 +501,6 @@
       "guide": "the-web-build--e2e-contract"
     },
     {
-      "id": "package-dep.stories",
-      "kind": "package-dep",
-      "target": "@blinkbitcoin/story-contract",
-      "profile": "stories",
-      "neededBy": "test-stories.yml, through scripts/e2e/run-stories.sh",
-      "toggle": null,
-      "defaultOn": true,
-      "severity": "required",
-      "fix": "Add @blinkbitcoin/story-contract as a devDependency, at the commit your callers pin. The stories are run with your own copy of it, so that a run on a computer and one in CI are the same.",
-      "guide": "test-storiesyml"
-    },
-    {
       "id": "caller-path.stories",
       "kind": "caller-path",
       "target": [

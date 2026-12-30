@@ -208,7 +208,6 @@ is a warning in the report, not a failure. See
 
 | What | You need | Why |
 | --- | --- | --- |
-| `@blinkbitcoin/story-contract` | required | test-stories.yml, through scripts/e2e/run-stories.sh |
 | `test-stories.yml:config`, `test-stories.yml:setup-script`, `test-stories.yml:teardown-script` and `test-stories.yml:services-script` | required | test-stories.yml, through scripts/e2e/run-stories.sh and scripts/e2e/run-hook.sh |
 
 ### If you call `build-web.yml`

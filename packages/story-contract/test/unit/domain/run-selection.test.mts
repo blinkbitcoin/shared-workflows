@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { ExecutionPlan } from '../../../src/domain/ir.mts';
 import type { ScenarioOutcome } from '../../../src/domain/outcome.mts';
-import { checkSmoke, type RunSelection, selectRun } from '../../../src/domain/run-selection.mts';
+import {
+  checkSmoke,
+  checkWithout,
+  type RunSelection,
+  selectRun,
+} from '../../../src/domain/run-selection.mts';
 import { outcome } from '../../support/builders.mts';
 
 const story = (storyId: string, needs: readonly string[] = [], planned = true): ScenarioOutcome =>
@@ -10,6 +15,7 @@ const story = (storyId: string, needs: readonly string[] = [], planned = true): 
     storyId,
     slug: 'pay',
     namespace: 'custodial',
+    status: { kind: planned ? 'ready' : 'pending', reason: '' },
     plan: planned
       ? ({
           storyId,
@@ -79,6 +85,23 @@ describe('checkSmoke', () => {
     assert.throws(() => checkSmoke(EVERY, ['send-001', 'send-900']), {
       code: 'config',
       message: 'contract.smoke names no story: send-900',
+    });
+  });
+
+  it('fails on a name whose story cannot run', () => {
+    assert.throws(() => checkSmoke(EVERY, ['send-001', 'send-004']), {
+      code: 'config',
+      message: 'contract.smoke names a story that cannot run: send-004',
+    });
+  });
+});
+
+describe('checkWithout', () => {
+  it('takes what a story needs, and fails on what none does', () => {
+    checkWithout(EVERY, ['credentials:payments', 'backend:card']);
+    assert.throws(() => checkWithout(EVERY, ['credentials:payments', 'credentials:payment']), {
+      code: 'config',
+      message: '--without: no story needs credentials:payment',
     });
   });
 });
