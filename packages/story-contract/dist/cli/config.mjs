@@ -43,7 +43,12 @@ const absolute = (base, contract) => {
         fixtureFlows: Object.fromEntries(Object.entries(contract.fixtureFlows).map(([name, flow]) => [name, at(flow)])),
         llmCache: at(contract.llmCache),
         coverage: contract.coverage === null ? null : absoluteCoverage(at, contract.coverage),
-        jest: jest && { ...jest, stories: at(jest.stories), story: at(jest.story) },
+        jest: jest && {
+            ...jest,
+            stories: at(jest.stories),
+            story: at(jest.story),
+            config: orNull(at, jest.config),
+        },
         namespaces: contract.namespaces === null
             ? null
             : { ...contract.namespaces, overrides: at(contract.namespaces.overrides) },

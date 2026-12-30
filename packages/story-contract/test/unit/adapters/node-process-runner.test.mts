@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { describe, it } from 'node:test';
 import { nodeProcessRunner } from '../../../src/adapters/node-process-runner.mts';
 
@@ -31,6 +32,18 @@ describe('NodeProcessRunner', () => {
       cwd: '/',
     });
     assert.equal(result.stdout, 'prompt:/');
+  });
+
+  it('shows what the program says as it says it, when asked, and still captures it', () => {
+    const module = new URL('../../../src/adapters/node-process-runner.mts', import.meta.url).href;
+    const script = `const { nodeProcessRunner } = await import(${JSON.stringify(module)});
+      const said = 'process.stdout.write("out"); process.stderr.write("err")';
+      const result = await nodeProcessRunner().run(process.execPath, ['-e', said], { echo: true });
+      process.stdout.write('|' + result.stdout + result.stderr);`;
+    const shown = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      encoding: 'utf8',
+    });
+    assert.deepEqual([shown.stdout, shown.stderr], ['out|outerr', 'err']);
   });
 
   it('survives a program that exits before reading its input', async () => {

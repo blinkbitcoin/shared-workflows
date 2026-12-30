@@ -42,6 +42,7 @@ its reason.
    jest: {
      stories: 'jest/stories',
      story: 'jest/story.ts', // the app's module below
+     config: 'jest/jest.config.ts', // the Jest configuration of step 4
    },
    ```
 
@@ -93,19 +94,34 @@ its reason.
    coverage) and how it finds its own tests (`testMatch`, `testRegex`) is left out: say the
    first on the command line. Leave the stories directory out of the app's own tests (`testPathIgnorePatterns`).
 
-5. Compile, start the backend and the fixture service, and run. Every story runs twice, as
-   Android and as iPhone, the two projects of the configuration:
+5. Compile, start the backend and the fixture service, and run:
 
    ```sh
    story-contract compile --config story-contract.config.mts
-   jest -c user-stories/jest/jest.config.ts --selectProjects android --testPathIgnorePatterns '\.serial\.story' /node_modules/
-   jest -c user-stories/jest/jest.config.ts --selectProjects android --runInBand -- '\.serial\.story'
-   jest -c user-stories/jest/jest.config.ts --selectProjects ios --testPathIgnorePatterns '\.serial\.story' /node_modules/
-   jest -c user-stories/jest/jest.config.ts --selectProjects ios --runInBand -- '\.serial\.story'
+   story-contract run --jest --config story-contract.config.mts
    ```
 
-   Never two runs against one backend at once. `compile --check` fails on a test that is
-   missing, out of date or left over, as it does for the flows.
+## Running them
+
+`run --jest` needs `contract.jest.config`, the configuration of step 4, relative to the config
+module. `contract.jest.command` is the app's Jest, `['pnpm', 'exec', 'jest']` when unset.
+
+```sh
+story-contract run --jest --config story-contract.config.mts --id send-076 --phone android
+```
+
+- Every story runs twice, as Android and as iPhone, the two projects of the configuration, one
+  after the other: never two runs against one backend at once. `--phone` picks one.
+- The stories that claim what one story at a time can hold (`exclusive`, below) run after the
+  rest, one at a time. The others run side by side, as many as Jest picks, or `--workers`.
+- The committed tests run, and a test that is missing or not what `compile` writes fails the
+  run before Jest starts.
+- Nothing runs a second time. A red story fails the command, with the step that failed and why;
+  a story Jest said nothing of is red too.
+- `<reports>/run-jest.json` has a row for each story and phone (`green`, `red` or `skipped`,
+  with the reason). A run that does not get to its end leaves no report.
+
+`--smoke`, `--without`, `--shard` and `--reports` work as for every run ([cli](cli.md)).
 
 ## What `compile` writes
 

@@ -53,6 +53,8 @@ export type ContractConfig = {
   readonly fixtureFlows: Readonly<Record<string, string>>;
   /** How `run` runs the flows. */
   readonly run: RunConfig;
+  /** The stories, or variants, `run --smoke` takes: a few that touch the most; null: none. */
+  readonly smoke: readonly string[] | null;
   readonly noShotRules: readonly NoShotRule[];
   /**
    * How scenarios split by a state the stories do not tag (`namespaces.mts`), such as the
@@ -174,6 +176,7 @@ export const parseContractConfig = (raw: unknown): ContractConfig => {
     declinedPatterns: optionalText(fields, 'declinedPatterns'),
     fixtureFlows: textRecord(fields.fixtureFlows, 'fixtureFlows'),
     run: runConfig(fields.run),
+    smoke: fields.smoke === undefined ? null : textList(fields.smoke, 'smoke', []),
     noShotRules: noShotRules(fields.noShots),
     namespaces,
     background: parseBackgroundConfig(fields.background, namespaces),

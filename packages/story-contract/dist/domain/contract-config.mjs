@@ -84,6 +84,7 @@ export const parseContractConfig = (raw) => {
         declinedPatterns: optionalText(fields, 'declinedPatterns'),
         fixtureFlows: textRecord(fields.fixtureFlows, 'fixtureFlows'),
         run: runConfig(fields.run),
+        smoke: fields.smoke === undefined ? null : textList(fields.smoke, 'smoke', []),
         noShotRules: noShotRules(fields.noShots),
         namespaces,
         background: parseBackgroundConfig(fields.background, namespaces),

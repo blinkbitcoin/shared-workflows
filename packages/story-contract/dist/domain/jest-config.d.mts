@@ -9,6 +9,10 @@ export type JestConfig = {
     readonly stories: string;
     /** The app's module that exports `story`, made with `storiesOf` (story-contract/jest). */
     readonly story: string;
+    /** The Jest configuration `run --jest` runs the tests with; null: it cannot. */
+    readonly config: string | null;
+    /** The app's Jest, as a command and its arguments, run where `story-contract` is. */
+    readonly command: readonly string[];
     readonly lists: JestLists;
 };
 /** By story id, or by the text on an Android phone. */

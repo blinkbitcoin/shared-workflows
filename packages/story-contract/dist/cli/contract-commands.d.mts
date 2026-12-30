@@ -4,6 +4,7 @@ import type { ContractConfig } from '../domain/contract-config.mts';
 import type { FlowScope } from '../domain/flows.mts';
 import type { ScenarioOutcome } from '../domain/report.mts';
 import type { Orphan } from '../domain/review.mts';
+import { type Selected } from '../domain/run-selection.mts';
 import type { StepResolver } from '../ports/step-resolver.mts';
 import type { CliArgs } from './args.mts';
 import type { Runtime } from './runtime.mts';
@@ -18,6 +19,10 @@ export type Prepared = {
     readonly deps: ResolveDeps;
     /** Reviewed entries for no scenario: listed in the reports, never fatal. */
     readonly orphans: readonly Orphan[];
+};
+/** What one run takes: `outcomes` are its own, `every` all the filter gave. */
+export type Running = Prepared & Pick<Selected, 'leftOut'> & {
+    readonly every: Prepared['outcomes'];
 };
 /** Builds the LLM slot's resolver once the contract is known; compile never passes one. */
 export type LlmSlot = (contract: ContractConfig) => Promise<StepResolver>;

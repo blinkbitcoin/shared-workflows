@@ -18,6 +18,10 @@
 #     passes --udid); the Maestro test arguments after `--` go last, so a
 #     caller can narrow or extend one local run.
 #
+#   run_suite_command
+#     run $WORKFLOWS_SUITE_COMMAND in the consumer in place of the Maestro suite, under the
+#     same bound, once: a command that judges its own flows is not rerun as a whole.
+#
 # Output: $WORKFLOWS_OUT/maestro/junit.xml + debug output (screenshots, per-flow logs).
 # shellcheck shell=bash
 
@@ -40,6 +44,14 @@ prepare_maestro_suite() {
   cd "$root" || exit 1
   [ -d "$WORKFLOWS_MAESTRO_FLOWS" ] || die "no flows directory at $root/$WORKFLOWS_MAESTRO_FLOWS (WORKFLOWS_MAESTRO_FLOWS)"
   mkdir -p "$WORKFLOWS_OUT/maestro"
+}
+
+run_suite_command() {
+  local bound=$((WORKFLOWS_SUITE_TIMEOUT_MINUTES * 60)) status=0
+  group "Suite command (bound ${WORKFLOWS_SUITE_TIMEOUT_MINUTES}m)"
+  bounded_maestro "$bound" bash -c "$WORKFLOWS_SUITE_COMMAND" || status=$?
+  endgroup
+  return "$status"
 }
 
 run_maestro_suite() {

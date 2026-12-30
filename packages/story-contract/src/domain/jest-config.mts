@@ -12,6 +12,10 @@ export type JestConfig = {
   readonly stories: string;
   /** The app's module that exports `story`, made with `storiesOf` (story-contract/jest). */
   readonly story: string;
+  /** The Jest configuration `run --jest` runs the tests with; null: it cannot. */
+  readonly config: string | null;
+  /** The app's Jest, as a command and its arguments, run where `story-contract` is. */
+  readonly command: readonly string[];
   readonly lists: JestLists;
 };
 
@@ -123,6 +127,11 @@ const iphoneLists = (value: unknown): IphoneLists => {
   };
 };
 
+const commandOf = (value: unknown, where: string): string[] => {
+  const command = value === undefined ? ['pnpm', 'exec', 'jest'] : listOf(value, where, text);
+  return command.length > 0 ? command : fail('config', `${where} must name a command`);
+};
+
 export const parseJestConfig = (value: unknown): JestConfig | null => {
   if (value === undefined) return null;
   const where = 'contract.jest';
@@ -130,6 +139,8 @@ export const parseJestConfig = (value: unknown): JestConfig | null => {
   return {
     stories: configText(fields, 'stories'),
     story: configText(fields, 'story'),
+    config: fields.config === undefined ? null : configText(fields, 'config'),
+    command: commandOf(fields.command, `${where}.command`),
     lists: {
       exclusive: listOf(fields.exclusive, `${where}.exclusive`, claim),
       releaseBuild: listOf(fields.releaseBuild, `${where}.releaseBuild`, text),

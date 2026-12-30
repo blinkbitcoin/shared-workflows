@@ -2130,6 +2130,14 @@
           "type": "string",
           "required": false
         },
+        "suite-command": {
+          "type": "string",
+          "required": false
+        },
+        "android-shards": {
+          "type": "string",
+          "required": false
+        },
         "ios-artifact": {
           "type": "string",
           "required": false
@@ -2156,6 +2164,119 @@
         "ios-result",
         "android-result"
       ]
+    },
+    "test-stories.yml": {
+      "inputs": {
+        "repository": {
+          "type": "string",
+          "required": false
+        },
+        "ref": {
+          "type": "string",
+          "required": false
+        },
+        "working-directory": {
+          "type": "string",
+          "required": false
+        },
+        "linux-runner": {
+          "type": "string",
+          "required": false
+        },
+        "macos-runner": {
+          "type": "string",
+          "required": false
+        },
+        "native-cache-version": {
+          "type": "string",
+          "required": false
+        },
+        "jest": {
+          "type": "string",
+          "required": false
+        },
+        "browser": {
+          "type": "string",
+          "required": false
+        },
+        "emulator": {
+          "type": "string",
+          "required": false
+        },
+        "jest-shards": {
+          "type": "number",
+          "required": false
+        },
+        "browser-shards": {
+          "type": "number",
+          "required": false
+        },
+        "emulator-shards": {
+          "type": "number",
+          "required": false
+        },
+        "keep-going": {
+          "type": "boolean",
+          "required": false
+        },
+        "config": {
+          "type": "string",
+          "required": false
+        },
+        "setup-script": {
+          "type": "string",
+          "required": false
+        },
+        "teardown-script": {
+          "type": "string",
+          "required": false
+        },
+        "services-script": {
+          "type": "string",
+          "required": false
+        },
+        "needs-secrets": {
+          "type": "string",
+          "required": false
+        },
+        "environment-variables": {
+          "type": "string",
+          "required": false
+        },
+        "emulator-timeout-minutes": {
+          "type": "number",
+          "required": false
+        },
+        "android-package": {
+          "type": "string",
+          "required": false
+        },
+        "native-stack": {
+          "type": "string",
+          "required": false
+        },
+        "native-extra-globs": {
+          "type": "string",
+          "required": false
+        },
+        "dev-client": {
+          "type": "boolean",
+          "required": false
+        },
+        "mock-api-port": {
+          "type": "string",
+          "required": false
+        }
+      },
+      "secrets": {
+        "consumer-token": {
+          "required": false
+        },
+        "stories-secrets": {
+          "required": false
+        }
+      },
+      "outputs": []
     },
     "test-unit.yml": {
       "inputs": {

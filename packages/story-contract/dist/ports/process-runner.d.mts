@@ -10,6 +10,8 @@ export type RunOptions = {
     readonly cwd?: string;
     /** Text written to the program's stdin, which is then closed; no stdin when unset. */
     readonly input?: string;
+    /** Also shows what the program says as it says it, for a run that takes minutes. */
+    readonly echo?: boolean;
 };
 /** Runs a program without a shell. A program that cannot start reports code 127. */
 export interface ProcessRunner {

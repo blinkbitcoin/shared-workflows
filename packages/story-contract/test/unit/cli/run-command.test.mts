@@ -144,6 +144,8 @@ describe('run command', () => {
     assert.deepEqual(report.variants, [
       {
         id: 'settings-044--a-trial-account-has-no-login-methods-group',
+        storyId: 'settings-044',
+        scenario: 'A trial account has no Login methods group',
         status: 'green',
         reason: '',
         retried: false,

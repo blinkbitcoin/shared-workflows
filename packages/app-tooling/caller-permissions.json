@@ -197,6 +197,12 @@
       },
       "when": []
     },
+    "test-stories.yml": {
+      "always": {
+        "contents": "read"
+      },
+      "when": []
+    },
     "test-unit.yml": {
       "always": {
         "contents": "read"

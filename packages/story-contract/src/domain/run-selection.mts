@@ -1,0 +1,77 @@
+import { fail } from './errors.mts';
+import { variantName } from './flows.mts';
+import type { ScenarioOutcome } from './outcome.mts';
+
+/*
+ * Which variants a run takes, the same way whatever plays them (a device, a browser, Jest):
+ * the consumer's smoke set, all but those that need something, and one part of several that
+ * split the run between machines.
+ */
+
+export type Shard = { readonly index: number; readonly total: number };
+
+export type RunSelection = {
+  /** The smoke set (`contract.smoke`), when the run is of it alone; null: every story. */
+  readonly smoke: readonly string[] | null;
+  /** Requirements whose variants are left out (`credentials:payments`). */
+  readonly without: readonly string[];
+  readonly shard: Shard | null;
+};
+
+export type Selected = {
+  readonly outcomes: readonly ScenarioOutcome[];
+  /** How many variants each requirement left out. */
+  readonly leftOut: Readonly<Record<string, number>>;
+};
+
+const named = (outcome: ScenarioOutcome, names: ReadonlySet<string>): boolean =>
+  names.has(outcome.storyId) || names.has(variantName(outcome));
+
+const smokeOf = (
+  outcomes: readonly ScenarioOutcome[],
+  smoke: readonly string[],
+): readonly ScenarioOutcome[] => outcomes.filter((outcome) => named(outcome, new Set(smoke)));
+
+/** The first of the requirements the variant has, or undefined. */
+const needs = (outcome: ScenarioOutcome, without: readonly string[]): string | undefined =>
+  without.find((kind) => outcome.plan?.requirements.some((need) => need.kind === kind));
+
+/**
+ * One part of the run. The variants with a plan are dealt out in turn by name, so every
+ * machine makes the same parts from the same stories; the rest, which no run plays, are
+ * counted by the first part alone.
+ */
+const partOf = (
+  outcomes: readonly ScenarioOutcome[],
+  { index, total }: Shard,
+): readonly ScenarioOutcome[] => {
+  const planned = outcomes
+    .filter((outcome) => outcome.plan !== null)
+    .toSorted((a, b) => (variantName(a) < variantName(b) ? -1 : 1));
+  const mine = new Set(planned.filter((_, at) => at % total === index - 1));
+  return outcomes.filter((outcome) => (outcome.plan === null ? index === 1 : mine.has(outcome)));
+};
+
+export const selectRun = (
+  outcomes: readonly ScenarioOutcome[],
+  { smoke, without, shard }: RunSelection,
+): Selected => {
+  const asked = smoke === null ? outcomes : smokeOf(outcomes, smoke);
+  const leftOut: Record<string, number> = {};
+  const kept = asked.filter((outcome) => {
+    const kind = needs(outcome, without);
+    if (kind !== undefined) leftOut[kind] = (leftOut[kind] ?? 0) + 1;
+    return kind === undefined;
+  });
+  return { outcomes: shard === null ? kept : partOf(kept, shard), leftOut };
+};
+
+/** Fails on a name in the smoke set that no story has: a set that shrinks unseen proves less. */
+export const checkSmoke = (
+  outcomes: readonly ScenarioOutcome[],
+  smoke: readonly string[],
+): void => {
+  const names = new Set(outcomes.flatMap((outcome) => [outcome.storyId, variantName(outcome)]));
+  const gone = smoke.filter((name) => !names.has(name));
+  if (gone.length > 0) fail('config', `contract.smoke names no story: ${gone.join(', ')}`);
+};

@@ -92,6 +92,7 @@ describe('loadConfig', () => {
       coverage: null,
       jest: null,
       run: { command: 'maestro', env: {}, passEnv: [] },
+      smoke: null,
       noShotRules: [],
       web: null,
       llmProviders: ['claude', 'codex', 'agy', 'gemini', 'kimi', 'grok'],

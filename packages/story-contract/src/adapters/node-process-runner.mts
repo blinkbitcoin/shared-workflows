@@ -23,6 +23,10 @@ const runProcess = (
     child.stdin?.end(options.input);
     const stdout = collect(child.stdout as NodeJS.ReadableStream);
     const stderr = collect(child.stderr as NodeJS.ReadableStream);
+    if (options.echo) {
+      child.stdout?.pipe(process.stdout, { end: false });
+      child.stderr?.pipe(process.stderr, { end: false });
+    }
     child.on('error', (error) => resolve({ code: NOT_STARTED, stdout: '', stderr: error.message }));
     child.on('close', (code) => resolve({ code: code ?? 1, stdout: stdout(), stderr: stderr() }));
   });

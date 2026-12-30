@@ -47,6 +47,8 @@ export const runJson = (
       formatVersion: 1,
       variants: result.rows.map(({ variant, status, retried, artifacts, warnings }) => ({
         id: variant.name,
+        storyId: variant.outcome.storyId,
+        scenario: variant.outcome.scenario,
         status: status.kind,
         reason: status.reason,
         retried,

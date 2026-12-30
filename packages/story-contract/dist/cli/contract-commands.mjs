@@ -1,13 +1,17 @@
+import path from 'node:path';
 import { readStories, selectStories, } from '../app/read-stories.mjs';
 import { reportStatus } from '../app/report-status.mjs';
 import { resolvePlans } from '../app/resolve-plans.mjs';
 import { runRuntime } from '../app/run-runtime.mjs';
 import { fail } from '../domain/errors.mjs';
+import { checkSmoke, selectRun } from '../domain/run-selection.mjs';
 import { compileOutputs } from './compile-outputs.mjs';
 import { flowEmitter, reporters, resolveDeps, verifyDeps } from './compose.mjs';
 import { configOf } from './config.mjs';
 import { reportRuntime, reportStatusFiles } from './contract-report.mjs';
 import { executeRun } from './run-flows.mjs';
+import { executeJestRun } from './run-jest.mjs';
+import { assertRunOptions } from './run-options.mjs';
 import { executeWebRun } from './run-web.mjs';
 const EVERY_STORY = { area: null, id: null };
 /** Config, stories, resolver chain, then every selected scenario resolved: what all share. */
@@ -54,19 +58,29 @@ const reportCommand = async (args, runtime) => {
     });
     reportStatusFiles(result, { directory: contract.reports, check: args.check }, runtime.logger);
 };
-/** Some options are for a run in a browser alone, and some for one on a device. */
-const assertWebOptions = (args) => {
-    if (!args.web && (args.shots || args.workers !== null))
-        fail('usage', '--shots and --workers are for run --web');
-    if (args.web && (args.dryRun || args.device !== null || args.coverage))
-        fail('usage', '--dry-run, --device and --coverage are not for run --web');
+/** The part of the prepared variants this run takes, and in words what it leaves out. */
+const selected = (args, runtime, prepared) => {
+    const { contract, outcomes: every } = prepared;
+    const smoke = args.smoke
+        ? (contract.smoke ?? fail('config', 'run --smoke needs contract.smoke, the stories it takes'))
+        : null;
+    if (smoke !== null && args.area === null && args.id === null)
+        checkSmoke(every, smoke);
+    const { outcomes, leftOut } = selectRun(every, {
+        smoke,
+        without: args.without,
+        shard: args.shard,
+    });
+    for (const [kind, count] of Object.entries(leftOut))
+        runtime.logger.info(`left out: ${count} that need ${kind}`);
+    const reports = args.reports === null ? contract.reports : path.resolve(runtime.cwd, args.reports);
+    return { ...prepared, contract: { ...contract, reports }, outcomes, leftOut, every };
 };
-/** --dry-run and --llm belong to runtime mode alone. */
-const assertRunOptions = (args) => {
-    if (args.dryRun && !args.runtime)
-        fail('usage', '--dry-run is for run --runtime');
-    if (args.llm && !args.runtime)
-        fail('usage', 'the committed flows never ask the LLM: --llm needs --runtime');
+/** What plays the stories: the app's Jest, a browser, or a device. */
+const played = ({ jest, web }) => {
+    if (jest)
+        return executeJestRun;
+    return web ? executeWebRun : executeRun;
 };
 /**
  * `run`: the committed flows on a device, or with --runtime, the plans emitted afresh into a
@@ -76,16 +90,10 @@ const assertRunOptions = (args) => {
  */
 export const runCommand = (llmSlot) => async (args, runtime) => {
     assertRunOptions(args);
-    assertWebOptions(args);
     const llm = args.runtime ? llmSlot(args, runtime) : undefined;
-    const prepared = await prepare(args, runtime, {
-        filter: args,
-        ...(llm === undefined ? {} : { llm }),
-    });
-    if (args.web)
-        return executeWebRun(args, runtime, prepared);
+    const prepared = selected(args, runtime, await prepare(args, runtime, { filter: args, ...(llm === undefined ? {} : { llm }) }));
     if (!args.dryRun)
-        return executeRun(args, runtime, prepared);
+        return played(args)(args, runtime, prepared);
     const result = await runRuntime({ fs: runtime.fs, emitter: flowEmitter(prepared.contract) }, prepared.outcomes);
     reportRuntime(result, prepared.outcomes, runtime.logger);
 };

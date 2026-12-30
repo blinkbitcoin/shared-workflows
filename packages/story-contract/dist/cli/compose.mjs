@@ -84,7 +84,7 @@ export const flowEmitter = (contract) => maestroYamlEmitter({
     namespaces: contract.namespaces === null ? null : { tag: contract.namespaces.tag },
     storyScript: contract.coverage === null ? null : from(contract.flows, contract.coverage.storyScript),
 });
-const jestEmitter = (contract, { stories, story, lists }) => jestStoryEmitter({
+export const jestEmitter = (contract, { stories, story, lists }) => jestStoryEmitter({
     story: from(stories, story).replace(/\.tsx?$/, ''),
     fixtureFlows: flowsFrom(stories, contract),
     platform: contract.platform,

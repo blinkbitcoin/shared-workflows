@@ -35,6 +35,12 @@ describe('parseCliArgs', () => {
         web: false,
         shots: false,
         workers: null,
+        jest: false,
+        phone: null,
+        smoke: false,
+        without: [],
+        shard: null,
+        reports: null,
       },
     );
   });
@@ -80,6 +86,12 @@ describe('parseCliArgs', () => {
       web: false,
       shots: false,
       workers: null,
+      jest: false,
+      phone: null,
+      smoke: false,
+      without: [],
+      shard: null,
+      reports: null,
     });
   });
 

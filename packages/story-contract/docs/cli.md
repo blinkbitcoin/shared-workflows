@@ -8,6 +8,7 @@ story-contract report --config <path> [--check]
 story-contract run --config <path> [--runtime [--dry-run] [--llm …]] [--device <serial>]
                    [--area <area>] [--id <id>] [--coverage]
 story-contract run --config <path> --web [--shots] [--workers <n>] [--area <area>] [--id <id>]
+story-contract run --config <path> --jest [--phone android|ios] [--workers <n>] [--area <area>] [--id <id>]
 story-contract propose --config <path> --llm [--mode steps|classify] [--top <n>]
                        [--order unlock|frequency] [--area <area>] [--dry-run]
                        [--provider <name>] [--max-cost <usd>] [--max-requests <n>]
@@ -43,7 +44,13 @@ section. `refresh`, what to run when new stories arrive, is in
 | `--coverage`         | `run`: each flow says which story it is; `fixtures`: collect the app's coverage ([coverage.md](coverage.md))                             |
 | `--web`              | `run`: play the stories in a browser, on the app's web build ([web.md](web.md))                                                          |
 | `--shots`            | `run --web`: keep a picture of every screen a story checks                                                                               |
-| `--workers <n>`      | `run --web`: how many stories play at once (default `contract.web.workers`)                                                              |
+| `--workers <n>`      | `run --web`, `--jest`: how many stories play at once (default `contract.web.workers`, or what Jest picks for the computer)               |
+| `--jest`             | `run`: the generated story tests, in the app's Jest                                                                                      |
+| `--phone <phone>`    | `run --jest`: only as one phone, `android` or `ios` (default both, one after the other)                                                  |
+| `--smoke`            | `run`: only the stories of `contract.smoke`                                                                                              |
+| `--without <need>`   | `run`: leave out the stories that need this; may be given more than once                                                                 |
+| `--shard <n>/<total>`| `run`: only part `n` of the stories                                                                                                      |
+| `--reports <dir>`    | `run`: where the report and the artifacts go (default `contract.reports`)                                                                |
 | `--dry-run`          | `run`: resolve and emit into a scratch directory, but do not execute; `propose` (and `refresh --llm`): plan the batches, send nothing    |
 | `--llm`              | `propose`, `run`, `refresh`: use an LLM (also `STORY_CONTRACT_LLM=1`); off by default, refused by `compile`                              |
 | `--provider <name>`  | `auto` (default) or one provider: `claude`, `codex`, `agy`, `gemini`, `kimi`, `grok`, `anthropic-api`                                    |
@@ -104,6 +111,21 @@ device-only ones otherwise, warning before and after the run that they never cou
 
 `run --web` plays the same ready variants in a browser, on a web build of the app the
 consumer serves, and writes `<reports>/run-web.json`: see [web.md](web.md).
+
+`run --jest` runs the generated story tests in the app's own Jest, as an Android phone and
+then as an iPhone, and writes `<reports>/run-jest.json`: see [jest.md](jest.md#running-them).
+
+Every run, whatever plays it, also takes:
+
+- `--smoke`: only the stories, or variants, that `contract.smoke` names. A name no story has
+  fails the run, so the set cannot shrink unseen.
+- `--without <requirement>`: leaves out the stories that need it, such as
+  `credentials:payments` on a machine without the key, and counts them in the report
+  (`leftOut`). It may be given more than once.
+- `--shard <n>/<total>`: only part `n` of the stories. The stories are dealt out in turn by
+  name, so machines that each run one part run every story once between them.
+- `--reports <directory>`: writes the report and the artifacts there instead of in
+  `contract.reports`.
 
 Exit codes: 0 done or skipped, 1 failed (drift, an inconsistent tree, a malformed story, an
 unreachable source, an ambiguous step, a pending variant under `--strict`, a red flow), 2
@@ -171,6 +193,8 @@ export default {
       include: ['app/**/*.{ts,tsx}'],
       storyScript: '../node_modules/@blinkbitcoin/story-contract/maestro/story-start.js',
     },
+    // optional: the stories, or variants, `run --smoke` takes: a few that touch the most
+    smoke: ['send-001', 'custodial/receive-002--by-link'],
     // optional: how `run --web` plays the stories in a browser (web.md)
     web: { url: 'http://localhost:8083' },
     // what upstream's no_shots.json reasons say a story needs (any case, substring)
@@ -298,8 +322,14 @@ receive, security, send, settings and transactions.
 ## Adopting in CI
 
 The library is a development dependency of the app (`@blinkbitcoin/story-contract`, from
-GitHub Packages or pinned to a commit of this repository), so the app's install brings it and its lockfile holds it. The shared
-workflows run none of its commands yet; a CI job adds them:
+GitHub Packages or pinned to a commit of this repository), so the app's install brings it and its lockfile holds it.
+
+- **Running the stories:** the shared workflow `test-stories.yml` runs them in Jest, in a
+  browser and on an emulator, each off, smoke or full, and says in plain words what failed
+  ([consumer guide](../../../docs/consumer-guide.md#test-storiesyml)).
+
+The checks that need no app are for a CI job of the app's own:
+
 
 - **Drift:** `story-contract verify` and `story-contract compile --check` are offline and
   belong in `make ci`.

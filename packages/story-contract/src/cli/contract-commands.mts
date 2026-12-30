@@ -1,3 +1,4 @@
+import path from 'node:path';
 import {
   readStories,
   type StoryFilter,
@@ -12,6 +13,7 @@ import { fail } from '../domain/errors.mts';
 import type { FlowScope } from '../domain/flows.mts';
 import type { ScenarioOutcome } from '../domain/report.mts';
 import type { Orphan } from '../domain/review.mts';
+import { checkSmoke, type Selected, selectRun } from '../domain/run-selection.mts';
 import type { StepResolver } from '../ports/step-resolver.mts';
 import type { CliArgs } from './args.mts';
 import { compileOutputs } from './compile-outputs.mts';
@@ -19,6 +21,8 @@ import { flowEmitter, reporters, resolveDeps, verifyDeps } from './compose.mts';
 import { configOf } from './config.mts';
 import { reportRuntime, reportStatusFiles } from './contract-report.mts';
 import { executeRun } from './run-flows.mts';
+import { executeJestRun } from './run-jest.mts';
+import { assertRunOptions } from './run-options.mts';
 import { executeWebRun } from './run-web.mts';
 import type { Runtime } from './runtime.mts';
 
@@ -34,6 +38,10 @@ export type Prepared = {
   /** Reviewed entries for no scenario: listed in the reports, never fatal. */
   readonly orphans: readonly Orphan[];
 };
+
+/** What one run takes: `outcomes` are its own, `every` all the filter gave. */
+export type Running = Prepared &
+  Pick<Selected, 'leftOut'> & { readonly every: Prepared['outcomes'] };
 
 /** Builds the LLM slot's resolver once the contract is known; compile never passes one. */
 export type LlmSlot = (contract: ContractConfig) => Promise<StepResolver>;
@@ -91,19 +99,29 @@ const reportCommand = async (args: CliArgs, runtime: Runtime): Promise<void> => 
   reportStatusFiles(result, { directory: contract.reports, check: args.check }, runtime.logger);
 };
 
-/** Some options are for a run in a browser alone, and some for one on a device. */
-const assertWebOptions = (args: CliArgs): void => {
-  if (!args.web && (args.shots || args.workers !== null))
-    fail('usage', '--shots and --workers are for run --web');
-  if (args.web && (args.dryRun || args.device !== null || args.coverage))
-    fail('usage', '--dry-run, --device and --coverage are not for run --web');
+/** The part of the prepared variants this run takes, and in words what it leaves out. */
+const selected = (args: CliArgs, runtime: Runtime, prepared: Prepared): Running => {
+  const { contract, outcomes: every } = prepared;
+  const smoke = args.smoke
+    ? (contract.smoke ?? fail('config', 'run --smoke needs contract.smoke, the stories it takes'))
+    : null;
+  if (smoke !== null && args.area === null && args.id === null) checkSmoke(every, smoke);
+  const { outcomes, leftOut } = selectRun(every, {
+    smoke,
+    without: args.without,
+    shard: args.shard,
+  });
+  for (const [kind, count] of Object.entries(leftOut))
+    runtime.logger.info(`left out: ${count} that need ${kind}`);
+  const reports =
+    args.reports === null ? contract.reports : path.resolve(runtime.cwd, args.reports);
+  return { ...prepared, contract: { ...contract, reports }, outcomes, leftOut, every };
 };
 
-/** --dry-run and --llm belong to runtime mode alone. */
-const assertRunOptions = (args: CliArgs): void => {
-  if (args.dryRun && !args.runtime) fail('usage', '--dry-run is for run --runtime');
-  if (args.llm && !args.runtime)
-    fail('usage', 'the committed flows never ask the LLM: --llm needs --runtime');
+/** What plays the stories: the app's Jest, a browser, or a device. */
+const played = ({ jest, web }: CliArgs) => {
+  if (jest) return executeJestRun;
+  return web ? executeWebRun : executeRun;
 };
 
 /**
@@ -116,14 +134,13 @@ export const runCommand =
   (llmSlot: (args: CliArgs, runtime: Runtime) => LlmSlot | undefined) =>
   async (args: CliArgs, runtime: Runtime): Promise<void> => {
     assertRunOptions(args);
-    assertWebOptions(args);
     const llm = args.runtime ? llmSlot(args, runtime) : undefined;
-    const prepared = await prepare(args, runtime, {
-      filter: args,
-      ...(llm === undefined ? {} : { llm }),
-    });
-    if (args.web) return executeWebRun(args, runtime, prepared);
-    if (!args.dryRun) return executeRun(args, runtime, prepared);
+    const prepared = selected(
+      args,
+      runtime,
+      await prepare(args, runtime, { filter: args, ...(llm === undefined ? {} : { llm }) }),
+    );
+    if (!args.dryRun) return played(args)(args, runtime, prepared);
     const result = await runRuntime(
       { fs: runtime.fs, emitter: flowEmitter(prepared.contract) },
       prepared.outcomes,

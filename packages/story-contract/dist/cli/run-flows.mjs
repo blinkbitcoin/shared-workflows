@@ -65,7 +65,7 @@ const announce = (runtime) => (pick) => {
 };
 /** Runs the prepared variants and fails when any is red. */
 export const executeRun = async (args, runtime, prepared) => {
-    const { contract } = prepared;
+    const { contract, leftOut } = prepared;
     const fileOf = args.runtime
         ? await scratchFlows(prepared, runtime)
         : await committedFlows(prepared, runtime);
@@ -93,7 +93,7 @@ export const executeRun = async (args, runtime, prepared) => {
         fileOf: (row) => fileOf(row.variant.plan),
     });
     reportRun(result, flaky, runtime.logger);
-    await runtime.fs.write(`${contract.reports}/${RUN_FILE}`, toBytes(runJson(result, flaky)));
+    await runtime.fs.write(`${contract.reports}/${RUN_FILE}`, toBytes(runJson(result, flaky, { leftOut })));
     const red = result.rows.filter((row) => row.status.kind === 'red').length;
     if (red > 0)
         fail('red', `${red} flows red (${contract.reports}/${RUN_FILE})`);

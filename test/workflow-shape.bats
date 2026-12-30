@@ -20,7 +20,7 @@ setup() {
 # deleted or renamed would otherwise just shrink WORKFLOWS and every other
 # assertion here would still pass.
 @test "every reusable workflow this family publishes is present" {
-  for w in check test-unit test-e2e build-web publish-badges pr-closed pr-title check-code-scanning \
+  for w in check test-unit test-e2e test-stories build-web publish-badges pr-closed pr-title check-code-scanning \
     check-security check-dependency-age build-prepare build-ios build-android \
     publish-store publish-github-release publish-ota pr-store-notes publish-retry pr-release \
     publish-internal publish-beta publish-production publish-store-listing; do
@@ -1148,10 +1148,11 @@ lane_step_count() {
   [ "$total" -ge 4 ] || fail "the forensics selector matched only $total steps - has the action moved?"
 }
 
-@test "every run: step is a single 'bash ...' line" {
+# One line that runs one script: a file under scripts/ is linted and tested, a block here is not.
+@test "every run: step is a single line that runs a bash or node script" {
   for w in "${WORKFLOWS[@]}"; do
-    bad=$(yq -r '[.jobs[].steps[]? | select(has("run")) | .run | select(test("^bash ") | not)] | length' "$w")
-    [ "$bad" -eq 0 ]
+    bad=$(yq -r '[.jobs[].steps[]? | select(has("run")) | .run | select(test("^(bash |node [^ ]+\\.mjs$)") | not)] | length' "$w")
+    [ "$bad" -eq 0 ] || fail "$(basename "$w") has $bad run: step(s) that are not one line running a script"
   done
 }
 
@@ -2531,4 +2532,69 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
   done
   [ "$(yq -r '.outputs | has("pods-restore-key")' "$REPO_ROOT/.github/actions/native-key/action.yml")" = false ] ||
     fail "the native-key action still offers pods-restore-key"
+}
+
+# --- test-stories.yml: the user stories -------------------------------------
+
+@test "test-stories.yml: every adapter is off until the caller turns it on" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/test-stories.yml"
+  for adapter in jest browser emulator; do
+    [ "$(yq -r ".on.workflow_call.inputs.$adapter.default" "$f")" = off ] || fail "$adapter is not off by default"
+    [[ "$(yq -r ".jobs.$adapter.if" "$f")" == *"inputs.$adapter != 'off'"* ]] || fail "$adapter starts a job when it is off"
+  done
+}
+
+@test "test-stories.yml: each adapter waits for the cheaper ones, and passes over one that is off" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/test-stories.yml"
+  [ "$(yq -r '.jobs.browser.needs | join(" ")' "$f")" = "plan jest" ] || fail "browser needs $(yq -r '.jobs.browser.needs' "$f")"
+  [ "$(yq -r '.jobs.emulator.needs | join(" ")' "$f")" = "plan jest browser" ] || fail "emulator needs $(yq -r '.jobs.emulator.needs' "$f")"
+  for pair in browser:jest emulator:jest emulator:browser; do
+    condition="$(yq -r ".jobs.${pair%:*}.if" "$f")"
+    before="${pair#*:}"
+    [[ "$condition" == *"needs.$before.result == 'success' || needs.$before.result == 'skipped'"* ]] \
+      || fail "${pair%:*} does not wait for $before: $condition"
+    [[ "$condition" == *"inputs.keep-going ||"* ]] || fail "${pair%:*} ignores keep-going: $condition"
+    # Without a status function GitHub adds success(), and a skipped job before it skips it too.
+    [[ "$condition" == *'!cancelled()'* ]] || fail "${pair%:*} is skipped with an adapter that is off: $condition"
+  done
+}
+
+@test "test-stories.yml: the summary always runs, is told of every adapter, and needs them all" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/test-stories.yml"
+  [ "$(yq -r '.jobs.summary.if' "$f")" = "always()" ] || fail "summary can be skipped"
+  [ "$(yq -r '.jobs.summary.needs | join(" ")' "$f")" = "plan jest browser emulator" ] || fail "summary misses a job"
+  for adapter in jest browser emulator; do
+    key="STORIES_$(tr '[:lower:]' '[:upper:]' <<<"$adapter")"
+    environment="$(yq -r '.jobs.summary.steps[] | select(.name == "Summary") | .env' "$f")"
+    for line in "$key: \${{ inputs.$adapter }}" "${key}_RESULT: \${{ needs.$adapter.result }}" "${key}_SHARDS: \${{ needs.plan.outputs.$adapter-shards }}"; do
+      grep -qF "$line" <<<"$environment" || fail "the summary is not given $line"
+    done
+  done
+}
+
+# The emulator's app is uploaded as an artifact, which anyone can download from a public
+# repository, so a secret built into it is published.
+@test "test-stories.yml: the secrets go to the story steps alone, never to the emulator" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/test-stories.yml"
+  [ "$(yq -r '.jobs.emulator.secrets | keys | join(" ")' "$f")" = consumer-token ] || fail "the emulator is given secrets"
+  [[ "$(yq -r '.jobs.emulator.with.suite-command' "$f")" == *"STORIES_WITHOUT='\${{ inputs.needs-secrets }}'"* ]] \
+    || fail "the emulator does not leave out the stories that need a secret"
+  steps="$(yq -r '[.jobs[].steps[]? | select((.env // {}) | tostring | contains("secrets.stories-secrets }}")) | .name] | unique | join(",")' "$f")"
+  [ "$steps" = Stories ] || fail "steps given stories-secrets: $steps"
+}
+
+@test "test-e2e.yml: without a suite command the Android job is the one job it was" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/test-e2e.yml"
+  [ "$(yq -r '.on.workflow_call.inputs.suite-command.default' "$f")" = "" ] || fail "a suite command by default"
+  [ "$(yq -r '.on.workflow_call.inputs.android-shards.default' "$f")" = '["1/1"]' ] || fail "split by default"
+  # A caller requires the check by name and downloads the artifact by name.
+  [ "$(yq -r '.jobs.android.name' "$f")" = "Android\${{ strategy.job-total != 1 && format(' ({0})', matrix.shard) || '' }}" ] \
+    || fail "the job's name: $(yq -r '.jobs.android.name' "$f")"
+  [ "$(yq -r '.jobs.android.steps[] | select(.name == "Upload forensics") | .with.name' "$f")" = "\${{ inputs.android-forensics-artifact }}\${{ strategy.job-total != 1 && format('-{0}', strategy.job-index) || '' }}" ] \
+    || fail "the artifact's name changed for a single job"
 }

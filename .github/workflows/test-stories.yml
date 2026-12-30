@@ -1,0 +1,373 @@
+name: Test stories
+on:
+  workflow_call:
+    inputs:
+      repository:
+        description: Consumer repository to check out (defaults to the caller's repository)
+        type: string
+        default: ''
+      ref:
+        description: Consumer ref to check out (empty lets actions/checkout resolve the correct ref, including PR merge refs)
+        type: string
+        default: ''
+      working-directory:
+        description: Consumer directory relative to GITHUB_WORKSPACE
+        type: string
+        default: '.'
+      linux-runner:
+        description: Runner label for this workflow's jobs
+        type: string
+        default: 'ubuntu-latest'
+      macos-runner:
+        description: Runner label for macOS jobs (unused by this workflow; carried for input-set consistency across the family)
+        type: string
+        default: 'xcode-27'
+      native-cache-version:
+        description: Native cache key prefix, for the emulator's app
+        type: string
+        default: 'v1'
+      jest:
+        description: >-
+          The stories in Jest, on a simulated phone: off, smoke (the
+          configuration's contract.smoke) or full. Off starts no machine.
+        type: string
+        default: 'off'
+      browser:
+        description: "The stories in a real browser, for how the app looks: off, smoke or full"
+        type: string
+        default: 'off'
+      emulator:
+        description: "The stories on an Android emulator, against the built app: off, smoke or full. By far the slowest"
+        type: string
+        default: 'off'
+      jest-shards:
+        description: How many machines a full Jest run is split over, for each phone
+        type: number
+        default: 1
+      browser-shards:
+        description: How many machines a full browser run is split over
+        type: number
+        default: 1
+      emulator-shards:
+        description: How many emulators a full run is split over
+        type: number
+        default: 1
+      keep-going:
+        description: >-
+          Start the next adapter although the one before it failed, for a run
+          started by hand to see everything. Off, each starts only when the
+          cheaper one before it passed.
+        type: boolean
+        default: false
+      config:
+        description: The story-contract configuration, consumer-relative
+        type: string
+        default: 'user-stories/story-contract.config.mts'
+      setup-script:
+        description: >-
+          Consumer-relative script that starts what the stories need (the
+          backend, the fixture service, for the browser the web app) and
+          returns once it answers. STORIES_ADAPTER is jest or browser, and
+          unset on the emulator. Empty skips it; a missing file is fatal
+        type: string
+        default: ''
+      teardown-script:
+        description: Consumer-relative script run after the stories, pass or fail (empty skips it)
+        type: string
+        default: ''
+      services-script:
+        description: >-
+          Consumer-relative script that checks the outside services the stories
+          need: it prints a line for each that does not answer and fails if
+          there is one. Run before the stories, and again when any failed, so
+          the summary can tell an outage from a bug. Empty checks nothing
+        type: string
+        default: ''
+      needs-secrets:
+        description: >-
+          Requirements (story-contract's, such as credentials:payments; space
+          separated) whose stories need stories-secrets. They are left out,
+          and the summary says so, on a fork's pull request, which is given no
+          secrets, and on the emulator, whose app is an artifact anyone can
+          download. Anywhere else an empty stories-secrets fails the run
+        type: string
+        default: ''
+      environment-variables:
+        description: Flat JSON object of non-secret environment variables for the setup script, the stories and the emulator's app
+        type: string
+        default: '{}'
+      emulator-timeout-minutes:
+        description: How long the stories may take on each emulator
+        type: number
+        default: 300
+      android-package:
+        description: "Android application id, for the emulator (empty: read from the app)"
+        type: string
+        default: ''
+      native-stack:
+        description: "The emulator app's native stack: expo or bare (empty: read from the app)"
+        type: string
+        default: ''
+      native-extra-globs:
+        description: Extra globs hashed into the emulator app's cache key
+        type: string
+        default: ''
+      dev-client:
+        description: Launch the emulator's app through the expo-development-client deep link; false for a bare React Native app
+        type: boolean
+        default: true
+      mock-api-port:
+        description: Host port of the backend, reversed into the emulator so the app's localhost URLs work unchanged
+        type: string
+        default: '8082'
+    secrets:
+      consumer-token:
+        description: PAT with read access to a private consumer repository; falls back to the caller's github.token (works for a public consumer)
+        required: false
+      stories-secrets:
+        description: NAME=value lines the stories need, given to the Jest and browser runs alone and masked in their logs
+        required: false
+permissions:
+  contents: read
+jobs:
+  plan:
+    name: Plan
+    runs-on: ${{ inputs.linux-runner }}
+    timeout-minutes: 5
+    outputs:
+      jest-shards: ${{ steps.plan.outputs.jest-shards }}
+      browser-shards: ${{ steps.plan.outputs.browser-shards }}
+      emulator-shards: ${{ steps.plan.outputs.emulator-shards }}
+      without: ${{ steps.plan.outputs.without }}
+    steps:
+      - name: Checkout shared-workflows
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .workflows
+          persist-credentials: false
+      - name: Plan the run
+        id: plan
+        env:
+          STORIES_JEST: ${{ inputs.jest }}
+          STORIES_BROWSER: ${{ inputs.browser }}
+          STORIES_EMULATOR: ${{ inputs.emulator }}
+          STORIES_JEST_SHARDS: ${{ inputs.jest-shards }}
+          STORIES_BROWSER_SHARDS: ${{ inputs.browser-shards }}
+          STORIES_EMULATOR_SHARDS: ${{ inputs.emulator-shards }}
+          STORIES_NEEDS_SECRETS: ${{ inputs.needs-secrets }}
+          STORIES_HAS_SECRETS: ${{ secrets.stories-secrets != '' }}
+          STORIES_FROM_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: bash .workflows/scripts/e2e/stories-plan.sh
+  # Cheapest first: each adapter starts only when the cheaper one before it
+  # passed or is off, unless keep-going says to run them all.
+  jest:
+    name: Jest (${{ matrix.phone }}, ${{ matrix.shard }})
+    needs: plan
+    if: ${{ inputs.jest != 'off' }}
+    runs-on: ${{ inputs.linux-runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        phone: [android, ios]
+        shard: ${{ fromJSON(needs.plan.outputs.jest-shards) }}
+    env:
+      WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      STORIES_ADAPTER: jest
+    steps:
+      - name: Checkout consumer
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.consumer-token || github.token }}
+      - name: Checkout shared-workflows
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .workflows
+          persist-credentials: false
+      - name: Setup
+        uses: ./.workflows/.github/actions/setup
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          skip-tools: 'java ruby'
+      - name: Publish the E2E output directory and run start
+        run: bash "$WORKFLOWS_DIR/scripts/e2e/env-publish.sh"
+      - name: Publish environment-variables
+        env:
+          WORKFLOWS_BUILD_ENV: ${{ inputs.environment-variables }}
+        run: bash "$WORKFLOWS_DIR/scripts/release/build-env.sh"
+      - name: Setup script
+        env:
+          HOOK: ${{ inputs.setup-script }}
+        run: bash "$WORKFLOWS_DIR/scripts/e2e/run-hook.sh"
+      - name: Stories
+        env:
+          STORIES_SIZE: ${{ inputs.jest }}
+          STORIES_SHARD: ${{ matrix.shard }}
+          STORIES_PHONE: ${{ matrix.phone }}
+          STORIES_CONFIG: ${{ inputs.config }}
+          STORIES_WITHOUT: ${{ needs.plan.outputs.without }}
+          STORIES_SECRETS: ${{ secrets.stories-secrets }}
+          STORIES_SERVICES_SCRIPT: ${{ inputs.services-script }}
+        run: bash "$WORKFLOWS_DIR/scripts/e2e/run-stories.sh"
+      - name: Teardown script
+        if: always()
+        env:
+          HOOK: ${{ inputs.teardown-script }}
+        run: bash "$WORKFLOWS_DIR/scripts/e2e/run-hook.sh"
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: stories-jest-${{ strategy.job-index }}
+          path: ${{ env.WORKFLOWS_OUT }}/forensics
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+  browser:
+    name: Browser (${{ matrix.shard }})
+    needs: [plan, jest]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && inputs.browser != 'off' && (inputs.keep-going || needs.jest.result == 'success' || needs.jest.result == 'skipped') }}
+    runs-on: ${{ inputs.linux-runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.browser-shards) }}
+    env:
+      WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      STORIES_ADAPTER: browser
+    steps:
+      - name: Checkout consumer
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.consumer-token || github.token }}
+      - name: Checkout shared-workflows
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .workflows
+          persist-credentials: false
+      - name: Setup
+        uses: ./.workflows/.github/actions/setup
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          skip-tools: 'java ruby'
+      - name: Resolve Playwright version
+        id: playwright
+        run: bash "$WORKFLOWS_DIR/scripts/web/playwright-cache-key.sh"
+      - name: Cache Playwright browsers
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - name: Install Playwright browsers
+        run: bash "$WORKFLOWS_DIR/scripts/web/playwright-install.sh"
+      - name: Publish the E2E output directory and run start
+        run: bash "$WORKFLOWS_DIR/scripts/e2e/env-publish.sh"
+      - name: Publish environment-variables
+        env:
+          WORKFLOWS_BUILD_ENV: ${{ inputs.environment-variables }}
+        run: bash "$WORKFLOWS_DIR/scripts/release/build-env.sh"
+      - name: Setup script
+        env:
+          HOOK: ${{ inputs.setup-script }}
+        run: bash "$WORKFLOWS_DIR/scripts/e2e/run-hook.sh"
+      - name: Stories
+        env:
+          STORIES_SIZE: ${{ inputs.browser }}
+          STORIES_SHARD: ${{ matrix.shard }}
+          STORIES_CONFIG: ${{ inputs.config }}
+          STORIES_WITHOUT: ${{ needs.plan.outputs.without }}
+          STORIES_SECRETS: ${{ secrets.stories-secrets }}
+          STORIES_SERVICES_SCRIPT: ${{ inputs.services-script }}
+        run: bash "$WORKFLOWS_DIR/scripts/e2e/run-stories.sh"
+      - name: Teardown script
+        if: always()
+        env:
+          HOOK: ${{ inputs.teardown-script }}
+        run: bash "$WORKFLOWS_DIR/scripts/e2e/run-hook.sh"
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: stories-browser-${{ strategy.job-index }}
+          path: ${{ env.WORKFLOWS_OUT }}/forensics
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+  emulator:
+    name: Emulator
+    needs: [plan, jest, browser]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && inputs.emulator != 'off' && (inputs.keep-going || ((needs.jest.result == 'success' || needs.jest.result == 'skipped') && (needs.browser.result == 'success' || needs.browser.result == 'skipped'))) }}
+    uses: ./.github/workflows/test-e2e.yml
+    with:
+      repository: ${{ inputs.repository }}
+      ref: ${{ inputs.ref }}
+      working-directory: ${{ inputs.working-directory }}
+      linux-runner: ${{ inputs.linux-runner }}
+      native-cache-version: ${{ inputs.native-cache-version }}
+      native-stack: ${{ inputs.native-stack }}
+      native-extra-globs: ${{ inputs.native-extra-globs }}
+      android-package: ${{ inputs.android-package }}
+      ios: false
+      dev-client: ${{ inputs.dev-client }}
+      environment-variables: ${{ inputs.environment-variables }}
+      mock-api-port: ${{ inputs.mock-api-port }}
+      e2e-setup-script: ${{ inputs.setup-script }}
+      e2e-teardown-script: ${{ inputs.teardown-script }}
+      suite-timeout-minutes: ${{ inputs.emulator-timeout-minutes }}
+      android-shards: ${{ needs.plan.outputs.emulator-shards }}
+      android-artifact: stories-apk
+      android-forensics-artifact: stories-emulator
+      suite-command: >-
+        STORIES_ADAPTER=emulator
+        STORIES_SIZE='${{ inputs.emulator }}'
+        STORIES_SHARD="$WORKFLOWS_SUITE_SHARD"
+        STORIES_CONFIG='${{ inputs.config }}'
+        STORIES_WITHOUT='${{ inputs.needs-secrets }}'
+        STORIES_SERVICES_SCRIPT='${{ inputs.services-script }}'
+        bash "$WORKFLOWS_DIR/scripts/e2e/run-stories.sh"
+    secrets:
+      consumer-token: ${{ secrets.consumer-token }}
+  summary:
+    name: Summary
+    needs: [plan, jest, browser, emulator]
+    if: always()
+    runs-on: ${{ inputs.linux-runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout shared-workflows
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .workflows
+          persist-credentials: false
+      - name: Download results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: stories-{jest,browser,emulator}*
+          path: stories-results
+      - name: Summary
+        env:
+          STORIES_RESULTS: stories-results
+          STORIES_JEST: ${{ inputs.jest }}
+          STORIES_JEST_RESULT: ${{ needs.jest.result }}
+          STORIES_JEST_SHARDS: ${{ needs.plan.outputs.jest-shards }}
+          STORIES_BROWSER: ${{ inputs.browser }}
+          STORIES_BROWSER_RESULT: ${{ needs.browser.result }}
+          STORIES_BROWSER_SHARDS: ${{ needs.plan.outputs.browser-shards }}
+          STORIES_EMULATOR: ${{ inputs.emulator }}
+          STORIES_EMULATOR_RESULT: ${{ needs.emulator.result }}
+          STORIES_EMULATOR_SHARDS: ${{ needs.plan.outputs.emulator-shards }}
+          STORIES_WITHOUT: ${{ needs.plan.outputs.without }}
+        run: node .workflows/scripts/e2e/stories-summary.mjs

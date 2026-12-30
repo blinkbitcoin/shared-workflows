@@ -4,6 +4,7 @@ import type { ResolveDeps } from '../app/resolve-plans.mts';
 import type { VerifyDeps } from '../app/verify-stories.mts';
 import type { ImportConfig } from '../domain/config.mts';
 import type { ContractConfig } from '../domain/contract-config.mts';
+import { type JestConfig } from '../domain/jest-config.mts';
 import type { Orphan } from '../domain/review.mts';
 import type { Emitter } from '../ports/emitter.mts';
 import type { Reporter } from '../ports/reporter.mts';
@@ -29,6 +30,7 @@ export declare const resolveDeps: (runtime: Runtime, contract: ContractConfig, {
 }) => Promise<ResolveSetup>;
 /** The emitter of a contract's flows, which `run --runtime` uses alone. */
 export declare const flowEmitter: (contract: ContractConfig) => Emitter;
+export declare const jestEmitter: (contract: ContractConfig, { stories, story, lists }: JestConfig) => Emitter;
 export type Output = {
     readonly directory: string;
     readonly emitter: Emitter;

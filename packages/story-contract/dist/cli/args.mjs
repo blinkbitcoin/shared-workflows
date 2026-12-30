@@ -3,6 +3,8 @@ import { fail } from '../domain/errors.mjs';
 import { PATTERN_ORDERS } from '../domain/proposal-batches.mjs';
 /** What propose asks the LLM for. */
 export const PROPOSE_MODES = ['steps', 'classify'];
+/** The phones a Jest story runs as. */
+export const PHONES = ['android', 'ios'];
 export const USAGE = `Usage: story-contract import --config <path> [--ref <ref>] [--check] [--skip-unavailable]
        story-contract verify --config <path>
        story-contract compile --config <path> [--check] [--strict] [--area <area>] [--id <id>]
@@ -11,6 +13,10 @@ export const USAGE = `Usage: story-contract import --config <path> [--ref <ref>]
                           [--area <area>] [--id <id>] [--coverage]
        story-contract run --config <path> --web [--shots] [--workers <n>]
                           [--area <area>] [--id <id>]
+       story-contract run --config <path> --jest [--phone android|ios] [--workers <n>]
+                          [--area <area>] [--id <id>]
+       every run also takes [--smoke] [--without <requirement>]… [--shard <n>/<total>]
+                          [--reports <directory>]
        story-contract propose --config <path> --llm [--mode steps|classify] [--top <n>]
                               [--order unlock|frequency] [--area <area>] [--dry-run]
                               [--provider <name>] [--max-cost <usd>] [--max-requests <n>]
@@ -31,7 +37,9 @@ export const USAGE = `Usage: story-contract import --config <path> [--ref <ref>]
                       <reports>/run.json; any red fails. With --runtime --llm, a scenario the
                       step library leaves pending may be planned by the LLM, unreviewed.
                       With --web, play them in a browser instead, on the app's web build
-                      (contract.web), and write <reports>/run-web.json.
+                      (contract.web), and write <reports>/run-web.json. With --jest, run the
+                      generated tests in the app's Jest (contract.jest), as an Android phone
+                      and then as an iPhone, and write <reports>/run-jest.json.
   propose             Ask an LLM for step definitions and overrides for the pending patterns
                       that complete the most scenarios, checked and written to proposed/ for
                       review; with --mode classify, for the namespaces of the scenarios
@@ -76,7 +84,15 @@ export const USAGE = `Usage: story-contract import --config <path> [--ref <ref>]
   --web               run: play the stories in a browser, on the app's web build.
   --shots             run --web: keep a picture of every screen a story checks, under
                       <reports>/web-shots.
-  --workers <n>       run --web: how many stories play at once (default contract.web.workers).
+  --workers <n>       run --web, --jest: how many stories play at once (default
+                      contract.web.workers, or what Jest picks for the computer).
+  --jest              run: the generated story tests, in the app's Jest.
+  --phone <phone>     run --jest: only as one phone, android or ios (default both).
+  --smoke             run: only the stories of contract.smoke.
+  --without <need>    run: leave out the stories that need this, such as credentials:payments;
+                      may be given more than once.
+  --shard <n>/<total> run: only part n of the stories, to split a run between machines.
+  --reports <dir>     run: where its report and artifacts go (default contract.reports).
   --port <port>       fixtures: the port to listen on (default 4010, what the fixture script
                       calls when the flow is given no STORY_FIXTURES_URL; 0 picks a free one).
   -h, --help          Show this help.`;
@@ -103,6 +119,12 @@ const OPTIONS = {
     web: { type: 'boolean', default: false },
     shots: { type: 'boolean', default: false },
     workers: { type: 'string' },
+    jest: { type: 'boolean', default: false },
+    phone: { type: 'string' },
+    smoke: { type: 'boolean', default: false },
+    without: { type: 'string', multiple: true },
+    shard: { type: 'string' },
+    reports: { type: 'string' },
     help: { type: 'boolean', short: 'h', default: false },
 };
 const parse = (argv) => {
@@ -138,6 +160,15 @@ const portOf = (value) => {
 const oneOf = (choices, option, value) => choices.includes(value)
     ? value
     : fail('usage', `--${option} takes ${choices.join(' or ')}, not "${value}"`);
+/** `2/4`, the second of four parts, or null when the option is not given. */
+const shardOf = (value) => {
+    if (value === undefined)
+        return null;
+    const [, index = 0, total = 0] = (/^(\d+)\/(\d+)$/.exec(value) ?? []).map(Number);
+    return index >= 1 && index <= total
+        ? { index, total }
+        : fail('usage', `--shard takes a part and how many there are, as 2/4, not "${value}"`);
+};
 /** Commands that take one operand after their name. */
 const OPERANDS = new Set(['accept']);
 const operandOf = (positionals) => {
@@ -147,6 +178,15 @@ const operandOf = (positionals) => {
         fail('usage', `one command at a time, not "${positionals.join(' ')}"\n\n${USAGE}`);
     return operand ?? null;
 };
+/** What a run takes, and the Jest one runs as. */
+const runTakes = (values) => ({
+    jest: values.jest,
+    phone: values.phone === undefined ? null : oneOf(PHONES, 'phone', values.phone),
+    smoke: values.smoke,
+    without: values.without ?? [],
+    shard: shardOf(values.shard),
+    reports: values.reports ?? null,
+});
 export const parseCliArgs = (argv) => {
     const { values, positionals } = parse(argv);
     const target = operandOf(positionals);
@@ -176,5 +216,6 @@ export const parseCliArgs = (argv) => {
         web: values.web,
         shots: values.shots,
         workers: whole(values.workers, 'workers'),
+        ...runTakes(values),
     };
 };

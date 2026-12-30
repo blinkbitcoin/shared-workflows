@@ -60,7 +60,12 @@ const absolute = (base: string, contract: ContractConfig): ContractConfig => {
     ),
     llmCache: at(contract.llmCache),
     coverage: contract.coverage === null ? null : absoluteCoverage(at, contract.coverage),
-    jest: jest && { ...jest, stories: at(jest.stories), story: at(jest.story) },
+    jest: jest && {
+      ...jest,
+      stories: at(jest.stories),
+      story: at(jest.story),
+      config: orNull(at, jest.config),
+    },
     namespaces:
       contract.namespaces === null
         ? null

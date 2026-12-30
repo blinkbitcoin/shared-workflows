@@ -169,6 +169,22 @@ on:
         description: Consumer-relative script run after the suite, pass or fail (empty skips it)
         type: string
         default: ''
+      suite-command:
+        description: >-
+          Command the Android job runs in the consumer's working directory in
+          place of the Maestro suite, once the emulator, Metro, the mock API and
+          the setup script are up and the app is launched, bounded by
+          suite-timeout-minutes and never rerun. It is given its part of
+          android-shards as WORKFLOWS_SUITE_SHARD. Empty runs the suite.
+        type: string
+        default: ''
+      android-shards:
+        description: >-
+          JSON list of the parts the Android suite is split into, one emulator
+          job each (["1/2","2/2"]); suite-command reads its own part from
+          WORKFLOWS_SUITE_SHARD. The Maestro suite itself is not split.
+        type: string
+        default: '["1/1"]'
       ios-artifact:
         description: Artifact name carrying the packed iOS .app tar between build-ios and ios
         type: string
@@ -599,11 +615,16 @@ jobs:
           overwrite: true
           if-no-files-found: error
   android:
-    name: Android
+    name: Android${{ strategy.job-total != 1 && format(' ({0})', matrix.shard) || '' }}
     needs: build-android
     if: ${{ inputs.android }}
     runs-on: ${{ inputs.linux-runner }}
-    timeout-minutes: 60
+    # A suite command may be a long one; suite-timeout-minutes bounds it.
+    timeout-minutes: ${{ inputs.suite-command != '' && 350 || 60 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.android-shards) }}
     env:
       WORKING_DIRECTORY: ${{ inputs.working-directory }}
       WORKFLOWS_NATIVE_STACK_INPUT: ${{ inputs.native-stack }}
@@ -761,6 +782,8 @@ jobs:
         uses: ReactiveCircus/android-emulator-runner@v2
         env:
           MAESTRO_DRIVER_STARTUP_TIMEOUT: '300000'
+          WORKFLOWS_SUITE_COMMAND: ${{ inputs.suite-command }}
+          WORKFLOWS_SUITE_SHARD: ${{ matrix.shard }}
         with:
           api-level: ${{ inputs.android-api-level }}
           target: default
@@ -799,5 +822,5 @@ jobs:
         if: always()
         uses: ./.workflows/.github/actions/forensics
         with:
-          name: ${{ inputs.android-forensics-artifact }}
+          name: ${{ inputs.android-forensics-artifact }}${{ strategy.job-total != 1 && format('-{0}', strategy.job-index) || '' }}
           junit: ${{ env.WORKFLOWS_OUT }}/maestro/junit.xml
