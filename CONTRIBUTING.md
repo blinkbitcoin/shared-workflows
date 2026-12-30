@@ -301,8 +301,9 @@ names, and the consumer pins not reused for 14 days. It leaves the mirrors,
 the template and the test authority alone, and refuses while a run holds its
 lock. A replay that then misses a removed entry says to record again.
 
-`self-integration.yml` runs both sets on `ubuntu-latest`, a job each, on every
-push to `main`, every night and on dispatch. While one run of `main` is going,
+`self-integration.yml` runs both sets on `ubuntu-latest` on every push to `main`,
+every night and on dispatch. On a push that is three jobs, the default set in two
+halves (`INTEGRATION_PART=1/2` and `2/2`) and the slow one, about 30 minutes. While one run of `main` is going,
 only the newest push after it waits, so a busy hour tests its last commit and
 not each one; a merged release PR always gets a run of its own. A failed run
 opens an issue, which the next green one closes (`self-failing-runs.yml`), and
@@ -314,13 +315,15 @@ commit and migrations, `versions.json`, app-tooling's `package.json`, the
 workflows and composite actions, the scenarios, the images and
 `scripts/integration/`) and then the run id, so it takes the newest store of
 those inputs. Without one, or with recorded TUF metadata (sigstore's or
-GitHub's) past its expiry,
-`scripts/integration/nightly.sh` records first and then replays, and a green
-night on `main` that recorded saves the store with `actions/cache/save` under its own
-run's key: `actions/cache` never saves over a key it restored exactly, so a
+GitHub's) past its expiry, `scripts/integration/nightly.sh` starts from the newest
+store there is and, on a push, records what that lacks while it runs
+(`--record-missing`): one pass, which judges every scenario as a replay does.
+The night records everything and then replays it, about 65 minutes, and a green
+night on `main` saves that store with `actions/cache/save` under its own
+run's key. Only a store proven by a replay is saved, so a push never fails on
+a bad one. The key is the run's own because `actions/cache` never saves over a key it restored exactly, so a
 fixed key would throw every re-record away and record again each night. The runner's
-4 CPUs and 16 GB give one cell at a time with every act cache cold, about 40
-minutes, so the job sets `INTEGRATION_RUN_LIMIT_SECONDS=0` (the 600 seconds a
+4 CPUs and 16 GB give one cell at a time with every act cache cold, so the job sets `INTEGRATION_RUN_LIMIT_SECONDS=0` (the 600 seconds a
 laptop replay is held to) and is held to its 150-minute timeout instead. Each of
 the run's settings there (`INTEGRATION_RUN_LIMIT_SECONDS`,
 `INTEGRATION_SCENARIO_TIMEOUT_SECONDS`,
@@ -330,7 +333,8 @@ repository variable of the same name when one is defined, so a night can be
 tuned without a commit; without one it keeps the workflow's value, or
 `run.sh`'s default. A
 failed night uploads `.integration/`, without the run repositories, as
-`integration-runs-<set>`.
+`integration-runs-<set>-<job>`. Its failure has an issue of its own, `Failing: Self
+integration (nightly)`, since a push that passes says nothing about the recording.
 
 Watch a run from a second terminal while it goes:
 

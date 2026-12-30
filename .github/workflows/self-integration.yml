@@ -17,22 +17,27 @@ name: Self integration
 # the consumer pin, the mirror), and the scripts that name what a job
 # downloads (the scanners' rule packs in scripts/security, the Maestro and
 # bundletool installers, the Android SDK packages, the tool pins' script
-# copy). A key with no exact hit records first and then replays
-# (scripts/integration/nightly.sh); a failed night saves nothing, so the next
-# records again.
+# copy). With no exact hit, a push records what the newest store lacks as it
+# runs, in one pass. The night records everything and then replays it, and only
+# then saves the store (scripts/integration/nightly.sh); a failed night saves
+# nothing, so the next records again.
 #
 # GitHub's runner has 4 CPUs and 16 GB, so run.sh runs one cell at a time, with
 # every act cache cold; INTEGRATION_RUN_LIMIT_SECONDS=0 lifts the 600 seconds a
 # replay is held to on a laptop, and timeout-minutes is the ceiling here.
 # INTEGRATION_MAX_LOAD=0 starts the run whatever the load: the runner runs
 # nothing else, and its own setup steps are what loads it.
-# Two jobs side by side, one per set. The slow set is publish-internal, the only
-# caller of build-android.yml. INTEGRATION_ACCEPT_ANDROID_LICENSES=1 agrees to
+# On a push three jobs side by side: the default set in two parts and the slow
+# set, publish-internal, the only caller of build-android.yml. That one build
+# is what the run takes, so more parts would not end it sooner. The night takes
+# each set whole, for one store a set: a store is about 2.5 GB of the 10 GB
+# GitHub keeps for the repository. INTEGRATION_ACCEPT_ANDROID_LICENSES=1 agrees to
 # the licences of the Android SDK it provisions.
 #
 # On every push to main as well, because a release is tagged only when its code
 # passed here (scripts/self/release-tested.sh): self-release.yml runs
-# again when a run ends, and sends out the release that waited for it.
+# again when a run ends, and sends out the release that waited for it. The
+# night's jobs have a name of their own, since they judge the store, not a release.
 on:
   push:
     branches: [main]
@@ -44,24 +49,23 @@ on:
 # One run a branch at a time, never cut short; of the pushes that come meanwhile
 # only the newest is tested, since GitHub keeps one waiting run a group. A merged
 # release has a group of its own: that commit is what gets tagged, so its run is
-# never the one passed over.
+# never the one passed over. The night has one too, so no push waits for it.
 concurrency:
   group: >-
-    self-integration-${{ startsWith(github.event.head_commit.message, 'chore(main): release') && github.sha || github.ref }}
+    self-integration-${{ github.event_name == 'schedule' && 'nightly' || startsWith(github.event.head_commit.message, 'chore(main): release') && github.sha || github.ref }}
   cancel-in-progress: false
 permissions:
   contents: read
 jobs:
   scenarios:
-    name: Scenarios (${{ matrix.set }})
+    name: ${{ github.event_name == 'schedule' && 'Recordings' || 'Scenarios' }} (${{ matrix.set }}${{ matrix.part && format(' {0}', matrix.part) || '' }})
     strategy:
       fail-fast: false
       matrix:
-        set: [default, slow]
+        include: ${{ fromJSON(github.event_name == 'schedule' && '[{"set":"default"},{"set":"slow"}]' || '[{"set":"default","part":"1/2"},{"set":"default","part":"2/2"},{"set":"slow"}]') }}
     runs-on: ubuntu-latest
-    # A replay is about 40 minutes here (826 s of cells on the Mac, one at a
-    # time, about 2.5 times slower cold on 4 CPUs, plus building the images);
-    # a night that records first runs twice. 150 covers that with margin.
+    # A push takes about 30 minutes, a night that records first about 65: it
+    # runs every scenario twice. 150 covers that with margin.
     timeout-minutes: 150
     # Each tunable takes the repository variable of the same name when one is
     # defined (Settings → Secrets and variables → Actions → Variables), else
@@ -69,7 +73,9 @@ jobs:
     # (scripts/integration/run.sh says what each means and its default).
     env:
       INTEGRATION_RUN_LIMIT_SECONDS: ${{ vars.INTEGRATION_RUN_LIMIT_SECONDS || '0' }}
-      INTEGRATION_NIGHTLY_SET: ${{ matrix.set }}
+      SET: ${{ matrix.set }}
+      INTEGRATION_PART: ${{ matrix.part }}
+      INTEGRATION_PROVE: ${{ github.event_name == 'schedule' }}
       INTEGRATION_ACCEPT_ANDROID_LICENSES: '1'
       INTEGRATION_SCENARIO_TIMEOUT_SECONDS: ${{ vars.INTEGRATION_SCENARIO_TIMEOUT_SECONDS || '' }}
       INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS: ${{ vars.INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS || '' }}
@@ -122,7 +128,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: integration-runs-${{ matrix.set }}
+          name: integration-runs-${{ matrix.set }}-${{ strategy.job-index }}
           overwrite: true
           path: |
             .integration/

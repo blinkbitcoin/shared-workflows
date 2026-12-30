@@ -1568,6 +1568,36 @@ exec /bin/cat \"\$@\""
   contains "$output" "PASS long" || fail "a slow scenario named on the command line did not run: $output"
 }
 
+@test "INTEGRATION_PART deals a set out so that its parts together run every scenario once, and leaves a named one alone" {
+  local name part ran=""
+  for name in a b c; do scenario "$name"; done
+  scenario long
+  printf '{"set": "slow", "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/long/expect.json"
+  for part in 1/2 2/2; do
+    INTEGRATION_PART="$part" run bash "$SCRIPT"
+    [ "$status" -eq 0 ] || fail "$part: status $status: $output"
+    ran+="$part:$(sed -n 's/^PASS \([a-z]*\) .*/\1/p' <<< "$output" | sort | paste -sd, -) "
+  done
+  [ "$ran" = "1/2:a,c 2/2:b,hello " ] || fail "the parts ran: $ran"
+  INTEGRATION_PART=2/2 run bash "$SCRIPT" a
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  contains "$output" "PASS a" || fail "a named scenario is left to its part: $output"
+}
+
+@test "an INTEGRATION_PART that is no part, or one with no scenario, exits 2 before anything starts" {
+  local part
+  scenario a
+  for part in 3/2 0/2 1/0 2 half; do
+    INTEGRATION_PART="$part" run bash "$SCRIPT"
+    [ "$status" -eq 2 ] || fail "$part: status $status: $output"
+    contains "$output" "INTEGRATION_PART=$part: N/M" || fail "$part is not named: $output"
+  done
+  INTEGRATION_PART=9/9 run bash "$SCRIPT"
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "no scenario in the default set, part 9/9" || fail "the empty part is not named: $output"
+  [ -z "$(docker_calls 'network create')" ] || fail "a network was created: $(stub_calls docker)"
+}
+
 @test "a SET that is neither default nor slow, or a set with no scenario, exits 2 before anything starts" {
   SET=fast run bash "$SCRIPT"
   [ "$status" -eq 2 ] || fail "status $status: $output"

@@ -457,7 +457,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
     Note over pr: the pull_request run GitHub creates for a GITHUB_TOKEN-opened PR gets no job and is noise
     pr->>main: squash merge
     main->>rel: push to main
-    main->>main: self-integration.yml runs both sets on the push
+    main->>main: self-integration.yml runs both sets on the push, the default one in two halves
     rel->>rel: release job (release-tested.sh) tags nothing until the merged code passed both sets
     main->>rel: the end of that run starts self-release.yml again, so a release that waited goes out
     rel->>tags: release job makes the tag and its release on the merged commit

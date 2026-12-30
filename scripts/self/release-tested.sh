@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # self-release.yml's release step: tag a merged release PR once its code passed
 # the integration scenarios on main (self-integration.yml, a check per set named
-# "Scenarios (<set>)"), and only then.
+# "Scenarios (<set>)", a set in parts one per part), and only then.
 #
 # The tests are main's, not the release PR's: release-please writes version
 # numbers and changelogs and nothing else, so a commit that changes only those
@@ -51,7 +51,7 @@ esac
 require_cmd gh jq
 require_env GH_REPO:owner/name
 
-sets=(default slow)
+sets=("default 1/2" "default 2/2" slow)
 
 # own_result SHA - passed, waiting, or "failed <sets>", from SHA's own checks.
 # In a set, the newest finished check decides; then a running one means wait,
