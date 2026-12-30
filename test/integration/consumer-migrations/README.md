@@ -25,7 +25,9 @@ template's `app.config.ts` in
 `packages/app-tooling/test/fixtures/platform-versions-types/`, `FASTLANE_VERSION`
 in `scripts/integration/fake-github-api.mjs` when the template's `Gemfile.lock`
 has another fastlane, and the build number the release scenarios name
-(`v0.10.3-build.1274`: the template's commits plus one, plus 1000).
+(`v0.10.3-build.1274`: the template's commits plus one, plus 1000). That number
+is also inside the `build-info.json` assets of the scenarios' `github.json`,
+where it is base64 and a text search does not find it.
 
 A patch here is for what the template must change to take this tooling, never
 for what the template keeps as a placeholder on purpose. Copy an app writes

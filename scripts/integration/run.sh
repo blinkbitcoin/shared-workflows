@@ -1521,6 +1521,9 @@ run_cell() {
   record_addresses "$network" "$fakes_dir/job-addresses" &
   recorder_pid=$!
   # gh 2.105 sends sampled telemetry to cafe.github.com, a sink hit: GH_TELEMETRY=false turns it off (gh help environment).
+  # --concurrent-jobs 1: act keeps the --local-repository checkouts in a map
+  # its jobs share without a lock, so two jobs at once now and then end it with
+  # "concurrent map read and map write" (nektos/act#6055, open at 0.2.99).
   docker run --rm --name "$network-act" --network "$network" --dns "$sink_address" \
     -e ACT_DISABLE_VERSION_CHECK=1 \
     -v /var/run/docker.sock:/var/run/docker.sock \
@@ -1538,6 +1541,7 @@ run_cell() {
     --container-architecture "$cell_platform" \
     --pull=false \
     --rm \
+    --concurrent-jobs 1 \
     --network "$network" \
     --container-daemon-socket - \
     --container-options "$container_options" \
