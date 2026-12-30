@@ -56,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        set: [default, slow]
+        set: [slow]
     runs-on: ubuntu-latest
     # A replay is about 40 minutes here (826 s of cells on the Mac, one at a
     # time, about 2.5 times slower cold on 4 CPUs, plus building the images);

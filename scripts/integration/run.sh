@@ -545,7 +545,7 @@ package_hosts=(
   repo.reactnative.dev services.gradle.org downloads.gradle.org
   objects.githubusercontent.com release-assets.githubusercontent.com nodejs.org mise.jdx.dev
   semgrep.dev pypi.org files.pythonhosted.org tuf-repo-cdn.sigstore.dev tuf-repo.github.com mise-versions.jdx.dev
-  mise-java.jdx.dev reactnative.directory storage.googleapis.com api.expo.dev exp.host api.osv.dev
+  raw.githubusercontent.com mise-java.jdx.dev reactnative.directory storage.googleapis.com api.expo.dev exp.host api.osv.dev
 )
 llm_hosts=(api.openai.com api.anthropic.com)
 store_hosts=(

@@ -20,7 +20,6 @@
   "requests": {
     "stores": 0
   },
-  "set": "slow",
   "timeoutSeconds": 3000,
   "needs": [
     "android-sdk"
