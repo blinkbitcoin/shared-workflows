@@ -1686,13 +1686,14 @@ An app's user stories, written with
 
 ```yml
   # The user stories. Each is off, smoke (a few that touch the most) or full.
+  # Jest also affected: on a pull request the stories the change can affect, elsewhere all.
   # What is on here blocks the pull request.
   stories:
     name: Stories
     needs: unit
     uses: blinkbitcoin/shared-workflows/.github/workflows/test-stories.yml@<sha> # vX.Y.Z
     with:
-      jest: full
+      jest: affected
       browser: 'off'
       emulator: 'off'
       jest-shards: 4
@@ -1716,10 +1717,10 @@ The app has the scripts that page names, `stories:jest`, `stories:browser` and
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `repository`, `ref`, `working-directory`, `linux-runner`, `macos-runner`, `native-cache-version` | (as above) | — |
-| `jest` | `off` | The stories in Jest: `off`, `smoke` (the configuration's `contract.smoke`) or `full`. Any other word fails the `Plan` job |
+| `jest` | `off` | The stories in Jest: `off`, `smoke` (the configuration's `contract.smoke`), `affected` ([only the stories a change can affect](#only-the-stories-a-change-can-affect)) or `full`. Any other word fails the `Plan` job |
 | `browser` | `off` | The stories in a browser: `off`, `smoke` or `full` |
 | `emulator` | `off` | The stories on an Android emulator: `off`, `smoke` or `full` |
-| `jest-shards` | `1` | How many machines a full Jest run is split over, for each of the two phones. A smoke run always takes one |
+| `jest-shards` | `1` | How many machines a full or affected Jest run is split over, for each of the two phones. A smoke run always takes one |
 | `browser-shards` | `1` | How many machines a full browser run is split over |
 | `emulator-shards` | `1` | How many emulators a full run is split over |
 | `keep-going` | `false` | Start the next adapter although the one before it failed |
@@ -1742,6 +1743,27 @@ characters, and is blanked out of the reports before they are uploaded; a pictur
 shows one is not. A line whose value is empty (`PAY_KEY=${{ secrets.PAY_KEY }}` where that secret
 is not there) counts as a missing secret. Name the requirements that need them in `needs-secrets`. A Dependabot pull request
 reads the repository's Dependabot secrets, so set it there too.
+
+#### Only the stories a change can affect
+
+`jest: affected` keeps a pull request to the stories its change can break, and runs them all
+everywhere else: on a push to the default branch, in the merge queue, by hand. Let a release wait
+for that run, for what the selection could miss is found there.
+
+- **The record.** A run of all the stories notes which of the app's files each story ran a
+  function of. The default branch keeps the record in the Actions cache.
+- **The change.** Everything that differs between the recorded commit and the pull request as it
+  would be merged, so also what was merged since.
+- **What runs.** The stories that ran a changed file, or whose own test changed; for a changed
+  text, those that name it as it was or as it is; those that were red or new when the record was
+  made; and the smoke set. A change to types, comments, unit tests or Markdown alone affects none.
+- **When it cannot tell, every story runs.** That is a changed file no story ran and that is not
+  new code (`pnpm-lock.yaml`, a Babel configuration, a module of constants), no record yet, or a
+  recorded commit that cannot be fetched. The summary names the file or the reason. Name the files
+  no story in Jest reads, such as `ios/**`, in the configuration's `contract.jest.ignore`.
+
+What it cannot see: a story that would run the changed file only because of the change, and a
+change outside the repository, such as the backend's image.
 
 ### `build-web.yml`
 

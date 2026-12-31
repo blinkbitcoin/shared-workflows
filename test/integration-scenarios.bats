@@ -15,6 +15,7 @@ WORKFLOWS="$BATS_TEST_DIRNAME/../.github/workflows"
 UNCOVERED=(
   build-ios.yml     # macOS-only: the harness runs Linux containers; self-smoke.yml runs it weekly, unsigned
   test-e2e.yml      # needs an emulator or a simulator; self-smoke.yml runs its Android jobs weekly on GitHub's own machines
+  test-stories.yml  # needs an app with user stories and its backend, and the fixture consumer has neither; every pull request of an app that has them runs it
 )
 
 # Scenarios that prove the harness itself and call no workflow.

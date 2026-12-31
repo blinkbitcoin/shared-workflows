@@ -123,6 +123,8 @@ Every run, whatever plays it, also takes:
 - `--without <requirement>`: leaves out the stories that need it, such as
   `credentials:payments` on a machine without the key, and counts them in the report
   (`leftOut`). It may be given more than once. A requirement no story has fails the run.
+- `--affected <record>`, for `--jest` alone: only the stories a change can affect, by a record
+  `--record` wrote ([jest.md](jest.md#only-what-a-change-can-affect)).
 - `--shard <n>/<total>`: only part `n` of the stories. The stories are dealt out in turn by
   name, so machines that each run one part run every story once between them.
 - `--reports <directory>`: writes the report and the artifacts there instead of in

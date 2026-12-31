@@ -43,6 +43,7 @@ its reason.
      stories: 'jest/stories',
      story: 'jest/story.ts', // the app's module below
      config: 'jest/jest.config.ts', // the Jest configuration of step 4
+     ignore: ['ios/**', 'android/**'], // optional: files no story in Jest reads (--affected)
    },
    ```
 
@@ -124,6 +125,36 @@ story-contract run --jest --config story-contract.config.mts --id send-076 --pho
   with the reason). A run that does not get to its end leaves no report.
 
 `--smoke`, `--without`, `--shard` and `--reports` work as for every run ([cli](cli.md)).
+
+### Only what a change can affect
+
+```sh
+story-contract run --jest --config story-contract.config.mts --record
+story-contract run --jest --config story-contract.config.mts --affected reports/files-run.json
+```
+
+`--record` also writes `<reports>/files-run.json`: the commit, and for each story that passed the
+app's files it ran. A file counts when a function of its own is called; loading it does not, for
+an app loads all its screens when it starts. The app's root is the directory `story-contract` runs
+in, and the configuration's `rootDir`.
+
+`--affected` takes such a record and compares the working tree with its commit, which git must
+have. It runs:
+
+- the stories that ran a changed file, or whose generated test changed;
+- for a file of texts (an object of strings and lists of strings, in TypeScript or JSON), the
+  stories that name a changed text, as it was or as it is;
+- the stories the record does not have: new since, or red then;
+- the smoke set (`contract.smoke`), when there is one.
+
+A file whose code is the same without its types and comments has not changed. Markdown, `docs/`,
+unit tests and `contract.jest.ignore` are passed over. A new module is judged by what loads it,
+which changed too. Any other file no story is recorded to run means every story runs, as it does
+without a record or its commit; the run says why, and so does `affected` in `run-jest.json`
+(`of`, how many stories could run, and `why`, null when they were picked).
+
+A story that would run a changed file only because of the change is not seen: run them all
+before a release.
 
 ## What `compile` writes
 

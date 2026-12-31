@@ -262,7 +262,7 @@ case "$1" in
         # FAKE_ACT_FIRST: a file of act log lines written before anything
         # else (before blocking, too); FAKE_ACT_TICKS: that many progress
         # lines, half a second apart.
-        [ -z "${FAKE_ACT_FIRST:-}" ] || cat "$FAKE_ACT_FIRST"
+        [ -z "${FAKE_ACT_FIRST:-}" ] || sed "s/@NOW@/$(date -u +%Y-%m-%dT%H:%M:%SZ)/" "$FAKE_ACT_FIRST"
         ticks="${FAKE_ACT_TICKS:-0}"
         while [ "$ticks" -gt 0 ]; do
           echo '{"level":"info","job":"caller/Build/Build","step":"Build","msg":"still building"}'
@@ -731,7 +731,7 @@ BODY
   scenario first
   printf '{"set": "slow", "timeoutSeconds": 3000, "jobTimeoutSeconds": {"*": 5}, "jobs": {}}\n' > "$WORKFLOWS_INTEGRATION_SCENARIOS/first/expect.json"
   # Started now: 5 s would stop it within the 7 s of ticks, 5 x 3 does not.
-  INTEGRATION_COLD_FACTOR=3 FAKE_ACT_FIRST="$(act_jobs "{\"level\":\"info\",\"time\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"job\":\"caller/Build/Build\",\"jobID\":\"build\",\"msg\":\"compiling\"}")" \
+  INTEGRATION_COLD_FACTOR=3 FAKE_ACT_FIRST="$(act_jobs '{"level":"info","time":"@NOW@","job":"caller/Build/Build","jobID":"build","msg":"compiling"}')" \
     FAKE_ACT_TICKS=14 run bash "$SCRIPT" first
   [ "$status" -eq 0 ] || fail "a cold run was held to the warm limit: status $status: $output"
   contains "$output" "its act cache cold, its jobs' own limits x3" || fail "the cold factor is not said: $output"
