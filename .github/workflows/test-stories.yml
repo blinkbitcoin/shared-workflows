@@ -169,7 +169,7 @@ jobs:
           STORIES_NEEDS_SECRETS: ${{ inputs.needs-secrets }}
           STORIES_SECRETS: ${{ secrets.stories-secrets }}
           STORIES_PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
-          STORIES_FROM_FORK: 'true'
+          STORIES_FROM_FORK: 'false'
         run: bash .workflows/scripts/e2e/stories-plan.sh
   # Cheapest first: each adapter starts only when the cheaper one before it
   # passed or is off, unless keep-going says to run them all.
