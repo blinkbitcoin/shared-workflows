@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/blinkbitcoin/shared-workflows/compare/story-contract-v0.4.0...story-contract-v0.5.0) (2026-12-31)
+
+
+### Features
+
+* **workflows:** start the Jest stories with the code an earlier run compiled ([#350](https://github.com/blinkbitcoin/shared-workflows/issues/350)) ([f4bfa5f](https://github.com/blinkbitcoin/shared-workflows/commit/f4bfa5fbebb49e4af7102a75bbb18ebf118a673d))
+
 ## [0.4.0](https://github.com/blinkbitcoin/shared-workflows/compare/story-contract-v0.3.1...story-contract-v0.4.0) (2026-12-31)
 
 
