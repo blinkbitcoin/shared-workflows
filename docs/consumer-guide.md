@@ -1711,6 +1711,8 @@ blocking anything.
 
 The app has the scripts that page names, `stories:jest`, `stories:browser` and
 `stories:emulator`: `story-contract run --config <config>` with `--jest`, `--web` or neither.
+The browser stories run in the machine's own Google Chrome, which GitHub's machines have; the app
+installs `playwright-core` and no browser. A self-hosted machine needs Chrome installed.
 
 | Input | Default | Meaning |
 | --- | --- | --- |

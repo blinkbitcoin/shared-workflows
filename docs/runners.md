@@ -764,7 +764,9 @@ job of the user stories, falling back to `ubuntu-latest` when it is unset:
 label to the app's `.github/actionlint.yaml`
 ([Self-hosted runners](#self-hosted-runners)). Never point a test-e2e.yml
 caller at runners labelled `no-android-e2e`: a self-hosted value of
-`WORKFLOWS_LINUX_RUNNER` must not be one. Keep the release builds
+`WORKFLOWS_LINUX_RUNNER` must not be one. The setup installs no Google Chrome, which
+the browser stories of `test-stories.yml` run in: install it on the machine
+before turning `browser` on there. Keep the release builds
 (`build-android.yml` with the upload key, every `publish-*` workflow) on
 hosted runners: put no signing keys or store credentials on the machine.
 
