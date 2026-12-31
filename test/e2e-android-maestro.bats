@@ -113,6 +113,16 @@ maestro_calls() { grep '^maestro ' "$CALLS"; }
   [ "$(maestro_calls | wc -l | tr -d ' ')" -eq 1 ] || fail "reran a hung suite: $(maestro_calls)"
 }
 
+@test "a suite command runs in the app in place of the Maestro suite, once, and its status is the job's" {
+  WORKFLOWS_SUITE_COMMAND='pwd > "$WORKFLOWS_OUT/ran-in"; echo ran >> "$CALLS"; exit 3' suite
+  [ "$status" -eq 3 ] || fail "expected the command's 3, got $status: $output"
+  [ -z "$(maestro_calls)" ] || fail "ran the Maestro suite too: $(maestro_calls)"
+  [ "$(grep -c '^ran$' "$CALLS")" -eq 1 ] || fail "ran it more than once: $(cat "$CALLS")"
+  [ "$(cat "$WORKFLOWS_OUT/ran-in")" -ef "$GITHUB_WORKSPACE" ] || fail "ran in $(cat "$WORKFLOWS_OUT/ran-in")"
+  contains "$(cat "$CALLS")" "am start -n com.example.app/.MainActivity" || fail "the app was not launched first: $(cat "$CALLS")"
+  traced "$output" "Suite command (bound 10m)"
+}
+
 @test "a green suite that ran no flows fails" {
   MAESTRO_TESTS=0 suite
   [ "$status" -ne 0 ] || fail "passed with no flows: $output"
@@ -148,6 +158,8 @@ maestro_calls() { grep '^maestro ' "$CALLS"; }
 
 @test "no flows directory fails, naming it" {
   rmdir "$GITHUB_WORKSPACE/.maestro"
+  WORKFLOWS_SUITE_COMMAND=true suite
+  [ "$status" -eq 0 ] || fail "a suite command, which brings its own flows, exited $status: $output"
   suite
   [ "$status" -ne 0 ] || fail "ran without flows: $output"
   contains "$output" "no flows directory at" || fail "output: $output"

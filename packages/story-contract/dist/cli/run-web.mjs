@@ -44,18 +44,23 @@ const runnerOf = (runtime, args, { contract, web, refused }) => webFlowRunner({
     shots: args.shots ? `${contract.reports}/${WEB_SHOTS_DIR}` : null,
     refused,
 });
-export const executeWebRun = async (args, runtime, { contract, outcomes }) => {
-    const web = contract.web ?? fail('config', 'run --web needs a contract.web section');
-    const file = `${contract.reports}/${WEB_RUN_FILE}`;
-    // A run that does not get to its end leaves no report, rather than the last one's.
-    await runtime.fs.remove(file);
-    warnOfUnused(args, runtime, { web, outcomes });
+/** What a browser can show, and what it cannot, each named with its reason. */
+const drawable = (runtime, web, outcomes) => {
     const drawn = outcomes.filter((outcome) => reasonOf(web, outcome) === undefined);
     const notDrawn = outcomes
         .filter((outcome) => !drawn.includes(outcome))
         .map((outcome) => ({ id: variantName(outcome), reason: reasonOf(web, outcome) }));
     for (const { id, reason } of notDrawn)
         runtime.logger.warn(`not in a browser: ${id}: ${reason}`);
+    return { drawn, notDrawn };
+};
+export const executeWebRun = async (args, runtime, { contract, outcomes, every, leftOut }) => {
+    const web = contract.web ?? fail('config', 'run --web needs a contract.web section');
+    const file = `${contract.reports}/${WEB_RUN_FILE}`;
+    // A run that does not get to its end leaves no report, rather than the last one's.
+    await runtime.fs.remove(file);
+    warnOfUnused(args, runtime, { web, outcomes: every });
+    const { drawn, notDrawn } = drawable(runtime, web, outcomes);
     const refused = new Set();
     const { directory } = await runRuntime({ fs: runtime.fs, emitter: webPlanEmitter() }, drawn);
     try {
@@ -72,7 +77,7 @@ export const executeWebRun = async (args, runtime, { contract, outcomes }) => {
         const keptFrom = [...refused].toSorted();
         if (keptFrom.length > 0)
             runtime.logger.info(`the page was kept from: ${keptFrom.join(', ')}`);
-        await runtime.fs.write(file, toBytes(runJson(result, [], { notDrawn, refused: keptFrom })));
+        await runtime.fs.write(file, toBytes(runJson(result, [], { notDrawn, refused: keptFrom, leftOut })));
         const red = result.rows.filter((row) => row.status.kind === 'red').length;
         if (red > 0)
             fail('red', `${red} flows red (${file})`);

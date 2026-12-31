@@ -12,6 +12,7 @@ const ROW = {
   variant: { name: 'send-001--pay', outcome: outcome(), plan: null as never },
   status: { kind: 'red', reason: 'no' },
   retried: false,
+  infrastructure: false,
   artifacts: null,
   warnings: [],
 } as RunRow;

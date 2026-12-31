@@ -251,6 +251,7 @@ test('every profile in the real contract is titled by a workflow, not by its bar
     checks: '`check.yml`',
     unit: '`test-unit.yml`',
     e2e: '`test-e2e.yml`',
+    stories: '`test-stories.yml`',
     web: '`build-web.yml`',
     badges: '`publish-badges.yml`',
     'code-scanning': '`check-code-scanning.yml`',

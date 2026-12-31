@@ -2,7 +2,7 @@ import path from 'node:path';
 import { parseImportConfig } from '../domain/config.mjs';
 import { parseContractConfig } from '../domain/contract-config.mjs';
 import { fail } from '../domain/errors.mjs';
-import { USAGE } from './args.mjs';
+import { USAGE } from './usage.mjs';
 /** A module's default export; a module that does not load is a config error naming it. */
 export const loadDefault = async (runtime, file) => {
     try {
@@ -43,7 +43,12 @@ const absolute = (base, contract) => {
         fixtureFlows: Object.fromEntries(Object.entries(contract.fixtureFlows).map(([name, flow]) => [name, at(flow)])),
         llmCache: at(contract.llmCache),
         coverage: contract.coverage === null ? null : absoluteCoverage(at, contract.coverage),
-        jest: jest && { ...jest, stories: at(jest.stories), story: at(jest.story) },
+        jest: jest && {
+            ...jest,
+            stories: at(jest.stories),
+            story: at(jest.story),
+            config: orNull(at, jest.config),
+        },
         namespaces: contract.namespaces === null
             ? null
             : { ...contract.namespaces, overrides: at(contract.namespaces.overrides) },

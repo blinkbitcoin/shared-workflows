@@ -40,6 +40,12 @@ at_exit cleanup
 workflows_run_hook WORKFLOWS_E2E_SETUP_SCRIPT || die "WORKFLOWS_E2E_SETUP_SCRIPT failed"
 bash "$HERE/app-launch.sh" android || die "app-launch.sh android failed"
 
+# An app whose flows another program runs (test-stories.yml's stories) names it.
+if [ -n "${WORKFLOWS_SUITE_COMMAND:-}" ]; then
+  run_suite_command
+  exit "$?"
+fi
+
 # Several self-hosted Linux runners on one machine each boot an emulator, and
 # the machine's one adb server sees them all, so the runner's .env names its
 # own with ANDROID_SERIAL (emulator-<port>). adb reads it itself; Maestro is

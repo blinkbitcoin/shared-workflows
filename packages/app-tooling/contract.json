@@ -21,6 +21,7 @@
     "checks": { "workflows": ["check.yml"], "withoutCaller": true, "makeCi": true },
     "unit": { "workflows": ["test-unit.yml"], "withoutCaller": true, "makeCi": true },
     "e2e": { "workflows": ["test-e2e.yml"] },
+    "stories": { "workflows": ["test-stories.yml"] },
     "web": { "workflows": ["build-web.yml"] },
     "badges": { "workflows": ["publish-badges.yml"] },
     "code-scanning": { "workflows": ["check-code-scanning.yml"] },
@@ -498,6 +499,23 @@
       "severity": "required",
       "fix": "Add a \"test:e2e:web\" script that honours PLAYWRIGHT_SKIP_EXPORT=1 and tests the existing dist/ export rather than making its own, or pass playwright: false.",
       "guide": "the-web-build--e2e-contract"
+    },
+    {
+      "id": "caller-path.stories",
+      "kind": "caller-path",
+      "target": [
+        "test-stories.yml:config",
+        "test-stories.yml:setup-script",
+        "test-stories.yml:teardown-script",
+        "test-stories.yml:services-script"
+      ],
+      "profile": "stories",
+      "neededBy": "test-stories.yml, through scripts/e2e/run-stories.sh and scripts/e2e/run-hook.sh",
+      "toggle": null,
+      "defaultOn": true,
+      "severity": "required",
+      "fix": "An input that names a file which does not exist stops the run before any story starts. Leave a script input empty if you ship no such script.",
+      "guide": "test-storiesyml"
     },
     {
       "id": "package-dep.test-e2e-web",

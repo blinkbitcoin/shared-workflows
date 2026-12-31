@@ -1,6 +1,6 @@
 import { type ImportConfig } from '../domain/config.mts';
 import { type ContractConfig } from '../domain/contract-config.mts';
-import { type CliArgs } from './args.mts';
+import type { CliArgs } from './args.mts';
 import type { Runtime } from './runtime.mts';
 export type LoadedConfig = {
     readonly config: ImportConfig;

@@ -3,8 +3,9 @@ import { type ImportConfig, parseImportConfig } from '../domain/config.mts';
 import { type ContractConfig, parseContractConfig } from '../domain/contract-config.mts';
 import type { CoverageConfig } from '../domain/coverage-config.mts';
 import { fail } from '../domain/errors.mts';
-import { type CliArgs, USAGE } from './args.mts';
+import type { CliArgs } from './args.mts';
 import type { Runtime } from './runtime.mts';
+import { USAGE } from './usage.mts';
 
 export type LoadedConfig = {
   readonly config: ImportConfig;
@@ -60,7 +61,12 @@ const absolute = (base: string, contract: ContractConfig): ContractConfig => {
     ),
     llmCache: at(contract.llmCache),
     coverage: contract.coverage === null ? null : absoluteCoverage(at, contract.coverage),
-    jest: jest && { ...jest, stories: at(jest.stories), story: at(jest.story) },
+    jest: jest && {
+      ...jest,
+      stories: at(jest.stories),
+      story: at(jest.story),
+      config: orNull(at, jest.config),
+    },
     namespaces:
       contract.namespaces === null
         ? null

@@ -53,7 +53,17 @@ describe('run --web', () => {
     assert.ok(messages().includes('playing 1 flows in a browser'));
     assert.ok(messages().includes('1 green, 0 red; not run: 29 pending, 1 blocked'));
     assert.deepEqual(report().variants, [
-      { id: READY, status: 'green', reason: '', retried: false, artifacts: null, warnings: [] },
+      {
+        id: READY,
+        storyId: 'settings-044',
+        scenario: 'A trial account has no Login methods group',
+        status: 'green',
+        reason: '',
+        retried: false,
+        infrastructure: false,
+        artifacts: null,
+        warnings: [],
+      },
     ]);
     assert.deepEqual(report().notDrawn, []);
     assert.deepEqual(report().refused, ['https://outside.example']);
@@ -144,9 +154,9 @@ describe('run --web', () => {
     assert.equal(await without.cli('--web'), 1);
     assert.equal(without.messages().at(-1), 'run --web needs a contract.web section');
     const { cli, messages } = await setUp();
-    for (const option of [['--shots'], ['--workers', '2']]) {
-      assert.notEqual(await cli(...option), 0);
-      assert.match(String(messages().at(-1)), /--shots and --workers are for run --web/);
-    }
+    assert.equal(await cli('--shots'), 2);
+    assert.match(String(messages().at(-1)), /--shots is for run --web/);
+    assert.equal(await cli('--workers', '2'), 2);
+    assert.match(String(messages().at(-1)), /--workers is for run --web and run --jest/);
   });
 });

@@ -108,6 +108,15 @@ describe('evaluate', () => {
     assert.equal(evaluate('null ', {}), null);
   });
 
+  test('fromJSON and format, and a job name that is longer only when the job is split', () => {
+    assert.deepEqual(evaluate("fromJSON('[1,2]')", {}), [1, 2]);
+    assert.equal(evaluate("format('{0} of {1}{2}', 1, inputs.count)", context), '1 of 3');
+    assert.throws(() => evaluate("format('{0}'", {}), /lacks \)/);
+    const name = "strategy.job-total != 1 && format('-{0}', strategy.job-index) || ''";
+    assert.equal(evaluate(name, { strategy: { 'job-total': 1, 'job-index': 0 } }), '');
+    assert.equal(evaluate(name, { strategy: { 'job-total': 2, 'job-index': 1 } }), '-1');
+  });
+
   test('== and != compare strings ignoring case, and mixed types as numbers', () => {
     assert.equal(evaluate("inputs.direction == 'push'", context), true);
     assert.equal(evaluate("inputs.direction != 'pull'", context), true);
@@ -185,7 +194,23 @@ describe('matrixLegs', () => {
     assert.deepEqual(matrixLegs({ matrix: { include: [{ a: 1 }, { a: 2 }] } }, 'here'), [{ a: 1 }, { a: 2 }]);
   });
 
-  test('a matrix, list, include or exclude from an expression is an error naming WHERE', () => {
+  test('a list from an expression over the inputs is what it gives', () => {
+    const strategy = { matrix: { shard: '${{ fromJSON(inputs.shards) }}' } };
+    assert.deepEqual(matrixLegs(strategy, 'w', { shards: '["1/2","2/2"]' }), [{ shard: '1/2' }, { shard: '2/2' }]);
+    assert.throws(() => matrixLegs(strategy, 'w', { shards: 'no list' }), /its matrix shard is not a list/);
+  });
+
+  test('a list only the run knows is one leg, whether read from a job before it or passed on as an input', () => {
+    const leg = '<known only in the run>';
+    const strategy = { matrix: { phone: ['a', 'b'], shard: '${{ fromJSON(needs.plan.outputs.shards) }}' } };
+    assert.deepEqual(matrixLegs(strategy, 'w', {}), [{ phone: 'a', shard: leg }, { phone: 'b', shard: leg }]);
+    const called = { on: { workflow_call: { inputs: { shards: { type: 'string' } } } }, jobs: { b: { name: 'B', permissions: { contents: 'write' }, strategy: { matrix: { shard: '${{ fromJSON(inputs.shards) }}' } } } } };
+    const caller = { path: 'c.yml', text: JSON.stringify({ name: 'C', on: 'push', jobs: { a: { uses: './called.yml', permissions: { contents: 'read' }, with: { shards: '${{ needs.plan.outputs.shards }}' } } } }) };
+    const readWorkflow = () => ({ path: 'called.yml', text: JSON.stringify(called) });
+    assert.throws(() => jobPermissions({ caller, readWorkflow, repositoryDefault: 'read' }), /asks for contents: write/);
+  });
+
+  test('a matrix, list, include or exclude from an expression that cannot be evaluated is an error naming WHERE', () => {
     for (const matrix of [null, '${{ fromJSON(inputs.m) }}', ['a']]) {
       assert.throws(() => matrixLegs({ matrix }, 'x.yml: job j'), /x\.yml: job j: its matrix itself is not a list/);
     }

@@ -349,6 +349,7 @@ function legacyActiveProfiles(uses: Set<string>) {
   if (uses.has('check.yml')) active.add('checks');
   if (uses.has('test-unit.yml')) active.add('unit');
   if (uses.has('test-e2e.yml')) active.add('e2e');
+  if (uses.has('test-stories.yml')) active.add('stories');
   if (uses.has('build-web.yml')) active.add('web');
   if (uses.has('publish-badges.yml')) active.add('badges');
   if (uses.has('check-code-scanning.yml')) active.add('code-scanning');
@@ -376,6 +377,7 @@ test('the profiles read from the contract are exactly the ones the hardcoded map
     'check.yml': ['checks'],
     'test-unit.yml': ['unit'],
     'test-e2e.yml': ['e2e'],
+    'test-stories.yml': ['stories'],
     'build-web.yml': ['web'],
     'publish-badges.yml': ['badges'],
     'check-code-scanning.yml': ['code-scanning'],
@@ -2055,6 +2057,7 @@ test('a lane file that cannot be read counts as empty', () => {
 test('each reusable workflow a repository calls switches on its own profile', () => {
   const contract = readContract();
   const profileOf = (workflow: string) => [...activeProfiles(contract, new Set([workflow]))];
+  assert.deepEqual(profileOf('test-stories.yml'), ['stories']);
   assert.deepEqual(profileOf('build-web.yml'), ['web']);
   assert.deepEqual(profileOf('publish-badges.yml'), ['badges']);
   assert.deepEqual(profileOf('check-code-scanning.yml'), ['code-scanning']);
@@ -2158,7 +2161,17 @@ test('the program refuses an unknown argument with one error line and exit 1', (
 
 test('the program refuses an unknown profile, listing the known ones', () => {
   const known = Object.keys(readContract().profiles);
-  assert.deepEqual(known, ['checks', 'unit', 'e2e', 'web', 'badges', 'code-scanning', 'security', 'release']);
+  assert.deepEqual(known, [
+    'checks',
+    'unit',
+    'e2e',
+    'stories',
+    'web',
+    'badges',
+    'code-scanning',
+    'security',
+    'release',
+  ]);
   assert.deepEqual(runMain(['--root', tree(), '--profile', 'checks,nonesuch']), {
     code: 1,
     stdout: '',

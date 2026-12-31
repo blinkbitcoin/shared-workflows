@@ -1,8 +1,21 @@
 # Forensics
 
-What `test-e2e.yml` and `build-web.yml` upload when something goes wrong, and how to read
+What `test-e2e.yml`, `test-stories.yml` and `build-web.yml` upload when something goes wrong, and how to read
 it. Every forensics step runs with `if: always()`, so it uploads on both pass
 and fail (a green run's artifact is usually small and worth skimming anyway).
+
+## The user stories
+
+Start with the `Summary` job's page: it names each red story, what failed and the command that
+runs it on a computer ([consumer guide](consumer-guide.md#test-storiesyml)). Behind it, each
+machine uploads one artifact, `stories-jest-<n>`, `stories-browser-<n>` or
+`stories-emulator`, with `-<n>` after the last when the emulator is split:
+
+- `part.json` - what the machine was given to run, and whether the services script found an
+  outage before or after the stories.
+- story-contract's own report of the run, and what each red story left. The values of `stories-secrets` are blanked out of all of it.
+- `files-run.json`, from a Jest run of every story with `jest: affected`: the files each story ran, by
+  which later pull requests pick theirs.
 
 ## What it costs
 

@@ -50,7 +50,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 // ---------------------------------------------------------------------------
 
 /** Every profile there is (contract.schema.json's `profileName`). */
-export type ProfileName = 'checks' | 'unit' | 'e2e' | 'web' | 'badges' | 'code-scanning' | 'security' | 'release';
+export type ProfileName =
+  'checks' | 'unit' | 'e2e' | 'stories' | 'web' | 'badges' | 'code-scanning' | 'security' | 'release';
 
 /** One profile of contract.json: the reusable workflows that switch it on, and how it applies. */
 export interface ContractProfile {

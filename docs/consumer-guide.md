@@ -1663,12 +1663,112 @@ No outputs. Secrets: `consumer-token` (optional).
 | `mock-api-command` | `''` | Command that starts the app's mock API, run in the working directory with `MOCK_API_PORT` set to `mock-api-port`. Started in the background before the suite, waited for until it answers HTTP, and stopped after the suite, pass or fail. Empty starts none |
 | `mock-api-port` | `8082` | Host port the mock API listens on: reversed into the Android emulator, and what `mock-api-command` is waited for on. `8082` is the family's port base (8080) plus the mock API's offset. Empty disables the reverse and the wait.<br>A self-hosted runner's `WORKFLOWS_PORT_OFFSET` is added to it, and the iOS app is told the result at launch<br>([running beside other jobs on a self-hosted Mac](#running-beside-other-jobs-on-a-self-hosted-mac)) |
 | `e2e-setup-script` / `e2e-teardown-script` | `''` | Consumer-relative hook scripts (setup: missing file is fatal; teardown: always runs) |
+| `suite-command` | `''` | Command the Android job runs in the working directory in place of the Maestro suite, once the emulator, Metro, the mock API and the setup script are up and the app is launched. Bounded by `suite-timeout-minutes`, never rerun. It reads its own part of `android-shards` from `WORKFLOWS_SUITE_SHARD`. `test-stories.yml` uses it for the stories |
+| `android-shards` | `["1/1"]` | JSON list of the parts the Android suite is split into, one emulator job each (`["1/2","2/2"]`). Only for a `suite-command`: the Maestro suite itself is not split, so every part would run all of it. With more than one, each job uploads its forensics as `<android-forensics-artifact>-<index>` |
 | `ios-artifact` | `ios-app` | Artifact name between `build-ios` and `ios` |
 | `android-artifact` | `android-apk` | Artifact name between `build-android` and `android` |
 | `ios-forensics-artifact` / `android-forensics-artifact` | `forensics-ios` / `forensics-android` | Artifact names the forensics are uploaded under ([forensics](forensics.md)). Artifact names are unique in a run, so a caller running two apps' E2E in one run gives the second its own names, these and `ios-artifact` / `android-artifact` |
 
 Outputs: `ios-result`, `android-result` (`success`/`failure`/`cancelled`/`skipped`).
 Secrets: `consumer-token` (optional).
+
+### `test-stories.yml`
+
+An app's user stories, written with
+[`@blinkbitcoin/story-contract`](../packages/story-contract/README.md), run three ways. Each is
+`none` until you turn it on, and one that is off starts no machine:
+
+| Adapter | What it proves | Cost |
+| --- | --- | --- |
+| `jest` | The app's own code, screens and backend calls, on a simulated phone, as Android and as iPhone | Seconds a story |
+| `browser` | How the app looks, in a real browser on its web build | Seconds a story |
+| `emulator` | The built app on an Android emulator | About two minutes a story |
+
+```yml
+  # The user stories. Each is none, smoke (a few that touch the most) or full.
+  # Jest also affected: on a pull request the stories the change can affect, elsewhere all.
+  # What is on here blocks the pull request.
+  stories:
+    name: Stories
+    needs: unit
+    uses: blinkbitcoin/shared-workflows/.github/workflows/test-stories.yml@<sha> # vX.Y.Z
+    with:
+      jest: affected
+      browser: none
+      emulator: none
+      jest-shards: 4
+      setup-script: dev/bin/stories-setup.sh
+```
+
+They run cheapest first, and each starts only when the one before it passed or is off. The
+`Summary` job writes one page: what each adapter did, every red story with the step that failed
+and the command that runs it on a computer (`pnpm stories:jest --id send-076 --phone android`),
+and whether the fault was a story, a service the stories need or the machine. It fails unless
+everything that is on passed, so it is the one check to require. Stories no run can play yet (a
+step nobody has written, a changed story waiting for review) do not fail it: the page counts them. A workflow of your own with
+`workflow_dispatch` and `keep-going: true` gives a button that runs any of them without
+blocking anything.
+
+The app has the scripts that page names, `stories:jest`, `stories:browser` and
+`stories:emulator`: `story-contract run --config <config>` with `--jest`, `--web` or neither.
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `repository`, `ref`, `working-directory`, `linux-runner`, `macos-runner`, `native-cache-version` | (as above) | — |
+| `jest` | `none` | The stories in Jest: `none`, `smoke` (the configuration's `contract.smoke`), `affected` ([only the stories a change can affect](#only-the-stories-a-change-can-affect)) or `full`. Any other word fails the `Plan` job |
+| `browser` | `none` | The stories in a browser: `none`, `smoke` or `full` |
+| `emulator` | `none` | The stories on an Android emulator: `none`, `smoke` or `full` |
+| `jest-shards` | `1` | How many machines a full or affected Jest run is split over, for each of the two phones. A smoke run always takes one |
+| `browser-shards` | `1` | How many machines a full browser run is split over |
+| `emulator-shards` | `1` | How many emulators a full run is split over |
+| `keep-going` | `false` | Start the next adapter although the one before it failed |
+| `config` | `user-stories/story-contract.config.mts` | The story-contract configuration, consumer-relative |
+| `setup-script` | `''` | Consumer-relative script that starts what the stories need (the backend, the fixture service, for the browser the web app) and returns once it answers. `STORIES_ADAPTER` is `jest` or `browser`, and unset on the emulator. A missing file is fatal |
+| `teardown-script` | `''` | Consumer-relative script run after the stories, pass or fail |
+| `services-script` | `''` | Consumer-relative script that checks the outside services the stories need: a line for each that does not answer, and a non-zero exit when there is one. Run before the stories, which do not start then, and again when any was red, so the summary tells an outage from a bug. It fails the run either way. `STORIES_WITHOUT` holds the requirements whose stories were left out, whose services need no answer |
+| `needs-secrets` | `''` | Requirements (space separated, such as `credentials:payments`) whose stories need `stories-secrets`. They are left out, and counted in the summary, in two places: a fork's pull request, which is given no secrets, and the emulator, whose app is an artifact anyone can download. Anywhere else an empty `stories-secrets` fails the run |
+| `environment-variables` | `{}` | Flat JSON object of non-secret variables for the setup script, the stories and the emulator's app |
+| `emulator-timeout-minutes` | `300` | How long the stories may take on each emulator |
+| `android-package` | `''` | Android application id, for the emulator. Empty reads it from the app |
+| `native-stack` | `''` | The emulator app's native stack, `expo` or `bare`. Empty reads it from the app |
+| `native-extra-globs` | `''` | Extra globs hashed into the emulator app's cache key ([`docs/cache-keys.md`](cache-keys.md)) |
+| `dev-client` | `true` | Launch the emulator's app through the `expo-development-client` deep link; `false` for a bare React Native app |
+| `mock-api-port` | `8082` | Host port of the backend, reversed into the emulator so the app's localhost URLs work unchanged |
+
+No outputs. Secrets, both optional: `consumer-token`, and `stories-secrets`, `NAME=value` lines
+given to the Jest and browser runs alone and masked in their logs. Each value is at least 8
+characters, and is blanked out of the reports before they are uploaded; a picture of a screen that
+shows one is not. A line whose value is empty (`PAY_KEY=${{ secrets.PAY_KEY }}` where that secret
+is not there) counts as a missing secret. Name the requirements that need them in `needs-secrets`. A Dependabot pull request
+reads the repository's Dependabot secrets, so set it there too.
+
+#### Only the stories a change can affect
+
+`jest: affected` keeps a pull request to the stories its change can break, and runs them all
+everywhere else: on a push to the default branch, in the merge queue, by hand. Let a release wait
+for that run, for what the selection could miss is found there.
+
+- **The record.** A run of all the stories notes which of the app's files each story ran a
+  function of. The default branch keeps the record in the Actions cache, for a push, a schedule or
+  a run by hand that names no `ref` or `repository`.
+- **The change.** Everything that differs between the recorded commit and the pull request as it
+  would be merged, so also what was merged since.
+- **What runs.** When only the insides of functions changed, the stories that ran those files. With
+  them always run the stories whose own test changed, those that were red or new when the record
+  was made, and the smoke set. A change to types, comments, unit tests or Markdown alone affects
+  none.
+- **Anything else runs every story**, and the summary names the file or the reason: a file that is
+  new or gone; one that changed outside its functions (an exported constant, a style sheet, a text
+  of the app, an import of another module); one that is no code, such as `pnpm-lock.yaml`, or that
+  no story ran; no record yet, or a recorded commit that cannot be fetched. Name the files no
+  story in Jest reads, such as `ios/**`, in the configuration's `contract.jest.ignore`.
+
+Expect it to help small fixes. A dependency update, a new screen and a new text run every story, and
+so does a change to a file all of them run, such as the app's root.
+
+What it cannot see: a story that would run the changed file only because of the change, and a
+change outside the repository, such as the backend's image. Without a smoke set, a pull request
+that affects no story passes having played none, and the summary says so.
 
 ### `build-web.yml`
 

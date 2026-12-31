@@ -11,7 +11,7 @@ import { deviceWarning, type RunPick } from '../domain/run.mts';
 import { toBytes, toText } from '../domain/text.mts';
 import type { CliArgs } from './args.mts';
 import { flowEmitter } from './compose.mts';
-import type { Prepared } from './contract-commands.mts';
+import type { Prepared, Running } from './contract-commands.mts';
 import { recordHistory } from './run-history-file.mts';
 import { reportRun, runJson } from './run-report.mts';
 import type { Runtime } from './runtime.mts';
@@ -64,18 +64,22 @@ const scratchFlows = async (prepared: Prepared, runtime: Runtime) => {
 };
 
 /**
- * The config's env, then each name it passes on from the environment, which must be set;
+ * The config's env, then each name it passes on from the environment, which must be set,
+ * unless the run leaves stories out: the name may be of a secret only those need;
  * with --coverage, STORY_COVERAGE=1, which the story marker each flow runs waits for.
  */
 const flowEnv = (args: CliArgs, contract: ContractConfig, runtime: Runtime) => ({
   ...contract.run.env,
   ...(args.coverage ? { STORY_COVERAGE: '1' } : {}),
   ...Object.fromEntries(
-    contract.run.passEnv.map((name) => [
-      name,
-      runtime.env[name] ||
-        fail('config', `${name} must be set to run the flows (contract.run.passEnv)`),
-    ]),
+    contract.run.passEnv.flatMap((name) => {
+      const value = runtime.env[name];
+      if (value) return [[name, value]];
+      if (args.without.length === 0)
+        fail('config', `${name} must be set to run the flows (contract.run.passEnv)`);
+      runtime.logger.warn(`${name} is not set, and is not passed on to the flows`);
+      return [];
+    }),
   ),
 });
 
@@ -86,8 +90,8 @@ const announce = (runtime: Runtime) => (pick: RunPick) => {
 };
 
 /** Runs the prepared variants and fails when any is red. */
-export const executeRun = async (args: CliArgs, runtime: Runtime, prepared: Prepared) => {
-  const { contract } = prepared;
+export const executeRun = async (args: CliArgs, runtime: Runtime, prepared: Running) => {
+  const { contract, leftOut } = prepared;
   const fileOf = args.runtime
     ? await scratchFlows(prepared, runtime)
     : await committedFlows(prepared, runtime);
@@ -119,7 +123,10 @@ export const executeRun = async (args: CliArgs, runtime: Runtime, prepared: Prep
     fileOf: (row) => fileOf(row.variant.plan),
   });
   reportRun(result, flaky, runtime.logger);
-  await runtime.fs.write(`${contract.reports}/${RUN_FILE}`, toBytes(runJson(result, flaky)));
+  await runtime.fs.write(
+    `${contract.reports}/${RUN_FILE}`,
+    toBytes(runJson(result, flaky, { leftOut })),
+  );
   const red = result.rows.filter((row) => row.status.kind === 'red').length;
   if (red > 0) fail('red', `${red} flows red (${contract.reports}/${RUN_FILE})`);
 };

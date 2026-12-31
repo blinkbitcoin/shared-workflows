@@ -41,6 +41,10 @@ const iphoneLists = (value) => {
         androidOnly: texts(fields.androidOnly, `${where}.androidOnly`),
     };
 };
+const commandOf = (value, where) => {
+    const command = value === undefined ? ['pnpm', 'exec', 'jest'] : listOf(value, where, text);
+    return command.length > 0 ? command : fail('config', `${where} must name a command`);
+};
 export const parseJestConfig = (value) => {
     if (value === undefined)
         return null;
@@ -49,6 +53,9 @@ export const parseJestConfig = (value) => {
     return {
         stories: configText(fields, 'stories'),
         story: configText(fields, 'story'),
+        config: fields.config === undefined ? null : configText(fields, 'config'),
+        command: commandOf(fields.command, `${where}.command`),
+        ignore: listOf(fields.ignore, `${where}.ignore`, text),
         lists: {
             exclusive: listOf(fields.exclusive, `${where}.exclusive`, claim),
             releaseBuild: listOf(fields.releaseBuild, `${where}.releaseBuild`, text),

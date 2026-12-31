@@ -904,6 +904,8 @@ matrix_jobs() {
     called="$REPO_ROOT/.github/workflows/$(yq -r ".jobs.\"$job\".uses" "$SMOKE" | sed 's|^\./\.github/workflows/||')"
     while IFS= read -r name; do
       [ -n "$name" ] || continue
+      # A job split over machines numbers its uploads; one that is not adds nothing.
+      name="${name%"\${{ strategy.job-total != 1 && format('-{0}', strategy.job-index) || '' }}"}"
       if [[ "$name" =~ ^\$\{\{\ inputs\.([a-z0-9-]+)\ \}\}$ ]]; then
         input="${BASH_REMATCH[1]}"
         value="$(yq -r ".jobs.\"$job\".with.\"$input\" // \"\"" "$SMOKE")"

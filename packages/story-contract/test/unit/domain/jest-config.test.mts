@@ -14,6 +14,9 @@ describe('parseJestConfig', () => {
   it('needs only where the tests go and the module that exports story', () => {
     assert.deepEqual(parseJestConfig(PATHS), {
       ...PATHS,
+      config: null,
+      command: ['pnpm', 'exec', 'jest'],
+      ignore: [],
       lists: {
         exclusive: [],
         releaseBuild: [],
@@ -43,6 +46,14 @@ describe('parseJestConfig', () => {
       parseJestConfig({ ...PATHS, exclusive: [{ fixture: 'a', param: 'b' }] })?.lists.exclusive ??
       [];
     assert.deepEqual(claim, { fixture: 'a', param: 'b', unless: {} });
+  });
+
+  it('takes the configuration and the command `run --jest` runs with', () => {
+    const run = { config: 'jest.config.js', command: ['npx', 'jest'] };
+    const { config, command } = parseJestConfig({ ...PATHS, ...run }) ?? {};
+    assert.deepEqual({ config, command }, run);
+    refused({ command: [] }, /contract\.jest\.command must name a command/);
+    refused({ command: 'jest' }, /contract\.jest\.command must be a list/);
   });
 
   it('names the entry that is not what it should be', () => {

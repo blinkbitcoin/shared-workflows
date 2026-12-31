@@ -310,7 +310,7 @@ weekly_off_the_hour() {
 @test "every workflow_call input is documented in the guide's table for that workflow" {
   require_cmd yq
   missing=()
-  for wf in check test-unit test-e2e build-web publish-badges pr-title check-code-scanning \
+  for wf in check test-unit test-e2e test-stories build-web publish-badges pr-title check-code-scanning \
     check-security check-dependency-age build-prepare build-ios build-android \
     publish-store publish-github-release publish-ota pr-store-notes publish-retry pr-release \
     publish-internal publish-beta publish-production publish-store-listing; do
@@ -338,7 +338,7 @@ weekly_off_the_hour() {
   # the value says something the workflow file cannot, and is left to a reader.
   require_cmd yq
   stale=()
-  for wf in check test-unit test-e2e build-web publish-badges pr-title check-code-scanning \
+  for wf in check test-unit test-e2e test-stories build-web publish-badges pr-title check-code-scanning \
     check-security check-dependency-age build-prepare build-ios build-android \
     publish-store publish-github-release publish-ota pr-store-notes publish-retry pr-release \
     publish-internal publish-beta publish-production publish-store-listing; do
@@ -368,7 +368,7 @@ weekly_off_the_hour() {
   # removed or renamed - a phantom a reader would try to pass.
   require_cmd yq
   phantom=()
-  for wf in check test-unit test-e2e build-web publish-badges pr-title check-code-scanning \
+  for wf in check test-unit test-e2e test-stories build-web publish-badges pr-title check-code-scanning \
     check-security check-dependency-age build-prepare build-ios build-android \
     publish-store publish-github-release publish-ota pr-store-notes publish-retry pr-release \
     publish-internal publish-beta publish-production publish-store-listing; do

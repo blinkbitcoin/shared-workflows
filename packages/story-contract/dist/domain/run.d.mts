@@ -28,6 +28,8 @@ export type RunVariant = {
     readonly outcome: ScenarioOutcome;
     readonly plan: ExecutionPlan;
 };
+/** How many variants no run plays yet, by their status. */
+export declare const heldOf: (outcomes: readonly ScenarioOutcome[]) => Record<string, number>;
 /** The variants a run takes, given whether a physical device is attached. */
 export declare const pickRunnable: (outcomes: readonly ScenarioOutcome[], hasDevice: boolean) => RunPick;
 /** The loud warning for device-only variants skipped, or null when none were. */

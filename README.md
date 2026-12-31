@@ -9,7 +9,7 @@ React Native apps, Expo or bare, and the developer tooling every repo installs.
 [![Smoke](https://github.com/blinkbitcoin/shared-workflows/actions/workflows/self-smoke.yml/badge.svg?branch=main)](https://github.com/blinkbitcoin/shared-workflows/actions/workflows/self-smoke.yml?query=branch%3Amain)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
-<sub><!--count:reusable-workflows-->23<!--/count--> reusable workflows · <!--count:scripts-->200<!--/count-->+ scripts · <!--count:tests-->3300<!--/count-->+ tests · one pinned commit · one tooling package</sub>
+<sub><!--count:reusable-workflows-->24<!--/count--> reusable workflows · <!--count:scripts-->200<!--/count-->+ scripts · <!--count:tests-->3300<!--/count-->+ tests · one pinned commit · one tooling package</sub>
 
 </div>
 
@@ -241,6 +241,7 @@ below>` — `Checks / Dependencies`, `E2E / Build Android`.
 | --------------- | -------------------------------------------------- | ------------------------------------------------------------------------ |
 | `test-unit.yml`      | `Tests`                                            | Jest with coverage thresholds; uploads the report                        |
 | `test-e2e.yml`       | `Build iOS` → `iOS`<br>`Build Android` → `Android` | A cached native build per platform, then boot, Metro, Maestro, forensics |
+| `test-stories.yml`   | `Plan`<br>`Jest`<br>`Browser`<br>`Emulator`<br>`Summary` | An app's user stories (`packages/story-contract`), in Jest, in a browser and on an emulator, each none, smoke or full, in Jest also only those a change can affect; cheapest first, then one page that says what failed and how to run it locally |
 | `build-web.yml`       | `Changes`<br>`Build`<br>`E2E`<br>`Deploy`          | Expo web export, the browser suite against it, GitHub Pages              |
 | `publish-badges.yml`    | `Publish`                                          | Unit, E2E and coverage badges pushed to `gh-pages/badges/<branch>/`      |
 | `check-code-scanning.yml`    | `Changes`<br>`Code scanning`                       | CodeQL on the consumer's query suite. Informational, never required      |
@@ -291,7 +292,7 @@ same sha, which is how a release refuses to build on a red `main`.
 
 | Path                   | Responsibility                                                                                                            |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `.github/workflows/`   | The <!--count:workflows-->33<!--/count--> workflows above. Thin: a workflow wires inputs and calls a script                                                  |
+| `.github/workflows/`   | The <!--count:workflows-->34<!--/count--> workflows above. Thin: a workflow wires inputs and calls a script                                                  |
 | `.github/actions/`     | <!--count:actions-->5<!--/count--> composite actions — `setup`, `maestro`, `native-key`, `free-disk`, `forensics` — the steps repeated across workflows |
 | `scripts/checks/`      | A gate each: audit, commits, dependency-age, expo-health, generated, secrets; plus the scripts that pick the consumer's over this repo's   |
 | `scripts/ci/`          | Runner plumbing: Android SDK, KVM, disk pressure, pnpm store, badges, cancel-runs, tool versions                          |

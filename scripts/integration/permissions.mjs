@@ -121,15 +121,21 @@ export function parseWorkflow(file) {
 }
 
 // The expressions a job name or a `with:` value may hold, as far as act's
-// names need them: literals, inputs.* and matrix.*, !, ==, !=, &&, || and
-// parentheses, with GitHub's rules (docs: reference/workflows-and-actions/expressions):
+// names need them: literals, inputs.*, matrix.* and strategy.*, fromJSON and
+// format, !, ==, !=, &&, || and parentheses, with GitHub's rules (docs: reference/workflows-and-actions/expressions):
 // strings compare ignoring case, other mixed types as numbers, && and || give
 // an operand. Anything else is refused, never guessed.
 
 /** A value no expression may read: a `with:` value the resolver could not evaluate. */
 const UNKNOWN = Symbol('unknown');
 
-const TOKEN = /\s*(?:(\d+(?:\.\d+)?)|'((?:[^']|'')*)'|(==|!=|&&|\|\||[!().])|([A-Za-z_][\w-]*))/y;
+/** An expression that reads what only the run itself knows: an earlier job's output, or an input made from one. */
+class RunTimeValue extends Error {}
+
+/** What stands in a matrix leg for a list only the run knows. */
+const RUN_TIME_LEG = '<known only in the run>';
+
+const TOKEN = /\s*(?:(\d+(?:\.\d+)?)|'((?:[^']|'')*)'|(==|!=|&&|\|\||[!().,])|([A-Za-z_][\w-]*))/y;
 
 function tokenize(expression) {
   const tokens = [];
@@ -149,6 +155,11 @@ function tokenize(expression) {
 
 const LITERALS = { true: true, false: false, null: null };
 
+const FUNCTIONS = {
+  fromJSON: (text) => JSON.parse(asText(text)),
+  format: (text, ...values) => asText(text).replace(/\{(\d+)\}/g, (_, index) => asText(values[Number(index)] ?? null)),
+};
+
 function truthy(value) {
   return !(value === false || value === null || value === 0 || value === '' || Number.isNaN(value));
 }
@@ -165,7 +176,7 @@ function equal(left, right) {
   return asNumber(left) === asNumber(right);
 }
 
-/** EXPRESSION's value over CONTEXT ({ inputs, matrix }, either absent). */
+/** EXPRESSION's value over CONTEXT ({ inputs, matrix, strategy }, any absent). */
 export function evaluate(expression, context) {
   const tokens = tokenize(expression);
   let at = 0;
@@ -195,7 +206,17 @@ export function evaluate(expression, context) {
       return value;
     }
     if (token.word in LITERALS) return LITERALS[token.word];
-    if (!['inputs', 'matrix'].includes(token.word) || !context[token.word]) {
+    if (token.word in FUNCTIONS && peek('(')) {
+      const given = [];
+      do {
+        at += 1;
+        given.push(or());
+      } while (peek(','));
+      expect(')');
+      return FUNCTIONS[token.word](...given);
+    }
+    if (token.word === 'needs') throw new RunTimeValue(`${JSON.stringify(expression)} reads needs, which only the run knows`);
+    if (!['inputs', 'matrix', 'strategy'].includes(token.word) || !context[token.word]) {
       throw new Error(`${JSON.stringify(expression)} reads ${token.word ?? token.operator}, which the resolver cannot evaluate`);
     }
     let value = context[token.word];
@@ -208,7 +229,7 @@ export function evaluate(expression, context) {
       name = `${name}.${property.word}`;
       value = value !== null && typeof value === 'object' && Object.hasOwn(value, property.word) ? value[property.word] : null;
     }
-    if (value === UNKNOWN) throw new Error(`${JSON.stringify(expression)} reads ${name}, whose value the resolver could not evaluate`);
+    if (value === UNKNOWN) throw new RunTimeValue(`${JSON.stringify(expression)} reads ${name}, whose value the resolver could not evaluate`);
     return value;
   };
   const comparison = binary(['==', '!='], primary, (operator, left, right) => equal(left, right) === (operator === '=='));
@@ -234,23 +255,43 @@ export function interpolate(value, context) {
   return value.replace(/\$\{\{([\s\S]*?)\}\}/g, (_, expression) => asText(evaluate(expression, context)));
 }
 
+/** Whether the matrix axis GIVEN reads something only the run knows. */
+function onlyInTheRun(given, inputs) {
+  try {
+    interpolate(given, { inputs });
+    return false;
+  } catch (error) {
+    return error instanceof RunTimeValue;
+  }
+}
+
 /**
  * The legs of a job's STRATEGY: one null leg without a matrix, else each
  * combination of its lists with `exclude` dropped and `include` merged into
  * every leg it matches or added as its own (workflow-syntax#jobsjob_idstrategymatrixinclude).
- * A matrix from an expression cannot be expanded here and is an error.
+ * A list from an expression is what it gives over INPUTS; one that cannot be
+ * evaluated, or a whole matrix from one, cannot be expanded here and is an error.
+ * An axis only the run knows is one leg with a placeholder: how many legs there are
+ * changes no job's permissions, and a job name made from it matches no real job.
  */
-export function matrixLegs(strategy, where) {
+export function matrixLegs(strategy, where, inputs) {
   const matrix = strategy?.matrix;
   if (matrix === undefined) return [null];
-  const list = (value, what) => {
+  const list = (given, what) => {
+    let value = given;
+    try {
+      value = interpolate(given, { inputs });
+    } catch {
+      // not a list then, which the error below says
+    }
     if (!Array.isArray(value)) throw new Error(`${where}: its matrix ${what} is not a list, which the resolver cannot expand`);
     return value;
   };
   if (matrix === null || typeof matrix !== 'object' || Array.isArray(matrix)) list(null, 'itself');
   const { include = [], exclude = [], ...axes } = matrix;
   let legs = [];
-  for (const [key, values] of Object.entries(axes)) {
+  for (const [key, given] of Object.entries(axes)) {
+    const values = onlyInTheRun(given, inputs) ? [RUN_TIME_LEG] : given;
     const start = legs.length === 0 ? [{}] : legs;
     legs = start.flatMap((leg) => list(values, key).map((value) => ({ ...leg, [key]: value })));
   }
@@ -266,11 +307,11 @@ export function matrixLegs(strategy, where) {
 
 /** The names act gives job ID (JOB) under INPUTS: one per leg, `-N` after each when there are more than one. */
 function actNames(id, job, inputs, where) {
-  const legs = matrixLegs(job.strategy, where);
+  const legs = matrixLegs(job.strategy, where, inputs);
   return legs.map((matrix, index) => {
     let name;
     try {
-      name = asText(interpolate(String(job.name ?? id), { inputs, matrix }));
+      name = asText(interpolate(String(job.name ?? id), { inputs, matrix, strategy: { 'job-index': index, 'job-total': legs.length } }));
     } catch (error) {
       throw new Error(`${where}: its name ${error.message}`);
     }

@@ -204,6 +204,12 @@ is a warning in the report, not a failure. See
 | `test-e2e.yml:e2e-setup-script` and `test-e2e.yml:e2e-teardown-script` | required | test-e2e.yml, through scripts/e2e/run-hook.sh |
 | no `scripts/e2e/maestro-ios.sh` or `scripts/e2e/maestro-android.sh` | required | the Maestro suite runners test-e2e.yml runs (scripts/e2e/ios-maestro.sh and android-maestro.sh, with app-launch.sh and ios-simulator.sh) and @blinkbitcoin/app-tooling ships under e2e/; a local copy launches and runs the flows its own way and drifts from what CI runs |
 
+### If you call `test-stories.yml`
+
+| What | You need | Why |
+| --- | --- | --- |
+| `test-stories.yml:config`, `test-stories.yml:setup-script`, `test-stories.yml:teardown-script` and `test-stories.yml:services-script` | required | test-stories.yml, through scripts/e2e/run-stories.sh and scripts/e2e/run-hook.sh |
+
 ### If you call `build-web.yml`
 
 | What | You need | Why |

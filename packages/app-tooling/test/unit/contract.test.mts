@@ -252,7 +252,7 @@ test('the profiles are all there, each by its workflow files', () => {
     '$.profiles.web.makeCi: must be true',
   ]);
   assert.deepEqual(problemsOf(mutated((c) => (c.profiles.web.title = ''))), ['$.profiles.web.title: shorter than 1']);
-  assert.deepEqual(problemsOf(mutated((c) => (c.profiles = {} as never))).length, 8);
+  assert.deepEqual(problemsOf(mutated((c) => (c.profiles = {} as never))).length, 9);
   assert.deepEqual(problemsOf({ profiles: CONTRACT.profiles, requirements: [] }), [
     '$.requirements: fewer than 1 items',
   ]);

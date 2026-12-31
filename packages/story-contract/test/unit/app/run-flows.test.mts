@@ -84,12 +84,17 @@ describe('runFlows', () => {
     assert.equal(announced[0], result.pick);
     assert.deepEqual(device.events, ['prepare', 'restore']);
     assert.deepEqual(
-      result.rows.map((row) => [row.variant.name, row.status.kind, row.retried]),
+      result.rows.map((row) => [
+        row.variant.name,
+        row.status.kind,
+        row.retried,
+        row.infrastructure,
+      ]),
       [
-        ['send-001--pay', 'green', false],
-        ['send-002--pay', 'red', false],
-        ['send-003--pay', 'green', false],
-        ['send-004--pay', 'green', false],
+        ['send-001--pay', 'green', false, false],
+        ['send-002--pay', 'red', false, false],
+        ['send-003--pay', 'green', false, false],
+        ['send-004--pay', 'green', false, false],
       ],
     );
     assert.deepEqual(
@@ -119,12 +124,18 @@ describe('runFlows', () => {
     );
     assert.equal(runner.asked.length, 2);
     assert.deepEqual(
-      result.rows.map((row) => [row.variant.name, row.status.kind, row.status.reason, row.retried]),
+      result.rows.map((row) => [
+        row.variant.name,
+        row.status.kind,
+        row.status.reason,
+        row.retried,
+        row.infrastructure,
+      ]),
       [
-        ['send-001--pay', 'green', '', false],
-        ['send-002--pay', 'green', '', true],
-        ['send-003--pay', 'red', 'Device server died', true],
-        ['send-004--pay', 'red', 'Assertion is false', true],
+        ['send-001--pay', 'green', '', false, false],
+        ['send-002--pay', 'green', '', true, false],
+        ['send-003--pay', 'red', 'Device server died', true, true],
+        ['send-004--pay', 'red', 'Assertion is false', true, false],
       ],
     );
   });

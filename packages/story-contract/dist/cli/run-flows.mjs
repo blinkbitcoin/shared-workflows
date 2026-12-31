@@ -45,17 +45,22 @@ const scratchFlows = async (prepared, runtime) => {
     return (plan) => flowPath(directory, plan);
 };
 /**
- * The config's env, then each name it passes on from the environment, which must be set;
+ * The config's env, then each name it passes on from the environment, which must be set,
+ * unless the run leaves stories out: the name may be of a secret only those need;
  * with --coverage, STORY_COVERAGE=1, which the story marker each flow runs waits for.
  */
 const flowEnv = (args, contract, runtime) => ({
     ...contract.run.env,
     ...(args.coverage ? { STORY_COVERAGE: '1' } : {}),
-    ...Object.fromEntries(contract.run.passEnv.map((name) => [
-        name,
-        runtime.env[name] ||
-            fail('config', `${name} must be set to run the flows (contract.run.passEnv)`),
-    ])),
+    ...Object.fromEntries(contract.run.passEnv.flatMap((name) => {
+        const value = runtime.env[name];
+        if (value)
+            return [[name, value]];
+        if (args.without.length === 0)
+            fail('config', `${name} must be set to run the flows (contract.run.passEnv)`);
+        runtime.logger.warn(`${name} is not set, and is not passed on to the flows`);
+        return [];
+    })),
 });
 const announce = (runtime) => (pick) => {
     runtime.logger.info(`running ${pick.run.length} flows on the device`);
@@ -65,7 +70,7 @@ const announce = (runtime) => (pick) => {
 };
 /** Runs the prepared variants and fails when any is red. */
 export const executeRun = async (args, runtime, prepared) => {
-    const { contract } = prepared;
+    const { contract, leftOut } = prepared;
     const fileOf = args.runtime
         ? await scratchFlows(prepared, runtime)
         : await committedFlows(prepared, runtime);
@@ -93,7 +98,7 @@ export const executeRun = async (args, runtime, prepared) => {
         fileOf: (row) => fileOf(row.variant.plan),
     });
     reportRun(result, flaky, runtime.logger);
-    await runtime.fs.write(`${contract.reports}/${RUN_FILE}`, toBytes(runJson(result, flaky)));
+    await runtime.fs.write(`${contract.reports}/${RUN_FILE}`, toBytes(runJson(result, flaky, { leftOut })));
     const red = result.rows.filter((row) => row.status.kind === 'red').length;
     if (red > 0)
         fail('red', `${red} flows red (${contract.reports}/${RUN_FILE})`);

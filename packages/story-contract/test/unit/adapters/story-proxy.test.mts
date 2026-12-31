@@ -11,13 +11,19 @@ import { type StoryProxy, startProxy } from '../../../src/adapters/story-proxy.m
 /** The backend's upgraded connections, which closing its server leaves open. */
 const upgraded = new Set<Duplex>();
 
+/** When the backend was asked for `/slow`. */
+let slowSince = 0;
+
 const answerAsked = async (
   req: IncomingMessage,
   res: ServerResponse,
   body: string,
 ): Promise<void> => {
   if (req.url === '/never') return;
-  if (req.url === '/slow') await sleep(300);
+  if (req.url === '/slow') {
+    slowSince = performance.now();
+    await sleep(300);
+  }
   if (req.url === '/dies') {
     res.writeHead(200, { 'content-length': '100' });
     res.write('half of ');
@@ -195,12 +201,12 @@ describe('startProxy', () => {
   it('is quiet once no request is on its way and none has been for a while', async () => {
     proxy.rules([]);
     const slow = ask(port, 'me', '/slow');
-    await sleep(50);
-    const start = performance.now();
+    await until('the slow request', () => slowSince > 0);
     await proxy.quiet(100, 5_000);
-    const waited = performance.now() - start;
+    // From when the backend had it, 300 ms to its answer and 100 of rest; a timer may be 1 ms early.
+    const waited = performance.now() - slowSince;
     assert.equal((await slow).status, 200);
-    assert.ok(waited >= 300, `quiet after ${waited} ms, before the slow answer and its rest`);
+    assert.ok(waited >= 398, `quiet after ${waited} ms, before the slow answer and its rest`);
     const again = performance.now();
     await proxy.quiet(100, 5_000);
     assert.ok(performance.now() - again < 100, 'already quiet');

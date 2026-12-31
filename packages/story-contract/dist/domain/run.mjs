@@ -2,7 +2,8 @@ import { variantName } from './flows.mjs';
 import { categoryOf } from './requirements.mjs';
 const runnable = (outcome, hasDevice) => outcome.plan !== null &&
     (outcome.status.kind === 'ready' || (hasDevice && outcome.status.kind === 'device-only'));
-const count = (outcomes) => {
+/** How many variants no run plays yet, by their status. */
+export const heldOf = (outcomes) => {
     const held = {};
     for (const { status } of outcomes)
         held[status.kind] = (held[status.kind] ?? 0) + 1;
@@ -20,7 +21,7 @@ export const pickRunnable = (outcomes, hasDevice) => {
             plan: outcome.plan,
         })),
         deviceSkipped,
-        held: count(rest),
+        held: heldOf(rest),
     };
 };
 /** The physical-device requirements of the skipped variants, each with how many need it. */

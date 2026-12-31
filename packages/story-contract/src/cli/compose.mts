@@ -135,7 +135,10 @@ export const flowEmitter = (contract: ContractConfig): Emitter =>
       contract.coverage === null ? null : from(contract.flows, contract.coverage.storyScript),
   });
 
-const jestEmitter = (contract: ContractConfig, { stories, story, lists }: JestConfig): Emitter =>
+export const jestEmitter = (
+  contract: ContractConfig,
+  { stories, story, lists }: JestConfig,
+): Emitter =>
   jestStoryEmitter({
     story: from(stories, story).replace(/\.tsx?$/, ''),
     fixtureFlows: flowsFrom(stories, contract),
