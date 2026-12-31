@@ -8,7 +8,7 @@ story-contract report --config <path> [--check]
 story-contract run --config <path> [--runtime [--dry-run] [--llm …]] [--device <serial>]
                    [--area <area>] [--id <id>] [--coverage]
 story-contract run --config <path> --web [--shots] [--workers <n>] [--area <area>] [--id <id>]
-story-contract run --config <path> --jest [--phone android|ios] [--workers <n>] [--area <area>] [--id <id>]
+story-contract run --config <path> --jest [--phone android|ios] [--workers <n>] [--cache <dir>] [--area <area>] [--id <id>]
 story-contract propose --config <path> --llm [--mode steps|classify] [--top <n>]
                        [--order unlock|frequency] [--area <area>] [--dry-run]
                        [--provider <name>] [--max-cost <usd>] [--max-requests <n>]
@@ -47,6 +47,7 @@ section. `refresh`, what to run when new stories arrive, is in
 | `--workers <n>`       | `run --web`, `--jest`: how many stories play at once (default `contract.web.workers`, or what Jest picks for the computer)               |
 | `--jest`              | `run`: the generated story tests, in the app's Jest                                                                                      |
 | `--phone <phone>`     | `run --jest`: only as one phone, `android` or `ios` (default both, one after the other)                                                  |
+| `--cache <dir>`       | `run --jest`: where Jest keeps the code it compiled, to use again in a later run (default where Jest does)                               |
 | `--smoke`             | `run`: only the stories of `contract.smoke`                                                                                              |
 | `--without <need>`    | `run`: leave out the stories that need this; may be given more than once                                                                 |
 | `--shard <n>/<total>` | `run`: only part `n` of the stories                                                                                                      |

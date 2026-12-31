@@ -10,7 +10,7 @@ setup() {
   export GITHUB_WORKSPACE="$BATS_TEST_TMPDIR/app" WORKING_DIRECTORY=.
   export WORKFLOWS_OUT="$BATS_TEST_TMPDIR/out"
   mkdir -p "$GITHUB_WORKSPACE" "$WORKFLOWS_OUT"
-  unset ANDROID_SERIAL GITHUB_ACTIONS STORIES_SHARD STORIES_PHONE STORIES_WITHOUT STORIES_SECRETS STORIES_SERVICES_SCRIPT STORIES_OUT STORIES_RECORD
+  unset ANDROID_SERIAL GITHUB_ACTIONS STORIES_SHARD STORIES_PHONE STORIES_WITHOUT STORIES_SECRETS STORIES_SERVICES_SCRIPT STORIES_OUT STORIES_RECORD STORIES_JEST_CACHE
   export STORIES_ADAPTER=jest STORIES_SIZE=full STORIES_CONFIG=stories/c.mts
   RESULTS="$WORKFLOWS_OUT/forensics/stories"
   stub_cmd pnpm 'exit "${STORIES_STATUS:-0}"'
@@ -137,6 +137,28 @@ shallow_app() {
   STORIES_SECRETS=PAY_KEY=not-a-real-key stories
   contains "$output" "the reports are not kept" || fail "$output"
   [ ! -e "$RESULTS/run-jest.json" ] || fail "kept: $(cat "$RESULTS/run-jest.json")"
+}
+
+@test "Jest is told where to keep what it compiled, and another adapter is not" {
+  export STORIES_JEST_CACHE="$BATS_TEST_TMPDIR/compiled"
+  mkdir -p "$STORIES_JEST_CACHE"; echo "module.exports = 1" >"$STORIES_JEST_CACHE/a.js"
+  STORIES_SECRETS=PAY_KEY=not-a-real-key stories
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$(stub_calls pnpm)" " --jest --cache $STORIES_JEST_CACHE" || fail "pnpm: $(stub_calls pnpm)"
+  [ -f "$STORIES_JEST_CACHE/a.js" ] || fail "what holds no secret was not kept: $output"
+  STORIES_ADAPTER=browser stories
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  not_contains "$(stub_calls pnpm | tail -1)" "--cache" || fail "pnpm: $(stub_calls pnpm)"
+}
+
+@test "what Jest compiled is not kept with a secret written into it" {
+  export STORIES_JEST_CACHE="$BATS_TEST_TMPDIR/compiled"
+  mkdir -p "$STORIES_JEST_CACHE/ab"; echo 'pay("not-a-real-key");' >"$STORIES_JEST_CACHE/ab/a.js"
+  STORIES_SECRETS=PAY_KEY=not-a-real-key stories
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ ! -e "$STORIES_JEST_CACHE" ] || fail "kept: $(find "$STORIES_JEST_CACHE")"
+  contains "$output" "what Jest compiled is not kept" || fail "$output"
+  not_contains "$output" "not-a-real-key" || fail "the secret is in the log: $output"
 }
 
 @test "a secret that is empty, or too short to take out of a report, fails by its name" {

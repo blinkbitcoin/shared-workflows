@@ -26,6 +26,8 @@ type Setup = {
   readonly jest: JestConfig;
   readonly config: string;
   readonly workers: number | null;
+  /** Where Jest keeps what it compiled; null: where it does by itself. */
+  readonly cache: string | null;
   /** Where each story notes the files it ran; null: it does not. */
   readonly notes: string | null;
 };
@@ -59,7 +61,7 @@ const isSerial = ({ file }: StoryTest): boolean => isSerialTest(file);
 /** One Jest run, and the verdict of each file it reported on. */
 const jestRun = async (
   runtime: Runtime,
-  { jest, config, notes }: Setup,
+  { jest, config, cache, notes }: Setup,
   { phone, tests, how }: { phone: StoryPhone; tests: readonly StoryTest[]; how: readonly string[] },
 ): Promise<Ran> => {
   if (tests.length === 0) return { code: 0, verdicts: new Map() };
@@ -75,6 +77,7 @@ const jestRun = async (
         config,
         '--selectProjects',
         phone,
+        ...(cache === null ? [] : ['--cacheDirectory', cache]),
         ...how,
         '--json',
         '--outputFile',
@@ -155,10 +158,10 @@ const total = (rows: readonly Row[], status: Row['status']): number =>
   rows.filter((row) => row.status === status).length;
 
 /** The Jest section, with the configuration a run needs. */
-const setupOf = ({ contract }: Running, { workers }: CliArgs): Omit<Setup, 'notes'> => {
+const setupOf = ({ contract }: Running, { workers, cache }: CliArgs): Omit<Setup, 'notes'> => {
   const jest = contract.jest ?? fail('config', 'run --jest needs a contract.jest section');
   const config = jest.config ?? fail('config', 'run --jest needs contract.jest.config');
-  return { jest, config, workers };
+  return { jest, config, workers, cache };
 };
 
 /** What came of the run, for a person: each red, then the totals. */

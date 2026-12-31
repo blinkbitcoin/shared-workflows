@@ -1721,6 +1721,7 @@ installs `playwright-core` and no browser. A self-hosted machine needs Chrome in
 | `browser` | `none` | The stories in a browser: `none`, `smoke` or `full` |
 | `emulator` | `none` | The stories on an Android emulator: `none`, `smoke` or `full` |
 | `jest-shards` | `1` | How many machines a full or affected Jest run is split over, for each of the two phones. A smoke run always takes one |
+| `jest-cache` | `true` | Use again what Jest compiled in an earlier full run of the default branch, so a machine does not compile the whole app before its first story ([`docs/cache-keys.md`](cache-keys.md)) |
 | `browser-shards` | `1` | How many machines a full browser run is split over |
 | `emulator-shards` | `1` | How many emulators a full run is split over |
 | `keep-going` | `false` | Start the next adapter although the one before it failed |

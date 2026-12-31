@@ -46,6 +46,8 @@ export type CliArgs = {
     readonly jest: boolean;
     /** run --jest: the one phone to run as; both, one after the other, when unset. */
     readonly phone: StoryPhone | null;
+    /** run --jest: where Jest keeps what it compiled; where Jest itself does, when unset. */
+    readonly cache: string | null;
     /** run --jest: note which files each story runs, in <reports>/files-run.json. */
     readonly record: boolean;
     /** run --jest: such a record, to run only the stories changed since then. */

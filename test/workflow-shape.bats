@@ -2584,7 +2584,7 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
   require_cmd yq
   f="$REPO_ROOT/.github/workflows/test-stories.yml"
   keep="$(yq -o=json '.jobs.summary.steps[] | select(.uses // "" | test("^actions/cache/save@"))' "$f")"
-  read="$(yq -o=json '.jobs.jest.steps[] | select(.uses // "" | test("^actions/cache/restore@"))' "$f")"
+  read="$(yq -o=json '.jobs.jest.steps[] | select(.name == "Restore which files each story runs")' "$f")"
   [[ "$(jq -r .if <<<"$keep")" == *"jest-size == 'record' && "*" && github.ref_name == github.event.repository.default_branch"* ]] \
     || fail "any branch keeps it: $keep"
   [[ "$(jq -r .if <<<"$keep")" == *'contains(fromJSON('"'"'["push", "schedule", "workflow_dispatch"]'"'"'), github.event_name)'* ]] \
@@ -2603,6 +2603,29 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
   [ "$(yq -r '[.jobs.summary.steps[].name] | join(",")' "$f")" = "Checkout shared-workflows,Download results,Put together which files each story runs,Keep which files each story runs,Summary" ] \
     || fail "the summary's steps: $(yq -r '[.jobs.summary.steps[].name] | join(",")' "$f")"
   [ "$(yq -r '.jobs.summary.steps[] | select(.name == "Summary") | .if' "$f")" = "always()" ] || fail "no summary when the record fails"
+}
+
+# A pull request reads the default branch's caches, so nothing else may write one, and a run of a
+# few stories may not leave a part of it under the name of the whole.
+@test "test-stories.yml: what Jest compiled is used again, and only a full run of the default branch keeps it" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/test-stories.yml"
+  [ "$(yq -r '.on.workflow_call.inputs.jest-cache.default' "$f")" = true ] || fail "off by default"
+  keep="$(yq -o=json '.jobs.jest.steps[] | select(.name == "Keep what Jest compiled")' "$f")"
+  read="$(yq -o=json '.jobs.jest.steps[] | select(.name == "Restore what Jest compiled")' "$f")"
+  [ "$(jq -r .if <<<"$read")" = "inputs.jest-cache" ] || fail "restored although off: $read"
+  for part in "inputs.jest-cache" "steps.compiled.outputs.cache-hit != 'true'" "startsWith(matrix.shard, '1/')" \
+    "contains(fromJSON('[\"full\", \"record\"]'), needs.plan.outputs.jest-size)" "inputs.ref == '' && inputs.repository == ''" \
+    "github.ref_name == github.event.repository.default_branch" "contains(fromJSON('[\"push\", \"schedule\", \"workflow_dispatch\"]'), github.event_name)"; do
+    contains "$(jq -r .if <<<"$keep")" "$part" || fail "it keeps one without: $part"
+  done
+  [ "$(jq -r .with.path <<<"$keep")" = "$(jq -r .with.path <<<"$read")" ] || fail "kept in one place and read from another"
+  [ "$(jq -r .with.key <<<"$keep")" = "\${{ steps.$(jq -r .id <<<"$read").outputs.cache-primary-key }}" ] || fail "kept by another name"
+  [[ "$(jq -r .with.key <<<"$read")" == "$(jq -r '.with["restore-keys"]' <<<"$read")"* ]] || fail "an older one is not found"
+  # Jest searches the app's folder, so what it compiled is kept outside it, and it is told where.
+  [ "$(jq -r .with.path <<<"$read")" = "\${{ runner.temp }}/jest-compiled" ] || fail "in the app: $(jq -r .with.path <<<"$read")"
+  [ "$(yq -r '.jobs.jest.steps[] | select(.name == "Stories") | .env.STORIES_JEST_CACHE' "$f")" = "\${{ inputs.jest-cache && format('{0}/jest-compiled', runner.temp) || '' }}" ] \
+    || fail "Jest is told another place"
 }
 
 # story-contract plays them in the machine's own Chrome through playwright-core, which an app
