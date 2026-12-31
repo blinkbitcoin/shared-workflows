@@ -112,6 +112,13 @@ describe('run --jest', () => {
     assert.match(args, /--selectProjects ios --maxWorkers 3 --json/);
   });
 
+  it('has Jest keep what it compiled where it is told, for both of its runs', async () => {
+    const { runner, cli } = await setUp();
+    assert.equal(await cli('run', '--jest', '--phone', 'ios', '--cache', '/kept/jest'), 0);
+    for (const { args } of runner.calls)
+      assert.match(args.join(' '), /--selectProjects ios --cacheDirectory \/kept\/jest --/);
+  });
+
   it('fails on a red story, and says what was wrong with it', async () => {
     const { state, cli, messages, report } = await setUp();
     state.says = { status: 'failed', failureMessages: ['not on screen: "Sent"\nat step 4: see()'] };
@@ -267,6 +274,7 @@ describe('what a run takes', () => {
     for (const [options, message] of [
       [['--web', '--jest'], /one at a time: --web or --jest/],
       [['--phone', 'ios'], /--phone is for run --jest/],
+      [['--cache', 'jest'], /--cache is for run --jest/],
       [['--jest', '--device', 'x'], /--runtime, --device and --coverage are not for run --jest/],
       [['--shard', '3/2'], /--shard takes a part and how many there are, as 2\/4, not "3\/2"/],
       [['--shard', 'half'], /--shard takes a part/],

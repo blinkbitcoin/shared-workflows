@@ -28,6 +28,7 @@ const RULES: readonly Rule[] = [
   ],
   [({ record, affected }) => record && affected !== null, 'one at a time: --record or --affected'],
   [({ jest, phone }) => phone !== null && !jest, '--phone is for run --jest'],
+  [({ jest, cache }) => cache !== null && !jest, '--cache is for run --jest'],
   [
     (args) => args.web && (args.dryRun || onDevice(args)),
     '--dry-run, --device and --coverage are not for run --web',

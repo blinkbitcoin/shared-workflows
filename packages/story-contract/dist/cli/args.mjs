@@ -31,6 +31,7 @@ const OPTIONS = {
     workers: { type: 'string' },
     jest: { type: 'boolean', default: false },
     phone: { type: 'string' },
+    cache: { type: 'string' },
     record: { type: 'boolean', default: false },
     affected: { type: 'string' },
     smoke: { type: 'boolean', default: false },
@@ -94,6 +95,7 @@ const operandOf = (positionals) => {
 const runTakes = (values) => ({
     jest: values.jest,
     phone: values.phone === undefined ? null : oneOf(PHONES, 'phone', values.phone),
+    cache: values.cache ?? null,
     record: values.record,
     affected: values.affected ?? null,
     smoke: values.smoke,

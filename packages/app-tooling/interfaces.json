@@ -2207,6 +2207,10 @@
           "type": "number",
           "required": false
         },
+        "jest-cache": {
+          "type": "boolean",
+          "required": false
+        },
         "browser-shards": {
           "type": "number",
           "required": false

@@ -7,7 +7,7 @@ export const USAGE = `Usage: story-contract import --config <path> [--ref <ref>]
                           [--area <area>] [--id <id>] [--coverage]
        story-contract run --config <path> --web [--shots] [--workers <n>]
                           [--area <area>] [--id <id>]
-       story-contract run --config <path> --jest [--phone android|ios] [--workers <n>]
+       story-contract run --config <path> --jest [--phone android|ios] [--workers <n>] [--cache <dir>]
                           [--record | --affected <record>] [--area <area>] [--id <id>]
        every run also takes [--smoke] [--without <requirement>]… [--shard <n>/<total>]
                           [--reports <directory>]
@@ -82,6 +82,8 @@ export const USAGE = `Usage: story-contract import --config <path> [--ref <ref>]
                       contract.web.workers, or what Jest picks for the computer).
   --jest              run: the generated story tests, in the app's Jest.
   --phone <phone>     run --jest: only as one phone, android or ios (default both).
+  --cache <dir>       run --jest: where Jest keeps the code it compiled, to use again in a
+                      later run (default where Jest does).
   --record            run --jest: also write <reports>/files-run.json, which of the app's
                       files each story ran, at this commit.
   --affected <record> run --jest: only the stories that what changed since such a record can

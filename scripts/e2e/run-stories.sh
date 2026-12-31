@@ -15,6 +15,8 @@
 #                               none, or its commit cannot be had, every story runs
 #     STORIES_SHARD             its part, as 2/4 (default 1/1)
 #     STORIES_PHONE             jest: android or ios; empty runs both
+#     STORIES_JEST_CACHE        jest: the folder Jest keeps the code it compiled in, for the next
+#                               run; removed when a secret got into it. Empty: Jest's own
 #     STORIES_CONFIG            the story-contract configuration, consumer-relative
 #     STORIES_WITHOUT           requirements whose stories are left out, space separated; the
 #                               services script sees it too, and need not ask what they use
@@ -76,6 +78,7 @@ case "$STORIES_ADAPTER" in
   jest)
     args+=(--jest)
     [ -z "${STORIES_PHONE:-}" ] || args+=(--phone "$STORIES_PHONE")
+    [ -z "${STORIES_JEST_CACHE:-}" ] || args+=(--cache "$STORIES_JEST_CACHE")
     ;;
   browser) args+=(--web --shots) ;;
   emulator) [ -z "${ANDROID_SERIAL:-}" ] || args+=(--device "$ANDROID_SERIAL") ;;
@@ -142,6 +145,13 @@ status=0
 group "Stories ($STORIES_ADAPTER${STORIES_PHONE:+, $STORIES_PHONE}, $shard)"
 pnpm exec story-contract "${args[@]}" || status=$?
 endgroup
+
+# A compiler can write a variable's value into the code, and pull requests read this folder.
+compiled="${STORIES_JEST_CACHE:-}"
+if [ -n "$compiled" ] && [ -n "$hidden" ] && grep -rqF -f <(printf '%s' "$hidden") "$compiled" 2>/dev/null; then
+  rm -rf "${compiled:?}"
+  warn "what Jest compiled is not kept: a secret is written into it"
+fi
 
 missing=""
 [ "$status" -eq 0 ] || missing="$(down)"

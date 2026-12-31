@@ -31,7 +31,7 @@ const committedTests = async (runtime, { contract, outcomes, every }, jest) => {
 };
 const isSerial = ({ file }) => isSerialTest(file);
 /** One Jest run, and the verdict of each file it reported on. */
-const jestRun = async (runtime, { jest, config, notes }, { phone, tests, how }) => {
+const jestRun = async (runtime, { jest, config, cache, notes }, { phone, tests, how }) => {
     if (tests.length === 0)
         return { code: 0, verdicts: new Map() };
     const [command, ...args] = jest.command;
@@ -44,6 +44,7 @@ const jestRun = async (runtime, { jest, config, notes }, { phone, tests, how }) 
             config,
             '--selectProjects',
             phone,
+            ...(cache === null ? [] : ['--cacheDirectory', cache]),
             ...how,
             '--json',
             '--outputFile',
@@ -108,10 +109,10 @@ const runJson = (rows, { outcomes, leftOut, picked }) => `${JSON.stringify({
 }, null, 2)}\n`;
 const total = (rows, status) => rows.filter((row) => row.status === status).length;
 /** The Jest section, with the configuration a run needs. */
-const setupOf = ({ contract }, { workers }) => {
+const setupOf = ({ contract }, { workers, cache }) => {
     const jest = contract.jest ?? fail('config', 'run --jest needs a contract.jest section');
     const config = jest.config ?? fail('config', 'run --jest needs contract.jest.config');
-    return { jest, config, workers };
+    return { jest, config, workers, cache };
 };
 /** What came of the run, for a person: each red, then the totals. */
 const report = (rows, { logger }) => {

@@ -54,6 +54,8 @@ export type CliArgs = {
   readonly jest: boolean;
   /** run --jest: the one phone to run as; both, one after the other, when unset. */
   readonly phone: StoryPhone | null;
+  /** run --jest: where Jest keeps what it compiled; where Jest itself does, when unset. */
+  readonly cache: string | null;
   /** run --jest: note which files each story runs, in <reports>/files-run.json. */
   readonly record: boolean;
   /** run --jest: such a record, to run only the stories changed since then. */
@@ -93,6 +95,7 @@ const OPTIONS = {
   workers: { type: 'string' },
   jest: { type: 'boolean', default: false },
   phone: { type: 'string' },
+  cache: { type: 'string' },
   record: { type: 'boolean', default: false },
   affected: { type: 'string' },
   smoke: { type: 'boolean', default: false },
@@ -167,6 +170,7 @@ const operandOf = (positionals: readonly string[]): string | null => {
 const runTakes = (values: ReturnType<typeof parse>['values']) => ({
   jest: values.jest,
   phone: values.phone === undefined ? null : oneOf(PHONES, 'phone', values.phone),
+  cache: values.cache ?? null,
   record: values.record,
   affected: values.affected ?? null,
   smoke: values.smoke,

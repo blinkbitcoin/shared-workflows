@@ -46,6 +46,12 @@ on:
         description: How many machines a full Jest run is split over, for each phone
         type: number
         default: 1
+      jest-cache:
+        description: >-
+          Use again what Jest compiled in an earlier run of the default branch,
+          so a machine does not compile the whole app before its first story
+        type: boolean
+        default: true
       browser-shards:
         description: How many machines a full browser run is split over
         type: number
@@ -223,15 +229,34 @@ jobs:
           path: stories-files-run
           key: stories-files-run-${{ inputs.working-directory }}-${{ inputs.config }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: stories-files-run-${{ inputs.working-directory }}-${{ inputs.config }}-
+      # Jest itself checks each file it kept against the source and settings it came from, so an
+      # old cache costs time and never a wrong result. Outside the app, which Jest searches.
+      - name: Restore what Jest compiled
+        id: compiled
+        if: inputs.jest-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/jest-compiled
+          key: stories-jest-${{ runner.os }}-${{ matrix.phone }}-${{ inputs.working-directory }}-${{ hashFiles(format('{0}/pnpm-lock.yaml', inputs.working-directory), format('{0}/babel.config.*', inputs.working-directory), format('{0}/jest.config.*', inputs.working-directory)) }}
+          restore-keys: stories-jest-${{ runner.os }}-${{ matrix.phone }}-${{ inputs.working-directory }}-
       - name: Stories
         env:
           STORIES_SIZE: ${{ needs.plan.outputs.jest-size }}
+          STORIES_JEST_CACHE: ${{ inputs.jest-cache && format('{0}/jest-compiled', runner.temp) || '' }}
           STORIES_RECORD: ${{ github.workspace }}/stories-files-run/files-run.json
           STORIES_CONFIG: ${{ inputs.config }}
           STORIES_WITHOUT: ${{ needs.plan.outputs.without }}
           STORIES_SECRETS: ${{ secrets.stories-secrets }}
           STORIES_SERVICES_SCRIPT: ${{ inputs.services-script }}
         run: bash "$WORKFLOWS_DIR/scripts/e2e/run-stories.sh"
+      # Each part compiles nearly the whole app, so one keeps it for all. A pull request reads the
+      # default branch's caches, so only that branch's own code writes one.
+      - name: Keep what Jest compiled
+        if: ${{ !cancelled() && inputs.jest-cache && steps.compiled.outputs.cache-hit != 'true' && startsWith(matrix.shard, '1/') && contains(fromJSON('["full", "record"]'), needs.plan.outputs.jest-size) && inputs.ref == '' && inputs.repository == '' && github.ref_name == github.event.repository.default_branch && contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event_name) }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/jest-compiled
+          key: ${{ steps.compiled.outputs.cache-primary-key }}
       - name: Teardown script
         if: always()
         env:
