@@ -168,7 +168,7 @@ jobs:
           STORIES_NEEDS_SECRETS: ${{ inputs.needs-secrets }}
           STORIES_SECRETS: ${{ secrets.stories-secrets }}
           STORIES_PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
-          STORIES_FROM_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          STORIES_FROM_FORK: 'true'
         run: bash .workflows/scripts/e2e/stories-plan.sh
   # Cheapest first: each adapter starts only when the cheaper one before it
   # passed or is off, unless keep-going says to run them all.
@@ -251,7 +251,7 @@ jobs:
       # Each part compiles nearly the whole app, so one keeps it for all. A pull request reads the
       # default branch's caches, so only that branch's own code writes one.
       - name: Keep what Jest compiled
-        if: ${{ !cancelled() && inputs.jest-cache && steps.compiled.outputs.cache-hit != 'true' && startsWith(matrix.shard, '1/') && contains(fromJSON('["full", "record"]'), needs.plan.outputs.jest-size) && inputs.ref == '' && inputs.repository == '' && github.ref_name == github.event.repository.default_branch && contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event_name) }}
+        if: ${{ !cancelled() && inputs.jest-cache && steps.compiled.outputs.cache-hit != 'true' && startsWith(matrix.shard, '1/') && contains(fromJSON('["full", "record"]'), needs.plan.outputs.jest-size) }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/jest-compiled

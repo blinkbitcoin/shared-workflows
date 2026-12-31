@@ -1,0 +1,20 @@
+# Temporary, on a scratch branch only: the stories with what an earlier run compiled.
+name: Scratch stories
+on:
+  push:
+    branches: [scratch/stories-workers]
+permissions:
+  contents: read
+jobs:
+  stories:
+    name: Stories
+    uses: ./.github/workflows/test-stories.yml
+    with:
+      repository: blinkbitcoin/blink-mobile
+      ref: scratch/stories-cache
+      jest: full
+      jest-shards: 6
+      needs-secrets: credentials:breez
+      setup-script: dev/bin/stories-setup.sh
+      teardown-script: dev/bin/stories-teardown.sh
+      services-script: dev/bin/stories-services.sh
