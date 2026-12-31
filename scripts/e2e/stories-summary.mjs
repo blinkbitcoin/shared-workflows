@@ -6,7 +6,7 @@
 //
 // In:  STORIES_RESULTS                     directory of the downloaded results, one directory
 //                                          per machine (part.json and run*.json, run-stories.sh)
-//      STORIES_<ADAPTER>                   off, smoke or full; Jest also affected, or record
+//      STORIES_<ADAPTER>                   none, smoke or full; Jest also affected, or record
 //                                          (a full run that is recorded)
 //      STORIES_<ADAPTER>_RESULT            the adapter's job result
 //      STORIES_<ADAPTER>_SHARDS            JSON list of its parts (stories-plan.sh)
@@ -81,7 +81,7 @@ const sizeOf = (size, picked) => {
 
 /** What became of one adapter: its state for the table, its reds, and whether it is at fault. */
 export const judge = ({ name, size, result, machines, before }, parts) => {
-  if (size === 'off') return { state: 'Off', detail: 'turned off in the workflow file', ok: true };
+  if (size === 'none') return { state: 'Off', detail: 'turned off in the workflow file', ok: true };
   if (result === 'skipped')
     return {
       state: 'Not started',
@@ -234,7 +234,7 @@ export const main = (env, io) => {
     const key = `STORIES_${adapter.name.toUpperCase()}`;
     return {
       ...adapter,
-      size: env[key] || 'off',
+      size: env[key] || 'none',
       result: env[`${key}_RESULT`] || 'skipped',
       machines: JSON.parse(env[`${key}_SHARDS`] || '[]').length * adapter.phones,
     };

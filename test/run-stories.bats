@@ -203,7 +203,7 @@ shallow_app() {
   STORIES_ADAPTER=simulator stories
   [ "$status" -eq 1 ] || fail "expected 1, got $status: $output"
   contains "$output" "jest, browser or emulator" || fail "$output"
-  STORIES_SIZE=off stories
+  STORIES_SIZE=none stories
   [ "$status" -eq 1 ] || fail "expected 1, got $status: $output"
   contains "$output" "smoke or full" || fail "$output"
   STORIES_CONFIG="" stories

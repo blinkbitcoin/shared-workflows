@@ -329,7 +329,7 @@ The library is a development dependency of the app (`@blinkbitcoin/story-contrac
 GitHub Packages or pinned to a commit of this repository), so the app's install brings it and its lockfile holds it.
 
 - **Running the stories:** the shared workflow `test-stories.yml` runs them in Jest, in a
-  browser and on an emulator, each off, smoke or full, and says in plain words what failed
+  browser and on an emulator, each none, smoke or full, and says in plain words what failed
   ([consumer guide](../../../docs/consumer-guide.md#test-storiesyml)).
 
 The checks that need no app are for a CI job of the app's own:

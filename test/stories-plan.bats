@@ -8,7 +8,7 @@ load test_helper
 setup() {
   export GITHUB_OUTPUT="$BATS_TEST_TMPDIR/output"
   : >"$GITHUB_OUTPUT"
-  export STORIES_JEST=off STORIES_BROWSER=off STORIES_EMULATOR=off
+  export STORIES_JEST=none STORIES_BROWSER=none STORIES_EMULATOR=none
   export STORIES_JEST_SHARDS=1 STORIES_BROWSER_SHARDS=1 STORIES_EMULATOR_SHARDS=1
   export STORIES_NEEDS_SECRETS="" STORIES_SECRETS="" STORIES_FROM_FORK=false STORIES_PULL_REQUEST=false
 }
@@ -45,7 +45,7 @@ out() { sed -n "s/^$1=//p" "$GITHUB_OUTPUT"; }
 }
 
 @test "the other sizes stay what they are on a pull request, and affected is for Jest alone" {
-  for size in off smoke full; do
+  for size in none smoke full; do
     : >"$GITHUB_OUTPUT"
     STORIES_JEST=$size STORIES_PULL_REQUEST=true plan
     [ "$(out jest-size)" = "$size" ] || fail "$size became $(out jest-size)"
@@ -61,7 +61,7 @@ out() { sed -n "s/^$1=//p" "$GITHUB_OUTPUT"; }
   STORIES_BROWSER=smokey plan
   [ "$status" -eq 1 ] || fail "expected 1, got $status: $output"
   contains "$output" "browser is 'smokey', which is not a size" || fail "$output"
-  contains "$output" "off, smoke or full" || fail "$output"
+  contains "$output" "none, smoke or full" || fail "$output"
 }
 
 @test "no machines at all, or a count that is no number, fails" {

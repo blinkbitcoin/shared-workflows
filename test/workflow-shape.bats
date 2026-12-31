@@ -2540,8 +2540,8 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
   require_cmd yq
   f="$REPO_ROOT/.github/workflows/test-stories.yml"
   for adapter in jest browser emulator; do
-    [ "$(yq -r ".on.workflow_call.inputs.$adapter.default" "$f")" = off ] || fail "$adapter is not off by default"
-    [[ "$(yq -r ".jobs.$adapter.if" "$f")" == *"inputs.$adapter != 'off'"* ]] || fail "$adapter starts a job when it is off"
+    [ "$(yq -r ".on.workflow_call.inputs.$adapter.default" "$f")" = none ] || fail "$adapter is not off by default"
+    [[ "$(yq -r ".jobs.$adapter.if" "$f")" == *"inputs.$adapter != 'none'"* ]] || fail "$adapter starts a job when it is off"
   done
 }
 

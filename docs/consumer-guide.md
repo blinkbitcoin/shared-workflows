@@ -1676,7 +1676,7 @@ Secrets: `consumer-token` (optional).
 
 An app's user stories, written with
 [`@blinkbitcoin/story-contract`](../packages/story-contract/README.md), run three ways. Each is
-`off` until you turn it on, and one that is off starts no machine:
+`none` until you turn it on, and one that is off starts no machine:
 
 | Adapter | What it proves | Cost |
 | --- | --- | --- |
@@ -1685,7 +1685,7 @@ An app's user stories, written with
 | `emulator` | The built app on an Android emulator | About two minutes a story |
 
 ```yml
-  # The user stories. Each is off, smoke (a few that touch the most) or full.
+  # The user stories. Each is none, smoke (a few that touch the most) or full.
   # Jest also affected: on a pull request the stories the change can affect, elsewhere all.
   # What is on here blocks the pull request.
   stories:
@@ -1694,13 +1694,11 @@ An app's user stories, written with
     uses: blinkbitcoin/shared-workflows/.github/workflows/test-stories.yml@<sha> # vX.Y.Z
     with:
       jest: affected
-      browser: 'off'
-      emulator: 'off'
+      browser: none
+      emulator: none
       jest-shards: 4
       setup-script: dev/bin/stories-setup.sh
 ```
-
-Quote `'off'`: some YAML readers take the bare word for `false`.
 
 They run cheapest first, and each starts only when the one before it passed or is off. The
 `Summary` job writes one page: what each adapter did, every red story with the step that failed
@@ -1717,9 +1715,9 @@ The app has the scripts that page names, `stories:jest`, `stories:browser` and
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `repository`, `ref`, `working-directory`, `linux-runner`, `macos-runner`, `native-cache-version` | (as above) | — |
-| `jest` | `off` | The stories in Jest: `off`, `smoke` (the configuration's `contract.smoke`), `affected` ([only the stories a change can affect](#only-the-stories-a-change-can-affect)) or `full`. Any other word fails the `Plan` job |
-| `browser` | `off` | The stories in a browser: `off`, `smoke` or `full` |
-| `emulator` | `off` | The stories on an Android emulator: `off`, `smoke` or `full` |
+| `jest` | `none` | The stories in Jest: `none`, `smoke` (the configuration's `contract.smoke`), `affected` ([only the stories a change can affect](#only-the-stories-a-change-can-affect)) or `full`. Any other word fails the `Plan` job |
+| `browser` | `none` | The stories in a browser: `none`, `smoke` or `full` |
+| `emulator` | `none` | The stories on an Android emulator: `none`, `smoke` or `full` |
 | `jest-shards` | `1` | How many machines a full or affected Jest run is split over, for each of the two phones. A smoke run always takes one |
 | `browser-shards` | `1` | How many machines a full browser run is split over |
 | `emulator-shards` | `1` | How many emulators a full run is split over |

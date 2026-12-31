@@ -2,7 +2,7 @@
 # What test-stories.yml runs: for each adapter that is not off, the list of parts its
 # stories are split into, and what a pull request from a fork has to leave out.
 #
-# In:  STORIES_JEST, STORIES_BROWSER, STORIES_EMULATOR      off, smoke or full; Jest also
+# In:  STORIES_JEST, STORIES_BROWSER, STORIES_EMULATOR      none, smoke or full; Jest also
 #                                                           affected
 #      STORIES_PULL_REQUEST                                 true or false
 #      STORIES_<ADAPTER>_SHARDS                             how many machines each is split over
@@ -20,7 +20,7 @@
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 
-require_env STORIES_JEST:off STORIES_BROWSER:off STORIES_EMULATOR:off \
+require_env STORIES_JEST:none STORIES_BROWSER:none STORIES_EMULATOR:none \
   STORIES_JEST_SHARDS:1 STORIES_BROWSER_SHARDS:1 STORIES_EMULATOR_SHARDS:1 \
   STORIES_FROM_FORK:false STORIES_PULL_REQUEST:false
 require_uint STORIES_JEST_SHARDS STORIES_BROWSER_SHARDS STORIES_EMULATOR_SHARDS
@@ -29,11 +29,11 @@ require_uint STORIES_JEST_SHARDS STORIES_BROWSER_SHARDS STORIES_EMULATOR_SHARDS
 parts() {
   local adapter="$1" size="$2" count="$3" list="" index
   case "$size" in
-    off) printf '[]\n'; return 0 ;;
+    none) printf '[]\n'; return 0 ;;
     smoke | full) ;;
-    *) die_fix "$adapter is '$size', which is not a size" "set $adapter to off, smoke or full (jest also to affected) in your caller of test-stories.yml" test-storiesyml ;;
+    *) die_fix "$adapter is '$size', which is not a size" "set $adapter to none, smoke or full (jest also to affected) in your caller of test-stories.yml" test-storiesyml ;;
   esac
-  [ "$count" -ge 1 ] || die_fix "$adapter-shards is $count, so no machine would run its stories" "set $adapter-shards to 1 or more, or $adapter to off" test-storiesyml
+  [ "$count" -ge 1 ] || die_fix "$adapter-shards is $count, so no machine would run its stories" "set $adapter-shards to 1 or more, or $adapter to none" test-storiesyml
   # The smoke set is a few stories: one machine is up before a second would help.
   [ "$size" = full ] || count=1
   for ((index = 1; index <= count; index++)); do list="$list${list:+,}\"$index/$count\""; done

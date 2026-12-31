@@ -58,8 +58,8 @@ test('all green: a row for each adapter, and those that are off say so', () => {
 | Where | Stories | Result | |
 | --- | --- | --- | --- |
 | **Jest**: the app's code on a simulated phone | full | Passed | 2 passed, 2 skipped |
-| **Browser**: the app drawn in a real browser | off | Off | turned off in the workflow file |
-| **Emulator**: the built app on an Android emulator | off | Off | turned off in the workflow file |
+| **Browser**: the app drawn in a real browser | none | Off | turned off in the workflow file |
+| **Emulator**: the built app on an Android emulator | none | Off | turned off in the workflow file |
 `,
   );
 });

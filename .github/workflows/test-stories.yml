@@ -28,20 +28,20 @@ on:
         default: 'v1'
       jest:
         description: >-
-          The stories in Jest, on a simulated phone: off, smoke (the
+          The stories in Jest, on a simulated phone: none, smoke (the
           configuration's contract.smoke), affected or full. Off starts no
           machine. Affected runs, on a pull request, the stories the change can
           affect and the smoke set, and anywhere else all of them.
         type: string
-        default: 'off'
+        default: none
       browser:
-        description: "The stories in a real browser, for how the app looks: off, smoke or full"
+        description: "The stories in a real browser, for how the app looks: none, smoke or full"
         type: string
-        default: 'off'
+        default: none
       emulator:
-        description: "The stories on an Android emulator, against the built app: off, smoke or full. By far the slowest"
+        description: "The stories on an Android emulator, against the built app: none, smoke or full. By far the slowest"
         type: string
-        default: 'off'
+        default: none
       jest-shards:
         description: How many machines a full Jest run is split over, for each phone
         type: number
@@ -169,7 +169,7 @@ jobs:
   jest:
     name: Jest (${{ matrix.phone }}, ${{ matrix.shard }})
     needs: plan
-    if: ${{ inputs.jest != 'off' }}
+    if: ${{ inputs.jest != 'none' }}
     runs-on: ${{ inputs.linux-runner }}
     timeout-minutes: 60
     strategy:
@@ -248,7 +248,7 @@ jobs:
   browser:
     name: Browser (${{ matrix.shard }})
     needs: [plan, jest]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && inputs.browser != 'off' && (inputs.keep-going || needs.jest.result == 'success' || needs.jest.result == 'skipped') }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && inputs.browser != 'none' && (inputs.keep-going || needs.jest.result == 'success' || needs.jest.result == 'skipped') }}
     runs-on: ${{ inputs.linux-runner }}
     timeout-minutes: 90
     strategy:
@@ -327,7 +327,7 @@ jobs:
   emulator:
     name: Emulator
     needs: [plan, jest, browser]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && inputs.emulator != 'off' && (inputs.keep-going || ((needs.jest.result == 'success' || needs.jest.result == 'skipped') && (needs.browser.result == 'success' || needs.browser.result == 'skipped'))) }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && inputs.emulator != 'none' && (inputs.keep-going || ((needs.jest.result == 'success' || needs.jest.result == 'skipped') && (needs.browser.result == 'success' || needs.browser.result == 'skipped'))) }}
     uses: ./.github/workflows/test-e2e.yml
     with:
       repository: ${{ inputs.repository }}

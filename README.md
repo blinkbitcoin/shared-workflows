@@ -241,7 +241,7 @@ below>` — `Checks / Dependencies`, `E2E / Build Android`.
 | --------------- | -------------------------------------------------- | ------------------------------------------------------------------------ |
 | `test-unit.yml`      | `Tests`                                            | Jest with coverage thresholds; uploads the report                        |
 | `test-e2e.yml`       | `Build iOS` → `iOS`<br>`Build Android` → `Android` | A cached native build per platform, then boot, Metro, Maestro, forensics |
-| `test-stories.yml`   | `Plan`<br>`Jest`<br>`Browser`<br>`Emulator`<br>`Summary` | An app's user stories (`packages/story-contract`), in Jest, in a browser and on an emulator, each off, smoke or full, in Jest also only those a change can affect; cheapest first, then one page that says what failed and how to run it locally |
+| `test-stories.yml`   | `Plan`<br>`Jest`<br>`Browser`<br>`Emulator`<br>`Summary` | An app's user stories (`packages/story-contract`), in Jest, in a browser and on an emulator, each none, smoke or full, in Jest also only those a change can affect; cheapest first, then one page that says what failed and how to run it locally |
 | `build-web.yml`       | `Changes`<br>`Build`<br>`E2E`<br>`Deploy`          | Expo web export, the browser suite against it, GitHub Pages              |
 | `publish-badges.yml`    | `Publish`                                          | Unit, E2E and coverage badges pushed to `gh-pages/badges/<branch>/`      |
 | `check-code-scanning.yml`    | `Changes`<br>`Code scanning`                       | CodeQL on the consumer's query suite. Informational, never required      |
