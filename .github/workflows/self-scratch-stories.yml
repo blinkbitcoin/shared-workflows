@@ -1,0 +1,18 @@
+# Temporary, on a scratch branch only: the real test-stories.yml against an app that has stories.
+name: Scratch stories
+on:
+  push:
+    branches: [scratch/stories-timing]
+permissions:
+  contents: read
+jobs:
+  stories:
+    name: Stories
+    uses: ./.github/workflows/test-stories.yml
+    with:
+      repository: blinkbitcoin/blink-mobile
+      ref: feat/story-jest-adapter
+      jest: affected
+      jest-shards: 4
+      needs-secrets: credentials:breez
+      setup-script: dev/bin/scratch-setup.sh
