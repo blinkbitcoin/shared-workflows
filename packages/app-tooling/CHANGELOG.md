@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.0](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.18.0...app-tooling-v0.19.0) (2026-12-31)
+
+
+### Features
+
+* **workflows:** start the Jest stories with the code an earlier run compiled ([#350](https://github.com/blinkbitcoin/shared-workflows/issues/350)) ([f4bfa5f](https://github.com/blinkbitcoin/shared-workflows/commit/f4bfa5fbebb49e4af7102a75bbb18ebf118a673d))
+
 ## [0.18.0](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.17.0...app-tooling-v0.18.0) (2026-12-31)
 
 
