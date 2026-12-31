@@ -79,7 +79,8 @@ it('leaves the packages, and what is outside the app, alone', () => {
 });
 
 it('keeps what a story ran, by its test', () => {
-  noteFilesRun();
+  // The first setup file of a story's test.
+  jest.isolateModules(() => jest.requireActual('../../src/jest/phone/note-files'));
   load('exports.a = () => 1;').a?.();
   keepFilesRun();
   const [file, ...rest] = readdirSync(directory);
