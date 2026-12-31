@@ -15,6 +15,8 @@ export type JestConfig = {
     readonly command: readonly string[];
     /** Files no story in Jest reads (native code, other tests), as globs from the app's root. */
     readonly ignore: readonly string[];
+    /** The files of the app's texts, one language each, as globs from the app's root. */
+    readonly texts: readonly string[];
     readonly lists: JestLists;
 };
 /** By story id, or by the text on an Android phone. */

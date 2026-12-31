@@ -8,19 +8,21 @@ import { main } from '../scripts/e2e/stories-record.mjs';
 
 const commit = 'a'.repeat(40);
 
-/** A results directory with a directory per machine: its record, and its red stories. */
+/** A results directory with a directory per machine: its phone, its record and its red stories. */
 const results = (...machines) => {
   const directory = mkdtempSync(path.join(tmpdir(), 'stories-record-'));
-  machines.forEach(({ record, red = [] }, index) => {
+  machines.forEach(({ phone = 'android', record, red = [], reported = true }, index) => {
     const at = path.join(directory, `stories-jest-${index}`, 'stories');
     mkdirSync(at, { recursive: true });
-    const variants = [{ id: 'x', status: 'green' }, ...red.map((id) => ({ id, status: 'red' }))];
-    writeFileSync(path.join(at, 'run-jest.json'), JSON.stringify({ variants }));
-    if (record !== undefined)
-      writeFileSync(
-        path.join(at, 'files-run.json'),
-        JSON.stringify({ formatVersion: 1, commit, ...record }),
-      );
+    const write = (name, value) => writeFileSync(path.join(at, name), JSON.stringify(value));
+    write('part.json', { adapter: 'jest', phone, down: [] });
+    // A machine that stopped before its end leaves neither of these.
+    if (record === undefined) return;
+    write('files-run.json', { formatVersion: 1, commit, texts: [], lookedFor: {}, ...record });
+    if (!reported) return;
+    write('run-jest.json', {
+      variants: [{ id: 'x', status: 'green' }, ...red.map((id) => ({ id, status: 'red' }))],
+    });
   });
   return directory;
 };
@@ -36,11 +38,16 @@ const record = (...machines) => {
   return { status, said, whole: existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null };
 };
 
-test('a story has the files it ran as either phone, over every machine', () => {
+test('a story has what it ran and looked for as either phone, over every machine', () => {
+  const of = (files, stories, texts, lookedFor) => ({ files, stories, texts, lookedFor });
   const { status, said, whole } = record(
-    { record: { files: ['a.ts', 'b.android.ts'], stories: { one: [0, 1] } } },
-    { record: { files: ['a.ts', 'b.ios.ts'], stories: { one: [0, 1] } } },
-    { record: { files: ['c.ts'], stories: { two: [0], three: [] } } },
+    { record: of(['a.ts', 'b.android.ts'], { one: [0, 1] }, ['Send'], { one: [0] }) },
+    {
+      phone: 'ios',
+      record: of(['a.ts', 'b.ios.ts'], { one: [0, 1] }, ['Go back', 'Send'], { one: [0, 1] }),
+    },
+    { record: of(['c.ts'], { two: [0], three: [] }, [], { two: [], three: [] }) },
+    { phone: 'ios', record: of(['c.ts'], { two: [0], three: [] }, [], { two: [], three: [] }) },
   );
   assert.equal(status, 0);
   assert.equal(said, '3 stories, 4 files\n');
@@ -49,13 +56,26 @@ test('a story has the files it ran as either phone, over every machine', () => {
     commit,
     files: ['a.ts', 'b.android.ts', 'b.ios.ts', 'c.ts'],
     stories: { one: [0, 1, 2], two: [3], three: [] },
+    texts: ['Go back', 'Send'],
+    lookedFor: { one: [1, 0], two: [], three: [] },
   });
 });
 
 test('a story that was red as one phone is left out, though the other recorded it', () => {
   const { whole } = record(
     { record: { files: ['a.ts'], stories: { one: [0], two: [0] } } },
-    { record: { files: ['a.ts'], stories: { two: [0] } }, red: ['one'] },
+    { phone: 'ios', record: { files: ['a.ts'], stories: { two: [0] } }, red: ['one'] },
+  );
+  assert.deepEqual(whole.stories, { two: [0] });
+});
+
+test('a story of a machine that gave nothing is left out, though the other phone recorded it', () => {
+  const { whole } = record(
+    { record: { files: ['a.ts'], stories: { one: [0] } } },
+    { record: { files: ['a.ts'], stories: { two: [0] } } },
+    { phone: 'ios' },
+    { phone: 'ios', record: { files: ['a.ts'], stories: { one: [0] } }, reported: false },
+    { phone: 'ios', record: { files: ['a.ts'], stories: { two: [0] } } },
   );
   assert.deepEqual(whole.stories, { two: [0] });
 });
@@ -68,12 +88,17 @@ test('no record from any machine leaves the last one alone, and says so', () => 
 });
 
 test('run as a program', () => {
-  const directory = results({ record: { files: ['a.ts'], stories: { one: [0] } } });
+  const one = { files: ['a.ts'], stories: { one: [0] } };
+  const directory = results({ record: one }, { phone: 'ios', record: one });
   const { status, stdout } = spawnSync(
     process.execPath,
     [path.join(import.meta.dirname, '../scripts/e2e/stories-record.mjs')],
     {
-      env: { ...process.env, STORIES_RESULTS: directory, STORIES_RECORD: path.join(directory, 'r.json') },
+      env: {
+        ...process.env,
+        STORIES_RESULTS: directory,
+        STORIES_RECORD: path.join(directory, 'r.json'),
+      },
       encoding: 'utf8',
     },
   );

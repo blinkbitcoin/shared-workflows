@@ -119,9 +119,14 @@ describe('storyJestConfig', () => {
         [path.join(PACKAGE, 'runtime/jest-files-run.cjs'), { root: rootDir }],
       ]);
       assert.equal(pluginsFor('/x/a.mts').length, 1);
+      // Before the app's own setup, whose files are run for the story as well.
+      const note = path.join(PACKAGE, 'src/jest/phone/note-files.ts');
+      assert.deepEqual(android().setupFiles, [note]);
+      assert.deepEqual(android({ ...APP, setupFiles: ['/a.ts'] }).setupFiles, [note, '/a.ts']);
     } finally {
       delete process.env.STORY_FILES_RUN;
     }
+    assert.ok(!('setupFiles' in android()));
   });
 
   it('compiles the app with its own Babel configuration, in place of its tests’ compiler', () => {

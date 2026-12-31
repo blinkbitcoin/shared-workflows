@@ -103,16 +103,23 @@ const reportCommand = async (args: CliArgs, runtime: Runtime): Promise<void> => 
   reportStatusFiles(result, { directory: contract.reports, check: args.check }, runtime.logger);
 };
 
-/** The part of the prepared variants this run takes, and in words what it leaves out. */
-const selected = async (args: CliArgs, runtime: Runtime, prepared: Prepared): Promise<Running> => {
-  const { contract, outcomes: every } = prepared;
+/** The smoke set, with `--smoke`; and that what the run is told to take or leave out is there. */
+const checkedSmoke = (args: CliArgs, { contract, outcomes }: Prepared): ContractConfig['smoke'] => {
   const smoke = args.smoke
     ? (contract.smoke ?? fail('config', 'run --smoke needs contract.smoke, the stories it takes'))
     : null;
-  if (args.area === null && args.id === null) {
-    if (smoke !== null) checkSmoke(every, smoke);
-    checkWithout(every, args.without);
-  }
+  if (args.area !== null || args.id !== null) return smoke;
+  // Beside the affected stories the smoke set always runs, so it is held to the same.
+  const always = args.affected === null ? smoke : contract.smoke;
+  if (always !== null) checkSmoke(outcomes, always);
+  checkWithout(outcomes, args.without);
+  return smoke;
+};
+
+/** The part of the prepared variants this run takes, and in words what it leaves out. */
+const selected = async (args: CliArgs, runtime: Runtime, prepared: Prepared): Promise<Running> => {
+  const { contract, outcomes: every } = prepared;
+  const smoke = checkedSmoke(args, prepared);
   const { affected, picked } = await pickedBy(args, runtime, prepared);
   const { outcomes, leftOut } = selectRun(every, {
     smoke,

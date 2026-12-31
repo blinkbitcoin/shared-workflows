@@ -58,8 +58,9 @@ const FINDS_TESTS = ['testMatch', 'testRegex'];
 const PRESET = fileURLToPath(import.meta.resolve('@babel/preset-typescript'));
 const PACKAGE = fileURLToPath(new URL('../../', import.meta.url));
 const RUNTIME = path.join(PACKAGE, 'runtime');
-/** The phone's setup file, beside this one: TypeScript in the sources, built in a release. */
-const SETUP = fileURLToPath(import.meta.url.replace(/runtime\/jest\.m([tj]s)$/, 'jest/phone/setup.$1'));
+/** A setup file of the phone's, beside this one: TypeScript in the sources, built in a release. */
+const setupFile = (name) => fileURLToPath(import.meta.url.replace(/runtime\/jest\.m([tj]s)$/, `jest/phone/${name}.$1`));
+const SETUP = setupFile('setup');
 const BUILT = `${escapeRegex(path.join(PACKAGE, 'dist'))}/.*\\.m?js$`;
 /** Under any package of the app's: Jest looks for no `react-native` entry in a package.json. */
 const CROSS_FETCH = { '^cross-fetch$': path.join(RUNTIME, 'jest-cross-fetch.cjs') };
@@ -107,6 +108,9 @@ const onPlatform = (base, options, platform) => {
         // The app's own tests leave the stories out; here they are all there is.
         testPathIgnorePatterns: (base.testPathIgnorePatterns ?? []).filter((pattern) => !matches(pattern, rootDir, story)),
         haste: { defaultPlatform: platform, platforms: ['android', 'ios', 'native'] },
+        ...(process.env.STORY_FILES_RUN
+            ? { setupFiles: [setupFile('note-files'), ...(base.setupFiles ?? [])] }
+            : {}),
         setupFilesAfterEnv: [...(base.setupFilesAfterEnv ?? []), SETUP, ...setupFiles],
         // The phone's stand-ins are for the app's libraries, wherever this package is installed.
         modulePaths: [...(base.modulePaths ?? []), '<rootDir>/node_modules'],

@@ -1,11 +1,14 @@
 import { createRequire } from 'node:module';
 import { transformSync } from '@babel/core';
 import { parse } from '@babel/parser';
+import { loadingOf } from './babel-loading.mjs';
 const TYPESCRIPT = createRequire(import.meta.url).resolve('@babel/preset-typescript');
 const READABLE = /\.([cm]?[jt]sx?|json)$/;
 /** What the app fills into a text as it shows it: `{amount}`, `{name: string}`. */
-const FILLED_IN = /\{[^{}]*\}/;
+const FILLED_IN = /\{[^{}]*\}/g;
 const WORD = /[\p{L}\p{N}]/u;
+/** What is left of any other way to fill a text in: `{{name}}`, a plural's cases, `%{name}`, `$t(`. */
+const UNREAD = /[{}]|%\0|%(?:\d+\$)?[@sd]|\$t\(/;
 const NO_TEXTS = new Map();
 const stringOf = (node) => {
     if (node.type === 'StringLiteral')
@@ -78,24 +81,31 @@ const running = (path, source) => transformSync(source, {
 })?.code;
 /** A change of texts, by the phrases a screen showed before it and shows after it. */
 const textChange = (before, after) => {
-    const phrases = changedTexts(before, after).map(phrasesOf);
-    // A text that is all filled in is on screen as nothing a story could be found by.
-    return phrases.every((parts) => parts.length > 0)
+    const changed = changedTexts(before, after);
+    const phrases = changed.map(phrasesOf);
+    // A text that is all filled in is on screen as nothing a story could be found by, and one
+    // filled in another way as nothing known here.
+    return phrases.every((parts) => parts.length > 0) &&
+        !changed.some((text) => UNREAD.test(text.replaceAll(FILLED_IN, '\0')))
         ? { kind: 'texts', phrases: [...new Set(phrases.flat())] }
         : { kind: 'code' };
 };
+const codeChange = (path, before, after) => {
+    const [was, is] = [running(path, before), running(path, after)];
+    if (was === is)
+        return { kind: 'nothing' };
+    return { kind: loadingOf(was) === loadingOf(is) ? 'functions' : 'code' };
+};
 const read = (path, before, after) => {
     const [was, is] = [textsOf(path, before), textsOf(path, after)];
-    if (was !== null && is !== null)
-        return textChange(was, is);
-    return running(path, before) === running(path, after) ? { kind: 'nothing' } : { kind: 'code' };
+    return was !== null && is !== null ? textChange(was, is) : { kind: 'code' };
 };
 export const babelChangeReader = {
-    read: ({ path, before, after }) => {
+    read: ({ path, before, after }, isTexts) => {
         if (before === null || after === null || !READABLE.test(path))
             return { kind: 'code' };
         try {
-            return read(path, before, after);
+            return isTexts ? read(path, before, after) : codeChange(path, before, after);
         }
         catch {
             // A file that cannot be read as what its name says is one nothing is known of.

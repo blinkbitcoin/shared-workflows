@@ -8,12 +8,14 @@ import { type Call, failed, ok, scriptedRunner } from '../../support/fakes.mts';
 
 const READY = 'settings-044--a-trial-account-has-no-login-methods-group';
 const COMMIT = 'c'.repeat(40);
+const DIFF = `diff --name-status --no-renames --no-relative -z ${COMMIT}`;
 const RECORD = `${DIR}/reports/files-run.json`;
 const jest = {
   stories: '../jest/stories',
   story: '../jest/story.ts',
   config: '../jest.config.js',
   ignore: ['ios/**'],
+  texts: ['app/en.ts'],
 };
 
 type Git = Readonly<Record<string, string>>;
@@ -40,7 +42,13 @@ const setUp = async (contract: Record<string, unknown> = { jest }) => {
       if (directory && status === 'passed')
         runtime.fs.files.set(
           `${directory}/${++notes}.json`,
-          toBytes(JSON.stringify({ test: name, files: [...state.ran, `app/only.${phone}.ts`] })),
+          toBytes(
+            JSON.stringify({
+              test: name,
+              files: [...state.ran, `app/only.${phone}.ts`],
+              lookedFor: ['text: "Go back"', `pattern: "Seen as ${phone}.*"`],
+            }),
+          ),
         );
       return { name, message: '', assertionResults: [{ status, title: 'x', failureMessages: [] }] };
     });
@@ -77,6 +85,8 @@ describe('run --jest --record', () => {
       commit: COMMIT,
       files: ['app/home.tsx', 'app/only.android.ts', 'app/only.ios.ts'],
       stories: { [READY]: [0, 1, 2] },
+      texts: ['Go back', 'Seen as android', 'Seen as ios'],
+      lookedFor: { [READY]: [0, 1, 2] },
     });
     assert.deepEqual(runner.calls[0]?.options?.env, {
       STORY_FILES_RUN: '/tmp/story-contract-files-1',
@@ -110,18 +120,21 @@ describe('run --jest --record', () => {
 describe('run --jest --affected', () => {
   const SEND = 'app/send.tsx';
   /** A record in which every story ran Home, and `READY` alone the file that changed. */
-  const changed = async (names: string, more: Git = {}, contract?: Record<string, unknown>) => {
+  const changed = async (listed: string, more: Git = {}, contract?: Record<string, unknown>) => {
     const all = await setUp(contract);
     assert.equal(await all.cli('--phone', 'ios'), 0);
     const every = all.ids();
     const run = Object.fromEntries(
       every.map((id) => [id, id === READY ? ['app/home.tsx', SEND] : ['app/home.tsx']]),
     );
-    all.runtime.fs.files.set('/repo/record.json', toBytes(recordJson({ commit: COMMIT, run })));
+    all.runtime.fs.files.set(
+      '/repo/record.json',
+      toBytes(recordJson({ commit: COMMIT, run, texts: { [READY]: ['Go back'] } })),
+    );
     all.state.git = {
       'rev-parse --show-toplevel': '/repo\n',
       'rev-parse --show-prefix': '\n',
-      [`diff --name-only --no-renames -z ${COMMIT}`]: names,
+      [DIFF]: listed,
       ...more,
     };
     const affected = () => all.cli('--phone', 'ios', '--affected', 'record.json');
@@ -129,38 +142,75 @@ describe('run --jest --affected', () => {
   };
 
   it('runs the stories that ran what changed, and says how many of all', async () => {
-    const { runtime, affected, ids, every, report, messages } = await changed(`${SEND}\0`, {
-      [`show ${COMMIT}:${SEND}`]: 'send(1);',
+    const { runtime, affected, ids, every, report, messages } = await changed(`M\0${SEND}\0`, {
+      [`show ${COMMIT}:${SEND}`]: 'export const send = () => 1;',
     });
-    runtime.fs.files.set(`/repo/${SEND}`, toBytes('send(2);'));
+    runtime.fs.files.set(`/repo/${SEND}`, toBytes('export const send = () => 2;'));
     assert.equal(await affected(), 0, messages().join('\n'));
     assert.deepEqual(ids(), [READY]);
-    assert.deepEqual(report().affected, { of: every.length, why: null });
+    assert.deepEqual(report().affected, { of: every.length, picked: 1, why: null });
     assert.ok(messages().includes(`1 of ${every.length} stories can be affected by the change`));
     // The same code in another layout is no change.
-    runtime.fs.files.set(`/repo/${SEND}`, toBytes('send(\n  1\n);'));
+    runtime.fs.files.set(`/repo/${SEND}`, toBytes('export const send =\n  () => 1;'));
     assert.equal(await affected(), 0);
     assert.deepEqual(ids(), []);
+    assert.equal(report().affected.picked, 0);
   });
 
   it('runs a story whose test changed, and no story for a file it is told to ignore', async () => {
     const test = `jest/stories/settings/${READY}.story.spec.tsx`;
-    const { affected, ids } = await changed(`${test}\0ios/Podfile\0`);
+    const { runtime, affected, ids } = await changed(`M\0${test}\0D\0ios/Podfile\0`, {
+      [`show ${COMMIT}:${test}`]: 'as it was',
+      [`show ${COMMIT}:ios/Podfile`]: '',
+    });
+    assert.ok(runtime.fs.files.has(`/repo/${test}`));
     assert.equal(await affected(), 0);
     assert.deepEqual(ids(), [READY]);
   });
 
   it('always runs the smoke set', async () => {
-    const { affected, ids } = await changed('README.md\0', {}, { jest, smoke: ['settings-044'] });
+    const { affected, ids } = await changed('', {}, { jest, smoke: ['settings-044'] });
     assert.equal(await affected(), 0);
     assert.deepEqual(ids(), [READY]);
   });
 
+  it('holds the smoke set to stories that are there', async () => {
+    const { cli, messages } = await setUp({ jest, smoke: ['settings-900'] });
+    assert.equal(await cli('--affected', 'record.json'), 1);
+    assert.equal(messages().at(-1), 'contract.smoke names no story: settings-900');
+  });
+
+  it('runs the stories that looked for a changed text, also one their test does not name', async () => {
+    const { runtime, affected, ids } = await changed('M\0app/en.ts\0', {
+      [`show ${COMMIT}:app/en.ts`]: "export default { back: 'Go back' };",
+    });
+    runtime.fs.files.set('/repo/app/en.ts', toBytes("export default { back: 'Return' };"));
+    assert.equal(await affected(), 0);
+    assert.deepEqual(ids(), [READY]);
+  });
+
+  it('passes over what the tests are compiled from: they are what runs', async () => {
+    const from = 'user-stories/settings/a.feature';
+    const { runtime, affected, ids } = await changed(`A\0${from}\0`);
+    runtime.fs.files.set(`/repo/${from}`, toBytes('Feature: a'));
+    assert.equal(await affected(), 0);
+    assert.deepEqual(ids(), []);
+  });
+
+  it('compares a change of many files, a few at a time', async () => {
+    const names = Array.from({ length: 40 }, (_, at) => `app/new-${at}.md`);
+    const { runtime, affected, ids } = await changed(names.map((name) => `A\0${name}\0`).join(''));
+    for (const name of names) runtime.fs.files.set(`/repo/${name}`, toBytes('x'));
+    assert.equal(await affected(), 0);
+    assert.deepEqual(ids(), []);
+  });
+
   it('knows a file outside the app’s folder from one in it', async () => {
-    const { affected, ids, every, report } = await changed(`${SEND}\0`, {
+    const { runtime, affected, ids, every, report } = await changed(`M\0${SEND}\0`, {
       'rev-parse --show-prefix': 'mobile/\n',
       [`show ${COMMIT}:${SEND}`]: 'send(1);',
     });
+    runtime.fs.files.set(`/repo/${SEND}`, toBytes('send(2);'));
     assert.equal(await affected(), 0);
     assert.deepEqual(ids(), every);
     assert.equal(report().affected.why, `../${SEND} changed, and no story is recorded to run it`);
@@ -175,10 +225,17 @@ describe('run --jest --affected', () => {
       assert.ok(messages().includes(`every story runs: ${report().affected.why}`));
     };
     const git = state.git;
+    const unknown = /what changed since the recorded run, of ccccccccc, is not known/;
     state.git = { 'rev-parse --show-toplevel': '/repo' };
-    await why(/git cannot compare with the recorded run's commit, ccccccccc/);
-    state.git = { ...git, 'rev-parse --show-toplevel': undefined as unknown as string };
-    await why(/git cannot compare/);
+    await why(unknown);
+    // A file git will not show is not one that is new.
+    state.git = { ...git, [DIFF]: `M\0${SEND}\0` };
+    await why(unknown);
+    state.git = { ...git, [DIFF]: 'A\0a-link-to-a-folder\0' };
+    await why(unknown);
+    // Nor is what git says in a way it never does a file.
+    state.git = { ...git, [DIFF]: 'M\0' };
+    await why(unknown);
     runtime.fs.files.set('/repo/record.json', toBytes('{}'));
     await why(/cannot be read/);
     runtime.fs.files.delete('/repo/record.json');

@@ -2587,6 +2587,10 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
   read="$(yq -o=json '.jobs.jest.steps[] | select(.uses // "" | test("^actions/cache/restore@"))' "$f")"
   [[ "$(jq -r .if <<<"$keep")" == *"jest-size == 'record' && github.ref_name == github.event.repository.default_branch"* ]] \
     || fail "any branch keeps it: $keep"
+  [[ "$(jq -r .if <<<"$keep")" == *'contains(fromJSON('"'"'["push", "schedule", "workflow_dispatch"]'"'"'), github.event_name)'* ]] \
+    || fail "an event that runs a pull request's code on the default branch keeps it: $keep"
+  # Two apps of one repository do not read each other's.
+  [[ "$(jq -r .with.key <<<"$keep")" == *'inputs.working-directory'*'inputs.config'* ]] || fail "the record is not of one app: $keep"
   [ "$(jq -r .with.path <<<"$keep")" = "$(jq -r .with.path <<<"$read")" ] || fail "kept in one place and read from another"
   [ "$(jq -r .with.key <<<"$keep")" = "$(jq -r .with.key <<<"$read")" ] || fail "kept by one name and read by another"
   prefix="$(jq -r '.with["restore-keys"]' <<<"$read")"

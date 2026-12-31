@@ -44,6 +44,7 @@ its reason.
      story: 'jest/story.ts', // the app's module below
      config: 'jest/jest.config.ts', // the Jest configuration of step 4
      ignore: ['ios/**', 'android/**'], // optional: files no story in Jest reads (--affected)
+     texts: ['app/i18n/en/index.ts'], // optional: the files of the app's own texts (--affected)
    },
    ```
 
@@ -134,27 +135,44 @@ story-contract run --jest --config story-contract.config.mts --affected reports/
 ```
 
 `--record` also writes `<reports>/files-run.json`: the commit, and for each story that passed the
-app's files it ran. A file counts when a function of its own is called; loading it does not, for
-an app loads all its screens when it starts. The app's root is the directory `story-contract` runs
-in, and the configuration's `rootDir`.
+app's files it ran and the texts it looked for on screen. A file counts when a function of its own
+is called; loading it does not, for an app loads all its screens when it starts. Only TypeScript is
+noted. The app's root is the directory `story-contract` runs in, and the configuration's `rootDir`.
 
 `--affected` takes such a record and compares the working tree with its commit, which git must
 have. It runs:
 
-- the stories that ran a changed file, or whose generated test changed;
-- for a file of texts (an object of strings and lists of strings, in TypeScript or JSON), the
-  stories that name a changed text, as it was or as it is;
+- the stories that ran a changed file, when only the insides of its functions changed, and those
+  whose generated test changed;
+- for a file `contract.jest.texts` names (an object of strings and lists of strings, in TypeScript
+  or JSON), the stories that looked for a changed text, as it was or as it is. Texts filled in by
+  `{name}` are understood; a change to one filled in another way (`{{name}}`, `%s`, a plural)
+  counts as a change to code;
 - the stories the record does not have: new since, or red then;
 - the smoke set (`contract.smoke`), when there is one.
 
 A file whose code is the same without its types and comments has not changed. Markdown, `docs/`,
-unit tests and `contract.jest.ignore` are passed over. A new module is judged by what loads it,
-which changed too. Any other file no story is recorded to run means every story runs, as it does
-without a record or its commit; the run says why, and so does `affected` in `run-jest.json`
-(`of`, how many stories could run, and `why`, null when they were picked).
+type declarations, unit tests, what `compile` reads and writes, and `contract.jest.ignore` are
+passed over, unless a story is recorded to run the file.
 
-A story that would run a changed file only because of the change is not seen: run them all
-before a release.
+Every story runs when the change cannot be told from the record:
+
+- a file changed in what it does as it loads, such as an exported constant or a call outside any
+  function: a story sees that without calling a function of the file;
+- no story is recorded to run the changed file;
+- a file is new or gone, and no changed file came to import it or stopped to. One for a single
+  phone (`.ios.`, `.android.`, `.native.`, `.web.`) or in `__mocks__` is loaded without an import
+  that names it, so it always counts here;
+- there is no record, or git cannot tell what changed since its commit.
+
+The run says why, and so does `affected` in `run-jest.json`: `of`, how many stories could run;
+`picked`, how many the change picked; and `why`, null when they were picked.
+
+With `--shard` the stories are dealt out before the change has a say, so machines that compared
+with different records still play every story one of them would.
+
+Not seen: a story that would run a changed file only because of the change, and a file git does
+not track yet. Run them all before a release.
 
 ## What `compile` writes
 

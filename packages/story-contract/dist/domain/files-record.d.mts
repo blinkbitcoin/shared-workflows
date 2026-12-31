@@ -2,8 +2,9 @@ import type { FilesRun } from './affected.mts';
 export type FilesRecord = {
     readonly commit: string;
     readonly run: FilesRun;
+    /** By story, the texts it found things on screen by. */
+    readonly texts: Readonly<Record<string, readonly string[]>>;
 };
-/** Each file is written once and the stories name it by its place: they share most of them. */
-export declare const recordJson: ({ commit, run }: FilesRecord) => string;
+export declare const recordJson: ({ commit, run, texts }: FilesRecord) => string;
 /** The record, or null when the text is none this version writes: then nothing is known. */
 export declare const parseRecord: (raw: string) => FilesRecord | null;

@@ -4,11 +4,12 @@ import { parse } from '@babel/parser';
 import type * as t from '@babel/types';
 import type { ChangeKind } from '../domain/affected.mts';
 import type { ChangeReader } from '../ports/change-reader.mts';
+import { loadingOf } from './babel-loading.mts';
 
 /*
- * What kind of change a file had, by its syntax tree. A file of texts is an object of strings,
- * lists of strings and nothing else (a language of the app, as a module or as JSON); any other is code, whose
- * types and comments no story can see.
+ * What kind of change a file had, by its syntax tree. A file of texts is an object of strings
+ * and lists of strings (a language of the app, as a module or as JSON); any other is code,
+ * whose types and comments no story can see.
  */
 
 /** Each text of a file, by the keys that lead to it. */
@@ -17,8 +18,10 @@ type Texts = ReadonlyMap<string, string>;
 const TYPESCRIPT = createRequire(import.meta.url).resolve('@babel/preset-typescript');
 const READABLE = /\.([cm]?[jt]sx?|json)$/;
 /** What the app fills into a text as it shows it: `{amount}`, `{name: string}`. */
-const FILLED_IN = /\{[^{}]*\}/;
+const FILLED_IN = /\{[^{}]*\}/g;
 const WORD = /[\p{L}\p{N}]/u;
+/** What is left of any other way to fill a text in: `{{name}}`, a plural's cases, `%{name}`, `$t(`. */
+const UNREAD = /[{}]|%\0|%(?:\d+\$)?[@sd]|\$t\(/;
 
 const NO_TEXTS: Texts = new Map();
 
@@ -111,24 +114,32 @@ const running = (path: string, source: string): string =>
 
 /** A change of texts, by the phrases a screen showed before it and shows after it. */
 const textChange = (before: Texts, after: Texts): ChangeKind => {
-  const phrases = changedTexts(before, after).map(phrasesOf);
-  // A text that is all filled in is on screen as nothing a story could be found by.
-  return phrases.every((parts) => parts.length > 0)
+  const changed = changedTexts(before, after);
+  const phrases = changed.map(phrasesOf);
+  // A text that is all filled in is on screen as nothing a story could be found by, and one
+  // filled in another way as nothing known here.
+  return phrases.every((parts) => parts.length > 0) &&
+    !changed.some((text) => UNREAD.test(text.replaceAll(FILLED_IN, '\0')))
     ? { kind: 'texts', phrases: [...new Set(phrases.flat())] }
     : { kind: 'code' };
 };
 
+const codeChange = (path: string, before: string, after: string): ChangeKind => {
+  const [was, is] = [running(path, before), running(path, after)];
+  if (was === is) return { kind: 'nothing' };
+  return { kind: loadingOf(was) === loadingOf(is) ? 'functions' : 'code' };
+};
+
 const read = (path: string, before: string, after: string): ChangeKind => {
   const [was, is] = [textsOf(path, before), textsOf(path, after)];
-  if (was !== null && is !== null) return textChange(was, is);
-  return running(path, before) === running(path, after) ? { kind: 'nothing' } : { kind: 'code' };
+  return was !== null && is !== null ? textChange(was, is) : { kind: 'code' };
 };
 
 export const babelChangeReader: ChangeReader = {
-  read: ({ path, before, after }) => {
+  read: ({ path, before, after }, isTexts) => {
     if (before === null || after === null || !READABLE.test(path)) return { kind: 'code' };
     try {
-      return read(path, before, after);
+      return isTexts ? read(path, before, after) : codeChange(path, before, after);
     } catch {
       // A file that cannot be read as what its name says is one nothing is known of.
       return { kind: 'code' };

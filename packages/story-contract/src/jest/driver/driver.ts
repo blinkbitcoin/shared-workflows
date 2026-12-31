@@ -7,6 +7,7 @@
  * the same action compiles to does on an emulator.
  */
 import { dirname, join } from 'node:path';
+import { noteLookedFor } from '../files-run';
 import { installed } from '../phone/installed';
 import { shutNodeNetwork } from '../phone/node-network';
 import { appGoes, comeToFront, notedAsOwn } from '../phone/outside';
@@ -174,6 +175,7 @@ const describe = (target: Target): string => {
 const matcher = (target: Target): ((value: unknown) => 0 | 1 | 2) => {
   if ('text' in target) {
     const said = wordingOf(target);
+    noteLookedFor({ text: said });
     const wanted = [...new Set([hostNamed(said), said])];
     const folded = wanted.map((text) => text.toLowerCase());
     return (value) =>
@@ -186,6 +188,7 @@ const matcher = (target: Target): ((value: unknown) => 0 | 1 | 2) => {
             : 0;
   }
   if ('id' in target) return (value) => (value === target.id ? 2 : 0);
+  if ('pattern' in target) noteLookedFor(target);
   const given = 'idPattern' in target ? target.idPattern : target.pattern;
   const named = 'idPattern' in target ? given : hostNamed(given);
   const source = named === given ? given : `${named}|${given}`;

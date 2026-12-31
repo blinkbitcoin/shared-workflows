@@ -60,16 +60,18 @@ export const selectRun = (
 ): Selected => {
   const wanted = smoke === null ? outcomes : smokeOf(outcomes, smoke);
   // What has no plan is not played either way; it stays, to be counted.
-  const asked = wanted.filter(
-    (outcome) => outcome.plan === null || (affected?.has(variantName(outcome)) ?? true),
-  );
+  const isAsked = (outcome: ScenarioOutcome): boolean =>
+    outcome.plan === null || (affected?.has(variantName(outcome)) ?? true);
   const leftOut: Record<string, number> = {};
-  const kept = asked.filter((outcome) => {
+  const kept = wanted.filter((outcome) => {
     const kind = needs(outcome, without);
-    if (kind !== undefined) leftOut[kind] = (leftOut[kind] ?? 0) + 1;
+    if (kind !== undefined && isAsked(outcome)) leftOut[kind] = (leftOut[kind] ?? 0) + 1;
     return kind === undefined;
   });
-  return { outcomes: shard === null ? kept : partOf(kept, shard), leftOut };
+  // Dealt out before the change has a say: machines may have compared with different records,
+  // and a story whose part depended on that could be in none of theirs.
+  const part = shard === null ? kept : partOf(kept, shard);
+  return { outcomes: part.filter(isAsked), leftOut };
 };
 
 /**

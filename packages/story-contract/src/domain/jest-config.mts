@@ -18,6 +18,8 @@ export type JestConfig = {
   readonly command: readonly string[];
   /** Files no story in Jest reads (native code, other tests), as globs from the app's root. */
   readonly ignore: readonly string[];
+  /** The files of the app's texts, one language each, as globs from the app's root. */
+  readonly texts: readonly string[];
   readonly lists: JestLists;
 };
 
@@ -144,6 +146,7 @@ export const parseJestConfig = (value: unknown): JestConfig | null => {
     config: fields.config === undefined ? null : configText(fields, 'config'),
     command: commandOf(fields.command, `${where}.command`),
     ignore: listOf(fields.ignore, `${where}.ignore`, text),
+    texts: listOf(fields.texts, `${where}.texts`, text),
     lists: {
       exclusive: listOf(fields.exclusive, `${where}.exclusive`, claim),
       releaseBuild: listOf(fields.releaseBuild, `${where}.releaseBuild`, text),

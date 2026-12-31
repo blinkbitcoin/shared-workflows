@@ -26,7 +26,7 @@ const changed = (path: string, before: string | null = 'a', after: string | null
 const affected = (
   changes: readonly FileChange[],
   {
-    kind = { kind: 'code' },
+    kind = { kind: 'functions' },
     ignore = [],
     run = RUN,
   }: {
@@ -40,6 +40,7 @@ const affected = (
 };
 
 const why = (path: string) => `${path} changed, and no story is recorded to run it`;
+const outside = (path: string) => `${path} changed outside its functions, which any story may see`;
 const text = (...phrases: string[]): ChangeKind => ({ kind: 'texts', phrases });
 
 describe('affectedStories', () => {
@@ -74,12 +75,47 @@ describe('affectedStories', () => {
       affected([changed('app/send.tsx'), changed('app/colors.ts')]),
       why('app/colors.ts'),
     );
-    assert.deepEqual(affected([changed('app/colors.ts', 'a', null)]), why('app/colors.ts'));
-    assert.deepEqual(affected([changed('patches/a.patch', null)]), why('patches/a.patch'));
   });
 
-  it('judges a new module by what loads it, which changed too', () => {
-    assert.deepEqual(affected([changed('app/new.tsx', null), changed('app/map.tsx')]), ['map-001']);
+  it('takes every story for a file that changed in what it does as it loads', () => {
+    const kind = { kind: 'code' } as const;
+    assert.deepEqual(affected([changed('app/send.tsx')], { kind }), outside('app/send.tsx'));
+    assert.deepEqual(affected([changed('app/colors.ts')], { kind }), why('app/colors.ts'));
+  });
+
+  it('judges a new module, and one that went, by what came to import it or stopped', () => {
+    const importing = "import './new';";
+    assert.deepEqual(
+      affected([changed('app/new.tsx', null), changed('app/map.tsx', '', importing)]),
+      ['map-001'],
+    );
+    assert.deepEqual(
+      affected([changed('app/new.tsx', 'a', null), changed('app/map.tsx', importing, '')]),
+      ['map-001'],
+    );
+    // One that went is also what those stories ran that it is recorded for.
+    assert.deepEqual(
+      affected([changed('app/send.tsx', 'a', null), changed('app/map.tsx', "import './send'", '')]),
+      ['send-001', 'map-001'],
+    );
+  });
+
+  it('takes every story for a file that came or went and that nothing changed accounts for', () => {
+    for (const path of [
+      'babel.config.js',
+      'app/map.ios.tsx',
+      '__mocks__/a.ts',
+      'patches/a.patch',
+    ]) {
+      assert.deepEqual(
+        affected([changed(path, null), changed('app/map.tsx')]),
+        `${path} is new, and nothing that changed has come to import it`,
+      );
+      assert.deepEqual(
+        affected([changed(path, 'a', null)]),
+        `${path} is gone, and nothing that changed has stopped importing it`,
+      );
+    }
   });
 
   it('takes the stories that name a changed text, whole or in part', () => {
@@ -97,11 +133,18 @@ describe('affectedStories', () => {
           changed('docs/map.svg'),
           changed('app/send.spec.tsx'),
           changed('app/__tests__/helper.ts'),
+          changed('app/images.d.ts', null),
           changed('ios/Podfile'),
         ],
         { ignore: ['ios/**'] },
       ),
       [],
     );
+  });
+
+  it('minds any of those that a story is recorded to run', () => {
+    const run = { 'send-001': ['app/__tests__/backend.ts'], 'map-001': ['ios/names.ts'] };
+    assert.deepEqual(affected([changed('app/__tests__/backend.ts')], { run }), ['send-001']);
+    assert.deepEqual(affected([changed('ios/names.ts')], { run, ignore: ['ios/**'] }), ['map-001']);
   });
 });

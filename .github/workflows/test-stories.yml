@@ -220,8 +220,8 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: stories-files-run
-          key: stories-files-run-${{ inputs.config }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: stories-files-run-${{ inputs.config }}-
+          key: stories-files-run-${{ inputs.working-directory }}-${{ inputs.config }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: stories-files-run-${{ inputs.working-directory }}-${{ inputs.config }}-
       - name: Stories
         env:
           STORIES_SIZE: ${{ needs.plan.outputs.jest-size }}
@@ -385,13 +385,14 @@ jobs:
           STORIES_RESULTS: stories-results
           STORIES_RECORD: stories-files-run/files-run.json
         run: node .workflows/scripts/e2e/stories-record.mjs
-      # A pull request reads the caches of the default branch, and of its own.
+      # A pull request reads the caches of the default branch, and of its own. Not every event
+      # on the default branch runs its code: pull_request_target has a pull request's.
       - name: Keep which files each story runs
-        if: needs.plan.outputs.jest-size == 'record' && github.ref_name == github.event.repository.default_branch && hashFiles('stories-files-run/files-run.json') != ''
+        if: needs.plan.outputs.jest-size == 'record' && github.ref_name == github.event.repository.default_branch && contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event_name) && hashFiles('stories-files-run/files-run.json') != ''
         uses: actions/cache/save@v6
         with:
           path: stories-files-run
-          key: stories-files-run-${{ inputs.config }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: stories-files-run-${{ inputs.working-directory }}-${{ inputs.config }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Summary
         if: always()
         env:

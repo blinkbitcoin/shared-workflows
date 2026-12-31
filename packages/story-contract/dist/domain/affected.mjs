@@ -1,12 +1,13 @@
 import { scopeMatcher } from './glob.mjs';
-/** Files no story reads, whatever the app: documentation and the app's own unit tests. */
+import { explained } from './imports.mjs';
+/** Files no story reads, whatever the app: documentation, types and the app's own unit tests. */
 const NEVER_READ = [
     '**/*.md',
+    '**/*.d.{ts,mts,cts}',
     'docs/**',
     '**/__tests__/**',
     '**/*.{test,spec}.{js,jsx,ts,tsx,mjs,mts,cjs,cts}',
 ];
-const CODE = /\.[cm]?[jt]sx?$/;
 const holds = (text, part) => text.toLowerCase().includes(part.toLowerCase());
 /** Whether a story names a phrase, whole or in part: a story may check a part of a text. */
 const mentions = ({ texts }, phrase) => texts.some((text) => holds(text, phrase) || holds(phrase, text));
@@ -14,34 +15,52 @@ const namesOf = (stories) => ({
     kind: 'some',
     names: new Set(stories.map(({ name }) => name)),
 });
-/** The stories that change with a file whose code changed. */
-const byCode = ({ path, before }, { stories, run }) => {
-    const ran = stories.filter(({ name }) => run[name]?.includes(path));
-    if (ran.length > 0)
-        return namesOf(ran);
-    // Nothing recorded could load it; what loads it now changed as well, and is judged itself.
-    if (before === null && CODE.test(path))
-        return namesOf([]);
-    return { kind: 'every', why: `${path} changed, and no story is recorded to run it` };
+const every = (why) => ({ kind: 'every', why });
+const ranBy = (path, { stories, run }) => stories.filter(({ name }) => run[name]?.includes(path));
+/** The stories of a file there is no more or was not before. */
+const byComing = ({ path, before }, known, isExplained) => {
+    if (isExplained)
+        return namesOf(ranBy(path, known));
+    return every(before === null
+        ? `${path} is new, and nothing that changed has come to import it`
+        : `${path} is gone, and nothing that changed has stopped importing it`);
 };
-const byFile = (change, known, kindOf) => {
-    const own = known.stories.filter(({ test }) => test === change.path);
-    if (own.length > 0)
-        return namesOf(own);
+/** The stories of a file whose code changed. */
+const byCode = (path, kind, known) => {
+    const ran = ranBy(path, known);
+    if (ran.length === 0)
+        return every(`${path} changed, and no story is recorded to run it`);
+    return kind === 'functions'
+        ? namesOf(ran)
+        : every(`${path} changed outside its functions, which any story may see`);
+};
+const byChange = (change, known, kindOf) => {
     const changed = kindOf(change);
     if (changed.kind === 'nothing')
         return namesOf([]);
-    return changed.kind === 'texts'
-        ? namesOf(known.stories.filter((story) => changed.phrases.some((one) => mentions(story, one))))
-        : byCode(change, known);
+    if (changed.kind !== 'texts')
+        return byCode(change.path, changed.kind, known);
+    return namesOf(known.stories.filter((story) => changed.phrases.some((phrase) => mentions(story, phrase))));
+};
+/** The changes a story could see: not to its own test, nor to what none reads. */
+const seen = (changes, known) => {
+    const unread = scopeMatcher({ include: [...NEVER_READ, ...known.ignore], exclude: [] });
+    const read = new Set(Object.values(known.run).flat());
+    const own = new Set(known.stories.map(({ test }) => test));
+    return changes.filter(({ path }) => !own.has(path) && (read.has(path) || !unread(path)));
 };
 /** The stories these changes can affect, with those nothing is recorded of. */
 export const affectedStories = (changes, known, kindOf) => {
-    const unread = scopeMatcher({ include: [...NEVER_READ, ...known.ignore], exclude: [] });
-    const own = new Set(known.stories.map(({ test }) => test));
-    const names = new Set(known.stories.filter(({ name }) => known.run[name] === undefined).map(({ name }) => name));
-    for (const change of changes.filter(({ path }) => own.has(path) || !unread(path))) {
-        const affected = byFile(change, known, kindOf);
+    const paths = new Set(changes.map(({ path }) => path));
+    const names = new Set(known.stories
+        .filter(({ name, test }) => known.run[name] === undefined || paths.has(test))
+        .map(({ name }) => name));
+    const others = seen(changes, known);
+    const placed = explained(others);
+    for (const change of others) {
+        const affected = change.before === null || change.after === null
+            ? byComing(change, known, placed.has(change.path))
+            : byChange(change, known, kindOf);
         if (affected.kind === 'every')
             return affected;
         for (const name of affected.names)

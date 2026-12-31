@@ -75,6 +75,20 @@ describe('selectRun', () => {
     assert.deepEqual(parts.flat().toSorted(), EVERY.map(({ storyId }) => storyId).toSorted());
   });
 
+  it('deals the stories out whatever a change can affect, so machines that differ lose none', () => {
+    const affected = new Set(['custodial/send-001--pay', 'custodial/send-002--pay']);
+    const second = { shard: { index: 2, total: 3 } };
+    assert.deepEqual(taken(second), ['send-002']);
+    assert.deepEqual(taken({ ...second, affected }), ['send-002']);
+    assert.deepEqual(taken({ shard: { index: 3, total: 3 }, affected }), []);
+  });
+
+  it('counts as left out only what the change can affect', () => {
+    const affected = new Set(['custodial/send-001--pay']);
+    const { leftOut } = selectRun(EVERY, { ...ALL, affected, without: ['credentials:payments'] });
+    assert.deepEqual(leftOut, { 'credentials:payments': 1 });
+  });
+
   it('makes the parts of what is left', () => {
     assert.deepEqual(taken({ without: ['credentials:payments'], shard: { index: 2, total: 2 } }), [
       'send-003',

@@ -13,10 +13,16 @@ export type ChangeKind =
  | {
     readonly kind: 'texts';
     readonly phrases: readonly string[];
-} | {
+}
+/** Only what a call of one of its functions does. */
+ | {
+    readonly kind: 'functions';
+}
+/** What it does as it loads, or it is no code. */
+ | {
     readonly kind: 'code';
 };
-/** What a story is known by here: its test, and the texts that test names. */
+/** What a story is known by here: its test, and the texts it finds things on screen by. */
 export type KnownStory = {
     readonly name: string;
     readonly test: string;
@@ -34,8 +40,10 @@ export type Affected = {
 type Known = {
     readonly stories: readonly KnownStory[];
     readonly run: FilesRun;
+    /** Globs of files no story reads; one that a story is recorded to run is read. */
     readonly ignore: readonly string[];
 };
+type KindOf = (change: FileChange) => ChangeKind;
 /** The stories these changes can affect, with those nothing is recorded of. */
-export declare const affectedStories: (changes: readonly FileChange[], known: Known, kindOf: (change: FileChange) => ChangeKind) => Affected;
+export declare const affectedStories: (changes: readonly FileChange[], known: Known, kindOf: KindOf) => Affected;
 export {};

@@ -63,17 +63,19 @@ const notYet = (ran) => {
 
 /** How a run of the affected stories picked them; null for any other run. */
 const pick = (ran) => {
-  const [picked] = ran.map(({ run }) => run.affected).filter(Boolean);
-  if (picked === undefined) return null;
-  const taken = new Set(ran.flatMap(({ run }) => run.variants.map(({ id }) => id)));
-  return { of: picked.of, why: picked.why, taken: taken.size };
+  const each = ran.map(({ run }) => run.affected).filter(Boolean);
+  if (each.length === 0) return null;
+  // Machines that compared with different records may differ: the most any picked is told.
+  const most = (what) => Math.max(...each.map((one) => one[what]));
+  const why = each.find((one) => one.why !== null)?.why ?? null;
+  return { of: most('of'), picked: most('picked'), why };
 };
 
 /** The table's word for how many stories an adapter was given. */
 const sizeOf = (size, picked) => {
   if (size === 'record') return 'full';
   if (picked === null) return size;
-  return picked.why === null ? `affected: ${picked.taken} of ${picked.of}` : 'every one';
+  return picked.why === null ? `affected: ${picked.picked} of ${picked.of}` : 'every one';
 };
 
 /** What became of one adapter: its state for the table, its reds, and whether it is at fault. */
@@ -95,8 +97,10 @@ export const judge = ({ name, size, result, machines, before }, parts) => {
   const broken = of('red').filter((variant) => variant.infrastructure);
   const red = of('red').filter((variant) => !variant.infrastructure);
   const picked = pick(ran);
-  // A change that no story runs any part of leaves nothing to play, and that is an answer.
-  const none = picked !== null && picked.why === null;
+  const idle = ran.length > 0 && of('green').length + of('red').length === 0;
+  // Of a change's own stories there may be none, or none that can run here (one that needs a
+  // physical phone, or a secret in a fork): no fault of the change, but told as what it is.
+  const picks = picked !== null && picked.why === null;
   const down = [...new Set(mine.flatMap((part) => part.down))];
   const silent = Math.max(0, machines - ran.length);
   const faults = [
@@ -105,20 +109,22 @@ export const judge = ({ name, size, result, machines, before }, parts) => {
     ...(down.length > 0 ? ['a service the stories need did not answer'] : []),
     ...(silent > 0 && down.length === 0 ? [`${count(silent, 'machine')} gave no result`] : []),
     // Green for want of any story to fail is no proof of anything.
-    ...(ran.length > 0 && !none && of('green').length + of('red').length === 0
-      ? ['no story ran']
-      : []),
+    ...(idle && !picks ? ['no story ran'] : []),
   ];
   const ok = result === 'success' && faults.length === 0;
   const skipped = ran.reduce(
     (sum, { run }) => sum + (run.notDrawn?.length ?? 0) + (run.deviceSkipped?.length ?? 0),
     of('skipped').length,
   );
+  const nothing =
+    picked?.picked === 0
+      ? 'the change affects no story'
+      : 'nothing was proven: none of the stories the change can affect can run here';
   const tally = [`${of('green').length} passed`, `${skipped} skipped`, ...leftOut(ran), ...notYet(ran)].join(', ');
   return {
     picked,
     state: ok ? 'Passed' : 'Failed',
-    detail: [...faults, ...(ok || faults.length > 0 ? [] : [`the job ended as ${result}`]), tally].join(', '),
+    detail: [...faults, ...(idle && picks ? [nothing] : []), ...(ok || faults.length > 0 ? [] : [`the job ended as ${result}`]), tally].join(', '),
     ok,
     red,
     broken,

@@ -13,9 +13,15 @@ it('finds every text a story test names, on either phone, once', () => {
 
 const pattern = (value: string) => textsOfTest(`{ pattern: ${JSON.stringify(value)} }`);
 
-it('finds the written parts of a pattern, but for what is too short to tell', () => {
-  assert.deepEqual(pattern('You sent .* to \\w+'), ['You sent']);
+it('finds the written words of a pattern, however short', () => {
+  assert.deepEqual(pattern('You sent .* to \\w+'), ['You sent', 'to']);
+  assert.deepEqual(pattern('.*OK.*'), ['OK']);
   assert.deepEqual(pattern('\\$[0-9,.]+ received(?: today)?'), ['received', ': today']);
   assert.deepEqual(pattern('Sure\\? Send \\d{2,3} now'), ['Sure', 'Send', 'now']);
-  assert.deepEqual(pattern('.*\\d+'), []);
+});
+
+it('gives a pattern without a word the text that any other holds, when it may stand for one', () => {
+  for (const any of ['.*\\d+', '\\w+', '[^0-9]+']) assert.deepEqual(pattern(any), [''], any);
+  for (const number of ['\\d+', '\\$[0-9,.]+', '1\\.5'])
+    assert.deepEqual(pattern(number), [], number);
 });

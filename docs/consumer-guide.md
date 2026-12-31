@@ -1751,19 +1751,34 @@ everywhere else: on a push to the default branch, in the merge queue, by hand. L
 for that run, for what the selection could miss is found there.
 
 - **The record.** A run of all the stories notes which of the app's files each story ran a
-  function of. The default branch keeps the record in the Actions cache.
+  function of, and which texts it looked for on screen. The default branch keeps the record in the
+  Actions cache, for a push, a schedule or a run by hand.
 - **The change.** Everything that differs between the recorded commit and the pull request as it
   would be merged, so also what was merged since.
-- **What runs.** The stories that ran a changed file, or whose own test changed; for a changed
-  text, those that name it as it was or as it is; those that were red or new when the record was
-  made; and the smoke set. A change to types, comments, unit tests or Markdown alone affects none.
-- **When it cannot tell, every story runs.** That is a changed file no story ran and that is not
-  new code (`pnpm-lock.yaml`, a Babel configuration, a module of constants), no record yet, or a
-  recorded commit that cannot be fetched. The summary names the file or the reason. Name the files
-  no story in Jest reads, such as `ios/**`, in the configuration's `contract.jest.ignore`.
+- **What runs.** The stories that ran a file of which only the insides of functions changed, or
+  whose own test changed; for a changed text, those that looked for it as it was or as it is; those
+  that were red or new when the record was made; and the smoke set. A change to types, comments,
+  unit tests or Markdown alone affects none.
+- **When it cannot tell, every story runs.** The summary names the file or the reason:
+  - a file that changed in what it does as it loads: an exported constant, a style sheet, a query,
+    an enum, a mock;
+  - a file no story is recorded to run: `pnpm-lock.yaml`, a Babel configuration, an image, any
+    `.js` file (only TypeScript is noted);
+  - a file that is new or gone, unless a changed file came to import it or stopped to. One for a
+    single phone (`map.ios.tsx`) or in `__mocks__` always counts as unexplained;
+  - no record yet, or a recorded commit that cannot be fetched.
+
+Two settings of the configuration keep it from running more than it must: `contract.jest.texts`
+names the files of the app's own texts (without it a changed text is changed code), and
+`contract.jest.ignore` the files no story in Jest reads, such as `ios/**`. A file that a story is
+recorded to run is never ignored.
+
+Expect it to help small changes. A dependency update runs every story, and so does a change to a
+file that all of them run, such as the app's root or its generated queries.
 
 What it cannot see: a story that would run the changed file only because of the change, and a
-change outside the repository, such as the backend's image.
+change outside the repository, such as the backend's image. Without a smoke set, a pull request
+that affects no story passes having played none, and the summary says so.
 
 ### `build-web.yml`
 
