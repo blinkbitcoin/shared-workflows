@@ -80,6 +80,13 @@ describe('babelChangeReader: texts', () => {
     assert.deepEqual(change("{ a: '{fee}% fee' }", "{ a: '5% cost' }"), texts('% fee', '5% cost'));
   });
 
+  it('takes texts beside an import, or a name without a value, for code', () => {
+    for (const before of ["import { a } from './a';", 'let a: string;']) {
+      const after = `${before} export default { b: 'One' };`;
+      assert.deepEqual(readTexts('en.ts', `${before} export default { b: 'Two' };`, after), CODE);
+    }
+  });
+
   it('takes for code texts that became something else', () => {
     assert.deepEqual(change("{ a: 'One' }", '{ a: one() }'), CODE);
   });
