@@ -109,7 +109,11 @@ while IFS= read -r line; do
   [ -n "$line" ] || continue
   [[ "$line" =~ ^[A-Z][A-Z0-9_]*= ]] || die "a line of stories-secrets is not NAME=value"
   value="${line#*=}"
-  [ -n "$value" ] || die "${line%%=*} in stories-secrets is empty"
+  if [ -z "$value" ]; then
+    # The plan left out the stories that need it, and said so.
+    [ -z "${STORIES_WITHOUT:-}" ] || continue
+    die "${line%%=*} in stories-secrets is empty"
+  fi
   # Shorter, it would be blanked out of every number and word that holds it.
   [ "${#value}" -ge 8 ] || die "${line%%=*} in stories-secrets is shorter than 8 characters: a setting that is no secret goes in environment-variables"
   # As it is, and as a report or an address writes it.

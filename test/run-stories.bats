@@ -160,6 +160,12 @@ shallow_app() {
   contains "$output" "usage: run-stories.sh [begin]" || fail "$output"
 }
 
+@test "a secret that is not there is passed over where its stories are left out, and the others are given" {
+  STORIES_WITHOUT=credentials:payments STORIES_SECRETS=$'PAY_KEY=\nMAP_KEY=not-a-real-key' stories
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  contains "$(stub_calls pnpm)" "--without credentials:payments" || fail "pnpm: $(stub_calls pnpm)"
+}
+
 @test "a line of secrets that is no NAME=value fails without printing it" {
   STORIES_SECRETS="just-a-key" stories
   [ "$status" -eq 1 ] || fail "expected 1, got $status: $output"
