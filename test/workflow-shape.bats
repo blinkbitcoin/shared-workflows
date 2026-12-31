@@ -2605,6 +2605,16 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
   [ "$(yq -r '.jobs.summary.steps[] | select(.name == "Summary") | .if' "$f")" = "always()" ] || fail "no summary when the record fails"
 }
 
+# story-contract plays them in the machine's own Chrome through playwright-core, which an app
+# that has no Playwright suite does not install as the full `playwright`.
+@test "test-stories.yml: the browser stories ask for no Playwright install of the app's" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/test-stories.yml"
+  steps="$(yq -r '.jobs.browser.steps[] | (.name // "") + " " + (.uses // "") + " " + (.run // "")' "$f")"
+  grep -q "run-stories.sh" <<<"$steps" || fail "the browser job no longer runs the stories: $steps"
+  if grep -qi playwright <<<"$steps"; then fail "the browser job needs the app's Playwright: $steps"; fi
+}
+
 # The emulator's app is uploaded as an artifact, which anyone can download from a public
 # repository, so a secret built into it is published.
 @test "test-stories.yml: the secrets go to the story steps alone, never to the emulator" {

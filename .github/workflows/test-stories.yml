@@ -284,16 +284,6 @@ jobs:
         with:
           working-directory: ${{ inputs.working-directory }}
           skip-tools: 'java ruby'
-      - name: Resolve Playwright version
-        id: playwright
-        run: bash "$WORKFLOWS_DIR/scripts/web/playwright-cache-key.sh"
-      - name: Cache Playwright browsers
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
-      - name: Install Playwright browsers
-        run: bash "$WORKFLOWS_DIR/scripts/web/playwright-install.sh"
       - name: Publish environment-variables
         env:
           WORKFLOWS_BUILD_ENV: ${{ inputs.environment-variables }}
