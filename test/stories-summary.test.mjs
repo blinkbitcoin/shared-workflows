@@ -281,11 +281,15 @@ test('what was left out is counted once, whatever number of machines say it', ()
     STORIES_EMULATOR_RESULT: 'success',
     STORIES_EMULATOR_SHARDS: '["1/2","2/2"]',
     STORIES_WITHOUT: 'credentials:payments',
+    STORIES_WITHOUT_WHY: 'PAY_KEY in stories-secrets was not provided',
   };
   const { status, page } = summary(env, { adapter: 'emulator', run }, { adapter: 'emulator', run });
   assert.equal(status, 0);
   assert.match(page, /2 passed, 2 skipped, 579 left out \(need credentials:payments\)/);
-  assert.match(page, /comes from a fork.*the stories that need credentials:payments did not run/);
+  assert.match(
+    page,
+    /> \[!WARNING\]\n> The stories that need credentials:payments did not run: PAY_KEY in stories-secrets was not provided\.\n/,
+  );
 });
 
 test('a run with more reds than the page holds says how many more there are', () => {

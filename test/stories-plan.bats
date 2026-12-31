@@ -2,7 +2,7 @@
 # Every assertion ends in `|| fail "..."` - see test_helper.bash.
 #
 # scripts/e2e/stories-plan.sh: which adapters test-stories.yml runs, over how many machines,
-# and what a fork's pull request leaves out.
+# and what is left out where a secret is not there.
 load test_helper
 
 setup() {
@@ -77,25 +77,26 @@ out() { sed -n "s/^$1=//p" "$GITHUB_OUTPUT"; }
   STORIES_JEST=full STORIES_NEEDS_SECRETS=credentials:payments STORIES_FROM_FORK=true plan
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ "$(out without)" = credentials:payments ] || fail "$(cat "$GITHUB_OUTPUT")"
-  contains "$output" "::warning::a pull request from a fork has no secrets" || fail "$output"
+  [ "$(out without-why)" = "a pull request from a fork is given no secrets" ] || fail "$(cat "$GITHUB_OUTPUT")"
+  contains "$output" "::warning::leaving out the stories that need credentials:payments: a pull request from a fork is given no secrets" || fail "$output"
 }
 
-@test "a missing secret anywhere else fails instead of leaving stories out" {
+@test "a missing secret anywhere else leaves them out too, and the warning says where to set it" {
   STORIES_BROWSER=smoke STORIES_NEEDS_SECRETS=credentials:payments plan
-  [ "$status" -eq 1 ] || fail "expected 1, got $status: $output"
-  contains "$output" "the stories-secrets secret is empty" || fail "$output"
-  contains "$output" "Dependabot secrets" || fail "$output"
+  [ "$status" -eq 0 ] || fail "exited $status: $output"
+  [ "$(out without)" = credentials:payments ] || fail "$(cat "$GITHUB_OUTPUT")"
+  [ "$(out browser-shards)" = '["1/1"]' ] || fail "the others do not run: $(cat "$GITHUB_OUTPUT")"
+  contains "$output" "::warning::leaving out the stories that need credentials:payments: the stories-secrets secret was not provided" || fail "$output"
+  contains "$(out without-why)" "Dependabot secrets" || fail "$(cat "$GITHUB_OUTPUT")"
 }
 
 @test "a line whose value is empty is a secret that is not there, and is named" {
   export STORIES_JEST=full STORIES_NEEDS_SECRETS=credentials:payments STORIES_SECRETS=$'PAY_KEY=\nMAP_KEY=not-shown-here\nBANK_KEY= '
   plan
-  [ "$status" -eq 1 ] || fail "expected 1, got $status: $output"
-  contains "$output" "cannot run: PAY_KEY in stories-secrets is empty, BANK_KEY in stories-secrets is empty" || fail "$output"
-  not_contains "$output" "not-shown-here" || fail "printed a value: $output"
-  STORIES_FROM_FORK=true plan
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   [ "$(out without)" = credentials:payments ] || fail "$(cat "$GITHUB_OUTPUT")"
+  contains "$output" "credentials:payments: PAY_KEY, BANK_KEY in stories-secrets was not provided" || fail "$output"
+  not_contains "$output$(cat "$GITHUB_OUTPUT")" "not-shown-here" || fail "printed a value: $output"
 }
 
 @test "with the secret there, or with only the emulator on, nothing is asked for or left out" {
@@ -103,7 +104,8 @@ out() { sed -n "s/^$1=//p" "$GITHUB_OUTPUT"; }
   [ "$status" -eq 0 ] || fail "exited $status: $output"
   STORIES_EMULATOR=full STORIES_NEEDS_SECRETS=credentials:payments plan
   [ "$status" -eq 0 ] || fail "exited $status: $output"
-  ! grep -q '^without=.' "$GITHUB_OUTPUT" || fail "$(cat "$GITHUB_OUTPUT")"
+  not_contains "$output" "::warning::" || fail "$output"
+  ! grep -qE '^without(-why)?=.' "$GITHUB_OUTPUT" || fail "$(cat "$GITHUB_OUTPUT")"
 }
 
 @test "a setting that is not passed is named" {

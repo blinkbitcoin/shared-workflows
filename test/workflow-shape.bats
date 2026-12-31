@@ -2640,6 +2640,13 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
 
 # The emulator's app is uploaded as an artifact, which anyone can download from a public
 # repository, so a secret built into it is published.
+@test "test-stories.yml: why stories were left out reaches the summary" {
+  require_cmd yq
+  f="$REPO_ROOT/.github/workflows/test-stories.yml"
+  [ "$(yq -r '.jobs.plan.outputs.without-why' "$f")" = '${{ steps.plan.outputs.without-why }}' ] || fail "the plan does not pass it on"
+  yq -r '.jobs.summary.steps[].env.STORIES_WITHOUT_WHY' "$f" | grep -qxF '${{ needs.plan.outputs.without-why }}' || fail "the summary is not told"
+}
+
 @test "test-stories.yml: the secrets go to the story steps alone, never to the emulator" {
   require_cmd yq
   f="$REPO_ROOT/.github/workflows/test-stories.yml"

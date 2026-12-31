@@ -11,6 +11,7 @@
 //      STORIES_<ADAPTER>_RESULT            the adapter's job result
 //      STORIES_<ADAPTER>_SHARDS            JSON list of its parts (stories-plan.sh)
 //      STORIES_WITHOUT                     requirements left out for want of a secret
+//      STORIES_WITHOUT_WHY                 why that secret is not there (stories-plan.sh)
 // Out: Markdown in $GITHUB_STEP_SUMMARY, or stdout. Exit: 0 all green, 1 anything else.
 import { appendFileSync, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
@@ -196,7 +197,7 @@ const section = ({ name, title }, { red = [], broken = [], down = [], silent = 0
 };
 
 /** The whole page, and whether everything that was asked for passed. */
-export const summarize = (adapters, parts, without) => {
+export const summarize = (adapters, parts, without, why) => {
   let before = null;
   const judged = adapters.map((adapter) => {
     const verdict = judge({ ...adapter, before }, parts);
@@ -216,7 +217,8 @@ export const summarize = (adapters, parts, without) => {
     ...(without === ''
       ? []
       : [
-          `This pull request comes from a fork, which is given no secrets, so the stories that need ${without} did not run.`,
+          '> [!WARNING]',
+          `> The stories that need ${without} did not run: ${why}.`,
           '',
         ]),
     ...judged.flatMap(({ verdict: { picked } }) =>
@@ -243,6 +245,7 @@ export const main = (env, io) => {
     adapters,
     readParts(env.STORIES_RESULTS || '.'),
     env.STORIES_WITHOUT ?? '',
+    env.STORIES_WITHOUT_WHY ?? '',
   );
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, page);
   io.write(page);

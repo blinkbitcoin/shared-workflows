@@ -95,9 +95,9 @@ on:
         description: >-
           Requirements (story-contract's, such as credentials:payments; space
           separated) whose stories need stories-secrets. They are left out,
-          and the summary says so, on a fork's pull request, which is given no
-          secrets, and on the emulator, whose app is an artifact anyone can
-          download. Anywhere else an empty stories-secrets fails the run
+          with a warning on the run and in the summary, when a secret is not
+          there, as on every fork's pull request, and always on the emulator,
+          whose app is an artifact anyone can download
         type: string
         default: ''
       environment-variables:
@@ -148,6 +148,7 @@ jobs:
       browser-shards: ${{ steps.plan.outputs.browser-shards }}
       emulator-shards: ${{ steps.plan.outputs.emulator-shards }}
       without: ${{ steps.plan.outputs.without }}
+      without-why: ${{ steps.plan.outputs.without-why }}
     steps:
       - name: Checkout shared-workflows
         uses: actions/checkout@v7
@@ -423,4 +424,5 @@ jobs:
           STORIES_EMULATOR_RESULT: ${{ needs.emulator.result }}
           STORIES_EMULATOR_SHARDS: ${{ needs.plan.outputs.emulator-shards }}
           STORIES_WITHOUT: ${{ needs.plan.outputs.without }}
+          STORIES_WITHOUT_WHY: ${{ needs.plan.outputs.without-why }}
         run: node .workflows/scripts/e2e/stories-summary.mjs
