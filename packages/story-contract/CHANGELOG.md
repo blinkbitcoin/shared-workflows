@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/blinkbitcoin/shared-workflows/compare/story-contract-v0.3.1...story-contract-v0.4.0) (2026-12-31)
+
+
+### Features
+
+* **e2e:** run an app's user stories in Jest, a browser or an emulator ([#343](https://github.com/blinkbitcoin/shared-workflows/issues/343)) ([894583b](https://github.com/blinkbitcoin/shared-workflows/commit/894583b684c1961c99cd5485013189bd29c9060a))
+
 ## [0.3.1](https://github.com/blinkbitcoin/shared-workflows/compare/story-contract-v0.3.0...story-contract-v0.3.1) (2026-12-29)
 
 
