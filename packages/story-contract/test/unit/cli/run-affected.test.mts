@@ -15,7 +15,6 @@ const jest = {
   story: '../jest/story.ts',
   config: '../jest.config.js',
   ignore: ['ios/**'],
-  texts: ['app/en.ts'],
 };
 
 type Git = Readonly<Record<string, string>>;
@@ -46,7 +45,6 @@ const setUp = async (contract: Record<string, unknown> = { jest }) => {
             JSON.stringify({
               test: name,
               files: [...state.ran, `app/only.${phone}.ts`],
-              lookedFor: ['text: "Go back"', `pattern: "Seen as ${phone}.*"`],
             }),
           ),
         );
@@ -85,8 +83,6 @@ describe('run --jest --record', () => {
       commit: COMMIT,
       files: ['app/home.tsx', 'app/only.android.ts', 'app/only.ios.ts'],
       stories: { [READY]: [0, 1, 2] },
-      texts: ['Go back', 'Seen as android', 'Seen as ios'],
-      lookedFor: { [READY]: [0, 1, 2] },
     });
     assert.deepEqual(runner.calls[0]?.options?.env, {
       STORY_FILES_RUN: '/tmp/story-contract-files-1',
@@ -127,10 +123,7 @@ describe('run --jest --affected', () => {
     const run = Object.fromEntries(
       every.map((id) => [id, id === READY ? ['app/home.tsx', SEND] : ['app/home.tsx']]),
     );
-    all.runtime.fs.files.set(
-      '/repo/record.json',
-      toBytes(recordJson({ commit: COMMIT, run, texts: { [READY]: ['Go back'] } })),
-    );
+    all.runtime.fs.files.set('/repo/record.json', toBytes(recordJson({ commit: COMMIT, run })));
     all.state.git = {
       'rev-parse --show-toplevel': '/repo\n',
       'rev-parse --show-prefix': '\n',
@@ -180,15 +173,6 @@ describe('run --jest --affected', () => {
     assert.equal(messages().at(-1), 'contract.smoke names no story: settings-900');
   });
 
-  it('runs the stories that looked for a changed text, also one their test does not name', async () => {
-    const { runtime, affected, ids } = await changed('M\0app/en.ts\0', {
-      [`show ${COMMIT}:app/en.ts`]: "export default { back: 'Go back' };",
-    });
-    runtime.fs.files.set('/repo/app/en.ts', toBytes("export default { back: 'Return' };"));
-    assert.equal(await affected(), 0);
-    assert.deepEqual(ids(), [READY]);
-  });
-
   it('passes over what the tests are compiled from: they are what runs', async () => {
     const from = 'user-stories/settings/a.feature';
     const { runtime, affected, ids } = await changed(`A\0${from}\0`);
@@ -208,9 +192,9 @@ describe('run --jest --affected', () => {
   it('knows a file outside the app’s folder from one in it', async () => {
     const { runtime, affected, ids, every, report } = await changed(`M\0${SEND}\0`, {
       'rev-parse --show-prefix': 'mobile/\n',
-      [`show ${COMMIT}:${SEND}`]: 'send(1);',
+      [`show ${COMMIT}:${SEND}`]: 'export const send = () => 1;',
     });
-    runtime.fs.files.set(`/repo/${SEND}`, toBytes('send(2);'));
+    runtime.fs.files.set(`/repo/${SEND}`, toBytes('export const send = () => 2;'));
     assert.equal(await affected(), 0);
     assert.deepEqual(ids(), every);
     assert.equal(report().affected.why, `../${SEND} changed, and no story is recorded to run it`);

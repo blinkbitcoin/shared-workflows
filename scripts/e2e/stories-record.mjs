@@ -5,7 +5,14 @@
 //
 // In:  STORIES_RESULTS   directory of the downloaded results, one directory per machine
 //      STORIES_RECORD    the file to write; none is written when no machine left a note
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,18 +38,10 @@ const readMachines = (directory) =>
       report: readJson(path.join(at, REPORT)),
     }));
 
-/** Several stories' lists as one list, which each story names by place. */
-const shared = (lists) => {
-  const all = [...new Set([...lists.values()].flatMap((own) => [...own]))].toSorted();
-  const at = new Map(all.map((one, index) => [one, index]));
-  const places = [...lists].map(([name, own]) => [name, [...own].map((one) => at.get(one))]);
-  return { all, places: Object.fromEntries(places) };
-};
-
 /**
- * One record of them all: a story has the files it ran, and the texts it looked for, as either
- * phone. Only one that is recorded as both, and red as neither, is in it: of any other nothing
- * is known of a part, and a story that is not in the record always runs.
+ * One record of them all: a story has the files it ran as either phone. Only one that is
+ * recorded as both, and red as neither, is in it: of any other nothing is known of a part, and
+ * a story that is not in the record always runs.
  */
 export const together = (machines) => {
   const red = new Set(
@@ -50,37 +49,35 @@ export const together = (machines) => {
       report.variants.filter(({ status }) => status === 'red').map(({ id }) => id),
     ),
   );
-  const as = (phone) =>
-    new Set(
-      machines
-        .filter((one) => one.phone === phone)
-        .flatMap(({ record }) => Object.keys(record.stories)),
-    );
-  const recorded = PHONES.map(as);
+  const recorded = PHONES.map(
+    (phone) =>
+      new Set(
+        machines
+          .filter((one) => one.phone === phone)
+          .flatMap(({ record }) => Object.keys(record.stories)),
+      ),
+  );
   const whole = (name) => !red.has(name) && recorded.every((names) => names.has(name));
-  const gather = (all, places) => {
-    const lists = new Map();
-    for (const { record } of machines)
-      for (const [name, own] of Object.entries(record[places]).filter(([name]) => whole(name)))
-        lists.set(name, new Set([...(lists.get(name) ?? []), ...own.map((at) => record[all][at])]));
-    return shared(lists);
-  };
-  const [files, texts] = [gather('files', 'stories'), gather('texts', 'lookedFor')];
+  const run = new Map();
+  for (const { record } of machines)
+    for (const [name, ran] of Object.entries(record.stories).filter(([name]) => whole(name)))
+      run.set(name, new Set([...(run.get(name) ?? []), ...ran.map((at) => record.files[at])]));
+  const files = [...new Set([...run.values()].flatMap((ran) => [...ran]))].toSorted();
+  const at = new Map(files.map((file, index) => [file, index]));
+  const stories = [...run].map(([name, ran]) => [name, [...ran].map((file) => at.get(file))]);
   const { formatVersion, commit } = machines[0].record;
-  return {
-    formatVersion,
-    commit,
-    files: files.all,
-    stories: files.places,
-    texts: texts.all,
-    lookedFor: texts.places,
-  };
+  return { formatVersion, commit, files, stories: Object.fromEntries(stories) };
 };
 
 export const main = ({ STORIES_RESULTS: results, STORIES_RECORD: record }, io) => {
   const machines = readMachines(results);
   if (machines.length === 0) {
     io.write('::warning::no machine noted which files its stories ran, so the last record stays\n');
+    return 0;
+  }
+  // A branch that moved while the run started: what lies between the commits would be missed.
+  if (new Set(machines.map(({ record }) => record.commit)).size > 1) {
+    io.write('::warning::the machines ran different commits, so the last record stays\n');
     return 0;
   }
   const whole = together(machines);
@@ -92,4 +89,5 @@ export const main = ({ STORIES_RESULTS: results, STORIES_RECORD: record }, io) =
 
 // Not import.meta.main: the job runs on the machine's own Node, and one that does not know it
 // would do nothing here and pass.
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main(process.env, process.stdout);
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))
+  process.exitCode = main(process.env, process.stdout);

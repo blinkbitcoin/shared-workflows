@@ -2,7 +2,7 @@ import { type NodePath, type PluginObj, types as t, transformSync } from '@babel
 
 /*
  * What a module does as it loads, as code: the insides of its functions left out, and with
- * them the functions, imports and plain values that nothing but those insides use. Two
+ * them the functions, imported names and plain values that nothing but those insides use. Two
  * versions of a file alike in this differ in what a call of one of its functions does, and a
  * record of who called one says whom that concerns. Of a difference in this it says nothing.
  */
@@ -21,9 +21,12 @@ const isMocks = (path: NodePath): boolean =>
 const runsOnLoading = (fn: NodePath): boolean =>
   (fn.key === 'callee' && fn.parentPath?.isCallExpression() === true) || isMocks(fn);
 
-/** Whether a place is inside a function that some later call runs. */
+/** Whether a place is inside a function that some later call runs; a method's `[name]` is not. */
 const isLater = (path: NodePath): boolean =>
-  path.findParent((up) => up.isFunction() && !runsOnLoading(up)) !== null;
+  path.find(
+    ({ key, listKey, parentPath: up }) =>
+      up?.isFunction() === true && !runsOnLoading(up) && key !== 'key' && listKey !== 'decorators',
+  ) !== null;
 
 const isExported = (use: NodePath): boolean =>
   use.isExportDeclaration() ||
@@ -50,14 +53,9 @@ const isForLater = (binding: Binding): boolean => {
 const onlyLoading = (): PluginObj => ({
   visitor: {
     Program: (program) => {
-      const imports = program
-        .get('body')
-        .filter((one) => one.isImportDeclaration() && one.node.specifiers.length > 0);
       const later = Object.values(program.scope.bindings).filter(isForLater);
+      // Without its last name an import stays, as one for what the module does as it loads.
       for (const { path } of later) path.remove();
-      // Without its last name an import is one for what the module does, which it was not.
-      for (const one of imports)
-        if (one.isImportDeclaration() && one.node.specifiers.length === 0) one.remove();
       program.traverse({
         Function: (fn) => {
           if (runsOnLoading(fn)) return;

@@ -2585,10 +2585,12 @@ SECURITY_JOBS="dependencies code policy sbom bundle mobile binaries review revie
   f="$REPO_ROOT/.github/workflows/test-stories.yml"
   keep="$(yq -o=json '.jobs.summary.steps[] | select(.uses // "" | test("^actions/cache/save@"))' "$f")"
   read="$(yq -o=json '.jobs.jest.steps[] | select(.uses // "" | test("^actions/cache/restore@"))' "$f")"
-  [[ "$(jq -r .if <<<"$keep")" == *"jest-size == 'record' && github.ref_name == github.event.repository.default_branch"* ]] \
+  [[ "$(jq -r .if <<<"$keep")" == *"jest-size == 'record' && "*" && github.ref_name == github.event.repository.default_branch"* ]] \
     || fail "any branch keeps it: $keep"
   [[ "$(jq -r .if <<<"$keep")" == *'contains(fromJSON('"'"'["push", "schedule", "workflow_dispatch"]'"'"'), github.event_name)'* ]] \
     || fail "an event that runs a pull request's code on the default branch keeps it: $keep"
+  [[ "$(jq -r .if <<<"$keep")" == *"inputs.ref == '' && inputs.repository == ''"* ]] \
+    || fail "a run of another branch's code keeps it: $keep"
   # Two apps of one repository do not read each other's.
   [[ "$(jq -r .with.key <<<"$keep")" == *'inputs.working-directory'*'inputs.config'* ]] || fail "the record is not of one app: $keep"
   [ "$(jq -r .with.path <<<"$keep")" = "$(jq -r .with.path <<<"$read")" ] || fail "kept in one place and read from another"

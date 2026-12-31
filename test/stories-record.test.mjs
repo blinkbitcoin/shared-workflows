@@ -18,7 +18,7 @@ const results = (...machines) => {
     write('part.json', { adapter: 'jest', phone, down: [] });
     // A machine that stopped before its end leaves neither of these.
     if (record === undefined) return;
-    write('files-run.json', { formatVersion: 1, commit, texts: [], lookedFor: {}, ...record });
+    write('files-run.json', { formatVersion: 1, commit, ...record });
     if (!reported) return;
     write('run-jest.json', {
       variants: [{ id: 'x', status: 'green' }, ...red.map((id) => ({ id, status: 'red' }))],
@@ -38,16 +38,16 @@ const record = (...machines) => {
   return { status, said, whole: existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null };
 };
 
-test('a story has what it ran and looked for as either phone, over every machine', () => {
-  const of = (files, stories, texts, lookedFor) => ({ files, stories, texts, lookedFor });
+test('a story has the files it ran as either phone, over every machine', () => {
+  const of = (files, stories) => ({ files, stories });
   const { status, said, whole } = record(
-    { record: of(['a.ts', 'b.android.ts'], { one: [0, 1] }, ['Send'], { one: [0] }) },
+    { record: of(['a.ts', 'b.android.ts'], { one: [0, 1] }) },
     {
       phone: 'ios',
-      record: of(['a.ts', 'b.ios.ts'], { one: [0, 1] }, ['Go back', 'Send'], { one: [0, 1] }),
+      record: of(['a.ts', 'b.ios.ts'], { one: [0, 1] }),
     },
-    { record: of(['c.ts'], { two: [0], three: [] }, [], { two: [], three: [] }) },
-    { phone: 'ios', record: of(['c.ts'], { two: [0], three: [] }, [], { two: [], three: [] }) },
+    { record: of(['c.ts'], { two: [0], three: [] }) },
+    { phone: 'ios', record: of(['c.ts'], { two: [0], three: [] }) },
   );
   assert.equal(status, 0);
   assert.equal(said, '3 stories, 4 files\n');
@@ -56,8 +56,6 @@ test('a story has what it ran and looked for as either phone, over every machine
     commit,
     files: ['a.ts', 'b.android.ts', 'b.ios.ts', 'c.ts'],
     stories: { one: [0, 1, 2], two: [3], three: [] },
-    texts: ['Go back', 'Send'],
-    lookedFor: { one: [1, 0], two: [], three: [] },
   });
 });
 
@@ -84,6 +82,17 @@ test('no record from any machine leaves the last one alone, and says so', () => 
   const { status, said, whole } = record({}, {});
   assert.equal(status, 0);
   assert.match(said, /^::warning::no machine noted/);
+  assert.equal(whole, null);
+});
+
+test('machines that ran different commits leave the last record alone: what lies between is in none', () => {
+  const one = { files: ['a.ts'], stories: { one: [0] } };
+  const { status, said, whole } = record(
+    { record: one },
+    { phone: 'ios', record: { ...one, commit: 'b'.repeat(40) } },
+  );
+  assert.equal(status, 0);
+  assert.match(said, /^::warning::the machines ran different commits/);
   assert.equal(whole, null);
 });
 

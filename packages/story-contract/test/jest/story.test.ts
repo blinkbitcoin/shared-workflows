@@ -50,10 +50,12 @@ const load = (apps: { app: AppUnderTest; released?: AppUnderTest } = { app: APP 
   let phoneModule = null as unknown as typeof import('../../src/jest/phone/phone');
   jest.isolateModules(() => {
     jest.doMock('../../src/jest/driver/driver', () => ({ Driver: NotingDriver }));
+    jest.doMock('../../src/jest/files-run', () => ({ keepFilesRun: () => done.push('keep') }));
     phoneModule = jest.requireActual('../../src/jest/phone/phone');
     module = jest.requireActual('../../src/jest/story');
   });
   jest.dontMock('../../src/jest/driver/driver');
+  jest.dontMock('../../src/jest/files-run');
   phoneModule.factoryReset();
   const story = module.storiesOf(apps);
   const { it: jestIt } = globalThis;
@@ -97,7 +99,8 @@ describe('a story', () => {
     expect(story).toMatchObject({ name: 'sending works', skipped: false });
     await story.run();
     expect(ranOn).toEqual([{ platform: phoneIs, build: 'debug' }]);
-    expect(done).toEqual(['tap Send', 'end', 'stop']);
+    // Kept last: what the app runs as it is taken down is the story's as well.
+    expect(done).toEqual(['tap Send', 'end', 'stop', 'keep']);
   });
 
   it('fails when the app it launched last cannot start', async () => {
@@ -209,7 +212,7 @@ describe('a story that cannot run everywhere', () => {
       expect(story).toMatchObject({ name: 'back key', skipped: false });
       await story.run();
       expect(ranOn).toMatchObject([{ build: 'debug' }]);
-      expect(done).toEqual(['end', 'stop']);
+      expect(done).toEqual(['end', 'stop', 'keep']);
     } else {
       expect(story).toMatchObject({
         name: 'back key [Android only: an iPhone has none]',
@@ -225,7 +228,7 @@ describe('a story that cannot run everywhere', () => {
     if (phoneIs === 'ios') {
       expect(story).toMatchObject({ name: 'share sheet', skipped: false });
       await story.run();
-      expect(done).toEqual(['end', 'stop']);
+      expect(done).toEqual(['end', 'stop', 'keep']);
     } else {
       expect(story).toMatchObject({
         name: 'share sheet [iPhone only: Android saves it]',

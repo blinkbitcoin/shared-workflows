@@ -57,7 +57,8 @@ const notYet = (ran) => {
   const [first = []] = phones.values();
   const total = {};
   for (const { run } of first)
-    for (const [why, number] of Object.entries(run.held ?? {})) total[why] = (total[why] ?? 0) + number;
+    for (const [why, number] of Object.entries(run.held ?? {}))
+      total[why] = (total[why] ?? 0) + number;
   return Object.entries(total).map(([why, number]) => `${number} cannot run yet (${why})`);
 };
 
@@ -120,11 +121,21 @@ export const judge = ({ name, size, result, machines, before }, parts) => {
     picked?.picked === 0
       ? 'the change affects no story'
       : 'nothing was proven: none of the stories the change can affect can run here';
-  const tally = [`${of('green').length} passed`, `${skipped} skipped`, ...leftOut(ran), ...notYet(ran)].join(', ');
+  const tally = [
+    `${of('green').length} passed`,
+    `${skipped} skipped`,
+    ...leftOut(ran),
+    ...notYet(ran),
+  ].join(', ');
   return {
     picked,
     state: ok ? 'Passed' : 'Failed',
-    detail: [...faults, ...(idle && picks ? [nothing] : []), ...(ok || faults.length > 0 ? [] : [`the job ended as ${result}`]), tally].join(', '),
+    detail: [
+      ...faults,
+      ...(idle && picks ? [nothing] : []),
+      ...(ok || faults.length > 0 ? [] : [`the job ended as ${result}`]),
+      tally,
+    ].join(', '),
     ok,
     red,
     broken,
@@ -209,7 +220,9 @@ export const summarize = (adapters, parts, without) => {
           '',
         ]),
     ...judged.flatMap(({ verdict: { picked } }) =>
-      picked?.why ? [`Every story ran, not only those the change can affect: ${picked.why}.`, ''] : [],
+      picked?.why
+        ? [`Every story ran, not only those the change can affect: ${picked.why}.`, '']
+        : [],
     ),
     ...judged.flatMap(({ adapter, verdict }) => section(adapter, verdict)),
   ];
@@ -226,7 +239,11 @@ export const main = (env, io) => {
       machines: JSON.parse(env[`${key}_SHARDS`] || '[]').length * adapter.phones,
     };
   });
-  const { page, ok } = summarize(adapters, readParts(env.STORIES_RESULTS || '.'), env.STORIES_WITHOUT ?? '');
+  const { page, ok } = summarize(
+    adapters,
+    readParts(env.STORIES_RESULTS || '.'),
+    env.STORIES_WITHOUT ?? '',
+  );
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, page);
   io.write(page);
   return ok ? 0 : 1;
@@ -234,4 +251,5 @@ export const main = (env, io) => {
 
 // Not import.meta.main: the job runs on the machine's own Node, and one that does not know it
 // would do nothing here and pass.
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = main(process.env, process.stdout);
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))
+  process.exitCode = main(process.env, process.stdout);

@@ -5,8 +5,8 @@ const isMocks = (path) => path.findParent((up) => up.isCallExpression() && up.ge
  * where it is written, and what `jest.mock` makes a module of is not noted when it runs.
  */
 const runsOnLoading = (fn) => (fn.key === 'callee' && fn.parentPath?.isCallExpression() === true) || isMocks(fn);
-/** Whether a place is inside a function that some later call runs. */
-const isLater = (path) => path.findParent((up) => up.isFunction() && !runsOnLoading(up)) !== null;
+/** Whether a place is inside a function that some later call runs; a method's `[name]` is not. */
+const isLater = (path) => path.find(({ key, listKey, parentPath: up }) => up?.isFunction() === true && !runsOnLoading(up) && key !== 'key' && listKey !== 'decorators') !== null;
 const isExported = (use) => use.isExportDeclaration() ||
     use.parentPath?.isExportSpecifier() === true ||
     use.parentPath?.isExportDefaultDeclaration() === true;
@@ -32,16 +32,10 @@ const isForLater = (binding) => {
 const onlyLoading = () => ({
     visitor: {
         Program: (program) => {
-            const imports = program
-                .get('body')
-                .filter((one) => one.isImportDeclaration() && one.node.specifiers.length > 0);
             const later = Object.values(program.scope.bindings).filter(isForLater);
+            // Without its last name an import stays, as one for what the module does as it loads.
             for (const { path } of later)
                 path.remove();
-            // Without its last name an import is one for what the module does, which it was not.
-            for (const one of imports)
-                if (one.isImportDeclaration() && one.node.specifiers.length === 0)
-                    one.remove();
             program.traverse({
                 Function: (fn) => {
                     if (runsOnLoading(fn))

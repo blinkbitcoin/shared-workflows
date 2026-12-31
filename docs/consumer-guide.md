@@ -1751,30 +1751,22 @@ everywhere else: on a push to the default branch, in the merge queue, by hand. L
 for that run, for what the selection could miss is found there.
 
 - **The record.** A run of all the stories notes which of the app's files each story ran a
-  function of, and which texts it looked for on screen. The default branch keeps the record in the
-  Actions cache, for a push, a schedule or a run by hand.
+  function of. The default branch keeps the record in the Actions cache, for a push, a schedule or
+  a run by hand that names no `ref` or `repository`.
 - **The change.** Everything that differs between the recorded commit and the pull request as it
   would be merged, so also what was merged since.
-- **What runs.** The stories that ran a file of which only the insides of functions changed, or
-  whose own test changed; for a changed text, those that looked for it as it was or as it is; those
-  that were red or new when the record was made; and the smoke set. A change to types, comments,
-  unit tests or Markdown alone affects none.
-- **When it cannot tell, every story runs.** The summary names the file or the reason:
-  - a file that changed in what it does as it loads: an exported constant, a style sheet, a query,
-    an enum, a mock;
-  - a file no story is recorded to run: `pnpm-lock.yaml`, a Babel configuration, an image, any
-    `.js` file (only TypeScript is noted);
-  - a file that is new or gone, unless a changed file came to import it or stopped to. One for a
-    single phone (`map.ios.tsx`) or in `__mocks__` always counts as unexplained;
-  - no record yet, or a recorded commit that cannot be fetched.
+- **What runs.** When only the insides of functions changed, the stories that ran those files. With
+  them always run the stories whose own test changed, those that were red or new when the record
+  was made, and the smoke set. A change to types, comments, unit tests or Markdown alone affects
+  none.
+- **Anything else runs every story**, and the summary names the file or the reason: a file that is
+  new or gone; one that changed outside its functions (an exported constant, a style sheet, a text
+  of the app, an import of another module); one that is no code, such as `pnpm-lock.yaml`, or that
+  no story ran; no record yet, or a recorded commit that cannot be fetched. Name the files no
+  story in Jest reads, such as `ios/**`, in the configuration's `contract.jest.ignore`.
 
-Two settings of the configuration keep it from running more than it must: `contract.jest.texts`
-names the files of the app's own texts (without it a changed text is changed code), and
-`contract.jest.ignore` the files no story in Jest reads, such as `ios/**`. A file that a story is
-recorded to run is never ignored.
-
-Expect it to help small changes. A dependency update runs every story, and so does a change to a
-file that all of them run, such as the app's root or its generated queries.
+Expect it to help small fixes. A dependency update, a new screen and a new text run every story, and
+so does a change to a file all of them run, such as the app's root.
 
 What it cannot see: a story that would run the changed file only because of the change, and a
 change outside the repository, such as the backend's image. Without a smoke set, a pull request

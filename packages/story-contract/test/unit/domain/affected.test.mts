@@ -6,12 +6,8 @@ import {
   type FileChange,
 } from '../../../src/domain/affected.mts';
 
-const story = (name: string, ...texts: string[]) => ({
-  name,
-  test: `stories/${name}.story.spec.tsx`,
-  texts,
-});
-const STORIES = [story('send-001', 'Send', 'Amount to pay'), story('map-001', 'Map')];
+const story = (name: string) => ({ name, test: `stories/${name}.story.spec.tsx` });
+const STORIES = [story('send-001'), story('map-001')];
 const RUN = {
   'send-001': ['app/home.tsx', 'app/send.tsx'],
   'map-001': ['app/home.tsx', 'app/map.tsx'],
@@ -26,7 +22,7 @@ const changed = (path: string, before: string | null = 'a', after: string | null
 const affected = (
   changes: readonly FileChange[],
   {
-    kind = { kind: 'functions' },
+    kind = 'functions',
     ignore = [],
     run = RUN,
   }: {
@@ -40,8 +36,7 @@ const affected = (
 };
 
 const why = (path: string) => `${path} changed, and no story is recorded to run it`;
-const outside = (path: string) => `${path} changed outside its functions, which any story may see`;
-const text = (...phrases: string[]): ChangeKind => ({ kind: 'texts', phrases });
+const outside = (path: string) => `${path} changed outside its functions`;
 
 describe('affectedStories', () => {
   it('takes the stories that ran the file, and no other', () => {
@@ -58,7 +53,7 @@ describe('affectedStories', () => {
 
   it('takes none when nothing changed, or nothing that runs', () => {
     assert.deepEqual(affected([]), []);
-    assert.deepEqual(affected([changed('pnpm.ts')], { kind: { kind: 'nothing' } }), []);
+    assert.deepEqual(affected([changed('pnpm.ts')], { kind: 'nothing' }), []);
   });
 
   it('takes a story nothing is recorded of, whatever changed', () => {
@@ -78,51 +73,18 @@ describe('affectedStories', () => {
   });
 
   it('takes every story for a file that changed in what it does as it loads', () => {
-    const kind = { kind: 'code' } as const;
+    const kind = 'code';
     assert.deepEqual(affected([changed('app/send.tsx')], { kind }), outside('app/send.tsx'));
-    assert.deepEqual(affected([changed('app/colors.ts')], { kind }), why('app/colors.ts'));
+    assert.deepEqual(affected([changed('app/colors.ts')], { kind }), outside('app/colors.ts'));
   });
 
-  it('judges a new module, and one that went, by what came to import it or stopped', () => {
-    const importing = "import './new';";
+  it('takes every story for a file that came or went: which one loads it now is in no record', () => {
+    const others = [changed('app/map.tsx'), changed('app/home.tsx')];
+    assert.deepEqual(affected([changed('app/new.tsx', null), ...others]), 'app/new.tsx is new');
     assert.deepEqual(
-      affected([changed('app/new.tsx', null), changed('app/map.tsx', '', importing)]),
-      ['map-001'],
+      affected([...others, changed('app/send.tsx', 'a', null)]),
+      'app/send.tsx is gone',
     );
-    assert.deepEqual(
-      affected([changed('app/new.tsx', 'a', null), changed('app/map.tsx', importing, '')]),
-      ['map-001'],
-    );
-    // One that went is also what those stories ran that it is recorded for.
-    assert.deepEqual(
-      affected([changed('app/send.tsx', 'a', null), changed('app/map.tsx', "import './send'", '')]),
-      ['send-001', 'map-001'],
-    );
-  });
-
-  it('takes every story for a file that came or went and that nothing changed accounts for', () => {
-    for (const path of [
-      'babel.config.js',
-      'app/map.ios.tsx',
-      '__mocks__/a.ts',
-      'patches/a.patch',
-    ]) {
-      assert.deepEqual(
-        affected([changed(path, null), changed('app/map.tsx')]),
-        `${path} is new, and nothing that changed has come to import it`,
-      );
-      assert.deepEqual(
-        affected([changed(path, 'a', null)]),
-        `${path} is gone, and nothing that changed has stopped importing it`,
-      );
-    }
-  });
-
-  it('takes the stories that name a changed text, whole or in part', () => {
-    assert.deepEqual(affected([changed('en.ts')], { kind: text('send') }), ['send-001']);
-    assert.deepEqual(affected([changed('en.ts')], { kind: text('Pay', 'Amount') }), ['send-001']);
-    assert.deepEqual(affected([changed('en.ts')], { kind: text('The map is open') }), ['map-001']);
-    assert.deepEqual(affected([changed('en.ts')], { kind: text('Settings') }), []);
   });
 
   it('never minds documentation, the unit tests and what the app says no story reads', () => {

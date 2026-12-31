@@ -3,9 +3,9 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type PluginItem, transformSync } from '@babel/core';
-import { keepFilesRun, noteFilesRun, noteLookedFor } from '../../src/jest/files-run';
+import { keepFilesRun, noteFilesRun } from '../../src/jest/files-run';
 
-type Noting = { __storyFilesRun?: Set<string>; __storyLookedFor?: Set<string> };
+type Noting = { __storyFilesRun?: Set<string> };
 const noted = () => [...((globalThis as Noting).__storyFilesRun ?? [])];
 
 /** What a module gives, compiled as a file of the app's is while a run notes them. */
@@ -31,7 +31,6 @@ beforeEach(() => {
 afterEach(() => {
   delete process.env.STORY_FILES_RUN;
   delete (globalThis as Noting).__storyFilesRun;
-  delete (globalThis as Noting).__storyLookedFor;
   rmSync(directory, { recursive: true });
 });
 
@@ -79,10 +78,8 @@ it('leaves the packages, and what is outside the app, alone', () => {
   expect(noted()).toEqual([]);
 });
 
-it('keeps what a story ran and looked for, by its test', () => {
-  jest.isolateModules(() => jest.requireActual('../../src/jest/phone/note-files'));
-  noteLookedFor({ text: 'Say "hi"' });
-  noteLookedFor({ pattern: 'You sent .*' });
+it('keeps what a story ran, by its test', () => {
+  noteFilesRun();
   load('exports.a = () => 1;').a?.();
   keepFilesRun();
   const [file, ...rest] = readdirSync(directory);
@@ -90,7 +87,6 @@ it('keeps what a story ran and looked for, by its test', () => {
   expect(JSON.parse(readFileSync(join(directory, file as string), 'utf8'))).toEqual({
     test: expect.getState().testPath,
     files: ['src/pay.js'],
-    lookedFor: ['text: "Say \\"hi\\""', 'pattern: "You sent .*"'],
   });
 });
 
@@ -104,7 +100,6 @@ it('keeps an empty note when nothing was noted', () => {
 it('does neither in a run that does not ask', () => {
   delete process.env.STORY_FILES_RUN;
   noteFilesRun();
-  noteLookedFor({ text: 'Send' });
   expect(load('exports.a = () => 1;').a?.()).toBe(1);
   expect(noted()).toEqual([]);
   keepFilesRun();

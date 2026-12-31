@@ -8,16 +8,10 @@ type Came = {
     readonly file: string;
     readonly status: string;
 };
-/** What a test ran of the app's files, and the texts it looked for. */
-type Noted = {
-    readonly files: Set<string>;
-    readonly texts: Set<string>;
-};
-type NotedByTest = ReadonlyMap<string, Noted>;
-/** What each test noted, by the test's path, on every phone it ran as. */
-export declare const filesRunIn: ({ fs }: Runtime, directory: string) => Promise<NotedByTest>;
+/** The app's files each test ran, by the test's path, on every phone it ran as. */
+export declare const filesRunIn: ({ fs }: Runtime, directory: string) => Promise<ReadonlyMap<string, ReadonlySet<string>>>;
 export declare const writeRecord: (runtime: Runtime, reports: string, { rows, ran }: {
     rows: readonly Came[];
-    ran: NotedByTest;
+    ran: ReadonlyMap<string, ReadonlySet<string>>;
 }) => Promise<void>;
 export {};

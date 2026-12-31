@@ -5,9 +5,7 @@ import type { ContractConfig } from '../domain/contract-config.mts';
 import { fail } from '../domain/errors.mts';
 import { parseRecord } from '../domain/files-record.mts';
 import { variantName } from '../domain/flows.mts';
-import { scopeMatcher } from '../domain/glob.mts';
 import type { ScenarioOutcome } from '../domain/outcome.mts';
-import { textsOfTest } from '../domain/story-texts.mts';
 import { toText } from '../domain/text.mts';
 import type { CliArgs } from './args.mts';
 import type { Runtime } from './runtime.mts';
@@ -69,21 +67,16 @@ const affectedBy = async (
   const testOf = emittedTests(contract, jest, outcomes);
   const stories = outcomes.flatMap((outcome) => {
     if (outcome.plan === null) return [];
-    const { file: test, text } = testOf(outcome.plan);
-    const name = variantName(outcome);
+    const { file: test } = testOf(outcome.plan);
     return [
       {
-        name,
+        name: variantName(outcome),
         test: path.relative(runtime.cwd, test).split(path.sep).join('/'),
-        texts: [...textsOfTest(text), ...(record.texts[name] ?? [])],
       },
     ];
   });
   const ignore = [...jest.ignore, ...compiledFrom(runtime.cwd, resolved)];
-  const isTexts = scopeMatcher({ include: jest.texts, exclude: [] });
-  return affectedStories(changes, { stories, run: record.run, ignore }, (change) =>
-    babelChangeReader.read(change, isTexts(change.path)),
-  );
+  return affectedStories(changes, { stories, run: record.run, ignore }, babelChangeReader.read);
 };
 
 /** With `--affected`, the variants the change can affect and the smoke set; else no pick. */
