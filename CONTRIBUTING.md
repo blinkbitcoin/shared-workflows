@@ -283,6 +283,14 @@ make test-integration ARGS=--record-missing  # record only what the recording la
 make test-integration ARGS=--refresh-cache  # empty the act caches of the scenarios run, then run them
 ```
 
+A run replays downloads this machine recorded earlier, so it needs no network.
+When one is missing (the template moved to a version this machine never
+downloaded, a cache was pruned) or has expired, the run says so, fetches it and
+runs the scenarios that lacked it again (`scripts/integration/run-or-record.sh`):
+nothing to do by hand, and any other failure still fails. On GitHub a missing
+download fails the run, since a replay there is what proves the recordings
+before they are saved.
+
 Each run ends by keeping the newest 10 runs under `.integration/`
 (`INTEGRATION_KEEP_RUNS=<n>` for another number; a run another process is
 still writing is never removed), since each holds hundreds of megabytes. The
@@ -299,7 +307,7 @@ entries neither served nor recorded for 14 days (the proxy stamps an entry's
 modification time on every hit), the action checkouts no run's `actions.txt`
 names, and the consumer pins not reused for 14 days. It leaves the mirrors,
 the template and the test authority alone, and refuses while a run holds its
-lock. A replay that then misses a removed entry says to record again.
+lock. A local run that then misses a removed entry fetches it again.
 
 `self-integration.yml` runs both sets on `ubuntu-latest` on every push to `main`,
 every night and on dispatch. On a push that is three jobs, the default set in two
@@ -684,6 +692,9 @@ naming it:
 FAIL npm 1s: requests.missed: expected 0, got 1: GET registry.npmjs.org /is-number (run make test-integration ARGS=--record-missing) (act exited 1, its log: ...)
 ```
 
+On your machine that line is followed by a second run, which records the
+request and judges the scenario again; on GitHub it is the verdict.
+
 Recording asks the registries for every body unencoded, so the cache holds
 it as any client can read it. Each cell's proxy asks upstream once per entry:
 a request for an entry it is recording waits for that recording, and a later
@@ -704,7 +715,7 @@ its pin step get 30 minutes instead (`MISE_HTTP_TIMEOUT`,
 scenario's own limit); a replay, served from disk, keeps the clients' own.
 
 `ARGS=--record-missing` records only what the store lacks, for when a
-dependency moved: like `--record` it starts from empty act caches and pins the
+dependency moved (a local run that misses one starts it by itself): like `--record` it starts from empty act caches and pins the
 consumer again, so every request a cold run makes is asked, but an entry the
 store holds is answered from it (`replayed`) and only a missing one goes
 upstream, except a listing. A listing changes upstream while its request stays
