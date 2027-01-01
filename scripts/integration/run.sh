@@ -123,8 +123,8 @@
 #
 # Env: SET, INTEGRATION_PART, INTEGRATION_JOBS, INTEGRATION_MAX_LOAD, INTEGRATION_RUN_LIMIT_SECONDS,
 # INTEGRATION_SCENARIO_TIMEOUT_SECONDS, INTEGRATION_SLOW_SCENARIO_TIMEOUT_SECONDS,
-# INTEGRATION_KEEP_RUNS and INTEGRATION_ACCEPT_ANDROID_LICENSES, each described
-# where it is read. When the run ends,
+# INTEGRATION_KEEP_RUNS, INTEGRATION_ACCEPT_ANDROID_LICENSES and
+# INTEGRATION_FAILURES_FILE, each described where it is read. When the run ends,
 # prune-runs.sh keeps the newest INTEGRATION_KEEP_RUNS runs (10).
 #
 # Env (for the tests): WORKFLOWS_INTEGRATION_SCENARIOS - the scenarios
@@ -184,6 +184,21 @@ recording_env=()
 if [ "$downloads" != replay ]; then
   recording_env=(--env MISE_HTTP_TIMEOUT=30m --env "PNPM_CONFIG_FETCH_TIMEOUT=$fetch_timeout_ms" --env "NPM_CONFIG_FETCH_TIMEOUT=$fetch_timeout_ms")
 fi
+
+# INTEGRATION_FAILURES_FILE: a file a failed replay adds to, a line for each
+# scenario that did not pass: `unrecorded NAME` when a download it needs is not
+# recorded, or is recorded and expired, and `failed NAME` for any other reason.
+# run-or-record.sh reads it, to run the first kind again with --record-missing.
+failures_file="${INTEGRATION_FAILURES_FILE:-}"
+# note_failure KIND NAME... - add a line for each NAME, when there is a file.
+note_failure() {
+  local kind="$1" name
+  shift
+  [ "$downloads" = replay ] && [ -n "$failures_file" ] || return 0
+  for name in "$@"; do
+    printf '%s %s\n' "$kind" "$name" >> "$failures_file" || setup_error "could not write $failures_file"
+  done
+}
 
 # A missing tool is a setup error (exit 2), like Docker not running.
 for tool in docker cksum yq git node; do
@@ -1033,6 +1048,7 @@ if [ "$downloads" = replay ]; then
     setup_error "could not read the recorded sigstore metadata under $proxy_cache"
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   if [ -n "$tuf_expires" ] && [[ "$tuf_expires" < "$now" ]]; then
+    note_failure unrecorded "${scenarios_wanted[@]}"
     setup_error "recorded sigstore metadata expired on $tuf_expires; record it again with ARGS=--record-missing"
   fi
 fi
@@ -1277,6 +1293,7 @@ if [ "${#unserved_reasons[@]}" -gt 0 ]; then
   reason="${reason%; }"
 fi
 if [ "$consumer_status" -ne 0 ]; then
+  [ -z "$(listed missed)" ] || note_failure unrecorded "${scenarios_wanted[@]}"
   setup_error "could not pin the fixture consumer to the snapshot $snapshot (consumer.sh exited $consumer_status, its output above)${reason:+: $reason} (its requests: $run_dir/consumer-requests.jsonl)"
 fi
 [ -z "$reason" ] || warn "the pin step went on past requests nothing served: $reason (its requests: $run_dir/consumer-requests.jsonl)"
@@ -1838,6 +1855,14 @@ for scenario in "${scenarios_wanted[@]}"; do
       failed=2
       ;;
   esac
+  if [ "$result" != PASS ]; then
+    kind=failed
+    if [ -f "$out/requests.jsonl" ]; then
+      found="$(unserved "$out/requests.jsonl" /dev/null)"
+      [ -z "$(listed missed)" ] || kind=unrecorded
+    fi
+    note_failure "$kind" "$scenario"
+  fi
   table+=("$seconds $scenario $result")
 done
 
@@ -1873,6 +1898,7 @@ elif [ "$run_limit" -gt 0 ] && [ "$run_seconds" -gt "$run_limit" ]; then
   else
     printf '::error::the default set took %ss, over the %ss limit (the default set'"'"'s alone; a slow-set scenario has only its own timeoutSeconds); the slowest: %s\n' "$run_seconds" "$run_limit" "$slowest" >&2
     [ "$failed" -eq 2 ] || failed=1
+    note_failure failed '(the time limit)'
   fi
 fi
 exit "$failed"

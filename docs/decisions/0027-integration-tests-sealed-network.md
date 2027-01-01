@@ -213,7 +213,10 @@ exec act workflow_dispatch -W .github/workflows/<caller>.yml \
 - Recording the package registries needs a route out, so `--record` (and
   `--record-missing`, which asks only for what the store lacks) gives
   the package proxy alone a second, ordinary bridge network for the run,
-  removed with it; a replay has none. The proxy resolves upstream names
+  removed with it; a replay has none. A local replay that lacks a download
+  is followed by a `--record-missing` run of the scenarios that lacked it
+  (`run-or-record.sh`), so a stale recording never fails one; on GitHub it
+  fails, since the replay there is what proves a store. The proxy resolves upstream names
   through a public resolver (`1.1.1.1` by default), never Docker's, which
   would answer its own aliases with itself. It asks for every body with
   `Accept-Encoding: identity`, so one entry answers every client whatever

@@ -2114,6 +2114,52 @@ proxy_lines() {
     fail "the miss is not named: $result"
 }
 
+@test "a replay notes each scenario that did not pass: unrecorded for a missing download, failed for anything else" {
+  scenario fetches
+  local lines
+  export INTEGRATION_FAILURES_FILE="$BATS_TEST_TMPDIR/failures"
+  : > "$INTEGRATION_FAILURES_FILE"
+  lines="$(proxy_lines '{"service":"proxy","host":"registry.npmjs.org","method":"GET","path":"/is-number","status":599,"outcome":"missed"}')"
+  FAKE_ACT_STATUS=1 FAKE_ACT_SINK_LINES="$lines" run bash "$SCRIPT" fetches
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  [ "$(cat "$INTEGRATION_FAILURES_FILE")" = "unrecorded fetches" ] || fail "a miss: $(cat "$INTEGRATION_FAILURES_FILE")"
+  : > "$INTEGRATION_FAILURES_FILE"
+  FAKE_ACT_STATUS=1 run bash "$SCRIPT" fetches
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  [ "$(cat "$INTEGRATION_FAILURES_FILE")" = "failed fetches" ] || fail "another failure: $(cat "$INTEGRATION_FAILURES_FILE")"
+  : > "$INTEGRATION_FAILURES_FILE"
+  run bash "$SCRIPT" fetches
+  [ "$status" -eq 0 ] || fail "status $status: $output"
+  [ ! -s "$INTEGRATION_FAILURES_FILE" ] || fail "a pass: $(cat "$INTEGRATION_FAILURES_FILE")"
+  # A recording has nothing left to record, so it never asks for another run.
+  FAKE_ACT_STATUS=1 FAKE_ACT_SINK_LINES="$lines" run bash "$SCRIPT" --record-missing fetches
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  [ ! -s "$INTEGRATION_FAILURES_FILE" ] || fail "a recording: $(cat "$INTEGRATION_FAILURES_FILE")"
+}
+
+@test "a replay stopped before any scenario by a missing or expired download notes them all" {
+  scenario fetches
+  export INTEGRATION_FAILURES_FILE="$BATS_TEST_TMPDIR/failures"
+  : > "$INTEGRATION_FAILURES_FILE"
+  FAKE_PIN_MISSED=1 FAKE_PIN_BROKEN=1 run bash "$SCRIPT" hello fetches
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  [ "$(cat "$INTEGRATION_FAILURES_FILE")" = $'unrecorded hello\nunrecorded fetches' ] || fail "a pin that missed: $(cat "$INTEGRATION_FAILURES_FILE")"
+  : > "$INTEGRATION_FAILURES_FILE"
+  FAKE_PIN_BROKEN=1 run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  [ ! -s "$INTEGRATION_FAILURES_FILE" ] || fail "a pin that failed on its own: $(cat "$INTEGRATION_FAILURES_FILE")"
+  tuf_timestamp 2020-01-02T03:04:05Z
+  run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  [ "$(cat "$INTEGRATION_FAILURES_FILE")" = "unrecorded hello" ] || fail "expired metadata: $(cat "$INTEGRATION_FAILURES_FILE")"
+}
+
+@test "a failures file that cannot be written is a setup error" {
+  FAKE_ACT_STATUS=1 INTEGRATION_FAILURES_FILE="$BATS_TEST_TMPDIR/gone/failures" run bash "$SCRIPT" hello
+  [ "$status" -eq 2 ] || fail "status $status: $output"
+  contains "$output" "could not write $BATS_TEST_TMPDIR/gone/failures" || fail "the file is not named: $output"
+}
+
 @test "a request the proxy denied fails the scenario, naming it, beside a sink host" {
   scenario fetches
   local lines
