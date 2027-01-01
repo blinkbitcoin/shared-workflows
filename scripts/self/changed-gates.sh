@@ -11,7 +11,7 @@
 # each of these gates is one make target whose inputs are known exactly, so
 # "some changed path is an input" is the precise question. The gates with no
 # class here - bats, gitleaks, typos, commitlint - read the whole tree
-# or the whole history and run on every change.
+# or the new commits and run on every change.
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 source "$(dirname "$0")/../lib/changed-files.sh"

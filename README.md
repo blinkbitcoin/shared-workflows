@@ -232,7 +232,7 @@ below>` — `Checks / Dependencies`, `E2E / Build Android`.
 | `Prebuild`     | Both platforms prebuild, and the config plugins emit what they claim         |
 | `Release`      | Ruby syntax, fastlane lane parse, lane unit tests                            |
 | `CI`           | actionlint, shellcheck and zizmor over the CI code                           |
-| `Secrets`      | gitleaks over the whole history                                              |
+| `Secrets`      | gitleaks over the new commits                                                |
 | `Commits`      | commitlint over the PR's commits                                             |
 
 ### The rest, on a pull request or a push

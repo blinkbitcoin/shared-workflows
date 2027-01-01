@@ -321,16 +321,30 @@ checkout_with() {
   [ "$found" -ge 4 ] || fail "found $found partial-clone checkouts, expected at least the four classifier and review ones"
 }
 
-# The other side of the line. gitleaks scans the content of every commit
-# (`git log -p`), so it reads every blob of the history: in a partial clone each
+# The other side of the line. gitleaks scans the content of every new commit
+# (`git log -p`), and `--all` every blob of the history: in a partial clone each
 # one would come from the remote in a lazy fetch of its own, far slower than the
 # full clone, and a fetch that fails mid-scan is a commit left unscanned.
 @test "the secret scan's checkout stays a full clone, with no filter" {
   require_cmd yq
   [ "$(checkout_with check.yml secrets fetch-depth)" = "0" ] \
-    || fail "check.yml secrets: the consumer checkout is not fetch-depth: 0 (got $(checkout_with check.yml secrets fetch-depth)); gitleaks scans every commit"
+    || fail "check.yml secrets: the consumer checkout is not fetch-depth: 0 (got $(checkout_with check.yml secrets fetch-depth)); the scan reads each new commit"
   [ "$(checkout_with check.yml secrets filter)" = "null" ] \
-    || fail "check.yml secrets: the consumer checkout sets filter: $(checkout_with check.yml secrets filter); gitleaks reads every blob and needs the full clone"
+    || fail "check.yml secrets: the consumer checkout sets filter: $(checkout_with check.yml secrets filter); gitleaks reads each new commit's blobs and needs the full clone"
+}
+
+# The rule is written twice, since this repository's own gate is a make target
+# and not check.yml's job: both must name the same first new commit.
+@test "the secret scan is told where the new commits start, the same way in both workflows" {
+  require_cmd yq
+  consumer="$(yq -r '.jobs.secrets.steps[] | select(.name == "Secrets") | .env.SECRETS_NEW_SINCE' "$REPO_ROOT/.github/workflows/check.yml")"
+  own="$(yq -r '.jobs.secrets.steps[] | select(.run == "make check-secrets") | .env.SECRETS_NEW_SINCE' "$REPO_ROOT/.github/workflows/self-checks.yml")"
+  [ "$consumer" = "$own" ] || fail "check.yml says '$consumer', self-checks.yml says '$own'"
+  # A pull request's base and not its previous push, which would hide a leak
+  # from the run after the one that found it; a push's previous tip on the
+  # default branch alone, for the same reason.
+  expected="\${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && github.event.before) || '' }}"
+  [ "$consumer" = "$expected" ] || fail "the new commits start at '$consumer'"
 }
 
 lane_step_count() {

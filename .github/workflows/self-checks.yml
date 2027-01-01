@@ -65,13 +65,15 @@ jobs:
     timeout-minutes: 10
     env: { TIMING_RUN: "${{ github.run_id }}-${{ github.job }}" }
     steps:
-      # fetch-depth: 0, because `make check-secrets` scans the whole history with
+      # fetch-depth: 0, because `make check-secrets` scans each new commit with
       # gitleaks and refuses a shallow clone. The other jobs here take the
-      # default single commit.
+      # default single commit. Where the new commits start is check.yml's rule.
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
       - uses: jdx/mise-action@v5
-      - run: make check-secrets
+      - env:
+          SECRETS_NEW_SINCE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && github.event.before) || '' }}
+        run: make check-secrets
       - name: Timing report
         if: always()
         continue-on-error: true

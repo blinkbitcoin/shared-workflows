@@ -151,7 +151,7 @@ lines start with `$(TIMED)` too; `test/self-workflows.bats` fails otherwise.
 | `make check-version-pins` | Fail when `scripts/lib/versions.sh` or the `[tools]` block of `.mise.toml` is not what `packages/app-tooling/versions.json` generates, or a workflow default disagrees with it |
 | `make check-tool-versions` | Fail when an installed tool is not the version `packages/app-tooling/versions.json` pins |
 | `make check-spell` | typos over the whole repo |
-| `make check-secrets` | Scan the whole git history for committed secrets (gitleaks) |
+| `make check-secrets` | Scan the new commits for committed secrets (gitleaks): those the default branch does not have, or those since `SECRETS_NEW_SINCE`; `ARGS=--all` for the whole history |
 | `make test-smoke-local` | The `build-prepare` scenario in the sealed integration harness — Docker required, no GitHub and no push; not part of `check` (CONTRIBUTING.md, "Running the release pipeline locally") |
 | `make test-smoke-local-android` | `test-smoke-local`, then the `publish-internal` scenario: the unsigned Android build, amd64 with a provisioned Android SDK |
 | `make test-integration` | Run the workflow scenarios under `test/integration/scenarios` with act, in containers on a Docker network with no route out, where every outside host is a local fake (`SCENARIO=<name>` for one, `SET=slow` for the slow set, `ARGS=--record` to refresh the recorded downloads, `ARGS=--record-missing` to record only what they lack, which a local run does by itself when a download is missing, `ARGS=--refresh-cache` to empty the act caches of the scenarios run first); each run's logs in `.integration/<run>/`; Docker required, not part of `check` (CONTRIBUTING.md, "Running the integration tests") |

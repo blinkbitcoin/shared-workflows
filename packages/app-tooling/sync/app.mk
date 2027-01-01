@@ -94,7 +94,7 @@ check-ci: ## Lint the CI: actionlint, zizmor, shellcheck, locale prefixes, workf
 	pnpm exec check-workflow-names --group ci=CI --group cd=CD --group pr=PR
 	pnpm exec check-ignored-directories
 
-check-secrets: ## Scan the whole git history for committed secrets
+check-secrets: ## Scan the new commits for committed secrets
 	pnpm check:secrets
 
 check-generated: ## Generated files that no longer match their source

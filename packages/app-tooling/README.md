@@ -985,7 +985,7 @@ CI runs, at the same commit:
 
 ```sh
 bash node_modules/@blinkbitcoin/app-tooling/checks/generated.sh    # runs your gen:i18n and gen:graphql, fails on a diff under their paths
-bash node_modules/@blinkbitcoin/app-tooling/checks/secrets.sh      # gitleaks over the whole history, at the pinned version
+bash node_modules/@blinkbitcoin/app-tooling/checks/secrets.sh      # gitleaks over the new commits (--all: the whole history), at the pinned version
 bash node_modules/@blinkbitcoin/app-tooling/checks/expo-health.sh  # Expo SDK drift as a warning, then expo-doctor
 bash node_modules/@blinkbitcoin/app-tooling/ci/check-ci.sh         # actionlint, zizmor and shellcheck at the pinned versions
 ```

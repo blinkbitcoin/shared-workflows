@@ -54,7 +54,7 @@ pre-commit:
       # otherwise fail the commit with "command not found".
       run: mise exec -- typos --force-exclude {staged_files}
     gitleaks:
-      # The staged diff only; `make check-secrets` and CI read the whole history.
+      # The staged diff only; `make check-secrets` and CI read the new commits.
       run: mise exec -- gitleaks git --pre-commit --staged --redact --no-banner .
 commit-msg:
   commands:
