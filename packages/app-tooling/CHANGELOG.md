@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.19.0...app-tooling-v0.20.0) (2027-01-01)
+
+
+### Features
+
+* **checks:** scan only the new commits for secrets ([#354](https://github.com/blinkbitcoin/shared-workflows/issues/354)) ([2bf79b7](https://github.com/blinkbitcoin/shared-workflows/commit/2bf79b72462757439d96783959b9c66e9780642d))
+
 ## [0.19.0](https://github.com/blinkbitcoin/shared-workflows/compare/app-tooling-v0.18.0...app-tooling-v0.19.0) (2026-12-31)
 
 
