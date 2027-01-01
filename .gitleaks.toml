@@ -1,4 +1,4 @@
-# gitleaks configuration, read by `make check-secrets` (full history) and the
+# gitleaks configuration, read by `make check-secrets` (the new commits) and the
 # pre-commit hook (staged changes).
 #
 # The default rule set stays on; this file only carves out places that hold
@@ -46,9 +46,7 @@ condition = "AND"
 # avd-warm.bats gives the Android device's cache key, as test-e2e.yml builds
 # it (`avd-v1-<api level>-<arch>-<target>-<options>`, first committed in
 # 3d9e15c), which the generic-api-key rule reads as a key assigned to a value.
-# It is a cache key, not a credential. Here before the test reaches main: CI
-# scans every branch it fetches, so the branch that adds it fails every PR's
-# scan until this entry is on main. Matched on that shape alone, so any
+# It is a cache key, not a credential. Matched on that shape alone, so any
 # other value in the file is still scanned.
 [[allowlists]]
 description = "the Android device cache key in the avd-warm tests"

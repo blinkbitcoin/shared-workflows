@@ -79,7 +79,7 @@
     },
     {
       "tool": "gitleaks",
-      "comment": ["Secret scanner: full history in CI, staged changes in the pre-commit hook."]
+      "comment": ["Secret scanner: the new commits in CI, staged changes in the pre-commit hook."]
     },
     { "tool": "lefthook" },
     {

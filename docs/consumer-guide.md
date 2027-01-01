@@ -1519,7 +1519,7 @@ one mental model). The exception is `pr-closed.yml`, which declares
 | `commits` | `true` | Lint the PR title (skipped for `dependabot[bot]`) |
 | `commits-all` | `false` | Also lint every commit's message in the PR |
 | `ci` | `true` | Run the consumer's `check:ci`, or, when it ships none, lint its `.github/workflows` (actionlint) and its `scripts/` (shellcheck), and audit its `.github` with zizmor, offline, at medium severity and up: template injection, broad permissions, App tokens with blanket scope, dangerous triggers. Without a `zizmor.yml` of its own the consumer gets this family's policy, which allows tag pins. Either way the policy file is passed with `--config` (`.github/zizmor.yml` first, then a root `zizmor.yml`), so a run from a worktree nested in another checkout cannot pick up that checkout's policy |
-| `secrets` | `true` | Run the consumer's `check:secrets`, or scan its **full git history** with gitleaks when it ships none. The Secrets job checks out with `fetch-depth: 0` for this. A `.gitleaks.toml` at the consumer's root is read either way |
+| `secrets` | `true` | Run the consumer's `check:secrets`, or scan its **new commits** with gitleaks when it ships none ([which ones](#which-commits-the-secret-scan-reads)). The Secrets job checks out with `fetch-depth: 0` for this. A `.gitleaks.toml` at the consumer's root is read either way |
 | `licenses` | `true` | Run the consumer's `check:licenses` (the dependency license policy) |
 | `app-suites` | `false` | Run the consumer's `test:app`: the [app suites](#the-app-suites), shared tests run against the app's own files. The `App suites` job is skipped outright while this is off |
 | `prebuild` | `false` | Run the consumer's `check:prebuild`: prebuild both platforms into a temp dir and assert the config plugins produced what they should. **Minutes, not seconds** — enable it where the coverage earns the wall clock (on `main`, on a release, behind a label), not on every PR. The `Prebuild` job is skipped outright while this is off |
@@ -1570,6 +1570,35 @@ and the full pipeline runs; an unreadable diff is never read as "nothing
 relevant". A `*-patterns` input with an empty alternative (a stray leading,
 trailing or doubled `|`) is the one hard failure: an empty alternative matches
 every path, and would skip every job it gates.
+
+#### Which commits the secret scan reads
+
+Only new ones, so its time follows the change and not the length of the app's
+history:
+
+| The run | The commits scanned |
+|---|---|
+| A pull request | Every commit it adds to its base, on every run, so a later push never hides an earlier leak |
+| A merge queue | Every commit the queued merge adds to its base |
+| The default branch: a push, a dispatch | Every commit since the last one that scanned clean |
+| Anything else: a push to another branch, a tag, `make check-secrets` on your machine | Every commit the default branch does not have. When there are none, the step says so and passes |
+
+A key that a later commit deletes is still found, because each commit is read
+and not only the result.
+
+A leak that reaches the default branch stays red on every later push. To clear
+it, replace the key first, since it is still in the history, then add the
+fingerprint the scan prints to `.gitleaksignore`. The last clean commit is a
+small [cache](cache-keys.md) entry; without one (the first run, or a branch
+nobody pushed to for a week) the scan starts at the push's previous tip.
+
+Two cases are scanned in full, with the reason in the
+log: a default branch whose history was rewritten, so its previous tip is gone,
+and a clone with no remote default branch to compare with.
+
+Nothing rescans old commits by itself. Run `pnpm check:secrets --all` to read
+every commit of every branch: when an app adopts these workflows, and after
+a gitleaks update that recognises more kinds of secrets.
 
 #### The suite classes
 

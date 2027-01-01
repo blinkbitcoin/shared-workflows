@@ -38,7 +38,7 @@ pre-commit:
       glob: '.github/**/*'
       run: mise exec -- zizmor --offline --min-severity medium --config .github/zizmor.yml .github
     gitleaks:
-      # Staged changes only; `make check-secrets` (pre-push, CI) reads the history.
+      # Staged changes only; `make check-secrets` (pre-push, CI) reads the new commits.
       run: mise exec -- gitleaks git --pre-commit --staged --redact --no-banner .
     typos:
       # --force-exclude: typos.toml's extend-exclude otherwise governs only

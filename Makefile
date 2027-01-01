@@ -115,8 +115,8 @@ test-fastlane: ## Unit tests of the fastlane lanes the package ships (Ruby; inst
 	$(TIMED) bash scripts/self/test-fastlane.sh
 check-spell: ## typos over the whole repo
 	$(TIMED) typos
-check-secrets: ## Scan the whole git history for committed secrets (gitleaks)
-	$(TIMED) gitleaks git --redact --no-banner .
+check-secrets: ## Scan the new commits for committed secrets (gitleaks; ARGS=--all for the whole history)
+	$(TIMED) bash scripts/checks/secrets.sh $(ARGS)
 # The report is advice, never a gate: the leading `-` lets make carry on past a
 # report that fails, so timing adds no way for `make check` (the pre-push hook)
 # to fail.

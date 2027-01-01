@@ -112,7 +112,7 @@ on:
         type: boolean
         default: true
       secrets:
-        description: Run the consumer's check:secrets script, or scan its full git history with gitleaks
+        description: Run the consumer's check:secrets script, or scan the new commits with gitleaks
         type: boolean
         default: true
       licenses:
@@ -631,8 +631,9 @@ jobs:
           repository: ${{ inputs.repository || github.repository }}
           ref: ${{ inputs.ref }}
           token: ${{ secrets.consumer-token || github.token }}
-          # The secret scan reads every commit, not the tip: a key deleted in a
-          # later commit is still in the repository.
+          # The secret scan reads each new commit, not the tip: a key deleted
+          # in a later commit is still in the repository. Which ones are new
+          # takes the commits before them too.
           fetch-depth: 0
       - name: Checkout shared-workflows
         uses: actions/checkout@v7
@@ -646,9 +647,34 @@ jobs:
         with:
           working-directory: ${{ inputs.working-directory }}
           skip-tools: 'java ruby'
+      # Where the next scan of the default branch starts: after the last commit
+      # that scanned clean, not after the previous push, or a leak would be red
+      # once and forgotten by the push after it. Each run keeps one of its own.
+      - name: Restore the last clean commit
+        if: ${{ inputs.secrets && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/secrets-clean
+          key: secrets-clean-${{ inputs.repository || github.repository }}-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: secrets-clean-${{ inputs.repository || github.repository }}-${{ github.ref_name }}-
       - name: Secrets
         if: ${{ inputs.secrets }}
+        env:
+          # Where the new commits start. A pull request's are all it adds to its
+          # base, on every run, so a later push never hides an earlier leak. On
+          # the default branch they are the push's own. Empty for anything else
+          # (another branch, a tag, a dispatch), which the script compares with
+          # the default branch. The last clean commit, when there is one, wins.
+          SECRETS_CLEAN_FILE: ${{ runner.temp }}/secrets-clean/commit
+          SECRETS_NEW_SINCE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && github.event.before) || '' }}
         run: bash "$WORKFLOWS_DIR/scripts/checks/run-consumer-or.sh" 'check:secrets' scripts/checks/secrets.sh
+      # After a leak too, when it is the commit before the leak.
+      - name: Keep the last clean commit
+        if: ${{ always() && inputs.secrets && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/secrets-clean
+          key: secrets-clean-${{ inputs.repository || github.repository }}-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
   commits:
     name: Commits
     needs: contract

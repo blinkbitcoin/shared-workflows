@@ -9,7 +9,7 @@ React Native apps, Expo or bare, and the developer tooling every repo installs.
 [![Smoke](https://github.com/blinkbitcoin/shared-workflows/actions/workflows/self-smoke.yml/badge.svg?branch=main)](https://github.com/blinkbitcoin/shared-workflows/actions/workflows/self-smoke.yml?query=branch%3Amain)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
-<sub><!--count:reusable-workflows-->24<!--/count--> reusable workflows · <!--count:scripts-->200<!--/count-->+ scripts · <!--count:tests-->3300<!--/count-->+ tests · one pinned commit · one tooling package</sub>
+<sub><!--count:reusable-workflows-->24<!--/count--> reusable workflows · <!--count:scripts-->200<!--/count-->+ scripts · <!--count:tests-->3400<!--/count-->+ tests · one pinned commit · one tooling package</sub>
 
 </div>
 
@@ -232,7 +232,7 @@ below>` — `Checks / Dependencies`, `E2E / Build Android`.
 | `Prebuild`     | Both platforms prebuild, and the config plugins emit what they claim         |
 | `Release`      | Ruby syntax, fastlane lane parse, lane unit tests                            |
 | `CI`           | actionlint, shellcheck and zizmor over the CI code                           |
-| `Secrets`      | gitleaks over the whole history                                              |
+| `Secrets`      | gitleaks over the new commits                                                |
 | `Commits`      | commitlint over the PR's commits                                             |
 
 ### The rest, on a pull request or a push
@@ -308,7 +308,7 @@ same sha, which is how a release refuses to build on a red `main`.
 | `scripts/lib/`         | Shared bash: common helpers, env building and validation, the marker-delimited body section, git cleanliness, versions, the integration harness's locks |
 | `scripts/integration/` | The isolated integration tests: the run harness (`make test-integration`), the resolver sink, the package proxy that records the registries once and replays them, the fake GitHub that serves the repositories, tarballs and release downloads and answers the API calls the workflows make from its own state, the stand-ins for the AI provider and the app stores, the check of each run against what its scenario expects, the test authority and the runner and act images, the snapshot of the working tree, the mirror of every action the workflows use, and the fixture consumer, migrated by local patches and pinned to the snapshot |
 | `scripts/self/`        | This repo's own upkeep: version agreement and the files `versions.json` generates, the workflow interfaces the contract check reads, the major tag, the local smoke and its Android SDK, the copies the package ships, the adoption-doc table, the store notes dry run's section check, the self-CI change classifier, the bats groups and the Ruby lanes' tests CI runs, the timing of `make check`, the app-tooling pack the release attests, the proof on a real simulator that the E2E ports reach an iOS app |
-| `test/`                | <!--count:bats-files-->210<!--/count-->+ bats files, <!--count:tests-->3300<!--/count-->+ tests, plus `fixtures/consumer-min/` and `fixtures/consumer-bare/` — the callers the docs are held to |
+| `test/`                | <!--count:bats-files-->210<!--/count-->+ bats files, <!--count:tests-->3400<!--/count-->+ tests, plus `fixtures/consumer-min/` and `fixtures/consumer-bare/` — the callers the docs are held to |
 | `packages/app-tooling/` | `@blinkbitcoin/app-tooling` — the pinned tool table, the contract a consumer is checked against, the repository guards, the badge renderer, the store notes generator, the security scanners, the store lanes (`fastlane/`), the shared app suites, the programs an app's Makefile calls (ports, prebuild check, script tests, doctor), the Maestro suite runners for a laptop and the web preview server, `sync-tooling`, which sets an app up and keeps it in step, and `check-dependency-age`; under `presets/`, the presets any app extends: oxlint, Biome, lefthook, TypeScript, commitlint; under `expo/`, the ones only an Expo app does: Jest, Metro, Playwright, fingerprint, platform versions |
 | `packages/story-contract/` | `@blinkbitcoin/story-contract` — user stories as an executable contract, compiled to Maestro flows; its own lockfile and `make test-story-contract` |
 | `packages/shard-runner/` | `@blinkbitcoin/shard-runner` — E2E flows split into shards and run in parallel on a provider, Namespace.so or local emulators; its own lockfile and `make test-shard-runner` |

@@ -258,7 +258,7 @@
       "toggle": "check.yml:secrets",
       "defaultOn": true,
       "severity": "degrades",
-      "fix": "Without a \"check:secrets\" script, shared-workflows runs its own scripts/checks/secrets.sh: gitleaks over your whole git history with its default rules and any .gitleaks.toml at your root. Ship the script when you want the same scan as a make target, or pass secrets: false.",
+      "fix": "Without a \"check:secrets\" script, shared-workflows runs its own scripts/checks/secrets.sh: gitleaks over your new commits with its default rules and any .gitleaks.toml at your root. Ship the script when you want the same scan as a make target, or pass secrets: false.",
       "guide": "script-contract"
     },
     {
