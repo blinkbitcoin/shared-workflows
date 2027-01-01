@@ -1580,11 +1580,19 @@ history:
 |---|---|
 | A pull request | Every commit it adds to its base, on every run, so a later push never hides an earlier leak |
 | A merge queue | Every commit the queued merge adds to its base |
-| A push to the default branch | The commits of that push |
-| Anything else: a push to another branch, a tag, a dispatch, `make check-secrets` on your machine | Every commit the default branch does not have. None, on the default branch itself: the step says so and passes |
+| The default branch: a push, a dispatch | Every commit since the last one that scanned clean |
+| Anything else: a push to another branch, a tag, `make check-secrets` on your machine | Every commit the default branch does not have. When there are none, the step says so and passes |
 
 A key that a later commit deletes is still found, because each commit is read
-and not only the result. Two cases are scanned in full, with the reason in the
+and not only the result.
+
+A leak that reaches the default branch stays red on every later push. To clear
+it, replace the key first, since it is still in the history, then add the
+fingerprint the scan prints to `.gitleaksignore`. The last clean commit is a
+small [cache](cache-keys.md) entry; without one (the first run, or a branch
+nobody pushed to for a week) the scan starts at the push's previous tip.
+
+Two cases are scanned in full, with the reason in the
 log: a default branch whose history was rewritten, so its previous tip is gone,
 and a clone with no remote default branch to compare with.
 

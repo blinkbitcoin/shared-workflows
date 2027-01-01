@@ -7,7 +7,7 @@ load test_helper
 setup() {
   export GITHUB_WORKSPACE="$BATS_TEST_TMPDIR/consumer"
   export WORKING_DIRECTORY=.
-  unset SECRETS_NEW_SINCE REAL_GITLEAKS
+  unset SECRETS_NEW_SINCE SECRETS_CLEAN_FILE REAL_GITLEAKS FAKE_LEAK
   bin="$BATS_TEST_TMPDIR/bin"
   mkdir -p "$bin"
   MISE_LOG="$BATS_TEST_TMPDIR/mise.log"
@@ -15,7 +15,7 @@ setup() {
   cat > "$bin/mise" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$MISE_LOG"
-[ -n "${REAL_GITLEAKS:-}" ] || exit 0
+[ -n "${REAL_GITLEAKS:-}" ] || exit "${FAKE_LEAK:-0}"
 while [ "$1" != -- ]; do shift; done
 shift
 exec "$@"
@@ -161,6 +161,93 @@ scanned_nothing() {
   [ ! -s "$MISE_LOG" ] || fail "gitleaks ran on a shallow clone: $(cat "$MISE_LOG")"
 }
 
+# clean_file - where a run keeps the last clean commit, as the workflow names it
+# before anything made its directory.
+clean_file() {
+  export SECRETS_CLEAN_FILE="$BATS_TEST_TMPDIR/clean/commit"
+}
+kept() { [ "$(cat "$SECRETS_CLEAN_FILE")" = "$1" ] || fail "kept $(cat "$SECRETS_CLEAN_FILE"), expected $1 ($2)"; }
+
+@test "a clean scan keeps its commit, and the next scan starts there whatever the run names" {
+  cloned_consumer
+  clean_file
+  base="$(sha HEAD)"
+  commit_in_consumer three
+  SECRETS_NEW_SINCE="$base" scan
+  scanned "$base..$(sha HEAD)"
+  kept "$(sha HEAD)" "the clean commit"
+  clean="$(sha HEAD)"
+  # A run cancelled for a newer push: its commit, four, was never scanned.
+  commit_in_consumer four
+  commit_in_consumer five
+  : > "$MISE_LOG"
+  SECRETS_NEW_SINCE="$(sha HEAD~1)" scan
+  scanned "$clean..$(sha HEAD)"
+  kept "$(sha HEAD)" "the newest clean commit"
+}
+
+@test "a leak keeps the commit before it, from the very first run, so the next push is red too" {
+  cloned_consumer
+  clean_file
+  base="$(sha HEAD)"
+  commit_in_consumer leak
+  FAKE_LEAK=1 SECRETS_NEW_SINCE="$base" scan
+  [ "$status" -ne 0 ] || fail "a leak passed: $output"
+  kept "$base" "the commit before the leak"
+  previous="$(sha HEAD)"
+  commit_in_consumer unrelated
+  : > "$MISE_LOG"
+  FAKE_LEAK=1 SECRETS_NEW_SINCE="$previous" scan
+  [ "$status" -ne 0 ] || fail "the leak was forgotten: $output"
+  grep -qF -- "--log-opts=$base..$(sha HEAD) ." "$MISE_LOG" || fail "the leaking commit was not read again: $(cat "$MISE_LOG")"
+  kept "$base" "the commit before the leak, still"
+}
+
+@test "a run with no new commits keeps where the next one starts" {
+  cloned_consumer
+  clean_file
+  scan
+  scanned_nothing
+  kept "$(sha HEAD)" "the commit there was nothing after"
+}
+
+@test "a dispatch on the default branch still reads what came after the last clean commit" {
+  cloned_consumer
+  clean_file
+  mkdir -p "${SECRETS_CLEAN_FILE%/*}"
+  sha HEAD~1 > "$SECRETS_CLEAN_FILE"
+  clean="$(sha HEAD~1)"
+  scan
+  scanned "$clean..$(sha HEAD)"
+}
+
+@test "a kept commit this clone lacks, or that is not behind this one, is not used" {
+  cloned_consumer
+  clean_file
+  mkdir -p "${SECRETS_CLEAN_FILE%/*}"
+  base="$(sha HEAD)"
+  commit_in_consumer three
+  echo 1111111111111111111111111111111111111111 > "$SECRETS_CLEAN_FILE"
+  SECRETS_NEW_SINCE="$base" scan
+  scanned "$base..$(sha HEAD)"
+  # An earlier run started again once a later one was clean.
+  commit_in_consumer four
+  sha HEAD > "$SECRETS_CLEAN_FILE"
+  in_consumer checkout -q --detach HEAD~1
+  : > "$MISE_LOG"
+  SECRETS_NEW_SINCE="$base" scan
+  scanned "$base..$(sha HEAD)"
+  kept "$(sha HEAD)" "the older commit, which only makes the next scan read more"
+}
+
+@test "--all reads everything and keeps no commit" {
+  cloned_consumer
+  clean_file
+  scan --all
+  scanned_everything
+  [ ! -e "$SECRETS_CLEAN_FILE" ] || fail "kept $(cat "$SECRETS_CLEAN_FILE")"
+}
+
 # A made-up token in two halves, so this file holds nothing a scan would match.
 leak_in_consumer() {
   printf 'token = "%s%s"\n' 'ghp_' 'x7Kq2Vb9Lm4Rt8Wz1Yc6Qd3Hs5Jf0PgXeUoI' > "$GITHUB_WORKSPACE/$1"
@@ -177,6 +264,28 @@ leak_in_consumer() {
   REAL_GITLEAKS=1 scan
   [ "$status" -ne 0 ] || fail "the leak passed: $output"
   [[ "$output" == *"leaks found: 1"* ]] || fail "not the one leak: $output"
+}
+
+@test "with the real gitleaks, a leak stays red push after push until its finding is marked as handled" {
+  require_cmd gitleaks
+  cloned_consumer
+  clean_file
+  base="$(sha HEAD)"
+  leak_in_consumer settings.txt
+  leak="$(sha HEAD)"
+  REAL_GITLEAKS=1 SECRETS_NEW_SINCE="$base" scan
+  [ "$status" -ne 0 ] || fail "the leak passed: $output"
+  in_consumer rm -q settings.txt
+  in_consumer commit -q -m 'remove it'
+  REAL_GITLEAKS=1 SECRETS_NEW_SINCE="$leak" scan
+  [ "$status" -ne 0 ] || fail "deleting the key cleared the red: $output"
+  previous="$(sha HEAD)"
+  printf '%s:settings.txt:github-pat:1\n' "$leak" > "$GITHUB_WORKSPACE/.gitleaksignore"
+  in_consumer add .gitleaksignore
+  in_consumer commit -q -m 'the key is replaced'
+  REAL_GITLEAKS=1 SECRETS_NEW_SINCE="$previous" scan
+  [ "$status" -eq 0 ] || fail "the handled finding is still red: $output"
+  kept "$(sha HEAD)" "the clean commit"
 }
 
 @test "the real gitleaks leaves old commits alone, and --all still reads them" {

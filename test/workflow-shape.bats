@@ -347,6 +347,29 @@ checkout_with() {
   [ "$consumer" = "$expected" ] || fail "the new commits start at '$consumer'"
 }
 
+# A scan of each push alone is red once for a leak and green for the next push,
+# with the key still in the history. So both workflows keep the last clean
+# commit, and keep it after a failed scan too.
+@test "the secret scan of the default branch starts at the last clean commit, kept from run to run" {
+  require_cmd yq
+  local file toggle step
+  for file in check self-checks; do
+    step() { yq -r ".jobs.secrets.steps[] | select(.name == \"$1\") | $2" "$REPO_ROOT/.github/workflows/$file.yml"; }
+    toggle=''
+    [ "$file" != check ] || toggle='inputs.secrets && '
+    on="${toggle}github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+    [ "$(step 'Restore the last clean commit' .if)" = "\${{ $on }}" ] || fail "$file.yml restores when: $(step 'Restore the last clean commit' .if)"
+    [ "$(step 'Keep the last clean commit' .if)" = "\${{ always() && $on }}" ] || fail "$file.yml keeps when: $(step 'Keep the last clean commit' .if)"
+    key="$(step 'Keep the last clean commit' .with.key)"
+    [ "$key" = "$(step 'Restore the last clean commit' .with.key)" ] || fail "$file.yml restores and keeps different keys"
+    [ "$key" = "$(step 'Restore the last clean commit' '.with."restore-keys"')\${{ github.run_id }}-\${{ github.run_attempt }}" ] || fail "$file.yml: a run's key is not its own: $key"
+    [ "$(step 'Keep the last clean commit' .with.path)" = '${{ runner.temp }}/secrets-clean' ] || fail "$file.yml keeps $(step 'Keep the last clean commit' .with.path)"
+    [ "$(step 'Restore the last clean commit' .with.path)" = '${{ runner.temp }}/secrets-clean' ] || fail "$file.yml restores $(step 'Restore the last clean commit' .with.path)"
+    [ "$(yq -r '.jobs.secrets.steps[] | select(.env.SECRETS_NEW_SINCE != null) | .env.SECRETS_CLEAN_FILE' "$REPO_ROOT/.github/workflows/$file.yml")" = '${{ runner.temp }}/secrets-clean/commit' ] ||
+      fail "$file.yml: the scan is not given the kept commit"
+  done
+}
+
 lane_step_count() {
   yq -r '[.jobs[].steps[]? | select((.run? // "") | test("release/fastlane.sh"))] | length' "$1"
 }

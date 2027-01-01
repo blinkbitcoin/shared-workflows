@@ -13,6 +13,12 @@
 # Env: SECRETS_NEW_SINCE - the commit the new ones come after (a pull request's
 #   base, a push's previous tip). Empty, or the all-zero sha of a branch's first
 #   push: every commit the remote's default branch does not have.
+# SECRETS_CLEAN_FILE - a file holding the last commit that scanned clean, which
+#   the workflow keeps from run to run on the default branch. When it names a
+#   commit behind this one, the new commits start there instead: a leak stays red
+#   on every later push until its finding is in .gitleaksignore, and a push whose
+#   run was cancelled is read by the next one. Written by every scan but --all:
+#   the newest commit once it is clean, and until then the one before the new ones.
 set -euo pipefail
 source "$(dirname "$0")/../lib/common.sh"
 source "$(dirname "$0")/../lib/versions.sh"
@@ -58,12 +64,29 @@ default_branch() {
 
 [ "$everything" = false ] || scan_everything
 
+clean_file="${SECRETS_CLEAN_FILE:-}"
+# keep COMMIT - the next scan starts after COMMIT, when there is a file to say so.
+keep() {
+  [ -n "$clean_file" ] || return 0
+  mkdir -p "$(dirname "$clean_file")"
+  printf '%s\n' "$1" > "$clean_file"
+}
+# last_clean - print the commit the file names; returns 1 when there is none, or
+# it is not behind this one (a rewritten branch, an earlier run started again).
+last_clean() {
+  local kept
+  [ -n "$clean_file" ] && [ -f "$clean_file" ] || return 1
+  kept="$(commit_of "$(sed -n 1p "$clean_file")")" || return 1
+  git merge-base --is-ancestor "$kept" HEAD || return 1
+  printf '%s\n' "$kept"
+}
+
 named="${SECRETS_NEW_SINCE:-}"
 # All zeros: a branch's first push has no previous commit.
 case "$named" in *[!0]*) ;; *) named='' ;; esac
 
-since=''
-[ -z "$named" ] || since="$(commit_of "$named")" || since=''
+since="$(last_clean)" || since=''
+[ -n "$since" ] || [ -z "$named" ] || since="$(commit_of "$named")" || since=''
 missing=''
 if [ -z "$since" ]; then
   missing="$named"
@@ -83,10 +106,13 @@ if [ "$count" -eq 0 ]; then
     scan_everything
   fi
   log "secrets.sh: no new commits since $since, nothing to scan"
+  keep "$head"
   exit 0
 fi
 
 plural=s
 [ "$count" -ne 1 ] || plural=''
 log "secrets.sh: scanning $count new commit$plural since $since"
+keep "$since"
 scan "--log-opts=$since..$head"
+keep "$head"
